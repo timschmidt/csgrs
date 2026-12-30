@@ -100,7 +100,7 @@ fn loft_revolve_and_sweep_accept_native_hyperreal_geometry() {
     assert!(is_exact_solid(&revolved));
 
     let path = vec![p3(0.0, 0.0, 0.0), p3(0.0, 0.0, 0.9)];
-    let swept = curve::try_sweep(
+    let swept = curve::sweep(
         &curve::square(r(0.08), GeometryContext::STRICT)
             .and_then(csgrs::GeometryOutcome::require_certified)
             .expect("valid planar fixture"),

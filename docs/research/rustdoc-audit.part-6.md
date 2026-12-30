@@ -6572,3 +6572,118 @@ CORE finding or upstream rerun.
 Local evidence branch `rustdoc-raster-20261230` at
 `2b8eb4b68a95946b12b5e0bec5aa9e59c30e963b` retains `docs/evidence/2026-12-30-raster`
 (108 files, 824,362 bytes, digest `78a7d859e63be51348b45863596967c486fa7aac6c6548e1f058e5ab753e7e51`).
+
+## Profile storage and sweep handles (30 December 2026)
+
+**Witnesses and scope.** On `1bceba6d0` the exact ring import
+missed a requested point-owner refusal. Under a 64 MiB WASM
+linear memory ceiling a dense ring with 1,048,576 rows and
+a sweep with 4,194,304 handles trapped. JavaScript import
+silently dropped a third ordinate. A throwing field and an
+invalid handle escaped as ordinary host errors. P5–P6, P8–P9,
+P19–P20 and P30 apply to construction, finite projection,
+storage failures and subsequent modeling. See the
+[caller migration](../MIGRATIONS.md#project-planar-profiles-and-sweep-point-handles-2026-12-30).
+
+**Review.** Reviewed the affected declarations, bodies,
+exports, callers and regression witnesses in these files.
+This entry leaves unrelated passages at their previous
+review status.
+
+- `benchmarks/rust/feature_pipeline.rs`
+- `crates/hypercircuit/src/materialize.rs`
+- `crates/hypercurve/src/finite_projection_chart_tests.rs`
+- `crates/hypercurve/src/reconstruct.rs`
+- `crates/hyperdrc/src/region/projection.rs`
+- `examples/extrude.rs`
+- `examples/perf_atlas.rs`
+- `examples/readme_renders.rs`
+- `fuzz/fuzz_targets/fuzz_curve_extrude_revolve_sweep.rs`
+- `fuzz/fuzz_targets/support/curve_profiles.rs`
+- `src/adapter/curve.rs`
+- `src/curve/mod.rs`
+- `src/curve/native.rs`
+- `src/wasm/curve_js.rs`
+- `tests/adapter_curve_failures.rs`
+- `tests/adversarial_extrusions.rs`
+- `tests/exact_profile_sweeps.rs`
+- `tests/mixed_modeling_profiles.rs`
+- `tests/storage_failures.rs`
+- `tests/sweep_frames.rs`
+
+- Hypercurve now acquires each open chord endpoint and each
+  retained closed vertex through fallible Cartesian storage.
+  Preserve independent endpoint owners. Only the finite open
+  import skips zero-length lines. Exact rings remove one
+  repeated closing row and reject other known zero edges.
+  Refuse every owner of a triangle or two-edge path, then
+  verify directed edges and exact area on retry. A refusal
+  during hole construction blocks the whole profile. Retry
+  recovers one hole and area 22 under both policies.
+- Migrated callers to `curve::finite_profiles` and `curve::sweep`
+  without aliases. The adapter keeps its outcome through
+  scalar conversion. Strict callers require certification.
+  Finite projection retains native grouping, samples curves
+  and converts line vertices too. Sweep validates its path
+  before empty-region handling and joins sections with
+  triangle bands. Neither a receipt nor paired edges prove
+  embedding or fidelity to a prior analytic source.
+- Read JS profile arrays into checked tables and other
+  iterables incrementally. Require exactly two finite
+  binary64 coordinates. Adopt each ring as a new polygon.
+  Retain the policy across contours and final ownership.
+  Export independent JS arrays. The generated declarations
+  describe input and output records. The Rust WASM sweep
+  takes the JS array directly, reserves before transfer,
+  then consumes live handles in order. The first candidate
+  leaked an error on a throwing proxy length. The final
+  code reads lengths through Reflect and validates the
+  count before conversion. See the [binding guide](../../bindings/js/WASM.md#profiles-and-sweep-handles)
+  and [linked sizes](feature-tradeoffs.md#checked-profile-and-sweep-import-30-december-2026).
+- The projection dispatch test also failed on the unedited
+  parent. In both policies, cold and warm, rational endpoint
+  checks displaced exactly 50 squared distances. Bypassing
+  just that shortcut in an isolated parent restored the
+  original 60 product sums. Assert 50 direct, 10 product
+  sums and the original combined 60 with the original
+  divisions, orientation, sign and geometry assertions.
+  Production dispatch is unchanged.
+
+**Checks.** Workspace all-feature all-target check, targeted
+Clippy including wasm32, isolated fuzz driver checks and
+formatting passed. Cargo still warns about the two
+documentation dependencies on the parent and candidate.
+
+- Passed 75 Hypercurve tests, 111 root unit tests, six
+  integration targets (116 tests), eight atlas tests,
+  seven doctests, 166 Hypercircuit unit and three materialization
+  tests, and 60 HyperDRC cases. The release profile target
+  passed 31 other tests and every one of 576 matrix rows.
+- Generated Node and TypeScript checks passed, including
+  dense and sparse refusals, retry, proxy lengths, prefix
+  ownership, XY traversal, hole membership and a subsequent
+  sweep. Compared the same parent and candidate probes.
+- Checked default and all-feature public and private views
+  of csgrs, Hypercurve, Hypercircuit and HyperDRC plus the
+  csgrs wasm feature on the host. Across those builds checked
+  21,877 pages, 17,583 fields, 19,968 derived methods
+  and 592 associated types. Reviewed 21 development
+  expansions and inventories. Rebuilt the formatted sweep
+  target after the first comparison detected stale lines.
+  Matched 6,671 documented registrations in 13 executables.
+- Reconciled 103,095 literal declarations, 1,828 inner docs,
+  three README inclusions, 1,285 block locals and 115 integration
+  digests. Updated four interval candidate locations and
+  passed 14 inventory tests. Two unavailable Alumina sibling
+  inventories retain their prior records.
+
+**Limits.** Host allocation, iterator work and scalar storage
+remain outside the checked table reservations. The owner
+waived the full workflow matrix. Item coverage cannot establish
+repository-wide semantic review. The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 40 failures and four controls. No new
+CORE finding or upstream rerun.
+
+Local evidence branch `rustdoc-profile-storage-20261230` at
+`48e2b18660333845c52de6a5bcc4d6a953279fae` retains `docs/evidence/2026-12-30-profile-storage`
+(123 files, 545,952 bytes, digest `bab94dcf573b557650c9bc5df92dae845d74bd9e2f3e98df46f6af48b8932330`).

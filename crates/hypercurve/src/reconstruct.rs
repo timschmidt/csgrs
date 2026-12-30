@@ -158,7 +158,7 @@ impl CurveString2 {
     /// This is the native counterpart to [`CurveString2::from_finite_line_string`].
     /// It keeps already-promoted coordinates in `Real` form and builds exact-aware
     /// line segments directly. Supply at least two points. A known zero
-    /// chord fails instead of being skipped. A refused segment list returns
+    /// chord fails instead of being skipped. A refused point owner or segment list returns
     /// [`CurveError::StorageUnavailable`].
     pub fn from_real_line_string(points: &[[Real; 2]]) -> CurveResult<Self> {
         if points.len() < 2 {
@@ -167,8 +167,8 @@ impl CurveString2 {
 
         let mut segments = require_slots(workspace(points.len() - 1))?;
         for edge in points.windows(2) {
-            let start = point_from_real_xy(&edge[0]);
-            let end = point_from_real_xy(&edge[1]);
+            let start = Point2::try_from(edge[0].clone())?;
+            let end = Point2::try_from(edge[1].clone())?;
             let line = crate::LineSeg2::try_new(start, end)?;
             segments.push(crate::Segment2::Line(line));
         }
@@ -195,7 +195,7 @@ impl CurveString2 {
     /// exact-computation discipline. Adjacent equal finite points contribute no edge.
     /// An all-duplicate sequence of at least two points returns `EmptyCurveString`.
     /// Unlike [`CurveString2::reconstruct_from_polyline`], this constructor
-    /// makes no attempt to infer arcs from samples. A refused segment
+    /// makes no attempt to infer arcs from samples. A refused point owner or segment
     /// list returns [`CurveError::StorageUnavailable`].
     pub fn from_finite_line_string(points: &[[f64; 2]]) -> CurveResult<Self> {
         if points.len() < 2 {
@@ -206,8 +206,10 @@ impl CurveString2 {
         for edge in points.windows(2) {
             let start = point_from_finite_xy(edge[0])?;
             let end = point_from_finite_xy(edge[1])?;
-            if let Ok(line) = LineSeg2::try_new(start, end) {
-                segments.push(Segment2::Line(line));
+            match LineSeg2::try_new(start, end) {
+                Ok(line) => segments.push(Segment2::Line(line)),
+                Err(CurveError::ZeroLengthLine) => {}
+                Err(error) => return Err(error),
             }
         }
         Self::try_new(segments)
@@ -259,7 +261,7 @@ impl Contour2 {
     /// this constructor does not cross a primitive-float boundary.
     /// The closing copy is recognized by representation equality. At least
     /// three rows must remain. Other known zero-length edges are errors.
-    /// Refused vertex and segment buffers return [`CurveError::StorageUnavailable`].
+    /// Refused point owners, vertex tables and segment buffers return [`CurveError::StorageUnavailable`].
     pub fn from_real_ring(points: &[[Real; 2]]) -> CurveResult<Self> {
         Self::from_real_ring_with_fill_rule(points, FillRule::NonZero)
     }
@@ -285,11 +287,12 @@ impl Contour2 {
         }
 
         let mut vertices = require_slots(workspace(end))?;
-        vertices.extend(
-            points[..end]
-                .iter()
-                .map(|point| BulgeVertex2::new(point_from_real_xy(point), Real::zero())),
-        );
+        for point in &points[..end] {
+            vertices.push(BulgeVertex2::new(
+                Point2::try_from(point.clone())?,
+                Real::zero(),
+            ));
+        }
         Self::from_bulge_vertices_with_fill_rule(&vertices, fill_rule)
     }
 
@@ -301,7 +304,7 @@ impl Contour2 {
     /// coordinates as exact-aware line topology without fitting arcs.
     /// Adjacent duplicate points collapse, including across the seam.
     /// At least three rows must remain. Nonfinite coordinates are rejected.
-    /// A refused point or segment list returns [`CurveError::StorageUnavailable`].
+    /// A refused coordinate owner, point list or segment list returns [`CurveError::StorageUnavailable`].
     pub fn from_finite_ring(points: &[[f64; 2]]) -> CurveResult<Self> {
         Self::from_finite_ring_with_fill_rule(points, FillRule::NonZero)
     }
@@ -387,7 +390,7 @@ impl CurveRegion2 {
     /// Invalid reconstruction options also fail for an empty profile list.
     /// Reconstruction is lossy relative to the original source curves; the
     /// resulting exact set is defined by the reconstructed line/arc contours.
-    /// A refused profile or fitting buffer blocks construction with
+    /// A refused point owner, profile table or fitting buffer blocks construction with
     /// [`crate::UncertaintyReason::StorageUnavailable`]. No partial profile
     /// escapes if a hole fails after its exterior succeeds.
     pub fn recover_from_finite_profiles(
@@ -564,20 +567,13 @@ fn sample_open_points(
     Ok(samples)
 }
 
-/// Reject nonfinite ordinates and embed both finite binary values exactly.
+/// Reject nonfinite ordinates before promoting either exact binary value.
+/// A refused shared coordinate owner remains a native storage error.
 fn point_from_finite_xy(point: [f64; 2]) -> CurveResult<Point2> {
     if !point[0].is_finite() || !point[1].is_finite() {
         return Err(CurveError::NonFiniteReconstructionPoint);
     }
-    Ok(Point2::new(
-        real_from_f64(point[0])?,
-        real_from_f64(point[1])?,
-    ))
-}
-
-/// Clone native coordinates directly into a Cartesian point.
-fn point_from_real_xy(point: &[Real; 2]) -> Point2 {
-    Point2::new(point[0].clone(), point[1].clone())
+    Point2::try_from([real_from_f64(point[0])?, real_from_f64(point[1])?])
 }
 
 /// Retain the native point alongside the finite working coordinates or report an unavailable projection.
@@ -870,6 +866,43 @@ mod storage_tests {
     use crate::test_support::{certified, point};
     use crate::{FiniteProjectionOptions, UncertaintyReason};
 
+    /// Each ring and each open line must propagate refusal of any Cartesian
+    /// point owner. A repeated closing row contributes no additional owner.
+    /// On retry the finite and exact inputs agree on both directed edges
+    /// and the exact area of the three-corner ring.
+    #[test]
+    fn coordinate_owner_failures_discard_the_whole_import() {
+        let input = [[0, 0], [3, 0], [3, 2], [0, 0]];
+        let real = input.map(|p| p.map(Real::from));
+        let finite = input.map(|p| p.map(f64::from));
+        let native_ring = || Contour2::from_real_ring(&real);
+        let finite_ring = || Contour2::from_finite_ring(&finite);
+        let native_open = || CurveString2::from_real_line_string(&real[..3]);
+        let finite_open = || CurveString2::from_finite_line_string(&finite[..3]);
+        for index in 0..3 {
+            for err in [
+                Point2::refuse_storage(index, native_ring).unwrap_err(),
+                Point2::refuse_storage(index, finite_ring).unwrap_err(),
+            ] {
+                assert_eq!(err, CurveError::StorageUnavailable);
+            }
+        }
+        for index in 0..4 {
+            for err in [
+                Point2::refuse_storage(index, native_open).unwrap_err(),
+                Point2::refuse_storage(index, finite_open).unwrap_err(),
+            ] {
+                assert_eq!(err, CurveError::StorageUnavailable);
+            }
+        }
+        let ring = native_ring().unwrap();
+        assert_eq!(ring.signed_area().unwrap(), Some(Real::from(3)));
+        assert_eq!(ring.segments(), finite_ring().unwrap().segments());
+        let open = native_open().unwrap();
+        assert_eq!(open.len(), 2);
+        assert_eq!(open, finite_open().unwrap());
+    }
+
     /// The closing row repeats the first vertex. Exact import keeps all
     /// four sides and the chosen winding rule after either buffer fails.
     #[test]
@@ -987,6 +1020,7 @@ mod storage_tests {
                 refuse_workspace_for::<Contour2, _>(1, recover),
                 interrupt_workspace_for::<Contour2, _>(1, 1, None, recover),
                 interrupt_workspace_for::<Point2, _>(count, 1, None, recover),
+                Point2::refuse_storage(count, recover),
             ] {
                 assert!(matches!(refusal, Err(ExactCurveError::Blocked(b))
                     if b.operation() == CurveOperation2::Construction

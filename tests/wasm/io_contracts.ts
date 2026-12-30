@@ -1,8 +1,8 @@
 // Compile and execute beside the actual generated csgrs.js and csgrs.d.ts.
 // Covers discriminated format-error fields, owned outcomes and selected native
 // STL continuation. The twelve-triangle count alone does not certify the intended set.
-import { MeshJs, GeometryCertaintyJs, GeometryMeshResultJs } from "./csgrs";
-import type { GeometryIoError, GeometryValidationError } from "./csgrs";
+import { CurveRegionJs, Point3Js, MeshJs, GeometryCertaintyJs, GeometryMeshResultJs } from "./csgrs";
+import type { RegionProfileInput, RegionProfilesResult, GeometryIoError, GeometryValidationError } from "./csgrs";
 
 /** Require exhaustive discriminant handling at compile time and reject unexpected runtime variants. */
 function unreachable(value: never): never {
@@ -114,3 +114,49 @@ try {
 } finally {
   for (const value of owned.reverse()) value.free();
 }
+
+/** Replay an asymmetric hole from one-shot iterables and sweep the result. */
+function checkProfiles(): void {
+  for (const policy of [false, true]) {
+    const material = [[0, 0], [4, 0], [4, 4], [0, 4], [0, 0]];
+    const hole = [[1, 1], [1, 2], [2, 2], [2, 1], [1, 1]];
+    const profile: RegionProfileInput = {
+      material: material.map(p => new Float64Array(p)).values(),
+      holes: new Set([hole]),
+    };
+    const source = CurveRegionJs.fromRegionProfiles([profile].values(), policy);
+    if (source.certainty !== GeometryCertaintyJs.Certified) throw new Error("profile import");
+    const region = source.intoRegion();
+    try {
+      const exported: RegionProfilesResult = region.toRegionProfiles(policy);
+      if (exported.certainty !== GeometryCertaintyJs.Certified ||
+          exported.approximate512Consumed || exported.profiles.length !== 1 ||
+          exported.profiles[0].holes.length !== 1) throw new Error("profile export");
+      if (JSON.stringify(exported.profiles[0].material) !== JSON.stringify(material) ||
+          JSON.stringify(exported.profiles[0].holes[0]) !== JSON.stringify(hole)) {
+        throw new Error("projected XY traversal changed");
+      }
+      const replay = CurveRegionJs.fromRegionProfiles(exported.profiles, policy);
+      if (replay.certainty !== GeometryCertaintyJs.Certified) throw new Error("profile reimport");
+      const restored = replay.intoRegion();
+      try {
+        for (const [x, y, expected] of [[3, 3, true], [1.5, 1.5, false], [5, 1, false]] as const) {
+          const query = restored.classifyXY(x, y, policy);
+          try {
+            if (query.certainty !== GeometryCertaintyJs.Certified || query.value !== expected) {
+              throw new Error("profile membership changed");
+            }
+          } finally { query.free(); }
+        }
+        const path = [new Point3Js(0, 0, 0), new Point3Js(0, 0, 2)];
+        const swept = restored.sweep(path, policy);
+        if (swept.certainty !== GeometryCertaintyJs.Certified) throw new Error("sweep");
+        const mesh = swept.intoMesh();
+        try {
+          if (mesh.vertexCount() !== 16 || mesh.triangleCount() !== 32) throw new Error("walls");
+        } finally { mesh.free(); }
+      } finally { restored.free(); }
+    } finally { region.free(); }
+  }
+}
+checkProfiles();

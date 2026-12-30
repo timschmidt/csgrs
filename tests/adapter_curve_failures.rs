@@ -144,7 +144,7 @@ fn boundary_failures<A: ScalarAdapter>() {
             .err()
             .expect("invalid resolution fails");
         assert_cause(error, native, ValidationErrorKind::InvalidInput);
-        let native = curve::try_finite_profiles(&big, context).unwrap_err();
+        let native = curve::finite_profiles(&big, context).unwrap_err();
         let error = large.region_profiles(context).unwrap_err();
         assert_cause(error, native, ValidationErrorKind::InvalidInput);
     }

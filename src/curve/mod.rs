@@ -138,6 +138,9 @@ pub use native::SAMPLED_PROFILE_CHORD_ERROR;
 /// Connect rotated and scaled slices with triangles that can self-intersect.
 ///
 pub use native::extrude_twisted;
+/// Project profile coordinates to binary64 for polygonal interchange.
+///
+pub use native::finite_profiles;
 /// Sweep a segmented boundary about Y, allowing partial turns to overlap.
 ///
 pub use native::revolve;
@@ -147,6 +150,9 @@ pub use native::revolve_from;
 /// Unite swept polyhedra so overlapping material contributes only once.
 ///
 pub use native::revolve_solid;
+/// Join profile sections along a spatial path without certifying embedding.
+///
+pub use native::sweep;
 /// Move a triangle mesh in all three dimensions, including out of the XY plane.
 ///
 pub use native::translated_solid;
@@ -156,12 +162,6 @@ pub use native::try_extrude;
 /// Use a full displacement with nonzero Z for a possibly oblique extrusion.
 ///
 pub use native::try_extrude_vector;
-/// Project profile coordinates to binary64 for polygonal interchange.
-///
-pub use native::try_finite_profiles;
-/// Join profile sections along a spatial path without certifying embedding.
-///
-pub use native::try_sweep;
 /// Mesh planar material around its holes, recording any boundary sampling.
 ///
 pub use native::try_triangulate;

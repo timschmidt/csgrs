@@ -15,6 +15,37 @@ should include `ESNext.Disposable` in their `lib` setting.
 Plain JavaScript records and typed arrays returned by export methods are not
 native class wrappers and do not acquire a `free()` method.
 
+## Profiles and sweep handles
+
+`CurveRegionJs.fromRegionProfiles(profiles, approximate_512)` reads an
+iterable of `RegionProfileInput` records. Supply one `material` ring and
+an iterable of `holes` per record, using `[]` for no holes. Each ring
+supplies vertices in traversal order. Each vertex must yield exactly two
+finite numbers, X then Y. You may repeat the first vertex once to close
+the ring. The native constructor adopts the exact binary64 coordinates
+as new straight edges, validates the contours and determines ownership
+across records. An empty input gives an empty region.
+
+`region.toRegionProfiles(approximate_512)` returns a plain
+`RegionProfilesResult`. Keep its `certainty` and `approximate512Consumed`
+alongside `profiles`. These describe the native decisions. The display
+step requests a chord error of `1e-3` and projects even straight edges
+to binary64. The receipt cannot certify the topology of the rounded rings.
+Reimport starts a new model without the original curves or their history.
+
+`region.sweep(path, approximate_512)` consumes a JavaScript array of live,
+distinct `Point3Js` handles in order. A failed initial reservation leaves
+all handles usable. If entry *i* is unreadable, invalid or already consumed,
+the handles before *i* have been transferred. A failure during native
+modeling consumes the whole path. Use fresh handles for a retry.
+
+Malformed coordinates and handles throw `invalid_input`. The binding
+reserves native row storage before reading each array and checks growth
+as other iterables yield. An unrepresentable capacity throws
+`resource_exhausted` and a refused reservation throws `resource_unavailable`.
+These checks leave host allocation, scalar internals and iterator work
+unbounded.
+
 ## Passing counts
 
 Pass a finite integer from 0 through 4,294,967,295 for subdivision levels,

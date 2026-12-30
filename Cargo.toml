@@ -204,9 +204,7 @@ doc-image-embed = "0.2.1"
 wasm-bindgen = { version = "0.2", optional = true }
 csgrs-wasm-docs = { version = "0.1.0", path = "crates/csgrs-wasm-docs", optional = true }
 js-sys = { version = "0.3.81", optional = true }
-serde-wasm-bindgen = { version = "0.6.5", optional = true }
 serde_json = { version = "1.0.145", optional = true }
-serde = { version = "1.0.228", optional = true }
 gltf = { version = "1.4.1", optional = true, default-features = false, features = ["names", "utils"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -318,9 +316,7 @@ wasm = [
   "dep:wasm-bindgen",
   "dep:csgrs-wasm-docs",
   "dep:js-sys",
-  "dep:serde-wasm-bindgen",
   "dep:serde_json",
-  "dep:serde",
 ]
 
 [[example]]

@@ -281,7 +281,7 @@ where
 
     /// Export sampled material and hole rings for display or interchange.
     ///
-    /// First projects every boundary to `f64` through [`curve::try_finite_profiles`]
+    /// First projects every boundary to `f64` through [`curve::finite_profiles`]
     /// using [`curve::SAMPLED_PROFILE_CHORD_ERROR`], then imports those binary values
     /// to `Real` and exports them through `A`. Even `RawReal` therefore describes
     /// the projected points, not the original exact curves. Integer export can fail.
@@ -292,7 +292,7 @@ where
         &self,
         context: GeometryContext,
     ) -> AdapterResult<GeometryOutcome<Vec<RegionProfile<A::Scalar>>>> {
-        curve::try_finite_profiles(&self.inner, context)
+        curve::finite_profiles(&self.inner, context)
             .map_err(AdapterError::from)?
             .try_map(|profiles| {
                 map_rows(&profiles, |profile| {

@@ -4868,9 +4868,9 @@ pub(crate) mod tests {
         .and_then(csgrs::GeometryOutcome::require_certified)
         .unwrap();
         let union = exact_compound_composition(&[circle, rectangle], &[], &decisions).unwrap();
-        let profiles = curve::try_finite_profiles(&union, decisions.geometry_context())
-            .unwrap()
-            .into_value();
+        let profiles = curve::finite_profiles(&union, decisions.geometry_context())
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .unwrap();
         assert_eq!(profiles.len(), 2);
         assert!(profiles.iter().all(|profile| profile.holes().is_empty()));
     }
@@ -4901,9 +4901,9 @@ pub(crate) mod tests {
         .unwrap();
 
         let union = exact_compound_composition(&[trace, via_land], &[], &decisions).unwrap();
-        let profiles = curve::try_finite_profiles(&union, decisions.geometry_context())
-            .unwrap()
-            .into_value();
+        let profiles = curve::finite_profiles(&union, decisions.geometry_context())
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .unwrap();
         assert_eq!(profiles.len(), 1);
         assert!(profiles[0].holes().is_empty());
         assert_eq!(
@@ -5045,9 +5045,9 @@ pub(crate) mod tests {
             &decisions,
         )
         .unwrap();
-        let profiles = curve::try_finite_profiles(&profile, decisions.geometry_context())
-            .unwrap()
-            .into_value();
+        let profiles = curve::finite_profiles(&profile, decisions.geometry_context())
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .unwrap();
         let points = profiles[0].material().points();
         let bounds = points.iter().fold(
             [

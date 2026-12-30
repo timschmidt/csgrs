@@ -102,7 +102,7 @@ fn model(
         "triangulate" => curve::try_triangulate(profile, context),
         "extrude" => curve::try_extrude(profile, r(2), context),
         "twist-zero" => curve::extrude_twisted(profile, r(2), r(0), [r(1), r(1)], 1, context),
-        "sweep" => curve::try_sweep(
+        "sweep" => curve::sweep(
             profile,
             &[Point3::origin(), Point3::new(r(0), r(0), r(2))],
             context,

@@ -178,7 +178,7 @@ fn check_prisms(region: &CurveRegion2, area: &Real, vertices: &[[Real; 2]], labe
         let (extruded, extruded_volume) =
             exact_solid(curve::try_extrude(region, height.clone(), context), label);
         let (swept, swept_volume) = exact_solid(
-            curve::try_sweep(region, &straight_path(height.clone()), context),
+            curve::sweep(region, &straight_path(height.clone()), context),
             label,
         );
         let (twisted, twisted_volume) = exact_solid(
@@ -1252,7 +1252,7 @@ fn exact_sweeps_compose_through_strict_booleans() {
     // The holed profile has area 66/9; swept by 3/7 its six-fold volume is 132/7.
     let (profile, _, _) = holed_profile(true);
     let (body, body_volume) = exact_solid(
-        curve::try_sweep(&profile, &straight_path(q(3, 7)), GeometryContext::STRICT),
+        curve::sweep(&profile, &straight_path(q(3, 7)), GeometryContext::STRICT),
         "body",
     );
     assert!(strictly_equal(&body_volume, &q(132, 7)));
@@ -1263,7 +1263,7 @@ fn exact_sweeps_compose_through_strict_booleans() {
         Point3::new(Real::zero(), Real::zero(), int(1)),
     ];
     let (tool, tool_volume) = exact_solid(
-        curve::try_sweep(&tool_profile, &tool_path, GeometryContext::STRICT),
+        curve::sweep(&tool_profile, &tool_path, GeometryContext::STRICT),
         "tool",
     );
     let difference = solid::boolean_with_context(
@@ -1309,7 +1309,7 @@ fn sampled_nonlinear_profiles_remain_qualified() {
     let path = straight_path(Real::one());
     for outcome in [
         curve::try_extrude(&curved, Real::one(), GeometryContext::STRICT),
-        curve::try_sweep(&curved, &path, GeometryContext::STRICT),
+        curve::sweep(&curved, &path, GeometryContext::STRICT),
         curve::extrude_twisted(
             &curved,
             Real::one(),

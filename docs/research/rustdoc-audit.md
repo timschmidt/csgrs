@@ -66395,14 +66395,18 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Raster tracing and cell ownership](rustdoc-audit.part-6.md#raster-tracing-and-cell-ownership-30-december-2026)
 
+## Profile storage and sweep handles (30 December 2026)
+
+[Profile storage and sweep handles](rustdoc-audit.part-6.md#profile-storage-and-sweep-handles-30-december-2026)
+
 ## Next work
 
 Apply the [pre-release caller migration](#exact-control-net-inputs-29-december-2026)
 throughout the stack. Check remaining modeling operations
 that accept display-only arguments or lose certainty through
-paired entry points. Follow [raster tracing and cell ownership](#raster-tracing-and-cell-ownership-30-december-2026)
-into WASM profile import and sweep storage, Hypercircuit
-point tables and remaining ABI handle allocations. Follow [signed small fractions and cold negation](#signed-small-fractions-and-cold-negation-29-december-2026)
+paired entry points. Follow [profile storage and sweep handles](#profile-storage-and-sweep-handles-30-december-2026)
+into WASM curve and mesh display buffers, mesh array import,
+Hypercircuit point tables and remaining ABI handle allocations. Follow [signed small fractions and cold negation](#signed-small-fractions-and-cold-negation-29-december-2026)
 into private storage for a cold 31/29, transient misses and the
 measured cost of successive cuts. Revisit edit retention costs and
 the remaining unchecked point images on arcs and similarities.

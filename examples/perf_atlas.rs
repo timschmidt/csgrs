@@ -496,7 +496,7 @@ fn construction(atlas: &mut Atlas) {
                 })
                 .collect::<Vec<_>>()
         },
-        |path| shaped_mesh(certified_value(curve::try_sweep(&wire, path, STRICT))),
+        |path| shaped_mesh(certified_value(curve::sweep(&wire, path, STRICT))),
     );
 
     atlas.operation(

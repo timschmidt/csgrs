@@ -5,6 +5,25 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Project planar profiles and sweep point handles (2026-12-30)
+
+Replace `curve::try_finite_profiles` with `curve::finite_profiles` and
+`curve::try_sweep` with `curve::sweep`. Both still take a
+`GeometryContext` and return a fallible `GeometryOutcome`. Retain the
+receipt through subsequent operations or use `require_certified()`
+where only a certified decision is acceptable. Sampling and projection
+remain separate sources of geometric loss.
+
+Generated TypeScript clients now have `RegionProfileInput` and
+`RegionProfilesResult` in place of untyped profile records. Supply
+exactly two finite coordinates per vertex. The old adapter silently
+discarded additional ordinates. Decide how to project those points
+before import. The JS sweep parameter remains `Point3Js[]`. Direct
+Rust callers of the WASM wrapper pass that array as a `JsValue` so
+the wrapper can reserve space before taking ownership. See the
+[binding guide](../bindings/js/WASM.md#profiles-and-sweep-handles)
+for failure categories and consumption on error.
+
 ## Keep raster trace counts and certainty (2026-12-30)
 
 Pass a final `GeometryContext` to `curve::from_image`. The returned

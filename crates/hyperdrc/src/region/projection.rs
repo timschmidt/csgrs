@@ -116,10 +116,9 @@ pub(super) fn finite_polygons(
     evaluate("report-projection", source, || {
         let mut polygons = buffer(components.len(), "report-projection", source)?;
         for component in components {
-            let profiles =
-                csgrs::curve::try_finite_profiles(component, csgrs::GeometryContext::STRICT)
-                    .map_err(|error| failure("report-projection", source, error))?
-                    .into_value();
+            let profiles = csgrs::curve::finite_profiles(component, csgrs::GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
+                .map_err(|error| failure("report-projection", source, error))?;
             if profiles.len() != 1 {
                 return Err(failure(
                     "report-projection",

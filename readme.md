@@ -349,9 +349,9 @@ Planar operations:
   all four selections from one arrangement.
 - `offset` with an explicit `OffsetCornerStyle2` (`Miter`, `Bevel`, or `Round`);
 - `transformed`, `translated`, `rotated`, and `scaled`;
-- `classify_xy`, `bounding_box`, `try_finite_profiles`, and `try_triangulate`.
+- `classify_xy`, `bounding_box`, `finite_profiles`, and `try_triangulate`.
 
-`try_finite_profiles` is an explicit display/interchange projection. It is not a
+`finite_profiles` is an explicit display/interchange projection. It is not a
 replacement for the native curve topology.
 
 Pass a `GeometryContext` last to `curve::transformed`, `translated`,
@@ -407,10 +407,10 @@ These functions consume a `CurveRegion2` and return a native `TriangleMesh`:
 | <img src="docs/extrude_vector.png" width="144" alt="Planar star vector-extruded into a solid with visible faces, edges, and vertices"/> | `curve::try_extrude_vector(region: &CurveRegion2, direction: Vector3, context: GeometryContext) -> Result<GeometryOutcome<TriangleMesh>, ValidationError>` |
 | <img src="docs/extrude_twisted.png" width="144" alt="Planar star twist-extruded into a solid with visible faces, edges, and vertices"/> | `curve::extrude_twisted(input: &CurveRegion2, height: Real, twist_degrees: Real, end_scale: [Real; 2], slices: usize, context: GeometryContext) -> Result<GeometryOutcome<TriangleMesh>, ValidationError>` |
 | <img src="docs/revolve.png" width="144" alt="Planar region revolved into a solid with visible faces, edges, and vertices"/> | `curve::revolve(region: &CurveRegion2, angle_degrees: Real, segments: usize, context: GeometryContext) -> Result<GeometryOutcome<TriangleMesh>, ValidationError>` |
-| <img src="docs/sweep.png" width="144" alt="Planar region swept along a path into a solid with visible faces, edges, and vertices"/> | `curve::try_sweep(region: &CurveRegion2, path: &[Point3], context: GeometryContext) -> Result<GeometryOutcome<TriangleMesh>, ValidationError>` |
+| <img src="docs/sweep.png" width="144" alt="Planar region swept along a path into a solid with visible faces, edges, and vertices"/> | `curve::sweep(region: &CurveRegion2, path: &[Point3], context: GeometryContext) -> Result<GeometryOutcome<TriangleMesh>, ValidationError>` |
 | <img src="docs/loft.png" width="144" alt="Corresponding planar sections lofted into a solid with visible faces, edges, and vertices"/> | `solid::loft(sections: &[Vec<Point3>]) -> Result<TriangleMesh, ValidationError>` |
 
-The extrusions, `revolve` and `try_sweep` use the exact coordinates of a
+The extrusions, `revolve` and `sweep` use the exact coordinates of a
 profile bounded by lines. A profile with arc or curve boundaries is sampled
 at `curve::SAMPLED_PROFILE_CHORD_ERROR` first, and the mesh's construction
 evidence records the sampling.

@@ -98,7 +98,7 @@ fuzz_target!(|bytes: &[u8]| {
                     decode(&mut idx),
                 ));
             }
-            let Ok(outcome) = curve::try_sweep(&region, &path, context) else {
+            let Ok(outcome) = curve::sweep(&region, &path, context) else {
                 return;
             };
             csgrs_fuzz::checked_mesh(outcome, context)

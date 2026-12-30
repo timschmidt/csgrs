@@ -57,15 +57,15 @@ fn main() {
         })
         .collect::<Vec<_>>();
     write_mesh(
-        &curve::try_sweep(
+        &curve::sweep(
             &curve::circle(0.08, 12, GeometryContext::STRICT)
                 .and_then(csgrs::GeometryOutcome::require_certified)
                 .expect("valid planar fixture"),
             &path,
             GeometryContext::STRICT,
         )
-        .unwrap()
-        .into_value(),
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .unwrap(),
         "sweep",
     );
 

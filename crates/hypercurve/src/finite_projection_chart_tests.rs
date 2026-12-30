@@ -256,6 +256,8 @@ fn display_ownership() {
 /// The first restriction proves root-chart injectivity. A warm source
 /// needs eight fewer structural signs. Both policies must still evaluate
 /// the same endpoint divisions, hole containment and modeling joins.
+/// Direct rational endpoint comparisons replace 50 squared distances
+/// in the profile workload. Pin both routes and their combined count.
 #[cfg(feature = "dispatch-trace")]
 #[test]
 fn display_chart_dispatch() {
@@ -317,10 +319,12 @@ fn display_chart_dispatch() {
                 trace.path_count("hyperlimit", "orient2d", "certified-real-det2-filter"),
                 6
             );
-            assert_eq!(
-                trace.path_count("real", "product_sum", "exact-rational-known-shared-denom"),
-                60
-            );
+            let direct =
+                trace.path_count("hypercurve", "line-endpoint-admission", "distinct-rational");
+            let products =
+                trace.path_count("real", "product_sum", "exact-rational-known-shared-denom");
+            assert_eq!((direct, products), (50, 10));
+            assert_eq!(direct + products, 60);
         }
     }
 }

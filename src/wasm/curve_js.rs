@@ -17,18 +17,16 @@ use crate::wasm::{
         GeometryBoolResultJs, GeometryBoundsResultJs, GeometryCertaintyJs,
         GeometryQueryStatusJs,
     },
-    display_arrays, geometry_context, geometry_error, geometry_exception, geometry_scalar,
-    property,
+    display_arrays, geometry_context, geometry_count, geometry_error, geometry_exception,
+    geometry_scalar, property,
 };
 use crate::wasm::{
     matrix_js::Matrix4Js, mesh_js::MeshJs, point_js::Point3Js, real_from_js, real_to_js,
 };
 use crate::{GeometryCertainty, GeometryOutcome, TriangleMesh};
 use hypercurve::{Contour2, CurveRegion2};
-use hyperlattice::Real;
-use js_sys::{Array, Object};
-use serde::Deserialize;
-use serde_wasm_bindgen::{from_value, to_value};
+use js_sys::{Array, Object, Reflect};
+use wasm_bindgen::convert::TryFromJsValue;
 use wasm_bindgen::prelude::*;
 
 /// Preserve the native receipt on all completed locations. Only an undecided
@@ -100,45 +98,117 @@ fn display_certainty(object: &Object, certainty: GeometryCertainty) {
     );
 }
 
-/// Finite polygon-with-holes record accepted by profile import.
-/// No exact curve definition, root selection, chord-error metadata or receipt is stored here.
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RegionProfileJs {
-    /// Finite XY ring declared as material; native admission owns topology validation.
-    material: Vec<[f64; 2]>,
-    /// Finite XY rings declared as holes; ingress flattens these across profiles.
-    holes: Vec<Vec<[f64; 2]>>,
+/// JS declarations for the finite input and output records. The input also
+/// accepts non-array iterables. Runtime validation requires exactly two finite
+/// numbers per coordinate, including for dynamically typed clients.
+#[wasm_bindgen(typescript_custom_section)]
+const PROFILE_TYPES: &str = r#"
+/** One declared material ring and its hole rings in binary64 XY coordinates. */
+export interface RegionProfileInput {
+    material: Iterable<Iterable<number>>;
+    holes: Iterable<Iterable<Iterable<number>>>;
+}
+/** Projected rings. The receipt covers the native decisions before display. */
+export interface RegionProfilesResult {
+    profiles: { material: [number, number][]; holes: [number, number][][] }[];
+    certainty: GeometryCertaintyJs;
+    approximate512Consumed: boolean;
+}
+"#;
+
+/// Use the modeling exception category for malformed records and throwing
+/// host accessors. Avoid invoking a user-defined string conversion on errors.
+fn invalid_input(message: &str) -> JsValue {
+    geometry_exception(message, ValidationErrorKind::InvalidInput)
 }
 
-/// Promotes finite ring coordinates exactly in vertex/X/Y order, naming the invalid field.
-/// Does not itself close or validate a contour, remove duplicates or recover a sampled source.
-fn promote_ring(points: Vec<[f64; 2]>, label: &str) -> Result<Vec<[Real; 2]>, JsValue> {
-    points
-        .into_iter()
-        .enumerate()
-        .map(|(index, [x, y])| {
-            Ok([
-                real_from_js(x).ok_or_else(|| {
-                    geometry_exception(
-                        &format!("{label}[{index}] has invalid x"),
-                        ValidationErrorKind::InvalidInput,
-                    )
-                })?,
-                real_from_js(y).ok_or_else(|| {
-                    geometry_exception(
-                        &format!("{label}[{index}] has invalid y"),
-                        ValidationErrorKind::InvalidInput,
-                    )
-                })?,
-            ])
-        })
-        .collect()
+/// Require a JS iterable and convert lookup and iterator-construction failures
+/// to input errors. Individual iterator steps can still fail.
+fn iterable(value: &JsValue) -> Result<js_sys::IntoIter, JsValue> {
+    js_sys::try_iter(value)
+        .ok()
+        .flatten()
+        .ok_or_else(|| invalid_input("expected an iterable profile, ring or coordinate pair"))
 }
 
-/// Failure to encode an already projected native profile is an output failure.
-fn profile_encoding_error(error: serde_wasm_bindgen::Error) -> JsValue {
-    geometry_exception(&error.to_string(), ValidationErrorKind::Geometry)
+/// Append one JS sequence with local indices. Reserve an array's full table
+/// before reading any entry. Other iterables have no reliable length, so
+/// check growth as they yield. The caller discards all partial output on
+/// failure. Read lengths and indices through Reflect to catch throwing
+/// getters and reject a proxy's invalid length before integer conversion.
+fn append_rows<T>(
+    value: &JsValue,
+    rows: &mut Vec<T>,
+    mut row: impl FnMut(usize, JsValue) -> Result<T, JsValue>,
+) -> Result<(), JsValue> {
+    if Array::is_array(value) {
+        let length = Reflect::get(value, &"length".into())
+            .ok()
+            .and_then(|n| n.as_f64())
+            .ok_or_else(|| invalid_input("cannot read numeric array length"))?;
+        let count = geometry_count(length, "array length")?;
+        crate::solid::reserve_additional(rows, count).map_err(geometry_error)?;
+        for index in 0..count {
+            let item = Reflect::get_u32(value, index as u32)
+                .map_err(|_| invalid_input("cannot read array entry"))?;
+            rows.push(row(index, item)?);
+        }
+    } else {
+        for (index, item) in iterable(value)?.enumerate() {
+            let item = item.map_err(|_| invalid_input("cannot read sequence entry"))?;
+            crate::solid::reserve_additional(rows, 1).map_err(geometry_error)?;
+            rows.push(row(index, item)?);
+        }
+    }
+    Ok(())
+}
+
+/// Promote each XY pair exactly in traversal order. Reject extra ordinates
+/// instead of silently projecting a higher-dimensional point. A closing
+/// duplicate is handled by the native ring constructor.
+fn profile_ring(
+    decisions: &GeometryDecisions,
+    value: &JsValue,
+    profile: usize,
+    hole: Option<usize>,
+) -> Result<Contour2, JsValue> {
+    let mut points = Vec::new();
+    append_rows(value, &mut points, |index, pair| {
+        let invalid = |detail: &str| {
+            let ring = match hole {
+                None => "material".to_string(),
+                Some(i) => format!("holes[{i}]"),
+            };
+            invalid_input(&format!("profiles[{profile}].{ring}[{index}] {detail}"))
+        };
+        let mut coordinates = iterable(&pair)?;
+        let mut axis = |message| {
+            coordinates
+                .next()
+                .and_then(Result::ok)
+                .and_then(|v| v.as_f64())
+                .and_then(real_from_js)
+                .ok_or_else(|| invalid(message))
+        };
+        let point = [axis("has invalid x")?, axis("has invalid y")?];
+        if coordinates.next().is_some() {
+            return Err(invalid("must contain exactly two coordinates"));
+        }
+        Ok(point)
+    })?;
+    decisions
+        .exact_curve(|| Contour2::from_real_ring(&points))
+        .map_err(geometry_error)
+}
+
+/// Transfer one already projected XY ring to ordinary host arrays in vertex
+/// order. This adds no linear-memory copy of the ring or fidelity claim.
+fn exported_ring(points: &[[f64; 2]]) -> Array {
+    let ring = Array::new();
+    for &[x, y] in points {
+        ring.push(&Array::of2(&x.into(), &y.into()));
+    }
+    ring
 }
 
 /// Owned native filled region, including holes, disconnected components and canonical emptiness.
@@ -255,38 +325,39 @@ impl CurveRegionJs {
         curve::empty().into()
     }
 
-    /// Imports an array of `{material, holes}` finite XY-ring records as new polygonal geometry.
-    /// Coordinates are promoted exactly, then native contour validation runs before
-    /// the selected-policy region closure. Material/hole roles are flattened across
-    /// records; native admission validates and reconstructs their topology.
-    /// An empty list yields an empty region. Malformed records and nonfinite
-    /// coordinates throw `invalid_input`. Native failures keep their modeling
-    /// category. Records contain no evidence of a preceding analytic source.
+    /// Adopt finite XY rings as new polygonal geometry. Each vertex must
+    /// supply exactly two finite numbers. An optional repeated closing
+    /// vertex is removed. Other zero-length edges fail native validation.
+    ///
+    /// Read each material then its holes in input order. Native admission
+    /// uses the selected policy and reconstructs ownership across records.
+    /// Empty input succeeds. No prior analytic source or receipt is inferred.
+    ///
+    /// Malformed inputs throw `invalid_input`. Array tables are reserved
+    /// before reading their rows. Other iterables grow as consumed. Count
+    /// overflow throws `resource_exhausted`, refused storage throws
+    /// `resource_unavailable` and native failures retain their category.
+    /// This does not bound host allocation, iterator work or scalar storage.
     #[wasm_bindgen(js_name = fromRegionProfiles)]
     pub fn from_region_profiles(
-        value: JsValue,
+        #[wasm_bindgen(unchecked_param_type = "Iterable<RegionProfileInput>")] value: JsValue,
         approximate_512: bool,
     ) -> Result<CurveRegionResultJs, JsValue> {
-        let profiles: Vec<RegionProfileJs> = from_value(value).map_err(|error| {
-            geometry_exception(&error.to_string(), ValidationErrorKind::InvalidInput)
-        })?;
-        let mut materials = Vec::with_capacity(profiles.len());
-        let mut holes = Vec::new();
-        for (profile_index, profile) in profiles.into_iter().enumerate() {
-            let material = promote_ring(
-                profile.material,
-                &format!("profiles[{profile_index}].material"),
-            )?;
-            materials.push(Contour2::from_real_ring(&material).map_err(geometry_error)?);
-            for (hole_index, hole) in profile.holes.into_iter().enumerate() {
-                let hole = promote_ring(
-                    hole,
-                    &format!("profiles[{profile_index}].holes[{hole_index}]"),
-                )?;
-                holes.push(Contour2::from_real_ring(&hole).map_err(geometry_error)?);
-            }
-        }
         let decisions = GeometryDecisions::new(geometry_context(approximate_512));
+        let mut materials = Vec::new();
+        let mut holes = Vec::new();
+        append_rows(&value, &mut materials, |index, profile| {
+            let field = |name: &str| {
+                Reflect::get(&profile, &name.into()).map_err(|_| {
+                    invalid_input(&format!("cannot read profiles[{index}].{name}"))
+                })
+            };
+            let material = profile_ring(&decisions, &field("material")?, index, None)?;
+            append_rows(&field("holes")?, &mut holes, |hole, ring| {
+                profile_ring(&decisions, &ring, index, Some(hole))
+            })?;
+            Ok(material)
+        })?;
         let region = decisions
             .exact_curve(|| CurveRegion2::try_from_native_contours(materials, holes))
             .map_err(geometry_error)?;
@@ -294,35 +365,29 @@ impl CurveRegionJs {
     }
 
     /// Returns `{profiles, certainty, approximate512Consumed}` with finite XY rings and native ownership.
-    /// Uses [`curve::try_finite_profiles`]'s `1e-3` chord-error request and projects
+    /// Uses [`curve::finite_profiles`]'s `1e-3` chord-error request and projects
     /// every coordinate, including exact line vertices. Record conversion omits
     /// chord-error metadata and source history; the receipt covers native decisions,
     /// not post-projection topology/fidelity. Empty geometry yields no profiles.
-    /// Native failures keep their modeling category. Record encoding failures
-    /// throw `geometry_failure`. Each record owns its material and hole fields.
-    #[wasm_bindgen(js_name = toRegionProfiles)]
+    /// Native failures keep their modeling category. Each record owns its
+    /// material and hole arrays. Host allocation has no native budget.
+    #[wasm_bindgen(js_name = toRegionProfiles, unchecked_return_type = "RegionProfilesResult")]
     pub fn to_region_profiles(&self, approximate_512: bool) -> Result<JsValue, JsValue> {
-        let outcome =
-            curve::try_finite_profiles(&self.inner, geometry_context(approximate_512))
-                .map_err(geometry_error)?;
+        let outcome = curve::finite_profiles(&self.inner, geometry_context(approximate_512))
+            .map_err(geometry_error)?;
         let profiles = Array::new();
         for profile in outcome.value {
             let record = Object::new();
-            let holes = profile
-                .holes()
-                .iter()
-                .map(|hole| hole.points())
-                .collect::<Vec<_>>();
+            let holes = Array::new();
+            for hole in profile.holes() {
+                holes.push(&exported_ring(hole.points()));
+            }
             property(
                 &record,
                 "material",
-                &to_value(profile.material().points()).map_err(profile_encoding_error)?,
+                &exported_ring(profile.material().points()),
             );
-            property(
-                &record,
-                "holes",
-                &to_value(&holes).map_err(profile_encoding_error)?,
-            );
+            property(&record, "holes", &holes);
             profiles.push(&record);
         }
         let result = Object::new();
@@ -547,19 +612,31 @@ impl CurveRegionJs {
         .map_err(geometry_error)
     }
 
-    /// Consumes the supplied point handles and sweeps along their native 3D positions.
-    /// Uses [`curve::try_sweep`]'s minimal-rotation frames, adjacent-point coalescing,
-    /// closed-loop seam and fixed triangle bands. Revisited points/reversals fail;
-    /// parameters are checked even for empty profiles. Retains certainty and mesh
-    /// history, without a total work bound or proof of an embedded analytic sweep.
-    /// Native frame and mesh reservation failures throw `resource_unavailable`.
+    /// Sweep along exact 3D point handles using [`curve::sweep`]. The frames
+    /// use minimal rotation and adjacent duplicates coalesce. Revisited
+    /// points and reversals fail even when the region is empty. The receipt
+    /// and mesh history give no guarantee of an embedded analytic sweep.
+    ///
+    /// Reserve the path before taking ownership. Overflow or refusal leaves
+    /// all handles with the caller. Then consume entries in order. A bad or
+    /// already consumed handle throws `invalid_input` after consuming only the
+    /// valid prefix. Native sweep failures consume the entire input path.
+    /// Checked storage refusal throws `resource_unavailable`.
     pub fn sweep(
         &self,
-        path: Vec<Point3Js>,
+        #[wasm_bindgen(unchecked_param_type = "Point3Js[]")] path: JsValue,
         approximate_512: bool,
     ) -> Result<GeometryMeshResultJs, JsValue> {
-        let path = path.into_iter().map(|point| point.inner).collect::<Vec<_>>();
-        curve::try_sweep(&self.inner, &path, geometry_context(approximate_512))
+        if !Array::is_array(&path) {
+            return Err(invalid_input("expected a sweep path array"));
+        }
+        let mut points = Vec::new();
+        append_rows(&path, &mut points, |index, handle| {
+            Point3Js::try_from_js_value(handle)
+                .map(|point| point.inner)
+                .map_err(|_| invalid_input(&format!("path[{index}] must be a live Point3Js")))
+        })?;
+        curve::sweep(&self.inner, &points, geometry_context(approximate_512))
             .map(Into::into)
             .map_err(geometry_error)
     }

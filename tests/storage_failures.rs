@@ -1603,7 +1603,7 @@ fn sweep_storage_refusals_preserve_count_and_retry() {
         .map(|z| Point3::new(Real::zero(), Real::zero(), Real::from(z)))
         .collect::<Vec<_>>();
     for policy in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
-        let run = || curve::try_sweep(&square, &path, policy);
+        let run = || curve::sweep(&square, &path, policy);
         for (layout, skip, elements) in [
             (Layout::array::<Point3>(7), 0, 7),
             (Layout::array::<Vector3>(6), 0, 6),

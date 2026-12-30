@@ -92,7 +92,7 @@ fn right_angle_sweep_rejects_a_collinear_wall_without_panicking() {
         .and_then(csgrs::GeometryOutcome::require_certified)
         .unwrap();
     for context in CONTEXTS {
-        let error = curve::try_sweep(&rectangle, &path, context).unwrap_err();
+        let error = curve::sweep(&rectangle, &path, context).unwrap_err();
         assert!(matches!(error, ValidationError::Geometry(_)), "{error:?}");
     }
 }
@@ -229,7 +229,7 @@ fn strict_sweep_completes_the_sampled_helix_of_the_extrude_example() {
         .expect("valid profile fixture");
     let start = Instant::now();
     let outcome =
-        curve::try_sweep(&profile, &path, GeometryContext::STRICT).expect("strict sweep");
+        curve::sweep(&profile, &path, GeometryContext::STRICT).expect("strict sweep");
     eprintln!("strict 40-slice helix sweep: {:?}", start.elapsed());
     assert_eq!(outcome.certainty, GeometryCertainty::Certified);
     let mesh = outcome.into_value();
@@ -333,7 +333,7 @@ fn closed_sweep_connects_the_last_frame_to_the_original_first_frame() {
 
     for context in CONTEXTS {
         let region = irregular_profile();
-        let sweep = || curve::try_sweep(&region, &path, context).unwrap();
+        let sweep = || curve::sweep(&region, &path, context).unwrap();
         #[cfg(feature = "dispatch-trace")]
         let outcome = {
             use hyperreal::dispatch_trace as trace;
@@ -407,8 +407,7 @@ fn rational_frame_transport_reuses_unit_directions_under_both_policies() {
     let [strict, approximate] = CONTEXTS.map(|context| {
         let region = irregular_profile();
         trace::reset();
-        let result =
-            trace::with_recording(|| curve::try_sweep(&region, &path, context)).unwrap();
+        let result = trace::with_recording(|| curve::sweep(&region, &path, context)).unwrap();
         let counts = trace::take_trace();
         assert_eq!(result.certainty, GeometryCertainty::Certified);
         assert_eq!(
@@ -465,7 +464,7 @@ fn rational_rotation_minimizing_frames_are_exact_and_compose_with_a_cube() {
         unit(2, -10, 11, 15),
     ];
     let start = Instant::now();
-    let outcome = curve::try_sweep(&irregular_profile(), &path, GeometryContext::STRICT)
+    let outcome = curve::sweep(&irregular_profile(), &path, GeometryContext::STRICT)
         .expect("strict sweep");
     let sweep_time = start.elapsed();
     assert_eq!(outcome.certainty, GeometryCertainty::Certified);
@@ -563,7 +562,7 @@ fn undecided_path_reversal_is_reported_as_undecided() {
         point(0, 0, 1),
         Point3::new(zero, Real::zero(), int(-1)),
     ];
-    let error = curve::try_sweep(&irregular_profile(), &path, GeometryContext::STRICT)
+    let error = curve::sweep(&irregular_profile(), &path, GeometryContext::STRICT)
         .expect_err("strict refinement cannot decide the reversal");
     assert_eq!(
         error,
@@ -575,7 +574,7 @@ fn undecided_path_reversal_is_reported_as_undecided() {
     assert_eq!(error.kind(), ValidationErrorKind::Undecided);
     // The approximate terminal decides the zero, so the path reverses.
     assert_eq!(
-        curve::try_sweep(&irregular_profile(), &path, GeometryContext::APPROXIMATE_512),
+        curve::sweep(&irregular_profile(), &path, GeometryContext::APPROXIMATE_512),
         Err(ValidationError::InvalidArguments)
     );
 }
@@ -589,8 +588,7 @@ fn initial_tangent_orientation_is_decided_under_the_policy() {
     // An initial chord along -z receives the half turn about y.
     let path = [point(0, 0, 0), point(0, 0, -10), point(10, 0, -20)];
     for context in CONTEXTS {
-        let outcome =
-            curve::try_sweep(&irregular_profile(), &path, context).expect("valid sweep");
+        let outcome = curve::sweep(&irregular_profile(), &path, context).expect("valid sweep");
         assert_eq!(outcome.certainty, GeometryCertainty::Certified);
         let mesh = outcome.into_value();
         assert_certified_closed_solid(&mesh, "-z sweep");
@@ -613,15 +611,14 @@ fn initial_tangent_orientation_is_decided_under_the_policy() {
         point(10, 0, -20),
     ];
     assert_eq!(
-        curve::try_sweep(&irregular_profile(), &path, GeometryContext::STRICT),
+        curve::sweep(&irregular_profile(), &path, GeometryContext::STRICT),
         Err(ValidationError::PredicateUndecided {
             predicate: "sweep initial tangent orientation",
             policy: PredicatePolicy::STRICT,
         })
     );
-    let outcome =
-        curve::try_sweep(&irregular_profile(), &path, GeometryContext::APPROXIMATE_512)
-            .expect("the approximate terminal decides the axis");
+    let outcome = curve::sweep(&irregular_profile(), &path, GeometryContext::APPROXIMATE_512)
+        .expect("the approximate terminal decides the axis");
     assert_eq!(outcome.certainty, GeometryCertainty::Approximate512Consumed);
     assert!(outcome.value.has_paired_indexed_edges().unwrap());
 }
@@ -657,8 +654,7 @@ fn invalid_sweep_paths_remain_invalid_arguments() {
     for path in invalid_paths {
         for context in CONTEXTS {
             for region in [irregular_profile(), curve::empty()] {
-                let error =
-                    curve::try_sweep(&region, &path, context).expect_err("invalid path");
+                let error = curve::sweep(&region, &path, context).expect_err("invalid path");
                 assert_eq!(error, ValidationError::InvalidArguments, "{path:?}");
                 assert_eq!(error.kind(), ValidationErrorKind::InvalidInput);
             }

@@ -2409,7 +2409,7 @@ fn try_triangulate_with(
 
 /// Chord-error request used to sample nonlinear interiors for modeling.
 ///
-/// [`try_triangulate`], [`try_extrude`], [`try_extrude_vector`], [`try_sweep`],
+/// [`try_triangulate`], [`try_extrude`], [`try_extrude_vector`], [`sweep`],
 /// [`extrude_twisted`] and [`revolve`] consume an exact line profile's own
 /// coordinates, even beside curved components or holes. Curved boundaries use
 /// [`hypercurve::CurveRegionProfile2::sample_to_linear_contours`], retaining
@@ -2418,7 +2418,7 @@ fn try_triangulate_with(
 /// evidence. Endpoints without native scalar coordinates may also cross the
 /// finite boundary. This value is a request in model-coordinate units, not a
 /// certified topology or source-fidelity error bound.
-/// [`try_finite_profiles`] remains the explicit all-coordinate `f64` export.
+/// [`finite_profiles`] remains the explicit all-coordinate `f64` export.
 pub const SAMPLED_PROFILE_CHORD_ERROR: f64 = 1.0e-3;
 
 /// Chooses exact or sampled line contours independently for each classified material profile.
@@ -2470,12 +2470,12 @@ fn try_modeling_profiles_with(
 /// The outcome carries local predicate certainty. The finite profiles carry their
 /// rings and requested chord error, not a mesh construction-history receipt or a
 /// certificate of exact source fidelity.
-pub fn try_finite_profiles(
+pub fn finite_profiles(
     input: &CurveRegion2,
     context: GeometryContext,
 ) -> Result<GeometryOutcome<Vec<FiniteRegionProfile2>>, ValidationError> {
     let decisions = GeometryDecisions::new(context);
-    let profiles = try_finite_profiles_with(input, &decisions)?;
+    let profiles = finite_profiles_with(input, &decisions)?;
     Ok(decisions.finish(profiles))
 }
 
@@ -2485,7 +2485,7 @@ pub fn try_finite_profiles(
 /// finite adapter at [`SAMPLED_PROFILE_CHORD_ERROR`]. The public finite-profile
 /// wrapper publishes a generic outcome, so it does not attach that accumulator
 /// as mesh history. The returned primitive coordinates remain an export product.
-fn try_finite_profiles_with(
+fn finite_profiles_with(
     input: &CurveRegion2,
     decisions: &GeometryDecisions,
 ) -> Result<Vec<FiniteRegionProfile2>, ValidationError> {
@@ -3595,7 +3595,7 @@ fn sweep_initial_frame(
 /// under the selected policy. A proved degenerate wall returns
 /// [`ValidationError::Geometry`]. Vertex links, self-intersection, unit winding
 /// and embedding remain unchecked.
-pub fn try_sweep(
+pub fn sweep(
     region: &CurveRegion2,
     path: &[Point3],
     context: GeometryContext,
@@ -4377,7 +4377,7 @@ mod tests {
             let empty = square(zero.clone(), context).unwrap();
             assert!(empty.value.is_empty());
             assert_eq!(empty.certainty, crate::GeometryCertainty::Certified);
-            let swept = try_sweep(&profile, &path, context).unwrap();
+            let swept = sweep(&profile, &path, context).unwrap();
             assert_eq!(swept.certainty, crate::GeometryCertainty::Certified);
             assert_exact_solid_boundary(&swept.value, "certified duplicate sweep point");
             let six_volume =
@@ -4464,7 +4464,7 @@ mod tests {
             GeometryContext::APPROXIMATE_512,
             GeometryContext::STRICT,
         ] {
-            let profiles = try_finite_profiles(&region, context);
+            let profiles = finite_profiles(&region, context);
             if context == GeometryContext::STRICT {
                 let error = profiles.unwrap_err();
                 assert_eq!(error.kind(), crate::errors::ValidationErrorKind::Undecided);
@@ -4547,7 +4547,7 @@ mod tests {
             Point3::new(Real::zero(), Real::zero(), Real::one()),
             Point3::new(Real::zero(), Real::zero(), Real::from(2_u8)),
         ];
-        let swept = try_sweep(&square, &path, GeometryContext::STRICT)
+        let swept = sweep(&square, &path, GeometryContext::STRICT)
             .expect("valid sweep")
             .into_value();
         assert!(swept.has_paired_indexed_edges().unwrap(), "sweep");
@@ -4602,7 +4602,7 @@ mod tests {
             b,
         ];
 
-        assert!(try_sweep(&square, &path, GeometryContext::STRICT).is_err());
+        assert!(sweep(&square, &path, GeometryContext::STRICT).is_err());
     }
 
     /// Degenerate extrusion/sweep/revolution/twist parameters must not publish solids.
@@ -4622,7 +4622,7 @@ mod tests {
             )
             .is_err()
         );
-        assert!(try_sweep(&square, &[Point3::origin()], GeometryContext::STRICT).is_err());
+        assert!(sweep(&square, &[Point3::origin()], GeometryContext::STRICT).is_err());
         assert!(revolve(&square, Real::from(360_u16), 2, GeometryContext::STRICT).is_err());
         assert!(
             revolve(
@@ -4660,8 +4660,8 @@ mod tests {
             Point3::new(Real::zero(), Real::zero(), Real::one()),
         ];
 
-        assert!(try_sweep(&square, &path, GeometryContext::STRICT).is_err());
-        let outcome = try_sweep(&square, &path, GeometryContext::APPROXIMATE_512)
+        assert!(sweep(&square, &path, GeometryContext::STRICT).is_err());
+        let outcome = sweep(&square, &path, GeometryContext::APPROXIMATE_512)
             .expect("approximate-512 should deduplicate the symbolic zero point");
         assert_eq!(
             outcome.certainty,
@@ -5342,7 +5342,7 @@ mod tests {
                 .expect("the symbolic crescent now has a strict scalar proof");
             assert_eq!(crescent.certainty, crate::GeometryCertainty::Certified);
             assert!(!crescent.value.is_empty());
-            let profiles = try_finite_profiles(&crescent.value, GeometryContext::STRICT)
+            let profiles = finite_profiles(&crescent.value, GeometryContext::STRICT)
                 .expect("the certified crescent retains projectable boundary topology");
             assert_eq!(profiles.certainty, crate::GeometryCertainty::Certified);
             assert!(!profiles.value.is_empty());
@@ -5537,7 +5537,7 @@ mod tests {
         for (index, shape) in shapes.into_iter().enumerate() {
             assert!(!shape.is_empty(), "planar catalog entry {index}");
             assert!(
-                !try_finite_profiles(&shape, GeometryContext::APPROXIMATE_512)
+                !finite_profiles(&shape, GeometryContext::APPROXIMATE_512)
                     .unwrap_or_else(|error| {
                         panic!("finite catalog profile {index} failed: {error}")
                     })

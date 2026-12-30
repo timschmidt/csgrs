@@ -463,7 +463,7 @@ fn main() {
             )
             .expect("twisted extrusion")
             .into_value();
-            let sweep = curve::try_sweep(
+            let sweep = curve::sweep(
                 &curve::circle(Real::one(), 24, GeometryContext::STRICT)
                     .and_then(csgrs::GeometryOutcome::require_certified)
                     .expect("valid planar fixture"),
@@ -474,8 +474,8 @@ fn main() {
                 ],
                 GeometryContext::STRICT,
             )
-            .expect("sweep")
-            .into_value();
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("sweep");
             let loft = solid::loft(&[square_loop(0, 2), square_loop(8, 4)]).expect("loft");
             let triangles = [&extrusion, &revolution, &twist, &sweep, &loft]
                 .into_iter()

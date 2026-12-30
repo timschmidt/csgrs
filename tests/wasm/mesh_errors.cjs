@@ -157,6 +157,72 @@ test("malformed profiles and nonfinite sweep inputs throw categorized errors", (
     }
   } finally { empty.free(); }
 });
+test("profile and sweep array lengths are checked before reading entries", () => {
+  const region = new CurveRegionJs();
+  try {
+    for (const policy of [false, true]) {
+      for (const length of [undefined, "0", -1, 0.5, 2 ** 32, Infinity, NaN]) {
+        let reads = 0;
+        const bad = new Proxy([], {
+          get(target, key) {
+            if (key === "length") {
+              if (length === undefined) throw new Error("unreadable");
+              return length;
+            }
+            reads++;
+            return Reflect.get(target, key);
+          },
+        });
+        invalid(capture(() => CurveRegionJs.fromRegionProfiles(bad, policy)));
+        invalid(capture(() => region.sweep(bad, policy)));
+        assert.equal(reads, 0);
+      }
+    }
+  } finally { region.free(); }
+});
+
+test("profile ingress rejects excess ordinates and failed reads without a partial region", () => {
+  const triangle = [[0, 0], [2, 0], [0, 2]];
+  const good = { material: triangle, holes: [] };
+  for (const policy of [false, true]) {
+    for (const material of [
+      [[0, 0, 9], [2, 0], [0, 2]],
+      [[0, 0], new Float64Array([2, 0, 7]), [0, 2]],
+      [[0, 0], [2], [0, 2]],
+      [[0, 0], ["2", 0], [0, 2]],
+      [[0, 0], [2, 0], [2, 0], [0, 2]],
+      { *[Symbol.iterator]() { yield [0, 0]; throw new Error("unfinished ring"); } },
+    ]) {
+      invalid(capture(() => CurveRegionJs.fromRegionProfiles([good, {material, holes: []}], policy)));
+    }
+    const bad = { get material() { throw new Error("blocked field"); }, holes: [] };
+    invalid(capture(() => CurveRegionJs.fromRegionProfiles([bad], policy)));
+    const retry = CurveRegionJs.fromRegionProfiles([good], policy);
+    assert.equal(retry.certainty, GeometryCertaintyJs.Certified);
+    retry.free();
+  }
+});
+
+test("malformed sweep transfers only the valid prefix and a repeated handle fails", () => {
+  const empty = new CurveRegionJs();
+  try {
+    for (const policy of [false, true]) {
+      const first = new Point3Js(0, 0, 0);
+      const last = new Point3Js(0, 0, 1);
+      const bad = capture(() => empty.sweep([first, {}, last], policy));
+      invalid(bad);
+      assert.match(bad.message, /path\[1\]/);
+      assert.equal(last.z, 1);
+      invalid(capture(() => empty.sweep([first, last], policy)));
+      assert.equal(last.z, 1);
+      invalid(capture(() => empty.sweep([last, last], policy)));
+      const retry = empty.sweep([new Point3Js(0,0,0), new Point3Js(0,0,1)], policy);
+      assert.equal(retry.certainty, GeometryCertaintyJs.Certified);
+      retry.free();
+    }
+  } finally { empty.free(); }
+});
+
 /** Construct an admitted raw buffer containing one open or collinear triangle for downstream rejection. */
 function malformed(degenerate = false) {
   return MeshJs.fromArrays(Float64Array.from(degenerate

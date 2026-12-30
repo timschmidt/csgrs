@@ -14,6 +14,20 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Checked profile and sweep import (30 December 2026)
+
+Keep the [profile and sweep changes](rustdoc-audit.md#profile-storage-and-sweep-handles-30-december-2026).
+With the same wasm profile and wasm-bindgen 0.2.126 Node target,
+replacing the serde profile adapter and automatic handle conversion
+with checked imports reduced the linked module from 14,554,370 to
+14,537,796 bytes and JS from 117,044 to 114,093 bytes relative to
+`1bceba6d0`. The main declarations grew by 935 bytes for typed records
+and documentation. Under a 64 MiB linear memory ceiling, the large ring
+and sweep probes now report refused allocation and allow retry. This
+comparison covers the combined change. It establishes no throughput
+or peak memory advantage. Recheck storage and linked size when extending
+the same handling to display buffers.
+
 ### Raster trace receipts and checked workspaces (30 December 2026)
 
 Keep the [raster import changes](rustdoc-audit.md#raster-tracing-and-cell-ownership-30-december-2026).

@@ -6,7 +6,7 @@ const path = require("node:path");
 // Never submit a large operation unless the engine enforces the 64 MiB cap.
 const memory = new WebAssembly.Memory({ initial: 1 });
 assert.throws(() => memory.grow(1024), RangeError);
-const { CurveRegionJs, GeometryCertaintyJs } = require(path.resolve(process.argv[2]));
+const { CurveRegionJs, GeometryCertaintyJs, Point3Js } = require(path.resolve(process.argv[2]));
 // The pairs of native scalars fit wasm32's addressable Vec size, but the
 // table alone exceeds this process's limit on WebAssembly linear memory.
 const samples = 2 ** 22;
@@ -22,6 +22,50 @@ assert.equal(shifted.certainty, GeometryCertaintyJs.Certified);
 const offAxis = shifted.intoRegion();
 polygon.free();
 try {
+  // A material with 2^22 pairs, a profile table, a hole table or a sweep
+  // path needs more than 64 MiB in WASM. Reserve before fetching any row.
+  // Capacity errors must precede indexed reads even on sparse arrays.
+  for (const policy of [false, true]) {
+    const ring = [[0, 0], [1, 0], [1, 1], [0, 1]];
+    const start = new Point3Js(0, 0, 0);
+    const end = new Point3Js(0, 0, 2);
+    for (const [length, code] of [[samples, "resource_unavailable"], [0xffffffff, "resource_exhausted"]]) {
+      let reads = 0;
+      const sparse = new Array(length);
+      Object.defineProperty(sparse, "0", { get() { reads++; return start; } });
+      for (const attempt of [
+        () => CurveRegionJs.fromRegionProfiles(sparse, policy),
+        () => CurveRegionJs.fromRegionProfiles([{ material: sparse, holes: [] }], policy),
+        () => CurveRegionJs.fromRegionProfiles([{ material: ring, holes: sparse }], policy),
+        () => CurveRegionJs.fromRegionProfiles([{ material: ring, holes: [sparse] }], policy),
+        () => square.sweep(sparse, policy)
+      ]) {
+        assert.throws(attempt, error =>
+          error instanceof Error && error.name === "GeometryError" && error.code === code);
+        assert.equal(reads, 0);
+        assert.equal(start.z, 0);
+      }
+    }
+    // Preserve the original dense refusal probes as well as sparse preflight.
+    assert.throws(() => CurveRegionJs.fromRegionProfiles(
+      [{material: new Array(2 ** 20).fill([1, 2]), holes: []}], policy),
+      error => error.name === "GeometryError" && error.code === "resource_unavailable");
+    assert.throws(() => square.sweep(new Array(samples).fill(start), policy),
+      error => error.name === "GeometryError" && error.code === "resource_unavailable");
+    assert.equal(start.z, 0);
+    const result = CurveRegionJs.fromRegionProfiles([{ material: ring, holes: [] }], policy);
+    assert.equal(result.certainty, GeometryCertaintyJs.Certified);
+    const region = result.intoRegion();
+    try {
+      const swept = region.sweep([start, end], policy);
+      assert.equal(swept.certainty, GeometryCertaintyJs.Certified);
+      const mesh = swept.intoMesh();
+      try {
+        assert.equal(mesh.vertexCount(), 8);
+        assert.equal(mesh.triangleCount(), 12);
+      } finally { mesh.free(); }
+    } finally { region.free(); }
+  }
   for (const approximate of [false, true]) {
     // The five-scalar table has one row for each end of the first
     // interval, then one more for each remaining interval.
@@ -106,4 +150,4 @@ try {
   square.free();
   empty.free();
 }
-console.log("WASM twist, angular table and revolution wall refusal and recovery passed");
+console.log("WASM profile, sweep, twist, angular table and revolution wall refusal and recovery passed");

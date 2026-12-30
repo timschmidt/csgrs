@@ -523,15 +523,15 @@ fn render_readme_meshes() {
     );
     render_mesh(
         "sweep",
-        &curve::try_sweep(
+        &curve::sweep(
             &curve::square(0.4, GeometryContext::STRICT)
                 .and_then(csgrs::GeometryOutcome::require_certified)
                 .expect("valid planar fixture"),
             &[p3(0.0, 0.0, -0.8), p3(0.0, 0.0, 1.1)],
             GeometryContext::STRICT,
         )
-        .expect("sweep")
-        .into_value(),
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .expect("sweep"),
     );
     render_mesh("loft", &solid::loft(&readme_loft_sections()).expect("loft"));
 

@@ -309,7 +309,7 @@ claims; none alone proves universal exactness or a total resource bound.
   arrangement's retained facts, but the next Boolean decides the coplanarity
   of its adjacent triangles itself, so these chains also reach the minimal
   12 + 20k triangles.
-- **Tracked elsewhere.** `try_sweep` is not exercised here;
+- **Tracked elsewhere.** `sweep` is not exercised here;
   `tests/sweep_frames.rs` composes rational sweeps with strict Booleans.
 
 ## Changes made for this record
