@@ -18,9 +18,13 @@
 //! grow with the degree, the scalar expressions and coefficient sizes. Partial
 //! fractions build a dense system, and some exponents must fit i32. Checking
 //! an enclosing work refusal does not bound the cost of every integral.
+//! Cache tables, products, division rows, shifts, basis lists and augmented systems
+//! use checked reservations. Scalar storage and the solver’s
+//! polynomial powers can still allocate infallibly.
 
 use std::borrow::Borrow;
 
+use crate::bezier_algebraic_image::quotient;
 use crate::bezier_metric::prefix_controls_at;
 use crate::policy::{
     classify_result_with_work, curve_result_with_work, optional_predicate, optional_specialization,
@@ -28,7 +32,7 @@ use crate::policy::{
 };
 use crate::rational_bezier_general::exact_binomial;
 use hyperreal::Real;
-use hypersolve::bivariate_arithmetic::{polynomial_multiply, polynomial_power};
+use hypersolve::bivariate_arithmetic::{polynomial_power, polynomial_product_difference};
 use hypersolve::exact_factor::{checked_binomial, exact_rational_polynomial_root};
 
 use crate::classify::{compare_reals, in_closed_unit_interval, is_zero};
@@ -37,117 +41,11 @@ use crate::{
     RationalBezier2, RationalQuadraticBezier2, UncertaintyReason,
 };
 
-/// Reuse unit-interval integrals when several boundary contributions have
-/// the same quadratic denominator. Keys compare the three coefficients in
-/// ascending power order. The caller supplies a consistent discriminant and
-/// predicate context throughout the cache's lifetime.
-#[derive(Default)]
-pub(crate) struct RationalQuadraticAreaIntegralCache {
-    /// One successfully reduced integral of `1/Q` per stored denominator.
-    inverse_quadratic_integrals: Vec<([Real; 3], Real)>,
-    /// For each requested denominator, slot `k − 1` holds the integral of
-    /// `1/Q^k`. The first slot reuses the base integral.
-    inverse_quadratic_power_integrals: Vec<([Real; 3], Vec<Real>)>,
-}
-
-impl RationalQuadraticAreaIntegralCache {
-    /// Look up or integrate the reciprocal of `Q(t) = c + bt + at²` on
-    /// `[0,1]`. The caller excludes poles and supplies `delta = 4ac − b²`.
-    /// An unavailable reduction returns `None` without adding an entry.
-    fn inverse_quadratic_integral(
-        &mut self,
-        denominator: &[Real; 3],
-        delta: &Real,
-        policy: &CurveContext,
-    ) -> CurveResult<Option<Real>> {
-        if let Some((_, integral)) = self
-            .inverse_quadratic_integrals
-            .iter()
-            .find(|(cached_denominator, _)| cached_denominator == denominator)
-        {
-            return Ok(Some(integral.clone()));
-        }
-        let Some(integral) =
-            integrate_inverse_quadratic(&denominator[2], &denominator[1], delta, policy)?
-        else {
-            return Ok(None);
-        };
-        self.inverse_quadratic_integrals
-            .push((denominator.clone(), integral.clone()));
-        Ok(Some(integral))
-    }
-
-    /// Extend the sequence for an irreducible quadratic with `delta = 4ac − b² > 0`
-    /// through the requested positive power. Each step uses the preceding integral
-    /// and the two endpoint values. Zero power or an unrepresentable exponent is
-    /// invalid. An unavailable base integral yields `None` and arithmetic errors
-    /// propagate without appending the failed step.
-    fn inverse_quadratic_power_integral(
-        &mut self,
-        denominator: &[Real; 3],
-        delta: &Real,
-        power: usize,
-        policy: &CurveContext,
-    ) -> CurveResult<Option<Real>> {
-        if power == 0 {
-            return Err(CurveError::InvalidBezierPolynomial);
-        }
-        let index = if let Some(index) = self
-            .inverse_quadratic_power_integrals
-            .iter()
-            .position(|(cached_denominator, _)| cached_denominator == denominator)
-        {
-            index
-        } else {
-            let Some(first) = self.inverse_quadratic_integral(denominator, delta, policy)? else {
-                return Ok(None);
-            };
-            self.inverse_quadratic_power_integrals
-                .push((denominator.clone(), vec![first]));
-            self.inverse_quadratic_power_integrals.len() - 1
-        };
-        let (_, integrals) = &mut self.inverse_quadratic_power_integrals[index];
-        while integrals.len() < power {
-            let current_power = integrals.len() + 1;
-            let previous = integrals[current_power - 2].clone();
-            let exponent = 1_i32
-                .checked_sub(
-                    i32::try_from(current_power)
-                        .map_err(|_| CurveError::InvalidBezierPolynomial)?,
-                )
-                .ok_or(CurveError::InvalidBezierPolynomial)?;
-            let q0 = denominator[0].clone();
-            let q1 = &denominator[0] + &denominator[1] + &denominator[2];
-            let endpoint = ((Real::from(2_i8) * &denominator[2] + &denominator[1])
-                * integer_power(&q1, exponent)?
-                - &denominator[1] * integer_power(&q0, exponent)?)
-                / &(Real::from(
-                    i32::try_from(current_power - 1)
-                        .map_err(|_| CurveError::InvalidBezierPolynomial)?,
-                ) * delta);
-            let recurrence = (Real::from(2_i8)
-                * &denominator[2]
-                * Real::from(
-                    i32::try_from(2 * current_power - 3)
-                        .map_err(|_| CurveError::InvalidBezierPolynomial)?,
-                )
-                * previous)
-                / &(Real::from(
-                    i32::try_from(current_power - 1)
-                        .map_err(|_| CurveError::InvalidBezierPolynomial)?,
-                ) * delta);
-            integrals.push(endpoint? + recurrence?);
-        }
-        Ok(Some(integrals[power - 1].clone()))
-    }
-
-    /// Count stored base integrals. Reusing a denominator or extending its power
-    /// sequence leaves this count unchanged.
-    #[cfg(test)]
-    pub(crate) fn retained_integral_count(&self) -> usize {
-        self.inverse_quadratic_integrals.len()
-    }
-}
+mod cache;
+pub(crate) use cache::RationalQuadraticAreaIntegralCache;
+mod system;
+use crate::storage::{self, require_slots};
+use system::solve_exact_linear_system;
 
 /// Three oriented boundary integrals from Green’s theorem.
 ///
@@ -170,7 +68,7 @@ pub struct BezierAreaMoments2 {
 }
 
 impl BezierAreaMoments2 {
-    /// Returns a zero contribution.
+    /// Return the additive identity for all three oriented integrals.
     pub fn zero() -> Self {
         Self {
             signed_area: Real::zero(),
@@ -193,12 +91,12 @@ impl BezierAreaMoments2 {
         &self.signed_area
     }
 
-    /// Returns the exact `integral integral x dA` boundary contribution.
+    /// Borrow this arc’s `∫x² dy/2`. Summing a positive boundary gives `∫∫x dA`.
     pub fn x_moment(&self) -> &Real {
         &self.x_moment
     }
 
-    /// Returns the exact `integral integral y dA` boundary contribution.
+    /// Borrow this arc’s `−∫y² dx/2`. Summing a positive boundary gives `∫∫y dA`.
     pub fn y_moment(&self) -> &Real {
         &self.y_moment
     }
@@ -389,7 +287,8 @@ impl RationalQuadraticBezier2 {
     /// Cancel equal weights with a nonzero witness. For other conics require a common
     /// nonzero weight sign and reduce the first moments over `W⁴` to endpoint expressions
     /// and a reciprocal integral. A missing proof or primitive yields `Ok(None)` for the
-    /// whole triple.
+    /// whole triple. A refused moment table or coefficient system propagates
+    /// a storage error without publishing any partial integrals.
     pub fn area_moments_contribution(&self) -> CurveResult<Option<BezierAreaMoments2>> {
         curve_result_with_work(|| {
             let weights = self.weights();
@@ -423,16 +322,18 @@ impl RationalQuadraticBezier2 {
             let dnx = derivative_coefficients(&nx)?;
             let dny = derivative_coefficients(&ny)?;
             let dw = derivative_coefficients(&w)?;
-            let dx_numerator = polynomial_difference(
-                &polynomial_multiply(&dnx, &w),
-                &polynomial_multiply(&nx, &dw),
-            );
-            let dy_numerator = polynomial_difference(
-                &polynomial_multiply(&dny, &w),
-                &polynomial_multiply(&ny, &dw),
-            );
-            let x_numerator = polynomial_multiply(&polynomial_multiply(&nx, &nx), &dy_numerator);
-            let y_numerator = polynomial_multiply(&polynomial_multiply(&ny, &ny), &dx_numerator);
+            let dx_numerator = polynomial_product_difference(&dnx, &w, &nx, &dw)
+                .ok_or(CurveError::StorageUnavailable)?;
+            let dy_numerator = polynomial_product_difference(&dny, &w, &ny, &dw)
+                .ok_or(CurveError::StorageUnavailable)?;
+            let x_numerator = require_slots(quotient::product(
+                &require_slots(quotient::product(&nx, &nx))?,
+                &dy_numerator,
+            ))?;
+            let y_numerator = require_slots(quotient::product(
+                &require_slots(quotient::product(&ny, &ny))?,
+                &dx_numerator,
+            ))?;
             let mut cache = RationalQuadraticAreaIntegralCache::default();
             let Some(signed_area) =
                 rational_quadratic_signed_area_contribution(self, Some(&mut cache))?
@@ -488,7 +389,8 @@ impl RationalBezier2 {
     /// [signed area](Self::signed_area_contribution). Higher-degree weights need a
     /// verified decomposition into linear and irreducible quadratic factors. The
     /// bounded search may miss such a decomposition. An unavailable first moment
-    /// gives `Ok(None)` even if area alone can be computed.
+    /// gives `Ok(None)` even if area alone can be computed. A refused
+    /// integral table or coefficient system propagates a storage error.
     pub fn area_moments_contribution(&self) -> CurveResult<Option<BezierAreaMoments2>> {
         self.measure_span(
             area_moments_for_controls,
@@ -546,10 +448,8 @@ fn rational_bezier_weighted_signed_area(curve: &RationalBezier2) -> CurveResult<
     };
     let dnx = derivative_coefficients(&nx)?;
     let dny = derivative_coefficients(&ny)?;
-    let numerator = polynomial_difference(
-        &polynomial_multiply(&nx, &dny),
-        &polynomial_multiply(&ny, &dnx),
-    );
+    let numerator = polynomial_product_difference(&nx, &dny, &ny, &dnx)
+        .ok_or(CurveError::StorageUnavailable)?;
     let mut cache = RationalQuadraticAreaIntegralCache::default();
     let Some(integral) =
         integrate_polynomial_over_weight_power(&numerator, &w, 2, &policy, &mut cache)?
@@ -572,20 +472,20 @@ fn rational_bezier_weighted_area_moments(
     let dnx = derivative_coefficients(&nx)?;
     let dny = derivative_coefficients(&ny)?;
     let dw = derivative_coefficients(&w)?;
-    let dx_numerator = polynomial_difference(
-        &polynomial_multiply(&dnx, &w),
-        &polynomial_multiply(&nx, &dw),
-    );
-    let dy_numerator = polynomial_difference(
-        &polynomial_multiply(&dny, &w),
-        &polynomial_multiply(&ny, &dw),
-    );
-    let area_numerator = polynomial_difference(
-        &polynomial_multiply(&nx, &dny),
-        &polynomial_multiply(&ny, &dnx),
-    );
-    let x_numerator = polynomial_multiply(&polynomial_multiply(&nx, &nx), &dy_numerator);
-    let y_numerator = polynomial_multiply(&polynomial_multiply(&ny, &ny), &dx_numerator);
+    let dx_numerator =
+        polynomial_product_difference(&dnx, &w, &nx, &dw).ok_or(CurveError::StorageUnavailable)?;
+    let dy_numerator =
+        polynomial_product_difference(&dny, &w, &ny, &dw).ok_or(CurveError::StorageUnavailable)?;
+    let area_numerator = polynomial_product_difference(&nx, &dny, &ny, &dnx)
+        .ok_or(CurveError::StorageUnavailable)?;
+    let x_numerator = require_slots(quotient::product(
+        &require_slots(quotient::product(&nx, &nx))?,
+        &dy_numerator,
+    ))?;
+    let y_numerator = require_slots(quotient::product(
+        &require_slots(quotient::product(&ny, &ny))?,
+        &dx_numerator,
+    ))?;
     let mut cache = RationalQuadraticAreaIntegralCache::default();
     let Some(area_integral) =
         integrate_polynomial_over_weight_power(&area_numerator, &w, 2, &policy, &mut cache)?
@@ -685,10 +585,12 @@ fn prefix_area_moments_for_controls<const N: usize>(
 fn area_moments_for_controls(controls: &[impl Borrow<Point2>]) -> CurveResult<BezierAreaMoments2> {
     let (x, y, dx, dy) = coordinate_power_derivatives(controls)?;
     let signed_area = signed_area_for_power_coordinates(&x, &y, &dx, &dy)?;
-    let x_squared = polynomial_multiply(&x, &x);
-    let y_squared = polynomial_multiply(&y, &y);
-    let x_moment_integral = integrate_polynomial(&polynomial_multiply(&x_squared, &dy))?;
-    let y_moment_integral = integrate_polynomial(&polynomial_multiply(&y_squared, &dx))?;
+    let x_squared = require_slots(quotient::product(&x, &x))?;
+    let y_squared = require_slots(quotient::product(&y, &y))?;
+    let x_moment_integral =
+        integrate_polynomial(&require_slots(quotient::product(&x_squared, &dy))?)?;
+    let y_moment_integral =
+        integrate_polynomial(&require_slots(quotient::product(&y_squared, &dx))?)?;
 
     Ok(BezierAreaMoments2 {
         signed_area,
@@ -749,8 +651,8 @@ fn signed_area_for_power_coordinates(
     dx: &[Real],
     dy: &[Real],
 ) -> CurveResult<Real> {
-    let first = polynomial_multiply(x, dy);
-    let second = polynomial_multiply(y, dx);
+    let first = require_slots(quotient::product(x, dy))?;
+    let second = require_slots(quotient::product(y, dx))?;
     let signed_area_integral = integrate_polynomial_difference(&first, &second)?;
     Ok((signed_area_integral / Real::from(2_i8))?)
 }
@@ -1062,36 +964,31 @@ fn integrate_polynomial_over_square_free_quadratic_square(
     policy: &CurveContext,
     cache: &mut RationalQuadraticAreaIntegralCache,
 ) -> CurveResult<Option<Real>> {
-    let q = denominator.to_vec();
-    let dq = vec![q[1].clone(), Real::from(2_i8) * &q[2]];
-    let q2 = polynomial_multiply(&q, &q);
+    let q = denominator;
+    let dq = [q[1].clone(), Real::from(2_i8) * &q[2]];
+    let q2 = require_slots(quotient::product(q, q))?;
     let Some((quotient, remainder)) = polynomial_division(numerator, &q2, policy)? else {
         return Ok(None);
     };
     let polynomial_integral = integrate_polynomial(&quotient)?;
-    let linear_basis = [vec![Real::one()], vec![Real::zero(), Real::one()]];
-    let mut basis = Vec::with_capacity(4);
-    for linear in &linear_basis {
+    let linear_basis: [&[Real]; 2] = [&[Real::one()], &[Real::zero(), Real::one()]];
+    let mut basis = require_slots(storage::workspace(4))?;
+    for linear in linear_basis {
         basis.push(polynomial_difference(
-            &polynomial_multiply(&derivative_coefficients(linear)?, &q),
-            &polynomial_multiply(linear, &dq),
-        ));
+            &require_slots(quotient::product(&derivative_coefficients(linear)?, q))?,
+            &require_slots(quotient::product(linear, &dq))?,
+        )?);
     }
-    for linear in &linear_basis {
-        basis.push(polynomial_multiply(linear, &q));
+    for linear in linear_basis {
+        basis.push(require_slots(quotient::product(linear, q))?);
     }
-    let mut augmented = vec![vec![Real::zero(); 5]; 4];
-    for (row, values) in augmented.iter_mut().enumerate() {
-        for (column, polynomial) in basis.iter().enumerate() {
-            values[column] = coefficient(polynomial, row);
-        }
-        values[4] = coefficient(&remainder, row);
-    }
-    let Some(solution) = solve_exact_linear_system(augmented, policy)? else {
+    let Some(solution) =
+        solve_exact_linear_system(basis.iter().map(Vec::as_slice), &remainder, policy)?
+    else {
         return Ok(None);
     };
     let rational_at = |t: &Real| -> CurveResult<Option<Real>> {
-        let q_at = Real::eval_poly(&q, t);
+        let q_at = Real::eval_poly(q, t);
         match evaluate_linear(&solution[0], &solution[1], t) / q_at {
             Ok(value) => Ok(Some(value)),
             Err(_) => Ok(None),
@@ -1171,57 +1068,58 @@ fn integrate_polynomial_over_square_free_quadratic_fourth(
     policy: &CurveContext,
     cache: &mut RationalQuadraticAreaIntegralCache,
 ) -> CurveResult<Option<Real>> {
-    let q = denominator.to_vec();
-    let dq = vec![q[1].clone(), Real::from(2_i8) * &q[2]];
-    let q2 = polynomial_multiply(&q, &q);
-    let q3 = polynomial_multiply(&q2, &q);
-    let q4 = polynomial_multiply(&q3, &q);
+    let q = denominator;
+    let dq = [q[1].clone(), Real::from(2_i8) * &q[2]];
+    let q2 = require_slots(quotient::product(q, q))?;
+    let q3 = require_slots(quotient::product(&q2, q))?;
+    let q4 = require_slots(quotient::product(&q3, q))?;
     let Some((quotient, remainder)) = polynomial_division(numerator, &q4, policy)? else {
         return Ok(None);
     };
     let polynomial_integral = integrate_polynomial(&quotient)?;
-    let linear_basis = [vec![Real::one()], vec![Real::zero(), Real::one()]];
-    let mut basis = Vec::with_capacity(8);
-    for linear in &linear_basis {
+    let linear_basis: [&[Real]; 2] = [&[Real::one()], &[Real::zero(), Real::one()]];
+    let mut basis = require_slots(storage::workspace(8))?;
+    for linear in linear_basis {
         basis.push(polynomial_difference(
-            &polynomial_multiply(&derivative_coefficients(linear)?, &q),
-            &polynomial_scaled(&polynomial_multiply(linear, &dq), &Real::from(3_i8)),
-        ));
-    }
-    for linear in &linear_basis {
-        basis.push(polynomial_multiply(
-            &polynomial_difference(
-                &polynomial_multiply(&derivative_coefficients(linear)?, &q),
-                &polynomial_scaled(&polynomial_multiply(linear, &dq), &Real::from(2_i8)),
+            &require_slots(quotient::product(&derivative_coefficients(linear)?, q))?,
+            &polynomial_scaled(
+                require_slots(quotient::product(linear, &dq))?,
+                &Real::from(3_i8),
             ),
-            &q,
-        ));
+        )?);
     }
-    for linear in &linear_basis {
-        basis.push(polynomial_multiply(
+    for linear in linear_basis {
+        basis.push(require_slots(quotient::product(
             &polynomial_difference(
-                &polynomial_multiply(&derivative_coefficients(linear)?, &q),
-                &polynomial_multiply(linear, &dq),
-            ),
+                &require_slots(quotient::product(&derivative_coefficients(linear)?, q))?,
+                &polynomial_scaled(
+                    require_slots(quotient::product(linear, &dq))?,
+                    &Real::from(2_i8),
+                ),
+            )?,
+            q,
+        ))?);
+    }
+    for linear in linear_basis {
+        basis.push(require_slots(quotient::product(
+            &polynomial_difference(
+                &require_slots(quotient::product(&derivative_coefficients(linear)?, q))?,
+                &require_slots(quotient::product(linear, &dq))?,
+            )?,
             &q2,
-        ));
+        ))?);
     }
-    for linear in &linear_basis {
-        basis.push(polynomial_multiply(linear, &q3));
+    for linear in linear_basis {
+        basis.push(require_slots(quotient::product(linear, &q3))?);
     }
 
-    let mut augmented = vec![vec![Real::zero(); 9]; 8];
-    for (row, values) in augmented.iter_mut().enumerate() {
-        for (column, polynomial) in basis.iter().enumerate() {
-            values[column] = coefficient(polynomial, row);
-        }
-        values[8] = coefficient(&remainder, row);
-    }
-    let Some(solution) = solve_exact_linear_system(augmented, policy)? else {
+    let Some(solution) =
+        solve_exact_linear_system(basis.iter().map(Vec::as_slice), &remainder, policy)?
+    else {
         return Ok(None);
     };
     let rational_at = |t: &Real| -> CurveResult<Option<Real>> {
-        let q_at = Real::eval_poly(&q, t);
+        let q_at = Real::eval_poly(q, t);
         let a_term = evaluate_linear(&solution[0], &solution[1], t);
         let b_term = evaluate_linear(&solution[2], &solution[3], t);
         let c_term = evaluate_linear(&solution[4], &solution[5], t);
@@ -1313,41 +1211,45 @@ fn integrate_polynomial_over_cubic_power(
     };
     let polynomial_integral = integrate_polynomial(&quotient)?;
     let derivative = derivative_coefficients(denominator)?;
-    let monomials = [
-        vec![Real::one()],
-        vec![Real::zero(), Real::one()],
-        vec![Real::zero(), Real::zero(), Real::one()],
+    let monomials: [&[Real]; 3] = [
+        &[Real::one()],
+        &[Real::zero(), Real::one()],
+        &[Real::zero(), Real::zero(), Real::one()],
     ];
     let dimension = 3 * power;
-    let mut basis = Vec::with_capacity(dimension);
+    let mut basis = require_slots(storage::workspace(dimension))?;
     for denominator_exponent in (1..power).rev() {
         let multiplier = polynomial_power(denominator, power - denominator_exponent - 1);
-        for polynomial in &monomials {
+        for polynomial in monomials {
             let derivative_numerator = polynomial_difference(
-                &polynomial_multiply(&derivative_coefficients(polynomial)?, denominator),
+                &require_slots(quotient::product(
+                    &derivative_coefficients(polynomial)?,
+                    denominator,
+                ))?,
                 &polynomial_scaled(
-                    &polynomial_multiply(polynomial, &derivative),
+                    require_slots(quotient::product(polynomial, &derivative))?,
                     &Real::from(
                         i32::try_from(denominator_exponent)
                             .map_err(|_| CurveError::InvalidBezierPolynomial)?,
                     ),
                 ),
-            );
-            basis.push(polynomial_multiply(&derivative_numerator, &multiplier));
+            )?;
+            basis.push(require_slots(quotient::product(
+                &derivative_numerator,
+                &multiplier,
+            ))?);
         }
     }
     let final_multiplier = polynomial_power(denominator, power - 1);
-    for polynomial in &monomials {
-        basis.push(polynomial_multiply(polynomial, &final_multiplier));
+    for polynomial in monomials {
+        basis.push(require_slots(quotient::product(
+            polynomial,
+            &final_multiplier,
+        ))?);
     }
-    let mut augmented = vec![vec![Real::zero(); dimension + 1]; dimension];
-    for (row, values) in augmented.iter_mut().enumerate() {
-        for (column, polynomial) in basis.iter().enumerate() {
-            values[column] = coefficient(polynomial, row);
-        }
-        values[dimension] = coefficient(&remainder, row);
-    }
-    let Some(solution) = solve_exact_linear_system(augmented, policy)? else {
+    let Some(solution) =
+        solve_exact_linear_system(basis.iter().map(Vec::as_slice), &remainder, policy)?
+    else {
         return Ok(None);
     };
     let rational_at = |t: &Real| -> CurveResult<Option<Real>> {
@@ -1482,10 +1384,6 @@ fn integrate_polynomial_over_repeated_cubic_power(
     let Some(factors) = repeated_cubic_linear_factors(denominator, policy)? else {
         return Ok(None);
     };
-    let factors = factors
-        .into_iter()
-        .map(|(root, multiplicity)| ExactPolynomialFactor::Linear { root, multiplicity })
-        .collect::<Vec<_>>();
     integrate_polynomial_over_factored_power(numerator, denominator, power, &factors, policy, cache)
 }
 
@@ -1511,11 +1409,11 @@ enum ExactPolynomialFactor {
 
 impl ExactPolynomialFactor {
     /// Count coefficient equations contributed by this factor before applying the
-    /// denominator power.
-    fn degree_with_multiplicity(&self) -> usize {
+    /// denominator power. Reject a quadratic count that exceeds usize.
+    fn degree_with_multiplicity(&self) -> Option<usize> {
         match self {
-            Self::Linear { multiplicity, .. } => *multiplicity,
-            Self::IrreducibleQuadratic { multiplicity, .. } => 2 * multiplicity,
+            Self::Linear { multiplicity, .. } => Some(*multiplicity),
+            Self::IrreducibleQuadratic { multiplicity, .. } => multiplicity.checked_mul(2),
         }
     }
 }
@@ -1563,20 +1461,20 @@ fn integrate_polynomial_over_factored_power(
         .checked_sub(1)
         .ok_or(CurveError::InvalidBezierPolynomial)?;
     if factors.iter().try_fold(0_usize, |total, factor| {
-        total.checked_add(factor.degree_with_multiplicity())
+        total.checked_add(factor.degree_with_multiplicity()?)
     }) != Some(denominator_degree)
     {
         return Err(CurveError::InvalidBezierPolynomial);
     }
+    let dimension = denominator_degree
+        .checked_mul(power)
+        .ok_or(CurveError::InvalidBezierPolynomial)?;
     let denominator_power = polynomial_power(denominator, power);
     let Some((quotient, remainder)) = polynomial_division(numerator, &denominator_power, policy)?
     else {
         return Ok(None);
     };
-    let dimension = denominator_degree
-        .checked_mul(power)
-        .ok_or(CurveError::InvalidBezierPolynomial)?;
-    let mut entries = Vec::with_capacity(dimension);
+    let mut entries = require_slots(storage::workspace(dimension))?;
     for factor in factors {
         match factor {
             ExactPolynomialFactor::Linear { root, multiplicity } => {
@@ -1621,19 +1519,21 @@ fn integrate_polynomial_over_factored_power(
                     if !polynomial_is_certified_zero(&factor_remainder, policy) {
                         return Ok(None);
                     }
+                    let linear_basis =
+                        require_slots(quotient::product(&basis, &[Real::zero(), Real::one()]))?;
                     entries.push((
                         PartialFractionIntegral::QuadraticConstant {
                             denominator: denominator.clone(),
                             power: exponent,
                         },
-                        basis.clone(),
+                        basis,
                     ));
                     entries.push((
                         PartialFractionIntegral::QuadraticLinear {
                             denominator: denominator.clone(),
                             power: exponent,
                         },
-                        polynomial_multiply(&basis, &[Real::zero(), Real::one()]),
+                        linear_basis,
                     ));
                 }
             }
@@ -1642,14 +1542,12 @@ fn integrate_polynomial_over_factored_power(
     if entries.len() != dimension {
         return Err(CurveError::InvalidBezierPolynomial);
     }
-    let mut augmented = vec![vec![Real::zero(); dimension + 1]; dimension];
-    for (row, values) in augmented.iter_mut().enumerate() {
-        for (column, (_, basis)) in entries.iter().enumerate() {
-            values[column] = coefficient(basis, row);
-        }
-        values[dimension] = coefficient(&remainder, row);
-    }
-    let Some(solution) = solve_exact_linear_system(augmented, policy)? else {
+    let Some(solution) = solve_exact_linear_system(
+        entries.iter().map(|(_, basis)| basis.as_slice()),
+        &remainder,
+        policy,
+    )?
+    else {
         return Ok(None);
     };
     let mut integral = integrate_polynomial(&quotient)?;
@@ -1701,7 +1599,7 @@ fn polynomial_is_certified_zero(polynomial: &[Real], policy: &CurveContext) -> b
 fn repeated_cubic_linear_factors(
     denominator: &[Real],
     policy: &CurveContext,
-) -> CurveResult<Option<Vec<(Real, usize)>>> {
+) -> CurveResult<Option<Vec<ExactPolynomialFactor>>> {
     let (p, depressed_q, discriminant) = cubic_cardano_data(denominator)?;
     if compare_reals(&discriminant, &Real::zero(), policy) != Some(std::cmp::Ordering::Equal) {
         return Ok(None);
@@ -1715,13 +1613,27 @@ fn repeated_cubic_linear_factors(
             {
                 return Ok(None);
             }
-            Ok(Some(vec![(Real::zero() - shift, 3)]))
+            Ok(Some(require_slots(storage::singleton(
+                ExactPolynomialFactor::Linear {
+                    root: Real::zero() - shift,
+                    multiplicity: 3,
+                },
+            ))?))
         }
         Some(_) => {
             let double_root =
                 (Real::from(-3_i8) * &depressed_q / &(Real::from(2_i8) * &p))? - &shift;
             let simple_root = (Real::from(3_i8) * &depressed_q / &p)? - &shift;
-            Ok(Some(vec![(double_root, 2), (simple_root, 1)]))
+            let mut factors = require_slots(storage::workspace(2))?;
+            factors.push(ExactPolynomialFactor::Linear {
+                root: double_root,
+                multiplicity: 2,
+            });
+            factors.push(ExactPolynomialFactor::Linear {
+                root: simple_root,
+                multiplicity: 1,
+            });
+            Ok(Some(factors))
         }
         None => Ok(None),
     }
@@ -1889,8 +1801,8 @@ fn exact_repeated_irreducible_quadratic_factor(
     };
     let constant = ((normalized_next - pair_count * &linear * &linear) / &multiplicity_real)?;
     let denominator = [constant, linear, Real::one()];
-    let reconstructed = polynomial_scaled(&polynomial_power(&denominator, multiplicity), leading);
-    if !polynomial_is_certified_zero(&polynomial_difference(polynomial, &reconstructed), policy) {
+    let reconstructed = polynomial_scaled(polynomial_power(&denominator, multiplicity), leading);
+    if !polynomial_is_certified_zero(&polynomial_difference(polynomial, &reconstructed)?, policy) {
         return Ok(None);
     }
     let delta = Real::from(4_i8) * &denominator[0] - &denominator[1] * &denominator[1];
@@ -1910,7 +1822,7 @@ fn exact_repeated_irreducible_quadratic_factor(
 fn exact_irreducible_quadratic_pair_factors(
     polynomial: &[Real],
     policy: &CurveContext,
-) -> CurveResult<Option<Vec<ExactPolynomialFactor>>> {
+) -> CurveResult<Option<[ExactPolynomialFactor; 2]>> {
     if polynomial.len() != 5 {
         return Ok(None);
     }
@@ -1927,13 +1839,14 @@ fn exact_irreducible_quadratic_pair_factors(
     let c = (polynomial[1].clone() / leading)?;
     let d = (polynomial[0].clone() / leading)?;
     let normalized = [a, b, c, d];
-    let mut resolvent = vec![
+    let mut resolvent = require_slots(storage::workspace(4))?;
+    resolvent.extend([
         &normalized[3] * &(Real::from(4_i8) * &normalized[1] - &normalized[0] * &normalized[0])
             - &normalized[2] * &normalized[2],
         &normalized[0] * &normalized[2] - Real::from(4_i8) * &normalized[3],
         Real::zero() - &normalized[1],
         Real::one(),
-    ];
+    ]);
     while resolvent.len() > 1 {
         let Some(sum) = exact_rational_polynomial_root(&resolvent)? else {
             return Ok(None);
@@ -1968,7 +1881,7 @@ fn irreducible_quadratic_pair_from_resolvent_root(
     normalized: &[Real; 4],
     sum: &Real,
     policy: &CurveContext,
-) -> CurveResult<Option<Vec<ExactPolynomialFactor>>> {
+) -> CurveResult<Option<[ExactPolynomialFactor; 2]>> {
     let [a, b, c, d] = normalized;
     let difference_squared = a * a - Real::from(4_i8) * b + Real::from(4_i8) * sum;
     let product = a * sum - Real::from(2_i8) * c;
@@ -2009,11 +1922,12 @@ fn irreducible_quadratic_pair_from_resolvent_root(
             return Ok(None);
         }
     }
-    let reconstructed = polynomial_scaled(&polynomial_multiply(&first, &second), leading);
-    if !polynomial_is_certified_zero(&polynomial_difference(polynomial, &reconstructed), policy) {
+    let reconstructed =
+        polynomial_scaled(require_slots(quotient::product(&first, &second))?, leading);
+    if !polynomial_is_certified_zero(&polynomial_difference(polynomial, &reconstructed)?, policy) {
         return Ok(None);
     }
-    Ok(Some(vec![
+    Ok(Some([
         ExactPolynomialFactor::IrreducibleQuadratic {
             denominator: first,
             multiplicity: 1,
@@ -2044,8 +1958,10 @@ fn integrate_quadratic_over_linear_quadratic_factor(
     let linear_coefficient = (Real::eval_poly(numerator, root) / quadratic_at_root)?;
     let remainder = polynomial_difference(
         numerator,
-        &polynomial_scaled(&quadratic, &linear_coefficient),
-    );
+        &quadratic
+            .each_ref()
+            .map(|entry| entry * &linear_coefficient),
+    )?;
     let b = coefficient(&remainder, 2);
     let c = coefficient(&remainder, 1) + &b * root;
     let linear_log = ((Real::one() - root) / (Real::zero() - root))?.ln()?;
@@ -2080,7 +1996,8 @@ fn integrate_polynomial_over_linear_power(
 ) -> CurveResult<Option<Real>> {
     match compare_reals(b, &Real::zero(), policy) {
         Some(std::cmp::Ordering::Equal) => {
-            let denominator = integer_power(c, i32::try_from(power).unwrap())?;
+            let exponent = i32::try_from(power).map_err(|_| CurveError::InvalidBezierPolynomial)?;
+            let denominator = integer_power(c, exponent)?;
             return match integrate_polynomial(numerator)? / denominator {
                 Ok(value) => Ok(Some(value)),
                 Err(_) => Ok(None),
@@ -2089,7 +2006,8 @@ fn integrate_polynomial_over_linear_power(
         Some(_) => {}
         None => return Ok(None),
     }
-    let mut transformed = vec![Real::zero(); numerator.len()];
+    let mut transformed = require_slots(storage::workspace(numerator.len()))?;
+    transformed.resize(numerator.len(), Real::zero());
     for (degree, source) in numerator.iter().enumerate() {
         for (target_degree, target) in transformed.iter_mut().enumerate().take(degree + 1) {
             let binomial =
@@ -2135,7 +2053,8 @@ fn integrate_polynomial_over_repeated_quadratic_power(
     {
         return Ok(None);
     }
-    let mut shifted = vec![Real::zero(); numerator.len()];
+    let mut shifted = require_slots(storage::workspace(numerator.len()))?;
+    shifted.resize(numerator.len(), Real::zero());
     for (degree, source) in numerator.iter().enumerate() {
         for (target_degree, target) in shifted.iter_mut().enumerate().take(degree + 1) {
             let binomial =
@@ -2198,72 +2117,23 @@ fn integrate_laurent_polynomial(
     Ok(Some(total))
 }
 
-/// Solve a square system stored with one appended right-hand side by Gauss–Jordan
-/// elimination. Use the first proved nonzero pivot in each column. Stop on an undecided
-/// pivot, singular column or failed normalization and return `None`.
-fn solve_exact_linear_system(
-    mut augmented: Vec<Vec<Real>>,
-    policy: &CurveContext,
-) -> CurveResult<Option<Vec<Real>>> {
-    let dimension = augmented.len();
-    for column in 0..dimension {
-        let mut pivot = None;
-        for (row, values) in augmented.iter().enumerate().skip(column) {
-            match compare_reals(&values[column], &Real::zero(), policy) {
-                Some(std::cmp::Ordering::Equal) => {}
-                Some(_) => {
-                    pivot = Some(row);
-                    break;
-                }
-                None => return Ok(None),
-            }
-        }
-        let Some(pivot) = pivot else {
-            return Ok(None);
-        };
-        augmented.swap(column, pivot);
-        let pivot_value = augmented[column][column].clone();
-        for entry in &mut augmented[column][column..=dimension] {
-            *entry = match entry.clone() / &pivot_value {
-                Ok(value) => value,
-                Err(_) => return Ok(None),
-            };
-        }
-        let pivot_row = augmented[column].clone();
-        for (row, values) in augmented.iter_mut().enumerate() {
-            if row == column {
-                continue;
-            }
-            let factor = values[column].clone();
-            for entry_column in column..=dimension {
-                values[entry_column] =
-                    &values[entry_column] - &(&factor * &pivot_row[entry_column]);
-            }
-        }
-    }
-    Ok(Some(
-        augmented
-            .into_iter()
-            .map(|values| values[dimension].clone())
-            .collect(),
-    ))
-}
-
-/// Scale each coefficient of an ascending power polynomial, preserving the full stored
+/// Scale each coefficient in place in ascending order, preserving the full stored
 /// length even for a zero scale.
-fn polynomial_scaled(coefficients: &[Real], scale: &Real) -> Vec<Real> {
+fn polynomial_scaled(mut coefficients: Vec<Real>, scale: &Real) -> Vec<Real> {
+    for entry in &mut coefficients {
+        *entry = &*entry * scale;
+    }
     coefficients
-        .iter()
-        .map(|coefficient| coefficient * scale)
-        .collect()
 }
 
-/// Subtract ascending powers with implicit zero padding to the longer input length. Keep
-/// trailing zeros for coefficient matching.
-fn polynomial_difference(first: &[Real], second: &[Real]) -> Vec<Real> {
-    (0..first.len().max(second.len()))
-        .map(|degree| coefficient(first, degree) - coefficient(second, degree))
-        .collect()
+/// Subtract ascending powers with implicit zero padding to the longer input length.
+/// Reserve the entire result and keep trailing zeros for coefficient matching.
+fn polynomial_difference(first: &[Real], second: &[Real]) -> CurveResult<Vec<Real>> {
+    let len = first.len().max(second.len());
+    let mut difference = require_slots(storage::workspace(len))?;
+    difference
+        .extend((0..len).map(|degree| coefficient(first, degree) - coefficient(second, degree)));
+    Ok(difference)
 }
 
 /// Return ascending quotient and remainder by long division. The divisor must have a
@@ -2285,11 +2155,12 @@ fn polynomial_division(
         None => return Ok(None),
     }
     if numerator.len() < divisor.len() {
-        return Ok(Some((Vec::new(), numerator.to_vec())));
+        return Ok(Some((Vec::new(), require_slots(storage::copy(numerator))?)));
     }
     let divisor_degree = divisor.len() - 1;
-    let mut remainder = numerator.to_vec();
-    let mut quotient = vec![Real::zero(); numerator.len() - divisor_degree];
+    let mut remainder = require_slots(storage::copy(numerator))?;
+    let mut quotient = require_slots(storage::workspace(numerator.len() - divisor_degree))?;
+    quotient.resize(numerator.len() - divisor_degree, Real::zero());
     for degree in (divisor_degree..remainder.len()).rev() {
         let factor = match remainder[degree].clone() / leading {
             Ok(value) => value,
@@ -3493,14 +3364,14 @@ mod tests {
                 .unwrap(),
             expected[0]
         );
-        assert_eq!(cache.inverse_quadratic_integrals.len(), 1);
+        assert_eq!(cache.retained_integral_count(), 1);
         assert_eq!(
             second
                 .signed_area_contribution_with_cache(&mut cache)
                 .unwrap(),
             expected[1]
         );
-        assert_eq!(cache.inverse_quadratic_integrals.len(), 1);
+        assert_eq!(cache.retained_integral_count(), 1);
     }
 
     /// On (2t,t²) the three Green integrands are t², 4t³ and −t⁴.
@@ -3581,3 +3452,6 @@ mod tests {
         assert_eq!(convert().unwrap(), controls);
     }
 }
+
+#[cfg(test)]
+mod storage_tests;

@@ -14,6 +14,20 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Rational moment storage (30 December 2026)
+
+Keep the [checked rows and pivot reuse](rustdoc-audit.part-6.md#rational-moment-storage-30-december-2026).
+A refused coefficient table can now return a storage error and the
+original span can be measured again. Revisit the dense solve if large
+factor multiplicities dominate completed workloads.
+
+Warm x86-64 Linux development requests for a fourth-power quadratic
+integral fell from 56 for 14,256 bytes at `74f5bcb2f` to 40 for
+9,936. A repeated quadratic fell from 133 for 24,944 to 120 for
+20,480. Both policies retained the measured rational multiplication
+counts and certified values. These figures include temporary requests
+and resizes. They do not measure peak memory, latency or linked size.
+
 ### Rational shifts and square factors (30 December 2026)
 
 Keep the [small-value reuse](rustdoc-audit.part-6.md#rational-shifts-and-square-factors-30-december-2026).

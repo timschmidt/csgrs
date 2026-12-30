@@ -10194,3 +10194,112 @@ Local evidence branch `rustdoc-scalar-midpoint-20261230` at
 `78b36a4dfa740aae5ad2a4df5eaaf4e00c37dd20` retains
 `docs/evidence/2026-12-30-scalar-midpoint` (97 files, 457,365 bytes,
 digest `82472d430c9cfe5a423acfff507a1b5e2b11931678d67d9931a6bf91f570005f`).
+
+## Rational moment storage (30 December 2026)
+
+On `74f5bcb2f4e1175f180453fb7eba47b6efb6d83c`, Hypercurve owns
+the oriented area and first moments of each finite Bézier segment
+(P1, P4, P6, P8–P10, P17–P20, P30, P35–P37). For supported weights
+all three integrals must complete together. Unavailable primitives,
+undecided signs and storage errors have different meanings.
+A failed query must leave the source usable.
+
+Four tests on the parent missed reservations in reciprocal storage
+and quadratic and factored systems. A separate public test aborted
+on a refused 192-byte request for the conic x = y = 2t²/(1+t²).
+The initial four-request test overlooked matching coefficient rows.
+One stable run reused the parent binary and is excluded. With a
+fresh Hypercurve build, five refusals returned storage errors and
+the sixth aborted. On this host four Real values take the same
+space as eight vector headers. The permanent test refuses four
+derivative rows, two basis products, two basis lists and two row
+tables. It checks for extra requests and retries against area zero
+and moments 1/6 and −1/6 from integrating along the unit diagonal.
+
+Use the existing checked power-basis product and product difference.
+Reserve division and Laurent rows, factors, basis lists, augmented
+rows and output before filling. Borrow the normalized pivot during
+elimination in the original row order. Keep each completed reciprocal
+power available across a refused extension. Reject invalid recurrence
+multipliers before growing the table. Tests check cancellation during
+table publication, row assembly and solution allocation, a row swap,
+a singular basis, repeated cubic factors and a quartic resolvent.
+
+### Measurements and scope
+
+Each row compares warm development request counts and total requested
+bytes on x86-64 Linux. The columns include temporary storage and
+resizes. Three samples per policy followed a preliminary evaluation.
+The first strict sample included extra requests. The other five
+agreed on each revision. Separate dispatch runs preserved the listed
+exact rational products with no approximation events in either mode.
+
+| Integrand on [0,1] | Integral | Parent requests / bytes | Revised requests / bytes | Products |
+| --- | --- | ---: | ---: | ---: |
+| (1−t²)/(1+t²)² | 1/2 | 26 / 4,848 | 18 / 3,504 | 79 |
+| (1−5t²)/(1+t²)⁴ | 1/8 | 56 / 14,256 | 40 / 9,936 | 471 |
+| (1−2t³)/(1+t+t³)² | 1/3 | 926 / 60,696 | 913 / 57,672 | 285 |
+| 1/((1+t)⁴)² | 127/896 | 220 / 38,344 | 212 / 34,888 | 761 |
+| (1−5t²)/((1+t²)²)² | 1/8 | 133 / 24,944 | 120 / 20,480 | 629 |
+
+Rows two and five integrate the same function but can produce
+different expressions. An initial structural comparison failed on
+the repeated factor. Both measured revisions require certified
+equality to the independent integral, including the exact 1/8 from
+the endpoints of t/(1+t²)³. These probes establish neither a general
+performance bound nor a comparison of latency, peak storage or linked
+sizes. No extension of the supported weight families or change to the
+public modeling API.
+
+A separate Hypersolve probe squared 1+t² and verified all five
+coefficients. Refusing the unit row, first product or second product
+in separate processes still aborted (48, 144 or 240 bytes). This
+affects the shared `polynomial_power` used by the cubic and factored
+reductions. The public conic regression uses direct products.
+Scalar allocation and arithmetic failure paths also need review.
+
+Reviewed all 4,073 lines of the following versions, including the
+coefficient and pole assumptions, cache reuse, public consumers,
+subdivision, reconstruction and the difference between strict
+assertions and tests allowing terminal comparison. Reviewed only the
+added public refusal case in `tests/storage_failures.rs`.
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_moment.rs` `c0e29ace747e91a4d50b92e64c885b9ece81ecf183e1068e69b85ae485d8e105`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_moment/cache.rs` `383238d25a186ead58ac39a097af1d0b06419b9408e84d2d0c24feca79b3bbbc`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_moment/system.rs` `c89c276c7adce87ee9f4dfe01cc7e447926deb83c92bf78d218356bfa6378f1e`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_moment/storage_tests.rs` `4175295b4658ef6608b494e4a39ed89e9c8452f71f57fe9cc93be67d72f6b5c3`
+
+### Checks and limits
+
+Hypercurve default and all-feature public and private Rustdoc
+passed with warnings denied. Checked 12,575 and 13,210 declarations,
+3,317 and 3,451 fields, public and private derived methods, exports
+and links. Reusing an occupied inventory directory failed as expected.
+The test build covered 3,474 fields and all 3,895 registrations.
+Removing the four module descriptions and the three test sources
+in memory was detected. Checked all 88 storage test registrations.
+The repository scan found 103,465 literal descriptions in 105,329
+declarations, 1,861 inner module descriptions and three included
+READMEs. All 1,284 local declarations and 115 integration digests
+matched. These inventories do not replace whole-file review.
+
+Linux passed 139 focused default and 144 traced SVG units, 144
+all-feature nightly units, 22 doctests, 54 fit and offset tests,
+88 public storage tests and four focused nightly storage cases.
+Node WASI preview 1 passed the same 144 traced cases with the
+experimental runtime warning. Counts overlap. Formatting,
+all-feature all-target Hypercurve Clippy and storage test Clippy
+passed. Fixed intermediate test access to private cache fields
+and a shadowed product name. Verified eight patches against the
+parent and the final patch against staged bytes. Full workflows
+were waived.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 20 serial issue IDs, 40 failing checks, four
+controls and the R7 split of three failures and five passes. No new
+CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-rational-moments-20261230` at
+`01e5cb955a3c6527079879f38839f74d0c463f62` retains
+`docs/evidence/2026-12-30-rational-moments` (118 files, 377,542 bytes,
+digest `ba3603d7ccabc80d21c219604df40e1df6e6200a18de8fa1732f5e94ab8482c3`).

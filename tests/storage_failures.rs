@@ -4825,3 +4825,46 @@ fn rectangle_refusal() {
     }
     assert_eq!(build().unwrap().curves().len(), 4);
 }
+
+/// The rational line x = y = 2t²/(1+t²) runs from zero to one.
+/// Both first moments require a basis list and an augmented row table.
+/// Four homogeneous derivative products and two basis products
+/// each require a four-scalar row. Refuse all ten allocations, even
+/// when the header and scalar layouts coincide.
+#[test]
+fn rational_moment_table_refusal() {
+    use hypercurve::{Point2, RationalQuadraticBezier2, Real};
+    let curve = RationalQuadraticBezier2::try_new(
+        Point2::from_values(0, 0),
+        Point2::from_values(0, 0),
+        Point2::from_values(1, 1),
+        Real::one(),
+        Real::one(),
+        Real::from(2),
+    )
+    .unwrap();
+    let headers = std::alloc::Layout::array::<Vec<Real>>(8).unwrap();
+    let scalars = std::alloc::Layout::array::<Real>(4).unwrap();
+    let query = || curve.area_moments_contribution();
+    let check = |layout, count| {
+        for skip in 0..count {
+            assert_eq!(
+                refuse(Some(layout), skip, query),
+                Err(CurveError::StorageUnavailable)
+            );
+        }
+        let (answer, extra) = test_allocation::try_refuse(Some(layout), count, query);
+        assert!(extra.is_none());
+        let moments = answer.unwrap().unwrap();
+        let sixth = (Real::one() / Real::from(6)).unwrap();
+        assert_eq!(moments.signed_area(), &Real::zero());
+        assert_eq!(moments.x_moment(), &sixth);
+        assert_eq!(moments.y_moment(), &-sixth);
+    };
+    if headers == scalars {
+        check(headers, 10);
+    } else {
+        check(headers, 4);
+        check(scalars, 6);
+    }
+}
