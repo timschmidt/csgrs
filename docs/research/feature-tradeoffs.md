@@ -14,6 +14,23 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Checked tangent storage (30 December 2026)
+
+Keep the [checked derivative owners and rows](rustdoc-audit.part-6.md#tangent-storage-and-evaluation-guards-30-december-2026).
+Refusal now stops publication. Tangent clones only need a strong reference.
+Recheck if the cache starts retaining weak references to tangents.
+
+On x86-64 Linux the development probe retained 64 pairs of first and
+second derivatives of `(2t,4t)` at independently isolated positive roots
+of `2t² = 1`. In each of three batches per revision, live heap requests
+fell from 572,800 bytes at `98dede2a9` to 571,776 bytes. Both made
+5,696 allocation or resize requests, retained 1,472 blocks, and returned
+to the baseline after checking the coordinates and dropping the results.
+The 16-byte saving per pair is consistent with removing two weak counts.
+The linked probe shrank by 6,120 bytes. Its text fell by 6,120 bytes,
+initialized data grew by 1,080 and BSS grew by 952. These figures apply
+only to the probe. They do not measure peak use or execution time.
+
 ### Stopped sign and tensor queries (30 December 2026)
 
 Keep the [interruption checks](rustdoc-audit.part-6.md#stopped-sign-and-tensor-queries-30-december-2026).

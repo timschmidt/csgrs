@@ -305,9 +305,10 @@ impl SelectedQueryScalar2 {
         )
     }
 
-    /// Shares the original rational-jet recurrence; only the final values are
-    /// pulled into the correlated query field. The source polynomials being
-    /// differentiated are never reduced by a relation at the selected point.
+    /// Differentiate the original chart before substituting the correlated
+    /// query. Multiply order k by chart_scaleᵏ without cancelling the source
+    /// denominator. A refused coefficient row or joint vector box blocks
+    /// the whole list, including any already computed lower orders.
     pub(crate) fn rational_derivatives(
         &self,
         curve: &crate::RationalBezier2,
@@ -337,12 +338,12 @@ impl SelectedQueryScalar2 {
             |image| {
                 factor = &factor * chart_scale;
                 let scale = |coefficients: &[Real]| -> crate::ExactCurveResult<Vec<Real>> {
-                    let mut scaled = crate::ExactCurveError::decided(
+                    crate::ExactCurveError::decided(
                         crate::CurveOperation2::Evaluation,
-                        crate::storage::workspace(coefficients.len()),
-                    )?;
-                    scaled.extend(coefficients.iter().map(|value| value * &factor));
-                    Ok(scaled)
+                        crate::bezier_algebraic_image::map_derivative_row(coefficients, |value| {
+                            value * &factor
+                        }),
+                    )
                 };
                 self.rational_image(
                     &scale(&image.dx_numerator)?,
@@ -351,7 +352,6 @@ impl SelectedQueryScalar2 {
                     policy,
                 )
                 .map(crate::CurveVector2::joint)
-                .map(Classification::Decided)
             },
         )?;
         crate::ExactCurveError::decided(crate::CurveOperation2::Evaluation, images)
@@ -471,4 +471,40 @@ fn selected_recipe_owners() {
         exact.unit_complement().isolating_bounds(),
         (&quarter, &quarter)
     );
+}
+
+/// A constant query selecting 1/4 still owns its original denominator.
+/// For (2t²,4t²) and chart scale two the first two derivatives are
+/// (2,4) and (16,32). Preserve both orders on retry.
+#[cfg(test)]
+#[test]
+fn tangent_storage_selected_query() {
+    use crate::test_support::{assert_same_point, assert_storage_blocker, bivariate, point};
+    let parameter = crate::CurvePoint2::from(point(0, 1))
+        .rational_form(bivariate(&[&[1]]), bivariate(&[&[4]]))
+        .unwrap()
+        .parameter()
+        .unwrap();
+    let query = parameter.as_polynomial_query().unwrap();
+    let source = crate::RationalBezier2::try_new(
+        vec![point(0, 0), point(0, 0), point(2, 4)],
+        vec![r!(1); 3],
+    )
+    .unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let derivatives = || query.rational_derivatives(&source, 2, &r!(2), &policy);
+        assert_storage_blocker(
+            crate::storage::refuse_box_for::<crate::CurvePoint2, _>(derivatives),
+            crate::CurveOperation2::Evaluation,
+        );
+        let vectors = derivatives().unwrap();
+        assert_eq!(vectors.len(), 2);
+        for (vector, expected) in vectors.iter().zip([point(2, 4), point(16, 32)]) {
+            assert_same_point(
+                &vector.coordinate_image().unwrap(),
+                &expected.into(),
+                &policy,
+            );
+        }
+    }
 }

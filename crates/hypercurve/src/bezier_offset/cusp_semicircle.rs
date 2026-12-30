@@ -7825,8 +7825,8 @@ impl<'a> BezierAlgebraicCuspSemicircleSimilarityCache2<'a> {
 
     /// Keep inline parameters. For a mapped cut, transport its defining
     /// relations or retain its point on the specified source carrier.
-    /// Both the cut and carrier participate in reuse. Refusing a selected
-    /// fiber map or a cache slot fails the transport. The individual cut
+    /// Both the cut and carrier participate in reuse. Refusing the paired
+    /// displacement, selected fiber map or cache slot fails transport. The cut
     /// still needs a separate owner supporting weak inverse references.
     pub(super) fn parameter(
         &mut self,
@@ -7854,10 +7854,10 @@ impl<'a> BezierAlgebraicCuspSemicircleSimilarityCache2<'a> {
                 semicircle, point, radial, policy,
             } if semicircle == source_carrier => {
                 let (m00, m01, m10, m11, _, _) = transform.affine_components();
-                let radial = Arc::new([
+                let radial = crate::policy::curve_result_with_work(|| crate::storage::share([
                     require_projection(point_form_linear_combination(radial, m00, m01))?,
                     require_projection(point_form_linear_combination(radial, m10, m11))?,
-                ]);
+                ]))?;
                 Some(BezierAlgebraicCuspSemicircleParameter2::Mapped(Arc::new(
                     BezierAlgebraicCuspSemicircleMappedParameterData2::IncidentPoint {
                         semicircle: self.semicircle(source_carrier, transform)?,

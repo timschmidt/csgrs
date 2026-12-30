@@ -264,23 +264,30 @@ impl CurveVector2 {
 
     /// Scales a selected source velocity into its parallel's derivative.
     /// A zero speed ratio is the exact zero derivative of a parallel cusp.
+    /// Otherwise both source derivatives must fit in the retained proof box.
     fn selected_parallel(
         velocity: crate::BezierAlgebraicTangentVector2,
         acceleration: crate::BezierAlgebraicTangentVector2,
         distance: Real,
         ratio_sign: RealSign,
-    ) -> Self {
-        if ratio_sign == RealSign::Zero {
-            return Self::represented(CurveDerivative2::new(Real::zero(), Real::zero()));
-        }
-        Self {
-            data: CurveVectorData2::SelectedParallel(Box::new(SelectedParallelVector2 {
+    ) -> Classification<Self> {
+        crate::policy::classify_with_work(|| {
+            if ratio_sign == RealSign::Zero {
+                return Classification::Decided(Self::represented(CurveDerivative2::new(
+                    Real::zero(),
+                    Real::zero(),
+                )));
+            }
+            crate::storage::boxed(SelectedParallelVector2 {
                 velocity,
                 acceleration,
                 distance,
                 ratio_sign,
-            })),
-        }
+            })
+            .map(|data| Self {
+                data: CurveVectorData2::SelectedParallel(data),
+            })
+        })
     }
 
     /// Retain the selected derivative in its original chart with unit scale.
@@ -2413,11 +2420,12 @@ impl Curve2 {
             return self.retained_derivatives_at(parameter, max_order, policy);
         }
         if let Some(scalar) = parameter.scalar() {
-            return Ok(self
-                .derivatives_at_side_raw(scalar, max_order, side, policy)?
-                .into_iter()
-                .map(CurveVector2::represented)
-                .collect());
+            return curve_evaluation::derivative_vectors(
+                self.derivatives_at_side_raw(scalar, max_order, side, policy)?
+                    .into_iter()
+                    .map(CurveVector2::represented),
+                self.family(),
+            );
         }
         self.selected_derivatives_at(parameter, max_order, side, policy)
     }
@@ -2525,17 +2533,18 @@ impl Curve2 {
             )?;
             // Chain rule: order k scales by (1 / width)^k.
             let mut chart_factor = Real::one();
-            let mut vectors = Vec::with_capacity(images.len());
-            for image in &images {
-                chart_factor = &chart_factor * &scale;
-                vectors.push(CurveVector2 {
-                    data: CurveVectorData2::Selected {
-                        vector: crate::BezierAlgebraicTangentVector2::from_image(image),
-                        chart_factor: chart_factor.clone(),
-                    },
-                });
-            }
-            return Ok(vectors);
+            return curve_evaluation::derivative_vectors(
+                images.iter().map(|image| {
+                    chart_factor = &chart_factor * &scale;
+                    CurveVector2 {
+                        data: CurveVectorData2::Selected {
+                            vector: crate::BezierAlgebraicTangentVector2::from_image(image),
+                            chart_factor: chart_factor.clone(),
+                        },
+                    }
+                }),
+                family,
+            );
         }
         Err(invalid(CurveError::InvalidBezierParameter))
     }
@@ -2641,11 +2650,12 @@ impl Curve2 {
             Some(self.family()),
             policy,
             |attempt| {
-                Ok(self
-                    .derivatives_at_wrapped_side_raw(parameter, max_order, side, attempt)?
-                    .into_iter()
-                    .map(CurveVector2::represented)
-                    .collect())
+                curve_evaluation::derivative_vectors(
+                    self.derivatives_at_wrapped_side_raw(parameter, max_order, side, attempt)?
+                        .into_iter()
+                        .map(CurveVector2::represented),
+                    self.family(),
+                )
             },
         )
     }

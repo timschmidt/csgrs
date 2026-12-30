@@ -8855,3 +8855,93 @@ Local evidence branch `rustdoc-k06-recheck-20261230` at
 `6a9b5c2f626de3f598016a0bb24d0ba81430d0e7` retains
 `docs/evidence/2026-12-30-k06-recheck` (16 files, 73,343 bytes,
 digest `092de3be8aa53cba398360693dc52b4a9724dfcf7cb26d50186ef3a29f8e4b19`).
+
+## Tangent storage and evaluation guards (30 December 2026)
+
+Hypercurve owns derivative construction, proof storage and evaluation
+(P6, P8–P9, P17–P20, P30, P35–P37). At `98dede2a9`, nine focused
+tests exposed unchecked storage or a refusal at the wrong operation.
+Three further tests on the same parent exposed the native derivative
+list and two optional predicates that lost resource failures.
+
+- A scalar tangent projection needs a checked point. At 1/2, scaling
+  `(t,1)` by −2 gives `(−1,−2)`. A retained expression keeps the selected
+  parameter, both numerator rows and the original denominator. Reversing
+  twice restores the definition. Refusing a row or shared owner cannot
+  select an alternate proof. Interrupting a second derivative leaves no
+  new partial jet in the cache. Previously completed prefixes survive
+  failed extensions.
+- Native, cyclic and retained charts reserve the final vector list.
+  The mapped chart multiplies order k by its scale to power k. At 1/4
+  in the chart `(2t²,4t²)` with scale two the first two derivatives are
+  `(2,4)` and `(16,32)`. The graph `y = x⁶` at 1 gives `(1,6)` and
+  `(0,30)`. A refused joint point box blocks the result.
+- At the positive root of `2t² = 1` on `(t,t²)`, the left offset by
+  four has speed ratio `1 − 8/(3√3) < 0`. The direction has negative
+  components. The exact magnitude remains unavailable through the
+  coordinate view. A zero ratio still represents the zero vector.
+- Both incident radial components travel together. A failed similarity
+  leaves no cached transformed parameter. After scaling by two and
+  translating by `(3,−1)`, the selected chart argument still lies
+  strictly between 3/4 and 1 by `2t⁷ = 1`. Cancelling the center in
+  circle derivatives preserves inherited qualification.
+- On the line `x = 1/2`, the ordinate u of the selected point satisfying
+  `2u³ = 1` recovers the original point by incidence. A refused grid
+  stops replay. A denied base parameter during a unit-range proof stops
+  denominator validation even for positive weights. Exterior parameters
+  and mathematical declines still permit a polynomial denominator proof.
+  Both line and weight shortcuts use the same checked membership test.
+
+Read all 5,636 lines of the following versions. Four replace earlier
+digests and five are new. In the six other changed Rust files, reviewed
+only the affected constructors, methods, callers and tests.
+
+- Whole-file SHA-256 `crates/hypercurve/src/curve_vector.rs` `a1956b6ff4bd89d74644779aa525ca98fd429f6c7cb43cf24d06687d54d03cd2`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_curve_differential.rs` `3e8b848b45bba628e351b144a42334fc777c3348c4ebb900789c6777b5b1ee79`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/cusp_semicircle/incident_point.rs` `eee77cfe6f0f7e7a17612e5b09528359372b561b1ad35dd1e9240e32e787c248`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/cusp_semicircle/differentials.rs` `4823124bf186f7c785ebff1d763899b277d571c71a979744843e19e57239e1bc`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_algebraic_image/quotient_tests.rs` `22e37d2cac1beafa1df1dafb7a8d3c7c5b5f892446d4acfb08e7e6c0968af873`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_algebraic_image/budget_tests.rs` `494c2edcef9912f636b0a4ea1a9d18ca8108f040b8fda572536db83e925abd9f`
+- Whole-file SHA-256 `crates/hypercurve/src/selected_query_scalar.rs` `9e40edfa410cce34d366081e18bdbe7226c33fa9f0f1f53eb2db5313826a23f3`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_evaluation.rs` `b391daf330933765730e9a741ad589cab7592dbd54cc11f597d02247802e02dc`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_curve_tests.rs` `1df33739b25c5ceddcfa18e1a3055aafcfa74c14dbc3e7afdaed8128bdcc4fa5`
+
+### Checks and limits
+
+The first test inventory and source scan rejected an undocumented vector
+test module. The expanded test check now requires five additional source
+files. Removing their registration paths or their module prose in memory
+failed as expected. Default and all-feature public and private Rustdoc
+passed with warnings denied. The all-feature test inventory covered
+3,807 registrations and 3,474 fields. The library inventories covered
+3,317 and 3,451 fields. Derived method pages, introductions, exports,
+private helpers and links passed. Of 105,186 parsed declarations,
+103,339 had literal prose, 1,844 led to inner module docs and three
+included READMEs. All 1,284 block locals and 115 integration digests
+passed. These checks measure presence and consistency. Semantic review
+continues.
+
+Linux passed 135 default, 140 traced with SVG and 143 all-feature unit
+tests plus 152 tests across ten integration targets. Selections overlap.
+A first WASI run caught a host-only layout coincidence. A trace showed
+the 56-byte request belonged to the shared base parameter. The test
+now refuses that type directly on a cold selection under each policy.
+19 focused WASI tests passed using Node's experimental runner.
+Formatting and traced SVG Clippy for the library and tests passed.
+The owner waived full workflows. The
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md) still matches
+the archived reproducer and controls including R7. No new upstream
+finding or rerun.
+
+The [development probe](feature-tradeoffs.md#checked-tangent-storage-30-december-2026)
+retained 16 fewer bytes per derivative pair on this host. The incident
+pair uses the same strong-only ownership strategy. The outer angular
+cut still needs a weak inverse for cycle-free replay. Stable Rust 1.100
+rejected `std::sync::Arc::try_new` with E0658. This batch does not
+establish fallible storage for the outer cut, chord translations,
+arbitrary scalar internals or the whole operation graph.
+
+Local evidence branch `rustdoc-tangent-storage-20261230` at
+`a85508f66bbe82b5cf0e03bcc4cfd2c65f19c128` retains
+`docs/evidence/2026-12-30-tangent-storage` (130 files, 620,072 bytes,
+digest `13c6bb1b98cc09290b12b3772bf0c153368da771a37602f4b1991e5b943e7493`).

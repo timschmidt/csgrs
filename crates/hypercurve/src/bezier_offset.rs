@@ -4574,7 +4574,7 @@ pub(crate) enum BezierAlgebraicCuspSemicircleMappedParameterData2 {
         point: CurvePoint2,
         /// Components of the displacement from the center, preserving shared
         /// coordinate dependencies.
-        radial: Arc<[PointFormSource2; 2]>,
+        radial: triomphe::Arc<[PointFormSource2; 2]>,
         /// Context required to reuse the incidence proof.
         policy: CurveContext,
     },

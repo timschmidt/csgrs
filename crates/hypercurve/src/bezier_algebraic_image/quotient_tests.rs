@@ -291,6 +291,15 @@ fn cached_prefix() {
         let curve = quadratic();
         let root = sqrt_half_parameter();
         let derivatives = |n| curve.derivatives_at_algebraic_parameter(&root, n, &policy);
+        // Even the first derivative must remain unpublished if its
+        // successor cannot acquire its final shared owner.
+        let refused = crate::storage::interrupt_owner::<RationalBezierAlgebraicTangentImageData, _>(
+            1,
+            None,
+            || derivatives(2),
+        );
+        assert_eq!(refused.unwrap_err(), CurveError::StorageUnavailable);
+        assert!(decided(root.cached_rational_quadratic_derivative_images(&curve, 1)).is_none());
         let initial = decided_ok(derivatives(2));
         assert_eq!(
             decided_ok(initial[1].scalar_vector_witness(&policy)),
@@ -364,6 +373,8 @@ fn optional_velocity_requires_both_coordinates_and_live_work() {
 /// Project ((1 + 2t)/2, 3t²) jointly at the selected source. The
 /// rational midpoint gives (1, 3/4). At sqrt(1/2) the scalar chart
 /// can decline, even though its second coordinate alone is rational.
+/// Negation followed by scaling by two must agree with scaling by −2.
+/// Neither operation can substitute another representation on refusal.
 #[test]
 fn retained_velocity_needs_a_shared_scalar_parameter() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -372,7 +383,7 @@ fn retained_velocity_needs_a_shared_scalar_parameter() {
             (midpoint, Some((r!(1), r!(3 / 4)))),
             (sqrt_half_parameter(), None),
         ] {
-            let tangent = RationalBezierAlgebraicTangentImage2::new(
+            let tangent = RationalBezierAlgebraicTangentImage2::from_definition(
                 parameter_representation(&parameter, &policy).unwrap(),
                 RationalTangentDefinition::Expression(RetainedRationalTangentExpression {
                     parameter,
@@ -380,6 +391,50 @@ fn retained_velocity_needs_a_shared_scalar_parameter() {
                     dy_numerator: vec![r!(0), r!(0), r!(6)],
                     denominator: vec![r!(2)],
                 }),
+            )
+            .unwrap();
+            // Deny each of the two scaled numerator rows and the copied
+            // denominator. No fallback may consume the original derivative.
+            let scale = r!(-2);
+            let project = || tangent.coordinate_image(&scale, &policy);
+            for len in [2, 3, 1] {
+                assert_eq!(
+                    crate::storage::refuse_workspace_for::<Real, _>(len, project),
+                    Ok(Classification::Uncertain(
+                        UncertaintyReason::StorageUnavailable
+                    ))
+                );
+            }
+            let vector = crate::BezierAlgebraicTangentVector2::from_image(&tangent);
+            let reverse = || vector.negated(&policy);
+            for len in [2, 3, 1] {
+                assert_eq!(
+                    crate::storage::refuse_workspace_for::<Real, _>(len, reverse),
+                    Classification::Uncertain(StorageUnavailable)
+                );
+            }
+            assert_eq!(
+                crate::storage::interrupt_owner::<RationalBezierAlgebraicTangentImageData, _>(
+                    0, None, reverse,
+                ),
+                Classification::Uncertain(StorageUnavailable)
+            );
+            let reversed = decided(reverse()).unwrap();
+            assert_eq!(decided(reversed.negated(&policy)), Some(vector));
+            let unscaled = decided_ok(reversed.coordinate_image(&r!(2), &policy));
+            let point = decided_ok(project());
+            crate::test_support::assert_same_point(&unscaled, &point, &policy);
+            let value = if expected.is_some() {
+                r!(-3 / 2)
+            } else {
+                r!(-3)
+            };
+            assert_eq!(
+                point
+                    .affine_form(r!(0), r!(1), r!(0))
+                    .compare_to_real(&value)
+                    .unwrap(),
+                std::cmp::Ordering::Equal
             );
             let query = || tangent.scalar_vector_witness(&policy);
             after_denial(|| assert_eq!(query(), Ok(Classification::Uncertain(BudgetExhausted))));

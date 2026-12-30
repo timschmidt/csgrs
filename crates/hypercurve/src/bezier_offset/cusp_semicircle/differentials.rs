@@ -41,7 +41,7 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
     /// remains attached to every vector, including after center cancellation.
     /// A scalar cut enters the guarded map as the point `(value, 0)`.
     /// Refusal of its coordinate storage or of a control, angular or
-    /// derivative grid blocks the entire sequence. Scalar payloads can
+    /// derivative grid or joint vector box blocks the entire sequence. Scalar payloads can
     /// still allocate separately.
     pub(crate) fn derivatives_at_parameter(
         &self,
@@ -134,7 +134,7 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
                     .map_err(|error| error.with_operation(CurveOperation2::Evaluation))?;
                 // A constant center can cancel from a derivative without
                 // upgrading the certainty of the frame that selected it.
-                Ok(Classification::Decided(CurveVector2::joint(
+                Ok(CurveVector2::joint(
                     BezierSimilarityPoint2::from_retained_policy(
                         point,
                         identity.clone(),
@@ -142,7 +142,7 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
                     )
                     .map_err(invalid)?
                     .into(),
-                )))
+                ))
             },
         )?)
     }

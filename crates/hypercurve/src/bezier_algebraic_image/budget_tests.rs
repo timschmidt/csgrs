@@ -324,3 +324,83 @@ fn parameter_row_cancellation_stops_publication() {
         owner.polynomial().coefficients()
     );
 }
+
+/// A projected tangent at the positive root of 2t² − 1 keeps both
+/// components together. Refusal or cancellation at the final owner
+/// must release both projections and leave the parameter reusable.
+#[test]
+fn tangent_storage_owner() {
+    let parameter = crate::test_support::sqrt_half_parameter();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let build = || {
+            rational_tangent_image_from_power_basis(
+                &parameter,
+                vec![r!(0), r!(1)],
+                vec![r!(1)],
+                vec![r!(1)],
+                &policy,
+            )
+        };
+        let interrupt = |token| {
+            crate::storage::interrupt_owner::<RationalBezierAlgebraicTangentImageData, _>(
+                0, token, build,
+            )
+        };
+        assert_eq!(interrupt(None).unwrap_err(), CurveError::StorageUnavailable);
+        let token = crate::CancellationToken::new();
+        let report = crate::evaluate_with_cancellable_budget(
+            policy.predicate_policy(),
+            WorkBudget::UNLIMITED,
+            &token,
+            || {
+                assert_eq!(
+                    interrupt(Some(token.clone())).unwrap_err(),
+                    CurveError::UncertainFiniteCurveProjection {
+                        reason: UncertaintyReason::BudgetExhausted
+                    }
+                );
+            },
+        );
+        assert_eq!(report.result.unwrap_err().kind(), WorkKind::Cancellation);
+        let image = crate::test_support::decided_ok(build());
+        assert_eq!(image.status(), BezierAlgebraicImageStatus::Transformed);
+        assert_eq!(
+            image.parameter().polynomial_coefficients,
+            [r!(-1), r!(0), r!(2)]
+        );
+        assert_eq!(
+            image.coordinate_polynomials(),
+            (&[r!(0), r!(1)][..], &[r!(1)][..], &[r!(1)][..])
+        );
+        assert_eq!(image.clone(), image);
+        assert_eq!(crate::test_support::decided_ok(build()), image);
+    }
+}
+
+/// At the scalar root 1/2 the derivative (t, 1) scaled by −2
+/// must reach the checked point owner and retry as (−1, −2).
+#[test]
+fn tangent_storage_scalar_pair() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let parameter = crate::test_support::strict_parameter(vec![r!(-1), r!(2)], r!(0), r!(1));
+        let image = crate::test_support::decided_ok(rational_tangent_image_from_power_basis(
+            &parameter,
+            vec![r!(0), r!(1)],
+            vec![r!(1)],
+            vec![r!(1)],
+            &policy,
+        ));
+        let scale = r!(-2);
+        let project = || image.coordinate_image(&scale, &policy);
+        assert_eq!(
+            Point2::refuse_storage(0, project).unwrap_err(),
+            CurveError::StorageUnavailable
+        );
+        let point = crate::test_support::decided_ok(project());
+        crate::test_support::assert_same_point(
+            &point,
+            &Point2::from_values(-1, -2).into(),
+            &policy,
+        );
+    }
+}

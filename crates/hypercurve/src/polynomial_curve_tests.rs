@@ -138,6 +138,10 @@ fn derivative_rows() {
         refuse::<Vec<Real>, _>(6, 0, jet),
         CurveOperation2::Evaluation,
     );
+    storage_failure(
+        crate::storage::refuse_box_for::<CurvePoint2, _>(jet),
+        CurveOperation2::Evaluation,
+    );
     let vectors = jet().unwrap();
     assert_eq!(vectors.len(), 2);
     for (vector, expected) in vectors.iter().zip([point(1, 6), point(0, 30)]) {

@@ -32,7 +32,6 @@ use crate::{
 };
 use hypersolve::exact_factor::quadratic_bernstein_to_power;
 use std::cmp::Ordering;
-use std::sync::Arc;
 use std::sync::OnceLock;
 
 /// Exact representation used by a Bezier algebraic point or tangent image.
@@ -597,7 +596,7 @@ mod policy_tests {
             test_support::{after_denial, decided_ok},
         };
         let (_, parameter) = selected_quadratic_root();
-        let tangent = RationalBezierAlgebraicTangentImage2::new(
+        let tangent = RationalBezierAlgebraicTangentImage2::from_definition(
             parameter_representation(&parameter, &CurveContext::STRICT).unwrap(),
             RationalTangentDefinition::Expression(RetainedRationalTangentExpression {
                 parameter: parameter.clone(),
@@ -605,7 +604,8 @@ mod policy_tests {
                 dy_numerator: vec![Real::one()],
                 denominator: vec![Real::one()],
             }),
-        );
+        )
+        .unwrap();
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             let projected = decided_ok(rational_tangent_image_from_power_basis(
                 &parameter,
@@ -2108,7 +2108,7 @@ fn shared_image_parameter<'a>(
 #[derive(Clone, Debug)]
 pub(crate) struct RationalBezierAlgebraicTangentImage2 {
     /// Shared derivative definition and its source selection.
-    data: Arc<RationalBezierAlgebraicTangentImageData>,
+    data: triomphe::Arc<RationalBezierAlgebraicTangentImageData>,
 }
 
 /// Bind the derivative components to the root at which the chart was differentiated.
@@ -2153,66 +2153,94 @@ struct RetainedRationalTangentExpression {
 impl PartialEq for RationalBezierAlgebraicTangentImage2 {
     /// Compare shared storage first, then source and derivative definitions structurally.
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.data, &other.data) || self.data == other.data
+        triomphe::Arc::ptr_eq(&self.data, &other.data) || self.data == other.data
     }
 }
 
+/// Transform a derivative numerator in ascending power order without
+/// trimming zeros. Reserve all slots before scalar work and poll again
+/// before publishing the complete row. Scalars own their internal storage.
+pub(crate) fn map_derivative_row(
+    coefficients: &[Real],
+    transform: impl FnMut(&Real) -> Real,
+) -> Classification<Vec<Real>> {
+    crate::policy::classify_with_work(|| {
+        let mut result = decided!(crate::storage::workspace(coefficients.len()));
+        result.extend(coefficients.iter().map(transform));
+        Classification::Decided(result)
+    })
+}
+
 impl RationalBezierAlgebraicTangentImage2 {
-    /// Return the scaled derivative as an exact point. Evaluate an explicit scalar directly or
-    /// construct the coordinate images over the selected field.
+    /// Return the scaled derivative as an exact point. Evaluate scalar
+    /// parameters directly. Otherwise scale both numerators at the shared
+    /// selection and preserve the denominator even when the scale is zero.
+    /// Refused coefficient rows, coordinate owners or interrupted work
+    /// stop projection. Neither component is returned on its own.
     pub(crate) fn coordinate_image(
         &self,
         scale: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<crate::CurvePoint2>> {
-        let parameter = if let Some(parameter) = self.retained_parameter() {
-            BezierParameter2::Algebraic(parameter.clone())
-        } else {
-            decided!(
-                BezierParameter2::from_algebraic_root_representation_unbounded(
-                    self.parameter(),
+        classify_result_with_work(|| {
+            let parameter = if let Some(parameter) = self.retained_parameter() {
+                BezierParameter2::Algebraic(parameter.clone())
+            } else {
+                decided!(
+                    BezierParameter2::from_algebraic_root_representation_unbounded(
+                        self.parameter(),
+                        policy,
+                    )?,
+                    Ok
+                )
+            };
+            let (x, y, denominator) = self.coordinate_polynomials();
+            let scaled = |row: &[Real]| map_derivative_row(row, |value| value * scale);
+            match parameter {
+                BezierParameter2::Algebraic(parameter) => rational_point_image_from_power_basis(
+                    &parameter,
+                    decided!(scaled(x), Ok),
+                    decided!(scaled(y), Ok),
+                    decided!(crate::storage::copy(denominator), Ok),
                     policy,
-                )?,
-                Ok
-            )
-        };
-        let (x, y, denominator) = self.coordinate_polynomials();
-        match parameter {
-            BezierParameter2::Algebraic(parameter) => rational_point_image_from_power_basis(
-                &parameter,
-                x.iter().map(|c| c * scale).collect(),
-                y.iter().map(|c| c * scale).collect(),
-                denominator.to_vec(),
-                policy,
-            )
-            .map(|result| result.map(crate::CurvePoint2::from)),
-            BezierParameter2::Exact(value) => {
-                let interval = hypersolve::RealInterval {
-                    lower: value.clone(),
-                    upper: value,
-                };
-                let evaluate = |p| {
-                    hypersolve::RealInterval::evaluate_power_basis(p, &interval).map(|v| v.lower)
-                };
-                let (Some(x), Some(y), Some(w)) = (evaluate(x), evaluate(y), evaluate(denominator))
-                else {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
-                };
-                Ok(Classification::Decided(
-                    crate::Point2::new(((x * scale) / &w)?, ((y * scale) / &w)?).into(),
-                ))
+                )
+                .map(|result| result.map(crate::CurvePoint2::from)),
+                BezierParameter2::Exact(value) => {
+                    let interval = hypersolve::RealInterval {
+                        lower: value.clone(),
+                        upper: value,
+                    };
+                    let evaluate = |p| {
+                        hypersolve::RealInterval::evaluate_power_basis(p, &interval)
+                            .map(|v| v.lower)
+                    };
+                    let (Some(x), Some(y), Some(w)) =
+                        (evaluate(x), evaluate(y), evaluate(denominator))
+                    else {
+                        return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
+                    };
+                    Ok(Classification::Decided(
+                        Point2::try_new(((x * scale) / &w)?, ((y * scale) / &w)?)?.into(),
+                    ))
+                }
             }
-        }
+        })
     }
 
-    /// Share the source root and completed derivative definition across tangent clones.
-    fn new(parameter: AlgebraicRootRepresentation, definition: RationalTangentDefinition) -> Self {
-        Self {
-            data: Arc::new(RationalBezierAlgebraicTangentImageData {
+    /// Share both completed components at the original selection. Drop
+    /// the definition on allocation failure or cancellation before a
+    /// partially constructed jet can enter a parameter cache.
+    fn from_definition(
+        parameter: AlgebraicRootRepresentation,
+        definition: RationalTangentDefinition,
+    ) -> CurveResult<Self> {
+        crate::policy::curve_result_with_work(|| {
+            crate::storage::share(RationalBezierAlgebraicTangentImageData {
                 parameter,
                 definition,
-            }),
-        }
+            })
+        })
+        .map(|data| Self { data })
     }
 
     /// Returns the exact representation retained by this tangent.
@@ -2413,18 +2441,26 @@ impl RationalBezierAlgebraicTangentImage2 {
         ))
     }
 
-    /// Negates an unprojected derivative while retaining its selected source.
-    pub(crate) fn negated_retained_expression(&self) -> Option<Self> {
-        let expression = self.retained_expression()?;
-        Some(Self::new(
-            self.data.parameter.clone(),
-            RationalTangentDefinition::Expression(RetainedRationalTangentExpression {
-                parameter: expression.parameter.clone(),
-                dx_numerator: expression.dx_numerator.iter().map(|value| -value).collect(),
-                dy_numerator: expression.dy_numerator.iter().map(|value| -value).collect(),
-                denominator: expression.denominator.clone(),
-            }),
-        ))
+    /// Reverse both retained numerators without changing the denominator
+    /// or the selected parameter. Only projected components return `None`.
+    /// A refused root copy, coefficient row or owner stops reversal.
+    pub(crate) fn negated_retained_expression(&self) -> Classification<Option<Self>> {
+        let Some(expression) = self.retained_expression() else {
+            return Classification::Decided(None);
+        };
+        let root = decided!(crate::storage::coefficient_storage(
+            hypersolve::copy_represented_root(&self.data.parameter)
+        ));
+        let reversed = RetainedRationalTangentExpression {
+            parameter: expression.parameter.clone(),
+            dx_numerator: decided!(map_derivative_row(&expression.dx_numerator, |value| -value)),
+            dy_numerator: decided!(map_derivative_row(&expression.dy_numerator, |value| -value)),
+            denominator: decided!(crate::storage::copy(&expression.denominator)),
+        };
+        match Self::from_definition(root, RationalTangentDefinition::Expression(reversed)) {
+            Ok(image) => Classification::Decided(Some(image)),
+            Err(error) => crate::policy::projection_failure(error),
+        }
     }
 
     /// Sign one derivative component at the selected parameter or compare its projected coordinate
@@ -2886,7 +2922,7 @@ fn tangent_image(
         parameter,
         coefficients.x,
         coefficients.y,
-        vec![Real::one()],
+        decided!(crate::storage::singleton(Real::one()), Ok),
         policy,
     )
 }
@@ -2927,7 +2963,7 @@ fn rational_tangent_image(
         }
     };
     Ok(Classification::Decided(
-        RationalBezierAlgebraicTangentImage2::new(parameter_root, definition),
+        RationalBezierAlgebraicTangentImage2::from_definition(parameter_root, definition)?,
     ))
 }
 

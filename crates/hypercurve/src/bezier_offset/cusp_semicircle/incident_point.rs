@@ -169,6 +169,8 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// The caller has already proved circle incidence. The signed tangent
     /// projection selects the closed half chart; a zero projection is a
     /// diameter endpoint and retains the original chart's canonical ownership.
+    /// Interior cuts require a shared displacement pair. A refused pair
+    /// stops construction before allocating the weakly cached angular owner.
     pub(super) fn selected_incident_point_parameter(
         &self,
         point: &CurvePoint2,
@@ -221,6 +223,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             )));
         }
 
+        let radial = crate::policy::curve_result_with_work(|| crate::storage::share(radial))?;
         let complementary = tangent != radius_sign;
         let semicircle = if complementary {
             self.complementary_half()
@@ -234,7 +237,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 BezierAlgebraicCuspSemicircleMappedParameterData2::IncidentPoint {
                     semicircle,
                     point: point.clone(),
-                    radial: Arc::new(radial),
+                    radial,
                     policy,
                 },
             )),
@@ -532,6 +535,54 @@ mod tests {
             .unwrap();
     }
 
+    /// Refuse the paired displacement on a strict interior cut. A retry
+    /// must still transport both coordinates of the degree-seven/five fiber
+    /// under a uniform scaling and translation, including after a cache miss.
+    #[test]
+    fn tangent_storage_incident_radial() {
+        let (center, point) = selected_center_and_point();
+        let circle = circle(center.clone(), &CurveContext::STRICT);
+        let (x, y) = circle.represented_frame_unit_normal().unwrap().unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let cut =
+                || circle.selected_incident_point_parameter(&point, &center, (&x, &y), &policy);
+            let refused = crate::storage::interrupt_owner::<[PointFormSource2; 2], _>(0, None, cut);
+            assert_eq!(refused.unwrap_err(), CurveError::StorageUnavailable);
+            let (parameter, other_half) = crate::test_support::decided_ok(cut());
+            assert!(!other_half);
+            let recovered = crate::test_support::decided_ok(
+                parameter.coincident_point_evidence(&circle, &policy),
+            )
+            .unwrap();
+            crate::test_support::assert_same_point(&recovered, &point, &policy);
+            parameter.validate_policy(&CurveContext::STRICT).unwrap();
+
+            let transform =
+                Similarity2::try_from_real_affine(r!(2), r!(0), r!(0), r!(2), r!(3), r!(-1))
+                    .unwrap();
+            let mut cache = BezierAlgebraicCuspSemicircleSimilarityCache2::default();
+            let transport = || cache.parameter(&parameter, &circle, &transform);
+            let refused =
+                crate::storage::interrupt_owner::<[PointFormSource2; 2], _>(0, None, transport);
+            assert_eq!(refused.unwrap_err(), CurveError::StorageUnavailable);
+            assert!(cache.parameters.is_empty());
+            let mapped = cache.parameter(&parameter, &circle, &transform).unwrap();
+            let BezierAlgebraicCuspSemicircleParameter2::Mapped(data) = mapped else {
+                panic!("interior cut retains angular evidence");
+            };
+            // The rational point uses the base root t of 2t⁷ = 1 as
+            // chart argument. Translation cancels from the displacement.
+            for (cut, order) in [(q(3, 4), Ordering::Greater), (q(1, 1), Ordering::Less)] {
+                assert_eq!(
+                    crate::test_support::decided_ok(
+                        data.incident_point_order_to_real(&cut, &policy)
+                    ),
+                    order
+                );
+            }
+        }
+    }
+
     /// Accepts the incident cut and rejects the center, opposite half and qualified point evidence.
     #[test]
     fn selected_point_angular_replay_checks_incidence_half_and_point_policy() {
@@ -679,6 +730,10 @@ mod tests {
                     crate::CurveOperation2::Evaluation,
                 );
             }
+            crate::test_support::assert_storage_blocker(
+                crate::storage::refuse_box_for::<CurvePoint2, _>(query),
+                crate::CurveOperation2::Evaluation,
+            );
             let vectors = query().unwrap();
             assert_eq!(vectors.certainty, crate::CurveCertainty::Certified);
             let vectors = vectors.into_value();

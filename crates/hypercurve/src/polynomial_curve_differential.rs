@@ -146,7 +146,7 @@ fn vector(
             first.1.product(second.1).map_err(row_failure)?,
         )
     };
-    Ok(CurveVector2::joint(point.rational_image(
+    decided(CurveVector2::joint(point.rational_image(
         &crate::RationalMap2::new(numerators, denominator),
     )?))
 }

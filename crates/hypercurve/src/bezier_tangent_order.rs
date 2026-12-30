@@ -132,9 +132,8 @@ impl BezierAlgebraicTangentVector2 {
     /// decline, while a work refusal stops reversal at the failed component.
     pub(crate) fn negated(&self, policy: &CurveContext) -> Classification<Option<Self>> {
         decided!(decided_after_work(()));
-        if let Some(image) = self
-            .image()
-            .and_then(RationalBezierAlgebraicTangentImage2::negated_retained_expression)
+        if let Some(image) = self.image()
+            && let Some(image) = decided!(image.negated_retained_expression())
         {
             return decided_after_work(Some(Self::from_image(&image)));
         }

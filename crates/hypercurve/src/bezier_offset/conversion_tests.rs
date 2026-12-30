@@ -64052,7 +64052,7 @@ fn check_mapped_circle_cut_ray(policy: CurveContext) {
         BezierAlgebraicCuspSemicircleMappedParameterData2::IncidentPoint {
             semicircle: circle.clone(),
             point: endpoint,
-            radial: Arc::new(radial),
+            radial: crate::storage::share(radial).unwrap(),
             policy,
         },
     ));

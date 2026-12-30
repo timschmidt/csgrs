@@ -66525,13 +66525,17 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [K06 release recheck](rustdoc-audit.part-6.md#k06-release-recheck-30-december-2026)
 
+## Tangent storage and evaluation guards (30 December 2026)
+
+[Tangent storage and evaluation guards](rustdoc-audit.part-6.md#tangent-storage-and-evaluation-guards-30-december-2026)
+
 ## Next work
 
-At this checkpoint 150 Rust files match explicit versions and 3,426
+At this checkpoint 155 Rust files match explicit versions and 3,421
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
-Follow the ownership of the incident radial pair, angular parameter,
-chord endpoint translations and tangent images through refusal and retry.
+Check the outer angular parameter owner and its weak inverse, chord
+endpoint translations, scalar payloads and remaining vector paths.
 Trace stationary images, vertical events and retracing through other
 rational section consumers. Continue checking earlier batches against
 their source revisions. The [scope report](#reproducible-file-scope)

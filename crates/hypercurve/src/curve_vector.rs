@@ -42,8 +42,9 @@ impl CurveVector2 {
     ///
     /// This owns the original joint source, not two independently reconstructed
     /// roots. Selected native rational derivatives retain their parameter field.
-    /// A selected parallel with a radical speed ratio reports an evaluation
-    /// blocker attributed to the analytic parallel. Its direction remains queryable.
+    /// For a nonzero selected parallel the retained speed ratio supplies
+    /// only its sign. Use [`Self::direction_image`] for an oriented vector.
+    /// A refused coordinate pair or projection row blocks evaluation.
     pub fn coordinate_image(&self) -> ExactCurveResult<CurvePoint2> {
         resolve_curve_operation(
             CurveOperation2::Evaluation,
@@ -51,7 +52,13 @@ impl CurveVector2 {
             &crate::policy::principal_context(),
             |policy| match &self.data {
                 CurveVectorData2::Represented(value) => {
-                    Ok(Point2::new(value.dx().clone(), value.dy().clone()).into())
+                    crate::policy::curve_result_with_work(|| {
+                        Point2::try_new(value.dx().clone(), value.dy().clone())
+                    })
+                    .map(CurvePoint2::from)
+                    .map_err(|cause| {
+                        ExactCurveError::invalid_unattributed(CurveOperation2::Evaluation, cause)
+                    })
                 }
                 CurveVectorData2::Joint(point) => Ok(point.as_ref().clone()),
                 CurveVectorData2::Selected {
@@ -123,9 +130,40 @@ impl CurveVector2 {
 
     /// Retains both vector components as one point definition, including shared
     /// root selections, rational denominators and inherited frame qualification.
-    pub(crate) fn joint(point: CurvePoint2) -> Self {
-        Self {
-            data: CurveVectorData2::Joint(Box::new(point)),
+    /// Refusal of the point box or interrupted work yields no vector.
+    pub(crate) fn joint(point: CurvePoint2) -> Classification<Self> {
+        crate::policy::classify_with_work(|| {
+            crate::storage::boxed(point).map(|point| Self {
+                data: CurveVectorData2::Joint(point),
+            })
+        })
+    }
+}
+
+/// Check that failed projections leave a reusable exact vector.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::{assert_same_point, assert_storage_blocker};
+
+    /// Project a Cartesian derivative through each public view. A
+    /// refused coordinate pair must leave the original vector intact.
+    #[test]
+    fn tangent_storage_represented_vector() {
+        let v = CurveVector2::from(CurveDerivative2::new(r!(3), r!(-4)));
+        for project in [
+            CurveVector2::coordinate_image,
+            CurveVector2::direction_image,
+        ] {
+            assert_storage_blocker(
+                Point2::refuse_storage(0, || project(&v)),
+                CurveOperation2::Evaluation,
+            );
+            assert_same_point(
+                &project(&v).unwrap(),
+                &Point2::from_values(3, -4).into(),
+                &CurveContext::STRICT,
+            );
         }
     }
 }

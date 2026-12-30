@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::bezier_offset::BezierAlgebraicCuspSemicircleParameter2;
+use crate::policy::optional_predicate;
 use crate::{BezierParallelSource2, BezierSplitFragment2, CurveParameterRange2, UncertaintyReason};
 use std::cmp::Ordering;
 
@@ -349,7 +350,10 @@ impl Curve2 {
                 .map_err(|cause| evaluation_error(family, cause))?,
             family,
         )?;
-        Ok(vec![CurveVector2::represented(derivative)])
+        derivative_vectors(
+            std::iter::once(CurveVector2::represented(derivative)),
+            family,
+        )
     }
 
     /// Replays only the proved affine-form image of a native line. `None`
@@ -379,17 +383,20 @@ impl Curve2 {
                     &(Real::dot2_refs([a, b], [line.start().x(), line.start().y()]) + c),
                     &strict,
                 ) == Some(true)
-                && matches!(
-                    crate::bezier_offset::point_affine_form_order_to_real(
-                        form.source(),
-                        &(-&dy),
-                        &dx,
-                        &(-&dy * line.start().x() + &dx * line.start().y()),
-                        &strict,
-                    )
-                    .map_err(|cause| evaluation_error(family, cause))?,
-                    Classification::Decided(Ordering::Equal)
-                ) {
+                && decided(
+                    optional_predicate(
+                        crate::bezier_offset::point_affine_form_order_to_real(
+                            form.source(),
+                            &(-&dy),
+                            &dx,
+                            &(-&dy * line.start().x() + &dx * line.start().y()),
+                            &strict,
+                        )
+                        .map_err(|cause| evaluation_error(family, cause))?,
+                    ),
+                    family,
+                )? == Some(Ordering::Equal)
+            {
                 Some(form.source().clone())
             } else if let crate::CurvePointData2::Polynomial(point) = &form.source().0 {
                 // Canonical affine forms may refer to the point before a
@@ -492,6 +499,20 @@ impl Curve2 {
     }
 }
 
+/// Only a proved unit-domain selection authorizes a Bernstein or line
+/// shortcut. An exterior or unresolved selection can use the original
+/// rational evaluator. Work and storage refusals end the evaluation.
+fn certified_unit_parameter(
+    parameter: &CurveParameter2,
+    family: CurveFamily2,
+    policy: &CurveContext,
+) -> ExactCurveResult<bool> {
+    let membership = CurveParameterDomain2::new(&CurveParameterRange2::unit(), None)
+        .contains_finite_parameter(parameter, policy)
+        .map_err(|cause| evaluation_error(family, cause))?;
+    Ok(decided(optional_predicate(membership), family)? == Some(true))
+}
+
 /// Require a nonzero rational denominator. A common weight sign suffices only on the
 /// certified unit interval. Otherwise evaluate the original weight polynomial, rejecting
 /// zero and blocking an undecided sign.
@@ -508,14 +529,10 @@ pub(super) fn validate_rational_point(
     // parameters, which must continue through the original polynomial proof.
     let strict = policy.strict_counterpart();
     if matches!(
-        source.control_weight_sign(),
-        Classification::Decided(RealSign::Positive | RealSign::Negative)
-    ) && matches!(
-        CurveParameterDomain2::new(&CurveParameterRange2::unit(), None)
-            .contains_finite_parameter(parameter, &strict)
-            .map_err(|cause| evaluation_error(family, cause))?,
-        Classification::Decided(true)
-    ) {
+        decided(optional_predicate(source.control_weight_sign()), family)?,
+        Some(RealSign::Positive | RealSign::Negative)
+    ) && certified_unit_parameter(parameter, family, &strict)?
+    {
         return Ok(());
     }
     let basis = source
@@ -547,10 +564,7 @@ pub(crate) fn rational_point(
     // Exterior parameters retain the rational evaluator's extension contract.
     if parameter.affine_form_source().is_some()
         && let Some(line) = source.exact_linear_parameterization_line()
-        && CurveParameterDomain2::new(&CurveParameterRange2::unit(), None)
-            .contains_finite_parameter(parameter, policy)
-            .map_err(|cause| evaluation_error(family, cause))?
-            == Classification::Decided(true)
+        && certified_unit_parameter(parameter, family, policy)?
         && let Some(point) = Curve2::try_from(line)
             .map_err(|cause| evaluation_error(family, cause))?
             .line_affine_form_point(parameter, policy)?
@@ -598,6 +612,23 @@ pub(crate) fn rational_point(
     })
 }
 
+/// Publish a complete derivative list in chart order. The callers supply
+/// an exact-length map over a completed jet or a single parallel vector.
+/// Refusal or cancellation discards the entire list.
+pub(super) fn derivative_vectors(
+    vectors: impl ExactSizeIterator<Item = CurveVector2>,
+    family: CurveFamily2,
+) -> ExactCurveResult<Vec<CurveVector2>> {
+    decided(
+        crate::policy::classify_with_work(|| {
+            let mut result = decided!(crate::storage::workspace(vectors.len()));
+            result.extend(vectors);
+            Classification::Decided(result)
+        }),
+        family,
+    )
+}
+
 /// First derivative of an analytic parallel at a selected source parameter.
 ///
 /// The parallel shares its source's chart, and its derivative is the source
@@ -620,14 +651,12 @@ fn selected_parallel_derivative(
         return Err(unsupported());
     };
     let source = match parallel.source() {
-        crate::BezierParallelSource2::Quadratic(source) => RationalBezier2::try_new(
-            source.control_points().map(Clone::clone).to_vec(),
-            vec![Real::one(); 3],
-        ),
-        crate::BezierParallelSource2::Cubic(source) => RationalBezier2::try_new(
-            source.control_points().map(Clone::clone).to_vec(),
-            vec![Real::one(); 4],
-        ),
+        crate::BezierParallelSource2::Quadratic(source) => {
+            RationalBezier2::try_from_quadratic(source)
+        }
+        crate::BezierParallelSource2::Cubic(source) => {
+            RationalBezier2::try_from_subcurve(&crate::BezierSubcurve2::Cubic(source.clone()))
+        }
         crate::BezierParallelSource2::Rational(source) => Ok(source.clone()),
     }
     .map_err(|cause| evaluation_error(family, cause))?;
@@ -648,12 +677,16 @@ fn selected_parallel_derivative(
         ),
         family,
     )?;
-    Ok(vec![CurveVector2::selected_parallel(
-        velocity,
-        acceleration,
-        parallel.distance().clone(),
-        ratio_sign,
-    )])
+    let derivative = decided(
+        CurveVector2::selected_parallel(
+            velocity,
+            acceleration,
+            parallel.distance().clone(),
+            ratio_sign,
+        ),
+        family,
+    )?;
+    derivative_vectors(std::iter::once(derivative), family)
 }
 
 /// Compute derivatives through the requested order in source units after guarding the
@@ -671,13 +704,14 @@ fn rational_derivatives(
         return query.rational_derivatives(source, max_order, &Real::one(), policy);
     }
     if let Some(scalar) = parameter.scalar() {
-        return Ok(decided(
+        let derivatives = decided(
             source.derivatives_at_classified(scalar, max_order, policy),
             family,
-        )?
-        .into_iter()
-        .map(CurveVector2::represented)
-        .collect());
+        )?;
+        return derivative_vectors(
+            derivatives.into_iter().map(CurveVector2::represented),
+            family,
+        );
     }
     let Some(BezierParameter2::Algebraic(local)) = parameter.as_bezier_parameter() else {
         return Err(ExactCurveError::blocked(
@@ -692,12 +726,12 @@ fn rational_derivatives(
             .map_err(|cause| evaluation_error(family, cause))?,
         family,
     )?;
-    Ok(images
-        .iter()
-        .map(|image| {
+    derivative_vectors(
+        images.iter().map(|image| {
             CurveVector2::selected(crate::BezierAlgebraicTangentVector2::from_image(image))
-        })
-        .collect())
+        }),
+        family,
+    )
 }
 
 /// Recover exact point evidence on the supplied regular interval, checking any rational
@@ -840,6 +874,157 @@ mod tests {
                     })
                 ));
             }
+        }
+    }
+
+    /// On the line x = 1/2 the ordinate u with 2u³ = 1 is the
+    /// inverse line parameter. Refusal of the incidence grid must stop
+    /// replay before a different map can replace the source witness.
+    #[test]
+    fn affine_line_incidence_refusal() {
+        let point = crate::test_support::cube_root_half_point();
+        let u = point.affine_form(r!(0), r!(1), r!(0)).parameter().unwrap();
+        assert!(u.affine_form_source().is_some());
+        let line =
+            Curve2::try_from(LineSeg2::try_new(pt!(r!(1 / 2), 0), pt!(r!(1 / 2), 1)).unwrap())
+                .unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let query = || line.point_at_with_policy(&u, &policy);
+            let refused = crate::storage::refuse_workspace_for::<Vec<Real>, _>(2, query);
+            crate::test_support::assert_storage_blocker(refused, CurveOperation2::Evaluation);
+            let replay = crate::test_support::certified(query().unwrap());
+            assert!(replay.shares_storage(&point));
+            crate::test_support::assert_same_point(&replay, &point, &policy);
+        }
+    }
+
+    /// Even a positive control net needs a unit-interval certificate.
+    /// A refused endpoint comparison must not authorize a second proof.
+    #[test]
+    fn unit_range_refusal() {
+        let source = crate::test_support::homogeneous_parabola();
+        let family = CurveFamily2::RationalBezier;
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let point = crate::test_support::cube_root_half_point();
+            let u = point.affine_form(r!(0), r!(1), r!(0)).parameter().unwrap();
+            let validate = || validate_rational_point(&source, &u, family, &policy);
+            // Comparing 2u³ = 1 against a unit endpoint first retains the
+            // base parameter. A warm selection would bypass this allocation.
+            let refused = crate::storage::interrupt_owner::<BezierParameter2, _>(0, None, validate);
+            crate::test_support::assert_storage_blocker(refused, CurveOperation2::Evaluation);
+            validate().unwrap();
+        }
+    }
+
+    /// The quadratic (2t,4t) and the first span of a cyclic linear
+    /// spline have the same jet. Scalar, isolated and wrapped charts
+    /// must all stop when the final vector list cannot be reserved.
+    #[test]
+    fn tangent_storage_native_rows() {
+        let curve =
+            Curve2::try_from(QuadraticBezier2::new(pt!(0, 0), pt!(1, 2), pt!(2, 4))).unwrap();
+        let cyclic = Curve2::try_periodic_polynomial_bspline(
+            1,
+            vec![pt!(0, 0), pt!(2, 4), pt!(0, 4)],
+            (0..=3).map(Real::from).collect(),
+        )
+        .unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for (source, at, wrapped) in [
+                (&curve, CurveParameter2::from(r!(1 / 2)), false),
+                (&curve, selected_half_root_two(), false),
+                (&cyclic, CurveParameter2::from(r!(7 / 2)), true),
+            ] {
+                let query = || {
+                    if wrapped {
+                        source.derivatives_at_wrapped_with_policy(at.scalar().unwrap(), 2, &policy)
+                    } else {
+                        source.derivatives_at_with_policy(&at, 2, &policy)
+                    }
+                };
+                let refused = crate::storage::refuse_workspace_for::<CurveVector2, _>(2, query);
+                assert_eq!(
+                    refused.as_ref().unwrap_err().family(),
+                    Some(source.family())
+                );
+                crate::test_support::assert_storage_blocker(refused, CurveOperation2::Evaluation);
+                let vectors = crate::test_support::certified(query().unwrap());
+                assert_eq!(vectors.len(), 2);
+                for (v, expected) in vectors.iter().zip([pt!(2, 4), pt!(0, 0)]) {
+                    assert_point(&v.coordinate_image().unwrap(), expected, &policy);
+                }
+            }
+        }
+    }
+
+    /// The affine chart (2t,4t) has constant first derivative and a
+    /// zero second derivative, at both scalar and isolated parameters.
+    /// Refusing the final vector row must not publish the completed prefix.
+    #[test]
+    fn tangent_storage_rational_row() {
+        let source =
+            RationalBezier2::try_new(vec![pt!(0, 0), pt!(1, 2), pt!(2, 4)], vec![Real::one(); 3])
+                .unwrap();
+        let family = CurveFamily2::RationalBezier;
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for parameter in [CurveParameter2::from(r!(1 / 2)), selected_half_root_two()] {
+                let jet = || rational_derivatives(&source, &parameter, 2, family, &policy);
+                let refused = crate::storage::refuse_workspace_for::<CurveVector2, _>(2, jet);
+                assert_eq!(refused.as_ref().unwrap_err().family(), Some(family));
+                crate::test_support::assert_storage_blocker(refused, CurveOperation2::Evaluation);
+                let vectors = jet().unwrap();
+                assert_eq!(vectors.len(), 2);
+                for (v, expected) in vectors.iter().zip([pt!(2, 4), pt!(0, 0)]) {
+                    assert_point(&v.coordinate_image().unwrap(), expected, &policy);
+                }
+            }
+        }
+    }
+
+    /// At t = 1/√2 the parabola (t,t²) has speed √3 and determinant
+    /// two. The left parallel at four has ratio 1 − 8/(3√3) < 0.
+    /// A missing vector or result row cannot become a stationary derivative.
+    #[test]
+    fn tangent_storage_parallel() {
+        let source = QuadraticBezier2::new(
+            Point2::from_values(0, 0),
+            Point2::new(r!(1 / 2), Real::zero()),
+            Point2::from_values(1, 1),
+        );
+        let parallel = source.parallel_left(r!(4)).unwrap();
+        let parameter = selected_half_root_two();
+        let family = CurveFamily2::AnalyticParallel;
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let query = || selected_parallel_derivative(&parallel, &parameter, family, &policy);
+            for refused in [
+                crate::storage::refuse_workspace_for::<Point2, _>(3, query),
+                crate::storage::refuse_workspace_for::<Real, _>(3, query),
+                crate::storage::refuse_box_for::<SelectedParallelVector2, _>(query),
+                crate::storage::refuse_workspace_for::<CurveVector2, _>(1, query),
+            ] {
+                assert_eq!(refused.as_ref().unwrap_err().family(), Some(family));
+                crate::test_support::assert_storage_blocker(refused, CurveOperation2::Evaluation);
+            }
+            let vectors = query().unwrap();
+            let [v] = vectors.as_slice() else {
+                panic!("one parallel derivative")
+            };
+            for axis in [crate::Axis2::X, crate::Axis2::Y] {
+                assert_eq!(v.coordinate_sign(axis).unwrap(), RealSign::Negative);
+            }
+            assert_eq!(
+                v.compare_linear_form(&r!(1), &r!(0), &r!(0)).unwrap(),
+                Ordering::Less
+            );
+            let direction = v.direction_image().unwrap();
+            assert_eq!(
+                direction
+                    .affine_form(r!(1), r!(0), r!(0))
+                    .compare_to_real(&r!(-1))
+                    .unwrap(),
+                Ordering::Equal
+            );
+            assert_eq!(v.coordinate_image().unwrap_err().family(), Some(family));
         }
     }
 
