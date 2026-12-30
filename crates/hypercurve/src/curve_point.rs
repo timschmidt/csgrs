@@ -148,7 +148,8 @@ impl CurvePoint2 {
     /// A native polynomial fiber needs temporary storage proportional
     /// to its map count. Joint points enclose the two coordinate queries
     /// in their common field. Refusing a coordinate grid, map traversal
-    /// buffer or polynomial box corner blocks evaluation with
+    /// buffer or a box corner for a polynomial or retained chord point
+    /// blocks evaluation with
     /// [`crate::UncertaintyReason::StorageUnavailable`] and leaves the point reusable.
     pub fn bounds(&self) -> crate::ExactCurveResult<Aabb2> {
         crate::ExactCurveError::decided(

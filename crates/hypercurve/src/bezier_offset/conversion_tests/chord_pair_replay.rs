@@ -835,3 +835,62 @@ fn pair_line_cache_and_owner_retry() {
         assert_same_point(&translated.into(), &pt!(1, -2).into(), &policy);
     }
 }
+
+/// Both cardinal coordinates are known. A refused Cartesian result
+/// must reach the native line endpoint consumer.
+#[test]
+fn pair_point_storage() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let point = CurvePoint2::from(crossing(1, false, false));
+        let query = || crate::bezier_region::retained_native_line_point(&point, &policy);
+        assert!(matches!(
+            Point2::refuse_storage(0, query),
+            Err(CurveError::StorageUnavailable)
+        ));
+        assert_eq!(decided_ok(query()), pt!(0, 1));
+    }
+}
+
+/// Two rational envelopes take four corners. The intersection at
+/// (0,1) needs both output corners even for a singleton enclosure.
+#[test]
+fn pair_box_storage() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let point = CurvePoint2::from(crossing(1, true, false));
+        let query = || {
+            evaluate_under(policy.predicate_policy(), || point.bounds())
+                .certified()
+                .unwrap()
+        };
+        for skip in 4..6 {
+            crate::test_support::assert_storage_blocker(
+                Point2::refuse_storage(skip, query),
+                crate::CurveOperation2::Evaluation,
+            );
+            let bounds = query().unwrap();
+            assert_eq!(bounds.min(), &pt!(0, 1));
+            assert_eq!(bounds.min(), bounds.max());
+        }
+    }
+}
+
+/// A failed exterior point cannot leave an apparently absent probe.
+/// Reversing the boundary flips the cross sign at the same contact.
+#[test]
+fn pair_exterior_storage() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let bounds = Aabb2::new_unchecked(pt!(-2, -2), pt!(2, 2));
+        for reversed in [false, true] {
+            let pair = crossing(1, reversed, false);
+            let query = || pair.exterior_axis_probe_avoiding(&pair.data.first, &bounds, &policy);
+            assert!(matches!(
+                Point2::refuse_storage(0, query),
+                Err(CurveError::StorageUnavailable)
+            ));
+            let (probe, positive) = query().unwrap().unwrap();
+            assert_eq!(probe.start().coordinates(), Some(&pt!(0, -3)));
+            assert_eq!(probe.end(), &CurvePoint2::from(pair.clone()));
+            assert_eq!(positive, reversed);
+        }
+    }
+}

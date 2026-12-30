@@ -9354,3 +9354,104 @@ Local evidence branch `rustdoc-axis-queries-20261230` at
 `43470ff32c0ab4ad83f15b18534309365a4c42c6` retains
 `docs/evidence/2026-12-30-axis-queries` (117 files, 612,631 bytes,
 digest `b05e1a4df3bef10db3d2b92552744cac7a9653dfe3e3b5e9e8a540cc69d3cd53`).
+
+## Chord witnesses and arc offsets (30 December 2026)
+
+Hypercurve owns the Cartesian points used to construct a retained
+chord witness, its intersection or displacement box and the endpoint
+of a concentric arc (P6, P8–P10, P17–P20, P30, P36). Once a query
+requests such a point, storage refusal must stop it. On the parent,
+all ten regression tests missed the requested reservation. The test
+harness detected the unchecked allocation. No system allocation
+failure was induced.
+
+- Use checked points for the normalized direction frame, scalar
+  comparison target, support witness, transverse probe, exterior probe
+  and materialized crossing. Use the ordered extrema constructor
+  for cardinal, determinant, translated, displaced and transformed
+  enclosures. Preserve the center projection failure. Failed boxes
+  remain retryable.
+- Two selected endpoints on `3x = 4y` admit a separating x of seven.
+  Check the witness `(7,21/4)` and the horizontal witness `(6,7)`.
+  Cross the segment from `(0,0)` to `(8,6)` at x = 4 and y = 3
+  in both directions. Check the Cartesian result and both determinant
+  corners. Reversing the horizontal boundary flips the sign of the
+  exterior probe. Check the translated origin with and without the
+  length-five left offset and the enclosure of `(4−2t,1+2t)` for
+  the selected positive root of `2t²=1`.
+- A radius-two semicircle centered at `(3,4)` changes to radius
+  one or three according to traversal. Refuse each endpoint at
+  the arc and segment entry points and check the offset blocker
+  and exact retry. Both scaled endpoints use the fallible helper.
+- Linux x86-64 measured three warm interior queries per policy and
+  revision. Both builds used 130 allocation or resize requests for
+  23,080 bytes on the first strict sample and 128 for 22,728 bytes
+  on each remaining sample. Separate certified calls counted zero
+  rational comparisons, 23 rational products and no approximation
+  events. The regression pins those counts. No latency, peak memory
+  or general allocation bound follows from this probe.
+
+Verified both prior digests for the support and normal tests and
+reviewed their changes. Read 21 further files (5,539 lines) covering
+direction proofs, point identity, lazy endpoints, rational images,
+chart restriction, qualified crossings, primitive offsets, exact box
+extrema, circle contacts, retained Bézier images, signed quotients,
+stroke reconstruction and repeated offsets of a PH cubic and parabola.
+The two large algebraic chord modules received partial review.
+The point review identified a separate unchecked rational image owner
+and a map enclosure error converted to predicate uncertainty. Follow
+those paths with their own refusal cases.
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/algebraic_chord/support_tests.rs` `941df20b4fa9f8bbf946a0a90a56b88a6dc6d033cba9ed480be9fb4eab5532c8`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/normal_replay.rs` `0e68101c122cc1ece9c07412174ada36a8aa5f5e7fd6d52f33f15e3458f102a2`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/chord_pair_replay.rs` `17cd57909e8ee80c29b7bb511a28fc48e0c0540980dfc97be80e804914ed9ecd`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/algebraic_chord/support_tests/interior.rs` `88bc4cd5f99cf141a6b6592172a4a491fd87fc9c259209151eb8069259ca0442`
+- Whole-file SHA-256 `crates/hypercurve/src/direction.rs` `af20be16a50bbe006d6a4d09f2a0ac7cedd7dde7c62f6cdbaba8c25c02b7dc1f`
+- Whole-file SHA-256 `crates/hypercurve/src/offset.rs` `c2da683e5cac00e6014923c225b099a4d4236973101b940e56bf5a3174f8db74`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_point.rs` `259eda79882dbb04376c2dd4235ac3698ed1a778f2ac1c02f1e5fa7e40891a62`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_point/endpoint.rs` `d19bee099e4932cd3af4d63e9602a75be75741d858bbef5454931d144984fed3`
+- Whole-file SHA-256 `crates/hypercurve/tests/bbox_initial_pair.rs` `4bc33b1019032656a543334bf2495feba16ba1dd661e84872e08efdb02c7b731`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_bbox.rs` `a3207d5e72dd4e4d1704810c33f292b89b5af66ce4e92f860d8a0e25e0bf14a4`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_circle_predicates.rs` `67f3c640a20b103a4b7ee85d215fd279bd6797427896c5addf3abc287926fb67`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_curve_point.rs` `f062f95610ac260d5a18337463bdefba3dc44ab1bb6f2bade25ab0121517b373`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_offset.rs` `a72ed2180dfdd78563e9fddfd5ceb4a21a5dbd8e9ff3d73bc7a7408e4353645d`
+- Whole-file SHA-256 `crates/hypercurve/tests/repeated_offset_identities.rs` `d7e0d8f6f6f0c1fb6d10fcb275c663341bf008c123ea4405df781d59a254c81c`
+- Whole-file SHA-256 `crates/hypercurve/tests/parabola_offset_identities.rs` `5ba20d278fdbed17e049834aeb8e6908b767ef0d7590d7b03c1d112c68fe39da`
+- Whole-file SHA-256 `crates/hypercurve/tests/tangent_relations.rs` `7c113004d760a52fe5f8c151a63e29a47af40b268dbc839aad6970cf27171e25`
+- Whole-file SHA-256 `crates/hypercurve/tests/retained_bezier_images.rs` `d89a1991058960ef2632acda1f7ee131396edd8159437e4d5ef04c53f2201b22`
+- Whole-file SHA-256 `crates/hypercurve/tests/rational_point_forms.rs` `488f6a66ae82526e3ba91d72f19326a393104d9c050abdd7aa5ab3c0cf8ba113`
+- Whole-file SHA-256 `crates/hypercurve/tests/support/retained_bezier_images.rs` `81589c2927cebad50e9b1bbdf7e832a4a114b70d3eac1ca285154b4f7b6935b4`
+- Whole-file SHA-256 `crates/hypercurve/tests/support/rational_point_forms.rs` `b731e2764e785c9b3cdd7f132c1310e0019bed430940e3496b072edac276fea4`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_point/rational_image.rs` `10cdc3de6ea562adc0ac6ea71f1628e21f9a26b37fe724d5225bb1bad3b6b60d`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/lazy_endpoint.rs` `886f7af283315e725466302cded63d36e82b5fb1e8b8dc546a67dac5a869f8d5`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/support_restriction.rs` `11a2dd0ff7552a3fe90c00d28ed7c59184d673c86d11fd3d39d18dd44473e626`
+
+### Checks and limits
+
+Hypercurve public and private builds passed with warnings denied in
+default and all-feature configurations. Derived methods, exports,
+links, 3,317 and 3,451 library fields, 3,474 unit fields, all 3,846
+unit registrations and ten integration inventories passed. Two
+overlapping inventory runs shared a temporary Cargo output file and
+failed to parse it. The serial rerun passed. Removing seven registration
+paths and eleven module descriptions in memory triggered the expected
+failures. Of 105,247 parsed declarations, 103,393 had literal prose,
+1,851 led to inner module docs and three included READMEs. All 1,284
+block locals and 115 integration digests passed.
+
+Linux passed 299 default, 301 traced SVG and 301 all-feature unit
+cases, the arc doctest, 306 stable cases across 28 integration targets,
+and 57 cases across ten targets on both stable and nightly. Hyperbrep
+passed 15 cases across four targets. Node's experimental WASI runner
+passed 118 unit cases and 47 integration cases across six targets.
+Selections overlap. Formatting and traced SVG Clippy for library and
+tests passed. Full workflows were waived.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 20 serial issue IDs, 40 failing checks, four
+controls and R7 split. No new CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-chord-interior-20261230` at
+`b98d423d56eff3d27687cd5e5f0e7e8d268ed2d6` retains
+`docs/evidence/2026-12-30-chord-interior` (94 files, 329,535 bytes,
+digest `249a94d9b6ad762e659cc8a4467ecd2d240c7a35ee1a4cbf1d33b2bf1662dd50`).

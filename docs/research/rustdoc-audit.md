@@ -66545,16 +66545,22 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Axis proofs and selected point projections](rustdoc-audit.part-6.md#axis-proofs-and-selected-point-projections-30-december-2026)
 
+## Chord witnesses and arc offsets (30 December 2026)
+
+[Chord witnesses and arc offsets](rustdoc-audit.part-6.md#chord-witnesses-and-arc-offsets-30-december-2026)
+
 ## Next work
 
-At this checkpoint 212 Rust files match explicit versions and 3,370
+At this checkpoint 233 Rust files match explicit versions and 3,350
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
-Check the deferred cusp and analytic parallel translations, the outer
-angular parameter with its weak inverse, scalar payloads, recursive
-coefficient temporaries and remaining vector paths. Inspect point
-construction after the chord representative chooses a transverse
-coordinate and additional consumers of derived circle evidence.
+Check the shared rational image allocation and the map box error
+conversion in `crates/hypercurve/src/curve_point/rational_image.rs`.
+Follow guard and endpoint validation errors through strict retry and
+comparison. Review deferred cusp and analytic parallel translations,
+the outer angular parameter with its weak inverse, scalar payloads,
+recursive coefficient temporaries and remaining vector paths. Trace
+the polynomial arithmetic in the shared-field interior witness.
 Trace stationary images, vertical events and retracing through other
 rational section consumers. Continue checking earlier batches against
 their source revisions. The [scope report](#reproducible-file-scope)

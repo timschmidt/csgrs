@@ -120,6 +120,8 @@ impl CircularArc2 {
     /// negative radius scale returns [`crate::ExactCurveError::Blocked`] with
     /// reason [`UncertaintyReason::Unsupported`]. An undecided scale sign
     /// returns a blocker with reason [`UncertaintyReason::RealSign`].
+    /// If storage for either scaled endpoint is refused, the offset
+    /// is blocked with [`UncertaintyReason::StorageUnavailable`].
     /// At proved zero distance, a validated supporting circle
     /// retains the original sweep, parameter witnesses and endpoint handles.
     ///
@@ -188,8 +190,8 @@ impl CircularArc2 {
         }
 
         let offset = Self::try_from_center_with_bulge(
-            scale_from_center(self.start(), self.center(), &radius_scale),
-            scale_from_center(self.end(), self.center(), &radius_scale),
+            scale_from_center(self.start(), self.center(), &radius_scale)?,
+            scale_from_center(self.end(), self.center(), &radius_scale)?,
             self.center().clone(),
             self.is_clockwise(),
             self.bulge(),
@@ -204,6 +206,7 @@ impl Segment2 {
     /// A line uses the directed normal translation. An arc uses a concentric
     /// circle when its radius scale is positive. Collapse or reversal returns
     /// an unsupported blocker, and an undecided scale sign blocks the predicate.
+    /// Refusal of endpoint storage blocks the offset for either primitive.
     pub fn offset_left(&self, distance: Real) -> crate::ExactCurveResult<Self> {
         self.offset_left_with_policy(distance, &crate::policy::principal_context())
             .map_err(|cause| {
@@ -233,9 +236,10 @@ impl Segment2 {
 }
 
 /// Map the displacement from the fixed center to `scale` times that displacement.
-pub(crate) fn scale_from_center(point: &Point2, center: &Point2, scale: &Real) -> Point2 {
+/// Propagate refusal of the Cartesian result before constructing the arc.
+fn scale_from_center(point: &Point2, center: &Point2, scale: &Real) -> CurveResult<Point2> {
     let radius = point.delta_from(center);
-    Point2::new(
+    Point2::try_new(
         center.x() + (&radius.0 * scale),
         center.y() + (&radius.1 * scale),
     )
@@ -311,4 +315,54 @@ pub(crate) fn line_support_intersection(
 /// Signed determinant of two planar displacements.
 fn cross(ax: &Real, ay: &Real, bx: &Real, by: &Real) -> Real {
     (ax * by) - (ay * bx)
+}
+
+/// The left offset grows the clockwise radius and shrinks the
+/// counterclockwise radius. Each endpoint needs independent storage
+/// through both the direct and segment entry points.
+#[test]
+fn arc_offset_endpoint_storage() {
+    use crate::test_support::{assert_storage_blocker, point};
+    use crate::{CurveFamily2, CurveOperation2, ExactCurveError};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for clockwise in [false, true] {
+            let arc =
+                CircularArc2::try_from_center(point(5, 4), point(1, 4), point(3, 4), clockwise)
+                    .unwrap();
+            let segment = Segment2::Arc(arc.clone());
+            let offset = || {
+                crate::evaluate_under(policy.predicate_policy(), || arc.offset_left(Real::one()))
+                    .certified()
+                    .unwrap()
+            };
+            let wrapped = || {
+                crate::evaluate_under(policy.predicate_policy(), || {
+                    segment.offset_left(Real::one())
+                })
+                .certified()
+                .unwrap()
+            };
+            for skip in 0..2 {
+                assert_eq!(
+                    Point2::refuse_storage(skip, offset).unwrap_err(),
+                    ExactCurveError::blocked(
+                        CurveOperation2::Offset,
+                        CurveFamily2::CircularArc,
+                        UncertaintyReason::StorageUnavailable
+                    )
+                );
+                assert_storage_blocker(
+                    Point2::refuse_storage(skip, wrapped),
+                    CurveOperation2::Offset,
+                );
+                let radius = if clockwise { 3 } else { 1 };
+                let result = offset().unwrap();
+                assert_eq!(result.start(), &point(3 + radius, 4));
+                assert_eq!(result.end(), &point(3 - radius, 4));
+                assert_eq!(result.center(), arc.center());
+                assert_eq!(result.is_clockwise(), clockwise);
+                assert_eq!(wrapped().unwrap(), Segment2::Arc(result));
+            }
+        }
+    }
 }

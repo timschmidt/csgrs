@@ -277,6 +277,7 @@ impl BezierAlgebraicChord2 {
     /// Represents an already-certified unit direction in the shared chord
     /// normal frame. The origin is immaterial: a frame keeps its center
     /// separately. Retain unit length so metric queries need no new norm.
+    /// Storage for both endpoints, the chord and its tangent is fallible.
     pub(crate) fn from_unit_direction(
         direction: &crate::direction::UnitDirection2,
         policy: &CurveContext,
@@ -284,8 +285,8 @@ impl BezierAlgebraicChord2 {
         let (x, y) = direction.components();
         let mut chord = decided!(
             Self::try_new_from_certified_distinct_endpoints(
-                Point2::from_values(0, 0).into(),
-                Point2::new(x.clone(), y.clone()).into(),
+                Point2::try_new(Real::zero(), Real::zero())?.into(),
+                Point2::try_new(x.clone(), y.clone())?.into(),
                 policy,
             )?,
             Ok
@@ -1909,11 +1910,11 @@ impl BezierAlgebraicChord2 {
             let point = match self.data.parameter_axis.axis {
                 Axis2::X => {
                     let parameter = ((&coordinate - line.start().x()) / &delta_x)?;
-                    Point2::new(coordinate.clone(), line.start().y() + delta_y * parameter)
+                    Point2::try_new(coordinate, line.start().y() + delta_y * parameter)?
                 }
                 Axis2::Y => {
                     let parameter = ((&coordinate - line.start().y()) / &delta_y)?;
-                    Point2::new(line.start().x() + delta_x * parameter, coordinate.clone())
+                    Point2::try_new(line.start().x() + delta_x * parameter, coordinate)?
                 }
             };
             return Ok(Classification::Decided(CurvePoint2::from(point)));
@@ -1928,8 +1929,8 @@ impl BezierAlgebraicChord2 {
             )?
         {
             let point = match self.data.parameter_axis.axis {
-                Axis2::X => Point2::new(coordinate, constant_coordinate),
-                Axis2::Y => Point2::new(constant_coordinate, coordinate),
+                Axis2::X => Point2::try_new(coordinate, constant_coordinate)?,
+                Axis2::Y => Point2::try_new(constant_coordinate, coordinate)?,
             };
             return Ok(Classification::Decided(CurvePoint2::from(point)));
         }
@@ -2063,6 +2064,7 @@ impl BezierAlgebraicChord2 {
     /// support. Use a joint field when available. Otherwise span a conservative
     /// box with a perpendicular coordinate line and retain the unique crossing
     /// with both endpoint fields. Return the last uncertainty if no box forms.
+    /// Refusal of either probe endpoint stops refinement immediately.
     fn representative_point_at_transverse_coordinate(
         &self,
         coordinate: &Real,
@@ -2108,13 +2110,13 @@ impl BezierAlgebraicChord2 {
             let (transverse_start, transverse_end, direction) = match self.data.parameter_axis.axis
             {
                 Axis2::X => (
-                    Point2::new(coordinate.clone(), bounds.min().y() - &one),
-                    Point2::new(coordinate.clone(), bounds.max().y() + &one),
+                    Point2::try_new(coordinate.clone(), bounds.min().y() - &one)?,
+                    Point2::try_new(coordinate.clone(), bounds.max().y() + &one)?,
                     BezierAlgebraicChordAxisDirection2::PositiveY,
                 ),
                 Axis2::Y => (
-                    Point2::new(bounds.min().x() - &one, coordinate.clone()),
-                    Point2::new(bounds.max().x() + &one, coordinate.clone()),
+                    Point2::try_new(bounds.min().x() - &one, coordinate.clone())?,
+                    Point2::try_new(bounds.max().x() + &one, coordinate.clone())?,
                     BezierAlgebraicChordAxisDirection2::PositiveX,
                 ),
             };
@@ -3094,17 +3096,25 @@ impl BezierAlgebraicChord2 {
         algebraic_chord_point_coordinate_order(first, second, axis, policy)
     }
 
-    /// Compares one retained point coordinate with a represented scalar.
+    /// Embed a scalar for comparison on one axis. The other component
+    /// is arbitrary and must never be used to infer point incidence.
+    fn axis_comparison_point(axis: Axis2, value: &Real) -> CurveResult<CurvePoint2> {
+        let target = match axis {
+            Axis2::X => Point2::try_new(value.clone(), Real::zero()),
+            Axis2::Y => Point2::try_new(Real::zero(), value.clone()),
+        }?;
+        Ok(target.into())
+    }
+
+    /// Compare one retained coordinate with a scalar. Propagate refusal
+    /// of the temporary comparison point before starting the predicate.
     pub(crate) fn point_axis_order_to_real(
         point: &CurvePoint2,
         axis: Axis2,
         value: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<std::cmp::Ordering>> {
-        let represented = CurvePoint2::from(match axis {
-            Axis2::X => Point2::new(value.clone(), Real::zero()),
-            Axis2::Y => Point2::new(Real::zero(), value.clone()),
-        });
+        let represented = Self::axis_comparison_point(axis, value)?;
         algebraic_chord_point_coordinate_order(point, &represented, axis, policy)
     }
 

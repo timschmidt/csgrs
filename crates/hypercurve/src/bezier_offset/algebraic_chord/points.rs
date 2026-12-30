@@ -33,7 +33,9 @@ impl BezierAlgebraicChordPairPoint2 {
     /// retained intersection while avoiding the boundary support being
     /// classified. The resulting finite probe preserves its canonical affine
     /// line instead of rebuilding that line from an exact point and a
-    /// correlated pair endpoint.
+    /// correlated pair endpoint. Return the probe and whether its tangent
+    /// crossed with the boundary tangent is positive. A missing support gives
+    /// no probe. Failure to allocate its exterior endpoint propagates.
     pub(crate) fn exterior_axis_probe_avoiding(
         &self,
         boundary: &BezierAlgebraicChord2,
@@ -70,18 +72,18 @@ impl BezierAlgebraicChordPairPoint2 {
             let one = Real::one();
             let outside = match direction {
                 BezierAlgebraicChordAxisDirection2::PositiveX => {
-                    Point2::new(bounds.min().x() - &one, constant)
+                    Point2::try_new(bounds.min().x() - &one, constant)
                 }
                 BezierAlgebraicChordAxisDirection2::NegativeX => {
-                    Point2::new(bounds.max().x() + &one, constant)
+                    Point2::try_new(bounds.max().x() + &one, constant)
                 }
                 BezierAlgebraicChordAxisDirection2::PositiveY => {
-                    Point2::new(constant, bounds.min().y() - &one)
+                    Point2::try_new(constant, bounds.min().y() - &one)
                 }
                 BezierAlgebraicChordAxisDirection2::NegativeY => {
-                    Point2::new(constant, bounds.max().y() + &one)
+                    Point2::try_new(constant, bounds.max().y() + &one)
                 }
-            };
+            }?;
             let point = CurvePoint2::from(self.clone());
             let probe = support.chord_between_certified_ordered_support_points(
                 CurvePoint2::from(outside),
@@ -656,6 +658,8 @@ impl BezierAlgebraicChordPairPoint2 {
     /// `(alpha, 0)` need not collapse as a complete point merely to recover
     /// its represented ordinate. General supports retain the native
     /// supporting-line fast path when all four source endpoints are represented.
+    /// A refused point allocation is an error even when both scalar
+    /// projections succeeded.
     pub(crate) fn exact_represented_point(
         &self,
         policy: &CurveContext,
@@ -664,10 +668,10 @@ impl BezierAlgebraicChordPairPoint2 {
         let x = self.exact_axis_coordinate(Axis2::X, policy)?;
         let y = self.exact_axis_coordinate(Axis2::Y, policy)?;
         if let (Classification::Decided(Some(x)), Classification::Decided(Some(y))) = (&x, &y) {
-            return Ok(Classification::Decided(Some(Point2::new(
+            return Ok(Classification::Decided(Some(Point2::try_new(
                 x.clone(),
                 y.clone(),
-            ))));
+            )?)));
         }
 
         let first = self.data.first.retained_support().exact_line();
@@ -2016,6 +2020,8 @@ impl BezierAlgebraicChordPairPoint2 {
     /// Combine independent fixed coordinates for perpendicular cardinal
     /// lines. Otherwise enclose the affine intersection by interval cross
     /// products. A denominator interval containing zero can block division.
+    /// Resource failures at any endpoint or either output corner survive
+    /// both the cardinal and determinant paths.
     fn intersection_bounds_refined(
         &self,
         refinement_steps: usize,
@@ -2054,10 +2060,7 @@ impl BezierAlgebraicChordPairPoint2 {
             };
             let x = decided!(constant_coordinate(vertical, Axis2::X));
             let y = decided!(constant_coordinate(horizontal, Axis2::Y));
-            return Classification::Decided(Aabb2::new_unchecked(
-                Point2::new(x.lower, y.lower),
-                Point2::new(x.upper, y.upper),
-            ));
+            return Aabb2::from_ordered_extrema(x.lower, y.lower, x.upper, y.upper);
         }
         let first_start = decided!(endpoint_bounds(first.start()));
         let first_end = decided!(endpoint_bounds(first.end()));
@@ -2107,15 +2110,11 @@ impl BezierAlgebraicChordPairPoint2 {
             {
                 return None;
             }
-            Some(Aabb2::new_unchecked(
-                Point2::new(x.lower, y.lower),
-                Point2::new(x.upper, y.upper),
+            Some(Aabb2::from_ordered_extrema(
+                x.lower, y.lower, x.upper, y.upper,
             ))
         };
-        enclose().map_or(
-            Classification::Uncertain(UncertaintyReason::Ordering),
-            Classification::Decided,
-        )
+        enclose().unwrap_or(Classification::Uncertain(UncertaintyReason::Ordering))
     }
 
     /// Separate disjoint boxes or opposite anchor orders before testing
@@ -4696,16 +4695,12 @@ impl BezierAlgebraicChordParallelPoint2 {
             // Zero displacement is the translated origin. A conservative box
             // must not require a unit direction (or its nonzero speed bound).
             let origin = decided!(endpoint_bounds(self.source_endpoint()));
-            return Classification::Decided(Aabb2::new_unchecked(
-                Point2::new(
-                    origin.min_x() + &self.data.translation_x,
-                    origin.min_y() + &self.data.translation_y,
-                ),
-                Point2::new(
-                    origin.max_x() + &self.data.translation_x,
-                    origin.max_y() + &self.data.translation_y,
-                ),
-            ));
+            return Aabb2::from_ordered_extrema(
+                origin.min_x() + &self.data.translation_x,
+                origin.min_y() + &self.data.translation_y,
+                origin.max_x() + &self.data.translation_x,
+                origin.max_y() + &self.data.translation_y,
+            );
         }
         let [source_start, source_end] = self.source_direction_endpoints(policy);
         let pair = |start, end| {
@@ -4806,10 +4801,7 @@ impl BezierAlgebraicChordParallelPoint2 {
                 lower: self.data.translation_y.clone(),
                 upper: self.data.translation_y.clone(),
             });
-        Classification::Decided(Aabb2::new_unchecked(
-            Point2::new(x.lower, y.lower),
-            Point2::new(x.upper, y.upper),
-        ))
+        Aabb2::from_ordered_extrema(x.lower, y.lower, x.upper, y.upper)
     }
 
     /// Signs this parallel endpoint against a concentric circle when its
@@ -5252,13 +5244,13 @@ impl BezierAlgebraicChordParallelPoint2 {
         // Oblique displacements also retain their exact source and positive
         // normal sheet. Independent bounds cannot prove a shared endpoint;
         // reuse the common coordinate predicate and its projective replay.
-        let target = match axis {
-            Axis2::X => Point2::new(value.clone(), Real::zero()),
-            Axis2::Y => Point2::new(Real::zero(), value.clone()),
+        let target = match BezierAlgebraicChord2::axis_comparison_point(axis, value) {
+            Ok(point) => point,
+            Err(error) => return crate::policy::projection_failure(error),
         };
         algebraic_chord_point_coordinate_order_fallback(
             &CurvePoint2::from(self.clone()),
-            &CurvePoint2::from(target),
+            &target,
             axis,
             policy,
         )
@@ -6134,6 +6126,8 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
     /// Enclose `C + a(P-C) + b J(P-C) + T` by interval arithmetic. The
     /// local flag limits source and center enclosure work. Failure to bound
     /// a product leaves the order uncertain.
+    /// Preserve storage refusal while recovering the center or building
+    /// either corner of the transformed box.
     pub(in crate::bezier_offset) fn affine_bounds_refined_impl(
         &self,
         refinement_steps: usize,
@@ -6158,7 +6152,7 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
             Ok(Classification::Uncertain(reason)) => {
                 return Classification::Uncertain(reason);
             }
-            Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
+            Err(error) => return crate::policy::projection_failure(error),
         };
         let point_x = real_interval_from_axis(&point, Axis2::X);
         let point_y = real_interval_from_axis(&point, Axis2::Y);
@@ -6195,10 +6189,7 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
             lower: self.data.translation_y.clone(),
             upper: self.data.translation_y.clone(),
         });
-        Classification::Decided(Aabb2::new_unchecked(
-            Point2::new(x.lower, y.lower),
-            Point2::new(x.upper, y.upper),
-        ))
+        Aabb2::from_ordered_extrema(x.lower, y.lower, x.upper, y.upper)
     }
 
     /// Compare `x_factor*x + y_factor*y` with a scalar by refining affine

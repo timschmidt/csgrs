@@ -520,3 +520,35 @@ fn derived_circle_center_storage() {
         }
     }
 }
+
+/// The selected root t lies in [1/2,3/4], so (4−2t,1+2t) lies in
+/// [5/2,3] × [2,5/2]. Require storage for the source enclosure,
+/// center and both output corners even in the local pass.
+#[test]
+fn derived_box_storage() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let (data, _, point) = normal_cut(false);
+        let derived = BezierAlgebraicCuspChordDerivedPoint2::from_mapped_source(
+            data,
+            Some(point.into()),
+            r!(2),
+        )
+        .translated(&r!(3), &r!(-1));
+        for local in [false, true] {
+            let query = || derived.affine_bounds_refined_impl(0, &policy, local);
+            for skip in 0..5 {
+                assert_eq!(
+                    Point2::refuse_storage(skip, query),
+                    Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                );
+                assert_eq!(
+                    query(),
+                    Classification::Decided(Aabb2::new_unchecked(
+                        pt!(r!(5 / 2), 2),
+                        pt!(3, r!(5 / 2))
+                    ))
+                );
+            }
+        }
+    }
+}
