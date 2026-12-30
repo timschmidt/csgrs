@@ -473,8 +473,8 @@ pub enum BivariatePolynomialAxisFactorStatus {
     StorageUnavailable,
     /// The active operation budget declined a common-factor attempt.
     BudgetExhausted,
-    /// Neither equation pair has a nonconstant common factor depending on only
-    /// one parameter.
+    /// The two equations share no nonconstant factor depending on
+    /// just one parameter. They can still share a bivariate component.
     Primitive,
     /// At least one nonconstant common axis factor was extracted exactly.
     Reduced,
@@ -530,6 +530,9 @@ pub struct BivariatePolynomialAxisFactorReport {
 /// A refused content, quotient or normalization row returns
 /// [`BivariatePolynomialAxisFactorStatus::StorageUnavailable`] without
 /// attempting a differently scaled system or publishing a partial factor.
+/// A work stop discards both factors and all quotients, including a
+/// stop during scale restoration. Checks between rows do not interrupt
+/// a single coefficient operation or polynomial division.
 pub fn extract_bivariate_polynomial_system_axis_factors(
     first_equation: &BivariatePolynomial,
     second_equation: &BivariatePolynomial,
@@ -537,10 +540,13 @@ pub fn extract_bivariate_polynomial_system_axis_factors(
     if crate::work_budget::exhaustion().is_some() {
         return axis_factor_failure(BivariatePolynomialAxisFactorStatus::BudgetExhausted);
     }
-    if [first_equation, second_equation]
+    let zero = [first_equation, second_equation]
         .iter()
-        .all(|equation| exact_bivariate_is_zero(equation))
-    {
+        .all(|equation| exact_bivariate_is_zero(equation));
+    if crate::work_budget::check_work().is_err() {
+        return axis_factor_failure(BivariatePolynomialAxisFactorStatus::BudgetExhausted);
+    }
+    if zero {
         return axis_factor_failure(BivariatePolynomialAxisFactorStatus::ZeroSystem);
     }
     if crate::work_budget::consume(crate::work_budget::WorkKind::AlgebraicPromotion, 1).is_err() {
@@ -548,15 +554,18 @@ pub fn extract_bivariate_polynomial_system_axis_factors(
     }
     let initial =
         extract_bivariate_polynomial_system_axis_factors_once(first_equation, second_equation);
-    if !matches!(
-        initial.status,
+    let report = match initial.status {
         BivariatePolynomialAxisFactorStatus::UnsupportedCoefficient
-            | BivariatePolynomialAxisFactorStatus::DivisionFailed
-    ) {
-        return initial;
+        | BivariatePolynomialAxisFactorStatus::DivisionFailed => {
+            retry_bivariate_polynomial_system_axis_factors(first_equation, second_equation)
+                .unwrap_or(initial)
+        }
+        _ => initial,
+    };
+    if crate::work_budget::check_work().is_err() {
+        return axis_factor_failure(BivariatePolynomialAxisFactorStatus::BudgetExhausted);
     }
-    retry_bivariate_polynomial_system_axis_factors(first_equation, second_equation)
-        .unwrap_or(initial)
+    report
 }
 
 /// Removes common axis factors only when none vanishes on a closed rectangle.
@@ -570,6 +579,9 @@ pub fn extract_bivariate_polynomial_system_axis_factors(
 /// exhaustion is returned separately and must stop the budgeted operation.
 /// A refused GCD or Sturm row returns [`UncertaintyReason::StorageUnavailable`].
 /// It cannot certify a rootless fiber or authorize another projection.
+/// Equal endpoints are allowed. A reversed interval or a root at
+/// either endpoint leaves the original system in use. Cancellation
+/// during either Sturm proof returns budget uncertainty.
 pub fn saturate_rootless_bivariate_axis_factors(
     equations: &[BivariatePolynomial; 2],
     bounds: [[&Real; 2]; 2],
@@ -584,48 +596,48 @@ pub fn saturate_rootless_bivariate_axis_factors(
     if report.status != BivariatePolynomialAxisFactorStatus::Reduced {
         return Classification::Decided(None);
     }
-    match certify_rootless_axis_factors(report, bounds) {
-        Ok(reduced) => Classification::Decided(reduced),
-        Err(SturmError::StorageUnavailable) => {
-            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
-        }
-        Err(_) => Classification::Decided(None),
-    }
-}
-
-/// Release the reduced pair only if both closed intervals are ordered and strict Sturm
-/// variations agree at two nonroot endpoints on each axis.
-fn certify_rootless_axis_factors(
-    report: BivariatePolynomialAxisFactorReport,
-    bounds: [[&Real; 2]; 2],
-) -> Result<Option<[BivariatePolynomial; 2]>, SturmError> {
-    let policy = hyperlimit::PredicatePolicy::STRICT;
-    for (factor, [lower, upper]) in [
+    for (factor, interval) in [
         &report.first_parameter_factor,
         &report.second_parameter_factor,
     ]
     .into_iter()
     .zip(bounds)
     {
-        if hyperlimit::compare_reals(lower, upper, policy)
-            .value()
-            .ok_or(SturmError::Undecided)?
-            == std::cmp::Ordering::Greater
-        {
-            return Ok(None);
+        let proof = certify_rootless_axis(factor, interval);
+        if crate::work_budget::check_work().is_err() {
+            return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
         }
-        let sequence = UnivariateSturmSequence::from_coefficients(factor, policy)?;
-        let (UnivariateSturmPoint::NonRoot(first), UnivariateSturmPoint::NonRoot(last)) = (
-            sequence.evaluate_at(lower, policy)?,
-            sequence.evaluate_at(upper, policy)?,
-        ) else {
-            return Ok(None);
-        };
-        if first != last {
-            return Ok(None);
+        match proof {
+            Ok(true) => {}
+            Err(SturmError::StorageUnavailable) => {
+                return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+            }
+            Ok(false) | Err(_) => return Classification::Decided(None),
         }
     }
-    Ok(report.reduced_equations)
+    Classification::Decided(report.reduced_equations)
+}
+
+/// Certify one ordered closed interval by equal strict Sturm variations
+/// at two nonroot endpoints. The caller checks work before consuming
+/// either the proof or an arithmetic decline.
+fn certify_rootless_axis(factor: &[Real], [lower, upper]: [&Real; 2]) -> Result<bool, SturmError> {
+    let policy = hyperlimit::PredicatePolicy::STRICT;
+    if hyperlimit::compare_reals(lower, upper, policy)
+        .value()
+        .ok_or(SturmError::Undecided)?
+        == std::cmp::Ordering::Greater
+    {
+        return Ok(false);
+    }
+    let sequence = UnivariateSturmSequence::from_coefficients(factor, policy)?;
+    let (UnivariateSturmPoint::NonRoot(first), UnivariateSturmPoint::NonRoot(last)) = (
+        sequence.evaluate_at(lower, policy)?,
+        sequence.evaluate_at(upper, policy)?,
+    ) else {
+        return Ok(false);
+    };
+    Ok(first == last)
 }
 
 /// Charge a new promotion and retry after independently scaling each equation. Restore
@@ -643,7 +655,13 @@ fn retry_bivariate_polynomial_system_axis_factors(
         ));
     }
     let normalize = |equation| {
-        normalize_bivariate_projective_scale(equation).map_err(|_| {
+        let value = normalize_bivariate_projective_scale(equation);
+        if crate::work_budget::check_work().is_err() {
+            return Err(axis_factor_failure(
+                BivariatePolynomialAxisFactorStatus::BudgetExhausted,
+            ));
+        }
+        value.map_err(|_| {
             axis_factor_failure(BivariatePolynomialAxisFactorStatus::StorageUnavailable)
         })
     };
@@ -664,7 +682,11 @@ fn retry_bivariate_polynomial_system_axis_factors(
         &first_normalized,
         &second_normalized,
     );
-    if retried.status == BivariatePolynomialAxisFactorStatus::StorageUnavailable {
+    if matches!(
+        retried.status,
+        BivariatePolynomialAxisFactorStatus::StorageUnavailable
+            | BivariatePolynomialAxisFactorStatus::BudgetExhausted
+    ) {
         return Some(retried);
     }
     if !matches!(
@@ -675,8 +697,14 @@ fn retry_bivariate_polynomial_system_axis_factors(
         return None;
     }
     if let Some(reduced) = &mut retried.reduced_equations {
-        scale_bivariate_in_place(&mut reduced[0], &first_scale);
-        scale_bivariate_in_place(&mut reduced[1], &second_scale);
+        for (equation, scale) in reduced.iter_mut().zip([first_scale, second_scale]) {
+            scale_bivariate_in_place(equation, &scale);
+            if crate::work_budget::check_work().is_err() {
+                return Some(axis_factor_failure(
+                    BivariatePolynomialAxisFactorStatus::BudgetExhausted,
+                ));
+            }
+        }
     }
     Some(retried)
 }
@@ -695,21 +723,18 @@ fn extract_bivariate_polynomial_system_axis_factors_once(
             .flatten()
             .any(|coefficient| coefficient.exact_rational_ref().is_none())
     });
-    let failure = |error| match error {
-        SturmError::StorageUnavailable => BivariatePolynomialAxisFactorStatus::StorageUnavailable,
-        _ if has_nonrational_coefficient => {
-            BivariatePolynomialAxisFactorStatus::UnsupportedCoefficient
+    let content = |pair, axis| match common_axis_factor(pair, axis) {
+        Ok(Some(factor)) if !exact_polynomial_is_zero(&factor) => Ok(factor),
+        Ok(None) if has_nonrational_coefficient => {
+            Err(BivariatePolynomialAxisFactorStatus::UnsupportedCoefficient)
         }
-        _ => BivariatePolynomialAxisFactorStatus::DivisionFailed,
+        Ok(_) => Err(BivariatePolynomialAxisFactorStatus::DivisionFailed),
+        Err(error) => Err(axis_resource_status(error)),
     };
-    let first_parameter_factor =
-        match common_axis_factor(&equations, CurveResultantParameter::First) {
-            Ok(factor) => factor,
-            Err(error) => return axis_factor_failure(failure(error)),
-        };
-    if exact_polynomial_is_zero(&first_parameter_factor) {
-        return axis_factor_failure(BivariatePolynomialAxisFactorStatus::DivisionFailed);
-    }
+    let first_parameter_factor = match content(&equations, CurveResultantParameter::First) {
+        Ok(factor) => factor,
+        Err(status) => return axis_factor_failure(status),
+    };
 
     let mut reduced_equations = if first_parameter_factor.len() > 1 {
         match divide_axis_pair(
@@ -728,14 +753,10 @@ fn extract_bivariate_polynomial_system_axis_factors_once(
         Some(reduced) => [&reduced[0], &reduced[1]],
         None => equations,
     };
-    let second_parameter_factor =
-        match common_axis_factor(&reduced_refs, CurveResultantParameter::Second) {
-            Ok(factor) => factor,
-            Err(error) => return axis_factor_failure(failure(error)),
-        };
-    if exact_polynomial_is_zero(&second_parameter_factor) {
-        return axis_factor_failure(BivariatePolynomialAxisFactorStatus::DivisionFailed);
-    }
+    let second_parameter_factor = match content(&reduced_refs, CurveResultantParameter::Second) {
+        Ok(factor) => factor,
+        Err(status) => return axis_factor_failure(status),
+    };
 
     if second_parameter_factor.len() > 1 {
         let sources = match &reduced_equations {
@@ -4316,12 +4337,27 @@ fn axis_factor_failure(
     }
 }
 
+/// Keep resource failures distinct from unsuccessful arithmetic so
+/// neither a scaled retry nor a partial axis report can consume them.
+fn axis_resource_status(error: PolynomialProofError) -> BivariatePolynomialAxisFactorStatus {
+    match error {
+        PolynomialProofError::BudgetExceeded(_) => {
+            BivariatePolynomialAxisFactorStatus::BudgetExhausted
+        }
+        PolynomialProofError::StorageUnavailable => {
+            BivariatePolynomialAxisFactorStatus::StorageUnavailable
+        }
+    }
+}
+
 /// Take the GCD across every row or column of both equations on one axis. A unit proves
-/// the remaining fibers cannot add common content.
+/// the remaining fibers cannot add common content. A declined row
+/// proof gives no factor. A resource failure stops before another row.
 fn common_axis_factor(
     equations: &[&BivariatePolynomial; 2],
     parameter: CurveResultantParameter,
-) -> Result<Vec<Real>, SturmError> {
+) -> Result<Option<Vec<Real>>, PolynomialProofError> {
+    crate::work_budget::check_work()?;
     let mut factor = reserved_row(1)?;
     factor.push(Real::zero());
     for equation in equations {
@@ -4341,23 +4377,29 @@ fn common_axis_factor(
                             .iter()
                             .map(|row| row.get(second_power).cloned().unwrap_or_else(Real::zero)),
                     );
-                    factor = exact_polynomial_gcd(&factor, &column)?;
+                    let Some(gcd) = factor_row(exact_polynomial_gcd(&factor, &column))? else {
+                        return Ok(None);
+                    };
+                    factor = gcd;
                     if exact_unit_polynomial(&factor) {
-                        return Ok(factor);
+                        return Ok(Some(factor));
                     }
                 }
             }
             CurveResultantParameter::Second => {
                 for row in &equation.coefficients {
-                    factor = exact_polynomial_gcd(&factor, row)?;
+                    let Some(gcd) = factor_row(exact_polynomial_gcd(&factor, row))? else {
+                        return Ok(None);
+                    };
+                    factor = gcd;
                     if exact_unit_polynomial(&factor) {
-                        return Ok(factor);
+                        return Ok(Some(factor));
                     }
                 }
             }
         }
     }
-    Ok(factor)
+    Ok(Some(factor))
 }
 
 /// Prefer a primitive integer GCD for rational inputs, then try the strict field GCD.
@@ -4381,12 +4423,8 @@ fn divide_axis_pair(
     factor: &[Real],
     parameter: CurveResultantParameter,
 ) -> Result<[BivariatePolynomial; 2], BivariatePolynomialAxisFactorStatus> {
-    let divide = |equation| match divide_bivariate_by_axis(equation, factor, parameter) {
-        Ok(value) => Ok(Some(value)),
-        Err(SturmError::StorageUnavailable) => {
-            Err(BivariatePolynomialAxisFactorStatus::StorageUnavailable)
-        }
-        Err(_) => Ok(None),
+    let divide = |equation| {
+        divide_bivariate_by_axis(equation, factor, parameter).map_err(axis_resource_status)
     };
     match (divide(equations[0])?, divide(equations[1])?) {
         (Some(first), Some(second)) => Ok([first, second]),
@@ -4396,12 +4434,14 @@ fn divide_axis_pair(
 
 /// Divide every column or row by the indicated axis factor. Restore
 /// the original order and canonical zero only after all proofs succeed.
-/// A refused transpose, division or result row discards all quotients.
+/// An unproved division gives no quotient. A work stop or refused
+/// transpose, division or result row discards all quotients.
 fn divide_bivariate_by_axis(
     polynomial: &BivariatePolynomial,
     factor: &[Real],
     parameter: CurveResultantParameter,
-) -> Result<BivariatePolynomial, SturmError> {
+) -> Result<Option<BivariatePolynomial>, PolynomialProofError> {
+    crate::work_budget::check_work()?;
     let coefficients = match parameter {
         CurveResultantParameter::First => {
             let column_count = polynomial
@@ -4419,7 +4459,10 @@ fn divide_bivariate_by_axis(
                         .iter()
                         .map(|row| row.get(second_power).cloned().unwrap_or_else(Real::zero)),
                 )?;
-                let quotient = divide_polynomial_for_proof(column, factor)?;
+                let Some(quotient) = factor_row(divide_polynomial_for_proof(column, factor))?
+                else {
+                    return Ok(None);
+                };
                 row_count = row_count.max(quotient.len());
                 quotient_columns.push(quotient);
             }
@@ -4434,15 +4477,21 @@ fn divide_bivariate_by_axis(
         CurveResultantParameter::Second => {
             let mut rows = reserved_row(polynomial.coefficients.len())?;
             for row in &polynomial.coefficients {
-                rows.push(divide_polynomial_for_proof(
+                let Some(quotient) = factor_row(divide_polynomial_for_proof(
                     crate::root_isolation::copy_row(row)?,
                     factor,
-                )?);
+                ))?
+                else {
+                    return Ok(None);
+                };
+                rows.push(quotient);
             }
             rows
         }
     };
-    Ok(finish_bivariate(coefficients)?)
+    let quotient = finish_bivariate(coefficients)?;
+    crate::work_budget::check_work()?;
+    Ok(Some(quotient))
 }
 
 /// Divide in ascending powers, preserving a refused quotient row for

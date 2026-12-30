@@ -11528,3 +11528,110 @@ Local evidence branch `rustdoc-projection-equations-20261230` at
 `8ade33bfa803506c0aabfe0098ec143056a6f48b` retains
 `docs/evidence/2026-12-30-projection-equations` (116 files, 453,861 bytes,
 digest `d0caa916072bb56cf1e5994dddf71e8e332f5e60dccb8dc5b104ffc64006ee76`).
+
+## Axis factors and root exclusion (30 December 2026)
+
+Hypersolve owns common polynomial content, exact division and
+closed-interval root exclusion. Hypercurve checks selected
+parameter pairs. The affected properties are P4–P6, P8–P10,
+P20 and P35–P37. On `234d90d0f6b59b9345035139a21987d98835ffaa`
+the outer scope could report cancellation while the direct
+operation inside that scope published a primitive or reduced
+pair, a decision to keep both equations, or a monic divisor.
+All three new cancellation tests failed on that revision.
+
+Check the work receipt when consuming a polynomial row and
+before publishing either axis. Discard the factors and both
+quotients on exhaustion. Ordinary arithmetic declines can still
+lead to a projective retry, which must restore both original
+scales. Refused storage remains distinct. Check every GCD exit,
+including zero operands, constant results, trial division and
+normalization. Polling leaves individual arithmetic operations
+and polynomial divisions uninterrupted.
+
+For p = (t−2)(u+3) the system p, 2p reduces to 1, 2 on the unit
+square. A closed box meeting t=2 or u=−3 must retain the original
+system. Ordered singleton intervals are valid. Reversing either
+interval prevents removal. Equal strict Sturm variations suffice
+only at two nonroot endpoints. The double interior root of
+(2t−1)² blocks removal despite equal endpoint signs. The tests
+also check t¹⁰+√2, both independent supports and the residuals
+after exact division.
+
+A separate regression distinguishes the original equation x²y,
+the geometric support xy and the nonvertical graph y. The
+previous accessor description overlooked vertical reduction
+when the residual graph has no repeated factor. The new test
+checks both incident half-branches and the retained exponent.
+
+Hypercurve accepts the padded cubic fixture at x³=y=1/2 and
+rejects y=0. For xy=1 and xy=2 the two maps have poles at
+x=0. Direct map matching returns boundary uncertainty and
+replaying both original equations rejects (0,0). Both policies
+passed without changing the adapter.
+
+### Review boundary
+
+Read 3,595 lines across nine files, including the two previously
+recorded vertical test files. Reviewed rational and implicit
+component recovery, monic GCDs, repeated powers, vertical
+content, event isolation, ordered slabs, separator counts,
+root memberships, fresh-process reconstruction and restriction.
+Checked the two-axis benchmark setup, cached lifts, sign replay,
+allocation injection and retry. The larger resultant, allocator,
+Hypercurve replay and Hyperbrep tensor files received focused
+review only.
+
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/axis_factors.rs` `f6752662cea50f7855a211d63f8ce9fac54717ad3e0e5958e8a74518cdadfea2`
+- Whole-file SHA-256 `crates/hypersolve/src/bivariate_components.rs` `db7f21c6c737ddc04795da05b1cfa89d5d7014b94915afc2b242b22653560317`
+- Whole-file SHA-256 `crates/hypersolve/src/bivariate_topology/multiplicity.rs` `63265bb4e75e673ed137a1744d2adae31dbf024f6bdb405920a9edff3460fe78`
+- Whole-file SHA-256 `crates/hypersolve/src/bivariate_topology/vertical.rs` `a5a8d14c1db8eb09d9746448c4ba9fb05651737322e11271885ecd01fe63338c`
+- Whole-file SHA-256 `crates/hypersolve/src/bivariate_topology.rs` `09c93dba97fecf17129d5f15d4b8e5118be5c324a9895642d2f6f7ce6690d331`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/bivariate_replay/budget_tests.rs` `90e773f72f768f0de7a8fbc3ba8bfe9517b559568a2a10bcdd767d9569eeedd3`
+- Whole-file SHA-256 `crates/hypersolve/benches/support/components.rs` `494f08d5c0a79fbe0a6b275f53fab2dacbc68e9461a3da1187f077d9449ca2e9`
+- Whole-file SHA-256 `crates/hypersolve/tests/support/bivariate_vertical_components.rs` `9eb6a8ddc7e5581e4cadabb0118fe738116c9252738a661216419544ed1ae289`
+- Whole-file SHA-256 `crates/hypersolve/tests/bivariate_vertical_components.rs` `cd245221f25837c36145d1b89d76f7d92ba0ed2349cd32bebcaf1524f094a6ab`
+
+### Checks and limits
+
+The sweep injected cancellation at each ordinary allocation
+in thirteen warm calls. Of 1,318 delivered stops the parent
+published 1,020 answers. All 276 stops in the higher-level
+component control and 22 in the coprime GCD already returned
+budget exhaustion. Every candidate stop returned budget
+exhaustion. All retries and the 26 uninterrupted cold and warm
+reports and arithmetic traces matched. The sweep excludes
+reallocations. See the [cost record](feature-tradeoffs.md#axis-factors-and-root-exclusion-30-december-2026).
+
+Default and all-feature Hypersolve runs passed 1,160 and 1,197
+tests across the library, eleven integrations and doctests.
+Reran both affected targets after adding the vertical and
+interval assertions. WASI Preview 1 passed 102 tests. Hypercurve
+passed 482 downstream tests and Hyperbrep passed nine tensor
+tests. All six Criterion cases passed in test mode on stable
+and nightly. Counts overlap. Formatting and all-target
+all-feature Clippy passed for Hypersolve and Hypercurve.
+
+Default and all-feature public and private Rustdoc passed with
+warnings denied for both crates. Checked rendered contracts,
+fields, derived methods and links. Nightly expansion matched
+747 solver and 3,913 curve library registrations and 349 across
+two solver integrations. Ran those integrations, 97 solver and
+214 curve tests on nightly. The certification benchmark inventory
+covered 128 declarations and one named re-export.
+
+Of 105,499 parsed declarations, 103,611 had literal docs, 1,885
+used inner module docs and three included READMEs. All 1,304
+block-local declarations and 115 integration digests matched.
+The staged patch replayed against all nine candidate files.
+Full workflows were waived.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 20 serial issue IDs, 40 failing checks, four
+controls and the R7 split of three failures and five passes. No new
+CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-axis-factors-20261230` at
+`c9664d30e7c99b8f857b97d2d62421eeda5a2c52` retains
+`docs/evidence/2026-12-30-axis-factors` (112 files, 381,844 bytes,
+digest `950faf4fa7c71473d164b48e9256fa5daf48f220dc2a0f0218332490d92178ea`).

@@ -163,7 +163,21 @@ pub(super) fn gcd(
 ) -> Result<BivariatePolynomial> {
     work_budget::consume(WorkKind::AlgebraicPromotion, 1)
         .map_err(|_| BivariateTopologyError::BudgetExhausted)?;
+    let result = common_divisor(first, second, config);
+    work_budget::check_work().map_err(|_| BivariateTopologyError::BudgetExhausted)?;
+    result
+}
+
+/// Compute the monic divisor within the admitted promotion. The caller
+/// checks work on every exit, including zero or constant operands,
+/// exact divisibility shortcuts and final monic normalization.
+fn common_divisor(
+    first: &BivariatePolynomial,
+    second: &BivariatePolynomial,
+    config: BivariateTopologyConfig,
+) -> Result<BivariatePolynomial> {
     let mut pair = [monic(first)?, monic(second)?];
+    work_budget::check_work().map_err(|_| BivariateTopologyError::BudgetExhausted)?;
     if pair[0].coefficients.is_empty() {
         let [_, rhs] = pair;
         return Ok(rhs);
@@ -176,7 +190,9 @@ pub(super) fn gcd(
         return one();
     }
     for (dividend, divisor) in [(0, 1), (1, 0)] {
-        if checked_quotient(&pair[dividend], &pair[divisor])?.is_some() {
+        let quotient = checked_quotient(&pair[dividend], &pair[divisor])?;
+        work_budget::check_work().map_err(|_| BivariateTopologyError::BudgetExhausted)?;
+        if quotient.is_some() {
             let [lhs, rhs] = pair;
             return Ok(if divisor == 0 { lhs } else { rhs });
         }

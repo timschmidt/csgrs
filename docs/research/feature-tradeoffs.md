@@ -14,6 +14,20 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Axis factors and root exclusion (30 December 2026)
+
+Keep the [work checks around axis proofs and polynomial GCDs](rustdoc-audit.part-6.md#axis-factors-and-root-exclusion-30-december-2026).
+The direct calls previously published 1,020 answers after a stop
+in the allocation sweep. Every injected stop now reaches the
+caller as budget exhaustion. The same thirteen uninterrupted
+workloads used 1,318 ordinary allocations in total on either
+revision. All 26 cold and warm reports and dispatch traces matched.
+
+The common development executable grew from 21,148,744 to
+21,159,248 bytes on x86-64 Linux. The sweep excludes reallocations.
+It measures neither cancellation latency nor peak memory. Runtime
+and shipped sizes remain unmeasured.
+
 ### Bivariate projection and parameter recovery (30 December 2026)
 
 Keep [degree-aware minors and checked projection storage](rustdoc-audit.part-6.md#bivariate-projection-and-parameter-recovery-30-december-2026).

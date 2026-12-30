@@ -107,7 +107,9 @@ impl Default for BivariateTopologyConfig {
 /// Zero inputs are admitted, including `gcd(0, 0) = 0`. Coefficients without
 /// a rational normal form or an unestablished factorization return `Undecided`.
 /// The projection degree limit and shared work budget apply; they do not bound
-/// total coefficient arithmetic or memory. No partial divisor is returned.
+/// total coefficient arithmetic or memory. A work stop, including during
+/// normalization of a zero or constant case, returns
+/// [`BivariateTopologyError::BudgetExhausted`] without a partial divisor.
 /// Failure to reserve a checked content, support, quotient, product or determinant row returns
 /// [`BivariateTopologyError::StorageUnavailable`].
 pub fn bivariate_polynomial_gcd(
@@ -341,10 +343,13 @@ impl BivariateCurveTopology {
 
     /// Equation used for geometric topology and differential queries.
     ///
-    /// When generic fibers are repeated, this is their checked square-free
-    /// support. The original defining multiplicities remain in [`Self::equation`]
-    /// and [`Self::repeated_factorization`]. Otherwise the original is reused;
-    /// this does not assert that every factor outside the domain is square-free.
+    /// With [`Self::vertical_content`], multiply its square-free support
+    /// by [`Self::graph_equation`], even when the residual graph has no
+    /// repeated factors. Otherwise the graph equation alone suffices.
+    /// For example, `x²y` on a box containing the origin has geometric
+    /// equation `xy` and graph equation `y`. [`Self::equation`] retains
+    /// all defining powers. Reduction makes no global square-free claim
+    /// about factors outside the domain.
     pub fn geometric_equation(&self) -> &BivariatePolynomial {
         if let Some(vertical) = self.vertical_content() {
             return vertical.geometric_equation();

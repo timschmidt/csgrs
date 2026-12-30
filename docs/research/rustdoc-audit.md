@@ -66629,17 +66629,22 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Bivariate projection and parameter recovery](rustdoc-audit.part-6.md#bivariate-projection-and-parameter-recovery-30-december-2026)
 
+## Axis factors and root exclusion (30 December 2026)
+
+[Axis factors and root exclusion](rustdoc-audit.part-6.md#axis-factors-and-root-exclusion-30-december-2026)
+
 ## Next work
 
-At this checkpoint 376 Rust files match explicit versions and 3,229
+At this checkpoint 383 Rust files match explicit versions and 3,223
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Check the fallback for private scalar owners, boxed fractions and
 multiword limbs separately from the [folded cubic](rustdoc-audit.part-6.md#rational-shifts-and-square-factors-30-december-2026).
-Review Bareiss and coefficient adapters. Follow axis content and
-rootless reduction through `curve_resultant.rs`, including late
-stops before publishing reduced pairs. Check replay of padded lifts
-and finite denominators in `bezier_offset/bivariate_replay.rs`.
+Review Bareiss and coefficient adapters. Follow whole vertical
+intervals and residual crossings in `hyperbrep/src/geometry/implicit_tensor.rs`.
+Check the other parameter-pair selectors and cache paths in
+`bezier_offset/bivariate_replay.rs` and the remaining resultant
+routines outside the axis proofs.
 Check replay records in Hyperlimit, Hypersdf, Hyperbrep and Hypercurve
 against their own harnesses.
 Trace stopped work and coefficient storage through optional reductions,

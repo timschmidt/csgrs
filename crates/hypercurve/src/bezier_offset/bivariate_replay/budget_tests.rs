@@ -580,3 +580,59 @@ fn reflected_diagonal_storage() {
         assert_eq!(sign(), Classification::Decided(RealSign::Zero));
     }
 }
+
+/// Trailing zero quadratic coefficients must leave the two linear cofactors
+/// usable at x³ = 1/2. At x = 0 the maps for xy = 1 and xy = 2 have poles.
+/// Only the original equations can directly reject that finite candidate.
+#[test]
+fn padded_lifts_preserve_selectors_and_poles() {
+    use crate::test_support::bivariate;
+    let ([mut first, mut second], retained, lifted) = fixture();
+    first.coefficients[0].push(Real::zero());
+    second.coefficients[0].push(Real::zero());
+    let zero = BezierParameter2::Exact(Real::zero());
+    let f = bivariate(&[&[-1], &[0, 1]]);
+    let g = bivariate(&[&[-2], &[0, 1]]);
+    let axis = CurveResultantParameter::First;
+    let config = CurveIntersectionResultantConfig {
+        max_resultant_degree: 0,
+        ..Default::default()
+    };
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let result = evaluate_with_budget(policy.predicate_policy(), WorkBudget::UNLIMITED, || {
+            let mut cache = None;
+            let report =
+                cached_linear_parameter_lifts(&first, &second, axis, config, &mut cache).unwrap();
+            assert_eq!(report.maps.len(), 2);
+            assert_eq!(
+                parameter_pair_matches_linear_lift(report, &retained, &lifted, &policy).unwrap(),
+                Classification::Decided(BivariateParameterPairReplay::LinearLift(axis, 0))
+            );
+            assert_eq!(
+                parameter_pair_matches_linear_lift(report, &retained, &zero, &policy).unwrap(),
+                Classification::Decided(BivariateParameterPairReplay::Rejected)
+            );
+            let mut poles = None;
+            let report = cached_linear_parameter_lifts(&f, &g, axis, config, &mut poles).unwrap();
+            assert_eq!(report.maps.len(), 2);
+            assert_eq!(
+                parameter_pair_matches_linear_lift(report, &zero, &zero, &policy).unwrap(),
+                Classification::Uncertain(UncertaintyReason::Boundary)
+            );
+            assert_eq!(
+                replay_bivariate_parameter_pair(
+                    &f,
+                    &g,
+                    &zero,
+                    &zero,
+                    &policy,
+                    config,
+                    &mut [poles, None]
+                )
+                .unwrap(),
+                Classification::Decided(BivariateParameterPairReplay::Rejected)
+            );
+        });
+        result.result.unwrap().certified().unwrap();
+    }
+}

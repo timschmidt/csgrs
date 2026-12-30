@@ -32,6 +32,9 @@ thread_local! {
     /// Optionally request cancellation at the watched allocation. The
     /// caller keeps another token alive until the proof has returned.
     static CANCEL_ON_WATCH: Cell<Option<hypersolve::work_budget::CancellationToken>> = const { Cell::new(None) };
+    /// Turn the next ordinal refusal into cancellation and allow the request.
+    /// Another handle lives in the calling test throughout the allocation.
+    static CANCEL_ON_ORDINAL: Cell<Option<hypersolve::work_budget::CancellationToken>> = const { Cell::new(None) };
     /// Smallest unavailable single allocation while evaluating a previously built polynomial.
     static SIZE_LIMIT: Cell<Option<usize>> = const { Cell::new(None) };
     /// Size and ordinal to refuse on this thread. Size zero matches any allocation at that ordinal.
@@ -69,7 +72,12 @@ unsafe impl GlobalAlloc for TensorAllocator {
             .try_with(|slot| match slot.get() {
                 Some((size, 0)) => {
                     slot.set(None);
-                    size == 0 || layout.size() == size
+                    if let Some(token) = CANCEL_ON_ORDINAL.try_with(Cell::take).ok().flatten() {
+                        token.cancel();
+                        false
+                    } else {
+                        size == 0 || layout.size() == size
+                    }
                 }
                 Some((size, remaining)) => {
                     slot.set(Some((size, remaining - 1)));
@@ -10535,3 +10543,7 @@ mod elimination_grids;
 /// Check projection grids, signed recovery maps and zero residual storage.
 #[path = "tensor_sign_storage/projection.rs"]
 mod projection;
+
+/// Stop at each allocation during axis extraction, root exclusion and GCD recovery.
+#[path = "tensor_sign_storage/axis_factors.rs"]
+mod axis_factors;

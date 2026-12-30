@@ -199,6 +199,14 @@ pub fn pure_vertical_components_keep_closed_bounds_and_powers() {
 pub fn vertical_crossings_split_regular_residual_branches() {
     let line = polynomial(&[&[0, 1]]);
     let x = polynomial(&[&[0], &[1]]);
+    // The vertical factor alone repeats. Its square remains in the source
+    // even though the geometric support uses just one copy.
+    let t = build(&polynomial(&[&[], &[], &[0, 1]]), &rectangle());
+    assert!(t.repeated_factorization().is_none());
+    assert_eq!(t.vertical_components()[0].defining_exponent(), 2);
+    equal_polynomials(t.graph_equation(), &line);
+    equal_polynomials(t.geometric_equation(), &polynomial(&[&[], &[0, 1]]));
+    assert_eq!(attachments(&t, 0), [(1, 1)]);
     // x^2 * y^3: defining powers and oriented graph incidence are separate.
     let t = build(
         &bivariate_multiply(&power(&x, 2), &power(&line, 3)),
