@@ -14,6 +14,23 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Quadratic field paths (30 December 2026)
+
+Keep the [separate field queries](rustdoc-audit.part-6.md#quadratic-field-paths-30-december-2026).
+Base and depth inspection require no generator buffer. Ordered
+replay trades an extra parent walk for a checked exact reservation.
+Revisit repeated walks if profiles of completed joins warrant it.
+
+On x86-64 Linux development builds, the original base, depth and path
+queries each requested four handle slots at depths one through four,
+then four and eight slots at depths five through seven. The revised
+base and depth probes saw none of those layouts. For each tested
+depth d, the path probe saw only the d-slot layout. Each handle takes
+eight bytes. This probe observes layout presence. It does not measure allocation
+counts, retained memory or elapsed time. With four generators, refusing
+32 bytes previously aborted equivalent-tower embedding. It now reports
+storage failure and a retry returns all four correspondences.
+
 ### Parallel cusp equations (30 December 2026)
 
 Keep the [checked cusp equations](rustdoc-audit.part-6.md#parallel-cusp-equations-30-december-2026).

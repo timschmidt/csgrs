@@ -28,7 +28,7 @@ fn refuse_native_table() {
         retry,
     ))
     .unwrap();
-    let base = field.base_and_extension_path().0;
+    let base = field.retained_base();
     assert_eq!(base.sources(), original);
     assert_eq!(base.source_real_witnesses(), vec![None; 11]);
 }
@@ -45,10 +45,8 @@ fn refuse_native_equation() {
         support::uncertain(result),
         UncertaintyReason::StorageUnavailable
     );
-    let retry = support::decided(base())
-        .unwrap()
-        .base_and_extension_path()
-        .0;
+    let field = support::decided(base()).unwrap();
+    let retry = field.retained_base();
     assert_eq!(retry.sources(), roots);
     let point = retry.source_real_witnesses()[0].as_ref().unwrap();
     assert_eq!(support::certified_sign(point), RealSign::Positive);
@@ -85,10 +83,8 @@ fn invalid_tuple_and_cancelled_point() {
         );
     });
     assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
-    let retry = support::decided(base(root))
-        .unwrap()
-        .base_and_extension_path()
-        .0;
+    let field = support::decided(base(root)).unwrap();
+    let retry = field.retained_base();
     assert_eq!(retry.source_real_witnesses(), &[Some(Real::from(7))]);
 }
 

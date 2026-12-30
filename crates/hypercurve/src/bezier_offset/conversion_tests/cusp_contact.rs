@@ -453,13 +453,13 @@ fn chord_tuple_retry() {
 fn chord_tuple_radical_retry() {
     let source = algebraic_parameter(vec![-r!(1 / 2), r!(0), r!(1)]);
     let field = selected_source_field(vec![bezier_parameter_root_representation(&source).unwrap()]);
-    let base = field.base_and_extension_path().0;
+    let base = field.retained_base();
     let query = || {
         let one = DenseTensorPolynomial::from_axis_polynomial(1, 0, &[r!(1)]).unwrap();
         let mut terms = vec![Real::zero(); 11];
         terms[10] = Real::one();
         let power = DenseTensorPolynomial::try_new(vec![11], terms).unwrap();
-        || recursive_quadratic_pair_value(&base, one, power, -1)
+        || recursive_quadratic_pair_value(base, one, power, -1)
     };
     for skip in 0..2 {
         assert!(matches!(

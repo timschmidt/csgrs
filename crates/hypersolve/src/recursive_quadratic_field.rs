@@ -24,6 +24,7 @@ use crate::*;
 mod polynomial;
 /// Projective ratios over retained tower values and their denominator predicates.
 mod projective_scalar;
+mod tower;
 /// Substitute three polynomial coordinates in one selected field, retaining homogeneous factors.
 ///
 pub use polynomial::compose_bivariate_homogeneous_polynomial;
@@ -456,327 +457,6 @@ impl RecursiveQuadraticField {
             let generator = extension.generator()?;
             self.lift(&generator).map(Some)
         })
-    }
-
-    /// Whether both handles refer to the same retained base or extension.
-    /// Arithmetic can then combine their coefficient representations directly.
-    /// Independently constructed isomorphic fields need an explicit embedding.
-    pub fn same_field(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Base(first), Self::Base(second)) => Arc::ptr_eq(first, second),
-            (Self::Extension(first), Self::Extension(second)) => Arc::ptr_eq(first, second),
-            (Self::Base(_), Self::Extension(_)) | (Self::Extension(_), Self::Base(_)) => false,
-        }
-    }
-
-    /// Follow shared parent handles up this tower, including the current
-    /// level. An independently allocated equivalent field needs an embedding.
-    pub(crate) fn contains_field(&self, ancestor: &Self) -> bool {
-        let mut field = self;
-        while !field.same_field(ancestor) {
-            let Self::Extension(extension) = field else {
-                return false;
-            };
-            field = &extension.parent;
-        }
-        true
-    }
-
-    /// Borrow the dense tuple without allocating the path of positive
-    /// generators. Source refinement and admission only need the base.
-    pub(crate) fn retained_base(&self) -> &Arc<RecursiveQuadraticBaseField> {
-        let mut current = self;
-        loop {
-            match current {
-                Self::Base(base) => return base,
-                Self::Extension(extension) => current = &extension.parent,
-            }
-        }
-    }
-
-    /// Returns the shared base and the extensions in parent-before-child order.
-    pub fn base_and_extension_path(
-        &self,
-    ) -> (
-        Arc<RecursiveQuadraticBaseField>,
-        Vec<Arc<RecursiveQuadraticExtension>>,
-    ) {
-        let mut extensions = Vec::new();
-        let mut field = self.clone();
-        loop {
-            match field {
-                Self::Base(base) => {
-                    extensions.reverse();
-                    return (base, extensions);
-                }
-                Self::Extension(extension) => {
-                    extensions.push(extension.clone());
-                    field = extension.parent.clone();
-                }
-            }
-        }
-    }
-
-    /// Rebuilds this tower over an independently allocated but structurally
-    /// identical dense base. Every positive extension generator is replayed
-    /// in order, preserving its authored root sheet and correlations.
-    /// A changed base gives `Unsupported`. A refused map or coefficient
-    /// copy and a work stop propagate without publishing a partial tower.
-    pub fn rebased_to_equivalent_base(
-        &self,
-        target_base: Arc<RecursiveQuadraticBaseField>,
-    ) -> Result<(Self, Vec<RecursiveQuadraticExtensionEmbedding>), UncertaintyReason> {
-        check_arithmetic_work()?;
-        let (source_base, source_path) = self.base_and_extension_path();
-        if !recursive_quadratic_bases_equivalent(&source_base, &target_base) {
-            return Err(UncertaintyReason::Unsupported);
-        }
-        let mut target = Self::Base(target_base.clone());
-        let mut embeddings = crate::integer_interpolation::reserved_row(source_path.len())?;
-        for source in source_path {
-            let radicand = source
-                .radicand
-                .rebased_to_equivalent_base(target_base.clone(), &embeddings)?;
-            let target_field = target
-                .extension(radicand)
-                .ok_or(UncertaintyReason::Unsupported)?;
-            let Self::Extension(target_extension) = &target_field else {
-                unreachable!("replaying a quadratic generator creates an extension")
-            };
-            embeddings.push(RecursiveQuadraticExtensionEmbedding {
-                source,
-                target: target_extension.clone(),
-            });
-            target = target_field;
-        }
-        Ok((target, embeddings))
-    }
-
-    /// Maps this tower into an already-existing structurally equivalent
-    /// target tower. Every extension denotes the authored positive square
-    /// root of its radicand, so equal recursively embedded radicands name the
-    /// same generator; adjoining a second copy would introduce a spurious
-    /// negative conjugate and can make a nonzero norm vanish identically.
-    /// A missing prefix or a radicand difference that is not structurally
-    /// zero gives `Unsupported`. Preserve arithmetic and resource failures.
-    pub fn extension_embeddings_to_equivalent_tower(
-        &self,
-        target: &Self,
-    ) -> Result<
-        (
-            Arc<RecursiveQuadraticBaseField>,
-            Vec<RecursiveQuadraticExtensionEmbedding>,
-        ),
-        UncertaintyReason,
-    > {
-        check_arithmetic_work()?;
-        let (source_base, source_path) = self.base_and_extension_path();
-        let (target_base, target_path) = target.base_and_extension_path();
-        if !recursive_quadratic_bases_equivalent(&source_base, &target_base)
-            || source_path.len() > target_path.len()
-        {
-            return Err(UncertaintyReason::Unsupported);
-        }
-        let mut embeddings = crate::integer_interpolation::reserved_row(source_path.len())?;
-        for (source, target) in source_path.into_iter().zip(target_path) {
-            let mapped_radicand = source
-                .radicand
-                .rebased_to_equivalent_base(target_base.clone(), &embeddings)?;
-            if !mapped_radicand
-                .subtract(&target.radicand)?
-                .is_structurally_zero()
-            {
-                return Err(UncertaintyReason::Unsupported);
-            }
-            embeddings.push(RecursiveQuadraticExtensionEmbedding { source, target });
-        }
-        Ok((target_base, embeddings))
-    }
-
-    /// Transport a value along a generator correspondence, then lift it
-    /// through the remaining target levels. Ancestor values lift directly.
-    ///
-    /// For a shared base, supply the generator pairs proved by
-    /// [`Self::joined_with`]. For separately allocated equivalent bases,
-    /// supply the nonempty ordered map from [`Self::rebased_to_equivalent_base`]
-    /// or [`Self::extension_embeddings_to_equivalent_tower`]. Pairs from
-    /// [`RecursiveQuadraticForeignBaseEmbedding::extensions`] also work
-    /// when they cover corresponding prefixes of equivalent bases. Check
-    /// both chains and the destination before reusing the proved generator
-    /// equalities. Missing correspondences or incompatible bases give
-    /// `Unsupported`. Coefficient failures and work stops propagate.
-    ///
-    /// An empty map cannot identify a foreign base. To move between two
-    /// bases without extensions, explicitly select the target with
-    /// [`RecursiveQuadraticValue::rebased_to_equivalent_base`].
-    pub fn embed_value(
-        &self,
-        value: &RecursiveQuadraticValue,
-        embeddings: &[RecursiveQuadraticExtensionEmbedding],
-    ) -> Result<RecursiveQuadraticValue, UncertaintyReason> {
-        check_arithmetic_work()?;
-        if self.contains_field(&value.field()) {
-            return self.lift(value);
-        }
-        if let Some(first) = embeddings.first()
-            && let (Self::Base(source), Self::Base(target)) =
-                (&first.source.parent, &first.target.parent)
-            && !Arc::ptr_eq(source, target)
-        {
-            // Each pair already proves equality. A slice can still splice
-            // unrelated towers or end at a different target extension.
-            let last = embeddings.last().ok_or(UncertaintyReason::Unsupported)?;
-            if !recursive_quadratic_bases_equivalent(source, target)
-                || !self.contains_field(&Self::Extension(last.target.clone()))
-                || !embeddings.windows(2).all(|pair| {
-                    matches!((&pair[1].source.parent, &pair[1].target.parent),
-                        (Self::Extension(left), Self::Extension(right))
-                            if Arc::ptr_eq(left, &pair[0].source)
-                                && Arc::ptr_eq(right, &pair[0].target))
-                })
-            {
-                return Err(UncertaintyReason::Unsupported);
-            }
-            if let RecursiveQuadraticValueData::Base { field, .. } = value.data.as_ref()
-                && !Arc::ptr_eq(source, field)
-            {
-                return Err(UncertaintyReason::Unsupported);
-            }
-            return self.lift(&value.rebased_to_equivalent_base(target.clone(), embeddings)?);
-        }
-        let RecursiveQuadraticValueData::Extension {
-            field,
-            retained,
-            radical,
-            ..
-        } = value.data.as_ref()
-        else {
-            return Err(UncertaintyReason::Unsupported);
-        };
-        let target = embeddings
-            .iter()
-            .rev()
-            .find(|embedding| Arc::ptr_eq(&embedding.source, field))
-            .ok_or(UncertaintyReason::Unsupported)?
-            .target
-            .clone();
-        let retained = target.parent.embed_value(retained, embeddings)?;
-        let radical = target.parent.embed_value(radical, embeddings)?;
-        let mapped = RecursiveQuadraticValue::from_extension(target.clone(), retained, radical)
-            .ok_or(UncertaintyReason::Unsupported)?;
-        self.lift(&mapped)
-    }
-
-    /// Builds a transient tower containing both fields. Shared ancestors are
-    /// retained by identity; each divergent generator of `other` is appended
-    /// with its radicand embedded in the accumulating target field. A different
-    /// base handle gives decided absence. Generator comparison preserves resource
-    /// refusals and only reuses an existing generator after exact equality.
-    #[track_caller]
-    #[allow(clippy::type_complexity)]
-    pub fn joined_with<C: SelectedAlgebraContext>(
-        &self,
-        other: &Self,
-        policy: &C,
-    ) -> Result<Classification<Option<(Self, Vec<RecursiveQuadraticExtensionEmbedding>)>>, C::Error>
-    {
-        let (first_base, first_path) = self.base_and_extension_path();
-        let (second_base, second_path) = other.base_and_extension_path();
-        if !Arc::ptr_eq(&first_base, &second_base) {
-            return Ok(Classification::Decided(None));
-        }
-        let shared = first_path
-            .iter()
-            .zip(&second_path)
-            .take_while(|(first, second)| Arc::ptr_eq(first, second))
-            .count();
-        let mut joined = self.clone();
-        let mut embeddings = decided!(
-            crate::classification::coefficient_storage(crate::integer_interpolation::reserved_row(
-                second_path.len().saturating_sub(shared)
-            )),
-            Ok
-        );
-        'source_extensions: for source in second_path.into_iter().skip(shared) {
-            let (_, candidates) = joined.base_and_extension_path();
-            for target in candidates {
-                let Some(radicand) = decided!(
-                    optional_recursive_image(
-                        target.parent.embed_value(&source.radicand, &embeddings)
-                    ),
-                    Ok
-                ) else {
-                    continue;
-                };
-                if radicand.is_stored_equivalent_to(&target.radicand) {
-                    #[cfg(test)]
-                    if std::env::var_os("HYPERCURVE_DEBUG_CHORD_PAIR_SIDES").is_some() {
-                        let caller = std::panic::Location::caller();
-                        eprintln!(
-                            "recursive field join bounded equality caller={}:{} source-depth={} target-depth={}",
-                            caller.file(),
-                            caller.line(),
-                            source.parent.base_and_extension_path().1.len() + 1,
-                            target.parent.base_and_extension_path().1.len() + 1,
-                        );
-                    }
-                    embeddings.push(RecursiveQuadraticExtensionEmbedding { source, target });
-                    continue 'source_extensions;
-                }
-                let Some(difference) = decided!(
-                    optional_recursive_image(radicand.subtract(&target.radicand)),
-                    Ok
-                ) else {
-                    continue;
-                };
-                #[cfg(test)]
-                if std::env::var_os("HYPERCURVE_DEBUG_CHORD_PAIR_SIDES").is_some()
-                    && !difference.is_structurally_zero()
-                {
-                    let caller = std::panic::Location::caller();
-                    let interval = |value: &RecursiveQuadraticValue| {
-                        value.interval(64, Some(-128)).map(|interval| {
-                            (interval.lower.to_f64_lossy(), interval.upper.to_f64_lossy())
-                        })
-                    };
-                    eprintln!(
-                        "recursive field join equality caller={}:{} source-depth={} target-depth={} source={:?} target={:?} difference={:?}",
-                        caller.file(),
-                        caller.line(),
-                        source.parent.base_and_extension_path().1.len() + 1,
-                        target.parent.base_and_extension_path().1.len() + 1,
-                        interval(&radicand),
-                        interval(&target.radicand),
-                        interval(&difference),
-                    );
-                }
-                // An approximate equality may answer a terminal predicate, but
-                // cannot identify generators in a reusable exact field.
-                let sign = crate::decided!(difference.generator_difference_sign(policy)?, Ok);
-                if sign == RealSign::Zero {
-                    embeddings.push(RecursiveQuadraticExtensionEmbedding { source, target });
-                    continue 'source_extensions;
-                }
-            }
-            let Some(radicand) = decided!(
-                optional_recursive_image(joined.embed_value(&source.radicand, &embeddings)),
-                Ok
-            ) else {
-                return Ok(Classification::Decided(None));
-            };
-            let Some(target_field) = joined.extension(radicand) else {
-                return Ok(Classification::Decided(None));
-            };
-            let Self::Extension(target) = &target_field else {
-                unreachable!("adjoining a quadratic generator returns an extension field")
-            };
-            embeddings.push(RecursiveQuadraticExtensionEmbedding {
-                source,
-                target: target.clone(),
-            });
-            joined = target_field;
-        }
-        Ok(Classification::Decided(Some((joined, embeddings))))
     }
 
     /// Embed the scalar with zero radical coefficients at every level.
@@ -2330,7 +2010,8 @@ impl RecursiveQuadraticValue {
         );
         #[cfg(test)]
         if std::env::var_os("HYPERCURVE_DEBUG_CHORD_PAIR_SIDES").is_some() {
-            let (base, extensions) = magnitude_retained.field().base_and_extension_path();
+            let field = magnitude_retained.field();
+            let base = field.retained_base();
             let describe = |value: &Self| {
                 let interval = value.interval(512, Some(-512)).ok();
                 (
@@ -2350,7 +2031,7 @@ impl RecursiveQuadraticValue {
                     .iter()
                     .map(Option::is_some)
                     .collect::<Vec<_>>(),
-                extensions.len(),
+                field.extension_depth(),
                 describe(&magnitude_retained),
                 describe(&magnitude_radical),
                 retained_sign
@@ -3278,7 +2959,8 @@ pub fn recursive_embed_foreign_field<C: SelectedAlgebraContext>(
     ) {
         return Ok(Classification::Decided(None));
     }
-    let (source_base, source_path) = source.base_and_extension_path();
+    let source_base = source.retained_base().clone();
+    let source_path = decided!(Classification::from(source.extension_path()), Ok);
     let (first_root, second_root) = {
         let embed_speed = |field: &RecursiveQuadraticField, polynomial, prior| {
             let Some(image) = dense_tensor_embed_axes(polynomial, target_base.sources.len(), &axes)
@@ -3324,7 +3006,7 @@ pub fn recursive_embed_foreign_field<C: SelectedAlgebraContext>(
         ) else {
             return Ok(Classification::Decided(None));
         };
-        let (_, candidates) = field.base_and_extension_path();
+        let candidates = decided!(Classification::from(field.extension_path()), Ok);
         for candidate in candidates {
             let Some(mapped_radicand) = decided!(
                 optional_recursive_image(embedding.value(&source.radicand, &candidate.parent)),
@@ -3930,7 +3612,8 @@ impl RecursiveQuadraticField {
                 }
             }
         }
-        let (source_base, path) = self.base_and_extension_path();
+        let source_base = base.clone();
+        let path = decided!(Classification::from(self.extension_path()));
         let mut target = Self::Base(target_base.clone());
         let mut map = RecursiveQuadraticRebase {
             source_base,

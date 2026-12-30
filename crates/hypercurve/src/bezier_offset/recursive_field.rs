@@ -1969,7 +1969,7 @@ impl BezierRecursivePolynomialParameterAuthority2 {
                 // A contact may already be a selected generator of this
                 // coefficient field. Reuse its certified root identity before
                 // another bisection, singleton sign query or scalar projection.
-                let base = self.field.base_and_extension_path().0;
+                let base = self.field.retained_base();
                 for source in base.sources() {
                     let sign = policy.bounded_exact_predicate_pass(
                         || -> CurveResult<Classification<Option<RealSign>>> {
@@ -2047,11 +2047,11 @@ impl BezierRecursivePolynomialParameterAuthority2 {
         // tighter bounds add close-order predicates to global replay without
         // strengthening that identity, so retain its original selection domain.
         let promoted = decided!(self.promoted_parameter(parameter, policy)?, Ok);
-        let base = self.field.base_and_extension_path().0;
+        let base = self.field.retained_base();
         decided!(
             recursive_target_polynomial(
                 &self.field,
-                &base,
+                base,
                 &bezier_parameter_root_representation(&promoted)?,
                 coefficients
             ),
@@ -2088,7 +2088,7 @@ impl BezierRecursivePolynomialParameterAuthority2 {
         }
         let projected = recursive_quadratic_polynomial_projection(&self.coefficients);
         let (base, projection) = decided!(Classification::from(projected), Ok);
-        if !recursive_quadratic_bases_equivalent(&base, &self.field.base_and_extension_path().0) {
+        if !recursive_quadratic_bases_equivalent(&base, self.field.retained_base()) {
             return Err(CurveError::Topology(
                 "a recursive local promotion changed its retained base".into(),
             ));
@@ -4276,9 +4276,9 @@ impl BezierRecursiveProjectiveParameter2 {
                 // Different base allocations or polynomial-valued speed
                 // generators do not make the selected coefficient roots
                 // independent. Replay them over the existing source tuple.
-                let (source_base, _) = coefficient_field.base_and_extension_path();
-                let (target_base, _) = authority.field.base_and_extension_path();
-                let Some(axes) = decided!(recursive_existing_axes(&source_base, &target_base), Ok)
+                let source_base = coefficient_field.retained_base();
+                let target_base = authority.field.retained_base();
+                let Some(axes) = decided!(recursive_existing_axes(source_base, target_base), Ok)
                 else {
                     // At least one query axis is absent. Let the selected-field
                     // join transport both towers, including their speed radicals.
@@ -6794,7 +6794,7 @@ pub(super) fn projective_scalar_joined_projective_difference(
     let joined = match first.joined_pair(&second, policy)? {
         Classification::Decided(Some(joined)) => joined,
         Classification::Decided(None) => {
-            let (first_base, _) = first_field.base_and_extension_path();
+            let first_base = first_field.retained_base().clone();
             let Some(second) = decided!(
                 optional_recursive_image(second.rebased_to_equivalent_base(first_base)),
                 Ok

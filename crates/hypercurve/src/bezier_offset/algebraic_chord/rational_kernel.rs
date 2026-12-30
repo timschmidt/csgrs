@@ -215,13 +215,10 @@ impl BezierAlgebraicChord2 {
         if std::env::var_os("HYPERCURVE_DEBUG_RATIONAL_BLOCKER").is_some() {
             eprintln!(
                 "recursive chord/rational system stage=endpoints-complete field-depth={} finite-depth={:?} retained-support-incidence={_uses_retained_support_incidence}",
-                field.base_and_extension_path().1.len(),
-                start.as_ref().map(|point| point
-                    .denominator
-                    .field()
-                    .base_and_extension_path()
-                    .1
-                    .len()),
+                field.extension_depth(),
+                start
+                    .as_ref()
+                    .map(|point| point.denominator.field().extension_depth()),
             );
         }
         let source_power = source.homogeneous_power_basis()?;
@@ -498,7 +495,7 @@ impl BezierAlgebraicChord2 {
             eprintln!(
                 "algebraic chord/rational stage=system-complete incidence-degree={} field-depth={}",
                 system.incidence.len().saturating_sub(1),
-                system.field.base_and_extension_path().1.len(),
+                system.field.extension_depth(),
             );
         }
         let unit_domain = range == &CurveParameterRange2::unit();

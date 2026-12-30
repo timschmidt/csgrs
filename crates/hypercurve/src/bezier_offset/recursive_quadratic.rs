@@ -136,8 +136,9 @@ pub(super) fn recursive_merge_projective_point_fields(
         )>,
     >,
 > {
-    let (first_base, _) = field.base_and_extension_path();
-    let (second_base, _) = point.denominator.field().base_and_extension_path();
+    let first_base = field.retained_base();
+    let second_field = point.denominator.field();
+    let second_base = second_field.retained_base();
     let (sources, first_axes, second_axes) = decided!(
         recursive_quadratic_source_union(first_base.sources(), second_base.sources()),
         Ok
@@ -156,18 +157,14 @@ pub(super) fn recursive_merge_projective_point_fields(
         };
         rebased.push(image);
     }
-    let (joined, embedding) = match recursive_embed_foreign_field(
-        &point.denominator.field(),
-        second_axes,
-        rebased_field,
-        policy,
-    )? {
-        Classification::Decided(Some(joined)) => joined,
-        Classification::Decided(None) => return Ok(Classification::Decided(None)),
-        Classification::Uncertain(reason) => {
-            return Ok(Classification::Uncertain(reason));
-        }
-    };
+    let (joined, embedding) =
+        match recursive_embed_foreign_field(&second_field, second_axes, rebased_field, policy)? {
+            Classification::Decided(Some(joined)) => joined,
+            Classification::Decided(None) => return Ok(Classification::Decided(None)),
+            Classification::Uncertain(reason) => {
+                return Ok(Classification::Uncertain(reason));
+            }
+        };
     let Some(point) = decided!(
         optional_recursive_image(foreign_embedding_projective_point(
             &embedding, point, &joined
@@ -1065,7 +1062,7 @@ pub(super) fn recursive_projective_point_source_in_field(
             })
         })(),
         BezierRecursiveProjectivePointSource2::Algebraic(point) => {
-            let (base, _) = field.base_and_extension_path();
+            let base = field.retained_base();
             let Some(axis) = base
                 .sources()
                 .iter()
@@ -1115,20 +1112,16 @@ pub(super) fn recursive_projective_point_source_in_field(
             }
             // A stored speed may use a radical in only one frame. A new
             // axis or generator needs the explicit join path.
-            let (source_base, _) = point.denominator.field().base_and_extension_path();
-            let (target_base, _) = field.base_and_extension_path();
-            let Some(axes) = decided!(recursive_existing_axes(&source_base, &target_base)) else {
+            let source_field = point.denominator.field();
+            let source_base = source_field.retained_base();
+            let target_base = field.retained_base();
+            let Some(axes) = decided!(recursive_existing_axes(source_base, target_base)) else {
                 return Classification::Decided(None);
             };
             let strict = CurveContext::STRICT;
             let replay = strict
                 .bounded_exact_predicate_pass(|| {
-                    recursive_embed_foreign_field(
-                        &point.denominator.field(),
-                        axes,
-                        field.clone(),
-                        &strict,
-                    )
+                    recursive_embed_foreign_field(&source_field, axes, field.clone(), &strict)
                 })
                 .unwrap_or_else(crate::policy::projection_failure);
             let Some((target, embedding)) =
@@ -1336,13 +1329,14 @@ pub(super) fn recursive_projective_evidence_points(
             }
         };
         let mut point = source_point;
-        let (active_base, _) = field.base_and_extension_path();
-        let (point_base, _) = point.denominator.field().base_and_extension_path();
-        if !Arc::ptr_eq(&active_base, &point_base)
-            && recursive_quadratic_bases_equivalent(&active_base, &point_base)
+        let active_base = field.retained_base();
+        let point_field = point.denominator.field();
+        let point_base = point_field.retained_base();
+        if !Arc::ptr_eq(active_base, point_base)
+            && recursive_quadratic_bases_equivalent(active_base, point_base)
         {
             let Some(rebased) = decided!(
-                optional_recursive_image(point.rebased_to_equivalent_base(active_base)),
+                optional_recursive_image(point.rebased_to_equivalent_base(active_base.clone())),
                 Ok
             ) else {
                 return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
@@ -1387,8 +1381,10 @@ pub(super) fn recursive_projective_evidence_points(
                     )
                 })
             {
-                let (active_base, active_path) = field.base_and_extension_path();
-                let (incoming_base, incoming_path) = point_field.base_and_extension_path();
+                let active_depth = field.extension_depth();
+                let active_base = field.retained_base();
+                let incoming_depth = point_field.extension_depth();
+                let incoming_base = point_field.retained_base();
                 let shared_sources = active_base
                     .sources()
                     .iter()
@@ -1399,10 +1395,10 @@ pub(super) fn recursive_projective_evidence_points(
                     active_base.sources().len(),
                     incoming_base.sources().len(),
                     shared_sources,
-                    active_path.len(),
-                    incoming_path.len(),
-                    Arc::ptr_eq(&active_base, &incoming_base),
-                    recursive_quadratic_bases_equivalent(&active_base, &incoming_base),
+                    active_depth,
+                    incoming_depth,
+                    Arc::ptr_eq(active_base, incoming_base),
+                    recursive_quadratic_bases_equivalent(active_base, incoming_base),
                 );
             }
             // Divergent recursive descendants require a new exact field
@@ -2034,11 +2030,11 @@ pub(super) fn recursive_projective_polynomial_sign_at_parameter(
     let Some(parameter) = parameter.as_bezier_parameter() else {
         return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
     };
-    let base = field.base_and_extension_path().0;
+    let base = field.retained_base();
     decided!(
         recursive_target_polynomial(
             field,
-            &base,
+            base,
             &bezier_parameter_root_representation(parameter)?,
             coefficients
         ),
@@ -2368,7 +2364,7 @@ pub(super) fn recursive_projective_polynomial_parameters_with_crossing(
         Classification::from(recursive_quadratic_polynomial_projection(&coefficients)),
         Ok
     );
-    if !recursive_quadratic_bases_equivalent(&base, &field.base_and_extension_path().0) {
+    if !recursive_quadratic_bases_equivalent(&base, field.retained_base()) {
         return Err(CurveError::Topology(
             "a recursive polynomial projection changed its retained base".into(),
         ));

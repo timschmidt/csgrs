@@ -1502,7 +1502,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 }
             };
         let system = BezierRecursiveProjectiveChordParallelSystem2 {
-            base: field.base_and_extension_path().0,
+            base: field.retained_base().clone(),
             field,
             projection: OnceLock::new(),
             incidence,

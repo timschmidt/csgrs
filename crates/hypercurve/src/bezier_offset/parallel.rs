@@ -2845,8 +2845,8 @@ impl BezierParallel2 {
                 Classification::from(recursive_quadratic_polynomial_projection(&rational)),
                 Ok
             );
-            let field_base = field.base_and_extension_path().0;
-            if !recursive_quadratic_bases_equivalent(&base, &field_base) {
+            let field_base = field.retained_base();
+            if !recursive_quadratic_bases_equivalent(&base, field_base) {
                 return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
             }
             let source = self.source_power_basis()?;
@@ -3000,8 +3000,8 @@ impl BezierParallel2 {
             )),
             Ok
         );
-        let field_base = field.base_and_extension_path().0;
-        if !recursive_quadratic_bases_equivalent(&base, &field_base) {
+        let field_base = field.retained_base();
+        if !recursive_quadratic_bases_equivalent(&base, field_base) {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         }
         Ok(Classification::Decided(

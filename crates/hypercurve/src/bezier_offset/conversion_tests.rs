@@ -2394,12 +2394,13 @@ fn selected_fiber_points_reuse_projective_roots_without_global_promotion() {
                 assert!(refined.data.representations.bezier.get().is_none());
 
                 let field = point.denominator.field();
-                let (base, extensions) = field.base_and_extension_path();
+                let depth = field.extension_depth();
+                let base = field.retained_base();
                 assert_eq!(base.sources().len(), 1);
                 assert_eq!(base.sources()[0].polynomial_coefficients.len(), 66);
-                assert_eq!(extensions.len(), usize::from(quadratic));
+                assert_eq!(depth, usize::from(quadratic));
                 let alpha = recursive_quadratic_rational_value(
-                    &base,
+                    base,
                     DenseTensorPolynomial::from_axis_polynomial(1, 0, &[Real::zero(), Real::one()])
                         .unwrap(),
                 )
@@ -3157,7 +3158,7 @@ fn retained_parameter_import_keeps_original_axes_and_tower() {
                     .unwrap()
                     .is_none()
             );
-            assert_eq!(field.base_and_extension_path().0.sources().len(), 2);
+            assert_eq!(field.retained_base().sources().len(), 2);
         }
     }
     assert!(parameter.scalar().is_none());
@@ -4205,10 +4206,10 @@ fn recursive_bounds_refine_each_shared_source_once() {
                 ),
                 Some(std::cmp::Ordering::Less),
             );
-            assert!(field.base_and_extension_path().0.sources() == vec![source.clone()]);
+            assert!(field.retained_base().sources() == vec![source.clone()]);
         }
     }
-    let (base, _) = field.base_and_extension_path();
+    let base = field.retained_base();
     let refined = base.source_box(0).unwrap();
     assert_eq!(refined, base.source_box(16).unwrap());
     assert_eq!(refined, base.source_box(64).unwrap());
@@ -4253,7 +4254,7 @@ fn recursive_source_refinement_keeps_its_equation_after_an_exact_midpoint() {
         one,
     ))
     .unwrap();
-    let (base, _) = field.base_and_extension_path();
+    let base = field.retained_base();
     assert!(base.source_real_witnesses()[0].is_none());
     let refined = base.source_box(7).unwrap();
     assert_eq!(refined[0].interval.exact_root, Some(expected));
@@ -4409,10 +4410,7 @@ fn recursive_real_witnesses_do_not_require_unused_selected_generators() {
             .status,
             hypersolve::AlgebraicRootValidationStatus::Valid
         );
-        assert_eq!(
-            field.base_and_extension_path().0.sources(),
-            vec![source.clone()]
-        );
+        assert_eq!(field.retained_base().sources(), vec![source.clone()]);
     }
 }
 
@@ -5745,9 +5743,11 @@ fn translated_selected_contact_import_omits_the_unused_center() {
             let Classification::Decided(Some(imported)) = imported else {
                 panic!("a translated source must import without joining its unused center");
             };
-            let (base, extensions) = imported.denominator.field().base_and_extension_path();
+            let field = imported.denominator.field();
+            let depth = field.extension_depth();
+            let base = field.retained_base();
             assert_eq!(base.sources().len(), 1);
-            assert!(extensions.is_empty());
+            assert_eq!(depth, 0);
             assert_eq!(base.sources()[0].exact_point_witness(), Some(&Real::one()));
             for (coordinate, expected) in [
                 (&imported.x, quarter.end().x() + &tx),
@@ -25155,9 +25155,9 @@ fn retained_chord_incidence_replays_independently_allocated_coefficient_fields()
             one,
         ))
         .unwrap();
-        let base = field.base_and_extension_path().0;
+        let base = field.retained_base();
         let alpha_value = recursive_quadratic_rational_value(
-            &base,
+            base,
             DenseTensorPolynomial::from_axis_polynomial(1, 0, &[Real::zero(), Real::one()])
                 .unwrap(),
         )
@@ -25348,10 +25348,10 @@ fn retained_polynomial_base_roots_select_the_nonnegative_sheet_on_any_axis() {
             let source =
                 crate::test_support::decided(RecursiveQuadraticField::base(sources, square, one))
                     .unwrap();
-            let source_base = source.base_and_extension_path().0;
+            let source_base = source.retained_base();
             let point = BezierRecursiveQuadraticProjectivePoint2 {
                 x: crate::test_support::decided(recursive_quadratic_base_generator(
-                    &source_base,
+                    source_base,
                     true,
                 )),
                 y: source.constant(Real::zero()).unwrap(),
@@ -25364,9 +25364,9 @@ fn retained_polynomial_base_roots_select_the_nonnegative_sheet_on_any_axis() {
                 ))
                 .expect("a polynomial square root needs no additional field generator");
             assert!(embedded.denominator.field().same_field(&target));
-            let base = target.base_and_extension_path().0;
+            let base = target.retained_base();
             let signed_root = recursive_quadratic_rational_value(
-                &base,
+                base,
                 DenseTensorPolynomial::from_axis_polynomial(
                     2,
                     1,
@@ -25645,12 +25645,8 @@ fn analytic_axis_order_reuses_polynomial_speed_across_reduced_tangent_fields() {
         };
         let field = raw_coordinates.denominator.field();
         assert!(!recursive_quadratic_bases_equivalent(
-            &field.base_and_extension_path().0,
-            &reduced_coordinates
-                .denominator
-                .field()
-                .base_and_extension_path()
-                .0,
+            field.retained_base(),
+            reduced_coordinates.denominator.field().retained_base(),
         ));
         let embedded = crate::test_support::decided(recursive_projective_point_source_in_field(
             &field,
@@ -38023,7 +38019,7 @@ fn selected_radial_frame_joins_an_equivalent_recursive_point_base() {
         else {
             panic!("the pair-radial fixture must retain its recursive frame");
         };
-        let (base, _) = authority.field.base_and_extension_path();
+        let base = authority.field.retained_base();
         let independent = crate::test_support::decided(RecursiveQuadraticField::base(
             base.sources().to_vec(),
             base.first_speed_squared().clone(),
@@ -46708,8 +46704,9 @@ fn parallel_normal_recursive_frame_preserves_source_parameter_and_positive_speed
                     else {
                         panic!("the source parameter and speed must import together");
                     };
-                    let (base, extensions) = frame.field.base_and_extension_path();
-                    assert!(extensions.is_empty());
+                    let depth = frame.field.extension_depth();
+                    let base = frame.field.retained_base();
+                    assert_eq!(depth, 0);
                     assert_eq!(
                         base.sources(),
                         vec![bezier_parameter_root_representation(&parameter).unwrap()]

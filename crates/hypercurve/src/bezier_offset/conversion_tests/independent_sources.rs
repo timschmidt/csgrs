@@ -105,7 +105,7 @@ fn independent_source_chord_replays_cubic_contact() {
                     &parallel, None, false, &policy,
                 ))
                 .expect("the two chord endpoints share a recursive frame");
-                assert_eq!(system.field.base_and_extension_path().0.sources().len(), 2);
+                assert_eq!(system.field.retained_base().sources().len(), 2);
                 let sign = policy.bounded_exact_predicate_pass(|| {
                     system.incidence_sign_at_recursive_parameter(&root, &policy)
                 });
@@ -167,7 +167,7 @@ fn independent_source_chord_replays_cubic_contact() {
 
 /// Two local selections agree because the second equation is a positive
 /// multiple of the first. Drop the original field handles, deny each
-/// coefficient row and then compare the selections through the region API.
+/// coefficient row and then compare the selections as curve parameters.
 #[test]
 fn independent_source_order_recovers_from_interrupted_join() {
     use crate::test_support::{after_denial, decided_ok};
@@ -340,7 +340,7 @@ fn source_union_requires_both_speed_remainders() {
     let field =
         crate::test_support::decided(RecursiveQuadraticField::base(vec![x.clone()], speed, unit))
             .unwrap();
-    let base = field.base_and_extension_path().0;
+    let base = field.retained_base();
     let make = |field: &RecursiveQuadraticField, source: &AlgebraicRootRepresentation| {
         BezierRecursiveQuadraticProjectivePoint2 {
             x: doubled_source_value(field, source),
@@ -352,7 +352,7 @@ fn source_union_requires_both_speed_remainders() {
     let before = [make(&field, &x)];
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let target = || {
-            recursive_quadratic_target_embedding(&field, &base, &y).map(|opt| {
+            recursive_quadratic_target_embedding(&field, base, &y).map(|opt| {
                 opt.map(|result| {
                     assert_eq!(result.target_axis, 1);
                     result.field
@@ -412,7 +412,7 @@ fn source_union_requires_both_speed_remainders() {
             #[cfg(not(feature = "dispatch-trace"))]
             let result = retry();
             let joined = crate::test_support::decided(result).unwrap();
-            let tuple = joined.base_and_extension_path().0;
+            let tuple = joined.retained_base();
             // The union compacts both intervals to exact point witnesses.
             // Check the original labels and the positive sheet separately.
             assert_eq!(tuple.sources().len(), 2);
@@ -466,11 +466,11 @@ fn folded_axis_point_and_weight_replay() {
     .unwrap();
     let target = algebraic_parameter(vec![-r!(3 / 4), r!(0), r!(1)]);
     let field = selected_source_field(vec![x.clone(), x]);
-    let base = field.base_and_extension_path().0;
+    let base = field.retained_base();
     let mut terms = vec![Real::zero(); 49];
     terms[48] = Real::one();
     let value = recursive_quadratic_rational_value(
-        &base,
+        base,
         DenseTensorPolynomial::try_new(vec![7, 7], terms).unwrap(),
     )
     .unwrap();
@@ -497,7 +497,7 @@ fn folded_axis_point_and_weight_replay() {
         let weight = || {
             recursive_quadratic_parallel_candidate_evaluation(
                 &field,
-                &base,
+                base,
                 std::slice::from_ref(&value),
                 &[],
                 true,
@@ -528,7 +528,7 @@ fn folded_axis_point_and_weight_replay() {
         assert!(points[0].x.field().same_field(&joined));
         for result in [&points[0].x, &replay] {
             let expected = recursive_quadratic_rational_value(
-                &result.field().base_and_extension_path().0,
+                result.field().retained_base(),
                 DenseTensorPolynomial::from_axis_polynomial(
                     2,
                     0,

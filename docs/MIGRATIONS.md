@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Inspect or replay a recursive quadratic field (2026-12-30)
+
+Hypersolve removed `RecursiveQuadraticField::base_and_extension_path`.
+Use `field.retained_base()` to borrow the selected base. Clone this
+handle when the base must outlive the field. Use `field.extension_depth()`
+to count the positive square roots adjoined above the two base speeds.
+Neither query allocates.
+
+For ordered replay, use `let path = field.extension_path()?;` in a
+function returning a result with `UncertaintyReason`. The handles
+remain in parent-before-child order. A base alone gives an empty
+path. A refused path returns `StorageUnavailable` and interrupted
+work returns `BudgetExhausted`. Joins and embeddings propagate these
+failures through their existing result or classification channels.
+The input tower remains available for retry.
+
 ## Propagate Bézier prefix table failures (2026-12-30)
 
 In Hypercurve, `BezierAreaPrefixSums2::from_contributions` and

@@ -1372,11 +1372,13 @@ impl BezierAlgebraicChordPairPoint2 {
         };
         #[cfg(test)]
         if std::env::var_os("HYPERCURVE_DEBUG_CHORD_PAIR_SIDES").is_some() {
-            let (base, extensions) = incidence.field().base_and_extension_path();
+            let field = incidence.field();
+            let depth = field.extension_depth();
+            let base = field.retained_base();
             eprintln!(
                 "pair flat determinant merged field sources={} extensions={} incidence-zero={} denominator-zero={}",
                 base.sources().len(),
-                extensions.len(),
+                depth,
                 incidence.is_structurally_zero(),
                 denominator.is_structurally_zero(),
             );
@@ -3962,16 +3964,19 @@ impl BezierAlgebraicChordParallelPoint2 {
             .expect("a procedural tangent-side frame retains three points");
         #[cfg(test)]
         if std::env::var_os("HYPERCURVE_DEBUG_CHORD_PAIR_SIDES").is_some() {
-            let (line_base, line_extensions) = line_a.field().base_and_extension_path();
-            let (point_base, point_extensions) =
-                origin.denominator.field().base_and_extension_path();
+            let line_field = line_a.field();
+            let line_depth = line_field.extension_depth();
+            let line_base = line_field.retained_base();
+            let point_field = origin.denominator.field();
+            let point_depth = point_field.extension_depth();
+            let point_base = point_field.retained_base();
             eprintln!(
                 "general analytic side fields line={}+{} point={}+{} shared-base={} line-lifts={} point-lifts={}",
                 line_base.sources().len(),
-                line_extensions.len(),
+                line_depth,
                 point_base.sources().len(),
-                point_extensions.len(),
-                Arc::ptr_eq(&line_base, &point_base),
+                point_depth,
+                Arc::ptr_eq(line_base, point_base),
                 origin.denominator.field().lift(&line_a).is_ok(),
                 origin.lifted_to(&line_a.field()).is_ok(),
             );

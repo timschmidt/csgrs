@@ -344,7 +344,7 @@ fn tuple_reduction_reports_the_failed_remainder() {
         one,
     ))
     .unwrap();
-    let base = field.base_and_extension_path().0;
+    let base = field.retained_base().clone();
     let expression = terms();
     let result = refuse_row::<Real, _>(2, || {
         RecursiveQuadraticValue::from_base(base.clone(), expression)
@@ -8623,7 +8623,7 @@ fn refinement_field_refusal() {
         unit,
     ))
     .unwrap();
-    let (base, _) = field.base_and_extension_path();
+    let base = field.retained_base();
     assert!(base.source_real_witnesses()[0].is_none());
     let one = field.constant(Real::one()).unwrap();
     let unavailable = UncertaintyReason::StorageUnavailable;
@@ -8794,6 +8794,9 @@ mod definitions;
 /// Exercise native witness admission through construction, joins and replay.
 #[path = "tensor_sign_storage/native_base.rs"]
 mod native_base;
+
+#[path = "tensor_sign_storage/tower_paths.rs"]
+mod tower_paths;
 
 /// Zero optional steps validate √2 in (1,2] for free. After a denial
 /// even this replay must stop. With one of two bisections available

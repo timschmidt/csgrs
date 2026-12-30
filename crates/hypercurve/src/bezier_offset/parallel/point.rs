@@ -982,17 +982,19 @@ impl BezierAnalyticParallelPoint2 {
 
             #[cfg(test)]
             if std::env::var_os("HYPERCURVE_DEBUG_PAIR_SCALAR").is_some() {
-                let (tangent_base, tangent_extensions) =
-                    tangent.denominator.field().base_and_extension_path();
-                let (line_base, line_extensions) =
-                    line.denominator.field().base_and_extension_path();
+                let tangent_field = tangent.denominator.field();
+                let tangent_depth = tangent_field.extension_depth();
+                let tangent_base = tangent_field.retained_base();
+                let line_field = line.denominator.field();
+                let line_depth = line_field.extension_depth();
+                let line_base = line_field.retained_base();
                 eprintln!(
                     "retained projective tangent fields=({}+{},{}+{}) shared-base={} line-lifts={} tangent-lifts={}",
                     tangent_base.sources().len(),
-                    tangent_extensions.len(),
+                    tangent_depth,
                     line_base.sources().len(),
-                    line_extensions.len(),
-                    Arc::ptr_eq(&tangent_base, &line_base),
+                    line_depth,
+                    Arc::ptr_eq(tangent_base, line_base),
                     line.lifted_to(&tangent.denominator.field()).is_ok(),
                     tangent.lifted_to(&line.denominator.field()).is_ok(),
                 );
@@ -1026,10 +1028,10 @@ impl BezierAnalyticParallelPoint2 {
             };
             #[cfg(test)]
             if std::env::var_os("HYPERCURVE_DEBUG_PAIR_SCALAR").is_some() {
-                let (_, extensions) = value.field().base_and_extension_path();
+                let depth = value.field().extension_depth();
                 eprintln!(
                     "retained projective tangent result={sign:?} depth={}",
-                    extensions.len(),
+                    depth,
                 );
             }
             return Some(Ok(sign));
@@ -1065,15 +1067,18 @@ impl BezierAnalyticParallelPoint2 {
         };
         #[cfg(test)]
         if std::env::var_os("HYPERCURVE_DEBUG_PAIR_SCALAR").is_some() {
-            let (authority_base, authority_extensions) = authority.field.base_and_extension_path();
-            let (line_base, line_extensions) = line.denominator.field().base_and_extension_path();
+            let authority_depth = authority.field.extension_depth();
+            let authority_base = authority.field.retained_base();
+            let line_field = line.denominator.field();
+            let line_depth = line_field.extension_depth();
+            let line_base = line_field.retained_base();
             eprintln!(
                 "retained polynomial tangent fields=({}+{},{}+{}) shared-base={} query-lifts={} authority-lifts={}",
                 authority_base.sources().len(),
-                authority_extensions.len(),
+                authority_depth,
                 line_base.sources().len(),
-                line_extensions.len(),
-                Arc::ptr_eq(&authority_base, &line_base),
+                line_depth,
+                Arc::ptr_eq(authority_base, line_base),
                 coefficients
                     .iter()
                     .all(|coefficient| authority.field.lift(coefficient).is_ok()),

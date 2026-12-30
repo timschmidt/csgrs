@@ -877,7 +877,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 return Ok(Classification::Decided(None));
             };
             let source = parameter_representation(&frame.data.parameter, policy)?;
-            let (base, _) = field.base_and_extension_path();
+            let base = field.retained_base();
             let exact = source.exact_point_witness().cloned();
             let mut relation = None;
             if exact.is_none() {
@@ -918,7 +918,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                         &polynomial_trim_structural_zeros(composed),
                     )
                     .ok_or(UncertaintyReason::StorageUnavailable)?;
-                    let value = recursive_quadratic_rational_value(&base, polynomial)?;
+                    let value = recursive_quadratic_rational_value(base, polynomial)?;
                     target_value.lift(&value)
                 },
             )?;

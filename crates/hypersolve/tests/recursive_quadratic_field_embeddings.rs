@@ -107,7 +107,7 @@ fn foreign_embeddings_scale_constant_speeds_and_adjoin_generators() {
         panic!("the source tower embeds");
     };
     assert!(Arc::ptr_eq(&base_arc(&joined), &base_arc(&target)));
-    assert_eq!(joined.base_and_extension_path().1.len(), 1);
+    assert_eq!(joined.extension_depth(), 1);
     assert_eq!(embedding.axes(), vec![1]);
     assert_eq!(embedding.extensions().len(), 1);
     // sqrt(2) = sqrt(1/4) * sqrt(8) and sqrt(3) = sqrt(3/8) * sqrt(8).
@@ -226,7 +226,7 @@ fn foreign_embeddings_adjoin_generators_distinct_from_existing_ones() {
     else {
         panic!("the source tower embeds");
     };
-    assert_eq!(joined.base_and_extension_path().1.len(), 2);
+    assert_eq!(joined.extension_depth(), 2);
     let image = embedding.value(&generator(&source), &joined).unwrap();
     assert_value(&image, &Tower::first_closed_form());
     let preserved = joined.lift(&generator(&existing)).unwrap();
@@ -290,7 +290,7 @@ fn foreign_embeddings_adjoin_irrational_speed_roots_and_reuse_prior_ones() {
         panic!("the source base embeds");
     };
     // sqrt(c) is adjoined once; sqrt(4c) = 2*sqrt(c) reuses it.
-    assert_eq!(joined.base_and_extension_path().1.len(), 1);
+    assert_eq!(joined.extension_depth(), 1);
     let c = joined.lift(&cube(&target)).unwrap();
     let first = joined.lift(embedding.first_root()).unwrap();
     let second = joined.lift(embedding.second_root()).unwrap();
@@ -909,7 +909,7 @@ fn foreign_embeddings_of_deep_towers_skip_shallower_candidates() {
         panic!("the source tower embeds");
     };
     // sqrt5, then both source generators.
-    assert_eq!(joined.base_and_extension_path().1.len(), 3);
+    assert_eq!(joined.extension_depth(), 3);
     assert_eq!(embedding.extensions().len(), 2);
     let image = embedding.value(&generator(&source), &joined).unwrap();
     assert_value(&image, &Tower::second_closed_form());

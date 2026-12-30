@@ -2701,7 +2701,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                         recursive_quadratic_polynomial_projection(&projected_coefficients)?;
                     (base, Some(projection))
                 } else {
-                    (field.base_and_extension_path().0, None)
+                    (field.retained_base().clone(), None)
                 };
                 let (anchor_x, anchor_y, anchor_denominator) =
                     frame.center.difference_numerators(&frame.support_center)?;

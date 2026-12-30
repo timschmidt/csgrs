@@ -18,10 +18,8 @@ fn source_union_join_refusal() {
             unit,
         ))
         .unwrap();
-        let root = support::decided(
-            field.retained_root_value(&field.base_and_extension_path().0.sources()[0]),
-        )
-        .unwrap();
+        let root = support::decided(field.retained_root_value(&field.retained_base().sources()[0]))
+            .unwrap();
         (SelectedPolynomialField::from_recursive(field), root)
     };
     let (first, cube) = native(support::cbrt2());
@@ -276,7 +274,7 @@ fn source_union_embedding_refusal_preserves_the_proof_obligation() {
     };
     let source = base(1.into(), support::q(3, 2));
     let target = base(support::q(5, 4), 2.into());
-    let rebase = || source.rebase(target.base_and_extension_path().0, vec![0]);
+    let rebase = || source.rebase(target.retained_base().clone(), vec![0]);
     let policy = Context::new(support::Mode::Approximate, support::Authority::Defer, false);
     let foreign =
         || recursive_embed_foreign_field(&source, vec![0], target.clone(), &policy).unwrap();
@@ -382,7 +380,7 @@ fn speed_root_stops_after_refused_optional_proofs() {
             RealSign::Positive
         );
         let expected = hypersolve::recursive_quadratic_field::recursive_quadratic_rational_value(
-            &base.base_and_extension_path().0,
+            base.retained_base(),
             support::tensor(&[2], ints(&[1, 1])),
         )
         .unwrap();
@@ -410,8 +408,7 @@ fn retained_generator_comparison_refusal_cannot_extend_the_tower() {
     ))
     .unwrap();
     let square = support::tensor(&[2], ints(&[0, 1]));
-    let u = recursive_quadratic_rational_value(&base.base_and_extension_path().0, square.clone())
-        .unwrap();
+    let u = recursive_quadratic_rational_value(base.retained_base(), square.clone()).unwrap();
     let tower = base.extension(u.clone()).unwrap();
     for mode in [support::Mode::Strict, support::Mode::Approximate] {
         let policy = Context::new(mode, support::Authority::Defer, false);
@@ -420,7 +417,7 @@ fn retained_generator_comparison_refusal_cannot_extend_the_tower() {
         if let Classification::Decided(Some((field, _))) = &refused {
             panic!(
                 "refused comparison published a tower of depth {}",
-                field.base_and_extension_path().1.len()
+                field.extension_depth()
             );
         }
         assert_eq!(
@@ -460,9 +457,9 @@ fn base_generator_refuses_each_rank_and_coefficient_row() {
         support::constant(1, Real::from(3)),
     ))
     .unwrap();
-    let handle = base.base_and_extension_path().0;
+    let handle = base.retained_base();
     for (first, expected) in [(true, 2), (false, 3)] {
-        let create = || recursive_quadratic_base_generator(&handle, first);
+        let create = || recursive_quadratic_base_generator(handle, first);
         for row in 0..4 {
             assert_eq!(
                 support::uncertain(refuse_matching_row::<usize, _>(1, row, create)),
@@ -731,10 +728,9 @@ fn folded_axis_coefficients_retry() {
     let mut terms = vec![Real::zero(); 49];
     terms[48] = Real::one();
     let polynomial = hypersolve::DenseTensorPolynomial::try_new(vec![7, 7], terms).unwrap();
-    let value = recursive_quadratic_rational_value(&source.base_and_extension_path().0, polynomial)
-        .unwrap();
+    let value = recursive_quadratic_rational_value(source.retained_base(), polynomial).unwrap();
     let (rebased, map) =
-        support::decided(source.rebase(target.base_and_extension_path().0, vec![0, 0])).unwrap();
+        support::decided(source.rebase(target.retained_base().clone(), vec![0, 0])).unwrap();
     let first = SelectedPolynomialField::from_recursive(source.clone());
     let second = SelectedPolynomialField::from_recursive(target.clone());
     for mode in [support::Mode::Strict, support::Mode::Approximate] {
@@ -809,10 +805,11 @@ fn folded_axis_coefficients_retry() {
             };
             #[cfg(not(feature = "dispatch-trace"))]
             let result = query();
-            let base = result.field().base_and_extension_path().0;
+            let result_field = result.field();
+            let base = result_field.retained_base();
             assert_eq!(base.sources(), std::slice::from_ref(&x));
             let expected =
-                recursive_quadratic_rational_value(&base, on_axis(1, 0, ints(&[0, 0, 0, 0, 0, 2])))
+                recursive_quadratic_rational_value(base, on_axis(1, 0, ints(&[0, 0, 0, 0, 0, 2])))
                     .unwrap();
             assert!(result.subtract(&expected).unwrap().is_structurally_zero());
             assert_eq!(

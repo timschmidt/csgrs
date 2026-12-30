@@ -10575,3 +10575,92 @@ Local evidence branch `rustdoc-cusp-frames-20261230` at
 `f745775b20f010173fecab43da649d55df655134` retains
 `docs/evidence/2026-12-30-cusp-frames` (68 files, 291,027 bytes,
 digest `15fa7ce19edc923c9ac11f6b8fbafc4da5d389f8348ce8cae271c81499e20bc0`).
+
+## Quadratic field paths (30 December 2026)
+
+At `66881008b0fc55a8c0d8abe71f10121e07fce0af` Hypersolve owns
+the path of positive generators above a selected tuple with two speed
+radicals (P1, P4, P6, P8–P10, P30, P35–P37). Adjoin √2, √3, √5
+and √7 over the real cube root of two with unit speeds. Refusing
+32 bytes during `extension_embeddings_to_equivalent_tower` against
+the field itself aborted the process on x86-64 Linux. The former
+combined getter grew a vector even when only the base was used.
+
+### Contract and replay
+
+The [migration](../MIGRATIONS.md#inspect-or-replay-a-recursive-quadratic-field-2026-12-30)
+separates borrowing and counting from ordered replay. Each extension
+has a single immutable shared parent. Following parents to the base
+recovers the original handle and counts each adjoined level exactly
+once. Reversing the collected handles restores parent-before-child
+order. Lookup performs no equality or sign decision. Joining still
+scans candidate generators from the oldest forward and requires
+proved equality on the selected sheet before reuse.
+
+The new tests deny all allocations for metadata at depths zero to
+four. They refuse each nonempty path, both sides of equivalent
+embedding, the candidate path and the paths used by three kinds of
+transport. They cancel at reservation and retry, check all four
+parent identities and require the independently constructed √2 to
+map to the original first generator under both policies. The
+[layout observations](feature-tradeoffs.md#quadratic-field-paths-30-december-2026)
+cover depths one through seven. No total memory or throughput claim.
+Creating a base, extension or shared coefficient still uses
+infallible shared allocation. Path checks cannot guarantee recovery
+from those separate allocations.
+
+### Review boundaries
+
+Reviewed the extracted tower logic, new rejection tests, native
+source evidence, source-union tests and shared quadratic fixtures.
+The fixture review distinguishes dense coefficient rows from sparse
+input, half-open selection from exact witnesses, shared policy counters
+from scalar signs, and structural zeros from unresolved identities.
+Reviewed independent-source Hypercurve tests through the two-field
+cubic contact, blocked joins, speed remainders and the equal-axis
+reduction x¹² = x⁵/2 for x⁷ = 1/2. In Hypersolve the corresponding
+test selects x⁷ = 2 and checks 2x⁵. Reconciled the two previously
+reviewed cusp files with the borrowing changes. Other callers
+received local review only.
+
+- Whole-file SHA-256 `crates/hypersolve/src/recursive_quadratic_field/tower.rs` `7541fbfa38df06745dd46f11e390e27b75fa2fc949d482e2440803c7eba9900f`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/tower_paths.rs` `85fd0461baaf3a90fc00cea472290b12244ec3c615bbd676d2b954faa578779d`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/native_base.rs` `4c454c5d65663f861137a9293a8fabac17f360c5aa811ff1d18c0b951376bd8f`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/source_union.rs` `7cf304159bb1beb80ef0f5c5d3e19e89d43ff9d786b554d788134947f5651933`
+- Whole-file SHA-256 `crates/hypersolve/tests/support/recursive_quadratic.rs` `2091a4d2f9a075fce8001c42988cdb99536221361fe4fc92a57fd69c8cc74d6e`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/independent_sources.rs` `47219175f9f172baa4aecf375ce8d786f97697e520f375be7a03bf7788725fe2`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/cusp_contact.rs` `99858a84de0ce0af3339741589da45a0ee4c437f8ec9b18eabc4d4144b3a3671`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/cusp_semicircle/frames.rs` `457d584c94d2be08b389ed1cfab1de669b17ae617fa7ecf4641aae0e66d5f6ee`
+
+### Checks and limits
+
+Default and all-feature public and private Rustdoc passed with
+warnings denied. Checked 6,444 and 7,112 Hypersolve declarations,
+12,587 and 13,222 Hypercurve declarations, fields, derived members,
+exports and links. Verified eight public and ten private-view tower
+methods in both configurations. Nightly matched 492 solver integration
+and 3,909 Hypercurve unit registrations. In-memory deletion of the
+independent-source registration and its module docs failed the guards.
+Across the repository 103,501 of 105,371 parsed declarations had literal
+documentation, 1,867 used inner module docs and three included READMEs.
+All 1,284 block-local declarations and 115 integration digests matched.
+
+Linux passed 468 default and 492 all-feature Hypersolve integration
+tests, 38 traced Hypercurve units and 39 solver and 22 curve doctests.
+Nightly repeated the 492 and 38 tests. Node WASI preview 1 passed
+51 solver and 38 curve tests with its experimental runtime warning.
+Release passed 13 analytic region, 34 stationary fillet, 11 circle
+and 13 parallel SVG replay tests including fresh-process reuse.
+Counts overlap. Formatting and all-feature all-target Clippy passed
+for the affected crates. Both patches replayed on the parent and 29
+tested file digests matched. Full workflows were waived.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 20 serial issue IDs, 40 failing checks, four
+controls and the R7 split of three failures and five passes. No new
+CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-field-paths-20261230` at
+`f80b12e03c2903e68deef81e92dda830072980d5` retains
+`docs/evidence/2026-12-30-field-paths` (97 files, 495,601 bytes,
+digest `f3435ea022ad3dca4cbd96a8c87962ce5062ce94307888f4e79cec7f4281d6fa`).

@@ -878,7 +878,7 @@ fn sign_at_projected_zero_replays_the_authored_sheet() {
     );
     // The conjugate sheet -c - sqrt(c^2) is nonzero: equal component signs.
     let (extension, _) = hidden_extension_zero();
-    let field = extension.base_and_extension_path().0;
+    let field = extension.retained_base().clone();
     let base = RecursiveQuadraticField::Base(field);
     let c = cube(&base);
     let conjugate = extension

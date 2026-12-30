@@ -1213,7 +1213,7 @@ fn reducible_cubic_root_coefficient() -> (
     let source = root(&[-2, 0, -2, 1, 0, 1], int(1), int(2));
     let native = support::decided(RecursiveQuadraticField::base(vec![source], c(1), c(1))).unwrap();
     let leading = recursive_quadratic_rational_value(
-        &native.base_and_extension_path().0,
+        native.retained_base(),
         on_axis(1, 0, ints(&[-2, 0, 0, 1])),
     )
     .unwrap();

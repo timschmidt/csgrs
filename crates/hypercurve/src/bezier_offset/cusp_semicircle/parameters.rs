@@ -757,22 +757,23 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             };
             self.retain_recursive_import_field(candidate)
         };
-        let (base, extensions) = field.base_and_extension_path();
-        if extensions.len() > 1 {
+        let depth = field.extension_depth();
+        let base = field.retained_base();
+        if depth > 1 {
             return Err(CurveError::Topology(
                 "a retained-offset import acquired an unexpected quadratic depth".into(),
             ));
         }
         let speed_value = |expression: &SquareRootExpression<TrivariatePolynomial>| {
             recursive_quadratic_pair_value(
-                &base,
+                base,
                 dense(&expression.rational)?,
                 dense(&expression.radical)?,
                 1,
             )
         };
         let rational = |polynomial: &TrivariatePolynomial| {
-            recursive_quadratic_rational_value(&base, dense(polynomial)?)
+            recursive_quadratic_rational_value(base, dense(polynomial)?)
         };
         let nested = |expression: &NestedChordExpression<TrivariatePolynomial>| {
             let retained = speed_value(&expression.retained)?;
@@ -899,22 +900,23 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             };
             self.retain_recursive_import_field(candidate)
         };
-        let (base, extensions) = field.base_and_extension_path();
-        if extensions.len() > 1 {
+        let depth = field.extension_depth();
+        let base = field.retained_base();
+        if depth > 1 {
             return Err(CurveError::Topology(
                 "a selected-radial import acquired an unexpected quadratic depth".into(),
             ));
         }
         let pair_value = |expression: &SquareRootExpression<DenseTensorPolynomial>| {
             recursive_quadratic_pair_value(
-                &base,
+                base,
                 dense(&expression.rational)?,
                 dense(&expression.radical)?,
                 system.pair_branch,
             )
         };
         let rational = |polynomial: &DenseTensorPolynomial| {
-            recursive_quadratic_rational_value(&base, dense(polynomial)?)
+            recursive_quadratic_rational_value(base, dense(polynomial)?)
         };
         let nested = |expression: &NestedChordExpression<DenseTensorPolynomial>| {
             let retained = pair_value(&expression.retained)?;

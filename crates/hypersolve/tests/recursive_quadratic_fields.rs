@@ -202,14 +202,15 @@ fn extension_requires_a_radicand_from_the_parent_field() {
 
 /// Check the empty base path and both generator handles in order in a depth-two tower.
 #[test]
-fn base_and_extension_path_lists_generators_from_the_base_outward() {
+fn extension_path_lists_generators_from_the_base_outward() {
     let tower = Tower::new();
-    let (base, path) = tower.second.base_and_extension_path();
-    assert!(Arc::ptr_eq(&base, &base_arc(&tower.base)));
+    let base = tower.second.retained_base();
+    let path = tower.second.extension_path().unwrap();
+    assert!(Arc::ptr_eq(base, &base_arc(&tower.base)));
     assert_eq!(path.len(), 2);
     assert!(Arc::ptr_eq(&path[0], &extension_arc(&tower.first)));
     assert!(Arc::ptr_eq(&path[1], &extension_arc(&tower.second)));
-    assert!(tower.base.base_and_extension_path().1.is_empty());
+    assert!(tower.base.extension_path().unwrap().is_empty());
 }
 
 /// Square each positive generator against its retained parent radicand and check the fourth power against 1+√2.
@@ -981,7 +982,7 @@ fn joins_with_shared_prefixes_reuse_or_replay_generators() {
     else {
         panic!("a descendant joins");
     };
-    assert_eq!(joined.base_and_extension_path().1.len(), 2);
+    assert_eq!(joined.extension_depth(), 2);
     assert_eq!(embeddings.len(), 2);
     let image = joined
         .embed_value(&generator(&tower.second), &embeddings)
@@ -1028,7 +1029,7 @@ fn joins_adjoin_independent_generators_and_keep_both_roots() {
     else {
         panic!("independent radicands join");
     };
-    assert_eq!(joined.base_and_extension_path().1.len(), 2);
+    assert_eq!(joined.extension_depth(), 2);
     assert_eq!(embeddings.len(), 1);
     let first_root = joined.lift(&generator(&first)).unwrap();
     let second_root = joined
@@ -2142,7 +2143,7 @@ fn direct_generator_identity_rejects_forged_pairs() {
     );
     for policy in [TestContext::strict(), TestContext::approximate()] {
         let (joined, map) = decided(three.joined_with(&two, &policy).unwrap()).unwrap();
-        assert_eq!(joined.base_and_extension_path().1.len(), 2);
+        assert_eq!(joined.extension_depth(), 2);
         assert!(
             three
                 .embed_value(&root, &map)

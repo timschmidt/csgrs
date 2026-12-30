@@ -433,13 +433,13 @@ pub fn selected_root(
     root.is_valid().then_some(root)
 }
 
-/// `sqrt(2)` as the unique root of `x^2 - 2` in `[1, 2]`.
+/// `sqrt(2)` as the unique root of `x^2 - 2` in `(1, 2]`.
 pub fn sqrt_two_root() -> AlgebraicRootRepresentation {
     selected_root(vec![real(-2), real(0), real(1)], real(1), real(2), 1)
         .expect("the positive square root of two is isolated")
 }
 
-/// `2^(1/3)` as the unique root of `x^3 - 2` in `[1, 2]`. No compact
+/// `2^(1/3)` as the unique root of `x^3 - 2` in `(1, 2]`. No compact
 /// witness is supplied on the isolator. Operations can use its defining relation and bounds.
 pub fn cube_root_two() -> AlgebraicRootRepresentation {
     selected_root(
@@ -451,7 +451,7 @@ pub fn cube_root_two() -> AlgebraicRootRepresentation {
     .expect("the designated positive cubic root is isolated")
 }
 
-/// `3^(1/3)` as the unique root of `x^3 - 3` in `[1, 2]`.
+/// `3^(1/3)` as the unique root of `x^3 - 3` in `(1, 2]`.
 pub fn cube_root_three() -> AlgebraicRootRepresentation {
     selected_root(
         vec![real(-3), real(0), real(0), real(1)],
@@ -503,14 +503,16 @@ pub fn constant_tensor(rank: usize, value: Real) -> DenseTensorPolynomial {
     DenseTensorPolynomial::try_new(vec![1; rank], vec![value]).expect("constant tensor")
 }
 
-/// The ascending univariate polynomial `coefficients` on axis 0 of rank 1.
+/// Copy a nonempty ascending row onto the sole axis of a dense tensor.
+/// Empty inputs and storage failures are fixture errors.
 pub fn axis_tensor(coefficients: &[Real]) -> DenseTensorPolynomial {
     DenseTensorPolynomial::from_axis_polynomial(1, 0, coefficients).expect("axis tensor")
 }
 
-/// Recover the shared base of a recursive field tower.
+/// Clone only the selected base handle for fixtures that retain it.
+/// The two speed equations stay shared. No extension path is built.
 pub fn base_arc(field: &RecursiveQuadraticField) -> Arc<RecursiveQuadraticBaseField> {
-    field.base_and_extension_path().0
+    field.retained_base().clone()
 }
 
 /// Clone the handle to the outer extension. A base-only fixture fails.
@@ -522,6 +524,7 @@ pub fn extension_arc(field: &RecursiveQuadraticField) -> Arc<RecursiveQuadraticE
 }
 
 /// `Q(sqrt(first), sqrt(second))` over the empty selected tuple.
+/// The fixture supplies nonnegative radicands for the two speed roots.
 pub fn quadratic_base(first: i64, second: i64) -> RecursiveQuadraticField {
     decided(RecursiveQuadraticField::base(
         Vec::new(),
@@ -560,7 +563,8 @@ pub fn base_closed_form(first: i64, second: i64, parts: [i64; 4]) -> Real {
         + real(parts[3]) * sqrt(real(first) * real(second))
 }
 
-/// The positive generator of an extension field.
+/// Build the positive generator from the parent coefficients zero and one.
+/// A base field or a failed coefficient construction fails the fixture.
 pub fn generator(field: &RecursiveQuadraticField) -> RecursiveQuadraticValue {
     let extension = extension_arc(field);
     field
@@ -571,9 +575,10 @@ pub fn generator(field: &RecursiveQuadraticField) -> RecursiveQuadraticValue {
         .expect("generator")
 }
 
-/// A sparse-coefficient value over a rank-one base. Every polynomial is
-/// supplied in ascending powers of the selected source axis. Preserve
-/// the failed reduction reason for callers testing bounded arithmetic.
+/// Form a two-radical value over a rank-one base. Each argument is a
+/// nonempty dense row in ascending powers of the selected source axis.
+/// Invalid fixture rows or failed tensor construction panic in `axis_tensor`.
+/// Reduction failures retain their uncertainty reason.
 pub fn axis_value(
     field: &RecursiveQuadraticField,
     rational: &[Real],

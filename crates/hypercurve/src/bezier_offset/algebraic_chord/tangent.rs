@@ -1882,10 +1882,12 @@ impl BezierAlgebraicChord2 {
         let direct_join = first.joined_pair(&second, policy)?;
         #[cfg(test)]
         if std::env::var_os("HYPERCURVE_DEBUG_PAIR_SCALAR").is_some() {
-            let (first_base, first_extensions) =
-                first.denominator.field().base_and_extension_path();
-            let (second_base, second_extensions) =
-                second.denominator.field().base_and_extension_path();
+            let first_field = first.denominator.field();
+            let first_depth = first_field.extension_depth();
+            let first_base = first_field.retained_base();
+            let second_field = second.denominator.field();
+            let second_depth = second_field.extension_depth();
+            let second_base = second_field.retained_base();
             let joined = match &direct_join {
                 Classification::Decided(Some(_)) => "joined",
                 Classification::Decided(None) => "none",
@@ -1894,9 +1896,9 @@ impl BezierAlgebraicChord2 {
             eprintln!(
                 "support tangent cross direct-join={joined} fields=({}+{},{}+{})",
                 first_base.sources().len(),
-                first_extensions.len(),
+                first_depth,
                 second_base.sources().len(),
-                second_extensions.len(),
+                second_depth,
             );
         }
         let (first, second) =
