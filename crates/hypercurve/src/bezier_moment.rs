@@ -18,9 +18,9 @@
 //! grow with the degree, the scalar expressions and coefficient sizes. Partial
 //! fractions build a dense system, and some exponents must fit i32. Checking
 //! an enclosing work refusal does not bound the cost of every integral.
-//! Cache tables, products, division rows, shifts, basis lists and augmented systems
-//! use checked reservations. Scalar storage and the solver’s
-//! polynomial powers can still allocate infallibly.
+//! Cache tables, products, powers, division rows, shifts, basis lists and
+//! augmented systems use checked reservations. Scalar arithmetic and
+//! expression storage can still allocate infallibly.
 
 use std::borrow::Borrow;
 
@@ -1204,7 +1204,7 @@ fn integrate_polynomial_over_cubic_power(
         Some(_) => {}
         None => return Ok(None),
     }
-    let denominator_power = polynomial_power(denominator, power);
+    let denominator_power = polynomial_power(denominator, power)?;
     let Some((quotient, remainder)) = polynomial_division(numerator, &denominator_power, policy)?
     else {
         return Ok(None);
@@ -1219,7 +1219,7 @@ fn integrate_polynomial_over_cubic_power(
     let dimension = 3 * power;
     let mut basis = require_slots(storage::workspace(dimension))?;
     for denominator_exponent in (1..power).rev() {
-        let multiplier = polynomial_power(denominator, power - denominator_exponent - 1);
+        let multiplier = polynomial_power(denominator, power - denominator_exponent - 1)?;
         for polynomial in monomials {
             let derivative_numerator = polynomial_difference(
                 &require_slots(quotient::product(
@@ -1240,7 +1240,7 @@ fn integrate_polynomial_over_cubic_power(
             ))?);
         }
     }
-    let final_multiplier = polynomial_power(denominator, power - 1);
+    let final_multiplier = polynomial_power(denominator, power - 1)?;
     for polynomial in monomials {
         basis.push(require_slots(quotient::product(
             polynomial,
@@ -1469,7 +1469,7 @@ fn integrate_polynomial_over_factored_power(
     let dimension = denominator_degree
         .checked_mul(power)
         .ok_or(CurveError::InvalidBezierPolynomial)?;
-    let denominator_power = polynomial_power(denominator, power);
+    let denominator_power = polynomial_power(denominator, power)?;
     let Some((quotient, remainder)) = polynomial_division(numerator, &denominator_power, policy)?
     else {
         return Ok(None);
@@ -1483,7 +1483,7 @@ fn integrate_polynomial_over_factored_power(
                     .ok_or(CurveError::InvalidBezierPolynomial)?;
                 for exponent in 1..=maximum_exponent {
                     let factor = [Real::zero() - root, Real::one()];
-                    let factor_power = polynomial_power(&factor, exponent);
+                    let factor_power = polynomial_power(&factor, exponent)?;
                     let Some((basis, factor_remainder)) =
                         polynomial_division(&denominator_power, &factor_power, policy)?
                     else {
@@ -1510,7 +1510,7 @@ fn integrate_polynomial_over_factored_power(
                     .checked_mul(power)
                     .ok_or(CurveError::InvalidBezierPolynomial)?;
                 for exponent in 1..=maximum_exponent {
-                    let factor_power = polynomial_power(denominator, exponent);
+                    let factor_power = polynomial_power(denominator, exponent)?;
                     let Some((basis, factor_remainder)) =
                         polynomial_division(&denominator_power, &factor_power, policy)?
                     else {
@@ -1801,7 +1801,7 @@ fn exact_repeated_irreducible_quadratic_factor(
     };
     let constant = ((normalized_next - pair_count * &linear * &linear) / &multiplicity_real)?;
     let denominator = [constant, linear, Real::one()];
-    let reconstructed = polynomial_scaled(polynomial_power(&denominator, multiplicity), leading);
+    let reconstructed = polynomial_scaled(polynomial_power(&denominator, multiplicity)?, leading);
     if !polynomial_is_certified_zero(&polynomial_difference(polynomial, &reconstructed)?, policy) {
         return Ok(None);
     }

@@ -66577,18 +66577,22 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Rational moment storage](rustdoc-audit.part-6.md#rational-moment-storage-30-december-2026)
 
+## Single polynomial powers (30 December 2026)
+
+[Single polynomial powers](rustdoc-audit.part-6.md#single-polynomial-powers-30-december-2026)
+
 ## Next work
 
-At this checkpoint 289 Rust files match explicit versions and 3,303
+At this checkpoint 290 Rust files match explicit versions and 3,302
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Check the fallback for private scalar owners, boxed fractions and
 multiword limbs separately from the [folded cubic](rustdoc-audit.part-6.md#rational-shifts-and-square-factors-30-december-2026).
-Follow Hypersolve's infallible `polynomial_power` through rational
-moments, parallel cusp equations and recursive substitution. Check
-the existing `power_product` and migrate callers together. Review
-unchecked polynomial multiplication in the other consumers and trace
-scalar division errors that become unavailable reductions. Check remaining
+Follow coefficient storage around the checked powers, especially
+curvature squares, polynomial differences and projective substitution
+in `bezier_offset`. Trace unchecked grid sums, products and derivatives
+to the existing checked methods and their callers. Review scalar
+division errors that become unavailable reductions. Check remaining
 raw translations and infallible point construction. Review benchmark
 fixture setup in `curve_region_boolean_batch.rs`.
 Check exact similarity images and the vector growth after proof

@@ -7005,6 +7005,36 @@ mod chart_storage {
         }
     }
 
+    /// A single square needs the unit, the three source coefficients
+    /// and the five result slots in succession. Refuse each allocation
+    /// independently and require the exact square on retry.
+    #[test]
+    fn single_power_storage() {
+        let q = ints(&[1, 0, 1]);
+        let square = || polynomial_power(&q, 2);
+        for len in [1, 3, 5] {
+            assert!(refuse_row::<Real, _>(len, square).is_err());
+            assert_eq!(square().unwrap(), ints(&[1, 0, 2, 0, 1]));
+        }
+        #[cfg(feature = "dispatch-trace")]
+        {
+            use hyperreal::dispatch_trace as trace;
+            trace::reset();
+            let actual = trace::with_recording(square).unwrap();
+            let recorded = trace::take_trace();
+            assert_eq!(actual, ints(&[1, 0, 2, 0, 1]));
+            assert_eq!(recorded.path_count("real", "mul", "exact-rational"), 3 + 9);
+            assert_eq!(recorded.correlation_summary().approximation_events, 0);
+        }
+        assert_eq!(polynomial_power(&[], 0).unwrap(), ints(&[1]));
+        assert!(polynomial_power(&[], usize::MAX).unwrap().is_empty());
+        assert!(polynomial_power(&q, usize::MAX).is_err());
+        assert_eq!(
+            polynomial_power(&ints(&[2, 0]), 3).unwrap(),
+            ints(&[8, 0, 0, 0])
+        );
+    }
+
     /// A missing final row or an impossible table width cannot return the prefix.
     /// The retry retains the binomial coefficients of (1+x)⁶.
     #[test]

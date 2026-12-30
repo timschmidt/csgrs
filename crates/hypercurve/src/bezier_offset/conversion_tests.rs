@@ -26799,7 +26799,7 @@ fn recursive_polynomial_predicates_reuse_the_retained_field_relation() {
             // interval expression over the initial unit bracket does
             // not separate. A few root bisections suffice; pseudo-
             // division by a cubic over this radical field is needless.
-            let mut positive = polynomial_power(&[-Real::one(), Real::one()], 6);
+            let mut positive = polynomial_power(&[-Real::one(), Real::one()], 6).unwrap();
             positive[0] = &positive[0] + Real::one();
             for (scale, expected) in [(1, RealSign::Positive), (-1, RealSign::Negative)] {
                 let query = polynomial_scale(&positive, &Real::from(scale));

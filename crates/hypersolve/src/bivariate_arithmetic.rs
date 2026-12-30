@@ -8,7 +8,7 @@
 
 use crate::classification::{Classification, UncertaintyReason};
 use crate::curve_resultant::zero_grid;
-use crate::integer_interpolation::reserved_row;
+use crate::integer_interpolation::{array_row, reserved_row};
 use hyperreal::{Real, ZeroKnowledge};
 use std::collections::TryReserveError;
 
@@ -383,7 +383,9 @@ pub fn bivariate_outer_product(
     Ok(BivariatePolynomial::new(coefficients))
 }
 
-/// Exact bivariate sum.
+/// Add with zero extension to the rectangle spanning both stored grids.
+/// The dense allocation can abort on failure.
+/// Use [`BivariatePolynomial::sum`] to propagate a refused reservation.
 pub fn bivariate_add(
     first: &BivariatePolynomial,
     second: &BivariatePolynomial,
@@ -391,7 +393,9 @@ pub fn bivariate_add(
     bivariate_combine(first, second, false)
 }
 
-/// Exact bivariate difference.
+/// Subtract the second grid from the first, supplying zero for missing
+/// coefficients. The output rectangle includes all stored padding.
+/// Use [`BivariatePolynomial::difference`] to propagate allocation failure.
 pub fn bivariate_subtract(
     first: &BivariatePolynomial,
     second: &BivariatePolynomial,
@@ -399,7 +403,9 @@ pub fn bivariate_subtract(
     bivariate_combine(first, second, true)
 }
 
-/// Exact bivariate sum or difference of two coefficient grids.
+/// Allocate the joint rectangle from a shared zero and accumulate the
+/// first operand before applying the sign of the second. Allocation
+/// failure can abort before either grid is read for arithmetic.
 fn bivariate_combine(
     first: &BivariatePolynomial,
     second: &BivariatePolynomial,
@@ -452,7 +458,9 @@ fn combine_into(
     BivariatePolynomial::new(coefficients)
 }
 
-/// Returns `first * first_scale - second * second_scale`.
+/// Form `first * first_scale - second * second_scale` on the joint
+/// rectangle of both stored grids. Keep all slots after cancellation.
+/// The dense allocation can abort on failure.
 pub fn bivariate_scaled_difference(
     first: &BivariatePolynomial,
     first_scale: &Real,
@@ -474,7 +482,10 @@ pub fn bivariate_scaled_difference(
     BivariatePolynomial::new(coefficients)
 }
 
-/// Multiplies by a univariate polynomial in the first parameter.
+/// Convolve each column with the same ascending polynomial in the
+/// first parameter. An empty factor or a grid with no scalar slots
+/// gives an empty grid. Otherwise retain the full product height and
+/// widest source row. The dense allocation can abort on failure.
 pub fn bivariate_multiply_first_parameter(
     polynomial: &BivariatePolynomial,
     factor: &[Real],
@@ -500,7 +511,10 @@ pub fn bivariate_multiply_first_parameter(
     BivariatePolynomial::new(coefficients)
 }
 
-/// Exact bivariate product.
+/// Convolve both axes, retaining all stored high powers. If either
+/// grid has no scalar slots, return no rows. The full rectangular
+/// allocation can abort on failure. [`BivariatePolynomial::product`]
+/// reports a reservation error for the same coefficient shape.
 pub fn bivariate_multiply(
     first: &BivariatePolynomial,
     second: &BivariatePolynomial,
@@ -661,7 +675,8 @@ impl BivariatePolynomial {
     }
 }
 
-/// Multiplies every coefficient by one exact scalar.
+/// Scale the owned grid in place without trimming even for a zero
+/// factor. Scalar products can allocate their own storage.
 pub fn bivariate_scale(mut polynomial: BivariatePolynomial, scale: &Real) -> BivariatePolynomial {
     for coefficient in polynomial.coefficients.iter_mut().flatten() {
         *coefficient *= scale;
@@ -669,7 +684,9 @@ pub fn bivariate_scale(mut polynomial: BivariatePolynomial, scale: &Real) -> Biv
     polynomial
 }
 
-/// Exact univariate product in ascending power coefficients.
+/// Convolve ascending rows in left-major order, retaining high zero
+/// coefficients. An empty factor gives an empty product. Otherwise
+/// the full product row is allocated and failure can abort.
 pub fn polynomial_multiply(first: &[Real], second: &[Real]) -> Vec<Real> {
     if first.is_empty() || second.is_empty() {
         return Vec::new();
@@ -782,7 +799,9 @@ pub(crate) fn independent_zero_grid(
     Ok(coefficients)
 }
 
-/// Exact univariate sum in ascending power coefficients.
+/// Sum ascending coefficients with missing powers treated as zero.
+/// Retain the longer length after cancellation. The result allocation
+/// can abort on failure.
 pub fn polynomial_add(first: &[Real], second: &[Real]) -> Vec<Real> {
     sum_coefficients(first, second).collect()
 }
@@ -836,7 +855,9 @@ pub fn scale_polynomial_sum(
     Ok(row)
 }
 
-/// Exact univariate difference in ascending power coefficients.
+/// Subtract the second ascending row from the first. Missing powers
+/// on either side contribute zero. Retain the longer length after
+/// cancellation. The result allocation can abort on failure.
 pub fn polynomial_subtract(first: &[Real], second: &[Real]) -> Vec<Real> {
     let length = first.len().max(second.len());
     (0..length)
@@ -847,7 +868,8 @@ pub fn polynomial_subtract(first: &[Real], second: &[Real]) -> Vec<Real> {
         .collect()
 }
 
-/// Multiplies every univariate coefficient by one exact scalar.
+/// Scale every ascending coefficient into a new row of the same
+/// length, even for a zero factor. Allocation failure can abort.
 pub fn polynomial_scale(coefficients: &[Real], scale: &Real) -> Vec<Real> {
     coefficients
         .iter()
@@ -855,13 +877,36 @@ pub fn polynomial_scale(coefficients: &[Real], scale: &Real) -> Vec<Real> {
         .collect()
 }
 
-/// Exact univariate power by repeated multiplication.
-pub fn polynomial_power(coefficients: &[Real], exponent: usize) -> Vec<Real> {
-    let mut result = vec![Real::one()];
-    for _ in 0..exponent {
-        result = polynomial_multiply(&result, coefficients);
+/// Compute a single power in ascending coefficient order. The zeroth
+/// power is one, even for the empty row. Positive powers of an empty
+/// row are empty. Explicit high zeros keep their coefficient positions.
+///
+/// For nonempty input multiply once per step in left-major order, keeping
+/// the running power and the next product. Reject an unaddressable final
+/// row before starting and return a reservation error if any row is
+/// refused. Scalar arithmetic can allocate separately. The exponent
+/// controls the number of steps even for a nonempty constant polynomial.
+pub fn polynomial_power(
+    coefficients: &[Real],
+    exponent: usize,
+) -> Result<Vec<Real>, TryReserveError> {
+    if coefficients.is_empty() && exponent != 0 {
+        return Ok(Vec::new());
     }
-    result
+    let length = coefficients
+        .len()
+        .saturating_sub(1)
+        .saturating_mul(exponent)
+        .saturating_add(1);
+    if std::alloc::Layout::array::<Real>(length).is_err() {
+        // Ask Vec for its capacity error without attempting an allocation.
+        return reserved_row(length);
+    }
+    let mut result = array_row([Real::one()])?;
+    for _ in 0..exponent {
+        result = power_product(&result, coefficients)?;
+    }
+    Ok(result)
 }
 
 /// Return `P(s,1−t)`, keeping both parameters independent. The affine
@@ -974,7 +1019,10 @@ pub fn bivariate_tensor_product(
     Ok(BivariatePolynomial::new(rows))
 }
 
-/// Returns the exact partial derivative with respect to one parameter.
+/// Drop the constant row or the constant entry of each row and scale
+/// by the original power on the selected axis. Preserve ragged rows
+/// and trailing zeros. Use [`BivariatePolynomial::partial_derivative`]
+/// to propagate a refused reservation.
 pub fn bivariate_parameter_derivative(
     polynomial: &BivariatePolynomial,
     parameter: CurveResultantParameter,

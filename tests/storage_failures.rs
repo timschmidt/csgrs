@@ -4868,3 +4868,52 @@ fn rational_moment_table_refusal() {
         check(scalars, 6);
     }
 }
+
+/// For the unit diagonal with weights 2ⁱ, the cubic weight is (1+t)³.
+/// The first moments use thirteen coefficients for its fourth power.
+/// A failed basis construction cannot publish just the area.
+#[test]
+fn cubic_moment_power_refusal() {
+    use hypercurve::{Point2, RationalBezier2, Real};
+    let curve = RationalBezier2::try_new(
+        [0, 0, 0, 1].map(|x| Point2::from_values(x, x)).into(),
+        [1, 2, 4, 8].map(Real::from).into(),
+    )
+    .unwrap();
+    let query = || curve.area_moments_contribution();
+    let layout = std::alloc::Layout::array::<Real>(13).unwrap();
+    assert_eq!(
+        refuse(Some(layout), 0, query),
+        Err(CurveError::StorageUnavailable)
+    );
+    let moments = query().unwrap().unwrap();
+    let sixth = (Real::one() / Real::from(6)).unwrap();
+    assert_eq!(moments.signed_area(), &Real::zero());
+    assert_eq!(moments.x_moment(), &sixth);
+    assert_eq!(moments.y_moment(), &-sixth);
+}
+
+/// The left offset of (t,t²) at distance √2 has its sole cusp at 1/2.
+/// Refuse the seven coefficients of (1+4t²)³ before cusp isolation.
+#[test]
+fn cusp_power_refusal() {
+    use hypercurve::{
+        BezierParameter2, CurveOperation2, CurveParameterRange2, ExactCurveError, Point2,
+        QuadraticBezier2, Real,
+    };
+    let half = (Real::one() / Real::from(2)).unwrap();
+    let curve = QuadraticBezier2::new(
+        Point2::from_values(0, 0),
+        Point2::new(half.clone(), Real::zero()),
+        Point2::from_values(1, 1),
+    );
+    let parallel = curve.parallel_left(Real::from(2).sqrt().unwrap()).unwrap();
+    let range = CurveParameterRange2::unit();
+    let query = || parallel.singularity_analysis(&range);
+    let layout = std::alloc::Layout::array::<Real>(7).unwrap();
+    assert!(matches!(refuse(Some(layout), 0, query),
+        Err(ExactCurveError::Blocked(b)) if b.operation()==CurveOperation2::Classification && b.reason()==UncertaintyReason::StorageUnavailable));
+    let analysis = query().unwrap();
+    assert!(analysis.source_is_regular());
+    assert_eq!(analysis.parallel_cusps(), &[BezierParameter2::Exact(half)]);
+}

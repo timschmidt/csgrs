@@ -5956,7 +5956,7 @@ impl BezierParallel2 {
             let speed = parallel_speed_squared_polynomial(differential);
             side_sign(&polynomial_subtract(
                 &polynomial_multiply(&curvature, &curvature),
-                &polynomial_power(&speed, 3),
+                &polynomial_power(&speed, 3)?,
             ))
         })
     }
@@ -6181,7 +6181,7 @@ impl BezierParallel2 {
             || {
                 let squared_difference = polynomial_subtract(
                     &polynomial_multiply(&signed_curvature, &signed_curvature),
-                    &polynomial_power(&speed_squared, 3),
+                    &polynomial_power(&speed_squared, 3)?,
                 );
                 parameter.polynomial_sign(&squared_difference, policy)
             },
@@ -6236,7 +6236,7 @@ impl BezierParallel2 {
             parallel_signed_curvature_polynomial(differential, source.weight, self.distance());
         let norm = polynomial_subtract(
             &polynomial_multiply(&curvature, &curvature),
-            &polynomial_power(&speed, 3),
+            &polynomial_power(&speed, 3)?,
         );
         let lift = |coefficients: Vec<Real>| match axis {
             CurveResultantParameter::First => BivariatePolynomial::new(
@@ -6302,7 +6302,7 @@ impl BezierParallel2 {
 
         let cusp_residual = polynomial_subtract(
             &polynomial_multiply(&signed_curvature, &signed_curvature),
-            &polynomial_power(&speed_squared, 3),
+            &polynomial_power(&speed_squared, 3)?,
         );
         match signed_coefficients_at_parameter(&cusp_residual, &retained_parameter, policy)? {
             Classification::Decided(RealSign::Zero) => {}
@@ -7209,8 +7209,9 @@ impl BezierParallel2 {
     ///
     /// Zero distance retains source singularities without adding cusp events.
     /// A pole or a whole interval of stationary parallel points blocks this
-    /// isolated-event query. A refused cusp slot or denied work blocks the
-    /// complete inventory. Retry on the same carrier with resources available.
+    /// isolated-event query. Refusing a coefficient row while cubing the
+    /// squared speed, refusing a cusp slot or denying work blocks the complete
+    /// inventory. Retry on the same carrier with resources available.
     pub fn singularity_analysis(
         &self,
         range: &CurveParameterRange2,
@@ -7336,7 +7337,7 @@ impl BezierParallel2 {
             parallel_signed_curvature_polynomial(differential, weight.as_deref(), self.distance());
         let squared_cusp_polynomial = polynomial_subtract(
             &polynomial_multiply(&signed_curvature_term, &signed_curvature_term),
-            &polynomial_power(&speed_squared, 3),
+            &polynomial_power(&speed_squared, 3)?,
         );
         let cusp_polynomial = match polynomial_from_coefficients(squared_cusp_polynomial, policy)? {
             Classification::Decided(Some(polynomial)) => polynomial,
@@ -7412,7 +7413,7 @@ impl BezierParallel2 {
             parallel_signed_curvature_polynomial(differential, source.weight, self.distance());
         let cusp = polynomial_subtract(
             &polynomial_multiply(&curvature, &curvature),
-            &polynomial_power(&speed_squared, 3),
+            &polynomial_power(&speed_squared, 3)?,
         );
         Ok(
             match polynomial_coefficients_are_identically_zero(&cusp, policy) {

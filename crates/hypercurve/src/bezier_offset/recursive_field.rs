@@ -939,8 +939,8 @@ impl BezierRecursiveMonotoneParameter2 {
         for (power, coefficient) in coefficients.iter().enumerate() {
             let term = polynomial_scale(
                 &polynomial_multiply(
-                    &polynomial_power(&numerator, power),
-                    &polynomial_power(&denominator, degree - power),
+                    &polynomial_power(&numerator, power)?,
+                    &polynomial_power(&denominator, degree - power)?,
                 ),
                 coefficient,
             );

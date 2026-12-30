@@ -10303,3 +10303,80 @@ Local evidence branch `rustdoc-rational-moments-20261230` at
 `01e5cb955a3c6527079879f38839f74d0c463f62` retains
 `docs/evidence/2026-12-30-rational-moments` (118 files, 377,542 bytes,
 digest `ba3603d7ccabc80d21c219604df40e1df6e6200a18de8fa1732f5e94ab8482c3`).
+
+## Single polynomial powers (30 December 2026)
+
+On `5bfd97d4d9e91909ac89f283b417b9100e75163e`, Hypersolve owns
+single powers of ascending coefficient rows. Hypercurve uses them
+in integral reduction, offset cusp equations and recursive projective
+queries (P1, P4, P6, P8–P10, P17–P20, P30, P35–P37).
+A refused power cannot become a geometric decision.
+
+The [moment probe](#rational-moment-storage-30-december-2026)
+reproduced three aborts when squaring 1+t². Two new public tests
+also aborted against that kernel on x86-64 Linux. The cubic unit
+diagonal with weights 1, 2, 4, 8 needs thirteen coefficients for
+(1+t)¹² (624 bytes). The √2 left offset of (t,t²) needs seven
+for (1+4t²)³ (336 bytes). Each original input now survives the
+refusal. Retry requires the exact area and first moments 0, 1/6,
+−1/6, or a regular source and the unique cusp at t = 1/2.
+
+`polynomial_power` returns `Result<Vec<Real>, TryReserveError>`.
+All sixteen calls were updated in place. Reuse the checked unit
+row and left-major product. For nonempty input of length m and
+exponent k, the full length is 1 + k(m−1) even with high zeros.
+Check that layout before starting. Keep the unit for exponent
+zero. Positive powers of the empty polynomial return an empty
+row immediately. Constants can still require one step per power.
+No total work or scalar allocation bound follows.
+
+Permanent tests deny all three row widths, recover the five
+coefficients of (1+t²)², require the twelve exact rational
+multiplications without approximation, preserve explicit high
+zeros and distinguish an empty power from a capacity overflow.
+The five rational integral traces still pass under both policies.
+The other coefficient and grid functions with unchecked allocation
+remain open. Their documentation now describes padding, allocation
+and the available checked operations.
+
+Reviewed the complete bivariate arithmetic file and updated the
+[previous moment review](#rational-moment-storage-30-december-2026)
+against every changed line. Reviewed the remaining caller and test
+changes in context without counting those files as complete.
+
+- Whole-file SHA-256 `crates/hypersolve/src/bivariate_arithmetic.rs` `89c6860fde8943b913506e7b124ffea5beb14d5a857f7fd7453cb1f3e2b93b93`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_moment.rs` `a3fb07337022cdab650ebfc2e9bfdabfe62b1879683cadf31c43c259a1ccc59d`
+
+### Checks and limits
+
+Default and all-feature public and private Rustdoc passed with
+warnings denied for Hypersolve and Hypercurve. Checked 6,441 and
+7,109 Hypersolve declarations, 12,575 and 13,210 Hypercurve
+declarations, fields, derived methods, links and exports. Nightly
+checked 740 and 3,895 unit registrations and 313 tensor and 90 public
+storage tests. Across the repository, 103,468 of 105,332 parsed
+declarations had literal documentation, 1,861 used inner module
+documentation and three included READMEs. All 1,284 block locals
+and 115 integration digests matched.
+
+Linux passed 143 focused default and 148 traced Hypercurve units,
+eight Hypersolve units, 13 default and 15 traced tensor cases,
+61 doctests, 90 storage cases and all 54 release fit and offset
+tests. Nightly repeated 148 and eight units, 15 tensor cases and
+three public regressions. Node WASI preview 1 passed 148 and eight
+units with the experimental runtime warning. Counts overlap.
+Formatting and Clippy passed for the affected targets, including
+all features and targets in both libraries. The tested checkout
+matched all 5,329 staged paths except the preceding two audit
+ledgers and archive index. Verified the patch against its parent
+and all seven tested file digests. Full workflows were waived.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 20 serial issue IDs, 40 failing checks, four
+controls and the R7 split of three failures and five passes. No new
+CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-single-polynomial-power-20261230` at
+`441cf17df87a94b2773d84c090dbe6caeaca6a5d` retains
+`docs/evidence/2026-12-30-single-polynomial-power` (81 files, 242,620 bytes,
+digest `d85ad56855c41afaf3faca639aa3b24b808ebdcf1ea4594b2d48b49a73ceb307`).
