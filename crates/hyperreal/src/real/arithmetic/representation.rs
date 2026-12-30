@@ -227,7 +227,8 @@ impl<'de> Deserialize<'de> for Real {
 impl Clone for Real {
     /// Pure rationals stay payload-free; copy their primitive view only if either
     /// cache feature is enabled. Other cases always copy the primitive-view snapshot.
-    /// Preserve an existing signaled, opaque or ConstOffset payload; discard an
+    /// Preserve a signaled or opaque payload. Keep the optional payload of
+    /// a rational radical or ConstOffset as it is. Discard an
     /// unsignaled One payload; otherwise clone or reconstruct the named basis.
     /// Computable cloning shares its node/caches and any attached signal, while
     /// primitive views are stored independently in the new Real.
@@ -259,7 +260,8 @@ impl Clone for Real {
         // Reuse the payload when present, retaining the certificate fallback
         // for exact symbols whose payload has not been materialized.
         let computable =
-            if self.abort_signal().is_some() || matches!(self.class, Irrational | ConstOffset(_)) {
+            if self.abort_signal().is_some() || matches!(self.class, Irrational | ConstOffset(_) | Sqrt(_)) {
+                // A lazy radical keeps its exact radicand on the clone.
                 // ConstOffset payloads are shallow enough to clone and expensive
                 // enough to rebuild that scalar rows like 1000*pi+eps regress if
                 // every clone reconstructs cached pi plus a rational offset tree.

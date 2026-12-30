@@ -828,7 +828,9 @@ impl Rational {
     /// Return the exact reciprocal, rejecting zero with DivideByZero.
     ///
     /// Marked input canonicalizes first. A retained reciprocal is consulted before
-    /// the numerator-zero test and trusted to satisfy the cache relation. Otherwise
+    /// the numerator-zero test and trusted to satisfy the cache relation.
+    /// A permanent nonunit integer can reuse a signed unit fraction without
+    /// installing a strong forward link or a weak reverse link. Otherwise
     /// a sole strong owner moves its denominator/numerator into a fresh reciprocal
     /// payload, discarding old caches; shared ownership clones the limbs and tries
     /// a strong forward/weak reverse cache pair. Weak references alone do not force
@@ -856,6 +858,13 @@ impl Rational {
         }
         if self.numerator == BigUint::ZERO {
             return Err(Problem::DivideByZero);
+        }
+        if self.0.is_permanent() && self.denominator.is_one()
+            && let Some(n @ 2..) = self.numerator.to_u64()
+            && let Some(value) = Self::small_reduced_fraction(self.sign, 1, n.into())
+        {
+            crate::trace_dispatch!("rational", "inverse", "pooled-reciprocal");
+            return Ok(value);
         }
         match Payload::try_unwrap(self.0) {
             Ok(data) => Ok(Self::from_parts_raw(

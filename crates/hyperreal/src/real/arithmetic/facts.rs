@@ -1345,8 +1345,10 @@ impl Real {
     ///
     /// Class One uses rational facts first; other zero scales produce exact-zero
     /// facts while retaining a false stored-rational flag. Otherwise obtain the
-    /// unscaled computable basis facts, reconstructing a missing named payload if
-    /// necessary. Named positive class certificates derive sign from the outer scale;
+    /// unscaled basis facts. For an unmaterialized rational radical, apply
+    /// the graph's magnitude rules directly to its radicand. Other missing
+    /// named payloads can require reconstruction. Named positive class
+    /// certificates derive sign from the outer scale;
     /// opaque bases combine their sign with that scale. Known signs establish zero
     /// status, with unsigned nonzero graph evidence retained when sign is unknown.
     ///
@@ -1382,7 +1384,20 @@ impl Real {
             }
         );
 
-        let computable = self.computable_ref().structural_facts();
+        let (basis_sign, basis_zero, basis_magnitude) = match (&self.class, &self.computable) {
+            (Sqrt(radicand), None) => {
+                crate::trace_dispatch!("real", "radical_facts", "direct-radicand");
+                (
+                    Some(RealSign::Positive),
+                    ZeroKnowledge::NonZero,
+                    Computable::rational_sqrt_magnitude(radicand),
+                )
+            }
+            _ => {
+                let facts = self.computable_ref().structural_facts();
+                (facts.sign, facts.zero, facts.magnitude)
+            }
+        };
         let sign = match self.class {
             One => Some(real_sign_from_num(rational_sign)),
             Pi | PiPow(_) | PiInv | PiExp(_) | PiInvExp(_) | PiSqrt(_) | ConstProduct(_)
@@ -1395,18 +1410,18 @@ impl Real {
                 Some(real_sign_from_num(rational_sign))
             }
             Irrational => {
-                multiply_public_sign(Some(real_sign_from_num(rational_sign)), computable.sign)
+                multiply_public_sign(Some(real_sign_from_num(rational_sign)), basis_sign)
             }
         };
 
         let zero = match sign {
             Some(RealSign::Zero) => ZeroKnowledge::Zero,
             Some(RealSign::Negative | RealSign::Positive) => ZeroKnowledge::NonZero,
-            None if matches!(computable.zero, ZeroKnowledge::NonZero) => ZeroKnowledge::NonZero,
+            None if matches!(basis_zero, ZeroKnowledge::NonZero) => ZeroKnowledge::NonZero,
             None => ZeroKnowledge::Unknown,
         };
 
-        let magnitude = computable.magnitude.and_then(|magnitude| {
+        let magnitude = basis_magnitude.and_then(|magnitude| {
             self.rational
                 .msd_exact_with_offset(magnitude.msd)
                 .map(|(msd, power_of_two)| {

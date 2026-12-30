@@ -45,6 +45,13 @@ negative misses, negation can borrow a published opposite or initialize its
 inline slot. For example, negating a shared 7/11 needs no heap storage even
 when −7/11 has never been used.
 
+Square extraction on a permanent integer can reuse the same slots
+for its factors. For example, −18 gives (3, −2) because 3² × −2 = −18.
+After checking for a retained reciprocal, inversion of a pooled nonunit
+integer can borrow the corresponding signed unit fraction. These paths
+let a diagonal unit direction use both 2 and 1/2 without retaining a
+new pair of reciprocal links.
+
 For a pooled integer x of magnitude at least two, x + 1 can borrow an
 already published integer. Ordinary x − 1 keeps an independent nonunit
 result so later arithmetic does not add cache links to a permanent

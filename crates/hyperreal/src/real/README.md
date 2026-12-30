@@ -26,6 +26,22 @@ clones' attachments and shared node caches alone. A derived expression
 can replace the graph or carry only one operand's signal. Check the
 operation's contract before relying on cancellation.
 
+## Unit directions
+
+Use `Real::normalize2(&x, &y)` when both components need the same
+Euclidean length. For (1, −1) the result is (√2/2, −√2/2). Squaring
+and adding the components gives one exactly. Reversing both signs
+reverses the direction. A proved zero length gives
+`Problem::DivideByZero`. For symbolic inputs, deciding the length or
+dividing by it can exhaust refinement.
+
+A rational squared length can yield a scale and radical with no stored
+evaluation graph. Cloning preserves that representation. Structural
+sign and magnitude queries use the scale and radicand directly. A
+request for an enclosure can build a temporary graph, so a later
+request need not find a cached interval. Use `Real::sqrt` for the
+principal root itself when the length is the desired result.
+
 ## Integer decisions
 
 For a defined value and completed evaluation, choose the operation that

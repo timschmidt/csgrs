@@ -172,9 +172,21 @@ impl Real {
         }
     }
 
-    /// The square root of this Real, or a [`Problem`] if that's impossible,
-    /// in particular Problem::SqrtNegative if this Real is negative.
+    /// Return the principal real square root. A proved negative input
+    /// returns [`Problem::SqrtNegative`]. A sign decision may exhaust
+    /// refinement. Small rational inputs use partial square extraction,
+    /// retaining a computable basis for a nontrivial radical. General
+    /// inputs can require an allocated expression graph.
     pub fn sqrt(self) -> Result<Real, Problem> {
+        self.sqrt_impl(false)
+    }
+
+    /// Keep the sign, domain and simplification order of [`Self::sqrt`].
+    /// For a temporary length, a rational radical needs only its exact
+    /// class and scale. Its graph can be reconstructed from the class
+    /// if a later operation needs an approximation. Opaque bases always
+    /// keep their graph.
+    fn sqrt_impl(self, defer_radical: bool) -> Result<Real, Problem> {
         match self.operation_sign()? {
             Sign::Minus => {
                 crate::trace_dispatch!("real", "sqrt", "domain-negative");
@@ -195,6 +207,14 @@ impl Real {
                     return Ok(Self {
                         rational: square,
                         class: One,
+                        computable: None,
+                        primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
+                    });
+                } else if defer_radical {
+                    crate::trace_dispatch!("real", "sqrt", "deferred-rational-radical");
+                    return Ok(Self {
+                        rational: square,
+                        class: Sqrt(rest),
                         computable: None,
                         primitive_approx_cache: AtomicPrimitiveApproxCache::new(PrimitiveApproxCache::Empty),
                     });

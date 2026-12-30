@@ -14,6 +14,36 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Oblique line tangents (29 December 2026)
+
+Keep [deferred rational radicals for unit directions](rustdoc-audit.md#oblique-line-tangents-29-december-2026).
+On x86-64 Linux at `66f5bc340`, single-request refusals aborted ten
+cold and four warm replays of the intersection at (2,2). The new
+replay survives every refusal in that fixture. Deferring construction
+alone moved failures to cloning. Preserving the empty graph on clones
+alone still left graph construction in sign and comparison queries.
+Both changes need the direct bound calculation.
+
+| Measured operation | Before | After |
+| --- | ---: | ---: |
+| Cold requests for one intersection | 24 | 11 |
+| Warm requests for one intersection | 10 | 6 |
+| Warm requests for definition replay and two point checks | 646 | 638 |
+| Requested bytes for that round trip | 52,352 | 51,776 |
+| Peak additional bytes in the round trip probe | 12,848 | 12,272 |
+| Requests inside six successive cuts | 15,168 | 15,164 |
+| Requested bytes inside those cuts | 3,222,387 | 3,221,971 |
+
+Both predicate policies certified the same crossing. The complete
+six-cut lifetime retained 208 fewer bytes after each of 12 runs.
+The cut benchmark was slower. Four alternating series of 120 pairs
+gave median paired changes of +2.93%, +1.87%, +1.36% and +1.24%.
+The last two followed the concurrent release builds. The development
+benchmark grew by 23,620 text bytes, 16 data bytes and 944 BSS bytes.
+This change restores failure handling on the replay fixture. Revisit
+the time cost with the next scalar dispatch change. Measure repeated
+enclosures separately because temporary graphs can be rebuilt.
+
 ### Unit arithmetic and exact spline edits (29 December 2026)
 
 Keep [direct complements and scoped knot differences](rustdoc-audit.md#unit-arithmetic-and-exact-spline-edits-29-december-2026).

@@ -3427,33 +3427,85 @@ fn similarity_and_support_intersection_replay_storage() {
     }
 }
 
-/// Intersect y = x with y = 4 − x outside both chords. After warming,
-/// the two interval bounds for 1 − 3 can share the published −2.
-/// The next request after the replay memo and both frames (each with
-/// two square-root nodes, a tangent and a chord) must own the crossing.
+/// Intersect y = x with y = 4 − x outside both chords. Replay needs
+/// one memo, two tangent/chord pairs and a crossing record. Cold cache
+/// publication is optional. A missing owner must block with provenance,
+/// and the same definition must still yield (2, 2) on retry.
 #[test]
 fn oblique_crossing_reuses_signed_interval_translation() {
-    use hypercurve::{CurveOperation2, CurvePointDefinition2, ExactCurveError, Point2};
+    use hypercurve::{
+        CurveFamily2, CurveOperation2, CurvePointDefinition2, ExactCurveError, Point2,
+    };
+    // Each child denies just one request before any unrelated test can
+    // populate the scalar pools. The parent also checks the warmed path.
+    #[cfg(not(target_family = "wasm"))]
+    let cold = {
+        /// Select the single allocation to deny in this fresh test process.
+        const KEY: &str = "CSGRS_COLD_OBLIQUE_REQUEST";
+        let request = std::env::var(KEY).ok().map(|s| s.parse::<usize>().unwrap());
+        if request.is_none() {
+            for index in 0..=11 {
+                let child = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args([
+                        "--exact",
+                        "oblique_crossing_reuses_signed_interval_translation",
+                        "--nocapture",
+                    ])
+                    .env(KEY, index.to_string())
+                    .output()
+                    .unwrap();
+                assert!(
+                    child.status.success()
+                        && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
+                    "cold request {index}: {child:?}"
+                );
+            }
+        }
+        request
+    };
+    #[cfg(target_family = "wasm")]
+    let cold: Option<usize> = None;
+
     let p = Point2::from_values;
     let input = CurvePointDefinition2::SupportingLineIntersection {
         first: [p(0, 0).into(), p(1, 1).into()],
         second: [p(3, 1).into(), p(4, 0).into()],
     };
     let expected = p(2, 2).into();
-    let warm = input.clone().into_point().unwrap();
-    assert!(warm.coincides_with(&expected).unwrap());
-
-    let attempt = input.clone();
-    let Err(ExactCurveError::Blocked(blocker)) = refuse(None, 9, || attempt.into_point())
-    else {
-        panic!("the denied crossing record must block replay");
+    let requests = if let Some(index) = cold {
+        index..=index
+    } else {
+        let warm = input.clone().into_point().unwrap();
+        assert!(warm.coincides_with(&expected).unwrap());
+        0..=6
     };
-    assert_eq!(blocker.operation(), CurveOperation2::Evaluation);
-    assert_eq!(blocker.reason(), UncertaintyReason::StorageUnavailable);
-    let (retry, extra) = test_allocation::try_refuse(None, 10, || input.into_point());
-    assert!(extra.is_none());
-    let restored = retry.unwrap().definition().unwrap().into_point().unwrap();
-    assert!(restored.coincides_with(&expected).unwrap());
+    for skip in requests {
+        let attempt = input.clone();
+        let (result, denied) =
+            test_allocation::try_refuse(None, skip, || attempt.into_point());
+        let last = if cold.is_some() { 11 } else { 6 };
+        assert_eq!(denied.is_none(), skip == last);
+        if skip == last || (cold.is_some() && matches!(skip, 3 | 4 | 7..=9)) {
+            assert!(result.unwrap().coincides_with(&expected).unwrap());
+        } else {
+            let Err(ExactCurveError::Blocked(blocker)) = result else {
+                panic!("missing storage blocker at request {skip}");
+            };
+            let (operation, family) = if skip == 0 {
+                (CurveOperation2::Construction, None)
+            } else {
+                (CurveOperation2::Evaluation, Some(CurveFamily2::Line))
+            };
+            assert_eq!(blocker.operation(), operation);
+            assert_eq!(blocker.family(), family);
+            assert_eq!(blocker.counterpart_family(), None);
+            assert_eq!(blocker.reason(), UncertaintyReason::StorageUnavailable);
+        }
+        let retry = input.clone().into_point().unwrap();
+        assert!(retry.coincides_with(&expected).unwrap());
+        let restored = retry.definition().unwrap().into_point().unwrap();
+        assert!(restored.coincides_with(&expected).unwrap());
+    }
 }
 
 /// Iterating the weights of a freshly generated net must not allocate

@@ -5,6 +5,26 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Unit directions can retain just the radical certificate (2026-12-29)
+
+For two Cartesian components that share a Euclidean length, use
+`let (u, v) = Real::normalize2(&x, &y)?;`. The general offset and
+retained line tangent paths now do this. Keep the existing geometric
+checks for direction, selected support and traversal. A zero vector
+has no direction.
+
+A scalar such as √2/2 can have a scale and named basis with an empty
+optional graph. Cloning such a radical preserves the empty field.
+Code that needs an enclosure should handle a cache miss and request
+`certified_rational_interval`. An unavailable enclosure remains
+inconclusive. A graph attached for cancellation stays attached on clones.
+
+The scalar schema is unchanged. Regenerate byte fixtures that included
+a materialized graph for these components. Compare exact values and
+source definitions separately from byte stability. Native SVG stores
+the supporting lines for their intersection and reconstructs the
+tangents during replay.
+
 ## Reading parallel image maps can fail (2026-12-29)
 
 Change `let maps = receipt.image_transforms();` to

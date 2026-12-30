@@ -3385,6 +3385,120 @@ mod tests {
         );
     }
 
+    /// Normalization must preserve orientation and unit length for both
+    /// rational and irrational lengths. Defining equations avoid relying
+    /// on a second implementation of the normalization algorithm.
+    #[test]
+    fn normalize2_exact_orientation_and_length() {
+        let zero = Real::zero();
+        assert_eq!(
+            Real::normalize2(&zero, &zero),
+            Err(Problem::DivideByZero)
+        );
+        for (a, b) in [(1, 1), (1, -1), (-1, -1), (-1, 1), (-4, 3), (0, -7), (8, 0), (7, 11)] {
+            let x = Real::from(a);
+            let y = Real::from(b);
+            let (u, v) = Real::normalize2(&x, &y).unwrap();
+            let eager = (&x * &x + &y * &y).sqrt().unwrap();
+            for (component, original) in [(&u, &x), (&v, &y)] {
+                let expected = (original / &eager).unwrap();
+                assert_eq!(component.structural_facts(), expected.structural_facts());
+                assert_eq!(component.certified_sign_until(-64), expected.certified_sign_until(-64));
+                assert_eq!(component.certified_cmp_until(&zero, -64), expected.certified_cmp_until(&zero, -64));
+            }
+            assert_eq!(&u * &u + &v * &v, Real::one());
+            assert_eq!(&u * &y, &v * &x);
+            assert!(&u * &x + &v * &y > zero);
+            if (a, b) == (-4, 3) {
+                assert_eq!(u, Real::new(Rational::fraction(-4, 5).unwrap()));
+                assert_eq!(v, Real::new(Rational::fraction(3, 5).unwrap()));
+            }
+        }
+        let root = Real::from(2).sqrt().unwrap();
+        let (u, v) = Real::normalize2(&root, &root).unwrap();
+        assert_eq!(u, v);
+        assert_eq!(u * Real::from(2), root);
+    }
+
+    /// A named radical should survive clones, cancellation of one
+    /// independent view and native replay. Positive rational endpoints
+    /// bracket the first coordinate exactly by squaring at each precision.
+    #[test]
+    fn normalize2_lazy_radical_replay() {
+        let (x, y) = Real::normalize2(&Real::from(1), &Real::from(-1)).unwrap();
+        let half = Rational::fraction(1, 2).unwrap();
+        for value in [&x, &y] {
+            assert!(matches!(&value.class, Sqrt(q) if q == &Rational::new(2)));
+            assert!(value.computable.is_none());
+            let copy = value.clone();
+            assert!(copy.computable.is_none());
+            assert_eq!(&copy * &copy, Real::new(half.clone()));
+            #[cfg(feature = "serde")]
+            for decoded in [
+                Real::from_json(&value.to_json()).unwrap(),
+                Real::from_bytes(&value.to_bytes()).unwrap(),
+            ] {
+                assert_eq!(decoded, copy);
+                assert!(decoded.computable.is_none());
+                assert_eq!(&decoded * &decoded, Real::new(half.clone()));
+            }
+        }
+        assert_eq!(-&x, y);
+        assert!(x.cached_rational_interval(-64).is_none());
+        let mut stopped = x.clone();
+        let flag = Arc::new(AtomicBool::new(true));
+        stopped.abort(flag.clone());
+        let retry = stopped.clone();
+        assert!(Arc::ptr_eq(retry.abort_signal().unwrap(), &flag));
+        assert!(retry.certified_rational_interval(-64).is_none());
+        assert!(x.abort_signal().is_none());
+        flag.store(false, std::sync::atomic::Ordering::Relaxed);
+        for value in [&x, &retry] {
+            for precision in [-64, -128] {
+                let [lo, hi] = value.certified_rational_interval(precision).unwrap();
+                assert!(lo > Rational::zero());
+                assert!(&lo * &lo < half);
+                assert!(&hi * &hi > half);
+            }
+        }
+        assert!(x.computable.is_none());
+        assert!(retry.cached_rational_interval(-64).is_some());
+    }
+
+    /// Check direct extraction independently of the shared reduction
+    /// slot. Then populate the slot and verify a single self dot and a
+    /// deferred radical. Cloning, negation and facts need no graph.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn normalize2_diagonal_dispatch() {
+        use crate::dispatch_trace::{reset, take_trace, with_recording};
+        let two = Rational::new(2);
+        reset();
+        let factors = with_recording(|| two.clone().extract_square_reduced());
+        assert_eq!(factors, (Rational::one(), two.clone()));
+        let trace = take_trace();
+        assert_eq!(trace.path_count("rational", "square_extraction", "pooled-integer"), 1);
+        for _ in 0..2 {
+            assert_eq!(two.clone().extract_square_reduced_retained(), factors);
+        }
+
+        reset();
+        let (x, y) = with_recording(|| Real::normalize2(&Real::one(), &Real::from(-1))).unwrap();
+        let trace = take_trace();
+        assert_eq!(trace.operation_count("real", "dot_product"), 1);
+        assert_eq!(trace.path_count("real", "sqrt", "deferred-rational-radical"), 1);
+        assert_eq!(trace.path_count("real", "div", "lhs-rational-symbolic-inverse"), 2);
+        assert_eq!(trace.path_count("rational", "inverse", "pooled-reciprocal"), 2);
+        assert_eq!(trace.path_count("rational", "square_extraction", "retained-reduction"), 1);
+        reset();
+        with_recording(|| (x.structural_facts(), y.structural_facts()));
+        let trace = take_trace();
+        assert_eq!(trace.path_count("real", "radical_facts", "direct-radicand"), 2);
+        assert_eq!(trace.operation_count("computable", "structural_facts"), 0);
+        assert!(x.clone().computable.is_none());
+        assert!((-y).computable.is_none());
+    }
+
     /// A rational turn hides the common scale of a 3–4–5 triangle.
     /// Check a stopped attempt and retry with the same operands. Include a negative
     /// first component, a vanishing component and an exact zero norm.

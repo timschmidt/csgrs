@@ -289,6 +289,9 @@ impl Rational {
     ///
     /// Returns a nonnegative rational `a` and an integer `b` with the original
     /// sign. Zero returns `(0, 0)`; a fully extracted positive square has `b = 1`.
+    /// Permanent integer inputs reuse the integer constructor for both
+    /// factors, including a residual equal to the original value. A cold
+    /// transient miss can still need a private owner.
     /// The residual denominator is rationalized, so `1/2` becomes `(1/2, 2)`.
     /// Negative inputs are valid factorizations, not real square-root results.
     /// Internally unreduced values are canonicalized before extraction.
@@ -314,6 +317,16 @@ impl Rational {
         }
         if self.sign == NoSign {
             return (Self::zero(), Self::zero());
+        }
+        if self.0.is_permanent() && self.denominator.is_one()
+            && let Some(n) = self.numerator.to_u64()
+        {
+            let (root, rest) = Self::extract_square_u64(n);
+            crate::trace_dispatch!("rational", "square_extraction", "pooled-integer");
+            return (
+                Self::from_primitive_integer(Plus, root.into()),
+                Self::from_primitive_integer(self.sign, rest.into()),
+            );
         }
         let (sign, numerator, denominator) = self.into_parts();
         let (nroot, nrest) = Self::extract_square(numerator);

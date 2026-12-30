@@ -366,6 +366,14 @@ impl Computable {
         Evaluation::Ready(values.pop().expect("evaluation should produce a result"))
     }
 
+    /// Apply the same rational and square-root bounds as a retained
+    /// radical node, without allocating either node. A zero, negative or
+    /// out-of-range radicand supplies no exponent. Rational normalization
+    /// can still allocate. This query does not establish domain validity.
+    pub(crate) fn rational_sqrt_magnitude(radicand: &Rational) -> Option<MagnitudeBits> {
+        BoundInfo::from_rational(radicand).sqrt().magnitude_bits()
+    }
+
     /// Report a snapshot of structural/retained sign, zero, rational-availability and magnitude facts.
     ///
     /// Try exact-sign analysis, a separated numeric cache, cheap bounds and deferred

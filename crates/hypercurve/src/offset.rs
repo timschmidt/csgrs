@@ -243,7 +243,9 @@ pub(crate) fn scale_from_center(point: &Point2, center: &Point2, scale: &Real) -
 
 /// Normalize a nonzero Cartesian displacement. Strict sign proofs can select an
 /// axis or diagonal direction before the general squared-length construction.
-/// Failure to prove a specialization falls through to exact square root and division.
+/// Failure to prove a specialization falls through to [`Real::normalize2`].
+/// This propagates scalar failures, including division by a proved zero
+/// length. Exact radical components may defer graph storage until evaluation.
 pub(crate) fn unit_direction_for_delta(dx: &Real, dy: &Real) -> CurveResult<(Real, Real)> {
     let policy = CurveContext::STRICT;
     let dx_sign = real_sign(dx, &policy);
@@ -279,8 +281,7 @@ pub(crate) fn unit_direction_for_delta(dx: &Real, dy: &Real) -> CurveResult<(Rea
         };
         return Ok((signed(dx_sign), signed(dy_sign)));
     }
-    let length = Real::dot2_refs([dx, dy], [dx, dy]).sqrt()?;
-    Ok(((dx / &length)?, (dy / &length)?))
+    Ok(Real::normalize2(dx, dy)?)
 }
 
 /// Intersect the infinite supporting lines. A zero determinant gives no unique

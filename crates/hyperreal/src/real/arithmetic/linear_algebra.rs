@@ -3017,6 +3017,20 @@ impl Real {
         Ok(hypot - x)
     }
 
+    /// Divide both coordinates by their common Euclidean length.
+    ///
+    /// The zero vector returns [`Problem::DivideByZero`]. The self dot
+    /// product, principal square root and divisions run in that order.
+    /// A symbolic sign or domain check can fail or exhaust refinement.
+    /// For small rational squared lengths, the exact radical certificate
+    /// can stand in for its approximation graph until needed. Larger
+    /// rationals, symbolic arithmetic and subsequent evaluation can
+    /// allocate. No aggregate work or storage bound is imposed.
+    pub fn normalize2(x: &Real, y: &Real) -> Result<(Real, Real), Problem> {
+        let length = Self::dot2_refs([x, y], [x, y]).sqrt_impl(true)?;
+        Ok(((x / &length)?, (y / length)?))
+    }
+
     /// Return the nonnegative Euclidean norm of 2 exact Real components.
     ///
     /// A known zero component reduces the norm to an absolute value.

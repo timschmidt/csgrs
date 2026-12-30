@@ -1238,3 +1238,40 @@ fn unit_complement_uses_checked_signed_words() {
     assert_eq!(trace.rational.temporary_rationals, 4);
     assert_eq!(result, [3, 4, 4, -3].map(Rational::new));
 }
+
+/// Signed small integer factors must reconstruct their source. Check
+/// every magnitude in the integer pool against an independent search for
+/// its largest square divisor, including marked and private inputs.
+#[test]
+fn small_signed_integer_factors_and_reciprocals() {
+    for sign in [Plus, Minus] {
+        for n in 1_u64..=65 {
+            let root = (1..=8).rev().find(|i| n % (i * i) == 0).unwrap();
+            let residual = n / (root * root);
+            let input = Rational::from_primitive_integer(sign, n.into());
+            let lazy = Rational::from_parts_raw_unreduced(sign, (3 * n).into(), 3_u8.into());
+            for value in [input.clone(), lazy] {
+                let (a, b) = value.clone().extract_square_reduced();
+                assert_eq!(a, Rational::from_primitive_integer(Plus, root.into()));
+                assert_eq!(b, Rational::from_primitive_integer(sign, residual.into()));
+                assert_eq!(
+                    exact_reference(&a).pow(2) * exact_reference(&b),
+                    exact_reference(&input)
+                );
+                let reciprocal = value.inverse().unwrap();
+                assert_eq!(
+                    exact_reference(&reciprocal),
+                    exact_reference(&input).recip()
+                );
+                assert_eq!(reciprocal.inverse().unwrap(), input);
+            }
+            if n <= 64 {
+                let (a, b) = input.clone().extract_square_reduced();
+                assert!(a.0.is_permanent() && b.0.is_permanent());
+                if n >= 2 {
+                    assert!(input.inverse().unwrap().0.is_permanent());
+                }
+            }
+        }
+    }
+}

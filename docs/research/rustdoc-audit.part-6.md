@@ -5540,3 +5540,126 @@ finding or upstream run.
 Local evidence branch `rustdoc-unit-shifts-20261229` at
 `c5fe694abe7a4da66a06723f5b55f545e60a3fd5` retains `docs/evidence/2026-12-29-unit-shifts`
 (464 files, 2,062,407 bytes, digest `0ee749bb842ef3ed39f030b6b27e6f60ab1c730ca0638551ae63dc48d17133d1`).
+
+## Oblique line tangents (29 December 2026)
+
+**Reproduction.** On `66f5bc340`, replay the supporting lines
+(0,0) to (1,1) and (3,1) to (4,0). Both infinite lines meet at
+(2,2), at parameters 2 and −1 outside the finite chords. Recovering
+their tangents allocated two nodes for each principal root of 2.
+Cold replay also needed four square-factor outputs and two
+reciprocals. Refusing those allocations individually aborted ten
+cold and four warm processes in debug and release builds.
+
+**Review.** Reviewed these changes and the affected scalar,
+tangent, side and replay paths for P1–P6, P8–P10, P14–P20, P30
+and P35–P37.
+
+- `crates/hypercurve/src/bezier_offset.rs`
+- `crates/hypercurve/src/offset.rs`
+- `crates/hyperreal/src/computable/node/approximation_queries.rs`
+- `crates/hyperreal/src/rational/arithmetic/construction.rs`
+- `crates/hyperreal/src/rational/arithmetic/retention_tests.rs`
+- `crates/hyperreal/src/rational/arithmetic/squares_powers.rs`
+- `crates/hyperreal/src/real/arithmetic/elementary_functions.rs`
+- `crates/hyperreal/src/real/arithmetic/facts.rs`
+- `crates/hyperreal/src/real/arithmetic/linear_algebra.rs`
+- `crates/hyperreal/src/real/arithmetic/representation.rs`
+- `crates/hyperreal/src/real/arithmetic/tests.rs`
+- `tests/storage_failures.rs`
+
+Hyperreal owns the rational scale, radical certificate and
+computable basis. For a permanent signed integer, extraction
+uses the existing bounded factor kernel and the integer pool.
+The residual carries the sign. An existing retained reciprocal
+takes precedence over borrowing a signed unit fraction.
+Neither path requires a new reciprocal link.
+
+`Real::normalize2` computes one self dot, its principal root and
+two ordered divisions. An extracted rational radical can stay
+in the exact class and scale. `Real::sqrt` keeps its existing
+graph policy. Deferring only the initial graph moved refusals
+into cloning. Preserving the absent graph across clones still
+left 32 failed structural queries per sweep. The direct query
+now transports the rational magnitude through the same square
+root bound as a retained node. For a positive radicand of binary
+exponent k this gives floor(k/2). The scale carries the sign and
+can weaken exponent exactness. Opaque payloads, materialized
+caches and attached cancellation flags keep their existing rules.
+
+Hypercurve uses the shared operation for exact endpoints,
+oriented retained coefficients and the general offset case.
+Existing axis and diagonal proofs still take precedence. Reviewed
+[caller and serialization effects](../MIGRATIONS.md#unit-directions-can-retain-just-the-radical-certificate-2026-12-29)
+and [measured tradeoffs](feature-tradeoffs.md#oblique-line-tangents-29-december-2026).
+
+**Verification.**
+
+- Cold replay now has 11 requests. Refusing the memo gives a
+  construction blocker. Refusing any tangent, chord or crossing
+  owner gives a line evaluation blocker. Five optional denials
+  allow exact success. The six required requests remain warm.
+  The regression checks family, operation, storage reason, exact
+  retry, further definition replay and the first unused index.
+  Optimized native replay and the warm WASI witness passed.
+- Under STRICT and APPROXIMATE_512, the exterior round trip
+  removed four computable constructions and replaced 32 graph
+  fact queries with 32 direct radical queries. Temporary rational
+  counts rose from 744 to 752. Reflection and axial controls
+  matched. The isolated fresh-process SVGs matched byte for byte
+  across both policies and revisions. Recovered both oriented
+  supports and split at the exact location of (1,1). The first
+  probe supplied a unit-chart parameter to a different carrier
+  and correctly failed. The receiver now locates the midpoint
+  on the reloaded curve before subdivision.
+- Six successive cuts matched all 240 position records, 480
+  triangles, volumes, topology checks and certainty receipts.
+  The only dispatch additions were two pooled extractions.
+  Temporary rational counts rose from 16,290 to 16,294. Among
+  20 scalar allocation rows the PiSqrt row saved five requests
+  and 664 retained bytes over 64 iterations. Captured six
+  scalar timings. The cut slowdown remains open.
+- Passed 1,251 all-feature and 1,122 default Hyperreal units,
+  58 integration cases, one profile test and 47 doctests.
+  Four multi-billion-bit tests remained ignored per unit run.
+  All four new tests passed both Miri aliasing models. The
+  dispatch test checks direct extraction separately before
+  populating the retained slot, avoiding dependence on test order.
+  Passed 155 focused Hypercurve units and 82 integration cases.
+  The 13 parallel SVG tests passed optimized. Stopped the
+  duplicate unoptimized process after eight minutes in the last
+  overlap case. The other nine integration suites passed in
+  debug builds.
+  Passed 74 root units and 106 integration cases including all
+  77 storage tests.
+- Passed formatting, affected Clippy with warnings denied and
+  workspace all-feature all-target checking. The manifest still
+  warns about unused csgrs-wasm-docs and doc-image-embed.
+  Checked default and all-feature private and public Rustdoc,
+  fields, derived methods and links for both crates. Matched
+  JSON and expanded test roots with 1,255 Hyperreal, 3,767
+  Hypercurve, 74 root, 77 storage and one profile registration.
+  Across 3,564 Rust files, 103,085 of 104,916 parsed declarations
+  and all 1,281 block locals have literal docs. The rest use
+  1,828 inner module docs and three included READMEs. Verified
+  115 integration digests and 14 inventory tests and refreshed
+  37 interval rows. These inventories do not establish full
+  semantic coverage. Full CI was waived.
+
+**Limits.** Replace the y coordinates 1 by m in both chords,
+giving (2,2m). Release refusal sweeps also passed at m = 2.
+At 3, 4, 5 and 7 two 104-byte failures remain cold and warm.
+The m = 3 traces enter transient interval subtraction from
+`admitted_tangent_side`. Of the 129 integers from −64 to 64
+published one at a time before warm replay, only −2 removed
+both failures at each of the four slopes. At m = 8 the
+squared length is 65 and 30 cold and 29 warm refusals still
+abort on rational owners. This fix gives no general allocation
+bound for normalization, enclosures or point replay. Rechecked the
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against 40 archived failures and four controls. No new CORE
+finding or upstream run.
+
+Local evidence branch `rustdoc-oblique-tangents-20261229` at
+`df43c7a4d47fa57c90cbe6862e614a7327a02189` retains `docs/evidence/2026-12-29-oblique-tangents`
+(200 files, 840,632 bytes, digest `3c06729e22c8c7b73a5f8bbf9580c2ccc7c8dbf9db34d357ad116aff179dd7d3`).

@@ -6748,7 +6748,10 @@ fn strict_common_retained_line_coefficients(
 /// Recover an oriented unit tangent from shared displacements, an axis certificate,
 /// exact endpoints or proportional retained line coefficients. Use the selected
 /// parameter axis to orient support evidence and decline if the direction cannot be
-/// proved.
+/// proved. Exact normalization can retain a rational radical without
+/// its evaluation graph. A failed length or division also declines this
+/// certificate and leaves the caller to try its next proof.
+/// These scalar operations have no aggregate storage budget.
 fn strict_common_retained_line_unit_tangent(
     start: &CurvePoint2,
     end: &CurvePoint2,
@@ -6848,10 +6851,7 @@ fn strict_common_retained_line_unit_tangent(
         (start, end)
     {
         let (direction_x, direction_y) = end.delta_from(start);
-        let norm = Real::dot2_refs([&direction_x, &direction_y], [&direction_x, &direction_y])
-            .sqrt()
-            .ok()?;
-        return Some(((&direction_x / &norm).ok()?, (&direction_y / norm).ok()?));
+        return Real::normalize2(&direction_x, &direction_y).ok();
     }
 
     let first = strict_common_retained_line_coefficients(start, end)?;
@@ -6873,10 +6873,7 @@ fn strict_common_retained_line_unit_tangent(
         direction_x = -direction_x;
         direction_y = -direction_y;
     }
-    let norm = Real::dot2_refs([&direction_x, &direction_y], [&direction_x, &direction_y])
-        .sqrt()
-        .ok()?;
-    Some(((&direction_x / &norm).ok()?, (&direction_y / norm).ok()?))
+    Real::normalize2(&direction_x, &direction_y).ok()
 }
 
 /// Shared endpoints, traversal chart and construction evidence of one
