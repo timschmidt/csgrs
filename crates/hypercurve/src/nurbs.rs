@@ -1142,7 +1142,12 @@ impl NurbsCurve2 {
         )?;
         controls.extend(self.homogeneous_controls().iter().rev().cloned());
         let mut knots = require_classification(storage::workspace(self.knots().len()), operation)?;
-        knots.extend(self.knots().iter().rev().map(|knot| &knot_sum - knot));
+        knots.extend(
+            self.knots()
+                .iter()
+                .rev()
+                .map(|knot| crate::bspline::knot_difference(&knot_sum, knot)),
+        );
         Self::from_homogeneous_raw(
             self.degree(),
             controls,

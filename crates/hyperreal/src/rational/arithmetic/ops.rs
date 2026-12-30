@@ -1194,6 +1194,8 @@ impl Rational {
     /// Zero identities precede canonicalization and can return original lazy
     /// handles. Other inputs canonicalize before one shortcuts, retained sums,
     /// checked words, wide dyadics, then general denominator-GCD alignment.
+    /// Adding one to a permanent integer or a transient operand can
+    /// borrow an existing signed integer without publishing a cache link.
     /// For reduced inputs only the denominator GCD can cancel from the final
     /// cross-sum, permitting restricted reduction. Eligible results are offered
     /// for retention without changing value or operand order.
@@ -1219,10 +1221,14 @@ impl Rational {
             if other.is_one() {
                 return Self::new(2);
             }
-            return other.add_one();
+            return other
+                .published_unit_shift(Plus)
+                .unwrap_or_else(|| other.add_one());
         }
         if other.is_one() {
-            return self.add_one();
+            return self
+                .published_unit_shift(Plus)
+                .unwrap_or_else(|| self.add_one());
         }
         if let Some(result) = self.retained_sum(other) {
             return result;
@@ -1500,26 +1506,30 @@ impl Neg for Rational {
     }
 }
 
-/// Shared exact subtraction core preserving directed arithmetic and cache order.
+/// Shared integer translations and exact subtraction for borrowed operands.
 impl Rational {
-    /// In transient arithmetic, borrow the published result of x − 1
-    /// or 1 − x for a nonzero canonical integer x. Only magnitudes
-    /// 2 through 64 have slots, so every eligible input fits in a byte.
-    /// Widen before adding one to a negative magnitude. A miss leaves
-    /// the slot untouched. The ordinary fallback keeps its
-    /// original cache ownership for subsequent operations.
-    fn transient_unit_difference(&self, reversed: bool) -> Option<Self> {
-        if !TRANSIENT_ARITHMETIC.get() || !self.denominator.is_one() {
+    /// Read a published signed integer for x + 1 or x − 1.
+    /// The input is canonical and nonzero. Ordinary addition can borrow
+    /// from a permanent source. Ordinary subtraction keeps the original
+    /// difference owner so later operations cannot attach its cache links
+    /// to a permanent slot. Transient arithmetic can borrow either shift
+    /// from any source. Neither mode fills a miss.
+    ///
+    /// Only magnitudes 2 through 64 have slots, so an eligible operand
+    /// fits a byte. Widen before increasing the magnitude. For opposite
+    /// signs cancellation cannot cross zero except at a unit, which has
+    /// no zero-magnitude slot and falls back to the identity path.
+    fn published_unit_shift(&self, unit: Sign) -> Option<Self> {
+        debug_assert_ne!(unit, NoSign);
+        if !self.denominator.is_one()
+            || (!TRANSIENT_ARITHMETIC.get() && (unit == Minus || !self.0.is_permanent()))
+        {
             return None;
         }
         let n = u128::from(self.numerator.to_u8()?);
-        let magnitude = match self.sign {
-            Plus => n.checked_sub(1)?,
-            Minus => n + 1,
-            NoSign => return None,
-        };
-        let sign = if reversed { -self.sign } else { self.sign };
-        let value = Self::small_integer_slot(sign, magnitude)?.get()?;
+        let magnitude = if self.sign == unit { n + 1 } else { n.checked_sub(1)? };
+        let value = Self::small_integer_slot(self.sign, magnitude)?.get()?;
+        crate::trace_dispatch!("rational", "unit-shift", "published-integer");
         trace_rational_temporary!();
         Some(Self(Payload::borrow(value)))
     }
@@ -1532,8 +1542,11 @@ impl Rational {
     /// The complement of a positive half shares its canonical owner,
     /// including in transient arithmetic. No intermediate negative half
     /// or additional cache link is needed for this fixed point.
-    /// Transient differences from one in either order can reuse a published
-    /// integer without allocating the result or its opposite.
+    /// Only transient arithmetic borrows an integer’s published predecessor.
+    /// For 1 − x, the checked word kernel forms the final signed numerator
+    /// directly for fractions, permanent integers and transient inputs. An
+    /// ordinary private integer retains its independent difference owner.
+    /// Wider complements can still allocate for x − 1 before negation.
     /// Opposite units select the signed integer directly. A transient lookup
     /// reuses a warm slot but keeps a cold result private to the caller.
     /// For canonical inputs, only the denominator GCD can cancel from the final
@@ -1557,7 +1570,7 @@ impl Rational {
         }
         if other.is_one() {
             return self
-                .transient_unit_difference(false)
+                .published_unit_shift(Minus)
                 .unwrap_or_else(|| self.subtract_one());
         }
         if self.is_one() {
@@ -1570,9 +1583,13 @@ impl Rational {
                 trace_rational_temporary!();
                 return other.clone();
             }
-            return other
-                .transient_unit_difference(true)
-                .unwrap_or_else(|| -other.subtract_one());
+            if (other.0.is_permanent() || !other.denominator.is_one() || TRANSIENT_ARITHMETIC.get())
+                && let Some(complement) = self.add_sub_words(other, true)
+            {
+                crate::trace_dispatch!("rational", "unit-shift", "word-complement");
+                return complement;
+            }
+            return -other.subtract_one();
         }
         if let Some(result) = self.retained_difference(other) {
             return result;

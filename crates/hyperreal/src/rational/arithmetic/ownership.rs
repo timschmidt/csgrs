@@ -92,6 +92,13 @@ impl Payload {
         Self::from_arc(Arc::new(data))
     }
 
+    /// Does this handle borrow a permanent slot? A dynamic result may
+    /// have protected cache links without itself being a permanent value.
+    #[inline]
+    pub(super) fn is_permanent(&self) -> bool {
+        permanent(self.0)
+    }
+
     /// Transfer one strong count from the standard owner to this handle.
     #[inline]
     fn from_arc(owner: Arc<RationalData>) -> Self {

@@ -5426,3 +5426,117 @@ case remain open.
 Local evidence branch `rustdoc-signed-rationals-20261229` at
 `6bf5bc92641ecd48c4159730814da8e06cb252d8` retains `docs/evidence/2026-12-29-signed-rationals`
 (188 files, 861,017 bytes, digest `7ce41123ffb27ac4462c941194615dccc82736d14e566ba1c706bc4570d08dee`).
+
+## Unit arithmetic and exact spline edits (29 December 2026)
+
+**Reproduction.** On `58a22b352`, use the unit-weight quadratic
+with control net (0,0), (2,4), (4,4), (6,0) with knots
+0 through 6. The active domain is [2,4]. The exact coordinates
+are x = 2t − 3 and y = 4 − 2(t − 3)². With one refused request
+per process, both the cold release and warmed debug sweeps
+aborted ten times on 104-byte rational owners. Two failures
+came from the first derivative, five from degree elevation, two
+from reversal and one from reflection. The parent also failed
+the new allocation profile assertion and the root retry test.
+
+**Review.** Reviewed the changed paths below and their callers
+for P1–P6, P8–P10, P14–P20, P30 and P35–P37. Public signatures
+and modeling policies are unchanged.
+
+- `crates/hypercurve/src/bspline.rs`
+- `crates/hypercurve/src/nurbs.rs`
+- `crates/hypercurve/src/nurbs/insertion_tests.rs`
+- `crates/hyperreal/examples/allocation_profile.rs`
+- `crates/hyperreal/src/rational/arithmetic/ops.rs`
+- `crates/hyperreal/src/rational/arithmetic/ownership.rs`
+- `crates/hyperreal/src/rational/arithmetic/retention_tests.rs`
+- `tests/storage_failures.rs`
+
+For reduced n/d with positive d, gcd(d − n,d) = gcd(n,d).
+Hyperreal can form a checked complement directly, preserving
+the sign even beyond one. Keep the shared half, the wide
+fallback and ordinary private integer ownership. The first
+candidate still aborted on 1 − 4 without a published −3.
+The scalar profile now starts with that case. Checked both
+orders of addition, signed interval boundaries, dynamic owner
+expiration, overflow, lazy reduction and dispatch. The payload
+query reads the existing permanent tag. A borrowed result
+does not publish a new arithmetic link.
+
+In Hypercurve the knot difference helper scopes subtraction
+only for integer values translated by −1. Reversal and
+homogeneous insertion use it before validation or blending.
+The inverse blend uses the signed product reducer for rational
+coordinates. A cold 11/6 can then occupy its inline slot.
+Symbolic coordinates keep ordered multiplication and transient
+subtraction. A mixed square-root fixture checks both paths.
+The assembly dispatch assertion caught a change from 35 to
+32 ordinary products. Both policies now require 32 ordinary
+products, three exact product differences and the same total
+of 35, with zero rational comparisons and no approximation.
+See [ownership, timing and size tradeoffs](feature-tradeoffs.md#unit-arithmetic-and-exact-spline-edits-29-december-2026).
+
+**Verification.**
+
+- In isolated processes the cold release sweep refused 84
+  requests and the warmed debug sweep 80. Each yielded 77
+  typed storage blockers. Seven and three optional denials
+  respectively allowed exact success. All retries passed.
+  Root tests check the family and operation, midpoint derivative,
+  cubic control net, knots, traversal, transformed endpoints
+  and source reuse. Required refusal counts by operation were
+  8 for evaluation, 5 for clamping, 26 for elevation and 19
+  each for reversal and transformation.
+- Compared all five native SVG documents per policy against
+  the parent and across policies. Fresh receivers checked the
+  exact curves, split at 3 and recovered the mapped midpoint
+  and endpoints. Five optimized open-path tests passed, including
+  generated trims and both fillet replay policies. Three open
+  stroke tests stayed ignored. Stopped an earlier debug run on
+  the superseded candidate during child imports.
+- Compared line and spline controls, knots, endpoints and
+  certainty. Six successive cuts matched 240 positions, 480
+  triangle rows, exact volumes, construction evidence and
+  certified outcomes across revisions and policies. Only
+  rational dispatch rows changed for those cuts. The new
+  counters saw 11 published shifts and 24 checked complements.
+  Logical temporaries rose from 16,282 to 16,290.
+- Hyperreal passed 1,119 default and 1,247 all-feature units
+  with four large cases ignored per suite, the allocation
+  profile, 58 tests across nine integration targets and 47
+  doctests. Both aliasing models passed the two new tests in
+  Miri. Hypercurve passed 249 selected all-feature units, 34
+  integration tests and 23 selected default units. Passed 74
+  root units and 106 integration tests, including all 77
+  storage tests. Optimized runs passed the same 77 and four
+  scalar identities. WASI passed the isolated retry test,
+  26 spline cases and separate dispatch runs.
+- Passed formatting, targeted Clippy with warnings denied,
+  workspace all-feature all-target checking with two existing
+  manifest warnings, and public and private default and
+  all-feature Rustdoc for both crates. Checked local fields,
+  derived members, rendered text and links. Matched expanded
+  registrations for 1,251 Hyperreal, 3,767 Hypercurve, 74 root,
+  77 storage and one allocation profile test. Across 3,564
+  Rust files, 103,077 of 104,908 parsed declarations and all
+  1,280 block locals had literal docs. The rest used 1,828
+  inner module docs and three included READMEs. Verified 115
+  integration digests and 14 interval inventory tests and
+  refreshed three locations. These counts do not establish
+  complete manual review. Full CI was waived.
+
+**Limits.** Cold private owners, wide values and transient
+misses can still allocate. The separate oblique supporting-line
+crossing at (2,2) still aborted ten times in 24 cold requests
+and four times in ten warm requests on both revisions. The
+cold 104-byte sites were four square-factor outputs and two
+inverses. Four 72-byte computable nodes in the two square
+roots still failed warm. The traces enter Hyperreal from
+`strict_common_retained_line_unit_tangent`. Rechecked the
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against 40 archived failures and four controls. No new CORE
+finding or upstream run.
+
+Local evidence branch `rustdoc-unit-shifts-20261229` at
+`c5fe694abe7a4da66a06723f5b55f545e60a3fd5` retains `docs/evidence/2026-12-29-unit-shifts`
+(464 files, 2,062,407 bytes, digest `0ee749bb842ef3ed39f030b6b27e6f60ab1c730ca0638551ae63dc48d17133d1`).

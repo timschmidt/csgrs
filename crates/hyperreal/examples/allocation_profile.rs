@@ -468,12 +468,24 @@ fn main() {
 /// exhaustion before any limb work. Retrying must preserve every digit.
 /// Form the unit complement of a half through both scalar layers
 /// without allocating an intermediate numerator or owner.
-/// A transient unit translation must leave an unpublished slot empty and
+/// A first 1 − 4 must form −3 directly. A transient integer shift must
+/// leave an unpublished slot empty and
 /// use no allocation when its exact signed result has already been published.
 /// Finally compare peak live storage during exact wide cancellation without
 /// running a second allocator-sensitive test in parallel.
 #[test]
 fn opposite_units_reuse_warm_storage_without_allocating() {
+    // A quadratic Bernstein conversion needs 1 − 4 before −3 exists.
+    let one = Rational::one();
+    let four = Rational::new(4);
+    let before = snapshot();
+    let negative_three = black_box(&one) - black_box(&four);
+    assert_eq!(snapshot().allocations, before.allocations);
+    assert_eq!(
+        negative_three.storage_identity(),
+        Rational::new(-3).storage_identity()
+    );
+
     let axis = Rational::new(63);
     let opposite = Rational::new(-63);
     let before = snapshot();

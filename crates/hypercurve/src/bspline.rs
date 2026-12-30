@@ -683,15 +683,23 @@ struct HomogeneousBSplineWorkingCurve {
 
 impl HomogeneousControl2 {
     /// Recover the other homogeneous control from a blend with nonzero
-    /// factor t. Each numerator is temporary. Subtract in a transient
-    /// scope so an existing integer difference can be reused without
-    /// adding links to protected rational caches. Products and divisions
-    /// retain the caller’s cache policy. Propagate division failures.
+    /// factor t. For rational coordinates, reduce value − base·(1 − t)
+    /// as a single signed product sum. In ordinary arithmetic this can
+    /// publish the residual (for example 11/6) in an inline slot without
+    /// linking it to the controls. Symbolic coordinates keep the ordered
+    /// product and transient subtraction. Propagate division failures.
     fn inverse_lerp(&self, blended: &Self, t: &Real) -> CurveResult<Self> {
         let one_minus_t = Real::one() - t;
         let recover = |value: &Real, base: &Real| {
-            let weighted = base * &one_minus_t;
-            let residual = hyperreal::Rational::with_transient_arithmetic(|| value - &weighted);
+            let residual = if value.exact_rational_ref().is_some()
+                && base.exact_rational_ref().is_some()
+                && one_minus_t.exact_rational_ref().is_some()
+            {
+                Real::diff_of_products(value, &Real::one(), base, &one_minus_t)
+            } else {
+                let weighted = base * &one_minus_t;
+                hyperreal::Rational::with_transient_arithmetic(|| value - &weighted)
+            };
             residual / t.clone()
         };
         Ok(Self {
@@ -770,6 +778,20 @@ impl BSplineWorkingCurve {
     }
 }
 
+/// Subtract two knot values. For an integer translated by −1, reuse a
+/// published predecessor without installing a permanent cache link.
+/// Keep the caller’s arithmetic mode for fractional and symbolic knots,
+/// where switching modes could require a new private rational.
+pub(crate) fn knot_difference(value: &Real, origin: &Real) -> Real {
+    if origin.exact_rational_ref().is_some_and(|q| q.is_one())
+        && value.exact_rational_ref().is_some_and(|q| q.is_integer())
+    {
+        hyperreal::Rational::with_transient_arithmetic(|| value - origin)
+    } else {
+        value - origin
+    }
+}
+
 impl HomogeneousBSplineWorkingCurve {
     /// Perform the same Boehm refinement on all three homogeneous coordinates before projecting
     /// any point.
@@ -802,8 +824,8 @@ impl HomogeneousBSplineWorkingCurve {
         self.controls
             .insert(affected_end + 1, self.controls[affected_end].clone());
         for i in (affected_start..=affected_end).rev() {
-            let denominator = &self.knots[i + p] - &self.knots[i];
-            let alpha = match (knot.clone() - &self.knots[i]) / denominator {
+            let denominator = knot_difference(&self.knots[i + p], &self.knots[i]);
+            let alpha = match knot_difference(&knot, &self.knots[i]) / denominator {
                 Ok(alpha) => alpha,
                 Err(_) => return Ok(Classification::Uncertain(UncertaintyReason::Boundary)),
             };
@@ -1339,6 +1361,34 @@ mod tests {
     use crate::{
         CurveFamily2, CurveOperation2, ExactCurveError, NurbsCurve2, PolynomialSplineCurve2,
     };
+
+    /// Only the rational coordinates can fuse a knot-removal residual.
+    /// The x residual is 13/6 − 1/3 = 11/6. The symbolic y coordinate
+    /// must still be recovered with the same nonzero blend factor.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn inverse_lerp_fuses_only_rational_residuals() {
+        use hyperreal::dispatch_trace;
+
+        let root = Real::from(2).sqrt().unwrap();
+        let base = HomogeneousControl2::new(Real::one(), Real::zero(), Real::one());
+        let blended = HomogeneousControl2::new(ratio(13, 6), root.clone(), Real::one());
+        let t = ratio(2, 3);
+        dispatch_trace::reset();
+        let recovered = dispatch_trace::with_recording(|| base.inverse_lerp(&blended, &t)).unwrap();
+        let trace = dispatch_trace::take_trace();
+        assert_eq!(recovered.x(), &ratio(11, 4));
+        assert_eq!(recovered.y(), &(ratio(3, 2) * root));
+        assert_eq!(recovered.weight(), &Real::one());
+        assert_eq!(
+            trace.path_count("real", "product_sum", "diff-of-products-exact-rational"),
+            2
+        );
+        assert_eq!(
+            trace.path_count("real", "product_sum", "diff-of-products"),
+            0
+        );
+    }
 
     /// The two planar nets used by selected line and weighted quadratic images
     /// must fail before publication. Retry recovers the original parameterization.

@@ -4090,3 +4090,108 @@ fn cold_parallel_split_recovers_after_refusal() {
         assert_eq!(piece.parallel_fidelity().unwrap().source_curve(), &line);
     }
 }
+
+/// The unit-weight quadratic on knots 0 through 6 has x = 2t − 3 and
+/// y = 4 − 2(t − 3)² on [2,4]. Warm the scalar paths on another curve,
+/// then refuse each request on a fresh net. Required storage must produce
+/// a typed blocker. A missed memo may succeed with the same exact answer.
+/// Every source must remain usable after the refusal.
+#[test]
+fn uniform_nurbs_edits_retry_each_allocation() {
+    use CurveOperation2::{
+        DegreeElevation, Evaluation, Reversal, Subdivision, Transformation,
+    };
+    use hypercurve::{
+        CurveFamily2, CurveOperation2, ExactCurveError, HomogeneousControl2, NurbsCurve2,
+        Point2, Real, Similarity2,
+    };
+
+    let r = Real::from;
+    let source = || {
+        NurbsCurve2::try_new(
+            2,
+            [(0, 0), (2, 4), (4, 4), (6, 0)]
+                .map(|(x, y)| Point2::from_values(x, y))
+                .to_vec(),
+            vec![r(1); 4],
+            (0..=6).map(r).collect(),
+        )
+        .unwrap()
+    };
+    let map = Similarity2::try_from_real_affine(r(0), r(2), r(2), r(0), r(5), r(-2)).unwrap();
+    // Cubic controls obtained from the endpoint jets and the shared C¹ join.
+    let cubic = [(3, 6), (5, 10), (7, 12), (11, 12), (13, 10), (15, 6)].map(|(x, y)| {
+        HomogeneousControl2::new((r(x) / r(3)).unwrap(), (r(y) / r(3)).unwrap(), r(1))
+    });
+    let check = |curve: &NurbsCurve2, operation| -> Result<(), ExactCurveError> {
+        match operation {
+            Evaluation => {
+                let row = curve.derivatives_at(&r(3), 1)?;
+                assert_eq!((row[0].dx(), row[0].dy()), (&r(2), &r(0)));
+            },
+            Subdivision => {
+                let clamped = curve.clamped_subcurve(r(2), r(4))?;
+                assert_eq!(clamped.knots(), [2, 2, 2, 3, 3, 4, 4, 4].map(r));
+                assert_eq!(clamped.start(), curve.start());
+                assert_eq!(clamped.end(), curve.end());
+            },
+            DegreeElevation => {
+                let raised = curve.elevated_to_degree(3)?;
+                assert_eq!(raised.knots(), [2, 2, 2, 2, 3, 3, 4, 4, 4, 4].map(r));
+                assert_eq!(raised.homogeneous_controls(), cubic);
+            },
+            Reversal => {
+                let reversed = curve.reversed()?;
+                assert_eq!(reversed.start(), curve.end());
+                assert_eq!(reversed.end(), curve.start());
+                assert_eq!(reversed.knots(), curve.knots());
+                assert!(
+                    reversed
+                        .homogeneous_controls()
+                        .iter()
+                        .eq(curve.homogeneous_controls().iter().rev())
+                );
+            },
+            Transformation => {
+                let image = curve.transform_similarity(&map)?;
+                assert_eq!((image.start().x(), image.start().y()), (&r(9), &r(0)));
+                assert_eq!((image.end().x(), image.end().y()), (&r(9), &r(8)));
+            },
+            _ => unreachable!(),
+        }
+        Ok(())
+    };
+    // Count required owners separately from optional cache installations,
+    // which can already have occurred in another test.
+    for (operation, required) in [
+        (Evaluation, 8),
+        (Subdivision, 5),
+        (DegreeElevation, 26),
+        (Reversal, 19),
+        (Transformation, 19),
+    ] {
+        check(&source(), operation).unwrap();
+        let mut blocked = 0;
+        for skip in 0.. {
+            let curve = source();
+            let edit = || check(&curve, operation);
+            let (result, refused) = test_allocation::try_refuse(None, skip, edit);
+            if refused.is_none() {
+                result.unwrap();
+                assert_eq!(blocked, required, "{operation:?}");
+                break;
+            }
+            if let Err(error) = result {
+                let ExactCurveError::Blocked(b) = error else {
+                    panic!("expected storage refusal")
+                };
+                assert_eq!(b.operation(), operation);
+                assert_eq!(b.family(), Some(CurveFamily2::Nurbs));
+                assert_eq!(b.reason(), UncertaintyReason::StorageUnavailable);
+                blocked += 1;
+            }
+            edit().unwrap();
+            assert_eq!(curve.point_at(&r(3)).unwrap(), Point2::from_values(3, 4));
+        }
+    }
+}

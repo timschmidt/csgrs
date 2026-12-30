@@ -472,14 +472,16 @@ fn transformed_storage() {
 
 /// Clamping before elevation adds a repeated interior knot. Elevating
 /// the source directly restores the original first-order continuity.
-/// Both charts must retain the same middle point and scalar work counts.
+/// Both charts must retain the same middle point. Of the 35 rational
+/// products, three belong to the homogeneous inverse blend and must
+/// run as signed product sums, one per coordinate.
 #[test]
 fn assembly_dispatch() {
     for policy in [
         crate::PredicatePolicy::STRICT,
         crate::PredicatePolicy::APPROXIMATE_512,
     ] {
-        let outcome = crate::test_support::check_rational_dispatch((0, 35), || {
+        let outcome = crate::test_support::check_rational_dispatch((0, 32), || {
             crate::evaluate_under(policy, || {
                 let source = NurbsCurve2::try_new(
                     2,
@@ -497,6 +499,17 @@ fn assembly_dispatch() {
                 }
                 assert_eq!(piecewise.knots(), [2, 2, 2, 2, 3, 3, 3, 4, 4, 4, 4].map(r));
                 assert_eq!(smooth.knots(), [2, 2, 2, 2, 3, 3, 4, 4, 4, 4].map(r));
+                #[cfg(feature = "dispatch-trace")]
+                {
+                    let trace = hyperreal::dispatch_trace::snapshot_trace();
+                    let residuals =
+                        trace.path_count("real", "product_sum", "diff-of-products-exact-rational");
+                    assert_eq!(residuals, 3);
+                    assert_eq!(
+                        trace.path_count("real", "mul", "exact-rational") + residuals,
+                        35
+                    );
+                }
             })
         });
         outcome.certified().unwrap();

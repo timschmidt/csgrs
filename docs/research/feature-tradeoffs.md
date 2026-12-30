@@ -14,6 +14,45 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Unit arithmetic and exact spline edits (29 December 2026)
+
+Keep [direct complements and scoped knot differences](rustdoc-audit.md#unit-arithmetic-and-exact-spline-edits-29-december-2026).
+On `58a22b352` ten refusals aborted the uniform quadratic probe
+in both cold and warm sweeps. Rejected ordinary subtraction for
+the inverse blend because it retained an extra 176-byte cache.
+Borrowing every permanent predecessor also left 176 more bytes
+live after the first six-cut chain and 72 more on later chains.
+Only transient subtraction borrows predecessors.
+
+On x86-64 Linux, clamping and elevating both charts, reversing
+and reflecting a second quadratic, inserting, splitting and
+evaluating its jets saved the following storage per warm chain.
+
+| Policy | Requests before and after | Requested bytes before and after | Median paired time changes |
+| --- | --- | --- | --- |
+| STRICT | 229 → 219 | 75,240 → 74,200 | −1.30%, −0.77% |
+| APPROXIMATE_512 | 246 → 235 | 81,008 → 79,864 | −1.50%, −1.27% |
+
+All 40 peak and post-drop live samples matched the parent. In two
+series of 40 pairs per policy the line chain took 2.15–3.02% less
+time with identical storage. Each timing sample ran 20 chains.
+The six successive cuts saved 14 requests and 1,744 requested
+bytes across the measured steps. Including construction, exact
+volume checks and cleanup, the first chain saved 1,152 peak bytes
+with equal retention. Over 12 repetitions per policy the highest
+live reading fell from 322,510 to 321,326 bytes and the final
+reading from 106,900 to 106,868. Four series of 120 pairs took
+0.92–1.33% less time. Two quieter repeats took 0.38% and 0.35%
+less time. These are allocator readings and local timings.
+
+All 20 scalar allocation profiles matched. Five Criterion estimates
+ranged from −0.85% to +40.92% under concurrent load. Two quieter
+repeats ranged from −0.29% to +1.00%, with multiplication up 1.00%
+both times. Recheck that cost and the cold private fallback at
+the next review. Development text grew by 304 bytes for each
+scalar binary, 848 for successive cuts and 29,968 for each spline
+probe. Shipped sizes and stack were unmeasured.
+
 ### Signed small fractions and cold negation (29 December 2026)
 
 Keep [the signed pool lookup](rustdoc-audit.md#signed-small-fractions-and-cold-negation-29-december-2026).

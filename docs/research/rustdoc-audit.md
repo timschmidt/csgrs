@@ -66351,20 +66351,22 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Signed small fractions and cold negation](rustdoc-audit.part-6.md#signed-small-fractions-and-cold-negation-29-december-2026)
 
+## Unit arithmetic and exact spline edits (29 December 2026)
+
+[Unit arithmetic and exact spline edits](rustdoc-audit.part-6.md#unit-arithmetic-and-exact-spline-edits-29-december-2026)
+
 ## Next work
 
 Apply the [pre-release caller migration](#exact-control-net-inputs-29-december-2026)
 throughout the stack. Check remaining modeling operations
 that accept display-only arguments or lose certainty through
-paired entry points. Follow [spline assembly and weight iteration](#spline-assembly-and-weight-iteration-29-december-2026)
-into the ten rational payload failures during warm edits and
-evaluation. Follow [signed small fractions and cold negation](#signed-small-fractions-and-cold-negation-29-december-2026)
+paired entry points. Follow [signed small fractions and cold negation](#signed-small-fractions-and-cold-negation-29-december-2026)
 into private storage for a cold 31/29, transient misses and the
 measured cost of successive cuts. Revisit edit retention costs and
 the remaining unchecked point images on arcs and cubic controls.
-Follow [oblique crossing replay](#transient-unit-differences-29-december-2026)
-into the four Hyperreal square root nodes and eleven cold
-rational allocations. Continue [retained curve owners](#retained-curve-owners-29-december-2026)
+Follow [oblique crossing replay](#unit-arithmetic-and-exact-spline-edits-29-december-2026)
+into four Hyperreal square root nodes and six cold rational
+owners during square-factor extraction and inversion. Continue [retained curve owners](#retained-curve-owners-29-december-2026)
 through lazy first-order Bézier image construction.
 Follow [report buffers](#hyperdrc-report-buffers-and-sampled-widths-27-december-2026)
 into native contour copies and the upstream profile materialization

@@ -1141,3 +1141,100 @@ fn signed_pool_publication_preserves_one_winner() {
         });
     }
 }
+
+/// Ordinary private integer sources keep their own result owners. Previously
+/// published endpoints may be borrowed during transient arithmetic.
+/// An ordinary x − 1 keeps a private result even when x is permanent.
+/// Check independent fractions and both operand orders.
+#[test]
+fn published_unit_shifts_preserve_private_sources() {
+    let one = Rational::one();
+    for n in (-64_i64..=-2).chain(2..=64) {
+        let pooled = Rational::new(n);
+        let private = Rational::from_bigint(n.into());
+        assert!(pooled.0.is_permanent());
+        assert!(!private.0.is_permanent());
+        let weak = private.0.downgrade();
+        let successor = Rational::new(n + 1);
+        let predecessor = Rational::new(n - 1);
+        let complement = Rational::new(1 - n);
+        let shift = |x: &Rational| [&one + x, x + &one, x - &one, &one - x];
+        let permanent = shift(&pooled);
+        let ordinary = shift(&private);
+        let transient = Rational::with_transient_arithmetic(|| shift(&private));
+        drop(private);
+        assert!(weak.upgrade().is_none());
+        for (i, expected) in [&successor, &successor, &predecessor, &complement]
+            .into_iter()
+            .enumerate()
+        {
+            for group in [&permanent, &ordinary, &transient] {
+                assert_eq!(exact_reference(&group[i]), exact_reference(expected));
+            }
+            if expected.0.is_permanent() && !expected.is_one() && !expected.is_minus_one() {
+                assert_eq!(Payload::ptr_eq(&permanent[i].0, &expected.0), i != 2);
+                assert!(Payload::ptr_eq(&transient[i].0, &expected.0));
+                assert!(!Payload::ptr_eq(&ordinary[i].0, &expected.0));
+            }
+        }
+    }
+}
+
+/// Complements preserve sign on either side of one and fall back to
+/// unbounded parts when the denominator or signed word sum is too wide.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn unit_complement_uses_checked_signed_words() {
+    use crate::dispatch_trace::{reset, take_trace, with_recording};
+
+    let one = Rational::one();
+    for (n, d, words) in [
+        (1.into(), 3_u8.into(), 1),
+        (2.into(), 3_u8.into(), 1),
+        (7.into(), 3_u8.into(), 1),
+        ((-7).into(), 3_u8.into(), 1),
+        ((-1).into(), BigUint::one() << 129_usize, 0),
+        (-BigInt::from(u128::MAX), 2_u8.into(), 0),
+    ] {
+        let value = Rational::from_bigint_fraction(n, d).unwrap();
+        let expected = exact_reference(&one) - exact_reference(&value);
+        for transient in [false, true] {
+            reset();
+            let result = with_recording(|| {
+                if transient {
+                    Rational::with_transient_arithmetic(|| &one - &value)
+                } else {
+                    &one - &value
+                }
+            });
+            let trace = take_trace();
+            assert_eq!(
+                trace.path_count("rational", "unit-shift", "word-complement"),
+                words
+            );
+            assert_eq!(trace.operation_count("rational", "neg"), 0);
+            assert_eq!(trace.rational.temporary_rationals, 1);
+            assert_eq!(exact_reference(&result), expected);
+        }
+    }
+
+    let four = Rational::new(4);
+    let three = Rational::new(3);
+    reset();
+    let result = with_recording(|| {
+        let predecessor = Rational::with_transient_arithmetic(|| &four - &one);
+        [predecessor, &one + &three, &three + &one, &one - &four]
+    });
+    let trace = take_trace();
+    assert_eq!(
+        trace.path_count("rational", "unit-shift", "published-integer"),
+        3
+    );
+    assert_eq!(
+        trace.path_count("rational", "unit-shift", "word-complement"),
+        1
+    );
+    assert_eq!(trace.operation_count("rational", "unit-shift"), 4);
+    assert_eq!(trace.rational.temporary_rationals, 4);
+    assert_eq!(result, [3, 4, 4, -3].map(Rational::new));
+}

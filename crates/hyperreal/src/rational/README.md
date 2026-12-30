@@ -45,6 +45,17 @@ negative misses, negation can borrow a published opposite or initialize its
 inline slot. For example, negating a shared 7/11 needs no heap storage even
 when −7/11 has never been used.
 
+For a pooled integer x of magnitude at least two, x + 1 can borrow an
+already published integer. Ordinary x − 1 keeps an independent nonunit
+result so later arithmetic does not add cache links to a permanent
+integer. In transient arithmetic both shifts can borrow a published
+result even from a private source.
+
+For 1 − x with a pooled or fractional operand, the checked word
+calculation forms the signed result directly when it fits. This lets
+Bernstein conversion compute 1 − 4 and degree elevation compute 1 − 1/3
+without first allocating 3 or −2/3.
+
 Other pooled fractions use boxed payloads. If a constructor cannot publish
 a box it can still try private storage. Negating a shared 31/29 with a cold
 opposite also needs private storage. Transient arithmetic reads published
