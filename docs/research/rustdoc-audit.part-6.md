@@ -8945,3 +8945,87 @@ Local evidence branch `rustdoc-tangent-storage-20261230` at
 `a85508f66bbe82b5cf0e03bcc4cfd2c65f19c128` retains
 `docs/evidence/2026-12-30-tangent-storage` (130 files, 620,072 bytes,
 digest `13c6bb1b98cc09290b12b3772bf0c153368da771a37602f4b1991e5b943e7493`).
+
+## Chord endpoints and affine forms (30 December 2026)
+
+Hypercurve owns exact endpoint transport and reconstruction (P6,
+P8–P9, P17–P20, P30, P35–P37). At `479ed998b` translation could
+succeed after a refusal constructing the source power basis. A second
+lookup silently retried the same work. Two other tests missed the
+intended reservations on represented and selected coordinates. Two
+more failures during the audit exposed unchecked point creation for
+constant forms and level lines.
+
+- Retained rational rows are borrowed together. Distinct projected
+  denominators decline the shared chart. Failure to build a deferred
+  basis travels through the fallible accessor. Chord transport reads
+  the chart once, checks copies and arithmetic rows, and retains
+  the selected parameter and denominator. Diagonal coordinate
+  transformations also check the represented root copy.
+- At the positive root of `2t² = 1`, `(3t²,3)/(1+t²)` gives `(1,2)`.
+  Translation by `(2,−3)`, scaling by −2 about `(1,−1)` and the map
+  `(x+2y+3,−x+y−1)` give `(3,−1)`, `(1,−7)` and `(8,0)`. Check all
+  seven slots in each row, including trailing zeros, then rebuild
+  the point from its definition. Refuse the 7, 9 and 13 matching
+  reservations individually, cancel during the third copy and retry
+  under each policy. Also refuse each of the three cold source rows
+  for `(2t,t²)`. Translation still gives `(2+√2,−5/2)` on retry.
+- Refusing the second represented point leaves the source chord
+  usable. For a selected displacement `(1−2t,2+2t)`, the exact
+  comparisons against `x = 1` and `y = 2` give less and greater.
+  Both comparisons and the constant image `(7,0)` stop if the
+  required represented pair is unavailable.
+- Separate parent and revised probes on Linux x86-64 agreed on
+  cumulative allocation requests and bytes per warm map in both
+  policies (9 and 2,832, 11 and 3,504, 15 and 4,848 respectively).
+  All three traces gave two exact rational comparisons and no
+  approximation events. The tests pin those counts and 14, 30
+  and 42 exact rational products. This measures only these cases.
+
+Reviewed all 1,423 lines of the first four files below. For the last
+four, verified the parent bytes against prior whole-file records and
+reviewed each changed line and its context. The other nine changed
+Rust files have partial review only.
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/algebraic_chord/endpoint_tests.rs` `1658d0f1d5800e5419edb8134d912f35905d2dd3888e8b79fcb8ad9394144ab8`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/algebraic_chord/endpoint_transform.rs` `f71504eb77fc4310517aeab7f91439a87271ac5e23880cfa5fb7ef5c9fb6549c`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/affine_form.rs` `130515bd01e19f2135fee02efe1a18f27b86fce24de53041fc6997df9bf7df1f`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/normal_replay.rs` `fb26ff7e5240c4e748af77c4ba9ce7920b134f3893b7732e37aba7b038511264`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_evaluation.rs` `89ea63455378320910d0e9fd6de352185a9ac9ab86f843a0d73d1688e867be48`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_point/definition.rs` `6135070ace5da99ac473f41e0fd52235e1a506ffca8ae65d9e2620424bca9b6d`
+- Whole-file SHA-256 `crates/hypercurve/src/endpoint_image_tests.rs` `810ddf4189c8af48912588c7a84ee1a7e3ad96b06f7dc4250e0d3026712ad333`
+- Whole-file SHA-256 `crates/hypercurve/src/selected_query_scalar.rs` `6f3f36311bc90090b6c0a6d4adde7ba7b5efb6a906c3559493f6811ccce80377`
+
+### Checks and limits
+
+Default and all-feature public and private Hypercurve documentation
+passed with warnings denied. Library inventories checked 3,317 and
+3,451 fields. The all-feature test inventory checked 3,812
+registrations and 3,474 fields. Derived pages, public exports,
+private helpers and links passed. Removing either test source path
+or any of the four module descriptions in memory failed as expected.
+Of 105,196 parsed declarations, 103,347 had literal prose, 1,846 led
+to inner module documentation and three included READMEs. All 1,284
+block locals and 115 integration digests passed.
+
+Linux passed 147 selected unit tests in each of the default, traced
+SVG and all-feature builds, plus 202 tests across 16 integration targets. Node's
+experimental WASI runner passed 21 focused tests. Selections overlap.
+Formatting and traced SVG Clippy for the library and tests passed.
+Full workflows were waived. The
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md) still
+matches the archived cases and controls including R7. No new
+upstream finding or rerun.
+
+The optional strict line certificate still discards a basis error.
+The affine recipe simplifier can retain the current expression when
+a pullback fails. Review these paths and the fallback from recursive
+to selected chord projection for lost resource failures. Deferred
+cusp and parallel translations and the weak angular inverse still
+need separate owner checks. This checkpoint establishes neither
+universal fallibility nor full semantic Rustdoc coverage.
+
+Local evidence branch `rustdoc-chord-endpoints-20261230` at
+`ca86b5eb69fb06094f7f01f36ea3efd27ee0c63d` retains
+`docs/evidence/2026-12-30-chord-endpoints` (67 files, 255,632 bytes,
+digest `3939b46c4b1f9b5e6b0ac4776313304a8eed9e8140cad6b3751de8c029e82de8`).

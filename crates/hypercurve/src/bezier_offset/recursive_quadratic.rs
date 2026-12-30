@@ -1073,7 +1073,10 @@ pub(super) fn recursive_projective_point_source_in_field(
             else {
                 return Classification::Decided(None);
             };
-            let Some((x, y, denominator)) = point.retained_coordinate_polynomials() else {
+            let Some((x, y, denominator)) = (match point.retained_coordinate_polynomials() {
+                Ok(rows) => rows,
+                Err(error) => return crate::policy::projection_failure(error),
+            }) else {
                 return Classification::Decided(None);
             };
             let value = |coefficients: &[Real]| {

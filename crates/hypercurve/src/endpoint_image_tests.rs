@@ -424,7 +424,7 @@ fn translated_chord_replays_source_when_coordinate_isolation_declines() {
                     BezierAlgebraicImageStatus::RetainedRationalExpression
                 );
             }
-            let (x, y, denominator) = image.retained_coordinate_polynomials().unwrap();
+            let (x, y, denominator) = image.retained_coordinate_polynomials().unwrap().unwrap();
             assert_eq!(&x[..2], &[offset.clone(), r!(1)]);
             assert!(
                 x[2..]

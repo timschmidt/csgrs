@@ -1200,10 +1200,16 @@ impl RationalBezierAlgebraicPointImage2 {
         let Some(y) = decided!(y.affine_image(y_scale, y_offset)) else {
             return Classification::Decided(None);
         };
-        Self::from_coordinates(self.data.parameter.clone(), x, y)
-            .map_or_else(crate::policy::projection_failure, |image| {
-                Classification::Decided(Some(image))
-            })
+        Self::from_coordinates(
+            decided!(crate::storage::coefficient_storage(
+                hypersolve::copy_represented_root(&self.data.parameter)
+            )),
+            x,
+            y,
+        )
+        .map_or_else(crate::policy::projection_failure, |image| {
+            Classification::Decided(Some(image))
+        })
     }
 
     /// Prove equality on identical curve selections or inequality on disjoint selections of a curve
@@ -1311,19 +1317,21 @@ impl RationalBezierAlgebraicPointImage2 {
     /// Returns the exact x numerator, y numerator, and shared denominator for
     /// this selected-parameter rational expression.
     ///
-    /// Successfully transformed coordinate images already retain these power
-    /// basis coefficients individually. Reusing them here avoids duplicating
-    /// three polynomial vectors merely to preserve the cheaper same-field
-    /// equality path.
-    pub fn retained_coordinate_polynomials(&self) -> Option<(&[Real], &[Real], &[Real])> {
-        match &self.data.definition {
+    /// Borrow projected coordinates only when both use the same denominator.
+    /// Different denominators give `None`. A deferred curve computes its
+    /// homogeneous power basis on demand. Failure to reserve or finish any
+    /// row propagates to the caller and cannot authorize another projection.
+    pub(crate) fn retained_coordinate_polynomials(
+        &self,
+    ) -> CurveResult<Option<(&[Real], &[Real], &[Real])>> {
+        Ok(match &self.data.definition {
             RationalPointDefinition::Expression { expression, .. } => Some((
                 expression.x_numerator.as_slice(),
                 expression.y_numerator.as_slice(),
                 expression.denominator.as_slice(),
             )),
             RationalPointDefinition::Parametric(source) => {
-                let power_basis = source.curve.homogeneous_power_basis().ok()?;
+                let power_basis = source.curve.homogeneous_power_basis()?;
                 Some((
                     power_basis.x_numerator.as_slice(),
                     power_basis.y_numerator.as_slice(),
@@ -1337,7 +1345,7 @@ impl RationalBezierAlgebraicPointImage2 {
                     x.denominator_coefficients(),
                 ))
             }
-        }
+        })
     }
 
     /// Materializes one exact linear projection while the Cartesian
@@ -1417,9 +1425,11 @@ impl RationalBezierAlgebraicPointImage2 {
     /// selected affine image lies on the corresponding line.  This is a
     /// deliberately sufficient structural certificate: every residual and
     /// every nondegeneracy decision is made under [`CurveContext::STRICT`], so
-    /// an approximate terminal can never create geometry.
+    /// an approximate terminal can never create geometry. This optional
+    /// certificate cannot distinguish an unavailable coefficient workspace
+    /// from an absent proof. Absence never proves nonincidence.
     pub(crate) fn strict_retained_affine_line_coefficients(&self) -> Option<[Real; 3]> {
-        let (x, y, weight) = self.retained_coordinate_polynomials()?;
+        let (x, y, weight) = self.retained_coordinate_polynomials().ok()??;
         let coefficient_count = x.len().max(y.len()).max(weight.len());
         if coefficient_count < 2 {
             return None;
@@ -1503,8 +1513,8 @@ impl RationalBezierAlgebraicPointImage2 {
             Some((first_x, first_y, first_denominator)),
             Some((second_x, second_y, second_denominator)),
         ) = (
-            self.retained_coordinate_polynomials(),
-            other.retained_coordinate_polynomials(),
+            self.retained_coordinate_polynomials()?,
+            other.retained_coordinate_polynomials()?,
         )
         else {
             return Ok(None);
@@ -1572,7 +1582,7 @@ impl RationalBezierAlgebraicPointImage2 {
 
             if let (Some(parameter), Some((x_numerator, y_numerator, denominator))) = (
                 self.retained_parameter(),
-                self.retained_coordinate_polynomials(),
+                self.retained_coordinate_polynomials()?,
             ) {
                 let parameter = BezierParameter2::Algebraic(parameter.clone());
                 let denominator_sign =
@@ -1638,7 +1648,7 @@ impl RationalBezierAlgebraicPointImage2 {
         classify_result_with_work(|| {
             if let (Some(parameter), Some((x_numerator, y_numerator, denominator))) = (
                 self.retained_parameter(),
-                self.retained_coordinate_polynomials(),
+                self.retained_coordinate_polynomials()?,
             ) && let Some(parameter) = decided!(
                 optional_specialization(parameter.represented_exact_point_with_policy(policy)?),
                 Ok
@@ -1669,7 +1679,7 @@ impl RationalBezierAlgebraicPointImage2 {
         if let Some(point) = decided!(self.scalar_point_witness(policy)?, Ok) {
             return Ok(Classification::Decided(Some(point)));
         }
-        let Some((x, y, denominator)) = self.retained_coordinate_polynomials() else {
+        let Some((x, y, denominator)) = self.retained_coordinate_polynomials()? else {
             return Ok(Classification::Decided(None));
         };
         let root = self.parameter();
@@ -1724,7 +1734,7 @@ impl RationalBezierAlgebraicPointImage2 {
         classify_result_with_work(|| {
             if let (Some(parameter), Some((x_numerator, y_numerator, denominator))) = (
                 self.retained_parameter(),
-                self.retained_coordinate_polynomials(),
+                self.retained_coordinate_polynomials()?,
             ) {
                 let numerator = if use_x { x_numerator } else { y_numerator };
                 if let Some(coordinate) =
@@ -1771,7 +1781,8 @@ impl RationalBezierAlgebraicPointImage2 {
         // one selected field. Predicates do not require independently isolated
         // coordinate images; materialization remains an optional consumer.
         let image = self;
-        let Some((x_numerator, y_numerator, denominator)) = image.retained_coordinate_polynomials()
+        let Some((x_numerator, y_numerator, denominator)) =
+            image.retained_coordinate_polynomials()?
         else {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
@@ -2157,10 +2168,10 @@ impl PartialEq for RationalBezierAlgebraicTangentImage2 {
     }
 }
 
-/// Transform a derivative numerator in ascending power order without
+/// Transform a polynomial row in ascending power order without
 /// trimming zeros. Reserve all slots before scalar work and poll again
 /// before publishing the complete row. Scalars own their internal storage.
-pub(crate) fn map_derivative_row(
+pub(crate) fn map_coefficients(
     coefficients: &[Real],
     transform: impl FnMut(&Real) -> Real,
 ) -> Classification<Vec<Real>> {
@@ -2195,7 +2206,7 @@ impl RationalBezierAlgebraicTangentImage2 {
                 )
             };
             let (x, y, denominator) = self.coordinate_polynomials();
-            let scaled = |row: &[Real]| map_derivative_row(row, |value| value * scale);
+            let scaled = |row: &[Real]| map_coefficients(row, |value| value * scale);
             match parameter {
                 BezierParameter2::Algebraic(parameter) => rational_point_image_from_power_basis(
                     &parameter,
@@ -2453,8 +2464,8 @@ impl RationalBezierAlgebraicTangentImage2 {
         ));
         let reversed = RetainedRationalTangentExpression {
             parameter: expression.parameter.clone(),
-            dx_numerator: decided!(map_derivative_row(&expression.dx_numerator, |value| -value)),
-            dy_numerator: decided!(map_derivative_row(&expression.dy_numerator, |value| -value)),
+            dx_numerator: decided!(map_coefficients(&expression.dx_numerator, |value| -value)),
+            dy_numerator: decided!(map_coefficients(&expression.dy_numerator, |value| -value)),
             denominator: decided!(crate::storage::copy(&expression.denominator)),
         };
         match Self::from_definition(root, RationalTangentDefinition::Expression(reversed)) {

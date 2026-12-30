@@ -11520,7 +11520,9 @@ fn algebraic_chord_source_incidence_deflates_only_the_retained_contact() {
 fn rational_image_coordinates(
     image: &RationalBezierAlgebraicPointImage2,
 ) -> [(&[Real], &[Real]); 2] {
-    if let Some((x_numerator, y_numerator, denominator)) = image.retained_coordinate_polynomials() {
+    if let Some((x_numerator, y_numerator, denominator)) =
+        image.retained_coordinate_polynomials().unwrap()
+    {
         return [(x_numerator, denominator), (y_numerator, denominator)];
     }
     let x = image.x().expect("represented x image");

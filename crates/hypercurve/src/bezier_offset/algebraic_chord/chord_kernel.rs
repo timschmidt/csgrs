@@ -1687,7 +1687,7 @@ impl BezierAlgebraicChord2 {
         };
         let (Some(parameter), Some((point_x, point_y, point_weight))) = (
             point.retained_parameter(),
-            point.retained_coordinate_polynomials(),
+            point.retained_coordinate_polynomials()?,
         ) else {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
@@ -1910,7 +1910,7 @@ impl BezierAlgebraicChord2 {
         let (start_x, start_y, start_weight) = if let Some(point) = &start_predicate {
             point.coordinate_polynomials()
         } else {
-            let Some(coordinates) = start.retained_coordinate_polynomials() else {
+            let Some(coordinates) = start.retained_coordinate_polynomials()? else {
                 return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
             };
             coordinates
@@ -1918,7 +1918,7 @@ impl BezierAlgebraicChord2 {
         let (end_x, end_y, end_weight) = if let Some(point) = &end_predicate {
             point.coordinate_polynomials()
         } else {
-            let Some(coordinates) = end.retained_coordinate_polynomials() else {
+            let Some(coordinates) = end.retained_coordinate_polynomials()? else {
                 return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
             };
             coordinates

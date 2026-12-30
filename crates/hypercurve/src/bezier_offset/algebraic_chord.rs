@@ -5,6 +5,9 @@ use crate::bezier::BezierParallelLineTangentContact2;
 use crate::storage;
 
 mod chord_kernel;
+#[cfg(test)]
+mod endpoint_tests;
+mod endpoint_transform;
 mod parallel_kernel;
 mod point_replay;
 mod points;
@@ -1959,9 +1962,7 @@ impl BezierAlgebraicChord2 {
         };
         if strict_axis_direction.is_some() {
             let [start_x, start_y, start_weight] = match decided!(
-                optional_predicate(algebraic_chord_owned_coordinate_polynomials(
-                    &start, policy
-                )?),
+                optional_predicate(algebraic_chord_owned_coordinate_polynomials(&start)?),
                 Ok
             ) {
                 Some(point) => point,
@@ -2006,14 +2007,10 @@ impl BezierAlgebraicChord2 {
         {
             return support.representative_point_at_transverse_coordinate(&coordinate, policy);
         }
-        let [start_x, start_y, start_weight] = decided!(
-            algebraic_chord_owned_coordinate_polynomials(&start, policy)?,
-            Ok
-        );
-        let [end_x, end_y, end_weight] = decided!(
-            algebraic_chord_owned_coordinate_polynomials(&end, policy)?,
-            Ok
-        );
+        let [start_x, start_y, start_weight] =
+            decided!(algebraic_chord_owned_coordinate_polynomials(&start)?, Ok);
+        let [end_x, end_y, end_weight] =
+            decided!(algebraic_chord_owned_coordinate_polynomials(&end)?, Ok);
         let line_x = polynomial_subtract(
             &polynomial_multiply(&end_x, &start_weight),
             &polynomial_multiply(&start_x, &end_weight),
@@ -3336,306 +3333,6 @@ impl BezierAlgebraicChord2 {
                 policy: policy.retained_object_policy(),
             })?,
         })
-    }
-
-    /// Translates retained endpoint evidence by a represented exact vector.
-    ///
-    /// A one-field algebraic image remains a rational expression in the same
-    /// selected root: `N + delta*D` over its original denominator. Correlated
-    /// chord-pair intersections need a distinct translated-support carrier and
-    /// therefore stay explicit instead of being flattened.
-    pub(crate) fn translated(
-        &self,
-        delta_x: &Real,
-        delta_y: &Real,
-        policy: &CurveContext,
-    ) -> CurveResult<Classification<Self>> {
-        self.validate_policy(policy)?;
-        decided!(self.consume_policy(policy), Ok);
-        let start = decided!(
-            Self::translated_endpoint(&self.data.start, delta_x, delta_y, policy)?,
-            Ok
-        );
-        let end = decided!(
-            Self::translated_endpoint(&self.data.end, delta_x, delta_y, policy)?,
-            Ok
-        );
-        let source = if self.data.source.is_some() {
-            match self
-                .retained_support()
-                .translated(delta_x, delta_y, policy)?
-            {
-                Classification::Decided(source) => Some(source),
-                Classification::Uncertain(reason) => {
-                    return Ok(Classification::Uncertain(reason));
-                }
-            }
-        } else {
-            None
-        };
-        Ok(crate::policy::decided_after_work(Self {
-            data: storage::share(BezierAlgebraicChordData2 {
-                start,
-                end,
-                parameter_axis: self.data.parameter_axis,
-                certified_axis_aligned: self.data.certified_axis_aligned,
-                certified_tangent: self.data.certified_tangent.clone(),
-                certified_circle_transverse_endpoints: 0,
-                parallel_tangent_contacts: None,
-                source,
-                reversed: self.data.reversed,
-                policy: policy.retained_object_policy(),
-            })?,
-        }))
-    }
-
-    /// Translate a validated endpoint without rounding its selected coordinates.
-    /// Keep algebraic numerators over the original denominator, transport joint
-    /// and procedural sources, or retain a similarity for a deferred evaluation.
-    /// A refused selection or unresolved coordinate projection stops transport.
-    pub(crate) fn translated_endpoint(
-        endpoint: &CurvePoint2,
-        delta_x: &Real,
-        delta_y: &Real,
-        policy: &CurveContext,
-    ) -> CurveResult<Classification<CurvePoint2>> {
-        decided!(crate::policy::decided_after_work(()), Ok);
-        decided!(endpoint.validate_image(policy)?, Ok);
-        match endpoint {
-            CurvePoint2(
-                CurvePointData2::Endpoint(_)
-                | CurvePointData2::Polynomial(_)
-                | CurvePointData2::RationalImage(_),
-            ) => {
-                let transform = Similarity2::try_from_real_affine(
-                    Real::one(),
-                    Real::zero(),
-                    Real::zero(),
-                    Real::one(),
-                    delta_x.clone(),
-                    delta_y.clone(),
-                )?;
-                Ok(Classification::Decided(CurvePoint2::from(
-                    BezierSimilarityPoint2::new(endpoint.clone(), transform, policy)?,
-                )))
-            }
-            CurvePoint2(CurvePointData2::Exact(point)) => Ok(Classification::Decided(
-                CurvePoint2::from(point.translated(delta_x.clone(), delta_y.clone())),
-            )),
-            CurvePoint2(CurvePointData2::Algebraic(point)) => {
-                let parameter = decided!(algebraic_chord_image_parameter(point, policy)?, Ok);
-                let [x, y, denominator] = decided!(
-                    algebraic_chord_owned_coordinate_polynomials(point, policy)?,
-                    Ok
-                );
-                let translated = RationalBezierAlgebraicPointImage2::from_retained_expression(
-                    parameter.clone(),
-                    parameter_representation(&parameter, policy)?,
-                    polynomial_add(&x, &polynomial_scale(&denominator, delta_x)),
-                    polynomial_add(&y, &polynomial_scale(&denominator, delta_y)),
-                    denominator,
-                    "retained an exact translated algebraic chord endpoint",
-                )?;
-                Ok(Classification::Decided(CurvePoint2::from(translated)))
-            }
-            CurvePoint2(CurvePointData2::AlgebraicChordPair(point)) => Ok(point
-                .translated(delta_x, delta_y, policy)?
-                .map(CurvePoint2::from)),
-            CurvePoint2(CurvePointData2::AlgebraicCuspChord(point)) => Ok(Classification::Decided(
-                CurvePoint2::from(point.translated(delta_x, delta_y)),
-            )),
-            CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(point)) => Ok(
-                Classification::Decided(CurvePoint2::from(point.translated(delta_x, delta_y))),
-            ),
-            CurvePoint2(CurvePointData2::AlgebraicChordParallel(point)) => {
-                Ok(Classification::Decided(CurvePoint2::from(
-                    point.translated(delta_x, delta_y, policy)?,
-                )))
-            }
-            CurvePoint2(CurvePointData2::AnalyticParallel(point)) => Ok(Classification::Decided(
-                CurvePoint2::from(point.translated(delta_x, delta_y, policy)?),
-            )),
-            CurvePoint2(CurvePointData2::Similarity(point)) => Ok(Classification::Decided(
-                CurvePoint2::from(point.translated(delta_x, delta_y, policy)?),
-            )),
-        }
-    }
-
-    /// Map a validated point to origin + scale × (point − origin).
-    /// Direct and single-root polynomial coordinates admit zero scale.
-    /// Deferred constructions use a similarity, which rejects a singular map.
-    pub(crate) fn scaled_about_point_endpoint(
-        endpoint: &CurvePoint2,
-        origin: &Point2,
-        scale: &Real,
-        policy: &CurveContext,
-    ) -> CurveResult<Classification<CurvePoint2>> {
-        decided!(crate::policy::decided_after_work(()), Ok);
-        decided!(endpoint.validate_image(policy)?, Ok);
-        match endpoint {
-            CurvePoint2(CurvePointData2::Exact(point)) => {
-                let radial = point.delta_from(origin);
-                Ok(Classification::Decided(CurvePoint2::from(
-                    origin.translated(&radial.0 * scale, &radial.1 * scale),
-                )))
-            }
-            CurvePoint2(CurvePointData2::Algebraic(point)) => {
-                let parameter = decided!(algebraic_chord_image_parameter(point, policy)?, Ok);
-                let [x, y, denominator] = decided!(
-                    algebraic_chord_owned_coordinate_polynomials(point, policy)?,
-                    Ok
-                );
-                let complement = Real::one() - scale;
-                let scale_coordinate = |coordinate: Vec<Real>, origin: &Real| {
-                    polynomial_add(
-                        &polynomial_scale(&coordinate, scale),
-                        &polynomial_scale(&denominator, &(origin * &complement)),
-                    )
-                };
-                Ok(Classification::Decided(CurvePoint2::from(
-                    RationalBezierAlgebraicPointImage2::from_retained_expression(
-                        parameter.clone(),
-                        parameter_representation(&parameter, policy)?,
-                        scale_coordinate(x, origin.x()),
-                        scale_coordinate(y, origin.y()),
-                        denominator,
-                        "retained an exact radial image of an algebraic endpoint",
-                    )?,
-                )))
-            }
-            endpoint @ (CurvePoint2(CurvePointData2::AlgebraicChordPair(_))
-            | CurvePoint2(CurvePointData2::AlgebraicCuspChord(_))
-            | CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(_))
-            | CurvePoint2(CurvePointData2::AlgebraicChordParallel(_))
-            | CurvePoint2(CurvePointData2::AnalyticParallel(_))
-            | CurvePoint2(
-                CurvePointData2::Similarity(_)
-                | CurvePointData2::Endpoint(_)
-                | CurvePointData2::Polynomial(_)
-                | CurvePointData2::RationalImage(_),
-            )) => {
-                let complement = Real::one() - scale;
-                let transform = Similarity2::try_from_real_affine(
-                    scale.clone(),
-                    Real::zero(),
-                    Real::zero(),
-                    scale.clone(),
-                    origin.x() * &complement,
-                    origin.y() * complement,
-                )?;
-                Ok(Classification::Decided(CurvePoint2::from(
-                    BezierSimilarityPoint2::new(endpoint.clone(), transform, policy)?,
-                )))
-            }
-        }
-    }
-
-    /// Apply the affine map to the endpoint's defining data. A projected Bézier
-    /// point can keep separate roots for a diagonal map, or keep both rational
-    /// numerators over the same selected parameter and denominator. A chord-pair
-    /// point transports its joint construction. Other retained families here need
-    /// a similarity, with a cache also required for a chord-parallel point.
-    /// An exhausted projection returns the resource failure before rebuilding the map.
-    pub(super) fn affine_transformed_endpoint<'a>(
-        endpoint: &CurvePoint2,
-        m00: &Real,
-        m01: &Real,
-        m10: &Real,
-        m11: &Real,
-        tx: &Real,
-        ty: &Real,
-        similarity: Option<&'a Similarity2>,
-        similarity_cache: Option<&mut BezierAlgebraicCuspSemicircleSimilarityCache2<'a>>,
-        policy: &CurveContext,
-    ) -> CurveResult<Classification<CurvePoint2>> {
-        decided!(crate::policy::decided_after_work(()), Ok);
-        decided!(endpoint.validate_image(policy)?, Ok);
-        match endpoint {
-            CurvePoint2(CurvePointData2::Exact(point)) => {
-                Ok(Classification::Decided(CurvePoint2::from(Point2::new(
-                    m00 * point.x() + m01 * point.y() + tx,
-                    m10 * point.x() + m11 * point.y() + ty,
-                ))))
-            }
-            CurvePoint2(CurvePointData2::Algebraic(point)) => {
-                // Try separate projections before rebuilding the joint rational map.
-                let structurally_zero =
-                    |value: &Real| value.zero_status() == hyperreal::ZeroKnowledge::Zero;
-                if structurally_zero(m01)
-                    && structurally_zero(m10)
-                    && let Some(image) = decided!(point.axis_affine_image(m00, tx, m11, ty), Ok)
-                {
-                    return Ok(Classification::Decided(CurvePoint2::from(image)));
-                }
-                if hypersolve::work_budget::exhaustion().is_some() {
-                    return Ok(Classification::Uncertain(
-                        UncertaintyReason::BudgetExhausted,
-                    ));
-                }
-                let parameter = decided!(algebraic_chord_image_parameter(point, policy)?, Ok);
-                let [x, y, denominator] = decided!(
-                    algebraic_chord_owned_coordinate_polynomials(point, policy)?,
-                    Ok
-                );
-                let coordinate = |first: &Real, second: &Real, offset: &Real| {
-                    polynomial_add(
-                        &polynomial_add(
-                            &polynomial_scale(&x, first),
-                            &polynomial_scale(&y, second),
-                        ),
-                        &polynomial_scale(&denominator, offset),
-                    )
-                };
-                Ok(Classification::Decided(CurvePoint2::from(
-                    RationalBezierAlgebraicPointImage2::from_retained_expression(
-                        parameter.clone(),
-                        parameter_representation(&parameter, policy)?,
-                        coordinate(m00, m01, tx),
-                        coordinate(m10, m11, ty),
-                        denominator,
-                        "retained an exact affine-transformed algebraic chord endpoint",
-                    )?,
-                )))
-            }
-            CurvePoint2(CurvePointData2::AlgebraicChordPair(point)) => Ok(point
-                .transform_affine(
-                    m00,
-                    m01,
-                    m10,
-                    m11,
-                    tx,
-                    ty,
-                    similarity,
-                    similarity_cache,
-                    policy,
-                )?
-                .map(CurvePoint2::from)),
-            CurvePoint2(CurvePointData2::AlgebraicChordParallel(point)) => {
-                let (Some(similarity), Some(similarity_cache)) = (similarity, similarity_cache)
-                else {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                };
-                Ok(point
-                    .transform_similarity_cached(similarity, policy, similarity_cache)?
-                    .map(CurvePoint2::from))
-            }
-            endpoint @ (CurvePoint2(CurvePointData2::AlgebraicCuspChord(_))
-            | CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(_))
-            | CurvePoint2(CurvePointData2::AnalyticParallel(_))
-            | CurvePoint2(
-                CurvePointData2::Similarity(_)
-                | CurvePointData2::Endpoint(_)
-                | CurvePointData2::Polynomial(_)
-                | CurvePointData2::RationalImage(_),
-            )) => {
-                let Some(similarity) = similarity else {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                };
-                Ok(Classification::Decided(CurvePoint2::from(
-                    BezierSimilarityPoint2::new(endpoint.clone(), similarity.clone(), policy)?,
-                )))
-            }
-        }
     }
 
     /// Transport a certified cardinal chord direction through the linear part.

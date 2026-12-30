@@ -115,7 +115,7 @@ fn derived_field_replays_cut() {
             Ok(derived
                 .exact_one_field_point_image(&CurveContext::APPROXIMATE_512)?
                 .map(|image| {
-                    let (x, y, w) = image.retained_coordinate_polynomials().unwrap();
+                    let (x, y, w) = image.retained_coordinate_polynomials().unwrap().unwrap();
                     (
                         image.retained_parameter().unwrap().clone(),
                         x.to_vec(),
@@ -434,4 +434,54 @@ fn derived_projection_replays_cut() {
         )),
         Equal
     );
+}
+
+/// The strict contact displaced to C+2N has x < 1 and y > 2.
+/// A refused point on either comparison line cannot decide the order.
+#[test]
+fn affine_level_storage() {
+    let (data, _, point) = normal_cut(false);
+    let source = CurvePoint2::from(BezierAlgebraicCuspChordDerivedPoint2::from_mapped_source(
+        data,
+        Some(point.into()),
+        Real::from(2),
+    ));
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for (a, b, c, order) in [(1, 0, 1, Less), (0, 1, 2, Greater)] {
+            let compare = || {
+                point_affine_form_order_to_real(
+                    &source,
+                    &Real::from(a),
+                    &Real::from(b),
+                    &Real::from(c),
+                    &policy,
+                )
+            };
+            assert_eq!(
+                Point2::refuse_storage(0, compare).unwrap_err(),
+                CurveError::StorageUnavailable
+            );
+            assert_eq!(decided_ok(compare()), order);
+        }
+    }
+}
+
+/// A constant form still needs storage for its represented image (7,0).
+#[test]
+fn affine_constant_storage() {
+    let source = CurvePoint2::from(pt!(1, 2));
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let query = || {
+            point_affine_form_image(
+                &source,
+                &[Real::zero(), Real::zero(), Real::from(7)],
+                &policy,
+            )
+        };
+        assert_eq!(
+            Point2::refuse_storage(0, query).unwrap_err(),
+            CurveError::StorageUnavailable
+        );
+        assert_eq!(decided_ok(query()), CurvePoint2::from(pt!(7, 0)));
+    }
 }

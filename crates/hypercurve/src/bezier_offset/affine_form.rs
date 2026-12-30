@@ -2,7 +2,9 @@
 
 use super::*;
 
-/// Use the same checked source recipe at construction and cold replay.
+/// Simplify an affine recipe at construction and cold replay. Stop at
+/// the current form if a pullback lacks a strict policy, a suitable
+/// zero-distance rational chart, a power basis or a usable weight.
 /// A similarity can be pulled into an affine query without replacing either
 /// selected coordinate or introducing an independent root projection.
 pub(super) fn canonical_affine_form_definition(
@@ -164,7 +166,7 @@ pub(crate) fn point_affine_form_parameter(
             );
         }
         CurvePointData2::Algebraic(point) => {
-            if let Some((x, y, w)) = point.retained_coordinate_polynomials() {
+            if let Some((x, y, w)) = point.retained_coordinate_polynomials()? {
                 let parameter = decided!(point.source_parameter(policy)?, Ok);
                 if let Some(result) = affine(x, y, w, &parameter.into())? {
                     return Ok(result);
@@ -296,7 +298,9 @@ fn recursive_affine_form_parameter(
     }))
 }
 
-/// Compare a*x + b*y with the given scalar using the original source and its image guards.
+/// Compare `a*x + b*y` with the scalar after validating the point.
+/// Correlated chords need a represented point on the level line. Refusal
+/// of that pair propagates before any order is published.
 pub(crate) fn point_affine_form_order_to_real(
     point: &CurvePoint2,
     a: &Real,
@@ -376,12 +380,12 @@ pub(crate) fn point_affine_form_order_to_real(
                 real_sign(a, &strict),
                 Some(RealSign::Positive | RealSign::Negative)
             ) {
-                Point2::new((value / a)?, Real::zero())
+                Point2::try_new((value / a)?, Real::zero())?
             } else if matches!(
                 real_sign(b, &strict),
                 Some(RealSign::Positive | RealSign::Negative)
             ) {
-                Point2::new(Real::zero(), (value / b)?)
+                Point2::try_new(Real::zero(), (value / b)?)?
             } else {
                 return Ok(Classification::Uncertain(UncertaintyReason::Ordering));
             };
@@ -390,7 +394,10 @@ pub(crate) fn point_affine_form_order_to_real(
     }
 }
 
-/// Embed the queried value as the first coordinate of an exact similarity, or as an authored point for an admitted constant form.
+/// Embed the value in the first row of a direct similarity, or return
+/// `(c,0)` for a proved constant form. Validation precedes both paths.
+/// A failed constant pair allocation is a storage error. An undecided
+/// squared norm cannot choose between the two constructions.
 pub(crate) fn point_affine_form_image(
     source: &CurvePoint2,
     [a, b, c]: &[Real; 3],
@@ -400,7 +407,7 @@ pub(crate) fn point_affine_form_image(
     let strict = policy.strict_counterpart();
     match real_sign(&Real::dot2_refs([a, b], [a, b]), &strict) {
         Some(RealSign::Zero) => Ok(Classification::Decided(
-            Point2::new(c.clone(), Real::zero()).into(),
+            Point2::try_new(c.clone(), Real::zero())?.into(),
         )),
         Some(RealSign::Positive) => {
             // Completing one nonzero row to a similarity does not reconstruct

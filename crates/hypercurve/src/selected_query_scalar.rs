@@ -340,7 +340,7 @@ impl SelectedQueryScalar2 {
                 let scale = |coefficients: &[Real]| -> crate::ExactCurveResult<Vec<Real>> {
                     crate::ExactCurveError::decided(
                         crate::CurveOperation2::Evaluation,
-                        crate::bezier_algebraic_image::map_derivative_row(coefficients, |value| {
+                        crate::bezier_algebraic_image::map_coefficients(coefficients, |value| {
                             value * &factor
                         }),
                     )

@@ -315,10 +315,8 @@ impl BezierAlgebraicCuspSemicircle2 {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
         let parameter = decided!(algebraic_chord_image_parameter(center, policy)?, Ok);
-        let [source_x_numerator, source_y_numerator, denominator] = decided!(
-            algebraic_chord_owned_coordinate_polynomials(center, policy)?,
-            Ok
-        );
+        let [source_x_numerator, source_y_numerator, denominator] =
+            decided!(algebraic_chord_owned_coordinate_polynomials(center)?, Ok);
         let normal_x_numerator = polynomial_scale(&denominator, &Real::from(cardinal_normal.0));
         let normal_y_numerator = polynomial_scale(&denominator, &Real::from(cardinal_normal.1));
         Ok(Classification::Decided(Some(Self {
@@ -463,10 +461,8 @@ impl BezierAlgebraicCuspSemicircle2 {
             );
         };
         let parameter = decided!(algebraic_chord_image_parameter(center, policy)?, Ok);
-        let [center_x_numerator, center_y_numerator, center_denominator] = decided!(
-            algebraic_chord_owned_coordinate_polynomials(center, policy)?,
-            Ok
-        );
+        let [center_x_numerator, center_y_numerator, center_denominator] =
+            decided!(algebraic_chord_owned_coordinate_polynomials(center)?, Ok);
         let source_x_numerator = polynomial_scale(&center_x_numerator, &normal_denominator);
         let source_y_numerator = polynomial_scale(&center_y_numerator, &normal_denominator);
         let normal_x_numerator = polynomial_subtract(
@@ -540,10 +536,8 @@ impl BezierAlgebraicCuspSemicircle2 {
             );
         };
         let parameter = decided!(algebraic_chord_image_parameter(center, policy)?, Ok);
-        let [source_x_numerator, source_y_numerator, denominator] = decided!(
-            algebraic_chord_owned_coordinate_polynomials(center, policy)?,
-            Ok
-        );
+        let [source_x_numerator, source_y_numerator, denominator] =
+            decided!(algebraic_chord_owned_coordinate_polynomials(center)?, Ok);
         let normal_x_numerator = polynomial_scale(&denominator, &unit_normal.0);
         let normal_y_numerator = polynomial_scale(&denominator, &unit_normal.1);
         let represented_unit_normal = Arc::new(unit_normal);

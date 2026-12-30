@@ -4613,10 +4613,8 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
                 return Ok(Classification::Uncertain(reason));
             }
         };
-        let [x, y, denominator] = decided!(
-            algebraic_chord_owned_coordinate_polynomials(point, policy)?,
-            Ok
-        );
+        let [x, y, denominator] =
+            decided!(algebraic_chord_owned_coordinate_polynomials(point)?, Ok);
         let Some(center) = decided!(self.semicircle_carrier().exact_center(policy)?, Ok) else {
             return Ok(Classification::Decided(None));
         };

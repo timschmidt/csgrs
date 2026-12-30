@@ -11726,28 +11726,23 @@ fn algebraic_chord_point_coordinate_order_fallback(
     }
 }
 
-/// Copy the two numerators and shared weight from a retained rational
-/// expression or its predicate evaluator. The selected parameter and
-/// original denominator guards remain with the caller.
+/// Copy both numerators and the shared weight without trimming any
+/// slots or changing the selected source. Different projected weights
+/// do not supply this chart. A failed deferred conversion or row copy
+/// stops the operation before a second evaluation can mask the refusal.
 fn algebraic_chord_owned_coordinate_polynomials(
     point: &RationalBezierAlgebraicPointImage2,
-    policy: &CurveContext,
 ) -> CurveResult<Classification<[Vec<Real>; 3]>> {
-    decided!(crate::policy::decided_after_work(()), Ok);
-    if let Some((x, y, weight)) = point.retained_coordinate_polynomials() {
-        return Ok(Classification::Decided([
-            x.to_vec(),
-            y.to_vec(),
-            weight.to_vec(),
-        ]));
-    }
-    let point = decided!(point.predicate_evaluator(policy)?, Ok);
-    let (x, y, weight) = point.coordinate_polynomials();
-    Ok(Classification::Decided([
-        x.to_vec(),
-        y.to_vec(),
-        weight.to_vec(),
-    ]))
+    crate::policy::classify_result_with_work(|| {
+        let Some((x, y, weight)) = point.retained_coordinate_polynomials()? else {
+            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+        };
+        Ok(Classification::Decided([
+            decided!(crate::storage::copy(x), Ok),
+            decided!(crate::storage::copy(y), Ok),
+            decided!(crate::storage::copy(weight), Ok),
+        ]))
+    })
 }
 
 /// One point in a single parameter field for incidence with a second
@@ -11786,10 +11781,8 @@ fn algebraic_axis_point_coordinates(
                     return Ok(Classification::Uncertain(reason));
                 }
             };
-            let [x, y, denominator] = decided!(
-                algebraic_chord_owned_coordinate_polynomials(point, policy)?,
-                Ok
-            );
+            let [x, y, denominator] =
+                decided!(algebraic_chord_owned_coordinate_polynomials(point)?, Ok);
             (parameter, x, y, denominator)
         }
         CurvePoint2(CurvePointData2::AlgebraicChordPair(_))
@@ -12018,7 +12011,10 @@ fn represented_single_field_chord_direction_speed(
         ) => (start, end, Real::from(-1_i8)),
         _ => return None,
     };
-    let (x, y, weight) = algebraic.retained_coordinate_polynomials()?;
+    let (x, y, weight) = match algebraic.retained_coordinate_polynomials() {
+        Ok(coordinates) => coordinates?,
+        Err(error) => return Some(crate::policy::projection_failure(error)),
+    };
     let root = algebraic.parameter();
     // Orient as end - start: `sign * (exact * W - X)`.
     let difference = |coordinate: &[Real], value: &Real| {
@@ -13596,7 +13592,10 @@ fn algebraic_chord_endpoint_bounds_refined_impl(
         return bounds;
     }
     {
-        if let Some((x, y, denominator)) = image.retained_coordinate_polynomials() {
+        if let Some((x, y, denominator)) = match image.retained_coordinate_polynomials() {
+            Ok(coordinates) => coordinates,
+            Err(error) => return crate::policy::projection_failure(error),
+        } {
             let parameter = match image.retained_parameter() {
                 Some(parameter) => BezierParameter2::Algebraic(parameter.clone()),
                 None => match BezierParameter2::from_algebraic_root_representation_unbounded(

@@ -254,6 +254,9 @@ impl CurvePoint2 {
                 )?;
                 let (x, y, w) = point
                     .retained_coordinate_polynomials()
+                    .map_err(|cause| {
+                        ExactCurveError::invalid_unattributed(CurveOperation2::Evaluation, cause)
+                    })?
                     .ok_or_else(blocked)?;
                 let exact = matches!(parameter, BezierParameter2::Exact(_));
                 let copy = |values: &[crate::Real]| {

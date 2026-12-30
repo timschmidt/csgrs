@@ -66529,13 +66529,18 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Tangent storage and evaluation guards](rustdoc-audit.part-6.md#tangent-storage-and-evaluation-guards-30-december-2026)
 
+## Chord endpoints and affine forms (30 December 2026)
+
+[Chord endpoints and affine forms](rustdoc-audit.part-6.md#chord-endpoints-and-affine-forms-30-december-2026)
+
 ## Next work
 
-At this checkpoint 155 Rust files match explicit versions and 3,421
+At this checkpoint 159 Rust files match explicit versions and 3,419
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
-Check the outer angular parameter owner and its weak inverse, chord
-endpoint translations, scalar payloads and remaining vector paths.
+Check the optional strict support proof and affine recipe reduction,
+deferred cusp and parallel translations, the outer angular parameter
+owner with its weak inverse, scalar payloads and remaining vector paths.
 Trace stationary images, vertical events and retracing through other
 rational section consumers. Continue checking earlier batches against
 their source revisions. The [scope report](#reproducible-file-scope)

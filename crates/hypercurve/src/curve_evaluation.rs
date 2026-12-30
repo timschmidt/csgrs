@@ -1121,7 +1121,7 @@ mod tests {
             let source = RationalBezier2::try_from_subcurve(span.native_curve()).unwrap();
             let basis = source.homogeneous_power_basis().unwrap();
             assert_eq!(
-                image.retained_coordinate_polynomials(),
+                image.retained_coordinate_polynomials().unwrap(),
                 Some((
                     basis.x_numerator.as_slice(),
                     basis.y_numerator.as_slice(),
