@@ -1,38 +1,19 @@
 //! Sampled constructors must return failures before geometry reaches consumers.
 #![cfg(feature = "curve")]
 #[path = "support/uncertainty.rs"]
+/// Shared strict-undecided fixture and its proved trigonometric control.
 mod uncertainty;
 
 use csgrs::{GeometryContext, Real, curve, errors::ValidationError, solid};
 use hypercurve::CurveRegion2;
 
-/// Unifies historical infallible and current fallible constructor results for assertions.
-///
-/// An infallible empty carrier remains successful, so it cannot satisfy a
-/// regression assertion requiring an explicit construction failure.
-trait Attempt {
-    /// Preserves the original success or failure without interpreting empty geometry.
-    fn attempt(self) -> Result<CurveRegion2, ValidationError>;
-}
-impl Attempt for CurveRegion2 {
-    /// Wraps even empty infallible geometry as success.
-    fn attempt(self) -> Result<CurveRegion2, ValidationError> {
-        Ok(self)
-    }
-}
-impl Attempt for Result<CurveRegion2, ValidationError> {
-    /// Passes through the fallible result unchanged.
-    fn attempt(self) -> Result<CurveRegion2, ValidationError> {
-        self
-    }
-}
 /// Promotes a finite binary64 fixture value exactly; decimal spelling is not rational decimal input.
 fn r(x: f64) -> Real {
     Real::try_from(x).unwrap()
 }
-/// Requires an explicit invalid-input error, treating infallible empty carriers as success.
-fn invalid(result: impl Attempt) {
-    let error = result.attempt().expect_err("invalid input became geometry");
+/// Requires an explicit invalid-input error, rejecting even a successful empty region.
+fn invalid(result: Result<CurveRegion2, ValidationError>) {
+    let error = result.expect_err("invalid input became geometry");
     assert_eq!(error.kind(), csgrs::errors::ValidationErrorKind::InvalidInput);
 }
 /// Checks the legacy trigonometric zero before returning an independent strict-undecided zero.
@@ -91,24 +72,22 @@ fn supershape_rejects_nonpositive_axes() {
 /// Checks zero `n1` retains a scalar-domain error instead of successful empty geometry.
 fn scalar_domain_failure_does_not_become_empty_geometry() {
     let error = curve::supershape(1, 1, 4, 0, 2, 2, 8)
-        .attempt()
         .expect_err("scalar domain failure became geometry");
     assert!(matches!(error, ValidationError::Scalar(_)));
 }
 #[test]
 /// Checks an unresolved arrow dimension retains its typed predicate failure.
 fn undecided_dimensions_do_not_become_empty_geometry() {
-    let error = curve::arrow(unresolved_zero(), 1, 1, 2)
-        .attempt()
-        .expect_err("undecided input became geometry");
+    let error =
+        curve::arrow(unresolved_zero(), 1, 1, 2).expect_err("undecided input became geometry");
     assert!(matches!(error, ValidationError::PredicateUndecided { .. }));
 }
 #[test]
 /// Checks doubled star counts and incremented teardrop counts report capacity overflow.
 fn checked_count_overflows_do_not_become_empty_geometry() {
     for result in [
-        curve::star(usize::MAX, 2, 1).attempt(),
-        curve::teardrop(1, 2, usize::MAX).attempt(),
+        curve::star(usize::MAX, 2, 1),
+        curve::teardrop(1, 2, usize::MAX),
     ] {
         assert!(matches!(result, Err(ValidationError::CapacityOverflow)));
     }
@@ -153,7 +132,7 @@ fn extruded_teardrop_does_not_certify_a_failed_profile() {
 #[test]
 /// Checks omitting equal-width shoulder duplicates retains exact arrow area 5/2.
 fn equal_arrow_widths_preserve_the_shaft_and_head() {
-    let region = curve::arrow(2, 1, 1, 1).attempt().unwrap();
+    let region = curve::arrow(2, 1, 1, 1).unwrap();
     assert_eq!(
         region.filled_area().unwrap(),
         Some((Real::from(5) / Real::from(2)).unwrap())
@@ -165,8 +144,8 @@ fn equal_arrow_widths_preserve_the_shaft_and_head() {
 /// With `svg-io` and `CSGRS_SAMPLED_PROFILE_ARTIFACTS` set, writes exact segment-start
 /// expression rows to a named JSON file. Those rows supplement semantic witnesses;
 /// serialization equality alone does not prove the intended set.
-fn complete_fixture(label: &str, result: impl Attempt) {
-    let region = result.attempt().unwrap();
+fn complete_fixture(label: &str, result: Result<CurveRegion2, ValidationError>) {
+    let region = result.unwrap();
     assert!(!region.is_empty(), "{label} did not complete");
     let profiles = region.boundary_profiles().unwrap();
     assert_eq!(profiles.len(), 1, "{label}");

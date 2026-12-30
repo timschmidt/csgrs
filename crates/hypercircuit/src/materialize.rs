@@ -4777,19 +4777,40 @@ pub(crate) mod tests {
         )
         .expect("exact signed difference must retain both curve-loop operands");
         assert_eq!(
-            curve::contains_xy(&difference, Real::from(-2), Real::zero()).unwrap(),
-            Some(true)
+            curve::classify_xy(
+                &difference,
+                Real::from(-2),
+                Real::zero(),
+                csgrs::GeometryContext::STRICT
+            )
+            .unwrap()
+            .value,
+            curve::RegionPointLocation::Inside
         );
         assert_eq!(
-            curve::contains_xy(&difference, Real::from(2), Real::zero()).unwrap(),
-            Some(false)
+            curve::classify_xy(
+                &difference,
+                Real::from(2),
+                Real::zero(),
+                csgrs::GeometryContext::STRICT
+            )
+            .unwrap()
+            .value,
+            curve::RegionPointLocation::Outside
         );
 
         let union = exact_compound_composition(&[first.clone(), second.clone()], &[], &decisions)
             .expect("exact signed union must retain both curve-loop operands");
         assert_eq!(
-            curve::contains_xy(&union, Real::from(5), Real::zero()).unwrap(),
-            Some(true)
+            curve::classify_xy(
+                &union,
+                Real::from(5),
+                Real::zero(),
+                csgrs::GeometryContext::STRICT
+            )
+            .unwrap()
+            .value,
+            curve::RegionPointLocation::Inside
         );
 
         let hard_cut = exact_compound_composition(
@@ -4803,8 +4824,15 @@ pub(crate) mod tests {
         .expect("a dominant exact cut must survive overlapping positive operands");
         let half = (Real::one() / Real::from(2_u8)).unwrap();
         assert_eq!(
-            curve::contains_xy(&hard_cut, Real::from(2), half).unwrap(),
-            Some(false)
+            curve::classify_xy(
+                &hard_cut,
+                Real::from(2),
+                half,
+                csgrs::GeometryContext::STRICT
+            )
+            .unwrap()
+            .value,
+            curve::RegionPointLocation::Outside
         );
     }
 
@@ -4859,8 +4887,15 @@ pub(crate) mod tests {
         assert_eq!(profiles.len(), 1);
         assert!(profiles[0].holes().is_empty());
         assert_eq!(
-            curve::contains_xy(&union, Real::from(15), Real::from(4)).unwrap(),
-            Some(true)
+            curve::classify_xy(
+                &union,
+                Real::from(15),
+                Real::from(4),
+                csgrs::GeometryContext::STRICT
+            )
+            .unwrap()
+            .value,
+            curve::RegionPointLocation::Inside
         );
     }
 
@@ -4917,8 +4952,19 @@ pub(crate) mod tests {
                 (7, 0, false),
             ] {
                 assert_eq!(
-                    curve::contains_xy(&aggregate, Real::from(x), Real::from(y)).unwrap(),
-                    Some(inside)
+                    curve::classify_xy(
+                        &aggregate,
+                        Real::from(x),
+                        Real::from(y),
+                        csgrs::GeometryContext::STRICT
+                    )
+                    .unwrap()
+                    .value,
+                    if inside {
+                        curve::RegionPointLocation::Inside
+                    } else {
+                        curve::RegionPointLocation::Outside
+                    }
                 );
             }
             assert!(
@@ -5177,8 +5223,19 @@ pub(crate) mod tests {
             (2, -3, false),
         ] {
             assert_eq!(
-                curve::contains_xy(&mask, Real::from(x), Real::from(y)).unwrap(),
-                Some(inside)
+                curve::classify_xy(
+                    &mask,
+                    Real::from(x),
+                    Real::from(y),
+                    csgrs::GeometryContext::STRICT
+                )
+                .unwrap()
+                .value,
+                if inside {
+                    curve::RegionPointLocation::Inside
+                } else {
+                    curve::RegionPointLocation::Outside
+                }
             );
         }
         assert_eq!(decisions.certainty(), GeometryCertainty::Certified);
@@ -5869,8 +5926,18 @@ pub(crate) mod tests {
                 cut,
             );
             let result = retry.result.unwrap().certified().unwrap().unwrap();
-            assert_eq!(curve::contains_xy(&result, 3, 3).unwrap(), Some(false));
-            assert_eq!(curve::contains_xy(&result, 1, 3).unwrap(), Some(true));
+            assert_eq!(
+                curve::classify_xy(&result, 3, 3, csgrs::GeometryContext::STRICT)
+                    .unwrap()
+                    .value,
+                curve::RegionPointLocation::Outside
+            );
+            assert_eq!(
+                curve::classify_xy(&result, 1, 3, csgrs::GeometryContext::STRICT)
+                    .unwrap()
+                    .value,
+                curve::RegionPointLocation::Inside
+            );
             assert_eq!(result.boundary_paths().unwrap().len(), 2);
             assert_eq!(decisions.certainty(), GeometryCertainty::Certified);
         }
@@ -5914,8 +5981,14 @@ pub(crate) mod tests {
             for (index, sector) in sectors.iter().enumerate() {
                 for (ray, (x, y)) in [(3, 4), (2, 3), (3, 2), (4, 3)].into_iter().enumerate() {
                     assert_eq!(
-                        curve::contains_xy(sector, x, y).unwrap(),
-                        Some(index == ray)
+                        curve::classify_xy(sector, x, y, csgrs::GeometryContext::STRICT)
+                            .unwrap()
+                            .value,
+                        if index == ray {
+                            curve::RegionPointLocation::Inside
+                        } else {
+                            curve::RegionPointLocation::Outside
+                        }
                     );
                 }
                 assembled = decisions

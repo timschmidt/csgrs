@@ -246,18 +246,16 @@ pub use native::truetype_text;
 pub use native::truetype_text_with_context;
 
 // Planar transforms and queries
+/// Completed point classifications, including the region boundary.
+pub use hypercurve::RegionPointLocation;
 /// Enclose native curves and return `None` for a validated empty region.
 ///
 pub use native::bounding_box;
 /// Report bounds and certainty even when an algebraic trim has a loose enclosure.
 ///
 pub use native::bounding_box_with_context;
-/// Distinguish interior and exterior from a proved boundary or a failed decision.
-///
-pub use native::contains_xy;
-/// Retain classification certainty and reserve `None` for a boundary decision.
-///
-pub use native::contains_xy_with_context;
+/// Locate a point on the native region and retain the decision receipt.
+pub use native::classify_xy;
 /// Apply a symbolic planar rotation with the angle supplied in degrees.
 ///
 pub use native::rotated;

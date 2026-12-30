@@ -5998,3 +5998,108 @@ finding or upstream run.
 Local evidence branch `rustdoc-metric-chords-20261229` at
 `52f7ef94971eda2afff07fa3c99bc5bceb1f4cdb` retains `docs/evidence/2026-12-29-metric-chords`
 (207 files, 744,999 bytes, digest `5c11f884ab286e0ebc28e612a5d61afd7949613b9191442ddbdb77e84b11c5cd`).
+
+## Planar point classification (29 December 2026)
+
+**Owner and witnesses.** At `08c1fe42c` the modeling query
+constructed a shared point infallibly. Refusing the 104-byte
+coordinate owner on x86-64 Linux aborted the process with
+status 134. Independently, after denying one algebraic promotion
+in a zero budget, the model reported `ResourceExhausted`.
+The host JavaScript wrapper returned a successful `Uncertain`
+status with reason `BudgetExhausted` under both policies.
+Hypercurve already distinguished these results. The defects
+were in modeling and the binding (P5–P6, P8–P9, P14–P20,
+P30 and P35–P37).
+
+**Migration.** The A02 review correctly observed a one-to-one
+mapping of completed locations. That mapping left two other
+questions open. The short forms discarded the receipt and
+the contextual binding interpreted native blockers separately.
+[Callers now select one policy](../MIGRATIONS.md#classify-planar-points-with-a-receipt-2026-12-29).
+The native query converts X then Y, requests a fallible point
+owner and returns a location with certainty. The binding uses
+that same result. Only undecided predicates become `Uncertain`.
+A boundary retains certainty even though the JavaScript value
+is absent. A mesh surface still produces a decided false.
+
+**Review scope.** Reviewed changed declarations, tests and
+their relevant consumers. No whole-file credit for untouched
+sections of larger modules.
+
+- `src/curve/native.rs` and `src/curve/mod.rs` expose
+  `classify_xy` and the native location enum. Checked direct
+  coordinate conversion, inherited empty topology, error
+  conversion and receipt composition. Checked glyph witnesses
+  in `src/curve/truetype.rs`.
+- In `src/wasm/curve_js.rs`, `src/wasm/context_js.rs` and
+  `src/wasm/mesh_js.rs`, traced completed locations and
+  solid Booleans to the returned status, value and receipt.
+  Traced resource failures to the exception boundary. The
+  zero-budget regression inspects the adapter immediately
+  before exception creation on the host. No allocator or
+  budget injection in Node is claimed.
+- Checked strict material locations in
+  `crates/hypercircuit/src/materialize.rs`,
+  `crates/hypercircuit/tests/materialize.rs` and
+  `crates/hypercircuit/tests/fabrication.rs`, including
+  holes, selected sectors and copper zones.
+- Checked a rational boundary and binary64 points on either
+  side of it, invalid axes, allocation refusal, retry
+  and qualification in `tests/planar_operation_failures.rs`,
+  `tests/storage_failures.rs`, `tests/geometry_context.rs`,
+  `tests/qualified_region_queries.rs`, `tests/receipt_composition.rs`
+  and `tests/wasm_certainty.rs`. Removed the infallible
+  result adapters for planar, sliced and sampled fixtures,
+  including `tests/sampled_profile_failures.rs`.
+- Traced classifications through `tests/curve_metaball_failures.rs`,
+  `tests/curve_metaball_workloads.rs`, `tests/downstream_profiles.rs`,
+  `tests/support/downstream_workloads.rs`, `tests/exact_path_failures.rs`,
+  `tests/gear_airfoil_failures.rs`, `tests/slice_projection_contract.rs`
+  and `tests/text_contracts.rs`. Point witnesses supplement area,
+  topology and composition checks. They cannot prove equality
+  of arbitrary regions.
+- Updated `readme.md`, `bindings/js/WASM.md` and
+  `docs/MIGRATIONS.md`. Reviewed status handling, wrapper
+  ownership and removed names in `tests/wasm/geometry_certainty.cjs`,
+  `tests/wasm/geometry_certainty.ts` and `tests/wasm/io_contracts.cjs`.
+
+**Verification.**
+
+- Passed 334 csgrs all-feature tests, seven doctests, 210
+  Hypercircuit tests and 13 optimized csgrs metaball tests.
+  The optimized run superseded a stopped debug run. It kept
+  the 25-by-25 ring, 24-by-24 renderer and 48-by-48 benchmark
+  fixtures. Generated Node bindings, assertion scripts, 49
+  Node test cases and TypeScript clients passed.
+- Workspace all-feature all-target check and focused Clippy
+  with warnings denied passed. Cargo still reports two
+  unused dependencies during ordinary compilation.
+  `csgrs-wasm-docs` and `doc-image-embed` run under `cfg(doc)`.
+  Formatting and patch checks passed. Full CI was waived.
+- Checked default and all-feature public and private Rustdoc
+  for both libraries and the csgrs WASM feature separately.
+  Across configurations the checks covered 7,721 page visits,
+  7,791 fields, 11,337 derived methods and 592 derived
+  associated types. Inspected the query pages and checked
+  18 test roots through JSON and expansion. All 557 registered
+  tests had documentation.
+- Across 3,564 tracked Rust files the source scanner found
+  literal documentation on 1,285 of 1,285 block-local items
+  and 103,114 of 104,944 parsed declarations. Resolved 1,827
+  inner module docs and three included READMEs. Matched 115
+  integration digests. Passed 14 interval inventory tests and
+  moved four local candidate rows, preserving historical and
+  external records. Semantic review continues.
+
+**Limits.** The allocation witness covers the shared point
+owner. Other scalar and predicate allocations can still fail
+outside that boundary. No general work bound, performance
+comparison or complete operation coverage is claimed.
+Checked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against 40 archived failures and four controls. Neither
+regression belongs to CORE. No new upstream run.
+
+Local evidence branch `rustdoc-native-api-20261229` at
+`0b6d4c801cf8ed980ec38fe36e6d7e5bb313efc1` retains `docs/evidence/2026-12-29-native-api`
+(98 files, 393,804 bytes, digest `4e4c7e6610114c9c128cdfb51dd48825c23f9669ce5d905f6a1a5a51462f76a4`).

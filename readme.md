@@ -313,20 +313,20 @@ Planar operations:
   from Hypercurve, or `boolean_regions` for all four sharing one arrangement;
 - `offset` with an explicit `OffsetCornerStyle2` (`Miter`, `Bevel`, or `Round`);
 - `transformed`, `translated`, `rotated`, and `scaled`;
-- `contains_xy`, `bounding_box`, `try_finite_profiles`, and `try_triangulate`.
+- `classify_xy`, `bounding_box`, `try_finite_profiles`, and `try_triangulate`.
 
 `try_finite_profiles` is an explicit display/interchange projection. It is not a
 replacement for the native curve topology.
 
 The four `curve::transformed`/`translated`/`rotated`/`scaled` functions return
 `Result<CurveRegion2, ValidationError>`; failures are errors, not empty regions.
-Their `try_` aliases and context variants use the same error type,
-retaining native causes in `ValidationError::ExactCurve`. Context variants
-return operation-local certainty. `contains_xy` returns
-`Result<Option<bool>, ValidationError>`: `Some(true)`/`Some(false)` classify
-inside/outside, `Ok(None)` means a proved boundary, and an undecided query is
-an error. Canonical empty regions classify outside and remain composable under
-valid transforms. Invalid transform arguments are checked even for empty input.
+Context variants retain operation-local certainty and native errors.
+
+`curve::classify_xy(&region, x, y, context)` returns a `GeometryOutcome` on
+success. Its `value` is `curve::RegionPointLocation::{Inside, Outside, Boundary}`.
+An undecided predicate is an error. Canonical empty regions classify outside.
+An empty region inherited from an approximate operation can require approximate
+permission even for a point query. Keep the receipt when chaining operations.
 
 A `Matrix4` applied to a planar region must restrict to a nonsingular affine
 map on `z = 0`, keep that plane in `z = 0`, and have constant nonzero homogeneous
@@ -657,7 +657,7 @@ result or import report.
 | Native Real metaball meshing | `solid::metaballs_with_context` |
 | Native Real SDF meshing | `solid::sdf_with_context`, `sdf_expr_with_context` |
 | Curve construction | `curve::polygon_with_context`, `rectangle_with_context`, `square_with_context`, `circle_with_context`, `ellipse_with_context`, `regular_ngon_with_context`, `rounded_rectangle_with_context`, `bezier_path`, `bezier_region`, `bspline_path`, `involute_gear`, `cycloidal_gear`, `involute_rack`, `cycloidal_rack`, `airfoil_naca4` |
-| Curve transforms and queries | `curve::transformed_with_context`, `translated_with_context`, `rotated_with_context`, `scaled_with_context`, `bounding_box_with_context`, `contains_xy_with_context`, `hilbert_paths_with_context`, `hilbert_strings_with_context` |
+| Curve transforms and queries | `curve::transformed_with_context`, `translated_with_context`, `rotated_with_context`, `scaled_with_context`, `bounding_box_with_context`, `classify_xy`, `hilbert_paths_with_context`, `hilbert_strings_with_context` |
 | Mesh imports | `io::obj::from_obj_with_context`, `from_obj_attributed_with_context`, `io::dxf::from_dxf_with_context`, `io::vrml::from_vrml_with_context` |
 | Gerber conversion | `io::gerber::import_gerber_with_context`, `export_gerber_with_options_and_context` |
 

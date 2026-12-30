@@ -4576,43 +4576,37 @@ pub fn scaled_with_context(
     Ok(decisions.finish(region))
 }
 
-/// Classifies an exact XY point. Only a proved boundary returns `Ok(None)`;
-/// undecided classifications and native failures return typed errors.
-/// `Some(true)` denotes material interior and `Some(false)` exterior, including
-/// hole interiors. Converts X then Y and selects strict policy; this is native
-/// region classification, not a sampled-boundary or bounding-box test.
-pub fn contains_xy(
+/// Locates an XY point in the native filled region under the selected policy.
+///
+/// A completed query distinguishes interior, exterior (including holes and
+/// empty regions) and boundary. Its receipt includes any qualification needed
+/// to use the region's topology, even for an empty result. Use
+/// [`GeometryOutcome::and_then`] to retain earlier operations' certainty.
+///
+/// Coordinates convert in X, Y order. Finite floats retain their binary
+/// value, so `0.1_f64` differs from exact one tenth, `(Real::one() /
+/// Real::from(10)).unwrap()`. Nonfinite inputs and refusal of storage for
+/// the point return validation errors. Native failures retain their cause,
+/// including a strict query blocked by approximate topology.
+///
+/// ```
+/// use csgrs::{GeometryCertainty, GeometryContext, curve::{self, RegionPointLocation}};
+/// let square = curve::square(2)?;
+/// let query = curve::classify_xy(&square, 0, 1, GeometryContext::STRICT)?;
+/// assert_eq!(query.value, RegionPointLocation::Boundary);
+/// assert_eq!(query.certainty, GeometryCertainty::Certified);
+/// # Ok::<(), csgrs::errors::ValidationError>(())
+/// ```
+pub fn classify_xy(
     input: &CurveRegion2,
     x: impl IntoReal,
     y: impl IntoReal,
-) -> Result<Option<bool>, ValidationError> {
-    let x = x.into_real()?;
-    let y = y.into_real()?;
-    contains_xy_with_context(input, x, y, GeometryContext::STRICT)
-        .map(GeometryOutcome::into_value)
-}
-
-/// Classifies a point with the selected policy. Boundaries return `None`;
-/// undecided classifications retain their native error and context.
-/// Empty regions retain any inherited topology qualification.
-/// `Some(true)` and `Some(false)` map native inside/outside decisions directly;
-/// `None` is a boundary decision, not missing evidence. Any authorized terminal
-/// consumption remains visible in the outcome's certainty.
-pub fn contains_xy_with_context(
-    input: &CurveRegion2,
-    x: Real,
-    y: Real,
     context: GeometryContext,
-) -> Result<GeometryOutcome<Option<bool>>, ValidationError> {
+) -> Result<GeometryOutcome<RegionPointLocation>, ValidationError> {
+    let point = Point2::try_from([x.into_real()?, y.into_real()?])?;
     let decisions = GeometryDecisions::new(context);
-    let classification =
-        decisions.exact_curve(|| input.classify_point(&Point2::new(x, y).into()))?;
-    let inside = match classification {
-        RegionPointLocation::Inside => Some(true),
-        RegionPointLocation::Outside => Some(false),
-        RegionPointLocation::Boundary => None,
-    };
-    Ok(decisions.finish(inside))
+    let location = decisions.exact_curve(|| input.classify_point(&point.into()))?;
+    Ok(decisions.finish(location))
 }
 
 /// Returns a strict native boundary envelope with exact coordinates in the XY plane.
@@ -5458,13 +5452,12 @@ mod tests {
                 let x = Real::pi()
                     * (Real::from(tooth as u64) + (Real::from(side) / Real::from(4)).unwrap());
                 for (y, expected) in [
-                    (Real::zero(), None),
-                    (-&epsilon, Some(true)),
-                    (epsilon.clone(), Some(false)),
+                    (Real::zero(), RegionPointLocation::Boundary),
+                    (-&epsilon, RegionPointLocation::Inside),
+                    (epsilon.clone(), RegionPointLocation::Outside),
                 ] {
-                    let location =
-                        contains_xy_with_context(&rack, x.clone(), y, GeometryContext::STRICT)
-                            .expect("exact rack pitch contact and displaced membership");
+                    let location = classify_xy(&rack, x.clone(), y, GeometryContext::STRICT)
+                        .expect("exact rack pitch contact and displaced membership");
                     assert_eq!(location.certainty, crate::GeometryCertainty::Certified);
                     assert_eq!(location.value, expected);
                 }
@@ -5671,8 +5664,12 @@ mod tests {
             assert!(!profiles.value.is_empty());
             // (-1,0) is material, (1,0) lies in the removed unit polygon,
             // and (3,0) lies outside the outer radius-two polygon.
-            for (x, expected) in [(-1, true), (1, false), (3, false)] {
-                let location = contains_xy_with_context(
+            for (x, expected) in [
+                (-1, RegionPointLocation::Inside),
+                (1, RegionPointLocation::Outside),
+                (3, RegionPointLocation::Outside),
+            ] {
+                let location = classify_xy(
                     &crescent.value,
                     Real::from(x),
                     Real::zero(),
@@ -5680,7 +5677,7 @@ mod tests {
                 )
                 .expect("certified crescent membership");
                 assert_eq!(location.certainty, crate::GeometryCertainty::Certified);
-                assert_eq!(location.value, Some(expected));
+                assert_eq!(location.value, expected);
             }
         }
         let shapes = [

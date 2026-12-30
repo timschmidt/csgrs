@@ -10,32 +10,6 @@ use hypercurve::{BooleanOp, CurveRegion2};
 use hyperlattice::{Matrix4, Point3};
 use solid::cache::{self, CachePolicy};
 
-/// Adapts historical infallible and current fallible results to the same assertions.
-///
-/// An empty fallback from an infallible API remains successful, so a regression
-/// cannot satisfy an assertion that expects an explicit error.
-trait Attempt<T> {
-    /// Preserves successful geometry and converts only an existing error.
-    fn attempt(self) -> Result<T, ValidationError>;
-}
-impl Attempt<CurveRegion2> for CurveRegion2 {
-    /// Wraps a region, including an empty region, as success.
-    fn attempt(self) -> Result<CurveRegion2, ValidationError> {
-        Ok(self)
-    }
-}
-impl Attempt<solid::SliceResult> for solid::SliceResult {
-    /// Wraps all three section components as success without inspecting them.
-    fn attempt(self) -> Result<solid::SliceResult, ValidationError> {
-        Ok(self)
-    }
-}
-impl<T, E: Into<ValidationError>> Attempt<T> for Result<T, E> {
-    /// Converts the error type while preserving the original success or failure.
-    fn attempt(self) -> Result<T, ValidationError> {
-        self.map_err(Into::into)
-    }
-}
 /// Obtains a mathematically zero expression that remains unresolved by the strict policy.
 ///
 /// The shared helper checks the legacy trigonometric identity before returning
@@ -99,10 +73,17 @@ fn assert_hollow(region: &CurveRegion2) {
         Some(12.into()),
         "a section filled the hole"
     );
-    assert_eq!(curve::contains_xy(region, 2, 2).unwrap(), Some(false));
     assert_eq!(
-        curve::contains_xy(region, half(), half()).unwrap(),
-        Some(true)
+        curve::classify_xy(region, 2, 2, csgrs::GeometryContext::STRICT)
+            .unwrap()
+            .value,
+        curve::RegionPointLocation::Outside
+    );
+    assert_eq!(
+        curve::classify_xy(region, half(), half(), csgrs::GeometryContext::STRICT)
+            .unwrap()
+            .value,
+        curve::RegionPointLocation::Inside
     );
     let mesh = curve::try_extrude(region, 3.into(), GeometryContext::STRICT).unwrap();
     assert_eq!(mesh.certainty, GeometryCertainty::Certified);
@@ -118,22 +99,20 @@ fn assert_hollow(region: &CurveRegion2) {
 #[test]
 /// Requires invalid-index slicing to return invalid input rather than empty success.
 fn malformed_slice_is_an_error_not_empty_geometry() {
-    let error = solid::slice_z(&triangle(Vec::new()), 0)
-        .attempt()
-        .unwrap_err();
+    let error = solid::slice_z(&triangle(Vec::new()), 0).unwrap_err();
     assert_eq!(error.kind(), ValidationErrorKind::InvalidInput);
 }
 #[test]
 /// Requires invalid-index projection to return invalid input rather than empty success.
 fn malformed_projection_is_an_error_not_empty_geometry() {
-    let error = solid::flatten(&triangle(Vec::new())).attempt().unwrap_err();
+    let error = solid::flatten(&triangle(Vec::new())).unwrap_err();
     assert_eq!(error.kind(), ValidationErrorKind::InvalidInput);
 }
 #[test]
 /// Requires an unresolved section height to remain an explicit strict-policy failure.
 fn undecided_slice_is_an_error_not_empty_geometry() {
     let mesh = solid::cube(1).unwrap();
-    let error = solid::slice_z(&mesh, unknown_zero()).attempt().unwrap_err();
+    let error = solid::slice_z(&mesh, unknown_zero()).unwrap_err();
     assert_eq!(error.kind(), ValidationErrorKind::Undecided);
 }
 #[test]
@@ -144,27 +123,27 @@ fn undecided_projection_is_an_error_not_empty_geometry() {
         Point3::new(1.into(), 0.into(), 0.into()),
         Point3::new(0.into(), unknown_zero(), 1.into()),
     ]);
-    let error = solid::flatten(&mesh).attempt().unwrap_err();
+    let error = solid::flatten(&mesh).unwrap_err();
     assert_eq!(error.kind(), ValidationErrorKind::Undecided);
 }
 #[test]
 /// Checks an interior hollow section and its extrusion, with no residual open components.
 fn hollow_interior_slice_keeps_hole_and_composes() {
-    let (region, strings, paths) = solid::slice_z(&hollow_prism(), 1).attempt().unwrap();
+    let (region, strings, paths) = solid::slice_z(&hollow_prism(), 1).unwrap();
     assert_hollow(&region);
     assert!(strings.is_empty() && paths.is_empty());
 }
 #[test]
 /// Checks the bottom coplanar cap retains the hollow section and composes by extrusion.
 fn coplanar_bottom_slice_keeps_hole_and_composes() {
-    let (region, strings, paths) = solid::slice_z(&hollow_prism(), 0).attempt().unwrap();
+    let (region, strings, paths) = solid::slice_z(&hollow_prism(), 0).unwrap();
     assert_hollow(&region);
     assert!(strings.is_empty() && paths.is_empty());
 }
 #[test]
 /// Checks the top coplanar cap retains the hollow section and composes by extrusion.
 fn coplanar_top_slice_keeps_hole_and_composes() {
-    let (region, strings, paths) = solid::slice_z(&hollow_prism(), 2).attempt().unwrap();
+    let (region, strings, paths) = solid::slice_z(&hollow_prism(), 2).unwrap();
     assert_hollow(&region);
     assert!(strings.is_empty() && paths.is_empty());
 }
@@ -178,7 +157,7 @@ fn face_permutation_and_global_reversal_preserve_hollow_set() {
         std::mem::swap(&mut face.v1, &mut face.v2);
     }
     let reversed = TriangleMesh::new(mesh.positions.to_vec(), faces);
-    assert_hollow(&solid::slice_z(&reversed, 1).attempt().unwrap().0);
+    assert_hollow(&solid::slice_z(&reversed, 1).unwrap().0);
 }
 #[test]
 /// Checks nested positive shells retain area 16 and material at their common center.
@@ -190,9 +169,14 @@ fn nested_material_shells_do_not_become_parity_holes() {
     )
     .unwrap();
     let mesh = solid::merge(&[outer, inner]).expect("valid concatenation fixture");
-    let (region, strings, paths) = solid::slice_z(&mesh, 2).attempt().unwrap();
+    let (region, strings, paths) = solid::slice_z(&mesh, 2).unwrap();
     assert_eq!(region.filled_area().unwrap(), Some(16.into()));
-    assert_eq!(curve::contains_xy(&region, 2, 2).unwrap(), Some(true));
+    assert_eq!(
+        curve::classify_xy(&region, 2, 2, csgrs::GeometryContext::STRICT)
+            .unwrap()
+            .value,
+        curve::RegionPointLocation::Inside
+    );
     assert!(strings.is_empty() && paths.is_empty());
 }
 #[test]
@@ -200,9 +184,14 @@ fn nested_material_shells_do_not_become_parity_holes() {
 fn duplicate_material_shells_do_not_cancel() {
     let cube = solid::cube(2).unwrap();
     let mesh = solid::merge(&[cube.clone(), cube]).expect("valid concatenation fixture");
-    let (region, strings, paths) = solid::slice_z(&mesh, 1).attempt().unwrap();
+    let (region, strings, paths) = solid::slice_z(&mesh, 1).unwrap();
     assert_eq!(region.filled_area().unwrap(), Some(4.into()));
-    assert_eq!(curve::contains_xy(&region, 1, 1).unwrap(), Some(true));
+    assert_eq!(
+        curve::classify_xy(&region, 1, 1, csgrs::GeometryContext::STRICT)
+            .unwrap()
+            .value,
+        curve::RegionPointLocation::Inside
+    );
     assert!(strings.is_empty() && paths.is_empty());
 }
 #[test]
@@ -215,10 +204,15 @@ fn disconnected_hollow_components_preserve_both_voids() {
     )
     .unwrap();
     let mesh = solid::merge(&[first, second]).expect("valid concatenation fixture");
-    let (region, strings, paths) = solid::slice_z(&mesh, 1).attempt().unwrap();
+    let (region, strings, paths) = solid::slice_z(&mesh, 1).unwrap();
     assert_eq!(region.filled_area().unwrap(), Some(24.into()));
     for x in [2, 8] {
-        assert_eq!(curve::contains_xy(&region, x, 2).unwrap(), Some(false));
+        assert_eq!(
+            curve::classify_xy(&region, x, 2, csgrs::GeometryContext::STRICT)
+                .unwrap()
+                .value,
+            curve::RegionPointLocation::Outside
+        );
     }
     assert!(strings.is_empty() && paths.is_empty());
 }
@@ -230,7 +224,7 @@ fn canonical_empty_and_outside_slices_remain_consumable() {
     let empty = TriangleMesh::new(Vec::new(), Vec::new());
     let cube = solid::cube(1).unwrap();
     for mesh in [&empty, &cube] {
-        let (region, strings, paths) = solid::slice_z(mesh, 2).attempt().unwrap();
+        let (region, strings, paths) = solid::slice_z(mesh, 2).unwrap();
         assert!(region.is_empty() && strings.is_empty() && paths.is_empty());
         let square = curve::square(1).unwrap();
         assert_eq!(
@@ -249,7 +243,7 @@ fn canonical_empty_and_outside_slices_remain_consumable() {
                 .is_empty()
         );
     }
-    assert!(solid::flatten(&empty).attempt().unwrap().is_empty());
+    assert!(solid::flatten(&empty).unwrap().is_empty());
 }
 #[test]
 /// Checks an open triangle produces one segment with exact unordered endpoints.
@@ -261,7 +255,7 @@ fn open_triangle_intersection_remains_an_open_wire() {
         Point3::new(2.into(), 0.into(), 1.into()),
         Point3::new(0.into(), 2.into(), 1.into()),
     ]);
-    let (region, strings, paths) = solid::slice_z(&mesh, 0).attempt().unwrap();
+    let (region, strings, paths) = solid::slice_z(&mesh, 0).unwrap();
     assert!(region.is_empty() && paths.is_empty());
     assert_eq!(strings.len(), 1);
     assert_eq!(strings[0].segments().len(), 1);
@@ -273,7 +267,7 @@ fn open_triangle_intersection_remains_an_open_wire() {
 #[test]
 /// Checks projection of the hollow prism retains its void and supports extrusion.
 fn projection_of_hollow_prism_keeps_void() {
-    assert_hollow(&solid::flatten(&hollow_prism()).attempt().unwrap());
+    assert_hollow(&solid::flatten(&hollow_prism()).unwrap());
 }
 #[test]
 /// Checks slice reuse and eviction under disabled and one-entry cache policies.
@@ -293,15 +287,15 @@ fn cache_states_and_mutation_preserve_section_meaning() {
         cache::with_policy(policy, || {
             cache::clear();
             for _ in 0..2 {
-                assert_hollow(&solid::slice_z(&mesh, 1).attempt().unwrap().0);
+                assert_hollow(&solid::slice_z(&mesh, 1).unwrap().0);
             }
-            assert!(solid::slice_z(&mesh, 3).attempt().unwrap().0.is_empty());
-            assert_hollow(&solid::slice_z(&mesh, 1).attempt().unwrap().0);
+            assert!(solid::slice_z(&mesh, 3).unwrap().0.is_empty());
+            assert_hollow(&solid::slice_z(&mesh, 1).unwrap().0);
             let mut changed = mesh.clone();
             changed.positions = Vec::new().into();
-            assert!(solid::slice_z(&changed, 1).attempt().is_err());
-            assert!(solid::flatten(&changed).attempt().is_err());
-            assert_hollow(&solid::slice_z(&mesh, 1).attempt().unwrap().0);
+            assert!(solid::slice_z(&changed, 1).is_err());
+            assert!(solid::flatten(&changed).is_err());
+            assert_hollow(&solid::slice_z(&mesh, 1).unwrap().0);
         });
     }
 }
@@ -342,7 +336,7 @@ fn opposite_shells_cancel_interior_and_coplanar_sections() {
     let mesh =
         solid::merge(&[cube.clone(), reversed(&cube)]).expect("valid concatenation fixture");
     for z in [0, 1, 2] {
-        let (region, strings, paths) = solid::slice_z(&mesh, z).attempt().unwrap();
+        let (region, strings, paths) = solid::slice_z(&mesh, z).unwrap();
         assert!(region.is_empty(), "opposite winding at Z={z}");
         assert!(strings.is_empty() && paths.is_empty());
     }
@@ -355,7 +349,7 @@ fn signed_multiplicity_is_preserved_interior_and_coplanar() {
     let mesh = solid::merge(&[cube.clone(), cube.clone(), reversed(&cube)])
         .expect("valid concatenation fixture");
     for z in [0, 1, 2] {
-        let (region, strings, paths) = solid::slice_z(&mesh, z).attempt().unwrap();
+        let (region, strings, paths) = solid::slice_z(&mesh, z).unwrap();
         assert_eq!(region.filled_area().unwrap(), Some(4.into()));
         assert!(strings.is_empty() && paths.is_empty());
     }
@@ -371,7 +365,7 @@ fn shared_on_plane_edges_do_not_change_hole_winding() {
     )
     .unwrap();
     let mesh = solid::merge(&[lower, upper]).expect("valid concatenation fixture");
-    let (region, strings, paths) = solid::slice_z(&mesh, 2).attempt().unwrap();
+    let (region, strings, paths) = solid::slice_z(&mesh, 2).unwrap();
     assert_hollow(&region);
     assert!(strings.is_empty() && paths.is_empty());
 }
@@ -386,10 +380,19 @@ fn vertex_touching_components_retain_both_material_regions() {
     )
     .unwrap();
     let mesh = solid::merge(&[first, second]).expect("valid concatenation fixture");
-    let (region, strings, paths) = solid::slice_z(&mesh, 1).attempt().unwrap();
+    let (region, strings, paths) = solid::slice_z(&mesh, 1).unwrap();
     assert_eq!(region.filled_area().unwrap(), Some(8.into()));
     for (x, y, inside) in [(1, 1, true), (3, 3, true), (1, 3, false), (3, 1, false)] {
-        assert_eq!(curve::contains_xy(&region, x, y).unwrap(), Some(inside));
+        assert_eq!(
+            curve::classify_xy(&region, x, y, csgrs::GeometryContext::STRICT)
+                .unwrap()
+                .value,
+            if inside {
+                curve::RegionPointLocation::Inside
+            } else {
+                curve::RegionPointLocation::Outside
+            }
+        );
     }
     assert!(strings.is_empty() && paths.is_empty());
 }
@@ -429,9 +432,8 @@ fn interleaved_opposite_faces_preserve_winding_after_permutation() {
             faces.rotate_left(1);
             let permuted = TriangleMesh::new(mesh.positions.to_vec(), faces.clone());
             for z in [0, 1, 2] {
-                let (region, strings, paths) = solid::slice_z(&permuted, z)
-                    .attempt()
-                    .unwrap_or_else(|error| {
+                let (region, strings, paths) =
+                    solid::slice_z(&permuted, z).unwrap_or_else(|error| {
                         panic!("copies={copies}, shift={shift}, z={z}: {error:?}")
                     });
                 if copies == 1 {
@@ -452,7 +454,7 @@ fn thread_local_cache_modes_preserve_hollow_sections() {
         std::thread::spawn(move || {
             cache::with_policy(policy, || {
                 let mesh = hollow_prism();
-                assert_hollow(&solid::slice_z(&mesh, 1).attempt().unwrap().0);
+                assert_hollow(&solid::slice_z(&mesh, 1).unwrap().0);
             })
         })
     });
@@ -481,7 +483,7 @@ fn independent_position_rows_preserve_the_same_section() {
         .collect();
     let mesh = TriangleMesh::new(positions, faces);
     for z in [0, 1, 2] {
-        let (region, strings, paths) = solid::slice_z(&mesh, z).attempt().unwrap();
+        let (region, strings, paths) = solid::slice_z(&mesh, z).unwrap();
         assert_hollow(&region);
         assert!(strings.is_empty() && paths.is_empty());
     }
@@ -501,9 +503,8 @@ fn shuffled_coincident_shell_faces_preserve_signed_set() {
             faces.swap(i, (state % (i as u64 + 1)) as usize);
         }
         let mesh = TriangleMesh::new(source.positions.to_vec(), faces.clone());
-        let (region, strings, paths) = solid::slice_z(&mesh, 1)
-            .attempt()
-            .unwrap_or_else(|error| panic!("case={case}: {error:?}"));
+        let (region, strings, paths) =
+            solid::slice_z(&mesh, 1).unwrap_or_else(|error| panic!("case={case}: {error:?}"));
         assert!(region.is_empty() && strings.is_empty() && paths.is_empty());
     }
 }
@@ -548,7 +549,12 @@ fn an_open_branch_retains_the_closed_square_and_the_single_wire() {
                     }));
                 }
                 assert_eq!(region.filled_area().unwrap(), Some(4.into()));
-                assert_eq!(curve::contains_xy(&region, 1, 1).unwrap(), Some(true));
+                assert_eq!(
+                    curve::classify_xy(&region, 1, 1, csgrs::GeometryContext::STRICT)
+                        .unwrap()
+                        .value,
+                    curve::RegionPointLocation::Inside
+                );
                 assert!(paths.is_empty());
                 assert_eq!(wires.len(), 1);
                 assert_eq!(wires[0].segments().len(), 1);

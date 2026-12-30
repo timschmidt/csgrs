@@ -17,6 +17,8 @@ const owned = [];
 /** Register an owned native handle for final cleanup; remove it before consuming it. */
 const keep = (value) => { owned.push(value); return value; };
 try {
+  assert.equal("containsXY" in CurveRegionJs.prototype, false);
+  assert.equal("containsXYWithContext" in CurveRegionJs.prototype, false);
   const empty = keep(new CurveRegionJs());
   const square = keep(CurveRegionJs.square(1));
   const removal = keep(square.difference(square, false));
@@ -24,9 +26,9 @@ try {
   owned.pop();
   const removed = keep(removal.intoRegion());
   for (const source of [empty, removed]) {
-    assert.equal(source.containsXY(1, 0), false);
+    assert.equal(keep(source.classifyXY(1, 0, false)).value, false);
     for (const approximate of [false, true, false]) {
-      const query = keep(source.containsXYWithContext(1, 0, approximate));
+      const query = keep(source.classifyXY(1, 0, approximate));
       assert.equal(query.status, Status.Decided);
       assert.equal(query.value, false);
       assert.equal(query.certainty, Certainty.Certified);
@@ -47,7 +49,7 @@ try {
       [() => source.translate(NaN, 0), "invalid_input"],
       [() => source.rotate(Infinity), "invalid_input"],
       [() => source.scale(1, NaN), "invalid_input"],
-      [() => source.containsXY(NaN, 0), "invalid_input"],
+      [() => source.classifyXY(NaN, 0, false), "invalid_input"],
     ]) {
       assert.throws(operation, (error) => error instanceof Error
         && error.name === "GeometryError" && error.code === code && error.message.length > 0);
@@ -61,7 +63,7 @@ try {
         [() => source.translateWithContext(NaN, 0, approximate), "invalid_input"],
         [() => source.rotateWithContext(Infinity, approximate), "invalid_input"],
         [() => source.scaleWithContext(1, NaN, approximate), "invalid_input"],
-        [() => source.containsXYWithContext(NaN, 0, approximate), "invalid_input"],
+        [() => source.classifyXY(0, Infinity, approximate), "invalid_input"],
       ]) {
         assert.throws(operation, (error) => error instanceof Error
           && error.name === "GeometryError" && error.code === code && error.message.length > 0);
@@ -76,9 +78,9 @@ try {
     const bounds = keep(normalized.boundingBoxWithContext(false));
     const minimum = keep(bounds.min), maximum = keep(bounds.max);
     assert.deepEqual([minimum.x, minimum.y, maximum.x, maximum.y], [1, -1, 3, 2]);
-    assert.equal(normalized.containsXY(2, 0), true);
-    assert.equal(normalized.containsXY(0, 0), false);
-    assert.equal(normalized.containsXY(1, 0), undefined);
+    assert.equal(keep(normalized.classifyXY(2, 0, false)).value, true);
+    assert.equal(keep(normalized.classifyXY(0, 0, false)).value, false);
+    assert.equal(keep(normalized.classifyXY(1, 0, false)).status, Status.Boundary);
     const extrusion = keep(normalized.extrude(2, false));
     assert.equal(extrusion.certainty, Certainty.Certified);
   }
@@ -116,7 +118,7 @@ try {
     [keep(CurveRegionJs.egg(2, 4, 4)), 0, 0],
     [keep(CurveRegionJs.heart(2, 2, 8)), 1, 1],
   ]) {
-    const location = keep(profile.containsXYWithContext(x, y, false));
+    const location = keep(profile.classifyXY(x, y, false));
     assert.equal(location.value, true);
     assert.equal(location.certainty, Certainty.Certified);
     const extrusion = keep(profile.extrude(3, false));
@@ -134,42 +136,42 @@ try {
   // intoRegion consumes the wrapper; unregister it before transferring ownership.
   owned.pop();
   const recoveredRegion = keep(recoveredCurve.intoRegion());
-  assert.equal(recoveredRegion.containsXY(0.5, 0.5), true);
-  assert.equal(recoveredRegion.containsXY(2, 0.5), false);
+  assert.equal(keep(recoveredRegion.classifyXY(0.5, 0.5, false)).value, true);
+  assert.equal(keep(recoveredRegion.classifyXY(2, 0.5, false)).value, false);
   for (const approximate of [false, true]) {
     for (const [x, y, value, status] of [
       [0.5, 0.5, true, Status.Decided],
       [-1, 0.5, false, Status.Decided],
       [0, 0.5, undefined, Status.Boundary],
     ]) {
-      const result = keep(square.containsXYWithContext(x, y, approximate));
+      const result = keep(square.classifyXY(x, y, approximate));
       assert.equal(result.status, status);
       assert.equal(result.value, value);
       assert.equal(result.certainty, Certainty.Certified);
       assert.equal(result.reason, undefined);
       assert.equal(result.approximate512Consumed, false);
     }
-    const result = keep(empty.containsXYWithContext(0, 0, approximate));
+    const result = keep(empty.classifyXY(0, 0, approximate));
     assert.equal(result.status, Status.Decided);
     assert.equal(result.value, false);
     assert.equal(result.certainty, Certainty.Certified);
   }
-  assert.equal(empty.containsXY(0, 0), false);
-  assert.equal(square.containsXY(0, 0.5), undefined);
-  assert.throws(() => square.containsXYWithContext(NaN, 0, false));
+  assert.equal(keep(empty.classifyXY(0, 0, false)).value, false);
+  assert.equal(keep(square.classifyXY(0, 0.5, false)).status, Status.Boundary);
+  assert.throws(() => square.classifyXY(NaN, 0, false));
 
   // Preserve the inverse-rotation boundary witness and independent inside/outside
   // points; the assertions observe the result, not the internal proof dispatch.
   const rotatedSquare = keep(square.rotate(13));
   const restoredSquare = keep(rotatedSquare.rotate(-13));
-  assert.equal(restoredSquare.containsXY(0.5, 0), undefined);
+  assert.equal(keep(restoredSquare.classifyXY(0.5, 0, false)).status, Status.Boundary);
   for (const approximate of [false, true, false]) {
     for (const [x, y, value, status] of [
       [0.5, 0, undefined, Status.Boundary],
       [0.5, 0.5, true, Status.Decided],
       [2, 0.5, false, Status.Decided],
     ]) {
-      const result = keep(restoredSquare.containsXYWithContext(x, y, approximate));
+      const result = keep(restoredSquare.classifyXY(x, y, approximate));
       assert.equal(result.value, value);
       assert.equal(result.status, status);
       assert.equal(result.certainty, Certainty.Certified);
@@ -178,21 +180,19 @@ try {
     }
   }
   // Check the nonzero-coordinate boundary of a whole-degree rotation/inverse.
-  const exactBoundary = keep(restoredSquare.containsXYWithContext(1, 0.5, false));
+  const exactBoundary = keep(restoredSquare.classifyXY(1, 0.5, false));
   assert.equal(exactBoundary.status, Status.Boundary);
   assert.equal(exactBoundary.certainty, Certainty.Certified);
   // Keep the binary64 13.1-degree rotation/inverse boundary witness too.
   // These assertions do not measure field degree, resource use or proof dispatch.
   const turnedSquare = keep(square.rotate(13.1));
-  assert.equal(keep(turnedSquare.rotate(-13.1)).containsXY(1, 0.5), undefined);
+  assert.equal(keep(keep(turnedSquare.rotate(-13.1)).classifyXY(1, 0.5, false)).status, Status.Boundary);
   // For the composite-angle fixture, require strict uncertainty before and after
   // a qualified terminal result. The binary64 sum here preserves the exact sum
   // of these two finite angle values; no toleranced geometric equality is asserted.
   const opaqueSquare = keep(keep(turnedSquare.rotate(0.5)).rotate(-(13.1 + 0.5)));
-  assert.throws(() => opaqueSquare.containsXY(1, 0.5), (error) =>
-    error instanceof Error && error.name === "GeometryError" && error.code === "undecided");
   for (const approximate of [false, true, false]) {
-    const result = keep(opaqueSquare.containsXYWithContext(1, 0.5, approximate));
+    const result = keep(opaqueSquare.classifyXY(1, 0.5, approximate));
     assert.equal(result.value, undefined);
     assert.equal(result.status, approximate ? Status.Boundary : Status.Uncertain);
     assert.equal(result.certainty, approximate ? Certainty.Approximate512Consumed : undefined);

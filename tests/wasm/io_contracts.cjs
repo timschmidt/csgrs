@@ -128,8 +128,8 @@ scoped("nested profile fields survive reimport with a hole", ({ keep }) => {
   ownFields(result.profiles[0], ["material", "holes"]);
   assert.deepEqual(result.profiles, [{ material, holes }]);
   const restored = keep(CurveRegionJs.fromRegionProfiles(result.profiles, false).intoRegion());
-  assert.equal(restored.containsXY(0.5, 0.5), true);
-  assert.equal(restored.containsXY(1.5, 1.5), false);
+  assert.equal(keep(restored.classifyXY(0.5, 0.5, false)).value, true);
+  assert.equal(keep(restored.classifyXY(1.5, 1.5, false)).value, false);
 });
 
 scoped("exported quaternion components remain usable with inherited names", ({ keep }) => {

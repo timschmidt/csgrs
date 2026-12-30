@@ -320,32 +320,17 @@ fn curve_queries_preserve_boundary_and_uncertainty_distinctions() {
     let square = csgrs::curve::square(Real::one()).expect("valid planar fixture");
     let half = (Real::one() / Real::from(2)).unwrap();
     assert!(
-        csgrs::curve::contains_xy_with_context(
-            &square,
-            unresolved_zero(),
-            half.clone(),
-            STRICT
-        )
-        .is_err()
+        csgrs::curve::classify_xy(&square, unresolved_zero(), half.clone(), STRICT).is_err()
     );
-    let boundary = csgrs::curve::contains_xy_with_context(
-        &square,
-        unresolved_zero(),
-        half.clone(),
-        APPROXIMATE,
-    )
-    .unwrap();
-    assert_eq!(boundary.value, None);
+    let boundary =
+        csgrs::curve::classify_xy(&square, unresolved_zero(), half.clone(), APPROXIMATE)
+            .unwrap();
+    assert_eq!(boundary.value, csgrs::curve::RegionPointLocation::Boundary);
     assert_eq!(boundary.certainty, GeometryCertainty::Approximate512Consumed);
     for context in [STRICT, APPROXIMATE] {
-        let inside = csgrs::curve::contains_xy_with_context(
-            &square,
-            half.clone(),
-            half.clone(),
-            context,
-        )
-        .unwrap();
-        assert_eq!(inside.value, Some(true));
+        let inside =
+            csgrs::curve::classify_xy(&square, half.clone(), half.clone(), context).unwrap();
+        assert_eq!(inside.value, csgrs::curve::RegionPointLocation::Inside);
         assert_eq!(inside.certainty, GeometryCertainty::Certified);
     }
 }
@@ -361,12 +346,7 @@ fn explicit_geometry_context_is_independent_of_enclosing_display_preview() {
         hypercurve::CurvePreviewOptions::try_approximate_512(0.01, 0.01).unwrap(),
     ] {
         let strict = preview.evaluate(|| {
-            csgrs::curve::contains_xy_with_context(
-                &square,
-                unresolved_zero(),
-                half.clone(),
-                STRICT,
-            )
+            csgrs::curve::classify_xy(&square, unresolved_zero(), half.clone(), STRICT)
         });
         assert!(
             strict.is_err(),
@@ -374,7 +354,7 @@ fn explicit_geometry_context_is_independent_of_enclosing_display_preview() {
         );
         let approximate = preview
             .evaluate(|| {
-                csgrs::curve::contains_xy_with_context(
+                csgrs::curve::classify_xy(
                     &square,
                     unresolved_zero(),
                     half.clone(),
@@ -382,7 +362,7 @@ fn explicit_geometry_context_is_independent_of_enclosing_display_preview() {
                 )
             })
             .unwrap();
-        assert_eq!(approximate.value, None);
+        assert_eq!(approximate.value, csgrs::curve::RegionPointLocation::Boundary);
         assert_eq!(
             approximate.certainty,
             GeometryCertainty::Approximate512Consumed

@@ -398,13 +398,21 @@ fn independent_rack_area_membership_and_extrusion_compose() {
         let rack = profile(curve::involute_rack(r(1), 2, r(30), r(0), r(0), context).unwrap());
         exact(&rack.filled_area().unwrap().unwrap(), &area);
         for (x, y, expected) in [
-            (r(0), r(0), Some(true)),
-            (Real::pi(), r(0), Some(true)),
-            ((Real::pi() / r(2)).unwrap(), r(0), Some(false)),
-            ((Real::pi() / r(2)).unwrap(), r(-2), Some(true)),
-            (r(0), r(1), None),
+            (r(0), r(0), curve::RegionPointLocation::Inside),
+            (Real::pi(), r(0), curve::RegionPointLocation::Inside),
+            (
+                (Real::pi() / r(2)).unwrap(),
+                r(0),
+                curve::RegionPointLocation::Outside,
+            ),
+            (
+                (Real::pi() / r(2)).unwrap(),
+                r(-2),
+                curve::RegionPointLocation::Inside,
+            ),
+            (r(0), r(1), curve::RegionPointLocation::Boundary),
         ] {
-            let location = curve::contains_xy_with_context(&rack, x, y, context).unwrap();
+            let location = curve::classify_xy(&rack, x, y, context).unwrap();
             assert_eq!(location.certainty, GeometryCertainty::Certified);
             assert_eq!(location.value, expected);
         }
@@ -446,10 +454,20 @@ fn independent_gear_and_airfoil_membership_matches_the_sampled_contract() {
             curve::cycloidal_gear(r(1), 16, r(1), r(0), 4, GeometryContext::STRICT).unwrap(),
         ),
     ] {
-        assert_eq!(curve::contains_xy(&region, r(0), r(0)).unwrap(), Some(true));
+        assert_eq!(
+            curve::classify_xy(&region, r(0), r(0), csgrs::GeometryContext::STRICT)
+                .unwrap()
+                .value,
+            curve::RegionPointLocation::Inside
+        );
         // The addendum radius is 9; no sampled edge extends to radius 10.
         for (x, y) in [(r(10), r(0)), (r(-10), r(0)), (r(0), r(10)), (r(0), r(-10))] {
-            assert_eq!(curve::contains_xy(&region, x, y).unwrap(), Some(false));
+            assert_eq!(
+                curve::classify_xy(&region, x, y, csgrs::GeometryContext::STRICT)
+                    .unwrap()
+                    .value,
+                curve::RegionPointLocation::Outside
+            );
         }
     }
     let airfoil = profile(
@@ -461,14 +479,23 @@ fn independent_gear_and_airfoil_membership_matches_the_sampled_contract() {
         / Real::from(9_223_372_036_854_775_808_u64))
     .unwrap();
     for (x, y, expected) in [
-        (r(0), r(0), None),
-        (q(1, 4), ordinate.clone(), None),
-        (q(1, 4), -ordinate, None),
-        (q(1, 4), r(0), Some(true)),
-        (q(1, 4), q(1, 5), Some(false)),
-        (q(1, 4), q(-1, 5), Some(false)),
+        (r(0), r(0), curve::RegionPointLocation::Boundary),
+        (
+            q(1, 4),
+            ordinate.clone(),
+            curve::RegionPointLocation::Boundary,
+        ),
+        (q(1, 4), -ordinate, curve::RegionPointLocation::Boundary),
+        (q(1, 4), r(0), curve::RegionPointLocation::Inside),
+        (q(1, 4), q(1, 5), curve::RegionPointLocation::Outside),
+        (q(1, 4), q(-1, 5), curve::RegionPointLocation::Outside),
     ] {
-        assert_eq!(curve::contains_xy(&airfoil, x, y).unwrap(), expected);
+        assert_eq!(
+            curve::classify_xy(&airfoil, x, y, csgrs::GeometryContext::STRICT)
+                .unwrap()
+                .value,
+            expected
+        );
     }
 }
 

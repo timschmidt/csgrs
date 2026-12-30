@@ -506,10 +506,20 @@ mod tests {
             Some(true)
         );
         // The exact peak at (50,75) becomes (120,110) after layout and scale.
-        for (height, expected) in [(60, Some(true)), (110, None), (112, Some(false))] {
+        for (height, expected) in [
+            (60, crate::curve::RegionPointLocation::Inside),
+            (110, crate::curve::RegionPointLocation::Boundary),
+            (112, crate::curve::RegionPointLocation::Outside),
+        ] {
             assert_eq!(
-                crate::curve::contains_xy(&region, Real::from(120), Real::from(height))
-                    .unwrap(),
+                crate::curve::classify_xy(
+                    &region,
+                    Real::from(120),
+                    Real::from(height),
+                    crate::GeometryContext::STRICT
+                )
+                .unwrap()
+                .value,
                 expected
             );
         }

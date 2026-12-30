@@ -55,9 +55,19 @@ mod truetype {
     fn area(region: &CurveRegion2) -> Real {
         region.filled_area().unwrap().unwrap()
     }
-    /// Checks strict classification at an integer witness, with `None` meaning boundary.
-    fn inside(region: &CurveRegion2, x: i32, y: i32, expected: Option<bool>) {
-        assert_eq!(curve::contains_xy(region, r(x), r(y)).unwrap(), expected);
+    /// Checks strict classification at an integer witness against the expected filled-region location.
+    fn assert_location(
+        region: &CurveRegion2,
+        x: i32,
+        y: i32,
+        expected: curve::RegionPointLocation,
+    ) {
+        assert_eq!(
+            curve::classify_xy(region, r(x), r(y), csgrs::GeometryContext::STRICT)
+                .unwrap()
+                .value,
+            expected
+        );
     }
 
     /// Blank text/glyphs compose as empty while font, scale, glyph and table failures stay typed.
@@ -132,17 +142,17 @@ mod truetype {
                 curve::truetype_text_with_context("R", &font, unit_size(), context).unwrap();
             assert_eq!(square.certainty, GeometryCertainty::Certified);
             exact(&area(&square.value), &r(10_000));
-            inside(&square.value, 50, 50, Some(true));
-            inside(&square.value, 101, 50, Some(false));
-            inside(&square.value, 0, 50, None);
+            assert_location(&square.value, 50, 50, curve::RegionPointLocation::Inside);
+            assert_location(&square.value, 101, 50, curve::RegionPointLocation::Outside);
+            assert_location(&square.value, 0, 50, curve::RegionPointLocation::Boundary);
             let arch =
                 curve::truetype_text_with_context("Q", &font, unit_size(), context).unwrap();
             assert_eq!(arch.certainty, GeometryCertainty::Certified);
             // x(t)=100t, y(t)=200t(1-t), integral y dx = 10,000/3.
             exact(&area(&arch.value), &q(10_000, 3));
-            inside(&arch.value, 50, 25, Some(true));
-            inside(&arch.value, 50, 51, Some(false));
-            inside(&arch.value, 50, 50, None);
+            assert_location(&arch.value, 50, 25, curve::RegionPointLocation::Inside);
+            assert_location(&arch.value, 50, 51, curve::RegionPointLocation::Outside);
+            assert_location(&arch.value, 50, 50, curve::RegionPointLocation::Boundary);
             assert!(
                 arch.value
                     .boundary_paths()
@@ -215,11 +225,11 @@ mod truetype {
     fn layout_advances_controls_and_class_coverage_have_independent_witnesses() {
         let font = text_font::font(true);
         let region = curve::truetype_text("RR", &font, unit_size()).unwrap();
-        inside(&region, 850, 50, Some(true)); // covered R uses -200 pair adjustment
-        inside(&region, 1050, 50, Some(false));
+        assert_location(&region, 850, 50, curve::RegionPointLocation::Inside); // covered R uses -200 pair adjustment
+        assert_location(&region, 1050, 50, curve::RegionPointLocation::Outside);
         let region = curve::truetype_text("QQ", &font, unit_size()).unwrap();
-        inside(&region, 1050, 10, Some(true)); // Q is not in the coverage table
-        inside(&region, 850, 10, Some(false));
+        assert_location(&region, 1050, 10, curve::RegionPointLocation::Inside); // Q is not in the coverage table
+        assert_location(&region, 850, 10, curve::RegionPointLocation::Outside);
         for (text, x, y) in [
             // R-space is covered too: 1000 - 200 + 1000 = 1800.
             ("R R", 1850, 50),
@@ -228,7 +238,7 @@ mod truetype {
             ("R\rR", 50, 50),
         ] {
             let region = curve::truetype_text(text, &font, unit_size()).unwrap();
-            inside(&region, x, y, Some(true));
+            assert_location(&region, x, y, curve::RegionPointLocation::Inside);
         }
     }
 

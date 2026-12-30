@@ -94,19 +94,23 @@ fn quadratic_bezier_region_keeps_algebraic_fragments_until_meshing() {
     let corner = r(2) * sqrt(2);
     let tiny = q(1, 1_000_000_000_000);
     for (x, y, expected) in [
-        (r(0), r(0), None),
-        (r(1), r(1), Some(true)),
-        (r(2), r(2), Some(false)),
-        (r(2), r(3), None),
-        (r(0), r(6), None),
-        (r(0), r(7), Some(false)),
-        (corner.clone(), r(6), None),
+        (r(0), r(0), curve::RegionPointLocation::Boundary),
+        (r(1), r(1), curve::RegionPointLocation::Inside),
+        (r(2), r(2), curve::RegionPointLocation::Outside),
+        (r(2), r(3), curve::RegionPointLocation::Boundary),
+        (r(0), r(6), curve::RegionPointLocation::Boundary),
+        (r(0), r(7), curve::RegionPointLocation::Outside),
+        (corner.clone(), r(6), curve::RegionPointLocation::Boundary),
         (
             corner.clone() + tiny.clone(),
             r(6) - tiny.clone(),
-            Some(false),
+            curve::RegionPointLocation::Outside,
         ),
-        (corner - tiny.clone(), r(6) - tiny, Some(true)),
+        (
+            corner - tiny.clone(),
+            r(6) - tiny,
+            curve::RegionPointLocation::Inside,
+        ),
     ] {
         for region in [&scaled, &covariant] {
             assert_eq!(
@@ -300,13 +304,13 @@ fn circle_wall_from_opposite_offsets_keeps_one_hole() {
     // outer arc around the vertex (15, 0) reaches 16, and the vertex at 90
     // degrees spans 13.9969... to 16 on the y axis.
     for (x, y, expected) in [
-        (r(0), r(0), Some(false)),
-        (r(13), r(0), Some(false)),
-        (r(14), r(0), Some(true)),
-        (r(15), r(0), Some(true)),
-        (r(16), r(0), None),
-        (r(17), r(0), Some(false)),
-        (r(0), q(29, 2), Some(true)),
+        (r(0), r(0), curve::RegionPointLocation::Outside),
+        (r(13), r(0), curve::RegionPointLocation::Outside),
+        (r(14), r(0), curve::RegionPointLocation::Inside),
+        (r(15), r(0), curve::RegionPointLocation::Inside),
+        (r(16), r(0), curve::RegionPointLocation::Boundary),
+        (r(17), r(0), curve::RegionPointLocation::Outside),
+        (r(0), q(29, 2), curve::RegionPointLocation::Inside),
     ] {
         assert_eq!(
             location(&wall, x.clone(), y.clone()),
@@ -330,7 +334,9 @@ fn circle_wall_from_opposite_offsets_keeps_one_hole() {
     };
     let error = curve::bounding_box(&inner).expect_err("bounds of the eroded polygon");
     assert!(is_ordering_blocker(&error), "{error:?}");
-    let error = curve::contains_xy(&wall, r(15) - secant, r(0)).expect_err("inner vertex");
+    let error =
+        curve::classify_xy(&wall, r(15) - secant, r(0), csgrs::GeometryContext::STRICT)
+            .expect_err("inner vertex");
     assert!(is_ordering_blocker(&error), "{error:?}");
 
     // The extruded wall is one closed tube: genus one, so V - E + F = 0.

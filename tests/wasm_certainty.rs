@@ -77,13 +77,28 @@ fn named_receipts_preserve_both_certainty_values() {
     ] {
         let expected = GeometryCertaintyJs::from(certainty);
         let query = GeometryBoolResultJs::from(GeometryOutcome {
-            value: Some(false),
+            value: false,
             certainty,
         });
         assert_eq!(query.status(), GeometryQueryStatusJs::Decided);
         assert_eq!(query.certainty(), Some(expected));
         assert_eq!(query.value(), Some(false));
         assert_eq!(query.reason(), None);
+        use curve::RegionPointLocation::{Boundary, Inside, Outside};
+        for (location, status, value) in [
+            (Inside, GeometryQueryStatusJs::Decided, Some(true)),
+            (Outside, GeometryQueryStatusJs::Decided, Some(false)),
+            (Boundary, GeometryQueryStatusJs::Boundary, None),
+        ] {
+            let query = GeometryBoolResultJs::from(GeometryOutcome {
+                value: location,
+                certainty,
+            });
+            assert_eq!(query.status(), status);
+            assert_eq!(query.certainty(), Some(expected));
+            assert_eq!(query.value(), value);
+            assert_eq!(query.reason(), None);
+        }
         let result = GeometryMeshResultJs::from(GeometryOutcome {
             value: solid::cube(Real::one()).expect("valid primitive fixture"),
             certainty,
@@ -104,17 +119,13 @@ fn curve_boundary_is_distinct_from_empty_and_outside() {
         CurveRegionJs::from(curve::square(Real::one()).expect("valid planar fixture"));
     let empty = CurveRegionJs::new();
     for approximate in [false, true] {
-        let boundary = square
-            .contains_xy_with_context(0.0, 0.5, approximate)
-            .unwrap();
+        let boundary = square.classify_xy(0.0, 0.5, approximate).unwrap();
         assert_eq!(boundary.status(), GeometryQueryStatusJs::Boundary);
         assert_eq!(boundary.value(), None);
         assert_eq!(boundary.certainty(), Some(GeometryCertaintyJs::Certified));
         for outside in [
-            square
-                .contains_xy_with_context(-1.0, 0.5, approximate)
-                .unwrap(),
-            empty.contains_xy_with_context(0.0, 0.0, approximate).unwrap(),
+            square.classify_xy(-1.0, 0.5, approximate).unwrap(),
+            empty.classify_xy(0.0, 0.0, approximate).unwrap(),
         ] {
             assert_eq!(outside.status(), GeometryQueryStatusJs::Decided);
             assert_eq!(outside.value(), Some(false));
@@ -122,10 +133,20 @@ fn curve_boundary_is_distinct_from_empty_and_outside() {
             assert_eq!(outside.reason(), None);
         }
     }
-    assert_eq!(empty.contains_xy(0.0, 0.0).unwrap(), Some(false));
     assert_eq!(
-        curve::contains_xy(&curve::empty(), Real::zero(), Real::zero()).unwrap(),
+        empty.classify_xy(0.0, 0.0, false).unwrap().value(),
         Some(false)
+    );
+    assert_eq!(
+        curve::classify_xy(
+            &curve::empty(),
+            Real::zero(),
+            Real::zero(),
+            csgrs::GeometryContext::STRICT
+        )
+        .unwrap()
+        .value,
+        csgrs::curve::RegionPointLocation::Outside
     );
 }
 
@@ -140,9 +161,7 @@ fn curve_uncertainty_survives_a_warm_approximate_boundary_query() {
     .unwrap();
     let square = CurveRegionJs::from(square);
     for approximate in [false, true, false] {
-        let result = square
-            .contains_xy_with_context(0.0, 0.5, approximate)
-            .unwrap();
+        let result = square.classify_xy(0.0, 0.5, approximate).unwrap();
         assert_eq!(result.value(), None);
         if approximate {
             assert_eq!(result.status(), GeometryQueryStatusJs::Boundary);

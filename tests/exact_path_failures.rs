@@ -191,11 +191,11 @@ fn closed_cubic_preserves_exact_area_membership_and_composition() {
         let region = outcome.value;
         assert_eq!(region.signed_area().unwrap(), Some(q(27, 20)));
         for (x, y, expected) in [
-            (q(1, 2), q(1, 2), Some(true)),
-            (q(9, 8), q(9, 8), None),
-            (q(3, 2), q(3, 2), Some(false)),
+            (q(1, 2), q(1, 2), curve::RegionPointLocation::Inside),
+            (q(9, 8), q(9, 8), curve::RegionPointLocation::Boundary),
+            (q(3, 2), q(3, 2), curve::RegionPointLocation::Outside),
         ] {
-            let location = curve::contains_xy_with_context(&region, x, y, context).unwrap();
+            let location = curve::classify_xy(&region, x, y, context).unwrap();
             assert_eq!(location.certainty, GeometryCertainty::Certified);
             assert_eq!(location.value, expected);
         }
@@ -206,12 +206,16 @@ fn closed_cubic_preserves_exact_area_membership_and_composition() {
         let scaled = curve::scaled(&restored, r(2), r(3)).unwrap();
         assert_eq!(scaled.signed_area().unwrap(), Some(q(81, 10)));
         assert_eq!(
-            curve::contains_xy(&scaled, r(1), q(3, 2)).unwrap(),
-            Some(true)
+            curve::classify_xy(&scaled, r(1), q(3, 2), csgrs::GeometryContext::STRICT)
+                .unwrap()
+                .value,
+            curve::RegionPointLocation::Inside
         );
         assert_eq!(
-            curve::contains_xy(&scaled, r(3), q(9, 2)).unwrap(),
-            Some(false)
+            curve::classify_xy(&scaled, r(3), q(9, 2), csgrs::GeometryContext::STRICT)
+                .unwrap()
+                .value,
+            curve::RegionPointLocation::Outside
         );
     }
 }
@@ -234,10 +238,17 @@ fn certified_retraced_boundary_is_empty_and_remains_composable() {
         let square = curve::square(r(2)).unwrap();
         let restored = empty.value.boolean_region(&square, BooleanOp::Union).unwrap();
         assert_eq!(restored.signed_area().unwrap(), Some(r(4)));
-        assert_eq!(curve::contains_xy(&restored, r(1), r(1)).unwrap(), Some(true));
         assert_eq!(
-            curve::contains_xy(&restored, r(3), r(1)).unwrap(),
-            Some(false)
+            curve::classify_xy(&restored, r(1), r(1), csgrs::GeometryContext::STRICT)
+                .unwrap()
+                .value,
+            curve::RegionPointLocation::Inside
+        );
+        assert_eq!(
+            curve::classify_xy(&restored, r(3), r(1), csgrs::GeometryContext::STRICT)
+                .unwrap()
+                .value,
+            curve::RegionPointLocation::Outside
         );
     }
 }

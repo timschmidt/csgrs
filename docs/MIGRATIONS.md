@@ -5,6 +5,41 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Classify planar points with a receipt (2026-12-29)
+
+Replace both `curve::contains_xy` and `curve::contains_xy_with_context`
+with `curve::classify_xy(&region, x, y, context)?`. Pass
+`GeometryContext::STRICT` for the former three-argument call.
+Both coordinates accept `IntoReal`. Pass ordinary numbers directly,
+or pass a `Real` to keep a rational or symbolic expression.
+
+Match the outcome's `value` using `curve::RegionPointLocation`.
+
+| Previous success | New location |
+| --- | --- |
+| `Some(true)` | `Inside` |
+| `Some(false)` | `Outside` |
+| `None` | `Boundary` |
+
+Keep `certainty` even for a boundary or an empty region. Use
+`GeometryOutcome::and_then` to combine it with the construction receipt.
+Undecided predicates still return a validation error in Rust. A refused
+coordinate owner now yields `ResourceUnavailable` and permits retry.
+
+Replace both JavaScript methods `containsXY` and `containsXYWithContext`
+with `region.classifyXY(x, y, approximate512)`. Pass `false` for strict
+queries. Read [the status](../bindings/js/WASM.md) before the value and
+free the returned object. A strict undecided predicate now gives
+`Uncertain` with a reason and no receipt. A completed `Boundary` carries
+certainty. Resource failures and unsupported queries throw `GeometryError`.
+Rust code constructing `GeometryBoolResultJs` now passes an outcome
+containing a region location or a mesh containment Boolean.
+
+The earlier A02 review found a one-to-one mapping for completed
+locations. The old short forms dropped certainty, and the separate
+JavaScript implementation treated every blocker as uncertainty.
+Both bindings now use the same native classification and failure categories.
+
 ## Account for weighted tangent proofs (2026-12-29)
 
 When inspecting dispatch traces, count the exact direction proof

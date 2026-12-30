@@ -4301,3 +4301,32 @@ fn uniform_nurbs_edits_retry_each_allocation() {
         }
     }
 }
+
+/// A refused query coordinate owner is a resource error even when
+/// the region is empty. Retry the same exact point on both carriers.
+#[cfg(feature = "curve")]
+#[test]
+fn planar_query_point_storage_and_retry() {
+    use csgrs::{GeometryCertainty, GeometryContext, Real, curve};
+    use hypercurve::{Point2, RegionPointLocation};
+    let x = Real::one();
+    let y = Real::zero();
+    let (denied, layout) =
+        test_allocation::try_refuse(None, 0, || Point2::try_from([x.clone(), y.clone()]));
+    assert_eq!(denied.unwrap_err(), CurveError::StorageUnavailable);
+    let owner = layout.expect("coordinate owner");
+    for (region, expected) in [
+        (curve::empty(), RegionPointLocation::Outside),
+        (curve::square(2).unwrap(), RegionPointLocation::Boundary),
+    ] {
+        for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+            let classify = || curve::classify_xy(&region, x.clone(), y.clone(), context);
+            let error = refuse(Some(owner), 0, classify).unwrap_err();
+            assert_eq!(error, ValidationError::Curve(CurveError::StorageUnavailable));
+            assert_eq!(error.kind(), ValidationErrorKind::ResourceUnavailable);
+            let retry = classify().unwrap();
+            assert_eq!(retry.certainty, GeometryCertainty::Certified);
+            assert_eq!(retry.value, expected);
+        }
+    }
+}

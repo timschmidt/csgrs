@@ -536,7 +536,7 @@ impl MeshJs {
             &point.inner,
             geometry_context(approximate_512),
         ) {
-            Ok(outcome) => Ok(outcome.map(Some).into()),
+            Ok(outcome) => Ok(outcome.into()),
             Err(
                 error @ (hypermesh::HypermeshError::UnknownClassification
                 | hypermesh::HypermeshError::PredicateUndecided { .. }),

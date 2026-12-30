@@ -66,7 +66,7 @@ retain and free each returned wrapper, including repeated getter results. Numeri
 point getters are lossy views, and approximate bounds selection is not a proved
 outward enclosure. The bounds receipt does not carry the source mesh's history.
 
-`containsXYWithContext` and `containsPointWithContext` return a
+`classifyXY` and `containsPointWithContext` return a
 `GeometryBoolResultJs`. Its `status` distinguishes:
 
 | Status | `value` | `certainty` | `reason` |
@@ -76,20 +76,21 @@ outward enclosure. The bounds receipt does not carry the source mesh's history.
 | `Uncertain` (curve) | `undefined` | `undefined` | Diagnostic string |
 | `Unknown` (mesh) | `undefined` | `undefined` | Diagnostic string |
 
-Curve boundary membership is decided under the selected policy and carries
-that decision's certainty; it must not be confused with an unresolved
-predicate. The empty curve region classifies every point
-as outside. Mesh membership uses strict solid containment: a point on a mesh's
-surface is a decided `false`, matching the native Hypermesh contract.
-Invalid inputs still throw. The strict `containsXY` convenience method returns
-`undefined` only for a decided boundary and throws if classification is
-unresolved; it no longer silently conflates uncertainty with a boundary.
+Pass `false` for strict classification or `true` to permit the 512-bit
+terminal. Check the status before using the value. Curve boundaries carry
+certainty even though they have no Boolean value. Canonical empty regions
+classify outside. If emptiness depends on approximate topology, a strict
+query can be `Uncertain`. Invalid coordinates, unavailable storage, exhausted
+budgets and unsupported operations throw `GeometryError`.
+
+Mesh membership uses strict solid containment. A point on the mesh surface
+is a decided `false`, matching the native Hypermesh contract.
 
 ```ts
 import { CurveRegionJs, GeometryQueryStatusJs } from "./pkg/csgrs";
 
 const region = CurveRegionJs.square(1);
-const query = region.containsXYWithContext(0, 0.5, false);
+const query = region.classifyXY(0, 0.5, false);
 try {
   switch (query.status) {
     case GeometryQueryStatusJs.Decided:

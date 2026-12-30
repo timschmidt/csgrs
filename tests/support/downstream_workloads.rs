@@ -132,10 +132,13 @@ pub fn filled_area(region: &CurveRegion2) -> Real {
         .expect("implemented area integral")
 }
 
-/// `Some(true)` inside, `Some(false)` outside and `None` on the boundary.
-/// Uses the strict native region query and panics on unresolved or invalid input.
-pub fn location(region: &CurveRegion2, x: Real, y: Real) -> Option<bool> {
-    curve::contains_xy(region, x, y).expect("strict point classification")
+/// Require certified native classification at the exact witness, including
+/// boundary contacts. Panics on a failed query or a weaker receipt.
+pub fn location(region: &CurveRegion2, x: Real, y: Real) -> curve::RegionPointLocation {
+    let result = curve::classify_xy(region, x, y, csgrs::GeometryContext::STRICT)
+        .expect("strict point classification");
+    assert_eq!(result.certainty, csgrs::GeometryCertainty::Certified);
+    result.value
 }
 
 /// Asserts strict scalar equality; lossy projections appear only in a failure diagnostic.

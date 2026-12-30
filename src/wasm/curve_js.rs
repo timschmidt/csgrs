@@ -10,7 +10,7 @@
 //! failures throw host-owned `GeometryError` objects.
 
 use crate::curve;
-use crate::errors::ValidationErrorKind;
+use crate::errors::{ValidationError, ValidationErrorKind};
 use crate::wasm::{
     context_js::{
         GeometryBoolResultJs, GeometryBoundsResultJs, GeometryCertaintyJs,
@@ -30,6 +30,59 @@ use js_sys::{Array, Object};
 use serde::Deserialize;
 use serde_wasm_bindgen::{from_value, to_value};
 use wasm_bindgen::prelude::*;
+
+/// Preserve the native receipt on all completed locations. Only an undecided
+/// predicate becomes an unresolved query. Other blockers must reach the host
+/// exception boundary with their original operation and failure kind.
+fn planar_query_result(
+    result: Result<GeometryOutcome<curve::RegionPointLocation>, ValidationError>,
+) -> Result<GeometryBoolResultJs, ValidationError> {
+    match result {
+        Ok(outcome) => Ok(outcome.into()),
+        Err(error) => {
+            if let ValidationError::ExactCurve(hypercurve::ExactCurveError::Blocked(blocker)) =
+                &error
+                && error.kind() == ValidationErrorKind::Undecided
+            {
+                return Ok(GeometryBoolResultJs::unresolved(
+                    GeometryQueryStatusJs::Uncertain,
+                    format!("{:?}", blocker.reason()),
+                ));
+            }
+            Err(error)
+        },
+    }
+}
+
+/// An exhausted native point query must reach the exception path with its
+/// resource category. Repeat with a fresh budget before crossing into JS.
+#[test]
+fn planar_query_budget_failure_preserves_the_cause_and_allows_retry() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    let square = curve::square(2).unwrap();
+    for approximate in [false, true] {
+        let query = || curve::classify_xy(&square, 1, 1, geometry_context(approximate));
+        let denied = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::AlgebraicPromotion, 1).unwrap_err();
+            let error = query().unwrap_err();
+            assert!(
+                matches!(&error, ValidationError::ExactCurve(hypercurve::ExactCurveError::Blocked(blocker))
+                if blocker.operation() == hypercurve::CurveOperation2::Classification
+                && blocker.reason() == hypercurve::UncertaintyReason::BudgetExhausted)
+            );
+            assert_eq!(error.kind(), ValidationErrorKind::ResourceExhausted);
+            assert_eq!(planar_query_result(Err(error.clone())).err(), Some(error));
+        });
+        assert_eq!(
+            denied.result.unwrap_err().kind(),
+            WorkKind::AlgebraicPromotion
+        );
+        let retry = planar_query_result(query()).unwrap();
+        assert_eq!(retry.status(), GeometryQueryStatusJs::Decided);
+        assert_eq!(retry.value(), Some(true));
+        assert_eq!(retry.certainty(), Some(GeometryCertaintyJs::Certified));
+    }
+}
 
 /// Attaches the local decision receipt to a fresh display record, independently of policy choice.
 fn display_certainty(object: &Object, certainty: GeometryCertainty) {
@@ -421,20 +474,6 @@ impl CurveRegionJs {
         .map_err(geometry_error)
     }
 
-    #[wasm_bindgen(js_name = containsXY)]
-    /// Strict membership. Only a certified boundary returns an absent value;
-    /// an undecidable query throws. Use `containsXYWithContext` for typed status.
-    pub fn contains_xy(&self, x: f64, y: f64) -> Result<Option<bool>, JsValue> {
-        curve::contains_xy_with_context(
-            &self.inner,
-            geometry_scalar(x, "x")?,
-            geometry_scalar(y, "y")?,
-            crate::GeometryContext::STRICT,
-        )
-        .map(GeometryOutcome::into_value)
-        .map_err(geometry_error)
-    }
-
     /// Applies [`curve::transformed_with_context`]'s planar matrix contract and retains operation certainty.
     /// The full 4-by-4 matrix need not be invertible if its XY-plane restriction is nonsingular.
     #[wasm_bindgen(js_name = transformWithContext)]
@@ -501,47 +540,25 @@ impl CurveRegionJs {
         .map_err(geometry_error)
     }
 
-    /// Classifies an exactly promoted finite XY point, preserving boundary and unresolved statuses.
-    /// Inside/outside supply a Boolean; a completed boundary has no Boolean but
-    /// retains certainty. Native blockers become `Uncertain` with debug reason text
-    /// and no receipt; other failures throw `GeometryError`. Empty geometry is outside.
-    #[wasm_bindgen(js_name = containsXYWithContext)]
-    pub fn contains_xy_with_context(
+    /// Locates a finite binary64 point using strict (false) or approximate-512
+    /// (true) policy. Inside and outside have Boolean values. A boundary has
+    /// certainty and no value. An undecided predicate has only a reason.
+    /// Invalid inputs, resource failures and unsupported operations throw
+    /// `GeometryError`. Empty regions can still require approximate permission.
+    #[wasm_bindgen(js_name = classifyXY)]
+    pub fn classify_xy(
         &self,
         x: f64,
         y: f64,
         approximate_512: bool,
     ) -> Result<GeometryBoolResultJs, JsValue> {
-        let point =
-            hypercurve::Point2::new(geometry_scalar(x, "x")?, geometry_scalar(y, "y")?);
-        let evaluated = hypercurve::evaluate_under(
-            geometry_context(approximate_512).predicate_policy(),
-            || self.inner.classify_point(&point.into()),
-        );
-        let certainty = match evaluated.certainty() {
-            CurveCertainty::Certified => GeometryCertainty::Certified,
-            CurveCertainty::Approximate512Consumed => {
-                GeometryCertainty::Approximate512Consumed
-            },
-        };
-        match evaluated.into_unverified() {
-            Ok(location) => Ok(GeometryOutcome {
-                value: match location {
-                    hypercurve::RegionPointLocation::Inside => Some(true),
-                    hypercurve::RegionPointLocation::Outside => Some(false),
-                    hypercurve::RegionPointLocation::Boundary => None,
-                },
-                certainty,
-            }
-            .into()),
-            Err(hypercurve::ExactCurveError::Blocked(blocker)) => {
-                Ok(GeometryBoolResultJs::unresolved(
-                    GeometryQueryStatusJs::Uncertain,
-                    format!("{:?}", blocker.reason()),
-                ))
-            },
-            Err(error) => Err(geometry_error(error)),
-        }
+        planar_query_result(curve::classify_xy(
+            &self.inner,
+            geometry_scalar(x, "x")?,
+            geometry_scalar(y, "y")?,
+            geometry_context(approximate_512),
+        ))
+        .map_err(geometry_error)
     }
 
     /// Returns native bounds and local certainty; successful empty geometry has no corner values.

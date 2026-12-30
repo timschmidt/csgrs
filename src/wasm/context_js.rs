@@ -132,17 +132,32 @@ pub struct GeometryBoolResultJs {
     reason: Option<String>,
 }
 
-impl From<GeometryOutcome<Option<bool>>> for GeometryBoolResultJs {
-    /// Treats `Some` as decided membership and `None` as completed curve boundary, retaining certainty.
-    /// An unresolved outcome must use the separate unresolved constructor instead.
-    fn from(outcome: GeometryOutcome<Option<bool>>) -> Self {
+impl From<GeometryOutcome<bool>> for GeometryBoolResultJs {
+    /// A completed solid containment query always has a Boolean, including
+    /// `false` on the surface. Keep the receipt for either value.
+    fn from(outcome: GeometryOutcome<bool>) -> Self {
         Self {
-            value: outcome.value,
-            status: if outcome.value.is_some() {
-                GeometryQueryStatusJs::Decided
-            } else {
-                GeometryQueryStatusJs::Boundary
-            },
+            value: Some(outcome.value),
+            status: GeometryQueryStatusJs::Decided,
+            certainty: Some(outcome.certainty.into()),
+            reason: None,
+        }
+    }
+}
+
+impl From<GeometryOutcome<hypercurve::RegionPointLocation>> for GeometryBoolResultJs {
+    /// A completed curve query always has a receipt. Only boundary contact
+    /// lacks a membership Boolean. Unresolved predicates take a separate path.
+    fn from(outcome: GeometryOutcome<hypercurve::RegionPointLocation>) -> Self {
+        use hypercurve::RegionPointLocation::{Boundary, Inside, Outside};
+        let (status, value) = match outcome.value {
+            Inside => (GeometryQueryStatusJs::Decided, Some(true)),
+            Outside => (GeometryQueryStatusJs::Decided, Some(false)),
+            Boundary => (GeometryQueryStatusJs::Boundary, None),
+        };
+        Self {
+            value,
+            status,
             certainty: Some(outcome.certainty.into()),
             reason: None,
         }

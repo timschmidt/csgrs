@@ -113,8 +113,18 @@ fn normalized_unit_source_has_exact_diamond_area() {
     let region = curve::metaballs(&one_ball(1.into()), (3, 3), 1, 0).into_region();
     let b = (Real::from(20201) / Real::from(20200)).unwrap();
     assert_eq!(region.filled_area().unwrap(), Some(Real::from(2) * &b * &b));
-    assert_eq!(curve::contains_xy(&region, 0, 0).unwrap(), Some(true));
-    assert_eq!(curve::contains_xy(&region, 2, 0).unwrap(), Some(false));
+    assert_eq!(
+        curve::classify_xy(&region, 0, 0, csgrs::GeometryContext::STRICT)
+            .unwrap()
+            .value,
+        curve::RegionPointLocation::Inside
+    );
+    assert_eq!(
+        curve::classify_xy(&region, 2, 0, csgrs::GeometryContext::STRICT)
+            .unwrap()
+            .value,
+        curve::RegionPointLocation::Outside
+    );
 }
 #[test]
 /// Preserves four ring sources and the 25-by-25 grid, checking an exterior center and five interior probes.
@@ -132,9 +142,19 @@ fn a_ring_of_sources_preserves_its_hole() {
     )
     .into_region();
     assert!(!region.is_empty());
-    assert_eq!(curve::contains_xy(&region, 0, 0).unwrap(), Some(false));
+    assert_eq!(
+        curve::classify_xy(&region, 0, 0, csgrs::GeometryContext::STRICT)
+            .unwrap()
+            .value,
+        curve::RegionPointLocation::Outside
+    );
     for (x, y) in [(2, 0), (-2, 0), (0, 2), (0, -2), (1, 1)] {
-        assert_eq!(curve::contains_xy(&region, x, y).unwrap(), Some(true));
+        assert_eq!(
+            curve::classify_xy(&region, x, y, csgrs::GeometryContext::STRICT)
+                .unwrap()
+                .value,
+            curve::RegionPointLocation::Inside
+        );
     }
 }
 
@@ -217,5 +237,10 @@ fn failed_construction_does_not_contaminate_later_policies_or_composition() {
 fn the_original_twelve_by_twelve_closed_fixture_remains_supported() {
     let region = curve::metaballs(&one_ball(1.into()), (12, 12), 1, 0).unwrap();
     assert!(!region.is_empty());
-    assert_eq!(curve::contains_xy(&region, 0, 0).unwrap(), Some(true));
+    assert_eq!(
+        curve::classify_xy(&region, 0, 0, csgrs::GeometryContext::STRICT)
+            .unwrap()
+            .value,
+        curve::RegionPointLocation::Inside
+    );
 }

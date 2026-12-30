@@ -84,8 +84,7 @@ fn csgrs_empty_membership_preserves_inherited_topology_receipt() {
         csgrs::GeometryContext::APPROXIMATE_512,
         csgrs::GeometryContext::STRICT,
     ] {
-        let result =
-            csgrs::curve::contains_xy_with_context(&region, Real::one(), y.clone(), context);
+        let result = csgrs::curve::classify_xy(&region, Real::one(), y.clone(), context);
         if context == csgrs::GeometryContext::STRICT {
             let error = result.expect_err("the original cap contains this point; qualified emptiness cannot certify Outside");
             assert_eq!(error.kind(), csgrs::errors::ValidationErrorKind::Undecided);
@@ -94,14 +93,16 @@ fn csgrs_empty_membership_preserves_inherited_topology_receipt() {
             );
         } else {
             let outcome = result.unwrap();
-            assert_eq!(outcome.value, Some(false));
+            assert_eq!(outcome.value, csgrs::curve::RegionPointLocation::Outside);
             assert_eq!(
                 outcome.certainty,
                 csgrs::GeometryCertainty::Approximate512Consumed
             );
         }
     }
-    let error = csgrs::curve::contains_xy(&region, Real::one(), y).unwrap_err();
+    let error =
+        csgrs::curve::classify_xy(&region, Real::one(), y, csgrs::GeometryContext::STRICT)
+            .unwrap_err();
     assert_eq!(error.kind(), csgrs::errors::ValidationErrorKind::Undecided);
 }
 
@@ -139,20 +140,31 @@ fn csgrs_empty_bounds_preserve_inherited_topology_receipt() {
 fn csgrs_region_query_controls_preserve_exact_and_inherited_certainty() {
     let square = exact_square_region();
     for (region, expected, expected_bounds) in [
-        (CurveRegion2::empty(), Some(false), None),
-        (square.clone(), Some(true), Some([4, 4, 0, 6, 6, 0])),
+        (
+            CurveRegion2::empty(),
+            csgrs::curve::RegionPointLocation::Outside,
+            None,
+        ),
+        (
+            square.clone(),
+            csgrs::curve::RegionPointLocation::Inside,
+            Some([4, 4, 0, 6, 6, 0]),
+        ),
     ] {
         for context in [
             csgrs::GeometryContext::STRICT,
             csgrs::GeometryContext::APPROXIMATE_512,
             csgrs::GeometryContext::STRICT,
         ] {
-            let query =
-                csgrs::curve::contains_xy_with_context(&region, 5.into(), 5.into(), context)
-                    .unwrap();
+            let query = csgrs::curve::classify_xy(&region, 5, 5, context).unwrap();
             assert_eq!(query.value, expected);
             assert_eq!(query.certainty, csgrs::GeometryCertainty::Certified);
-            assert_eq!(csgrs::curve::contains_xy(&region, 5, 5).unwrap(), expected);
+            assert_eq!(
+                csgrs::curve::classify_xy(&region, 5, 5, csgrs::GeometryContext::STRICT)
+                    .unwrap()
+                    .value,
+                expected
+            );
             let bounds = csgrs::curve::bounding_box_with_context(&region, context).unwrap();
             assert_eq!(
                 bounds
@@ -179,8 +191,7 @@ fn csgrs_region_query_controls_preserve_exact_and_inherited_certainty() {
         csgrs::GeometryContext::APPROXIMATE_512,
         csgrs::GeometryContext::STRICT,
     ] {
-        let query =
-            csgrs::curve::contains_xy_with_context(&region, 5.into(), 5.into(), context);
+        let query = csgrs::curve::classify_xy(&region, 5, 5, context);
         let bounds = csgrs::curve::bounding_box_with_context(&region, context);
         if context == csgrs::GeometryContext::STRICT {
             assert_eq!(
@@ -193,7 +204,7 @@ fn csgrs_region_query_controls_preserve_exact_and_inherited_certainty() {
             );
         } else {
             let query = query.unwrap();
-            assert_eq!(query.value, Some(true));
+            assert_eq!(query.value, csgrs::curve::RegionPointLocation::Inside);
             assert_eq!(
                 query.certainty,
                 csgrs::GeometryCertainty::Approximate512Consumed
@@ -216,7 +227,12 @@ fn csgrs_region_query_controls_preserve_exact_and_inherited_certainty() {
                 [4, 4, 0, 6, 6, 0].map(Real::from)
             );
         }
-        assert_eq!(csgrs::curve::contains_xy(&square, 5, 5).unwrap(), Some(true));
+        assert_eq!(
+            csgrs::curve::classify_xy(&square, 5, 5, csgrs::GeometryContext::STRICT)
+                .unwrap()
+                .value,
+            csgrs::curve::RegionPointLocation::Inside
+        );
     }
 }
 

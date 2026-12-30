@@ -6,6 +6,10 @@ import {
   GeometryQueryStatusJs, Matrix4Js, MeshJs, Point3Js,
 } from "./csgrs";
 
+/** Former entry points must stay absent from generated declarations. */
+type MissingMethod<T extends never> = T;
+type RemovedQueries = MissingMethod<Extract<keyof CurveRegionJs, "containsXY" | "containsXYWithContext">>;
+
 /** Enforce exhaustive status handling at compile time and fail on an unexpected runtime value. */
 function assertNever(value: never): never {
   throw new Error(`Unexpected query status: ${value}`);
@@ -31,7 +35,7 @@ function describe(query: GeometryBoolResultJs): string {
 }
 
 const square = CurveRegionJs.square(1);
-const query = square.containsXYWithContext(0, 0.5, false);
+const query = square.classifyXY(0, 0.5, false);
 describe(query);
 query.free();
 square.free();
@@ -55,7 +59,9 @@ const transformed = planarSource.transformWithContext(normalizedMatrix, false);
 const transformReceipt: GeometryCertaintyJs = transformed.certainty;
 if (transformReceipt !== GeometryCertaintyJs.Certified) throw new Error("Uncertified transform");
 const planarImage = transformed.intoRegion();
-const classified: boolean | undefined = planarImage.containsXY(2, 0);
+const imageQuery: GeometryBoolResultJs = planarImage.classifyXY(2, 0, false);
+const classified: boolean | undefined = imageQuery.value;
+imageQuery.free();
 if (classified !== true) throw new Error("Wrong homogeneous image");
 planarImage.free();
 normalizedMatrix.free();

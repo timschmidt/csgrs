@@ -2279,9 +2279,15 @@ fn zone_operations_area_threshold_keeps_the_predicate_receipt() {
         assert_eq!(report.zone_realizations[0].retained_islands, 1);
         assert_eq!(report.zone_realizations[0].pruned_below_area_islands, 0);
         assert_eq!(
-            csgrs::curve::contains_xy(report.copper_layers[0].copper.as_ref().unwrap(), 2, 2)
-                .unwrap(),
-            Some(true)
+            csgrs::curve::classify_xy(
+                report.copper_layers[0].copper.as_ref().unwrap(),
+                2,
+                2,
+                csgrs::GeometryContext::STRICT
+            )
+            .unwrap()
+            .value,
+            csgrs::curve::RegionPointLocation::Inside
         );
     }
     layout.zones[0].islands.minimum_area = Some(5.into());

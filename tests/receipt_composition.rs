@@ -259,7 +259,7 @@ mod curve_receipts {
         assert_eq!(moved.certainty, GeometryCertainty::Approximate512Consumed);
         let located = moved
             .and_then(|region| {
-                curve::contains_xy_with_context(
+                curve::classify_xy(
                     &region,
                     Real::from(3) + half(),
                     Real::from(4) + half(),
@@ -267,7 +267,7 @@ mod curve_receipts {
                 )
             })
             .unwrap();
-        assert_eq!(located.value, Some(true));
+        assert_eq!(located.value, curve::RegionPointLocation::Inside);
         assert_eq!(located.certainty, GeometryCertainty::Approximate512Consumed);
     }
 
@@ -330,7 +330,7 @@ mod curve_receipts {
             GeometryContext::APPROXIMATE_512,
             GeometryContext::STRICT,
         ] {
-            let inside = curve::contains_xy_with_context(&union, Real::one(), half(), context);
+            let inside = curve::classify_xy(&union, Real::one(), half(), context);
             let moved =
                 curve::translated_with_context(&union, Real::from(5), Real::zero(), context);
             let extruded = curve::try_extrude(&union, Real::one(), context);
@@ -341,22 +341,20 @@ mod curve_receipts {
             } else {
                 let inside = inside.unwrap();
                 assert_eq!(inside.certainty, GeometryCertainty::Approximate512Consumed);
-                assert_eq!(inside.value, Some(true));
+                assert_eq!(inside.value, curve::RegionPointLocation::Inside);
                 let moved = moved.unwrap();
                 assert_eq!(moved.certainty, GeometryCertainty::Approximate512Consumed);
-                let moved_query = curve::contains_xy_with_context(
-                    &moved.value,
-                    Real::from(6),
-                    half(),
-                    context,
-                )
-                .unwrap();
+                let moved_query =
+                    curve::classify_xy(&moved.value, Real::from(6), half(), context).unwrap();
                 assert_eq!(
                     (moved_query.certainty, moved_query.value),
-                    (GeometryCertainty::Approximate512Consumed, Some(true))
+                    (
+                        GeometryCertainty::Approximate512Consumed,
+                        curve::RegionPointLocation::Inside
+                    )
                 );
                 assert_inherited_topology_blocker(
-                    curve::contains_xy_with_context(
+                    curve::classify_xy(
                         &moved.value,
                         Real::from(6),
                         half(),
@@ -378,12 +376,13 @@ mod curve_receipts {
                 );
             }
             // Certified relative to the explicitly adopted retained boundary.
-            let inside =
-                curve::contains_xy_with_context(&rebuilt, Real::one(), half(), context)
-                    .unwrap();
+            let inside = curve::classify_xy(&rebuilt, Real::one(), half(), context).unwrap();
             assert_eq!(
                 (inside.certainty, inside.value),
-                (GeometryCertainty::Certified, Some(true))
+                (
+                    GeometryCertainty::Certified,
+                    curve::RegionPointLocation::Inside
+                )
             );
             let moved =
                 curve::translated_with_context(&rebuilt, Real::from(5), Real::zero(), context)
