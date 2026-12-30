@@ -24,8 +24,10 @@ fn native_count_signatures_and_integer_results_are_preserved() {
     assert_eq!(cube.subdivide(levels).unwrap().triangle_count(), 48);
     let cylinder = MeshJs::cylinder(1.0, -1.0, segments).unwrap();
     assert_eq!(cylinder.triangle_count(), 12);
-    assert!(CurveRegionJs::circle(0.0, segments).unwrap().is_empty());
     for policy in [false, true] {
+        let circle = CurveRegionJs::circle(0.0, segments, policy).unwrap();
+        assert_eq!(circle.certainty(), GeometryCertaintyJs::Certified);
+        assert!(circle.into_region().is_empty());
         let result = CurveRegionJs::new().revolve(90.0, segments, policy).unwrap();
         assert_eq!(result.certainty(), GeometryCertaintyJs::Certified);
         assert!(result.into_mesh().is_empty());
@@ -115,8 +117,11 @@ fn named_receipts_preserve_both_certainty_values() {
 /// Distinguishes certified curve boundary absence from decided outside/empty false under both policies.
 #[test]
 fn curve_boundary_is_distinct_from_empty_and_outside() {
-    let square =
-        CurveRegionJs::from(curve::square(Real::one()).expect("valid planar fixture"));
+    let square = CurveRegionJs::from(
+        curve::square(Real::one(), csgrs::GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("valid planar fixture"),
+    );
     let empty = CurveRegionJs::new();
     for approximate in [false, true] {
         let boundary = square.classify_xy(0.0, 0.5, approximate).unwrap();
@@ -154,7 +159,9 @@ fn curve_boundary_is_distinct_from_empty_and_outside() {
 #[test]
 fn curve_uncertainty_survives_a_warm_approximate_boundary_query() {
     let square = curve::translated(
-        &curve::square(Real::one()).expect("valid planar fixture"),
+        &curve::square(Real::one(), csgrs::GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("valid planar fixture"),
         unresolved_zero(),
         Real::zero(),
         csgrs::GeometryContext::STRICT,

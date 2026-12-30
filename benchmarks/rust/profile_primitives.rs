@@ -91,54 +91,101 @@ fn main() {
     ];
 
     run_profile(&config, "rectangle", 64, || {
-        curve::rectangle(Real::from(12), Real::from(8)).expect("valid planar fixture")
-    });
-    run_profile(&config, "square", 64, || {
-        curve::square(Real::from(8)).expect("valid planar fixture")
-    });
-    run_profile(&config, "circle", 16, || {
-        curve::circle(Real::from(4), 24).expect("valid planar fixture")
-    });
-    run_profile(&config, "right_triangle", 64, || {
-        curve::right_triangle(Real::from(6), Real::from(4)).expect("valid planar fixture")
-    });
-    run_profile(&config, "polygon", 64, || {
-        curve::polygon(&polygon).expect("valid planar fixture")
-    });
-    run_profile(&config, "polygon_points", 64, || {
-        curve::polygon_points(&polygon_points).expect("valid planar fixture")
-    });
-    run_profile(&config, "ellipse", 16, || {
-        curve::ellipse(Real::from(8), Real::from(4), 24).expect("valid planar fixture")
-    });
-    run_profile(&config, "regular_ngon", 16, || {
-        curve::regular_ngon(7, Real::from(4)).expect("valid planar fixture")
-    });
-    run_profile(&config, "arrow", 64, || {
-        curve::arrow(Real::from(6), Real::from(2), Real::from(3), Real::from(4))
-            .expect("valid sampled profile fixture")
-    });
-    run_profile(&config, "trapezoid", 64, || {
-        curve::trapezoid(Real::from(4), Real::from(8), Real::from(4), Real::from(2))
-            .expect("valid sampled profile fixture")
-    });
-    run_profile(&config, "rounded_rectangle", 8, || {
-        curve::rounded_rectangle(Real::from(12_u8), Real::from(8_u8), Real::from(2_u8), 8)
+        curve::rectangle(Real::from(12), Real::from(8), GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
             .expect("valid planar fixture")
     });
+    run_profile(&config, "square", 64, || {
+        curve::square(Real::from(8), GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("valid planar fixture")
+    });
+    run_profile(&config, "circle", 16, || {
+        curve::circle(Real::from(4), 24, GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("valid planar fixture")
+    });
+    run_profile(&config, "right_triangle", 64, || {
+        curve::right_triangle(Real::from(6), Real::from(4), GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("valid planar fixture")
+    });
+    run_profile(&config, "polygon", 64, || {
+        curve::polygon(&polygon, GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("valid planar fixture")
+    });
+    run_profile(&config, "polygon_points", 64, || {
+        curve::polygon_points(&polygon_points, GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("valid planar fixture")
+    });
+    run_profile(&config, "ellipse", 16, || {
+        curve::ellipse(Real::from(8), Real::from(4), 24, GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("valid planar fixture")
+    });
+    run_profile(&config, "regular_ngon", 16, || {
+        curve::regular_ngon(7, Real::from(4), GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("valid planar fixture")
+    });
+    run_profile(&config, "arrow", 64, || {
+        curve::arrow(
+            Real::from(6),
+            Real::from(2),
+            Real::from(3),
+            Real::from(4),
+            GeometryContext::STRICT,
+        )
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .expect("valid sampled profile fixture")
+    });
+    run_profile(&config, "trapezoid", 64, || {
+        curve::trapezoid(
+            Real::from(4),
+            Real::from(8),
+            Real::from(4),
+            Real::from(2),
+            GeometryContext::STRICT,
+        )
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .expect("valid sampled profile fixture")
+    });
+    run_profile(&config, "rounded_rectangle", 8, || {
+        curve::rounded_rectangle(
+            Real::from(12_u8),
+            Real::from(8_u8),
+            Real::from(2_u8),
+            8,
+            GeometryContext::STRICT,
+        )
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .expect("valid planar fixture")
+    });
     run_profile(&config, "star", 16, || {
-        curve::star(12, Real::from(8_u8), Real::from(4_u8))
-            .expect("valid sampled profile fixture")
+        curve::star(
+            12,
+            Real::from(8_u8),
+            Real::from(4_u8),
+            GeometryContext::STRICT,
+        )
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .expect("valid sampled profile fixture")
     });
     run_profile(&config, "teardrop", 8, || {
-        curve::teardrop(Real::from(6), Real::from(10), 24)
+        curve::teardrop(Real::from(6), Real::from(10), 24, GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
             .expect("valid sampled profile fixture")
     });
     run_profile(&config, "egg", 8, || {
-        curve::egg(Real::from(6), Real::from(10), 24).expect("valid sampled profile fixture")
+        curve::egg(Real::from(6), Real::from(10), 24, GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("valid sampled profile fixture")
     });
     run_profile(&config, "squircle", 4, || {
-        curve::squircle(Real::from(8), Real::from(6), 24)
+        curve::squircle(Real::from(8), Real::from(6), 24, GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
             .expect("valid sampled profile fixture")
     });
     run_profile(&config, "keyhole", 4, || {
@@ -167,8 +214,15 @@ fn main() {
         ))
     });
     run_profile(&config, "pie_slice", 8, || {
-        curve::pie_slice(Real::from(4), Real::from(10), Real::from(100), 12)
-            .expect("valid sampled profile fixture")
+        curve::pie_slice(
+            Real::from(4),
+            Real::from(10),
+            Real::from(100),
+            12,
+            GeometryContext::STRICT,
+        )
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .expect("valid sampled profile fixture")
     });
     run_profile(&config, "supershape", 4, || {
         curve::supershape(
@@ -179,7 +233,9 @@ fn main() {
             Real::from(2),
             Real::from(2),
             32,
+            GeometryContext::STRICT,
         )
+        .and_then(csgrs::GeometryOutcome::require_certified)
         .expect("valid sampled profile fixture")
     });
     run_profile(&config, "circle_with_keyway", 2, || {
@@ -218,7 +274,9 @@ fn main() {
             .value
     });
     run_profile(&config, "heart", 4, || {
-        curve::heart(Real::from(8), Real::from(8), 32).expect("valid sampled profile fixture")
+        curve::heart(Real::from(8), Real::from(8), 32, GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("valid sampled profile fixture")
     });
     run_profile(&config, "crescent", 2, || {
         compound_region(curve::crescent(
@@ -290,7 +348,9 @@ fn main() {
         8,
         || {
             let strings = curve::hilbert_strings(
-                &curve::square(Real::from(8)).expect("valid planar fixture"),
+                &curve::square(Real::from(8), GeometryContext::STRICT)
+                    .and_then(csgrs::GeometryOutcome::require_certified)
+                    .expect("valid planar fixture"),
                 3,
                 Real::from(1),
             )
@@ -338,7 +398,9 @@ fn main() {
     });
 
     let disjoint = curve::transformed(
-        &curve::square(Real::from(2)).expect("valid planar fixture"),
+        &curve::square(Real::from(2), GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("valid planar fixture"),
         &Matrix4::affine_translation([Real::from(10), Real::zero(), Real::zero()]),
         csgrs::GeometryContext::STRICT,
     )

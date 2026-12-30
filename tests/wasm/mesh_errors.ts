@@ -33,7 +33,7 @@ try {
   capture(() => empty.subdivide(0));
   capture(() => empty.subdivide(2 ** 32 + 1));
   capture(() => MeshJs.cylinder(1, 1, 3.5));
-  capture(() => CurveRegionJs.circle(1, 3.5));
+  capture(() => CurveRegionJs.circle(1, 3.5, false));
   const result = empty.unionWithContext(empty,false);
   check(result.certainty === GeometryCertaintyJs.Certified,"empty composition lost certainty");
   const mesh = result.intoMesh();

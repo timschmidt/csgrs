@@ -25,18 +25,23 @@ fn q(n: i32, d: i32) -> Real {
 
 /// Admits the four supplied axis-aligned rectangle corners as an exact filled polygon.
 fn rect(x0: Real, y0: Real, x1: Real, y1: Real) -> CurveRegion2 {
-    curve::polygon(&[
-        [x0.clone(), y0.clone()],
-        [x1.clone(), y0],
-        [x1, y1.clone()],
-        [x0, y1],
-    ])
+    curve::polygon(
+        &[
+            [x0.clone(), y0.clone()],
+            [x1.clone(), y0],
+            [x1, y1.clone()],
+            [x0, y1],
+        ],
+        GeometryContext::STRICT,
+    )
+    .and_then(csgrs::GeometryOutcome::require_certified)
     .unwrap()
 }
 
 /// Cuts a rational rectangle across the first segment of the order-one grid in a side-four square.
 fn holed() -> CurveRegion2 {
-    curve::square(r(4))
+    curve::square(r(4), GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
         .unwrap()
         .boolean_region(
             &rect(q(1, 2), q(5, 4), q(3, 2), q(7, 4)),
@@ -250,14 +255,20 @@ fn disconnected_material_retains_partial_crossing_segments() {
 #[test]
 /// Checks a hole-edge overlap and an isolated hole tangency preserve closed-set path coverage.
 fn closed_set_boundary_overlap_and_isolated_tangency_preserve_runs() {
-    let square = curve::square(r(4)).unwrap();
+    let square = curve::square(r(4), GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .unwrap();
     let overlap = rect(r(1), r(1), r(2), r(3));
-    let tangent = curve::polygon(&[
-        [r(1), r(2)],
-        [r(2), q(3, 2)],
-        [q(5, 2), r(2)],
-        [r(2), q(5, 2)],
-    ])
+    let tangent = curve::polygon(
+        &[
+            [r(1), r(2)],
+            [r(2), q(3, 2)],
+            [q(5, 2), r(2)],
+            [r(2), q(5, 2)],
+        ],
+        GeometryContext::STRICT,
+    )
+    .and_then(csgrs::GeometryOutcome::require_certified)
     .unwrap();
     let expected = [vec![[r(1), r(1)], [r(1), r(3)], [r(3), r(3)], [r(3), r(1)]]];
     for cutter in [overlap, tangent] {
@@ -274,7 +285,9 @@ fn closed_set_boundary_overlap_and_isolated_tangency_preserve_runs() {
 /// Excess padding on a nonempty square is invalid; restoring the square through
 /// union restores the independently expected Hilbert run.
 fn empty_results_invalid_parameters_and_subsequent_recovery_are_distinct() {
-    let square = curve::square(r(4)).unwrap();
+    let square = curve::square(r(4), GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .unwrap();
     let empty = square.boolean_region(&square, BooleanOp::Difference).unwrap();
     for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
         let paths = curve::hilbert_paths_with_context(&empty, 1, r(0), context).unwrap();
@@ -403,7 +416,9 @@ fn original_benchmark_and_render_grids_remain_complete() {
         (r(8), 3, r(1)),
         (r(2), 4, Real::try_from(0.12_f64).unwrap()),
     ] {
-        let boundary = curve::square(size.clone()).unwrap();
+        let boundary = curve::square(size.clone(), GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .unwrap();
         let width = size - r(2) * &padding;
         let side = 1_usize << order;
         let step = (width / Real::from(side as u64)).unwrap();
@@ -497,7 +512,11 @@ fn algebraic_trim_endpoints_remain_authoritative_and_reusable() {
             let next = CurvePath2::try_new(curves).unwrap();
             assert!(
                 !next
-                    .trim_inside_region(&curve::square(r(4)).unwrap())
+                    .trim_inside_region(
+                        &curve::square(r(4), GeometryContext::STRICT)
+                            .and_then(csgrs::GeometryOutcome::require_certified)
+                            .unwrap()
+                    )
                     .unwrap()
                     .is_empty()
             );

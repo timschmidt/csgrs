@@ -1596,7 +1596,9 @@ fn sweep_storage_refusals_preserve_count_and_retry() {
     use hyperlattice::{Matrix4, Point3, UnitVector3, Vector3};
     use std::alloc::Layout;
 
-    let square = curve::rectangle(Real::one(), Real::one()).unwrap();
+    let square = curve::rectangle(Real::one(), Real::one(), csgrs::GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .unwrap();
     let path = (0..7)
         .map(|z| Point3::new(Real::zero(), Real::zero(), Real::from(z)))
         .collect::<Vec<_>>();
@@ -1670,7 +1672,9 @@ fn twist_section_storage_preserves_count_validation_and_retry() {
     use csgrs::{GeometryCertainty, GeometryContext, Real, curve};
     use std::alloc::Layout;
 
-    let square = curve::rectangle(Real::one(), Real::one()).unwrap();
+    let square = curve::rectangle(Real::one(), Real::one(), csgrs::GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .unwrap();
     let empty = curve::empty();
     let layout = Layout::array::<[Real; 5]>(4).unwrap();
     let scale = || [Real::one(), Real::one()];
@@ -1741,7 +1745,9 @@ fn revolution_profile_and_wall_refusals_preserve_count_and_retry() {
     use hyperlattice::Point3;
     use std::alloc::Layout;
 
-    let square = curve::square(2).unwrap();
+    let square = curve::square(2, csgrs::GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .unwrap();
     let angle = Real::from(360);
     let samples = Layout::array::<(Real, Real)>(13).unwrap();
     let walls = Layout::array::<hypermesh::Triangle>(52).unwrap();
@@ -1786,7 +1792,9 @@ fn revolution_implicit_rows_keep_validation_errors_typed() {
     use csgrs::{GeometryCertainty, GeometryContext, Real, curve};
     use std::alloc::Layout;
 
-    let square = curve::square(2).unwrap();
+    let square = curve::square(2, csgrs::GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .unwrap();
     let angle = Real::from(360);
     for policy in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
         let run = |segments| curve::revolve(&square, angle.clone(), segments, policy);
@@ -1825,7 +1833,9 @@ fn revolution_angular_table_refusal_preserves_count_and_retry() {
     use csgrs::{GeometryCertainty, GeometryContext, Real, curve};
     use std::alloc::Layout;
 
-    let square = curve::square(2).unwrap();
+    let square = curve::square(2, csgrs::GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .unwrap();
     let layout = Layout::array::<(Real, Real)>(16).unwrap();
     for policy in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
         for revolve in [curve::revolve, curve::revolve_solid] {
@@ -2697,7 +2707,7 @@ fn ring_admission_storage_preserves_the_retry() {
 
     let pentagon = |w| [[0, 0], [w, 0], [w, 1], [2, 3], [0, 1]].map(|p| p.map(Real::from));
     let rows = pentagon(4);
-    let run = || curve::polygon_with_context(&rows, GeometryContext::STRICT);
+    let run = || curve::polygon(&rows, GeometryContext::STRICT);
     let key = Layout::array::<[Real; 2]>(rows.len()).unwrap();
     for (layout, expected) in [
         (
@@ -2729,11 +2739,16 @@ fn ring_admission_storage_preserves_the_retry() {
     // Fill the remaining slots. A refused key must not remove the
     // oldest proof. The next successful insertion must evict it.
     for width in 5..68 {
-        let shape = curve::polygon(&pentagon(width)).unwrap();
+        let shape = curve::polygon(&pentagon(width), csgrs::GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .unwrap();
         assert_eq!(shape.filled_area().unwrap(), Some(Real::from(2 * width)));
     }
     let next = pentagon(68);
-    let insert = || curve::polygon(&next);
+    let insert = || {
+        curve::polygon(&next, csgrs::GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+    };
     let failed_key = ValidationError::AllocationFailed {
         elements: rows.len(),
     };
@@ -2794,8 +2809,7 @@ fn ring_recovery_dispatch() {
         (PredicatePolicy::STRICT, GeometryContext::STRICT),
     ] {
         trace::reset();
-        let result =
-            trace::with_recording(|| curve::polygon_with_context(&rows, context)).unwrap();
+        let result = trace::with_recording(|| curve::polygon(&rows, context)).unwrap();
         check(23, 31);
         assert_eq!(result.certainty, GeometryCertainty::Certified);
         assert_eq!(result.value.filled_area().unwrap(), Some(Real::from(8)));
@@ -4317,7 +4331,12 @@ fn planar_query_point_storage_and_retry() {
     let owner = layout.expect("coordinate owner");
     for (region, expected) in [
         (curve::empty(), RegionPointLocation::Outside),
-        (curve::square(2).unwrap(), RegionPointLocation::Boundary),
+        (
+            curve::square(2, csgrs::GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
+                .unwrap(),
+            RegionPointLocation::Boundary,
+        ),
     ] {
         for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
             let classify = || curve::classify_xy(&region, x.clone(), y.clone(), context);
@@ -4338,7 +4357,9 @@ fn planar_query_point_storage_and_retry() {
 fn reflected_region_table_allocation_retries() {
     use csgrs::{GeometryCertainty, GeometryContext, curve};
     use hypercurve::{CurveOperation2, CurveRegionBoundaryLoop2, ExactCurveError};
-    let square = curve::square(2).unwrap();
+    let square = curve::square(2, csgrs::GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .unwrap();
     let layout = std::alloc::Layout::array::<CurveRegionBoundaryLoop2>(1).unwrap();
     for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
         let reflect = || curve::scaled(&square, -2, 3, context);

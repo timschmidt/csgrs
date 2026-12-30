@@ -26,7 +26,8 @@ fn workload(
     width: i64,
 ) -> Result<(usize, usize, usize, GeometryCertainty), Box<dyn std::error::Error>> {
     let body: TriangleMesh = solid::cube(Real::from(black_box(width)))?;
-    let profile = curve::square(Real::from(4))?;
+    let profile = curve::square(Real::from(4), GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)?;
     let tool = curve::try_extrude(&profile, Real::from(16), GeometryContext::STRICT)?;
     let certainty = tool.certainty;
     let placed = tool

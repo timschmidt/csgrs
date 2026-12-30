@@ -97,7 +97,9 @@ pub fn check_triangulation(outcome: GeometryOutcome<TriangleMesh>, context: Geom
 /// must produce a certified nonempty prism, including at the decoder floor.
 pub fn rectangular_prism(width: Real, height: Real) -> TriangleMesh {
     let depth = (width.clone() / Real::from(2_u8)).expect("two is nonzero");
-    let footprint = csgrs::curve::rectangle(width, depth).expect("positive rectangle");
+    let footprint = csgrs::curve::rectangle(width, depth, GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .expect("positive rectangle");
     let context = GeometryContext::STRICT;
     let prism = csgrs::curve::try_extrude(&footprint, height, context)
         .expect("positive rectangular extrusion");

@@ -33,7 +33,9 @@ fn vertices(region: &CurveRegion2) -> Vec<[Real; 2]> {
 /// Vertex containment and count do not assert a particular traversal order.
 #[test]
 fn one_chord_per_corner_retains_all_straight_sides_and_exact_area() {
-    let region = curve::rounded_rectangle(4, 2, q(1, 2), 1).unwrap();
+    let region = curve::rounded_rectangle(4, 2, q(1, 2), 1, GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .unwrap();
     // A 4x2 rectangle minus four right triangles with legs 1/2.
     assert_eq!(region.filled_area().unwrap(), Some(q(15, 2)));
     let expected = [
@@ -56,7 +58,10 @@ fn one_chord_per_corner_retains_all_straight_sides_and_exact_area() {
 fn clamped_capsules_keep_nonzero_straight_sides() {
     for (width, height) in [(4, 2), (2, 4)] {
         for radius in [1, 100] {
-            let region = curve::rounded_rectangle(width, height, radius, 1).unwrap();
+            let region =
+                curve::rounded_rectangle(width, height, radius, 1, GeometryContext::STRICT)
+                    .and_then(csgrs::GeometryOutcome::require_certified)
+                    .unwrap();
             // The corner radius clamps to one: 8 - 4*(1/2) = 6.
             assert_eq!(region.filled_area().unwrap(), Some(6.into()));
             assert_eq!(vertices(&region).len(), 6);
@@ -88,7 +93,7 @@ fn original_published_sampling_resolutions_retain_tangent_vertices() {
         ),
         ("strict catalog", 2.into(), 1.into(), q(3, 4), q(1, 2), 4),
     ] {
-        let result = curve::rounded_rectangle_with_context(
+        let result = curve::rounded_rectangle(
             width.clone(),
             height.clone(),
             requested_radius,
@@ -119,11 +124,15 @@ fn original_published_sampling_resolutions_retain_tangent_vertices() {
 /// Checks the full-radius diamond and sharp-rectangle controls from zero radius or zero samples.
 #[test]
 fn full_radius_and_sharp_corner_controls_remain_defined() {
-    let diamond = curve::rounded_rectangle(2, 2, 1, 1).unwrap();
+    let diamond = curve::rounded_rectangle(2, 2, 1, 1, GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .unwrap();
     assert_eq!(diamond.filled_area().unwrap(), Some(2.into()));
     assert_eq!(vertices(&diamond).len(), 4);
     for (radius, samples) in [(0, 3), (1, 0)] {
-        let sharp = curve::rounded_rectangle(4, 2, radius, samples).unwrap();
+        let sharp = curve::rounded_rectangle(4, 2, radius, samples, GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .unwrap();
         assert_eq!(sharp.filled_area().unwrap(), Some(8.into()));
         assert_eq!(vertices(&sharp).len(), 4);
     }
@@ -133,7 +142,9 @@ fn full_radius_and_sharp_corner_controls_remain_defined() {
 /// These area witnesses do not alone prove equality of arbitrary represented regions.
 #[test]
 fn algebraic_corners_and_symbolic_dimensions_keep_independently_known_areas() {
-    let octants = curve::rounded_rectangle(4, 2, q(1, 2), 2).unwrap();
+    let octants = curve::rounded_rectangle(4, 2, q(1, 2), 2, GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .unwrap();
     // Four quarter-circle sectors become eight triangles of central angle pi/4.
     let area = Real::from(7) + q(1, 2) * Real::from(2).sqrt().unwrap();
     // Real's structural equality does not identify differently ordered sums.
@@ -147,7 +158,9 @@ fn algebraic_corners_and_symbolic_dimensions_keep_independently_known_areas() {
         .value(),
         Some(std::cmp::Ordering::Equal)
     );
-    let symbolic = curve::rounded_rectangle(Real::pi(), 2, 10, 1).unwrap();
+    let symbolic = curve::rounded_rectangle(Real::pi(), 2, 10, 1, GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .unwrap();
     assert_eq!(
         hyperlimit::compare_reals(
             &symbolic.filled_area().unwrap().unwrap(),
@@ -164,20 +177,15 @@ fn algebraic_corners_and_symbolic_dimensions_keep_independently_known_areas() {
 /// and the resulting solid's edge pairing and independently derived volume.
 fn pipeline() -> csgrs::TriangleMesh {
     use hypercurve::BooleanOp;
-    let source = curve::rounded_rectangle_with_context(
-        4.into(),
-        2.into(),
-        q(1, 2),
-        1,
-        GeometryContext::STRICT,
-    )
-    .unwrap();
+    let source = curve::rounded_rectangle(4, 2, q(1, 2), 1, GeometryContext::STRICT).unwrap();
     assert_eq!(source.certainty, GeometryCertainty::Certified);
     let translated =
         curve::translated(&source.value, 10, -3, GeometryContext::STRICT).unwrap();
     assert_eq!(translated.certainty, GeometryCertainty::Certified);
     let cutter = curve::translated(
-        &curve::square(1).unwrap(),
+        &curve::square(1, GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .unwrap(),
         11,
         q(-5, 2),
         csgrs::GeometryContext::STRICT,
@@ -252,35 +260,14 @@ fn approximate_clamp_facts_remain_qualified_and_do_not_warm_strict_success() {
     let radius = Real::one()
         + uncertainty::terminal_zero(&sine * &sine + &cosine * &cosine - Real::one());
     assert!(
-        curve::rounded_rectangle_with_context(
-            2.into(),
-            4.into(),
-            radius.clone(),
-            1,
-            GeometryContext::STRICT
-        )
-        .is_err()
+        curve::rounded_rectangle(2, 4, radius.clone(), 1, GeometryContext::STRICT).is_err()
     );
-    let result = curve::rounded_rectangle_with_context(
-        2.into(),
-        4.into(),
-        radius.clone(),
-        1,
-        GeometryContext::APPROXIMATE_512,
-    )
-    .unwrap();
+    let result =
+        curve::rounded_rectangle(2, 4, radius.clone(), 1, GeometryContext::APPROXIMATE_512)
+            .unwrap();
     assert_eq!(result.certainty, GeometryCertainty::Approximate512Consumed);
     assert!(!result.value.is_empty());
-    assert!(
-        curve::rounded_rectangle_with_context(
-            2.into(),
-            4.into(),
-            radius,
-            1,
-            GeometryContext::STRICT
-        )
-        .is_err()
-    );
+    assert!(curve::rounded_rectangle(2, 4, radius, 1, GeometryContext::STRICT).is_err());
 }
 
 /// Requires corner-endpoint capacity validation before the zero-width empty shortcut.
@@ -288,7 +275,14 @@ fn approximate_clamp_facts_remain_qualified_and_do_not_warm_strict_success() {
 fn capacity_covers_every_corner_endpoint_even_before_empty_shortcuts() {
     let count = (isize::MAX as usize) / (4 * std::mem::size_of::<[Real; 2]>());
     assert!(matches!(
-        curve::rounded_rectangle(Real::zero(), Real::one(), Real::one(), count),
+        curve::rounded_rectangle(
+            Real::zero(),
+            Real::one(),
+            Real::one(),
+            count,
+            GeometryContext::STRICT
+        )
+        .and_then(csgrs::GeometryOutcome::require_certified),
         Err(csgrs::errors::ValidationError::CapacityOverflow)
     ));
 }

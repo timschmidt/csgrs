@@ -36,7 +36,9 @@ fn p3(x: f64, y: f64, z: f64) -> Point3 {
 /// displacement of the rectangle must retain all eight exact prism corners.
 #[test]
 fn rectangular_extrusion_distinguishes_invalid_empty_and_nonempty() {
-    let rectangle = curve::rectangle(r(2.0), r(1.0)).unwrap();
+    let rectangle = curve::rectangle(r(2.0), r(1.0), GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .unwrap();
     let empty = curve::empty();
     for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
         for source in [&rectangle, &empty] {
@@ -85,7 +87,9 @@ fn rectangular_extrusion_distinguishes_invalid_empty_and_nonempty() {
 /// Local construction receipts are extracted without separate certainty assertions.
 fn loft_revolve_and_sweep_accept_native_hyperreal_geometry() {
     let revolved = curve::revolve(
-        &curve::square(r(1.0)).expect("valid planar fixture"),
+        &curve::square(r(1.0), GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("valid planar fixture"),
         r(270.0),
         24,
         GeometryContext::STRICT,
@@ -97,7 +101,9 @@ fn loft_revolve_and_sweep_accept_native_hyperreal_geometry() {
 
     let path = vec![p3(0.0, 0.0, 0.0), p3(0.0, 0.0, 0.9)];
     let swept = curve::try_sweep(
-        &curve::square(r(0.08)).expect("valid planar fixture"),
+        &curve::square(r(0.08), GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("valid planar fixture"),
         &path,
         GeometryContext::STRICT,
     )

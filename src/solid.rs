@@ -1023,7 +1023,7 @@ pub fn teardrop_cylinder(
     context: crate::GeometryContext,
 ) -> Result<crate::GeometryOutcome<TriangleMesh>, ValidationError> {
     let decisions = crate::context::GeometryDecisions::new(context);
-    let profile = decisions.consume_geometry(crate::curve::teardrop_with_context(
+    let profile = decisions.consume_geometry(crate::curve::teardrop(
         width,
         length,
         shape_segments,

@@ -579,12 +579,16 @@ mod tests {
     fn exported_hole_survives_reflection_and_nonzero_fill() {
         let imported = parsed(include_str!("../controls/square.svg.fixture")).unwrap();
         let square = |a: i32, b: i32| {
-            csgrs::curve::polygon(&[
-                [a.into(), a.into()],
-                [b.into(), a.into()],
-                [b.into(), b.into()],
-                [a.into(), b.into()],
-            ])
+            csgrs::curve::polygon(
+                &[
+                    [a.into(), a.into()],
+                    [b.into(), a.into()],
+                    [b.into(), b.into()],
+                    [a.into(), b.into()],
+                ],
+                GeometryContext::STRICT,
+            )
+            .and_then(csgrs::GeometryOutcome::require_certified)
             .unwrap()
         };
         let mismatch = hypercurve::evaluate_under(PredicatePolicy::STRICT, || {

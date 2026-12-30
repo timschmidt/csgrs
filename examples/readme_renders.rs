@@ -72,59 +72,92 @@ fn main() {
 /// Several Boolean fixtures use `APPROXIMATE_512`; extracted values are rendered
 /// without reporting those receipts. Any construction/projection/write error panics.
 fn render_readme_curves() {
-    render_curve("square", &curve::square(2.0).expect("valid planar fixture"));
     render_curve(
-        "rectangle",
-        &curve::rectangle(2.4, 1.35).expect("valid planar fixture"),
-    );
-    render_curve(
-        "circle",
-        &curve::circle(1.0, 96).expect("valid planar fixture"),
-    );
-    render_curve(
-        "right_triangle",
-        &curve::right_triangle(2.0, 1.5).expect("valid planar fixture"),
-    );
-    render_curve(
-        "polygon",
-        &curve::polygon(&[[r(0.0), r(1.2)], [r(-1.1), r(-0.8)], [r(1.1), r(-0.8)]])
+        "square",
+        &curve::square(2.0, GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
             .expect("valid planar fixture"),
     );
     render_curve(
+        "rectangle",
+        &curve::rectangle(2.4, 1.35, GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("valid planar fixture"),
+    );
+    render_curve(
+        "circle",
+        &curve::circle(1.0, 96, GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("valid planar fixture"),
+    );
+    render_curve(
+        "right_triangle",
+        &curve::right_triangle(2.0, 1.5, GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("valid planar fixture"),
+    );
+    render_curve(
+        "polygon",
+        &curve::polygon(
+            &[[r(0.0), r(1.2)], [r(-1.1), r(-0.8)], [r(1.1), r(-0.8)]],
+            GeometryContext::STRICT,
+        )
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .expect("valid planar fixture"),
+    );
+    render_curve(
         "rounded_rectangle",
-        &curve::rounded_rectangle(2.4, 1.5, 0.28, 12).expect("valid planar fixture"),
+        &curve::rounded_rectangle(2.4, 1.5, 0.28, 12, GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("valid planar fixture"),
     );
     render_curve(
         "ellipse",
-        &curve::ellipse(2.3, 1.3, 96).expect("valid planar fixture"),
+        &curve::ellipse(2.3, 1.3, 96, GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("valid planar fixture"),
     );
     render_curve(
         "regular_ngon",
-        &curve::regular_ngon(6, 1.0).expect("valid planar fixture"),
+        &curve::regular_ngon(6, 1.0, GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("valid planar fixture"),
     );
     render_curve(
         "curve_arrow",
-        &curve::arrow(2.2, 0.35, 0.8, 1.0).expect("valid sampled profile fixture"),
+        &curve::arrow(2.2, 0.35, 0.8, 1.0, GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("valid sampled profile fixture"),
     );
     render_curve(
         "trapezoid",
-        &curve::trapezoid(1.2, 2.2, 1.4, 0.45).expect("valid sampled profile fixture"),
+        &curve::trapezoid(1.2, 2.2, 1.4, 0.45, GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("valid sampled profile fixture"),
     );
     render_curve(
         "star",
-        &curve::star(5, 1.1, 0.45).expect("valid sampled profile fixture"),
+        &curve::star(5, 1.1, 0.45, GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("valid sampled profile fixture"),
     );
     render_curve(
         "teardrop",
-        &curve::teardrop(1.5, 2.3, 96).expect("valid sampled profile fixture"),
+        &curve::teardrop(1.5, 2.3, 96, GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("valid sampled profile fixture"),
     );
     render_curve(
         "curve_egg",
-        &curve::egg(1.6, 2.2, 96).expect("valid sampled profile fixture"),
+        &curve::egg(1.6, 2.2, 96, GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("valid sampled profile fixture"),
     );
     render_curve(
         "squircle",
-        &curve::squircle(2.0, 1.6, 128).expect("valid sampled profile fixture"),
+        &curve::squircle(2.0, 1.6, 128, GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("valid sampled profile fixture"),
     );
     render_curve(
         "keyhole",
@@ -140,7 +173,9 @@ fn render_readme_curves() {
     );
     render_curve(
         "heart",
-        &curve::heart(2.0, 1.8, 160).expect("valid sampled profile fixture"),
+        &curve::heart(2.0, 1.8, 160, GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("valid sampled profile fixture"),
     );
     render_curve(
         "ring",
@@ -150,7 +185,9 @@ fn render_readme_curves() {
     );
     render_curve(
         "pie_slice",
-        &curve::pie_slice(1.1, -35.0, 115.0, 64).expect("valid sampled profile fixture"),
+        &curve::pie_slice(1.1, -35.0, 115.0, 64, GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("valid sampled profile fixture"),
     );
     render_curve(
         "crescent",
@@ -160,7 +197,8 @@ fn render_readme_curves() {
     );
     render_curve(
         "supershape",
-        &curve::supershape(1.0, 1.0, 5.0, 2.0, 7.0, 7.0, 160)
+        &curve::supershape(1.0, 1.0, 5.0, 2.0, 7.0, 7.0, 160, GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
             .expect("valid sampled profile fixture"),
     );
     render_curve(
@@ -275,8 +313,14 @@ fn render_readme_curves() {
     render_open_curves(
         "hilbert_strings",
         &[],
-        &curve::hilbert_strings(&curve::square(2.0).expect("valid planar fixture"), 4, 0.12)
-            .expect("exact Hilbert strings in a square"),
+        &curve::hilbert_strings(
+            &curve::square(2.0, GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
+                .expect("valid planar fixture"),
+            4,
+            0.12,
+        )
+        .expect("exact Hilbert strings in a square"),
     );
 }
 
@@ -415,7 +459,9 @@ fn render_readme_meshes() {
         .into_value(),
     );
 
-    let star = curve::star(5, 1.0, 0.45).expect("valid sampled profile fixture");
+    let star = curve::star(5, 1.0, 0.45, GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .expect("valid sampled profile fixture");
     render_mesh(
         "extrude",
         &curve::try_extrude(&star, r(0.65), csgrs::GeometryContext::STRICT)
@@ -442,7 +488,9 @@ fn render_readme_meshes() {
         .into_value(),
     );
     let revolve_profile = curve::translated(
-        &curve::circle(0.18, 32).expect("valid planar fixture"),
+        &curve::circle(0.18, 32, GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("valid planar fixture"),
         1.0,
         0.0,
         csgrs::GeometryContext::STRICT,
@@ -458,7 +506,9 @@ fn render_readme_meshes() {
     render_mesh(
         "sweep",
         &curve::try_sweep(
-            &curve::square(0.4).expect("valid planar fixture"),
+            &curve::square(0.4, GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
+                .expect("valid planar fixture"),
             &[p3(0.0, 0.0, -0.8), p3(0.0, 0.0, 1.1)],
             GeometryContext::STRICT,
         )

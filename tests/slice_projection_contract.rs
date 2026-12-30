@@ -48,9 +48,13 @@ fn volume_six(mesh: &TriangleMesh) -> Real {
 /// Checks area 12, certified construction, signed volume 24 and geometric
 /// edge pairing before returning the fixture.
 fn hollow_prism() -> TriangleMesh {
-    let outer = curve::square(4).unwrap();
+    let outer = curve::square(4, GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .unwrap();
     let hole = curve::translated(
-        &curve::square(2).unwrap(),
+        &curve::square(2, GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .unwrap(),
         1,
         1,
         csgrs::GeometryContext::STRICT,
@@ -233,7 +237,9 @@ fn canonical_empty_and_outside_slices_remain_consumable() {
     for mesh in [&empty, &cube] {
         let (region, strings, paths) = solid::slice_z(mesh, 2).unwrap();
         assert!(region.is_empty() && strings.is_empty() && paths.is_empty());
-        let square = curve::square(1).unwrap();
+        let square = curve::square(1, GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .unwrap();
         assert_eq!(
             region
                 .boolean_region(&square, BooleanOp::Union)

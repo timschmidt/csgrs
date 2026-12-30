@@ -414,14 +414,13 @@ impl Csg {
     /// Construct an origin-anchored XY rectangle under the session policy.
     ///
     /// Dimensions must be nonnegative; validated zero dimensions produce empty
-    /// geometry. Records the receipt from `curve::rectangle_with_context`.
+    /// geometry. Records the receipt from `curve::rectangle`.
     pub fn rectangle(
         &self,
         width: impl IntoReal,
         length: impl IntoReal,
     ) -> Result<hypercurve::CurveRegion2> {
-        let (width, length) = (width.into_real()?, length.into_real()?);
-        self.run(|context| crate::curve::rectangle_with_context(width, length, context))
+        self.run(|context| crate::curve::rectangle(width, length, context))
     }
 
     /// Construct an origin-anchored XY square under the session policy.
@@ -429,8 +428,7 @@ impl Csg {
     /// Width must be nonnegative; zero produces empty geometry. Records the
     /// successful constructor receipt.
     pub fn square(&self, width: impl IntoReal) -> Result<hypercurve::CurveRegion2> {
-        let width = width.into_real()?;
-        self.run(|context| crate::curve::square_with_context(width, context))
+        self.run(|context| crate::curve::square(width, context))
     }
 
     /// Construct a regular sampled XY polygon centered at the origin.
@@ -443,8 +441,7 @@ impl Csg {
         radius: impl IntoReal,
         segments: usize,
     ) -> Result<hypercurve::CurveRegion2> {
-        let radius = radius.into_real()?;
-        self.run(|context| crate::curve::circle_with_context(radius, segments, context))
+        self.run(|context| crate::curve::circle(radius, segments, context))
     }
 
     /// Extrude along Z by a nonzero signed height under the session policy.

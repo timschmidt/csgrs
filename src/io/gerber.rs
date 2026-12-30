@@ -1538,7 +1538,7 @@ fn subtract_flash_hole(
             "Gerber aperture hole must clear the exact aperture edges".into(),
         ));
     }
-    let inner = curve::circle_with_context(
+    let inner = curve::circle(
         aperture_half(&hole.native)?,
         64,
         GeometryContext::new(decisions.predicate_policy()),
@@ -1625,7 +1625,7 @@ impl ImportState<'_> {
             Aperture::Circle(c) => {
                 let diameter = length(0, c.diameter)?;
                 let disk = decisions.consume_geometry(
-                    curve::circle_with_context(aperture_half(&diameter.native)?, 64, context)
+                    curve::circle(aperture_half(&diameter.native)?, 64, context)
                         .map_err(gerber_construction)?,
                 );
                 subtract_flash_hole(
@@ -1646,7 +1646,7 @@ impl ImportState<'_> {
             Aperture::Polygon(p) => {
                 let diameter = length(0, p.diameter)?;
                 let polygon = decisions.consume_geometry(
-                    curve::regular_ngon_with_context(
+                    curve::regular_ngon(
                         p.vertices as usize,
                         aperture_half(&diameter.native)?,
                         context,
@@ -1755,7 +1755,7 @@ fn aperture_rect_curve(
         _ => &width,
     };
     let outer = if rounded {
-        curve::rounded_rectangle_with_context(
+        curve::rounded_rectangle(
             width.native.clone(),
             height.native.clone(),
             aperture_half(&min.native)?,
@@ -1763,7 +1763,7 @@ fn aperture_rect_curve(
             context,
         )
     } else {
-        curve::rectangle_with_context(width.native.clone(), height.native.clone(), context)
+        curve::rectangle(width.native.clone(), height.native.clone(), context)
     }
     .map(|outcome| decisions.consume_geometry(outcome))
     .map_err(gerber_construction)?;
@@ -1838,7 +1838,7 @@ fn straight_sweep(
             ring.push(at(edge.end()));
         }
     }
-    curve::polygon_with_context(&ring, GeometryContext::new(decisions.predicate_policy()))
+    curve::polygon(&ring, GeometryContext::new(decisions.predicate_policy()))
         .map(|outcome| decisions.consume_geometry(outcome))
         .map_err(gerber_construction)
 }

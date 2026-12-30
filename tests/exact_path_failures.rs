@@ -242,7 +242,9 @@ fn certified_retraced_boundary_is_empty_and_remains_composable() {
                 .unwrap()
                 .is_empty()
         );
-        let square = curve::square(r(2)).unwrap();
+        let square = curve::square(r(2), GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .unwrap();
         let restored = empty.value.boolean_region(&square, BooleanOp::Union).unwrap();
         assert_eq!(restored.signed_area().unwrap(), Some(r(4)));
         assert_eq!(

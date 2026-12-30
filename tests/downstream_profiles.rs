@@ -54,7 +54,9 @@ fn parabola_region() -> CurveRegion2 {
 /// Builds the exact rectangle `[-3,3] × [2,5]` that removes the parabola's upper part.
 fn upper_cutter() -> CurveRegion2 {
     curve::translated(
-        &curve::rectangle(r(6), r(3)).expect("rectangle"),
+        &curve::rectangle(r(6), r(3), GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("rectangle"),
         r(-3),
         r(2),
         csgrs::GeometryContext::STRICT,
@@ -210,7 +212,9 @@ fn base_area(mesh: &TriangleMesh) -> Real {
 #[test]
 fn round_offset_square_taper_keeps_its_exact_profile_measures() {
     let square = curve::translated(
-        &curve::square(r(50)).expect("square"),
+        &curve::square(r(50), GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("square"),
         r(-25),
         r(-25),
         csgrs::GeometryContext::STRICT,
@@ -294,7 +298,9 @@ fn circle_wall_from_opposite_offsets_keeps_one_hole() {
     // eroded by 1. The erosion of a convex polygon keeps its corners sharp,
     // moving every edge inward by 1, so its apothem is a - 1 with
     // a = 15 cos(pi/40).
-    let polygon = curve::circle(r(15), 40).expect("40-gon");
+    let polygon = curve::circle(r(15), 40, GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .expect("40-gon");
     let outer = polygon
         .offset(r(1), &OffsetCornerStyle2::Round)
         .expect("outward offset");
@@ -386,7 +392,9 @@ fn circle_wall_from_opposite_offsets_keeps_one_hole() {
 /// and selected bounds. These paths do not separately assert every local receipt.
 #[test]
 fn collapsed_negative_offsets_are_empty_not_the_input() {
-    let unit = curve::square(r(1)).expect("unit square");
+    let unit = curve::square(r(1), GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .expect("unit square");
     let styles = [
         OffsetCornerStyle2::Miter { limit: r(4) },
         OffsetCornerStyle2::Round,
@@ -611,14 +619,17 @@ fn assert_twist_slices(mesh: &TriangleMesh, slices: i64) -> bool {
 /// face/edge, volume, topology and continuation assertions; failures panic.
 fn twisted_extrusion() -> TriangleMesh {
     let hole = curve::translated(
-        &curve::square(r(2)).expect("square"),
+        &curve::square(r(2), GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("square"),
         r(1),
         r(1),
         csgrs::GeometryContext::STRICT,
     )
     .and_then(csgrs::GeometryOutcome::require_certified)
     .expect("translation");
-    let profile = curve::square(r(4))
+    let profile = curve::square(r(4), GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
         .expect("square")
         .boolean_region(&hole, RegionOp::Difference)
         .expect("strict region difference");

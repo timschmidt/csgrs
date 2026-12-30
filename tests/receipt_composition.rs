@@ -266,7 +266,9 @@ mod curve_receipts {
     /// Checks strict union/path-extraction blockers and qualification of authorized path extraction
     /// before constructing the independent retained-boundary control.
     fn approximate_region() -> (CurveRegion2, CurveRegion2) {
-        let square = curve::square(Real::one()).unwrap();
+        let square = curve::square(Real::one(), GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .unwrap();
         let touching = curve::translated(
             &square,
             Real::one() + unresolved_zero(),

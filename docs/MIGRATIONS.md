@@ -5,6 +5,29 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Carry native shape receipts into the next operation (2026-12-29)
+
+Choose a final `GeometryContext` for these functions in `csgrs::curve`.
+
+- `rectangle`, `square`, `circle`, `ellipse`, `regular_ngon`, `right_triangle`,
+  `rounded_rectangle`, `polygon` and `polygon_points`
+- `arrow`, `trapezoid`, `star`, `teardrop`, `egg`, `heart`, `squircle`,
+  `pie_slice` and `supershape`
+
+Drop the `_with_context` suffix on earlier policy-taking calls. For a
+previously strict call, pass `GeometryContext::STRICT` and use
+`curve::square(2, policy)?.require_certified()?` wherever a bare region
+is required. To preserve a construction receipt across a chain, follow
+the [transform example](../readme.md#filled-regions-and-open-curves).
+Scalar arguments accept `IntoReal` directly. Remove ambiguous literal
+`.into()` calls. Polygon rows and native points retain their exact types.
+The `Csg` session continues to supply the policy and record the outcome.
+
+For the ten [WebAssembly shape constructors](../bindings/js/WASM.md),
+append `false` for strict predicates or `true` to allow the 512-bit
+terminal. Read the result's `certainty` before calling `intoRegion()`.
+A certified polygon gives no error bound against a smooth source.
+
 ## Select planar Booleans and scalar construction policy (2026-12-29)
 
 `ScalarCurve<A>` and its real, binary32, binary64 and integer aliases now

@@ -66383,14 +66383,19 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Scalar construction and planar Booleans](rustdoc-audit.part-6.md#scalar-construction-and-planar-booleans-29-december-2026)
 
+## Native and WebAssembly shape receipts (29 December 2026)
+
+[Native and WebAssembly shape receipts](rustdoc-audit.part-6.md#native-and-webassembly-shape-receipts-29-december-2026)
+
 ## Next work
 
 Apply the [pre-release caller migration](#exact-control-net-inputs-29-december-2026)
 throughout the stack. Check remaining modeling operations
 that accept display-only arguments or lose certainty through
-paired entry points. Follow [scalar construction and planar Booleans](#scalar-construction-and-planar-booleans-29-december-2026)
-through native and WASM shape constructors, profile import and
-remaining ABI handle allocations. Follow [signed small fractions and cold negation](#signed-small-fractions-and-cold-negation-29-december-2026)
+paired entry points. Follow [native and WebAssembly shape receipts](#native-and-webassembly-shape-receipts-29-december-2026)
+through Hilbert clipping, text and metaball constructors,
+WASM profile import and sweep storage, Hypercircuit point
+tables and remaining ABI handle allocations. Follow [signed small fractions and cold negation](#signed-small-fractions-and-cold-negation-29-december-2026)
 into private storage for a cold 31/29, transient misses and the
 measured cost of successive cuts. Revisit edit retention costs and
 the remaining unchecked point images on arcs and similarities.

@@ -56,7 +56,9 @@ sampling and buffer-change flags. Missing history is not certified by a false
 `approximate512Consumed` flag. The evidence getter returns another owned wrapper
 to free; its summary is not a replayable proof or an analytic fidelity bound.
 
-For `CurveRegionJs`, pass a final policy flag to `transform(matrix, flag)`,
+Pass a final policy flag to the static `CurveRegionJs` constructors
+`square`, `rectangle`, `circle`, `ellipse`, `rightTriangle`, `regularNgon`,
+`star`, `teardrop`, `egg` and `heart`. The same flag applies to `transform(matrix, flag)`,
 `translate(x, y, flag)`, `scale(x, y, flag)`, and `rotate(degrees, flag)`.
 Use `false` for strict decisions or `true` to allow the 512-bit terminal.
 Each returns a `CurveRegionResultJs`. Read its certainty before calling
@@ -64,7 +66,9 @@ Each returns a `CurveRegionResultJs`. Read its certainty before calling
 Retain earlier receipts alongside the native region.
 
 ```ts
-const square = CurveRegionJs.square(2);
+const squareResult = CurveRegionJs.square(2, false);
+const squareReceipt = squareResult.certainty;
+const square = squareResult.intoRegion();
 try {
   const scaled = square.scale(-2, 3, false);
   const transformReceipt = scaled.certainty;
@@ -118,7 +122,9 @@ is a decided `false`, matching the native Hypermesh contract.
 ```ts
 import { CurveRegionJs, GeometryQueryStatusJs } from "./pkg/csgrs";
 
-const region = CurveRegionJs.square(1);
+const regionResult = CurveRegionJs.square(1, false);
+const regionReceipt = regionResult.certainty;
+const region = regionResult.intoRegion();
 const query = region.classifyXY(0, 0.5, false);
 try {
   switch (query.status) {

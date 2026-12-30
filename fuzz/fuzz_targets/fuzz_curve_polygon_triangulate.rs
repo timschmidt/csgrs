@@ -36,7 +36,9 @@ fuzz_target!(|bytes: &[u8]| {
         points.push([x, y]);
     }
 
-    let Ok(region) = csgrs::curve::polygon(&points) else {
+    let Ok(region) = csgrs::curve::polygon(&points, csgrs::GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+    else {
         return;
     };
     let Ok(mesh) = csgrs::curve::try_triangulate(&region, csgrs::GeometryContext::STRICT)

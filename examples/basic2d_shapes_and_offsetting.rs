@@ -19,8 +19,12 @@ const PATH: &str = "stl/examples/basic2d_shapes";
 fn main() {
     fs::create_dir_all(PATH).unwrap();
 
-    let square = curve::square(2.0).expect("valid planar fixture");
-    let circle = curve::circle(1.0, 64).expect("valid planar fixture");
+    let square = curve::square(2.0, GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .expect("valid planar fixture");
+    let circle = curve::circle(1.0, 64, GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .expect("valid planar fixture");
     let ring = curve::ring(r(2.0), r(0.25), 64, GeometryContext::APPROXIMATE_512)
         .expect("ring Boolean")
         .into_value();

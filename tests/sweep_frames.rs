@@ -88,7 +88,9 @@ fn terminally_unresolved_zero() -> Real {
 #[test]
 fn right_angle_sweep_rejects_a_collinear_wall_without_panicking() {
     let path = [point(0, 0, 0), point(0, 0, 2), point(1, 0, 2)];
-    let rectangle = curve::rectangle(int(2), int(1)).unwrap();
+    let rectangle = curve::rectangle(int(2), int(1), GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .unwrap();
     for context in CONTEXTS {
         let error = curve::try_sweep(&rectangle, &path, context).unwrap_err();
         assert!(matches!(error, ValidationError::Geometry(_)), "{error:?}");
@@ -100,7 +102,12 @@ const PROFILE: [[i64; 2]; 4] = [[-1, -1], [2, -1], [1, 1], [-1, 2]];
 
 /// Admits the asymmetric integer quadrilateral used to distinguish frame rotations.
 fn irregular_profile() -> hypercurve::CurveRegion2 {
-    curve::polygon(&PROFILE.map(|[x, y]| [int(x), int(y)])).expect("valid profile fixture")
+    curve::polygon(
+        &PROFILE.map(|[x, y]| [int(x), int(y)]),
+        GeometryContext::STRICT,
+    )
+    .and_then(csgrs::GeometryOutcome::require_certified)
+    .expect("valid profile fixture")
 }
 
 /// Requires indexed edge closure and certified native face/geometric-edge checks.
@@ -217,7 +224,9 @@ fn strict_sweep_completes_the_sampled_helix_of_the_extrude_example() {
             )
         })
         .collect::<Vec<_>>();
-    let profile = curve::circle(dyadic(0.08), 12).expect("valid profile fixture");
+    let profile = curve::circle(dyadic(0.08), 12, GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .expect("valid profile fixture");
     let start = Instant::now();
     let outcome =
         curve::try_sweep(&profile, &path, GeometryContext::STRICT).expect("strict sweep");

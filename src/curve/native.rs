@@ -315,101 +315,68 @@ pub fn empty() -> CurveRegion2 {
     CurveRegion2::empty()
 }
 
-/// Axis-aligned rectangle with its minimum corner at the origin.
+/// Fill the axis-aligned rectangle from the origin to `(width, height)`.
 ///
-/// Dimensions must be nonnegative. A certified zero dimension produces the
-/// canonical empty set after both arguments are validated. Negative or
-/// undecided dimensions fail; they never become successful empty geometry.
+/// Convert width then height exactly. Both must be nonnegative. Both signs
+/// are checked before a selected zero produces the canonical empty region.
+/// The receipt retains any approximate decision used for collapse or admission.
 pub fn rectangle(
     width: impl IntoReal,
-    length: impl IntoReal,
-) -> Result<CurveRegion2, ValidationError> {
-    let width = width.into_real()?;
-    let length = length.into_real()?;
-    rectangle_with_context(width, length, GeometryContext::STRICT)
-        .map(GeometryOutcome::into_value)
-}
-
-/// Axis-aligned square with its minimum corner at the origin.
-///
-/// Uses the strict [`rectangle`] contract for both equal dimensions.
-pub fn square(width: impl IntoReal) -> Result<CurveRegion2, ValidationError> {
-    let width = width.into_real()?;
-    rectangle(width.clone(), width)
-}
-
-/// Regular sampled circle.
-///
-/// The radius is nonnegative and at least three segments are required, even
-/// for zero radius. Certification concerns the sampled polygon; no analytic
-/// circle fidelity bound is implied.
-/// The center is the origin and the first vertex is `(radius, 0)`, followed
-/// counterclockwise. Dimensions and topology are decided under the strict policy.
-pub fn circle(
-    radius: impl IntoReal,
-    segments: usize,
-) -> Result<CurveRegion2, ValidationError> {
-    let radius = radius.into_real()?;
-    circle_with_context(radius, segments, GeometryContext::STRICT)
-        .map(GeometryOutcome::into_value)
-}
-
-/// Constructs a rectangle with the selected policy and retains predicate certainty.
-///
-/// The minimum corner is the origin. Width and height must be nonnegative;
-/// both are validated before a selected zero returns empty geometry. An
-/// approximate zero decision remains qualified in the outcome.
-pub fn rectangle_with_context(
-    width: Real,
-    height: Real,
+    height: impl IntoReal,
     context: GeometryContext,
 ) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
+    let width = width.into_real()?;
+    let height = height.into_real()?;
     let decisions = GeometryDecisions::new(context);
     let region = rectangle_with(width, height, &decisions)?;
     Ok(decisions.finish(region))
 }
 
-/// Constructs a square with the selected policy and retains predicate certainty.
+/// Fill the square from the origin to `(width, width)`.
 ///
-/// Delegates equal dimensions to [`rectangle_with_context`], including collapse
-/// and validation behavior.
-pub fn square_with_context(
-    width: Real,
+/// Import the width once and apply [`rectangle`]'s validation, collapse and
+/// certainty rules to the two equal dimensions.
+pub fn square(
+    width: impl IntoReal,
     context: GeometryContext,
 ) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
-    rectangle_with_context(width.clone(), width, context)
+    let width = width.into_real()?;
+    rectangle(width.clone(), width, context)
 }
 
-/// Constructs a sampled circle with the selected policy and retains predicate certainty.
+/// Fill the regular polygon inscribed in the origin-centered circle.
 ///
-/// The polygon is centered at the origin with its first vertex at `(radius, 0)`.
-/// At least three segments and representable sample capacity are required before
-/// validating the nonnegative radius; a selected zero then returns empty.
-/// Certification applies to the polygon and its decisions, not analytic-circle fidelity.
-pub fn circle_with_context(
-    radius: Real,
+/// Import the radius exactly. Require at least three segments and a
+/// representable vertex count before checking the nonnegative radius.
+/// A selected zero gives empty geometry. Positive-radius vertices start
+/// at `(radius, 0)` and proceed counterclockwise. The receipt covers the
+/// polygon and gives no bound on the error against a disk.
+pub fn circle(
+    radius: impl IntoReal,
     segments: usize,
     context: GeometryContext,
 ) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
+    let radius = radius.into_real()?;
     let decisions = GeometryDecisions::new(context);
     let region = circle_with(radius, segments, &decisions)?;
     Ok(decisions.finish(region))
 }
 
-/// Constructs a sampled ellipse with the selected policy and retains predicate certainty.
+/// Fill the polygon sampled at uniform angles on an origin-centered ellipse.
 ///
-/// Width and height are full axis lengths, centered at the origin. At least
-/// three samples and representable capacity are required, then both dimensions
-/// are checked as nonnegative before a selected zero returns empty. Positive
-/// dimensions give counterclockwise angular samples starting at `(width / 2, 0)`.
-/// The result has straight edges; certification supplies no analytic-ellipse
-/// approximation bound.
-pub fn ellipse_with_context(
-    width: Real,
-    height: Real,
+/// Width and height are full axis lengths. After exact import, require at
+/// least three segments and representable vertex capacity. Validate both
+/// dimensions as nonnegative before accepting either zero as empty. The
+/// vertices start at `(width / 2, 0)` and run counterclockwise. Certainty
+/// applies to the polygon, with no analytic ellipse error bound.
+pub fn ellipse(
+    width: impl IntoReal,
+    height: impl IntoReal,
     segments: usize,
     context: GeometryContext,
 ) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
+    let width = width.into_real()?;
+    let height = height.into_real()?;
     let decisions = GeometryDecisions::new(context);
     solid::sample_minimum(segments, 3, "segments")?;
     solid::capacity::<[Real; 2]>(Some(segments))?;
@@ -428,42 +395,29 @@ pub fn ellipse_with_context(
     Ok(decisions.finish(region))
 }
 
-/// Constructs a regular polygon with the selected policy and retains predicate certainty.
+/// Fill a regular polygon of the given circumradius.
 ///
-/// Radius is the circumradius. Delegates to [`circle_with_context`] with `sides`
-/// samples, sharing its origin, orientation, validation and collapse contract.
-pub fn regular_ngon_with_context(
+/// Use [`circle`] with `sides` samples, including its minimum of three,
+/// first vertex on positive X, zero-radius collapse and decision receipt.
+pub fn regular_ngon(
     sides: usize,
-    radius: Real,
+    radius: impl IntoReal,
     context: GeometryContext,
 ) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
-    circle_with_context(radius, sides, context)
+    circle(radius, sides, context)
 }
 
-/// Right triangle with its right-angle corner at the origin.
+/// Fill the triangle with vertices `(0, 0)`, `(width, 0)` and `(0, height)`.
 ///
-/// The other vertices are `(width, 0)` and `(0, height)`. Both dimensions must
-/// be nonnegative under the strict policy; a zero returns empty only after both
-/// arguments are validated.
+/// Import and validate both legs as nonnegative before accepting a selected
+/// zero as empty. The receipt covers the dimension and topology decisions.
 pub fn right_triangle(
     width: impl IntoReal,
     height: impl IntoReal,
-) -> Result<CurveRegion2, ValidationError> {
-    let width = width.into_real()?;
-    let height = height.into_real()?;
-    right_triangle_with_context(width, height, GeometryContext::STRICT)
-        .map(GeometryOutcome::into_value)
-}
-
-/// Constructs a right triangle, retaining the certainty of dimension and topology decisions.
-///
-/// Vertices are `(0, 0)`, `(width, 0)` and `(0, height)`. Both dimensions are
-/// checked as nonnegative before a selected zero produces empty geometry.
-pub fn right_triangle_with_context(
-    width: Real,
-    height: Real,
     context: GeometryContext,
 ) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
+    let width = width.into_real()?;
+    let height = height.into_real()?;
     let decisions = GeometryDecisions::new(context);
     let width_sign = nonnegative_with(&width, "width", &decisions)?;
     let height_sign = nonnegative_with(&height, "height", &decisions)?;
@@ -481,26 +435,17 @@ pub fn right_triangle_with_context(
     Ok(decisions.finish(region))
 }
 
-/// Closed polygon from exact coordinate rows.
+/// Admit an exact coordinate ring with straight edges and nonzero fill.
 ///
-/// Requires a valid ring with at least three vertices. Use [`empty`] for
-/// canonical absence; an empty or malformed ring is an error.
-/// A repeated closing point is accepted and removed before contour construction;
-/// at least three vertices must remain. Edges are straight, coordinates stay
-/// exact, and admission uses the strict policy with native nonzero fill semantics.
-pub fn polygon(points: &[[Real; 2]]) -> Result<CurveRegion2, ValidationError> {
-    polygon_with_context(points, GeometryContext::STRICT).map(GeometryOutcome::into_value)
-}
-
-/// Publishes a filled ring with the selected policy and aggregate certainty.
+/// A repeated closing vertex is removed. At least three vertices must
+/// remain. Invalid rings are errors. Use [`empty`] for canonical absence.
+/// The receipt covers native contour and region admission.
 ///
-/// Native contour and region admission validate the coordinate rows; invalid
-/// or empty rings remain errors. Both policies can reuse a successful strict
-/// result for the same coordinate representations in the same order.
-/// Only strict requests populate the cache. Failure to reserve the material
-/// slot, cache key or entry returns [`ValidationError::AllocationFailed`].
-/// Native contour failures keep their original cause.
-pub fn polygon_with_context(
+/// Both policies can reuse a strict result for the same ordered coordinate
+/// representations. Only strict requests populate the cache. Failure to
+/// reserve a material slot, key or cache entry returns
+/// [`ValidationError::AllocationFailed`]. Native failures keep their cause.
+pub fn polygon(
     points: &[[Real; 2]],
     context: GeometryContext,
 ) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
@@ -512,88 +457,39 @@ pub fn polygon_with_context(
 /// Closed polygon from native Hypercurve points.
 ///
 /// Clones exact coordinates into checked temporary storage and delegates to
-/// strict [`polygon`] admission; this does not sample or round the points.
-pub fn polygon_points(points: &[Point2]) -> Result<CurveRegion2, ValidationError> {
+/// [`polygon`] under the selected policy. The receipt covers admission.
+/// No sampling or rounding is performed.
+pub fn polygon_points(
+    points: &[Point2],
+    context: GeometryContext,
+) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
     let mut rows = solid::reserved(points.len())?;
     rows.extend(
         points
             .iter()
             .map(|point| [point.x().clone(), point.y().clone()]),
     );
-    polygon(&rows)
+    polygon(&rows, context)
 }
 
-/// Origin-centered ellipse represented by a polygon with equally spaced angular samples.
+/// Fill an arrow pointing along positive X, symmetric about the X axis.
 ///
-/// Width and height are full nonnegative axis lengths. Uses strict
-/// [`ellipse_with_context`] validation, including at least three samples even
-/// for a collapsed ellipse. The first vertex is `(width / 2, 0)`; no bound on
-/// approximation to analytic ellipse arcs is supplied.
-pub fn ellipse(
-    width: impl IntoReal,
-    height: impl IntoReal,
-    segments: usize,
-) -> Result<CurveRegion2, ValidationError> {
-    let width = width.into_real()?;
-    let height = height.into_real()?;
-    ellipse_with_context(width, height, segments, GeometryContext::STRICT)
-        .map(GeometryOutcome::into_value)
-}
-
-/// Origin-centered regular polygon specified by side count and circumradius.
-///
-/// Uses strict [`regular_ngon_with_context`] validation: at least three sides,
-/// nonnegative radius and an empty result for zero radius. Positive-radius
-/// vertices run counterclockwise from `(radius, 0)`.
-pub fn regular_ngon(
-    sides: usize,
-    radius: impl IntoReal,
-) -> Result<CurveRegion2, ValidationError> {
-    let radius = radius.into_real()?;
-    regular_ngon_with_context(sides, radius, GeometryContext::STRICT)
-        .map(GeometryOutcome::into_value)
-}
-
-/// Filled polygonal arrow pointing along positive X, symmetric about the X axis.
-///
-/// The shaft runs from `x = 0` to `shaft_length`; the tip is at
-/// `(shaft_length + head_length, 0)`. Widths are full widths. All four dimensions
-/// must be positive under the strict policy. Equal shaft and head widths share
-/// their shoulder endpoints; only those proven duplicates are omitted. The head
-/// may be narrower than the shaft.
+/// The shaft spans `0..shaft_length`. The tip lies at
+/// `(shaft_length + head_length, 0)`. Widths are full widths and the head
+/// can be narrower than the shaft. Require all four dimensions positive
+/// in argument order, then compare widths. A selected equality omits the
+/// two coincident shoulders. Its qualification survives a strict ring cache hit.
 pub fn arrow(
     shaft_length: impl IntoReal,
     shaft_width: impl IntoReal,
     head_length: impl IntoReal,
     head_width: impl IntoReal,
-) -> Result<CurveRegion2, ValidationError> {
+    context: GeometryContext,
+) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
     let shaft_length = shaft_length.into_real()?;
     let shaft_width = shaft_width.into_real()?;
     let head_length = head_length.into_real()?;
     let head_width = head_width.into_real()?;
-    arrow_with_context(
-        shaft_length,
-        shaft_width,
-        head_length,
-        head_width,
-        GeometryContext::STRICT,
-    )
-    .map(GeometryOutcome::into_value)
-}
-
-/// Constructs the polygonal arrow of [`arrow`] with explicit policy and certainty.
-///
-/// Checks shaft length, shaft width, head length and head width in that order,
-/// then compares the widths. A selected equality omits the two head-shoulder
-/// vertices; any approximate equality remains qualified even on a strict ring
-/// cache hit. Nonpositive dimensions and unresolved decisions remain errors.
-pub fn arrow_with_context(
-    shaft_length: Real,
-    shaft_width: Real,
-    head_length: Real,
-    head_width: Real,
-    context: GeometryContext,
-) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
     let decisions = GeometryDecisions::new(context);
     for (value, name) in [
         (&shaft_length, "shaft_length"),
@@ -624,42 +520,23 @@ pub fn arrow_with_context(
     Ok(decisions.finish(region))
 }
 
-/// Filled trapezoid with bottom edge from `(0, 0)` to `(bottom_width, 0)`.
+/// Fill a trapezoid with bottom edge from the origin to `(bottom_width, 0)`.
 ///
 /// The top edge runs from `(top_offset, height)` to
-/// `(top_offset + top_width, height)`. Widths and height must be strictly positive;
-/// the horizontal top offset is unrestricted. Uses strict polygon admission.
+/// `(top_offset + top_width, height)`. Check both widths and height as
+/// positive in argument order. The signed offset has no sign constraint.
+/// The receipt covers validation and native polygon admission.
 pub fn trapezoid(
     top_width: impl IntoReal,
     bottom_width: impl IntoReal,
     height: impl IntoReal,
     top_offset: impl IntoReal,
-) -> Result<CurveRegion2, ValidationError> {
+    context: GeometryContext,
+) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
     let top_width = top_width.into_real()?;
     let bottom_width = bottom_width.into_real()?;
     let height = height.into_real()?;
     let top_offset = top_offset.into_real()?;
-    trapezoid_with_context(
-        top_width,
-        bottom_width,
-        height,
-        top_offset,
-        GeometryContext::STRICT,
-    )
-    .map(GeometryOutcome::into_value)
-}
-
-/// Constructs the four-vertex trapezoid of [`trapezoid`] with explicit policy and certainty.
-///
-/// Checks top width, bottom width and height as positive before ring admission.
-/// The top offset is a displacement, not a dimension subject to a sign constraint.
-pub fn trapezoid_with_context(
-    top_width: Real,
-    bottom_width: Real,
-    height: Real,
-    top_offset: Real,
-    context: GeometryContext,
-) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
     let decisions = GeometryDecisions::new(context);
     positive_with(&top_width, "top_width", &decisions)?;
     positive_with(&bottom_width, "bottom_width", &decisions)?;
@@ -676,39 +553,21 @@ pub fn trapezoid_with_context(
     Ok(decisions.finish(region))
 }
 
-/// Origin-centered polygon alternating outer and inner radii at equal angular steps.
+/// Fill the polygon of alternating radii at equal angular steps.
 ///
-/// Requires at least three points and `outer_radius > inner_radius > 0` under
-/// the strict policy. `num_points` counts outer tips; the ring has twice that
-/// many vertices, starts at `(outer_radius, 0)` and proceeds counterclockwise.
-/// Straight edges connect alternating samples; this is not a crossing star path.
+/// Require at least three outer tips and capacity for twice that many
+/// vertices before deciding `outer_radius > inner_radius > 0`. The ring
+/// starts at `(outer_radius, 0)` and runs counterclockwise with straight
+/// edges. A failed radius ordering returns [`ValidationError::InvalidArguments`].
+/// An unresolved comparison keeps its typed error.
 pub fn star(
     num_points: usize,
     outer_radius: impl IntoReal,
     inner_radius: impl IntoReal,
-) -> Result<CurveRegion2, ValidationError> {
-    let outer_radius = outer_radius.into_real()?;
-    let inner_radius = inner_radius.into_real()?;
-    star_with_context(
-        num_points,
-        outer_radius,
-        inner_radius,
-        GeometryContext::STRICT,
-    )
-    .map(GeometryOutcome::into_value)
-}
-
-/// Constructs the alternating-radius polygon of [`star`] with explicit policy and certainty.
-///
-/// Checks the minimum tip count and doubled vertex capacity before requiring a
-/// positive inner radius and a strictly larger outer radius. A failed ordering
-/// returns `InvalidArguments`; unresolved decisions propagate their typed errors.
-pub fn star_with_context(
-    num_points: usize,
-    outer_radius: Real,
-    inner_radius: Real,
     context: GeometryContext,
 ) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
+    let outer_radius = outer_radius.into_real()?;
+    let inner_radius = inner_radius.into_real()?;
     let decisions = GeometryDecisions::new(context);
     solid::sample_minimum(num_points, 3, "num_points")?;
     let count = solid::capacity::<[Real; 2]>(num_points.checked_mul(2))?;
@@ -734,37 +593,21 @@ pub fn star_with_context(
     Ok(decisions.finish(region))
 }
 
-/// Polygon joining the origin tip to samples of an upper semicircle.
+/// Join the origin tip to an upper semicircle with straight sides and chords.
 ///
-/// Requires positive dimensions, `length > width / 2`, and at least two
-/// semicircle chords under the strict policy. The semicircle has radius
-/// `width / 2` and center `(0, length - width / 2)`. Its endpoints and
-/// `segments - 1` interior samples are joined by chords, then connected to the
-/// tip by straight sides. The top reaches `length` only when the top angular
-/// sample is included (an even segment count); no analytic fidelity bound is given.
+/// Require at least two semicircle chords and capacity for `segments + 2`
+/// vertices. Both dimensions must be positive and `length > width / 2`.
+/// The sampled semicircle has radius `width / 2` and center
+/// `(0, length - width / 2)`. Only an even segment count samples the top
+/// at `length`. The receipt concerns the polygon alone.
 pub fn teardrop(
     width: impl IntoReal,
     length: impl IntoReal,
     segments: usize,
-) -> Result<CurveRegion2, ValidationError> {
-    let width = width.into_real()?;
-    let length = length.into_real()?;
-    teardrop_with_context(width, length, segments, GeometryContext::STRICT)
-        .map(GeometryOutcome::into_value)
-}
-
-/// Constructs the sampled teardrop of [`teardrop`] with explicit policy and certainty.
-///
-/// Checks at least two semicircle intervals and capacity for `segments + 2`
-/// vertices before positive width/length and `length > width / 2`. The tip is
-/// at the origin; the sampled semicircle lies above it. Certainty concerns the
-/// polygon and consumed decisions, not its error relative to a curved teardrop.
-pub fn teardrop_with_context(
-    width: Real,
-    length: Real,
-    segments: usize,
     context: GeometryContext,
 ) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
+    let width = width.into_real()?;
+    let length = length.into_real()?;
     let decisions = GeometryDecisions::new(context);
     solid::sample_minimum(segments, 2, "segments")?;
     let capacity = solid::capacity::<[Real; 2]>(segments.checked_add(2))?;
@@ -789,36 +632,21 @@ pub fn teardrop_with_context(
     Ok(decisions.finish(region))
 }
 
-/// Sampled egg polygon with its bounding-box center at the origin.
+/// Center and scale a sampled egg polygon by its vertex extrema.
 ///
-/// Requires positive dimensions and at least three samples under the strict
-/// policy. Samples of `(-sin(t), cos(t) + cos(t)^2 / 5)` over one turn are scaled
-/// and centered so their extrema are exactly `+/- width / 2` and `+/- length / 2`.
-/// The represented boundary has straight chords; no analytic-curve error bound
-/// is established.
+/// Require at least three samples and representable capacity before checking
+/// both dimensions as positive. Sample `(-sin(t), cos(t) + cos(t)^2 / 5)`
+/// uniformly over one turn. Angular indices locate the extrema, including
+/// ties, which are set explicitly to `±width / 2` and `±length / 2` after
+/// rescaling. The receipt supplies no error bound against a smooth curve.
 pub fn egg(
     width: impl IntoReal,
     length: impl IntoReal,
     segments: usize,
-) -> Result<CurveRegion2, ValidationError> {
-    let width = width.into_real()?;
-    let length = length.into_real()?;
-    egg_with_context(width, length, segments, GeometryContext::STRICT)
-        .map(GeometryOutcome::into_value)
-}
-
-/// Constructs the normalized sampled egg of [`egg`] with explicit policy and certainty.
-///
-/// Checks sample count/capacity before positive width and length. Known angular
-/// extremum indices supply the sample bounds; tied extrema receive the same exact
-/// half-dimension coordinate. The first sample is the top at `(0, length / 2)`;
-/// normalization depends on the sampling count rather than continuous curve extrema.
-pub fn egg_with_context(
-    width: Real,
-    length: Real,
-    segments: usize,
     context: GeometryContext,
 ) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
+    let width = width.into_real()?;
+    let length = length.into_real()?;
     let decisions = GeometryDecisions::new(context);
     solid::sample_minimum(segments, 3, "segments")?;
     solid::capacity::<[Real; 2]>(Some(segments))?;
@@ -867,50 +695,27 @@ pub fn egg_with_context(
     Ok(decisions.finish(region))
 }
 
-/// Rounded rectangle represented by exact angular samples and straight chords.
+/// Fill a rounded rectangle inside `[0, width] × [0, height]` using chords.
 ///
-/// The bounding rectangle is `[0, width]` by `[0, height]`. The radius is clamped
-/// to half the smaller dimension. For positive radius and `corner_segments = n > 0`,
-/// each quarter-circle has `n` uniform angular intervals, and every nonzero
-/// straight side joins its tangent endpoints. Only coincident endpoints are
-/// omitted. Zero radius or zero corner segments selects the sharp rectangle.
-/// Dimensions and radius must be nonnegative under the strict policy; a zero
-/// dimension returns empty only after all three are checked. Certification does
-/// not supply a chord-error bound for the rounded outline.
+/// Check capacity for `4 * (corner_segments + 1)` vertices even for a sharp
+/// or empty result. Require nonnegative width, height and radius before
+/// returning empty for either zero extent. Clamp the radius to half the
+/// smaller dimension. Zero radius or zero intervals selects a sharp rectangle.
+///
+/// Each quarter-circle has `corner_segments` uniform angular intervals.
+/// Retain both endpoints of every nonzero straight side. Clamp decisions
+/// identify shared tangent endpoints. Their qualification stays in the
+/// receipt, which gives no chord-error bound.
 pub fn rounded_rectangle(
     width: impl IntoReal,
     height: impl IntoReal,
     corner_radius: impl IntoReal,
     corner_segments: usize,
-) -> Result<CurveRegion2, ValidationError> {
+    context: GeometryContext,
+) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
     let width = width.into_real()?;
     let height = height.into_real()?;
     let corner_radius = corner_radius.into_real()?;
-    rounded_rectangle_with_context(
-        width,
-        height,
-        corner_radius,
-        corner_segments,
-        GeometryContext::STRICT,
-    )
-    .map(GeometryOutcome::into_value)
-}
-
-/// Constructs the sampled rounded rectangle with explicit policy and aggregate certainty.
-///
-/// Uses the placement and sampling of [`rounded_rectangle`]. Capacity for
-/// `4 * (corner_segments + 1)` vertices is checked first, even for a sharp or
-/// empty result. Width, height and radius are then checked as nonnegative before
-/// collapse. Clamp comparisons select the radius and shared tangent endpoints;
-/// any approximate comparison remains qualified. Zero intervals selects the
-/// sharp rectangle after validation and clamping.
-pub fn rounded_rectangle_with_context(
-    width: Real,
-    height: Real,
-    corner_radius: Real,
-    corner_segments: usize,
-    context: GeometryContext,
-) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
     let decisions = GeometryDecisions::new(context);
     let point_capacity = solid::capacity::<[Real; 2]>(
         corner_segments
@@ -985,38 +790,22 @@ pub fn rounded_rectangle_with_context(
     Ok(decisions.finish(region))
 }
 
-/// Origin-centered polygon sampled from a fourth-power superellipse.
+/// Fill an origin-centered polygon sampled from a fourth-power superellipse.
 ///
-/// Requires positive dimensions and at least three samples under the strict
-/// policy. With `rx = width / 2`, `ry = height / 2`, samples are
-/// `(rx * sign(cos(t)) * sqrt(abs(cos(t))),
-/// ry * sign(sin(t)) * sqrt(abs(sin(t))))` at uniform angles from zero.
-/// They lie on `(x / rx)^4 + (y / ry)^4 = 1`; straight chords define the result.
-/// Width and height describe the analytic axes, so sampled bounds may be smaller
-/// when extrema are absent. No analytic fidelity bound is supplied.
+/// Check the minimum of three segments and capacity before requiring positive
+/// dimensions. With `rx = width / 2`, `ry = height / 2`, sample
+/// `(rx * sign(cos(t)) * sqrt(abs(cos(t))), ry * sign(sin(t)) * sqrt(abs(sin(t))))`
+/// at uniform angles from zero. The sign decisions and ring admission
+/// contribute to the receipt. The polygon can have smaller bounds than
+/// the analytic axes when its samples miss extrema.
 pub fn squircle(
     width: impl IntoReal,
     height: impl IntoReal,
     segments: usize,
-) -> Result<CurveRegion2, ValidationError> {
-    let width = width.into_real()?;
-    let height = height.into_real()?;
-    squircle_with_context(width, height, segments, GeometryContext::STRICT)
-        .map(GeometryOutcome::into_value)
-}
-
-/// Constructs the sampled squircle of [`squircle`] with explicit policy and certainty.
-///
-/// Checks sample count/capacity and positive dimensions, then decides each
-/// sine/cosine sign before attaching it to the square root of the absolute value.
-/// Those sign decisions and native ring admission contribute to the outcome;
-/// scalar failures remain errors.
-pub fn squircle_with_context(
-    width: Real,
-    height: Real,
-    segments: usize,
     context: GeometryContext,
 ) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
+    let width = width.into_real()?;
+    let height = height.into_real()?;
     let decisions = GeometryDecisions::new(context);
     solid::sample_minimum(segments, 3, "segments")?;
     solid::capacity::<[Real; 2]>(Some(segments))?;
@@ -1156,50 +945,27 @@ pub fn ring(
     Ok(decisions.finish(region))
 }
 
-/// Origin-centered circular sector represented by two radial edges and sampled chords.
+/// Fill an origin-centered polygonal sector with a signed sweep in degrees.
 ///
-/// Requires positive radius, at least one chord, and a nonzero signed sweep
-/// `end_angle_deg - start_angle_deg` of at most 360 degrees in magnitude under
-/// the strict policy. Partial sectors include both angular endpoints; negative
-/// sweeps run clockwise. Native failures remain typed, while a successfully
-/// regularized zero-area sample represents the empty set.
+/// Require at least one interval, capacity for `segments + 2` vertices,
+/// positive radius and a nonzero sweep `end_angle_deg - start_angle_deg`
+/// of magnitude at most 360. Partial sweeps include the origin and both
+/// angular endpoints, with negative sweeps running clockwise. A sample
+/// regularized to zero area can give an empty region.
 ///
-/// A full turn uses `max(segments, 3)` regular-polygon vertices starting on positive
-/// X, regardless of starting angle or sweep direction. No analytic-sector fidelity
-/// bound is implied.
+/// A selected full turn uses `max(segments, 3)` regular-polygon vertices
+/// starting on positive X regardless of start angle or direction. The
+/// receipt includes that selection and supplies no analytic fidelity bound.
 pub fn pie_slice(
     radius: impl IntoReal,
     start_angle_deg: impl IntoReal,
     end_angle_deg: impl IntoReal,
     segments: usize,
-) -> Result<CurveRegion2, ValidationError> {
+    context: GeometryContext,
+) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
     let radius = radius.into_real()?;
     let start_angle_deg = start_angle_deg.into_real()?;
     let end_angle_deg = end_angle_deg.into_real()?;
-    pie_slice_with_context(
-        radius,
-        start_angle_deg,
-        end_angle_deg,
-        segments,
-        GeometryContext::STRICT,
-    )
-    .map(GeometryOutcome::into_value)
-}
-
-/// Constructs the sampled sector of [`pie_slice`] with explicit policy and certainty.
-///
-/// Checks at least one interval and capacity for `segments + 2` vertices before
-/// radius and sweep validation. A policy-selected full turn takes the regular
-/// polygon path; all other admitted sweeps include the origin and `segments + 1`
-/// angular samples. Approximate decisions remain qualified, including selection
-/// of the full-turn path.
-pub fn pie_slice_with_context(
-    radius: Real,
-    start_angle_deg: Real,
-    end_angle_deg: Real,
-    segments: usize,
-    context: GeometryContext,
-) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
     let decisions = GeometryDecisions::new(context);
     solid::sample_minimum(segments, 1, "segments")?;
     let capacity = solid::capacity::<[Real; 2]>(segments.checked_add(2))?;
@@ -1232,36 +998,22 @@ pub fn pie_slice_with_context(
     Ok(decisions.finish(region))
 }
 
-/// Sampled heart polygon normalized into `[0, width]` by `[0, height]`.
+/// Normalize a sampled heart polygon to `[0, width] × [0, height]`.
 ///
-/// Requires positive dimensions and at least eight samples under the strict
-/// policy. Uniform angular samples use `x = 16 * sin(t)^3` and
-/// `y = 13*cos(t) - 5*cos(2*t) - 2*cos(3*t) - cos(4*t)`, then rescale their
-/// sample extrema to the requested dimensions. These are polygon bounds, not
-/// normalization by continuous extrema; no analytic-curve fidelity bound is given.
+/// Require at least eight samples and check capacity and index arithmetic
+/// before positive dimensions. Uniform angular samples use
+/// `x = 16 * sin(t)^3` and `y = 13*cos(t) - 5*cos(2*t) - 2*cos(3*t) - cos(4*t)`.
+/// Angular symmetry identifies horizontal extrema. Adjacent comparisons
+/// locate the sampled upper extremum and contribute to the receipt.
+/// Normalization uses vertex extrema and gives no smooth-curve guarantee.
 pub fn heart(
     width: impl IntoReal,
     height: impl IntoReal,
     segments: usize,
-) -> Result<CurveRegion2, ValidationError> {
-    let width = width.into_real()?;
-    let height = height.into_real()?;
-    heart_with_context(width, height, segments, GeometryContext::STRICT)
-        .map(GeometryOutcome::into_value)
-}
-
-/// Constructs the normalized sampled heart of [`heart`] with explicit policy and certainty.
-///
-/// Checks sample capacity and index arithmetic before positive dimensions. The
-/// horizontal extrema use angular symmetry; comparisons between adjacent samples
-/// locate the upper vertical extremum. Those comparisons contribute to the
-/// certainty receipt. Samples are joined by straight edges after rescaling.
-pub fn heart_with_context(
-    width: Real,
-    height: Real,
-    segments: usize,
     context: GeometryContext,
 ) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
+    let width = width.into_real()?;
+    let height = height.into_real()?;
     let decisions = GeometryDecisions::new(context);
     solid::sample_minimum(segments, 8, "segments")?;
     solid::capacity::<[Real; 2]>(Some(segments))?;
@@ -1344,17 +1096,17 @@ pub fn crescent(
     Ok(decisions.finish(region))
 }
 
-/// Polygon sampled from the polar superformula over one turn.
+/// Fill a polar polygon from uniform angular samples over one turn.
 ///
-/// Requires positive `a` and `b`, nonzero `n1`, at least three samples, and
-/// defined scalar powers at every sample. At uniform `theta` from zero, the radius
-/// is `(|cos(m*theta/4)/a|^n2 + |sin(m*theta/4)/b|^n3)^(-1/n1)`.
-/// No separate sign or integrality constraint is imposed on `m`, `n2` or `n3`.
+/// Require at least three samples, representable capacity, positive axes
+/// `a` and `b`, and a defined exponent `-1 / n1`. The radius at angle `t`
+/// is `(|cos(m*t/4)/a|^n2 + |sin(m*t/4)/b|^n3)^(-1/n1)`. Scalar powers
+/// must be supported and defined at every sample. No additional sign or
+/// integrality constraint applies to `m`, `n2` or `n3`.
 ///
-/// Uses strict native polygon admission. The final sample connects directly to
-/// the first; a periodic or smooth analytic seam is not required or certified.
-/// Native scalar and topology failures remain typed, and no analytic fidelity
-/// bound is implied.
+/// The closing edge joins the last sample to the first. The receipt covers
+/// validation and ring admission. It certifies neither a smooth seam nor
+/// a fidelity bound against an analytic curve.
 #[allow(clippy::too_many_arguments)]
 pub fn supershape(
     a: impl IntoReal,
@@ -1364,34 +1116,14 @@ pub fn supershape(
     n2: impl IntoReal,
     n3: impl IntoReal,
     segments: usize,
-) -> Result<CurveRegion2, ValidationError> {
+    context: GeometryContext,
+) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
     let a = a.into_real()?;
     let b = b.into_real()?;
     let m = m.into_real()?;
     let n1 = n1.into_real()?;
     let n2 = n2.into_real()?;
     let n3 = n3.into_real()?;
-    supershape_with_context(a, b, m, n1, n2, n3, segments, GeometryContext::STRICT)
-        .map(GeometryOutcome::into_value)
-}
-
-/// Constructs the polar polygon of [`supershape`] with explicit policy and certainty.
-///
-/// Checks sample count/capacity and positive axes before computing `-1 / n1`.
-/// A zero `n1` therefore propagates a scalar division error. Scalar powers must
-/// be supported and defined at every sample; their failures are not empty results.
-/// The outcome records policy decisions consumed by validation and ring admission.
-#[allow(clippy::too_many_arguments)]
-pub fn supershape_with_context(
-    a: Real,
-    b: Real,
-    m: Real,
-    n1: Real,
-    n2: Real,
-    n3: Real,
-    segments: usize,
-    context: GeometryContext,
-) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
     let decisions = GeometryDecisions::new(context);
     solid::sample_minimum(segments, 3, "segments")?;
     solid::capacity::<[Real; 2]>(Some(segments))?;
@@ -4572,7 +4304,7 @@ pub fn scaled(
 ///
 /// ```
 /// use csgrs::{GeometryCertainty, GeometryContext, curve::{self, RegionPointLocation}};
-/// let square = curve::square(2)?;
+/// let square = curve::square(2, GeometryContext::STRICT)?.require_certified()?;
 /// let query = curve::classify_xy(&square, 0, 1, GeometryContext::STRICT)?;
 /// assert_eq!(query.value, RegionPointLocation::Boundary);
 /// assert_eq!(query.certainty, GeometryCertainty::Certified);
@@ -4650,13 +4382,15 @@ mod tests {
     fn ring_cache_keeps_only_strict_success_and_owned_identity() {
         REGION_RING_CACHE.with_borrow_mut(Vec::clear);
         for _ in 0..2 {
-            assert!(polygon(&[]).is_err());
-            assert!(square(terminally_unresolved_zero()).is_err());
+            assert!(polygon(&[], GeometryContext::STRICT).is_err());
+            assert!(square(terminally_unresolved_zero(), GeometryContext::STRICT).is_err());
             assert_eq!(REGION_RING_CACHE.with_borrow(Vec::len), 0);
         }
-        let unit = square(Real::one()).unwrap();
+        let unit = square(Real::one(), GeometryContext::STRICT)
+            .and_then(GeometryOutcome::require_certified)
+            .unwrap();
         assert_eq!(REGION_RING_CACHE.with_borrow(Vec::len), 1);
-        let warm = square_with_context(Real::one(), GeometryContext::APPROXIMATE_512).unwrap();
+        let warm = square(Real::one(), GeometryContext::APPROXIMATE_512).unwrap();
         assert_eq!(warm.certainty, crate::GeometryCertainty::Certified);
         let scaled = scaled(
             &warm.value,
@@ -4669,23 +4403,32 @@ mod tests {
         assert_eq!(scaled.filled_area().unwrap(), Some(Real::from(2)));
         assert_eq!(unit.filled_area().unwrap(), Some(Real::one()));
         for width in 2..=66 {
-            let region = rectangle(Real::from(width), Real::one()).unwrap();
+            let region = rectangle(Real::from(width), Real::one(), GeometryContext::STRICT)
+                .and_then(GeometryOutcome::require_certified)
+                .unwrap();
             assert_eq!(region.filled_area().unwrap(), Some(Real::from(width)));
         }
         assert_eq!(REGION_RING_CACHE.with_borrow(Vec::len), 64);
         assert_eq!(
-            square(Real::one()).unwrap().filled_area().unwrap(),
+            square(Real::one(), GeometryContext::STRICT)
+                .and_then(GeometryOutcome::require_certified)
+                .unwrap()
+                .filled_area()
+                .unwrap(),
             Some(Real::one())
         );
         REGION_RING_CACHE.with_borrow_mut(Vec::clear);
-        let outcome =
-            square_with_context(Real::one(), GeometryContext::APPROXIMATE_512).unwrap();
+        let outcome = square(Real::one(), GeometryContext::APPROXIMATE_512).unwrap();
         assert_eq!(outcome.certainty, crate::GeometryCertainty::Certified);
         assert_eq!(REGION_RING_CACHE.with_borrow(Vec::len), 0);
         let child = std::thread::spawn(|| {
             assert_eq!(REGION_RING_CACHE.with_borrow(Vec::len), 0);
             assert_eq!(
-                square(Real::one()).unwrap().filled_area().unwrap(),
+                square(Real::one(), GeometryContext::STRICT)
+                    .and_then(GeometryOutcome::require_certified)
+                    .unwrap()
+                    .filled_area()
+                    .unwrap(),
                 Some(Real::one())
             );
         });
@@ -4728,14 +4471,16 @@ mod tests {
             zero.exact_rational_normal_form(),
             Some(hyperreal::Rational::zero())
         );
-        let profile = square(Real::from(2_u8)).unwrap();
+        let profile = square(Real::from(2_u8), GeometryContext::STRICT)
+            .and_then(GeometryOutcome::require_certified)
+            .unwrap();
         let path = [
             Point3::origin(),
             Point3::new(zero.clone(), Real::zero(), Real::zero()),
             Point3::new(Real::zero(), Real::zero(), Real::one()),
         ];
         for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
-            let empty = square_with_context(zero.clone(), context).unwrap();
+            let empty = square(zero.clone(), context).unwrap();
             assert!(empty.value.is_empty());
             assert_eq!(empty.certainty, crate::GeometryCertainty::Certified);
             let swept = try_sweep(&profile, &path, context).unwrap();
@@ -4849,7 +4594,9 @@ mod tests {
     /// Checks nonempty buffers, indexed edge closure and native polygon-soup admission.
     #[test]
     fn filled_constructor_and_extrusion_remain_native() {
-        let region: CurveRegion2 = circle(Real::from(2_u8), 32).expect("valid planar fixture");
+        let region: CurveRegion2 = circle(Real::from(2_u8), 32, GeometryContext::STRICT)
+            .and_then(GeometryOutcome::require_certified)
+            .expect("valid planar fixture");
         assert!(!region.is_empty());
         let mesh: TriangleMesh =
             try_extrude(&region, Real::from(3_u8), GeometryContext::STRICT)
@@ -4866,7 +4613,9 @@ mod tests {
     /// these predicates and volume checks do not establish embedding.
     #[test]
     fn profile_solid_constructors_share_closed_indexed_topology() {
-        let square = square(Real::from(2_u8)).expect("valid planar fixture");
+        let square = square(Real::from(2_u8), GeometryContext::STRICT)
+            .and_then(GeometryOutcome::require_certified)
+            .expect("valid planar fixture");
         let linear = try_extrude(&square, Real::from(2_u8), GeometryContext::STRICT)
             .expect("linear extrusion")
             .into_value();
@@ -4911,12 +4660,16 @@ mod tests {
         assert_exact_solid_boundary(&swept, "sweep");
         assert!(signed_volume(&swept) > 0.0);
 
-        let radial = polygon(&[
-            [Real::one(), -Real::one()],
-            [Real::from(2_u8), -Real::one()],
-            [Real::from(2_u8), Real::one()],
-            [Real::one(), Real::one()],
-        ])
+        let radial = polygon(
+            &[
+                [Real::one(), -Real::one()],
+                [Real::from(2_u8), -Real::one()],
+                [Real::from(2_u8), Real::one()],
+                [Real::one(), Real::one()],
+            ],
+            GeometryContext::STRICT,
+        )
+        .and_then(GeometryOutcome::require_certified)
         .expect("valid radial profile fixture");
         let revolved = revolve(&radial, Real::from(360_u16), 16, GeometryContext::STRICT)
             .expect("valid revolution")
@@ -4941,7 +4694,9 @@ mod tests {
     /// This witness checks failure only; integration tests assert the error category.
     #[test]
     fn sweep_rejects_revisited_open_path_vertices() {
-        let square = square(Real::from(2_u8)).expect("valid planar fixture");
+        let square = square(Real::from(2_u8), GeometryContext::STRICT)
+            .and_then(GeometryOutcome::require_certified)
+            .expect("valid planar fixture");
         let a = Point3::new(Real::from(-1_i8), Real::one(), Real::from(-1_i8));
         let b = Point3::new(Real::one(), Real::one(), Real::from(-1_i8));
         let path = [
@@ -4961,7 +4716,9 @@ mod tests {
     /// without asserting each operation's diagnostic payload.
     #[test]
     fn degenerate_profile_solid_requests_do_not_claim_solids() {
-        let square = square(Real::from(2_u8)).expect("valid planar fixture");
+        let square = square(Real::from(2_u8), GeometryContext::STRICT)
+            .and_then(GeometryOutcome::require_certified)
+            .expect("valid planar fixture");
         assert!(try_extrude(&square, Real::zero(), GeometryContext::STRICT).is_err());
         assert!(
             try_extrude_vector(
@@ -4999,7 +4756,9 @@ mod tests {
     /// The strict attempt must fail; its exact error category is not asserted here.
     #[test]
     fn approximate_sweep_reports_consumed_terminal_point_equality() {
-        let square = square(Real::from(2_u8)).expect("valid planar fixture");
+        let square = square(Real::from(2_u8), GeometryContext::STRICT)
+            .and_then(GeometryOutcome::require_certified)
+            .expect("valid planar fixture");
         let symbolic_zero = terminally_unresolved_zero();
         let path = [
             Point3::origin(),
@@ -5077,9 +4836,12 @@ mod tests {
     /// This carrier/type smoke check does not assert an independent union boundary.
     #[test]
     fn native_region_boolean_does_not_construct_a_public_facade() {
-        let left = square(Real::from(2_u8)).expect("valid planar fixture");
-        let right =
-            rectangle(Real::from(1_u8), Real::from(3_u8)).expect("valid planar fixture");
+        let left = square(Real::from(2_u8), GeometryContext::STRICT)
+            .and_then(GeometryOutcome::require_certified)
+            .expect("valid planar fixture");
+        let right = rectangle(Real::from(1_u8), Real::from(3_u8), GeometryContext::STRICT)
+            .and_then(GeometryOutcome::require_certified)
+            .expect("valid planar fixture");
         let union: CurveRegion2 = left
             .boolean_region(&right, BooleanOp::Union)
             .expect("region union");
@@ -5094,12 +4856,23 @@ mod tests {
         let negative = -Real::one();
         let invalid_compound =
             |result: Result<GeometryOutcome<CurveRegion2>, ValidationError>| result.is_err();
-        assert!(circle(negative.clone(), 16).is_err());
-        assert!(right_triangle(negative.clone(), Real::one()).is_err());
-        assert!(ellipse(Real::one(), negative.clone(), 16).is_err());
-        assert!(regular_ngon(5, negative.clone()).is_err());
-        assert!(trapezoid(Real::one(), negative.clone(), Real::one(), Real::zero()).is_err());
-        assert!(star(5, Real::one(), Real::from(2_u8)).is_err());
+        assert!(circle(negative.clone(), 16, GeometryContext::STRICT).is_err());
+        assert!(
+            right_triangle(negative.clone(), Real::one(), GeometryContext::STRICT).is_err()
+        );
+        assert!(ellipse(Real::one(), negative.clone(), 16, GeometryContext::STRICT).is_err());
+        assert!(regular_ngon(5, negative.clone(), GeometryContext::STRICT).is_err());
+        assert!(
+            trapezoid(
+                Real::one(),
+                negative.clone(),
+                Real::one(),
+                Real::zero(),
+                GeometryContext::STRICT
+            )
+            .is_err()
+        );
+        assert!(star(5, Real::one(), Real::from(2_u8), GeometryContext::STRICT).is_err());
         assert!(invalid_compound(keyhole(
             Real::one(),
             Real::zero(),
@@ -5172,14 +4945,30 @@ mod tests {
             )
             .is_err()
         );
-        assert!(star(usize::MAX, Real::from(2_u8), Real::one()).is_err());
+        assert!(
+            star(
+                usize::MAX,
+                Real::from(2_u8),
+                Real::one(),
+                GeometryContext::STRICT
+            )
+            .is_err()
+        );
         assert!(invalid_compound(reuleaux(
             usize::MAX,
             Real::one(),
             16,
             GeometryContext::STRICT,
         )));
-        assert!(teardrop(Real::one(), Real::from(2_u8), usize::MAX).is_err());
+        assert!(
+            teardrop(
+                Real::one(),
+                Real::from(2_u8),
+                usize::MAX,
+                GeometryContext::STRICT
+            )
+            .is_err()
+        );
         assert!(
             involute_rack(
                 Real::one(),
@@ -5231,8 +5020,14 @@ mod tests {
     #[test]
     fn normalized_egg_and_heart_match_requested_sampled_bounds() {
         let egg_bounds = bounding_box(
-            &egg(Real::from(3_u8), Real::from(5_u8), 24)
-                .expect("valid sampled profile fixture"),
+            &egg(
+                Real::from(3_u8),
+                Real::from(5_u8),
+                24,
+                GeometryContext::STRICT,
+            )
+            .and_then(GeometryOutcome::require_certified)
+            .expect("valid sampled profile fixture"),
             GeometryContext::STRICT,
         )
         .and_then(GeometryOutcome::require_certified)
@@ -5248,8 +5043,14 @@ mod tests {
         );
 
         let heart_bounds = bounding_box(
-            &heart(Real::from(4_u8), Real::from(6_u8), 32)
-                .expect("valid sampled profile fixture"),
+            &heart(
+                Real::from(4_u8),
+                Real::from(6_u8),
+                32,
+                GeometryContext::STRICT,
+            )
+            .and_then(GeometryOutcome::require_certified)
+            .expect("valid sampled profile fixture"),
             GeometryContext::STRICT,
         )
         .and_then(GeometryOutcome::require_certified)
@@ -5613,7 +5414,9 @@ mod tests {
         );
 
         let mesh = try_triangulate(
-            &square(two).expect("valid planar fixture"),
+            &square(two, GeometryContext::STRICT)
+                .and_then(GeometryOutcome::require_certified)
+                .expect("valid planar fixture"),
             GeometryContext::STRICT,
         )
         .expect("square triangulation")
@@ -5668,29 +5471,73 @@ mod tests {
             }
         }
         let shapes = [
-            rectangle(two.clone(), one.clone()).expect("valid planar fixture"),
-            square(two.clone()).expect("valid planar fixture"),
-            circle(one.clone(), 16).expect("valid planar fixture"),
-            right_triangle(two.clone(), one.clone()).expect("valid planar fixture"),
-            polygon(&[
-                [Real::zero(), Real::zero()],
-                [one.clone(), Real::zero()],
-                [Real::zero(), one.clone()],
-            ])
-            .expect("valid planar fixture"),
-            ellipse(two.clone(), one.clone(), 16).expect("valid planar fixture"),
-            regular_ngon(5, one.clone()).expect("valid planar fixture"),
-            arrow(two.clone(), one.clone(), one.clone(), two.clone())
-                .expect("valid sampled profile fixture"),
-            trapezoid(one.clone(), two.clone(), one.clone(), one.clone())
-                .expect("valid sampled profile fixture"),
-            star(5, two.clone(), one.clone()).expect("valid sampled profile fixture"),
-            teardrop(two.clone(), Real::from(3_u8), 12)
-                .expect("valid sampled profile fixture"),
-            egg(two.clone(), Real::from(3_u8), 16).expect("valid sampled profile fixture"),
-            rounded_rectangle(two.clone(), one.clone(), three_quarters.clone(), 4)
+            rectangle(two.clone(), one.clone(), GeometryContext::STRICT)
+                .and_then(GeometryOutcome::require_certified)
                 .expect("valid planar fixture"),
-            squircle(two.clone(), one.clone(), 16).expect("valid sampled profile fixture"),
+            square(two.clone(), GeometryContext::STRICT)
+                .and_then(GeometryOutcome::require_certified)
+                .expect("valid planar fixture"),
+            circle(one.clone(), 16, GeometryContext::STRICT)
+                .and_then(GeometryOutcome::require_certified)
+                .expect("valid planar fixture"),
+            right_triangle(two.clone(), one.clone(), GeometryContext::STRICT)
+                .and_then(GeometryOutcome::require_certified)
+                .expect("valid planar fixture"),
+            polygon(
+                &[
+                    [Real::zero(), Real::zero()],
+                    [one.clone(), Real::zero()],
+                    [Real::zero(), one.clone()],
+                ],
+                GeometryContext::STRICT,
+            )
+            .and_then(GeometryOutcome::require_certified)
+            .expect("valid planar fixture"),
+            ellipse(two.clone(), one.clone(), 16, GeometryContext::STRICT)
+                .and_then(GeometryOutcome::require_certified)
+                .expect("valid planar fixture"),
+            regular_ngon(5, one.clone(), GeometryContext::STRICT)
+                .and_then(GeometryOutcome::require_certified)
+                .expect("valid planar fixture"),
+            arrow(
+                two.clone(),
+                one.clone(),
+                one.clone(),
+                two.clone(),
+                GeometryContext::STRICT,
+            )
+            .and_then(GeometryOutcome::require_certified)
+            .expect("valid sampled profile fixture"),
+            trapezoid(
+                one.clone(),
+                two.clone(),
+                one.clone(),
+                one.clone(),
+                GeometryContext::STRICT,
+            )
+            .and_then(GeometryOutcome::require_certified)
+            .expect("valid sampled profile fixture"),
+            star(5, two.clone(), one.clone(), GeometryContext::STRICT)
+                .and_then(GeometryOutcome::require_certified)
+                .expect("valid sampled profile fixture"),
+            teardrop(two.clone(), Real::from(3_u8), 12, GeometryContext::STRICT)
+                .and_then(GeometryOutcome::require_certified)
+                .expect("valid sampled profile fixture"),
+            egg(two.clone(), Real::from(3_u8), 16, GeometryContext::STRICT)
+                .and_then(GeometryOutcome::require_certified)
+                .expect("valid sampled profile fixture"),
+            rounded_rectangle(
+                two.clone(),
+                one.clone(),
+                three_quarters.clone(),
+                4,
+                GeometryContext::STRICT,
+            )
+            .and_then(GeometryOutcome::require_certified)
+            .expect("valid planar fixture"),
+            squircle(two.clone(), one.clone(), 16, GeometryContext::STRICT)
+                .and_then(GeometryOutcome::require_certified)
+                .expect("valid sampled profile fixture"),
             compound(keyhole(
                 one.clone(),
                 one.clone(),
@@ -5705,9 +5552,18 @@ mod tests {
                 16,
                 GeometryContext::APPROXIMATE_512,
             )),
-            pie_slice(one.clone(), Real::zero(), Real::from(90_u8), 8)
+            pie_slice(
+                one.clone(),
+                Real::zero(),
+                Real::from(90_u8),
+                8,
+                GeometryContext::STRICT,
+            )
+            .and_then(GeometryOutcome::require_certified)
+            .expect("valid sampled profile fixture"),
+            heart(two.clone(), two.clone(), 16, GeometryContext::STRICT)
+                .and_then(GeometryOutcome::require_certified)
                 .expect("valid sampled profile fixture"),
-            heart(two.clone(), two.clone(), 16).expect("valid sampled profile fixture"),
             supershape(
                 one.clone(),
                 one.clone(),
@@ -5716,7 +5572,9 @@ mod tests {
                 one.clone(),
                 one.clone(),
                 24,
+                GeometryContext::STRICT,
             )
+            .and_then(GeometryOutcome::require_certified)
             .expect("valid sampled profile fixture"),
             compound(circle_with_keyway(
                 two.clone(),
@@ -5801,7 +5659,9 @@ mod tests {
     #[test]
     fn hilbert_samples_are_centered_symmetrically_in_the_usable_grid() {
         let strings = hilbert_strings(
-            &square(Real::from(8_u8)).expect("valid planar fixture"),
+            &square(Real::from(8_u8), GeometryContext::STRICT)
+                .and_then(GeometryOutcome::require_certified)
+                .expect("valid planar fixture"),
             3,
             Real::one(),
         )

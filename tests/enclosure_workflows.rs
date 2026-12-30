@@ -47,7 +47,9 @@ fn power_of_two(exponent: i32) -> Real {
 
 /// Constructs an exact rectangular plan at the origin; invalid dimensions panic.
 fn plan(width: i64, length: i64) -> CurveRegion2 {
-    curve::rectangle(r(width), r(length)).expect("plan rectangle")
+    curve::rectangle(r(width), r(length), GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .expect("plan rectangle")
 }
 
 /// Selects planar miter corners with exact limit two for the enclosure fixtures.

@@ -143,7 +143,7 @@ impl MaterializationDecisions {
         width: Real,
         height: Real,
     ) -> Result<CurveRegion2, GeometryMaterializationError> {
-        self.consume_geometry(curve::rectangle_with_context(
+        self.consume_geometry(curve::rectangle(
             width,
             height,
             GeometryContext::new(self.predicates),
@@ -4463,8 +4463,8 @@ pub(crate) mod tests {
         BoardSide, CircuitInstanceId, DrillShape, LandPatternId, LandPatternPad, PadId, PadShape,
         PcbPlacement, Plating,
     };
-    use csgrs::GeometryCertainty;
     use csgrs::curve;
+    use csgrs::{GeometryCertainty, GeometryContext};
     use hypercurve::{
         BooleanOp, Curve2, CurveFamily2, CurvePath2, CurveRegion2, LineSeg2, OffsetCap,
         OffsetCornerStyle2, Point2 as CurvePoint2,
@@ -4556,7 +4556,9 @@ pub(crate) mod tests {
             .unwrap();
             assert!(mask.is_empty());
             assert_eq!(decisions.certainty(), GeometryCertainty::Certified);
-            let square = curve::square(Real::one()).expect("valid planar fixture");
+            let square = curve::square(Real::one(), GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
+                .expect("valid planar fixture");
             let restored = decisions
                 .exact_curve(|| mask.boolean_region(&square, BooleanOp::Union))
                 .unwrap();
@@ -4619,7 +4621,9 @@ pub(crate) mod tests {
             let profile =
                 pad_profile(&pad, &MaterializationOptions::default(), &decisions).unwrap();
             let reference = curve::translated(
-                &curve::rectangle(Real::from(6), Real::from(12)).unwrap(),
+                &curve::rectangle(Real::from(6), Real::from(12), GeometryContext::STRICT)
+                    .and_then(csgrs::GeometryOutcome::require_certified)
+                    .unwrap(),
                 Real::from(-3),
                 Real::from(-6),
                 csgrs::GeometryContext::STRICT,
@@ -4818,7 +4822,9 @@ pub(crate) mod tests {
         let hard_cut = exact_compound_composition(
             &[
                 first,
-                curve::rectangle(Real::from(6), Real::one()).expect("valid planar fixture"),
+                curve::rectangle(Real::from(6), Real::one(), GeometryContext::STRICT)
+                    .and_then(csgrs::GeometryOutcome::require_certified)
+                    .expect("valid planar fixture"),
             ],
             &[second.clone(), second],
             &decisions,
@@ -4852,7 +4858,9 @@ pub(crate) mod tests {
         .and_then(csgrs::GeometryOutcome::require_certified)
         .unwrap();
         let rectangle = curve::translated(
-            &curve::rectangle(Real::from(26), Real::from(6)).expect("valid planar fixture"),
+            &curve::rectangle(Real::from(26), Real::from(6), GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
+                .expect("valid planar fixture"),
             Real::from(15),
             Real::from(15),
             csgrs::GeometryContext::STRICT,
@@ -4873,7 +4881,9 @@ pub(crate) mod tests {
     fn overlapping_additive_union_does_not_reclassify_material_as_a_hole() {
         let decisions = MaterializationDecisions::new(&MaterializationContext::STRICT);
         let trace = curve::translated(
-            &curve::rectangle(Real::from(20), Real::one()).expect("valid planar fixture"),
+            &curve::rectangle(Real::from(20), Real::one(), GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
+                .expect("valid planar fixture"),
             Real::from(15),
             Real::from(3),
             csgrs::GeometryContext::STRICT,
@@ -4921,8 +4931,13 @@ pub(crate) mod tests {
             let decisions = MaterializationDecisions::new(&context);
             let square = |half: i32| {
                 curve::translated(
-                    &curve::rectangle(Real::from(2 * half), Real::from(2 * half))
-                        .expect("valid planar fixture"),
+                    &curve::rectangle(
+                        Real::from(2 * half),
+                        Real::from(2 * half),
+                        GeometryContext::STRICT,
+                    )
+                    .and_then(csgrs::GeometryOutcome::require_certified)
+                    .expect("valid planar fixture"),
                     Real::from(-half),
                     Real::from(-half),
                     csgrs::GeometryContext::STRICT,
@@ -4937,7 +4952,9 @@ pub(crate) mod tests {
                 .unwrap();
             let island = square(1);
             let bridge = curve::translated(
-                &curve::rectangle(Real::from(2), Real::from(4)).expect("valid planar fixture"),
+                &curve::rectangle(Real::from(2), Real::from(4), GeometryContext::STRICT)
+                    .and_then(csgrs::GeometryOutcome::require_certified)
+                    .expect("valid planar fixture"),
                 Real::from(3),
                 Real::from(-2),
                 csgrs::GeometryContext::STRICT,
@@ -5067,9 +5084,13 @@ pub(crate) mod tests {
             MaterializationContext::APPROXIMATE_512,
         ] {
             let decisions = MaterializationDecisions::new(&context);
-            let board = curve::rectangle(Real::from(8), Real::from(4)).unwrap();
+            let board = curve::rectangle(Real::from(8), Real::from(4), GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
+                .unwrap();
             let expected = curve::translated(
-                &curve::rectangle(Real::from(8), Real::from(2)).unwrap(),
+                &curve::rectangle(Real::from(8), Real::from(2), GeometryContext::STRICT)
+                    .and_then(csgrs::GeometryOutcome::require_certified)
+                    .unwrap(),
                 Real::zero(),
                 Real::one(),
                 csgrs::GeometryContext::STRICT,
@@ -5100,7 +5121,9 @@ pub(crate) mod tests {
     fn thermal_spokes_are_centered_and_opposed() {
         let rectangle = |x: i32, y: i32, w: i32, h: i32| {
             curve::translated(
-                &curve::rectangle(Real::from(w), Real::from(h)).unwrap(),
+                &curve::rectangle(Real::from(w), Real::from(h), GeometryContext::STRICT)
+                    .and_then(csgrs::GeometryOutcome::require_certified)
+                    .unwrap(),
                 Real::from(x),
                 Real::from(y),
                 csgrs::GeometryContext::STRICT,
@@ -5225,7 +5248,9 @@ pub(crate) mod tests {
     fn odd_spoke_counts_have_no_opposite_ray() {
         let decisions = MaterializationDecisions::new(&MaterializationContext::STRICT);
         let clearance = curve::translated(
-            &curve::square(Real::from(10)).unwrap(),
+            &curve::square(Real::from(10), GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
+                .unwrap(),
             Real::from(-5),
             Real::from(-5),
             csgrs::GeometryContext::STRICT,

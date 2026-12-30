@@ -18,9 +18,15 @@ const PATH: &str = "stl/examples/extrude";
 fn main() {
     fs::create_dir_all(PATH).unwrap();
 
-    let square = curve::square(1.5).expect("valid planar fixture");
-    let circle = curve::circle(0.5, 32).expect("valid planar fixture");
-    let star = curve::star(5, 1.2, 0.45).expect("valid sampled profile fixture");
+    let square = curve::square(1.5, GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .expect("valid planar fixture");
+    let circle = curve::circle(0.5, 32, GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .expect("valid planar fixture");
+    let star = curve::star(5, 1.2, 0.45, GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .expect("valid sampled profile fixture");
 
     write_mesh(
         &curve::try_extrude(&square, r(1.0), GeometryContext::STRICT)
@@ -52,7 +58,9 @@ fn main() {
         .collect::<Vec<_>>();
     write_mesh(
         &curve::try_sweep(
-            &curve::circle(0.08, 12).expect("valid planar fixture"),
+            &curve::circle(0.08, 12, GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
+                .expect("valid planar fixture"),
             &path,
             GeometryContext::STRICT,
         )

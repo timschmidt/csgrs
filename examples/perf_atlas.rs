@@ -165,12 +165,16 @@ fn plate_region(holes: usize, segments: usize) -> (CurveRegion2, Vec<CurveRegion
     let side = (holes as f64).sqrt().ceil().max(1.0) as usize;
     let pitch = 10.0;
     let width = pitch * side as f64;
-    let plate = curve::rectangle(f(width), f(width)).expect("valid plate");
+    let plate = curve::rectangle(f(width), f(width), GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .expect("valid plate");
     let holes = (0..holes)
         .map(|i| {
             let x = pitch * ((i % side) as f64 + 0.5);
             let y = pitch * ((i / side) as f64 + 0.5);
-            let circle = curve::circle(f(3.0), segments).expect("valid hole");
+            let circle = curve::circle(f(3.0), segments, GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
+                .expect("valid hole");
             curve::translated(&circle, f(x), f(y), csgrs::GeometryContext::STRICT)
                 .and_then(csgrs::GeometryOutcome::require_certified)
                 .expect("valid hole")
@@ -230,9 +234,13 @@ fn sketching(atlas: &mut Atlas) {
         ("segments in A", &sizes),
         ("segments in B", &sizes),
         |a, b, _| {
-            let left = curve::circle(r(1), a as usize).expect("valid circle");
+            let left = curve::circle(r(1), a as usize, GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
+                .expect("valid circle");
             let right = curve::translated(
-                &curve::circle(f(0.8), b as usize).expect("valid circle"),
+                &curve::circle(f(0.8), b as usize, GeometryContext::STRICT)
+                    .and_then(csgrs::GeometryOutcome::require_certified)
+                    .expect("valid circle"),
                 f(0.7),
                 f(0.3),
                 csgrs::GeometryContext::STRICT,
@@ -297,7 +305,11 @@ fn sketching(atlas: &mut Atlas) {
         atlas.sweep(
             kind,
             &points,
-            |n, _| curve::star(n as usize, r(2), r(1)).expect("valid star"),
+            |n, _| {
+                curve::star(n as usize, r(2), r(1), GeometryContext::STRICT)
+                    .and_then(csgrs::GeometryOutcome::require_certified)
+                    .expect("valid star")
+            },
             |star| shaped_region(star.offset(distance.clone(), &style)),
         );
     }
@@ -365,7 +377,11 @@ fn construction(atlas: &mut Atlas) {
     atlas.sweep(
         "regular polygon",
         &powers_of_two(3, 10),
-        |n, _| curve::regular_ngon(n as usize, r(1)).expect("valid polygon"),
+        |n, _| {
+            curve::regular_ngon(n as usize, r(1), GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
+                .expect("valid polygon")
+        },
         |region| shaped_mesh(certified_value(curve::try_extrude(region, r(2), STRICT))),
     );
     atlas.sweep(
@@ -409,7 +425,9 @@ fn construction(atlas: &mut Atlas) {
         "slices",
         "Twisted, tapered extrusion (90 degrees, end scale 1/2) of a square into growing slice counts.",
     );
-    let square = curve::square(r(2)).expect("valid square");
+    let square = curve::square(r(2), GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .expect("valid square");
     atlas.sweep(
         "square",
         &powers_of_two(1, 9),
@@ -433,7 +451,9 @@ fn construction(atlas: &mut Atlas) {
         "Revolve a 16-sided circle profile offset from the axis: a full turn (torus) and a quarter turn (capped).",
     );
     let profile = curve::translated(
-        &curve::circle(ratio(1, 2), 16).expect("valid circle"),
+        &curve::circle(ratio(1, 2), 16, GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("valid circle"),
         r(2),
         r(0),
         csgrs::GeometryContext::STRICT,
@@ -462,7 +482,9 @@ fn construction(atlas: &mut Atlas) {
         "path points",
         "Sweep a 12-sided circle along a helix with growing point counts (a coil or thread).",
     );
-    let wire = curve::circle(ratio(1, 10), 12).expect("valid circle");
+    let wire = curve::circle(ratio(1, 10), 12, GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .expect("valid circle");
     atlas.sweep(
         "helix",
         &[2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0, 32.0, 64.0],
@@ -1038,8 +1060,11 @@ fn interchange(atlas: &mut Atlas) {
     );
 
     let sides = powers_of_two(3, 12);
-    let polygon =
-        |sides: f64| curve::regular_ngon(sides as usize, r(10)).expect("valid polygon");
+    let polygon = |sides: f64| {
+        curve::regular_ngon(sides as usize, r(10), GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("valid polygon")
+    };
     atlas.operation(
         "export",
         "2D export",

@@ -106,10 +106,12 @@ API and serialization changes that need caller action are listed in
 
 Functions in `csgrs::curve` return native Hypercurve types.
 
-Rectangle, square, circle, ellipse, regular polygon, right triangle, polygon,
-and rounded-rectangle constructors return `Result<CurveRegion2,
-ValidationError>`. Their policy-taking variants and the compound constructors
-return `Result<GeometryOutcome<CurveRegion2>, ValidationError>`. Negative dimensions, malformed rings, unresolved predicates,
+The planar primitives and sampled outlines below take a final
+`GeometryContext` and return `Result<GeometryOutcome<CurveRegion2>, ValidationError>`.
+Pass `GeometryContext::STRICT` for certified decisions. Even a successful
+empty region can depend on a dimension selected as zero by the approximate
+policy. Carry its receipt into subsequent operations with `and_then`.
+Negative dimensions, malformed rings, unresolved predicates,
 and checked capacity/allocation failures remain failures through scalar
 adapters and bindings.
 
@@ -137,13 +139,13 @@ exact coordinate rows, in a thread-local FIFO of at most 64 entries. Approximate
 requests may reuse those proofs but do not populate the cache. Failures are not
 cached. The limit counts entries, not heap bytes; scalar growth, secondary
 kernel allocation, total work and cancellation remain unbounded internally.
-The sampled `arrow`, `trapezoid`, `star`, `teardrop`, `egg`, `squircle`,
-`pie_slice`, `heart`, and `supershape` constructors also return `Result`; each
-has a `_with_context` variant returning `GeometryOutcome`. Their
-positive-dimension restrictions apply. An equal-width arrow has no duplicate
-shoulders; it retains its shaft and triangular head. `teardrop_cylinder` propagates profile errors and joins construction and
-extrusion certainty. WASM star, teardrop, egg and heart constructors throw
-`GeometryError` with a diagnostic `code` on failure.
+
+Arrows and trapezoids require positive widths and lengths. A trapezoid's
+top offset can have either sign. An equal-width arrow omits duplicate
+shoulders and retains its shaft and triangular head. `teardrop_cylinder`
+propagates profile errors and combines construction and extrusion certainty.
+[WASM shape constructors](bindings/js/WASM.md) return a `CurveRegionResultJs`
+or throw a `GeometryError` with a diagnostic `code`.
 
 Stars require at least three tips and `outer_radius > inner_radius > 0`;
 teardrops require `length > width / 2` and at least two semicircle chords.
@@ -165,27 +167,27 @@ Rendered filled constructors:
 
 | Preview | Function |
 |---|---|
-| <img src="docs/square.png" width="144" alt="Filled square with visible edges and vertices"/> | `curve::square(width: Real) -> Result<CurveRegion2, ValidationError>` |
-| <img src="docs/rectangle.png" width="144" alt="Filled rectangle with visible edges and vertices"/> | `curve::rectangle(width: Real, length: Real) -> Result<CurveRegion2, ValidationError>` |
-| <img src="docs/circle.png" width="144" alt="Filled sampled circle with visible edges and vertices"/> | `curve::circle(radius: Real, segments: usize) -> Result<CurveRegion2, ValidationError>` |
-| <img src="docs/right_triangle.png" width="144" alt="Filled right triangle with visible edges and vertices"/> | `curve::right_triangle(width: Real, height: Real) -> Result<CurveRegion2, ValidationError>` |
-| <img src="docs/polygon.png" width="144" alt="Filled polygon with visible edges and vertices"/> | `curve::polygon(points: &[[Real; 2]]) -> Result<CurveRegion2, ValidationError>` |
-| <img src="docs/rounded_rectangle.png" width="144" alt="Filled rounded rectangle with visible edges and vertices"/> | `curve::rounded_rectangle(width: Real, height: Real, corner_radius: Real, corner_segments: usize) -> Result<CurveRegion2, ValidationError>` |
-| <img src="docs/ellipse.png" width="144" alt="Filled sampled ellipse with visible edges and vertices"/> | `curve::ellipse(width: Real, height: Real, segments: usize) -> Result<CurveRegion2, ValidationError>` |
-| <img src="docs/regular_ngon.png" width="144" alt="Filled regular polygon with visible edges and vertices"/> | `curve::regular_ngon(sides: usize, radius: Real) -> Result<CurveRegion2, ValidationError>` |
-| <img src="docs/curve_arrow.png" width="144" alt="Filled planar arrow with visible edges and vertices"/> | `curve::arrow(shaft_length: Real, shaft_width: Real, head_length: Real, head_width: Real) -> Result<CurveRegion2, ValidationError>` |
-| <img src="docs/trapezoid.png" width="144" alt="Filled trapezoid with visible edges and vertices"/> | `curve::trapezoid(top_width: Real, bottom_width: Real, height: Real, top_offset: Real) -> Result<CurveRegion2, ValidationError>` |
-| <img src="docs/star.png" width="144" alt="Filled star with visible edges and vertices"/> | `curve::star(num_points: usize, outer_radius: Real, inner_radius: Real) -> Result<CurveRegion2, ValidationError>` |
-| <img src="docs/teardrop.png" width="144" alt="Filled teardrop with visible edges and vertices"/> | `curve::teardrop(width: Real, length: Real, segments: usize) -> Result<CurveRegion2, ValidationError>` |
-| <img src="docs/curve_egg.png" width="144" alt="Filled egg with visible edges and vertices"/> | `curve::egg(width: Real, length: Real, segments: usize) -> Result<CurveRegion2, ValidationError>` |
-| <img src="docs/squircle.png" width="144" alt="Filled squircle with visible edges and vertices"/> | `curve::squircle(width: Real, height: Real, segments: usize) -> Result<CurveRegion2, ValidationError>` |
+| <img src="docs/square.png" width="144" alt="Filled square with visible edges and vertices"/> | `curve::square(width: impl IntoReal, context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
+| <img src="docs/rectangle.png" width="144" alt="Filled rectangle with visible edges and vertices"/> | `curve::rectangle(width: impl IntoReal, height: impl IntoReal, context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
+| <img src="docs/circle.png" width="144" alt="Filled sampled circle with visible edges and vertices"/> | `curve::circle(radius: impl IntoReal, segments: usize, context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
+| <img src="docs/right_triangle.png" width="144" alt="Filled right triangle with visible edges and vertices"/> | `curve::right_triangle(width: impl IntoReal, height: impl IntoReal, context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
+| <img src="docs/polygon.png" width="144" alt="Filled polygon with visible edges and vertices"/> | `curve::polygon(points: &[[Real; 2]], context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
+| <img src="docs/rounded_rectangle.png" width="144" alt="Filled rounded rectangle with visible edges and vertices"/> | `curve::rounded_rectangle(width: impl IntoReal, height: impl IntoReal, corner_radius: impl IntoReal, corner_segments: usize, context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
+| <img src="docs/ellipse.png" width="144" alt="Filled sampled ellipse with visible edges and vertices"/> | `curve::ellipse(width: impl IntoReal, height: impl IntoReal, segments: usize, context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
+| <img src="docs/regular_ngon.png" width="144" alt="Filled regular polygon with visible edges and vertices"/> | `curve::regular_ngon(sides: usize, radius: impl IntoReal, context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
+| <img src="docs/curve_arrow.png" width="144" alt="Filled planar arrow with visible edges and vertices"/> | `curve::arrow(shaft_length: impl IntoReal, shaft_width: impl IntoReal, head_length: impl IntoReal, head_width: impl IntoReal, context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
+| <img src="docs/trapezoid.png" width="144" alt="Filled trapezoid with visible edges and vertices"/> | `curve::trapezoid(top_width: impl IntoReal, bottom_width: impl IntoReal, height: impl IntoReal, top_offset: impl IntoReal, context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
+| <img src="docs/star.png" width="144" alt="Filled star with visible edges and vertices"/> | `curve::star(num_points: usize, outer_radius: impl IntoReal, inner_radius: impl IntoReal, context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
+| <img src="docs/teardrop.png" width="144" alt="Filled teardrop with visible edges and vertices"/> | `curve::teardrop(width: impl IntoReal, length: impl IntoReal, segments: usize, context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
+| <img src="docs/curve_egg.png" width="144" alt="Filled egg with visible edges and vertices"/> | `curve::egg(width: impl IntoReal, length: impl IntoReal, segments: usize, context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
+| <img src="docs/squircle.png" width="144" alt="Filled squircle with visible edges and vertices"/> | `curve::squircle(width: impl IntoReal, height: impl IntoReal, segments: usize, context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
 | <img src="docs/keyhole.png" width="144" alt="Filled keyhole with visible edges and vertices"/> | `curve::keyhole(circle_radius: Real, handle_width: Real, handle_height: Real, segments: usize, context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
 | <img src="docs/reuleaux.png" width="144" alt="Filled Reuleaux polygon with visible exact curve edges and vertices"/> | `curve::reuleaux(sides: usize, diameter: Real, circle_segments: usize, context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
-| <img src="docs/heart.png" width="144" alt="Filled heart with visible edges and vertices"/> | `curve::heart(width: Real, height: Real, segments: usize) -> Result<CurveRegion2, ValidationError>` |
+| <img src="docs/heart.png" width="144" alt="Filled heart with visible edges and vertices"/> | `curve::heart(width: impl IntoReal, height: impl IntoReal, segments: usize, context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
 | <img src="docs/ring.png" width="144" alt="Filled annulus with visible exact curve edges and vertices"/> | `curve::ring(inner_diameter: Real, thickness: Real, segments: usize, context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
-| <img src="docs/pie_slice.png" width="144" alt="Filled circular sector with visible edges and vertices"/> | `curve::pie_slice(radius: Real, start_angle_deg: Real, end_angle_deg: Real, segments: usize) -> Result<CurveRegion2, ValidationError>` |
+| <img src="docs/pie_slice.png" width="144" alt="Filled circular sector with visible edges and vertices"/> | `curve::pie_slice(radius: impl IntoReal, start_angle_deg: impl IntoReal, end_angle_deg: impl IntoReal, segments: usize, context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
 | <img src="docs/crescent.png" width="144" alt="Filled crescent with visible exact curve edges and vertices"/> | `curve::crescent(outer_radius: Real, inner_radius: Real, offset: Real, segments: usize, context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
-| <img src="docs/supershape.png" width="144" alt="Filled superformula shape with visible edges and vertices"/> | `curve::supershape(a: Real, b: Real, m: Real, n1: Real, n2: Real, n3: Real, segments: usize) -> Result<CurveRegion2, ValidationError>` |
+| <img src="docs/supershape.png" width="144" alt="Filled superformula shape with visible edges and vertices"/> | `curve::supershape(a: impl IntoReal, b: impl IntoReal, m: impl IntoReal, n1: impl IntoReal, n2: impl IntoReal, n3: impl IntoReal, segments: usize, context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
 | <img src="docs/circle_with_keyway.png" width="144" alt="Circle with a keyway and visible exact curve edges"/> | `curve::circle_with_keyway(radius: Real, segments: usize, key_width: Real, key_depth: Real, context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
 | <img src="docs/circle_with_flat.png" width="144" alt="Circle with one flat and visible exact curve edges"/> | `curve::circle_with_flat(radius: Real, segments: usize, flat_distance: Real, context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
 | <img src="docs/circle_with_two_flats.png" width="144" alt="Circle with two flats and visible exact curve edges"/> | `curve::circle_with_two_flats(radius: Real, segments: usize, flat_distance: Real, context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
@@ -200,8 +202,8 @@ Rendered filled constructors:
 | <img src="docs/truetype.png" width="144" alt="Filled TrueType glyph regions with visible edges and vertices"/> | `curve::truetype_text(text: &str, font_data: &[u8], scale: Real) -> Result<CurveRegion2, ValidationError>` |
 
 `curve::empty()` is intentionally image-free because it contains no visible
-geometry. `polygon_points` constructs the same polygon family from native
-Hypercurve `Point2` values.
+geometry. `curve::polygon_points(points, context)` accepts a slice of native
+Hypercurve `Point2` values and returns the same outcome as `curve::polygon`.
 
 Pass a `GeometryContext` to each gear, rack or airfoil constructor.
 The outcome pairs a `CurveRegion2` with the weakest certainty used to
@@ -330,8 +332,8 @@ use csgrs::{GeometryContext, curve};
 
 fn main() -> Result<(), csgrs::errors::ValidationError> {
     let policy = GeometryContext::STRICT;
-    let square = curve::square(2)?;
-    let bounds = curve::scaled(&square, -2, 3, policy)?
+    let bounds = curve::square(2, policy)?
+        .and_then(|square| curve::scaled(&square, -2, 3, policy))?
         .and_then(|image| curve::translated(&image, 1, 0, policy))?
         .and_then(|image| curve::bounding_box(&image, policy))?
         .require_certified()?;
@@ -673,7 +675,7 @@ result or import report.
 | Projection and slicing | `solid::flatten_with_context`, `slice_z_with_context` |
 | Native Real metaball meshing | `solid::metaballs_with_context` |
 | Native Real SDF meshing | `solid::sdf_with_context`, `sdf_expr_with_context` |
-| Curve construction | `curve::polygon_with_context`, `rectangle_with_context`, `square_with_context`, `circle_with_context`, `ellipse_with_context`, `regular_ngon_with_context`, `rounded_rectangle_with_context`, `bezier_path`, `bezier_region`, `bspline_path`, `involute_gear`, `cycloidal_gear`, `involute_rack`, `cycloidal_rack`, `airfoil_naca4` |
+| Curve construction | `curve::polygon`, `polygon_points`, `rectangle`, `square`, `circle`, `ellipse`, `regular_ngon`, `rounded_rectangle`, `bezier_path`, `bezier_region`, `bspline_path`, `involute_gear`, `cycloidal_gear`, `involute_rack`, `cycloidal_rack`, `airfoil_naca4` |
 | Curve transforms and queries | `curve::transformed`, `translated`, `rotated`, `scaled`, `bounding_box`, `classify_xy`, `hilbert_paths_with_context`, `hilbert_strings_with_context` |
 | Mesh imports | `io::obj::from_obj_with_context`, `from_obj_attributed_with_context`, `io::dxf::from_dxf_with_context`, `io::vrml::from_vrml_with_context` |
 | Gerber conversion | `io::gerber::import_gerber_with_context`, `export_gerber_with_options_and_context` |

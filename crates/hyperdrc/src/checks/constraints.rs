@@ -4414,7 +4414,9 @@ mod native_width_regressions {
     fn native_width_does_not_require_parser_cached_bounds() {
         let width = crate::scalar::scalar("0.08");
         let region = PcbRegion::new(
-            csgrs::curve::rectangle(width.clone(), Scalar::one()).expect("valid planar fixture"),
+            csgrs::curve::rectangle(width.clone(), Scalar::one(), csgrs::GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
+                .expect("valid planar fixture"),
             None,
         );
         assert!(region.exact_bounds().is_none());
@@ -4433,7 +4435,13 @@ mod native_width_regressions {
     #[test]
     fn denied_native_width_cannot_become_zero_or_a_cached_value() {
         let region = PcbRegion::new(
-            csgrs::curve::rectangle(Scalar::one(), Scalar::from(2)).expect("valid planar fixture"),
+            csgrs::curve::rectangle(
+                Scalar::one(),
+                Scalar::from(2),
+                csgrs::GeometryContext::STRICT,
+            )
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("valid planar fixture"),
             None,
         );
         assert_eq!(

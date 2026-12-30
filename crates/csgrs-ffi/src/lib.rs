@@ -3517,7 +3517,9 @@ mod tests {
             inner: terminal_zero(&sine * &sine + &cosine * &cosine - Real::one()),
         };
         let square = curve_region_handle::<RealFamily>(ScalarCurve::from_native(
-            csgrs::curve::square(2).unwrap(),
+            csgrs::curve::square(2, GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
+                .unwrap(),
         ));
         let mut output = ptr::null_mut();
         unsafe {

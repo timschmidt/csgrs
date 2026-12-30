@@ -11,8 +11,12 @@ const { CurveRegionJs, GeometryCertaintyJs } = require(path.resolve(process.argv
 // table alone exceeds this process's limit on WebAssembly linear memory.
 const samples = 2 ** 22;
 const empty = new CurveRegionJs();
-const square = CurveRegionJs.square(1);
-const polygon = CurveRegionJs.regularNgon(64, 1);
+const squareResult = CurveRegionJs.square(1, false);
+assert.equal(squareResult.certainty, GeometryCertaintyJs.Certified);
+const square = squareResult.intoRegion();
+const polygonResult = CurveRegionJs.regularNgon(64, 1, false);
+assert.equal(polygonResult.certainty, GeometryCertaintyJs.Certified);
+const polygon = polygonResult.intoRegion();
 const shifted = polygon.translate(3, 0, false);
 assert.equal(shifted.certainty, GeometryCertaintyJs.Certified);
 const offAxis = shifted.intoRegion();

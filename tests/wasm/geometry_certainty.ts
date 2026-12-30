@@ -36,17 +36,26 @@ function describe(query: GeometryBoolResultJs): string {
   }
 }
 
-const square = CurveRegionJs.square(1);
+/** Consume a certified constructor result and transfer its region to the caller. */
+function takeCertifiedRegion(outcome: CurveRegionResultJs): CurveRegionJs {
+  if (outcome.certainty !== GeometryCertaintyJs.Certified) {
+    outcome.free();
+    throw new Error("Uncertified profile");
+  }
+  return outcome.intoRegion();
+}
+
+const square = takeCertifiedRegion(CurveRegionJs.square(1, false));
 const query = square.classifyXY(0, 0.5, false);
 describe(query);
 query.free();
 square.free();
 
 for (const profile of [
-  CurveRegionJs.star(4, 2, 1),
-  CurveRegionJs.teardrop(2, 3, 2),
-  CurveRegionJs.egg(2, 4, 4),
-  CurveRegionJs.heart(2, 2, 8),
+  takeCertifiedRegion(CurveRegionJs.star(4, 2, 1, false)),
+  takeCertifiedRegion(CurveRegionJs.teardrop(2, 3, 2, false)),
+  takeCertifiedRegion(CurveRegionJs.egg(2, 4, 4, false)),
+  takeCertifiedRegion(CurveRegionJs.heart(2, 2, 8, false)),
 ]) {
   const extrusion = profile.extrude(3, false);
   const receipt: GeometryCertaintyJs = extrusion.certainty;
@@ -55,7 +64,7 @@ for (const profile of [
   profile.free();
 }
 
-const planarSource = CurveRegionJs.square(1);
+const planarSource = takeCertifiedRegion(CurveRegionJs.square(1, false));
 const normalizedMatrix = new Matrix4Js(4, 0, 17, 2, 0, -6, 19, 4, 0, 0, 0, 0, 0, 0, 23, 2);
 const transformed: CurveRegionResultJs = planarSource.transform(normalizedMatrix, false);
 const transformReceipt: GeometryCertaintyJs = transformed.certainty;
@@ -97,7 +106,7 @@ hullResult.intoMesh().free();
 cube.minkowskiHull(cube).free();
 cube.free();
 
-const solidRectangle = CurveRegionJs.rectangle(5, 2);
+const solidRectangle = takeCertifiedRegion(CurveRegionJs.rectangle(5, 2, false));
 const translated = solidRectangle.translate(-2, 0, false);
 if (translated.certainty !== GeometryCertaintyJs.Certified) throw new Error("Uncertified translation");
 const solidProfile = translated.intoRegion();

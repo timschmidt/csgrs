@@ -422,7 +422,9 @@ fn full_revolution_of_an_exact_ring_is_closed_without_caps() {
 #[test]
 fn revolution_cardinal_rows_keep_signed_walls_caps_and_decision_counts() {
     use hyperreal::dispatch_trace as trace;
-    let square = curve::square(2).unwrap();
+    let square = curve::square(2, GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .unwrap();
     for context in CONTEXTS {
         for (angle, segments, volume, orientations) in [(360, 4, 96, 16), (-270, 3, 72, 27)] {
             trace::reset();

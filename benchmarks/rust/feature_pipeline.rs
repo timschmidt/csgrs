@@ -183,24 +183,56 @@ fn main() {
             [Real::from(2), Real::from(3)],
         ];
         let regions = [
-            curve::rectangle(Real::from(12), Real::from(8)).expect("valid planar fixture"),
-            curve::square(Real::from(8)).expect("valid planar fixture"),
-            curve::circle(Real::from(4), 24).expect("valid planar fixture"),
-            curve::right_triangle(Real::from(6), Real::from(4)).expect("valid planar fixture"),
-            curve::polygon(&polygon).expect("valid planar fixture"),
-            curve::ellipse(Real::from(8), Real::from(4), 24).expect("valid planar fixture"),
-            curve::regular_ngon(7, Real::from(4)).expect("valid planar fixture"),
-            curve::arrow(Real::from(6), Real::from(2), Real::from(3), Real::from(4))
-                .expect("valid sampled profile fixture"),
-            curve::rounded_rectangle(Real::from(12), Real::from(8), Real::from(2), 8)
+            curve::rectangle(Real::from(12), Real::from(8), GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
                 .expect("valid planar fixture"),
-            curve::star(12, Real::from(8), Real::from(4))
+            curve::square(Real::from(8), GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
+                .expect("valid planar fixture"),
+            curve::circle(Real::from(4), 24, GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
+                .expect("valid planar fixture"),
+            curve::right_triangle(Real::from(6), Real::from(4), GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
+                .expect("valid planar fixture"),
+            curve::polygon(&polygon, GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
+                .expect("valid planar fixture"),
+            curve::ellipse(Real::from(8), Real::from(4), 24, GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
+                .expect("valid planar fixture"),
+            curve::regular_ngon(7, Real::from(4), GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
+                .expect("valid planar fixture"),
+            curve::arrow(
+                Real::from(6),
+                Real::from(2),
+                Real::from(3),
+                Real::from(4),
+                GeometryContext::STRICT,
+            )
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("valid sampled profile fixture"),
+            curve::rounded_rectangle(
+                Real::from(12),
+                Real::from(8),
+                Real::from(2),
+                8,
+                GeometryContext::STRICT,
+            )
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("valid planar fixture"),
+            curve::star(12, Real::from(8), Real::from(4), GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
                 .expect("valid sampled profile fixture"),
-            curve::teardrop(Real::from(6), Real::from(10), 24)
+            curve::teardrop(Real::from(6), Real::from(10), 24, GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
                 .expect("valid sampled profile fixture"),
-            curve::egg(Real::from(6), Real::from(10), 24)
+            curve::egg(Real::from(6), Real::from(10), 24, GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
                 .expect("valid sampled profile fixture"),
-            curve::squircle(Real::from(8), Real::from(6), 24)
+            curve::squircle(Real::from(8), Real::from(6), 24, GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
                 .expect("valid sampled profile fixture"),
             compound_region(curve::keyhole(
                 Real::from(4),
@@ -221,7 +253,8 @@ fn main() {
                 24,
                 GeometryContext::APPROXIMATE_512,
             )),
-            curve::heart(Real::from(8), Real::from(8), 32)
+            curve::heart(Real::from(8), Real::from(8), 32, GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
                 .expect("valid sampled profile fixture"),
             compound_region(curve::crescent(
                 Real::from(6),
@@ -271,9 +304,13 @@ fn main() {
         )
     });
 
-    let curve_left = curve::circle(Real::from(10), 64).expect("valid planar fixture");
+    let curve_left = curve::circle(Real::from(10), 64, GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .expect("valid planar fixture");
     let curve_right = curve::transformed(
-        &curve::square(Real::from(12)).expect("valid planar fixture"),
+        &curve::square(Real::from(12), GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("valid planar fixture"),
         &Matrix4::affine_translation([Real::from(4), Real::zero(), Real::zero()]),
         csgrs::GeometryContext::STRICT,
     )
@@ -321,8 +358,9 @@ fn main() {
         Measurement::new(128, (sharp.len() + rounded.len()) as u64, sharp.len() as u64)
     });
     config.run("feature", "profile_transform", "all_csg_helpers", 4, || {
-        let source =
-            curve::rectangle(Real::from(8), Real::from(5)).expect("valid planar fixture");
+        let source = curve::rectangle(Real::from(8), Real::from(5), GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("valid planar fixture");
         let outputs = [
             curve::transformed(
                 &source,
@@ -369,7 +407,9 @@ fn main() {
         1,
         || {
             // Historical label: this case translates fourteen squares on a grid.
-            let source = curve::square(Real::one()).expect("valid planar fixture");
+            let source = curve::square(Real::one(), GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
+                .expect("valid planar fixture");
             let mut regions = Vec::new();
             for index in 0..14 {
                 regions.push(
@@ -401,7 +441,9 @@ fn main() {
                     .expect("extrusion")
                     .into_value();
             let radial = curve::transformed(
-                &curve::rectangle(Real::from(3), Real::from(8)).expect("valid planar fixture"),
+                &curve::rectangle(Real::from(3), Real::from(8), GeometryContext::STRICT)
+                    .and_then(csgrs::GeometryOutcome::require_certified)
+                    .expect("valid planar fixture"),
                 &Matrix4::affine_translation([Real::from(5), Real::zero(), Real::zero()]),
                 csgrs::GeometryContext::STRICT,
             )
@@ -422,7 +464,9 @@ fn main() {
             .expect("twisted extrusion")
             .into_value();
             let sweep = curve::try_sweep(
-                &curve::circle(Real::one(), 24).expect("valid planar fixture"),
+                &curve::circle(Real::one(), 24, GeometryContext::STRICT)
+                    .and_then(csgrs::GeometryOutcome::require_certified)
+                    .expect("valid planar fixture"),
                 &[
                     Point3::origin(),
                     Point3::new(Real::zero(), Real::zero(), Real::from(4)),

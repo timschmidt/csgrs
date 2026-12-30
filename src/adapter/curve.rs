@@ -80,7 +80,7 @@ where
         width: A::Scalar,
         context: GeometryContext,
     ) -> AdapterResult<GeometryOutcome<Self>> {
-        Ok(curve::square_with_context(A::into_real(width)?, context)?.map(Self::from_native))
+        Ok(curve::square(A::into_real(width)?, context)?.map(Self::from_native))
     }
 
     /// Fill the rectangle from the origin to `(width, length)`.
@@ -91,12 +91,10 @@ where
         length: A::Scalar,
         context: GeometryContext,
     ) -> AdapterResult<GeometryOutcome<Self>> {
-        Ok(curve::rectangle_with_context(
-            A::into_real(width)?,
-            A::into_real(length)?,
-            context,
-        )?
-        .map(Self::from_native))
+        Ok(
+            curve::rectangle(A::into_real(width)?, A::into_real(length)?, context)?
+                .map(Self::from_native),
+        )
     }
 
     /// Fill the regular polygon centered at the origin with first vertex
@@ -108,10 +106,7 @@ where
         segments: usize,
         context: GeometryContext,
     ) -> AdapterResult<GeometryOutcome<Self>> {
-        Ok(
-            curve::circle_with_context(A::into_real(radius)?, segments, context)?
-                .map(Self::from_native),
-        )
+        Ok(curve::circle(A::into_real(radius)?, segments, context)?.map(Self::from_native))
     }
 
     /// Import XY rows in order and fill a straight-edged ring.
@@ -124,7 +119,7 @@ where
         context: GeometryContext,
     ) -> AdapterResult<GeometryOutcome<Self>> {
         let points = map_rows(points, |row| scalar2_to_real::<A>(row.clone()))?;
-        Ok(curve::polygon_with_context(&points, context)?.map(Self::from_native))
+        Ok(curve::polygon(&points, context)?.map(Self::from_native))
     }
 
     /// Apply [`curve::boolean`] directly to the native operands.

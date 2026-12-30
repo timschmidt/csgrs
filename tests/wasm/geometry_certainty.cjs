@@ -34,7 +34,7 @@ try {
   assert.equal("containsXY" in CurveRegionJs.prototype, false);
   assert.equal("containsXYWithContext" in CurveRegionJs.prototype, false);
   const empty = keep(new CurveRegionJs());
-  const square = keep(CurveRegionJs.square(1));
+  const square = takeCertifiedRegion(CurveRegionJs.square(1, false));
   const removal = keep(square.difference(square, false));
   assert.equal(removal.certainty, Certainty.Certified);
   owned.pop();
@@ -100,38 +100,38 @@ try {
     assert.equal(extrusion.certainty, Certainty.Certified);
   }
   for (const [construct, code] of [
-    [() => CurveRegionJs.square(-1), "invalid_input"],
-    [() => CurveRegionJs.rectangle(0, -1), "invalid_input"],
-    [() => CurveRegionJs.circle(0, 2), "invalid_input"],
-    [() => CurveRegionJs.ellipse(0, -1, 4), "invalid_input"],
-    [() => CurveRegionJs.rightTriangle(1, -1), "invalid_input"],
-    [() => CurveRegionJs.regularNgon(2, 1), "invalid_input"],
-    [() => CurveRegionJs.circle(1, 0xffffffff), "resource_exhausted"],
-    [() => CurveRegionJs.square(NaN), "invalid_input"],
-    [() => CurveRegionJs.ellipse(1, Infinity, 4), "invalid_input"],
-    [() => CurveRegionJs.star(2, 2, 1), "invalid_input"],
-    [() => CurveRegionJs.star(4, 1, 2), "invalid_input"],
-    [() => CurveRegionJs.teardrop(-1, 2, 4), "invalid_input"],
-    [() => CurveRegionJs.egg(1, -1, 4), "invalid_input"],
-    [() => CurveRegionJs.heart(1, 1, 7), "invalid_input"],
-    [() => CurveRegionJs.star(0xffffffff, 2, 1), "resource_exhausted"],
-    [() => CurveRegionJs.teardrop(1, 2, 0xffffffff), "resource_exhausted"],
-    [() => CurveRegionJs.egg(1, 2, 0xffffffff), "resource_exhausted"],
-    [() => CurveRegionJs.heart(1, 2, 0xffffffff), "resource_exhausted"],
-    [() => CurveRegionJs.star(4, NaN, 1), "invalid_input"],
-    [() => CurveRegionJs.teardrop(Infinity, 2, 4), "invalid_input"],
-    [() => CurveRegionJs.egg(1, NaN, 4), "invalid_input"],
-    [() => CurveRegionJs.heart(1, Infinity, 8), "invalid_input"],
+    [() => CurveRegionJs.square(-1, false), "invalid_input"],
+    [() => CurveRegionJs.rectangle(0, -1, false), "invalid_input"],
+    [() => CurveRegionJs.circle(0, 2, false), "invalid_input"],
+    [() => CurveRegionJs.ellipse(0, -1, 4, false), "invalid_input"],
+    [() => CurveRegionJs.rightTriangle(1, -1, false), "invalid_input"],
+    [() => CurveRegionJs.regularNgon(2, 1, false), "invalid_input"],
+    [() => CurveRegionJs.circle(1, 0xffffffff, false), "resource_exhausted"],
+    [() => CurveRegionJs.square(NaN, false), "invalid_input"],
+    [() => CurveRegionJs.ellipse(1, Infinity, 4, false), "invalid_input"],
+    [() => CurveRegionJs.star(2, 2, 1, false), "invalid_input"],
+    [() => CurveRegionJs.star(4, 1, 2, false), "invalid_input"],
+    [() => CurveRegionJs.teardrop(-1, 2, 4, false), "invalid_input"],
+    [() => CurveRegionJs.egg(1, -1, 4, false), "invalid_input"],
+    [() => CurveRegionJs.heart(1, 1, 7, false), "invalid_input"],
+    [() => CurveRegionJs.star(0xffffffff, 2, 1, false), "resource_exhausted"],
+    [() => CurveRegionJs.teardrop(1, 2, 0xffffffff, false), "resource_exhausted"],
+    [() => CurveRegionJs.egg(1, 2, 0xffffffff, false), "resource_exhausted"],
+    [() => CurveRegionJs.heart(1, 2, 0xffffffff, false), "resource_exhausted"],
+    [() => CurveRegionJs.star(4, NaN, 1, false), "invalid_input"],
+    [() => CurveRegionJs.teardrop(Infinity, 2, 4, false), "invalid_input"],
+    [() => CurveRegionJs.egg(1, NaN, 4, false), "invalid_input"],
+    [() => CurveRegionJs.heart(1, Infinity, 8, false), "invalid_input"],
   ]) {
     assert.throws(construct, (error) => error instanceof Error
       && error.name === "GeometryError" && error.code === code
       && error.message.length > 0);
   }
   for (const [profile, x, y] of [
-    [keep(CurveRegionJs.star(4, 2, 1)), 0, 0],
-    [keep(CurveRegionJs.teardrop(2, 3, 2)), 0, 1],
-    [keep(CurveRegionJs.egg(2, 4, 4)), 0, 0],
-    [keep(CurveRegionJs.heart(2, 2, 8)), 1, 1],
+    [takeCertifiedRegion(CurveRegionJs.star(4, 2, 1, false)), 0, 0],
+    [takeCertifiedRegion(CurveRegionJs.teardrop(2, 3, 2, false)), 0, 1],
+    [takeCertifiedRegion(CurveRegionJs.egg(2, 4, 4, false)), 0, 0],
+    [takeCertifiedRegion(CurveRegionJs.heart(2, 2, 8, false)), 1, 1],
   ]) {
     const location = keep(profile.classifyXY(x, y, false));
     assert.equal(location.value, true);
@@ -145,7 +145,25 @@ try {
     assert.throws(() => CurveRegionJs.crescent(1, 2, 0, 6, approximate), (error) =>
       error instanceof Error && error.code === "invalid_input");
   }
-  const zeroSquare = keep(CurveRegionJs.square(0));
+  // Permission to use the terminal does not imply it was consumed.
+  for (const policy of [false, true]) {
+    for (const construct of [
+      () => CurveRegionJs.square(1, policy),
+      () => CurveRegionJs.rectangle(2, 1, policy),
+      () => CurveRegionJs.circle(1, 4, policy),
+      () => CurveRegionJs.ellipse(1, 2, 4, policy),
+      () => CurveRegionJs.rightTriangle(2, 1, policy),
+      () => CurveRegionJs.regularNgon(4, 1, policy),
+      () => CurveRegionJs.star(4, 2, 1, policy),
+      () => CurveRegionJs.teardrop(2, 3, 2, policy),
+      () => CurveRegionJs.egg(2, 4, 4, policy),
+      () => CurveRegionJs.heart(2, 2, 8, policy),
+    ]) {
+      assert.equal(takeCertifiedRegion(construct()).isEmpty(), false);
+    }
+    assert.equal(takeCertifiedRegion(CurveRegionJs.circle(0, 4, policy)).isEmpty(), true);
+  }
+  const zeroSquare = takeCertifiedRegion(CurveRegionJs.square(0, false));
   const recoveredCurve = keep(zeroSquare.union(square, false));
   assert.equal(recoveredCurve.certainty, Certainty.Certified);
   // intoRegion consumes the wrapper; unregister it before transferring ownership.
@@ -255,7 +273,7 @@ try {
   // Sweep consumes its path points, so they are not registered in `owned`.
   /** Allocate point handles for immediate ownership transfer into a sweep call. */
   const sweepPath = (points) => points.map((xyz) => new Point3Js(...xyz));
-  const ring = keep(CurveRegionJs.circle(0.08, 12));
+  const ring = takeCertifiedRegion(CurveRegionJs.circle(0.08, 12, false));
   // R01: an unrelated component cannot change a signed authored meridian.
   const negativeMeridian = takeCertifiedRegion(square.translate(-2, 0, false));
   const positiveMeridian = takeCertifiedRegion(square.translate(1, 2, false));
@@ -276,7 +294,7 @@ try {
       error instanceof Error && error.name === "GeometryError" && error.code === "invalid_input");
   }
   // R20: keep the legacy swept boundary and request regularized material explicitly.
-  const crossingRectangle = keep(CurveRegionJs.rectangle(5, 2));
+  const crossingRectangle = takeCertifiedRegion(CurveRegionJs.rectangle(5, 2, false));
   const crossingProfile = takeCertifiedRegion(crossingRectangle.translate(-2, 0, false));
   const solidWitness = keep(new Point3Js(1, 1, 0.5));
   for (const approximate of [false, true, false]) {

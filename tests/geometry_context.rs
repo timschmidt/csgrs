@@ -317,7 +317,9 @@ fn slices_and_flattening_report_uncertainty_instead_of_empty_success() {
 #[test]
 /// Distinguishes a terminal-qualified boundary result from certified interior membership in both policies.
 fn curve_queries_preserve_boundary_and_uncertainty_distinctions() {
-    let square = csgrs::curve::square(Real::one()).expect("valid planar fixture");
+    let square = csgrs::curve::square(Real::one(), GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .expect("valid planar fixture");
     let half = (Real::one() / Real::from(2)).unwrap();
     assert!(
         csgrs::curve::classify_xy(&square, unresolved_zero(), half.clone(), STRICT).is_err()
@@ -339,7 +341,9 @@ fn curve_queries_preserve_boundary_and_uncertainty_distinctions() {
 #[test]
 /// Ensures enclosing display-preview policy cannot override an explicitly selected query policy.
 fn explicit_geometry_context_is_independent_of_enclosing_display_preview() {
-    let square = csgrs::curve::square(Real::one()).expect("valid planar fixture");
+    let square = csgrs::curve::square(Real::one(), GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .expect("valid planar fixture");
     let half = (Real::one() / Real::from(2)).unwrap();
     for preview in [
         hypercurve::CurvePreviewOptions::try_strict(0.01, 0.01).unwrap(),
@@ -544,7 +548,7 @@ fn composite_curve_constructors_preserve_nested_predicate_certainty() {
         1.0
     );
 
-    let rounded = csgrs::curve::rounded_rectangle_with_context(
+    let rounded = csgrs::curve::rounded_rectangle(
         Real::from(2),
         Real::one(),
         unresolved_zero(),

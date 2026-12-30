@@ -1,7 +1,7 @@
 //! Exercise the curve constructor catalog and its finite and mesh consumers.
-//! The first byte selects one of 31 cases modulo 31 and the downstream
-//! policy by parity. Tags 17–21, 27 and 28 use it for construction
-//! and require a certified receipt in strict mode. Adding 31 switches
+//! The first byte selects one of 31 cases modulo 31 and the construction and
+//! downstream policy by parity. Every successful construction requires
+//! a certified receipt in strict mode. Adding 31 switches
 //! policy while preserving the tag.
 //! Cyclic input supplies dimensions, controls and discrete shape parameters.
 //! Some cases deliberately pass invalid parameters through to the constructor.
@@ -70,183 +70,49 @@ fuzz_target!(|bytes: &[u8]| {
         Point2::new(c.clone(), positive_a.clone()),
     ];
 
-    let region = match tag {
-        0 => {
-            let Ok(region) = curve::rectangle(a, b) else {
-                return;
-            };
-            region
-        },
-        1 => {
-            let Ok(region) = curve::square(a) else {
-                return;
-            };
-            region
-        },
-        2 => {
-            let Ok(region) = curve::circle(a, segments) else {
-                return;
-            };
-            region
-        },
-        3 => {
-            let Ok(region) = curve::right_triangle(a, b) else {
-                return;
-            };
-            region
-        },
-        4 => {
-            let Ok(region) = curve::ellipse(a, b, segments) else {
-                return;
-            };
-            region
-        },
-        5 => {
-            let Ok(region) = curve::regular_ngon(segments, a) else {
-                return;
-            };
-            region
-        },
-        6 => match curve::arrow(a, b, c, positive_b) {
-            Ok(region) => region,
-            Err(_) => return,
-        },
-        7 => match curve::trapezoid(a, b, c, real(0.25)) {
-            Ok(region) => region,
-            Err(_) => return,
-        },
-        8 => match curve::star(segments, a, b) {
-            Ok(region) => region,
-            Err(_) => return,
-        },
-        9 => {
-            let Ok(region) = curve::rounded_rectangle(a, b, c, segments) else {
-                return;
-            };
-            region
-        },
-        10 => match curve::squircle(a, b, segments) {
-            Ok(region) => region,
-            Err(_) => return,
-        },
-        11 => {
-            let Ok(outcome) = curve::keyhole(a, b, c, segments, context) else {
-                return;
-            };
-            outcome.into_value()
-        },
-        12 => {
-            let Ok(outcome) = curve::reuleaux(reuleaux_sides, a, reuleaux_segments, context)
-            else {
-                return;
-            };
-            outcome.into_value()
-        },
-        13 => {
-            let Ok(outcome) = curve::ring(a, b, segments, context) else {
-                return;
-            };
-            outcome.into_value()
-        },
-        14 => match curve::pie_slice(a, b, c, segments) {
-            Ok(region) => region,
-            Err(_) => return,
-        },
-        15 => match curve::heart(a, b, segments) {
-            Ok(region) => region,
-            Err(_) => return,
-        },
-        16 => {
-            let Ok(outcome) = curve::crescent(positive_a, positive_b, c, segments, context)
-            else {
-                return;
-            };
-            outcome.into_value()
-        },
-        17..=21 => {
-            let result = match tag {
-                17 => curve::airfoil_naca4(
-                    a,
-                    b,
-                    real(12.0),
-                    positive_a,
-                    segments.max(2),
-                    context,
-                ),
-                18 => curve::involute_gear(
-                    a,
-                    teeth,
-                    b.clone(),
-                    c,
-                    real(0.01) * b,
-                    segments.clamp(2, 6),
-                    context,
-                ),
-                19 => curve::cycloidal_gear(
-                    a,
-                    teeth,
-                    positive_b,
-                    b,
-                    segments.clamp(2, 6),
-                    context,
-                ),
-                20 => curve::involute_rack(a, teeth, b, c.clone(), real(0.01) * c, context),
-                _ => curve::cycloidal_rack(a, teeth, c, segments.clamp(4, 8), context),
-            };
-            let Ok(outcome) = result else { return };
-            if context == GeometryContext::STRICT {
-                assert_eq!(outcome.certainty, csgrs::GeometryCertainty::Certified);
-            }
-            outcome.value
-        },
-        22 => {
-            if bytes[idx % bytes.len()] & 1 == 0 {
-                match curve::teardrop(a, b, segments) {
-                    Ok(region) => region,
-                    Err(_) => return,
-                }
-            } else {
-                match curve::teardrop(
-                    positive_a.clone(),
-                    positive_a + positive_b,
-                    segments.max(2),
-                ) {
-                    Ok(region) => region,
-                    Err(_) => return,
-                }
-            }
-        },
-        23 => {
-            if bytes[idx % bytes.len()] & 1 == 0 {
-                match curve::egg(a, b, segments) {
-                    Ok(region) => region,
-                    Err(_) => return,
-                }
-            } else {
-                match curve::egg(positive_a, positive_b, segments.max(3)) {
-                    Ok(region) => region,
-                    Err(_) => return,
-                }
-            }
-        },
-        24 => {
-            let Ok(outcome) = curve::circle_with_keyway(a, segments, b, c, context) else {
-                return;
-            };
-            outcome.into_value()
-        },
-        25 => {
-            let Ok(outcome) = curve::circle_with_flat(a, segments, b, context) else {
-                return;
-            };
-            outcome.into_value()
-        },
-        26 => {
-            let Ok(outcome) = curve::circle_with_two_flats(a, segments, b, context) else {
-                return;
-            };
-            outcome.into_value()
-        },
+    let result = match tag {
+        0 => curve::rectangle(a, b, context),
+        1 => curve::square(a, context),
+        2 => curve::circle(a, segments, context),
+        3 => curve::right_triangle(a, b, context),
+        4 => curve::ellipse(a, b, segments, context),
+        5 => curve::regular_ngon(segments, a, context),
+        6 => curve::arrow(a, b, c, positive_b, context),
+        7 => curve::trapezoid(a, b, c, real(0.25), context),
+        8 => curve::star(segments, a, b, context),
+        9 => curve::rounded_rectangle(a, b, c, segments, context),
+        10 => curve::squircle(a, b, segments, context),
+        11 => curve::keyhole(a, b, c, segments, context),
+        12 => curve::reuleaux(reuleaux_sides, a, reuleaux_segments, context),
+        13 => curve::ring(a, b, segments, context),
+        14 => curve::pie_slice(a, b, c, segments, context),
+        15 => curve::heart(a, b, segments, context),
+        16 => curve::crescent(positive_a, positive_b, c, segments, context),
+        17 => curve::airfoil_naca4(a, b, real(12.0), positive_a, segments.max(2), context),
+        18 => curve::involute_gear(
+            a,
+            teeth,
+            b.clone(),
+            c,
+            real(0.01) * b,
+            segments.clamp(2, 6),
+            context,
+        ),
+        19 => curve::cycloidal_gear(a, teeth, positive_b, b, segments.clamp(2, 6), context),
+        20 => curve::involute_rack(a, teeth, b, c.clone(), real(0.01) * c, context),
+        21 => curve::cycloidal_rack(a, teeth, c, segments.clamp(4, 8), context),
+        22 if bytes[idx % bytes.len()] & 1 == 0 => curve::teardrop(a, b, segments, context),
+        22 => curve::teardrop(
+            positive_a.clone(),
+            positive_a + positive_b,
+            segments.max(2),
+            context,
+        ),
+        23 if bytes[idx % bytes.len()] & 1 == 0 => curve::egg(a, b, segments, context),
+        23 => curve::egg(positive_a, positive_b, segments.max(3), context),
+        24 => curve::circle_with_keyway(a, segments, b, c, context),
+        25 => curve::circle_with_flat(a, segments, b, context),
+        26 => curve::circle_with_two_flats(a, segments, b, context),
         27 => {
             // Endpoints (0,0) and (1,0) cannot close for any input.
             assert!(curve::bezier_region(&curve_control, context).is_err());
@@ -255,9 +121,6 @@ fuzz_target!(|bytes: &[u8]| {
             let Ok(outcome) = curve::bezier_region(&closed, context) else {
                 return;
             };
-            if context == GeometryContext::STRICT {
-                assert_eq!(outcome.certainty, csgrs::GeometryCertainty::Certified);
-            }
             // C(t) = 3t(1-t)((1-t)P + tQ) is a linear image of a simple
             // loop. Its Green integral is 3 det(P,Q)/20. A rank drop
             // leaves no regularized material.
@@ -266,7 +129,7 @@ fuzz_target!(|bytes: &[u8]| {
             if let Ok(Some(area)) = outcome.value.signed_area() {
                 assert_eq!(area.abs() * Real::from(20), determinant.abs() * Real::from(3));
             }
-            outcome.value
+            Ok(outcome)
         },
         28 => {
             let degree = bytes[idx % bytes.len()] as usize % 5;
@@ -292,7 +155,7 @@ fuzz_target!(|bytes: &[u8]| {
             }
             return;
         },
-        29 => match curve::supershape(
+        29 => curve::supershape(
             positive_a,
             positive_b,
             c,
@@ -300,17 +163,15 @@ fuzz_target!(|bytes: &[u8]| {
             exponent_a,
             exponent_b,
             segments,
-        ) {
-            Ok(region) => region,
-            Err(_) => return,
-        },
-        _ => {
-            let Ok(region) = curve::polygon_points(&native_points) else {
-                return;
-            };
-            region
-        },
+            context,
+        ),
+        _ => curve::polygon_points(&native_points, context),
     };
+    let Ok(outcome) = result else { return };
+    if context == GeometryContext::STRICT {
+        assert_eq!(outcome.certainty, csgrs::GeometryCertainty::Certified);
+    }
+    let region = outcome.value;
 
     assert_curve_finite(&region, context);
     if let Ok(flat) = curve::try_triangulate(&region, context) {

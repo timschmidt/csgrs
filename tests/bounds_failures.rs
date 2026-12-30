@@ -195,7 +195,9 @@ fn empty_curve_bounds_are_absent() {
         )
         .is_err()
     );
-    let rectangle = csgrs::curve::rectangle(2, 3).expect("valid planar fixture");
+    let rectangle = csgrs::curve::rectangle(2, 3, csgrs::GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .expect("valid planar fixture");
     let bounds = csgrs::curve::bounding_box(&rectangle, csgrs::GeometryContext::STRICT)
         .and_then(csgrs::GeometryOutcome::require_certified)
         .unwrap()

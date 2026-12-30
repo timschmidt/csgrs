@@ -96,7 +96,9 @@ scoped("mesh display arrays and native corners survive inherited fields", ({ kee
 });
 
 scoped("display records keep local receipts under both policies", ({ keep }) => {
-  const square = keep(CurveRegionJs.square(1));
+  const squareResult = CurveRegionJs.square(1, false);
+  assert.equal(squareResult.certainty, GeometryCertaintyJs.Certified);
+  const square = keep(squareResult.intoRegion());
   for (const policy of [false, true]) {
     const fields = ["certainty", "approximate512Consumed"];
     for (const result of inherited(Object.prototype, fields,
@@ -109,7 +111,9 @@ scoped("display records keep local receipts under both policies", ({ keep }) => 
 });
 
 scoped("inherited accessors cannot intercept a receipt", ({ keep }) => {
-  const square = keep(CurveRegionJs.square(1));
+  const squareResult = CurveRegionJs.square(1, false);
+  assert.equal(squareResult.certainty, GeometryCertaintyJs.Certified);
+  const square = keep(squareResult.intoRegion());
   let calls = 0;
   const result = inherited(Object.prototype, ["certainty"], () => square.toArrays(false),
     { get() { calls++; }, set() { calls++; } });

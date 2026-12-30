@@ -155,7 +155,9 @@ fn exact_near_plane_translation_is_preserved_by_native_geometry() {
 /// Requires nonempty triangles and maximum Z at least the authored height; no receipt
 /// or full offset/extrusion set equality is asserted here.
 fn curve_offset_and_extrude_keep_hyperreal_scalars() {
-    let region = curve::square(r(2.0)).expect("valid planar fixture");
+    let region = curve::square(r(2.0), csgrs::GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .expect("valid planar fixture");
     #[cfg(feature = "offset")]
     let region = region
         .offset(

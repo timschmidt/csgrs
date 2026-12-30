@@ -4,6 +4,14 @@
 //! that polygon and supplies no error bound against the analytic source.
 //! Native Bézier and spline paths keep their defining controls. Mesh builders
 //! record any profile sampling in the mesh construction evidence.
+//!
+//! Planar shape constructors accept a final [`crate::GeometryContext`].
+//! [`crate::IntoReal`] arguments are imported in order before geometric
+//! validation. A finite float supplies its exact binary value, so
+//! `0.1_f64` differs from [`crate::ratio`]`(1, 10)`. Nonfinite inputs fail.
+//! Keep the receipt through dependent operations with
+//! [`crate::GeometryOutcome::and_then`]. Even a zero extent that produces
+//! an empty region can depend on an approximate decision.
 
 mod native;
 
@@ -11,15 +19,9 @@ mod native;
 /// Fill the polygon inscribed in a circle with the requested number of sides.
 ///
 pub use native::circle;
-/// Report the certainty of polygon construction for a sampled disk.
-///
-pub use native::circle_with_context;
 /// Use full axis lengths to sample an ellipse and fill the resulting polygon.
 ///
 pub use native::ellipse;
-/// Validate both full axis lengths and report certainty for the sampled polygon.
-///
-pub use native::ellipse_with_context;
 /// Use the region with no material or holes as a Boolean operand.
 ///
 pub use native::empty;
@@ -29,41 +31,23 @@ pub use native::polygon;
 /// Build a filled polygon directly from the coordinates of native points.
 ///
 pub use native::polygon_points;
-/// Admit a nonempty coordinate ring under the chosen region policy.
-///
-pub use native::polygon_with_context;
 /// Fill the positive-axis rectangle, returning empty for a valid zero extent.
 ///
 pub use native::rectangle;
-/// Check both rectangle extents before accepting collapse and report certainty.
-///
-pub use native::rectangle_with_context;
 /// Place the first vertex on positive X at the requested circumradius.
 ///
 pub use native::regular_ngon;
-/// Choose the side count for a sampled disk and retain the construction receipt.
-///
-pub use native::regular_ngon_with_context;
 /// Fill the triangle spanned by two nonnegative axis intercepts.
 ///
 pub use native::right_triangle;
-/// Decide whether either leg collapses the triangle and keep the receipt.
-///
-pub use native::right_triangle_with_context;
 /// Use one nonnegative side length for both extents of a filled square.
 ///
 pub use native::square;
-/// Apply the selected rectangle policy to equal sides and keep its receipt.
-///
-pub use native::square_with_context;
 
 // Polygonal outlines and Boolean combinations
 /// Join a rectangular shaft to a triangular head of independently chosen width.
 ///
 pub use native::arrow;
-/// Check shoulder coincidences and retain the certainty of arrow construction.
-///
-pub use native::arrow_with_context;
 /// Keep the portion of a sampled disk on or above a horizontal cut.
 ///
 pub use native::circle_with_flat;
@@ -79,24 +63,15 @@ pub use native::crescent;
 /// Scale a sampled egg outline to the requested extents about the origin.
 ///
 pub use native::egg;
-/// Retain the certainty of normalization and admission for the egg polygon.
-///
-pub use native::egg_with_context;
 /// Fit a sampled heart outline into a rectangle anchored at the origin.
 ///
 pub use native::heart;
-/// Keep the decision receipt for fitting and filling the heart polygon.
-///
-pub use native::heart_with_context;
 /// Combine the polygonal disk and handle through native region union.
 ///
 pub use native::keyhole;
 /// Fill a sampled sector whose signed sweep follows the angle difference.
 ///
 pub use native::pie_slice;
-/// Classify the sweep under the selected policy and report polygon certainty.
-///
-pub use native::pie_slice_with_context;
 /// Use the requested width as each sampled disk radius without certifying constant width.
 ///
 pub use native::reuleaux;
@@ -106,39 +81,21 @@ pub use native::ring;
 /// Clamp the corner radius and replace each rounded corner with chords.
 ///
 pub use native::rounded_rectangle;
-/// Decide corner collapse and shared tangent endpoints under the chosen policy.
-///
-pub use native::rounded_rectangle_with_context;
 /// Fill a polygon whose vertices lie on a fourth-power superellipse.
 ///
 pub use native::squircle;
-/// Check squircle dimensions and report certainty for the straight-edged result.
-///
-pub use native::squircle_with_context;
 /// Interleave vertices on two concentric circles to make a filled star.
 ///
 pub use native::star;
-/// Apply the selected policy to the star dimensions and polygon admission.
-///
-pub use native::star_with_context;
 /// Close the sampled superformula outline with a straight edge across the seam.
 ///
 pub use native::supershape;
-/// Evaluate the polar powers and retain the certainty of polygon admission.
-///
-pub use native::supershape_with_context;
 /// Connect a sampled semicircle to a pointed tip with two straight edges.
 ///
 pub use native::teardrop;
-/// Check that the sampled cap lies above the tip and report construction certainty.
-///
-pub use native::teardrop_with_context;
 /// Offset the top horizontal edge relative to the base of a filled quadrilateral.
 ///
 pub use native::trapezoid;
-/// Validate positive widths and height while allowing either sign of top offset.
-///
-pub use native::trapezoid_with_context;
 
 // Mechanical profiles
 /// Sample thickness along mean-line normals and close the airfoil with straight edges.

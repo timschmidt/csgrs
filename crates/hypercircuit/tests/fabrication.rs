@@ -1416,7 +1416,9 @@ fn thermal_restore_respects_board_cutouts() {
             priority: 0,
         });
         let cutout = csgrs::curve::translated(
-            &csgrs::curve::square(Real::from(2)).unwrap(),
+            &csgrs::curve::square(Real::from(2), csgrs::GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
+                .unwrap(),
             Real::from(11),
             Real::from(4),
             csgrs::GeometryContext::STRICT,
@@ -2085,8 +2087,15 @@ fn drill_cut_replay_skips_omitted_tools() {
     assert_eq!(report.copper_features.len(), 1);
     report.copper_features[0].profile = report.substrate.clone();
     let zero = symbolic::symbolic_zero();
-    report.copper_layers[0].copper =
-        Some(csgrs::curve::rectangle(Real::from(20) + zero.clone(), Real::from(10)).unwrap());
+    report.copper_layers[0].copper = Some(
+        csgrs::curve::rectangle(
+            Real::from(20) + zero.clone(),
+            Real::from(10),
+            csgrs::GeometryContext::STRICT,
+        )
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .unwrap(),
+    );
     let left = DrillHit {
         source: "left".into(),
         center: Point2::new(4.into(), Real::one() + zero),
@@ -2382,7 +2391,9 @@ fn gerber_grid_layer_failure_keeps_the_writer_error() {
     use std::error::Error;
     for copper in [true, false] {
         let (_, layout, mut report) = via_board();
-        let image = csgrs::curve::rectangle(10000, 1).unwrap();
+        let image = csgrs::curve::rectangle(10000, 1, csgrs::GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .unwrap();
         if copper {
             report.copper_layers[0].copper = Some(image);
         } else {

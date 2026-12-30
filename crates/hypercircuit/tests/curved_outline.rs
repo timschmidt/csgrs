@@ -316,12 +316,16 @@ fn arc_board_profile_materializes_exactly_and_emits_cam_arcs() {
         assert!(readiness.is_release_clean(), "{:?}", readiness.violations);
 
         let legend = hyperdrc::PcbRegion::new(
-            csgrs::curve::polygon_points(&[
-                hypercurve::Point2::new(Real::from(5), Real::from(12)),
-                hypercurve::Point2::new(Real::from(6), Real::from(12)),
-                hypercurve::Point2::new(Real::from(6), Real::from(13)),
-                hypercurve::Point2::new(Real::from(5), Real::from(13)),
-            ])
+            csgrs::curve::polygon_points(
+                &[
+                    hypercurve::Point2::new(Real::from(5), Real::from(12)),
+                    hypercurve::Point2::new(Real::from(6), Real::from(12)),
+                    hypercurve::Point2::new(Real::from(6), Real::from(13)),
+                    hypercurve::Point2::new(Real::from(5), Real::from(13)),
+                ],
+                csgrs::GeometryContext::STRICT,
+            )
+            .and_then(csgrs::GeometryOutcome::require_certified)
             .expect("valid planar fixture"),
             None,
         );

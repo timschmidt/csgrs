@@ -775,7 +775,10 @@ impl HyperDrcHandoff {
                         .iter()
                         .map(|point| CurvePoint2::new(point.x.clone(), point.y.clone()))
                         .collect::<Vec<_>>(),
-                ) {
+                    csgrs::GeometryContext::STRICT,
+                )
+                .and_then(csgrs::GeometryOutcome::require_certified)
+                {
                     Ok(profile) => profile,
                     Err(error) => {
                         omissions.push(DrcHandoffOmission::ProfileConstruction {
@@ -1915,7 +1918,9 @@ fn placed_polygon(
                 CurvePoint2::new(point.x, point.y)
             })
             .collect::<Vec<_>>(),
+        csgrs::GeometryContext::STRICT,
     )
+    .and_then(csgrs::GeometryOutcome::require_certified)
 }
 
 /// Combine courtyard pieces in order. No inputs give no profile, and a refused Boolean returns
@@ -2505,8 +2510,13 @@ mod tests {
                     net: Some("RF".into()),
                     kind: CopperKind::Segment,
                     region: PcbRegion::new(
-                        curve::rectangle(exact_ratio(8, 100), Real::one())
-                            .expect("valid planar fixture"),
+                        curve::rectangle(
+                            exact_ratio(8, 100),
+                            Real::one(),
+                            csgrs::GeometryContext::STRICT,
+                        )
+                        .and_then(csgrs::GeometryOutcome::require_certified)
+                        .expect("valid planar fixture"),
                         Some(LayerMetadata {
                             name: "route:rf".into(),
                         }),
@@ -3141,7 +3151,9 @@ mod tests {
                         source: process_role_name(role).into(),
                         role,
                         kind: crate::ProcessFeatureKind::Artwork,
-                        profile: curve::square(Real::one()).unwrap(),
+                        profile: curve::square(Real::one(), csgrs::GeometryContext::STRICT)
+                            .and_then(csgrs::GeometryOutcome::require_certified)
+                            .unwrap(),
                     });
             }
             let result = HyperDrcHandoff::from_materialization(&layout, &report)
@@ -3170,7 +3182,9 @@ mod tests {
             ProcessLayerRole::FrontSilkscreen,
             ProcessLayerRole::BackSolderMask,
         ] {
-            let profile = curve::square(Real::one()).unwrap();
+            let profile = curve::square(Real::one(), csgrs::GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
+                .unwrap();
             report
                 .process_features
                 .push(crate::MaterializedProcessFeature {
@@ -3217,7 +3231,11 @@ mod tests {
         report.copper_layers = [1, 7]
             .map(|layer| crate::LayerImage {
                 layer: TraceLayer(layer),
-                copper: Some(curve::square(Real::one()).unwrap()),
+                copper: Some(
+                    curve::square(Real::one(), csgrs::GeometryContext::STRICT)
+                        .and_then(csgrs::GeometryOutcome::require_certified)
+                        .unwrap(),
+                ),
                 source_feature_count: 1,
                 blocker: None,
             })
@@ -3243,7 +3261,11 @@ mod tests {
         )));
         report.process_layers.push(crate::ProcessLayerImage {
             role: ProcessLayerRole::FrontPaste,
-            image: Some(curve::square(Real::one()).unwrap()),
+            image: Some(
+                curve::square(Real::one(), csgrs::GeometryContext::STRICT)
+                    .and_then(csgrs::GeometryOutcome::require_certified)
+                    .unwrap(),
+            ),
             source_feature_count: 1,
             blocker: None,
         });
@@ -3270,13 +3292,21 @@ mod tests {
         let (_, layout, mut report) = handoff_fixture();
         report.copper_layers.push(crate::LayerImage {
             layer: TraceLayer(1),
-            copper: Some(curve::square(Real::one()).unwrap()),
+            copper: Some(
+                curve::square(Real::one(), csgrs::GeometryContext::STRICT)
+                    .and_then(csgrs::GeometryOutcome::require_certified)
+                    .unwrap(),
+            ),
             source_feature_count: 1,
             blocker: None,
         });
         report.process_layers.push(crate::ProcessLayerImage {
             role: ProcessLayerRole::FrontPaste,
-            image: Some(curve::square(Real::one()).unwrap()),
+            image: Some(
+                curve::square(Real::one(), csgrs::GeometryContext::STRICT)
+                    .and_then(csgrs::GeometryOutcome::require_certified)
+                    .unwrap(),
+            ),
             source_feature_count: 1,
             blocker: None,
         });
@@ -3308,7 +3338,9 @@ mod tests {
             ProcessLayerRole::FrontPaste,
             ProcessLayerRole::FrontSolderMask,
         ] {
-            let profile = curve::square(Real::one()).unwrap();
+            let profile = curve::square(Real::one(), csgrs::GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
+                .unwrap();
             report
                 .process_features
                 .push(crate::MaterializedProcessFeature {

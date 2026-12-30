@@ -566,17 +566,29 @@ pub fn cross_bars(steps: usize) -> (Chain, Vec<BoxSet>) {
 /// Uses strict extrusion but extracts its value without asserting the receipt;
 /// construction or translation failure panics.
 pub fn bar_extrusion(x: i64, y: i64) -> TriangleMesh {
-    curve::try_extrude(&curve::square(r(4)).unwrap(), r(16), STRICT)
-        .unwrap()
-        .value
-        .translated(r(x), r(y), r(-2))
-        .unwrap()
+    curve::try_extrude(
+        &curve::square(r(4), GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .unwrap(),
+        r(16),
+        STRICT,
+    )
+    .unwrap()
+    .value
+    .translated(r(x), r(y), r(-2))
+    .unwrap()
 }
 
 /// Rotates the bar 90 degrees about X to `[x,x+4] × [-2,14] × [z,z+4]`.
 /// Returns adapter errors but extracts the strict extrusion's mesh without its receipt.
 pub fn rotated_bar(x: i64, z: i64) -> Result<TriangleMesh, ValidationError> {
-    let bar = curve::try_extrude(&curve::square(r(4))?, r(16), STRICT)?.value;
+    let bar = curve::try_extrude(
+        &curve::square(r(4), GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)?,
+        r(16),
+        STRICT,
+    )?
+    .value;
     solid::rotate(&bar, r(90), r(0), r(0))?.translated(r(x), r(14), r(z))
 }
 
@@ -806,21 +818,28 @@ pub fn extruded_profile_cuts(steps: usize) -> (Chain, Vec<BoxSet>) {
         name: "extruded L profile cuts",
         steps,
         initial: Box::new(|| {
-            let profile = curve::polygon(&[
-                [r(0), r(0)],
-                [r(6), r(0)],
-                [r(6), r(2)],
-                [r(2), r(2)],
-                [r(2), r(6)],
-                [r(0), r(6)],
-            ])
+            let profile = curve::polygon(
+                &[
+                    [r(0), r(0)],
+                    [r(6), r(0)],
+                    [r(6), r(2)],
+                    [r(2), r(2)],
+                    [r(2), r(6)],
+                    [r(0), r(6)],
+                ],
+                GeometryContext::STRICT,
+            )
+            .and_then(csgrs::GeometryOutcome::require_certified)
             .unwrap();
             curve::try_extrude(&profile, r(3), STRICT).unwrap().value
         }),
         step: Box::new(move |k, body| {
             let cell = hole(k as i64);
-            let square =
-                curve::polygon(&[[r(0), r(0)], [r(1), r(0)], [r(1), r(1)], [r(0), r(1)]])?;
+            let square = curve::polygon(
+                &[[r(0), r(0)], [r(1), r(0)], [r(1), r(1)], [r(0), r(1)]],
+                GeometryContext::STRICT,
+            )
+            .and_then(csgrs::GeometryOutcome::require_certified)?;
             let square = curve::translated(
                 &square,
                 Real::new(cell.min[0].clone()),
@@ -848,7 +867,9 @@ pub fn revolved_ring_cuts(steps: usize) -> Chain {
         steps,
         initial: Box::new(|| {
             let profile = curve::translated(
-                &curve::rectangle(r(1), r(2)).unwrap(),
+                &curve::rectangle(r(1), r(2), GeometryContext::STRICT)
+                    .and_then(csgrs::GeometryOutcome::require_certified)
+                    .unwrap(),
                 r(2),
                 r(0),
                 csgrs::GeometryContext::STRICT,
@@ -873,14 +894,19 @@ pub fn revolved_ring_cuts(steps: usize) -> Chain {
 /// combines extrusion/difference receipts for the returned result. Intended for
 /// nonnegative small hole counts; derived i64 dimensions have no overflow guard.
 pub fn planar_region_then_extrude(holes: i64) -> StepResult {
-    let mut region = curve::rectangle(r(4 * holes + 4), r(8))?;
+    let mut region = curve::rectangle(r(4 * holes + 4), r(8), GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)?;
     for k in 0..holes {
-        let square = curve::polygon(&[
-            [r(4 * k + 3), r(3)],
-            [r(4 * k + 5), r(3)],
-            [r(4 * k + 5), r(5)],
-            [r(4 * k + 3), r(5)],
-        ])?;
+        let square = curve::polygon(
+            &[
+                [r(4 * k + 3), r(3)],
+                [r(4 * k + 5), r(3)],
+                [r(4 * k + 5), r(5)],
+                [r(4 * k + 3), r(5)],
+            ],
+            GeometryContext::STRICT,
+        )
+        .and_then(csgrs::GeometryOutcome::require_certified)?;
         region = hypercurve::evaluate_under(hyperlimit::PredicatePolicy::STRICT, || {
             region.boolean_region(&square, hypercurve::BooleanOp::Difference)
         })

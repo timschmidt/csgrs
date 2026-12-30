@@ -72,7 +72,10 @@ fn gerber_nearest_grid_ties_and_units() {
             (2.675, 2, "267"),
             (0.00000075, 6, "1"),
         ] {
-            let region = curve::rectangle(Real::try_from(width).unwrap(), 1).unwrap();
+            let region =
+                curve::rectangle(Real::try_from(width).unwrap(), 1, GeometryContext::STRICT)
+                    .and_then(csgrs::GeometryOutcome::require_certified)
+                    .unwrap();
             let text = encoded(&region, options(1, decimal, ZeroOmission::Leading), policy);
             assert!(text.contains(&format!("X{expected}Y0D0")), "{text}");
         }
@@ -80,9 +83,17 @@ fn gerber_nearest_grid_ties_and_units() {
             unit: Unit::Inches,
             ..options(1, 0, ZeroOmission::Leading)
         };
-        let tie = curve::square(Real::try_from(63.5).unwrap()).unwrap();
+        let tie = curve::square(Real::try_from(63.5).unwrap(), GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .unwrap();
         assert!(encoded(&tie, inches, policy).contains("X2Y2D0"));
-        let text = encoded(&curve::square(127).unwrap(), inches, policy);
+        let text = encoded(
+            &curve::square(127, GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
+                .unwrap(),
+            inches,
+            policy,
+        );
         assert!(text.contains("%MOIN*%") && text.contains("X5Y5D0"), "{text}");
     }
 }
@@ -90,7 +101,9 @@ fn gerber_nearest_grid_ties_and_units() {
 /// Reject invalid digit counts before unchecked dependency powers and subtractions.
 #[test]
 fn gerber_invalid_field_widths() {
-    let region = curve::square(1).unwrap();
+    let region = curve::square(1, GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .unwrap();
     for policy in POLICIES {
         for (integer, decimal) in [(0, 6), (7, 6), (13, 6), (255, 6), (4, 7), (4, 255)] {
             let result = export_gerber_with_options_and_context(
@@ -118,7 +131,9 @@ fn gerber_post_rounding_range() {
                 (0., -9.5, "y"),
             ] {
                 let region = curve::translated(
-                    &curve::square(1).unwrap(),
+                    &curve::square(1, GeometryContext::STRICT)
+                        .and_then(csgrs::GeometryOutcome::require_certified)
+                        .unwrap(),
                     Real::try_from(x).unwrap(),
                     Real::try_from(y).unwrap(),
                     csgrs::GeometryContext::STRICT,
@@ -147,8 +162,11 @@ fn gerber_post_rounding_range() {
 /// The triangle rounds from counterclockwise to clockwise on the integer grid.
 #[test]
 fn gerber_rejects_collapsed_or_reversed_rings() {
-    let thin = curve::rectangle(Real::try_from(0.25).unwrap(), 1).unwrap();
-    let cut = curve::square(4)
+    let thin = curve::rectangle(Real::try_from(0.25).unwrap(), 1, GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .unwrap();
+    let cut = curve::square(4, GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
         .unwrap()
         .boolean_region(
             &curve::translated(&thin, 1, 1, csgrs::GeometryContext::STRICT)
@@ -160,11 +178,15 @@ fn gerber_rejects_collapsed_or_reversed_rings() {
     let triangle = curve::polygon(
         &[[0.0, 0.0], [1.49, 0.51], [1.51, 1.49]]
             .map(|p| p.map(|x| Real::try_from(x).unwrap())),
+        GeometryContext::STRICT,
     )
+    .and_then(csgrs::GeometryOutcome::require_certified)
     .unwrap();
     let flat = curve::polygon(
         &[[0., 0.], [1., 0.25], [2., 0.]].map(|p| p.map(|v| Real::try_from(v).unwrap())),
+        GeometryContext::STRICT,
     )
+    .and_then(csgrs::GeometryOutcome::require_certified)
     .unwrap();
     for policy in POLICIES {
         for ring in [&thin, &cut, &triangle, &flat] {
@@ -194,7 +216,9 @@ fn gerber_remove_adjacent_grid_duplicates() {
     let region = curve::polygon(
         &[[0., 0.], [1.75, 0.], [2., 0.25], [2., 2.], [0., 2.]]
             .map(|p| p.map(|x| Real::try_from(x).unwrap())),
+        GeometryContext::STRICT,
     )
+    .and_then(csgrs::GeometryOutcome::require_certified)
     .unwrap();
     for policy in POLICIES {
         let text = encoded(&region, options(1, 0, ZeroOmission::Leading), policy);
@@ -215,7 +239,13 @@ fn gerber_remove_adjacent_grid_duplicates() {
 /// relative encoding still fail before any command stream can be published.
 #[test]
 fn gerber_grid_boundaries() {
-    let region = curve::rectangle(Real::try_from(999_999.999_999).unwrap(), 1).unwrap();
+    let region = curve::rectangle(
+        Real::try_from(999_999.999_999).unwrap(),
+        1,
+        GeometryContext::STRICT,
+    )
+    .and_then(csgrs::GeometryOutcome::require_certified)
+    .unwrap();
     let format = options(6, 6, ZeroOmission::Leading);
     for policy in POLICIES {
         assert!(encoded(&region, format, policy).contains("X999999999999Y0D0"));
@@ -245,7 +275,10 @@ fn gerber_native_projection_failure() {
     use csgrs::errors::ValidationError;
     use hypercurve::{CurveError, CurveOperation2, ExactCurveError};
 
-    let region = curve::rectangle("1e400".parse::<Real>().unwrap(), 1).unwrap();
+    let region =
+        curve::rectangle("1e400".parse::<Real>().unwrap(), 1, GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .unwrap();
     for policy in POLICIES {
         let error =
             export_gerber_with_options_and_context(&region, Default::default(), policy)

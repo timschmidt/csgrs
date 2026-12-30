@@ -63,17 +63,9 @@ fn empty_revolution_keeps_an_uncertain_full_turn_decision() {
 #[test]
 /// Checks a zero width does not mask a negative or undecided rectangle height.
 fn degenerate_dimensions_do_not_conceal_invalid_companions() {
+    assert!(curve::rectangle(Real::zero(), -Real::one(), GeometryContext::STRICT).is_err());
     assert!(
-        curve::rectangle_with_context(Real::zero(), -Real::one(), GeometryContext::STRICT)
-            .is_err()
-    );
-    assert!(
-        curve::rectangle_with_context(
-            Real::zero(),
-            unresolved_zero(),
-            GeometryContext::STRICT
-        )
-        .is_err()
+        curve::rectangle(Real::zero(), unresolved_zero(), GeometryContext::STRICT).is_err()
     );
 }
 
@@ -96,7 +88,7 @@ fn malformed_polygon_cannot_enter_a_downstream_pipeline() {
 #[test]
 /// Requires an empty-ring failure to retain an underlying native error source.
 fn native_polygon_cause_survives_the_modeling_wrapper() {
-    let error = curve::polygon_with_context(&[], GeometryContext::STRICT).unwrap_err();
+    let error = curve::polygon(&[], GeometryContext::STRICT).unwrap_err();
     assert!(
         error.source().is_some(),
         "native cause was flattened: {error:?}"
@@ -126,7 +118,7 @@ fn compound_constructors_reject_invalid_parameters() {
 /// Checks overflowing rounded-rectangle sampling capacity is an error.
 fn checked_compound_capacity_failure_is_not_successful_empty_geometry() {
     assert!(
-        curve::rounded_rectangle_with_context(
+        curve::rounded_rectangle(
             Real::from(4),
             Real::from(4),
             Real::one(),
@@ -192,7 +184,8 @@ fn failures_remain_structured_through_scalar_adapters() {
         assert!(error.source().is_some());
     }
     assert!(matches!(
-        curve::polygon(&[]),
+        curve::polygon(&[], GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified),
         Err(ValidationError::Curve(
             hypercurve::CurveError::InsufficientVertices
         ))
@@ -205,15 +198,30 @@ fn failures_remain_structured_through_scalar_adapters() {
 /// Zero dimensions must not conceal invalid companions or overflowing resolution.
 fn canonical_degeneracies_compose_and_invalid_companions_still_fail() {
     use hypercurve::BooleanOp;
-    let unit = curve::square(Real::one()).unwrap();
+    let unit = curve::square(Real::one(), GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .unwrap();
     for region in [
-        curve::square(Real::zero()),
-        curve::rectangle(Real::zero(), Real::one()),
-        curve::right_triangle(Real::one(), Real::zero()),
-        curve::circle(Real::zero(), 4),
-        curve::ellipse(Real::zero(), Real::one(), 4),
-        curve::regular_ngon(4, Real::zero()),
-        curve::rounded_rectangle(Real::zero(), Real::one(), Real::one(), 2),
+        curve::square(Real::zero(), GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified),
+        curve::rectangle(Real::zero(), Real::one(), GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified),
+        curve::right_triangle(Real::one(), Real::zero(), GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified),
+        curve::circle(Real::zero(), 4, GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified),
+        curve::ellipse(Real::zero(), Real::one(), 4, GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified),
+        curve::regular_ngon(4, Real::zero(), GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified),
+        curve::rounded_rectangle(
+            Real::zero(),
+            Real::one(),
+            Real::one(),
+            2,
+            GeometryContext::STRICT,
+        )
+        .and_then(csgrs::GeometryOutcome::require_certified),
         curve::circle_with_two_flats(Real::one(), 4, Real::zero(), GeometryContext::STRICT)
             .map(csgrs::GeometryOutcome::into_value),
     ] {
@@ -226,10 +234,22 @@ fn canonical_degeneracies_compose_and_invalid_companions_still_fail() {
             curve::try_extrude(&removed, Real::one(), GeometryContext::STRICT).unwrap();
         assert!(extruded.value.positions.is_empty() && extruded.value.triangles.is_empty());
     }
-    assert!(curve::ellipse(Real::zero(), -Real::one(), 4).is_err());
-    assert!(curve::right_triangle(Real::zero(), unresolved_zero()).is_err());
-    assert!(curve::rounded_rectangle(Real::zero(), Real::one(), -Real::one(), 2).is_err());
-    assert!(curve::circle(Real::zero(), usize::MAX).is_err());
+    assert!(curve::ellipse(Real::zero(), -Real::one(), 4, GeometryContext::STRICT).is_err());
+    assert!(
+        curve::right_triangle(Real::zero(), unresolved_zero(), GeometryContext::STRICT)
+            .is_err()
+    );
+    assert!(
+        curve::rounded_rectangle(
+            Real::zero(),
+            Real::one(),
+            -Real::one(),
+            2,
+            GeometryContext::STRICT
+        )
+        .is_err()
+    );
+    assert!(curve::circle(Real::zero(), usize::MAX, GeometryContext::STRICT).is_err());
 }
 
 #[test]
@@ -240,11 +260,28 @@ fn canonical_degeneracies_compose_and_invalid_companions_still_fail() {
 fn exact_constructor_sets_survive_triangulation_and_extrusion() {
     let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();
     for (region, area) in [
-        (curve::rectangle(q(5, 3), q(7, 2)).unwrap(), q(35, 6)),
-        (curve::right_triangle(q(5, 3), q(7, 2)).unwrap(), q(35, 12)),
-        (curve::circle(Real::one(), 4).unwrap(), Real::from(2)),
         (
-            curve::ellipse(Real::from(2), Real::from(4), 4).unwrap(),
+            curve::rectangle(q(5, 3), q(7, 2), GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
+                .unwrap(),
+            q(35, 6),
+        ),
+        (
+            curve::right_triangle(q(5, 3), q(7, 2), GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
+                .unwrap(),
+            q(35, 12),
+        ),
+        (
+            curve::circle(Real::one(), 4, GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
+                .unwrap(),
+            Real::from(2),
+        ),
+        (
+            curve::ellipse(Real::from(2), Real::from(4), 4, GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
+                .unwrap(),
             Real::from(4),
         ),
     ] {
@@ -283,19 +320,13 @@ fn exact_constructor_sets_survive_triangulation_and_extrusion() {
 fn approximate_selection_and_consumption_are_distinct_and_do_not_poison_strict_calls() {
     use csgrs::GeometryCertainty;
     for _ in 0..2 {
-        assert!(
-            curve::square_with_context(unresolved_zero(), GeometryContext::STRICT).is_err()
-        );
+        assert!(curve::square(unresolved_zero(), GeometryContext::STRICT).is_err());
         let outcome =
-            curve::square_with_context(unresolved_zero(), GeometryContext::APPROXIMATE_512)
-                .unwrap();
+            curve::square(unresolved_zero(), GeometryContext::APPROXIMATE_512).unwrap();
         assert_eq!(outcome.certainty, GeometryCertainty::Approximate512Consumed);
         assert!(outcome.value.is_empty());
-        assert!(
-            curve::square_with_context(unresolved_zero(), GeometryContext::STRICT).is_err()
-        );
-        let exact =
-            curve::square_with_context(Real::one(), GeometryContext::APPROXIMATE_512).unwrap();
+        assert!(curve::square(unresolved_zero(), GeometryContext::STRICT).is_err());
+        let exact = curve::square(Real::one(), GeometryContext::APPROXIMATE_512).unwrap();
         assert_eq!(exact.certainty, GeometryCertainty::Certified);
         assert_eq!(exact.value.filled_area().unwrap(), Some(Real::one()));
     }
@@ -306,8 +337,10 @@ fn approximate_selection_and_consumption_are_distinct_and_do_not_poison_strict_c
 fn representable_sample_count_with_unrepresentable_bytes_fails_before_allocation() {
     let count = isize::MAX as usize / std::mem::size_of::<[Real; 2]>() + 1;
     for result in [
-        curve::circle(Real::one(), count),
-        curve::ellipse(Real::one(), Real::one(), count),
+        curve::circle(Real::one(), count, GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified),
+        curve::ellipse(Real::one(), Real::one(), count, GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified),
     ] {
         assert!(matches!(
             result,
@@ -343,4 +376,44 @@ fn scalar_dimensions_qualify_zero_collapse_before_boolean_composition() {
         );
     }
     assert!(RawCurveRegion::square(zero, GeometryContext::STRICT).is_err());
+}
+
+/// An undecided dimension can collapse under the approximate policy.
+/// Even a later certified empty identity cannot erase its receipt.
+#[test]
+fn native_square_keeps_zero_selection_through_union() {
+    use csgrs::{
+        GeometryCertainty,
+        errors::{ValidationError, ValidationErrorKind},
+    };
+    let width = unresolved_zero();
+    for policy in [
+        GeometryContext::STRICT,
+        GeometryContext::APPROXIMATE_512,
+        GeometryContext::STRICT,
+    ] {
+        let built = curve::square(width.clone(), policy);
+        if policy == GeometryContext::STRICT {
+            assert_eq!(built.unwrap_err().kind(), ValidationErrorKind::Undecided);
+            continue;
+        }
+        let square = built.unwrap();
+        assert!(square.value.is_empty());
+        assert_eq!(square.certainty, GeometryCertainty::Approximate512Consumed);
+        let union = square
+            .and_then(|region| {
+                curve::boolean(
+                    &region,
+                    &curve::empty(),
+                    curve::BooleanOp::Union,
+                    GeometryContext::STRICT,
+                )
+            })
+            .unwrap();
+        assert!(union.value.is_empty());
+        assert_eq!(
+            union.require_certified(),
+            Err(ValidationError::ApproximateOutcome)
+        );
+    }
 }

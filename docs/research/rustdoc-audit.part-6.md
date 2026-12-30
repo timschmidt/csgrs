@@ -6301,3 +6301,91 @@ rerun or new CORE finding.
 Local evidence branch `rustdoc-scalar-booleans-20261229` at
 `5739dd7d464b0f06b910fcaa23b5fdebe18b2622` retains `docs/evidence/2026-12-29-scalar-booleans`
 (100 files, 356,246 bytes, digest `a1ed8a505dd42f7899112e4831fce038a42a94fba06c548bb1af424299678287`).
+
+## Native and WebAssembly shape receipts (29 December 2026)
+
+**Parent witness and domain.** At `b448123f3` the new
+`tests/curve_constructor_failures.rs` square regression failed
+to compile. The short constructor accepted no policy and
+returned a bare region. A separate policy-taking call required
+native scalars. P5–P6, P8–P9, P17–P20, P25–P26 and P30 apply
+to scalar import, ring admission, generated polygonal outlines,
+empty results and subsequent use. The [migration guide](../MIGRATIONS.md#carry-native-shape-receipts-into-the-next-operation-2026-12-29)
+covers the source and binding changes.
+
+**Review.** Checked the changed declarations and their uses in
+52 Rust files. Existing reviews outside these passages retain
+their own scope.
+
+- In `src/curve/native.rs` and `src/curve/mod.rs` consolidated
+  17 pairs of constructors. Each now takes a final policy and
+  returns the region and its local decision certainty together.
+  Checked exact input order, validation before empty shortcuts,
+  native ring cache reuse, shoulder equality, tangent endpoints,
+  sample extrema, full turns, power domains and straight closing
+  edges. `polygon_points` passes its selected policy through
+  the checked coordinate table into `polygon`.
+- Followed import and receipt handling in `src/session.rs`,
+  `src/adapter/curve.rs`, `src/io/gerber.rs` and `src/solid.rs`.
+  Checked all ten changed constructors in `src/wasm/curve_js.rs`
+  with generated clients. The [JS guide](../../bindings/js/WASM.md)
+  explains the policy flag and consuming result handle. Checked
+  strict extraction in the FFI fixture and Hypercircuit's
+  `crates/hypercircuit/src/drc.rs` boundary handoff.
+- Reviewed affected Hypercircuit, HyperDRC, example, benchmark,
+  fuzz and integration calls, including negative cases and
+  existing policy loops. The catalog checks every successful
+  strict construction and retains the cubic area and B-spline
+  degree witnesses. The evidence patch identifies each passage.
+  The source inventory reconciled 103,097 literal declarations,
+  1,828 inner docs and three included READMEs. All 1,285 block
+  locals and 115 integration digests passed. Refreshed eight
+  interval candidates without changing historical review rows.
+
+**Checks.** Under strict, approximate and strict policy in order,
+the undecided width fails, produces a qualified empty region,
+then fails again. A strict union with empty retains the middle
+receipt. In separate cold threads the 17 paired constructors
+gave identical native SVG bytes, local receipts and dispatch
+rows on the 34 completed parent and edited fixtures.
+These fixtures exercise certified successes under both policies.
+
+- Passed 436 all-feature library and integration tests, seven
+  doctests, two successive-operation checks, eight atlas tests
+  and 138 focused cases with tracing. Passed 576 optimized
+  revolution rows and 31 other profile sweep tests. Both
+  README examples and 62 fixed catalog inputs passed.
+- Passed 227 Hypercircuit tests, 61 selected HyperDRC tests,
+  16 FFI tests, 39 C/C++ programs, Python and Go clients,
+  TypeScript checks and real Node bindings. The generated
+  shape callers checked both policies and certified collapse.
+- Passed workspace all-target all-feature checking, affected
+  Clippy with warnings denied, formatting and isolated checks
+  of the composed harness and four fuzz drivers. Cargo flags
+  two documentation macros as unused during ordinary builds.
+  Both run under `cfg(doc)`. Checked 13,337 rendered pages
+  across eight library configurations. Building the locked
+  Clap docs first resolved 17 initially unlinked HyperDRC
+  methods. Checked 44 additional JSON and expansion roots
+  and matched 3,196 documented test registrations across
+  31 targets. Counts include repeated views. The owner waived
+  the full workflow matrix.
+
+**Limits.** The separate OpenSCAD worker lacks sibling sources
+in this checkout. With temporary openscad-rs `c0d92e6ea` and
+SynapsCAD `a63c4c95f`, adjusted sibling paths and Hyperlimit
+version, the evaluator failed to compile with 39 API errors.
+None of the three inspected SynapsCAD branch tips supplied
+the required `PartEvidence` and `ShapeFailure` in the compiler.
+All 13 isolated SVG and OBJ controls from
+`scripts/openscad-corpus/src/main.rs` passed, including the
+reflected hole. Full evaluator integration remains unverified.
+No sampling fidelity, total allocation bound, speed comparison
+or repository-wide semantic closure is claimed. The
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 40 failures and four controls. No new
+CORE finding or upstream rerun.
+
+Local evidence branch `rustdoc-planar-shapes-20261229` at
+`769edf7c50ccf6627147caaea40ecb9a55c734c6` retains `docs/evidence/2026-12-29-planar-shapes`
+(145 files, 737,851 bytes, digest `dcf4e686e80c77ec28049e774c221360ed6d6473a2398ad055d84102a36c8b50`).

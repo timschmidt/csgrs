@@ -30,12 +30,16 @@ fuzz_target!(|bytes: &[u8]| {
     let a = curve::rectangle(
         at_least_tolerance(decode(&mut idx).abs()),
         at_least_tolerance(decode(&mut idx).abs()),
+        csgrs::GeometryContext::STRICT,
     )
+    .and_then(csgrs::GeometryOutcome::require_certified)
     .expect("valid planar fixture");
     let Ok(b) = curve::circle(
         at_least_tolerance(decode(&mut idx).abs()),
         (bytes[idx % bytes.len()] as usize % 32) + 3,
-    ) else {
+        csgrs::GeometryContext::STRICT,
+    )
+    .and_then(csgrs::GeometryOutcome::require_certified) else {
         return;
     };
     let Ok(b) = b.transform_affine(

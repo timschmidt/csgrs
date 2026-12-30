@@ -59,7 +59,9 @@ fn planar_query_result(
 #[test]
 fn planar_query_budget_failure_preserves_the_cause_and_allows_retry() {
     use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
-    let square = curve::square(2).unwrap();
+    let square = curve::square(2, crate::GeometryContext::STRICT)
+        .and_then(GeometryOutcome::require_certified)
+        .unwrap();
     for approximate in [false, true] {
         let query = || curve::classify_xy(&square, 1, 1, geometry_context(approximate));
         let denied = with_budget(WorkBudget::ZERO, || {
@@ -140,6 +142,10 @@ fn profile_encoding_error(error: serde_wasm_bindgen::Error) -> JsValue {
 }
 
 /// Owned native filled region, including holes, disconnected components and canonical emptiness.
+///
+/// Static shape constructors take a final policy flag. Pass `false` for strict
+/// predicates or `true` to permit the 512-bit terminal. Read the returned
+/// [`CurveRegionResultJs`] certainty before consuming its region.
 /// Finite exports are views; native conversions and operations do not replace this carrier with them.
 #[cfg_attr(doc, csgrs_wasm_docs::export)]
 #[wasm_bindgen]
@@ -558,31 +564,44 @@ impl CurveRegionJs {
             .map_err(geometry_error)
     }
 
-    /// Constructs `[0,width] × [0,height]` strictly from finite nonnegative dimensions.
-    /// A zero dimension yields canonical empty only after both inputs are validated.
-    pub fn rectangle(width: f64, height: f64) -> Result<Self, JsValue> {
+    /// Constructs `[0,width] × [0,height]` from finite nonnegative dimensions.
+    /// A zero dimension yields canonical empty only after validating both inputs under the selected policy.
+    pub fn rectangle(
+        width: f64,
+        height: f64,
+        approximate_512: bool,
+    ) -> Result<CurveRegionResultJs, JsValue> {
         curve::rectangle(
             geometry_scalar(width, "width")?,
             geometry_scalar(height, "height")?,
+            geometry_context(approximate_512),
         )
         .map(Into::into)
         .map_err(geometry_error)
     }
 
     /// Constructs an origin-corner square from a finite nonnegative width; zero yields canonical empty.
-    pub fn square(width: f64) -> Result<Self, JsValue> {
-        curve::square(geometry_scalar(width, "width")?)
-            .map(Into::into)
-            .map_err(geometry_error)
+    pub fn square(width: f64, approximate_512: bool) -> Result<CurveRegionResultJs, JsValue> {
+        curve::square(
+            geometry_scalar(width, "width")?,
+            geometry_context(approximate_512),
+        )
+        .map(Into::into)
+        .map_err(geometry_error)
     }
 
     /// Constructs the triangle `(0,0),(width,0),(0,height)` from finite nonnegative dimensions.
-    /// Zero dimensions yield empty only after both inputs are validated strictly.
+    /// Zero dimensions yield empty only after checking both inputs under the selected policy.
     #[wasm_bindgen(js_name = rightTriangle)]
-    pub fn right_triangle(width: f64, height: f64) -> Result<Self, JsValue> {
+    pub fn right_triangle(
+        width: f64,
+        height: f64,
+        approximate_512: bool,
+    ) -> Result<CurveRegionResultJs, JsValue> {
         curve::right_triangle(
             geometry_scalar(width, "width")?,
             geometry_scalar(height, "height")?,
+            geometry_context(approximate_512),
         )
         .map(Into::into)
         .map_err(geometry_error)
@@ -674,21 +693,35 @@ counted_bindings! { CurveRegionJs;
     #[doc = "Requires finite nonnegative radius and at least three segments, even at zero"]
     #[doc = "radius. Native exact samples are joined by chords, not analytic circular arcs."]
     #[js_export(js_circle, circle)]
-    pub fn circle(radius: f64, segments: usize) -> Result<Self, JsValue> {
-        curve::circle(geometry_scalar(radius, "radius")?, segments)
-            .map(Into::into)
-            .map_err(geometry_error)
+    pub fn circle(
+        radius: f64,
+        segments: usize,
+        approximate_512: bool,
+    ) -> Result<CurveRegionResultJs, JsValue> {
+        curve::circle(
+            geometry_scalar(radius, "radius")?,
+            segments,
+            geometry_context(approximate_512),
+        )
+        .map(Into::into)
+        .map_err(geometry_error)
     }
 
     #[doc = "Constructs an origin-centered sampled ellipse using full finite nonnegative axis lengths."]
     #[doc = "Requires at least three segments even for collapsed input; samples start at"]
     #[doc = "`(width/2,0)`. Straight chords carry no analytic ellipse error guarantee."]
     #[js_export(js_ellipse, ellipse)]
-    pub fn ellipse(width: f64, height: f64, segments: usize) -> Result<Self, JsValue> {
+    pub fn ellipse(
+        width: f64,
+        height: f64,
+        segments: usize,
+        approximate_512: bool,
+    ) -> Result<CurveRegionResultJs, JsValue> {
         curve::ellipse(
             geometry_scalar(width, "width")?,
             geometry_scalar(height, "height")?,
             segments,
+            geometry_context(approximate_512),
         )
         .map(Into::into)
         .map_err(geometry_error)
@@ -697,21 +730,35 @@ counted_bindings! { CurveRegionJs;
     #[doc = "Constructs an origin-centered regular polygon with finite nonnegative circumradius and at least three sides."]
     #[doc = "Starts on positive X and traverses counterclockwise; zero radius yields empty after validation."]
     #[js_export(js_regular_ngon, regularNgon)]
-    pub fn regular_ngon(sides: usize, radius: f64) -> Result<Self, JsValue> {
-        curve::regular_ngon(sides, geometry_scalar(radius, "radius")?)
-            .map(Into::into)
-            .map_err(geometry_error)
+    pub fn regular_ngon(
+        sides: usize,
+        radius: f64,
+        approximate_512: bool,
+    ) -> Result<CurveRegionResultJs, JsValue> {
+        curve::regular_ngon(
+            sides,
+            geometry_scalar(radius, "radius")?,
+            geometry_context(approximate_512),
+        )
+        .map(Into::into)
+        .map_err(geometry_error)
     }
 
     #[doc = "Constructs a polygon alternating radii, with `points` outer tips and twice as many vertices."]
     #[doc = "Requires at least three tips and finite `outer_radius > inner_radius > 0`;"]
     #[doc = "starts on positive X. This is a simple alternating-radius boundary, not a crossing star path."]
     #[js_export(js_star, star)]
-    pub fn star(points: usize, outer_radius: f64, inner_radius: f64) -> Result<Self, JsValue> {
+    pub fn star(
+        points: usize,
+        outer_radius: f64,
+        inner_radius: f64,
+        approximate_512: bool,
+    ) -> Result<CurveRegionResultJs, JsValue> {
         curve::star(
             points,
             geometry_scalar(outer_radius, "outerRadius")?,
             geometry_scalar(inner_radius, "innerRadius")?,
+            geometry_context(approximate_512),
         )
         .map(Into::into)
         .map_err(geometry_error)
@@ -721,11 +768,17 @@ counted_bindings! { CurveRegionJs;
     #[doc = "Requires positive finite dimensions, `length > width/2` and at least two"]
     #[doc = "semicircle chords. The top reaches length only when its angular sample is present."]
     #[js_export(js_teardrop, teardrop)]
-    pub fn teardrop(width: f64, length: f64, segments: usize) -> Result<Self, JsValue> {
+    pub fn teardrop(
+        width: f64,
+        length: f64,
+        segments: usize,
+        approximate_512: bool,
+    ) -> Result<CurveRegionResultJs, JsValue> {
         curve::teardrop(
             geometry_scalar(width, "width")?,
             geometry_scalar(length, "length")?,
             segments,
+            geometry_context(approximate_512),
         )
         .map(Into::into)
         .map_err(geometry_error)
@@ -735,11 +788,17 @@ counted_bindings! { CurveRegionJs;
     #[doc = "Requires positive finite dimensions and at least three samples; normalized"]
     #[doc = "sample extrema, not continuous extrema, establish the requested dimensions."]
     #[js_export(js_egg, egg)]
-    pub fn egg(width: f64, length: f64, segments: usize) -> Result<Self, JsValue> {
+    pub fn egg(
+        width: f64,
+        length: f64,
+        segments: usize,
+        approximate_512: bool,
+    ) -> Result<CurveRegionResultJs, JsValue> {
         curve::egg(
             geometry_scalar(width, "width")?,
             geometry_scalar(length, "length")?,
             segments,
+            geometry_context(approximate_512),
         )
         .map(Into::into)
         .map_err(geometry_error)
@@ -769,11 +828,17 @@ counted_bindings! { CurveRegionJs;
     #[doc = "Constructs [`curve::heart`]'s sampled polygon normalized to `[0,width] × [0,height]`."]
     #[doc = "Requires positive finite dimensions and at least eight samples; no analytic-curve bound is supplied."]
     #[js_export(js_heart, heart)]
-    pub fn heart(width: f64, height: f64, segments: usize) -> Result<Self, JsValue> {
+    pub fn heart(
+        width: f64,
+        height: f64,
+        segments: usize,
+        approximate_512: bool,
+    ) -> Result<CurveRegionResultJs, JsValue> {
         curve::heart(
             geometry_scalar(width, "width")?,
             geometry_scalar(height, "height")?,
             segments,
+            geometry_context(approximate_512),
         )
         .map(Into::into)
         .map_err(geometry_error)

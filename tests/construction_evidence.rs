@@ -272,7 +272,9 @@ fn concurrent_local_proofs_do_not_upgrade_construction() {
 /// Distinguishes missing curve-to-mesh history from a sampled sphere with certified predicate ancestry.
 /// Certified local extrusion and sphere predicates do not establish analytic-source fidelity.
 fn bare_curve_history_is_untracked_and_sampling_is_separate() {
-    let square = csgrs::curve::square(1).unwrap();
+    let square = csgrs::curve::square(1, GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .unwrap();
     let mesh = csgrs::curve::try_extrude(&square, 1.into(), GeometryContext::STRICT).unwrap();
     assert_eq!(mesh.certainty, GeometryCertainty::Certified);
     assert!(mesh.value.construction_evidence().source_history_missing());
