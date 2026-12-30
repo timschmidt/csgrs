@@ -1104,6 +1104,22 @@ pub(super) enum FilletOffsetCarrier2<'a, 'b> {
     },
 }
 
+/// Recover a standalone center or contact for a Cartesian fillet arc.
+/// Only exact pairs and strictly projected algebraic images qualify.
+/// Other carriers retain their procedural frame. A resource refusal
+/// blocks the edit before another representation can be published.
+pub(crate) fn represented_fillet_point(
+    point: &CurvePoint2,
+    family: CurveFamily2,
+) -> ExactCurveResult<Option<Point2>> {
+    match point.as_algebraic() {
+        Some(image) => image
+            .exact_point(&CurveContext::STRICT)
+            .map_err(|cause| ExactCurveError::invalid(CurveOperation2::Fillet, family, cause)),
+        None => Ok(point.coordinates().cloned()),
+    }
+}
+
 impl FilletOffsetCarrier2<'_, '_> {
     /// Recover the radial from one incident support and its center witness. Keep the
     /// orientation and signed distance of the selected normal or concentric frame.
@@ -1331,23 +1347,7 @@ impl FilletOffsetCarrier2<'_, '_> {
                 } else {
                     (-support_radius.clone(), support_radius - source_radius)
                 };
-                let support_center = match &center {
-                    CurvePoint2(CurvePointData2::Exact(point)) => Some(point.clone()),
-                    CurvePoint2(CurvePointData2::Algebraic(image)) => {
-                        image.exact_point(&CurveContext::STRICT)
-                    }
-                    CurvePoint2(CurvePointData2::AlgebraicChordPair(_))
-                    | CurvePoint2(CurvePointData2::AlgebraicCuspChord(_))
-                    | CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(_))
-                    | CurvePoint2(CurvePointData2::AlgebraicChordParallel(_))
-                    | CurvePoint2(CurvePointData2::AnalyticParallel(_))
-                    | CurvePoint2(
-                        CurvePointData2::Similarity(_)
-                        | CurvePointData2::Endpoint(_)
-                        | CurvePointData2::Polynomial(_)
-                        | CurvePointData2::RationalImage(_),
-                    ) => None,
-                };
+                let support_center = represented_fillet_point(&center, family)?;
                 let selected_center_parameter = anchor_parameter
                     .and_then(CurveParameter2::as_algebraic_cusp)
                     .cloned();
@@ -1929,24 +1929,19 @@ pub(super) fn retained_fillet_pair_contact_rational_point(
     if !support.has_rational_frame() {
         return Ok(None);
     }
-    let center = support
-        .center_point_image(policy)
-        .map_err(|cause| ExactCurveError::invalid(CurveOperation2::Fillet, family, cause))?;
-    let start = support
-        .start_point_image(policy)
-        .map_err(|cause| ExactCurveError::invalid(CurveOperation2::Fillet, family, cause))?;
-    let end = support
-        .end_point_image(policy)
-        .map_err(|cause| ExactCurveError::invalid(CurveOperation2::Fillet, family, cause))?;
+    let invalid = |cause| ExactCurveError::invalid(CurveOperation2::Fillet, family, cause);
+    let center = support.center_point_image(policy).map_err(invalid)?;
+    let start = support.start_point_image(policy).map_err(invalid)?;
+    let end = support.end_point_image(policy).map_err(invalid)?;
     let (Some(center), Some(start), Some(end)) = (
-        center.exact_point(&CurveContext::STRICT),
-        start.exact_point(&CurveContext::STRICT),
-        end.exact_point(&CurveContext::STRICT),
+        center.exact_point(&CurveContext::STRICT).map_err(invalid)?,
+        start.exact_point(&CurveContext::STRICT).map_err(invalid)?,
+        end.exact_point(&CurveContext::STRICT).map_err(invalid)?,
     ) else {
         return Ok(None);
     };
     let arc = CircularArc2::try_from_center(start, end, center, support.is_clockwise())
-        .map_err(|cause| ExactCurveError::invalid(CurveOperation2::Fillet, family, cause))?;
+        .map_err(invalid)?;
     retained_fillet_pair_contact_rational_point_on_arc(
         &arc,
         parameter_map,

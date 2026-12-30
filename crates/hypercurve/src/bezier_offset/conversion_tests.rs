@@ -14771,11 +14771,13 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
             .start_point_image(&policy)
             .unwrap()
             .exact_point(&policy)
+            .unwrap()
             .expect("the synthetic cusp start must be represented");
         let cusp_end = semicircle
             .end_point_image(&policy)
             .unwrap()
             .exact_point(&policy)
+            .unwrap()
             .expect("the synthetic cusp end must be represented");
         let line_fragment = |start: Point2, end: Point2| BezierSplitFragment2::Materialized {
             start: BezierParameter2::Exact(Real::zero()),
@@ -14822,6 +14824,7 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
         };
         let partial_cusp_end = partial_cusp_end
             .exact_point(&policy)
+            .unwrap()
             .expect("the reducible exact cusp cut must have a rational point image");
         let partial_cusp_boundary = CurveRegionBoundaryLoop2::new(
             vec![
@@ -21366,7 +21369,8 @@ fn algebraic_cusp_semicircle_pair_maps_full_partial_and_endpoint_only_overlap() 
                 mapped_endpoint_fragment.endpoint_point_image(true, &policy)
             )
             .expect("the coincident endpoint must reuse its owning circle field")
-            .exact_point(&policy),
+            .exact_point(&policy)
+            .unwrap(),
             Some(Point2::new(Real::zero(), Real::one())),
         );
         for (distance, expected_y) in [
@@ -21413,7 +21417,8 @@ fn algebraic_cusp_semicircle_pair_maps_full_partial_and_endpoint_only_overlap() 
                 translated_fragment.endpoint_point_image(true, &policy)
             )
             .expect("the transformed correlation must replay its endpoint")
-            .exact_point(&policy),
+            .exact_point(&policy)
+            .unwrap(),
             Some(Point2::new(Real::from(2_i8), Real::from(4_i8))),
         );
         let Classification::Decided(Some(translated_offset_fragment)) =
@@ -21453,7 +21458,8 @@ fn algebraic_cusp_semicircle_pair_maps_full_partial_and_endpoint_only_overlap() 
             assert_eq!(
                 crate::test_support::decided_ok(transformed.endpoint_point_image(true, &policy))
                     .expect("similarity transport must retain the mapped endpoint")
-                    .exact_point(&policy),
+                    .exact_point(&policy)
+                    .unwrap(),
                 Some(expected_source),
             );
             let transformed_distance = if transform.reverses_orientation() {
@@ -21582,7 +21588,8 @@ fn algebraic_cusp_semicircle_pair_maps_full_partial_and_endpoint_only_overlap() 
         assert_eq!(
             crate::test_support::decided_ok(translated_wrapped.endpoint_point_image(true, &policy))
                 .expect("nested overlap transport must retain its endpoint")
-                .exact_point(&policy),
+                .exact_point(&policy)
+                .unwrap(),
             Some(Point2::new(Real::from(2_i8), Real::from(4_i8))),
         );
         let Classification::Decided(Some(translated_wrapped_offset)) =
@@ -23500,7 +23507,7 @@ fn selected_circle_endpoint_image_retry_after_work_refusal() {
         assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
         let retry =
             crate::test_support::decided_ok(fragment.endpoint_point_image(true, &policy)).unwrap();
-        assert_eq!(retry.exact_point(&policy), Some(pt!(1, 0)));
+        assert_eq!(retry.exact_point(&policy).unwrap(), Some(pt!(1, 0)));
         let reversed = fragment.reversed();
         let warm =
             crate::test_support::decided_ok(reversed.endpoint_point_image(false, &policy)).unwrap();
@@ -23531,14 +23538,14 @@ fn selected_circle_endpoint_image_replay_tracks_qualification() {
         let local =
             crate::test_support::decided_ok(fragment.endpoint_point_image(true, &provisional))
                 .unwrap();
-        assert_eq!(local.exact_point(&provisional), Some(pt!(1, 0)));
+        assert_eq!(local.exact_point(&provisional).unwrap(), Some(pt!(1, 0)));
         assert!(fragment.data.start_point_image.get().is_none());
         BezierAlgebraicCuspSemicircleFragment2::full(circle, &provisional)
     })
     .into_unverified();
     let strict_image =
         crate::test_support::decided_ok(fragment.endpoint_point_image(true, &strict)).unwrap();
-    assert_eq!(strict_image.exact_point(&strict), Some(pt!(1, 0)));
+    assert_eq!(strict_image.exact_point(&strict).unwrap(), Some(pt!(1, 0)));
     let query = || {
         crate::test_support::decided_ok(
             qualified_fragment.endpoint_point_image(false, &provisional),
@@ -23549,7 +23556,10 @@ fn selected_circle_endpoint_image_replay_tracks_qualification() {
         let observed = evaluate_under(PredicatePolicy::APPROXIMATE_512, query);
         assert_eq!(observed.certainty(), CurveCertainty::Approximate512Consumed);
         assert_eq!(
-            observed.into_unverified().exact_point(&provisional),
+            observed
+                .into_unverified()
+                .exact_point(&provisional)
+                .unwrap(),
             Some(pt!(-1, 0))
         );
     }
@@ -23756,6 +23766,7 @@ fn curve_region_retains_and_classifies_an_algebraic_cusp_semicircle() {
             .center_point_image(&policy)
             .unwrap()
             .exact_point(&policy)
+            .unwrap()
             .expect("the synthetic rational cusp center must materialize exactly");
         let Classification::Decided(boundary_point) = semicircle.point_at(&half, &policy).unwrap()
         else {
@@ -23763,6 +23774,7 @@ fn curve_region_retains_and_classifies_an_algebraic_cusp_semicircle() {
         };
         let boundary_point = boundary_point
             .exact_point(&policy)
+            .unwrap()
             .expect("the synthetic rational cusp midpoint must materialize exactly");
         let clockwise = semicircle.is_clockwise();
         let cusp = crate::BezierSplitFragment2::AlgebraicCuspSemicircle(
@@ -24052,7 +24064,7 @@ fn simple_general_algebraic_cusp_loop_regularizes_without_materializing_its_fiel
             panic!("the general cusp representative expression must be retained");
         };
         assert!(
-            representative.exact_point(&policy).is_none(),
+            representative.exact_point(&policy).unwrap().is_none(),
             "the topology proof must not depend on a rationalized cusp field"
         );
 
@@ -24324,7 +24336,7 @@ fn algebraic_cusp_disk_classifies_an_independent_selected_root_directly() {
             &policy,
         )
         .unwrap();
-        assert!(inside.exact_point(&policy).is_none());
+        assert!(inside.exact_point(&policy).unwrap().is_none());
         assert_eq!(
             region
                 .classify_algebraic_point_raw(&inside, &policy)
@@ -53209,7 +53221,8 @@ fn weighted_selected_center_tangent_line_stays_recursive() {
                     .point_at_algebraic_parameter(&center_parameter, &policy)
                     .unwrap()
             )
-            .exact_point(&CurveContext::STRICT),
+            .exact_point(&CurveContext::STRICT)
+            .unwrap(),
             Some(pt!(0, 0)),
         );
         let Classification::Decided(Some(circle)) =

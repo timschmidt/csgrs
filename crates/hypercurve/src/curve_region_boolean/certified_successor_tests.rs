@@ -6931,7 +6931,7 @@ fn affine_region_classifies_a_general_algebraic_cusp_point_in_its_source_field()
         let Classification::Decided(point) = fragment.representative_point().unwrap() else {
             panic!("the selected cusp representative must retain an exact point image");
         };
-        assert!(point.exact_point(&policy).is_none());
+        assert!(point.exact_point(&policy).unwrap().is_none());
         assert_eq!(
             square_region(-10, -10, 10, 10)
                 .classify_algebraic_point_raw(&point, &policy)

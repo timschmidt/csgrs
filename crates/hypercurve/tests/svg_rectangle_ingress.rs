@@ -13,9 +13,12 @@ use hypercurve::{
     import_svg_document,
 };
 
-/// Compare all four native edges and their fill with exact decimal, large-integer and subnormal-sized extents.
+/// Check four straight edges and exact fill through replay. Retain decimals
+/// that binary64 rounds to its smallest positive subnormal or to zero,
+/// as well as adjacent integers above the exact consecutive range.
 #[test]
 fn svg_unrounded_rectangles_retain_exact_values_and_distinct_extents() {
+    let small = (Real::one() / (Real::from(2) * Real::from(10).powi(323.into()).unwrap())).unwrap();
     let tiny = (Real::one() / Real::from(10).powi(400.into()).unwrap()).unwrap();
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         for (attributes, [x0, y0, x1, y1]) in [
@@ -35,6 +38,10 @@ fn svg_unrounded_rectangles_retain_exact_values_and_distinct_extents() {
                     r!(9_007_199_254_740_993_i64),
                     r!(9_007_199_254_740_993_i64),
                 ],
+            ),
+            (
+                r#"width="5e-324" height="5e-324""#,
+                [r!(0), r!(0), small.clone(), small.clone()],
             ),
             (
                 r#"width="1e-400" height="1e-400""#,
@@ -278,8 +285,8 @@ fn svg_valid_hidden_rectangles_remain_empty_and_composable() {
 /// Construct and consume a rectangle whose exact far edge exceeds the binary64 range.
 #[test]
 fn svg_rectangle_construction_does_not_require_finite_float_sums() {
-    // Each authored attribute is finite binary64, while their exact sum need
-    // not be. This witness covers native construction/Booleans, independently
+    // Both decimal attributes round to finite binary64 values. Their exact
+    // sum exceeds that range. Check native construction and Booleans independently
     // of SVG export's separately declared finite-display projection contract.
     let huge = Real::from(10).powi(308.into()).unwrap();
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -359,7 +366,8 @@ fn svg_hidden_rounded_rectangles_do_not_require_sampled_materialization() {
     }
 }
 
-/// Distinguish a visible subnormal-sized rounded sampling limit from malformed geometry.
+/// The positive dimensions and radii round to zero in binary64. A visible
+/// rounded rectangle requires sampling, so import must report Unsupported.
 #[test]
 fn svg_visible_rounded_sampling_limits_remain_unsupported() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {

@@ -9288,16 +9288,19 @@ mod tests {
                 .center_point_image(&policy)
                 .unwrap()
                 .exact_point(&CurveContext::STRICT)
+                .unwrap()
                 .expect("the fixture center is exactly rational");
             let start = support
                 .start_point_image(&policy)
                 .unwrap()
                 .exact_point(&CurveContext::STRICT)
+                .unwrap()
                 .expect("the fixture start is exactly rational");
             let end = support
                 .end_point_image(&policy)
                 .unwrap()
                 .exact_point(&CurveContext::STRICT)
+                .unwrap()
                 .expect("the fixture end is exactly rational");
             let authored = CircularArc2::try_from_center(
                 start.clone(),

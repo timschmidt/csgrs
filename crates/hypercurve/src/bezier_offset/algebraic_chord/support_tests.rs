@@ -306,3 +306,138 @@ fn cold_chart_points() {
         assert!(query().is_ok());
     }
 }
+
+/// An unmarked horizontal chord needs a strict comparison of heights.
+/// A refused power row must stop the side query before any fallback.
+#[test]
+fn cold_axis_side() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for skip in 0..3 {
+            let chord = BezierAlgebraicChord2::from_certified_monotone_axis_endpoints(
+                selected(pt!(0, 7), pt!(4, 7), &policy),
+                pt!(8, 7).into(),
+                Axis2::X,
+                true,
+                &policy,
+            )
+            .unwrap();
+            let point = pt!(5, 8).into();
+            let query = || chord.certified_tangent_side(&point, &policy);
+            assert_eq!(
+                storage::interrupt_workspace_for::<Real, _>(2, skip, None, query),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            assert_eq!(
+                query(),
+                Classification::Decided(crate::classify::LineSide::Left)
+            );
+            let observed = crate::test_support::check_rational_dispatch((0, 4), || {
+                crate::evaluate_under(policy.predicate_policy(), query)
+            });
+            assert_eq!(
+                observed.certified().unwrap(),
+                Classification::Decided(crate::classify::LineSide::Left)
+            );
+        }
+    }
+}
+
+/// Native endpoint recovery needs an owned Cartesian pair even when
+/// the source map is constant at an irrational parameter.
+#[test]
+fn cold_native_pair() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let start = selected(pt!(4, 7), pt!(4, 7), &policy);
+        let query = || crate::bezier_region::retained_native_line_point(&start, &policy);
+        let refused = crate::policy::classify_resource_errors(Point2::refuse_storage(0, query));
+        assert_eq!(
+            refused.unwrap(),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        let point = crate::test_support::decided_ok(query());
+        assert_eq!(point.y(), &r!(7));
+        let fillet =
+            || crate::curve::represented_fillet_point(&start, crate::CurveFamily2::CircularArc);
+        crate::test_support::assert_storage_blocker(
+            Point2::refuse_storage(0, fillet),
+            crate::CurveOperation2::Fillet,
+        );
+        assert_eq!(fillet().unwrap().as_ref(), Some(&point));
+        assert_eq!(point.x(), &r!(4));
+    }
+}
+
+/// The initial direction probe precedes support reconstruction. Refusing
+/// it must not allow a fresh support proof to publish an interior point.
+#[test]
+fn cold_axis_representative() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let chord = diagonal(&policy);
+        let query = || chord.representative_point(&policy);
+        let refused = crate::policy::classify_resource_errors(storage::refuse_workspace_for::<
+            Real,
+            _,
+        >(2, query));
+        assert!(
+            matches!(
+                &refused,
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            ),
+            "{refused:?}"
+        );
+        let point = crate::test_support::decided_ok(query());
+        let p = point.coordinates().unwrap();
+        assert_eq!(r!(3) * p.x(), r!(4) * p.y());
+        assert_eq!(
+            compare_reals(p.x(), &r!(3), &policy),
+            Some(std::cmp::Ordering::Greater)
+        );
+        assert_eq!(
+            compare_reals(p.x(), &r!(10), &policy),
+            Some(std::cmp::Ordering::Less)
+        );
+    }
+}
+
+/// The parent support is horizontal but carries no cached direction.
+/// The child's rational endpoints must not mask refusal on the parent.
+#[test]
+fn cold_axis_parent() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let parent = BezierAlgebraicChord2::from_certified_monotone_axis_endpoints(
+            selected(pt!(0, 7), pt!(4, 7), &policy),
+            pt!(8, 7).into(),
+            Axis2::X,
+            true,
+            &policy,
+        )
+        .unwrap();
+        let child = parent
+            .chord_between_certified_ordered_support_points(
+                pt!(5, 7).into(),
+                pt!(6, 7).into(),
+                &policy,
+            )
+            .unwrap();
+        let query = || child.axis_direction(&policy);
+        let refused = crate::policy::classify_resource_errors(storage::refuse_workspace_for::<
+            Real,
+            _,
+        >(2, query));
+        assert!(
+            matches!(
+                refused,
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::StorageUnavailable
+                ))
+            ),
+            "{refused:?}"
+        );
+        assert_eq!(
+            crate::test_support::decided_ok(query()),
+            Some(BezierAlgebraicChordAxisDirection2::PositiveX)
+        );
+    }
+}

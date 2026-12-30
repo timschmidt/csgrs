@@ -1882,7 +1882,7 @@ impl BezierAlgebraicChord2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<CurvePoint2>> {
         use crate::policy::optional_predicate;
-        let strict_axis_direction = self.strict_axis_direction(policy);
+        let strict_axis_direction = decided!(self.strict_axis_direction(policy), Ok);
         if let Some(line) = self.exact_line()
             && self
                 .data
@@ -2190,21 +2190,19 @@ impl BezierAlgebraicChord2 {
         )
     }
 
-    /// Borrow a stored cardinal direction or try to prove one using strict
-    /// predicates. Bounded passes use stored evidence alone. Absence leaves
-    /// the direction open, including when a proof could not finish.
-    pub(super) fn strict_axis_direction(
+    /// Reuse a stored cardinal direction. Only unbounded passes may
+    /// attempt a fresh strict proof. A diagonal or missing geometric
+    /// proof permits another construction, while resource refusal stops it.
+    fn strict_axis_direction(
         &self,
         policy: &CurveContext,
-    ) -> Option<BezierAlgebraicChordAxisDirection2> {
+    ) -> Classification<Option<BezierAlgebraicChordAxisDirection2>> {
         let certified = self.certified_axis_direction();
         if certified.is_some() || policy.has_bounded_exact_predicate_budget() {
-            return certified;
+            return Classification::Decided(certified);
         }
-        certified.or_else(|| match self.axis_direction(&policy.strict_counterpart()) {
-            Ok(Classification::Decided(Some(direction))) => Some(direction),
-            Ok(Classification::Decided(None) | Classification::Uncertain(_)) | Err(_) => None,
-        })
+        crate::policy::optional_coordinate_proof(self.axis_direction(&policy.strict_counterpart()))
+            .map(Option::flatten)
     }
 
     /// Check for direction evidence without evaluating its metric scale.
@@ -2804,7 +2802,7 @@ impl BezierAlgebraicChord2 {
         // here only through the strict counterpart (or retained construction
         // evidence), then use the selected policy solely for the final
         // coordinate comparison.
-        let strict_axis_direction = self.strict_axis_direction(policy);
+        let strict_axis_direction = decided!(self.strict_axis_direction(policy));
         // The exact Cartesian endpoints are already in traversal order.
         // Use them directly even when the metric scale is still deferred.
         // Overflow or an unavailable coordinate keeps the existing fallback.
@@ -3037,10 +3035,11 @@ impl BezierAlgebraicChord2 {
         let source_is_axis_aligned = if self.data.certified_axis_aligned {
             false
         } else if let Some(source) = &self.data.source {
-            matches!(
-                source.axis_direction(policy)?,
-                Classification::Decided(Some(_))
+            decided!(
+                crate::policy::optional_specialization(source.axis_direction(policy)?),
+                Ok
             )
+            .is_some()
         } else {
             false
         };

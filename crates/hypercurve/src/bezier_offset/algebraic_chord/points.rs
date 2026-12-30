@@ -5959,29 +5959,27 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
     /// circle centered at `C+T` with squared radius `(a^2+b^2)r^2`.  This
     /// structural invariant can reject equality with another retained point
     /// using one circle predicate, without refining two unrelated coordinate
-    /// fields into overlapping boxes.
+    /// fields into overlapping boxes. An unavailable scalar center leaves
+    /// refinement open. A refused center or translation stops the query.
     pub(in crate::bezier_offset) fn exact_supporting_circle(
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Option<(Point2, Real)>> {
         self.data.source.validate_policy(policy)?;
-        let center = match self
-            .data
-            .source
-            .semicircle()
-            .center_point_evidence(policy)?
-        {
-            Classification::Decided(CurvePoint2(CurvePointData2::Exact(center))) => Some(center),
-            Classification::Decided(CurvePoint2(CurvePointData2::Algebraic(center))) => {
-                center.exact_point(&CurveContext::STRICT)
+        let center = match crate::policy::optional_projection(
+            self.data
+                .source
+                .semicircle()
+                .center_point_evidence(policy)?,
+        )? {
+            Some(CurvePoint2(CurvePointData2::Exact(center))) => Some(center),
+            Some(CurvePoint2(CurvePointData2::Algebraic(center))) => {
+                center.exact_point(&CurveContext::STRICT)?
             }
-            Classification::Decided(CurvePoint2(CurvePointData2::AnalyticParallel(center))) => {
-                match center.represented_point(policy)? {
-                    Classification::Decided(center) => center,
-                    Classification::Uncertain(_) => None,
-                }
+            Some(CurvePoint2(CurvePointData2::AnalyticParallel(center))) => {
+                crate::policy::optional_projection(center.represented_point(policy)?)?.flatten()
             }
-            Classification::Decided(
+            Some(
                 CurvePoint2(CurvePointData2::AlgebraicChordPair(_))
                 | CurvePoint2(CurvePointData2::AlgebraicCuspChord(_))
                 | CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(_))
@@ -5993,7 +5991,7 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
                     | CurvePointData2::RationalImage(_),
                 ),
             )
-            | Classification::Uncertain(_) => None,
+            | None => None,
         };
         let Some(center) = center else {
             return Ok(None);
@@ -6004,10 +6002,10 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
             * self.data.source.semicircle().radial_distance()
             * self.data.source.semicircle().radial_distance();
         Ok(Some((
-            center.translated(
-                self.data.translation_x.clone(),
-                self.data.translation_y.clone(),
-            ),
+            Point2::try_new(
+                center.x() + &self.data.translation_x,
+                center.y() + &self.data.translation_y,
+            )?,
             radius_squared,
         )))
     }
@@ -6490,9 +6488,9 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
             } else {
                 &first_map.data.second_semicircle
             };
-            Ok(semicircle
+            semicircle
                 .center_point_image(policy)?
-                .exact_point(&CurveContext::STRICT))
+                .exact_point(&CurveContext::STRICT)
         };
         let (Some(first_center), Some(second_center)) = (center(first_side)?, center(second_side)?)
         else {
@@ -7234,7 +7232,7 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
             .source
             .semicircle()
             .center_point_image(policy)?
-            .exact_point(&CurveContext::STRICT)
+            .exact_point(&CurveContext::STRICT)?
         else {
             return Ok(None);
         };
@@ -7574,8 +7572,12 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
                 })
             }
             CurvePoint2(CurvePointData2::AnalyticParallel(other)) => {
-                let support = self.exact_supporting_circle(policy);
-                if let Ok(Some((center, radius_squared))) = support {
+                let support = self
+                    .exact_supporting_circle(policy)
+                    .map(Classification::Decided);
+                if let Some((center, radius_squared)) =
+                    decided!(optional_coordinate_proof(support)).flatten()
+                {
                     let residual =
                         other.circle_residual_sign_to_exact(&center, &radius_squared, policy);
                     if let Some(RealSign::Positive | RealSign::Negative) =

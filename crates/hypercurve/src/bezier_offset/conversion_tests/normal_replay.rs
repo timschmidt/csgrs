@@ -485,3 +485,38 @@ fn affine_constant_storage() {
         assert_eq!(decided_ok(query()), CurvePoint2::from(pt!(7, 0)));
     }
 }
+
+/// Scaling by two and translating by (3,-1) puts the support center
+/// at (4,1). The point (9,0) cannot lie on that radius-two circle.
+/// Both Cartesian owners must succeed before a residual can reject it.
+#[test]
+fn derived_circle_center_storage() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let (data, _, point) = normal_cut(false);
+        let derived = BezierAlgebraicCuspChordDerivedPoint2::from_mapped_source(
+            data,
+            Some(point.into()),
+            r!(2),
+        )
+        .translated(&r!(3), &r!(-1));
+        let line = RationalBezier2::try_new(vec![pt!(8, 0), pt!(10, 0)], vec![r!(1); 2]).unwrap();
+        let other = BezierAnalyticParallelPoint2::new(
+            line.parallel_left(r!(0)).unwrap(),
+            BezierParameter2::Exact(r!(1 / 2)),
+            &policy,
+        )
+        .into();
+        let query = || derived.same_point_evidence(&other, &policy);
+        for skip in 0..2 {
+            assert_eq!(
+                Point2::refuse_storage(skip, query),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            assert_eq!(query(), Classification::Decided(false));
+            assert_eq!(
+                derived.exact_supporting_circle(&policy).unwrap(),
+                Some((pt!(4, 1), r!(4)))
+            );
+        }
+    }
+}

@@ -456,7 +456,7 @@ impl CurveSupport2 {
             },
             Self::Circle(fragment) => {
                 Ok(match fragment.semicircle().point_at(parameter, policy)? {
-                    Classification::Decided(point) => point.exact_point(policy).map_or(
+                    Classification::Decided(point) => point.exact_point(policy)?.map_or(
                         Classification::Uncertain(UncertaintyReason::Unsupported),
                         Classification::Decided,
                     ),

@@ -66541,16 +66541,20 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Strict chord support and scalar charts](rustdoc-audit.part-6.md#strict-chord-support-and-scalar-charts-30-december-2026)
 
+## Axis proofs and selected point projections (30 December 2026)
+
+[Axis proofs and selected point projections](rustdoc-audit.part-6.md#axis-proofs-and-selected-point-projections-30-december-2026)
+
 ## Next work
 
-At this checkpoint 188 Rust files match explicit versions and 3,394
+At this checkpoint 212 Rust files match explicit versions and 3,370
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
-Check remaining callers of the optional algebraic point projection
-and strict axis direction for lost resource failures. Review deferred
-cusp and parallel translations, the outer angular parameter with
-its weak inverse, scalar payloads, recursive coefficient temporaries
-and remaining vector paths.
+Check the deferred cusp and analytic parallel translations, the outer
+angular parameter with its weak inverse, scalar payloads, recursive
+coefficient temporaries and remaining vector paths. Inspect point
+construction after the chord representative chooses a transverse
+coordinate and additional consumers of derived circle evidence.
 Trace stationary images, vertical events and retracing through other
 rational section consumers. Continue checking earlier batches against
 their source revisions. The [scope report](#reproducible-file-scope)

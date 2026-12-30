@@ -9233,3 +9233,124 @@ Local evidence branch `rustdoc-chord-support-20261230` at
 `589d4a6950224d695c9d102cb95c1b9adfc63bb7` retains
 `docs/evidence/2026-12-30-chord-support` (104 files, 487,740 bytes,
 digest `9566f5990694796d35a3764431ce3729efe8cfad7f4c9644f36e5c916356fc6e`).
+
+## Axis proofs and selected point projections (30 December 2026)
+
+Hypercurve owns strict cardinal evidence and standalone scalar
+witnesses for selected rational Bézier images (P6, P8–P10, P17–P20,
+P30, P36). Missing coordinates permit a different representation.
+Storage or work refusal must stop the query. On the merged parent a
+refused power row still yielded the interior point `(7, 21/4)`.
+Two other queries reported unsupported geometry. During migration a
+derived circle comparison still returned a completed inequality after
+its center projection failed.
+
+- Keep stored directions and the bounded-pass rule. Propagate refusal
+  through strict direction recovery, representative construction and
+  side tests. Preserve the source direction failure before inspecting
+  a child's endpoints. The parent's storage-error control already
+  passed. Its classification branch now observes resource denial too.
+- Check the optional scalar pair in native endpoints, chart evaluation,
+  chord normalization, circle transport, intersection and corner edits.
+  A shared fillet projection reports blocked storage with the operation
+  and family. A failed derived center or translation precludes a
+  fallback comparison. Update callers directly.
+- Select the positive root of `2t² = 1` on horizontal, diagonal and
+  constant sources. After refusal, retry with the same inputs. Verify
+  the left side above height seven, the child's positive x direction,
+  `3x = 4y` with `3 < x < 10` on the diagonal, and the constant pair
+  `(4,7)` in native and fillet paths. The transformed unit circle has
+  center `(4,1)` and radius squared four. Refuse each point owner
+  separately before checking separation from `(9,0)`.
+- On Linux x86-64 each warm horizontal side query used nine allocation
+  or resize requests totaling 672 bytes on both builds. Three samples
+  per policy and build. Separate certified calls counted zero rational
+  comparisons, four rational products and zero approximation events.
+  The regression pins the counts. No latency or peak memory claim.
+- The SVG rectangle documentation called `1e-400` subnormal.
+  Binary64 rounds that value to zero. Keep it and add `5e-324`, which
+  rounds to the least positive subnormal. Compare exact regions with
+  independently constructed rational rectangles before and after
+  native replay and check deterministic export under both policies.
+- Keep the original line starting above the parabola root and the
+  short line straddling it. Add the missing upper endpoint cases
+  at x = 1/4. Moving the end from 2⁻⁸⁰ below y = 1/2 to the root and
+  then 2⁻⁸⁰ beyond it changes a miss into a terminal contact and then
+  a split of both operands. Check the exact line parameter and replay.
+
+Verified the first three parent digests below and reviewed each change
+in context. Read the next 24 files (4,550 lines) including selected
+fibers, polynomial topology, Boolean membership, thread receipts,
+display sampling, SVG validation and fresh-process replay fixtures.
+The polynomial integration entry covers its registrations. The
+separate graph fixtures cover the two circle branches, singular
+incidence, restrictions, forged roots and budget recovery. Section
+helpers cover quintic fibers, contacts transported by similarities,
+reversed trims and overlap correspondence. The benchmark generator
+remains a separate review. Fourteen other edited Rust files received
+partial review.
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/algebraic_chord/support_tests.rs` `9aa21e4d1a0be4fd6c570eed75908c014d59534777dc899284ed8a6a8e1d9f6b`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_algebraic_image/quotient_tests.rs` `39fc12e0594118513070a3279f1c6d84405d2132a9c2021bebe401401ae2a066`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/normal_replay.rs` `c96b8af575e4fc95ab7d555d65376cc227997ce1b1034d2ae9a35c1c5f105b1d`
+- Whole-file SHA-256 `crates/hypercurve/tests/point_equality_contract.rs` `1beb2f7085a75e153bce231bfe31dea6ceb8c1f1d3fc7487364e2c42e7605ec2`
+- Whole-file SHA-256 `crates/hypercurve/tests/joint_form_arithmetic.rs` `d16ac57e1544f4fc605503fbd68cd7485e98bca8d66d8f8aa8787f28cd7ddb6a`
+- Whole-file SHA-256 `crates/hypercurve/tests/polynomial_empty_axis.rs` `d193837eaba5cb757528545b6dcffdeb9461f654541ae051f018cd67cd33eac3`
+- Whole-file SHA-256 `crates/hypercurve/tests/svg_hidden_path_admission.rs` `871659e7730aad345000a8cd5dfeb9f8dc90c7c91cb9deddf1dcac30b0bf7bc8`
+- Whole-file SHA-256 `crates/hypercurve/tests/svg_arrangement_errors.rs` `22dc82843bd242926aff3fdc2bc8c76f9d9fe66e04188e87285bc5b1e379a726`
+- Whole-file SHA-256 `crates/hypercurve/tests/polynomial_curves.rs` `e26437fc00c102e188cbb3aa43747eb14e15383952bdfb7aff9a43fd4847d0a3`
+- Whole-file SHA-256 `crates/hypercurve/tests/modeling_sampling.rs` `218fb18dc04ece505a5899f3386d20de6ed5f08e4c6d30b21c68f0ca9782d259`
+- Whole-file SHA-256 `crates/hypercurve/tests/support/joint_form_arithmetic.rs` `a186f38a3335aaf37826fab06ce0b3c82cb937011a34635b40f6581b0a899790`
+- Whole-file SHA-256 `crates/hypercurve/tests/support/mod.rs` `e99173a8b94997e93e30d6731e5a6ba157edcedbebcf80485944075871ed9b9a`
+- Whole-file SHA-256 `crates/hypercurve/tests/support/scalars.rs` `40342c656dccad6df9a04167582d184ed984a5b9e30e13f81c389fbd357a5a7b`
+- Whole-file SHA-256 `crates/hypercurve/tests/support/polynomial_line_fixtures.rs` `e75cd20deb64560604eefe4c725f8547a8a1bba086539935885e8985defaa97c`
+- Whole-file SHA-256 `crates/hypercurve/tests/support/semicircle.rs` `3927a0d0e072eb92410d771c2e44cc5bd7cc093360b177a60ff191f25c7459d0`
+- Whole-file SHA-256 `crates/hypercurve/tests/support/cube_point.rs` `e29447cb998e53c19eb41594a3de01e2e465fd3ff4bffd5c2a4abef54174869e`
+- Whole-file SHA-256 `crates/hypercurve/tests/support/boolean_membership.rs` `718eb990268ffdb40175b40a2090894c8707079129ede177241fc8c1aeac76fe`
+- Whole-file SHA-256 `crates/hypercurve/tests/support/polynomial_graph.rs` `1515d26fff7e5d448de8cc08ebfb73be171657d80b1bfb3d004b5144dae2d90a`
+- Whole-file SHA-256 `crates/hypercurve/tests/support/translated_line.rs` `875a841a31aeeb8975cdff308b54870595042c1c049a16485015ed70f346e150`
+- Whole-file SHA-256 `crates/hypercurve/tests/support/boolean_results.rs` `ebd251eb5d0b03eba6c970aceca2e225f59bd717886ac093733f793bbb440dda`
+- Whole-file SHA-256 `crates/hypercurve/tests/support/polynomial_pair_fixtures.rs` `00f4dd31ba279db11b29ed3da185359f1d4605eb92cdb1bf0d427bce8db2a25d`
+- Whole-file SHA-256 `crates/hypercurve/tests/support/svg_ingress.rs` `140a2148b5e32ecc79ee3678a8e92241f3df477b081674540573d57b0101dc54`
+- Whole-file SHA-256 `crates/hypercurve/tests/curve_carrier_traits.rs` `2660b2dcd5ade7430b4a5a13d01ef1a28b525d29d6df3085fff4d6ad79fc1dfa`
+- Whole-file SHA-256 `crates/hypercurve/tests/pathological_benchmark_fixture.rs` `86c8f62e470e8b4e5ea131b3e88bd018760dae6bbf964a08daefeaf7b2e81e5e`
+- Whole-file SHA-256 `crates/hypercurve/tests/support/polynomial_curves.rs` `e7d340f8693c3631f6f843840fd692c33dddf042720b2403ca4895465d39030f`
+- Whole-file SHA-256 `crates/hypercurve/tests/svg_rectangle_ingress.rs` `882df1713f6c8c6c4c1d8d16a1223e4f45a7cbaf0871b53f2990350bceb2828f`
+- Whole-file SHA-256 `crates/hypercurve/tests/support/polynomial_sections.rs` `051f2bdafad81a63ccb647838bf5d5826e08e4d11f87365648d708fe0d8ab11e`
+
+### Checks and limits
+
+Default and all-feature public and private Hypercurve docs passed
+with warnings denied. Checked 3,317 and 3,451 library fields and
+3,474 test fields. All 3,836 registered unit tests had descriptions.
+Derived methods, links, exports, private helpers and fourteen
+integration inventories passed. Removing six registration paths and
+eight module descriptions in memory failed as expected. Of 105,234
+parsed declarations, 103,381 had literal prose, 1,850 led to inner
+module documentation and three included READMEs. All 1,284 block
+locals and 115 integration digests passed.
+
+On Linux, 306 tests across 28 stable integration targets passed.
+Nightly ran 38 tests in seven targets and one selected case in each
+of seven other targets. The revised SVG rectangle target passed all
+ten tests and the revised polynomial target passed all twenty on
+stable and nightly. Hyperbrep passed 15 tests across
+four targets. Linux passed 242 default, 244 traced SVG and 244 all-feature unit
+cases. The optimized traced run also passed 244. The focused serial
+run passed 43. Node's experimental WASI runner passed all 59
+selected tests together, including all four reproduced failures.
+WASI also passed 53 integration cases across nine targets. Its
+single-threaded build omits worker transfer and subprocess checks.
+Selections overlap. Formatting and traced SVG Clippy for library
+and tests passed. Full workflows were waived.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived failures, controls and R7 split. No new
+upstream observation or fresh CORE run. Checked ownership at these
+boundaries does not establish a total memory bound or completion
+of the repository audit.
+
+Local evidence branch `rustdoc-axis-queries-20261230` at
+`43470ff32c0ab4ad83f15b18534309365a4c42c6` retains
+`docs/evidence/2026-12-30-axis-queries` (117 files, 612,631 bytes,
+digest `b05e1a4df3bef10db3d2b92552744cac7a9653dfe3e3b5e9e8a540cc69d3cd53`).

@@ -1756,7 +1756,7 @@ impl BezierAlgebraicChord2 {
         }
         let represented_point = match point {
             CurvePoint2(CurvePointData2::Exact(point)) => Some(point.clone()),
-            CurvePoint2(CurvePointData2::Algebraic(point)) => point.exact_point(policy),
+            CurvePoint2(CurvePointData2::Algebraic(point)) => point.exact_point(policy)?,
             CurvePoint2(CurvePointData2::AlgebraicChordPair(point)) => {
                 decided!(point.exact_represented_point(policy)?, Ok)
             }

@@ -690,7 +690,7 @@ mod policy_tests {
                         assert_eq!(outcome.value, Some(constant.clone()));
                         assert_eq!(outcome.certainty, CurveCertainty::Certified);
                         assert!(image.x().is_none() && image.y().is_none());
-                        assert!(image.exact_point(&policy).is_none());
+                        assert!(image.exact_point(&policy).unwrap().is_none());
                     }
                 }
             }
@@ -703,7 +703,7 @@ mod policy_tests {
                 vec![point.y().clone()],
                 vec![Real::one()],
             );
-            assert_eq!(image.exact_point(&policy), Some(point.clone()));
+            assert_eq!(image.exact_point(&policy).unwrap(), Some(point.clone()));
 
             // A lazy curve/parameter source must not resolve its other axis.
             let curve = RationalBezier2::try_new(
@@ -734,7 +734,7 @@ mod policy_tests {
                 pole,
             );
             assert!(image.exact_coordinate(false, &policy).unwrap().is_none());
-            assert!(image.exact_point(&policy).is_none());
+            assert!(image.exact_point(&policy).unwrap().is_none());
 
             // Neither an unresolved denominator nor an almost-constant
             // numerator can acquire a scalar value through approximation.
@@ -1636,14 +1636,15 @@ impl RationalBezierAlgebraicPointImage2 {
         })
     }
 
-    /// Returns a point when both coordinates can be materialized as exact
-    /// [`Real`] values. Callers that require rational payloads must inspect
-    /// [`Real::exact_rational_ref`].
-    pub(crate) fn exact_point(&self, policy: &CurveContext) -> Option<Point2> {
-        match self.scalar_point_witness(policy) {
-            Ok(Classification::Decided(point)) => point,
-            _ => None,
-        }
+    /// Project both coordinates to standalone [`Real`] values when possible.
+    /// Missing scalar evidence permits a selected representation. Refused
+    /// storage or work stops the query. Use [`Real::exact_rational_ref`] to
+    /// check whether a successful projection is rational.
+    pub(crate) fn exact_point(&self, policy: &CurveContext) -> CurveResult<Option<Point2>> {
+        crate::policy::require_projection(crate::policy::optional_coordinate_proof(
+            self.scalar_point_witness(policy),
+        ))
+        .map(Option::flatten)
     }
 
     /// Try a common scalar parameter first, then two independent coordinate

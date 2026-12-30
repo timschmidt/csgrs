@@ -8740,6 +8740,7 @@ fn independent_selected_circle_pair_region(policy: &CurveContext, reversed: bool
             .center_point_image(policy)
             .expect("the first center image remains exact")
             .exact_point(&CurveContext::STRICT)
+            .unwrap()
             .is_none(),
         "the first support center must retain its selected field"
     );
@@ -8748,6 +8749,7 @@ fn independent_selected_circle_pair_region(policy: &CurveContext, reversed: bool
             .center_point_image(policy)
             .expect("the second center image remains exact")
             .exact_point(&CurveContext::STRICT)
+            .unwrap()
             .is_none(),
         "the second support center must retain its independent selected field"
     );

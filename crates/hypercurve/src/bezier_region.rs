@@ -7552,7 +7552,9 @@ fn retained_line_fragment_endpoints(
     }
 }
 
-/// Reuses exact scalar witnesses while retaining selected endpoint authority.
+/// Borrow the exact endpoint or project its scalar witnesses without replacing
+/// the selected endpoint. A missing pair is unsupported. Refused storage or
+/// work must reach the caller even when another chart exists.
 pub(crate) fn retained_native_line_point(
     point: &CurvePoint2,
     policy: &CurveContext,
@@ -7560,7 +7562,7 @@ pub(crate) fn retained_native_line_point(
     let represented = match point {
         CurvePoint2(CurvePointData2::Exact(point)) => Classification::Decided(Some(point.clone())),
         CurvePoint2(CurvePointData2::Algebraic(point)) => {
-            Classification::Decided(point.exact_point(policy))
+            Classification::Decided(point.exact_point(policy)?)
         }
         CurvePoint2(CurvePointData2::AlgebraicChordPair(point)) => {
             point.exact_represented_point(policy)?
@@ -7667,21 +7669,13 @@ fn retained_bezier_endpoint_point(
                 Ok(Classification::Uncertain(reason)) => return Classification::Uncertain(reason),
                 Err(_) => return Classification::Uncertain(UncertaintyReason::Boundary),
             };
-            match exact_point_from_image(point, Some(policy)) {
-                Some(point) => Classification::Decided(point),
-                None => Classification::Uncertain(UncertaintyReason::Unsupported),
+            match point.exact_point(policy) {
+                Ok(Some(point)) => Classification::Decided(point),
+                Ok(None) => Classification::Uncertain(UncertaintyReason::Unsupported),
+                Err(error) => crate::policy::projection_failure(error),
             }
         }
     }
-}
-
-/// Request represented coordinates from the algebraic point witness, using strict
-/// predicates when the caller supplies no policy.
-fn exact_point_from_image(
-    point: &RationalBezierAlgebraicPointImage2,
-    resolution_policy: Option<&CurveContext>,
-) -> Option<Point2> {
-    point.exact_point(resolution_policy.unwrap_or(&CurveContext::STRICT))
 }
 
 /// Clone materialized charts in boundary order. Any retained or selected fragment leaves

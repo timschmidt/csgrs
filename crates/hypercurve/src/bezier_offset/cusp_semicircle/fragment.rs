@@ -3079,7 +3079,7 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         let endpoints_share_field = start.parameter() == end.parameter();
         if !endpoints_share_field {
             if let (Some(start_point), Some(end_point)) =
-                (start.exact_point(policy), end.exact_point(policy))
+                (start.exact_point(policy)?, end.exact_point(policy)?)
             {
                 start = algebraic_constant_point_image(
                     &start_point,
@@ -3092,11 +3092,11 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
                     policy,
                 )?;
             } else if let (Some(point), Some(parameter)) =
-                (start.exact_point(policy), end.retained_parameter())
+                (start.exact_point(policy)?, end.retained_parameter())
             {
                 start = algebraic_constant_point_image(&point, parameter, policy)?;
             } else if let (Some(point), Some(parameter)) =
-                (end.exact_point(policy), start.retained_parameter())
+                (end.exact_point(policy)?, start.retained_parameter())
             {
                 end = algebraic_constant_point_image(&point, parameter, policy)?;
             }
@@ -4247,7 +4247,7 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
     ) -> CurveResult<Option<Point2>> {
         if let Classification::Decided(Some(image)) =
             self.endpoint_point_image(start_endpoint, policy)?
-            && let Some(point) = image.exact_point(policy)
+            && let Some(point) = image.exact_point(policy)?
         {
             return Ok(Some(point));
         }

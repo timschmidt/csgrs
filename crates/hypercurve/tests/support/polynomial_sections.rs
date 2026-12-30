@@ -466,7 +466,9 @@ pub fn quintic_sections_respect_both_active_domains() {
     assert_eq!(order(contact.point(), [1, 0], half_tiny), Ordering::Equal);
 }
 
-/// Check the missing cross sign at each event and the exact, signed intersections on adjacent branches.
+/// Check the missing cross sign at each event and signed crossings away
+/// from it. Moving a vertical segment's upper endpoint through the regular
+/// parabola root changes a miss into an endpoint and then an interior cut.
 pub fn vertical_tangent_and_cusp_events_are_not_transverse() {
     for (coefficients, quarter) in [(PARABOLA, q(1, 2)), (CUSP, q(1, 8))] {
         let set = set(coefficients);
@@ -522,11 +524,31 @@ pub fn vertical_tangent_and_cusp_events_are_not_transverse() {
         let contact = one_contact(sliver, &vertical(Real::zero(), (-1).into(), 1.into()));
         check_contact_at_abscissa(&contact, true, &Real::zero(), None);
     }
-    // A line ending 2^-80 short of the upper root misses it; one 2^-80 past
-    // the root contains it.
+    // At x = 1/4 the upper branch has y = 1/2. A gap of 2^-80
+    // at either end excludes the exact root in both operand orders.
     let upper = &parabola.curves()[1];
     let half = q(1, 2);
     assert_disjoint(upper, &vertical(q(1, 4), &half + &tiny, 1.into()));
+    assert_disjoint(upper, &vertical(q(1, 4), Real::zero(), &half - &tiny));
+    for (end, line_pieces) in [(half.clone(), 1), (&half + &tiny, 2)] {
+        let line = vertical(q(1, 4), Real::zero(), end.clone());
+        let contact = one_contact(upper, &line);
+        let (_, t) = check_contact_at_abscissa(&contact, true, &q(1, 4), Some(RealSign::Positive));
+        let expected = (&half / &end).unwrap();
+        assert_eq!(t.compare(&expected.into()).unwrap(), Ordering::Equal);
+        assert!(
+            contact
+                .point()
+                .coincides_with(&p(q(1, 4), half.clone()))
+                .unwrap()
+        );
+        assert_line_replays(&line, &t, contact.point());
+        let topology = upper.intersection_topology(&line).unwrap();
+        assert_eq!(
+            (topology.first().len(), topology.second().len()),
+            (2, line_pieces)
+        );
+    }
     let short = vertical(q(1, 4), &half - &tiny, &half + &tiny);
     let contact = one_contact(upper, &short);
     let t = contact.second().parameter().unwrap();

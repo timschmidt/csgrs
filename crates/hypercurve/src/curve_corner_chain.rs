@@ -3277,26 +3277,11 @@ impl<'a> CurveCornerChain2<'a> {
         // when both Cartesian coordinates reduce exactly to the canonical
         // scalar.  Genuinely selected or correlated points continue through
         // the procedural circle publisher below.
-        let exact_point = |point: &CurvePoint2| match point {
-            CurvePoint2(CurvePointData2::Exact(point)) => Some(point.clone()),
-            CurvePoint2(CurvePointData2::Algebraic(point)) => {
-                point.exact_point(&CurveContext::STRICT)
-            }
-            CurvePoint2(CurvePointData2::AlgebraicChordPair(_))
-            | CurvePoint2(CurvePointData2::AlgebraicCuspChord(_))
-            | CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(_))
-            | CurvePoint2(CurvePointData2::AlgebraicChordParallel(_))
-            | CurvePoint2(CurvePointData2::AnalyticParallel(_))
-            | CurvePoint2(
-                CurvePointData2::Similarity(_)
-                | CurvePointData2::Endpoint(_)
-                | CurvePointData2::Polynomial(_)
-                | CurvePointData2::RationalImage(_),
-            ) => None,
-        };
-        let represented_previous = exact_point(&previous_cut.point);
-        let represented_next = exact_point(&next_cut.point);
-        let represented_center = exact_point(&center);
+        let exact_point =
+            |point| crate::curve::represented_fillet_point(point, CurveFamily2::CircularArc);
+        let represented_previous = exact_point(&previous_cut.point)?;
+        let represented_next = exact_point(&next_cut.point)?;
+        let represented_center = exact_point(&center)?;
         let deferred_arc_contact = retained_frame
             .as_ref()
             .and_then(|frame| frame.anchor_evidence.as_ref())

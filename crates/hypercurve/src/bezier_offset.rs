@@ -15325,27 +15325,31 @@ fn algebraic_chord_endpoint_images(
     }) {
         return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
     }
-    let normalized = |point: &CurvePoint2| match point {
-        CurvePoint2(CurvePointData2::Exact(point)) => (Some(point.clone()), None),
-        CurvePoint2(CurvePointData2::Algebraic(image)) => image
-            .exact_point(policy)
-            .map_or((None, Some(image.clone())), |point| (Some(point), None)),
-        CurvePoint2(CurvePointData2::AlgebraicChordPair(_))
-        | CurvePoint2(CurvePointData2::AlgebraicCuspChord(_))
-        | CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(_))
-        | CurvePoint2(CurvePointData2::AlgebraicChordParallel(_))
-        | CurvePoint2(CurvePointData2::AnalyticParallel(_))
-        | CurvePoint2(
-            CurvePointData2::Similarity(_)
-            | CurvePointData2::Endpoint(_)
-            | CurvePointData2::Polynomial(_)
-            | CurvePointData2::RationalImage(_),
-        ) => {
-            unreachable!("correlated chord endpoints return before algebraic image normalization")
-        }
+    let normalized = |point: &CurvePoint2| -> CurveResult<_> {
+        Ok(match point {
+            CurvePoint2(CurvePointData2::Exact(point)) => (Some(point.clone()), None),
+            CurvePoint2(CurvePointData2::Algebraic(image)) => image
+                .exact_point(policy)?
+                .map_or((None, Some(image.clone())), |point| (Some(point), None)),
+            CurvePoint2(CurvePointData2::AlgebraicChordPair(_))
+            | CurvePoint2(CurvePointData2::AlgebraicCuspChord(_))
+            | CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(_))
+            | CurvePoint2(CurvePointData2::AlgebraicChordParallel(_))
+            | CurvePoint2(CurvePointData2::AnalyticParallel(_))
+            | CurvePoint2(
+                CurvePointData2::Similarity(_)
+                | CurvePointData2::Endpoint(_)
+                | CurvePointData2::Polynomial(_)
+                | CurvePointData2::RationalImage(_),
+            ) => {
+                unreachable!(
+                    "correlated chord endpoints return before algebraic image normalization"
+                )
+            }
+        })
     };
-    let (start_exact, start_algebraic) = normalized(start);
-    let (end_exact, end_algebraic) = normalized(end);
+    let (start_exact, start_algebraic) = normalized(start)?;
+    let (end_exact, end_algebraic) = normalized(end)?;
     match (start_exact, start_algebraic, end_exact, end_algebraic) {
         (None, Some(start), None, Some(end)) => Ok(Classification::Decided([start, end])),
         (Some(start), None, None, Some(end)) => {

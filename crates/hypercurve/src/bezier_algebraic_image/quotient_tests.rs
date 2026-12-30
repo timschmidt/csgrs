@@ -24,7 +24,7 @@ fn resolved_image() {
         .unwrap();
         let query = || image.resolved(&policy);
         let warm = decided(query()).unwrap();
-        assert_eq!(warm.exact_point(&policy), Some(pt!(1, 2)));
+        assert_eq!(warm.exact_point(&policy).unwrap(), Some(pt!(1, 2)));
         after_denial(|| {
             assert!(matches!(
                 query(),
@@ -498,7 +498,10 @@ fn conic_power_rows_retry() {
             Ok(Classification::Uncertain(StorageUnavailable))
         );
     }
-    assert_eq!(decided_ok(point()).exact_point(&policy), Some(pt!(1, 2)));
+    assert_eq!(
+        decided_ok(point()).exact_point(&policy).unwrap(),
+        Some(pt!(1, 2))
+    );
     assert_eq!(
         decided_ok(decided_ok(jet())[1].scalar_vector_witness(&policy)),
         Some((r!(4), r!(8)))
@@ -573,7 +576,7 @@ fn deferred_point_owners() {
             || cold.resolved(&policy),
         ))
         .unwrap();
-        assert_eq!(first.exact_point(&policy), Some(pt!(1, 2)));
+        assert_eq!(first.exact_point(&policy).unwrap(), Some(pt!(1, 2)));
         let curve = RationalBezier2::try_from(&quadratic()).unwrap();
         let parameter = sqrt_half_parameter();
         let construct = || {
@@ -616,7 +619,7 @@ fn deferred_point_owners() {
             resolve,
         ))
         .unwrap();
-        assert_eq!(result.exact_point(&policy), Some(pt!(1, 2)));
+        assert_eq!(result.exact_point(&policy).unwrap(), Some(pt!(1, 2)));
         assert!(result.shares_storage(decided(resolve()).unwrap()));
     }
 }
@@ -640,7 +643,7 @@ fn projected_coordinate_owners() {
             assert!(root.cached_rational_quadratic_point_image(&conic).is_none());
         }
         let image = decided_ok(point());
-        assert_eq!(image.exact_point(&policy), Some(pt!(1, 2)));
+        assert_eq!(image.exact_point(&policy).unwrap(), Some(pt!(1, 2)));
         assert!(image.shares_storage(&decided_ok(point())));
     }
 }
@@ -695,7 +698,7 @@ fn affine_point_owner() {
             Classification::Uncertain(StorageUnavailable)
         );
         let result = decided(transform()).unwrap();
-        assert_eq!(result.exact_point(&policy), Some(pt!(5, -5)));
-        assert_eq!(point.exact_point(&policy), Some(pt!(1, 2)));
+        assert_eq!(result.exact_point(&policy).unwrap(), Some(pt!(5, -5)));
+        assert_eq!(point.exact_point(&policy).unwrap(), Some(pt!(1, 2)));
     }
 }
