@@ -7694,3 +7694,70 @@ finding or upstream rerun.
 Local evidence branch `rustdoc-editor-admission-20261230` at
 `f3a6c5431dc750a0b02c4094b75fd751f50bce04` retains `docs/evidence/2026-12-30-editor-admission`
 (86 files, 382,949 bytes, digest `a11ef5347ae4ea5a7aa56ce7ded712becf322174a1452f60a08ee18f32501d70`).
+
+## Editor drag (30 December 2026)
+
+**Parent witnesses.** On `924885b96`, editing a seam moved
+an unrelated cubic control at the same position. Moving a joint
+at a crossing also moved the open wire’s ends. Headless egui
+frames reproduced a second failure. A horizontal move of 32
+points across a 512-point plot should move the handle by one
+sixteenth of the horizontal span. With bounds ±10¹⁰⁰ it wrote
+infinity and NaN. With bounds ±10⁻¹⁰⁰ the handle stayed put.
+
+**Review boundary.** Reviewed the new drag module throughout,
+the four scene callers, table and display consumers, handle
+iteration, exact segment lifting, joint replacement and affected
+tests for P6, P14–15, P19, P29–30 and P35–37.
+
+- `crates/hypercurve/examples/hypercurve_ui/src/editor.rs`
+- `crates/hypercurve/examples/hypercurve_ui/src/geometry.rs`
+- `crates/hypercurve/examples/hypercurve_ui/src/geometry/retained/tests.rs`
+- `crates/hypercurve/examples/hypercurve_ui/src/plotting.rs`
+- `crates/hypercurve/examples/hypercurve_ui/src/scenes.rs`
+- `crates/hypercurve/examples/hypercurve_ui/src/scenes/drag.rs`
+- `crates/hypercurve/examples/hypercurve_ui/src/torture_scene.rs`
+
+**Edit contract.** Hit test visible handles at the primary press
+in operand, role, loop and slot order. Pan from the original
+bounds on a miss. Scale total displacement by the signed axis
+spans in binary64. This is editor arithmetic. Later exact
+operations consume the stored binary values.
+
+A matching endpoint is shared only across its incident joint,
+including a closed seam. A draft can remain incomplete until
+Apply. A live drag on an admitted wire stages both affected
+spans and checks their exact constructions before either write.
+The rational weights and parameter domain stay fixed. A rejected
+move leaves the previous wire and reports the error. The next
+move still uses the gesture origin. Wire admission gives no
+simplicity or region guarantee. The share path rechecks all
+records. See the [migration](../MIGRATIONS.md#edit-only-incident-hypercurve-handles-2026-12-30)
+and [paired measurements](feature-tradeoffs.md#editor-drag-30-december-2026).
+
+**Evidence.** All 120 native editor tests passed including eight
+new regressions and arc-heavy slicing. The final focused run
+passed 19 tests. Both formatting checks, native and wasm32
+all-target editor Clippy and the wasm32 debug build passed.
+No browser session or deployment. Private docs checked 385
+pages without local link errors. Matched 120 test registrations and
+checked 198 fields in the test view. Reviewed rendered drag
+and geometry methods on both targets. Checked the expanded default for capture and error.
+Twelve direct native pairs reproduced identical wire JSON.
+The two preliminary libtest data sets had inconsistent retained
+allocations and are archived separately.
+
+The repository inventory found 103,289 literal documentation
+sites in 105,131 declarations, 1,839 inner module docs and
+three README inclusions. All 1,284 block locals, 115 integration
+digests and 14 interval tests passed.
+
+The owner waived the full workflow matrix. These counts
+do not establish repository-wide semantic review. The
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches 40 archived failures and four controls. No new CORE
+finding or upstream rerun.
+
+Local evidence branch `rustdoc-editor-drag-20261230` at
+`700164a67466611630b2c15acf9e50340df91b7c` retains `docs/evidence/2026-12-30-editor-drag`
+(90 files, 322,281 bytes, digest `43feee967386c7d2ccd3f1b15d58a550f799efa36ff4e7c2f54606357b67809d`).

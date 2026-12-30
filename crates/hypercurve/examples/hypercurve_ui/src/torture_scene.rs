@@ -709,7 +709,7 @@ mod tests {
 
     /// Compute the min-x, min-y, max-x and max-y of all displayed handles for the overlap check.
     fn test_bounds(polyline: &Polyline) -> [f64; 4] {
-        polyline.handles().into_iter().fold(
+        polyline.handles().fold(
             [
                 f64::INFINITY,
                 f64::INFINITY,

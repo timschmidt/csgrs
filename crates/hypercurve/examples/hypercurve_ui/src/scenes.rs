@@ -1,5 +1,8 @@
 //! Scene selection, editable demo state, shared-input validation and plot interactions.
 
+mod drag;
+
+use drag::DragState;
 use egui::{CentralPanel, ScrollArea, SidePanel, Slider, TopBottomPanel};
 use egui_plot::Plot;
 use hypercurve::OffsetCap;
@@ -14,7 +17,7 @@ use crate::geometry::{
     curve_boolean_clip_contour, curve_boolean_lower_clip_contour, curve_showcase_contour,
     curve_showcase_polylines,
 };
-use crate::plotting::{draw_points, draw_polyline, draw_shape, find_near_vertex};
+use crate::plotting::{draw_points, draw_polyline, draw_shape};
 use crate::theme::Theme;
 use crate::torture_scene::TortureScene;
 #[cfg(any(target_arch = "wasm32", test))]
@@ -161,8 +164,8 @@ impl DemoScenes {
         Ok(scenes)
     }
 
-    /// Capture and validate the records before copying a URL. Dragging
-    /// can leave an invalid live wire even after a successful table edit.
+    /// Recheck all records and aggregate sharing limits before copying a URL.
+    /// An accepted drag checks only the affected wire segments.
     #[cfg(any(target_arch = "wasm32", test))]
     fn state(&self) -> Result<DemoScenesState, String> {
         let state = DemoScenesState {
@@ -421,7 +424,7 @@ impl PlineBooleanScene {
                     if ui.button("Edit Polylines").clicked() {
                         self.editor.show_window();
                     }
-                    if let Some(error) = &self.last_error {
+                    for error in self.drag.error.iter().chain(&self.last_error) {
                         ui.separator();
                         ui.colored_label(theme.error, error);
                     }
@@ -436,8 +439,10 @@ impl PlineBooleanScene {
                 .allow_drag(false)
                 .show(ui, |plot_ui| {
                     let show_sources = self.mode.boolean_mode().is_none();
-                    if show_sources {
-                        handle_polyline_drag(plot_ui, &mut self.polylines, &mut self.drag);
+                    if show_sources && self.show_vertices {
+                        self.drag.update(plot_ui, &mut [&mut self.polylines[..2]]);
+                    } else {
+                        self.drag.update(plot_ui, &mut []);
                     }
                     self.last_error = None;
                     let vertex = self.show_vertices.then_some(theme.vertex);
@@ -677,7 +682,7 @@ impl PlineOffsetScene {
                     if ui.button("Edit Vertices").clicked() {
                         self.editor.show_window();
                     }
-                    if let Some(error) = &self.last_error {
+                    for error in self.drag.error.iter().chain(&self.last_error) {
                         ui.separator();
                         ui.colored_label(theme.error, error);
                     }
@@ -690,7 +695,7 @@ impl PlineOffsetScene {
                 .data_aspect(1.0)
                 .allow_drag(false)
                 .show(ui, |plot_ui| {
-                    handle_polyline_drag(plot_ui, &mut self.polylines, &mut self.drag);
+                    self.drag.update(plot_ui, &mut [&mut self.polylines[..1]]);
                     let source = &self.polylines[0];
                     draw_polyline(
                         plot_ui,
@@ -778,7 +783,7 @@ pub struct MultiPlineBooleanScene {
     /// Sample the Boolean result into display chords when enabled.
     segmented: bool,
     /// Pointer capture and pan state for the current frame sequence.
-    drag: ShapeDragState,
+    drag: DragState,
     /// Most recent operation diagnostic shown in the side panel.
     last_error: Option<String>,
 }
@@ -792,7 +797,7 @@ impl Default for MultiPlineBooleanScene {
             second: Shape::from_materials(vec![curve_boolean_clip_contour(0.0, 0.0, 6.2)]),
             op: None,
             segmented: false,
-            drag: ShapeDragState::default(),
+            drag: DragState::default(),
             last_error: None,
         }
     }
@@ -819,7 +824,7 @@ impl MultiPlineBooleanScene {
         self.segmented = state.segmented;
     }
 
-    /// Handle dragging across both role lists and display operands or the chosen Boolean boundary.
+    /// Edit visible operands by role. A result view supports panning only.
     fn ui(&mut self, ctx: &egui::Context, theme: &Theme) {
         SidePanel::right("multi_boolean_controls")
             .default_width(240.0)
@@ -842,7 +847,7 @@ impl MultiPlineBooleanScene {
                             "Displaying native line, arc, and Bézier curves."
                         });
                     }
-                    if let Some(error) = &self.last_error {
+                    for error in self.drag.error.iter().chain(&self.last_error) {
                         ui.separator();
                         ui.colored_label(theme.error, error);
                     }
@@ -853,7 +858,19 @@ impl MultiPlineBooleanScene {
                 .data_aspect(1.0)
                 .allow_drag(false)
                 .show(ui, |plot_ui| {
-                    handle_shape_drag(plot_ui, &mut self.first, &mut self.second, &mut self.drag);
+                    if self.op.is_none() {
+                        self.drag.update(
+                            plot_ui,
+                            &mut [
+                                &mut self.first.materials,
+                                &mut self.first.holes,
+                                &mut self.second.materials,
+                                &mut self.second.holes,
+                            ],
+                        );
+                    } else {
+                        self.drag.update(plot_ui, &mut []);
+                    }
                     self.last_error = None;
                     if let Some(op) = self.op {
                         match self.first.boolean(&self.second, op) {
@@ -1024,7 +1041,7 @@ impl MultiPlineOffsetScene {
                     if ui.button("Edit Polylines").clicked() {
                         self.editor.show_window();
                     }
-                    if let Some(error) = &self.last_error {
+                    for error in self.drag.error.iter().chain(&self.last_error) {
                         ui.separator();
                         ui.colored_label(theme.error, error);
                     }
@@ -1037,7 +1054,7 @@ impl MultiPlineOffsetScene {
                 .data_aspect(1.0)
                 .allow_drag(false)
                 .show(ui, |plot_ui| {
-                    handle_polyline_drag(plot_ui, &mut self.polylines, &mut self.drag);
+                    self.drag.update(plot_ui, &mut [&mut self.polylines]);
                     let source = Shape::from_display_winding(self.polylines.clone())?;
                     draw_shape(
                         plot_ui,
@@ -1089,33 +1106,6 @@ impl MultiPlineOffsetScene {
     }
 }
 
-/// Pointer capture for editing one polyline handle or panning the current plot.
-#[derive(Default)]
-struct DragState {
-    /// Indices of the captured polyline and flattened handle.
-    grabbed: Option<(usize, usize)>,
-    /// Whether a press away from a handle started panning.
-    dragging_plot: bool,
-}
-
-/// Pointer capture across both operands and their separate material and hole lists.
-#[derive(Default)]
-struct ShapeDragState {
-    /// Operand index, loop role, loop index and handle index captured by the press.
-    grabbed: Option<(usize, ShapeContourRole, usize, usize)>,
-    /// Whether a press away from a handle started panning.
-    dragging_plot: bool,
-}
-
-/// Loop list containing a grabbed handle within a Boolean operand.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum ShapeContourRole {
-    /// The grabbed loop belongs to the material list.
-    Material,
-    /// The grabbed loop belongs to the hole list.
-    Hole,
-}
-
 /// Maximum loops in one validated shared list or compound operand.
 #[cfg(any(target_arch = "wasm32", test))]
 const MAX_SHARED_POLYLINES: usize = 256;
@@ -1156,103 +1146,6 @@ fn validate_finite_state(value: f64, label: &str) -> Result<(), String> {
     } else {
         Err(format!("{label} must be finite"))
     }
-}
-
-/// Capture the first handle hit and apply plot-coordinate deltas until release. A press away from
-/// handles pans the plot.
-fn handle_polyline_drag(
-    plot_ui: &mut egui_plot::PlotUi<'_>,
-    polylines: &mut [Polyline],
-    state: &mut DragState,
-) {
-    if plot_ui.ctx().input(|i| i.pointer.any_released()) {
-        state.grabbed = None;
-        state.dragging_plot = false;
-        return;
-    }
-    if let Some((pline_index, vertex_index)) = state.grabbed {
-        let delta = plot_ui.pointer_coordinate_drag_delta();
-        if let Some(vertex) = polylines
-            .get(pline_index)
-            .and_then(|polyline| polyline.handle(vertex_index))
-        {
-            polylines[pline_index].set_handle(
-                vertex_index,
-                vertex.x + f64::from(delta.x),
-                vertex.y + f64::from(delta.y),
-            );
-        }
-        return;
-    }
-    if state.dragging_plot {
-        plot_ui.translate_bounds(-plot_ui.pointer_coordinate_drag_delta());
-        return;
-    }
-    if plot_ui.ctx().input(|i| i.pointer.any_pressed())
-        && let Some(coord) = plot_ui.ctx().pointer_interact_pos()
-    {
-        state.grabbed = find_near_vertex(plot_ui, coord, polylines);
-        state.dragging_plot = state.grabbed.is_none();
-    }
-}
-
-/// Drag a handle in its original operand and loop role, or pan when the press misses both shapes.
-fn handle_shape_drag(
-    plot_ui: &mut egui_plot::PlotUi<'_>,
-    first: &mut Shape,
-    second: &mut Shape,
-    state: &mut ShapeDragState,
-) {
-    if plot_ui.ctx().input(|i| i.pointer.any_released()) {
-        state.grabbed = None;
-        state.dragging_plot = false;
-        return;
-    }
-    if let Some((shape_index, role, pline_index, vertex_index)) = state.grabbed {
-        let delta = plot_ui.pointer_coordinate_drag_delta();
-        let shape = if shape_index == 0 { first } else { second };
-        let polylines = match role {
-            ShapeContourRole::Material => &mut shape.materials,
-            ShapeContourRole::Hole => &mut shape.holes,
-        };
-        if let Some(vertex) = polylines
-            .get(pline_index)
-            .and_then(|polyline| polyline.handle(vertex_index))
-        {
-            polylines[pline_index].set_handle(
-                vertex_index,
-                vertex.x + f64::from(delta.x),
-                vertex.y + f64::from(delta.y),
-            );
-        }
-        return;
-    }
-    if state.dragging_plot {
-        plot_ui.translate_bounds(-plot_ui.pointer_coordinate_drag_delta());
-        return;
-    }
-    if plot_ui.ctx().input(|i| i.pointer.any_pressed())
-        && let Some(coord) = plot_ui.ctx().pointer_interact_pos()
-    {
-        state.grabbed = find_near_shape_vertex(plot_ui, coord, 0, first)
-            .or_else(|| find_near_shape_vertex(plot_ui, coord, 1, second));
-        state.dragging_plot = state.grabbed.is_none();
-    }
-}
-
-/// Search material handles before hole handles and attach the operand index and role to the hit.
-fn find_near_shape_vertex(
-    plot_ui: &egui_plot::PlotUi<'_>,
-    coord: egui::Pos2,
-    shape_index: usize,
-    shape: &Shape,
-) -> Option<(usize, ShapeContourRole, usize, usize)> {
-    find_near_vertex(plot_ui, coord, &shape.materials)
-        .map(|(pline, vertex)| (shape_index, ShapeContourRole::Material, pline, vertex))
-        .or_else(|| {
-            find_near_vertex(plot_ui, coord, &shape.holes)
-                .map(|(pline, vertex)| (shape_index, ShapeContourRole::Hole, pline, vertex))
-        })
 }
 
 /// Display all set operations and contour views in selection order.
@@ -1888,6 +1781,6 @@ mod tests {
         let error = state.validate().unwrap_err();
         assert!(error.contains("16384 handles"), "{error}");
         let mixed = &state.pline_boolean.polylines[0];
-        assert_eq!(mixed.handle_count(), mixed.handles().len());
+        assert_eq!(mixed.handle_count(), mixed.handles().count());
     }
 }

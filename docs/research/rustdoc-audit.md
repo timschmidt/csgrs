@@ -66447,6 +66447,10 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Editor admission](rustdoc-audit.part-6.md#editor-admission-30-december-2026)
 
+## Editor drag (30 December 2026)
+
+[Editor drag](rustdoc-audit.part-6.md#editor-drag-30-december-2026)
+
 ## Next work
 
 Apply the [pre-release caller migration](#exact-control-net-inputs-29-december-2026)
@@ -66461,9 +66465,9 @@ through display conversion of symbolic endpoints.
 Follow [editor weights](#editor-weights-30-december-2026)
 into mixed-weight proof reuse and chart restrictions on paths
 with poles outside the selected interval.
-Follow [editor admission](#editor-admission-30-december-2026)
-through direct drag handling, accidental propagation to independent
-coincident controls and unrepresentable plot deltas.
+Follow [editor drag](#editor-drag-30-december-2026)
+into screen projection of extreme bounds and short-wire
+and arc costs during live editing.
 Follow [circular display controls](#circular-display-controls-30-december-2026)
 into non-dyadic recovery costs, allocation of additional control
 spans and arcs whose midpoint also collapses on screen.

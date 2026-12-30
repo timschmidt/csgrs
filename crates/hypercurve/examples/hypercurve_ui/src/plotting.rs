@@ -89,13 +89,13 @@ pub fn find_near_vertex(
     coord: egui::Pos2,
     polylines: &[Polyline],
 ) -> Option<(usize, usize)> {
+    let hit_size = 2.0 * (plot_ui.ctx().input(|i| i.aim_radius()) + PLOT_VERTEX_RADIUS);
     for (pline_index, polyline) in polylines.iter().enumerate() {
-        for (vertex_index, vertex) in polyline.handles().into_iter().enumerate() {
+        for (vertex_index, vertex) in polyline.handles().enumerate() {
             let screen = plot_ui.screen_from_plot(PlotPoint::new(vertex.x, vertex.y));
             if !screen.is_finite() {
                 continue;
             }
-            let hit_size = 2.0 * (plot_ui.ctx().input(|i| i.aim_radius()) + PLOT_VERTEX_RADIUS);
             let hit_box = egui::Rect::from_center_size(screen, egui::Vec2::splat(hit_size));
             if hit_box.contains(coord) {
                 return Some((pline_index, vertex_index));
@@ -123,7 +123,7 @@ impl DrawPolyline {
         let points = polyline.plot_samples(SAMPLE_ANGLE_STEP).ok()?;
         Some(Self {
             points,
-            vertices: polyline.handles().into_iter().map(|v| [v.x, v.y]).collect(),
+            vertices: polyline.handles().map(|v| [v.x, v.y]).collect(),
             closed: polyline.is_closed(),
         })
     }

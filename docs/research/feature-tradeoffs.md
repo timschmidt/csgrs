@@ -14,6 +14,25 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Editor drag (30 December 2026)
+
+Keep [incident handle edits](rustdoc-audit.md#editor-drag-30-december-2026).
+Twelve paired native runs moved one joint on a closed wire of
+256 lines. Median time for lookup fell from 22.84 to 0.17 µs,
+iteration from 23.67 to 2.59 µs and a draft edit from 38.23 to
+0.29 µs. All three now avoid heap allocation on this input.
+The table still collects one snapshot per frame.
+
+A live edit validates both incident segments. It took 14.74 µs
+and 28 allocations against 37.85 µs and 513 allocations for
+the unchecked edit. Additional peak live bytes rose from 48
+to 1,296. Both versions produced identical wire JSON and
+retained zero additional bytes. The native development probe
+grew by 15,992 bytes. These measurements use optimized UI code,
+debug dependencies and an instrumented allocator. They exclude
+rendering, hit testing and later operations. Recheck short wires
+and expensive arcs at phase close, where validation may dominate.
+
 ### Editor admission (30 December 2026)
 
 Keep [transactional wire admission](rustdoc-audit.md#editor-admission-30-december-2026).

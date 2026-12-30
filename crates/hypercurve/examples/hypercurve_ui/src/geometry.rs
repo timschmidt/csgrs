@@ -60,6 +60,18 @@ impl Vertex {
         Self { x, y, bulge }
     }
 
+    /// Lift the position and outgoing bulge at their exact binary64
+    /// values. Include the wire index if a component cannot be lifted.
+    fn bulge_vertex(self, index: usize) -> Result<BulgeVertex2, String> {
+        Ok(BulgeVertex2::new(
+            Point2::new(
+                real_checked(self.x, &format!("vertex {index} x"))?,
+                real_checked(self.y, &format!("vertex {index} y"))?,
+            ),
+            real_checked(self.bulge, &format!("vertex {index} bulge"))?,
+        ))
+    }
+
     /// Report the index and component of a nonfinite vertex.
     fn validate_finite(self, index: usize) -> Result<(), String> {
         validate_finite(self.x, &format!("vertex {index} x"))?;
@@ -136,10 +148,13 @@ impl CurvePrimitive {
         }
     }
 
-    /// Copy handles in traversal order, including each interior Bézier control.
-    fn handles(&self) -> Vec<Vertex> {
-        match *self {
-            Self::Line { start, end } | Self::CircularArc { start, end, .. } => vec![start, end],
+    /// Visit both endpoints and any interior controls in table order
+    /// without allocating a temporary vector for each primitive.
+    fn handles(&self) -> impl Iterator<Item = Vertex> {
+        let (start, first, second, end) = match *self {
+            Self::Line { start, end } | Self::CircularArc { start, end, .. } => {
+                (start, None, None, end)
+            }
             Self::QuadraticBezier {
                 start,
                 control,
@@ -150,14 +165,17 @@ impl CurvePrimitive {
                 control,
                 end,
                 ..
-            } => vec![start, control, end],
+            } => (start, Some(control), None, end),
             Self::CubicBezier {
                 start,
                 control1,
                 control2,
                 end,
-            } => vec![start, control1, control2, end],
-        }
+            } => (start, Some(control1), Some(control2), end),
+        };
+        [Some(start), first, second, Some(end)]
+            .into_iter()
+            .flatten()
     }
 
     /// Replace the selected handle coordinates. An index beyond the primitive leaves it unchanged.
@@ -203,22 +221,9 @@ impl CurvePrimitive {
         }
     }
 
-    /// Move every handle at the specified authored position, including matching path joints.
-    fn set_matching_handles(&mut self, old: Vertex, x: f64, y: f64) {
-        for index in 0..self.handle_count() {
-            if self
-                .handles()
-                .get(index)
-                .is_some_and(|handle| same_vertex_position(*handle, old))
-            {
-                self.set_handle(index, x, y);
-            }
-        }
-    }
-
     /// Validate the stored handles and the scalar parameters specific to this primitive.
     fn validate_finite(&self, index: usize) -> Result<(), String> {
-        for (handle_index, handle) in self.handles().into_iter().enumerate() {
+        for (handle_index, handle) in self.handles().enumerate() {
             handle.validate_finite(handle_index)?;
         }
         if let Self::CircularArc { bulge, .. } = self {
@@ -639,42 +644,142 @@ impl Polyline {
         }
     }
 
-    /// Look up a legacy vertex or a flattened primitive handle in traversal order.
+    /// Look up a bulge vertex or a flattened primitive handle in traversal order.
     pub fn handle(&self, index: usize) -> Option<Vertex> {
         if self.curve_data.is_empty() {
             self.vertex_data.get(index).copied()
         } else {
-            self.handles().get(index).copied()
+            let (span, local) = self.locate_handle(index)?;
+            self.curve_data[span].handles().nth(local)
         }
     }
 
-    /// Move a legacy vertex or an explicit primitive handle. For primitive paths, propagate the drag to handles at the same authored coordinates.
+    /// Resolve a flattened table row to its explicit span and local handle.
+    /// Repeated copies of a joint retain their own indices.
+    fn locate_handle(&self, mut index: usize) -> Option<(usize, usize)> {
+        for (span, primitive) in self.curve_data.iter().enumerate() {
+            let count = primitive.handle_count();
+            if index < count {
+                return Some((span, index));
+            }
+            index -= count;
+        }
+        None
+    }
+
+    /// Return the preceding and following indices in a nonempty wire.
+    /// Only a closed wire wraps across the seam.
+    fn neighbors(&self, index: usize, count: usize) -> [Option<usize>; 2] {
+        let previous = index
+            .checked_sub(1)
+            .or_else(|| self.is_closed.then_some(count - 1));
+        let next = if index + 1 < count {
+            Some(index + 1)
+        } else {
+            self.is_closed.then_some(0)
+        };
+        [previous, next]
+    }
+
+    /// Stage the selected control and at most one neighboring endpoint.
+    /// Require the original joint to match. Other visits to a crossing,
+    /// equal interior controls and the ends of an open path are independent.
+    /// Both ends of a single closed span share one replacement.
+    fn primitive_edits(
+        &self,
+        index: usize,
+        x: f64,
+        y: f64,
+    ) -> [Option<(usize, CurvePrimitive)>; 2] {
+        let Some((span, local)) = self.locate_handle(index) else {
+            return [None, None];
+        };
+        let curves = &self.curve_data;
+        let mut edited = curves[span].clone();
+        let [previous, next] = self.neighbors(span, curves.len());
+        let adjacent = if local == 0 {
+            previous.map(|i| (i, curves[i].handle_count() - 1))
+        } else if local + 1 == edited.handle_count() {
+            next.map(|i| (i, 0))
+        } else {
+            None
+        };
+        let mut other = None;
+        if let Some((i, j)) = adjacent
+            && let Some(a) = curves[span].handles().nth(local)
+            && let Some(b) = curves[i].handles().nth(j)
+            && same_vertex_position(a, b)
+        {
+            if span == i {
+                edited.set_handle(j, x, y);
+            } else {
+                let mut neighbor = curves[i].clone();
+                neighbor.set_handle(j, x, y);
+                other = Some((i, neighbor));
+            }
+        }
+        edited.set_handle(local, x, y);
+        [Some((span, edited)), other]
+    }
+
+    /// Edit a table draft. Preserve each outgoing bulge and propagate
+    /// only across the incident joint. Ignore an absent row. Drafts may
+    /// be incomplete until Apply validates the entire wire.
     pub fn set_handle(&mut self, index: usize, x: f64, y: f64) {
         if self.curve_data.is_empty() {
             if let Some(vertex) = self.vertex_data.get_mut(index) {
                 vertex.x = x;
                 vertex.y = y;
             }
-            return;
-        }
-
-        let mut remaining = index;
-        let mut old = None;
-        for primitive in &mut self.curve_data {
-            let count = primitive.handle_count();
-            if remaining < count {
-                old = primitive.handles().get(remaining).copied();
-                primitive.set_handle(remaining, x, y);
-                break;
-            }
-            remaining -= count;
-        }
-
-        if let Some(old) = old {
-            for primitive in &mut self.curve_data {
-                primitive.set_matching_handles(old, x, y);
+        } else {
+            for (i, curve) in self.primitive_edits(index, x, y).into_iter().flatten() {
+                self.curve_data[i] = curve;
             }
         }
+    }
+
+    /// Move a handle on an admitted live wire. Reject nonfinite positions,
+    /// stale indices or failed incident constructions before writing either
+    /// side of a joint. Weights and the remaining spans are unchanged, so
+    /// existing denominator and connectivity checks still apply. This
+    /// does not guarantee simple geometry or a successful next operation.
+    pub fn drag_handle(&mut self, index: usize, x: f64, y: f64) -> Result<(), String> {
+        validate_finite(x, "dragged x")?;
+        validate_finite(y, "dragged y")?;
+        if self.curve_data.is_empty() {
+            let vertices = &self.vertex_data;
+            let old = vertices.get(index).ok_or("missing drag vertex")?;
+            let vertex = Vertex::new(x, y, old.bulge);
+            let moved = vertex.bulge_vertex(index)?;
+            let [previous, next] = self.neighbors(index, vertices.len());
+            if let Some(i) = previous {
+                vertices[i]
+                    .bulge_vertex(i)?
+                    .segment_to(&moved)
+                    .map_err(|e| e.to_string())?;
+            }
+            if let Some(i) = next {
+                moved
+                    .segment_to(&vertices[i].bulge_vertex(i)?)
+                    .map_err(|e| e.to_string())?;
+            }
+            self.vertex_data[index] = vertex;
+        } else {
+            let edits = self.primitive_edits(index, x, y);
+            if edits[0].is_none() {
+                return Err("missing drag handle".into());
+            }
+            for (i, curve) in edits.iter().flatten() {
+                curve.validate_finite(*i)?;
+                curve
+                    .to_curve()
+                    .map_err(|error| format!("curve primitive {i}: {error}"))?;
+            }
+            for (i, curve) in edits.into_iter().flatten() {
+                self.curve_data[i] = curve;
+            }
+        }
+        Ok(())
     }
 
     /// Return the stored request for a closing edge.
@@ -689,7 +794,6 @@ impl Polyline {
 
     /// Count exposed positions without allocating the flattened table.
     /// A joint shared by adjacent primitives occupies two handle slots.
-    #[cfg(any(target_arch = "wasm32", test))]
     pub fn handle_count(&self) -> usize {
         if self.curve_data.is_empty() {
             self.vertex_data.len()
@@ -701,15 +805,18 @@ impl Polyline {
         }
     }
 
-    /// Copy legacy vertices or flatten each primitive’s handles, including repeated joints.
-    pub fn handles(&self) -> Vec<Vertex> {
-        if self.curve_data.is_empty() {
-            return self.vertex_data.clone();
-        }
-        self.curve_data
+    /// Visit bulge vertices or flattened primitive handles in table
+    /// order. Repeated joints appear twice, once per incident primitive.
+    pub fn handles(&self) -> impl Iterator<Item = Vertex> + '_ {
+        let vertices = if self.curve_data.is_empty() {
+            self.vertex_data.as_slice()
+        } else {
+            &[]
+        };
+        vertices
             .iter()
-            .flat_map(CurvePrimitive::handles)
-            .collect()
+            .copied()
+            .chain(self.curve_data.iter().flat_map(CurvePrimitive::handles))
     }
 
     /// Pair consecutive bulge vertices and add the last-to-first edge for a closed loop with at least two vertices.
@@ -777,7 +884,7 @@ impl Polyline {
     /// Open paths and paths with fewer than two handles give zero. Sampling failures
     /// and nonfinite sums return an error. Near degeneracy, rounding can affect the sign.
     pub fn signed_area_estimate(&self) -> Result<f64, String> {
-        if !self.is_closed || self.handles().len() < 2 {
+        if !self.is_closed || self.handle_count() < 2 {
             return Ok(0.0);
         }
 
@@ -1129,15 +1236,7 @@ impl Polyline {
         self.vertex_data
             .iter()
             .enumerate()
-            .map(|(index, vertex)| {
-                Ok(BulgeVertex2::new(
-                    Point2::new(
-                        real_checked(vertex.x, &format!("vertex {index} x"))?,
-                        real_checked(vertex.y, &format!("vertex {index} y"))?,
-                    ),
-                    real_checked(vertex.bulge, &format!("vertex {index} bulge"))?,
-                ))
-            })
+            .map(|(index, vertex)| vertex.bulge_vertex(index))
             .collect()
     }
 }
@@ -1344,7 +1443,7 @@ impl Shape {
         let mut materials = Vec::new();
         let mut holes = Vec::new();
         for polyline in polylines {
-            if polyline.handles().len() < 2 {
+            if polyline.handle_count() < 2 {
                 continue;
             }
             if polyline.is_hole || !polyline.is_counter_clockwise()? {

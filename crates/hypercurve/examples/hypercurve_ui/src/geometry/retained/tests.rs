@@ -712,7 +712,7 @@ fn stopped_editor_coordinate_cannot_become_zero() {
     assert!(error.to_string().contains("cancelled"));
     signal.store(false, Ordering::Relaxed);
     let display = Polyline::from_curve_path(&path, true).unwrap();
-    assert_eq!(display.curve_data[0].handles()[0].x, expected);
+    assert_eq!(display.curve_data[0].handles().next().unwrap().x, expected);
     assert_eq!(display.to_curve_path().unwrap(), path);
 }
 
@@ -1022,5 +1022,107 @@ fn weight_projection_cannot_create_or_erase_denominator_zeros() {
         ],
     ] {
         assert!(Polyline::from_curve_path(&weighted_path(weights), false).is_err());
+    }
+}
+
+/// Identical position does not couple an interior control to a seam.
+/// The two endpoints of a single closed primitive are one joint.
+#[test]
+fn handle_edits_keep_coincident_controls_independent() {
+    let a = Vertex::new(0., 0., 0.);
+    let b = Vertex::new(1., 2., 0.);
+    let wire = Polyline::from_curve_data(
+        vec![CurvePrimitive::CubicBezier {
+            start: a,
+            control1: a,
+            control2: b,
+            end: a,
+        }],
+        true,
+    );
+    let moved = Vertex::new(-1., 1., 0.);
+    for index in [0, 3] {
+        let mut copy = wire.clone();
+        copy.set_handle(index, moved.x, moved.y);
+        assert_eq!(copy.handles().collect::<Vec<_>>(), [moved, a, b, moved]);
+        copy.validate_editor_record(true).unwrap();
+    }
+    let mut copy = wire;
+    copy.set_handle(1, moved.x, moved.y);
+    assert_eq!(copy.handles().collect::<Vec<_>>(), [a, moved, b, a]);
+    copy.validate_editor_record(true).unwrap();
+}
+
+/// An open wire can revisit its start, even at its final endpoint.
+/// Neither the two visits nor the two ends are welded.
+#[test]
+fn handle_edits_follow_path_incidence_at_repeated_vertices() {
+    let a = Vertex::new(0., 0., 0.);
+    let b = Vertex::new(1., 2., 0.);
+    let c = Vertex::new(-2., 1., 0.);
+    let wire = Polyline::from_curve_data(
+        vec![
+            CurvePrimitive::Line { start: a, end: b },
+            CurvePrimitive::Line { start: b, end: a },
+            CurvePrimitive::Line { start: a, end: c },
+            CurvePrimitive::Line { start: c, end: a },
+        ],
+        false,
+    );
+    let p = Vertex::new(3., 4., 0.);
+    for i in [3, 4] {
+        let mut copy = wire.clone();
+        copy.set_handle(i, p.x, p.y);
+        assert_eq!(copy.handles().collect::<Vec<_>>(), [a, b, b, p, p, c, c, a]);
+        copy.validate_editor_record(false).unwrap();
+    }
+    let mut copy = wire.clone();
+    copy.set_handle(0, p.x, p.y);
+    assert_eq!(copy.handles().collect::<Vec<_>>(), [p, b, b, a, a, c, c, a]);
+    copy.set_handle(7, -1.0, -1.0);
+    assert_eq!(copy.handle(0), Some(p));
+    assert_eq!(copy.handle(7), Some(Vertex::new(-1., -1., 0.)));
+    copy.validate_editor_record(false).unwrap();
+}
+
+/// Validate both sides of the closing joint before replacing any
+/// record, including the outgoing bulge on the final vertex.
+#[test]
+fn handle_edits_validate_both_incident_spans_before_commit() {
+    let a = Vertex::new(0., 0., 0.);
+    let b = Vertex::new(1., 0., 0.);
+    let c = Vertex::new(0., 2., 0.);
+    let explicit = Polyline::from_curve_data(
+        vec![
+            CurvePrimitive::Line { start: a, end: b },
+            CurvePrimitive::Line { start: b, end: c },
+            CurvePrimitive::CircularArc {
+                start: c,
+                end: a,
+                bulge: 0.5,
+            },
+        ],
+        true,
+    );
+    let bulge = Polyline::closed(&[(0., 0., 0.), (1., 0., 0.), (0., 2., 0.5)]);
+    for original in [explicit, bulge] {
+        original.validate_editor_record(true).unwrap();
+        let mut wire = original.clone();
+        for (index, x, y) in [
+            (0, 1., 0.),
+            (0, 0., 2.),
+            (0, f64::INFINITY, 1.),
+            (0, 2., f64::NAN),
+            (usize::MAX, 1., 1.),
+        ] {
+            assert!(wire.drag_handle(index, x, y).is_err());
+            assert_eq!(wire, original);
+        }
+        wire.drag_handle(0, -2., 1.).unwrap();
+        wire.validate_editor_record(true).unwrap();
+        let mut draft = original;
+        draft.set_handle(0, -2., 1.);
+        assert_eq!(wire, draft);
+        assert_eq!(wire.to_contour().unwrap().segments().len(), 3);
     }
 }

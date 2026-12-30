@@ -359,11 +359,12 @@ impl PolylineEditor {
     }
 }
 
-/// Display flattened handles and forward coordinate edits through the shared handle setter.
+/// Snapshot the draft rows for one frame. Editing either endpoint updates its
+/// incident joint for the next frame, leaving other coincident controls alone.
 /// Deletion is available for legacy vertices.
 fn vertex_table(ui: &mut egui::Ui, polyline: &mut Polyline) {
     let mut delete = None;
-    let handles = polyline.handles();
+    let handles: Vec<_> = polyline.handles().collect();
     egui::Grid::new(ui.next_auto_id())
         .striped(true)
         .num_columns(4)

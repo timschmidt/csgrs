@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Edit only incident Hypercurve handles (2026-12-30)
+
+In the Hypercurve demo, `Polyline::handles()` now iterates in table
+order. Use `handle(index)` for one slot and collect only when a
+snapshot is needed. Use `set_handle` on drafts and validate at Apply.
+For an admitted live wire, handle the error from `drag_handle` before
+redrawing. A rejected move leaves the last valid wire in place.
+
+Editing either copy of a matching endpoint moves its neighbor at
+that joint, including the closing seam. To move an independent
+control at the same coordinates, edit its own row. A repeated visit
+to a crossing and coincident ends of an open wire stay independent.
+
 ## Validate editor drafts and shared scenes before applying them (2026-12-30)
 
 In Hypercurve UI, correct a rejected draft in the same tab and apply it

@@ -57,6 +57,19 @@ Editing a control or moving a loop between roles invalidates the affected
 snapshot. JSON and shared URLs store editor records. Loading them authors
 geometry from the stored coordinates.
 
+Drag a visible handle with the primary button. If several overlap,
+the first in operand, material-before-hole, loop and table order wins.
+Use the table to reach a covered handle. Both copies of a joint move
+together, including the seam of a closed wire. Other controls at the
+same position stay put. Drag away from handles to pan. A Boolean
+result view only pans.
+
+Each move uses the total screen displacement from the start of the
+drag. If the new coordinates or either incident segment cannot be
+constructed, the controls show an error and the wire keeps its last
+accepted position. Continue dragging to retry. A valid move can still
+create a self-intersection or make a later operation fail.
+
 A rational quadratic stores all three signed weights. They may share
 a new scale when the source weights overflow or underflow binary64.
 For example, scaling `(1, 2, 1)` by 2⁻¹²⁰⁰ still gives an editable
