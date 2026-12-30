@@ -449,12 +449,12 @@ fn main() {
 /// this test alone in its executable because allocator counters are process-wide.
 /// With fresh nonpooled inputs, a first weak backlink must cost exactly as
 /// much as a later one, without first constructing an unrelated zero.
-/// Two live transient results must stay distinct until ordinary construction
+/// Two live reuse-only results must stay distinct until ordinary construction
 /// fills the signed slot. With both operands and the result warm, even a
 /// temporary limb allocation would make the subtraction vulnerable to refusal.
 /// The next translation must survive refusal of both optional cache writes
 /// and install a reusable sum on a later attempt.
-/// A cold transient negation leaves its opposite slot empty. Once both signs
+/// A cold reuse-only negation leaves its opposite slot empty. Once both signs
 /// are available, reversing an ellipse axis must reuse the signed integer
 /// already constructed for the opposite direction, even on the first negation.
 /// Canonical integer checks must work before any shared comparison constant
@@ -468,13 +468,17 @@ fn main() {
 /// exhaustion before any limb work. Retrying must preserve every digit.
 /// Form the unit complement of a half through both scalar layers
 /// without allocating an intermediate numerator or owner.
-/// A first 1 − 4 must form −3 directly. A transient integer shift must
+/// A first 1 − 4 must form −3 directly. A reuse-only integer shift must
 /// leave an unpublished slot empty and
 /// use no allocation when its exact signed result has already been published.
+/// The integer mode must handle the first 53 − 1 and 1 − 53 without
+/// heap storage while a nested reuse-only calculation stays private.
 /// Finally compare peak live storage during exact wide cancellation without
 /// running a second allocator-sensitive test in parallel.
 #[test]
 fn opposite_units_reuse_warm_storage_without_allocating() {
+    use hyperreal::TransientArithmetic;
+
     // A quadratic Bernstein conversion needs 1 − 4 before −3 exists.
     let one = Rational::one();
     let four = Rational::new(4);
@@ -485,6 +489,44 @@ fn opposite_units_reuse_warm_storage_without_allocating() {
         negative_three.storage_identity(),
         Rational::new(-3).storage_identity()
     );
+
+    let value = Rational::new(53);
+    let shift = || black_box(&value) - black_box(&one);
+    let private =
+        TransientArithmetic::ReuseOnly.run(|| TransientArithmetic::InternIntegers.run(shift));
+    let before = snapshot();
+    let (positive, negative) =
+        TransientArithmetic::InternIntegers.run(|| (shift(), black_box(&one) - black_box(&value)));
+    assert_eq!(snapshot().allocations, before.allocations);
+    assert_eq!(private, positive);
+    assert_ne!(private.storage_identity(), positive.storage_identity());
+    for (actual, expected) in [(positive, 52), (negative, -52)] {
+        assert_eq!(
+            actual.storage_identity(),
+            Rational::new(expected).storage_identity()
+        );
+    }
+    #[cfg(feature = "dispatch-trace")]
+    {
+        use hyperreal::dispatch_trace::{reset, take_trace, with_recording};
+        let another = Rational::new(49);
+        reset();
+        let (cold, warm) = with_recording(|| {
+            TransientArithmetic::InternIntegers.run(|| (&another - &one, &another - &one))
+        });
+        let trace = take_trace();
+        assert_eq!(
+            trace.path_count("rational", "unit-shift", "intern-integer"),
+            1
+        );
+        assert_eq!(
+            trace.path_count("rational", "unit-shift", "published-integer"),
+            1
+        );
+        assert_eq!(trace.rational.temporary_rationals, 2);
+        assert_eq!(cold.storage_identity(), warm.storage_identity());
+        assert_eq!(cold, Rational::new(48));
+    }
 
     let axis = Rational::new(63);
     let opposite = Rational::new(-63);
@@ -639,8 +681,8 @@ fn opposite_units_reuse_warm_storage_without_allocating() {
         let left = Rational::new(sign);
         let right = Rational::new(-sign);
         let subtract = || black_box(&left) - black_box(&right);
-        let first = Rational::with_transient_arithmetic(subtract);
-        let second = Rational::with_transient_arithmetic(subtract);
+        let first = TransientArithmetic::ReuseOnly.run(subtract);
+        let second = TransientArithmetic::ReuseOnly.run(subtract);
         assert_ne!(first.storage_identity(), second.storage_identity());
         let expected = Rational::new(2 * sign);
         assert_eq!(first, expected);
@@ -648,13 +690,25 @@ fn opposite_units_reuse_warm_storage_without_allocating() {
 
         let before = snapshot();
         let ordinary = subtract();
-        let transient = Rational::with_transient_arithmetic(subtract);
+        let transient = TransientArithmetic::ReuseOnly.run(subtract);
         let after = snapshot();
         assert_eq!(after.allocations, before.allocations);
         for result in [ordinary, transient] {
             assert_eq!(result.storage_identity(), expected.storage_identity());
             assert_eq!(result, expected);
         }
+    }
+
+    let minus_two = Rational::new(-2);
+    let before = snapshot();
+    let forward = black_box(&minus_two) + black_box(&one);
+    let reverse = black_box(&one) + black_box(&minus_two);
+    assert_eq!(snapshot().allocations, before.allocations);
+    for result in [forward, reverse] {
+        assert_eq!(
+            result.storage_identity(),
+            Rational::new(-1).storage_identity()
+        );
     }
 
     let start = Rational::new(-1);
@@ -686,11 +740,11 @@ fn opposite_units_reuse_warm_storage_without_allocating() {
     let one = Rational::one();
     let negative = Rational::new(-63);
     let cold = &negative - &one;
-    let second_cold = Rational::with_transient_arithmetic(|| &negative - &one);
+    let second_cold = TransientArithmetic::ReuseOnly.run(|| &negative - &one);
     assert_ne!(cold.storage_identity(), second_cold.storage_identity());
 
     let axis = Rational::new(64);
-    let (first, second) = Rational::with_transient_arithmetic(|| (-&axis, -&axis));
+    let (first, second) = TransientArithmetic::ReuseOnly.run(|| (-&axis, -&axis));
     let before = snapshot();
     let ordinary = -black_box(&axis);
     assert_eq!(snapshot().allocations, before.allocations);
@@ -715,7 +769,7 @@ fn opposite_units_reuse_warm_storage_without_allocating() {
         assert_eq!(trace.path_count("rational", "neg", "inline-miss"), 1);
         assert_eq!(trace.operation_count("rational", "neg"), 1);
         assert_eq!(trace.rational.temporary_rationals, 1);
-        let repeated = with_recording(|| Rational::with_transient_arithmetic(|| -&ratio));
+        let repeated = with_recording(|| TransientArithmetic::ReuseOnly.run(|| -&ratio));
         let trace = take_trace();
         assert_eq!(trace.path_count("rational", "neg", "pooled-fraction"), 1);
         assert_eq!(trace.operation_count("rational", "neg"), 1);
@@ -731,7 +785,7 @@ fn opposite_units_reuse_warm_storage_without_allocating() {
             let before = snapshot();
             let borrowed = -black_box(axis);
             let shared = -black_box(axis.clone());
-            let transient = Rational::with_transient_arithmetic(|| -black_box(axis));
+            let transient = TransientArithmetic::ReuseOnly.run(|| -black_box(axis));
             assert_eq!(snapshot().allocations, before.allocations);
             for result in [borrowed, shared, transient] {
                 assert_eq!(result, *opposite);
@@ -746,7 +800,7 @@ fn opposite_units_reuse_warm_storage_without_allocating() {
     let midpoint = Real::new(half.clone());
     let before = snapshot();
     let ordinary = black_box(&one) - black_box(&half);
-    let transient = Rational::with_transient_arithmetic(|| black_box(&one) - black_box(&half));
+    let transient = TransientArithmetic::ReuseOnly.run(|| black_box(&one) - black_box(&half));
     let scalar = black_box(&unit) - black_box(&midpoint);
     assert_eq!(snapshot().allocations, before.allocations);
     for result in [&ordinary, &transient, scalar.exact_rational_ref().unwrap()] {
@@ -762,7 +816,7 @@ fn opposite_units_reuse_warm_storage_without_allocating() {
         let expected = Rational::new(n - 1);
         let opposite = Rational::new(1 - n);
         let before = snapshot();
-        let (forward, reversed, shifted, reflected) = Rational::with_transient_arithmetic(|| {
+        let (forward, reversed, shifted, reflected) = TransientArithmetic::ReuseOnly.run(|| {
             (
                 black_box(&source) - black_box(&one),
                 black_box(&one) - black_box(&source),

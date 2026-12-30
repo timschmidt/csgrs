@@ -73,20 +73,26 @@ impl Rational {
         self.sign == Plus && self.numerator.is_one() && self.denominator.is_one()
     }
 
+    /// Check an already reduced magnitude for two, ignoring sign.
+    /// Two numerator bits and a clear low bit distinguish two from
+    /// three. A nonunit denominator rules out an integer here.
+    #[inline]
+    fn has_reduced_magnitude_two(&self) -> bool {
+        self.numerator.bits() == 2
+            && !self.numerator.bit(0)
+            && self.denominator.is_one()
+    }
+
     /// Recognize positive two for exact scalar simplification.
     ///
-    /// Lazy input canonicalizes first. For a positive integer with exactly two
-    /// numerator bits, an unset low bit distinguishes two from three.
-    /// The canonical check only reads the stored magnitudes.
+    /// Lazy input canonicalizes first. A canonical check only reads
+    /// the stored sign and magnitudes.
     #[inline]
     pub(crate) fn is_two(&self) -> bool {
         if self.is_internally_unreduced() {
             return self.canonicalized_ref().is_two();
         }
-        self.sign == Plus
-            && self.numerator.bits() == 2
-            && !self.numerator.bit(0)
-            && self.denominator.is_one()
+        self.sign == Plus && self.has_reduced_magnitude_two()
     }
 
     /// Recognize positive one half for exact scalar simplification.

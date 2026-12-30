@@ -3427,65 +3427,86 @@ fn similarity_and_support_intersection_replay_storage() {
     }
 }
 
-/// Intersect y = x with y = 4 − x outside both chords. Replay needs
-/// one memo, two tangent/chord pairs and a crossing record. Cold cache
-/// publication is optional. A missing owner must block with provenance,
-/// and the same definition must still yield (2, 2) on retry.
+/// Intersect y = mx with y = m(4 − x) outside both chords. Refuse
+/// each cold request in a fresh process so a previous slope cannot
+/// supply a missing signed integer. Each warm sweep must need exactly
+/// one memo, two tangent/chord pairs and a crossing record.
 #[test]
 fn oblique_crossing_reuses_signed_interval_translation() {
+    /// Signed slope and index of the one allocation denied in the child.
+    #[cfg(not(target_family = "wasm"))]
+    const KEY: &str = "CSGRS_COLD_OBLIQUE_REQUEST";
+    #[cfg(not(target_family = "wasm"))]
+    {
+        if let Ok(case) = std::env::var(KEY) {
+            let (slope, index) = case.split_once(',').unwrap();
+            check_oblique_crossing(slope.parse().unwrap(), Some(index.parse().unwrap()));
+            return;
+        }
+    }
+
+    for slope in (1..=7).flat_map(|m| [m, -m]) {
+        #[cfg(not(target_family = "wasm"))]
+        for index in 0..=cold_oblique_owners(slope)[5] + 1 {
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "oblique_crossing_reuses_signed_interval_translation",
+                    "--nocapture",
+                ])
+                .env(KEY, format!("{slope},{index}"))
+                .output()
+                .unwrap();
+            assert!(
+                child.status.success()
+                    && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
+                "slope {slope}, cold request {index}: {child:?}"
+            );
+        }
+        check_oblique_crossing(slope, None);
+    }
+}
+
+/// Positions of the six required owners before the first replay.
+/// Optional scalar cache publications can occur between them.
+fn cold_oblique_owners(slope: i32) -> [usize; 6] {
+    match slope {
+        3 => [0, 1, 2, 6, 7, 10],
+        4 => [0, 1, 2, 5, 6, 9],
+        5 | -5 => [0, 3, 4, 8, 9, 14],
+        6 | -6 => [0, 3, 4, 8, 9, 18],
+        7 | -7 => [0, 1, 2, 5, 6, 15],
+        1 | -1 | 2 | -2 | -3 | -4 => [0, 1, 2, 5, 6, 10],
+        _ => unreachable!(),
+    }
+}
+
+/// Require (2, 2m) on optional denial and on every retry and replay.
+/// Mandatory refusals must retain the operation and family. With no
+/// cold index, warm once before refusing every owner in order.
+fn check_oblique_crossing(slope: i32, cold: Option<usize>) {
     use hypercurve::{
         CurveFamily2, CurveOperation2, CurvePointDefinition2, ExactCurveError, Point2,
     };
-    // Each child denies just one request before any unrelated test can
-    // populate the scalar pools. The parent also checks the warmed path.
-    #[cfg(not(target_family = "wasm"))]
-    let cold = {
-        /// Select the single allocation to deny in this fresh test process.
-        const KEY: &str = "CSGRS_COLD_OBLIQUE_REQUEST";
-        let request = std::env::var(KEY).ok().map(|s| s.parse::<usize>().unwrap());
-        if request.is_none() {
-            for index in 0..=11 {
-                let child = std::process::Command::new(std::env::current_exe().unwrap())
-                    .args([
-                        "--exact",
-                        "oblique_crossing_reuses_signed_interval_translation",
-                        "--nocapture",
-                    ])
-                    .env(KEY, index.to_string())
-                    .output()
-                    .unwrap();
-                assert!(
-                    child.status.success()
-                        && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
-                    "cold request {index}: {child:?}"
-                );
-            }
-        }
-        request
-    };
-    #[cfg(target_family = "wasm")]
-    let cold: Option<usize> = None;
-
     let p = Point2::from_values;
     let input = CurvePointDefinition2::SupportingLineIntersection {
-        first: [p(0, 0).into(), p(1, 1).into()],
-        second: [p(3, 1).into(), p(4, 0).into()],
+        first: [p(0, 0).into(), p(1, slope).into()],
+        second: [p(3, slope).into(), p(4, 0).into()],
     };
-    let expected = p(2, 2).into();
-    let requests = if let Some(index) = cold {
-        index..=index
+    let expected = p(2, 2 * slope).into();
+    let (requests, owners) = if let Some(index) = cold {
+        (index..=index, cold_oblique_owners(slope))
     } else {
         let warm = input.clone().into_point().unwrap();
         assert!(warm.coincides_with(&expected).unwrap());
-        0..=6
+        (0..=6, [0, 1, 2, 3, 4, 5])
     };
     for skip in requests {
         let attempt = input.clone();
         let (result, denied) =
             test_allocation::try_refuse(None, skip, || attempt.into_point());
-        let last = if cold.is_some() { 11 } else { 6 };
-        assert_eq!(denied.is_none(), skip == last);
-        if skip == last || (cold.is_some() && matches!(skip, 3 | 4 | 7..=9)) {
+        assert_eq!(denied.is_none(), skip == owners[5] + 1);
+        if !owners.contains(&skip) {
             assert!(result.unwrap().coincides_with(&expected).unwrap());
         } else {
             let Err(ExactCurveError::Blocked(blocker)) = result else {

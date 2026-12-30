@@ -30,7 +30,7 @@
 //! After the last group, the report writer checks its command-line and environment
 //! guards before updating the Markdown report. Criterion then prints its final summary.
 use criterion::{BenchmarkGroup, BenchmarkId, Criterion, black_box};
-use hyperreal::{Computable, Rational, Real};
+use hyperreal::{Computable, Rational, Real, TransientArithmetic};
 use num::One;
 use num::bigint::{BigInt, BigUint};
 use rug::{Float, Integer, Rational as GmpRational, float::Constant, integer::Order, ops::Pow};
@@ -445,12 +445,11 @@ fn bench_rational_api(c: &mut Criterion) {
     group.bench_function(BenchmarkId::new("hyperreal", "from_mixed_fraction"), |b| {
         b.iter(mixed)
     });
-    let transient = || Rational::with_transient_arithmetic(|| black_box(&lhs) + black_box(&rhs));
+    let transient = || TransientArithmetic::ReuseOnly.run(|| black_box(&lhs) + black_box(&rhs));
     assert_eq!(transient(), rational(-1, 791));
-    group.bench_function(
-        BenchmarkId::new("hyperreal", "with_transient_arithmetic"),
-        |b| b.iter(transient),
-    );
+    group.bench_function(BenchmarkId::new("hyperreal", "transient_reuse_only"), |b| {
+        b.iter(transient)
+    });
     arithmetic_pair!("add", &lhs + &rhs, GmpRational::from(&gmp_lhs + &gmp_rhs));
     arithmetic_pair!("sub", &lhs - &rhs, GmpRational::from(&gmp_lhs - &gmp_rhs));
     arithmetic_pair!("mul", &lhs * &rhs, GmpRational::from(&gmp_lhs * &gmp_rhs));

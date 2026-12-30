@@ -575,7 +575,7 @@ pub fn with_budget<T>(budget: WorkBudget, operation: impl FnOnce() -> T) -> Budg
 /// resource failure keeps precedence within the scope that recorded it.
 /// An unpublished value is dropped after restoring the enclosing budget.
 ///
-/// During the callback, [transient rational arithmetic](hyperreal::Rational::with_transient_arithmetic)
+/// During the callback, [transient rational arithmetic](hyperreal::TransientArithmetic::ReuseOnly)
 /// keeps temporary arithmetic results out of protected process-lifetime
 /// caches on this thread, even if cancellation comes after the last unit.
 /// Existing cache entries remain readable.
@@ -615,9 +615,8 @@ pub fn with_cancellable_budget<T>(
     cancellation: &CancellationToken,
     operation: impl FnOnce() -> T,
 ) -> BudgetOutcome<T> {
-    hyperreal::Rational::with_transient_arithmetic(|| {
-        enter::<true, T>(budget, Some(cancellation.clone()), None, operation)
-    })
+    hyperreal::TransientArithmetic::ReuseOnly
+        .run(|| enter::<true, T>(budget, Some(cancellation.clone()), None, operation))
 }
 
 /// Evaluate one synchronous operation whose instrumented exact coefficients

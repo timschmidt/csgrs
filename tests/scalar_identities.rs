@@ -1,6 +1,6 @@
 //! Run the first exact identity constructions in an otherwise cold process.
 
-use hyperreal::{Rational, Real};
+use hyperreal::{Rational, Real, TransientArithmetic};
 #[path = "../crates/hypermesh/src/test_allocation.rs"]
 mod test_allocation;
 
@@ -90,7 +90,7 @@ fn signed_fraction_negation_reuses_the_opposite() {
         );
         let original = source.exact_rational_ref().unwrap();
         let (results, refused) = test_allocation::try_refuse(None, 0, || {
-            Rational::with_transient_arithmetic(|| (-original, -value))
+            TransientArithmetic::ReuseOnly.run(|| (-original, -value))
         });
         assert!(refused.is_none());
         assert_eq!(results.0.storage_identity(), value.storage_identity());
@@ -109,4 +109,59 @@ fn refused_fraction_publication_leaves_the_slot_empty() {
     assert_eq!(private, published);
     assert_ne!(private.storage_identity(), published.storage_identity());
     assert_eq!(ratio().storage_identity(), published.storage_identity());
+}
+
+/// Neither nesting order may publish −2 during a cancellable computation.
+/// A fresh process keeps the signed slot cold until an unrestricted retry.
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn cancellation_keeps_chord_differences_private() {
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    /// Separate the cold child from the parent that runs other scalar tests.
+    const CHILD: &str = "CSGRS_COLD_CANCELLABLE_DIFFERENCE";
+    if std::env::var_os(CHILD).is_none() {
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "cancellation_keeps_chord_differences_private"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(
+            child.status.success()
+                && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
+            "{child:?}"
+        );
+        return;
+    }
+
+    let one = Rational::one();
+    let three = Rational::new(3);
+    let delta = || &one - &three;
+    let temporary = || TransientArithmetic::InternIntegers.run(delta);
+    let token = CancellationToken::new();
+    let cancelled = TransientArithmetic::InternIntegers.run(|| {
+        with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            let a = delta();
+            let b = temporary();
+            assert_eq!(a, b);
+            assert_ne!(a.storage_identity(), b.storage_identity());
+            token.cancel();
+            b
+        })
+    });
+    assert_eq!(cancelled.result.unwrap_err().kind(), WorkKind::Cancellation);
+    let fresh = CancellationToken::new();
+    let private = with_cancellable_budget(WorkBudget::UNLIMITED, &fresh, temporary)
+        .result
+        .unwrap();
+    let (published, denied) = test_allocation::try_refuse(None, 0, temporary);
+    assert!(denied.is_none());
+    assert_eq!(published, Rational::new(-2));
+    assert_eq!(private, published);
+    assert_ne!(private.storage_identity(), published.storage_identity());
+    let reused = with_cancellable_budget(WorkBudget::UNLIMITED, &fresh, temporary)
+        .result
+        .unwrap();
+    assert_eq!(published.storage_identity(), reused.storage_identity());
 }

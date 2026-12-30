@@ -14,6 +14,37 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Transient integer publication (29 December 2026)
+
+Keep [integer publication for directed chord differences](rustdoc-audit.md#transient-integer-publication-29-december-2026).
+On x86-64 Linux at `9ffefd016`, refusing allocations one at a time
+aborted 20 cold and 20 warm processes across slopes ±1 through ±7.
+The updated replay survived every refusal in that range. At ±8,
+26 cold and 25 warm refusals per slope still abort. The fixed table
+keeps its existing capacity. Reuse-only callers can leave slots cold.
+
+| Isolated slope-3 round trip under either policy | Before | After |
+| --- | ---: | ---: |
+| Allocation requests | 700 | 696 |
+| Requested bytes | 54,528 | 54,112 |
+| Peak additional bytes | 12,272 | 12,272 |
+| Additional bytes retained after drop | 0 | 0 |
+
+Each measurement covers 128 warm round trips per policy. A round
+trip constructs the crossing, exports and replays its definition
+and checks both points. Earlier fixtures that publish −2 mask
+the savings. The mixed sequence matched on both revisions.
+
+Six successive cuts still made 15,164 requests for 3,221,971 bytes.
+Complete lifetime measurements over 12 chains under each policy
+matched, including the maximum live count of 321,118 bytes and
+106,660 bytes live after the final drop. The development benchmark
+gained 388 text and 8 data bytes and lost 416 BSS bytes. Four
+alternating series of 120 pairs on one CPU gave median time
+changes of −0.386%, −0.361%, −0.296% and −0.299%. The first two
+overlapped builds. These small changes do not establish a speedup
+or recovery of the earlier cut regression.
+
 ### Oblique line tangents (29 December 2026)
 
 Keep [deferred rational radicals for unit directions](rustdoc-audit.md#oblique-line-tangents-29-december-2026).

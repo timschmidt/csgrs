@@ -2854,8 +2854,9 @@ impl BezierAlgebraicChord2 {
                 continue;
             };
             // Only the differences live for one refinement. For nonzero
-            // rational bounds we can reuse published integer translations
-            // without filling protected caches. Keep the caller's mode for
+            // rational bounds, let small directed differences share an
+            // integer slot without linking them to either source. Enclosing
+            // reuse-only scopes still win. Keep the caller's mode for
             // zero bounds so the second 0 − x can reuse the first negation.
             let delta = |axis| {
                 let coordinate = real_interval_from_axis(&point, axis);
@@ -2865,7 +2866,7 @@ impl BezierAlgebraicChord2 {
                     .into_iter()
                     .all(|x| x.exact_rational_ref().is_some_and(|q| !q.is_zero()))
                 {
-                    hyperreal::Rational::with_transient_arithmetic(subtract)
+                    hyperreal::TransientArithmetic::InternIntegers.run(subtract)
                 } else {
                     subtract()
                 }

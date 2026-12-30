@@ -101,6 +101,8 @@ pub use crate::rational::ExactDyadicWideLinePoint2;
 /// Represents exact fractions with arbitrary-width integers and a positive denominator.
 ///
 pub use crate::rational::Rational;
+/// Limits rational cache publication during synchronous temporary arithmetic.
+pub use crate::rational::TransientArithmetic;
 
 mod structural;
 /// Separates proved equality and inequality from a bounded query that did not decide.

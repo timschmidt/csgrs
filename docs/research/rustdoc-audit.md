@@ -66359,6 +66359,10 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Oblique line tangents](rustdoc-audit.part-6.md#oblique-line-tangents-29-december-2026)
 
+## Transient integer publication (29 December 2026)
+
+[Transient integer publication](rustdoc-audit.part-6.md#transient-integer-publication-29-december-2026)
+
 ## Next work
 
 Apply the [pre-release caller migration](#exact-control-net-inputs-29-december-2026)
@@ -66368,10 +66372,9 @@ paired entry points. Follow [signed small fractions and cold negation](#signed-s
 into private storage for a cold 31/29, transient misses and the
 measured cost of successive cuts. Revisit edit retention costs and
 the remaining unchecked point images on arcs and cubic controls.
-Follow [oblique line tangents](#oblique-line-tangents-29-december-2026)
-into transient interval subtraction when −2 has no published
-slot, the private rational owners at squared length 65 and
-the measured successive-cut slowdown. Continue [retained curve owners](#retained-curve-owners-29-december-2026)
+Follow [transient integer publication](#transient-integer-publication-29-december-2026)
+into fallible private rational ownership at squared length 65
+and the earlier successive-cut slowdown. Continue [retained curve owners](#retained-curve-owners-29-december-2026)
 through lazy first-order Bézier image construction.
 Follow [report buffers](#hyperdrc-report-buffers-and-sampled-widths-27-december-2026)
 into native contour copies and the upstream profile materialization

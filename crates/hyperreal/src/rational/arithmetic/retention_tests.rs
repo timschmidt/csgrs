@@ -545,7 +545,7 @@ fn transient_arithmetic_does_not_pin_cancelled_results() {
         let other = Rational::with_protected_cache(Plus, 103_u8.into(), 101_u8.into());
         let a = exact_reference(&owner);
         let b = exact_reference(&other);
-        let weak = Rational::with_transient_arithmetic(|| {
+        let weak = TransientArithmetic::ReuseOnly.run(|| {
             let outputs = match op {
                 0 => vec![(&owner * &other, &a * &b)],
                 1 => vec![(&owner + &other, &a + &b)],
@@ -588,9 +588,9 @@ fn transient_arithmetic_restores_nested_modes() {
     let cold = Rational::with_protected_cache(Plus, 103_u8.into(), 101_u8.into());
     let negative = -&warm;
     let outer = std::panic::catch_unwind(|| {
-        Rational::with_transient_arithmetic(|| {
+        TransientArithmetic::ReuseOnly.run(|| {
             let inner = std::panic::catch_unwind(|| {
-                Rational::with_transient_arithmetic(|| panic!("inner cancellation"))
+                TransientArithmetic::ReuseOnly.run(|| panic!("inner cancellation"))
             });
             assert!(inner.is_err());
             assert!(Payload::ptr_eq(&negative.0, &(-&warm).0));
@@ -619,10 +619,10 @@ fn transient_arithmetic_keeps_cold_slots_empty() {
             RationalData::protected(Plus, 5_u8.into(), 7_u8.into())
         })
     };
-    assert!(Rational::with_transient_arithmetic(read).is_none());
+    assert!(TransientArithmetic::ReuseOnly.run(read).is_none());
     assert!(SLOT.get().is_none());
     let normal = read().unwrap();
-    let warm = Rational::with_transient_arithmetic(read).unwrap();
+    let warm = TransientArithmetic::ReuseOnly.run(read).unwrap();
     assert!(Payload::ptr_eq(&warm.0, &normal.0));
 }
 
@@ -845,7 +845,7 @@ fn midpoint_complement_shares_only_the_exact_fixed_point() {
         let expected = exact_reference(&one) - exact_reference(&value);
         for result in [
             &one - &value,
-            Rational::with_transient_arithmetic(|| &one - &value),
+            TransientArithmetic::ReuseOnly.run(|| &one - &value),
         ] {
             assert_eq!(exact_reference(&result), expected);
             assert_eq!(Payload::ptr_eq(&value.0, &result.0), sign == Plus && d == 2);
@@ -901,7 +901,7 @@ fn transient_unit_difference_preserves_direction_and_lifetime() {
             let owner = Rational::new(value);
             let expected = exact_reference(left) - exact_reference(right);
             let ordinary = left - right;
-            let temporary = Rational::with_transient_arithmetic(|| left - right);
+            let temporary = TransientArithmetic::ReuseOnly.run(|| left - right);
             let later = left - right;
             for result in [&ordinary, &temporary, &later] {
                 assert_eq!(exact_reference(result), expected);
@@ -939,8 +939,7 @@ fn transient_unit_difference_after_lazy_reduction() {
             };
             for cold in [1, 0] {
                 reset();
-                let result =
-                    with_recording(|| Rational::with_transient_arithmetic(|| left - right));
+                let result = with_recording(|| TransientArithmetic::ReuseOnly.run(|| left - right));
                 let trace = take_trace();
                 assert_eq!(
                     trace.path_count("rational", "canonicalization", "lazy-internal-coordinate"),
@@ -1045,7 +1044,7 @@ fn small_pool_keys_are_injective() {
         assert_eq!(value.denominator, BigUint::from(denominator));
         assert!(keys.insert(value.storage_identity()));
         let source = Rational::from_parts_raw(-sign, numerator.into(), denominator.into());
-        let opposite = Rational::with_transient_arithmetic(|| -&source);
+        let opposite = TransientArithmetic::ReuseOnly.run(|| -&source);
         assert!(Payload::ptr_eq(&opposite.0, &value.0));
         assert!(source.linear_cache.get().is_none());
         let weak = value.0.downgrade();
@@ -1118,7 +1117,7 @@ fn signed_pool_publication_preserves_one_winner() {
     /// Independent boxed slot retained for all racing readers.
     static BOXED: CompactOnceBox<RationalData> = CompactOnceBox::new();
     for slot in [SmallSlot::Inline(&INLINE), SmallSlot::Boxed(&BOXED)] {
-        Rational::with_transient_arithmetic(|| {
+        TransientArithmetic::ReuseOnly.run(|| {
             assert!(slot.publish(|| panic!("transient publication")).is_none());
         });
         assert!(slot.get().is_none());
@@ -1161,7 +1160,7 @@ fn published_unit_shifts_preserve_private_sources() {
         let shift = |x: &Rational| [&one + x, x + &one, x - &one, &one - x];
         let permanent = shift(&pooled);
         let ordinary = shift(&private);
-        let transient = Rational::with_transient_arithmetic(|| shift(&private));
+        let transient = TransientArithmetic::ReuseOnly.run(|| shift(&private));
         drop(private);
         assert!(weak.upgrade().is_none());
         for (i, expected) in [&successor, &successor, &predecessor, &complement]
@@ -1202,7 +1201,7 @@ fn unit_complement_uses_checked_signed_words() {
             reset();
             let result = with_recording(|| {
                 if transient {
-                    Rational::with_transient_arithmetic(|| &one - &value)
+                    TransientArithmetic::ReuseOnly.run(|| &one - &value)
                 } else {
                     &one - &value
                 }
@@ -1222,7 +1221,7 @@ fn unit_complement_uses_checked_signed_words() {
     let three = Rational::new(3);
     reset();
     let result = with_recording(|| {
-        let predecessor = Rational::with_transient_arithmetic(|| &four - &one);
+        let predecessor = TransientArithmetic::ReuseOnly.run(|| &four - &one);
         [predecessor, &one + &three, &three + &one, &one - &four]
     });
     let trace = take_trace();
@@ -1272,6 +1271,87 @@ fn small_signed_integer_factors_and_reciprocals() {
                     assert!(input.inverse().unwrap().0.is_permanent());
                 }
             }
+        }
+    }
+}
+
+/// Isolated slots expose misses independently of the process-wide tables.
+/// Neither nesting order may relax a reuse-only scope. Unwinding restores
+/// the enclosing permission and cannot unpublish an admitted integer.
+#[test]
+fn transient_integer_scope_respects_enclosing_limits() {
+    use TransientArithmetic::{InternIntegers, ReuseOnly};
+
+    /// This test alone controls the cold integer and its retained links.
+    static INTEGER: OnceLock<RationalData> = OnceLock::new();
+    /// An inline fraction must remain empty even when integer writes are allowed.
+    static FRACTION: OnceLock<RationalData> = OnceLock::new();
+    /// A larger fraction must not allocate a shared payload.
+    static BOXED: CompactOnceBox<RationalData> = CompactOnceBox::new();
+
+    let read = || {
+        Rational::small_pool_entry(SmallSlot::Integer(&INTEGER), || {
+            RationalData::protected(Minus, 37_u8.into(), BigUint::one())
+        })
+    };
+    ReuseOnly.run(|| {
+        assert!(InternIntegers.run(read).is_none());
+        assert!(read().is_none());
+    });
+    let owner = std::panic::catch_unwind(|| {
+        InternIntegers.run(|| {
+            let stopped = std::panic::catch_unwind(|| {
+                ReuseOnly.run(|| {
+                    assert!(read().is_none());
+                    assert!(InternIntegers.run(read).is_none());
+                    panic!("stop inner scope");
+                });
+            });
+            assert_eq!(
+                stopped.unwrap_err().downcast_ref::<&str>(),
+                Some(&"stop inner scope")
+            );
+            assert!(INTEGER.get().is_none());
+            let value = read().unwrap();
+            assert!(value.0.is_permanent());
+            assert!(!Rational::may_retain(&value, &Rational::one()));
+            for slot in [SmallSlot::Inline(&FRACTION), SmallSlot::Boxed(&BOXED)] {
+                assert!(slot.publish(|| panic!("fraction publication")).is_none());
+            }
+            panic!("stop outer scope");
+        })
+    });
+    assert_eq!(
+        owner.unwrap_err().downcast_ref::<&str>(),
+        Some(&"stop outer scope")
+    );
+    let value = read().unwrap();
+    assert!(Rational::may_retain(&value, &Rational::one()));
+    assert!(value.linear_cache.get().is_none());
+    assert!(Payload::ptr_eq(&value.0, &ReuseOnly.run(read).unwrap().0));
+    assert!(FRACTION.get().is_none());
+    assert!(BOXED.get().is_none());
+}
+
+/// Each transient shift has the same exact sign and magnitude as direct
+/// reference arithmetic, including the transition to a private owner at 65.
+#[test]
+fn transient_integer_shifts_cover_both_pool_boundaries() {
+    for n in -66_i64..=66 {
+        let input = Rational::new(n);
+        let one = Rational::one();
+        let results = TransientArithmetic::InternIntegers
+            .run(|| [&input + &one, &input - &one, &one - &input, -&input]);
+        for (actual, expected) in results.into_iter().zip([n + 1, n - 1, 1 - n, -n]) {
+            assert_eq!(
+                exact_reference(&actual),
+                num::BigRational::from_integer(expected.into())
+            );
+            assert_eq!(
+                actual.0.is_permanent(),
+                expected.unsigned_abs() <= 64,
+                "input {n} result {expected}"
+            );
         }
     }
 }

@@ -564,7 +564,7 @@ fn finding_area(polygons: &[ViolationPolygon]) -> f64 {
         };
         let rounded = large + small;
         if !rounded.is_finite() || rounded - large != small {
-            return hyperreal::Rational::with_transient_arithmetic(|| {
+            return hyperreal::TransientArithmetic::ReuseOnly.run(|| {
                 let mut exact = hyperreal::Rational::try_from(sum).expect("finite exact prefix");
                 for term in &polygons[i..] {
                     let Ok(value) = hyperreal::Rational::try_from(term.area) else {

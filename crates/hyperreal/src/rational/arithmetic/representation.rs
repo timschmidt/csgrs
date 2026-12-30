@@ -637,9 +637,14 @@ static SMALL_NEGATIVE_GENERAL_RATIONALS: [CompactOnceBox<RationalData>; SMALL_GE
 /// support concurrent readers and never clear a published entry.
 #[derive(Clone, Copy)]
 enum SmallSlot {
-    /// Payload space is reserved even before the first publication.
+    /// A signed integer in the fixed table for magnitudes 2 through 64.
+    Integer(
+        /// Published once, with one inline limb per magnitude on every target.
+        &'static OnceLock<RationalData>,
+    ),
+    /// Fraction payload space is reserved even before the first publication.
     Inline(
-        /// A signed integer, unit dyadic or small rectangular fraction slot.
+        /// A unit dyadic or small rectangular fraction slot.
         &'static OnceLock<RationalData>,
     ),
     /// Larger pooled fractions reserve only a pointer before publication.
@@ -654,7 +659,7 @@ impl SmallSlot {
     #[inline]
     fn get(self) -> Option<&'static RationalData> {
         match self {
-            Self::Inline(slot) => slot.get(),
+            Self::Integer(slot) | Self::Inline(slot) => slot.get(),
             Self::Boxed(slot) => slot.get(),
         }
     }
@@ -664,11 +669,15 @@ impl SmallSlot {
     /// If no owner was installed, the caller must construct the value privately.
     #[inline]
     fn publish(self, make: impl FnOnce() -> RationalData) -> Option<&'static RationalData> {
-        if TRANSIENT_ARITHMETIC.get() {
-            return None;
+        match TRANSIENT_ARITHMETIC.get() {
+            Some(TransientArithmetic::ReuseOnly) => return None,
+            Some(TransientArithmetic::InternIntegers) if !matches!(self, Self::Integer(_)) => {
+                return None;
+            }
+            _ => {}
         }
         match self {
-            Self::Inline(slot) => Some(slot.get_or_init(make)),
+            Self::Integer(slot) | Self::Inline(slot) => Some(slot.get_or_init(make)),
             Self::Boxed(slot) => {
                 slot.set(make());
                 slot.get()
@@ -677,28 +686,49 @@ impl SmallSlot {
     }
 }
 
-std::thread_local! {
-    /// Suppress new persistent arithmetic links on this thread while a
-    /// cancellable computation owns its temporary values.
-    static TRANSIENT_ARITHMETIC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+/// Choose which shared rational slots a temporary calculation may initialize.
+///
+/// Both modes can reuse existing entries. Neither adds arithmetic links to
+/// protected owners. Ordinary operands can still retain local results and
+/// scalar fact bits may be learned. This choice changes storage and reuse
+/// only. It provides no work, allocation or cancellation bound.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TransientArithmetic {
+    /// Leave every cold slot empty. Use this for cancellable work.
+    /// A missing value can require a private allocation.
+    ReuseOnly,
+    /// Also permit publication of signed integers of magnitude 2 through 64.
+    /// These 126 slots have fixed storage and persist for the process lifetime.
+    /// Zero and both units are already static. Cold fractions stay private.
+    InternIntegers,
 }
 
-impl Rational {
-    /// Run `operation` without filling shared small integer and fraction slots or
-    /// adding arithmetic results to protected rational owners on this thread.
+std::thread_local! {
+    /// The innermost effective restriction on this thread. None permits
+    /// ordinary pool publication and protected arithmetic links.
+    static TRANSIENT_ARITHMETIC: std::cell::Cell<Option<TransientArithmetic>> =
+        const { std::cell::Cell::new(None) };
+}
+
+impl TransientArithmetic {
+    /// Run a synchronous calculation on this thread with restricted retention.
     ///
-    /// Existing entries, zero and the two units remain readable. Scalar
-    /// fact bits can be learned, and ordinary operands retain their local
-    /// arithmetic caches. Returned values remain exact.
-    /// This does not bound allocation or undo the callback's side effects.
+    /// [`Self::ReuseOnly`] wins in either nesting order. Return and unwind
+    /// restore the previous mode. A spawned thread chooses its own mode.
+    /// Existing publications survive an unwind and the callback's other
+    /// effects are not rolled back.
     ///
-    /// Nested calls and unwinding restore the previous setting. A spawned
-    /// worker must select its own scope.
-    pub fn with_transient_arithmetic<T>(operation: impl FnOnce() -> T) -> T {
+    /// ```
+    /// use hyperreal::{Rational, TransientArithmetic};
+    /// let three = Rational::new(3);
+    /// let delta = TransientArithmetic::InternIntegers.run(|| Rational::one() - three);
+    /// assert_eq!(delta, Rational::new(-2));
+    /// ```
+    pub fn run<T>(self, operation: impl FnOnce() -> T) -> T {
         /// Enclosing thread-local mode, restored even during unwinding.
         struct Restore(
-            /// Previous mode for this thread.
-            bool,
+            /// Previous restriction on this thread.
+            Option<TransientArithmetic>,
         );
 
         impl Drop for Restore {
@@ -708,7 +738,12 @@ impl Rational {
             }
         }
 
-        let _restore = Restore(TRANSIENT_ARITHMETIC.replace(true));
+        let previous = TRANSIENT_ARITHMETIC.get();
+        if previous == Some(Self::ReuseOnly) || previous == Some(self) {
+            return operation();
+        }
+        let _restore = Restore(previous);
+        TRANSIENT_ARITHMETIC.set(Some(self));
         operation()
     }
 }
@@ -759,7 +794,7 @@ impl Rational {
         if !owner.retained_fact(RETAINED_CACHE_PROTECTED) {
             return true;
         }
-        if TRANSIENT_ARITHMETIC.get() {
+        if TRANSIENT_ARITHMETIC.get().is_some() {
             return false;
         }
         if result.retained_fact(RETAINED_CACHE_PROTECTED) {

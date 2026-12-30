@@ -698,7 +698,7 @@ impl HomogeneousControl2 {
                 Real::diff_of_products(value, &Real::one(), base, &one_minus_t)
             } else {
                 let weighted = base * &one_minus_t;
-                hyperreal::Rational::with_transient_arithmetic(|| value - &weighted)
+                hyperreal::TransientArithmetic::ReuseOnly.run(|| value - &weighted)
             };
             residual / t.clone()
         };
@@ -786,7 +786,7 @@ pub(crate) fn knot_difference(value: &Real, origin: &Real) -> Real {
     if origin.exact_rational_ref().is_some_and(|q| q.is_one())
         && value.exact_rational_ref().is_some_and(|q| q.is_integer())
     {
-        hyperreal::Rational::with_transient_arithmetic(|| value - origin)
+        hyperreal::TransientArithmetic::ReuseOnly.run(|| value - origin)
     } else {
         value - origin
     }

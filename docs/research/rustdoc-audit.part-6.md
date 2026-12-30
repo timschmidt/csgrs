@@ -5663,3 +5663,126 @@ finding or upstream run.
 Local evidence branch `rustdoc-oblique-tangents-20261229` at
 `df43c7a4d47fa57c90cbe6862e614a7327a02189` retains `docs/evidence/2026-12-29-oblique-tangents`
 (200 files, 840,632 bytes, digest `3c06729e22c8c7b73a5f8bbf9580c2ccc7c8dbf9db34d357ad116aff179dd7d3`).
+
+## Transient integer publication (29 December 2026)
+
+**Reproduction.** On `9ffefd016`, replay the supporting lines
+of (0,0) to (1,m) and (3,m) to (4,0). For nonzero m the
+intersection is (2,2m) at parameters 2 and −1, outside both
+chords. Refusing one allocation per process at slopes ±3
+through ±7 produced two 104-byte aborts per slope both cold
+and warm. With m = 3, the new regression aborted on cold
+request 9. Warm requests 5 and 6 both reached
+`Rational::from_reduced_word_sum` through
+`admitted_tangent_side`. Translating the two endpoints of
+the singleton x interval computed 1 − 3 twice. A cold −2
+needed a private owner each time.
+
+**Review.** Reviewed the affected rational construction,
+retention, cancellation, interval and replay paths for
+P1–P6, P8–P10, P14–P20, P30 and P35–P37.
+
+- `crates/hypercurve/src/bezier_offset/algebraic_chord.rs`
+- `crates/hypercurve/src/bspline.rs`
+- `crates/hyperdrc/src/report.rs`
+- `crates/hyperreal/benches/gmp_api.rs`
+- `crates/hyperreal/examples/allocation_profile.rs`
+- `crates/hyperreal/src/lib.rs`
+- `crates/hyperreal/src/rational/arithmetic/construction.rs`
+- `crates/hyperreal/src/rational/arithmetic/ops.rs`
+- `crates/hyperreal/src/rational/arithmetic/queries_conversion.rs`
+- `crates/hyperreal/src/rational/arithmetic/representation.rs`
+- `crates/hyperreal/src/rational/arithmetic/retention_tests.rs`
+- `crates/hypersolve/src/work_budget.rs`
+- `tests/scalar_identities.rs`
+- `tests/storage_failures.rs`
+
+Hyperreal owns pool admission. `TransientArithmetic::InternIntegers`
+allows initialization of the existing 126 fixed signed integer
+slots with magnitudes 2 through 64. `ReuseOnly` takes precedence
+in either nesting order. Neither mode publishes cold fractions
+or adds arithmetic links to protected operands. Private operands
+can retain results. Unwinding restores the previous thread mode.
+The selected mode does not propagate to a new thread.
+
+Migrated every caller of the former callback. Cancellable work,
+report accumulation and spline construction retain reuse-only
+behavior. Only nonzero rational chord bounds opt into integer
+publication in production. The symbolic and zero paths keep the
+enclosing mode and predicate order. The boundary test then found
+that adding one to −2 created a private −1. Recognize the
+reduced magnitude two for both signs and return the shared unit.
+
+**Evidence.** On x86-64 Linux, with each allocation refused
+in turn at all 14 signed slopes of magnitude 1 through 7,
+the cold sweep returned 14 construction and 70 line storage
+blockers plus 103 exact successes. The warm sweep returned
+the same blockers and needed no optional allocations.
+Checked the operation, family, exact point, retry and definition
+replay. The isolated optimized test passed, as did the warm
+WASI test. A separate child entered the Hypersolve cancellation
+scope in both nesting orders and checked private storage,
+cancellation and subsequent publication. The scalar tests cover
+unit shifts from −66 through 66, both pool boundaries, nesting,
+unwind and dispatch. Three slot tests passed under each of two
+Miri aliasing models.
+
+The SVG probe covered both signs through magnitude 8 under
+`STRICT` and `APPROXIMATE_512`. Parent and updated files matched
+byte for byte. A fresh reader recovered the four source points
+and (2,2m), reproduced the file and split the resulting line
+at (1,m). The isolated slope-3 round trip constructed the
+point twice through its definition and checked both points.
+Per round trip rational multiplication counts fell from 172
+to 168 and word results from 118 to 114. The other operation
+summaries matched. Running the reflection and axis cases first
+removed the allocation difference. See the
+[tradeoff ledger](feature-tradeoffs.md#transient-integer-publication-29-december-2026)
+for costs. Both policies matched the parent over six successive
+cuts including 240 vertices, 480 triangles, exact volumes, paired
+edges, certainty, 736 dispatch keys and 16,294 temporary rationals.
+
+- Hyperreal passed 1,253 all-feature and 1,124 default unit
+  tests, 58 integration tests, the allocation example and 48
+  doctests. Four large tests stayed ignored in each unit run.
+  The transient GMP benchmark passed its test invocation.
+- Hypercurve passed 246 selected units and 78 integration
+  tests. Hypersolve passed 27 budget tests and one doctest,
+  HyperDRC 28 report tests. The root passed 74 units and 107
+  integration tests counting the final five scalar identities
+  and 77 storage tests once.
+- Workspace formatting, targeted Clippy with warnings denied
+  and workspace all-feature all-target checking passed. Cargo
+  retained the two manifest warnings for `csgrs-wasm-docs`
+  and `doc-image-embed`.
+- Built public and private default and all-feature documentation
+  for Hyperreal, Hypersolve, Hypercurve and HyperDRC. The first
+  HyperDRC build lacked defining trait links on 17 methods.
+  Building the locked Clap dependency first resolved them.
+  All 16 views passed the derived and link checks across 23,026
+  page visits. Checked nine test, example and benchmark roots
+  through JSON, field checks and expansion. All 8,383 registered
+  tests in eight harnesses had documentation. Inspected the
+  Criterion expansion separately.
+- Across 3,564 tracked Rust files, 1,285 of 1,285 block-local
+  declarations and 103,100 of 104,931 parsed declarations had
+  literal documentation. Resolved the remaining 1,828 inner
+  module docs and three included READMEs. Matched 115 integration
+  digests. Passed 14 interval inventory tests and moved ten
+  local candidate rows. Retained historical and external records.
+  The two Alumina repositories were unavailable. Semantic review
+  across the repository continues. Full CI was waived.
+
+**Limits.** At m = ±8 the squared length is 65. Denying private
+rational storage still aborted 26 cold and 25 warm processes
+per slope, down from 30 and 29. Warm stacks include squared
+length, square-factor extraction, inversion and scaling.
+No general allocation bound follows from the small integer
+results. Rechecked the
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against 40 archived failures and four controls. No new CORE
+finding or upstream run.
+
+Local evidence branch `rustdoc-interval-differences-20261229` at
+`7c1fed8d135c9862b2ce45805f44b0d5bae03ed3` retains `docs/evidence/2026-12-29-interval-differences`
+(253 files, 944,366 bytes, digest `4425469c66c71dfa70511be100748722caf7fced4d9a481fee5b3889242a75a7`).

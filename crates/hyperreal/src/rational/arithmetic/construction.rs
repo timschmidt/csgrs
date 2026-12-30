@@ -217,10 +217,10 @@ impl Rational {
         RATIONAL_MINUS_ONE.clone()
     }
 
-    /// Reuse an initialized slot in either mode. A cold transient lookup
-    /// leaves publication to an ordinary caller and uses the constructor's
-    /// exact fallback. A refused box with no racing winner also returns
-    /// `None`. Only an ordinary miss constructs a protected owner.
+    /// Reuse an initialized slot in every mode. On a miss, the effective
+    /// scope decides whether the slot can publish a protected owner.
+    /// A disallowed publication or refused box with no racing winner
+    /// returns `None` for the constructor's exact fallback.
     #[inline]
     fn small_pool_entry(slot: SmallSlot, make: impl FnOnce() -> RationalData) -> Option<Self> {
         let value = slot.get().or_else(|| slot.publish(make))?;
@@ -240,7 +240,7 @@ impl Rational {
             NoSign => return None,
         };
         let index = usize::try_from(magnitude).ok()?.checked_sub(2)?;
-        values.get(index).map(SmallSlot::Inline)
+        values.get(index).map(SmallSlot::Integer)
     }
 
     /// Look up signed magnitudes 2 through 64 in lazy process-lifetime intern slots.
@@ -249,7 +249,7 @@ impl Rational {
     /// is magnitude minus two. Each sign uses a separate pool. A hit or
     /// insertion emits a temporary event. NoSign returns canonical zero.
     /// Each slot stores the payload inline and keeps its evidence permanently.
-    /// A cold slot in transient arithmetic returns `None` for exact fallback.
+    /// A cold slot in reuse-only arithmetic returns `None` for exact fallback.
     fn small_integer(sign: Sign, magnitude: u128) -> Option<Self> {
         debug_assert!(magnitude >= 2);
         if sign == NoSign {
@@ -315,7 +315,7 @@ impl Rational {
     ///
     /// Uses unsigned_abs, so i64::MIN is preserved without signed-negation overflow.
     /// Zero and units use shared static values. Magnitudes 2 through 64 use
-    /// signed pool entries unless a transient lookup finds a cold slot. That
+    /// signed pool entries unless a reuse-only lookup finds a cold slot. That
     /// miss and larger magnitudes construct exact integer parts directly.
     ///
     /// ```
@@ -573,8 +573,9 @@ impl Rational {
     /// Add exact positive one while preserving a reduced denominator.
     ///
     /// Canonicalizes marked input first, handles zero and signed crossings, then
-    /// uses gcd(n+d,d)=gcd(n,d) to avoid fresh reduction. Negative values compare
-    /// numerator with denominator to choose the resulting sign or canonical zero.
+    /// uses gcd(n+d,d)=gcd(n,d) to avoid fresh reduction. Negative two
+    /// gives the shared negative unit without allocating a new owner.
+    /// Other negative values compare numerator and denominator for sign.
     /// Validity/reduction is inherited from the source; no work budget is imposed.
     pub(crate) fn add_one(&self) -> Self {
         if self.is_internally_unreduced() {
@@ -590,6 +591,7 @@ impl Rational {
                 &self.numerator + &self.denominator,
                 self.denominator.clone(),
             ),
+            Minus if self.has_reduced_magnitude_two() => Self::minus_one(),
             Minus => match self.numerator.cmp(&self.denominator) {
                 Ordering::Greater => Self::from_fraction_parts(
                     Minus,

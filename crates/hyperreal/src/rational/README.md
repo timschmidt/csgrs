@@ -55,8 +55,9 @@ new pair of reciprocal links.
 For a pooled integer x of magnitude at least two, x + 1 can borrow an
 already published integer. Ordinary x − 1 keeps an independent nonunit
 result so later arithmetic does not add cache links to a permanent
-integer. In transient arithmetic both shifts can borrow a published
-result even from a private source.
+integer. The two shifts toward zero from ±2 give the shared signed
+units. Both transient modes can borrow published integer results
+even from private sources.
 
 For 1 − x with a pooled or fractional operand, the checked word
 calculation forms the signed result directly when it fits. This lets
@@ -65,10 +66,25 @@ without first allocating 3 or −2/3.
 
 Other pooled fractions use boxed payloads. If a constructor cannot publish
 a box it can still try private storage. Negating a shared 31/29 with a cold
-opposite also needs private storage. Transient arithmetic reads published
-slots but leaves cold ones empty. Some constructors bypass the pools.
+opposite also needs private storage. Some constructors bypass the pools.
 Required owners and multiword limbs can still abort on allocation failure.
 A weak cache key can outlive an operand without keeping its dynamic value alive.
+
+## Temporary arithmetic
+
+Use `TransientArithmetic::ReuseOnly.run(f)` for cancellable work. It can
+read published entries and leaves empty slots untouched. Use
+`TransientArithmetic::InternIntegers.run(f)` for short calculations
+that may initialize signed integers in the fixed table. For example,
+the two interval bounds of 1 − 3 can share −2 even on first use.
+Cold fractions still require private storage. Neither mode adds
+arithmetic links to protected owners. Ordinary operands can retain
+their own results.
+
+The restriction applies to the current thread until the callback
+returns or unwinds. An enclosing or nested reuse-only restriction
+takes precedence while both are active. Other threads can publish
+entries concurrently. Values already published survive an unwind.
 
 ## Build and use
 

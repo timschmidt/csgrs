@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Choose transient rational storage (2026-12-29)
+
+Replace `Rational::with_transient_arithmetic(f)` with
+`TransientArithmetic::ReuseOnly.run(f)` and import `TransientArithmetic`
+from `hyperreal`. This preserves the cancellation, report and spline
+callers’ rule that temporary work leaves empty pool slots untouched.
+
+For directed differences that may initialize fixed integer slots, use
+`TransientArithmetic::InternIntegers.run(f)`. Chord side tests use this
+mode for nonzero rational coordinate bounds. It can publish signed
+integers of magnitude 2 through 64. Reuse-only scopes take precedence
+when nested in either order. Both modes are thread-local, and either
+can still require private storage. The scalar wire format is unchanged.
+
 ## Unit directions can retain just the radical certificate (2026-12-29)
 
 For two Cartesian components that share a Euclidean length, use

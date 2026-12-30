@@ -1222,12 +1222,12 @@ impl Rational {
                 return Self::new(2);
             }
             return other
-                .published_unit_shift(Plus)
+                .pooled_unit_shift(Plus)
                 .unwrap_or_else(|| other.add_one());
         }
         if other.is_one() {
             return self
-                .published_unit_shift(Plus)
+                .pooled_unit_shift(Plus)
                 .unwrap_or_else(|| self.add_one());
         }
         if let Some(result) = self.retained_sum(other) {
@@ -1380,8 +1380,9 @@ impl Rational {
     /// Resolve a canonical nonunit after the retained-negative search.
     /// Prefer a published exact opposite even in transient mode. Ordinary
     /// negation may fill inline storage, without creating a cache link from
-    /// a permanent owner back to a private operand. A cold boxed value or
-    /// transient miss still needs an independent negative and weak backlink.
+    /// a permanent owner back to a private operand. InternIntegers allows
+    /// only integer publication. A cold boxed or forbidden slot still
+    /// needs an independent negative and may retain a weak backlink.
     #[inline(never)]
     fn negation_after_miss(&self) -> Self {
         let opposite = self.numerator.to_u8().and_then(|n| {
@@ -1401,7 +1402,7 @@ impl Rational {
                 }
                 return Self(Payload::borrow(value));
             }
-            if matches!(slot, SmallSlot::Inline(_))
+            if !matches!(slot, SmallSlot::Boxed(_))
                 && let Some(value) = slot.publish(|| RationalData::protected(
                     -self.sign, self.numerator.clone(), self.denominator.clone(),
                 ))
@@ -1508,27 +1509,34 @@ impl Neg for Rational {
 
 /// Shared integer translations and exact subtraction for borrowed operands.
 impl Rational {
-    /// Read a published signed integer for x + 1 or x − 1.
+    /// Try the signed integer pool for x + 1 or x − 1.
     /// The input is canonical and nonzero. Ordinary addition can borrow
     /// from a permanent source. Ordinary subtraction keeps the original
     /// difference owner so later operations cannot attach its cache links
     /// to a permanent slot. Transient arithmetic can borrow either shift
-    /// from any source. Neither mode fills a miss.
+    /// from any source. Only InternIntegers can fill a miss here.
     ///
     /// Only magnitudes 2 through 64 have slots, so an eligible operand
     /// fits a byte. Widen before increasing the magnitude. For opposite
     /// signs cancellation cannot cross zero except at a unit, which has
     /// no zero-magnitude slot and falls back to the identity path.
-    fn published_unit_shift(&self, unit: Sign) -> Option<Self> {
+    fn pooled_unit_shift(&self, unit: Sign) -> Option<Self> {
         debug_assert_ne!(unit, NoSign);
         if !self.denominator.is_one()
-            || (!TRANSIENT_ARITHMETIC.get() && (unit == Minus || !self.0.is_permanent()))
+            || (TRANSIENT_ARITHMETIC.get().is_none() && (unit == Minus || !self.0.is_permanent()))
         {
             return None;
         }
         let n = u128::from(self.numerator.to_u8()?);
         let magnitude = if self.sign == unit { n + 1 } else { n.checked_sub(1)? };
-        let value = Self::small_integer_slot(self.sign, magnitude)?.get()?;
+        let slot = Self::small_integer_slot(self.sign, magnitude)?;
+        let Some(value) = slot.get() else {
+            if TRANSIENT_ARITHMETIC.get() == Some(TransientArithmetic::InternIntegers) {
+                crate::trace_dispatch!("rational", "unit-shift", "intern-integer");
+                return Self::small_integer(self.sign, magnitude);
+            }
+            return None;
+        };
         crate::trace_dispatch!("rational", "unit-shift", "published-integer");
         trace_rational_temporary!();
         Some(Self(Payload::borrow(value)))
@@ -1547,8 +1555,8 @@ impl Rational {
     /// directly for fractions, permanent integers and transient inputs. An
     /// ordinary private integer retains its independent difference owner.
     /// Wider complements can still allocate for x − 1 before negation.
-    /// Opposite units select the signed integer directly. A transient lookup
-    /// reuses a warm slot but keeps a cold result private to the caller.
+    /// Opposite units select the signed integer directly. A reuse-only
+    /// lookup keeps a cold result private. InternIntegers can publish it.
     /// For canonical inputs, only the denominator GCD can cancel from the final
     /// cross-difference. Cancellation yields exact zero; eligible results retain
     /// their directed relation on an operand owner.
@@ -1570,7 +1578,7 @@ impl Rational {
         }
         if other.is_one() {
             return self
-                .published_unit_shift(Minus)
+                .pooled_unit_shift(Minus)
                 .unwrap_or_else(|| self.subtract_one());
         }
         if self.is_one() {
@@ -1583,7 +1591,7 @@ impl Rational {
                 trace_rational_temporary!();
                 return other.clone();
             }
-            if (other.0.is_permanent() || !other.denominator.is_one() || TRANSIENT_ARITHMETIC.get())
+            if (other.0.is_permanent() || !other.denominator.is_one() || TRANSIENT_ARITHMETIC.get().is_some())
                 && let Some(complement) = self.add_sub_words(other, true)
             {
                 crate::trace_dispatch!("rational", "unit-shift", "word-complement");
