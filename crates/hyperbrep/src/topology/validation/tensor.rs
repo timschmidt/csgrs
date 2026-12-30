@@ -835,7 +835,7 @@ mod tests {
             assert!(matches!(&failure, hypercurve::ExactCurveError::Blocked(b)
                 if b.reason() == hypercurve::UncertaintyReason::RealSign
                     && b.operation() == hypercurve::CurveOperation2::Construction));
-            let curve = Curve2::from(source);
+            let curve = Curve2::try_from(source).unwrap();
             assert_eq!(
                 normalize(&curve).unwrap_err(),
                 BuildError::Geometry(failure.into())
@@ -906,7 +906,8 @@ mod tests {
                             axis,
                         )
                         .unwrap();
-                        Curve2::from(RationalBezier2::try_new(controls, weights).unwrap())
+                        Curve2::try_from(RationalBezier2::try_new(controls, weights).unwrap())
+                            .unwrap()
                     };
                     let controls = ordinates
                         .iter()

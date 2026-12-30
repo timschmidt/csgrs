@@ -264,10 +264,11 @@ impl Builder {
                     Point2::new(delta.dot(&plane.x), delta.dot(&plane.y))
                 };
                 let pcurve = LineSeg2::try_new(uv(from), uv(to))
+                    .and_then(Curve2::try_from)
                     .map_err(|e| loop_site.error(ErrorKind::Geometry(e.into())))?;
                 let pcurve = self
                     .model
-                    .pcurve(Pcurve::new(Curve2::from(pcurve)))
+                    .pcurve(Pcurve::new(pcurve))
                     .map_err(|e| loop_site.error(ErrorKind::Build(e)))?;
                 let (direction, correspondence) = if from < to {
                     (Direction::Forward, ParameterCorrespondence::identity())

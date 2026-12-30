@@ -83,10 +83,10 @@ fn svg_path_scientific_tokens_and_distinct_coordinates_are_not_rounded() {
 fn svg_bezier_controls_and_reflections_retain_decimal_values() {
     let p = |x, y| Point2::new(ratio(x, 10), ratio(y, 10));
     let expected = [
-        Curve2::from(CubicBezier2::new(p(1, 2), p(3, 4), p(5, 6), p(7, 8))),
-        Curve2::from(CubicBezier2::new(p(7, 8), p(9, 10), p(9, 10), p(11, 12))),
-        Curve2::from(QuadraticBezier2::new(p(11, 12), p(13, 14), p(15, 16))),
-        Curve2::from(QuadraticBezier2::new(p(15, 16), p(17, 18), p(17, 18))),
+        Curve2::try_from(CubicBezier2::new(p(1, 2), p(3, 4), p(5, 6), p(7, 8))).unwrap(),
+        Curve2::try_from(CubicBezier2::new(p(7, 8), p(9, 10), p(9, 10), p(11, 12))).unwrap(),
+        Curve2::try_from(QuadraticBezier2::new(p(11, 12), p(13, 14), p(15, 16))).unwrap(),
+        Curve2::try_from(QuadraticBezier2::new(p(15, 16), p(17, 18), p(17, 18))).unwrap(),
     ];
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         for data in [
@@ -273,7 +273,7 @@ fn svg_export_writes_standard_sweeps_for_minor_major_and_full_arcs() {
                 clockwise,
             )
             .unwrap();
-            let path = CurvePath2::try_new(vec![arc.into()]).unwrap();
+            let path = CurvePath2::try_new(vec![arc.try_into().unwrap()]).unwrap();
             let text = export_svg_document(&SvgGeometry2::new(
                 CurveRegion2::empty(),
                 vec![],

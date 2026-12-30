@@ -29,7 +29,8 @@ fn positive_height_qualified_empty_region() -> (Real, CurveRegion2) {
             Point2::new(Real::one(), height.clone()),
             point(2, 0),
         )
-        .into(),
+        .try_into()
+        .unwrap(),
         Curve2::try_line(point(2, 0).into(), point(0, 0).into()).unwrap(),
     ])
     .unwrap();

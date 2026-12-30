@@ -78,12 +78,15 @@ fn elevated_circle(center_x: i32, policy: &PredicatePolicy) -> CurveRegion2 {
             .into_value()
             .spans()
         {
-            curves.push(Curve2::from(
-                RationalBezier2::try_from(span.curve())
-                    .unwrap()
-                    .elevated_to_degree(3)
-                    .unwrap(),
-            ));
+            curves.push(
+                Curve2::try_from(
+                    RationalBezier2::try_from(span.curve())
+                        .unwrap()
+                        .elevated_to_degree(3)
+                        .unwrap(),
+                )
+                .unwrap(),
+            );
         }
     }
     crate::support::under(policy, || {
@@ -111,13 +114,14 @@ fn rectangle_path(min_x: i32, min_y: i32, max_x: i32, max_y: i32) -> CurvePath2 
     CurvePath2::try_new(
         (0..points.len())
             .map(|index| {
-                Curve2::from(
+                Curve2::try_from(
                     LineSeg2::try_new(
                         points[index].clone(),
                         points[(index + 1) % points.len()].clone(),
                     )
                     .unwrap(),
                 )
+                .unwrap()
             })
             .collect(),
     )
@@ -186,7 +190,9 @@ fn analytic_square(min_x: i32, max_x: i32, policy: &PredicatePolicy) -> CurveReg
 /// Place the middle control halfway between the endpoints for linear traversal.
 fn quadratic_line(start: Point2, end: Point2) -> Curve2 {
     let midpoint = start.lerp(&end, (Real::one() / Real::from(2_u8)).unwrap());
-    QuadraticBezier2::new(start, midpoint, end).into()
+    QuadraticBezier2::new(start, midpoint, end)
+        .try_into()
+        .unwrap()
 }
 
 /// Close the reversed unit-distance parallel of a bowed quadratic with three straight
@@ -256,23 +262,25 @@ fn conic_overlap_regions(
     let control = point(0, -4);
     let end = point(2, 4);
     let quadratic = CurvePath2::try_new(vec![
-        Curve2::from(QuadraticBezier2::new(
+        Curve2::try_from(QuadraticBezier2::new(
             start.clone(),
             control.clone(),
             end.clone(),
-        )),
-        Curve2::from(LineSeg2::try_new(end.clone(), start.clone()).unwrap()),
+        ))
+        .unwrap(),
+        Curve2::try_from(LineSeg2::try_new(end.clone(), start.clone()).unwrap()).unwrap(),
     ])
     .unwrap();
     let reparameterized = CurvePath2::try_new(vec![
-        Curve2::from(
+        Curve2::try_from(
             RationalBezier2::try_new(
                 vec![start.clone(), control, end.clone()],
                 vec![Real::one(), Real::from(2_i8), Real::from(4_i8)],
             )
             .unwrap(),
-        ),
-        Curve2::from(LineSeg2::try_new(end, start).unwrap()),
+        )
+        .unwrap(),
+        Curve2::try_from(LineSeg2::try_new(end, start).unwrap()).unwrap(),
     ])
     .unwrap();
     let wide = if reparameterize {
@@ -292,16 +300,17 @@ fn conic_overlap_regions(
 fn nonlinear_line_overlap_regions(policy: &PredicatePolicy) -> (CurveRegion2, CurveRegion2) {
     let line_region = |control_x| {
         CurvePath2::try_new(vec![
-            Curve2::from(
+            Curve2::try_from(
                 RationalBezier2::try_new(
                     vec![point(0, 0), point(control_x, 0), point(4, 0)],
                     vec![Real::one(); 3],
                 )
                 .unwrap(),
-            ),
-            Curve2::from(LineSeg2::try_new(point(4, 0), point(4, 4)).unwrap()),
-            Curve2::from(LineSeg2::try_new(point(4, 4), point(0, 4)).unwrap()),
-            Curve2::from(LineSeg2::try_new(point(0, 4), point(0, 0)).unwrap()),
+            )
+            .unwrap(),
+            Curve2::try_from(LineSeg2::try_new(point(4, 0), point(4, 4)).unwrap()).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(point(4, 4), point(0, 4)).unwrap()).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(point(0, 4), point(0, 0)).unwrap()).unwrap(),
         ])
         .unwrap()
     };
@@ -316,17 +325,19 @@ fn nonlinear_line_overlap_regions(policy: &PredicatePolicy) -> (CurveRegion2, Cu
 fn cubic_mobius_overlap_regions(policy: &PredicatePolicy) -> (CurveRegion2, CurveRegion2) {
     let controls = [point(0, 0), point(7, -5), point(8, -4), point(3, 3)];
     let polynomial = CurvePath2::try_new(vec![
-        Curve2::from(CubicBezier2::new(
+        Curve2::try_from(CubicBezier2::new(
             controls[0].clone(),
             controls[1].clone(),
             controls[2].clone(),
             controls[3].clone(),
-        )),
-        Curve2::from(LineSeg2::try_new(controls[3].clone(), controls[0].clone()).unwrap()),
+        ))
+        .unwrap(),
+        Curve2::try_from(LineSeg2::try_new(controls[3].clone(), controls[0].clone()).unwrap())
+            .unwrap(),
     ])
     .unwrap();
     let projective = CurvePath2::try_new(vec![
-        Curve2::from(
+        Curve2::try_from(
             RationalBezier2::try_new(
                 controls.to_vec(),
                 vec![
@@ -337,8 +348,10 @@ fn cubic_mobius_overlap_regions(policy: &PredicatePolicy) -> (CurveRegion2, Curv
                 ],
             )
             .unwrap(),
-        ),
-        Curve2::from(LineSeg2::try_new(controls[3].clone(), controls[0].clone()).unwrap()),
+        )
+        .unwrap(),
+        Curve2::try_from(LineSeg2::try_new(controls[3].clone(), controls[0].clone()).unwrap())
+            .unwrap(),
     ])
     .unwrap();
     (

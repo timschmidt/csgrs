@@ -388,13 +388,14 @@ fn polynomial_filled_svg_replay_reenters_the_shared_arrangement() {
     let range = CurveParameterRange2::try_new(Real::zero().into(), q(1, 4).into()).unwrap();
     let path = CurvePath2::try_new(vec![
         source.curves()[0].restrict_source(range.clone()).unwrap(),
-        Curve2::from(
+        Curve2::try_from(
             LineSeg2::try_new(
                 Point2::new(q(1, 4), q(-1, 2)),
                 Point2::new(q(1, 4), q(1, 2)),
             )
             .unwrap(),
-        ),
+        )
+        .unwrap(),
         source.curves()[1]
             .restrict_source(range)
             .unwrap()
@@ -462,10 +463,11 @@ fn polynomial_filled_svg_replay_reenters_the_shared_arrangement() {
     let hole_path = CurvePath2::try_new(
         (0..4)
             .map(|i| {
-                Curve2::from(
+                Curve2::try_from(
                     LineSeg2::try_new(hole_points[i].clone(), hole_points[(i + 1) % 4].clone())
                         .unwrap(),
                 )
+                .unwrap()
             })
             .collect(),
     )

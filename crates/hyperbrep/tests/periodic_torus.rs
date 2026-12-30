@@ -95,7 +95,7 @@ fn ring_shell(
         .enumerate()
         {
             let line = LineSeg2::try_new(corners[j].clone(), corners[(j + 1) % 4].clone()).unwrap();
-            let pcurve = builder.pcurve(Pcurve::new(Curve2::from(line)))?;
+            let pcurve = builder.pcurve(Pcurve::new(Curve2::try_from(line).unwrap()))?;
             uses.push(builder.edge_use(
                 edge,
                 direction,
@@ -119,7 +119,7 @@ fn ring_shell(
                 false,
             )
             .unwrap();
-            let pcurve = builder.pcurve(Pcurve::new(Curve2::from(arc)))?;
+            let pcurve = builder.pcurve(Pcurve::new(Curve2::try_from(arc).unwrap()))?;
             let usage = builder.edge_use(
                 &columns[column].2,
                 direction,

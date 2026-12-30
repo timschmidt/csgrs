@@ -27,11 +27,23 @@ fn exact_receipt_slots() {
             .unwrap();
     let options = BezierParallelVerificationOptions::try_new(r!(1 / 20), 12).unwrap();
     for (source, start) in [
-        (Curve2::from(line), Point2::new(r!(0), r!(1 / 2))),
+        (
+            Curve2::try_from(line).unwrap(),
+            Point2::new(r!(0), r!(1 / 2)),
+        ),
         (chord, Point2::new(r!(0), r!(1 / 2))),
-        (Curve2::from(arc), Point2::new(r!(3 / 2), r!(0))),
-        (Curve2::from(cubic), Point2::new(r!(0), r!(1 / 2))),
-        (Curve2::from(rational), Point2::new(r!(1 / 2), r!(0))),
+        (
+            Curve2::try_from(arc).unwrap(),
+            Point2::new(r!(3 / 2), r!(0)),
+        ),
+        (
+            Curve2::try_from(cubic).unwrap(),
+            Point2::new(r!(0), r!(1 / 2)),
+        ),
+        (
+            Curve2::try_from(rational).unwrap(),
+            Point2::new(r!(1 / 2), r!(0)),
+        ),
     ] {
         let path = CurvePath2::try_new(vec![source]).unwrap();
         let query = || path.approximate_parallel_blend2d_certified(r!(1 / 2), &options);
@@ -200,7 +212,11 @@ fn accepted_span_storage() {
 fn fitted_run_storage() {
     let quadratic = QuadraticBezier2::new(pt!(0, 0), pt!(1, 1), pt!(2, 0));
     let line = LineSeg2::try_new(pt!(-1, -1), pt!(0, 0)).unwrap();
-    let path = CurvePath2::try_new(vec![line.clone().into(), quadratic.clone().into()]).unwrap();
+    let path = CurvePath2::try_new(vec![
+        line.clone().try_into().unwrap(),
+        quadratic.clone().try_into().unwrap(),
+    ])
+    .unwrap();
     let options = BezierParallelVerificationOptions::try_new(r!(1 / 100), 16).unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let fitted = decided_ok(
@@ -221,7 +237,7 @@ fn fitted_run_storage() {
             }),
             index: 1,
         });
-        let first = Curve2::from(line.offset_left(r!(1 / 4)).unwrap());
+        let first = Curve2::try_from(line.offset_left(r!(1 / 4)).unwrap()).unwrap();
         let mut output = vec![first.clone()];
         let mut leaves = 0;
         let append = |output: &mut Vec<Curve2>, leaves: &mut usize| {
@@ -413,9 +429,10 @@ fn seam_and_junction_reasons() {
     use Classification::{Decided, Uncertain};
     use UncertaintyReason::{Boundary, BudgetExhausted, StorageUnavailable, Unsupported};
     let line = |x: i32| {
-        Curve2::from(
+        Curve2::try_from(
             LineSeg2::try_new(Point2::from_values(x, 0), Point2::from_values(x + 1, 0)).unwrap(),
         )
+        .unwrap()
     };
     let connected = [line(0), line(1)];
     assert_eq!(verify_parallel_junctions(&connected), Decided(()));

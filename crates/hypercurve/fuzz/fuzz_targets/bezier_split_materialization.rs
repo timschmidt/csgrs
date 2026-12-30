@@ -93,7 +93,7 @@ fuzz_target!(|data: &[u8]| {
         parameters.push(BezierParameter2::Algebraic(algebraic));
     }
 
-    let curve = Curve2::from(curve);
+    let curve = Curve2::try_from(curve).unwrap();
     let coincide = |first: &CurvePoint2, second: &CurvePoint2| {
         assert_eq!(
             support::under_outcome_classification(&policy, || first.coincides_with(second)),

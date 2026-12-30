@@ -277,7 +277,7 @@ fn guarded_rational_maps_compose_with_algebraic_similarity_sections() {
 
 /// Orient a native finite segment from its first endpoint to its second.
 fn line(a: Point2, b: Point2) -> Curve2 {
-    LineSeg2::try_new(a, b).unwrap().into()
+    LineSeg2::try_new(a, b).unwrap().try_into().unwrap()
 }
 
 /// Form a counterclockwise rectangle with nonzero fill from increasing coordinate bounds.
@@ -518,13 +518,14 @@ fn affine_rational_images_trim_inside_regions() {
         assert_eq!(start.partial_cmp(&q(-1, 2)), Some(Ordering::Equal));
         assert_eq!(end.partial_cmp(&q(1, 2)), Some(Ordering::Equal));
         // The vertical line through the image of x = 1/4, traversed upward.
-        let side = Curve2::from(
+        let side = Curve2::try_from(
             LineSeg2::try_new(
                 Point2::new(q(scale, 4), (-1).into()),
                 Point2::new(q(scale, 4), 1.into()),
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
         let relation = mapped.intersect_curve(&side).unwrap();
         assert_eq!(relation.contacts().len(), 1, "scale {scale}");
         crossings.push(relation.contacts()[0].tangent_cross_sign());
@@ -570,7 +571,8 @@ fn nonlinear_rational_images_intersect_lines_through_pullbacks() {
         std::slice::from_ref(&map)
     );
     let line = |a: (Real, Real), b: (Real, Real)| {
-        Curve2::from(LineSeg2::try_new(Point2::new(a.0, a.1), Point2::new(b.0, b.1)).unwrap())
+        Curve2::try_from(LineSeg2::try_new(Point2::new(a.0, a.1), Point2::new(b.0, b.1)).unwrap())
+            .unwrap()
     };
     // The image derivative is the map's Jacobian times the source tangent:
     // d/dx (x, 2x²) = (1, 4x), which is (1, 1) at x = 1/4.

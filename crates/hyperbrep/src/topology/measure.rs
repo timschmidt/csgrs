@@ -1290,7 +1290,7 @@ mod tests {
     /// nonzero integral of x dy, but cannot bound a region.
     fn cap(closed: bool) -> CurvePath2 {
         let [a, b, c] = [(0, 0), (1, 0), (1, 2)].map(|(x, y)| CurvePoint2::from_values(x, y));
-        let line = |p, q| Curve2::from(LineSeg2::try_new(p, q).unwrap());
+        let line = |p, q| Curve2::try_from(LineSeg2::try_new(p, q).unwrap()).unwrap();
         let mut curves = vec![line(a.clone(), b.clone()), line(b, c.clone())];
         if closed {
             curves.push(line(c, a));
@@ -1393,8 +1393,14 @@ mod tests {
         let [end, start] = axes;
         let path = CurvePath2::try_new(vec![
             ellipse,
-            LineSeg2::try_new(end, origin.clone()).unwrap().into(),
-            LineSeg2::try_new(origin, start).unwrap().into(),
+            LineSeg2::try_new(end, origin.clone())
+                .unwrap()
+                .try_into()
+                .unwrap(),
+            LineSeg2::try_new(origin, start)
+                .unwrap()
+                .try_into()
+                .unwrap(),
         ])
         .unwrap();
         let expected = (Real::pi() / Real::from(2)).unwrap();

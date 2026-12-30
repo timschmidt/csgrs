@@ -61,7 +61,8 @@ fn stroke(cap: OffsetCap, reverse: bool) -> CurveRegion2 {
     let path = CurvePath2::try_new(vec![
         LineSeg2::try_new(points[0].clone(), points[1].clone())
             .unwrap()
-            .into(),
+            .try_into()
+            .unwrap(),
     ])
     .unwrap();
     CurveRegion2::stroke_path(&path, Real::one(), &OffsetCornerStyle2::Round, cap).unwrap()
@@ -265,13 +266,14 @@ fn empty_material_is_composable_and_does_not_hide_invalid_heights() {
 #[test]
 fn extrusion_restores_ambient_receipts_and_cannot_refund_exhausted_work() {
     let region = stroke(OffsetCap::Round, false);
-    let line = Curve2::from(
+    let line = Curve2::try_from(
         LineSeg2::try_new(
             CurvePoint2::from_values(0, 0),
             CurvePoint2::from_values(1, 0),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let tiny: Real = "1e-2000".parse().unwrap();
     let parameter = Real::one() + (Real::pi() + &tiny + &tiny).exp().unwrap()
         - (Real::pi() + tiny).exp().unwrap();

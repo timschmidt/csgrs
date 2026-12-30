@@ -232,7 +232,7 @@ fn exterior_selected_range_survives_public_svg_and_restriction() {
 fn replay_rejects_invalid_retained_bezier_ranges() {
     let range_record = |tag, source: Curve2, start: Real, end: Real| {
         let mut writer = GraphWriter::new(1_048_576, 256);
-        let source = writer.native_curve(&source).unwrap();
+        let source = writer.native_curve(source.geometry().unwrap()).unwrap();
         let start = writer.parameter(&BezierParameter2::Exact(start)).unwrap();
         let end = writer.parameter(&BezierParameter2::Exact(end)).unwrap();
         let index = writer.begin(tag).unwrap();
@@ -243,7 +243,7 @@ fn replay_rejects_invalid_retained_bezier_ranges() {
         decode(writer, index)
     };
     let record = |source, start, end| range_record(RETAINED_BEZIER, source, start, end);
-    let quarter = Curve2::from(quarter());
+    let quarter = Curve2::try_from(quarter()).unwrap();
     // Descending, empty and out-of-chart ranges.
     for (start, end) in [
         (ratio(3, 4), ratio(1, 4)),
@@ -256,7 +256,7 @@ fn replay_rejects_invalid_retained_bezier_ranges() {
             Err(SvgError::Exact(_))
         ));
     }
-    let line = Curve2::from(LineSeg2::try_new(point(0, 0), point(1, 0)).unwrap());
+    let line = Curve2::try_from(LineSeg2::try_new(point(0, 0), point(1, 0)).unwrap()).unwrap();
     assert!(matches!(
         record(line, ratio(1, 4), ratio(3, 4)),
         Err(SvgError::MalformedInput(_))
@@ -269,7 +269,8 @@ fn replay_rejects_invalid_retained_bezier_ranges() {
         vec![Real::one(), Real::from(2)],
     )
     .unwrap()
-    .into();
+    .try_into()
+    .unwrap();
     assert!(matches!(
         range_record(
             FINITE_BEZIER_RANGE,
@@ -409,7 +410,7 @@ fn replay_rejects_forged_selected_rational_ranges() {
 
     let record = |source: Curve2, start: i32, end: i32, upper: Point2, wrong_reference: bool| {
         let mut writer = GraphWriter::new(1_048_576, 256);
-        let source = writer.native_curve(&source).unwrap();
+        let source = writer.native_curve(source.geometry().unwrap()).unwrap();
         let start = writer
             .parameter(&BezierParameter2::Exact(Real::from(start)))
             .unwrap();
@@ -431,16 +432,18 @@ fn replay_rejects_forged_selected_rational_ranges() {
         writer.writer.write_bool(false).unwrap();
         decode(writer, index)
     };
-    let rational = Curve2::from(
+    let rational = Curve2::try_from(
         RationalBezier2::try_new(vec![point(0, 0), point(1, 0)], vec![Real::one(); 2]).unwrap(),
-    );
-    let pole = Curve2::from(
+    )
+    .unwrap();
+    let pole = Curve2::try_from(
         RationalBezier2::from_homogeneous_controls(vec![
             HomogeneousControl2::new(Real::zero(), Real::zero(), Real::one()),
             HomogeneousControl2::new(Real::from(-1), Real::zero(), Real::from(-1)),
         ])
         .unwrap(),
-    );
+    )
+    .unwrap();
     assert!(record(rational.clone(), 0, 1, point(1, 0), false).is_ok());
     for (result, reason) in [
         (

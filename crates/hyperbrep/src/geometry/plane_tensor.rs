@@ -126,10 +126,10 @@ pub(super) fn intersect(
                 projected_points.push(CurvePoint2::new(flat.x, flat.y));
                 weights.push(w);
             }
-            let projected = Curve2::from(hypercurve::RationalBezier2::try_new(
+            let projected = Curve2::try_from(hypercurve::RationalBezier2::try_new(
                 projected_points,
                 weights,
-            )?);
+            )?)?;
             let section = if chord {
                 // A chord has no polynomial branch: the native iso-curve and
                 // its iso segment replay as an iso image.

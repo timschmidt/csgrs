@@ -473,7 +473,8 @@ fn selected_coefficient_roots_replay_in_a_fresh_process_and_feed_derivatives() {
             vec![Real::one(); 3],
         )
         .unwrap();
-        let derivative = Curve2::from(curve)
+        let derivative = Curve2::try_from(curve)
+            .unwrap()
             .derivative_at(&parameter)
             .unwrap()
             .coordinate_image()
@@ -540,7 +541,8 @@ fn selected_coefficient_roots_survive_restriction_reversal_and_similarity() {
         vec![Real::one(); 3],
     )
     .unwrap()
-    .into();
+    .try_into()
+    .unwrap();
     for policy in [
         PredicatePolicy::STRICT,
         PredicatePolicy::APPROXIMATE_512,

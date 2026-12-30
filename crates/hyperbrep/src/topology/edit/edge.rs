@@ -153,8 +153,8 @@ impl ArenaModel {
                         crate::error::classified(fragments).map_err(GeometryError::from)?,
                     )?;
                     (
-                        Pcurve::new(Curve2::from(first)),
-                        Pcurve::new(Curve2::from(second)),
+                        Pcurve::new(Curve2::try_from(first).map_err(crate::GeometryError::from)?),
+                        Pcurve::new(Curve2::try_from(second).map_err(crate::GeometryError::from)?),
                     )
                 }
                 ParameterCorrespondence::Affine { .. }

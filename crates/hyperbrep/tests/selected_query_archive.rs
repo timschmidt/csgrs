@@ -73,7 +73,8 @@ fn model() -> Model {
         vec![Real::one(); 3],
     )
     .unwrap()
-    .into();
+    .try_into()
+    .unwrap();
     let restricted = source
         .restrict_source(
             CurveParameterRange2::try_new(CurveParameter2::from(Real::zero()), parameter).unwrap(),
@@ -253,7 +254,8 @@ fn selected_query_archive_metadata_limits_count_sources_and_polynomials() {
             let source: Curve2 =
                 hypercurve::LineSeg2::try_new(Uv::from_values(0, 0), Uv::from_values(1, 0))
                     .unwrap()
-                    .into();
+                    .try_into()
+                    .unwrap();
             source
                 .restrict_source(
                     CurveParameterRange2::try_new(CurveParameter2::from(Real::zero()), parameter)
@@ -468,9 +470,10 @@ fn nonlinear_selected_line_contacts_replay_and_split_in_a_fresh_process() {
                 .unwrap(),
             Ordering::Less
         );
-        let cutter = Curve2::from(
+        let cutter = Curve2::try_from(
             hypercurve::LineSeg2::try_new(Uv::from_values(1, -1), Uv::from_values(1, 2)).unwrap(),
-        );
+        )
+        .unwrap();
         let relation = curve.intersect_curve(&cutter).unwrap();
         assert!(relation.is_complete(), "{:?}", relation.blockers());
         assert_eq!(relation.contacts().len(), 1);

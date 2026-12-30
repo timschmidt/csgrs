@@ -116,11 +116,12 @@ fn polynomial_locations_consume_generated_rational_contact() {
     // C(t)=(t^2,-t), with t^5+t^2+5t-5=0 selecting the only contact.
     let set = curves(polynomial(&[&[5, 5, 0, 0, 0, 1], &[-1]]));
     let curve = &set.curves()[0];
-    let rational = Curve2::from(QuadraticBezier2::new(
+    let rational = Curve2::try_from(QuadraticBezier2::new(
         Point2::from_values(0, 0),
         Point2::new(0.into(), q(-1, 2)),
         Point2::from_values(1, -1),
-    ));
+    ))
+    .unwrap();
     let result = curve.intersect_curve(&rational).unwrap();
     assert_eq!(result.contacts().len(), 1);
     let contact = &result.contacts()[0];
@@ -143,11 +144,12 @@ fn generic_point() -> CurvePoint2 {
     .isolate_unit_interval_roots()
     .unwrap();
     assert_eq!(roots.len(), 1);
-    Curve2::from(QuadraticBezier2::new(
+    Curve2::try_from(QuadraticBezier2::new(
         Point2::from_values(0, 0),
         Point2::new(0.into(), q(-1, 2)),
         Point2::from_values(1, -1),
     ))
+    .unwrap()
     .point_at(&roots[0].clone().into())
     .unwrap()
 }
@@ -198,13 +200,14 @@ fn polynomial_locations_keep_selected_boundaries_for_later_operations() {
     for piece in [trim.clone(), trim.reversed().unwrap()] {
         assert_eq!(located(&piece, &point, &x), x);
         absent(&piece, &curve.point_at(&q(1, 4).into()).unwrap());
-        let cut = Curve2::from(
+        let cut = Curve2::try_from(
             hypercurve::LineSeg2::try_new(
                 Point2::new(q(2, 3), (-2).into()),
                 Point2::new(q(2, 3), 2.into()),
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
         let topology = piece.intersection_topology(&cut).unwrap();
         assert_eq!(topology.first().len(), 2);
         let contact = piece.intersect_curve(&cut).unwrap();

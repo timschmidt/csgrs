@@ -22,7 +22,7 @@ fn chord_parallel_preserves_the_source_chart_and_directed_normal() {
             let point = |x, y| Point2::from_values(x, y);
             let chord = Curve2::try_line(point(0, 0).into(), point(3, 4).into())?;
             let line = LineSeg2::try_new(point(3, 4), point(6, 8)).unwrap();
-            let path = CurvePath2::try_new(vec![chord.clone(), line.into()])?;
+            let path = CurvePath2::try_new(vec![chord.clone(), line.try_into().unwrap()])?;
             let options = BezierParallelVerificationOptions::try_new(q(1, 20), 8)?;
             let offset = path.approximate_parallel_blend2d_certified(5.into(), &options)?;
             assert_eq!(offset.exact_source_curve_count(), 2);
@@ -72,13 +72,15 @@ fn mixed() -> (CurvePath2, CertifiedCurvePathParallel2) {
     let source = CurvePath2::try_new(vec![
         LineSeg2::try_new(Point2::from_values(-1, 0), Point2::from_values(0, 0))
             .unwrap()
-            .into(),
+            .try_into()
+            .unwrap(),
         QuadraticBezier2::new(
             Point2::from_values(0, 0),
             Point2::from_values(1, 0),
             Point2::from_values(1, 1),
         )
-        .into(),
+        .try_into()
+        .unwrap(),
     ])
     .unwrap();
     let options = BezierParallelVerificationOptions::try_new(q(1, 20), 16).unwrap();
@@ -156,7 +158,7 @@ fn restriction_reversal_and_scale_preserve_the_pointwise_source_map() {
             let native = image.native_bezier_fragments()?[0].clone().into_curve()?;
             assert_eq!(native.parallel_fidelity().unwrap().error_bound(), q(3, 20));
             check_mapping(&native, &start + &length * q(3, 8));
-            let unverified = Curve2::new(native.geometry().unwrap().clone());
+            let unverified = Curve2::try_from(native.geometry().unwrap().clone()).unwrap();
             assert!(unverified.parallel_fidelity().is_none());
             Ok(())
         })
@@ -271,8 +273,18 @@ fn zero_distance_keeps_inherited_fidelity_and_unverified_geometry_stays_unverifi
             chord.point_at(q(1, 2)).unwrap().x() - source.point_at(q(1, 2)).x(),
             q(3, 8)
         );
-        assert!(Curve2::from(chord).parallel_fidelity().is_none());
-        assert!(Curve2::from(source).parallel_fidelity().is_none());
+        assert!(
+            Curve2::try_from(chord)
+                .unwrap()
+                .parallel_fidelity()
+                .is_none()
+        );
+        assert!(
+            Curve2::try_from(source)
+                .unwrap()
+                .parallel_fidelity()
+                .is_none()
+        );
         Ok(())
     })
     .unwrap();
@@ -502,7 +514,7 @@ fn exact_arc_edits_replay_their_actual_charts_and_native_spans() {
             Real::one(),
         )
         .unwrap();
-        let source = CurvePath2::try_new(vec![arc.into()])?;
+        let source = CurvePath2::try_new(vec![arc.try_into().unwrap()])?;
         let options = BezierParallelVerificationOptions::try_new(q(1, 20), 16)?;
         let output = source.approximate_parallel_blend2d_certified(q(1, 4), &options)?;
         let arc = output.path().curves()[0]
@@ -552,13 +564,15 @@ fn extracted_parallel_curves_keep_their_individual_source_and_metric() {
         let source = CurvePath2::try_new(vec![
             LineSeg2::try_new(Point2::from_values(-1, 0), Point2::from_values(0, 0))
                 .unwrap()
-                .into(),
+                .try_into()
+                .unwrap(),
             QuadraticBezier2::new(
                 Point2::from_values(0, 0),
                 Point2::from_values(1, 0),
                 Point2::from_values(1, 1),
             )
-            .into(),
+            .try_into()
+            .unwrap(),
         ])?;
         let options = BezierParallelVerificationOptions::try_new(q(1, 20), 16)?;
         let output = source.approximate_parallel_blend2d_certified(q(1, 10), &options)?;
@@ -702,7 +716,10 @@ fn native_fidelity_admission_counts_syntax_without_certifying_scalars() {
         points[3].clone(),
     );
     let rational = RationalBezier2::try_new(points.to_vec(), vec![Real::one(); 4]).unwrap();
-    for source in [Curve2::from(cubic), Curve2::from(rational)] {
+    for source in [
+        Curve2::try_from(cubic).unwrap(),
+        Curve2::try_from(rational).unwrap(),
+    ] {
         let path = CurvePath2::try_new(vec![source]).unwrap();
         let output = path
             .approximate_parallel_blend2d_certified(
@@ -746,7 +763,10 @@ fn native_fidelity_admission_counts_syntax_without_certifying_scalars() {
         false,
     )
     .unwrap();
-    for source in [Curve2::from(line), Curve2::from(arc)] {
+    for source in [
+        Curve2::try_from(line).unwrap(),
+        Curve2::try_from(arc).unwrap(),
+    ] {
         let path = CurvePath2::try_new(vec![source]).unwrap();
         let output = path
             .approximate_parallel_blend2d_certified(

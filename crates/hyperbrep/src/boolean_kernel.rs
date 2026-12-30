@@ -2987,14 +2987,14 @@ fn trim_face_pair_intersection(
     })();
     match native {
         Err(GeometryError::UnsupportedPcurveContour | GeometryError::UnrepresentableParameter) => {
-            let first_source = Curve2::from(LineSeg2::try_new(
+            let first_source = Curve2::try_from(LineSeg2::try_new(
                 project_to_plane(first_surface, &span_start)?,
                 project_to_plane(first_surface, &span_end)?,
-            )?);
-            let second_source = Curve2::from(LineSeg2::try_new(
+            )?)?;
+            let second_source = Curve2::try_from(LineSeg2::try_new(
                 project_to_plane(second_surface, &span_start)?,
                 project_to_plane(second_surface, &span_end)?,
-            )?);
+            )?)?;
             let (u, v) = first_surface.plane_directions().expect("planar line pair");
             let curve = Curve3::planar_image(
                 first_source.clone(),
@@ -3549,8 +3549,8 @@ fn concatenate_closed_contained_spline_trace(
         .iter()
         .map(|span| {
             span.elevated_to_degree(degree)
-                .map(Curve2::from)
                 .map_err(GeometryError::from)
+                .and_then(|span| Curve2::try_from(span).map_err(GeometryError::from))
         })
         .collect::<Result<Vec<_>, _>>()?;
     let boundaries = (0..=pcurves.len())
@@ -4474,10 +4474,10 @@ fn retained_ray_pcurve(
     let pcurve = ray.pcurve(operand);
     let start = pcurve.point_at(start);
     let end = pcurve.point_at(end);
-    Ok(Curve2::from(LineSeg2::try_new(
+    Ok(Curve2::try_from(LineSeg2::try_new(
         hypercurve::Point2::new(start.x, start.y),
         hypercurve::Point2::new(end.x, end.y),
-    )?))
+    )?)?)
 }
 
 /// Bound each generator using a finite face and clip its two charts
@@ -4639,7 +4639,7 @@ fn ray_face_trim_intervals(
         let start = point_on_parameter_line(&origin, &direction, &span_start);
         let end = point_on_parameter_line(&origin, &direction, &span_end);
         let source_line = LineSeg2::try_new(start, end)?;
-        let source = CurvePath2::try_new(geometry_vec([source_line.clone().into()])?)?;
+        let source = CurvePath2::try_new(geometry_vec([Curve2::try_from(source_line.clone())?])?)?;
         let result = source.trim_inside_region(&region);
         #[cfg(test)]
         let result = crate::error::refusals::Query::LineTrim.inject(result);
@@ -5050,10 +5050,10 @@ fn horizontal_fiber_meets_trim(
     {
         return Ok(Classification::Decided(false));
     }
-    let fiber = Curve2::from(LineSeg2::try_new(
+    let fiber = Curve2::try_from(LineSeg2::try_new(
         hypercurve::Point2::new(bounds.min_x().clone(), v.clone()),
         hypercurve::Point2::new(bounds.max_x().clone(), v.clone()),
-    )?);
+    )?)?;
     for curve in outer.curves() {
         let report =
             hypersolve::decided!(crate::error::classified(curve.intersect_curve(&fiber))?, Ok);
@@ -5381,7 +5381,7 @@ fn trim_segment_to_planar_face(
             // Generated or spline boundary edges: cut the line at its exact
             // contacts with each boundary curve. Cuts must be scalar line
             // parameters, since the trimmed pieces are native lines.
-            let line = Curve2::from(source.clone());
+            let line = Curve2::try_from(source.clone())?;
             for path in model.face_curve_paths(face)? {
                 for curve in path.curves() {
                     // A straight boundary edge cuts like a native contour
@@ -7147,14 +7147,14 @@ fn trim_conic_to_planar_face(
         let start = ellipse_arc_point(&data, &start_angle, None)?;
         let control = ellipse_arc_point(&data, &middle_angle, Some(&weight))?;
         let end = ellipse_arc_point(&data, &end_angle, None)?;
-        let planar = Curve2::from(RationalQuadraticBezier2::try_new(
+        let planar = Curve2::try_from(RationalQuadraticBezier2::try_new(
             project_to_plane(surface, &start)?,
             project_to_plane(surface, &control)?,
             project_to_plane(surface, &end)?,
             Real::one(),
             weight.clone(),
             Real::one(),
-        )?);
+        )?)?;
         let result = planar.trim_inside_region_with_parameters(&region);
         #[cfg(test)]
         let result = crate::error::refusals::Query::ConicTrim.inject(result);
@@ -7928,13 +7928,14 @@ mod tests {
         .unwrap();
         let alpha: hypercurve::CurveParameter2 = roots[0].clone().into();
         let uv = |y| {
-            Curve2::from(
+            Curve2::try_from(
                 LineSeg2::try_new(
                     hypercurve::Point2::from_values(0, y),
                     hypercurve::Point2::from_values(2, y),
                 )
                 .unwrap(),
             )
+            .unwrap()
             .point_at(&alpha)
             .unwrap()
         };
@@ -8067,7 +8068,7 @@ mod tests {
             [((1, 0), (-1, 0)), ((-1, 0), (1, 0))]
                 .into_iter()
                 .map(|(a, b)| {
-                    Curve2::from(
+                    Curve2::try_from(
                         hypercurve::CircularArc2::try_from_center(
                             uv(a.0, a.1),
                             uv(b.0, b.1),
@@ -8076,6 +8077,7 @@ mod tests {
                         )
                         .unwrap(),
                     )
+                    .unwrap()
                 })
                 .collect(),
         )
@@ -8371,13 +8373,14 @@ mod tests {
         let outer = CurvePath2::try_new(
             (0..points.len())
                 .map(|index| {
-                    Curve2::from(
+                    Curve2::try_from(
                         LineSeg2::try_new(
                             points[index].clone(),
                             points[(index + 1) % points.len()].clone(),
                         )
                         .unwrap(),
                     )
+                    .unwrap()
                 })
                 .collect(),
         )
@@ -8654,34 +8657,38 @@ mod tests {
         let three_quarters = (Real::from(3) / Real::from(4)).unwrap();
         let curve_start = hypercurve::Point2::new(Real::zero(), quarter);
         let curve_end = hypercurve::Point2::new(Real::one(), three_quarters);
-        let curved = Curve2::from(hypercurve::QuadraticBezier2::new(
+        let curved = Curve2::try_from(hypercurve::QuadraticBezier2::new(
             curve_start.clone(),
             hypercurve::Point2::new(half, Real::zero()),
             curve_end.clone(),
-        ));
+        ))
+        .unwrap();
         let outer = CurvePath2::try_new(vec![
             curved,
-            Curve2::from(
+            Curve2::try_from(
                 LineSeg2::try_new(
                     curve_end,
                     hypercurve::Point2::new(Real::one(), Real::from(2)),
                 )
                 .unwrap(),
-            ),
-            Curve2::from(
+            )
+            .unwrap(),
+            Curve2::try_from(
                 LineSeg2::try_new(
                     hypercurve::Point2::new(Real::one(), Real::from(2)),
                     hypercurve::Point2::new(Real::zero(), Real::from(2)),
                 )
                 .unwrap(),
-            ),
-            Curve2::from(
+            )
+            .unwrap(),
+            Curve2::try_from(
                 LineSeg2::try_new(
                     hypercurve::Point2::new(Real::zero(), Real::from(2)),
                     curve_start,
                 )
                 .unwrap(),
-            ),
+            )
+            .unwrap(),
         ])
         .unwrap();
         let (plane, plane_face) = crate::construction::planar_face(
@@ -8763,32 +8770,36 @@ mod tests {
         let curve_start = hypercurve::Point2::new(Real::zero(), quarter);
         let curve_end = hypercurve::Point2::new(Real::one(), three_quarters);
         let outer = CurvePath2::try_new(vec![
-            Curve2::from(hypercurve::QuadraticBezier2::new(
+            Curve2::try_from(hypercurve::QuadraticBezier2::new(
                 curve_start.clone(),
                 hypercurve::Point2::new(half, Real::zero()),
                 curve_end.clone(),
-            )),
-            Curve2::from(
+            ))
+            .unwrap(),
+            Curve2::try_from(
                 LineSeg2::try_new(
                     curve_end,
                     hypercurve::Point2::new(Real::one(), Real::from(2)),
                 )
                 .unwrap(),
-            ),
-            Curve2::from(
+            )
+            .unwrap(),
+            Curve2::try_from(
                 LineSeg2::try_new(
                     hypercurve::Point2::new(Real::one(), Real::from(2)),
                     hypercurve::Point2::new(Real::zero(), Real::from(2)),
                 )
                 .unwrap(),
-            ),
-            Curve2::from(
+            )
+            .unwrap(),
+            Curve2::try_from(
                 LineSeg2::try_new(
                     hypercurve::Point2::new(Real::zero(), Real::from(2)),
                     curve_start,
                 )
                 .unwrap(),
-            ),
+            )
+            .unwrap(),
         ])
         .unwrap();
         let (plane, plane_face) = crate::construction::planar_face(
@@ -8817,10 +8828,11 @@ mod tests {
             forged_controls[2].x() + (Real::one() / Real::from(100)).unwrap(),
             forged_controls[2].y().clone(),
         );
-        let forged = Curve2::from(
+        let forged = Curve2::try_from(
             RationalBezier2::try_new(forged_controls, inverse.weights().cloned().collect())
                 .unwrap(),
-        );
+        )
+        .unwrap();
         let forged_trace = SurfaceIntersectionCurve::from_exact_pcurves(
             traces[0].curve().clone(),
             forged.clone(),
@@ -8899,10 +8911,11 @@ mod tests {
             forged_controls[2].x() + (Real::one() / Real::from(100)).unwrap(),
             forged_controls[2].y().clone(),
         );
-        let forged = Curve2::from(
+        let forged = Curve2::try_from(
             RationalBezier2::try_new(forged_controls, native_inverse.weights().cloned().collect())
                 .unwrap(),
-        );
+        )
+        .unwrap();
         let forged_trace = SurfaceIntersectionCurve::from_exact_pcurves(
             nurbs_traces[0].curve().clone(),
             forged.clone(),
@@ -9001,27 +9014,30 @@ mod tests {
         .unwrap();
         let outer = CurvePath2::try_new(vec![
             curved,
-            Curve2::from(
+            Curve2::try_from(
                 LineSeg2::try_new(
                     curve_end,
                     hypercurve::Point2::new(Real::one(), Real::from(2)),
                 )
                 .unwrap(),
-            ),
-            Curve2::from(
+            )
+            .unwrap(),
+            Curve2::try_from(
                 LineSeg2::try_new(
                     hypercurve::Point2::new(Real::one(), Real::from(2)),
                     hypercurve::Point2::new(Real::zero(), Real::from(2)),
                 )
                 .unwrap(),
-            ),
-            Curve2::from(
+            )
+            .unwrap(),
+            Curve2::try_from(
                 LineSeg2::try_new(
                     hypercurve::Point2::new(Real::zero(), Real::from(2)),
                     curve_start,
                 )
                 .unwrap(),
-            ),
+            )
+            .unwrap(),
         ])
         .unwrap();
         let (plane, plane_face) = crate::construction::planar_face(
@@ -9075,7 +9091,7 @@ mod tests {
         let right = hypercurve::Point2::new(&half + &radius, half.clone());
         let left = hypercurve::Point2::new(&half - &radius, half.clone());
         let outer = CurvePath2::try_new(vec![
-            Curve2::from(
+            Curve2::try_from(
                 hypercurve::CircularArc2::try_from_center(
                     right.clone(),
                     left.clone(),
@@ -9083,10 +9099,12 @@ mod tests {
                     false,
                 )
                 .unwrap(),
-            ),
-            Curve2::from(
+            )
+            .unwrap(),
+            Curve2::try_from(
                 hypercurve::CircularArc2::try_from_center(left, right, center, false).unwrap(),
-            ),
+            )
+            .unwrap(),
         ])
         .unwrap();
         let (plane, plane_face) = crate::construction::planar_face(
@@ -9150,11 +9168,12 @@ mod tests {
         let two_thirds = (Real::from(2) / Real::from(3)).unwrap();
         let start = hypercurve::Point2::new(quarter.clone(), half.clone());
         let end = hypercurve::Point2::new(three_quarters.clone(), half.clone());
-        let upper = Curve2::from(hypercurve::QuadraticBezier2::new(
+        let upper = Curve2::try_from(hypercurve::QuadraticBezier2::new(
             start.clone(),
             hypercurve::Point2::new(half.clone(), three_quarters),
             end.clone(),
-        ));
+        ))
+        .unwrap();
         let lower = Curve2::try_nurbs(
             3,
             vec![
@@ -9248,13 +9267,14 @@ mod tests {
         let outer = CurvePath2::try_new(
             (0..points.len())
                 .map(|index| {
-                    Curve2::from(
+                    Curve2::try_from(
                         LineSeg2::try_new(
                             points[index].clone(),
                             points[(index + 1) % points.len()].clone(),
                         )
                         .unwrap(),
                     )
+                    .unwrap()
                 })
                 .collect(),
         )
@@ -9357,13 +9377,14 @@ mod tests {
         let outer = CurvePath2::try_new(
             (0..points.len())
                 .map(|index| {
-                    Curve2::from(
+                    Curve2::try_from(
                         LineSeg2::try_new(
                             points[index].clone(),
                             points[(index + 1) % points.len()].clone(),
                         )
                         .unwrap(),
                     )
+                    .unwrap()
                 })
                 .collect(),
         )
@@ -9448,13 +9469,14 @@ mod tests {
         let outer = CurvePath2::try_new(
             (0..points.len())
                 .map(|index| {
-                    Curve2::from(
+                    Curve2::try_from(
                         LineSeg2::try_new(
                             points[index].clone(),
                             points[(index + 1) % points.len()].clone(),
                         )
                         .unwrap(),
                     )
+                    .unwrap()
                 })
                 .collect(),
         )
@@ -13399,7 +13421,10 @@ mod tests {
     fn transverse_nurbs_revolution_slab_retains_exact_spline_profile() {
         let cp = |x, y| hypercurve::Point2::new(Real::from(x), Real::from(y));
         let profile = hypercurve::CurvePath2::try_new(vec![
-            hypercurve::Curve2::from(hypercurve::LineSeg2::try_new(cp(2, 0), cp(4, 0)).unwrap()),
+            hypercurve::Curve2::try_from(
+                hypercurve::LineSeg2::try_new(cp(2, 0), cp(4, 0)).unwrap(),
+            )
+            .unwrap(),
             hypercurve::Curve2::try_nurbs(
                 2,
                 vec![cp(4, 0), cp(5, 1), cp(4, 2)],
@@ -13414,8 +13439,14 @@ mod tests {
                 ],
             )
             .unwrap(),
-            hypercurve::Curve2::from(hypercurve::LineSeg2::try_new(cp(4, 2), cp(2, 2)).unwrap()),
-            hypercurve::Curve2::from(hypercurve::LineSeg2::try_new(cp(2, 2), cp(2, 0)).unwrap()),
+            hypercurve::Curve2::try_from(
+                hypercurve::LineSeg2::try_new(cp(4, 2), cp(2, 2)).unwrap(),
+            )
+            .unwrap(),
+            hypercurve::Curve2::try_from(
+                hypercurve::LineSeg2::try_new(cp(2, 2), cp(2, 0)).unwrap(),
+            )
+            .unwrap(),
         ])
         .unwrap();
         let (revolution, revolution_solid) = crate::construction::revolve_path(&profile).unwrap();
@@ -13517,7 +13548,10 @@ mod tests {
     fn transverse_multi_span_nurbs_revolution_deduplicates_exact_knot_seam() {
         let cp = |x, y| hypercurve::Point2::new(Real::from(x), Real::from(y));
         let profile = hypercurve::CurvePath2::try_new(vec![
-            hypercurve::Curve2::from(hypercurve::LineSeg2::try_new(cp(2, 0), cp(4, 0)).unwrap()),
+            hypercurve::Curve2::try_from(
+                hypercurve::LineSeg2::try_new(cp(2, 0), cp(4, 0)).unwrap(),
+            )
+            .unwrap(),
             hypercurve::Curve2::try_nurbs(
                 1,
                 vec![cp(4, 0), cp(5, 1), cp(4, 2)],
@@ -13531,8 +13565,14 @@ mod tests {
                 ],
             )
             .unwrap(),
-            hypercurve::Curve2::from(hypercurve::LineSeg2::try_new(cp(4, 2), cp(2, 2)).unwrap()),
-            hypercurve::Curve2::from(hypercurve::LineSeg2::try_new(cp(2, 2), cp(2, 0)).unwrap()),
+            hypercurve::Curve2::try_from(
+                hypercurve::LineSeg2::try_new(cp(4, 2), cp(2, 2)).unwrap(),
+            )
+            .unwrap(),
+            hypercurve::Curve2::try_from(
+                hypercurve::LineSeg2::try_new(cp(2, 2), cp(2, 0)).unwrap(),
+            )
+            .unwrap(),
         ])
         .unwrap();
         let (revolution, revolution_solid) = crate::construction::revolve_path(&profile).unwrap();
@@ -16887,16 +16927,22 @@ mod tests {
             );
             let (pcurve_id, pcurve) = model.pcurves().nth(1).unwrap();
             let line = pcurve.line_segment().unwrap();
-            let shifted = crate::Pcurve::new(hypercurve::Curve2::from(
-                hypercurve::LineSeg2::try_new(
-                    hypercurve::Point2::new(
-                        line.start().x() + Real::tau(),
-                        line.start().y().clone(),
-                    ),
-                    hypercurve::Point2::new(line.end().x() + Real::tau(), line.end().y().clone()),
+            let shifted = crate::Pcurve::new(
+                hypercurve::Curve2::try_from(
+                    hypercurve::LineSeg2::try_new(
+                        hypercurve::Point2::new(
+                            line.start().x() + Real::tau(),
+                            line.start().y().clone(),
+                        ),
+                        hypercurve::Point2::new(
+                            line.end().x() + Real::tau(),
+                            line.end().y().clone(),
+                        ),
+                    )
+                    .unwrap(),
                 )
                 .unwrap(),
-            ));
+            );
             let mut edit = model.edit();
             edit.replace_pcurve(pcurve_id, shifted).unwrap();
             let crate::EditError::Validation(report) = edit.commit().unwrap_err() else {

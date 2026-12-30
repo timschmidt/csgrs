@@ -1260,8 +1260,20 @@ impl Pair<'_> {
                 return Ok(false);
             }
         }
-        let first_curve = Curve2::from(first.clone());
-        let second_curve = Curve2::from(second.clone());
+        let first_curve = Curve2::try_from(first.clone()).map_err(|cause| {
+            ExactCurveError::invalid(
+                CurveOperation2::Intersection,
+                self.first.support.family(),
+                cause,
+            )
+        })?;
+        let second_curve = Curve2::try_from(second.clone()).map_err(|cause| {
+            ExactCurveError::invalid(
+                CurveOperation2::Intersection,
+                self.second.support.family(),
+                cause,
+            )
+        })?;
         let Some(native) = native_arc_intersection(&first_curve, &second_curve, self.policy, None)?
         else {
             return Ok(false);
@@ -1527,7 +1539,14 @@ impl Pair<'_> {
                 )? {
                     continue;
                 }
-                let point = Curve2::from(first.clone())
+                let point = Curve2::try_from(first.clone())
+                    .map_err(|cause| {
+                        ExactCurveError::invalid(
+                            CurveOperation2::Intersection,
+                            self.first.support.family(),
+                            cause,
+                        )
+                    })?
                     .point_at_with_policy(&first_parameter, self.policy)?
                     .into_value();
                 self.append_contact(
@@ -2357,11 +2376,11 @@ fn prepared_lineage_refuses_work_before_retaining_a_map() {
     let a = crate::test_support::weighted_cubic();
     let b = a.reversed().unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let first = spans(&Curve2::from(a.clone()), &policy)
+        let first = spans(&Curve2::try_from(a.clone()).unwrap(), &policy)
             .unwrap()
             .pop()
             .unwrap();
-        let second = spans(&Curve2::from(b.clone()), &policy)
+        let second = spans(&Curve2::try_from(b.clone()).unwrap(), &policy)
             .unwrap()
             .pop()
             .unwrap();
@@ -2406,7 +2425,7 @@ fn prepared_lineage_refuses_work_before_retaining_a_map() {
 #[test]
 fn prepared_pair_refuses_resource_blockers_before_publication() {
     let policy = CurveContext::STRICT;
-    let curve = Curve2::from(crate::test_support::weighted_cubic());
+    let curve = Curve2::try_from(crate::test_support::weighted_cubic()).unwrap();
     let span = spans(&curve, &policy).unwrap().pop().unwrap();
     let pair = Pair {
         first: &span,
@@ -3426,8 +3445,13 @@ mod circle_dispatch_tests {
                 let p = |x: i32, y: i32| Point2::from_values(a * x + b * y + 2, c * x + d * y - 3);
                 let scale = Real::from(a * a + c * c).sqrt().unwrap();
                 let path = crate::CurvePath2::try_new(vec![
-                    LineSeg2::try_new(p(-4, 0), p(0, 0)).unwrap().into(),
-                    QuadraticBezier2::new(p(0, 0), p(0, 1), p(1, 2)).into(),
+                    LineSeg2::try_new(p(-4, 0), p(0, 0))
+                        .unwrap()
+                        .try_into()
+                        .unwrap(),
+                    QuadraticBezier2::new(p(0, 0), p(0, 1), p(1, 2))
+                        .try_into()
+                        .unwrap(),
                 ])
                 .unwrap();
                 let path = {
@@ -3528,7 +3552,7 @@ mod circle_dispatch_tests {
             let nonlinear_point = Point2::new(-root.clone().sqrt().unwrap(), root);
             for (other, point, tangent) in [
                 (
-                    Curve2::from(LineSeg2::try_new(p(-2, 0), p(2, 0)).unwrap()),
+                    Curve2::try_from(LineSeg2::try_new(p(-2, 0), p(2, 0)).unwrap()).unwrap(),
                     p(-1, 0),
                     false,
                 ),
@@ -3576,12 +3600,12 @@ mod circle_dispatch_tests {
                     false,
                 ),
                 (
-                    Curve2::from(QuadraticBezier2::new(p(-2, 0), p(0, 2), p(2, 0))),
+                    Curve2::try_from(QuadraticBezier2::new(p(-2, 0), p(0, 2), p(2, 0))).unwrap(),
                     p(0, 1),
                     true,
                 ),
                 (
-                    Curve2::from(QuadraticBezier2::new(p(-2, 4), p(0, -4), p(2, 4))),
+                    Curve2::try_from(QuadraticBezier2::new(p(-2, 4), p(0, -4), p(2, 4))).unwrap(),
                     nonlinear_point,
                     false,
                 ),
@@ -3623,7 +3647,8 @@ mod circle_dispatch_tests {
             )
             .unwrap(),
         )
-        .into()
+        .try_into()
+        .unwrap()
     }
 
     /// Clip major and minor quadratic circle charts and their degree-five elevations
@@ -3920,7 +3945,7 @@ mod circle_dispatch_tests {
             let overlap = query(&circle, &rational_semicircle(&policy), &policy);
             assert_eq!(overlap.overlaps().len(), 1);
             assert!(overlap.contacts().is_empty());
-            let line = Curve2::from(LineSeg2::try_new(p(-2, 0), p(0, 0)).unwrap());
+            let line = Curve2::try_from(LineSeg2::try_new(p(-2, 0), p(0, 0)).unwrap()).unwrap();
             let contact = query(&circle, &line, &policy);
             assert_eq!(contact.contacts().len(), 1);
             same(contact.contacts()[0].point(), &p(-1, 0).into(), &policy);
@@ -3969,7 +3994,7 @@ mod circle_dispatch_tests {
     fn selected_circle_split_results_reenter_intersections() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             let source = circle(0, 2, &policy);
-            let line = Curve2::from(LineSeg2::try_new(p(-2, 0), p(0, 0)).unwrap());
+            let line = Curve2::try_from(LineSeg2::try_new(p(-2, 0), p(0, 0)).unwrap()).unwrap();
             let topology = source
                 .intersection_topology_with_policy(&line, &policy)
                 .unwrap();
@@ -4101,7 +4126,7 @@ mod analytic_dispatch_tests {
                         Point2::new(Real::one(), expected.y().clone()),
                     );
                     for second in [
-                        Curve2::from(horizontal.clone()),
+                        Curve2::try_from(horizontal.clone()).unwrap(),
                         curve(horizontal.parallel_left(Real::zero()).unwrap(), &policy),
                     ] {
                         for a in [false, true] {
@@ -4171,7 +4196,8 @@ mod analytic_dispatch_tests {
                 [(-1).into(), 1.into()],
                 &policy,
             );
-            let rational_vertical = Curve2::from(LineSeg2::try_new(p(2, -1), p(2, 1)).unwrap());
+            let rational_vertical =
+                Curve2::try_from(LineSeg2::try_new(p(2, -1), p(2, 1)).unwrap()).unwrap();
             let exterior_vertical = finite_rational(
                 RationalBezier2::try_new(vec![p(2, 0), p(2, 1)], vec![Real::one(); 2]).unwrap(),
                 [(-1).into(), 1.into()],
@@ -4184,14 +4210,16 @@ mod analytic_dispatch_tests {
                 true,
                 &policy,
             );
-            let tangent = Curve2::from(
+            let tangent = Curve2::try_from(
                 LineSeg2::try_new(
                     Point2::new(1.into(), q(-1, 4)),
                     Point2::new(3.into(), q(-1, 4)),
                 )
                 .unwrap(),
-            );
-            let disjoint = Curve2::from(LineSeg2::try_new(p(1, -1), p(3, -1)).unwrap());
+            )
+            .unwrap();
+            let disjoint =
+                Curve2::try_from(LineSeg2::try_new(p(1, -1), p(3, -1)).unwrap()).unwrap();
             for (other, count, transverse) in [
                 (&vertical, 1, true),
                 (&rational_vertical, 1, true),
@@ -4388,13 +4416,14 @@ mod analytic_dispatch_tests {
                     .unwrap(),
                 &policy,
             );
-            let line = Curve2::from(
+            let line = Curve2::try_from(
                 LineSeg2::try_new(
                     Point2::new((-1).into(), q(3, 2)),
                     Point2::new(3.into(), q(3, 2)),
                 )
                 .unwrap(),
-            );
+            )
+            .unwrap();
             let chord =
                 Curve2::from_retained_fragment(BezierSplitFragment2::AlgebraicChord(exact(
                     crate::BezierAlgebraicChord2::try_new(first.end(), first.start(), &policy)
@@ -4520,7 +4549,7 @@ mod analytic_dispatch_tests {
                     .unwrap(),
                 &policy,
             );
-            let rational = Curve2::from(LineSeg2::try_new(p(0, 1), p(2, 1)).unwrap());
+            let rational = Curve2::try_from(LineSeg2::try_new(p(0, 1), p(2, 1)).unwrap()).unwrap();
             let chord =
                 Curve2::from_retained_fragment(BezierSplitFragment2::AlgebraicChord(exact(
                     crate::BezierAlgebraicChord2::try_new(p(2, 1).into(), p(0, 1).into(), &policy)
@@ -4554,7 +4583,8 @@ mod analytic_dispatch_tests {
                     .unwrap(),
                 &policy,
             );
-            let constant = Curve2::from(QuadraticBezier2::new(p(1, 1), p(1, 1), p(1, 1)));
+            let constant =
+                Curve2::try_from(QuadraticBezier2::new(p(1, 1), p(1, 1), p(1, 1))).unwrap();
             let constant = trim(&constant, q(1, 4), q(3, 4), &policy);
             for swapped in [false, true] {
                 let (a, b) = if swapped {
@@ -4920,7 +4950,7 @@ mod analytic_dispatch_tests {
                 );
                 let path = CurvePath2::try_new(vec![
                     curve.clone(),
-                    Curve2::from(LineSeg2::try_new(p(1, 1), p(4, 16)).unwrap()),
+                    Curve2::try_from(LineSeg2::try_new(p(1, 1), p(4, 16)).unwrap()).unwrap(),
                 ])
                 .unwrap();
                 let region = certified(
@@ -5062,7 +5092,7 @@ mod analytic_dispatch_tests {
                 if retained_line {
                     retained_chord(a, b, &policy)
                 } else {
-                    Curve2::from(LineSeg2::try_new(a, b).unwrap())
+                    Curve2::try_from(LineSeg2::try_new(a, b).unwrap()).unwrap()
                 }
             };
             let parabola = RationalBezier2::try_from_subcurve(&BezierSubcurve2::Quadratic(
@@ -5283,7 +5313,7 @@ mod analytic_dispatch_tests {
                     assert_eq!(query(a, b, &policy).parameter_components().len(), 1);
                 }
             }
-            let undefined = Curve2::from(rootful_point);
+            let undefined = Curve2::try_from(rootful_point).unwrap();
             assert!(
                 !certified(
                     chord
@@ -5447,7 +5477,8 @@ mod analytic_dispatch_tests {
                     .unwrap();
             let squared = finite_rational(squared, [(-2).into(), 2.into()], true, &policy);
             for (start, end, contacts, overlaps) in [(1, 4, 0, 2), (0, 1, 0, 2), (-1, 0, 1, 0)] {
-                let line = Curve2::from(LineSeg2::new_unchecked(p(start, 0), p(end, 0)));
+                let line =
+                    Curve2::try_from(LineSeg2::new_unchecked(p(start, 0), p(end, 0))).unwrap();
                 for (a, b) in [(&squared, &line), (&line, &squared)] {
                     let result = query(a, b, &policy);
                     assert_eq!(result.contacts().len(), contacts);
@@ -5488,7 +5519,7 @@ mod analytic_dispatch_tests {
                 )
                 .unwrap(),
             );
-            let line = Curve2::from(LineSeg2::new_unchecked(p(-4, 0), p(-1, 0)));
+            let line = Curve2::try_from(LineSeg2::new_unchecked(p(-4, 0), p(-1, 0))).unwrap();
             let finite = finite_rational(source.clone(), [3.into(), 4.into()], true, &policy);
             assert_eq!(query(&line, &finite, &policy).overlaps().len(), 1);
             let pole = finite_rational(source, [1.into(), 3.into()], false, &policy);
@@ -5505,7 +5536,7 @@ mod analytic_dispatch_tests {
                 )
                 .unwrap(),
             );
-            let line = Curve2::from(LineSeg2::new_unchecked(p(0, 0), p(2, 0)));
+            let line = Curve2::try_from(LineSeg2::new_unchecked(p(0, 0), p(2, 0))).unwrap();
             for bounds in [
                 [Real::zero(), q(1, 4)],
                 [q(3, 4), Real::one()],
@@ -5593,7 +5624,7 @@ mod analytic_dispatch_tests {
             assert!(start.as_bezier_parameter().is_none());
             let parallel = certified(parallel.subcurve_with_policy(start, end, &policy).unwrap());
             for other in [
-                Curve2::from(rational.clone()),
+                Curve2::try_from(rational.clone()).unwrap(),
                 curve(rational.parallel_left(Real::zero()).unwrap(), &policy),
             ] {
                 let other = certified(
@@ -5776,7 +5807,7 @@ mod analytic_dispatch_tests {
                 .unwrap();
             let constant = QuadraticBezier2::new(p(1, 1), p(1, 1), p(1, 1));
             for point in [
-                Curve2::from(constant.clone()),
+                Curve2::try_from(constant.clone()).unwrap(),
                 curve(constant.parallel_left(Real::zero()).unwrap(), &policy),
             ] {
                 for (a, b) in [(&chord, &point), (&point, &chord)] {
@@ -5787,7 +5818,7 @@ mod analytic_dispatch_tests {
                     assert_eq!(topology.result().parameter_components().len(), 1);
                 }
             }
-            let rootful = Curve2::from(exact(
+            let rootful = Curve2::try_from(exact(
                 RationalBezier2::from_homogeneous_controls_with_policy(
                     [-1, 0, 1]
                         .into_iter()
@@ -5802,14 +5833,15 @@ mod analytic_dispatch_tests {
                     &policy,
                 )
                 .unwrap(),
-            ));
+            ))
+            .unwrap();
             let line = curve(
                 QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 0))
                     .parallel_left(Real::one())
                     .unwrap(),
                 &policy,
             );
-            let quadratic = Curve2::from(
+            let quadratic = Curve2::try_from(
                 crate::RationalQuadraticBezier2::try_new(
                     p(1, 1),
                     p(1, 1),
@@ -5819,7 +5851,8 @@ mod analytic_dispatch_tests {
                     Real::one(),
                 )
                 .unwrap(),
-            );
+            )
+            .unwrap();
             for rootful in [rootful, quadratic] {
                 let result =
                     certified(line.intersect_curve_with_policy(&rootful, &policy).unwrap());

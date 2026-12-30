@@ -119,9 +119,10 @@ pub(crate) fn stroke_polygon(
     let native = crate::operations::evaluate(op, None, || {
         let point = |p: &[crate::Scalar; 2]| Point2::new(p[0].clone(), p[1].clone());
         let line = LineSeg2::try_new(point(start), point(end))
+            .and_then(hypercurve::Curve2::try_from)
             .map_err(|e| crate::operations::failure(op, None, e))?;
-        let path = CurvePath2::try_new(vec![line.into()])
-            .map_err(|e| crate::operations::failure(op, None, e))?;
+        let path =
+            CurvePath2::try_new(vec![line]).map_err(|e| crate::operations::failure(op, None, e))?;
         CurveRegion2::stroke_path(
             &path,
             crate::scalar::half(width),

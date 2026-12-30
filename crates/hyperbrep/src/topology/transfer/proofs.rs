@@ -307,10 +307,11 @@ fn transfer_proof_graph_holes() {
     let disk = CurvePath2::try_new(
         [(a.clone(), b.clone()), (b, a)]
             .map(|(a, b)| {
-                Curve2::from(
+                Curve2::try_from(
                     CircularArc2::try_from_center(a, b, CurvePoint2::from_values(0, 0), true)
                         .unwrap(),
                 )
+                .unwrap()
             })
             .to_vec(),
     )

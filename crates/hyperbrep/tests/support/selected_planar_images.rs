@@ -16,7 +16,8 @@ pub fn parallel_fidelity_survives_spatial_restriction_and_native_replay() {
             Uv::from_values(1, 0),
             Uv::from_values(1, 1),
         )
-        .into(),
+        .try_into()
+        .unwrap(),
     ])
     .unwrap();
     let options = hypercurve::BezierParallelVerificationOptions::try_new(q(1, 20), 16).unwrap();
@@ -174,7 +175,8 @@ fn polynomial() -> Curve2 {
         Uv::new(q(2, 3), 0.into()),
         Uv::from_values(1, 1),
     )
-    .into()
+    .try_into()
+    .unwrap()
 }
 
 /// Take the unit left parallel of (4t,4t(1−t)) over the directed range from a to b.
@@ -649,7 +651,8 @@ pub fn selected_planar_poles_remain_typed_failures() {
         vec![(-1).into(), (-1).into(), (-1).into(), 1.into()],
     )
     .unwrap()
-    .into();
+    .try_into()
+    .unwrap();
     // W(t)=2t^3-1 is zero at the selected root, while both ends are finite.
     let curve = frame(source);
     let mut builder = ModelBuilder::new();

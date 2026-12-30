@@ -26,7 +26,7 @@ fn rational_line_derivatives_exceed_machine_binomial_orders() {
             .derivatives_at(&parameter, 128)
             .expect("a degree-one denominator has derivatives of every order");
         assert_eq!(derivatives.len(), 128);
-        let unified = Curve2::from(curve.clone());
+        let unified = Curve2::try_from(curve.clone()).unwrap();
         assert_eq!(
             crate::support::under(&PredicatePolicy::STRICT, || unified
                 .derivatives_at(&parameter.clone().into(), 128))

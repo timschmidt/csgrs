@@ -198,7 +198,7 @@ impl ArenaModelBuilder {
                                         curve
                                     });
                                 }
-                                Ok(Curve2::from(
+                                Ok(Curve2::try_from(
                                     LineSeg2::try_new(
                                         project_point_to_plane_frame(
                                             self.vertex_ref(start)?.represented_point()?,
@@ -214,7 +214,8 @@ impl ArenaModelBuilder {
                                         )?,
                                     )
                                     .map_err(GeometryError::from)?,
-                                ))
+                                )
+                                .map_err(crate::GeometryError::from)?)
                             } else {
                                 Ok(self.pcurve_ref(edge_use.pcurve)?.curve().clone())
                             }

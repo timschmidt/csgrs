@@ -1765,18 +1765,20 @@ fn pcurve(raw: RawPcurve, graph: &SelectionGraph) -> Result<Curve2, PersistenceE
         .map_err(GeometryError::from)?),
         RawPcurve::QuadraticBezier(points) => {
             let [a, b, c] = points.map(curve_point2);
-            Ok(Curve2::from(hypercurve::QuadraticBezier2::new(a, b, c)))
+            Ok(Curve2::try_from(hypercurve::QuadraticBezier2::new(a, b, c))
+                .map_err(crate::GeometryError::from)?)
         }
         RawPcurve::CubicBezier(points) => {
             let [a, b, c, d] = points.map(curve_point2);
-            Ok(Curve2::from(hypercurve::CubicBezier2::new(a, b, c, d)))
+            Ok(Curve2::try_from(hypercurve::CubicBezier2::new(a, b, c, d))
+                .map_err(crate::GeometryError::from)?)
         }
         RawPcurve::AnalyticParallel(raw) => raw.into_curve(graph),
         RawPcurve::Line { start, end } => {
             let line = LineSeg2::try_new(curve_point2(start), curve_point2(end))
                 .map_err(GeometryError::from)
                 .map_err(BuildError::from)?;
-            Ok(Curve2::from(line))
+            Ok(Curve2::try_from(line).map_err(crate::GeometryError::from)?)
         }
         RawPcurve::CircularArc {
             start,
@@ -1792,11 +1794,14 @@ fn pcurve(raw: RawPcurve, graph: &SelectionGraph) -> Result<Curve2, PersistenceE
             )
             .map_err(GeometryError::from)
             .map_err(BuildError::from)?;
-            Ok(Curve2::from(arc))
+            Ok(Curve2::try_from(arc).map_err(crate::GeometryError::from)?)
         }
         RawPcurve::RationalBezier {
             homogeneous_controls,
-        } => Ok(Curve2::from(decode_rational_source(homogeneous_controls)?)),
+        } => Ok(
+            Curve2::try_from(decode_rational_source(homogeneous_controls)?)
+                .map_err(crate::GeometryError::from)?,
+        ),
         RawPcurve::RationalQuadraticBezier {
             control_points,
             weights,
@@ -1813,7 +1818,7 @@ fn pcurve(raw: RawPcurve, graph: &SelectionGraph) -> Result<Curve2, PersistenceE
             )
             .map_err(GeometryError::from)
             .map_err(BuildError::from)?;
-            Ok(Curve2::from(curve))
+            Ok(Curve2::try_from(curve).map_err(crate::GeometryError::from)?)
         }
         RawPcurve::Nurbs {
             degree,
@@ -1835,7 +1840,7 @@ fn pcurve(raw: RawPcurve, graph: &SelectionGraph) -> Result<Curve2, PersistenceE
             )
             .map_err(GeometryError::from)
             .map_err(BuildError::from)?;
-            Ok(Curve2::from(curve))
+            Ok(Curve2::try_from(curve).map_err(crate::GeometryError::from)?)
         }
         RawPcurve::SourceRange {
             source,

@@ -211,7 +211,8 @@ fn polynomial_line_image_owners() {
         .parameter()
         .unwrap();
     assert!(u.affine_form_source().is_some());
-    let line = crate::Curve2::from(crate::LineSeg2::try_new(point(1, 1), point(3, 1)).unwrap());
+    let line = crate::Curve2::try_from(crate::LineSeg2::try_new(point(1, 1), point(3, 1)).unwrap())
+        .unwrap();
     let evaluate = || line.point_at(&u);
     for error in [
         owner::<PointMap, _>(0, None, evaluate),

@@ -7574,8 +7574,12 @@ mod tests {
                 let diagonal = mixed_weight_diagonal();
                 let edge = LineSeg2::try_new(pt!(-2, 0), pt!(0, 0)).unwrap();
                 let cut = LineSeg2::try_new(pt!(-1, -1), pt!(-1, 1)).unwrap();
-                let path = CurvePath2::try_new(vec![edge.into(), diagonal.clone().into()]).unwrap();
-                let cutter = CurvePath2::try_new(vec![cut.into()]).unwrap();
+                let path = CurvePath2::try_new(vec![
+                    edge.try_into().unwrap(),
+                    diagonal.clone().try_into().unwrap(),
+                ])
+                .unwrap();
+                let cutter = CurvePath2::try_new(vec![cut.try_into().unwrap()]).unwrap();
                 let (a, b) = if swap {
                     (&cutter, &path)
                 } else {
@@ -7644,7 +7648,7 @@ mod tests {
     fn public_axes_preserve_storage_refusal() {
         for fragment in [false, true] {
             let source = mixed_weight_diagonal();
-            let curve = crate::Curve2::from(source.clone());
+            let curve = crate::Curve2::try_from(source.clone()).unwrap();
             let span = fragment.then(|| &curve.native_bezier_fragments().unwrap()[0]);
             let query = || match span {
                 Some(span) => span.has_certified_injective_axis(),
@@ -8884,8 +8888,8 @@ mod tests {
             assert!(warm.result.is_ok());
 
             let prepared = crate::curve_intersection::CurveIntersectionContext::try_new(
-                &curve(false).into(),
-                &curve(true).into(),
+                &curve(false).try_into().unwrap(),
+                &curve(true).try_into().unwrap(),
                 &policy,
             )
             .unwrap();
@@ -10311,7 +10315,7 @@ mod tests {
                         branch
                     };
                     if query_native_span {
-                        let curve = crate::Curve2::from(branch.clone());
+                        let curve = crate::Curve2::try_from(branch.clone()).unwrap();
                         let spans = curve.native_bezier_fragments_with_policy(&policy).unwrap();
                         assert!(
                             spans.value[0]

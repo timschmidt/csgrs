@@ -27,7 +27,7 @@ fn cone_arc_excludes_other_points_on_its_circle() {
         let curve = RationalBezier2::try_from(span.curve()).unwrap();
         assert!(!curve.contains_point(&query).unwrap());
     }
-    let curve = crate::Curve2::from(arc);
+    let curve = crate::Curve2::try_from(arc).unwrap();
     let crate::CurvePointLocations2::Locations(locations) =
         curve.point_locations(&query.into()).unwrap()
     else {
@@ -246,7 +246,8 @@ fn native_arc_reconstruction_preserves_circle_tangent_contacts() {
         for span in arc.rational_bezier_decomposition().unwrap().spans() {
             assert_eq!(span.curve().retained_circular_conic(), Some(&circle));
         }
-        let selected = crate::Curve2::from(arc.clone())
+        let selected = crate::Curve2::try_from(arc.clone())
+            .unwrap()
             .subcurve(q(1, 4).into(), q(3, 4).into())
             .unwrap();
         let Some(crate::CurveGeometry2::CircularArc(selected)) = selected.geometry() else {
@@ -360,7 +361,8 @@ fn similarity_transports_circle_tangent_relations_and_invalidates_affine_metric(
             .transform_similarity_with_retained_provenance(&transform)
             .unwrap();
         let rational_image = rational.transform_similarity(&transform).unwrap();
-        let mapped = crate::Curve2::from(conic.clone())
+        let mapped = crate::Curve2::try_from(conic.clone())
+            .unwrap()
             .transform_similarity(&transform)
             .unwrap();
         let Some(crate::CurveGeometry2::RationalQuadraticBezier(mapped)) = mapped.geometry() else {
@@ -482,7 +484,7 @@ fn circle_incidence_preserves_subranges_reversal_elevation_and_certainty() {
                             }
                         }
                         let point = oracle_point(&center, &q(1, 2));
-                        let public = crate::Curve2::from(curve);
+                        let public = crate::Curve2::try_from(curve).unwrap();
                         for policy in [
                             CurveContext::STRICT,
                             CurveContext::APPROXIMATE_512,
@@ -839,7 +841,7 @@ fn injective_axis_endpoint_storage_refusal_is_retryable() {
 #[test]
 fn circle_image_storage() {
     let source = circle_source(&pt!(0, 0), 1);
-    let curve = crate::Curve2::from(source);
+    let curve = crate::Curve2::try_from(source).unwrap();
     let [a, b, c, d, x, y] = [2, 0, 0, -2, -1, 2].map(Real::from);
     let transform = crate::Similarity2::try_from_real_affine(a, b, c, d, x, y).unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {

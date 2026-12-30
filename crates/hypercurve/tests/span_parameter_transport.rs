@@ -30,7 +30,7 @@ fn overlap_parameters_use_the_original_nonunit_nurbs_chart() {
                 let authored = curve.parameter_from_span(index, parameter).unwrap();
                 let point = curve.point_at(&authored).unwrap();
                 let span = &curve.native_bezier_fragments().unwrap()[index];
-                let span_curve = Curve2::from(span.curve());
+                let span_curve = Curve2::try_from(span.curve()).unwrap();
                 let expected = span_curve.point_at(parameter).unwrap();
                 assert!(point.coincides_with(&expected).unwrap());
             }
@@ -57,10 +57,11 @@ fn selected_span_parameters_keep_root_evidence_in_a_nonunit_chart() {
         [2, 2, 2, 2, 5, 5, 5, 5].map(Real::from).to_vec(),
     )
     .unwrap();
-    let line = Curve2::from(
+    let line = Curve2::try_from(
         hypercurve::LineSeg2::try_new(Point2::from_values(0, -1), Point2::from_values(0, 4))
             .unwrap(),
-    );
+    )
+    .unwrap();
     let intersection = curve.intersect_curve(&line).unwrap();
     assert!(intersection.is_complete());
     assert_eq!(intersection.contacts().len(), 1);

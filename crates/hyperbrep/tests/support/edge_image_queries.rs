@@ -55,13 +55,16 @@ pub fn cylinder(radius: Real, phase: Real, span: Real) -> PreparedImage {
         )
         .unwrap();
     let pcurve = builder
-        .pcurve(Pcurve::new(Curve2::from(
-            LineSeg2::try_new(
-                Uv::new(phase.clone(), Real::zero()),
-                Uv::new(phase + span, Real::zero()),
+        .pcurve(Pcurve::new(
+            Curve2::try_from(
+                LineSeg2::try_new(
+                    Uv::new(phase.clone(), Real::zero()),
+                    Uv::new(phase + span, Real::zero()),
+                )
+                .unwrap(),
             )
             .unwrap(),
-        )))
+        ))
         .unwrap();
     let surface = builder
         .surface(
@@ -192,9 +195,13 @@ pub fn unsupported_is_not_endpoint_agreement() {
         )
         .unwrap();
     let pcurve = builder
-        .pcurve(Pcurve::new(Curve2::from(
-            LineSeg2::try_new(Uv::new(2.into(), 0.into()), Uv::new(0.into(), 1.into())).unwrap(),
-        )))
+        .pcurve(Pcurve::new(
+            Curve2::try_from(
+                LineSeg2::try_new(Uv::new(2.into(), 0.into()), Uv::new(0.into(), 1.into()))
+                    .unwrap(),
+            )
+            .unwrap(),
+        ))
         .unwrap();
     let surface = builder
         .surface(Surface::plane(Point3::origin(), Vector3::x(), Vector3::y()).unwrap())

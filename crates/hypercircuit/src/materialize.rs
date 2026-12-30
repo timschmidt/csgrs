@@ -3090,14 +3090,14 @@ fn exact_round_drill_sectors(
         let start = corners[index].clone();
         let end = corners[(index + 1) % 4].clone();
         let curves = vec![
-            Curve2::from(LineSeg2::try_new(center.clone(), start.clone())?),
-            Curve2::from(CircularArc2::try_from_center(
+            Curve2::try_from(LineSeg2::try_new(center.clone(), start.clone())?)?,
+            Curve2::try_from(CircularArc2::try_from_center(
                 start,
                 end.clone(),
                 center.clone(),
                 false,
-            )?),
-            Curve2::from(LineSeg2::try_new(end, center.clone())?),
+            )?)?,
+            Curve2::try_from(LineSeg2::try_new(end, center.clone())?)?,
         ];
         let path = decisions.exact_curve(|| CurvePath2::try_new(curves))?;
         decisions
@@ -3535,7 +3535,7 @@ fn line_stroke_profile(
     let line =
         LineSeg2::try_new(curve_point(start), curve_point(end)).map_err(profile_error(source))?;
     let centerline = decisions
-        .exact_curve(|| CurvePath2::try_new(vec![line.into()]))
+        .exact_curve(|| CurvePath2::try_from(hypercurve::CurveGeometry2::Line(line)))
         .map_err(profile_error(source))?;
     let half_width = (width / Real::from(2_u8))
         .map_err(|error| profile_error(source)(hypercurve::CurveError::Scalar(error)))?;
@@ -3749,45 +3749,49 @@ fn exact_rounded_rectangle_profile(
     let left_bottom = CurvePoint2::new(Real::zero(), radius.clone());
     let mut curves = Vec::with_capacity(8);
     push_exact_line(&mut curves, &bottom_left, &bottom_right, source, decisions)?;
-    curves.push(Curve2::from(
+    curves.push(
         CircularArc2::try_from_center(
             bottom_right,
             right_bottom.clone(),
             CurvePoint2::new(right.clone(), radius.clone()),
             false,
         )
+        .and_then(Curve2::try_from)
         .map_err(profile_error(source))?,
-    ));
+    );
     push_exact_line(&mut curves, &right_bottom, &right_top, source, decisions)?;
-    curves.push(Curve2::from(
+    curves.push(
         CircularArc2::try_from_center(
             right_top,
             top_right.clone(),
             CurvePoint2::new(right, top.clone()),
             false,
         )
+        .and_then(Curve2::try_from)
         .map_err(profile_error(source))?,
-    ));
+    );
     push_exact_line(&mut curves, &top_right, &top_left, source, decisions)?;
-    curves.push(Curve2::from(
+    curves.push(
         CircularArc2::try_from_center(
             top_left,
             left_top.clone(),
             CurvePoint2::new(radius.clone(), top),
             false,
         )
+        .and_then(Curve2::try_from)
         .map_err(profile_error(source))?,
-    ));
+    );
     push_exact_line(&mut curves, &left_top, &left_bottom, source, decisions)?;
-    curves.push(Curve2::from(
+    curves.push(
         CircularArc2::try_from_center(
             left_bottom,
             bottom_left,
             CurvePoint2::new(radius.clone(), radius.clone()),
             false,
         )
+        .and_then(Curve2::try_from)
         .map_err(profile_error(source))?,
-    ));
+    );
     let path = CurvePath2::try_new(curves).map_err(profile_error(source))?;
     let region = decisions
         .exact_curve(|| {
@@ -3818,9 +3822,11 @@ fn push_exact_line(
     let same_point = curve_points_equal(start, end, decisions)
         .ok_or(GeometryMaterializationError::Arithmetic)?;
     if !same_point {
-        curves.push(Curve2::from(
-            LineSeg2::try_new(start.clone(), end.clone()).map_err(profile_error(source))?,
-        ));
+        curves.push(
+            LineSeg2::try_new(start.clone(), end.clone())
+                .and_then(Curve2::try_from)
+                .map_err(profile_error(source))?,
+        );
     }
     Ok(())
 }
@@ -4692,13 +4698,16 @@ pub(crate) mod tests {
         assert!(!profile.is_empty());
         assert_eq!(decisions.certainty(), GeometryCertainty::Certified);
 
-        let path = CurvePath2::try_new(vec![Curve2::from(
-            LineSeg2::try_new(
-                CurvePoint2::new(start_x, y.clone()),
-                CurvePoint2::new(end_x, y),
+        let path = CurvePath2::try_new(vec![
+            Curve2::try_from(
+                LineSeg2::try_new(
+                    CurvePoint2::new(start_x, y.clone()),
+                    CurvePoint2::new(end_x, y),
+                )
+                .unwrap(),
             )
             .unwrap(),
-        )])
+        ])
         .unwrap();
         let generic = hypercurve::provisional(|| {
             CurveRegion2::stroke_path(
@@ -5650,7 +5659,7 @@ pub(crate) mod tests {
         let start = Point2::new(Real::zero(), Real::zero());
         let end = Point2::new(Real::from(4), Real::zero());
         let line = LineSeg2::try_new(super::curve_point(&start), super::curve_point(&end)).unwrap();
-        let path = CurvePath2::try_new(vec![line.into()]).unwrap();
+        let path = CurvePath2::try_new(vec![line.try_into().unwrap()]).unwrap();
         for context in [
             MaterializationContext::STRICT,
             MaterializationContext::APPROXIMATE_512,
@@ -6003,7 +6012,11 @@ pub(crate) mod tests {
         )
         .unwrap();
         let chord = LineSeg2::try_new(p(5, 0), p(0, 0)).unwrap();
-        let path = CurvePath2::try_new(vec![Curve2::from(arc), Curve2::from(chord)]).unwrap();
+        let path = CurvePath2::try_new(vec![
+            Curve2::try_from(arc).unwrap(),
+            Curve2::try_from(chord).unwrap(),
+        ])
+        .unwrap();
         let region =
             CurveRegion2::try_from_boundary_paths(&[path], hypercurve::FillRule::EvenOdd).unwrap();
         assert!(region.filled_area().unwrap().is_none());

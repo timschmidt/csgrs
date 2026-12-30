@@ -424,10 +424,10 @@ fn axis_factor_zeros(equation: &BivariatePolynomial) -> GeometryResult<UnitSquar
             };
             push_geometry(
                 &mut chords,
-                Curve2::from(hypercurve::LineSeg2::try_new(
+                Curve2::try_from(hypercurve::LineSeg2::try_new(
                     hypercurve::Point2::new(value.clone(), Real::zero()),
                     hypercurve::Point2::new(value.clone(), Real::one()),
-                )?),
+                )?)?,
             )?;
         }
         parts.push(BivariatePolynomial::new(collect_geometry(
@@ -651,21 +651,23 @@ mod axis_factor_tests {
     /// pole gives a complete point-image component, still outside this consumer.
     #[test]
     fn isolated_tensor_crossings_distinguish_blockers_from_components() {
-        let curve = Curve2::from(
+        let curve = Curve2::try_from(
             hypercurve::RationalBezier2::from_homogeneous_controls(
                 [-1, 0, 1]
                     .map(|w| hypercurve::HomogeneousControl2::new(0.into(), 0.into(), w.into()))
                     .to_vec(),
             )
             .unwrap(),
-        );
-        let line = Curve2::from(
+        )
+        .unwrap();
+        let line = Curve2::try_from(
             hypercurve::LineSeg2::try_new(
                 CurvePoint2::from_values(-1, 0),
                 CurvePoint2::from_values(1, 0),
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
         let report = curve.intersect_curve(&line).unwrap();
         let [blocker] = report.blockers() else {
             panic!("one unresolved pair")
@@ -845,7 +847,8 @@ mod axis_factor_tests {
             hypercurve::Point2::new(1.into(), q(1, 4)),
         )
         .unwrap()
-        .into();
+        .try_into()
+        .unwrap();
         for reversed in [false, true] {
             let mut contacts = 0;
             for curve in &zeros.curves {

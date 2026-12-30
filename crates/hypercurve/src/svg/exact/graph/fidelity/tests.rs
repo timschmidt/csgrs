@@ -82,7 +82,7 @@ fn fixture() -> Curve2 {
         crate::Point2::from_values(1, 0),
         crate::Point2::from_values(1, 1),
     );
-    let path = CurvePath2::try_new(vec![source.into()]).unwrap();
+    let path = CurvePath2::try_new(vec![source.try_into().unwrap()]).unwrap();
     let options =
         BezierParallelVerificationOptions::try_new((Real::one() / Real::from(20)).unwrap(), 16)
             .unwrap();
@@ -120,7 +120,7 @@ fn recipe(
     };
     let source = writer.fidelity_construction(&construction).unwrap();
     let candidate = writer
-        .native_curve(&Curve2::new(receipt.candidate.as_ref().unwrap().clone()))
+        .native_curve(receipt.candidate.as_ref().unwrap())
         .unwrap();
     writer.begin(ROOT).unwrap();
     writer.writer.write_u32(source).unwrap();
@@ -261,7 +261,7 @@ fn exact_lines() -> Curve2 {
     use crate::{LineSeg2, Point2};
     let a = LineSeg2::try_new(pt!(0, 0), pt!(1, 0)).unwrap();
     let b = LineSeg2::try_new(pt!(1, 0), pt!(3, 0)).unwrap();
-    let path = CurvePath2::try_new(vec![a.into(), b.into()]).unwrap();
+    let path = CurvePath2::try_new(vec![a.try_into().unwrap(), b.try_into().unwrap()]).unwrap();
     let options = BezierParallelVerificationOptions::try_new(r!(1 / 20), 8).unwrap();
     path.approximate_parallel_blend2d_certified(r!(2), &options)
         .unwrap()
@@ -307,7 +307,7 @@ fn fidelity_exact_root_slot() {
     let (receipt, _) = curve.parallel_fidelity_replay().unwrap();
     let definitions = [
         Definition::FidelityConstruction(receipt.source.construction.clone()),
-        Definition::Curve(Curve2::new(curve.geometry().unwrap().clone())),
+        Definition::Curve(Curve2::try_from(curve.geometry().unwrap().clone()).unwrap()),
     ];
     let mut writer = ExactWriter::new(1_048_576);
     writer.write_u32(0).unwrap();

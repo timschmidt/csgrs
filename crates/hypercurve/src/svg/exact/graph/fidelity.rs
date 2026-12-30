@@ -55,13 +55,8 @@ impl GraphWriter {
             *index
         } else {
             let construction = self.fidelity_construction(&receipt.source.construction)?;
-            let candidate = self.native_curve(&Curve2::new(
-                receipt
-                    .candidate
-                    .as_ref()
-                    .expect("published candidate")
-                    .clone(),
-            ))?;
+            let candidate =
+                self.native_curve(receipt.candidate.as_ref().expect("published candidate"))?;
             let index = self.begin(ROOT)?;
             self.point_depths[index as usize] = next_depth(
                 self.point_depths[construction as usize].max(self.point_depths[candidate as usize]),
@@ -441,21 +436,24 @@ fn read_root(
         geometry = expected.geometry().expect("checked primitive").clone();
         verification_leaf_count = 0;
     }
-    let curve = Curve2::new(geometry).with_parallel_fidelity(ParallelFidelityReceipt2 {
-        source: Arc::new(ParallelFidelitySource2 {
-            construction,
-            index,
-        }),
-        source_range: ParamRange::new(start, end),
-        metric: if pointwise {
-            CurveParallelFidelityMetric2::SameParameterEuclidean
-        } else {
-            CurveParallelFidelityMetric2::ExactImage
-        },
-        error_bound,
-        verification_leaf_count,
-        candidate: None,
-    });
+    let family = geometry.family();
+    let curve = Curve2::try_from(geometry)
+        .map_err(|cause| super::super::native_error(family, cause))?
+        .with_parallel_fidelity(ParallelFidelityReceipt2 {
+            source: Arc::new(ParallelFidelitySource2 {
+                construction,
+                index,
+            }),
+            source_range: ParamRange::new(start, end),
+            metric: if pointwise {
+                CurveParallelFidelityMetric2::SameParameterEuclidean
+            } else {
+                CurveParallelFidelityMetric2::ExactImage
+            },
+            error_bound,
+            verification_leaf_count,
+            candidate: None,
+        });
     Ok((Definition::Curve(curve), depth))
 }
 

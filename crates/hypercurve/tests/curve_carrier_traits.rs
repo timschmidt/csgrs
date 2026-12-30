@@ -71,7 +71,8 @@ fn generated_curve_keeps_source_across_reversal_and_reuse() {
     let source = CurvePath2::try_new(vec![
         LineSeg2::try_new(Point2::from_values(0, 0), Point2::from_values(2, 0))
             .unwrap()
-            .into(),
+            .try_into()
+            .unwrap(),
     ])
     .unwrap();
     let options =

@@ -283,13 +283,14 @@ mod tests {
             .collect();
         TensorCurve3 {
             surface: Surface::rational_bezier(points, vec![vec![Real::one(); 3]; 2]).unwrap(),
-            source: Curve2::from(
+            source: Curve2::try_from(
                 hypercurve::LineSeg2::try_new(
                     hypercurve::Point2::new(0.into(), (Real::one() / Real::from(4)).unwrap()),
                     hypercurve::Point2::new(1.into(), (Real::from(3) / Real::from(4)).unwrap()),
                 )
                 .unwrap(),
-            ),
+            )
+            .unwrap(),
             source_scale: Real::one(),
             source_offset: Real::zero(),
         }
@@ -355,13 +356,14 @@ mod tests {
             .collect();
         let image = TensorCurve3 {
             surface: Surface::rational_bezier(points, vec![vec![Real::one(); 3]; 2]).unwrap(),
-            source: Curve2::from(
+            source: Curve2::try_from(
                 hypercurve::LineSeg2::try_new(
                     CurvePoint2::from_values(0, 0),
                     CurvePoint2::from_values(1, 0),
                 )
                 .unwrap(),
             )
+            .unwrap()
             .reversed()
             .unwrap(),
             source_scale: (-2).into(),

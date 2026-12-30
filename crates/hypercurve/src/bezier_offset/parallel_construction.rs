@@ -803,10 +803,9 @@ impl CurvePath2 {
                     decided!(
                         append_exact_parallel(
                             &mut output,
-                            Curve2::from(
-                                line.offset_left(distance.clone())
-                                    .map_err(|cause| parallel_path_error(source, cause))?,
-                            ),
+                            line.offset_left(distance.clone())
+                                .and_then(Curve2::try_from)
+                                .map_err(|cause| parallel_path_error(source, cause))?,
                             &fidelity_source,
                         ),
                         Ok
@@ -820,7 +819,12 @@ impl CurvePath2 {
                         Ok
                     );
                     decided!(
-                        append_exact_parallel(&mut output, Curve2::from(offset), &fidelity_source,),
+                        append_exact_parallel(
+                            &mut output,
+                            Curve2::try_from(offset)
+                                .map_err(|cause| parallel_path_error(source, cause))?,
+                            &fidelity_source,
+                        ),
                         Ok
                     );
                     exact_source_curve_count += 1;
@@ -1000,10 +1004,12 @@ fn append_exact_rational_parallel(
     ) else {
         return Ok(decided_after_work(false));
     };
-    Ok(
-        append_exact_parallel(output, Curve2::from(exact.curve().clone()), fidelity_source)
-            .map(|()| true),
+    Ok(append_exact_parallel(
+        output,
+        Curve2::try_from(exact.curve().clone())?,
+        fidelity_source,
     )
+    .map(|()| true))
 }
 
 /// Try exact PH materialization on a regular cusp-free chart first. Otherwise call the fitter
@@ -1033,12 +1039,12 @@ where
         Ok
     );
     decided!(reserve_for_append(output, fitted.spans().len()), Ok);
-    output.extend(fitted.spans().iter().map(|span| {
+    for span in fitted.spans() {
         let curve = match span.approximation().curve() {
-            BezierParallelApproximationCurve2::Quadratic(curve) => Curve2::from(curve.clone()),
-            BezierParallelApproximationCurve2::Cubic(curve) => Curve2::from(curve.clone()),
+            BezierParallelApproximationCurve2::Quadratic(curve) => Curve2::try_from(curve.clone())?,
+            BezierParallelApproximationCurve2::Cubic(curve) => Curve2::try_from(curve.clone())?,
         };
-        curve.with_parallel_fidelity(ParallelFidelityReceipt2 {
+        output.push(curve.with_parallel_fidelity(ParallelFidelityReceipt2 {
             source: Arc::clone(fidelity_source),
             source_range: crate::ParamRange::new(
                 span.source_start().clone(),
@@ -1049,8 +1055,8 @@ where
             verification_leaf_count: span.approximation().leaf_count(),
             #[cfg(feature = "svg")]
             candidate: None,
-        })
-    }));
+        }));
+    }
     *verification_leaf_count = total;
     Ok(Classification::Decided(false))
 }

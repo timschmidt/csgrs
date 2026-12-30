@@ -15,8 +15,11 @@ fn cubic_path() -> CurvePath2 {
         Point2::new(-ratio(30, 13), ratio(56, 65)),
     );
     CurvePath2::try_new(vec![
-        LineSeg2::try_new(point(-1, 0), point(0, 0)).unwrap().into(),
-        cubic.into(),
+        LineSeg2::try_new(point(-1, 0), point(0, 0))
+            .unwrap()
+            .try_into()
+            .unwrap(),
+        cubic.try_into().unwrap(),
     ])
     .unwrap()
 }
@@ -262,7 +265,9 @@ fn circular_extension() {
         .value;
         let family = circle.family();
         let path = CurvePath2::try_new(vec![
-            QuadraticBezier2::new(point(-3, 0), point(-1, 0), point(1, 0)).into(),
+            QuadraticBezier2::new(point(-3, 0), point(-1, 0), point(1, 0))
+                .try_into()
+                .unwrap(),
             circle,
         ])
         .unwrap();
@@ -387,7 +392,8 @@ fn major_arc_trim_groups() {
             let arc =
                 CircularArc2::try_from_center(start, point(1, 0), point(0, 0), clockwise).unwrap();
             let line = LineSeg2::try_new(point(1, 0), point(3, 0)).unwrap();
-            let path = CurvePath2::try_new(vec![arc.into(), line.into()]).unwrap();
+            let path = CurvePath2::try_new(vec![arc.try_into().unwrap(), line.try_into().unwrap()])
+                .unwrap();
             let outcome = path
                 .chamfer_vertex_by_setbacks_with_policy(
                     1,

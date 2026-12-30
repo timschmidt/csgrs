@@ -463,7 +463,8 @@ fn completed_incidence_observation_leaves_an_independent_fiber_strictly_replayab
     let fiber =
         crate::bezier_offset::degree_nine_selected_fiber_parameter_for_test(half, 64, &context);
     let parameter = crate::CurveParameter2::from_selected_fiber(fiber);
-    let line = crate::Curve2::from(crate::LineSeg2::try_new(pt!(0, 0), pt!(4, 0)).unwrap());
+    let line =
+        crate::Curve2::try_from(crate::LineSeg2::try_new(pt!(0, 0), pt!(4, 0)).unwrap()).unwrap();
     let evaluated = line
         .point_at_with_policy(&parameter, &CurveContext::STRICT)
         .unwrap();

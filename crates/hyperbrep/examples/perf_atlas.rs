@@ -590,13 +590,14 @@ fn curve_path(profile: &[Point2]) -> hypercurve::CurvePath2 {
         .collect();
     let segments = (0..points.len())
         .map(|i| {
-            hypercurve::Curve2::from(
+            hypercurve::Curve2::try_from(
                 hypercurve::LineSeg2::try_new(
                     points[i].clone(),
                     points[(i + 1) % points.len()].clone(),
                 )
                 .expect("segment"),
             )
+            .unwrap()
         })
         .collect();
     hypercurve::CurvePath2::try_new(segments).expect("closed path")

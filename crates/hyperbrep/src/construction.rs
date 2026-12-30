@@ -677,13 +677,16 @@ pub fn tensor_patch_shell(
                     } else {
                         unreachable!("patch edge endpoints were resolved from the same corners");
                     };
-                let pcurve = builder.pcurve(Pcurve::new(Curve2::from(
-                    LineSeg2::try_new(
-                        patch.parameters[face_start].clone(),
-                        patch.parameters[face_end].clone(),
+                let pcurve = builder.pcurve(Pcurve::new(
+                    Curve2::try_from(
+                        LineSeg2::try_new(
+                            patch.parameters[face_start].clone(),
+                            patch.parameters[face_end].clone(),
+                        )
+                        .map_err(GeometryError::from)?,
                     )
-                    .map_err(GeometryError::from)?,
-                )))?;
+                    .map_err(crate::GeometryError::from)?,
+                ))?;
                 let correspondence = match direction {
                     Direction::Forward => ParameterCorrespondence::affine(
                         domain.end() - domain.start(),
@@ -971,10 +974,13 @@ fn build_single_patch(
     let mut uses = reserved_geometry_buffer(4)?;
     for (index, direction, start, end) in specs {
         let (edge, edge_domain) = &edges[index];
-        let pcurve = builder.pcurve(Pcurve::new(Curve2::from(
-            LineSeg2::try_new(parameters[start].clone(), parameters[end].clone())
-                .map_err(GeometryError::from)?,
-        )))?;
+        let pcurve = builder.pcurve(Pcurve::new(
+            Curve2::try_from(
+                LineSeg2::try_new(parameters[start].clone(), parameters[end].clone())
+                    .map_err(GeometryError::from)?,
+            )
+            .map_err(crate::GeometryError::from)?,
+        ))?;
         let correspondence = match direction {
             Direction::Forward => ParameterCorrespondence::affine(
                 edge_domain.represented_end()? - edge_domain.represented_start()?,
@@ -1093,7 +1099,9 @@ pub fn cylinder(radius: Real, height: Real) -> Result<(ArenaModel, SolidId), Con
                 true,
             )
             .map_err(GeometryError::from)?;
-            let pcurve = builder.pcurve(Pcurve::new(Curve2::from(arc)))?;
+            let pcurve = builder.pcurve(Pcurve::new(
+                Curve2::try_from(arc).map_err(crate::GeometryError::from)?,
+            ))?;
             bottom_uses.push(builder.edge_use(
                 bottom_edges[index],
                 Direction::Reversed,
@@ -1124,7 +1132,9 @@ pub fn cylinder(radius: Real, height: Real) -> Result<(ArenaModel, SolidId), Con
                 false,
             )
             .map_err(GeometryError::from)?;
-            let pcurve = builder.pcurve(Pcurve::new(Curve2::from(arc)))?;
+            let pcurve = builder.pcurve(Pcurve::new(
+                Curve2::try_from(arc).map_err(crate::GeometryError::from)?,
+            ))?;
             top_uses.push(builder.edge_use(
                 top_edges[index],
                 Direction::Forward,
@@ -1180,9 +1190,10 @@ pub fn cylinder(radius: Real, height: Real) -> Result<(ArenaModel, SolidId), Con
             ];
             let mut uses = reserved_geometry_buffer(4)?;
             for (edge, direction, start, end, correspondence) in specs {
-                let pcurve = builder.pcurve(Pcurve::new(Curve2::from(
-                    LineSeg2::try_new(start, end).map_err(GeometryError::from)?,
-                )))?;
+                let pcurve = builder.pcurve(Pcurve::new(
+                    Curve2::try_from(LineSeg2::try_new(start, end).map_err(GeometryError::from)?)
+                        .map_err(crate::GeometryError::from)?,
+                ))?;
                 uses.push(builder.edge_use(edge, direction, pcurve, correspondence)?);
             }
             let wire = builder.wire(uses)?;
@@ -1402,13 +1413,16 @@ fn spherical_cap_face(
         };
         let local_start = Real::from(local_to_circle) * &circle_start;
         let local_end = Real::from(local_to_circle) * &circle_end;
-        let pcurve = builder.pcurve(Pcurve::new(Curve2::from(
-            LineSeg2::try_new(
-                CurvePoint2::new(local_start, latitude.clone()),
-                CurvePoint2::new(local_end, latitude.clone()),
+        let pcurve = builder.pcurve(Pcurve::new(
+            Curve2::try_from(
+                LineSeg2::try_new(
+                    CurvePoint2::new(local_start, latitude.clone()),
+                    CurvePoint2::new(local_end, latitude.clone()),
+                )
+                .map_err(GeometryError::from)?,
             )
-            .map_err(GeometryError::from)?,
-        )))?;
+            .map_err(crate::GeometryError::from)?,
+        ))?;
         let correspondence = match direction {
             Direction::Forward => ParameterCorrespondence::affine(quarter.clone(), circle_start)?,
             Direction::Reversed => ParameterCorrespondence::affine(-quarter.clone(), circle_start)?,
@@ -1553,15 +1567,18 @@ pub fn cone_frustum(
         let mut bottom_uses = reserved_geometry_buffer(4)?;
         for index in 0..4 {
             let next = (index + 1) % 4;
-            let pcurve = builder.pcurve(Pcurve::new(Curve2::from(
-                CircularArc2::try_from_center(
-                    CurvePoint2::new(points[index].x.clone(), points[index].y.clone()),
-                    CurvePoint2::new(points[next].x.clone(), points[next].y.clone()),
-                    center.clone(),
-                    true,
+            let pcurve = builder.pcurve(Pcurve::new(
+                Curve2::try_from(
+                    CircularArc2::try_from_center(
+                        CurvePoint2::new(points[index].x.clone(), points[index].y.clone()),
+                        CurvePoint2::new(points[next].x.clone(), points[next].y.clone()),
+                        center.clone(),
+                        true,
+                    )
+                    .map_err(GeometryError::from)?,
                 )
-                .map_err(GeometryError::from)?,
-            )))?;
+                .map_err(crate::GeometryError::from)?,
+            ))?;
             bottom_uses.push(builder.edge_use(
                 bottom_edges[index],
                 Direction::Forward,
@@ -1582,15 +1599,18 @@ pub fn cone_frustum(
         let mut top_uses = reserved_geometry_buffer(4)?;
         for index in (0..4).rev() {
             let next = (index + 1) % 4;
-            let pcurve = builder.pcurve(Pcurve::new(Curve2::from(
-                CircularArc2::try_from_center(
-                    CurvePoint2::new(points[next + 4].x.clone(), points[next + 4].y.clone()),
-                    CurvePoint2::new(points[index + 4].x.clone(), points[index + 4].y.clone()),
-                    center.clone(),
-                    false,
+            let pcurve = builder.pcurve(Pcurve::new(
+                Curve2::try_from(
+                    CircularArc2::try_from_center(
+                        CurvePoint2::new(points[next + 4].x.clone(), points[next + 4].y.clone()),
+                        CurvePoint2::new(points[index + 4].x.clone(), points[index + 4].y.clone()),
+                        center.clone(),
+                        false,
+                    )
+                    .map_err(GeometryError::from)?,
                 )
-                .map_err(GeometryError::from)?,
-            )))?;
+                .map_err(crate::GeometryError::from)?,
+            ))?;
             top_uses.push(builder.edge_use(
                 top_edges[index],
                 Direction::Reversed,
@@ -1638,9 +1658,10 @@ pub fn cone_frustum(
             ];
             let mut uses = reserved_geometry_buffer(4)?;
             for (edge, direction, start, end, correspondence) in specs {
-                let pcurve = builder.pcurve(Pcurve::new(Curve2::from(
-                    LineSeg2::try_new(start, end).map_err(GeometryError::from)?,
-                )))?;
+                let pcurve = builder.pcurve(Pcurve::new(
+                    Curve2::try_from(LineSeg2::try_new(start, end).map_err(GeometryError::from)?)
+                        .map_err(crate::GeometryError::from)?,
+                ))?;
                 uses.push(builder.edge_use(edge, direction, pcurve, correspondence)?);
             }
             let wire = builder.wire(uses)?;
@@ -1776,9 +1797,12 @@ pub fn torus(
                 ];
                 let mut uses = reserved_geometry_buffer(4)?;
                 for (edge, direction, start, end, correspondence) in specs {
-                    let pcurve = builder.pcurve(Pcurve::new(Curve2::from(
-                        LineSeg2::try_new(start, end).map_err(GeometryError::from)?,
-                    )))?;
+                    let pcurve = builder.pcurve(Pcurve::new(
+                        Curve2::try_from(
+                            LineSeg2::try_new(start, end).map_err(GeometryError::from)?,
+                        )
+                        .map_err(crate::GeometryError::from)?,
+                    ))?;
                     uses.push(builder.edge_use(edge, direction, pcurve, correspondence)?);
                 }
                 let wire = builder.wire(uses)?;
@@ -1980,7 +2004,9 @@ pub(crate) fn extrude_curve_region(
 /// traversal and any source restrictions on the line or arc.
 fn contour_curves(contour: &Contour2) -> Result<Vec<Curve2>, GeometryError> {
     let mut curves = reserved_geometry_buffer(contour.segments().len())?;
-    curves.extend(contour.segments().iter().map(curve2_from_segment));
+    for segment in contour.segments() {
+        curves.push(Curve2::try_from(segment.clone())?);
+    }
     Ok(curves)
 }
 
@@ -2453,10 +2479,13 @@ fn add_persistent_curve_region(
         ];
         let mut uses = reserved_geometry_buffer(4)?;
         for (i, (edge, direction, correspondence)) in specs.into_iter().enumerate() {
-            let pcurve = builder.pcurve(Pcurve::new(Curve2::from(
-                LineSeg2::try_new(corners[i].clone(), corners[(i + 1) % 4].clone())
-                    .map_err(GeometryError::from)?,
-            )))?;
+            let pcurve = builder.pcurve(Pcurve::new(
+                Curve2::try_from(
+                    LineSeg2::try_new(corners[i].clone(), corners[(i + 1) % 4].clone())
+                        .map_err(GeometryError::from)?,
+                )
+                .map_err(crate::GeometryError::from)?,
+            ))?;
             uses.push(builder.edge_use_with_image_certificate(
                 edge,
                 direction,
@@ -2628,15 +2657,6 @@ fn spatial_segment_curve(
                 domain,
             ))
         }
-    }
-}
-
-/// Clone one directed line or arc into a native curve without changing its
-/// traversal or support.
-fn curve2_from_segment(segment: &Segment2) -> Curve2 {
-    match segment {
-        Segment2::Line(line) => Curve2::from(line.clone()),
-        Segment2::Arc(arc) => Curve2::from(arc.clone()),
     }
 }
 
@@ -3124,10 +3144,16 @@ fn sweep_rational_bezier_frame_region(
             for local in (0..profile.len()).rev() {
                 let index = profile_offset + local;
                 let next = (local + 1) % profile.len();
-                let pcurve = builder.pcurve(Pcurve::new(Curve2::from(
-                    LineSeg2::try_new(curve_point(&profile[next]), curve_point(&profile[local]))
+                let pcurve = builder.pcurve(Pcurve::new(
+                    Curve2::try_from(
+                        LineSeg2::try_new(
+                            curve_point(&profile[next]),
+                            curve_point(&profile[local]),
+                        )
                         .map_err(GeometryError::from)?,
-                )))?;
+                    )
+                    .map_err(crate::GeometryError::from)?,
+                ))?;
                 lower_uses.push(builder.edge_use(
                     lower_edges[index],
                     Direction::Reversed,
@@ -3153,10 +3179,16 @@ fn sweep_rational_bezier_frame_region(
             for local in 0..profile.len() {
                 let index = profile_offset + local;
                 let next = (local + 1) % profile.len();
-                let pcurve = builder.pcurve(Pcurve::new(Curve2::from(
-                    LineSeg2::try_new(curve_point(&profile[local]), curve_point(&profile[next]))
+                let pcurve = builder.pcurve(Pcurve::new(
+                    Curve2::try_from(
+                        LineSeg2::try_new(
+                            curve_point(&profile[local]),
+                            curve_point(&profile[next]),
+                        )
                         .map_err(GeometryError::from)?,
-                )))?;
+                    )
+                    .map_err(crate::GeometryError::from)?,
+                ))?;
                 upper_uses.push(builder.edge_use(
                     upper_edges[index],
                     Direction::Forward,
@@ -3199,14 +3231,23 @@ fn sweep_rational_bezier_frame_region(
                 .map(|value| CurvePoint2::new(Real::zero(), value.clone())),
         )?;
         Some([
-            builder.pcurve(Pcurve::new(Curve2::from(
-                RationalBezier2::try_new(forward, copy_slice(&weights)?)
+            builder.pcurve(Pcurve::new(
+                Curve2::try_from(
+                    RationalBezier2::try_new(forward, copy_slice(&weights)?)
+                        .map_err(GeometryError::from)?,
+                )
+                .map_err(crate::GeometryError::from)?,
+            ))?,
+            builder.pcurve(Pcurve::new(
+                Curve2::try_from(
+                    RationalBezier2::try_new(
+                        reverse,
+                        geometry_table(weights.iter().rev().cloned())?,
+                    )
                     .map_err(GeometryError::from)?,
-            )))?,
-            builder.pcurve(Pcurve::new(Curve2::from(
-                RationalBezier2::try_new(reverse, geometry_table(weights.iter().rev().cloned())?)
-                    .map_err(GeometryError::from)?,
-            )))?,
+                )
+                .map_err(crate::GeometryError::from)?,
+            ))?,
         ])
     } else {
         None
@@ -3250,13 +3291,16 @@ fn sweep_rational_bezier_frame_region(
                 {
                     progress[usize::from(start == 3)]
                 } else {
-                    builder.pcurve(Pcurve::new(Curve2::from(
-                        LineSeg2::try_new(
-                            parameter_corners[start].clone(),
-                            parameter_corners[end].clone(),
+                    builder.pcurve(Pcurve::new(
+                        Curve2::try_from(
+                            LineSeg2::try_new(
+                                parameter_corners[start].clone(),
+                                parameter_corners[end].clone(),
+                            )
+                            .map_err(GeometryError::from)?,
                         )
-                        .map_err(GeometryError::from)?,
-                    )))?
+                        .map_err(crate::GeometryError::from)?,
+                    ))?
                 };
                 uses.push(builder.edge_use(
                     edge,
@@ -3630,13 +3674,15 @@ fn persistent_rational_bezier(curve: &CurveGeometry2) -> Result<Curve2, Construc
         // Promoting this to a general rational Bezier discards the family
         // distinction that strict downstream topology predicates consume.
         CurveGeometry2::RationalQuadraticBezier(curve) => {
-            return Ok(Curve2::from(curve.clone()));
+            return Ok(Curve2::try_from(curve.clone()).map_err(crate::GeometryError::from)?);
         }
-        CurveGeometry2::RationalBezier(curve) => return Ok(Curve2::from(curve.clone())),
-        other => return Ok(Curve2::new(other.clone())),
+        CurveGeometry2::RationalBezier(curve) => {
+            return Ok(Curve2::try_from(curve.clone()).map_err(crate::GeometryError::from)?);
+        }
+        other => return Ok(Curve2::try_from(other.clone()).map_err(crate::GeometryError::from)?),
     };
     RationalBezier2::try_new(control_points, weights)
-        .map(Curve2::from)
+        .and_then(Curve2::try_from)
         .map_err(GeometryError::from)
         .map_err(Into::into)
 }
@@ -3751,7 +3797,9 @@ fn persistent_curve_image(
         return Ok(std::borrow::Cow::Borrowed(curve));
     }
     match curve.native_image() {
-        Ok(image) => Ok(std::borrow::Cow::Owned(Curve2::new(image.into_geometry()))),
+        Ok(image) => Ok(std::borrow::Cow::Owned(
+            Curve2::try_from(image.into_geometry()).map_err(crate::GeometryError::from)?,
+        )),
         Err(hypercurve::ExactCurveError::Blocked(blocker))
             if blocker.reason() == hypercurve::UncertaintyReason::Unsupported =>
         {
@@ -4614,9 +4662,10 @@ fn add_normalized_revolution_shell(
             }
             let mut uses = reserved_geometry_buffer(4)?;
             for (edge, direction, start, end, correspondence) in specs {
-                let pcurve = builder.pcurve(Pcurve::new(Curve2::from(
-                    LineSeg2::try_new(start, end).map_err(GeometryError::from)?,
-                )))?;
+                let pcurve = builder.pcurve(Pcurve::new(
+                    Curve2::try_from(LineSeg2::try_new(start, end).map_err(GeometryError::from)?)
+                        .map_err(crate::GeometryError::from)?,
+                ))?;
                 uses.push(builder.edge_use(edge, direction, pcurve, correspondence)?);
             }
             let wire = builder.wire(uses)?;
@@ -5076,7 +5125,9 @@ fn add_planar_wire(
             parameter_points[(local + 1) % parameter_points.len()].clone(),
         )
         .map_err(GeometryError::from)?;
-        let pcurve = builder.pcurve(Pcurve::new(Curve2::from(line)))?;
+        let pcurve = builder.pcurve(Pcurve::new(
+            Curve2::try_from(line).map_err(crate::GeometryError::from)?,
+        ))?;
         let parameter_correspondence = match direction {
             Direction::Forward => ParameterCorrespondence::identity(),
             Direction::Reversed => ParameterCorrespondence::affine(-Real::one(), Real::one())?,
@@ -5229,8 +5280,9 @@ mod tests {
     #[test]
     fn planar_face_builds_native_spline_regions_in_authored_frames() {
         let cp = |x, y| CurvePoint2::new(r(x), r(y));
-        let line =
-            |x0, y0, x1, y1| Curve2::from(LineSeg2::try_new(cp(x0, y0), cp(x1, y1)).unwrap());
+        let line = |x0, y0, x1, y1| {
+            Curve2::try_from(LineSeg2::try_new(cp(x0, y0), cp(x1, y1)).unwrap()).unwrap()
+        };
         let outer = CurvePath2::try_new(vec![
             Curve2::try_nurbs(
                 2,
@@ -5248,13 +5300,15 @@ mod tests {
         .unwrap();
         let hole_center = cp(2, 2);
         let hole = CurvePath2::try_new(vec![
-            Curve2::from(
+            Curve2::try_from(
                 CircularArc2::try_from_center(cp(3, 2), cp(1, 2), hole_center.clone(), false)
                     .unwrap(),
-            ),
-            Curve2::from(
+            )
+            .unwrap(),
+            Curve2::try_from(
                 CircularArc2::try_from_center(cp(1, 2), cp(3, 2), hole_center, false).unwrap(),
-            ),
+            )
+            .unwrap(),
         ])
         .unwrap();
         let (model, face) = planar_face(
@@ -5371,8 +5425,9 @@ mod tests {
     #[test]
     fn path_extrusion_retains_native_splines_and_exact_through_holes() {
         let cp = |x, y| CurvePoint2::new(r(x), r(y));
-        let line =
-            |x0, y0, x1, y1| Curve2::from(LineSeg2::try_new(cp(x0, y0), cp(x1, y1)).unwrap());
+        let line = |x0, y0, x1, y1| {
+            Curve2::try_from(LineSeg2::try_new(cp(x0, y0), cp(x1, y1)).unwrap()).unwrap()
+        };
         let outer = CurvePath2::try_new(vec![
             Curve2::try_nurbs(
                 2,
@@ -5390,13 +5445,15 @@ mod tests {
         .unwrap();
         let hole_center = cp(2, 2);
         let hole = CurvePath2::try_new(vec![
-            Curve2::from(
+            Curve2::try_from(
                 CircularArc2::try_from_center(cp(3, 2), cp(1, 2), hole_center.clone(), false)
                     .unwrap(),
-            ),
-            Curve2::from(
+            )
+            .unwrap(),
+            Curve2::try_from(
                 CircularArc2::try_from_center(cp(1, 2), cp(3, 2), hole_center, false).unwrap(),
-            ),
+            )
+            .unwrap(),
         ])
         .unwrap();
         let (model, solid) =
@@ -5883,13 +5940,16 @@ mod tests {
                 )
                 .unwrap();
             let pcurve = builder
-                .pcurve(Pcurve::new(Curve2::from(
-                    LineSeg2::try_new(
-                        CurvePoint2::new(points[index].x.clone(), points[index].y.clone()),
-                        CurvePoint2::new(points[next].x.clone(), points[next].y.clone()),
+                .pcurve(Pcurve::new(
+                    Curve2::try_from(
+                        LineSeg2::try_new(
+                            CurvePoint2::new(points[index].x.clone(), points[index].y.clone()),
+                            CurvePoint2::new(points[next].x.clone(), points[next].y.clone()),
+                        )
+                        .unwrap(),
                     )
                     .unwrap(),
-                )))
+                ))
                 .unwrap();
             uses.push(
                 builder
@@ -6048,13 +6108,16 @@ mod tests {
                 )
                 .unwrap();
             let pcurve = builder
-                .pcurve(Pcurve::new(Curve2::from(
-                    LineSeg2::try_new(
-                        CurvePoint2::new(points[index].x.clone(), points[index].y.clone()),
-                        CurvePoint2::new(points[next].x.clone(), points[next].y.clone()),
+                .pcurve(Pcurve::new(
+                    Curve2::try_from(
+                        LineSeg2::try_new(
+                            CurvePoint2::new(points[index].x.clone(), points[index].y.clone()),
+                            CurvePoint2::new(points[next].x.clone(), points[next].y.clone()),
+                        )
+                        .unwrap(),
                     )
                     .unwrap(),
-                )))
+                ))
                 .unwrap();
             uses.push(
                 builder
@@ -7237,15 +7300,18 @@ mod tests {
                 )
                 .unwrap();
             let pcurve = builder
-                .pcurve(Pcurve::new(Curve2::from(
-                    CircularArc2::try_from_center(
-                        planar[index].clone(),
-                        planar[next].clone(),
-                        CurvePoint2::new(r(0), r(0)),
-                        false,
+                .pcurve(Pcurve::new(
+                    Curve2::try_from(
+                        CircularArc2::try_from_center(
+                            planar[index].clone(),
+                            planar[next].clone(),
+                            CurvePoint2::new(r(0), r(0)),
+                            false,
+                        )
+                        .unwrap(),
                     )
                     .unwrap(),
-                )))
+                ))
                 .unwrap();
             uses.push(
                 builder
@@ -7772,7 +7838,7 @@ mod tests {
     fn revolution_path_retains_exact_nurbs_profile_and_polynomial_volume() {
         let cp = |x, y| CurvePoint2::new(r(x), r(y));
         let profile = CurvePath2::try_new(vec![
-            Curve2::from(LineSeg2::try_new(cp(2, 0), cp(4, 0)).unwrap()),
+            Curve2::try_from(LineSeg2::try_new(cp(2, 0), cp(4, 0)).unwrap()).unwrap(),
             Curve2::try_nurbs(
                 2,
                 vec![cp(4, 0), cp(5, 1), cp(4, 2)],
@@ -7780,8 +7846,8 @@ mod tests {
                 vec![r(0), r(0), r(0), r(1), r(1), r(1)],
             )
             .unwrap(),
-            Curve2::from(LineSeg2::try_new(cp(4, 2), cp(2, 2)).unwrap()),
-            Curve2::from(LineSeg2::try_new(cp(2, 2), cp(2, 0)).unwrap()),
+            Curve2::try_from(LineSeg2::try_new(cp(4, 2), cp(2, 2)).unwrap()).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(cp(2, 2), cp(2, 0)).unwrap()).unwrap(),
         ])
         .unwrap();
         let (model, solid) = revolve_path(&profile).unwrap();
@@ -7853,15 +7919,16 @@ mod tests {
     fn revolution_path_measures_nonuniform_rational_line_images_exactly() {
         let cp = |x, y| CurvePoint2::new(r(x), r(y));
         let profile = CurvePath2::try_new(vec![
-            Curve2::from(LineSeg2::try_new(cp(2, 0), cp(4, 0)).unwrap()),
-            Curve2::from(
+            Curve2::try_from(LineSeg2::try_new(cp(2, 0), cp(4, 0)).unwrap()).unwrap(),
+            Curve2::try_from(
                 hypercurve::RationalBezier2::try_new(
                     vec![cp(4, 0), cp(4, 1), cp(4, 2)],
                     vec![Real::one(), r(2), r(3)],
                 )
                 .unwrap(),
-            ),
-            Curve2::from(LineSeg2::try_new(cp(4, 2), cp(2, 2)).unwrap()),
+            )
+            .unwrap(),
+            Curve2::try_from(LineSeg2::try_new(cp(4, 2), cp(2, 2)).unwrap()).unwrap(),
             Curve2::try_nurbs(
                 1,
                 vec![cp(2, 2), cp(2, 0)],
@@ -8046,7 +8113,7 @@ mod tests {
     fn revolution_path_region_retains_exact_curved_profile_cavity() {
         let cp = |x, y| CurvePoint2::new(r(x), r(y));
         let outer = CurvePath2::try_new(vec![
-            Curve2::from(LineSeg2::try_new(cp(2, 0), cp(4, 0)).unwrap()),
+            Curve2::try_from(LineSeg2::try_new(cp(2, 0), cp(4, 0)).unwrap()).unwrap(),
             Curve2::try_nurbs(
                 2,
                 vec![cp(4, 0), cp(5, 1), cp(4, 2)],
@@ -8054,25 +8121,31 @@ mod tests {
                 vec![r(0), r(0), r(0), r(1), r(1), r(1)],
             )
             .unwrap(),
-            Curve2::from(LineSeg2::try_new(cp(4, 2), cp(2, 2)).unwrap()),
-            Curve2::from(LineSeg2::try_new(cp(2, 2), cp(2, 0)).unwrap()),
+            Curve2::try_from(LineSeg2::try_new(cp(4, 2), cp(2, 2)).unwrap()).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(cp(2, 2), cp(2, 0)).unwrap()).unwrap(),
         ])
         .unwrap();
         let half = (Real::one() / r(2)).unwrap();
         let three_halves = (r(3) / r(2)).unwrap();
         let hole_point = |x: i32, y: &Real| CurvePoint2::new(r(x), y.clone());
         let hole = CurvePath2::try_new(vec![
-            Curve2::from(LineSeg2::try_new(hole_point(3, &half), hole_point(4, &half)).unwrap()),
-            Curve2::from(
+            Curve2::try_from(
+                LineSeg2::try_new(hole_point(3, &half), hole_point(4, &half)).unwrap(),
+            )
+            .unwrap(),
+            Curve2::try_from(
                 LineSeg2::try_new(hole_point(4, &half), hole_point(4, &three_halves)).unwrap(),
-            ),
-            Curve2::from(
+            )
+            .unwrap(),
+            Curve2::try_from(
                 LineSeg2::try_new(hole_point(4, &three_halves), hole_point(3, &three_halves))
                     .unwrap(),
-            ),
-            Curve2::from(
+            )
+            .unwrap(),
+            Curve2::try_from(
                 LineSeg2::try_new(hole_point(3, &three_halves), hole_point(3, &half)).unwrap(),
-            ),
+            )
+            .unwrap(),
         ])
         .unwrap();
 
@@ -8132,10 +8205,10 @@ mod tests {
         )
         .unwrap();
         let profile = CurvePath2::try_new(vec![
-            Curve2::from(LineSeg2::try_new(cp(2, 0), cp(4, 0)).unwrap()),
-            Curve2::from(rational),
-            Curve2::from(LineSeg2::try_new(cp(4, 2), cp(2, 2)).unwrap()),
-            Curve2::from(LineSeg2::try_new(cp(2, 2), cp(2, 0)).unwrap()),
+            Curve2::try_from(LineSeg2::try_new(cp(2, 0), cp(4, 0)).unwrap()).unwrap(),
+            Curve2::try_from(rational).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(cp(4, 2), cp(2, 2)).unwrap()).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(cp(2, 2), cp(2, 0)).unwrap()).unwrap(),
         ])
         .unwrap();
         let (model, solid) = revolve_path(&profile).unwrap();
@@ -8192,10 +8265,10 @@ mod tests {
         .unwrap();
         assert_eq!(rational.degree(), 7);
         let profile = CurvePath2::try_new(vec![
-            Curve2::from(LineSeg2::try_new(cp(2, 0), cp(4, 0)).unwrap()),
-            Curve2::from(rational),
-            Curve2::from(LineSeg2::try_new(cp(4, 2), cp(2, 2)).unwrap()),
-            Curve2::from(LineSeg2::try_new(cp(2, 2), cp(2, 0)).unwrap()),
+            Curve2::try_from(LineSeg2::try_new(cp(2, 0), cp(4, 0)).unwrap()).unwrap(),
+            Curve2::try_from(rational).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(cp(4, 2), cp(2, 2)).unwrap()).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(cp(2, 2), cp(2, 0)).unwrap()).unwrap(),
         ])
         .unwrap();
         let expected =
@@ -8242,10 +8315,10 @@ mod tests {
         )
         .unwrap();
         let profile = CurvePath2::try_new(vec![
-            Curve2::from(LineSeg2::try_new(cp(2, 0), cp(4, 0)).unwrap()),
-            Curve2::from(rational),
-            Curve2::from(LineSeg2::try_new(cp(4, 2), cp(2, 2)).unwrap()),
-            Curve2::from(LineSeg2::try_new(cp(2, 2), cp(2, 0)).unwrap()),
+            Curve2::try_from(LineSeg2::try_new(cp(2, 0), cp(4, 0)).unwrap()).unwrap(),
+            Curve2::try_from(rational).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(cp(4, 2), cp(2, 2)).unwrap()).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(cp(2, 2), cp(2, 0)).unwrap()).unwrap(),
         ])
         .unwrap();
         let expected =
@@ -8300,10 +8373,10 @@ mod tests {
         )
         .unwrap();
         let profile = CurvePath2::try_new(vec![
-            Curve2::from(LineSeg2::try_new(cp(2, 0), cp(4, 0)).unwrap()),
-            Curve2::from(rational),
-            Curve2::from(LineSeg2::try_new(cp(4, 2), cp(2, 2)).unwrap()),
-            Curve2::from(LineSeg2::try_new(cp(2, 2), cp(2, 0)).unwrap()),
+            Curve2::try_from(LineSeg2::try_new(cp(2, 0), cp(4, 0)).unwrap()).unwrap(),
+            Curve2::try_from(rational).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(cp(4, 2), cp(2, 2)).unwrap()).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(cp(2, 2), cp(2, 0)).unwrap()).unwrap(),
         ])
         .unwrap();
         let expected = r(4)
@@ -8355,10 +8428,10 @@ mod tests {
         )
         .unwrap();
         let profile = CurvePath2::try_new(vec![
-            Curve2::from(LineSeg2::try_new(cp(2, 0), cp(4, 0)).unwrap()),
-            Curve2::from(rational),
-            Curve2::from(LineSeg2::try_new(cp(4, 2), cp(2, 2)).unwrap()),
-            Curve2::from(LineSeg2::try_new(cp(2, 2), cp(2, 0)).unwrap()),
+            Curve2::try_from(LineSeg2::try_new(cp(2, 0), cp(4, 0)).unwrap()).unwrap(),
+            Curve2::try_from(rational).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(cp(4, 2), cp(2, 2)).unwrap()).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(cp(2, 2), cp(2, 0)).unwrap()).unwrap(),
         ])
         .unwrap();
         let expected = (r(324) * Real::pi() / r(7)).unwrap();
@@ -8409,10 +8482,10 @@ mod tests {
         )
         .unwrap();
         let profile = CurvePath2::try_new(vec![
-            Curve2::from(LineSeg2::try_new(cp(2, 0), cp(4, 0)).unwrap()),
-            Curve2::from(rational),
-            Curve2::from(LineSeg2::try_new(cp(4, 2), cp(2, 2)).unwrap()),
-            Curve2::from(LineSeg2::try_new(cp(2, 2), cp(2, 0)).unwrap()),
+            Curve2::try_from(LineSeg2::try_new(cp(2, 0), cp(4, 0)).unwrap()).unwrap(),
+            Curve2::try_from(rational).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(cp(4, 2), cp(2, 2)).unwrap()).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(cp(2, 2), cp(2, 0)).unwrap()).unwrap(),
         ])
         .unwrap();
         let expected = (r(59_128) * Real::pi() / r(1_155)).unwrap();
@@ -8489,10 +8562,10 @@ mod tests {
             hypercurve::RationalBezier2::try_new(controls, vec![Real::one(); 10]).unwrap();
         let profile = |curve| {
             CurvePath2::try_new(vec![
-                Curve2::from(LineSeg2::try_new(cp(2, 0), cp(4, 0)).unwrap()),
-                Curve2::from(curve),
-                Curve2::from(LineSeg2::try_new(cp(4, 2), cp(2, 2)).unwrap()),
-                Curve2::from(LineSeg2::try_new(cp(2, 2), cp(2, 0)).unwrap()),
+                Curve2::try_from(LineSeg2::try_new(cp(2, 0), cp(4, 0)).unwrap()).unwrap(),
+                Curve2::try_from(curve).unwrap(),
+                Curve2::try_from(LineSeg2::try_new(cp(4, 2), cp(2, 2)).unwrap()).unwrap(),
+                Curve2::try_from(LineSeg2::try_new(cp(2, 2), cp(2, 0)).unwrap()).unwrap(),
             ])
             .unwrap()
         };
@@ -8560,10 +8633,10 @@ mod tests {
         )
         .unwrap();
         let profile = CurvePath2::try_new(vec![
-            Curve2::from(LineSeg2::try_new(cp(2, 0), cp(4, 0)).unwrap()),
-            Curve2::from(rational),
-            Curve2::from(LineSeg2::try_new(cp(4, 2), cp(2, 2)).unwrap()),
-            Curve2::from(LineSeg2::try_new(cp(2, 2), cp(2, 0)).unwrap()),
+            Curve2::try_from(LineSeg2::try_new(cp(2, 0), cp(4, 0)).unwrap()).unwrap(),
+            Curve2::try_from(rational).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(cp(4, 2), cp(2, 2)).unwrap()).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(cp(2, 2), cp(2, 0)).unwrap()).unwrap(),
         ])
         .unwrap();
         let expected =
@@ -8617,10 +8690,10 @@ mod tests {
         )
         .unwrap();
         let profile = CurvePath2::try_new(vec![
-            Curve2::from(LineSeg2::try_new(cp(2, 0), cp(4, 0)).unwrap()),
-            Curve2::from(rational),
-            Curve2::from(LineSeg2::try_new(cp(4, 2), cp(2, 2)).unwrap()),
-            Curve2::from(LineSeg2::try_new(cp(2, 2), cp(2, 0)).unwrap()),
+            Curve2::try_from(LineSeg2::try_new(cp(2, 0), cp(4, 0)).unwrap()).unwrap(),
+            Curve2::try_from(rational).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(cp(4, 2), cp(2, 2)).unwrap()).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(cp(2, 2), cp(2, 0)).unwrap()).unwrap(),
         ])
         .unwrap();
         let expected = r(8) * Real::pi() * &(r(3) + Real::pi());
@@ -8678,10 +8751,10 @@ mod tests {
         )
         .unwrap();
         let profile = CurvePath2::try_new(vec![
-            Curve2::from(LineSeg2::try_new(cp(2, 0), cp(4, 0)).unwrap()),
-            Curve2::from(rational),
-            Curve2::from(LineSeg2::try_new(cp(4, 2), cp(2, 2)).unwrap()),
-            Curve2::from(LineSeg2::try_new(cp(2, 2), cp(2, 0)).unwrap()),
+            Curve2::try_from(LineSeg2::try_new(cp(2, 0), cp(4, 0)).unwrap()).unwrap(),
+            Curve2::try_from(rational).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(cp(4, 2), cp(2, 2)).unwrap()).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(cp(2, 2), cp(2, 0)).unwrap()).unwrap(),
         ])
         .unwrap();
         let expected = (r(24)
@@ -8730,10 +8803,10 @@ mod tests {
     fn revolution_path_rejects_exact_self_crossings_before_topology_build() {
         let cp = |x, y| CurvePoint2::new(r(x), r(y));
         let profile = CurvePath2::try_new(vec![
-            Curve2::from(LineSeg2::try_new(cp(2, 0), cp(4, 2)).unwrap()),
-            Curve2::from(LineSeg2::try_new(cp(4, 2), cp(2, 2)).unwrap()),
-            Curve2::from(LineSeg2::try_new(cp(2, 2), cp(4, 0)).unwrap()),
-            Curve2::from(LineSeg2::try_new(cp(4, 0), cp(2, 0)).unwrap()),
+            Curve2::try_from(LineSeg2::try_new(cp(2, 0), cp(4, 2)).unwrap()).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(cp(4, 2), cp(2, 2)).unwrap()).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(cp(2, 2), cp(4, 0)).unwrap()).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(cp(4, 0), cp(2, 0)).unwrap()).unwrap(),
         ])
         .unwrap();
         assert_eq!(
@@ -11125,9 +11198,12 @@ mod tests {
     #[test]
     fn planar_path_nesting_preserves_generated_offset_endpoints() {
         let point = |x, y| CurvePoint2::new(r(x), r(y));
-        let line = |first, second| Curve2::from(LineSeg2::try_new(first, second).unwrap());
+        let line =
+            |first, second| Curve2::try_from(LineSeg2::try_new(first, second).unwrap()).unwrap();
         let cap = CurvePath2::try_new(vec![
-            hypercurve::QuadraticBezier2::new(point(-1, 1), point(0, -1), point(1, 1)).into(),
+            hypercurve::QuadraticBezier2::new(point(-1, 1), point(0, -1), point(1, 1))
+                .try_into()
+                .unwrap(),
             line(point(1, 1), point(-1, 1)),
         ])
         .unwrap();

@@ -15,12 +15,16 @@ fn point(x: i64, y: i64) -> Point2 {
 /// and triple y. Reversing the input traversal preserves its nonzero fill.
 fn clipped_parabola(reversed: bool) -> CurveRegion2 {
     let path = CurvePath2::try_new(vec![
-        Curve2::from(QuadraticBezier2::new(
+        Curve2::try_from(QuadraticBezier2::new(
             point(-2, 4),
             point(0, -4),
             point(2, 4),
-        )),
-        LineSeg2::try_new(point(2, 4), point(-2, 4)).unwrap().into(),
+        ))
+        .unwrap(),
+        LineSeg2::try_new(point(2, 4), point(-2, 4))
+            .unwrap()
+            .try_into()
+            .unwrap(),
     ])
     .unwrap();
     let path = if reversed {
@@ -35,7 +39,8 @@ fn clipped_parabola(reversed: bool) -> CurveRegion2 {
             .map(|i| {
                 LineSeg2::try_new(points[i].clone(), points[(i + 1) % 4].clone())
                     .unwrap()
-                    .into()
+                    .try_into()
+                    .unwrap()
             })
             .collect(),
     )

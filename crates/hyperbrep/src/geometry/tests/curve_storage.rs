@@ -122,7 +122,8 @@ fn curve_owner_retry() {
         CurvePoint2::from_values(1, 1),
     )
     .unwrap()
-    .into();
+    .try_into()
+    .unwrap();
     check(Curve3Kind::PlanarImage, p(3, 2, 1).into(), &|| {
         Curve3::planar_image(uv.clone(), p(3, 2, 1), x(), y())
     });

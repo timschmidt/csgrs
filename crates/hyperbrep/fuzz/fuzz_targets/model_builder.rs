@@ -75,7 +75,7 @@ fn triangle(bytes: &[u8; 6]) -> Result<Model, BuildError> {
         )?;
         let line = LineSeg2::try_new(parameters[index].clone(), parameters[next].clone())
             .map_err(GeometryError::from)?;
-        let pcurve = builder.pcurve(Pcurve::new(Curve2::from(line)))?;
+        let pcurve = builder.pcurve(Pcurve::new(Curve2::try_from(line).unwrap()))?;
         edge_uses.push(builder.edge_use(
             &edge,
             Direction::Forward,

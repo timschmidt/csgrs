@@ -209,7 +209,7 @@ pub(super) fn intersect_planar_image_plane(
         })
     };
     let [start, end]: [GeometryResult<CurvePoint2>; 2] = endpoints;
-    let line = Curve2::from(LineSeg2::try_new(start?, end?)?);
+    let line = Curve2::try_from(LineSeg2::try_new(start?, end?)?)?;
     let intersection = source.intersect_curve(&line)?;
     crate::error::require_complete_intersection(&intersection)?;
     let inverse = (Real::one() / &image.source_scale).map_err(GeometryError::Numeric)?;

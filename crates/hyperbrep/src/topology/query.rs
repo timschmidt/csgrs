@@ -549,18 +549,17 @@ impl ArenaModel {
                 Some(coordinates) => crate::error::classified(contour.classify_point(coordinates)),
                 // A selected section point keeps its root; Hypercurve's
                 // retained-point classifier decides it on the same boundary.
-                None => crate::error::classified(
-                    CurvePath2::try_new(
-                        contour
-                            .segments()
-                            .iter()
-                            .cloned()
-                            .map(curve2_from_segment)
-                            .collect(),
+                None => {
+                    crate::error::classified(
+                        CurvePath2::try_new(crate::reservation::collect_geometry(
+                            contour.segments().iter().cloned().map(|segment| {
+                                Curve2::try_from(segment).map_err(GeometryError::from)
+                            }),
+                        )?)
+                        .map_err(GeometryError::from)?
+                        .classify_point(&profile_point),
                     )
-                    .map_err(GeometryError::from)?
-                    .classify_point(&profile_point),
-                ),
+                }
             };
             Ok(classified.map_err(GeometryError::from)?)
         };
@@ -1534,10 +1533,10 @@ impl ArenaModel {
                         let start =
                             crate::geometry::project_point_to_plane_frame(origin, u, v, start)?;
                         let end = crate::geometry::project_point_to_plane_frame(origin, u, v, end)?;
-                        return Ok(Curve2::from(LineSeg2::try_new(
+                        return Ok(Curve2::try_from(LineSeg2::try_new(
                             CurvePoint2::new(start.x, start.y),
                             CurvePoint2::new(end.x, end.y),
-                        )?));
+                        )?)?);
                     }
                 }
             }
@@ -2239,9 +2238,10 @@ fn monotone_sweep_section(
                     .map(|control| project_point_to_plane_frame(point, control, u, v))
                     .collect::<Result<Vec<_>, _>>()
                     .map_err(build_error_geometry)?;
-                let image = Curve2::from(
+                let image = Curve2::try_from(
                     RationalBezier2::try_new(projected, weights).map_err(GeometryError::from)?,
-                );
+                )
+                .map_err(crate::GeometryError::from)?;
                 let profile_point = image
                     .point_at(contact.parameter.curve_parameter())
                     .map_err(GeometryError::from)?;

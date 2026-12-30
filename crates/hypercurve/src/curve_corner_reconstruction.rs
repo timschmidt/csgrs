@@ -648,23 +648,22 @@ impl CurvePath2 {
                 crate::UncertaintyReason::Unsupported,
             )
         })?;
-        let fillet = Curve2::from(
-            CircularArc2::new_with_certified_radius(
-                previous_point,
-                next_point,
-                center,
-                radius * radius,
-                solution.clockwise,
-                None,
+        let fillet = CircularArc2::new_with_certified_radius(
+            previous_point,
+            next_point,
+            center,
+            radius * radius,
+            solution.clockwise,
+            None,
+        )
+        .and_then(Curve2::try_from)
+        .map_err(|cause| {
+            crate::ExactCurveError::invalid(
+                CurveOperation2::Fillet,
+                crate::CurveFamily2::CircularArc,
+                cause,
             )
-            .map_err(|cause| {
-                crate::ExactCurveError::invalid(
-                    CurveOperation2::Fillet,
-                    crate::CurveFamily2::CircularArc,
-                    cause,
-                )
-            })?,
-        );
+        })?;
         if previous_index == next_index {
             return self
                 .with_single_curve_corner_replaced(

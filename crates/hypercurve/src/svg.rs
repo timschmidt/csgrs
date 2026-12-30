@@ -453,12 +453,17 @@ pub fn parse_svg_path_data(data: &str) -> SvgResult<Vec<SvgSubpath2>> {
                 let control1 = numbers.point(abs, Some(from))?;
                 let control2 = numbers.point(abs, Some(from))?;
                 let end = numbers.point(abs, Some(from))?;
-                curves.push(Curve2::from(CubicBezier2::new(
-                    from.clone(),
-                    control1,
-                    control2.clone(),
-                    end.clone(),
-                )));
+                curves.push(
+                    Curve2::try_from(CubicBezier2::new(
+                        from.clone(),
+                        control1,
+                        control2.clone(),
+                        end.clone(),
+                    ))
+                    .map_err(|cause| {
+                        exact::native_error(crate::CurveFamily2::CubicBezier, cause)
+                    })?,
+                );
                 current = Some(end);
                 previous_cubic_control = Some(control2);
                 previous_quadratic_control = None;
@@ -476,12 +481,17 @@ pub fn parse_svg_path_data(data: &str) -> SvgResult<Vec<SvgSubpath2>> {
                     .unwrap_or_else(|| from.clone());
                 let control2 = numbers.point(abs, Some(from))?;
                 let end = numbers.point(abs, Some(from))?;
-                curves.push(Curve2::from(CubicBezier2::new(
-                    from.clone(),
-                    control1,
-                    control2.clone(),
-                    end.clone(),
-                )));
+                curves.push(
+                    Curve2::try_from(CubicBezier2::new(
+                        from.clone(),
+                        control1,
+                        control2.clone(),
+                        end.clone(),
+                    ))
+                    .map_err(|cause| {
+                        exact::native_error(crate::CurveFamily2::CubicBezier, cause)
+                    })?,
+                );
                 current = Some(end);
                 previous_cubic_control = Some(control2);
                 previous_quadratic_control = None;
@@ -490,11 +500,16 @@ pub fn parse_svg_path_data(data: &str) -> SvgResult<Vec<SvgSubpath2>> {
                 let from = current.as_ref().ok_or_else(svg_path_requires_move)?;
                 let control = numbers.point(abs, Some(from))?;
                 let end = numbers.point(abs, Some(from))?;
-                curves.push(Curve2::from(QuadraticBezier2::new(
-                    from.clone(),
-                    control.clone(),
-                    end.clone(),
-                )));
+                curves.push(
+                    Curve2::try_from(QuadraticBezier2::new(
+                        from.clone(),
+                        control.clone(),
+                        end.clone(),
+                    ))
+                    .map_err(|cause| {
+                        exact::native_error(crate::CurveFamily2::QuadraticBezier, cause)
+                    })?,
+                );
                 current = Some(end);
                 previous_cubic_control = None;
                 previous_quadratic_control = Some(control);
@@ -511,11 +526,16 @@ pub fn parse_svg_path_data(data: &str) -> SvgResult<Vec<SvgSubpath2>> {
                     })
                     .unwrap_or_else(|| from.clone());
                 let end = numbers.point(abs, Some(from))?;
-                curves.push(Curve2::from(QuadraticBezier2::new(
-                    from.clone(),
-                    control.clone(),
-                    end.clone(),
-                )));
+                curves.push(
+                    Curve2::try_from(QuadraticBezier2::new(
+                        from.clone(),
+                        control.clone(),
+                        end.clone(),
+                    ))
+                    .map_err(|cause| {
+                        exact::native_error(crate::CurveFamily2::QuadraticBezier, cause)
+                    })?,
+                );
                 current = Some(end);
                 previous_cubic_control = None;
                 previous_quadratic_control = Some(control);
@@ -545,7 +565,9 @@ pub fn parse_svg_path_data(data: &str) -> SvgResult<Vec<SvgSubpath2>> {
                     large_arc,
                     sweep,
                 )? {
-                    curves.push(Curve2::from(arc));
+                    curves.push(Curve2::try_from(arc).map_err(|cause| {
+                        exact::native_error(crate::CurveFamily2::CircularArc, cause)
+                    })?);
                 }
                 current = Some(end);
                 previous_cubic_control = None;
@@ -578,9 +600,12 @@ fn push_svg_line(
 ) -> SvgResult<()> {
     let from = current.as_ref().ok_or_else(svg_path_requires_move)?;
     if from != &end {
-        curves.push(Curve2::from(
-            LineSeg2::try_new(from.clone(), end.clone()).map_err(svg_geometry_error)?,
-        ));
+        curves.push(
+            Curve2::try_from(
+                LineSeg2::try_new(from.clone(), end.clone()).map_err(svg_geometry_error)?,
+            )
+            .map_err(|cause| exact::native_error(crate::CurveFamily2::Line, cause))?,
+        );
     }
     *current = Some(end);
     Ok(())
@@ -1203,7 +1228,14 @@ fn transform_native_fidelity_affine(
     curve: &Curve2,
     transform: &ExactAffine2,
 ) -> SvgResult<Vec<Curve2>> {
-    let bare = Curve2::new(curve.geometry().expect("native fidelity source").clone());
+    let bare = Curve2::try_from(curve.geometry().expect("native fidelity source").clone())
+        .map_err(|cause| {
+            SvgError::Exact(ExactCurveError::invalid(
+                CurveOperation2::Transformation,
+                curve.family(),
+                cause,
+            ))
+        })?;
     transform_curve(&bare, transform).map(|curves| {
         curves
             .into_iter()
@@ -1228,6 +1260,13 @@ fn transform_native_fidelity_affine(
 /// A nonsimilarity may split circles into rational spans. Selected sources must retain a
 /// supported chart, and other retained families require a checked similarity.
 fn transform_curve(curve: &Curve2, transform: &ExactAffine2) -> SvgResult<Vec<Curve2>> {
+    let image_error = |cause| {
+        SvgError::Exact(ExactCurveError::invalid(
+            CurveOperation2::Transformation,
+            curve.family(),
+            cause,
+        ))
+    };
     // A strict affine proof can proceed independently when similarity
     // admission is undecided. A resource refusal must still stop the import.
     let optional_similarity = || {
@@ -1296,14 +1335,17 @@ fn transform_curve(curve: &Curve2, transform: &ExactAffine2) -> SvgResult<Vec<Cu
                 .map(|curve| vec![curve.into_value()])
                 .map_err(SvgError::Exact);
         }
-        Some(CurveGeometry2::Line(line)) => vec![Curve2::from(
-            LineSeg2::try_new(
-                transform.transform_point(line.start()),
-                transform.transform_point(line.end()),
+        Some(CurveGeometry2::Line(line)) => vec![
+            Curve2::try_from(
+                LineSeg2::try_new(
+                    transform.transform_point(line.start()),
+                    transform.transform_point(line.end()),
+                )
+                .map_err(invalid)
+                .map_err(svg_geometry_error)?,
             )
-            .map_err(invalid)
-            .map_err(svg_geometry_error)?,
-        )],
+            .map_err(image_error)?,
+        ],
         Some(CurveGeometry2::CircularArc(_)) => {
             if let Some(similarity) = optional_similarity()? {
                 return curve
@@ -1317,75 +1359,94 @@ fn transform_curve(curve: &Curve2, transform: &ExactAffine2) -> SvgResult<Vec<Cu
                 .into_value()
                 .iter()
                 .map(|fragment| {
-                    transform_bezier_subcurve(fragment.native_curve(), transform).map(Curve2::from)
+                    Curve2::try_from(transform_bezier_subcurve(
+                        fragment.native_curve(),
+                        transform,
+                    )?)
+                    .map_err(image_error)
                 })
                 .collect::<SvgResult<Vec<_>>>()?
         }
-        Some(CurveGeometry2::QuadraticBezier(curve)) => vec![Curve2::from(QuadraticBezier2::new(
-            transform.transform_point(curve.start()),
-            transform.transform_point(curve.control()),
-            transform.transform_point(curve.end()),
-        ))],
-        Some(CurveGeometry2::CubicBezier(curve)) => vec![Curve2::from(CubicBezier2::new(
-            transform.transform_point(curve.start()),
-            transform.transform_point(curve.control1()),
-            transform.transform_point(curve.control2()),
-            transform.transform_point(curve.end()),
-        ))],
-        Some(CurveGeometry2::RationalQuadraticBezier(curve)) => vec![Curve2::from(
-            RationalQuadraticBezier2::try_new(
+        Some(CurveGeometry2::QuadraticBezier(curve)) => vec![
+            Curve2::try_from(QuadraticBezier2::new(
                 transform.transform_point(curve.start()),
                 transform.transform_point(curve.control()),
                 transform.transform_point(curve.end()),
-                curve.start_weight().clone(),
-                curve.control_weight().clone(),
-                curve.end_weight().clone(),
+            ))
+            .map_err(image_error)?,
+        ],
+        Some(CurveGeometry2::CubicBezier(curve)) => vec![
+            Curve2::try_from(CubicBezier2::new(
+                transform.transform_point(curve.start()),
+                transform.transform_point(curve.control1()),
+                transform.transform_point(curve.control2()),
+                transform.transform_point(curve.end()),
+            ))
+            .map_err(image_error)?,
+        ],
+        Some(CurveGeometry2::RationalQuadraticBezier(curve)) => vec![
+            Curve2::try_from(
+                RationalQuadraticBezier2::try_new(
+                    transform.transform_point(curve.start()),
+                    transform.transform_point(curve.control()),
+                    transform.transform_point(curve.end()),
+                    curve.start_weight().clone(),
+                    curve.control_weight().clone(),
+                    curve.end_weight().clone(),
+                )
+                .map_err(invalid)
+                .map_err(svg_geometry_error)?,
             )
-            .map_err(invalid)
-            .map_err(svg_geometry_error)?,
-        )],
+            .map_err(image_error)?,
+        ],
         Some(CurveGeometry2::RationalBezier(curve)) => {
-            vec![Curve2::from(transform.transform_rational(curve)?)]
+            vec![Curve2::try_from(transform.transform_rational(curve)?).map_err(image_error)?]
         }
         Some(CurveGeometry2::PolynomialBSpline(curve)) => {
-            vec![Curve2::from(
-                PolynomialSplineCurve2::try_new_raw(
+            vec![
+                Curve2::try_from(
+                    PolynomialSplineCurve2::try_new_raw(
+                        curve.degree(),
+                        curve
+                            .control_points()
+                            .iter()
+                            .map(|point| transform.transform_point(point))
+                            .collect(),
+                        curve.knots().to_vec(),
+                        &CurveContext::STRICT,
+                    )
+                    .map_err(svg_geometry_error)?,
+                )
+                .map_err(image_error)?,
+            ]
+        }
+        Some(CurveGeometry2::Nurbs(curve)) => vec![
+            Curve2::try_from(
+                NurbsCurve2::from_homogeneous_raw(
                     curve.degree(),
                     curve
-                        .control_points()
+                        .homogeneous_controls()
                         .iter()
-                        .map(|point| transform.transform_point(point))
+                        .map(|control| {
+                            crate::HomogeneousControl2::new(
+                                &transform.m00 * control.x()
+                                    + &transform.m01 * control.y()
+                                    + &transform.tx * control.weight(),
+                                &transform.m10 * control.x()
+                                    + &transform.m11 * control.y()
+                                    + &transform.ty * control.weight(),
+                                control.weight().clone(),
+                            )
+                        })
                         .collect(),
                     curve.knots().to_vec(),
+                    curve.periodicity().clone(),
                     &CurveContext::STRICT,
                 )
                 .map_err(svg_geometry_error)?,
-            )]
-        }
-        Some(CurveGeometry2::Nurbs(curve)) => vec![Curve2::from(
-            NurbsCurve2::from_homogeneous_raw(
-                curve.degree(),
-                curve
-                    .homogeneous_controls()
-                    .iter()
-                    .map(|control| {
-                        crate::HomogeneousControl2::new(
-                            &transform.m00 * control.x()
-                                + &transform.m01 * control.y()
-                                + &transform.tx * control.weight(),
-                            &transform.m10 * control.x()
-                                + &transform.m11 * control.y()
-                                + &transform.ty * control.weight(),
-                            control.weight().clone(),
-                        )
-                    })
-                    .collect(),
-                curve.knots().to_vec(),
-                curve.periodicity().clone(),
-                &CurveContext::STRICT,
             )
-            .map_err(svg_geometry_error)?,
-        )],
+            .map_err(image_error)?,
+        ],
     };
     Ok(transformed)
 }
@@ -1395,7 +1456,7 @@ fn transform_bezier_subcurve(
     curve: &BezierSubcurve2,
     transform: &ExactAffine2,
 ) -> SvgResult<BezierSubcurve2> {
-    let family = Curve2::from(curve.clone()).family();
+    let family = crate::curve_support::subcurve_family(curve);
     let invalid = |cause| ExactCurveError::Invalid {
         operation: CurveOperation2::Transformation,
         family: Some(family),
@@ -1438,8 +1499,8 @@ fn open_path(points: &[Point2]) -> SvgResult<CurvePath2> {
         .filter(|points| points[0] != points[1])
         .map(|points| {
             LineSeg2::try_new(points[0].clone(), points[1].clone())
-                .map(Curve2::from)
-                .map_err(svg_geometry_error)
+                .and_then(Curve2::try_from)
+                .map_err(|cause| exact::native_error(crate::CurveFamily2::Line, cause))
         })
         .collect::<SvgResult<Vec<_>>>()?;
     if curves.is_empty() {
@@ -1467,8 +1528,8 @@ fn closed_path(points: &[Point2]) -> SvgResult<CurvePath2> {
         .windows(2)
         .map(|points| {
             LineSeg2::try_new(points[0].clone(), points[1].clone())
-                .map(Curve2::from)
-                .map_err(svg_geometry_error)
+                .and_then(Curve2::try_from)
+                .map_err(|cause| exact::native_error(crate::CurveFamily2::Line, cause))
         })
         .collect::<SvgResult<Vec<_>>>()?;
     curves.push(
@@ -1476,8 +1537,8 @@ fn closed_path(points: &[Point2]) -> SvgResult<CurvePath2> {
             points.last().expect("closed path has points").clone(),
             points[0].clone(),
         )
-        .map(Curve2::from)
-        .map_err(svg_geometry_error)?,
+        .and_then(Curve2::try_from)
+        .map_err(|cause| exact::native_error(crate::CurveFamily2::Line, cause))?,
     );
     CurvePath2::try_new(curves).map_err(svg_geometry_error)
 }
@@ -2160,10 +2221,12 @@ fn curve_path_from_wire(wire: &CurveString2) -> SvgResult<CurvePath2> {
         .segments()
         .iter()
         .map(|segment| match segment {
-            Segment2::Line(line) => Curve2::from(line.clone()),
-            Segment2::Arc(arc) => Curve2::from(arc.clone()),
+            Segment2::Line(line) => Curve2::try_from(line.clone())
+                .map_err(|cause| exact::native_error(crate::CurveFamily2::Line, cause)),
+            Segment2::Arc(arc) => Curve2::try_from(arc.clone())
+                .map_err(|cause| exact::native_error(crate::CurveFamily2::CircularArc, cause)),
         })
-        .collect();
+        .collect::<SvgResult<Vec<_>>>()?;
     CurvePath2::try_new(curves).map_err(svg_geometry_error)
 }
 
@@ -2505,7 +2568,7 @@ fn append_finite_path(
 fn rational_svg_image_storage() {
     use crate::{CurveFamily2, HomogeneousControl2, UncertaintyReason};
     let source = crate::test_support::homogeneous_parabola();
-    let native = Curve2::from(source.clone());
+    let native = Curve2::try_from(source.clone()).unwrap();
     let fragment = BezierSubcurve2::Rational(source.clone());
     let shear = ExactAffine2::from_coefficients([1, 0, 1, 1, 0, 0].map(Real::from));
     let map = || transform_curve(&native, &shear);

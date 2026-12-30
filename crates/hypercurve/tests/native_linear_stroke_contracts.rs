@@ -47,7 +47,10 @@ fn translated_reversed_strokes_keep_analytic_measurements_and_membership() {
                     (&start, &end)
                 };
                 let path = CurvePath2::try_new(vec![
-                    LineSeg2::try_new(a.clone(), b.clone()).unwrap().into(),
+                    LineSeg2::try_new(a.clone(), b.clone())
+                        .unwrap()
+                        .try_into()
+                        .unwrap(),
                 ])
                 .unwrap();
                 for cap in [OffsetCap::Butt, OffsetCap::Round] {
@@ -130,7 +133,8 @@ fn exact_extreme_axis_strokes_complete_without_refinement_budget() {
                         Point2::new(&center + &length, Real::zero()),
                     )
                     .unwrap()
-                    .into(),
+                    .try_into()
+                    .unwrap(),
                 ])
                 .unwrap();
                 let region = CurveRegion2::stroke_path(

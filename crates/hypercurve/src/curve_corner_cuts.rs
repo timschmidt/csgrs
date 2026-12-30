@@ -1775,7 +1775,8 @@ pub(super) fn materialize_corner_side(
         .subcurve_between_affine_exact(&start, &end, policy)
         .map_err(|cause| ExactCurveError::invalid(operation, curve.family(), cause))?
     {
-        Classification::Decided(extension) => Curve2::from(extension),
+        Classification::Decided(extension) => Curve2::try_from(extension)
+            .map_err(|cause| ExactCurveError::invalid(operation, curve.family(), cause))?,
         Classification::Uncertain(reason) => {
             return Err(ExactCurveError::blocked(operation, curve.family(), reason));
         }
@@ -1816,7 +1817,8 @@ pub(super) fn materialize_affine_corner_subcurve(
         .subcurve_between_affine_exact(start, end, policy)
         .map_err(|cause| ExactCurveError::invalid(operation, curve.family(), cause))?
     {
-        Classification::Decided(curve) => Ok(Curve2::from(curve)),
+        Classification::Decided(span) => Curve2::try_from(span)
+            .map_err(|cause| ExactCurveError::invalid(operation, curve.family(), cause)),
         Classification::Uncertain(reason) => {
             Err(ExactCurveError::blocked(operation, curve.family(), reason))
         }
@@ -1939,20 +1941,31 @@ pub(super) fn materialize_corner_cut(
                     .fragment_between_with_certified_direction(start, end, false)
                     .map_err(|cause| ExactCurveError::invalid(operation, curve.family(), cause))?;
                 let Some(CurveGeometry2::QuadraticBezier(source)) = curve.geometry() else {
-                    return Ok(Curve2::from(extended));
+                    return Curve2::try_from(extended).map_err(|cause| {
+                        ExactCurveError::invalid(operation, curve.family(), cause)
+                    });
                 };
                 let invalid = |cause| ExactCurveError::invalid(operation, curve.family(), cause);
                 let contacts = source.line_contacts_at(retained).map_err(invalid)?;
-                Ok(Curve2::from(
-                    QuadraticBezier2::from_line_and_contacts(extended, contacts)
-                        .map_err(invalid)?,
-                ))
+                QuadraticBezier2::from_line_and_contacts(extended, contacts)
+                    .and_then(Curve2::try_from)
+                    .map_err(invalid)
             } else if let Some(CurveGeometry2::CircularArc(arc)) = curve.geometry() {
-                extended_corner_arc(arc, point, previous, operation, curve.family())
-                    .map(Curve2::from)
+                extended_corner_arc(arc, point, previous, operation, curve.family()).and_then(
+                    |arc| {
+                        Curve2::try_from(arc).map_err(|cause| {
+                            ExactCurveError::invalid(operation, curve.family(), cause)
+                        })
+                    },
+                )
             } else if let Some(arc) = retained_rational_arc_support(curve, operation, policy)? {
-                extended_corner_arc(&arc, point, previous, operation, curve.family())
-                    .map(Curve2::from)
+                extended_corner_arc(&arc, point, previous, operation, curve.family()).and_then(
+                    |arc| {
+                        Curve2::try_from(arc).map_err(|cause| {
+                            ExactCurveError::invalid(operation, curve.family(), cause)
+                        })
+                    },
+                )
             } else if let Some(parameter) = cut.exact_parameter() {
                 let domain = curve.native_parameter_domain()?;
                 let (start, end) = if previous {
@@ -2183,7 +2196,7 @@ mod tests {
             let end = QuadraticBezier2::new(p(0, 3), p(2, 1), p(4, 1))
                 .parallel_left(Real::zero())
                 .unwrap();
-            Curve2::from(
+            Curve2::try_from(
                 QuadraticBezier2::from_line_and_contacts(
                     offset.clone(),
                     vec![
@@ -2193,12 +2206,16 @@ mod tests {
                 )
                 .unwrap(),
             )
+            .unwrap()
         } else {
-            Curve2::from(offset.clone())
+            Curve2::try_from(offset.clone()).unwrap()
         };
         let path = CurvePath2::try_new(vec![
             first,
-            LineSeg2::try_new(p(4, 1), p(4, 6)).unwrap().into(),
+            LineSeg2::try_new(p(4, 1), p(4, 6))
+                .unwrap()
+                .try_into()
+                .unwrap(),
         ])
         .unwrap();
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {

@@ -66,9 +66,9 @@ fn tensor_face(controls: Vec<Vec<Point3>>, weights: Vec<Vec<Real>>) -> (Model, S
             )
         };
         let pcurve = builder
-            .pcurve(Pcurve::new(Curve2::from(
-                LineSeg2::try_new(start, end).unwrap(),
-            )))
+            .pcurve(Pcurve::new(
+                Curve2::try_from(LineSeg2::try_new(start, end).unwrap()).unwrap(),
+            ))
             .unwrap();
         uses.push(
             builder
@@ -1015,9 +1015,10 @@ fn contained_partition_requires_the_actual_plane_of_the_tensor() {
     let path = hypercurve::CurvePath2::try_new(
         (0..4)
             .map(|i| {
-                Curve2::from(
+                Curve2::try_from(
                     LineSeg2::try_new(corners[i].clone(), corners[(i + 1) % 4].clone()).unwrap(),
                 )
+                .unwrap()
             })
             .collect(),
     )
@@ -1108,13 +1109,14 @@ fn contained_face_contact_survives_an_empty_area_intersection() {
         hypercurve::CurvePath2::try_new(
             (0..points.len())
                 .map(|i| {
-                    Curve2::from(
+                    Curve2::try_from(
                         LineSeg2::try_new(
                             points[i].clone(),
                             points[(i + 1) % points.len()].clone(),
                         )
                         .unwrap(),
                     )
+                    .unwrap()
                 })
                 .collect(),
         )

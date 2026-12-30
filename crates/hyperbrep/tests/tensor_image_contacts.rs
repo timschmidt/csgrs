@@ -408,13 +408,14 @@ fn tensor_image_meets_a_plane_through_crossing_axis_components() {
         vec![vec![Real::one(); 2]; 2],
     )
     .unwrap();
-    let source = hypercurve::Curve2::from(
+    let source = hypercurve::Curve2::try_from(
         hypercurve::LineSeg2::try_new(
             hypercurve::Point2::from_values(0, 0),
             hypercurve::Point2::new(Real::one(), q(1, 2)),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let curve = Curve3::tensor_image(saddle, source).unwrap();
     let plane = Surface::plane(Point3::origin(), Vector3::x(), Vector3::y()).unwrap();
     let CurveSurfaceIntersection::Points(points) = plane.intersect_curve(&curve).unwrap() else {
@@ -452,7 +453,7 @@ fn cone_generator_image(heights: &[i64], collapsed_patch: bool) -> Curve3 {
         hypercurve::Point2::new(1.into(), q(1, 2)),
     )
     .unwrap();
-    Curve3::tensor_image(patch, source.into()).unwrap()
+    Curve3::tensor_image(patch, source.try_into().unwrap()).unwrap()
 }
 
 /// S(u,v) = (u,v,2v−1) meets z = 0 exactly along v = 1/2.
@@ -719,7 +720,7 @@ fn cone_overlap_preserves_a_discontinuous_knot_blocker() {
     .unwrap();
     let curve = Curve3::tensor_image(
         generator.tensor_geometry().unwrap().surface.clone(),
-        source.into(),
+        source.try_into().unwrap(),
     )
     .unwrap();
     let cone = Surface::cone(
@@ -762,7 +763,7 @@ fn plane_contact_uses_the_original_tensor_residual_at_a_multiple_zero() {
     .unwrap();
     let plane = plane(Point3::origin(), Vector3::x(), Vector3::y());
     for patch in [square, product] {
-        let curve = Curve3::tensor_image(patch, source.clone().into()).unwrap();
+        let curve = Curve3::tensor_image(patch, source.clone().try_into().unwrap()).unwrap();
         for curve in [curve.clone(), curve.reversed().unwrap()] {
             let hits = contacts(&plane, &curve);
             assert_eq!(hits.len(), 1);
@@ -806,7 +807,7 @@ fn isolated_chart_corner_preserves_the_source_derivative_and_preimage() {
     let constant =
         hypercurve::RationalBezier2::try_new(vec![origin.clone(); 2], vec![Real::one(); 2])
             .unwrap();
-    let curve = Curve3::tensor_image(patch.clone(), constant.into()).unwrap();
+    let curve = Curve3::tensor_image(patch.clone(), constant.try_into().unwrap()).unwrap();
     assert!(matches!(
         plane.intersect_curve(&curve).unwrap(),
         CurveSurfaceIntersection::Contained
@@ -814,7 +815,7 @@ fn isolated_chart_corner_preserves_the_source_derivative_and_preimage() {
     let diagonal =
         hypercurve::LineSeg2::try_new(origin.clone(), hypercurve::Point2::from_values(1, 1))
             .unwrap();
-    let curve = Curve3::tensor_image(patch.clone(), diagonal.into()).unwrap();
+    let curve = Curve3::tensor_image(patch.clone(), diagonal.try_into().unwrap()).unwrap();
     let hits = contacts(&plane, &curve);
     assert_eq!(hits.len(), 1);
     assert!(equal(&hits[0].parameter, Real::zero()));

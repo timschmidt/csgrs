@@ -27,9 +27,10 @@ fn component_metadata_preserves_selected_charts_without_claiming_incidence() {
     .unwrap();
     let global = alpha.affine_image(&(-5).into(), &3.into()).unwrap();
     assert!(component.contains_parameter(&global).unwrap());
-    let unit = Curve2::from(
+    let unit = Curve2::try_from(
         RationalBezier2::try_new(vec![Point2::from_values(7, 9); 2], vec![Real::one(); 2]).unwrap(),
-    );
+    )
+    .unwrap();
     assert!(unit.point_at_component(&component, &global).is_err());
     let unit_component = CurveLocationComponent2::from_span_parameters(
         0,
@@ -147,7 +148,7 @@ fn spline_endpoint_location_replays_the_authored_knot() {
     let start = Real::from(2).sqrt().unwrap();
     let end = Real::from(3).sqrt().unwrap();
     let target = Point2::from_values(1, 0);
-    let curve = Curve2::from(
+    let curve = Curve2::try_from(
         hypercurve::NurbsCurve2::try_new(
             1,
             vec![Point2::from_values(0, 0), target.clone()],
@@ -155,7 +156,8 @@ fn spline_endpoint_location_replays_the_authored_knot() {
             vec![start.clone(), start.clone(), end.clone(), end.clone()],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     assert_eq!(
         curve
             .parameter_from_span(0, &Real::one().into())

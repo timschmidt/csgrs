@@ -789,13 +789,14 @@ fn implicit_constant_images_keep_independent_irrational_values() {
                 .clone()
                 .into();
         let independent = |x: Real, sign: i32| {
-            Curve2::from(
+            Curve2::try_from(
                 LineSeg2::try_new(
                     Point2::new(x.clone(), Real::zero()),
                     Point2::new(x, sign.into()),
                 )
                 .unwrap(),
             )
+            .unwrap()
             .point_at(&parameter)
             .unwrap()
         };

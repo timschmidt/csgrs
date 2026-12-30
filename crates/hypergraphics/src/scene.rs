@@ -533,12 +533,13 @@ mod tests {
     /// Checks model-space endpoints, chord count, tolerance and the strict receipt.
     fn certified_curve_mesh_retains_exact_vertices_and_error_evidence() {
         let one_third = Real::from(hyperreal::Rational::fraction(1, 3).unwrap());
-        let curve = Curve2::new(CurveGeometry2::CubicBezier(CubicBezier2::new(
+        let curve = Curve2::try_from(CurveGeometry2::CubicBezier(CubicBezier2::new(
             CurvePoint2::from_values(0, 0),
             CurvePoint2::new(one_third.clone(), Real::from(2)),
             CurvePoint2::new(Real::from(2), one_third.clone()),
             CurvePoint2::from_values(3, 0),
-        )));
+        )))
+        .unwrap();
         let max_error = Real::from(hyperreal::Rational::fraction(1, 32).unwrap());
         let options = BezierFlatteningOptions::try_new(max_error.clone(), 16).unwrap();
 
@@ -575,15 +576,17 @@ mod tests {
     /// Checks both native fragments of a joined line and cubic and their outer endpoints.
     fn certified_curve_path_mesh_covers_connected_source_fragments() {
         let join = CurvePoint2::from_values(2, 0);
-        let line = Curve2::new(CurveGeometry2::Line(
+        let line = Curve2::try_from(CurveGeometry2::Line(
             LineSeg2::try_new(CurvePoint2::from_values(0, 0), join.clone()).unwrap(),
-        ));
-        let cubic = Curve2::new(CurveGeometry2::CubicBezier(CubicBezier2::new(
+        ))
+        .unwrap();
+        let cubic = Curve2::try_from(CurveGeometry2::CubicBezier(CubicBezier2::new(
             join,
             CurvePoint2::from_values(3, 2),
             CurvePoint2::from_values(4, -2),
             CurvePoint2::from_values(5, 0),
-        )));
+        )))
+        .unwrap();
         let path = CurvePath2::try_new(vec![line, cubic]).unwrap();
         let options = BezierFlatteningOptions::try_new(
             Real::from(hyperreal::Rational::fraction(1, 16).unwrap()),
@@ -615,11 +618,12 @@ mod tests {
         let zero = (Real::e() + Real::one()).sin()
             - Real::e().sin() * Real::one().cos()
             - Real::e().cos() * Real::one().sin();
-        let curve = Curve2::from(hypercurve::QuadraticBezier2::new(
+        let curve = Curve2::try_from(hypercurve::QuadraticBezier2::new(
             CurvePoint2::from_values(0, 0),
             CurvePoint2::new(Real::one(), Real::one() + zero),
             CurvePoint2::from_values(2, 0),
-        ));
+        ))
+        .unwrap();
         let options = BezierFlatteningOptions::try_new(Real::one(), 4).unwrap();
         let mesh = |policy| curve_line_mesh(&curve, &options, policy, Real::zero(), Color3::RED);
         assert!(matches!(
@@ -641,12 +645,13 @@ mod tests {
     #[test]
     /// Requires a reached depth bound to propagate to the display adapter as exhaustion.
     fn certified_curve_mesh_reports_exhausted_subdivision() {
-        let curve = Curve2::new(CurveGeometry2::CubicBezier(CubicBezier2::new(
+        let curve = Curve2::try_from(CurveGeometry2::CubicBezier(CubicBezier2::new(
             CurvePoint2::from_values(0, 0),
             CurvePoint2::from_values(0, 100),
             CurvePoint2::from_values(100, 100),
             CurvePoint2::from_values(100, 0),
-        )));
+        )))
+        .unwrap();
         let options = BezierFlatteningOptions::try_new(
             Real::from(hyperreal::Rational::fraction(1, 1_000_000).unwrap()),
             1,
@@ -670,19 +675,21 @@ mod tests {
     #[test]
     /// Checks loop roles, independent certainty receipts, vertex ranges and colors for a region with a hole.
     fn certified_region_mesh_retains_material_hole_roles_and_loop_evidence() {
-        let line =
-            |start, end| Curve2::new(CurveGeometry2::Line(LineSeg2::try_new(start, end).unwrap()));
+        let line = |start, end| {
+            Curve2::try_from(CurveGeometry2::Line(LineSeg2::try_new(start, end).unwrap())).unwrap()
+        };
         let outer = CurvePath2::try_new(vec![
             line(
                 CurvePoint2::from_values(0, 0),
                 CurvePoint2::from_values(4, 0),
             ),
-            Curve2::new(CurveGeometry2::CubicBezier(CubicBezier2::new(
+            Curve2::try_from(CurveGeometry2::CubicBezier(CubicBezier2::new(
                 CurvePoint2::from_values(4, 0),
                 CurvePoint2::from_values(6, 1),
                 CurvePoint2::from_values(6, 3),
                 CurvePoint2::from_values(4, 4),
-            ))),
+            )))
+            .unwrap(),
             line(
                 CurvePoint2::from_values(4, 4),
                 CurvePoint2::from_values(0, 4),

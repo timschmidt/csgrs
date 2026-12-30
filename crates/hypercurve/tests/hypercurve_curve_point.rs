@@ -55,9 +55,11 @@ fn selected_point(reversed: bool) -> CurvePoint2 {
     }
     let curve = RationalBezier2::try_new(controls, vec![Real::one(); 2]).unwrap();
     crate::support::under(&policy, || {
-        hypercurve::Curve2::from(curve).point_at(&hypercurve::CurveParameter2::from(
-            hypercurve::BezierParameter2::Algebraic(parameter.clone()),
-        ))
+        hypercurve::Curve2::try_from(curve)
+            .unwrap()
+            .point_at(&hypercurve::CurveParameter2::from(
+                hypercurve::BezierParameter2::Algebraic(parameter.clone()),
+            ))
     })
     .unwrap()
     .into_value()
@@ -271,10 +273,11 @@ mod generated_derivatives {
         .into_value();
         assert!(generated.geometry().is_none());
         let parameter = CurveParameter2::from(q(1, 3));
-        let expected =
-            crate::support::under(&policy, || Curve2::from(arch()).derivative_at(&parameter))
-                .unwrap()
-                .value;
+        let expected = crate::support::under(&policy, || {
+            Curve2::try_from(arch()).unwrap().derivative_at(&parameter)
+        })
+        .unwrap()
+        .value;
         let actual = crate::support::under(&policy, || generated.derivative_at(&parameter))
             .unwrap()
             .value;
@@ -289,7 +292,7 @@ mod generated_derivatives {
     /// A cut at the positive inverse square root of two retains the source chart and derivative signs at the inverse square root of three.
     fn retained_bezier_pieces_evaluate_selected_derivatives() {
         let policy = PredicatePolicy::STRICT;
-        let curve = Curve2::from(arch());
+        let curve = Curve2::try_from(arch()).unwrap();
         // Split at 1/sqrt(2); the left piece keeps the source chart [0, 1/sqrt(2)].
         let cut = inverse_root(2, q(1, 2), q(3, 4), &policy);
         let (left, _) = crate::support::under(&policy, || curve.split_at(cut))

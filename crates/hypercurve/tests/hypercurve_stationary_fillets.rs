@@ -28,7 +28,8 @@ mod contacts {
                 point(q(1, 2), Real::zero()),
                 Point2::from_values(1, 1),
             )
-            .into(),
+            .try_into()
+            .unwrap(),
             1 => RationalBezier2::try_new(
                 vec![
                     Point2::from_values(0, 0),
@@ -40,14 +41,16 @@ mod contacts {
                 vec![Real::one(); 5],
             )
             .unwrap()
-            .into(),
+            .try_into()
+            .unwrap(),
             2 => CubicBezier2::new(
                 Point2::from_values(0, 0),
                 Point2::from_values(0, 0),
                 point(q(1, 3), Real::zero()),
                 Point2::from_values(1, 1),
             )
-            .into(),
+            .try_into()
+            .unwrap(),
             _ => unreachable!(),
         }
     }
@@ -80,11 +83,13 @@ mod contacts {
                 Point2::from_values(0, -1),
                 Point2::from_values(0, 0),
             )
-            .into()
+            .try_into()
+            .unwrap()
         } else {
             LineSeg2::try_new(Point2::from_values(0, -2), Point2::from_values(0, 0))
                 .unwrap()
-                .into()
+                .try_into()
+                .unwrap()
         };
         let path = CurvePath2::try_new(vec![line, source(kind)]).unwrap();
         let path = if reversed {
@@ -248,13 +253,15 @@ mod contacts {
                 point(-Real::one(), q(-1, 2)),
                 Point2::from_values(-3, -2),
             )
-            .into()
+            .try_into()
+            .unwrap()
         } else {
             LineSeg2::try_new(Point2::from_values(1, 1), Point2::from_values(-3, -2))
                 .unwrap()
-                .into()
+                .try_into()
+                .unwrap()
         };
-        let path = CurvePath2::try_new(vec![source.into(), next]).unwrap();
+        let path = CurvePath2::try_new(vec![source.try_into().unwrap(), next]).unwrap();
         let mut request = CurveFillet2::new(Real::one());
         if constraint < 3 {
             request.center = Some(Point2::from_values(0, -1).into());
@@ -364,13 +371,15 @@ mod contacts {
                 Point2::from_values(1, 4),
                 Point2::from_values(-2, 0),
             )
-            .into()
+            .try_into()
+            .unwrap()
         } else {
             LineSeg2::try_new(Point2::from_values(4, 8), Point2::from_values(-2, 0))
                 .unwrap()
-                .into()
+                .try_into()
+                .unwrap()
         };
-        let path = CurvePath2::try_new(vec![curve.into(), line]).unwrap();
+        let path = CurvePath2::try_new(vec![curve.try_into().unwrap(), line]).unwrap();
         let path = if reversed {
             crate::support::under(&policy, || path.reversed())
                 .unwrap()
@@ -497,7 +506,7 @@ mod composition {
     }
     /// Constructs an oriented edge between distinct fixture vertices.
     fn line(a: Point2, b: Point2) -> Curve2 {
-        LineSeg2::try_new(a, b).unwrap().into()
+        LineSeg2::try_new(a, b).unwrap().try_into().unwrap()
     }
     /// Admits a closed path as a nonzero-winding material loop and requires certified region
     /// topology.
@@ -522,7 +531,8 @@ mod composition {
             Point2::new(q(-1, 3), -Real::one()),
             p(1, 1),
         );
-        let path = CurvePath2::try_new(vec![source.into(), line(p(1, 1), p(-3, -2))]).unwrap();
+        let path = CurvePath2::try_new(vec![source.try_into().unwrap(), line(p(1, 1), p(-3, -2))])
+            .unwrap();
         let mut request = CurveFillet2::new(Real::one());
         request.center = Some(p(0, -1).into());
         request.contacts[0] = Some(CurveFilletContact2::Parameter(q(1, 2).into()));
@@ -544,10 +554,12 @@ mod composition {
                     p(0, 0),
                     p(0, 0),
                 )
-                .into(),
+                .try_into()
+                .unwrap(),
                 CircularArc2::try_from_center(p(0, 0), contact.clone(), p(0, -1), false)
                     .unwrap()
-                    .into(),
+                    .try_into()
+                    .unwrap(),
                 line(contact, p(-3, -2)),
                 line(p(-3, -2), p(1, -1)),
             ])
@@ -646,7 +658,9 @@ mod exact_scalars {
                     point(Real::from(-3), Real::from(-2)),
                 )
                 .unwrap();
-                let path = CurvePath2::try_new(vec![source.into(), line.into()]).unwrap();
+                let path =
+                    CurvePath2::try_new(vec![source.try_into().unwrap(), line.try_into().unwrap()])
+                        .unwrap();
                 let path = if reversed {
                     crate::support::under(&policy, || path.reversed())
                         .unwrap()
@@ -753,7 +767,7 @@ mod retained_domains {
                 .into_value();
         let line =
             LineSeg2::try_new(Point2::new(start.x().clone(), Real::from(-2)), start).unwrap();
-        let path = CurvePath2::try_new(vec![line.into(), fragment]).unwrap();
+        let path = CurvePath2::try_new(vec![line.try_into().unwrap(), fragment]).unwrap();
         let path = if reversed {
             crate::support::under(&policy, || path.reversed())
                 .unwrap()

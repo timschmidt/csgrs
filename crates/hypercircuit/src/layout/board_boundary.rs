@@ -535,7 +535,7 @@ impl BoardBoundaryGeometry {
                     }
                 }
             }
-            let centerline = CurvePath2::try_new(vec![Curve2::from(line)]).map_err(|error| {
+            let centerline = CurvePath2::try_from(CurveGeometry2::Line(line)).map_err(|error| {
                 BoardBoundaryGeometryError::Exact {
                     context: "board segment path construction failed".into(),
                     source: error,
@@ -592,7 +592,7 @@ impl BoardBoundaryGeometry {
             }
         }
         let centerline =
-            CurvePath2::try_new(vec![Curve2::from(line.clone())]).map_err(|error| {
+            CurvePath2::try_from(CurveGeometry2::Line(line.clone())).map_err(|error| {
                 BoardBoundaryGeometryError::Exact {
                     context: "board segment path construction failed".into(),
                     source: error,
@@ -685,7 +685,7 @@ impl BoardBoundaryGeometry {
                             curve_point(&corners[index]),
                             curve_point(&corners[(index + 1) % corners.len()]),
                         )
-                        .map(Curve2::from)
+                        .and_then(Curve2::try_from)
                     })
                     .collect::<Result<Vec<_>, _>>()
                     .map_err(|error| BoardBoundaryGeometryError::Primitive {
@@ -982,7 +982,7 @@ fn board_contour_curve_path(
         .map(|segment| match segment {
             BoardContourSegment::Line(line) => {
                 LineSeg2::try_new(curve_point(line.start()), curve_point(line.end()))
-                    .map(Curve2::from)
+                    .and_then(Curve2::try_from)
             }
             BoardContourSegment::CircularArc(arc) => CircularArc2::try_from_center(
                 curve_point(arc.start()),
@@ -990,13 +990,13 @@ fn board_contour_curve_path(
                 curve_point(arc.center()),
                 arc.direction() == hyperpath::ArcDirection::Cw,
             )
-            .map(Curve2::from),
-            BoardContourSegment::CubicBezier(bezier) => Ok(Curve2::from(CubicBezier2::new(
+            .and_then(Curve2::try_from),
+            BoardContourSegment::CubicBezier(bezier) => Curve2::try_from(CubicBezier2::new(
                 curve_point(bezier.start()),
                 curve_point(bezier.control0()),
                 curve_point(bezier.control1()),
                 curve_point(bezier.end()),
-            ))),
+            )),
         })
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| BoardBoundaryGeometryError::Primitive {

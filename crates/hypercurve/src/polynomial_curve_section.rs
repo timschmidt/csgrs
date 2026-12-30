@@ -533,11 +533,12 @@ mod tests {
     fn polynomial_rational_span_refusal_and_retry() {
         use crate::test_support::point;
         let branch = polynomial_diagonal();
-        let span = Curve2::from(crate::QuadraticBezier2::new(
+        let span = Curve2::try_from(crate::QuadraticBezier2::new(
             point(1, 1),
             point(-1, -1),
             point(1, 1),
-        ));
+        ))
+        .unwrap();
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             for (a, b) in [(&span, &branch), (&branch, &span)] {
                 let query = || polynomial_curve_rational::intersect(a, b, &policy);
@@ -622,11 +623,12 @@ mod tests {
     #[test]
     fn polynomial_rational_owner_retry() {
         use crate::test_support::point;
-        let other = Curve2::from(crate::QuadraticBezier2::new(
+        let other = Curve2::try_from(crate::QuadraticBezier2::new(
             point(1, 1),
             point(-1, -1),
             point(1, 1),
-        ));
+        ))
+        .unwrap();
         check_overlap_owners::<polynomial_curve_rational::PolynomialRationalCorrespondence2>(
             &other,
             &[
@@ -810,11 +812,12 @@ mod tests {
     fn polynomial_derivative_break_retry() {
         use crate::test_support::{certified, point, ratio};
         let a = polynomial_diagonal();
-        let b = Curve2::from(crate::QuadraticBezier2::new(
+        let b = Curve2::try_from(crate::QuadraticBezier2::new(
             point(1, 1),
             point(-1, -1),
             point(1, 1),
-        ));
+        ))
+        .unwrap();
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             for (first, second, swapped) in [(&a, &b, false), (&b, &a, true)] {
                 let query = || first.intersect_curve_with_policy(second, &policy);

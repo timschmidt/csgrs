@@ -74,7 +74,8 @@ fn monomials(degree: usize, x: usize, y: usize) -> Curve2 {
         vec![Real::one(); degree + 1],
     )
     .unwrap()
-    .into()
+    .try_into()
+    .unwrap()
 }
 /// Require isolated visits in strictly increasing parameter order and verify each mapped point.
 fn locations(source: &Curve2, map: &RationalMap2, query: &CurvePoint2) -> Vec<CurveParameter2> {
@@ -146,9 +147,10 @@ fn folded_selected_branch_reports_every_exact_visit() {
 /// Recover independently selected parameters on a line and a spline with non-unit knot spacing, including a canceled pole.
 #[test]
 fn native_map_queries_keep_independent_fields_knots_and_original_poles() {
-    let source = Curve2::from(
+    let source = Curve2::try_from(
         LineSeg2::try_new(Point2::from_values(0, 0), Point2::from_values(1, 0)).unwrap(),
-    );
+    )
+    .unwrap();
     let a = alpha();
     let independent = monomials(6, 4, 6).point_at(&a).unwrap();
     let target = RationalMap2::new(
@@ -195,9 +197,9 @@ fn native_map_queries_keep_independent_fields_knots_and_original_poles() {
         vec![Real::one(); 6],
     )
     .unwrap();
-    let excluded = Curve2::from(half).point_at(&a).unwrap();
+    let excluded = Curve2::try_from(half).unwrap().point_at(&a).unwrap();
     assert!(locations(&source, &pole, &excluded).is_empty());
-    let spline = Curve2::from(
+    let spline = Curve2::try_from(
         NurbsCurve2::try_new(
             1,
             vec![
@@ -209,7 +211,8 @@ fn native_map_queries_keep_independent_fields_knots_and_original_poles() {
             vec![(-2).into(), (-2).into(), 1.into(), 4.into(), 4.into()],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let square = RationalMap2::new(
         [p(vec![vec![], vec![], vec![1]]), p(vec![])],
         p(vec![vec![1]]),
@@ -291,9 +294,10 @@ fn selected_nonrational_branches_keep_rank_and_constant_images() {
 #[test]
 fn constant_and_punctured_images_and_budget_retry_stay_explicit() {
     use hypercurve::{CurveCertainty, PredicatePolicy, WorkBudget, evaluate_with_budget};
-    let source = Curve2::from(
+    let source = Curve2::try_from(
         LineSeg2::try_new(Point2::from_values(0, 0), Point2::from_values(1, 0)).unwrap(),
-    );
+    )
+    .unwrap();
     let constant = RationalMap2::new([p(vec![vec![2]]), p(vec![vec![3]])], p(vec![vec![1]]));
     let query = source
         .point_at(&alpha())
@@ -343,9 +347,10 @@ fn constant_and_punctured_images_and_budget_retry_stay_explicit() {
         PredicatePolicy::APPROXIMATE_512,
         PredicatePolicy::STRICT,
     ] {
-        let fresh = Curve2::from(
+        let fresh = Curve2::try_from(
             LineSeg2::try_new(Point2::from_values(0, 0), Point2::from_values(1, 0)).unwrap(),
-        );
+        )
+        .unwrap();
         let query = monomials(3, 2, 3).point_at(&alpha()).unwrap();
         let refused = evaluate_with_budget(policy, WorkBudget::ZERO, || {
             fresh.rational_image_point_locations(&map, &query)
@@ -409,7 +414,7 @@ fn zero_map_denominators_are_invalid_even_when_coordinates_have_no_roots() {
 #[test]
 fn native_circular_charts_keep_multiple_visits_and_shared_seams() {
     use hypercurve::CircularArc2;
-    let quarter = Curve2::from(
+    let quarter = Curve2::try_from(
         CircularArc2::try_from_center(
             Point2::from_values(1, 0),
             Point2::from_values(0, 1),
@@ -417,8 +422,9 @@ fn native_circular_charts_keep_multiple_visits_and_shared_seams() {
             false,
         )
         .unwrap(),
-    );
-    let major = Curve2::from(
+    )
+    .unwrap();
+    let major = Curve2::try_from(
         CircularArc2::try_from_center(
             Point2::from_values(1, 0),
             Point2::from_values(0, 1),
@@ -426,7 +432,8 @@ fn native_circular_charts_keep_multiple_visits_and_shared_seams() {
             true,
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let map = RationalMap2::new(
         [p(vec![vec![], vec![], vec![1]]), p(vec![vec![0, 0, 1]])],
         p(vec![vec![1]]),
@@ -446,7 +453,7 @@ fn native_circular_charts_keep_multiple_visits_and_shared_seams() {
 /// Recover both one-sided values at a repeated knot even when their mapped coordinates coincide.
 #[test]
 fn discontinuous_spline_map_contacts_keep_both_source_charts_at_one_knot() {
-    let source = Curve2::from(
+    let source = Curve2::try_from(
         NurbsCurve2::try_new(
             1,
             vec![
@@ -459,7 +466,8 @@ fn discontinuous_spline_map_contacts_keep_both_source_charts_at_one_knot() {
             vec![0.into(), 0.into(), 1.into(), 1.into(), 2.into(), 2.into()],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let map = RationalMap2::new(
         [p(vec![vec![], vec![], vec![1]]), p(vec![])],
         p(vec![vec![1]]),
@@ -501,15 +509,16 @@ fn discontinuous_spline_map_contacts_keep_both_source_charts_at_one_knot() {
 /// Recover the closed constant span and the isolated return to the origin on a piecewise linear spline.
 #[test]
 fn mixed_constant_intervals_and_isolated_visits_are_complete() {
-    let zero = Curve2::from(
+    let zero = Curve2::try_from(
         LineSeg2::try_new(Point2::from_values(0, 0), Point2::from_values(1, 0)).unwrap(),
     )
+    .unwrap()
     .point_at(&alpha())
     .unwrap()
     .rational_image(&RationalMap2::new([p(vec![]), p(vec![])], p(vec![vec![1]])))
     .unwrap();
     assert!(zero.coordinates().is_none());
-    let source = Curve2::from(
+    let source = Curve2::try_from(
         NurbsCurve2::try_new(
             1,
             vec![
@@ -522,7 +531,8 @@ fn mixed_constant_intervals_and_isolated_visits_are_complete() {
             vec![0.into(), 0.into(), 1.into(), 2.into(), 3.into(), 3.into()],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let identity = RationalMap2::new(
         [p(vec![vec![], vec![1]]), p(vec![vec![0, 1]])],
         p(vec![vec![1]]),
@@ -614,13 +624,14 @@ fn selected_constant_query() -> CurvePoint2 {
 fn original_source_and_map_poles_split_a_constant_locus_without_filling_holes() {
     // X=t, W=2t-1; the source pole is 1/2. D=x-2 has its
     // pullback zero at 2/3. P=2D, Q=3D do not remove either guard.
-    let source = Curve2::from(
+    let source = Curve2::try_from(
         RationalBezier2::try_new(
             vec![Point2::from_values(0, 0), Point2::from_values(1, 0)],
             vec![(-1).into(), Real::one()],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let map = RationalMap2::new(
         [p(vec![vec![-4], vec![2]]), p(vec![vec![-6], vec![3]])],
         p(vec![vec![-2], vec![1]]),
@@ -648,9 +659,10 @@ fn original_source_and_map_poles_split_a_constant_locus_without_filling_holes() 
 /// Preserve the excluded root of t⁵ + t − 1 under intersection with a visit and restriction at the root.
 #[test]
 fn algebraic_punctures_keep_selected_endpoints_and_exact_restrictions() {
-    let source = Curve2::from(
+    let source = Curve2::try_from(
         LineSeg2::try_new(Point2::from_values(0, 0), Point2::from_values(1, 0)).unwrap(),
-    );
+    )
+    .unwrap();
     // All three coordinates share h=x^5+x-1. Its unique unit root
     // is alpha; cancellation leaves the original exclusion authoritative.
     let h = [-1, 1, 0, 0, 0, 1];
@@ -692,9 +704,10 @@ fn algebraic_punctures_keep_selected_endpoints_and_exact_restrictions() {
 /// Check which endpoint of a half-open locus survives reversal and exact parameter intersection.
 #[test]
 fn endpoint_exclusions_survive_intersection_and_reversal() {
-    let source = Curve2::from(
+    let source = Curve2::try_from(
         LineSeg2::try_new(Point2::from_values(0, 0), Point2::from_values(1, 0)).unwrap(),
-    );
+    )
+    .unwrap();
     let query = selected_constant_query();
     // Constant (2,3) for x != 0, with the authored endpoint still absent.
     let map = RationalMap2::new(
@@ -746,7 +759,7 @@ fn endpoint_exclusions_survive_intersection_and_reversal() {
 /// Intersect folded visits by span as well as knot value across a jump discontinuity.
 #[test]
 fn parameter_intersection_distinguishes_discontinuous_source_germs() {
-    let source = Curve2::from(
+    let source = Curve2::try_from(
         NurbsCurve2::try_new(
             1,
             vec![
@@ -766,7 +779,8 @@ fn parameter_intersection_distinguishes_discontinuous_source_germs() {
             ],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let positive = source
         .rational_image_point_locations(&identity_map(), &Point2::from_values(1, 0).into())
         .unwrap();
@@ -799,13 +813,14 @@ fn parameter_intersection_distinguishes_discontinuous_source_germs() {
 /// Locate explicit and independently selected queries on a constant rational span with an interior pole.
 #[test]
 fn ordinary_constant_source_queries_keep_original_punctures() {
-    let source = Curve2::from(
+    let source = Curve2::try_from(
         RationalBezier2::try_new(
             vec![Point2::from_values(2, 3); 2],
             vec![(-1).into(), 1.into()],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let selected = selected_constant_query();
     for query in [&selected, &CurvePoint2::from(Point2::from_values(2, 3))] {
         assert_components(

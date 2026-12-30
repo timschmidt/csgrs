@@ -84,8 +84,10 @@ impl Projection {
             return Ok(Some(ProjectedCurve::Point(first)));
         }
         let projected = match (weights, knots) {
-            (None, _) => Curve2::from(LineSeg2::try_new(points[0].clone(), points[1].clone())?),
-            (Some(weights), None) => Curve2::from(RationalBezier2::try_new(points, weights)?),
+            (None, _) => {
+                Curve2::try_from(LineSeg2::try_new(points[0].clone(), points[1].clone())?)?
+            }
+            (Some(weights), None) => Curve2::try_from(RationalBezier2::try_new(points, weights)?)?,
             (Some(weights), Some((degree, knots))) => {
                 Curve2::try_nurbs(degree, points, weights, knots)?
             }

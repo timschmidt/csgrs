@@ -748,13 +748,14 @@ mod tests {
     /// Keep the original line chart and the reversed half-interval on retry.
     #[test]
     fn restricted_source_storage_retry() {
-        let line = Curve2::from(
+        let line = Curve2::try_from(
             LineSeg2::try_new(
                 CurvePoint2::from_values(0, 0),
                 CurvePoint2::from_values(4, 2),
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
         let range = hypercurve::CurveParameterRange2::try_new(
             (Real::one() / Real::from(2)).unwrap().into(),
             Real::one().into(),

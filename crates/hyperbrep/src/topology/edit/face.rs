@@ -544,9 +544,12 @@ impl ArenaModel {
                     .clone();
                 (
                     Curve3::line(start_point, end_point)?,
-                    Pcurve::new(Curve2::from(
-                        LineSeg2::try_new(start_uv, end_uv).map_err(GeometryError::from)?,
-                    )),
+                    Pcurve::new(
+                        Curve2::try_from(
+                            LineSeg2::try_new(start_uv, end_uv).map_err(GeometryError::from)?,
+                        )
+                        .map_err(crate::GeometryError::from)?,
+                    ),
                     ParameterCorrespondence::identity(),
                     // The source boundary edge uses already certify both
                     // parameter-space endpoints against these shared

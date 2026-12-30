@@ -124,7 +124,7 @@ fn algebraic(
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let policy = PredicatePolicy::STRICT;
     let cubic = CubicBezier2::new(p(0, 0), p(2, 6), p(6, -2), p(8, 0));
-    let curve = Curve2::from(cubic.clone());
+    let curve = Curve2::try_from(cubic.clone()).unwrap();
     let iterations = 25_000_u32;
     let half: CurveParameter2 = BezierParameter2::Exact(q(1, 2)).into();
     time_cuts(
@@ -152,14 +152,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         elapsed / flatten_iterations
     );
 
-    let rational_curve = Curve2::from(RationalQuadraticBezier2::try_new(
+    let rational_curve = Curve2::try_from(RationalQuadraticBezier2::try_new(
         p(0, 0),
         p(4, 8),
         p(8, 0),
         r(1),
         r(2),
         r(1),
-    )?);
+    )?)
+    .unwrap();
     time_cuts(
         "bezier_split_materialization_rational_quadratic",
         &rational_curve,

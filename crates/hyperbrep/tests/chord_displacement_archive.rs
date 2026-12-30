@@ -35,9 +35,10 @@ fn replay(text: &str, limits: &ArchiveLimits) -> hyperbrep::Model {
 /// Check the same 3–4–5 displacement with inline and referenced line syntax.
 #[test]
 fn displaced_native_source_archive_counts_dependencies_before_scalar_replay() {
-    let source = Curve2::from(
+    let source = Curve2::try_from(
         LineSeg2::try_new(Point2::from_values(0, 0), Point2::from_values(3, 4)).unwrap(),
-    );
+    )
+    .unwrap();
     assert!(source.geometry().is_some());
     for origin in [None, Some(Point2::from_values(2, 3).into())] {
         let point = CurvePointDefinition2::ChordDisplacement {

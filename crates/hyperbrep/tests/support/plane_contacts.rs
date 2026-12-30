@@ -939,7 +939,7 @@ pub fn plane_contact_policies_exhaustion_and_recovery_preserve_certainty() {
 
 /// Reject a signed-weight pole inside the consumed interval and recover exact results on the finite restriction in both orientations.
 pub fn plane_contacts_reject_poles_before_empty_or_contained_shortcuts() {
-    let source = Curve2::from(
+    let source = Curve2::try_from(
         hypercurve::RationalBezier2::try_new(
             vec![
                 Uv::from_values(0, 0),
@@ -950,7 +950,8 @@ pub fn plane_contacts_reject_poles_before_empty_or_contained_shortcuts() {
             [-1, -1, -1, 1].map(Real::from).to_vec(),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let curve = lift(source);
     let mut builder = ModelBuilder::new();
     builder.curve(curve.clone()).unwrap();
@@ -1026,10 +1027,11 @@ pub fn plane_contacts_reject_poles_before_empty_or_contained_shortcuts() {
 
 /// Distinguish a constant curve from a spline with a constant first span and a separate isolated endpoint.
 pub fn collapsed_planar_spans_keep_parameter_components() {
-    let source = Curve2::from(
+    let source = Curve2::try_from(
         hypercurve::RationalBezier2::try_new(vec![Uv::from_values(1, 2); 4], vec![Real::one(); 4])
             .unwrap(),
-    );
+    )
+    .unwrap();
     let curve = lift(source);
     assert!(matches!(
         x_plane(1.into()).intersect_curve(&curve).unwrap(),

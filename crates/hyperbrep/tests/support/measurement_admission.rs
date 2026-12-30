@@ -13,7 +13,7 @@ fn q(n: i32, d: i32) -> Real {
 }
 /// Join two distinct profile points with an oriented segment.
 fn line(a: hypercurve::Point2, b: hypercurve::Point2) -> Curve2 {
-    LineSeg2::try_new(a, b).unwrap().into()
+    LineSeg2::try_new(a, b).unwrap().try_into().unwrap()
 }
 
 /// Check cubic and quintic plane-contained Bézier and NURBS curves. Moving one
@@ -167,7 +167,10 @@ pub fn profile(nurbs: bool, reverse: bool, components: bool) -> CurveRegion2 {
             )
             .unwrap()
         } else {
-            RationalBezier2::try_new(controls, weights).unwrap().into()
+            RationalBezier2::try_new(controls, weights)
+                .unwrap()
+                .try_into()
+                .unwrap()
         };
         let path = CurvePath2::try_new(vec![
             curve,

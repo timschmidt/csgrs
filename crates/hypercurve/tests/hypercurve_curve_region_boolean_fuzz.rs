@@ -210,19 +210,23 @@ fn generated_boundary_curve(
     let second_control = affine_control(&start, &end, 2, 3, outward);
     let middle = affine_control(&start, &end, 1, 2, outward);
     match family % 8 {
-        0 => Curve2::from(LineSeg2::try_new(start, end).expect("generated edge is nonzero")),
+        0 => Curve2::try_from(LineSeg2::try_new(start, end).expect("generated edge is nonzero"))
+            .unwrap(),
         1 => {
             let chord = (end.x() - start.x()).abs();
             let bulge = (integer(outward.abs()) / chord)
                 .expect("generated horizontal edge has a nonzero chord");
-            Curve2::from(
+            Curve2::try_from(
                 CircularArc2::from_bulge(start, end, bulge)
                     .expect("generated positive bulge forms an exact arc"),
             )
+            .unwrap()
         }
-        2 => Curve2::from(QuadraticBezier2::new(start, middle, end)),
-        3 => Curve2::from(CubicBezier2::new(start, first_control, second_control, end)),
-        4 => Curve2::from(
+        2 => Curve2::try_from(QuadraticBezier2::new(start, middle, end)).unwrap(),
+        3 => {
+            Curve2::try_from(CubicBezier2::new(start, first_control, second_control, end)).unwrap()
+        }
+        4 => Curve2::try_from(
             RationalQuadraticBezier2::try_new(
                 start,
                 middle,
@@ -232,14 +236,16 @@ fn generated_boundary_curve(
                 Real::one(),
             )
             .expect("generated rational quadratic has positive weights"),
-        ),
-        5 => Curve2::from(
+        )
+        .unwrap(),
+        5 => Curve2::try_from(
             RationalBezier2::try_new(
                 vec![start, first_control, second_control, end],
                 vec![Real::one(), weight.clone(), weight.clone(), Real::one()],
             )
             .expect("generated rational Bezier has positive weights"),
-        ),
+        )
+        .unwrap(),
         6 => Curve2::try_polynomial_bspline(
             3,
             vec![start, first_control, second_control, end],
@@ -278,10 +284,11 @@ fn generated_path(specification: &GeneratedRegion) -> CurvePath2 {
             -specification.curvature,
             &weight,
         ),
-        Curve2::from(
+        Curve2::try_from(
             LineSeg2::try_new(lower_right, upper_right.clone())
                 .expect("generated right edge is nonzero"),
-        ),
+        )
+        .unwrap(),
         generated_boundary_curve(
             specification.upper_family,
             upper_right,
@@ -289,9 +296,10 @@ fn generated_path(specification: &GeneratedRegion) -> CurvePath2 {
             specification.curvature,
             &weight,
         ),
-        Curve2::from(
+        Curve2::try_from(
             LineSeg2::try_new(upper_left, lower_left).expect("generated left edge is nonzero"),
-        ),
+        )
+        .unwrap(),
     ])
     .expect("generated exact boundary is connected")
 }
@@ -519,27 +527,30 @@ fn retired_algebraic_polyline_case() -> RetiredFailureCase {
     let p6 = exact_f64_point(7.4399999999999995, 10.85);
     let p7 = exact_f64_point(-16.43, 7.13);
     let first_path = CurvePath2::try_new(vec![
-        Curve2::from(LineSeg2::try_new(p0.clone(), p1.clone()).unwrap()),
-        Curve2::from(
+        Curve2::try_from(LineSeg2::try_new(p0.clone(), p1.clone()).unwrap()).unwrap(),
+        Curve2::try_from(
             CircularArc2::from_bulge(
                 p1,
                 p2.clone(),
                 Real::try_from(0.46).expect("retired bulge is finite"),
             )
             .unwrap(),
-        ),
-        Curve2::from(QuadraticBezier2::new(
+        )
+        .unwrap(),
+        Curve2::try_from(QuadraticBezier2::new(
             p2,
             exact_f64_point(-0.31000000000000005, 7.13),
             p3.clone(),
-        )),
-        Curve2::from(CubicBezier2::new(
+        ))
+        .unwrap(),
+        Curve2::try_from(CubicBezier2::new(
             p3,
             exact_f64_point(7.184295191466809, -46.13835323035717),
             exact_f64_point(10.85, 5.89),
             p4.clone(),
-        )),
-        Curve2::from(
+        ))
+        .unwrap(),
+        Curve2::try_from(
             RationalQuadraticBezier2::try_new(
                 p4,
                 exact_f64_point(18.91, 6.2),
@@ -549,10 +560,11 @@ fn retired_algebraic_polyline_case() -> RetiredFailureCase {
                 Real::one(),
             )
             .unwrap(),
-        ),
-        Curve2::from(LineSeg2::try_new(p5, p6.clone()).unwrap()),
-        Curve2::from(LineSeg2::try_new(p6, p7.clone()).unwrap()),
-        Curve2::from(LineSeg2::try_new(p7, p0).unwrap()),
+        )
+        .unwrap(),
+        Curve2::try_from(LineSeg2::try_new(p5, p6.clone()).unwrap()).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(p6, p7.clone()).unwrap()).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(p7, p0).unwrap()).unwrap(),
     ])
     .unwrap();
 
@@ -561,15 +573,16 @@ fn retired_algebraic_polyline_case() -> RetiredFailureCase {
     let q2 = exact_f64_point(24.8, 8.06);
     let q3 = exact_f64_point(-24.8, 8.06);
     let second_path = CurvePath2::try_new(vec![
-        Curve2::from(CubicBezier2::new(
+        Curve2::try_from(CubicBezier2::new(
             q0.clone(),
             exact_f64_point(-12.4, -20.77),
             exact_f64_point(12.4, -20.77),
             q1.clone(),
-        )),
-        Curve2::from(LineSeg2::try_new(q1, q2.clone()).unwrap()),
-        Curve2::from(LineSeg2::try_new(q2, q3.clone()).unwrap()),
-        Curve2::from(LineSeg2::try_new(q3, q0).unwrap()),
+        ))
+        .unwrap(),
+        Curve2::try_from(LineSeg2::try_new(q1, q2.clone()).unwrap()).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(q2, q3.clone()).unwrap()).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(q3, q0).unwrap()).unwrap(),
     ])
     .unwrap();
 
@@ -961,7 +974,7 @@ fn exact_circle_region(start_quarter: usize, reversed: bool) -> CurveRegion2 {
     let mut curves = (0..4)
         .map(|offset| {
             let index = (start_quarter + offset) % 4;
-            Curve2::from(
+            Curve2::try_from(
                 CircularArc2::try_from_center(
                     points[index].clone(),
                     points[(index + 1) % 4].clone(),
@@ -970,6 +983,7 @@ fn exact_circle_region(start_quarter: usize, reversed: bool) -> CurveRegion2 {
                 )
                 .unwrap(),
             )
+            .unwrap()
         })
         .collect::<Vec<_>>();
     if reversed {
@@ -996,22 +1010,24 @@ fn retired_signed_compound_circular_subtraction_case() -> RetiredFailureCase {
     let bottom_right = point(0, -1);
     let bottom_left = point(-11, -1);
     let capsule = CurvePath2::try_new(vec![
-        Curve2::from(LineSeg2::try_new(top_left.clone(), top_right.clone()).unwrap()),
-        Curve2::from(
+        Curve2::try_from(LineSeg2::try_new(top_left.clone(), top_right.clone()).unwrap()).unwrap(),
+        Curve2::try_from(
             CircularArc2::try_from_center(top_right, bottom_right.clone(), point(0, 0), true)
                 .unwrap(),
-        ),
-        Curve2::from(LineSeg2::try_new(bottom_right, bottom_left.clone()).unwrap()),
-        Curve2::from(
+        )
+        .unwrap(),
+        Curve2::try_from(LineSeg2::try_new(bottom_right, bottom_left.clone()).unwrap()).unwrap(),
+        Curve2::try_from(
             CircularArc2::try_from_center(bottom_left, top_left, point(-11, 0), true).unwrap(),
-        ),
+        )
+        .unwrap(),
     ])
     .unwrap();
     let via_points = [point(2, 0), point(0, -2), point(-2, 0), point(0, 2)];
     let via = CurvePath2::try_new(
         (0..4)
             .map(|index| {
-                Curve2::from(
+                Curve2::try_from(
                     CircularArc2::try_from_center(
                         via_points[index].clone(),
                         via_points[(index + 1) % 4].clone(),
@@ -1020,6 +1036,7 @@ fn retired_signed_compound_circular_subtraction_case() -> RetiredFailureCase {
                     )
                     .unwrap(),
                 )
+                .unwrap()
             })
             .collect(),
     )
@@ -1096,13 +1113,14 @@ fn retired_transformed_degree_elevated_line_case() -> RetiredFailureCase {
     let corners = [point(0, 0), point(8, 0), point(8, 6), point(0, 6)];
     let curves = (0..4)
         .map(|index| {
-            Curve2::from(
+            Curve2::try_from(
                 QuadraticBezier2::from_line_segment(
                     LineSeg2::try_new(corners[index].clone(), corners[(index + 1) % 4].clone())
                         .unwrap(),
                 )
                 .unwrap(),
             )
+            .unwrap()
         })
         .collect();
     let source = CurveRegion2::try_from_boundary_paths(
@@ -1306,7 +1324,7 @@ fn independently_elevated_edges_keep_the_exact_overlap_correspondence() {
             RationalBezier2::from_homogeneous_controls(elevated.homogeneous_controls().to_vec())
                 .unwrap();
         assert_eq!(rebuilt.degree(), degree);
-        Curve2::from(rebuilt)
+        Curve2::try_from(rebuilt).unwrap()
     };
     let first = edge(20, 28, 2);
     let second = edge(28, 19, 3);
@@ -1688,12 +1706,13 @@ fn tangent_family_curve(family: u8, side: i16) -> Curve2 {
     let start = point(-4, endpoint_y);
     let end = point(4, endpoint_y);
     match family {
-        0 => Curve2::from(LineSeg2::try_new(start, end).unwrap()),
-        1 => Curve2::from(
+        0 => Curve2::try_from(LineSeg2::try_new(start, end).unwrap()).unwrap(),
+        1 => Curve2::try_from(
             CircularArc2::from_bulge(start, end, integer(side))
                 .expect("a unit signed bulge forms the tangent semicircle"),
-        ),
-        2 => Curve2::from(QuadraticBezier2::new(start, point(0, -endpoint_y), end)),
+        )
+        .unwrap(),
+        2 => Curve2::try_from(QuadraticBezier2::new(start, point(0, -endpoint_y), end)).unwrap(),
         3 | 6 => {
             let controls = vec![
                 start,
@@ -1702,18 +1721,19 @@ fn tangent_family_curve(family: u8, side: i16) -> Curve2 {
                 end,
             ];
             if family == 3 {
-                Curve2::from(CubicBezier2::new(
+                Curve2::try_from(CubicBezier2::new(
                     controls[0].clone(),
                     controls[1].clone(),
                     controls[2].clone(),
                     controls[3].clone(),
                 ))
+                .unwrap()
             } else {
                 Curve2::try_polynomial_bspline(3, controls, clamped_cubic_knots())
                     .expect("the tangent polynomial spline is valid")
             }
         }
-        4 => Curve2::from(
+        4 => Curve2::try_from(
             RationalQuadraticBezier2::try_new(
                 start,
                 Point2::new(Real::zero(), fraction(-endpoint_y, 2)),
@@ -1723,7 +1743,8 @@ fn tangent_family_curve(family: u8, side: i16) -> Curve2 {
                 Real::one(),
             )
             .expect("the tangent rational quadratic has positive weights"),
-        ),
+        )
+        .unwrap(),
         5 | 7 => {
             let controls = vec![
                 start,
@@ -1733,10 +1754,11 @@ fn tangent_family_curve(family: u8, side: i16) -> Curve2 {
             ];
             let weights = vec![Real::one(), Real::from(2_i8), Real::from(2_i8), Real::one()];
             if family == 5 {
-                Curve2::from(
+                Curve2::try_from(
                     RationalBezier2::try_new(controls, weights)
                         .expect("the tangent rational Bezier has positive weights"),
                 )
+                .unwrap()
             } else {
                 Curve2::try_nurbs(3, controls, weights, clamped_cubic_knots())
                     .expect("the tangent NURBS is valid")
@@ -1759,18 +1781,24 @@ fn tangent_family_region(family: u8, material_above: bool, outer_y: i16) -> Curv
     let curves = if material_above {
         vec![
             tangent,
-            Curve2::from(LineSeg2::try_new(point(4, endpoint_y), point(4, outer_y)).unwrap()),
-            Curve2::from(LineSeg2::try_new(point(4, outer_y), point(-4, outer_y)).unwrap()),
-            Curve2::from(LineSeg2::try_new(point(-4, outer_y), point(-4, endpoint_y)).unwrap()),
+            Curve2::try_from(LineSeg2::try_new(point(4, endpoint_y), point(4, outer_y)).unwrap())
+                .unwrap(),
+            Curve2::try_from(LineSeg2::try_new(point(4, outer_y), point(-4, outer_y)).unwrap())
+                .unwrap(),
+            Curve2::try_from(LineSeg2::try_new(point(-4, outer_y), point(-4, endpoint_y)).unwrap())
+                .unwrap(),
         ]
     } else {
         vec![
             support::under(&PredicatePolicy::STRICT, || tangent.reversed())
                 .expect("the tangent carrier reverses exactly")
                 .into_certified(),
-            Curve2::from(LineSeg2::try_new(point(-4, endpoint_y), point(-4, outer_y)).unwrap()),
-            Curve2::from(LineSeg2::try_new(point(-4, outer_y), point(4, outer_y)).unwrap()),
-            Curve2::from(LineSeg2::try_new(point(4, outer_y), point(4, endpoint_y)).unwrap()),
+            Curve2::try_from(LineSeg2::try_new(point(-4, endpoint_y), point(-4, outer_y)).unwrap())
+                .unwrap(),
+            Curve2::try_from(LineSeg2::try_new(point(-4, outer_y), point(4, outer_y)).unwrap())
+                .unwrap(),
+            Curve2::try_from(LineSeg2::try_new(point(4, outer_y), point(4, endpoint_y)).unwrap())
+                .unwrap(),
         ]
     };
     CurveRegion2::try_from_boundary_paths_with_loop_semantics(
@@ -2006,13 +2034,17 @@ fn saved_control_on_rectangle_leaves_a_strict_gap() {
 fn saved_uniform_cubic_preserves_the_cap_and_cancels_shared_sides() {
     let case = retired_uniform_weight_area_case();
     let cap = CurvePath2::try_new(vec![
-        LineSeg2::try_new(point(0, 6), point(8, 6)).unwrap().into(),
+        LineSeg2::try_new(point(0, 6), point(8, 6))
+            .unwrap()
+            .try_into()
+            .unwrap(),
         QuadraticBezier2::new(
             point(8, 6),
             Point2::new(integer(4), fraction(15, 2)),
             point(0, 6),
         )
-        .into(),
+        .try_into()
+        .unwrap(),
     ])
     .unwrap();
     let expected_cap = CurveRegion2::try_from_boundary_paths(&[cap], FillRule::EvenOdd).unwrap();

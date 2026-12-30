@@ -28,7 +28,7 @@ fn branches(equation: BivariatePolynomial, y: [i32; 2]) -> PolynomialCurveSet2 {
 
 /// Close a selected graph with an oriented segment between distinct endpoints.
 fn line(start: Point2, end: Point2) -> Curve2 {
-    LineSeg2::try_new(start, end).unwrap().into()
+    LineSeg2::try_new(start, end).unwrap().try_into().unwrap()
 }
 
 /// Traverse the two branches of y² = x over [0,1/4], joined by the line x = 1/4.

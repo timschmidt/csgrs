@@ -435,7 +435,7 @@ fn selected_rational_pcurve_reversal_keeps_source_parameters_and_endpoint_images
         vec![Real::one(), Real::from(2), Real::one()],
     )
     .unwrap();
-    let pcurve = hyperbrep::Pcurve::new(curve.into());
+    let pcurve = hyperbrep::Pcurve::new(curve.try_into().unwrap());
     let (first, _) = pcurve.split_at(&root()).unwrap();
     let reversed = first.reversed().unwrap();
     assert_eq!(
@@ -482,10 +482,10 @@ fn planar_selected_rational_pcurves_survive_model_reflection() {
     )
     .unwrap();
     let boundary = CurvePath2::try_new(vec![
-        curved.into(),
-        Curve2::from(LineSeg2::try_new(uv(2, 0), uv(2, 2)).unwrap()),
-        Curve2::from(LineSeg2::try_new(uv(2, 2), uv(0, 2)).unwrap()),
-        Curve2::from(LineSeg2::try_new(uv(0, 2), uv(0, 0)).unwrap()),
+        curved.try_into().unwrap(),
+        Curve2::try_from(LineSeg2::try_new(uv(2, 0), uv(2, 2)).unwrap()).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(uv(2, 2), uv(0, 2)).unwrap()).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(uv(0, 2), uv(0, 0)).unwrap()).unwrap(),
     ])
     .unwrap();
     let source =
@@ -569,9 +569,10 @@ fn selected_planar_archive_reconstructs_evidence_and_splits_again() {
     let boundary = CurvePath2::try_new(
         (0..4)
             .map(|i| {
-                Curve2::from(
+                Curve2::try_from(
                     LineSeg2::try_new(points[i].clone(), points[(i + 1) % 4].clone()).unwrap(),
                 )
+                .unwrap()
             })
             .collect(),
     )
@@ -673,9 +674,10 @@ fn selected_archive_rejects_forged_roots_sources_charts_and_incidence() {
     let boundary = CurvePath2::try_new(
         (0..4)
             .map(|i| {
-                Curve2::from(
+                Curve2::try_from(
                     LineSeg2::try_new(points[i].clone(), points[(i + 1) % 4].clone()).unwrap(),
                 )
+                .unwrap()
             })
             .collect(),
     )

@@ -227,10 +227,11 @@ fn full_degree_five_native_transform_does_not_substitute_report_chords() {
     )
     .unwrap();
     let path = CurvePath2::try_new(vec![
-        Curve2::from(curve),
-        Curve2::from(
+        Curve2::try_from(curve).unwrap(),
+        Curve2::try_from(
             LineSeg2::try_new(Point2::from_values(5, 0), Point2::from_values(0, 0)).unwrap(),
-        ),
+        )
+        .unwrap(),
     ])
     .unwrap();
     let native = CurveRegion2::try_from_boundary_paths_with_loop_semantics(

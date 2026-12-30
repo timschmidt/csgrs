@@ -44,11 +44,12 @@ pub fn selected_quadratic_image_keeps_the_complete_curve_and_original_roots() {
     ];
     assert!(roots.iter().all(|r| scalar(r).is_none()));
     let intervals = roots.each_ref().map(|r| r.interval().clone());
-    let source = Curve2::from(QuadraticBezier2::new(
+    let source = Curve2::try_from(QuadraticBezier2::new(
         Point2::from_values(-2, 4),
         Point2::from_values(0, -4),
         Point2::from_values(2, 4),
-    ));
+    ))
+    .unwrap();
     let trim = source
         .restrict_source(
             CurveParameterRange2::try_new(
@@ -96,7 +97,7 @@ pub fn selected_quadratic_image_keeps_the_complete_curve_and_original_roots() {
                 equal(actual.x(), expected.x());
                 equal(actual.y(), expected.y());
             }
-            let native = Curve2::new(image.geometry().clone());
+            let native = Curve2::try_from(image.geometry().clone()).unwrap();
             for i in 0..=8 {
                 let u = q(i, 8);
                 let x = &radical * (Real::from(2) * &u - Real::one());
@@ -124,7 +125,7 @@ pub fn nonmonotone_native_image_preserves_its_entire_parameterized_polynomial() 
         vec![Real::one(); 5],
     )
     .unwrap();
-    let curve = Curve2::from(source);
+    let curve = Curve2::try_from(source).unwrap();
     let trim = curve
         .restrict_source(CurveParameterRange2::try_new(q(1, 4).into(), q(1, 2).into()).unwrap())
         .unwrap();
@@ -137,7 +138,7 @@ pub fn nonmonotone_native_image_preserves_its_entire_parameterized_polynomial() 
         panic!("the reversing quartic must not become an endpoint line");
     };
     assert_eq!(native.degree(), 4);
-    let native = Curve2::new(image.into_geometry());
+    let native = Curve2::try_from(image.into_geometry()).unwrap();
     for i in 0..=12 {
         let u = q(i, 12);
         let t = q(1, 4) + q(1, 4) * &u;
@@ -154,11 +155,12 @@ pub fn nonmonotone_native_image_preserves_its_entire_parameterized_polynomial() 
 pub fn unavailable_higher_degree_views_do_not_replace_selected_evidence() {
     let selected = root(&[-1, 0, 0, 2], q(1, 2), 1.into());
     assert!(scalar(&selected).is_none());
-    let curve = Curve2::from(QuadraticBezier2::new(
+    let curve = Curve2::try_from(QuadraticBezier2::new(
         Point2::from_values(0, 0),
         Point2::from_values(1, 0),
         Point2::from_values(2, 2),
-    ));
+    ))
+    .unwrap();
     let trim = curve
         .restrict_source(
             CurveParameterRange2::try_new(
@@ -183,7 +185,7 @@ pub fn selected_weighted_curve_images_preserve_exact_quotients() {
         root(&[1, -8, 8], 0.into(), q(1, 2)),
         root(&[1, -8, 8], q(1, 2), 1.into()),
     ];
-    let curve = Curve2::from(
+    let curve = Curve2::try_from(
         RationalBezier2::try_new(
             [(0, 0), (1, 2), (3, 1), (4, 0)]
                 .into_iter()
@@ -192,7 +194,8 @@ pub fn selected_weighted_curve_images_preserve_exact_quotients() {
             [1, 2, 3, 1].into_iter().map(Real::from).collect(),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let trim = curve
         .restrict_source(
             CurveParameterRange2::try_new(
@@ -214,7 +217,7 @@ pub fn selected_weighted_curve_images_preserve_exact_quotients() {
             panic!("the complete weighted cubic needs its rational representation");
         };
         assert_eq!(native.degree(), 3);
-        let image = Curve2::new(image.into_geometry());
+        let image = Curve2::try_from(image.into_geometry()).unwrap();
         for i in 0..=6 {
             let u = q(i, 6);
             let t = q(1, 2) + &radical * q(1, 4) * (Real::from(2) * &u - Real::one());

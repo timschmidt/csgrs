@@ -67,11 +67,12 @@ fn family_edge(family: u8, start: Point2, end: Point2, outward: i16, weight: &Re
     let second = affine_control(&start, &end, 4, outward);
     let middle = affine_control(&start, &end, 3, outward);
     match family % 8 {
-        0 => Curve2::from(LineSeg2::try_new(start, end).unwrap()),
-        1 => Curve2::from(CircularArc2::from_bulge(start, end, fraction(outward, 4)).unwrap()),
-        2 => Curve2::from(QuadraticBezier2::new(start, middle, end)),
-        3 => Curve2::from(CubicBezier2::new(start, first, second, end)),
-        4 => Curve2::from(
+        0 => Curve2::try_from(LineSeg2::try_new(start, end).unwrap()).unwrap(),
+        1 => Curve2::try_from(CircularArc2::from_bulge(start, end, fraction(outward, 4)).unwrap())
+            .unwrap(),
+        2 => Curve2::try_from(QuadraticBezier2::new(start, middle, end)).unwrap(),
+        3 => Curve2::try_from(CubicBezier2::new(start, first, second, end)).unwrap(),
+        4 => Curve2::try_from(
             RationalQuadraticBezier2::try_new(
                 start,
                 middle,
@@ -81,14 +82,16 @@ fn family_edge(family: u8, start: Point2, end: Point2, outward: i16, weight: &Re
                 Real::one(),
             )
             .unwrap(),
-        ),
-        5 => Curve2::from(
+        )
+        .unwrap(),
+        5 => Curve2::try_from(
             RationalBezier2::try_new(
                 vec![start, first, second, end],
                 vec![Real::one(), weight.clone(), weight.clone(), Real::one()],
             )
             .unwrap(),
-        ),
+        )
+        .unwrap(),
         6 => Curve2::try_polynomial_bspline(
             3,
             vec![start, first, second, end],
@@ -160,10 +163,11 @@ fn trim_region(x: i16, y: i16, width: i16, height: i16) -> CurveRegion2 {
     ];
     let curves = (0..4)
         .map(|index| {
-            Curve2::from(
+            Curve2::try_from(
                 LineSeg2::try_new(corners[index].clone(), corners[(index + 1) % 4].clone())
                     .unwrap(),
             )
+            .unwrap()
         })
         .collect();
     CurveRegion2::try_from_boundary_paths_with_loop_semantics(

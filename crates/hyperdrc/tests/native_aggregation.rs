@@ -77,7 +77,8 @@ fn capsule(start: [&str; 2], end: [&str; 2], radius: &str) -> BoardModel {
                 Point2::new(s(end[0]), s(end[1])),
             )
             .unwrap()
-            .into(),
+            .try_into()
+            .unwrap(),
         ])
         .unwrap();
         CurveRegion2::stroke_path(
@@ -187,7 +188,8 @@ fn collapsed_cap() -> CurveRegion2 {
             Point2::new(Scalar::one(), height.clone()),
             end.clone(),
         )
-        .into(),
+        .try_into()
+        .unwrap(),
         Curve2::try_line(end.into(), start.into()).unwrap(),
     ])
     .unwrap();
@@ -651,14 +653,16 @@ fn native_quadratic_and_linear_components_share_aggregation() {
         Curve2, CurvePath2, CurveRegionLoopRole, FillRule, LineSeg2, Point2, QuadraticBezier2,
     };
     let path = CurvePath2::try_new(vec![
-        Curve2::from(QuadraticBezier2::new(
+        Curve2::try_from(QuadraticBezier2::new(
             Point2::from_values(0, 0),
             Point2::from_values(1, 2),
             Point2::from_values(2, 0),
-        )),
-        Curve2::from(
+        ))
+        .unwrap(),
+        Curve2::try_from(
             LineSeg2::try_new(Point2::from_values(2, 0), Point2::from_values(0, 0)).unwrap(),
-        ),
+        )
+        .unwrap(),
     ])
     .unwrap();
     let native = CurveRegion2::try_from_boundary_paths_with_loop_semantics(

@@ -170,13 +170,14 @@ fn a_constant_projective_image_preserves_its_original_pole() {
 #[test]
 fn authored_restrictions_preserve_scalar_charts_and_reversed_traversal() {
     use hypercurve::{Curve2, CurveParameter2, CurveParameterRange2, LineSeg2, Point2};
-    let source = Curve2::from(
+    let source = Curve2::try_from(
         LineSeg2::try_new(
             Point2::new(Real::zero(), Real::zero()),
             Point2::new(Real::from(4), Real::zero()),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     assert!(source.source_restriction().is_none());
     let quarter = r!(1 / 4);
     let half = r!(1 / 2);

@@ -32,10 +32,11 @@ fn with_circle(conic: RationalQuadraticBezier2, center: Point2, radius_squared: 
         radius_squared,
         tangent_contacts: None,
     });
-    Curve2::from(conic.with_retained_conic_provenance(
+    Curve2::try_from(conic.with_retained_conic_provenance(
         Some(circle.implicit_coefficients().unwrap()),
         Some(circle),
     ))
+    .unwrap()
 }
 
 /// Writes and verifies the definition table independently of path version selection.
@@ -97,7 +98,7 @@ fn general_rational_path_keeps_degree_controls_and_checked_circle() {
             .unwrap()
             .elevated_to_degree(4)
             .unwrap();
-        let path = CurvePath2::try_new(vec![general.clone().into()]).unwrap();
+        let path = CurvePath2::try_new(vec![general.clone().try_into().unwrap()]).unwrap();
         let encoded = super::super::encode_path(&path, 1_048_576, 256).unwrap();
         let restored = super::super::decode_path(&encoded, 1_048_576, 256, 64);
         if center == point(0, 0) {
@@ -169,7 +170,7 @@ fn nested_sources_keep_the_checked_homogeneous_circle() {
         curve_reference(&definitions, point_source as usize)
             .unwrap()
             .clone(),
-        source.clone().into(),
+        source.clone().try_into().unwrap(),
     ] {
         assert_eq!(retained_circle(&curve), Some((point(0, 0), Real::one())));
         assert!(
@@ -205,7 +206,7 @@ fn replay_rechecks_and_keeps_a_retained_circle() {
     assert_eq!(retained_circle(&restored).unwrap().0, point(-1, 1));
 
     // Without a certificate the native record is unchanged and none appears.
-    let restored = replay(&Curve2::from(quarter())).unwrap();
+    let restored = replay(&Curve2::try_from(quarter()).unwrap()).unwrap();
     assert!(retained_circle(&restored).is_none());
 }
 
@@ -242,7 +243,7 @@ fn homogeneous_circle_fidelity_round_trip() {
     let Some(CurveGeometry2::RationalQuadraticBezier(conic)) = source.geometry() else {
         unreachable!()
     };
-    let source = Curve2::from(crate::RationalBezier2::try_from(conic).unwrap());
+    let source = Curve2::try_from(crate::RationalBezier2::try_from(conic).unwrap()).unwrap();
     assert_eq!(retained_circle(&source), Some((point(0, 0), r!(1))));
     let path = CurvePath2::try_new(vec![source]).unwrap();
     let options = crate::BezierParallelVerificationOptions::try_new(r!(1 / 20), 12).unwrap();

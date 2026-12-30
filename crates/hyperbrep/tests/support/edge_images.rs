@@ -212,9 +212,12 @@ pub fn parameterizations() {
                             (&end, &start)
                         };
                         let pcurve = builder
-                            .pcurve(Pcurve::new(Curve2::from(
-                                LineSeg2::try_new(uv(theta(from)), uv(theta(to))).unwrap(),
-                            )))
+                            .pcurve(Pcurve::new(
+                                Curve2::try_from(
+                                    LineSeg2::try_new(uv(theta(from)), uv(theta(to))).unwrap(),
+                                )
+                                .unwrap(),
+                            ))
                             .unwrap();
                         let correspondence =
                             ParameterCorrespondence::affine(to - from, from.clone()).unwrap();
@@ -294,9 +297,10 @@ pub fn faults() {
                 }
             };
             let pcurve = builder
-                .pcurve(Pcurve::new(Curve2::from(
-                    LineSeg2::try_new(uv(Real::zero()), uv(end.clone())).unwrap(),
-                )))
+                .pcurve(Pcurve::new(
+                    Curve2::try_from(LineSeg2::try_new(uv(Real::zero()), uv(end.clone())).unwrap())
+                        .unwrap(),
+                ))
                 .unwrap();
             let surface = builder.surface(case.surface.clone()).unwrap();
             let result =

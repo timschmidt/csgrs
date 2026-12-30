@@ -1074,7 +1074,7 @@ fn lift_refused_affine_projection() {
                 .to_vec();
             let (curve, family) = if spline {
                 (
-                    Curve2::from(
+                    Curve2::try_from(
                         NurbsCurve2::from_homogeneous_controls(
                             2,
                             controls,
@@ -1082,14 +1082,16 @@ fn lift_refused_affine_projection() {
                             SplinePeriodicity2::NonPeriodic,
                         )
                         .unwrap(),
-                    ),
+                    )
+                    .unwrap(),
                     CurveFamily2::Nurbs,
                 )
             } else {
                 (
-                    Curve2::from(
+                    Curve2::try_from(
                         hypercurve::RationalBezier2::from_homogeneous_controls(controls).unwrap(),
-                    ),
+                    )
+                    .unwrap(),
                     CurveFamily2::RationalBezier,
                 )
             };

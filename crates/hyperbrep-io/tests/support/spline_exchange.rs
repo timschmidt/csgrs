@@ -30,10 +30,13 @@ fn equal(actual: Real, expected: Real) {
 fn parabola(offset: i32, reverse: bool) -> CurvePath2 {
     // x = -2 + 4t + offset, y = 4 - 16t + 16t²: y = (x-offset)².
     let path = CurvePath2::try_new(vec![
-        QuadraticBezier2::new(p(offset - 2, 4), p(offset, -4), p(offset + 2, 4)).into(),
+        QuadraticBezier2::new(p(offset - 2, 4), p(offset, -4), p(offset + 2, 4))
+            .try_into()
+            .unwrap(),
         LineSeg2::try_new(p(offset + 2, 4), p(offset - 2, 4))
             .unwrap()
-            .into(),
+            .try_into()
+            .unwrap(),
     ])
     .unwrap();
     if reverse {
@@ -54,9 +57,10 @@ fn hole(reverse: bool) -> CurvePath2 {
     let path = CurvePath2::try_new(
         (0..4)
             .map(|i| {
-                Curve2::from(
+                Curve2::try_from(
                     LineSeg2::try_new(points[i].clone(), points[(i + 1) % 4].clone()).unwrap(),
                 )
+                .unwrap()
             })
             .collect(),
     )

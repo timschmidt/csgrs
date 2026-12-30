@@ -22,7 +22,9 @@ fn contacts(
     policy: &PredicatePolicy,
 ) -> CurveIntersectionResult2 {
     let evidence = crate::support::under(policy, || {
-        Curve2::from(first.clone()).intersect_curve(&Curve2::from(second.clone()))
+        Curve2::try_from(first.clone())
+            .unwrap()
+            .intersect_curve(&Curve2::try_from(second.clone()).unwrap())
     })
     .expect("benchmark contacts are exact");
     let evidence = evidence.into_certified();
@@ -171,7 +173,7 @@ fn main() {
         vec![r!(1), r!(2), r!(3), r!(4)],
     )
     .expect("benchmark curve is valid");
-    let general = hypercurve::Curve2::from(curve.clone());
+    let general = hypercurve::Curve2::try_from(curve.clone()).unwrap();
     let start = hypercurve::CurvePoint2::from(curve.start().clone());
     crate::support::under(&policy, || general.point_locations(&start))
         .expect("benchmark point incidence is exact")
@@ -454,7 +456,7 @@ fn main() {
         elapsed / pi_conic_contact_iterations
     );
 
-    let general_parabola = hypercurve::Curve2::from(parabola.clone());
+    let general_parabola = hypercurve::Curve2::try_from(parabola.clone()).unwrap();
     let derivative_iterations = 250_u32;
     let started = Instant::now();
     let mut derivative_count = 0_usize;
@@ -535,8 +537,8 @@ fn main() {
         elapsed / immediate_iterations
     );
 
-    let parabola_curve = hypercurve::Curve2::from(parabola.clone());
-    let horizontal_curve = hypercurve::Curve2::from(horizontal.clone());
+    let parabola_curve = hypercurve::Curve2::try_from(parabola.clone()).unwrap();
+    let horizontal_curve = hypercurve::Curve2::try_from(horizontal.clone()).unwrap();
     let started = Instant::now();
     let mut topology_count = 0_usize;
     for _ in 0..immediate_iterations {

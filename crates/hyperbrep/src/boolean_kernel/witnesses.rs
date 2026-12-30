@@ -172,7 +172,8 @@ pub(super) fn face_interior_parameter_witnesses(
         )
         .map_err(GeometryError::from)?;
         let region = planar_face_region(model, face)?;
-        for fragment in Curve2::from(line.clone())
+        for fragment in Curve2::try_from(line.clone())
+            .map_err(crate::GeometryError::from)?
             .trim_inside_region_with_parameters(&region)
             .map_err(GeometryError::from)?
         {

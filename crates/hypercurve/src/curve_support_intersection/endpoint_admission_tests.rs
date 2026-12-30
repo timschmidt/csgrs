@@ -45,7 +45,8 @@ fn fixture(policy: &CurveContext) -> (Span, CurveParameter2, CurvePoint2, Real) 
     .unwrap();
     let line: Curve2 = LineSeg2::try_new(Point2::from_values(0, 0), Point2::from_values(1, 0))
         .unwrap()
-        .into();
+        .try_into()
+        .unwrap();
     let mut span = spans(&line, policy).unwrap().pop().unwrap();
     span.range = CurveParameterRange2::try_new(beta.clone().into(), Real::one().into()).unwrap();
     let point: CurvePoint2 = Point2::new(beta.clone(), Real::zero()).into();

@@ -240,7 +240,7 @@ pub fn coaxial_native_arc_and_nurbs_profiles_continue() {
     ])
     .unwrap();
     let spline = CurvePath2::try_new(vec![
-        Curve2::from(LineSeg2::try_new(p(2, 0), p(4, 0)).unwrap()),
+        Curve2::try_from(LineSeg2::try_new(p(2, 0), p(4, 0)).unwrap()).unwrap(),
         Curve2::try_nurbs(
             2,
             vec![p(4, 0), p(5, 1), p(4, 2)],
@@ -248,8 +248,8 @@ pub fn coaxial_native_arc_and_nurbs_profiles_continue() {
             vec![0.into(), 0.into(), 0.into(), 1.into(), 1.into(), 1.into()],
         )
         .unwrap(),
-        Curve2::from(LineSeg2::try_new(p(4, 2), p(2, 2)).unwrap()),
-        Curve2::from(LineSeg2::try_new(p(2, 2), p(2, 0)).unwrap()),
+        Curve2::try_from(LineSeg2::try_new(p(4, 2), p(2, 2)).unwrap()).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(p(2, 2), p(2, 0)).unwrap()).unwrap(),
     ])
     .unwrap();
     for (original, min, max, middle, left, right, height, family) in [

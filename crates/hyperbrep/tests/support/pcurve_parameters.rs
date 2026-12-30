@@ -38,11 +38,12 @@ fn selected() -> CurveParameter2 {
 
 /// Build a trimmed parabola and a scalar chart for a chord whose starting abscissa is a selected coordinate sum.
 fn sources() -> Vec<Curve2> {
-    let quadratic = Curve2::from(QuadraticBezier2::new(
+    let quadratic = Curve2::try_from(QuadraticBezier2::new(
         Uv::from_values(0, 0),
         Uv::new(q(1, 2), 0.into()),
         Uv::from_values(1, 1),
     ))
+    .unwrap()
     .restrict_source(CurveParameterRange2::try_new(q(1, 4).into(), selected()).unwrap())
     .unwrap();
     let value = fibers::source()

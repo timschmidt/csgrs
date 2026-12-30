@@ -404,7 +404,7 @@ impl<'a> NativeOutline<'a> {
         let point = self.point(x, y)?;
         let last = self.last.take().ok_or_else(|| self.invalid())?;
         if last != point {
-            self.push(LineSeg2::try_new(last, point.clone())?.into())?;
+            self.push(LineSeg2::try_new(last, point.clone())?.try_into()?)?;
         }
         self.last = Some(point);
         Ok(())
@@ -415,7 +415,7 @@ impl<'a> NativeOutline<'a> {
         let control = self.point(x1, y1)?;
         let point = self.point(x, y)?;
         let last = self.last.take().ok_or_else(|| self.invalid())?;
-        self.push(QuadraticBezier2::new(last, control, point.clone()).into())?;
+        self.push(QuadraticBezier2::new(last, control, point.clone()).try_into()?)?;
         self.last = Some(point);
         Ok(())
     }
@@ -427,7 +427,7 @@ impl<'a> NativeOutline<'a> {
         let second = self.point(x2, y2)?;
         let point = self.point(x, y)?;
         let last = self.last.take().ok_or_else(|| self.invalid())?;
-        self.push(CubicBezier2::new(last, first, second, point.clone()).into())?;
+        self.push(CubicBezier2::new(last, first, second, point.clone()).try_into()?)?;
         self.last = Some(point);
         Ok(())
     }
@@ -439,7 +439,7 @@ impl<'a> NativeOutline<'a> {
         let first = self.first.take().ok_or_else(|| self.invalid())?;
         let last = self.last.take().ok_or_else(|| self.invalid())?;
         if last != first {
-            self.push(LineSeg2::try_new(last, first)?.into())?;
+            self.push(LineSeg2::try_new(last, first)?.try_into()?)?;
         }
         if !self.current.is_empty() {
             let path = CurvePath2::try_new(std::mem::take(&mut self.current))?;

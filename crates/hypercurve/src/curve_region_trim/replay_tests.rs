@@ -60,7 +60,7 @@ fn blocked<T>(result: ExactCurveResult<T>, operation: CurveOperation2, reason: U
 /// No strict proof of the removed faces can be recovered from an empty loop list.
 #[test]
 fn curve_trim_checks_empty_topology() {
-    let source = Curve2::from(LineSeg2::try_new(pt!(0, 0), pt!(2, 0)).unwrap());
+    let source = Curve2::try_from(LineSeg2::try_new(pt!(0, 0), pt!(2, 0)).unwrap()).unwrap();
     let region = qualified_empty();
     blocked(
         source.trim_inside_region(&region),
@@ -86,7 +86,7 @@ fn curve_trim_checks_empty_topology() {
 /// Both public curve views and path grouping must account for earlier normalization.
 #[test]
 fn empty_trim_retains_qualification() {
-    let line = Curve2::from(LineSeg2::try_new(pt!(0, 0), pt!(2, 0)).unwrap());
+    let line = Curve2::try_from(LineSeg2::try_new(pt!(0, 0), pt!(2, 0)).unwrap()).unwrap();
     let path = CurvePath2::try_new(vec![line.clone()]).unwrap();
     let region = qualified_empty();
     let policy = &CurveContext::APPROXIMATE_512;
@@ -211,7 +211,7 @@ fn path_join_preserves_work_refusal() {
 /// No clipping API may publish an empty vector after a refused operation.
 #[test]
 fn empty_trim_preserves_work_refusal_and_retries() {
-    let source = Curve2::from(LineSeg2::try_new(pt!(0, 0), pt!(2, 0)).unwrap());
+    let source = Curve2::try_from(LineSeg2::try_new(pt!(0, 0), pt!(2, 0)).unwrap()).unwrap();
     let path = CurvePath2::try_new(vec![source.clone()]).unwrap();
     let empty = CurveRegion2::empty();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -277,8 +277,8 @@ fn strict_subpass_rechecks_path_certificate() {
     let policy = &CurveContext::APPROXIMATE_512;
     let hidden = Point2::new(crate::test_support::terminally_unresolved_zero(), r!(0));
     let curves = vec![
-        Curve2::from(LineSeg2::try_new(pt!(-1, 0), pt!(0, 0)).unwrap()),
-        Curve2::from(LineSeg2::try_new(hidden, pt!(1, 0)).unwrap()),
+        Curve2::try_from(LineSeg2::try_new(pt!(-1, 0), pt!(0, 0)).unwrap()).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(hidden, pt!(1, 0)).unwrap()).unwrap(),
     ];
     let path = CurvePath2::try_new_with_policy(curves, policy).unwrap();
     assert_eq!(path.certainty, CurveCertainty::Approximate512Consumed);
@@ -298,8 +298,8 @@ fn strict_subpass_rechecks_path_certificate() {
 #[test]
 fn denied_connectivity_cannot_use_warm_certificates() {
     let curves = vec![
-        Curve2::from(LineSeg2::try_new(pt!(0, 0), pt!(1, 0)).unwrap()),
-        Curve2::from(LineSeg2::try_new(pt!(1, 0), pt!(0, 0)).unwrap()),
+        Curve2::try_from(LineSeg2::try_new(pt!(0, 0), pt!(1, 0)).unwrap()).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(pt!(1, 0), pt!(0, 0)).unwrap()).unwrap(),
     ];
     let path = CurvePath2::try_new(curves.clone()).unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -329,7 +329,7 @@ fn denied_connectivity_cannot_use_warm_certificates() {
 /// denied scope. Replaying the same interval independently proves coverage.
 #[test]
 fn overlap_coverage_keeps_work_refusal() {
-    let source = Curve2::from(LineSeg2::try_new(pt!(0, 0), pt!(2, 0)).unwrap());
+    let source = Curve2::try_from(LineSeg2::try_new(pt!(0, 0), pt!(2, 0)).unwrap()).unwrap();
     let start = CurveParameter2::from(r!(0));
     let end = CurveParameter2::from(r!(1));
     let overlaps = [PendingBoundaryOverlap {
@@ -356,9 +356,9 @@ fn overlap_coverage_keeps_work_refusal() {
 /// path. Retrying the same source without the denial recovers both endpoints.
 #[test]
 fn projection_preserves_denied_path_replay() {
-    let path = CurvePath2::try_new(vec![Curve2::from(
-        LineSeg2::try_new(pt!(0, 0), pt!(2, 0)).unwrap(),
-    )])
+    let path = CurvePath2::try_new(vec![
+        Curve2::try_from(LineSeg2::try_new(pt!(0, 0), pt!(2, 0)).unwrap()).unwrap(),
+    ])
     .unwrap();
     let options = crate::FiniteProjectionOptions::try_new(0.01).unwrap();
     for _ in 0..2 {

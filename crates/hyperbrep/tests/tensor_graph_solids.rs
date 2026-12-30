@@ -22,7 +22,7 @@ fn uv(u: i64, v: i64) -> Uv {
 }
 /// Join two distinct chart points in traversal order on the unit interval.
 fn line2(a: Uv, b: Uv) -> Pcurve {
-    Pcurve::new(Curve2::from(LineSeg2::try_new(a, b).unwrap()))
+    Pcurve::new(Curve2::try_from(LineSeg2::try_new(a, b).unwrap()).unwrap())
 }
 /// `|value - expected| < 10^-30`, decided exactly (no rounding).
 fn assert_within(value: &Real, expected: &Real) {
@@ -55,13 +55,16 @@ fn quad2(p: [(i64, i64); 3]) -> Pcurve {
 
 /// Allow exact nonintegral abscissas while keeping all three weights equal to one.
 fn quad2_over(p: [(Real, i64); 3]) -> Pcurve {
-    Pcurve::new(Curve2::from(
-        RationalBezier2::try_new(
-            p.into_iter().map(|(a, b)| Uv::new(a, b.into())).collect(),
-            vec![Real::one(); 3],
+    Pcurve::new(
+        Curve2::try_from(
+            RationalBezier2::try_new(
+                p.into_iter().map(|(a, b)| Uv::new(a, b.into())).collect(),
+                vec![Real::one(); 3],
+            )
+            .unwrap(),
         )
         .unwrap(),
-    ))
+    )
 }
 
 /// The paraboloid top z = x^2 + y^2 over [-1, 1]^2 (x = 2u - 1, y = 2v - 1,
@@ -2485,7 +2488,8 @@ fn rim_graph(height: i64, reverse: bool, bezier: bool, skew: bool) -> Result<Mod
                         vec![Real::one(); 3],
                     )
                     .unwrap()
-                    .into(),
+                    .try_into()
+                    .unwrap(),
                 )
             } else {
                 line2(a, z)

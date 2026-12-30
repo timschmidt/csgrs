@@ -31,9 +31,11 @@ fn selected_point(
     policy: &PredicatePolicy,
 ) -> CurvePoint2 {
     crate::support::under(policy, || {
-        Curve2::from(curve.clone()).point_at(&hypercurve::CurveParameter2::from(
-            hypercurve::BezierParameter2::Algebraic(parameter.clone()),
-        ))
+        Curve2::try_from(curve.clone())
+            .unwrap()
+            .point_at(&hypercurve::CurveParameter2::from(
+                hypercurve::BezierParameter2::Algebraic(parameter.clone()),
+            ))
     })
     .expect("the selected benchmark endpoint must remain exact")
     .into_value()
@@ -117,11 +119,11 @@ fn rectangle(xmin: i32, ymin: i32, xmax: i32, ymax: i32) -> Contour2 {
 /// loop.
 fn higher_order_fillet_path() -> CurvePath2 {
     CurvePath2::try_new(vec![
-        Curve2::from(line(0, 0, 4, 0)),
-        Curve2::from(QuadraticBezier2::new(p(4, 0), p(3, 4), p(2, 0))),
-        Curve2::from(line(2, 0, 2, -2)),
-        Curve2::from(line(2, -2, 0, -2)),
-        Curve2::from(line(0, -2, 0, 0)),
+        Curve2::try_from(line(0, 0, 4, 0)).unwrap(),
+        Curve2::try_from(QuadraticBezier2::new(p(4, 0), p(3, 4), p(2, 0))).unwrap(),
+        Curve2::try_from(line(2, 0, 2, -2)).unwrap(),
+        Curve2::try_from(line(2, -2, 0, -2)).unwrap(),
+        Curve2::try_from(line(0, -2, 0, 0)).unwrap(),
     ])
     .expect("higher-order editing benchmark path must be connected")
 }
@@ -266,8 +268,10 @@ fn bench_curve_intersection_trim(iterations: u32) -> CurveResult<()> {
 /// the returned paths.
 fn bench_region_trim(iterations: u32) -> CurveResult<()> {
     // Repeated queries retain the common path and its exact source owners.
-    let curve = CurvePath2::try_new(vec![LineSeg2::try_new(p(-2, 1), p(8, 1))?.into()])
-        .expect("benchmark path must connect exactly");
+    let curve = CurvePath2::try_new(vec![
+        LineSeg2::try_new(p(-2, 1), p(8, 1))?.try_into().unwrap(),
+    ])
+    .expect("benchmark path must connect exactly");
     let policy = PredicatePolicy::STRICT;
     let region = crate::support::under(&policy, || {
         CurveRegion2::try_from_native_material_contours(vec![
@@ -299,9 +303,9 @@ fn bench_region_trim(iterations: u32) -> CurveResult<()> {
 /// isolated unit-radius fillet in the selected lane.
 fn bench_line_curve_corner_solvers(iterations: u32) {
     let path = CurvePath2::try_new(vec![
-        Curve2::from(line(0, 0, 4, 0)),
-        Curve2::from(line(4, 0, 4, 4)),
-        Curve2::from(line(4, 4, 8, 4)),
+        Curve2::try_from(line(0, 0, 4, 0)).unwrap(),
+        Curve2::try_from(line(4, 0, 4, 4)).unwrap(),
+        Curve2::try_from(line(4, 4, 8, 4)).unwrap(),
     ])
     .expect("line corner benchmark path must be connected");
     let policy = PredicatePolicy::STRICT;
@@ -364,8 +368,8 @@ fn bench_native_arc_chamfer_solvers(iterations: u32) -> CurveResult<()> {
     let policy = PredicatePolicy::STRICT;
     let next_arc = CircularArc2::try_from_center(p(1, 0), p(2, 1), p(1, 1), false)?;
     let line_arc_path = CurvePath2::try_new(vec![
-        Curve2::from(line(-1, 0, 1, 0)),
-        Curve2::from(next_arc.clone()),
+        Curve2::try_from(line(-1, 0, 1, 0)).unwrap(),
+        Curve2::try_from(next_arc.clone()).unwrap(),
     ])
     .expect("line-arc benchmark path must remain exact");
 
@@ -396,8 +400,8 @@ fn bench_native_arc_chamfer_solvers(iterations: u32) -> CurveResult<()> {
 
     let previous_arc = CircularArc2::try_from_center(p(0, -1), p(1, 0), p(1, -1), true)?;
     let arc_arc_path = CurvePath2::try_new(vec![
-        Curve2::from(previous_arc),
-        Curve2::from(next_arc.clone()),
+        Curve2::try_from(previous_arc).unwrap(),
+        Curve2::try_from(next_arc.clone()).unwrap(),
     ])
     .expect("arc-arc benchmark path must remain exact");
 
@@ -475,8 +479,8 @@ fn bench_native_arc_fillet_solvers(iterations: u32) -> CurveResult<()> {
     let radius = q(1, 2);
     let next_arc = CircularArc2::try_from_center(p(0, 0), p(1, 1), p(1, 0), true)?;
     let line_arc_path = CurvePath2::try_new(vec![
-        Curve2::from(line(-2, 0, 0, 0)),
-        Curve2::from(next_arc.clone()),
+        Curve2::try_from(line(-2, 0, 0, 0)).unwrap(),
+        Curve2::try_from(next_arc.clone()).unwrap(),
     ])
     .expect("line-arc fillet benchmark path must remain exact");
 
@@ -507,8 +511,8 @@ fn bench_native_arc_fillet_solvers(iterations: u32) -> CurveResult<()> {
 
     let previous_arc = CircularArc2::try_from_center(p(-1, -1), p(0, 0), p(0, -1), true)?;
     let arc_arc_path = CurvePath2::try_new(vec![
-        Curve2::from(previous_arc.clone()),
-        Curve2::from(next_arc.clone()),
+        Curve2::try_from(previous_arc.clone()).unwrap(),
+        Curve2::try_from(next_arc.clone()).unwrap(),
     ])
     .expect("arc-arc fillet benchmark path must remain exact");
 
@@ -689,12 +693,14 @@ fn bench_retained_circle_corner_solvers(iterations: u32) -> CurveResult<()> {
         .unwrap()
         .elevated_to_degree(5)
         .expect("retained-circle fixture elevation must remain exact");
-    let rational_quadratic_path =
-        CurvePath2::try_new(vec![Curve2::from(line(-2, 0, 0, 0)), Curve2::from(conic)])
-            .expect("rational-quadratic circle benchmark path must remain exact");
+    let rational_quadratic_path = CurvePath2::try_new(vec![
+        Curve2::try_from(line(-2, 0, 0, 0)).unwrap(),
+        Curve2::try_from(conic).unwrap(),
+    ])
+    .expect("rational-quadratic circle benchmark path must remain exact");
     let degree_five_path = CurvePath2::try_new(vec![
-        Curve2::from(line(-2, 0, 0, 0)),
-        Curve2::from(elevated),
+        Curve2::try_from(line(-2, 0, 0, 0)).unwrap(),
+        Curve2::try_from(elevated).unwrap(),
     ])
     .expect("degree-five rational circle benchmark path must remain exact");
 
@@ -867,7 +873,9 @@ fn source_related_algebraic_chord_region() -> Result<CurveRegion2, Box<dyn std::
     );
     let parameter = BezierParameter2::Algebraic(positive_reciprocal_sqrt_parameter(2, &policy)?);
     let source_curve = crate::support::under(&policy, || {
-        Curve2::from(source).subcurve(Real::zero().into(), parameter.into())
+        Curve2::try_from(source)
+            .unwrap()
+            .subcurve(Real::zero().into(), parameter.into())
     })?
     .into_value();
     let chord = crate::support::under(&policy, || {
@@ -875,7 +883,7 @@ fn source_related_algebraic_chord_region() -> Result<CurveRegion2, Box<dyn std::
     })?
     .into_value();
     let closure = QuadraticBezier2::from_line_segment(line(0, 0, 1, 0))?;
-    let path = CurvePath2::try_new(vec![source_curve, chord, closure.into()])?;
+    let path = CurvePath2::try_new(vec![source_curve, chord, closure.try_into().unwrap()])?;
     Ok(crate::support::under(&policy, || {
         CurveRegion2::try_from_boundary_paths_with_loop_semantics(
             &[path],
@@ -898,12 +906,16 @@ fn independent_field_algebraic_chord_regions()
     let x_axis = QuadraticBezier2::from_line_segment(line(0, 0, 1, 0))?;
     let y_axis = QuadraticBezier2::from_line_segment(line(0, 0, 0, 1))?;
     let x_curve = crate::support::under(&policy, || {
-        Curve2::from(x_axis).subcurve(Real::zero().into(), first_split_parameter.into())
+        Curve2::try_from(x_axis)
+            .unwrap()
+            .subcurve(Real::zero().into(), first_split_parameter.into())
     })?
     .into_value();
     let y_curve = crate::support::under(&policy, || {
         crate::support::under(&policy, || {
-            Curve2::from(y_axis).subcurve(Real::zero().into(), second_split_parameter.into())
+            Curve2::try_from(y_axis)
+                .unwrap()
+                .subcurve(Real::zero().into(), second_split_parameter.into())
         })?
         .into_value()
         .reversed()
@@ -922,9 +934,15 @@ fn independent_field_algebraic_chord_regions()
     })?
     .into_value();
     let source_path = CurvePath2::try_new(vec![
-        QuadraticBezier2::from_line_segment(line(0, 0, 1, 1))?.into(),
-        QuadraticBezier2::from_line_segment(line(1, 1, -1, 1))?.into(),
-        QuadraticBezier2::from_line_segment(line(-1, 1, 0, 0))?.into(),
+        QuadraticBezier2::from_line_segment(line(0, 0, 1, 1))?
+            .try_into()
+            .unwrap(),
+        QuadraticBezier2::from_line_segment(line(1, 1, -1, 1))?
+            .try_into()
+            .unwrap(),
+        QuadraticBezier2::from_line_segment(line(-1, 1, 0, 0))?
+            .try_into()
+            .unwrap(),
     ])?;
     let source_region = crate::support::under(&policy, || {
         CurveRegion2::try_from_boundary_paths_with_loop_semantics(
@@ -956,7 +974,9 @@ fn noninjective_collinear_algebraic_chord_paths()
         crate::support::under(&policy, || chord.reversed())?.into_value(),
     ])?;
     let source_path = CurvePath2::try_new(vec![
-        QuadraticBezier2::new(p(0, 0), p(2, 0), p(0, 0)).into(),
+        QuadraticBezier2::new(p(0, 0), p(2, 0), p(0, 0))
+            .try_into()
+            .unwrap(),
     ])?;
     Ok([chord_path, source_path])
 }
@@ -1537,17 +1557,17 @@ fn bench_represented_bezier_corner_solvers(iterations: u32) -> CurveResult<()> {
         .elevated_to_degree(5)
         .expect("benchmark degree elevation must remain exact");
     let line_quadratic = CurvePath2::try_new(vec![
-        Curve2::from(line(-4, 0, 0, 0)),
-        Curve2::from(quadratic.clone()),
+        Curve2::try_from(line(-4, 0, 0, 0)).unwrap(),
+        Curve2::try_from(quadratic.clone()).unwrap(),
     ])
     .expect("line/quadratic benchmark path must remain exact");
     let line_rational = CurvePath2::try_new(vec![
-        Curve2::from(line(-4, 0, 0, 0)),
-        Curve2::from(rational),
+        Curve2::try_from(line(-4, 0, 0, 0)).unwrap(),
+        Curve2::try_from(rational).unwrap(),
     ])
     .expect("line/rational benchmark path must remain exact");
     let line_polynomial_spline = CurvePath2::try_new(vec![
-        Curve2::from(line(-4, 0, 0, 0)),
+        Curve2::try_from(line(-4, 0, 0, 0)).unwrap(),
         crate::support::under(&PredicatePolicy::STRICT, || {
             Curve2::try_polynomial_bspline(2, quadratic_controls.clone(), quadratic_knots.clone())
         })
@@ -1556,7 +1576,7 @@ fn bench_represented_bezier_corner_solvers(iterations: u32) -> CurveResult<()> {
     ])
     .expect("line/polynomial-spline benchmark path must remain exact");
     let line_nurbs = CurvePath2::try_new(vec![
-        Curve2::from(line(-4, 0, 0, 0)),
+        Curve2::try_from(line(-4, 0, 0, 0)).unwrap(),
         crate::support::under(&PredicatePolicy::STRICT, || {
             Curve2::try_nurbs(
                 2,
@@ -1570,18 +1590,20 @@ fn bench_represented_bezier_corner_solvers(iterations: u32) -> CurveResult<()> {
     ])
     .expect("line/NURBS benchmark path must remain exact");
     let cubic_ph_pair = CurvePath2::try_new(vec![
-        Curve2::from(hypercurve::CubicBezier2::new(
+        Curve2::try_from(hypercurve::CubicBezier2::new(
             p(-4, 0),
             Point2::new(-q(8, 3), s(0)),
             Point2::new(-q(4, 3), s(0)),
             p(0, 0),
-        )),
-        Curve2::from(hypercurve::CubicBezier2::new(
+        ))
+        .unwrap(),
+        Curve2::try_from(hypercurve::CubicBezier2::new(
             p(0, 0),
             Point2::new(s(0), q(4, 3)),
             Point2::new(s(0), q(8, 3)),
             p(0, 4),
-        )),
+        ))
+        .unwrap(),
     ])
     .expect("exact PH cubic benchmark path must remain exact");
     let spline_ph_pair = CurvePath2::try_new(vec![
@@ -1619,29 +1641,30 @@ fn bench_represented_bezier_corner_solvers(iterations: u32) -> CurveResult<()> {
     let source_center = Point2::new(-q(7, 16), q(207, 512));
     let source_start = Point2::new(-q(7, 16), -q(49, 256));
     let arc_quadratic = CurvePath2::try_new(vec![
-        Curve2::from(CircularArc2::try_from_center(
+        Curve2::try_from(CircularArc2::try_from_center(
             source_start,
             p(0, 0),
             source_center,
             true,
-        )?),
-        Curve2::from(quadratic.clone()),
+        )?)
+        .unwrap(),
+        Curve2::try_from(quadratic.clone()).unwrap(),
     ])
     .expect("arc/quadratic benchmark path must remain exact");
     let region_path = CurvePath2::try_new(vec![
-        Curve2::from(line(-4, 0, 0, 0)),
-        Curve2::from(quadratic),
-        Curve2::from(line(1, 2, -4, 2)),
-        Curve2::from(line(-4, 2, -4, 0)),
+        Curve2::try_from(line(-4, 0, 0, 0)).unwrap(),
+        Curve2::try_from(quadratic).unwrap(),
+        Curve2::try_from(line(1, 2, -4, 2)).unwrap(),
+        Curve2::try_from(line(-4, 2, -4, 0)).unwrap(),
     ])
     .expect("region benchmark path must remain exact");
     let region =
         CurveRegion2::try_from_boundary_paths(&[region_path], hypercurve::FillRule::EvenOdd)
             .expect("represented Bezier benchmark region must remain exact");
     let two_bezier_region_path = CurvePath2::try_new(vec![
-        Curve2::from(QuadraticBezier2::new(p(-1, 2), p(0, 1), p(0, 0))),
-        Curve2::from(QuadraticBezier2::new(p(0, 0), p(0, 1), p(1, 2))),
-        Curve2::from(line(1, 2, -1, 2)),
+        Curve2::try_from(QuadraticBezier2::new(p(-1, 2), p(0, 1), p(0, 0))).unwrap(),
+        Curve2::try_from(QuadraticBezier2::new(p(0, 0), p(0, 1), p(1, 2))).unwrap(),
+        Curve2::try_from(line(1, 2, -1, 2)).unwrap(),
     ])
     .expect("two-Bezier region benchmark path must remain exact");
     let two_bezier_region = CurveRegion2::try_from_boundary_paths(

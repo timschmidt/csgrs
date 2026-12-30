@@ -424,7 +424,7 @@ fn bilinear_parameter_graph_from_endpoints(
             second_denominator,
         ),
     ])?)?;
-    Ok(Some((Curve2::from(graph), first_order)))
+    Ok(Some((Curve2::try_from(graph)?, first_order)))
 }
 
 /// Split at the exact roots for a pole and for the solved coordinate reaching
@@ -638,14 +638,14 @@ fn rational_bilinear_iso_section(
     )?;
     let spatial = carrier.iso_curve(axis, constant)?;
     let pcurve = match axis {
-        SurfaceIsoAxis::U => Curve2::from(LineSeg2::try_new(
+        SurfaceIsoAxis::U => Curve2::try_from(LineSeg2::try_new(
             CurvePoint2::new(Real::zero(), constant.clone()),
             CurvePoint2::new(Real::one(), constant.clone()),
-        )?),
-        SurfaceIsoAxis::V => Curve2::from(LineSeg2::try_new(
+        )?)?,
+        SurfaceIsoAxis::V => Curve2::try_from(LineSeg2::try_new(
             CurvePoint2::new(constant.clone(), Real::zero()),
             CurvePoint2::new(constant.clone(), Real::one()),
-        )?),
+        )?)?,
     };
     Ok(SurfaceIntersectionCurve::new(
         spatial.clone(),
@@ -869,7 +869,7 @@ fn remap_unit_tensor_pcurve(
     };
     *curve = match curve.geometry() {
         Some(CurveGeometry2::Line(line)) => {
-            Curve2::from(LineSeg2::try_new(map(line.start()), map(line.end()))?)
+            Curve2::try_from(LineSeg2::try_new(map(line.start()), map(line.end()))?)?
         }
         Some(CurveGeometry2::RationalBezier(curve)) => {
             let mut controls = reserved_geometry_buffer(curve.homogeneous_controls().len())?;
@@ -885,7 +885,7 @@ fn remap_unit_tensor_pcurve(
             else {
                 return Err(GeometryError::UnsupportedIntersection);
             };
-            Curve2::from(curve)
+            Curve2::try_from(curve)?
         }
         _ => return Err(GeometryError::UnsupportedIntersection),
     };

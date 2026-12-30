@@ -32,9 +32,11 @@ fn line_contacts(
     let parallel = crate::support::under(policy, || Curve2::try_analytic_parallel(parallel, range))
         .unwrap()
         .into_value();
-    let evidence = crate::support::under(policy, || parallel.intersect_curve(&Curve2::from(line)))
-        .unwrap()
-        .into_certified();
+    let evidence = crate::support::under(policy, || {
+        parallel.intersect_curve(&Curve2::try_from(line).unwrap())
+    })
+    .unwrap()
+    .into_certified();
     assert!(evidence.is_complete());
     evidence.contacts().to_vec()
 }
@@ -171,7 +173,9 @@ fn boundary_curves_reenter_boolean_without_native_conversion() {
 /// Parameterize the segment as a quadratic with its control at the exact midpoint.
 fn quadratic_line(start: Point2, end: Point2) -> Curve2 {
     let midpoint = start.lerp(&end, r!(1 / 2));
-    QuadraticBezier2::new(start, midpoint, end).into()
+    QuadraticBezier2::new(start, midpoint, end)
+        .try_into()
+        .unwrap()
 }
 
 /// Close a reversed unit left parallel of a quadratic arch against y = −2.
@@ -257,7 +261,7 @@ fn analytic_rational_arc_corner_region(
         )
         .unwrap()
     };
-    let arc = Curve2::from(arc);
+    let arc = Curve2::try_from(arc).unwrap();
     let lower_right = point(2, -1);
     let mut fragments = vec![
         analytic,
@@ -1007,7 +1011,8 @@ fn algebraic_endpoint_analytic_parallel_chamfers_replay_selected_distance() {
 fn curve_trim_intersects_analytic_parallel_region_boundaries() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let region = analytic_rectangle(0, 4, &policy);
-        let source = Curve2::from(LineSeg2::try_new(point(-1, 2), point(5, 2)).unwrap());
+        let source =
+            Curve2::try_from(LineSeg2::try_new(point(-1, 2), point(5, 2)).unwrap()).unwrap();
         let outcome =
             crate::support::under(&policy, || source.trim_inside_region(&region)).unwrap();
         assert_eq!(outcome.certainty, CurveCertainty::Certified);
@@ -1024,7 +1029,8 @@ fn curve_trim_intersects_analytic_parallel_region_boundaries() {
 fn curve_trim_retains_an_analytic_parallel_boundary_overlap() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let region = analytic_rectangle(0, 4, &policy);
-        let source = Curve2::from(LineSeg2::try_new(point(-1, 0), point(5, 0)).unwrap());
+        let source =
+            Curve2::try_from(LineSeg2::try_new(point(-1, 0), point(5, 0)).unwrap()).unwrap();
         let outcome =
             crate::support::under(&policy, || source.trim_inside_region(&region)).unwrap();
         assert_eq!(outcome.certainty, CurveCertainty::Certified);

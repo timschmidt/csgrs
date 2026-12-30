@@ -551,7 +551,9 @@ pub(crate) fn rational_point(
             .contains_finite_parameter(parameter, policy)
             .map_err(|cause| evaluation_error(family, cause))?
             == Classification::Decided(true)
-        && let Some(point) = Curve2::from(line).line_affine_form_point(parameter, policy)?
+        && let Some(point) = Curve2::try_from(line)
+            .map_err(|cause| evaluation_error(family, cause))?
+            .line_affine_form_point(parameter, policy)?
     {
         return Ok(point);
     }
@@ -846,12 +848,13 @@ mod tests {
     #[test]
     fn selected_native_evaluation_preserves_exact_curve_images_and_rejects_poles() {
         let parameter = selected_half_root_two();
-        let source = Curve2::from(QuadraticBezier2::new(
+        let source = Curve2::try_from(QuadraticBezier2::new(
             Point2::from_values(0, 0),
             Point2::new(r!(1 / 2), Real::zero()),
             Point2::from_values(1, 1),
-        ));
-        let pole = Curve2::from(
+        ))
+        .unwrap();
+        let pole = Curve2::try_from(
             RationalBezier2::try_new(
                 vec![
                     Point2::from_values(0, 0),
@@ -861,7 +864,8 @@ mod tests {
                 vec![Real::one(), Real::one(), -Real::one()],
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             let point = source.point_at_with_policy(&parameter, &policy).unwrap();
             assert_eq!(point.certainty, CurveCertainty::Certified);
@@ -889,7 +893,7 @@ mod tests {
     fn selected_major_arc_evaluation_keeps_the_full_authored_chart() {
         let parameter = selected_half_root_two();
         let represented = (Real::from(2).sqrt().unwrap() / Real::from(2)).unwrap();
-        let arc = Curve2::from(
+        let arc = Curve2::try_from(
             CircularArc2::try_from_center(
                 Point2::from_values(1, 0),
                 Point2::new(r!(3 / 5), r!(4 / 5)),
@@ -897,7 +901,8 @@ mod tests {
                 true,
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             let point = arc.point_at_with_policy(&parameter, &policy).unwrap();
             assert_eq!(point.certainty, CurveCertainty::Certified);
@@ -1084,11 +1089,12 @@ mod tests {
         let BezierParameter2::Algebraic(root) = parameter.as_bezier_parameter().unwrap() else {
             unreachable!();
         };
-        let source = Curve2::from(QuadraticBezier2::new(
+        let source = Curve2::try_from(QuadraticBezier2::new(
             Point2::from_values(0, 0),
             Point2::from_values(1, 0),
             Point2::from_values(2, 2),
-        ));
+        ))
+        .unwrap();
         let policy = CurveContext::STRICT;
         let rational = &source
             .rational_evaluators_for_operation(&policy, CurveOperation2::Evaluation)
@@ -1121,9 +1127,10 @@ mod tests {
             &policy,
         );
         let parameter = CurveParameter2::from_selected_fiber(selected);
-        let curve = Curve2::from(
+        let curve = Curve2::try_from(
             LineSeg2::try_new(Point2::from_values(0, 0), Point2::from_values(1, 0)).unwrap(),
-        );
+        )
+        .unwrap();
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             let point = curve.point_at_with_policy(&parameter, &policy).unwrap();
             assert_eq!(point.certainty, CurveCertainty::Certified);
@@ -1154,9 +1161,10 @@ mod tests {
                 &CurveContext::STRICT,
             ),
         );
-        let line = Curve2::from(
+        let line = Curve2::try_from(
             LineSeg2::try_new(Point2::from_values(1, 2), Point2::from_values(4, 6)).unwrap(),
-        );
+        )
+        .unwrap();
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             let result = line
                 .derivatives_at_with_policy(&parameter, 3, &policy)
@@ -1206,7 +1214,7 @@ mod tests {
                 &policy,
             ),
         );
-        let curve = Curve2::from(
+        let curve = Curve2::try_from(
             crate::PolynomialSplineCurve2::try_new_with_policy(
                 2,
                 vec![
@@ -1225,7 +1233,8 @@ mod tests {
             )
             .unwrap()
             .value,
-        );
+        )
+        .unwrap();
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             assert!(matches!(curve.point_at_with_policy(&parameter, &policy),
                 Err(ExactCurveError::Blocked(blocker)) if blocker.reason() == UncertaintyReason::Boundary));

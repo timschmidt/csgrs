@@ -12,5 +12,6 @@ pub(super) use graph::curves;
 pub(super) fn line(x0: Real, y0: Real, x1: Real, y1: Real) -> Curve2 {
     LineSeg2::try_new(Point2::new(x0, y0), Point2::new(x1, y1))
         .unwrap()
-        .into()
+        .try_into()
+        .unwrap()
 }

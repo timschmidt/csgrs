@@ -53,7 +53,7 @@ pub fn with_span(angle: Real, turns: i32, reversed: bool, span: Real) -> Result<
         let p = UV::new(p.x, p.y);
         let arc = CircularArc2::try_from_center(p.clone(), p, UV::new(0.into(), 0.into()), !top)
             .map_err(GeometryError::from)?;
-        let pc = b.pcurve(Pcurve::new(Curve2::from(arc)))?;
+        let pc = b.pcurve(Pcurve::new(Curve2::try_from(arc).unwrap()))?;
         let edge_use = b.edge_use(
             &edge,
             if top != reversed {
@@ -129,9 +129,9 @@ pub fn with_span(angle: Real, turns: i32, reversed: bool, span: Real) -> Result<
         ),
     ] {
         let forward = physical_forward != (circular && reversed);
-        let pc = b.pcurve(Pcurve::new(Curve2::from(
-            LineSeg2::try_new(from, to).map_err(GeometryError::from)?,
-        )))?;
+        let pc = b.pcurve(Pcurve::new(
+            Curve2::try_from(LineSeg2::try_new(from, to).map_err(GeometryError::from)?).unwrap(),
+        ))?;
         let (scale, offset) = if circular {
             (
                 if forward { Real::tau() } else { -Real::tau() },

@@ -29,7 +29,8 @@ fn point_parameters(
     point: &Point2,
     policy: &CurveContext,
 ) -> Option<Vec<Option<Real>>> {
-    let locations = Curve2::from(curve.clone())
+    let locations = Curve2::try_from(curve.clone())
+        .unwrap()
         .point_locations_with_policy(&CurvePoint2::from(point.clone()), policy)
         .unwrap();
     assert_eq!(locations.certainty, crate::CurveCertainty::Certified);
@@ -189,8 +190,9 @@ fn general_rational_line_contact_retains_exact_parameter_and_kind() {
         curve.point_at_with_policy(&r!(1 / 2), &policy).unwrap(),
         pt!(r!(49 / 20), r!(9 / 4))
     );
-    let segment = Curve2::from(curve)
-        .intersect_curve_with_policy(&Curve2::from(line), &policy)
+    let segment = Curve2::try_from(curve)
+        .unwrap()
+        .intersect_curve_with_policy(&Curve2::try_from(line).unwrap(), &policy)
         .unwrap();
     assert_eq!(segment.certainty, crate::CurveCertainty::Certified);
     assert!(segment.value.is_disjoint());
@@ -553,8 +555,8 @@ fn pi_weight_conic_replays_degree_elevated_horizontal_contact() {
             crate::CurveCertainty::Approximate512Consumed,
         ),
     ] {
-        let first = Curve2::from(conic.clone());
-        let second = Curve2::from(cubic_line.clone());
+        let first = Curve2::try_from(conic.clone()).unwrap();
+        let second = Curve2::try_from(cubic_line.clone()).unwrap();
         for (left, right) in [(&first, &second), (&second, &first)] {
             let pieces = left
                 .intersection_topology_with_policy(right, &policy)

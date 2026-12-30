@@ -249,8 +249,8 @@ fn curve_path_dispatch_preserves_native_families_and_evidence_capabilities() {
             .segments()
             .iter()
             .map(|segment| match segment {
-                Segment2::Line(line) => Curve2::from(line.clone()),
-                Segment2::Arc(arc) => Curve2::from(arc.clone()),
+                Segment2::Line(line) => Curve2::try_from(line.clone()).unwrap(),
+                Segment2::Arc(arc) => Curve2::try_from(arc.clone()).unwrap(),
             })
             .collect(),
     )
@@ -268,18 +268,20 @@ fn curve_path_dispatch_preserves_native_families_and_evidence_capabilities() {
         line_end.clone(),
     ];
     for line_image_edge in [
-        Curve2::from(QuadraticBezier2::new(
+        Curve2::try_from(QuadraticBezier2::new(
             line_start.clone(),
             Point2::new(r(2), r(0)),
             line_end.clone(),
-        )),
-        Curve2::from(CubicBezier2::new(
+        ))
+        .unwrap(),
+        Curve2::try_from(CubicBezier2::new(
             line_start.clone(),
             Point2::new(r(1), r(0)),
             Point2::new(r(3), r(0)),
             line_end.clone(),
-        )),
-        Curve2::from(
+        ))
+        .unwrap(),
+        Curve2::try_from(
             RationalQuadraticBezier2::try_new(
                 line_start.clone(),
                 Point2::new(r(2), r(0)),
@@ -289,8 +291,9 @@ fn curve_path_dispatch_preserves_native_families_and_evidence_capabilities() {
                 r(1),
             )
             .unwrap(),
-        ),
-        Curve2::from(
+        )
+        .unwrap(),
+        Curve2::try_from(
             RationalBezier2::try_new(
                 vec![
                     line_start.clone(),
@@ -301,7 +304,8 @@ fn curve_path_dispatch_preserves_native_families_and_evidence_capabilities() {
                 vec![r(1), r(2), r(3), r(1)],
             )
             .unwrap(),
-        ),
+        )
+        .unwrap(),
         Curve2::try_polynomial_bspline_with_policy(
             2,
             line_controls.clone(),
@@ -323,15 +327,18 @@ fn curve_path_dispatch_preserves_native_families_and_evidence_capabilities() {
         let family = line_image_edge.family();
         let path = CurvePath2::try_new(vec![
             line_image_edge,
-            Curve2::from(
+            Curve2::try_from(
                 LineSeg2::try_new(Point2::new(r(4), r(0)), Point2::new(r(4), r(4))).unwrap(),
-            ),
-            Curve2::from(
+            )
+            .unwrap(),
+            Curve2::try_from(
                 LineSeg2::try_new(Point2::new(r(4), r(4)), Point2::new(r(0), r(4))).unwrap(),
-            ),
-            Curve2::from(
+            )
+            .unwrap(),
+            Curve2::try_from(
                 LineSeg2::try_new(Point2::new(r(0), r(4)), Point2::new(r(0), r(0))).unwrap(),
-            ),
+            )
+            .unwrap(),
         ])
         .unwrap();
         let evidence = path
@@ -380,9 +387,9 @@ fn curve_path_dispatch_preserves_native_families_and_evidence_capabilities() {
     .unwrap()
     .into_value();
     for curve in [
-        Curve2::from(rational_arc),
-        Curve2::from(general_rational_arc),
-        Curve2::from(elevated_rational_arc),
+        Curve2::try_from(rational_arc).unwrap(),
+        Curve2::try_from(general_rational_arc).unwrap(),
+        Curve2::try_from(elevated_rational_arc).unwrap(),
         nurbs_arc,
     ] {
         let family = curve.family();
@@ -394,8 +401,8 @@ fn curve_path_dispatch_preserves_native_families_and_evidence_capabilities() {
         };
         let rational_sector = CurvePath2::try_new(vec![
             curve,
-            Curve2::from(LineSeg2::try_new(top.clone(), center.clone()).unwrap()),
-            Curve2::from(LineSeg2::try_new(center.clone(), right.clone()).unwrap()),
+            Curve2::try_from(LineSeg2::try_new(top.clone(), center.clone()).unwrap()).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(center.clone(), right.clone()).unwrap()).unwrap(),
         ])
         .unwrap();
         let evidence = rational_sector
@@ -424,16 +431,18 @@ fn curve_path_dispatch_preserves_native_families_and_evidence_capabilities() {
     let first = Point2::new(r(0), r(0));
     let second = Point2::new(r(2), r(0));
     let unsupported = CurvePath2::try_new(vec![
-        Curve2::from(QuadraticBezier2::new(
+        Curve2::try_from(QuadraticBezier2::new(
             first.clone(),
             Point2::new(r(1), r(1)),
             second.clone(),
-        )),
-        Curve2::from(QuadraticBezier2::new(
+        ))
+        .unwrap(),
+        Curve2::try_from(QuadraticBezier2::new(
             second,
             Point2::new(r(1), r(-1)),
             first,
-        )),
+        ))
+        .unwrap(),
     ])
     .unwrap();
     let evidence = unsupported

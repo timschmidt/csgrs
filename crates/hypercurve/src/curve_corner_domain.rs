@@ -576,8 +576,11 @@ impl FilletSourceChart2<'_> {
         previous: bool,
         policy: &CurveContext,
     ) -> ExactCurveResult<crate::bezier_region::CornerCarrierPreparation2<'_>> {
-        let mut preparation =
-            crate::bezier_region::CornerCarrierPreparation2::from_curve(&self.curve, previous);
+        let mut preparation = crate::bezier_region::CornerCarrierPreparation2::from_curve(
+            &self.curve,
+            previous,
+            CurveOperation2::Fillet,
+        )?;
         preparation.prepare(CurveOperation2::Fillet, policy)?;
         Ok(preparation)
     }

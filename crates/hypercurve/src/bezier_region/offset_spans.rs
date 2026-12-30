@@ -1847,40 +1847,50 @@ impl<'a> CornerCarrierPreparation2<'a> {
     /// Record the incident fragment before selecting a corner carrier.
     /// Materialized Béziers supply an owned modeling curve. A polynomial
     /// fragment lends the selected branch directly to the solver.
-    pub(super) fn admit(fragment: &'a BezierSplitFragment2) -> Self {
+    /// Refused native storage blocks the requested edit before solving.
+    pub(super) fn admit(
+        fragment: &'a BezierSplitFragment2,
+        operation: CurveOperation2,
+    ) -> ExactCurveResult<Self> {
         let top_level = match fragment {
             BezierSplitFragment2::Polynomial(_) => None,
-            BezierSplitFragment2::Materialized { curve, .. } => {
-                Some(std::borrow::Cow::Owned(Curve2::from(curve.clone())))
-            }
+            BezierSplitFragment2::Materialized { curve, .. } => Some(std::borrow::Cow::Owned(
+                Curve2::try_from(curve.clone()).map_err(|cause| {
+                    ExactCurveError::invalid(operation, Curve2::retained_family(fragment), cause)
+                })?,
+            )),
             BezierSplitFragment2::RetainedBezier { .. }
             | BezierSplitFragment2::AlgebraicChord(_)
             | BezierSplitFragment2::AnalyticParallel(_)
             | BezierSplitFragment2::AlgebraicCuspSemicircle(_)
             | BezierSplitFragment2::SelectedFiber(_) => None,
         };
-        Self {
+        Ok(Self {
             top_level,
             fragment: Some(fragment),
             evidence: CornerCarrierEvidence2::Source,
             source_endpoint_is_end: false,
             source_chart: None,
-        }
+        })
     }
 
     /// Use retained fragment evidence when available. Otherwise borrow the modeling
     /// curve and remember which end of a source restriction meets the corner.
-    pub(crate) fn from_curve(curve: &'a Curve2, previous: bool) -> Self {
+    pub(crate) fn from_curve(
+        curve: &'a Curve2,
+        previous: bool,
+        operation: CurveOperation2,
+    ) -> ExactCurveResult<Self> {
         if let Some(fragment) = curve.retained_fragment() {
-            return Self::admit(fragment);
+            return Self::admit(fragment, operation);
         }
-        Self {
+        Ok(Self {
             top_level: Some(std::borrow::Cow::Borrowed(curve)),
             fragment: None,
             evidence: CornerCarrierEvidence2::Source,
             source_endpoint_is_end: previous,
             source_chart: None,
-        }
+        })
     }
 
     /// Use the borrowed graph's own family or the top-level curve family.
@@ -1915,7 +1925,7 @@ impl<'a> CornerCarrierPreparation2<'a> {
                 spans.first()
             }
             .expect("a source restriction contains a span");
-            *self = Self::admit(&span.fragment);
+            *self = Self::admit(&span.fragment, operation)?;
             self.source_chart = Some(span.source_affine());
         }
         if let Some(curve) = self.top_level.as_ref() {

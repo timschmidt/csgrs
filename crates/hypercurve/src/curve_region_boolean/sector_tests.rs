@@ -11,9 +11,17 @@ use crate::test_support::{certified, point as p};
 fn tangent_lobes_need_curvature_before_winding() {
     let paths = [2, -2].map(|y| {
         crate::CurvePath2::try_new(vec![
-            crate::QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, y)).into(),
-            crate::LineSeg2::try_new(p(2, y), p(0, y)).unwrap().into(),
-            crate::LineSeg2::try_new(p(0, y), p(0, 0)).unwrap().into(),
+            crate::QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, y))
+                .try_into()
+                .unwrap(),
+            crate::LineSeg2::try_new(p(2, y), p(0, y))
+                .unwrap()
+                .try_into()
+                .unwrap(),
+            crate::LineSeg2::try_new(p(0, y), p(0, 0))
+                .unwrap()
+                .try_into()
+                .unwrap(),
         ])
         .unwrap()
     });

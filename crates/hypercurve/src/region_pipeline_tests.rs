@@ -221,7 +221,8 @@ fn algebraic_endpoint_line(start: Point2, end: Point2) -> Curve2 {
         end.x() + (end.x() - start.x()),
         end.y() + (end.y() - start.y()),
     );
-    Curve2::from(QuadraticBezier2::new(start, end, far))
+    Curve2::try_from(QuadraticBezier2::new(start, end, far))
+        .unwrap()
         .subcurve_with_policy(
             Real::zero().into(),
             BezierParameter2::Algebraic(algebraic_midpoint_parameter()).into(),
@@ -273,7 +274,9 @@ fn quadratic_polygon_path(vertices: &[Point2]) -> CurvePath2 {
             .map(|i| {
                 let start = &vertices[i];
                 let end = &vertices[(i + 1) % vertices.len()];
-                QuadraticBezier2::new(start.clone(), start.lerp(end, q(1, 2)), end.clone()).into()
+                QuadraticBezier2::new(start.clone(), start.lerp(end, q(1, 2)), end.clone())
+                    .try_into()
+                    .unwrap()
             })
             .collect(),
     )
@@ -777,7 +780,7 @@ fn retained_exact_algebraic_endpoint_line_images_assign_roles() {
 #[test]
 fn retained_nonlinear_algebraic_carriers_classify_without_materialization() {
     let policy = policy();
-    let upper = Curve2::from(QuadraticBezier2::new(p(-1, 0), p(0, 2), p(1, 0)));
+    let upper = Curve2::try_from(QuadraticBezier2::new(p(-1, 0), p(0, 2), p(1, 0))).unwrap();
     let parameter = BezierParameter2::Algebraic(algebraic_sqrt_half_parameter()).into();
     let split = upper.split_at_with_policy(parameter, &policy).unwrap();
     assert_eq!(split.certainty, CurveCertainty::Certified);
@@ -789,7 +792,7 @@ fn retained_nonlinear_algebraic_carriers_classify_without_materialization() {
             .end()
             .coincides_with_with_policy(&second.start(), &policy)
     ));
-    let lower = Curve2::from(QuadraticBezier2::new(p(1, 0), p(0, -2), p(-1, 0)));
+    let lower = Curve2::try_from(QuadraticBezier2::new(p(1, 0), p(0, -2), p(-1, 0))).unwrap();
     let path = CurvePath2::try_new_with_policy(vec![first, second, lower], &policy)
         .unwrap()
         .into_value();
@@ -845,10 +848,18 @@ fn retained_nonlinear_algebraic_carriers_classify_without_materialization() {
 #[test]
 fn retained_certified_nonlinear_line_image_uses_authoritative_roles() {
     let path = CurvePath2::try_new(vec![
-        QuadraticBezier2::new(p(0, 0), p(1, 0), p(4, 0)).into(),
-        QuadraticBezier2::new(p(4, 0), p(4, 2), p(4, 4)).into(),
-        QuadraticBezier2::new(p(4, 4), p(2, 4), p(0, 4)).into(),
-        QuadraticBezier2::new(p(0, 4), p(0, 2), p(0, 0)).into(),
+        QuadraticBezier2::new(p(0, 0), p(1, 0), p(4, 0))
+            .try_into()
+            .unwrap(),
+        QuadraticBezier2::new(p(4, 0), p(4, 2), p(4, 4))
+            .try_into()
+            .unwrap(),
+        QuadraticBezier2::new(p(4, 4), p(2, 4), p(0, 4))
+            .try_into()
+            .unwrap(),
+        QuadraticBezier2::new(p(0, 4), p(0, 2), p(0, 0))
+            .try_into()
+            .unwrap(),
     ])
     .unwrap();
     let retained = CurveRegion2::try_from_boundary_paths_with_policy(
@@ -888,13 +899,15 @@ pub(crate) fn quadratic_lens_path(left_x: i32, right_x: i32, height: i32) -> Cur
             p((left_x + right_x) / 2, height),
             p(right_x, 0),
         )
-        .into(),
+        .try_into()
+        .unwrap(),
         QuadraticBezier2::new(
             p(right_x, 0),
             p((left_x + right_x) / 2, -height),
             p(left_x, 0),
         )
-        .into(),
+        .try_into()
+        .unwrap(),
     ])
     .unwrap()
 }
@@ -1302,7 +1315,8 @@ fn material_components_keep_recursive_hole_ownership_and_recompose_exactly() {
                 .map(|i| {
                     crate::LineSeg2::try_new(points[i].clone(), points[(i + 1) % 4].clone())
                         .unwrap()
-                        .into()
+                        .try_into()
+                        .unwrap()
                 })
                 .collect(),
         )

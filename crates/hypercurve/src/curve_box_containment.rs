@@ -725,7 +725,7 @@ mod tests {
     fn check_peak(curve: Curve2, peak: Point2) {
         let family = curve.family();
         let later = QuadraticBezier2::new(pt!(3, 0), pt!(4, 3), pt!(5, 4));
-        let path = CurvePath2::try_new(vec![curve, later.into()]).unwrap();
+        let path = CurvePath2::try_new(vec![curve, later.try_into().unwrap()]).unwrap();
         let bounds = Aabb2::new_unchecked(pt!(0, 0), pt!(5, 1));
         for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
             let query = || {
@@ -778,7 +778,9 @@ mod tests {
     #[test]
     fn polynomial_peak_storage() {
         check_peak(
-            QuadraticBezier2::new(pt!(0, 0), pt!(1, 4), pt!(3, 0)).into(),
+            QuadraticBezier2::new(pt!(0, 0), pt!(1, 4), pt!(3, 0))
+                .try_into()
+                .unwrap(),
             pt!(r!(5 / 4), 2),
         );
     }
@@ -792,6 +794,6 @@ mod tests {
             vec![r!(1), r!(2), r!(2), r!(1)],
         )
         .unwrap();
-        check_peak(curve.into(), pt!(r!(3 / 2), r!(18 / 7)));
+        check_peak(curve.try_into().unwrap(), pt!(r!(3 / 2), r!(18 / 7)));
     }
 }

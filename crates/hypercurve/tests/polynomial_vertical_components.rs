@@ -251,7 +251,8 @@ fn selected_quintic_columns_keep_points_jets_and_sections_exact() {
     let line: hypercurve::Curve2 =
         LineSeg2::try_new(Point2::from_values(-2, 0), Point2::from_values(2, 0))
             .unwrap()
-            .into();
+            .try_into()
+            .unwrap();
     let intersection = curve.intersect_curve(&line).unwrap();
     assert!(intersection.is_complete());
     assert_eq!(intersection.contacts().len(), 1);
@@ -273,7 +274,8 @@ fn rectangle() -> hypercurve::CurveRegion2 {
     let line = |a, b, c, d| {
         LineSeg2::try_new(Point2::from_values(a, b), Point2::from_values(c, d))
             .unwrap()
-            .into()
+            .try_into()
+            .unwrap()
     };
     let path = CurvePath2::try_new(vec![
         line(-1, -1, 1, -1),

@@ -269,7 +269,8 @@ fn graph(heights: [i64; 3]) -> (hypercurve::Curve2, Curve3) {
     (
         hypercurve::RationalBezier2::try_new(uv, vec![Real::one(); 3])
             .unwrap()
-            .into(),
+            .try_into()
+            .unwrap(),
         Curve3::rational_bezier(xyz, vec![Real::one(); 3]).unwrap(),
     )
 }
@@ -448,7 +449,7 @@ fn trimmed_affine_graph_can_start_outside_its_patch_before_restriction() {
 fn restricted_graph_allows_a_proper_affine_edge_interval() {
     let surface = identity_patch();
     let (_, curve) = graph([8, 0, 0]);
-    let uv = hypercurve::Curve2::from(
+    let uv = hypercurve::Curve2::try_from(
         hypercurve::RationalBezier2::try_new(
             vec![
                 hypercurve::Point2::new(q(1, 2), 2.into()),
@@ -458,7 +459,8 @@ fn restricted_graph_allows_a_proper_affine_edge_interval() {
             vec![Real::one(); 3],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let trim = uv
         .restrict_source(
             hypercurve::CurveParameterRange2::try_new(q(1, 2).into(), Real::one().into()).unwrap(),
@@ -614,7 +616,10 @@ fn line_on_tensor_requires_affine_speed_across_knot_spans() {
             graph_agreement(
                 &surface,
                 &line,
-                LineSeg2::try_new(at(&start), at(&end)).unwrap().into(),
+                LineSeg2::try_new(at(&start), at(&end))
+                    .unwrap()
+                    .try_into()
+                    .unwrap(),
                 ParameterRange::new(start.clone().into(), end.clone().into()).unwrap(),
                 ParameterCorrespondence::affine(end - &start, start).unwrap(),
             )
@@ -664,7 +669,7 @@ fn projective_section(spline: bool) -> (Surface, hypercurve::Curve2) {
     let uv =
         hypercurve::RationalBezier2::try_new(points, (0..=4).map(|i| Real::from(8 - i)).collect())
             .unwrap();
-    (surface, uv.into())
+    (surface, uv.try_into().unwrap())
 }
 
 /// Lift the middle control away from the plane while keeping both ends and

@@ -162,13 +162,16 @@ mod tests {
                         )
                         .unwrap()
                     };
-                    let pcurve = Pcurve::new(Curve2::from(
-                        hypercurve::LineSeg2::try_new(
-                            hypercurve::Point2::new(start.x, start.y),
-                            hypercurve::Point2::new(end.x, end.y),
+                    let pcurve = Pcurve::new(
+                        Curve2::try_from(
+                            hypercurve::LineSeg2::try_new(
+                                hypercurve::Point2::new(start.x, start.y),
+                                hypercurve::Point2::new(end.x, end.y),
+                            )
+                            .unwrap(),
                         )
                         .unwrap(),
-                    ));
+                    );
                     for operand in [
                         SurfaceIntersectionOperand::First,
                         SurfaceIntersectionOperand::Second,

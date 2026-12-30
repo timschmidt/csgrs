@@ -303,7 +303,8 @@ fn mixed_generated_circle_replay_preserves_holes_and_disconnected_material() {
             false,
         )
         .unwrap()
-        .into(),
+        .try_into()
+        .unwrap(),
     ])
     .unwrap();
     let text = export_svg_document(&SvgGeometry2::new(
@@ -322,8 +323,8 @@ fn mixed_generated_circle_replay_preserves_holes_and_disconnected_material() {
                 .segments()
                 .iter()
                 .map(|segment| match segment {
-                    hypercurve::Segment2::Line(line) => Curve2::from(line.clone()),
-                    hypercurve::Segment2::Arc(arc) => Curve2::from(arc.clone()),
+                    hypercurve::Segment2::Line(line) => Curve2::try_from(line.clone()).unwrap(),
+                    hypercurve::Segment2::Arc(arc) => Curve2::try_from(arc.clone()).unwrap(),
                 })
                 .collect(),
         )

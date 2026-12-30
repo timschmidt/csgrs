@@ -48,7 +48,7 @@ fn large_arc_iterations() -> u32 {
 
 /// Use the midpoint of an even-width horizontal diameter as the circle center.
 fn semicircle(start_x: i32, end_x: i32, y: i32, clockwise: bool) -> Curve2 {
-    Curve2::from(
+    Curve2::try_from(
         CircularArc2::try_from_center(
             p(start_x, y),
             p(end_x, y),
@@ -57,6 +57,7 @@ fn semicircle(start_x: i32, end_x: i32, y: i32, clockwise: bool) -> Curve2 {
         )
         .expect("benchmark semicircle is valid"),
     )
+    .unwrap()
 }
 
 /// Build a connected path with alternating half turns and successive width-two diameters.
@@ -288,7 +289,7 @@ fn main() {
         elapsed / iterations
     );
 
-    let retained = Curve2::new(CurveGeometry2::CircularArc(arc));
+    let retained = Curve2::try_from(CurveGeometry2::CircularArc(arc)).unwrap();
     crate::support::under(&policy, || retained.native_bezier_fragments())
         .expect("initial arc promotion remains exact");
     let started = Instant::now();

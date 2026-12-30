@@ -527,9 +527,12 @@ pub fn stationary_plane_correspondence_rejects_changed_whole_image_and_backtrack
                 )
             })
             .collect();
-        let replacement = Pcurve::new(hypercurve::Curve2::from(
-            hypercurve::RationalBezier2::try_new(points, vec![Real::one(); 4]).unwrap(),
-        ));
+        let replacement = Pcurve::new(
+            hypercurve::Curve2::try_from(
+                hypercurve::RationalBezier2::try_new(points, vec![Real::one(); 4]).unwrap(),
+            )
+            .unwrap(),
+        );
         let mut edit = model.edit();
         edit.replace_pcurve(usage.pcurve(), replacement).unwrap();
         assert!(

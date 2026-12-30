@@ -66339,6 +66339,10 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Analytic parallel owners](rustdoc-audit.part-6.md#analytic-parallel-owners-29-december-2026)
 
+## Native curve owners and similarity maps (29 December 2026)
+
+[Native curve owners and similarity maps](rustdoc-audit.part-6.md#native-curve-owners-and-similarity-maps-29-december-2026)
+
 ## Next work
 
 Apply the [pre-release caller migration](#exact-control-net-inputs-29-december-2026)
@@ -66346,10 +66350,11 @@ throughout the stack. Check remaining modeling operations
 that accept display-only arguments or lose certainty through
 paired entry points. Follow [spline assembly and weight iteration](#spline-assembly-and-weight-iteration-29-december-2026)
 into the ten rational payload failures during warm edits and
-evaluation. Follow [analytic parallel owners](#analytic-parallel-owners-29-december-2026)
-into the two allocation failures during initial native wrapping.
-Check `Curve2::new`, the existing fallible `promote_native` path
-and all implicit native conversions together.
+evaluation. Follow [native curve owners and similarity maps](#native-curve-owners-and-similarity-maps-29-december-2026)
+into the parallel fidelity construction, receipt and edit records
+in `crates/hypercurve/src/curve_fidelity.rs`. Check refusal during
+reversal, restriction, transform and SVG replay. Revisit the
+measured direct line and successive-cut costs.
 Follow [oblique crossing replay](#transient-unit-differences-29-december-2026)
 into the four Hyperreal square root nodes and eleven cold
 rational allocations. Continue [retained curve owners](#retained-curve-owners-29-december-2026)
@@ -66470,8 +66475,7 @@ local field failures and shared multiplicity owners.
 Check the original pair copy before source projection, then unchecked
 sums, univariate squares and tangent products in replay and cusp systems.
 Follow [chart owners](#polynomial-chart-and-curve-owners-27-december-2026)
-into infallible native and retained-fragment conversion, including
-shared restrictions. Separate the cost of extending a guarded map list
+into remaining shared restriction and retained-fragment allocations. Separate the cost of extending a guarded map list
 from image construction at depth seven. Check nested arithmetic,
 derivative construction, endpoint fallback and cancellation across
 multiple restrictions, including selected scalar and chord orders.

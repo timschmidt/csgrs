@@ -165,8 +165,9 @@ fn retained_affine_line_materialization_preserves_signed_offsets() {
                     line.retained_offset_relation(&distinct, &policy),
                     Some(crate::segment::RetainedLineRelation2::ParallelDistinct)
                 );
-                let intersections = Curve2::from(line.clone())
-                    .intersect_curve(&Curve2::from(distinct))
+                let intersections = Curve2::try_from(line.clone())
+                    .unwrap()
+                    .intersect_curve(&Curve2::try_from(distinct).unwrap())
                     .unwrap();
                 assert!(
                     intersections.is_complete()
@@ -960,7 +961,8 @@ fn selected_fiber_line_images_reuse_exact_real_endpoints_in_both_directions() {
         else {
             panic!("unique exact scalar root");
         };
-        let curve = Curve2::from(QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 0)))
+        let curve = Curve2::try_from(QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 0)))
+            .unwrap()
             .subcurve_with_policy(
                 Real::zero().into(),
                 BezierParameter2::Algebraic(parameter).into(),
@@ -1117,7 +1119,8 @@ fn material_component_reentry_shares_single_region_evidence() {
             .map(|i| {
                 LineSeg2::try_new(vertices[i].clone(), vertices[(i + 1) % 4].clone())
                     .unwrap()
-                    .into()
+                    .try_into()
+                    .unwrap()
             })
             .collect(),
     )
@@ -1380,8 +1383,10 @@ fn finite_parallel_admission_preserves_regular_and_zero_distance_images() {
 #[test]
 fn boundary_side_rays_preserve_winding_through_reversed_source_charts() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let arc =
-            Curve2::from(CircularArc2::try_from_center(p(1, 0), p(0, 1), p(0, 0), false).unwrap());
+        let arc = Curve2::try_from(
+            CircularArc2::try_from_center(p(1, 0), p(0, 1), p(0, 0), false).unwrap(),
+        )
+        .unwrap();
         let spans = arc
             .native_bezier_fragments_with_policy(&policy)
             .unwrap()
@@ -1836,7 +1841,7 @@ fn regular_offset_run_lists_require_storage() {
 /// rows and six homogeneous controls. Either refusal must name the cubic.
 #[test]
 fn regular_offset_ph_stroke_reports_storage() {
-    let path = CurvePath2::try_new(vec![Curve2::from(regular_ph_cubic())]).unwrap();
+    let path = CurvePath2::try_new(vec![Curve2::try_from(regular_ph_cubic()).unwrap()]).unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let query = || {
             CurveRegion2::stroke_path_with_policy(
@@ -2173,7 +2178,8 @@ fn retained_run_selected_promotion() {
                 end.into(),
             ),
         );
-        let mut corner = CornerCarrierPreparation2::admit(&fragment);
+        let mut corner =
+            CornerCarrierPreparation2::admit(&fragment, CurveOperation2::Fillet).unwrap();
         let budget = WorkBudget {
             promotions: 0,
             ..WorkBudget::UNLIMITED
@@ -3182,7 +3188,8 @@ fn resource_blocked_selected_range_enters_shared_fillet_kernel_directly() {
                 point(end),
             ),
         );
-        let mut admitted = CornerCarrierPreparation2::admit(&fragment);
+        let mut admitted =
+            CornerCarrierPreparation2::admit(&fragment, CurveOperation2::Fillet).unwrap();
         admitted
             .prepare(CurveOperation2::Fillet, &policy)
             .expect("selected carrier admission must not require global projection");
@@ -7346,12 +7353,12 @@ fn nonlinear_retained_rational_circle_corner_edits_keep_algebraic_source_cuts() 
     )
     .map(|curve| curve.with_implicit_quadratic_conic(implicit, Some(circular)))
     .expect("the nonlinear quarter-circle chart is finite");
-    let nonlinear = Curve2::from(nonlinear);
-    let next_line = Curve2::from(LineSeg2::try_new(p(0, 1), p(0, 0)).unwrap());
+    let nonlinear = Curve2::try_from(nonlinear).unwrap();
+    let next_line = Curve2::try_from(LineSeg2::try_new(p(0, 1), p(0, 0)).unwrap()).unwrap();
     let path = CurvePath2::try_new(vec![
         nonlinear.clone(),
         next_line.clone(),
-        Curve2::from(LineSeg2::try_new(p(0, 0), p(1, 0)).unwrap()),
+        Curve2::try_from(LineSeg2::try_new(p(0, 0), p(1, 0)).unwrap()).unwrap(),
     ])
     .expect("the nonlinear quarter-disk boundary closes");
     let arc_setback = (Real::from(10_i8).sqrt().unwrap() / Real::from(5_i8)).unwrap();
@@ -17044,8 +17051,8 @@ fn curve_region_is_one_word_and_empty_data_is_process_shared() {
 #[test]
 fn authored_region_clones_share_certified_normalization_without_retaining_the_input() {
     let path = CurvePath2::try_new(vec![
-        Curve2::from(QuadraticBezier2::new(p(0, 0), p(1, 2), p(2, 0))),
-        Curve2::from(LineSeg2::try_new(p(2, 0), p(0, 0)).unwrap()),
+        Curve2::try_from(QuadraticBezier2::new(p(0, 0), p(1, 2), p(2, 0))).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(p(2, 0), p(0, 0)).unwrap()).unwrap(),
     ])
     .unwrap();
     for first_policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -17089,23 +17096,27 @@ fn authored_region_clones_share_certified_normalization_without_retaining_the_in
 #[test]
 fn raw_crossing_loops_need_arrangement_before_nesting() {
     let curved = CurvePath2::try_new(vec![
-        Curve2::from(
+        Curve2::try_from(
             RationalBezier2::try_new(
                 vec![p(-2, 0), p(0, 4), p(2, 0)],
                 vec![Real::one(), Real::from(2), Real::one()],
             )
             .unwrap(),
-        ),
-        Curve2::from(LineSeg2::try_new(p(2, 0), p(2, -2)).unwrap()),
-        Curve2::from(LineSeg2::try_new(p(2, -2), p(-2, -2)).unwrap()),
-        Curve2::from(LineSeg2::try_new(p(-2, -2), p(-2, 0)).unwrap()),
+        )
+        .unwrap(),
+        Curve2::try_from(LineSeg2::try_new(p(2, 0), p(2, -2)).unwrap()).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(p(2, -2), p(-2, -2)).unwrap()).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(p(-2, -2), p(-2, 0)).unwrap()).unwrap(),
     ])
     .unwrap();
     let corners = [p(-1, 2), p(1, 2), p(1, 5), p(-1, 5), p(-1, 2)];
     let cutter = CurvePath2::try_new(
         corners
             .windows(2)
-            .map(|edge| Curve2::from(LineSeg2::try_new(edge[0].clone(), edge[1].clone()).unwrap()))
+            .map(|edge| {
+                Curve2::try_from(LineSeg2::try_new(edge[0].clone(), edge[1].clone()).unwrap())
+                    .unwrap()
+            })
             .collect(),
     )
     .unwrap();
@@ -17130,11 +17141,9 @@ fn raw_crossing_loops_need_arrangement_before_nesting() {
 fn boundary_path_construction_obeys_selected_terminal_policy() {
     let start = Point2::new(Real::e().sin(), Real::zero());
     let end = Point2::new(Real::e().sin() + terminally_unresolved_zero(), Real::zero());
-    let path = CurvePath2::try_new(vec![Curve2::from(QuadraticBezier2::new(
-        start,
-        p(0, 1),
-        end,
-    ))])
+    let path = CurvePath2::try_new(vec![
+        Curve2::try_from(QuadraticBezier2::new(start, p(0, 1), end)).unwrap(),
+    ])
     .expect("one-curve path construction has no adjacency decision");
 
     let strict = CurveRegion2::try_from_boundary_paths_with_policy(
@@ -17163,11 +17172,14 @@ fn boundary_path_construction_obeys_selected_terminal_policy() {
     assert!(approximate.value.is_empty());
 
     let exact_start = p(0, 0);
-    let exact_path = CurvePath2::try_new(vec![Curve2::from(QuadraticBezier2::new(
-        exact_start.clone(),
-        p(1, 1),
-        exact_start,
-    ))])
+    let exact_path = CurvePath2::try_new(vec![
+        Curve2::try_from(QuadraticBezier2::new(
+            exact_start.clone(),
+            p(1, 1),
+            exact_start,
+        ))
+        .unwrap(),
+    ])
     .unwrap();
     let exact = CurveRegion2::try_from_boundary_paths_with_policy(
         &[exact_path],
@@ -17641,17 +17653,20 @@ fn irrational_weight_semicircle_region_recovers_exact_native_accelerator() {
             let curve = span.curve();
             let controls = curve.control_points();
             let weights = curve.weights();
-            curves.push(Curve2::from(
-                RationalQuadraticBezier2::try_new(
-                    controls[0].clone(),
-                    controls[1].clone(),
-                    controls[2].clone(),
-                    weights[0].clone(),
-                    weights[1].clone(),
-                    weights[2].clone(),
+            curves.push(
+                Curve2::try_from(
+                    RationalQuadraticBezier2::try_new(
+                        controls[0].clone(),
+                        controls[1].clone(),
+                        controls[2].clone(),
+                        weights[0].clone(),
+                        weights[1].clone(),
+                        weights[2].clone(),
+                    )
+                    .unwrap(),
                 )
                 .unwrap(),
-            ));
+            );
         }
     }
     let region = CurveRegion2::try_from_boundary_paths_with_policy(
@@ -17737,10 +17752,11 @@ fn explicit_signed_loops_classify_after_regularization() {
         CurvePath2::try_new(
             (0..4)
                 .map(|index| {
-                    Curve2::from(
+                    Curve2::try_from(
                         LineSeg2::try_new(corners[index].clone(), corners[(index + 1) % 4].clone())
                             .unwrap(),
                     )
+                    .unwrap()
                 })
                 .collect(),
         )
@@ -19207,7 +19223,7 @@ fn polynomial_corner_borrows_branch() {
             let BezierSplitFragment2::Polynomial(branch) = fragment else {
                 panic!("lost selected branch")
             };
-            let mut corner = CornerCarrierPreparation2::admit(fragment);
+            let mut corner = CornerCarrierPreparation2::admit(fragment, operation).unwrap();
             assert_eq!(corner.family(), curve.family());
             corner.prepare(operation, &policy).unwrap();
             let crate::curve::ExactCornerCarrier2::Polynomial(selected) =

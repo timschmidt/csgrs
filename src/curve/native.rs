@@ -2656,9 +2656,9 @@ pub fn hilbert_paths_with_context(
             origin_y.clone() + height.clone() * v,
         );
         if let Some(start) = previous {
-            curves.push(Curve2::from(
+            curves.push(Curve2::try_from(
                 decisions.exact_curve(|| LineSeg2::try_new(start, current.clone()))?,
-            ));
+            )?);
         }
         previous = Some(current);
     }
@@ -4826,10 +4826,10 @@ mod tests {
         let p3 = Point2::new(start_x, Real::one());
         let terminal_p0 = Point2::new(terminal_start_x, Real::zero());
         let path = CurvePath2::try_new(vec![
-            Curve2::from(LineSeg2::try_new(p0, p1.clone()).unwrap()),
-            Curve2::from(LineSeg2::try_new(p1, p2.clone()).unwrap()),
-            Curve2::from(LineSeg2::try_new(p2, p3.clone()).unwrap()),
-            Curve2::from(LineSeg2::try_new(p3, terminal_p0).unwrap()),
+            Curve2::try_from(LineSeg2::try_new(p0, p1.clone()).unwrap()).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(p1, p2.clone()).unwrap()).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(p2, p3.clone()).unwrap()).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(p3, terminal_p0).unwrap()).unwrap(),
         ])
         .unwrap();
         let constructed = hypercurve::provisional(|| {

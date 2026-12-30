@@ -941,8 +941,12 @@ mod tests {
     /// control ordinates reach twice as far.
     fn two_arch_region() -> CurveRegion2 {
         let path = crate::CurvePath2::try_new(vec![
-            QuadraticBezier2::new(pt!(0, 0), pt!(2, 4), pt!(4, 0)).into(),
-            QuadraticBezier2::new(pt!(4, 0), pt!(2, -4), pt!(0, 0)).into(),
+            QuadraticBezier2::new(pt!(0, 0), pt!(2, 4), pt!(4, 0))
+                .try_into()
+                .unwrap(),
+            QuadraticBezier2::new(pt!(4, 0), pt!(2, -4), pt!(0, 0))
+                .try_into()
+                .unwrap(),
         ])
         .unwrap();
         CurveRegion2::try_from_boundary_paths(&[path], crate::FillRule::EvenOdd).unwrap()

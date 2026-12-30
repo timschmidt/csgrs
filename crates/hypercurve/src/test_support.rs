@@ -174,7 +174,8 @@ pub(crate) fn triangle_path(x: i32, n: i32) -> crate::CurvePath2 {
             .map(|i| {
                 LineSeg2::try_new(v[i].clone(), v[(i + 1) % 3].clone())
                     .unwrap()
-                    .into()
+                    .try_into()
+                    .unwrap()
             })
             .collect(),
     )

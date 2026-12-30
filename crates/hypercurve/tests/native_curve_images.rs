@@ -49,7 +49,7 @@ fn unsupported(curve: &Curve2) {
 /// Select the middle half of an eight-unit segment and compare its forward and reversed images.
 #[test]
 fn native_and_source_restricted_lines_keep_source_charts_and_reversal() {
-    let curve = Curve2::from(LineSeg2::try_new(p(-2, 3), p(6, 3)).unwrap());
+    let curve = Curve2::try_from(LineSeg2::try_new(p(-2, 3), p(6, 3)).unwrap()).unwrap();
     line_image(&curve, p(-2, 3), p(6, 3));
     let restricted = curve
         .restrict_source(CurveParameterRange2::try_new(q(1, 4).into(), q(3, 4).into()).unwrap())
@@ -67,8 +67,13 @@ fn native_and_source_restricted_lines_keep_source_charts_and_reversal() {
 #[test]
 fn mixed_region_chord_retains_its_source_and_exact_orientation() {
     let path = CurvePath2::try_new(vec![
-        QuadraticBezier2::new(p(-2, 4), p(0, -4), p(2, 4)).into(),
-        LineSeg2::try_new(p(2, 4), p(-2, 4)).unwrap().into(),
+        QuadraticBezier2::new(p(-2, 4), p(0, -4), p(2, 4))
+            .try_into()
+            .unwrap(),
+        LineSeg2::try_new(p(2, 4), p(-2, 4))
+            .unwrap()
+            .try_into()
+            .unwrap(),
     ])
     .unwrap();
     let region = CurveRegion2::try_from_boundary_paths(&[path], FillRule::EvenOdd).unwrap();
@@ -93,7 +98,8 @@ fn mixed_region_chord_retains_its_source_and_exact_orientation() {
 #[test]
 fn native_circle_and_restricted_conic_keep_complete_arc_traversal() {
     let curve =
-        Curve2::from(CircularArc2::try_from_center(p(1, 0), p(1, 0), p(0, 0), false).unwrap());
+        Curve2::try_from(CircularArc2::try_from_center(p(1, 0), p(1, 0), p(0, 0), false).unwrap())
+            .unwrap();
     let image = curve.native_segment().unwrap();
     assert!(std::ptr::eq(image.source(), &curve));
     let Segment2::Arc(arc) = image.segment() else {
@@ -128,7 +134,8 @@ fn native_circle_and_restricted_conic_keep_complete_arc_traversal() {
 #[test]
 fn retained_major_arc_crosses_rational_chart_seams() {
     let circle =
-        Curve2::from(CircularArc2::try_from_center(p(1, 0), p(1, 0), p(0, 0), false).unwrap());
+        Curve2::try_from(CircularArc2::try_from_center(p(1, 0), p(1, 0), p(0, 0), false).unwrap())
+            .unwrap();
     let major = circle
         .restrict_source(
             CurveParameterRange2::try_new(Real::zero().into(), q(3, 4).into()).unwrap(),
@@ -150,7 +157,7 @@ fn retained_major_arc_crosses_rational_chart_seams() {
         assert!(arc.contains_point(&p(0, 1)).unwrap());
         assert!(arc.contains_point(&p(-1, 0)).unwrap());
         assert!(!arc.contains_point(&Point2::new(q(3, 5), q(-4, 5))).unwrap());
-        let chord = Curve2::from(LineSeg2::try_new(end, start).unwrap());
+        let chord = Curve2::try_from(LineSeg2::try_new(end, start).unwrap()).unwrap();
         let path = CurvePath2::try_new(vec![edge, chord]).unwrap();
         let result = path.straight_skeleton().unwrap();
         let graph = result.skeleton().unwrap();
@@ -210,7 +217,7 @@ fn source_line_fit_cannot_certify_a_nonmonotone_trim() {
         source.fit_exact_line_image().unwrap(),
         BezierLineImageFitRelation::Fit(_)
     ));
-    let curve = Curve2::from(source);
+    let curve = Curve2::try_from(source).unwrap();
     let middle = curve.point_at(&q(13, 50).into()).unwrap();
     let x = middle.coordinates().unwrap().x();
     assert_eq!(x, &q(2_662_517, 6_250_000));
@@ -252,15 +259,16 @@ fn multiple_spans_are_not_silently_merged() {
 #[test]
 fn native_monotone_polynomial_and_single_span_nurbs_images_remain_oriented() {
     for curve in [
-        Curve2::from(QuadraticBezier2::new(p(0, 0), p(0, 0), p(4, 0))),
-        Curve2::from(CubicBezier2::new(p(0, 0), p(0, 0), p(2, 0), p(4, 0))),
-        Curve2::from(
+        Curve2::try_from(QuadraticBezier2::new(p(0, 0), p(0, 0), p(4, 0))).unwrap(),
+        Curve2::try_from(CubicBezier2::new(p(0, 0), p(0, 0), p(2, 0), p(4, 0))).unwrap(),
+        Curve2::try_from(
             RationalBezier2::try_new(
                 vec![p(0, 0), p(2, 0), p(4, 0)],
                 vec![1.into(), 2.into(), 1.into()],
             )
             .unwrap(),
-        ),
+        )
+        .unwrap(),
         Curve2::try_nurbs(
             2,
             vec![p(0, 0), p(2, 0), p(4, 0)],

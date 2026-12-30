@@ -283,9 +283,10 @@ fn rectangle(x0: Real, x1: Real, y0: Real, y1: Real) -> CurvePath2 {
     CurvePath2::try_new(
         (0..4)
             .map(|i| {
-                hypercurve::Curve2::from(
+                hypercurve::Curve2::try_from(
                     hypercurve::LineSeg2::try_new(p[i].clone(), p[(i + 1) % 4].clone()).unwrap(),
                 )
+                .unwrap()
             })
             .collect(),
     )

@@ -308,9 +308,10 @@ pub(super) fn finish_native_shell(
             }
             let mut uses = reserved_geometry_buffer(4)?;
             for (edge, use_direction, start, end, correspondence) in specs {
-                let pcurve = builder.pcurve(Pcurve::new(Curve2::from(
-                    LineSeg2::try_new(start, end).map_err(GeometryError::from)?,
-                )))?;
+                let pcurve = builder.pcurve(Pcurve::new(
+                    Curve2::try_from(LineSeg2::try_new(start, end).map_err(GeometryError::from)?)
+                        .map_err(crate::GeometryError::from)?,
+                ))?;
                 uses.push(builder.edge_use(edge, use_direction, pcurve, correspondence)?);
             }
             let wire = builder.wire(uses)?;

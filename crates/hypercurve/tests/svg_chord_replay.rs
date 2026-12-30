@@ -185,11 +185,12 @@ fn tightly_isolated_affine_chord_replays_before_inverse_translation() {
                 .unwrap(),
             )
             .into();
-            let curve = Curve2::from(hypercurve::QuadraticBezier2::new(
+            let curve = Curve2::try_from(hypercurve::QuadraticBezier2::new(
                 Point2::from_values(0, 0),
                 Point2::new(half, 0.into()),
                 Point2::from_values(1, 0),
-            ));
+            ))
+            .unwrap();
             let chord = Curve2::try_line(
                 Point2::from_values(0, 0).into(),
                 curve.point_at(&parameter).unwrap(),
@@ -271,13 +272,16 @@ fn algebraic_coordinate_chords_replay_before_region_boolean_and_offset() {
         ((8, 17), (0, 17), (-1, 16), (0, 16)),
         ((-1, 16), (-1, 0), (0, -1), (0, 0)),
     ] {
-        edges.push(Curve2::from(
-            hypercurve::LineSeg2::try_new(point(a), point(b)).unwrap(),
-        ));
-        edges.push(Curve2::from(
-            hypercurve::CircularArc2::try_from_center(point(b), point(c), point(center), false)
-                .unwrap(),
-        ));
+        edges.push(
+            Curve2::try_from(hypercurve::LineSeg2::try_new(point(a), point(b)).unwrap()).unwrap(),
+        );
+        edges.push(
+            Curve2::try_from(
+                hypercurve::CircularArc2::try_from_center(point(b), point(c), point(center), false)
+                    .unwrap(),
+            )
+            .unwrap(),
+        );
     }
     let expected = CurveRegion2::try_from_boundary_paths(
         &[CurvePath2::try_new(edges).unwrap()],
@@ -780,7 +784,7 @@ fn mixed_replay_preserves_a_hole_and_disconnected_material_through_operations() 
                     let start = points[i].clone();
                     let end = points[(i + 1) % 4].clone();
                     if mixed && i.is_multiple_of(2) {
-                        Curve2::from(LineSeg2::try_new(start, end).unwrap())
+                        Curve2::try_from(LineSeg2::try_new(start, end).unwrap()).unwrap()
                     } else {
                         Curve2::try_line(start.into(), end.into()).unwrap()
                     }
@@ -791,15 +795,18 @@ fn mixed_replay_preserves_a_hole_and_disconnected_material_through_operations() 
     };
     let outer = rectangle(-3, 3, -3, 3, true);
     let circle_start = Point2::new(&x + Real::one(), 0.into());
-    let hole = CurvePath2::try_new(vec![Curve2::from(
-        CircularArc2::try_from_center(
-            circle_start.clone(),
-            circle_start,
-            Point2::new(x.clone(), 0.into()),
-            true,
+    let hole = CurvePath2::try_new(vec![
+        Curve2::try_from(
+            CircularArc2::try_from_center(
+                circle_start.clone(),
+                circle_start,
+                Point2::new(x.clone(), 0.into()),
+                true,
+            )
+            .unwrap(),
         )
         .unwrap(),
-    )])
+    ])
     .unwrap();
     let separate = rectangle(6, 8, -1, 1, false);
     let original = vec![outer, hole, separate];
@@ -821,8 +828,8 @@ fn mixed_replay_preserves_a_hole_and_disconnected_material_through_operations() 
             .segments()
             .iter()
             .map(|segment| match segment {
-                hypercurve::Segment2::Line(line) => Curve2::from(line.clone()),
-                hypercurve::Segment2::Arc(arc) => Curve2::from(arc.clone()),
+                hypercurve::Segment2::Line(line) => Curve2::try_from(line.clone()).unwrap(),
+                hypercurve::Segment2::Arc(arc) => Curve2::try_from(arc.clone()).unwrap(),
             })
             .collect(),
     )

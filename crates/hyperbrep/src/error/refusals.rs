@@ -88,7 +88,10 @@ pub(crate) fn check<T, E>(
             UncertaintyReason::BudgetExhausted,
         ),
         (
-            hypercurve::Curve2::from(arch).native_segment().unwrap_err(),
+            hypercurve::Curve2::try_from(arch)
+                .unwrap()
+                .native_segment()
+                .unwrap_err(),
             UncertaintyReason::Unsupported,
         ),
     ] {

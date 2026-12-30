@@ -51,9 +51,10 @@ fn on(point: &CurvePoint2, equation: &BivariatePolynomial) {
 /// Exercise both operand and traversal orders, point replay, and intersections of reconstructed pieces.
 fn check_image(transform: Similarity2, equation: BivariatePolynomial, reflected: bool) {
     let source = quintic();
-    let native = Curve2::from(
+    let native = Curve2::try_from(
         LineSeg2::try_new(Point2::from_values(0, -2), Point2::from_values(0, 2)).unwrap(),
-    );
+    )
+    .unwrap();
     // The source-coordinate line is an independently admitted control.
     let control = source.intersect_curve(&native).unwrap();
     assert_eq!(control.contacts().len(), 1);
@@ -311,7 +312,8 @@ fn affine_sections_retain_orientation_after_irrational_area_scaling() {
                 Point2::new(x, 1.into()),
             )
             .unwrap()
-            .into();
+            .try_into()
+            .unwrap();
             let result = image.intersection_topology(&cut).unwrap();
             assert!(result.result().is_complete());
             assert_eq!(result.result().contacts().len(), 1);
@@ -506,7 +508,10 @@ fn polynomial_line_sections_keep_oblique_algebraic_images_and_tangency() {
                 )
                 .unwrap()
             };
-            let cut = Curve2::from(cut).transform_similarity(&transform).unwrap();
+            let cut = Curve2::try_from(cut)
+                .unwrap()
+                .transform_similarity(&transform)
+                .unwrap();
             let (x, y) = if tangent {
                 (Real::zero(), Real::zero())
             } else {
@@ -577,13 +582,14 @@ fn polynomial_line_sections_preserve_selected_trim_boundaries_in_algebraic_image
         .unwrap();
     let transform = scale(Real::from(3).sqrt().unwrap(), true);
     let image = source.transform_similarity(&transform).unwrap();
-    let source_cut = Curve2::from(
+    let source_cut = Curve2::try_from(
         LineSeg2::try_new(
             Point2::new(alpha.clone(), (-2).into()),
             Point2::new(alpha.clone(), 2.into()),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let cut = source_cut.transform_similarity(&transform).unwrap();
     let expected = image.point_at(&alpha.clone().into()).unwrap();
     for curve in [image.clone(), image.reversed().unwrap()] {
@@ -618,13 +624,14 @@ fn polynomial_line_sections_preserve_selected_trim_boundaries_in_algebraic_image
         }
     }
     // A transformed but excluded source abscissa is still outside the trim.
-    let outside = Curve2::from(
+    let outside = Curve2::try_from(
         LineSeg2::try_new(
             Point2::new(q(1, 2), (-2).into()),
             Point2::new(q(1, 2), 2.into()),
         )
         .unwrap(),
     )
+    .unwrap()
     .transform_similarity(&transform)
     .unwrap();
     assert!(image.intersect_curve(&outside).unwrap().is_disjoint());
@@ -640,13 +647,14 @@ fn polynomial_line_components_keep_algebraic_image_overlap_and_distinct_neighbor
     let image = branches.curves()[0]
         .transform_similarity(&transform)
         .unwrap();
-    let cut = Curve2::from(
+    let cut = Curve2::try_from(
         LineSeg2::try_new(
             Point2::new(q(-1, 2), height.clone()),
             Point2::new(q(1, 2), height.clone()),
         )
         .unwrap(),
     )
+    .unwrap()
     .transform_similarity(&transform)
     .unwrap();
     for curve in [image.clone(), image.reversed().unwrap()] {
@@ -671,13 +679,14 @@ fn polynomial_line_components_keep_algebraic_image_overlap_and_distinct_neighbor
     }
     let tiny = q(1, 1_i64 << 40) * q(1, 1_i64 << 40);
     for shift in [tiny.clone(), -tiny] {
-        let nearby = Curve2::from(
+        let nearby = Curve2::try_from(
             LineSeg2::try_new(
                 Point2::new(q(-1, 2), &height + &shift),
                 Point2::new(q(1, 2), &height + &shift),
             )
             .unwrap(),
         )
+        .unwrap()
         .transform_similarity(&transform)
         .unwrap();
         assert!(image.intersect_curve(&nearby).unwrap().is_disjoint());
@@ -690,13 +699,14 @@ fn polynomial_algebraic_images_retry_after_reached_budget_and_retain_certainty()
     let transform = scale(Real::from(2).sqrt().unwrap(), false);
     let (branch_piece, line_piece, point) = {
         let curve = quintic().transform_similarity(&transform).unwrap();
-        let native = Curve2::from(
+        let native = Curve2::try_from(
             LineSeg2::try_new(
                 Point2::new((-1).into(), -Real::from(2).sqrt().unwrap() * q(1, 2)),
                 Point2::from_values(1, -1),
             )
             .unwrap(),
         )
+        .unwrap()
         .transform_similarity(&transform)
         .unwrap();
         let denied = hypersolve::work_budget::with_budget(

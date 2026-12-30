@@ -674,8 +674,14 @@ mod tests {
     /// Two consecutive horizontal segments at height three.
     fn upper_path() -> CurvePath2 {
         CurvePath2::try_new(vec![
-            LineSeg2::try_new(point(-1, 3), point(1, 3)).unwrap().into(),
-            LineSeg2::try_new(point(1, 3), point(2, 3)).unwrap().into(),
+            LineSeg2::try_new(point(-1, 3), point(1, 3))
+                .unwrap()
+                .try_into()
+                .unwrap(),
+            LineSeg2::try_new(point(1, 3), point(2, 3))
+                .unwrap()
+                .try_into()
+                .unwrap(),
         ])
         .unwrap()
     }
@@ -684,13 +690,14 @@ mod tests {
     /// Keep both candidates. Their line parameters exclude a shared point.
     #[test]
     fn path_bounds_geometric_decline() {
-        let edge = Curve2::from(
+        let edge = Curve2::try_from(
             LineSeg2::try_new(
                 point(0, 0),
                 Point2::new(terminally_unresolved_zero(), r!(1)),
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
         assert_eq!(
             edge.bounds().unwrap_err(),
             ExactCurveError::blocked(
@@ -716,7 +723,10 @@ mod tests {
     fn separated_paths() -> (CurvePath2, CurvePath2) {
         let upper = upper_path();
         let lower = CurvePath2::try_new(vec![
-            LineSeg2::try_new(point(0, 0), point(0, 1)).unwrap().into(),
+            LineSeg2::try_new(point(0, 0), point(0, 1))
+                .unwrap()
+                .try_into()
+                .unwrap(),
         ])
         .unwrap();
         (upper, lower)

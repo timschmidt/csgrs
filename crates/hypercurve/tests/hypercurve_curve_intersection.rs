@@ -42,13 +42,14 @@ fn symbolic_rectangle_path(width: Real) -> CurvePath2 {
     CurvePath2::try_new(
         (0..points.len())
             .map(|index| {
-                Curve2::from(
+                Curve2::try_from(
                     LineSeg2::try_new(
                         points[index].clone(),
                         points[(index + 1) % points.len()].clone(),
                     )
                     .unwrap(),
                 )
+                .unwrap()
             })
             .collect(),
     )
@@ -138,20 +139,22 @@ fn assert_real_close(left: &Real, right: &Real, tolerance: f64) {
 /// (1/2, 1/4) must bisect both parameter domains and split both curves.
 #[test]
 fn top_level_rational_intersection_immediately_returns_sources_and_topology() {
-    let first = Curve2::new(CurveGeometry2::RationalBezier(
+    let first = Curve2::try_from(CurveGeometry2::RationalBezier(
         RationalBezier2::try_new(
             vec![Point2::new(r(0), r(0)), Point2::new(q(1, 2), r(0)), p(1, 1)],
             vec![r(1), r(1), r(1)],
         )
         .unwrap(),
-    ));
-    let second = Curve2::new(CurveGeometry2::RationalBezier(
+    ))
+    .unwrap();
+    let second = Curve2::try_from(CurveGeometry2::RationalBezier(
         RationalBezier2::try_new(
             vec![Point2::new(r(0), q(1, 4)), Point2::new(r(1), q(1, 4))],
             vec![r(1), r(1)],
         )
         .unwrap(),
-    ));
+    ))
+    .unwrap();
 
     let topology = first.intersection_topology(&second).unwrap();
     let evidence = topology.result();
@@ -205,7 +208,9 @@ fn top_level_retained_noninjective_overlap_keeps_isolated_branch_contacts() {
             .unwrap(),
         );
         let result = crate::support::under(&policy, || {
-            Curve2::from(curve).intersect_curve(&Curve2::from(middle))
+            Curve2::try_from(curve)
+                .unwrap()
+                .intersect_curve(&Curve2::try_from(middle).unwrap())
         })
         .unwrap()
         .into_value();
@@ -230,7 +235,7 @@ fn square_free_projections_do_not_turn_a_tangency_into_a_crossing() {
     use hypercurve::{CurveParameter2, RealSign, evaluate_under};
     let curve = |controls: Vec<Point2>| {
         let weights = vec![Real::one(); controls.len()];
-        Curve2::from(RationalBezier2::try_new(controls, weights).unwrap())
+        Curve2::try_from(RationalBezier2::try_new(controls, weights).unwrap()).unwrap()
     };
     let source = curve(vec![p(0, 0), p(0, 0), p(4, 0), p(12, 12)]);
     let tangent = curve(vec![p(0, 12), p(0, 12), p(2, 4), p(6, -9), p(12, 24)]);
@@ -281,10 +286,11 @@ fn square_free_projections_do_not_turn_a_tangency_into_a_crossing() {
 /// and a vertical cubic line at x = 3/5.
 #[test]
 fn top_level_intersection_retains_implicit_conic_transversality() {
-    let conic = Curve2::from(
+    let conic = Curve2::try_from(
         RationalBezier2::try_new(vec![p(1, 0), p(1, 1), p(0, 1)], vec![r(1), r(1), r(2)]).unwrap(),
-    );
-    let cubic_line = Curve2::from(
+    )
+    .unwrap();
+    let cubic_line = Curve2::try_from(
         RationalBezier2::try_new(
             vec![
                 Point2::new(q(3, 5), r(-1)),
@@ -295,7 +301,8 @@ fn top_level_intersection_retains_implicit_conic_transversality() {
             vec![r(1); 4],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
 
     let result = conic.intersect_curve(&cubic_line).unwrap();
     assert_eq!(result.contacts().len(), 1);
@@ -313,7 +320,7 @@ fn top_level_nurbs_intersection_deduplicates_a_shared_knot_contact() {
         vec![r(0), r(0), r(1), r(2), r(2)],
     )
     .unwrap();
-    let line = Curve2::from(LineSeg2::try_new(p(0, 1), p(2, 1)).unwrap());
+    let line = Curve2::try_from(LineSeg2::try_new(p(0, 1), p(2, 1)).unwrap()).unwrap();
 
     let topology = spline.intersection_topology(&line).unwrap();
     let evidence = topology.result();
@@ -358,15 +365,16 @@ fn selected_intersection_locations_reenter_evaluation_and_subdivision() {
     let controls = vec![p(0, 0), p(0, 0), p(1, 0)];
     let root = q(1, 2).sqrt().unwrap();
     let point = Point2::new(q(1, 2), Real::zero());
-    let crossing = Curve2::from(
+    let crossing = Curve2::try_from(
         LineSeg2::try_new(Point2::new(q(1, 2), r(-1)), Point2::new(q(1, 2), r(1))).unwrap(),
-    );
+    )
+    .unwrap();
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let rational = RationalBezier2::try_new(controls.clone(), vec![Real::one(); 3]).unwrap();
         let knots = vec![r(2), r(2), r(2), r(5), r(5), r(5)];
         let curves = [
-            Curve2::from(QuadraticBezier2::new(p(0, 0), p(0, 0), p(1, 0))),
-            Curve2::from(rational.elevated_to_degree(5).unwrap()),
+            Curve2::try_from(QuadraticBezier2::new(p(0, 0), p(0, 0), p(1, 0))).unwrap(),
+            Curve2::try_from(rational.elevated_to_degree(5).unwrap()).unwrap(),
             crate::support::under(&policy, || {
                 Curve2::try_polynomial_bspline(2, controls.clone(), knots.clone())
             })
@@ -486,23 +494,26 @@ fn retained_source_intersections_clip_contacts_and_reuse_selected_locations() {
     // Q(t) = (t, t^2). Keep the selected root of y = 1/2 as the
     // lower boundary, rather than rebuilding a control net at sqrt(1/2).
     let controls = vec![p(0, 0), Point2::new(q(1, 2), r(0)), p(1, 1)];
-    let selecting = Curve2::from(
+    let selecting = Curve2::try_from(
         LineSeg2::try_new(Point2::new(r(-1), q(1, 2)), Point2::new(r(2), q(1, 2))).unwrap(),
-    );
+    )
+    .unwrap();
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let knots = vec![r(2), r(2), r(2), r(5), r(5), r(5)];
         let sources = [
-            Curve2::from(QuadraticBezier2::new(
+            Curve2::try_from(QuadraticBezier2::new(
                 controls[0].clone(),
                 controls[1].clone(),
                 controls[2].clone(),
-            )),
-            Curve2::from(
+            ))
+            .unwrap(),
+            Curve2::try_from(
                 RationalBezier2::try_new(controls.clone(), vec![Real::one(); 3])
                     .unwrap()
                     .elevated_to_degree(5)
                     .unwrap(),
-            ),
+            )
+            .unwrap(),
             crate::support::under(&policy, || {
                 Curve2::try_polynomial_bspline(2, controls.clone(), knots.clone())
             })
@@ -541,13 +552,14 @@ fn retained_source_intersections_clip_contacts_and_reuse_selected_locations() {
                 };
                 for (other, expected) in [
                     (
-                        Curve2::from(
+                        Curve2::try_from(
                             LineSeg2::try_new(
                                 Point2::new(q(3, 4), r(-1)),
                                 Point2::new(q(3, 4), r(2)),
                             )
                             .unwrap(),
-                        ),
+                        )
+                        .unwrap(),
                         Some((
                             Point2::new(q(3, 4), q(9, 16)),
                             if index < 2 {
@@ -559,13 +571,14 @@ fn retained_source_intersections_clip_contacts_and_reuse_selected_locations() {
                         )),
                     ),
                     (
-                        Curve2::from(
+                        Curve2::try_from(
                             LineSeg2::try_new(
                                 Point2::new(q(1, 2), r(-1)),
                                 Point2::new(q(1, 2), r(2)),
                             )
                             .unwrap(),
-                        ),
+                        )
+                        .unwrap(),
                         None,
                     ),
                     (
@@ -680,14 +693,16 @@ fn retained_source_intersections_clip_contacts_and_reuse_selected_locations() {
 #[test]
 fn retained_source_overlaps_preserve_independent_ranges_and_singleton_contacts() {
     let root = q(1, 2).sqrt().unwrap();
-    let source = Curve2::from(QuadraticBezier2::new(
+    let source = Curve2::try_from(QuadraticBezier2::new(
         p(0, 0),
         Point2::new(q(1, 2), r(0)),
         p(1, 1),
-    ));
-    let selecting = Curve2::from(
+    ))
+    .unwrap();
+    let selecting = Curve2::try_from(
         LineSeg2::try_new(Point2::new(r(-1), q(1, 2)), Point2::new(r(2), q(1, 2))).unwrap(),
-    );
+    )
+    .unwrap();
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let selection = crate::support::under(&policy, || source.intersect_curve(&selecting))
             .unwrap()
@@ -711,19 +726,21 @@ fn retained_source_overlaps_preserve_independent_ranges_and_singleton_contacts()
             };
             for (other, expected_endpoints) in [
                 (
-                    Curve2::from(QuadraticBezier2::new(
+                    Curve2::try_from(QuadraticBezier2::new(
                         Point2::new(root.clone(), q(1, 2)),
                         Point2::new((Real::one() + &root) * q(1, 2), root.clone()),
                         p(1, 1),
-                    )),
+                    ))
+                    .unwrap(),
                     Some([Point2::new(root.clone(), q(1, 2)), p(1, 1)]),
                 ),
                 (
-                    Curve2::from(QuadraticBezier2::new(
+                    Curve2::try_from(QuadraticBezier2::new(
                         Point2::new(q(3, 4), q(9, 16)),
                         Point2::new(q(7, 8), q(3, 4)),
                         p(1, 1),
-                    )),
+                    ))
+                    .unwrap(),
                     Some([Point2::new(q(3, 4), q(9, 16)), p(1, 1)]),
                 ),
                 (prefix.clone(), None),
@@ -818,15 +835,16 @@ fn generated_chamfer_tails_reuse_paired_overlap_boundaries() {
     // The independent tail has exact radical controls, not shared lineage.
     let squared = r(5).sqrt().unwrap() - r(2);
     let root = squared.clone().sqrt().unwrap();
-    let independent = Curve2::from(QuadraticBezier2::new(
+    let independent = Curve2::try_from(QuadraticBezier2::new(
         Point2::new(squared, r(2) * &root),
         Point2::new(root.clone(), Real::one() + &root),
         p(1, 2),
-    ));
+    ))
+    .unwrap();
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let path = CurvePath2::try_new(vec![
-            Curve2::from(LineSeg2::try_new(p(-4, 0), p(0, 0)).unwrap()),
-            Curve2::from(QuadraticBezier2::new(p(0, 0), p(0, 1), p(1, 2))),
+            Curve2::try_from(LineSeg2::try_new(p(-4, 0), p(0, 0)).unwrap()).unwrap(),
+            Curve2::try_from(QuadraticBezier2::new(p(0, 0), p(0, 1), p(1, 2))).unwrap(),
         ])
         .unwrap();
         let chamfer = crate::support::under(&policy, || {
@@ -906,8 +924,8 @@ fn generated_chamfer_tails_reuse_paired_overlap_boundaries() {
 /// on the generated chord.
 fn generated_parabola_chord(policy: &PredicatePolicy) -> Curve2 {
     let path = CurvePath2::try_new(vec![
-        Curve2::from(LineSeg2::try_new(p(-4, 0), p(0, 0)).unwrap()),
-        Curve2::from(QuadraticBezier2::new(p(0, 0), p(0, 1), p(1, 2))),
+        Curve2::try_from(LineSeg2::try_new(p(-4, 0), p(0, 0)).unwrap()).unwrap(),
+        Curve2::try_from(QuadraticBezier2::new(p(0, 0), p(0, 1), p(1, 2))).unwrap(),
     ])
     .unwrap();
     let outcome = crate::support::under(policy, || {
@@ -978,9 +996,10 @@ fn generated_chord_topology_publishes_reusable_curve_pieces() {
     let squared = r(5).sqrt().unwrap() - r(2);
     let root = squared.clone().sqrt().unwrap();
     let point = Point2::new(-q(1, 2), (&root / (Real::one() + squared)).unwrap());
-    let crossing = Curve2::from(
+    let crossing = Curve2::try_from(
         LineSeg2::try_new(Point2::new(-q(1, 2), r(-1)), Point2::new(-q(1, 2), r(2))).unwrap(),
-    );
+    )
+    .unwrap();
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let original = generated_parabola_chord(&policy);
         for reverse_first in [false, true] {
@@ -1072,9 +1091,10 @@ fn generated_chord_topology_publishes_reusable_curve_pieces() {
 fn selected_tail_topology_keeps_reversed_and_nonunit_source_charts() {
     let controls = vec![p(0, 0), p(0, 0), p(1, 0)];
     let vertical = |x: Real| {
-        Curve2::from(
+        Curve2::try_from(
             LineSeg2::try_new(Point2::new(x.clone(), r(-1)), Point2::new(x, r(1))).unwrap(),
         )
+        .unwrap()
     };
     let selecting = vertical(q(1, 2));
     let crossing = vertical(q(3, 4));
@@ -1082,13 +1102,14 @@ fn selected_tail_topology_keeps_reversed_and_nonunit_source_charts() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let knots = vec![r(2), r(2), r(2), r(5), r(5), r(5)];
         let curves = [
-            Curve2::from(QuadraticBezier2::new(p(0, 0), p(0, 0), p(1, 0))),
-            Curve2::from(
+            Curve2::try_from(QuadraticBezier2::new(p(0, 0), p(0, 0), p(1, 0))).unwrap(),
+            Curve2::try_from(
                 RationalBezier2::try_new(controls.clone(), vec![Real::one(); 3])
                     .unwrap()
                     .elevated_to_degree(5)
                     .unwrap(),
-            ),
+            )
+            .unwrap(),
             crate::support::under(&policy, || {
                 Curve2::try_polynomial_bspline(2, controls.clone(), knots.clone())
             })
@@ -1170,7 +1191,7 @@ fn selected_tail_topology_keeps_reversed_and_nonunit_source_charts() {
 fn split_topology_preserves_both_sides_of_a_discontinuous_spline_knot() {
     use hypercurve::{NurbsCurve2, PolynomialSplineCurve2};
 
-    let crossing = Curve2::from(LineSeg2::try_new(p(-1, 0), p(13, 0)).unwrap());
+    let crossing = Curve2::try_from(LineSeg2::try_new(p(-1, 0), p(13, 0)).unwrap()).unwrap();
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let controls = vec![p(0, 0), p(1, 1), p(2, 0), p(10, 0), p(11, 1), p(12, 0)];
         let knots = [-2, -1, 0, 1, 1, 1, 2, 3, 4]
@@ -1192,7 +1213,10 @@ fn split_topology_preserves_both_sides_of_a_discontinuous_spline_knot() {
         })
         .unwrap()
         .value;
-        for curve in [Curve2::from(polynomial), Curve2::from(rational)] {
+        for curve in [
+            Curve2::try_from(polynomial).unwrap(),
+            Curve2::try_from(rational).unwrap(),
+        ] {
             for reversed in [false, true] {
                 let source = if reversed {
                     crate::support::under(&policy, || curve.reversed())
@@ -1280,9 +1304,10 @@ fn generated_chords_keep_open_contacts_and_general_locations() {
     let middle = Point2::new(-q(1, 2), (&root / (Real::one() + &squared)).unwrap());
     let end = Point2::new(squared, r(2) * root);
     let line = |x: Real| {
-        Curve2::from(
+        Curve2::try_from(
             LineSeg2::try_new(Point2::new(x.clone(), r(-1)), Point2::new(x, r(2))).unwrap(),
         )
+        .unwrap()
     };
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let original = generated_parabola_chord(&policy);
@@ -1298,7 +1323,7 @@ fn generated_chords_keep_open_contacts_and_general_locations() {
                 (line(-q(1, 2)), Some(middle.clone()), true),
                 (line(r(-1)), Some(p(-1, 0)), false),
                 (
-                    Curve2::from(QuadraticBezier2::new(p(0, 0), p(0, 1), p(1, 2))),
+                    Curve2::try_from(QuadraticBezier2::new(p(0, 0), p(0, 1), p(1, 2))).unwrap(),
                     Some(end.clone()),
                     false,
                 ),
@@ -1406,10 +1431,11 @@ fn generated_chord_overlaps_retain_independent_and_selected_boundaries() {
     let squared = r(5).sqrt().unwrap() - r(2);
     let root = squared.clone().sqrt().unwrap();
     let end = Point2::new(squared.clone(), r(2) * &root);
-    let selecting = Curve2::from(QuadraticBezier2::new(p(0, 0), p(0, 0), p(1, 0)));
-    let selecting_line = Curve2::from(
+    let selecting = Curve2::try_from(QuadraticBezier2::new(p(0, 0), p(0, 0), p(1, 0))).unwrap();
+    let selecting_line = Curve2::try_from(
         LineSeg2::try_new(Point2::new(q(1, 2), r(-1)), Point2::new(q(1, 2), r(1))).unwrap(),
-    );
+    )
+    .unwrap();
     let alpha = q(1, 2).sqrt().unwrap();
     let selected_point = Point2::new(
         -Real::one() + &alpha * (Real::one() + squared),
@@ -1417,7 +1443,8 @@ fn generated_chord_overlaps_retain_independent_and_selected_boundaries() {
     );
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let original = generated_parabola_chord(&policy);
-        let independent = Curve2::from(LineSeg2::try_new(p(-1, 0), end.clone()).unwrap());
+        let independent =
+            Curve2::try_from(LineSeg2::try_new(p(-1, 0), end.clone()).unwrap()).unwrap();
         let selected =
             crate::support::under(&policy, || selecting.intersect_curve(&selecting_line))
                 .unwrap()
@@ -1617,12 +1644,14 @@ fn generated_chord_cuts_reenter_collinear_endpoint_intersections() {
     let root = squared.clone().sqrt().unwrap();
     let end = Point2::new(squared.clone(), r(2) * &root);
     let expected = Point2::new(-q(1, 2), (&root / (Real::one() + squared)).unwrap());
-    let selecting = Curve2::from(
+    let selecting = Curve2::try_from(
         LineSeg2::try_new(Point2::new(-q(1, 2), r(-1)), Point2::new(-q(1, 2), r(2))).unwrap(),
-    );
+    )
+    .unwrap();
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let original = generated_parabola_chord(&policy);
-        let independent = Curve2::from(LineSeg2::try_new(p(-1, 0), end.clone()).unwrap());
+        let independent =
+            Curve2::try_from(LineSeg2::try_new(p(-1, 0), end.clone()).unwrap()).unwrap();
         let selected =
             crate::support::under(&policy, || original.intersect_curve(&selecting)).unwrap();
         assert_eq!(selected.certainty, CurveCertainty::Certified);
@@ -1779,10 +1808,11 @@ fn generated_chord_cuts_reenter_collinear_endpoint_intersections() {
 /// the two interior parameters 3/2 and 5/2 at height 1/2, even after reversal.
 #[test]
 fn reversed_retained_spline_charts_deduplicate_seams_and_map_interior_contacts() {
-    let selecting = Curve2::from(QuadraticBezier2::new(p(0, 0), p(0, 0), p(1, 0)));
-    let crossing = Curve2::from(
+    let selecting = Curve2::try_from(QuadraticBezier2::new(p(0, 0), p(0, 0), p(1, 0))).unwrap();
+    let crossing = Curve2::try_from(
         LineSeg2::try_new(Point2::new(q(1, 2), r(-1)), Point2::new(q(1, 2), r(1))).unwrap(),
-    );
+    )
+    .unwrap();
     let controls = vec![p(0, 0), p(1, 1), p(2, 0), p(3, 1)];
     let knots = vec![r(0), r(0), r(1), r(2), r(3), r(3)];
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -1820,13 +1850,14 @@ fn reversed_retained_spline_charts_deduplicate_seams_and_map_interior_contacts()
                     tail.clone()
                 };
                 for (height, expected) in [(r(0), vec![r(2)]), (q(1, 2), vec![q(3, 2), q(5, 2)])] {
-                    let crossing = Curve2::from(
+                    let crossing = Curve2::try_from(
                         LineSeg2::try_new(
                             Point2::new(r(-1), height.clone()),
                             Point2::new(r(4), height.clone()),
                         )
                         .unwrap(),
-                    );
+                    )
+                    .unwrap();
                     for swapped in [false, true] {
                         let (first, second) = if swapped {
                             (&crossing, &curve)
@@ -1910,10 +1941,11 @@ fn retained_noninjective_domains_keep_off_diagonal_contacts_and_traversal_signs(
     let controls = vec![p(9, 0), p(-7, 3), p(-7, -10), p(9, 9)];
     // This cubic visits (0, 0) at 1/4 and 3/4. A selected cut at sqrt(1/2)
     // separates those two parameters, while its own boundary is also shared.
-    let selecting = Curve2::from(QuadraticBezier2::new(p(0, 0), p(0, 0), p(1, 0)));
-    let crossing = Curve2::from(
+    let selecting = Curve2::try_from(QuadraticBezier2::new(p(0, 0), p(0, 0), p(1, 0))).unwrap();
+    let crossing = Curve2::try_from(
         LineSeg2::try_new(Point2::new(q(1, 2), r(-1)), Point2::new(q(1, 2), r(1))).unwrap(),
-    );
+    )
+    .unwrap();
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let selected = crate::support::under(&policy, || selecting.intersect_curve(&crossing))
             .unwrap()
@@ -1924,13 +1956,16 @@ fn retained_noninjective_domains_keep_off_diagonal_contacts_and_traversal_signs(
             })
             .unwrap(),
         );
-        let source =
-            Curve2::from(RationalBezier2::try_new(controls.clone(), vec![Real::one(); 4]).unwrap());
+        let source = Curve2::try_from(
+            RationalBezier2::try_new(controls.clone(), vec![Real::one(); 4]).unwrap(),
+        )
+        .unwrap();
         for independent in [false, true] {
             let other = if independent {
-                Curve2::from(
+                Curve2::try_from(
                     RationalBezier2::try_new(controls.clone(), vec![Real::one(); 4]).unwrap(),
                 )
+                .unwrap()
             } else {
                 source.clone()
             };
@@ -2046,8 +2081,13 @@ fn retained_noninjective_domains_keep_off_diagonal_contacts_and_traversal_signs(
 fn selected_circle_tangency_reuses_retained_normal_evidence() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let path = CurvePath2::try_new(vec![
-            LineSeg2::try_new(p(-4, 0), p(0, 0)).unwrap().into(),
-            QuadraticBezier2::new(p(0, 0), p(0, 1), p(1, 2)).into(),
+            LineSeg2::try_new(p(-4, 0), p(0, 0))
+                .unwrap()
+                .try_into()
+                .unwrap(),
+            QuadraticBezier2::new(p(0, 0), p(0, 1), p(1, 2))
+                .try_into()
+                .unwrap(),
         ])
         .unwrap();
         let path = {
@@ -2068,9 +2108,9 @@ fn selected_circle_tangency_reuses_retained_normal_evidence() {
         assert!(circle.geometry().is_none());
         let endpoint = circle.start();
         for line in [
-            Curve2::from(LineSeg2::try_new(p(-1, 0), p(1, 0)).unwrap()),
-            Curve2::from(LineSeg2::try_new(p(2, 0), p(-2, 0)).unwrap()),
-            Curve2::from(QuadraticBezier2::new(p(-3, 0), p(-1, 0), p(1, 0))),
+            Curve2::try_from(LineSeg2::try_new(p(-1, 0), p(1, 0)).unwrap()).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(p(2, 0), p(-2, 0)).unwrap()).unwrap(),
+            Curve2::try_from(QuadraticBezier2::new(p(-3, 0), p(-1, 0), p(1, 0))).unwrap(),
         ] {
             for (first, second) in [(circle, &line), (&line, circle)] {
                 let outcome =
@@ -2129,8 +2169,13 @@ fn selected_circle_tangency_reuses_retained_normal_evidence() {
 fn selected_circle_crossings_replay_the_retained_rational_source() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let path = CurvePath2::try_new(vec![
-            LineSeg2::try_new(p(-4, 0), p(0, 0)).unwrap().into(),
-            QuadraticBezier2::new(p(0, 0), p(0, 1), p(1, 2)).into(),
+            LineSeg2::try_new(p(-4, 0), p(0, 0))
+                .unwrap()
+                .try_into()
+                .unwrap(),
+            QuadraticBezier2::new(p(0, 0), p(0, 1), p(1, 2))
+                .try_into()
+                .unwrap(),
         ])
         .unwrap();
         let path = {
@@ -2148,11 +2193,12 @@ fn selected_circle_crossings_replay_the_retained_rational_source() {
             candidates.pop().unwrap()
         };
         let circle = &path.curves()[1];
-        let parabola = Curve2::from(QuadraticBezier2::new(
+        let parabola = Curve2::try_from(QuadraticBezier2::new(
             p(0, 0),
             Point2::new(r(0), q(1, 2)),
             p(-1, 1),
-        ));
+        ))
+        .unwrap();
         for reverse in [false, true] {
             let circle = if reverse {
                 crate::support::under(&policy, || circle.reversed())
@@ -2264,13 +2310,14 @@ fn selected_circle_crossings_replay_the_retained_rational_source() {
 #[test]
 fn native_retraced_overlaps_survive_independent_restriction() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-        let source = Curve2::from(QuadraticBezier2::new(p(0, 0), p(2, 0), p(0, 0)));
-        let independent = Curve2::from(
+        let source = Curve2::try_from(QuadraticBezier2::new(p(0, 0), p(2, 0), p(0, 0))).unwrap();
+        let independent = Curve2::try_from(
             RationalBezier2::try_new(vec![p(0, 0), p(2, 0), p(0, 0)], vec![r(1); 3])
                 .unwrap()
                 .elevated_to_degree(5)
                 .unwrap(),
-        );
+        )
+        .unwrap();
         for (first, second) in [
             (&source, &source),
             (&source, &independent),
@@ -2356,12 +2403,13 @@ fn native_nodal_overlap_keeps_transverse_parameter_pairs_and_topology() {
     // The diagonal overlap coexists with the ordered visits (1/4,3/4)
     // and (3/4,1/4) to the transverse double point (3,0).
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-        let source = Curve2::from(CubicBezier2::new(
+        let source = Curve2::try_from(CubicBezier2::new(
             p(12, -9),
             p(-4, 13),
             p(-4, -13),
             p(12, 9),
-        ));
+        ))
+        .unwrap();
         for reversed in [false, true] {
             let second = if reversed {
                 crate::support::under(&policy, || source.reversed())
@@ -2515,10 +2563,11 @@ fn native_nodal_spline_contacts_retain_authored_charts() {
 /// check paired range ends, then re-intersect the pieces in both orders.
 #[test]
 fn retained_retraced_domains_retain_every_parameter_component() {
-    let selecting = Curve2::from(QuadraticBezier2::new(p(0, 0), p(0, 0), p(1, 0)));
-    let crossing = Curve2::from(
+    let selecting = Curve2::try_from(QuadraticBezier2::new(p(0, 0), p(0, 0), p(1, 0))).unwrap();
+    let crossing = Curve2::try_from(
         LineSeg2::try_new(Point2::new(q(1, 2), r(-1)), Point2::new(q(1, 2), r(1))).unwrap(),
-    );
+    )
+    .unwrap();
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let selected = crate::support::under(&policy, || selecting.intersect_curve(&crossing))
             .unwrap()
@@ -2529,7 +2578,7 @@ fn retained_retraced_domains_retain_every_parameter_component() {
             })
             .unwrap(),
         );
-        let source = Curve2::from(QuadraticBezier2::new(p(0, 0), p(2, 0), p(0, 0)));
+        let source = Curve2::try_from(QuadraticBezier2::new(p(0, 0), p(2, 0), p(0, 0))).unwrap();
         let (first, second) = crate::support::under(&policy, || source.split_at(cut))
             .unwrap()
             .into_value();
@@ -2580,7 +2629,7 @@ fn retained_retraced_domains_retain_every_parameter_component() {
 /// isolated contacts. Require one piece per operand and replay the overlap.
 #[test]
 fn top_level_shared_component_retains_certified_overlap() {
-    let first = Curve2::from(LineSeg2::try_new(p(0, 0), p(2, 0)).unwrap());
+    let first = Curve2::try_from(LineSeg2::try_new(p(0, 0), p(2, 0)).unwrap()).unwrap();
     let second = first.clone();
     let topology = first.intersection_topology(&second).unwrap();
     let evidence = topology.result();
@@ -2616,8 +2665,8 @@ fn independently_rebuilt_degree_elevated_rational_image_is_a_complete_overlap() 
         })
         .unwrap(),
     );
-    let first = Curve2::from(base);
-    let second = Curve2::from(independent);
+    let first = Curve2::try_from(base).unwrap();
+    let second = Curve2::try_from(independent).unwrap();
 
     let evidence = first.intersect_curve(&second).unwrap();
 
@@ -2680,8 +2729,8 @@ fn top_level_partial_nonlinear_overlap_splits_at_retained_ranges() {
         })
         .unwrap(),
     );
-    let first = Curve2::new(CurveGeometry2::RationalBezier(first_curve));
-    let second = Curve2::new(CurveGeometry2::RationalBezier(second_curve));
+    let first = Curve2::try_from(CurveGeometry2::RationalBezier(first_curve)).unwrap();
+    let second = Curve2::try_from(CurveGeometry2::RationalBezier(second_curve)).unwrap();
 
     let topology = crate::support::under(&policy, || first.intersection_topology(&second))
         .unwrap()
@@ -2711,17 +2760,19 @@ fn top_level_partial_nonlinear_overlap_splits_at_retained_ranges() {
 /// or path topology.
 #[test]
 fn top_level_line_image_overlap_preserves_algebraic_split_boundary() {
-    let first = Curve2::new(CurveGeometry2::RationalBezier(
+    let first = Curve2::try_from(CurveGeometry2::RationalBezier(
         RationalBezier2::try_new(
             vec![p(0, 0), Point2::new(q(1, 4), r(0)), p(1, 0)],
             vec![r(1), r(1), r(1)],
         )
         .unwrap(),
-    ));
-    let second = Curve2::new(CurveGeometry2::RationalBezier(
+    ))
+    .unwrap();
+    let second = Curve2::try_from(CurveGeometry2::RationalBezier(
         RationalBezier2::try_new(vec![Point2::new(q(1, 2), r(0)), p(1, 0)], vec![r(1), r(1)])
             .unwrap(),
-    ));
+    ))
+    .unwrap();
 
     let topology = first.intersection_topology(&second).unwrap();
     let evidence = topology.result();
@@ -2758,27 +2809,30 @@ fn top_level_line_image_overlap_preserves_algebraic_split_boundary() {
 /// loop after strict union.
 #[test]
 fn promoted_region_boolean_consumes_algebraic_line_image_overlap_boundary() {
-    let parameterized_bottom = Curve2::new(CurveGeometry2::RationalBezier(
+    let parameterized_bottom = Curve2::try_from(CurveGeometry2::RationalBezier(
         RationalBezier2::try_new(
             vec![p(0, 0), Point2::new(q(1, 4), r(0)), p(1, 0)],
             vec![r(1), r(1), r(1)],
         )
         .unwrap(),
-    ));
+    ))
+    .unwrap();
     let first = CurvePath2::try_new(vec![
         parameterized_bottom,
-        Curve2::from(LineSeg2::try_new(p(1, 0), p(1, 1)).unwrap()),
-        Curve2::from(LineSeg2::try_new(p(1, 1), p(0, 1)).unwrap()),
-        Curve2::from(LineSeg2::try_new(p(0, 1), p(0, 0)).unwrap()),
+        Curve2::try_from(LineSeg2::try_new(p(1, 0), p(1, 1)).unwrap()).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(p(1, 1), p(0, 1)).unwrap()).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(p(0, 1), p(0, 0)).unwrap()).unwrap(),
     ])
     .unwrap();
     let second = CurvePath2::try_new(vec![
-        Curve2::from(
+        Curve2::try_from(
             LineSeg2::try_new(Point2::new(q(1, 2), r(0)), Point2::new(q(1, 2), r(-1))).unwrap(),
-        ),
-        Curve2::from(LineSeg2::try_new(Point2::new(q(1, 2), r(-1)), p(1, -1)).unwrap()),
-        Curve2::from(LineSeg2::try_new(p(1, -1), p(1, 0)).unwrap()),
-        Curve2::from(LineSeg2::try_new(p(1, 0), Point2::new(q(1, 2), r(0))).unwrap()),
+        )
+        .unwrap(),
+        Curve2::try_from(LineSeg2::try_new(Point2::new(q(1, 2), r(-1)), p(1, -1)).unwrap())
+            .unwrap(),
+        Curve2::try_from(LineSeg2::try_new(p(1, -1), p(1, 0)).unwrap()).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(p(1, 0), Point2::new(q(1, 2), r(0))).unwrap()).unwrap(),
     ])
     .unwrap();
 
@@ -2803,7 +2857,7 @@ fn promoted_region_boolean_consumes_algebraic_line_image_overlap_boundary() {
 /// boundary export retaining at least one piece without direct geometry.
 #[test]
 fn promoted_region_boolean_consumes_irrational_polynomial_graph_overlap() {
-    let partial_parabola = Curve2::new(CurveGeometry2::RationalBezier(
+    let partial_parabola = Curve2::try_from(CurveGeometry2::RationalBezier(
         RationalBezier2::try_new(
             vec![
                 Point2::new(q(1, 2), q(1, 4)),
@@ -2813,7 +2867,8 @@ fn promoted_region_boolean_consumes_irrational_polynomial_graph_overlap() {
             vec![r(1), r(1), r(1)],
         )
         .unwrap(),
-    ));
+    ))
+    .unwrap();
     let nonlinear_parabola = RationalBezier2::try_new(
         vec![
             p(0, 0),
@@ -2827,16 +2882,18 @@ fn promoted_region_boolean_consumes_irrational_polynomial_graph_overlap() {
     .unwrap();
     let first = CurvePath2::try_new(vec![
         partial_parabola,
-        Curve2::from(LineSeg2::try_new(p(1, 1), Point2::new(q(1, 2), q(1, 4))).unwrap()),
+        Curve2::try_from(LineSeg2::try_new(p(1, 1), Point2::new(q(1, 2), q(1, 4))).unwrap())
+            .unwrap(),
     ])
     .unwrap();
     let second = CurvePath2::try_new(vec![
-        Curve2::new(CurveGeometry2::RationalBezier(
+        Curve2::try_from(CurveGeometry2::RationalBezier(
             nonlinear_parabola.reversed().unwrap(),
-        )),
-        Curve2::from(LineSeg2::try_new(p(0, 0), p(0, -1)).unwrap()),
-        Curve2::from(LineSeg2::try_new(p(0, -1), p(1, -1)).unwrap()),
-        Curve2::from(LineSeg2::try_new(p(1, -1), p(1, 1)).unwrap()),
+        ))
+        .unwrap(),
+        Curve2::try_from(LineSeg2::try_new(p(0, 0), p(0, -1)).unwrap()).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(p(0, -1), p(1, -1)).unwrap()).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(p(1, -1), p(1, 1)).unwrap()).unwrap(),
     ])
     .unwrap();
 
@@ -2902,12 +2959,13 @@ fn region_boolean_reports_terminal_use_after_explicit_path_promotion() {
 /// from 1 to 1/3.
 #[test]
 fn top_level_polynomial_trims_reuse_certified_source_lineage() {
-    let source = Curve2::new(CurveGeometry2::CubicBezier(CubicBezier2::new(
+    let source = Curve2::try_from(CurveGeometry2::CubicBezier(CubicBezier2::new(
         p(0, 0),
         p(1, 3),
         p(3, 3),
         p(4, 0),
-    )));
+    )))
+    .unwrap();
     let first = source
         .subcurve(Real::zero().into(), q(3, 4).into())
         .unwrap();
@@ -2968,8 +3026,8 @@ fn top_level_polynomial_trims_reuse_certified_source_lineage() {
 /// complete disjoint result with no contacts or blockers.
 #[test]
 fn top_level_disjoint_curves_produce_a_complete_empty_evidence() {
-    let first = Curve2::from(LineSeg2::try_new(p(0, 0), p(1, 0)).unwrap());
-    let second = Curve2::from(LineSeg2::try_new(p(0, 2), p(1, 2)).unwrap());
+    let first = Curve2::try_from(LineSeg2::try_new(p(0, 0), p(1, 0)).unwrap()).unwrap();
+    let second = Curve2::try_from(LineSeg2::try_new(p(0, 2), p(1, 2)).unwrap()).unwrap();
     let evidence = first.intersect_curve(&second).unwrap();
 
     assert!(evidence.is_complete());
@@ -2983,9 +3041,11 @@ fn top_level_disjoint_curves_produce_a_complete_empty_evidence() {
 #[test]
 fn top_level_arc_dispatch_filters_circle_witnesses_and_retains_exact_parameters() {
     let first =
-        Curve2::from(CircularArc2::try_from_center(p(5, 0), p(-5, 0), p(0, 0), false).unwrap());
+        Curve2::try_from(CircularArc2::try_from_center(p(5, 0), p(-5, 0), p(0, 0), false).unwrap())
+            .unwrap();
     let second =
-        Curve2::from(CircularArc2::try_from_center(p(3, 0), p(13, 0), p(8, 0), true).unwrap());
+        Curve2::try_from(CircularArc2::try_from_center(p(3, 0), p(13, 0), p(8, 0), true).unwrap())
+            .unwrap();
     let topology = first.intersection_topology(&second).unwrap();
     let evidence = topology.result();
     assert_eq!(evidence.span_pair_count(), 4);
@@ -3069,9 +3129,10 @@ fn curve_and_path_intersections_report_terminal_use_without_upgrading_arc_caches
 /// split counts for the line-first query.
 #[test]
 fn native_line_arc_dispatch_preserves_operand_order_and_exact_parameters() {
-    let line = Curve2::from(LineSeg2::try_new(p(4, -4), p(4, 4)).unwrap());
+    let line = Curve2::try_from(LineSeg2::try_new(p(4, -4), p(4, 4)).unwrap()).unwrap();
     let arc =
-        Curve2::from(CircularArc2::try_from_center(p(5, 0), p(-5, 0), p(0, 0), false).unwrap());
+        Curve2::try_from(CircularArc2::try_from_center(p(5, 0), p(-5, 0), p(0, 0), false).unwrap())
+            .unwrap();
     let policy = PredicatePolicy::STRICT;
 
     let topology = crate::support::under(&policy, || line.intersection_topology(&arc))
@@ -3158,8 +3219,8 @@ fn same_circle_overlap_preserves_the_separate_endpoint() {
             assert_eq!(arc.point_at_sweep_fraction(range.end()).unwrap(), p(0, -1));
             assert_eq!(arc.point_at_sweep_fraction(&isolated).unwrap(), p(1, 0));
         }
-        let first = Curve2::from(first.clone());
-        let second = Curve2::from(second.clone());
+        let first = Curve2::try_from(first.clone()).unwrap();
+        let second = Curve2::try_from(second.clone()).unwrap();
         let result =
             support::under(&PredicatePolicy::STRICT, || first.intersect_curve(&second)).unwrap();
         assert_eq!(result.certainty, CurveCertainty::Certified);
@@ -3430,9 +3491,11 @@ fn native_circle_ranges_and_points_match_quarter_arc_incidence() {
 #[test]
 fn native_arc_dispatch_retains_partial_same_circle_overlap_ranges() {
     let first =
-        Curve2::from(CircularArc2::try_from_center(p(5, 0), p(-5, 0), p(0, 0), false).unwrap());
+        Curve2::try_from(CircularArc2::try_from_center(p(5, 0), p(-5, 0), p(0, 0), false).unwrap())
+            .unwrap();
     let second =
-        Curve2::from(CircularArc2::try_from_center(p(4, 3), p(0, 5), p(0, 0), false).unwrap());
+        Curve2::try_from(CircularArc2::try_from_center(p(4, 3), p(0, 5), p(0, 0), false).unwrap())
+            .unwrap();
     let policy = PredicatePolicy::STRICT;
     let topology = crate::support::under(&policy, || first.intersection_topology(&second))
         .unwrap()
@@ -3459,7 +3522,8 @@ fn native_arc_dispatch_retains_partial_same_circle_overlap_ranges() {
     assert_eq!(topology.second().len(), 1);
 
     let reversed =
-        Curve2::from(CircularArc2::try_from_center(p(0, 5), p(4, 3), p(0, 0), true).unwrap());
+        Curve2::try_from(CircularArc2::try_from_center(p(0, 5), p(4, 3), p(0, 0), true).unwrap())
+            .unwrap();
     let reversed_evidence = crate::support::under(&policy, || first.intersect_curve(&reversed))
         .unwrap()
         .into_value();
@@ -3485,13 +3549,15 @@ fn native_arc_dispatch_retains_partial_same_circle_overlap_ranges() {
 #[test]
 fn promoted_region_boolean_resolves_partial_same_circle_arc_boundaries() {
     let first = CurvePath2::try_new(vec![
-        Curve2::from(CircularArc2::try_from_center(p(5, 0), p(-5, 0), p(0, 0), false).unwrap()),
-        Curve2::from(LineSeg2::try_new(p(-5, 0), p(5, 0)).unwrap()),
+        Curve2::try_from(CircularArc2::try_from_center(p(5, 0), p(-5, 0), p(0, 0), false).unwrap())
+            .unwrap(),
+        Curve2::try_from(LineSeg2::try_new(p(-5, 0), p(5, 0)).unwrap()).unwrap(),
     ])
     .unwrap();
     let second = CurvePath2::try_new(vec![
-        Curve2::from(CircularArc2::try_from_center(p(4, 3), p(0, 5), p(0, 0), false).unwrap()),
-        Curve2::from(LineSeg2::try_new(p(0, 5), p(4, 3)).unwrap()),
+        Curve2::try_from(CircularArc2::try_from_center(p(4, 3), p(0, 5), p(0, 0), false).unwrap())
+            .unwrap(),
+        Curve2::try_from(LineSeg2::try_new(p(0, 5), p(4, 3)).unwrap()).unwrap(),
     ])
     .unwrap();
     let first_area = crate::support::under_outcome_classified(&PredicatePolicy::STRICT, || {
@@ -3538,10 +3604,11 @@ fn rectangle(x0: i32, y0: i32, x1: i32, y1: i32) -> CurvePath2 {
     CurvePath2::try_new(
         (0..4)
             .map(|index| {
-                Curve2::from(
+                Curve2::try_from(
                     LineSeg2::try_new(points[index].clone(), points[(index + 1) % 4].clone())
                         .unwrap(),
                 )
+                .unwrap()
             })
             .collect(),
     )
@@ -3563,21 +3630,23 @@ fn closed_under_curve(curve: Curve2, lower_y: i32) -> CurvePath2 {
     );
     CurvePath2::try_new(vec![
         curve,
-        Curve2::from(
+        Curve2::try_from(
             LineSeg2::try_new(
                 (end).coordinates().expect("native endpoint").clone(),
                 lower_end.clone(),
             )
             .unwrap(),
-        ),
-        Curve2::from(LineSeg2::try_new(lower_end, lower_start.clone()).unwrap()),
-        Curve2::from(
+        )
+        .unwrap(),
+        Curve2::try_from(LineSeg2::try_new(lower_end, lower_start.clone()).unwrap()).unwrap(),
+        Curve2::try_from(
             LineSeg2::try_new(
                 lower_start,
                 (start).coordinates().expect("native endpoint").clone(),
             )
             .unwrap(),
-        ),
+        )
+        .unwrap(),
     ])
     .unwrap()
 }
@@ -3588,12 +3657,13 @@ fn closed_under_curve(curve: Curve2, lower_y: i32) -> CurvePath2 {
 #[test]
 fn promoted_region_boolean_consumes_partial_nonlinear_shared_boundary() {
     let policy = PredicatePolicy::STRICT;
-    let source = Curve2::new(CurveGeometry2::CubicBezier(CubicBezier2::new(
+    let source = Curve2::try_from(CurveGeometry2::CubicBezier(CubicBezier2::new(
         p(0, 0),
         p(1, 3),
         p(3, 3),
         p(4, 0),
-    )));
+    )))
+    .unwrap();
     let first_curve = source
         .subcurve(Real::zero().into(), q(3, 4).into())
         .unwrap();
@@ -3772,8 +3842,8 @@ fn path_overlap_orientation_feeds_canonical_region_boolean_side_logic() {
 /// in descending order on its chart.
 #[test]
 fn native_line_dispatch_retains_partial_overlap_ranges_and_split_endpoints() {
-    let first = Curve2::from(LineSeg2::try_new(p(0, 0), p(4, 0)).unwrap());
-    let second = Curve2::from(LineSeg2::try_new(p(2, 0), p(6, 0)).unwrap());
+    let first = Curve2::try_from(LineSeg2::try_new(p(0, 0), p(4, 0)).unwrap()).unwrap();
+    let second = Curve2::try_from(LineSeg2::try_new(p(2, 0), p(6, 0)).unwrap()).unwrap();
     let topology = first.intersection_topology(&second).unwrap();
     let evidence = topology.result();
 
@@ -3790,7 +3860,7 @@ fn native_line_dispatch_retains_partial_overlap_ranges_and_split_endpoints() {
     assert_eq!(topology.first().len(), 2);
     assert_eq!(topology.second().len(), 2);
 
-    let reversed = Curve2::from(LineSeg2::try_new(p(6, 0), p(2, 0)).unwrap());
+    let reversed = Curve2::try_from(LineSeg2::try_new(p(6, 0), p(2, 0)).unwrap()).unwrap();
     let reversed_evidence = first.intersect_curve(&reversed).unwrap();
     let reversed_overlap = &reversed_evidence.overlaps()[0];
     assert_eq!(
@@ -3910,15 +3980,18 @@ fn promoted_region_boolean_consumes_complete_shared_boundaries() {
 #[test]
 fn promoted_region_boolean_preserves_disjoint_exact_conic_boundaries() {
     let circle = |center_x: i32| {
-        CurvePath2::try_new(vec![Curve2::from(
-            CircularArc2::try_from_center(
-                p(center_x + 1, 0),
-                p(center_x + 1, 0),
-                p(center_x, 0),
-                false,
+        CurvePath2::try_new(vec![
+            Curve2::try_from(
+                CircularArc2::try_from_center(
+                    p(center_x + 1, 0),
+                    p(center_x + 1, 0),
+                    p(center_x, 0),
+                    false,
+                )
+                .unwrap(),
             )
             .unwrap(),
-        )])
+        ])
         .unwrap()
     };
     let first = circle(0);
@@ -3941,15 +4014,18 @@ fn promoted_region_boolean_preserves_disjoint_exact_conic_boundaries() {
 #[test]
 fn promoted_region_boolean_traverses_overlapping_circles_with_exact_radical_splits() {
     let circle = |center_x: i32| {
-        CurvePath2::try_new(vec![Curve2::from(
-            CircularArc2::try_from_center(
-                p(center_x + 1, 0),
-                p(center_x + 1, 0),
-                p(center_x, 0),
-                false,
+        CurvePath2::try_new(vec![
+            Curve2::try_from(
+                CircularArc2::try_from_center(
+                    p(center_x + 1, 0),
+                    p(center_x + 1, 0),
+                    p(center_x, 0),
+                    false,
+                )
+                .unwrap(),
             )
             .unwrap(),
-        )])
+        ])
         .unwrap()
     };
     let first = circle(0);
@@ -3985,8 +4061,8 @@ fn promoted_region_boolean_traverses_overlapping_circles_with_exact_radical_spli
 #[test]
 fn path_difference_and_xor_reverse_algebraic_parabola_contacts_exactly() {
     let first = CurvePath2::try_new(vec![
-        Curve2::from(QuadraticBezier2::new(p(-2, 4), p(0, -4), p(2, 4))),
-        Curve2::from(LineSeg2::try_new(p(2, 4), p(-2, 4)).unwrap()),
+        Curve2::try_from(QuadraticBezier2::new(p(-2, 4), p(0, -4), p(2, 4))).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(p(2, 4), p(-2, 4)).unwrap()).unwrap(),
     ])
     .unwrap();
     let second = rectangle(-3, 2, 3, 5);
@@ -4069,24 +4145,26 @@ fn equivalent_parabola_curves() -> Vec<(CurveFamily2, Curve2)> {
     vec![
         (
             CurveFamily2::QuadraticBezier,
-            Curve2::from(QuadraticBezier2::new(
+            Curve2::try_from(QuadraticBezier2::new(
                 controls[0].clone(),
                 controls[1].clone(),
                 controls[2].clone(),
-            )),
+            ))
+            .unwrap(),
         ),
         (
             CurveFamily2::CubicBezier,
-            Curve2::from(CubicBezier2::new(
+            Curve2::try_from(CubicBezier2::new(
                 elevated_controls[0].clone(),
                 elevated_controls[1].clone(),
                 elevated_controls[2].clone(),
                 elevated_controls[3].clone(),
-            )),
+            ))
+            .unwrap(),
         ),
         (
             CurveFamily2::RationalQuadraticBezier,
-            Curve2::from(
+            Curve2::try_from(
                 RationalQuadraticBezier2::try_new(
                     controls[0].clone(),
                     controls[1].clone(),
@@ -4096,11 +4174,13 @@ fn equivalent_parabola_curves() -> Vec<(CurveFamily2, Curve2)> {
                     r(1),
                 )
                 .unwrap(),
-            ),
+            )
+            .unwrap(),
         ),
         (
             CurveFamily2::RationalBezier,
-            Curve2::from(RationalBezier2::try_new(controls.to_vec(), vec![r(1); 3]).unwrap()),
+            Curve2::try_from(RationalBezier2::try_new(controls.to_vec(), vec![r(1); 3]).unwrap())
+                .unwrap(),
         ),
         (
             CurveFamily2::PolynomialBSpline,
@@ -4140,7 +4220,7 @@ fn equivalent_top_level_families_complete_independent_region_booleans() {
     for (family, curve) in equivalent_parabola_curves() {
         let source = CurvePath2::try_new(vec![
             curve,
-            Curve2::from(LineSeg2::try_new(p(2, 4), p(-2, 4)).unwrap()),
+            Curve2::try_from(LineSeg2::try_new(p(2, 4), p(-2, 4)).unwrap()).unwrap(),
         ])
         .unwrap();
         let evidence = crate::support::under(&policy, || source.intersect_path(&cutter))
@@ -4173,8 +4253,13 @@ fn generated_fillet_arcs_intersect_themselves_after_restriction_and_reversal() {
     use hypercurve::CurveCornerMode2;
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let source = CurvePath2::try_new(vec![
-            LineSeg2::try_new(p(-4, 0), p(0, 0)).unwrap().into(),
-            QuadraticBezier2::new(p(0, 0), p(0, 1), p(1, 2)).into(),
+            LineSeg2::try_new(p(-4, 0), p(0, 0))
+                .unwrap()
+                .try_into()
+                .unwrap(),
+            QuadraticBezier2::new(p(0, 0), p(0, 1), p(1, 2))
+                .try_into()
+                .unwrap(),
         ])
         .unwrap();
         let fillet = crate::support::under(&policy, || {
@@ -4285,8 +4370,13 @@ fn generated_fillet_arcs_keep_tangent_contacts_with_their_trimmed_neighbors() {
     use hypercurve::CurveCornerMode2;
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let path = CurvePath2::try_new(vec![
-            LineSeg2::try_new(p(-4, 0), p(0, 0)).unwrap().into(),
-            QuadraticBezier2::new(p(0, 0), p(0, 1), p(1, 2)).into(),
+            LineSeg2::try_new(p(-4, 0), p(0, 0))
+                .unwrap()
+                .try_into()
+                .unwrap(),
+            QuadraticBezier2::new(p(0, 0), p(0, 1), p(1, 2))
+                .try_into()
+                .unwrap(),
         ])
         .unwrap();
         let result = crate::support::under(&policy, || {
@@ -4416,8 +4506,13 @@ mod finite_selected_circle_domains {
     /// a line and a parabola. Require the retained construction.
     fn circle(policy: &PredicatePolicy) -> Curve2 {
         let path = CurvePath2::try_new(vec![
-            LineSeg2::try_new(p(-4, 0), p(0, 0)).unwrap().into(),
-            QuadraticBezier2::new(p(0, 0), p(0, 1), p(1, 2)).into(),
+            LineSeg2::try_new(p(-4, 0), p(0, 0))
+                .unwrap()
+                .try_into()
+                .unwrap(),
+            QuadraticBezier2::new(p(0, 0), p(0, 1), p(1, 2))
+                .try_into()
+                .unwrap(),
         ])
         .unwrap();
         let path = {
@@ -4696,7 +4791,8 @@ mod point_locations {
     fn point_locations_report_every_exact_visit() {
         for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
             // (2t, 4t^2): the parabola y = x^2 on x in [0, 2].
-            let parabola = Curve2::from(QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 4)));
+            let parabola =
+                Curve2::try_from(QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 4))).unwrap();
             assert_eq!(scalars(&locations(&parabola, p(1, 1), &policy)), [q(1, 2)]);
             assert!(locations(&parabola, p(1, 2), &policy).is_empty());
             // An irrational query point keeps an exact, unrounded parameter.
@@ -4720,12 +4816,13 @@ mod point_locations {
 
             // x = 3t(1-t), y = t(1-t)(2t-1) passes (0,0) at t = 0 and t = 1,
             // and (3/4, 0) at t = 1/2.
-            let node = Curve2::from(CubicBezier2::new(
+            let node = Curve2::try_from(CubicBezier2::new(
                 p(0, 0),
                 Point2::new(r(1), (-r(1) / r(3)).unwrap()),
                 Point2::new(r(1), (r(1) / r(3)).unwrap()),
                 p(0, 0),
-            ));
+            ))
+            .unwrap();
             assert_eq!(scalars(&locations(&node, p(0, 0), &policy)), [r(0), r(1)]);
             assert_eq!(
                 scalars(&locations(&node, Point2::new(q(3, 4), r(0)), &policy)),
@@ -4760,7 +4857,7 @@ mod point_locations {
     #[test]
     fn constant_and_unrepresented_queries_keep_exact_locations() {
         let policy = PredicatePolicy::STRICT;
-        let constant = Curve2::from(QuadraticBezier2::new(p(1, 1), p(1, 1), p(1, 1)));
+        let constant = Curve2::try_from(QuadraticBezier2::new(p(1, 1), p(1, 1), p(1, 1))).unwrap();
         assert_eq!(
             crate::support::under(&policy, || constant
                 .point_locations(&CurvePoint2::from(p(1, 1))))
@@ -4780,7 +4877,9 @@ mod point_locations {
         )
         .unwrap();
         let crossing = crate::support::under(&policy, || {
-            Curve2::from(parabola.clone()).intersect_curve(&Curve2::from(horizontal))
+            Curve2::try_from(parabola.clone())
+                .unwrap()
+                .intersect_curve(&Curve2::try_from(horizontal).unwrap())
         })
         .unwrap()
         .value;
@@ -4789,7 +4888,7 @@ mod point_locations {
         assert!(point.coordinates().is_none());
         // C(t)=(t,t^2), 0<=t<=1, so t=sqrt(1/2) is the
         // unique preimage. Its selected query coordinates remain unmaterialized.
-        let parabola = Curve2::from(parabola);
+        let parabola = Curve2::try_from(parabola).unwrap();
         let outcome = crate::support::under(&policy, || parabola.point_locations(point)).unwrap();
         assert_eq!(outcome.certainty, hypercurve::CurveCertainty::Certified);
         let CurvePointLocations2::Locations(found) = outcome.value else {
@@ -4854,8 +4953,8 @@ mod point_locations {
             // Every represented boundary start of a round offset is found on
             // its own generated curve.
             let lens = CurvePath2::try_new(vec![
-                Curve2::from(QuadraticBezier2::new(p(0, 0), p(2, 4), p(4, 0))),
-                Curve2::from(QuadraticBezier2::new(p(4, 0), p(2, -4), p(0, 0))),
+                Curve2::try_from(QuadraticBezier2::new(p(0, 0), p(2, 4), p(4, 0))).unwrap(),
+                Curve2::try_from(QuadraticBezier2::new(p(4, 0), p(2, -4), p(0, 0))).unwrap(),
             ])
             .unwrap();
             let region = crate::support::under(&policy, || {
@@ -4929,7 +5028,7 @@ mod self_intersections {
         })
         .unwrap()
         .into_value();
-        Curve2::from(nurbs)
+        Curve2::try_from(nurbs).unwrap()
     }
 
     /// `x = 14t^3 - 21t^2 + 9t - 1` is odd about the apex `t = 1/2`; the loop
@@ -4944,7 +5043,7 @@ mod self_intersections {
     fn authored_loop_reports_one_unordered_crossing() {
         let policy = PredicatePolicy::STRICT;
         let [a, b, c, d] = loop_controls();
-        let curve = Curve2::from(CubicBezier2::new(a, b, c, d));
+        let curve = Curve2::try_from(CubicBezier2::new(a, b, c, d)).unwrap();
         let result = self_contacts(&curve, &policy);
         assert_eq!(result.contacts().len(), 1);
         let contact = &result.contacts()[0];
@@ -4976,7 +5075,10 @@ mod self_intersections {
         let policy = PredicatePolicy::STRICT;
         let controls = [p(0, 0), p(2, 2), p(-2, 2), p(0, 0)];
         let [a, b, c, d] = controls.clone();
-        let authored = self_contacts(&Curve2::from(CubicBezier2::new(a, b, c, d)), &policy);
+        let authored = self_contacts(
+            &Curve2::try_from(CubicBezier2::new(a, b, c, d)).unwrap(),
+            &policy,
+        );
         let refined = self_contacts(&refined(controls, vec![q(1, 3)], &policy), &policy);
         for result in [authored, refined] {
             assert_eq!(result.contacts().len(), 1, "{result:?}");
@@ -5002,7 +5104,7 @@ mod self_intersections {
     #[test]
     fn injective_curves_are_disjoint() {
         let policy = PredicatePolicy::STRICT;
-        let line = Curve2::from(LineSeg2::try_new(p(0, 0), p(1, 2)).unwrap());
+        let line = Curve2::try_from(LineSeg2::try_new(p(0, 0), p(1, 2)).unwrap()).unwrap();
         assert!(self_contacts(&line, &policy).is_disjoint());
         let arch = refined([p(0, 0), p(1, 2), p(2, 2), p(3, 0)], vec![q(1, 2)], &policy);
         assert!(self_contacts(&arch, &policy).is_disjoint());
@@ -5015,7 +5117,7 @@ mod self_intersections {
     fn shared_component_arcs_retain_their_node_crossing() {
         let policy = PredicatePolicy::STRICT;
         let [a, b, c, d] = loop_controls();
-        let curve = Curve2::from(CubicBezier2::new(a, b, c, d));
+        let curve = Curve2::try_from(CubicBezier2::new(a, b, c, d)).unwrap();
         let (left, right) = crate::support::under(&policy, || curve.split_at(q(1, 2).into()))
             .unwrap()
             .into_value();

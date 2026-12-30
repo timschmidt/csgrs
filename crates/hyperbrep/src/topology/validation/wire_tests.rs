@@ -482,7 +482,7 @@ fn same_side_tensor_trim_orientation_follows_the_return_path() {
             (Real::from(y) / Real::from(4)).unwrap(),
         )
     };
-    let arc = Curve2::from(
+    let arc = Curve2::try_from(
         RationalBezier2::try_new(
             vec![uv(0, 1), uv(1, 1), uv(1, 2), uv(1, 3), uv(0, 3)],
             vec![
@@ -494,7 +494,8 @@ fn same_side_tensor_trim_orientation_follows_the_return_path() {
             ],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     for right_return in [true, false] {
         let mut path = vec![arc.clone()];
         let corners = if right_return {
@@ -503,7 +504,7 @@ fn same_side_tensor_trim_orientation_follows_the_return_path() {
             vec![uv(0, 3), uv(0, 1)]
         };
         path.extend(corners.windows(2).map(|ends| {
-            Curve2::from(LineSeg2::try_new(ends[0].clone(), ends[1].clone()).unwrap())
+            Curve2::try_from(LineSeg2::try_new(ends[0].clone(), ends[1].clone()).unwrap()).unwrap()
         }));
         for reversed in [false, true] {
             let mut curves = path.clone();

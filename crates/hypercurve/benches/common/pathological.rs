@@ -460,16 +460,19 @@ fn family_curve(
         CurveFamily2::Line => line(start, end),
         CurveFamily2::CircularArc => {
             let center = Point2::new(midpoint(start.x(), end.x()), midpoint(start.y(), end.y()));
-            Curve2::from(
+            Curve2::try_from(
                 CircularArc2::try_from_center(start, end, center, false)
                     .expect("diameter arc is valid"),
             )
+            .unwrap()
         }
-        CurveFamily2::QuadraticBezier => Curve2::from(QuadraticBezier2::new(start, middle, end)),
+        CurveFamily2::QuadraticBezier => {
+            Curve2::try_from(QuadraticBezier2::new(start, middle, end)).unwrap()
+        }
         CurveFamily2::CubicBezier => {
-            Curve2::from(CubicBezier2::new(start, control1, control2, end))
+            Curve2::try_from(CubicBezier2::new(start, control1, control2, end)).unwrap()
         }
-        CurveFamily2::RationalQuadraticBezier => Curve2::from(
+        CurveFamily2::RationalQuadraticBezier => Curve2::try_from(
             RationalQuadraticBezier2::try_new(
                 start,
                 middle,
@@ -479,14 +482,16 @@ fn family_curve(
                 Real::one(),
             )
             .expect("positive rational quadratic weights are valid"),
-        ),
-        CurveFamily2::RationalBezier => Curve2::from(
+        )
+        .unwrap(),
+        CurveFamily2::RationalBezier => Curve2::try_from(
             RationalBezier2::try_new(
                 vec![start, linear_control1, linear_control2, end],
                 vec![Real::one(); 4],
             )
             .expect("positive rational Bezier weights are valid"),
-        ),
+        )
+        .unwrap(),
         CurveFamily2::PolynomialBSpline => Curve2::try_polynomial_bspline(
             3,
             vec![start, control1, control2, end],
@@ -558,7 +563,7 @@ fn cell_rotation(origin_x: i64, origin_y: i64) -> Similarity2 {
 
 /// Connect two distinct benchmark points with a directed segment.
 fn line(start: Point2, end: Point2) -> Curve2 {
-    Curve2::from(LineSeg2::try_new(start, end).expect("benchmark line is nonzero"))
+    Curve2::try_from(LineSeg2::try_new(start, end).expect("benchmark line is nonzero")).unwrap()
 }
 
 /// Create a grid point from exact integer coordinates.

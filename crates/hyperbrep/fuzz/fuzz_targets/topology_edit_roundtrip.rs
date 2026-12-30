@@ -368,11 +368,12 @@ fn exercise(bytes: &[u8]) {
         let start = hypercurve::Point2::new(quarter.clone(), half.clone());
         let end = hypercurve::Point2::new(three_quarters.clone(), half.clone());
         let outer = hypercurve::CurvePath2::try_new(vec![
-            hypercurve::Curve2::from(hypercurve::QuadraticBezier2::new(
+            hypercurve::Curve2::try_from(hypercurve::QuadraticBezier2::new(
                 start.clone(),
                 hypercurve::Point2::new(half, three_quarters),
                 end.clone(),
-            )),
+            ))
+            .unwrap(),
             hypercurve::Curve2::try_nurbs(
                 3,
                 vec![
@@ -471,32 +472,36 @@ fn exercise(bytes: &[u8]) {
             Real::one()
         };
         let outer = hypercurve::CurvePath2::try_new(vec![
-            hypercurve::Curve2::from(hypercurve::QuadraticBezier2::new(
+            hypercurve::Curve2::try_from(hypercurve::QuadraticBezier2::new(
                 start.clone(),
                 hypercurve::Point2::new(half, control_y),
                 end.clone(),
-            )),
-            hypercurve::Curve2::from(
+            ))
+            .unwrap(),
+            hypercurve::Curve2::try_from(
                 hypercurve::LineSeg2::try_new(
                     end,
                     hypercurve::Point2::new(Real::one(), Real::from(2)),
                 )
                 .expect("curved region right edge"),
-            ),
-            hypercurve::Curve2::from(
+            )
+            .unwrap(),
+            hypercurve::Curve2::try_from(
                 hypercurve::LineSeg2::try_new(
                     hypercurve::Point2::new(Real::one(), Real::from(2)),
                     hypercurve::Point2::new(Real::zero(), Real::from(2)),
                 )
                 .expect("curved region upper edge"),
-            ),
-            hypercurve::Curve2::from(
+            )
+            .unwrap(),
+            hypercurve::Curve2::try_from(
                 hypercurve::LineSeg2::try_new(
                     hypercurve::Point2::new(Real::zero(), Real::from(2)),
                     start,
                 )
                 .expect("curved region left edge"),
-            ),
+            )
+            .unwrap(),
         ])
         .expect("curved plane region is simple");
         let plane = builder::planar_face(

@@ -757,7 +757,7 @@ pub fn profile_families() {
     ])
     .unwrap();
     let curved = CurvePath2::try_new(vec![
-        Curve2::from(LineSeg2::try_new(cp(2, 0), cp(4, 0)).unwrap()),
+        Curve2::try_from(LineSeg2::try_new(cp(2, 0), cp(4, 0)).unwrap()).unwrap(),
         Curve2::try_nurbs(
             2,
             vec![cp(4, 0), cp(5, 1), cp(4, 2)],
@@ -765,8 +765,8 @@ pub fn profile_families() {
             vec![0.into(), 0.into(), 0.into(), 1.into(), 1.into(), 1.into()],
         )
         .unwrap(),
-        Curve2::from(LineSeg2::try_new(cp(4, 2), cp(2, 2)).unwrap()),
-        Curve2::from(LineSeg2::try_new(cp(2, 2), cp(2, 0)).unwrap()),
+        Curve2::try_from(LineSeg2::try_new(cp(4, 2), cp(2, 2)).unwrap()).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(cp(2, 2), cp(2, 0)).unwrap()).unwrap(),
     ])
     .unwrap();
     for (source, expected, family) in [

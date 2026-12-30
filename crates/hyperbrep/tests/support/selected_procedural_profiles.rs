@@ -427,9 +427,10 @@ pub fn clipped_parallel_cap() -> CurveRegion2 {
     let path = CurvePath2::try_new(
         (0..4)
             .map(|i| {
-                Curve2::from(
+                Curve2::try_from(
                     LineSeg2::try_new(points[i].clone(), points[(i + 1) % 4].clone()).unwrap(),
                 )
+                .unwrap()
             })
             .collect(),
     )
@@ -894,7 +895,10 @@ pub fn selected_profiles_keep_holes_components_and_reversal() {
     ];
     let hole = CurvePath2::try_new(
         (0..4)
-            .map(|i| Curve2::from(LineSeg2::try_new(p[i].clone(), p[(i + 1) % 4].clone()).unwrap()))
+            .map(|i| {
+                Curve2::try_from(LineSeg2::try_new(p[i].clone(), p[(i + 1) % 4].clone()).unwrap())
+                    .unwrap()
+            })
             .collect(),
     )
     .unwrap();

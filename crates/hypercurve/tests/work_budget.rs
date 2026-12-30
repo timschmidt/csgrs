@@ -190,7 +190,7 @@ fn polynomial_isolation_shares_a_total_subdivision_budget() {
 /// coordinates. Their three isolated crossings exercise elimination and retry.
 fn crossing_rational_cubics() -> (Curve2, Curve2) {
     let curve = |points: [(i32, i32); 4]| {
-        Curve2::from(
+        Curve2::try_from(
             RationalBezier2::try_new(
                 points
                     .into_iter()
@@ -200,6 +200,7 @@ fn crossing_rational_cubics() -> (Curve2, Curve2) {
             )
             .unwrap(),
         )
+        .unwrap()
     };
     (
         curve([(0, 0), (0, 1), (1, 0), (1, 1)]),

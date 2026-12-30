@@ -602,7 +602,7 @@ struct CurveParameterLineage2 {
     range: ParamRange,
     /// One composed image map; sharing a parameter source alone does not
     /// certify coincidence after transporting its geometry.
-    image_transform: Option<Arc<Similarity2>>,
+    image_transform: Option<Shared<Similarity2>>,
     /// Latest retained edit for replay of an inherited normal-parallel fidelity receipt.
     fidelity_replay: Option<Arc<ParallelFidelityStep2>>,
 }
@@ -651,18 +651,20 @@ impl CurveParameterLineage2 {
     }
 
     /// Compose the image similarity while retaining the same root parameter interval.
-    fn transformed(&self, transform: &Similarity2) -> Self {
-        Self {
+    /// Reserve one shared map for the composed image. Refusal leaves the
+    /// original chart and any previously certified image unchanged.
+    fn transformed(&self, transform: &Similarity2) -> crate::CurveResult<Self> {
+        Ok(Self {
             root: Shared::clone(&self.root),
             range: self.range.clone(),
             fidelity_replay: self
                 .record_fidelity_edit(|| ParallelFidelityEdit2::Similarity(transform.clone())),
-            image_transform: Some(Arc::new(
+            image_transform: Some(crate::storage::share(
                 self.image_transform
                     .as_ref()
                     .map_or_else(|| transform.clone(), |previous| previous.then(transform)),
-            )),
-        }
+            )?),
+        })
     }
 }
 
@@ -670,8 +672,13 @@ impl CurveParameterLineage2 {
 ///
 /// Clones share the exact carrier and its retained calculations. Operations
 /// borrow this value directly, preserving the same caches and certificates.
-/// Native curves and validated generated fragments convert directly into
-/// this value, retaining their source domains and selected endpoint evidence.
+/// Use `Curve2::try_from(span)?` for a native line, arc, Bézier or spline.
+/// The original parameter chart and the curve each need a shared owner.
+/// Refusal of either returns [`CurveError::StorageUnavailable`]. Cloning
+/// an existing curve shares those owners. Rewrapping its bare geometry
+/// starts a fresh chart and drops any curve-level fidelity receipt.
+/// To preserve a decomposed span’s source chart, use
+/// [`NativeBezierFragment2::into_curve`].
 ///
 /// For scalar point and derivative queries on native splines, including
 /// wrapped queries, the parameter cancellation rules of [`PolynomialSplineCurve2`]
@@ -857,24 +864,13 @@ impl CurveGeometry2 {
 }
 
 impl Curve2 {
-    /// Wrap exact geometry in a clone-shared carrier. Initial allocation
-    /// of the native chart and curve uses infallible storage.
-    pub fn new(geometry: CurveGeometry2) -> Self {
-        let root = Shared::new(CurveParameterLineageRoot2::for_geometry(&geometry));
-        Self {
-            data: Shared::new(CurveData2::new(
-                CurveCarrier2::Native(geometry),
-                Some(CurveParameterLineage2::new(root)),
-            )),
-        }
-    }
-
-    /// Promote one native span inside a fallible import. Reserve the
-    /// original chart and immutable carrier separately so a refused
-    /// owner cannot leave a curve without its parameter evidence.
-    pub(crate) fn promote_native(geometry: CurveGeometry2) -> crate::CurveResult<Self> {
-        let root = crate::storage::share(CurveParameterLineageRoot2::for_geometry(&geometry))?;
-        Self::from_geometry_with_lineage(geometry, CurveParameterLineage2::new(root))
+    /// Install a validated spline without changing its validation receipt.
+    /// A refused chart or carrier blocks construction for that spline family.
+    fn wrap_spline(outcome: CurveOutcome<CurveGeometry2>) -> ExactCurveResult<CurveOutcome<Self>> {
+        let family = outcome.value.family();
+        Self::try_from(outcome.value)
+            .map(|curve| CurveOutcome::new(curve, outcome.certainty))
+            .map_err(|cause| ExactCurveError::invalid(CurveOperation2::Construction, family, cause))
     }
 
     /// Construct the finite segment traversed from `start` to `end`. The chord
@@ -891,7 +887,7 @@ impl Curve2 {
     /// let line = LineSeg2::try_new(Point2::from_values(0, 0), Point2::from_values(4, 0))?;
     /// let half = (Real::one() / Real::from(2))?;
     /// let range = CurveParameterRange2::try_new(half.into(), Real::one().into())?;
-    /// let right = Curve2::from(line).restrict_source(range)?;
+    /// let right = Curve2::try_from(line)?.restrict_source(range)?;
     /// assert_eq!(right.start().coordinates(), Some(&Point2::from_values(2, 0)));
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
@@ -973,7 +969,9 @@ impl Curve2 {
         Self::try_from(fragment).map(Classification::Decided)
     }
 
-    /// Constructs an exact polynomial B-spline carrier under `policy`.
+    /// Construct a polynomial B-spline on its active knot interval.
+    /// A refused chart or curve blocks construction with
+    /// [`crate::UncertaintyReason::StorageUnavailable`].
     pub fn try_polynomial_bspline(
         degree: usize,
         control_points: Vec<Point2>,
@@ -996,13 +994,14 @@ impl Curve2 {
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<Self>> {
         PolynomialSplineCurve2::try_new_with_policy(degree, control_points, knots, policy)
-            .map(|outcome| outcome.map(|curve| Self::new(CurveGeometry2::PolynomialBSpline(curve))))
+            .and_then(|outcome| Self::wrap_spline(outcome.map(CurveGeometry2::PolynomialBSpline)))
     }
 
     /// Construct a nonperiodic NURBS from affine controls and expanded knots.
     /// See [`NurbsCurve2::try_new`] for the active domain and weight checks.
     /// Construction is strict by default. An enclosing [`crate::provisional`]
     /// scope records any approximate decision needed for validation.
+    /// Refused chart or curve storage blocks construction.
     pub fn try_nurbs(
         degree: usize,
         control_points: Vec<Point2>,
@@ -1028,10 +1027,11 @@ impl Curve2 {
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<Self>> {
         NurbsCurve2::try_new_with_policy(degree, control_points, weights, knots, policy)
-            .map(|outcome| outcome.map(|curve| Self::new(CurveGeometry2::Nurbs(curve))))
+            .and_then(|outcome| Self::wrap_spline(outcome.map(CurveGeometry2::Nurbs)))
     }
 
-    /// Constructs a periodic polynomial B-spline from one period under `policy`.
+    /// Validate one period of a polynomial B-spline and retain its knot
+    /// chart. Refused chart or curve storage blocks construction.
     pub fn try_periodic_polynomial_bspline(
         degree: usize,
         control_points: Vec<Point2>,
@@ -1059,10 +1059,11 @@ impl Curve2 {
             period_knots,
             policy,
         )
-        .map(|outcome| outcome.map(|curve| Self::new(CurveGeometry2::PolynomialBSpline(curve))))
+        .and_then(|outcome| Self::wrap_spline(outcome.map(CurveGeometry2::PolynomialBSpline)))
     }
 
-    /// Constructs a periodic NURBS from one period under `policy`.
+    /// Validate one period of a NURBS and retain its weighted controls.
+    /// Refused chart or curve storage blocks construction.
     pub fn try_periodic_nurbs(
         degree: usize,
         control_points: Vec<Point2>,
@@ -1094,7 +1095,7 @@ impl Curve2 {
             period_knots,
             policy,
         )
-        .map(|outcome| outcome.map(|curve| Self::new(CurveGeometry2::Nurbs(curve))))
+        .and_then(|outcome| Self::wrap_spline(outcome.map(CurveGeometry2::Nurbs)))
     }
 
     /// Returns a directly stored native representation of this curve image.
@@ -1221,7 +1222,7 @@ impl Curve2 {
                 })
             }
             crate::BezierSplitFragment2::Materialized { curve, .. } => {
-                Self::promote_native(CurveGeometry2::from_materialized(curve))
+                Self::try_from(CurveGeometry2::from_materialized(curve))
             }
             fragment => {
                 Self::from_shared_retained_fragment(CurveRestrictedCarrier2::share(fragment)?)
@@ -1498,8 +1499,10 @@ impl Curve2 {
     /// is discarded. Failure to map a retained contact fails the transform.
     /// A selected graph shares its existing rational maps and requires
     /// fresh storage for both endpoint images, the transformed branch
-    /// and its curve owner. A native image also needs a new curve owner.
-    /// A refusal blocks the entire transform.
+    /// and its curve owner. A native image needs storage for the composed
+    /// similarity and a new curve owner. Refusal of either reservation
+    /// blocks the transform with [`crate::UncertaintyReason::StorageUnavailable`].
+    /// Scalar arithmetic and fidelity records have separate allocation limits.
     pub fn transform_similarity(&self, transform: &Similarity2) -> crate::ExactCurveResult<Self> {
         self.transform_similarity_with_policy(transform, &crate::policy::principal_context())
             .map(crate::CurveOutcome::into_value)
@@ -1603,7 +1606,8 @@ impl Curve2 {
                 .lineage
                 .as_ref()
                 .expect("native lineage")
-                .transformed(transform),
+                .transformed(transform)
+                .map_err(|cause| self.transform_error(cause))?,
         )
         .map_err(|cause| self.transform_error(cause))
     }
@@ -3229,10 +3233,16 @@ impl CurvePath2 {
                 CurveCornerNoSolution2::ZeroDesignValue,
             ));
         }
-        let mut previous_source =
-            crate::bezier_region::CornerCarrierPreparation2::from_curve(previous, true);
-        let mut next_source =
-            crate::bezier_region::CornerCarrierPreparation2::from_curve(next, false);
+        let mut previous_source = crate::bezier_region::CornerCarrierPreparation2::from_curve(
+            previous,
+            true,
+            CurveOperation2::Chamfer,
+        )?;
+        let mut next_source = crate::bezier_region::CornerCarrierPreparation2::from_curve(
+            next,
+            false,
+            CurveOperation2::Chamfer,
+        )?;
         previous_source.prepare(CurveOperation2::Chamfer, policy)?;
         next_source.prepare(CurveOperation2::Chamfer, policy)?;
         let previous_carrier =
@@ -3308,11 +3318,11 @@ impl CurvePath2 {
                     crate::UncertaintyReason::Unsupported,
                 )
             })?;
-            let chamfer = Curve2::from(LineSeg2::try_new(previous_point, next_point).map_err(
-                |cause| {
+            let chamfer = LineSeg2::try_new(previous_point, next_point)
+                .and_then(Curve2::try_from)
+                .map_err(|cause| {
                     ExactCurveError::invalid(CurveOperation2::Chamfer, previous.family(), cause)
-                },
-            )?);
+                })?;
             if previous_index == next_index {
                 return self
                     .with_single_curve_corner_replaced(
@@ -3458,10 +3468,16 @@ impl CurvePath2 {
         )? {
             return Ok(solutions);
         }
-        let mut previous_source =
-            crate::bezier_region::CornerCarrierPreparation2::from_curve(previous, true);
-        let mut next_source =
-            crate::bezier_region::CornerCarrierPreparation2::from_curve(next, false);
+        let mut previous_source = crate::bezier_region::CornerCarrierPreparation2::from_curve(
+            previous,
+            true,
+            CurveOperation2::Fillet,
+        )?;
+        let mut next_source = crate::bezier_region::CornerCarrierPreparation2::from_curve(
+            next,
+            false,
+            CurveOperation2::Fillet,
+        )?;
         previous_source.prepare(CurveOperation2::Fillet, policy)?;
         next_source.prepare(CurveOperation2::Fillet, policy)?;
         let previous_carrier =
@@ -4024,7 +4040,7 @@ impl TryFrom<CurveGeometry2> for CurvePath2 {
     fn try_from(geometry: CurveGeometry2) -> Result<Self, Self::Error> {
         let family = geometry.family();
         let curves = crate::policy::curve_result_with_work(|| {
-            let curve = Curve2::promote_native(geometry)?;
+            let curve = Curve2::try_from(geometry)?;
             crate::storage::require_slots(crate::storage::singleton(curve))
         })
         .map_err(|cause| ExactCurveError::invalid(CurveOperation2::Construction, family, cause))?;
@@ -4032,73 +4048,109 @@ impl TryFrom<CurveGeometry2> for CurvePath2 {
     }
 }
 
-impl From<LineSeg2> for Curve2 {
+impl TryFrom<crate::Segment2> for Curve2 {
+    /// Storage for the original parameter chart or curve was refused.
+    type Error = CurveError;
+
+    /// Preserve a directed wire segment in its native line or arc chart.
+    fn try_from(segment: crate::Segment2) -> crate::CurveResult<Self> {
+        match segment {
+            crate::Segment2::Line(line) => Self::try_from(line),
+            crate::Segment2::Arc(arc) => Self::try_from(arc),
+        }
+    }
+}
+
+impl TryFrom<LineSeg2> for Curve2 {
+    /// Storage for the original parameter chart or curve was refused.
+    type Error = CurveError;
     /// Keep the directed segment in the native affine line chart.
-    fn from(value: LineSeg2) -> Self {
-        Self::new(CurveGeometry2::Line(value))
+    fn try_from(value: LineSeg2) -> crate::CurveResult<Self> {
+        Self::try_from(CurveGeometry2::Line(value))
     }
 }
 
-impl From<CircularArc2> for Curve2 {
+impl TryFrom<CircularArc2> for Curve2 {
+    /// Storage for the original parameter chart or curve was refused.
+    type Error = CurveError;
     /// Retain the original circle and sweep for native arc predicates.
-    fn from(value: CircularArc2) -> Self {
-        Self::new(CurveGeometry2::CircularArc(value))
+    fn try_from(value: CircularArc2) -> crate::CurveResult<Self> {
+        Self::try_from(CurveGeometry2::CircularArc(value))
     }
 }
 
-impl From<QuadraticBezier2> for Curve2 {
+impl TryFrom<QuadraticBezier2> for Curve2 {
+    /// Storage for the original parameter chart or curve was refused.
+    type Error = CurveError;
     /// Keep the polynomial quadratic and its available support evidence.
-    fn from(value: QuadraticBezier2) -> Self {
-        Self::new(CurveGeometry2::QuadraticBezier(value))
+    fn try_from(value: QuadraticBezier2) -> crate::CurveResult<Self> {
+        Self::try_from(CurveGeometry2::QuadraticBezier(value))
     }
 }
 
-impl From<CubicBezier2> for Curve2 {
+impl TryFrom<CubicBezier2> for Curve2 {
+    /// Storage for the original parameter chart or curve was refused.
+    type Error = CurveError;
     /// Keep the cubic in its native polynomial basis.
-    fn from(value: CubicBezier2) -> Self {
-        Self::new(CurveGeometry2::CubicBezier(value))
+    fn try_from(value: CubicBezier2) -> crate::CurveResult<Self> {
+        Self::try_from(CurveGeometry2::CubicBezier(value))
     }
 }
 
-impl From<RationalQuadraticBezier2> for Curve2 {
+impl TryFrom<RationalQuadraticBezier2> for Curve2 {
+    /// Storage for the original parameter chart or curve was refused.
+    type Error = CurveError;
     /// Preserve the weighted quadratic and its conic representation.
-    fn from(value: RationalQuadraticBezier2) -> Self {
-        Self::new(CurveGeometry2::RationalQuadraticBezier(value))
+    fn try_from(value: RationalQuadraticBezier2) -> crate::CurveResult<Self> {
+        Self::try_from(CurveGeometry2::RationalQuadraticBezier(value))
     }
 }
 
-impl From<CurveGeometry2> for Curve2 {
-    /// Install the supplied native geometry with fresh calculation storage.
-    fn from(value: CurveGeometry2) -> Self {
-        Self::new(value)
+impl TryFrom<CurveGeometry2> for Curve2 {
+    /// Storage for the original parameter chart or curve was refused.
+    type Error = CurveError;
+    /// Retain the native span with its original parameter chart. Clones
+    /// share both owners. If either reservation fails, return
+    /// [`CurveError::StorageUnavailable`] without publishing a partial curve.
+    fn try_from(value: CurveGeometry2) -> crate::CurveResult<Self> {
+        let root = crate::storage::share(CurveParameterLineageRoot2::for_geometry(&value))?;
+        Self::from_geometry_with_lineage(value, CurveParameterLineage2::new(root))
     }
 }
 
-impl From<BezierSubcurve2> for Curve2 {
+impl TryFrom<BezierSubcurve2> for Curve2 {
+    /// Storage for the original parameter chart or curve was refused.
+    type Error = CurveError;
     /// Select the native geometry variant matching the supplied Bézier piece.
-    fn from(value: BezierSubcurve2) -> Self {
-        Self::new(CurveGeometry2::from_bezier(value))
+    fn try_from(value: BezierSubcurve2) -> crate::CurveResult<Self> {
+        Self::try_from(CurveGeometry2::from_bezier(value))
     }
 }
 
-impl From<RationalBezier2> for Curve2 {
+impl TryFrom<RationalBezier2> for Curve2 {
+    /// Storage for the original parameter chart or curve was refused.
+    type Error = CurveError;
     /// Keep a general rational span without reducing its degree.
-    fn from(value: RationalBezier2) -> Self {
-        Self::new(CurveGeometry2::RationalBezier(value))
+    fn try_from(value: RationalBezier2) -> crate::CurveResult<Self> {
+        Self::try_from(CurveGeometry2::RationalBezier(value))
     }
 }
 
-impl From<PolynomialSplineCurve2> for Curve2 {
+impl TryFrom<PolynomialSplineCurve2> for Curve2 {
+    /// Storage for the original parameter chart or curve was refused.
+    type Error = CurveError;
     /// Keep the polynomial spline intact for evaluation in its knot chart.
-    fn from(value: PolynomialSplineCurve2) -> Self {
-        Self::new(CurveGeometry2::PolynomialBSpline(value))
+    fn try_from(value: PolynomialSplineCurve2) -> crate::CurveResult<Self> {
+        Self::try_from(CurveGeometry2::PolynomialBSpline(value))
     }
 }
 
-impl From<NurbsCurve2> for Curve2 {
+impl TryFrom<NurbsCurve2> for Curve2 {
+    /// Storage for the original parameter chart or curve was refused.
+    type Error = CurveError;
     /// Preserve rational spline weights and the native knot domain.
-    fn from(value: NurbsCurve2) -> Self {
-        Self::new(CurveGeometry2::Nurbs(value))
+    fn try_from(value: NurbsCurve2) -> crate::CurveResult<Self> {
+        Self::try_from(CurveGeometry2::Nurbs(value))
     }
 }
 
@@ -6727,7 +6779,8 @@ mod tests {
             .map(|w| {
                 LineSeg2::try_new(w[0].clone(), w[1].clone())
                     .unwrap()
-                    .into()
+                    .try_into()
+                    .unwrap()
             })
             .collect();
         let transform = translation();
@@ -6781,10 +6834,14 @@ mod tests {
         let right = Real::one() + terminally_unresolved_zero();
         let path = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
             CurvePath2::try_new(vec![
-                LineSeg2::try_new(p(0, 0), p(1, 0)).unwrap().into(),
+                LineSeg2::try_new(p(0, 0), p(1, 0))
+                    .unwrap()
+                    .try_into()
+                    .unwrap(),
                 LineSeg2::try_new(Point2::new(right, Real::zero()), p(2, 1))
                     .unwrap()
-                    .into(),
+                    .try_into()
+                    .unwrap(),
             ])
             .unwrap()
         });
@@ -6833,7 +6890,7 @@ mod tests {
         use crate::{CurveOperation2::*, UncertaintyReason::BudgetExhausted};
         let line = LineSeg2::try_new(p(0, 0), p(4, 0)).unwrap();
         let rational = weighted_cubic();
-        let curve = Curve2::from(rational.clone());
+        let curve = Curve2::try_from(rational.clone()).unwrap();
         let span = &curve.native_bezier_fragments().unwrap()[0];
         for policy in [
             crate::PredicatePolicy::STRICT,
@@ -6904,12 +6961,13 @@ mod tests {
     fn curve_dispatch_after_work_denial() {
         use crate::test_support::point as p;
         use CurveOperation2::*;
-        let line = Curve2::from(LineSeg2::try_new(p(0, 0), p(2, 0)).unwrap());
+        let line = Curve2::try_from(LineSeg2::try_new(p(0, 0), p(2, 0)).unwrap()).unwrap();
         let path = CurvePath2::try_new(vec![line.clone()]).unwrap();
         let circle = CurvePath2::try_new(vec![
             CircularArc2::try_from_center(p(1, 0), p(1, 0), p(0, 0), false)
                 .unwrap()
-                .into(),
+                .try_into()
+                .unwrap(),
         ])
         .unwrap();
         let transform = translation();
@@ -6979,7 +7037,7 @@ mod tests {
         let start = Point2::new(terminally_unresolved_zero() - Real::one(), Real::zero());
         let chord = LineSeg2::try_new(start, p(1, 0)).unwrap();
         let path = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
-            CurvePath2::try_new(vec![arc.into(), chord.into()]).unwrap()
+            CurvePath2::try_new(vec![arc.try_into().unwrap(), chord.try_into().unwrap()]).unwrap()
         });
         assert_eq!(path.certainty(), CurveCertainty::Approximate512Consumed);
         let path = path.into_unverified();
@@ -7006,8 +7064,8 @@ mod tests {
         use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
         for refused_read in [3, 4] {
             let curves = vec![
-                Curve2::from(LineSeg2::try_new(p(0, 0), p(2, 0)).unwrap()),
-                Curve2::from(LineSeg2::try_new(p(2, 0), p(2, 3)).unwrap()),
+                Curve2::try_from(LineSeg2::try_new(p(0, 0), p(2, 0)).unwrap()).unwrap(),
+                Curve2::try_from(LineSeg2::try_new(p(2, 0), p(2, 3)).unwrap()).unwrap(),
             ];
             let path = CurvePath2::try_new(curves).unwrap();
             for curve in path.curves() {
@@ -7137,7 +7195,7 @@ mod tests {
             } else {
                 offset.clone()
             };
-            let curve = Curve2::from(line.clone());
+            let curve = Curve2::try_from(line.clone()).unwrap();
             let result = curve
                 .subcurve(start.clone().into(), end.clone().into())
                 .unwrap();
@@ -7584,7 +7642,7 @@ mod tests {
         let half = r!(1 / 2);
         let quarter = r!(1 / 4);
         let curve = QuadraticBezier2::new(p(4, 0), p(3, 4), p(2, 0));
-        let authored = Curve2::from(curve.clone());
+        let authored = Curve2::try_from(curve.clone()).unwrap();
         let line = LineSeg2::try_new(p(0, 0), p(4, 0)).unwrap();
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             let prepared = PreparedFilletCarrier2::new(
@@ -7817,8 +7875,8 @@ mod tests {
                     Point2::new(x.clone(), &y + Real::one()),
                     Point2::new(x, &y + Real::from(2)),
                 );
-                let first_curve = Curve2::from(first.clone());
-                let second_curve = Curve2::from(second.clone());
+                let first_curve = Curve2::try_from(first.clone()).unwrap();
+                let second_curve = Curve2::try_from(second.clone()).unwrap();
                 let previous = FilletOffsetCarrier2::Parallel {
                     source: FilletParallelSource2::Direct(ExactCornerBezier2::Direct(&first_curve)),
                     support: first.parallel_left(Real::one()).unwrap(),
@@ -7971,10 +8029,11 @@ mod tests {
     fn selected_spline_fillet_cuts_reenter_the_authored_parameter_domain() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             for curve in corner_splines_in_shifted_knot_domain(&policy) {
-                let line = Curve2::from(
+                let line = Curve2::try_from(
                     LineSeg2::try_new(Point2::from_values(-4, 0), Point2::from_values(0, 0))
                         .unwrap(),
-                );
+                )
+                .unwrap();
                 let solutions = solve_exact_fillet_corner(
                     exact_corner_carrier(&line, true, CurveOperation2::Fillet, &policy)
                         .unwrap()
@@ -8083,7 +8142,7 @@ mod tests {
             Point2::from_values(0, 2),
             Point2::from_values(0, 0),
         );
-        let source = Curve2::from(cubic.clone());
+        let source = Curve2::try_from(cubic.clone()).unwrap();
         let next_parameter = r!(1 / 4);
         let previous_parameter = r!(3 / 4);
         let next_point = cubic.point_at(next_parameter.clone());
@@ -8313,7 +8372,7 @@ mod tests {
     fn represented_rational_corner_extension_materializes_before_its_pole() {
         let half = r!(1 / 2);
         let quarter = r!(1 / 4);
-        let source = Curve2::from(
+        let source = Curve2::try_from(
             RationalBezier2::try_new(
                 vec![
                     Point2::from_values(0, 0),
@@ -8323,7 +8382,8 @@ mod tests {
                 vec![Real::one(), r!(1 / 2), quarter],
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
         let parameter = r!(3 / 2);
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             let extended = materialize_corner_cut(
@@ -8355,7 +8415,7 @@ mod tests {
     fn rational_chamfer_solver_retains_pre_pole_extension() {
         let half = r!(1 / 2);
         let quarter = r!(1 / 4);
-        let previous = Curve2::from(
+        let previous = Curve2::try_from(
             RationalBezier2::try_new(
                 vec![
                     Point2::from_values(0, 0),
@@ -8365,10 +8425,12 @@ mod tests {
                 vec![Real::one(), half, quarter],
             )
             .unwrap(),
-        );
-        let next = Curve2::from(
+        )
+        .unwrap();
+        let next = Curve2::try_from(
             LineSeg2::try_new(Point2::from_values(1, 1), Point2::from_values(1, 12)).unwrap(),
-        );
+        )
+        .unwrap();
         let setback = Real::from(68_i8).sqrt().unwrap();
         let expected_parameter = r!(3 / 2);
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -8418,7 +8480,7 @@ mod tests {
             Point2::from_values(1, 0),
             Point2::from_values(2, 1),
         );
-        let authored = Curve2::from(source.clone());
+        let authored = Curve2::try_from(source.clone()).unwrap();
         let support = source.parallel_left(Real::from(2_i8)).unwrap();
         let center_parameter = BezierParameter2::Exact(
             (Real::one() / Real::from(2_i8)).expect("one half is represented"),
@@ -8496,7 +8558,7 @@ mod tests {
             let target = RationalBezier2::try_new(control_points, vec![Real::one(); 16])
                 .expect("the degree-15 selected-contact carrier is rational");
             let parallel = target.parallel_left(Real::zero()).unwrap();
-            let authored = Curve2::from(target);
+            let authored = Curve2::try_from(target).unwrap();
             let analytic = FilletOffsetCarrier2::Parallel {
                 source: FilletParallelSource2::Direct(ExactCornerBezier2::Direct(&authored)),
                 support: parallel.clone(),
@@ -8808,11 +8870,12 @@ mod tests {
             Point2::from_values(2, 1),
             Point2::from_values(2, 2),
         );
-        let first_curve = Curve2::from(first.clone());
-        let second_curve = Curve2::from(second.clone());
-        let reversed_first_curve = Curve2::from(first.reversed_with_retained_provenance().unwrap());
+        let first_curve = Curve2::try_from(first.clone()).unwrap();
+        let second_curve = Curve2::try_from(second.clone()).unwrap();
+        let reversed_first_curve =
+            Curve2::try_from(first.reversed_with_retained_provenance().unwrap()).unwrap();
         let reversed_second_curve =
-            Curve2::from(second.reversed_with_retained_provenance().unwrap());
+            Curve2::try_from(second.reversed_with_retained_provenance().unwrap()).unwrap();
         let retained = crate::BezierParallelFragment2::from_certified_range(
             first.parallel_left(Real::zero()).unwrap(),
             BezierParameterRange2::new_validated(
@@ -8905,8 +8968,9 @@ mod tests {
                 Real::zero(),
             ),
         );
-        let direct = Curve2::from(source.clone());
-        let reversed_direct = Curve2::from(source.reversed_with_retained_provenance().unwrap());
+        let direct = Curve2::try_from(source.clone()).unwrap();
+        let reversed_direct =
+            Curve2::try_from(source.reversed_with_retained_provenance().unwrap()).unwrap();
         let retained = crate::BezierParallelFragment2::from_certified_range(
             source.parallel_left(Real::zero()).unwrap(),
             BezierParameterRange2::new_validated(
@@ -9011,20 +9075,22 @@ mod tests {
         );
         let line = LineSeg2::try_new(start.clone(), end.clone()).unwrap();
         let reversed_line = line.reversed();
-        let direct = Curve2::from(QuadraticBezier2::new(
+        let direct = Curve2::try_from(QuadraticBezier2::new(
             start,
             Point2::new(
                 (-Real::from(3_i8) / Real::from(2_i8)).unwrap(),
                 Real::zero(),
             ),
             end,
-        ));
-        let reversed_direct = Curve2::from(match direct.geometry() {
+        ))
+        .unwrap();
+        let reversed_direct = Curve2::try_from(match direct.geometry() {
             Some(CurveGeometry2::QuadraticBezier(source)) => {
                 source.reversed_with_retained_provenance().unwrap()
             }
             _ => unreachable!(),
-        });
+        })
+        .unwrap();
         let radius = r!(1 / 4);
 
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -9371,10 +9437,14 @@ mod tests {
         let lower_right_right_form = Point2::new(right_x.clone(), Real::zero());
         let upper_right = Point2::new(right_x, Real::from(2_i8));
         let curves = vec![
-            Curve2::from(LineSeg2::try_new(lower_left.clone(), lower_right_left_form).unwrap()),
-            Curve2::from(LineSeg2::try_new(lower_right_right_form, upper_right.clone()).unwrap()),
-            Curve2::from(LineSeg2::try_new(upper_right, upper_left.clone()).unwrap()),
-            Curve2::from(LineSeg2::try_new(upper_left, lower_left).unwrap()),
+            Curve2::try_from(LineSeg2::try_new(lower_left.clone(), lower_right_left_form).unwrap())
+                .unwrap(),
+            Curve2::try_from(
+                LineSeg2::try_new(lower_right_right_form, upper_right.clone()).unwrap(),
+            )
+            .unwrap(),
+            Curve2::try_from(LineSeg2::try_new(upper_right, upper_left.clone()).unwrap()).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(upper_left, lower_left).unwrap()).unwrap(),
         ];
         let constructed = resolve_certified_operation(&CurveContext::APPROXIMATE_512, |attempt| {
             CurvePath2::try_new_raw(curves, attempt)

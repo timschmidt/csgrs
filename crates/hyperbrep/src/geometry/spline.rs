@@ -99,7 +99,7 @@ impl RationalNet<'_> {
     pub(super) fn image(&self, points: Vec<CurvePoint2>) -> GeometryResult<Curve2> {
         let weights = copy_slice(self.weights)?;
         Ok(match self.spline {
-            None => Curve2::from(RationalBezier2::try_new(points, weights)?),
+            None => Curve2::try_from(RationalBezier2::try_new(points, weights)?)?,
             Some((degree, knots)) => {
                 Curve2::try_nurbs(degree, points, weights, copy_slice(knots)?)?
             }

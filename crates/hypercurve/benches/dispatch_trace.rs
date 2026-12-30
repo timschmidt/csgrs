@@ -121,8 +121,8 @@ fn main() {
     });
 
     let open_path = CurvePath2::try_new(vec![
-        Curve2::from(LineSeg2::try_new(p(0, 0), p(4, 0)).expect("line is valid")),
-        Curve2::from(LineSeg2::try_new(p(4, 0), p(4, 3)).expect("line is valid")),
+        Curve2::try_from(LineSeg2::try_new(p(0, 0), p(4, 0)).expect("line is valid")).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(p(4, 0), p(4, 3)).expect("line is valid")).unwrap(),
     ])
     .expect("path is connected");
     trace("curve_region_path_stroke", || {

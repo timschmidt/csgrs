@@ -375,7 +375,7 @@ fn polygon(kind: &str, n: usize, rng: &mut Rng) -> (Vec<Point2>, Vec<usize>) {
 /// Build an exact polynomial span. The cusp cubic has zero velocity at parameter 1/2.
 fn curve(kind: &str) -> Curve2 {
     let q = |x: i64, y: i64| CurvePoint2::from_values(x, y);
-    Curve2::new(match kind {
+    Curve2::try_from(match kind {
         "quadratic" => {
             CurveGeometry2::QuadraticBezier(QuadraticBezier2::new(q(0, 0), q(50, 100), q(100, 0)))
         }
@@ -398,13 +398,15 @@ fn curve(kind: &str) -> Curve2 {
             q(100, 0),
         )),
     })
+    .unwrap()
 }
 
 /// Join distinct exact endpoints in traversal order.
 fn line(start: CurvePoint2, end: CurvePoint2) -> Curve2 {
-    Curve2::new(CurveGeometry2::Line(
+    Curve2::try_from(CurveGeometry2::Line(
         LineSeg2::try_new(start, end).expect("nondegenerate segment"),
     ))
+    .unwrap()
 }
 
 /// A connected path of `n` pieces along x.
@@ -414,12 +416,13 @@ fn path(kind: &str, n: usize) -> CurvePath2 {
         .map(|i| {
             let x = 10 * i;
             let cubic = || {
-                Curve2::new(CurveGeometry2::CubicBezier(CubicBezier2::new(
+                Curve2::try_from(CurveGeometry2::CubicBezier(CubicBezier2::new(
                     q(x, 0),
                     q(x + 3, 6),
                     q(x + 7, -6),
                     q(x + 10, 0),
                 )))
+                .unwrap()
             };
             match kind {
                 "lines" => line(q(x, 0), q(x + 10, 0)),
@@ -439,12 +442,13 @@ fn region(holes: usize) -> CurveRegion2 {
     let q = |x: i64, y: i64| CurvePoint2::from_values(x, y);
     let outer = CurvePath2::try_new(vec![
         line(q(0, 0), q(s, 0)),
-        Curve2::new(CurveGeometry2::CubicBezier(CubicBezier2::new(
+        Curve2::try_from(CurveGeometry2::CubicBezier(CubicBezier2::new(
             q(s, 0),
             q(s + 2, g),
             q(s + 2, 2 * g),
             q(s, s),
-        ))),
+        )))
+        .unwrap(),
         line(q(s, s), q(0, s)),
         line(q(0, s), q(0, 0)),
     ])

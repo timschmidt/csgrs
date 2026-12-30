@@ -61,7 +61,7 @@ fn rectangle_path(
                     points[index].clone(),
                     points[(index + 1) % points.len()].clone(),
                 )
-                .map(Curve2::from)
+                .map(|span| Curve2::try_from(span).unwrap())
             })
             .collect::<CurveResult<Vec<_>>>()?,
     )?)
@@ -358,8 +358,8 @@ fn benchmark_booleans(
     );
 
     let curved = CurvePath2::try_new(vec![
-        Curve2::from(QuadraticBezier2::new(pt!(-2, 4), pt!(0, -4), pt!(2, 4))),
-        Curve2::from(LineSeg2::try_new(pt!(2, 4), pt!(-2, 4))?),
+        Curve2::try_from(QuadraticBezier2::new(pt!(-2, 4), pt!(0, -4), pt!(2, 4))).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(pt!(2, 4), pt!(-2, 4))?).unwrap(),
     ])?;
     let cutter = rectangle_path(-3, 2, 3, 5)?;
     let curved_region = material_region(&curved, policy)?;
@@ -429,16 +429,18 @@ fn benchmark_interior(
 /// through (1/2,3/8) meets the parabola at the positive root of 3/8.
 fn benchmark_ray(policy: &PredicatePolicy) -> ExactCurveResult<()> {
     let algebraic_ray_path = CurvePath2::try_new(vec![
-        Curve2::from(QuadraticBezier2::new(
+        Curve2::try_from(QuadraticBezier2::new(
             pt!(0, 0),
             Point2::new(r!(1 / 2), r!(0)),
             pt!(1, 1),
-        )),
-        Curve2::from(QuadraticBezier2::new(
+        ))
+        .unwrap(),
+        Curve2::try_from(QuadraticBezier2::new(
             pt!(1, 1),
             Point2::new(r!(1 / 2), r!(1 / 2)),
             pt!(0, 0),
-        )),
+        ))
+        .unwrap(),
     ])?;
     let algebraic_ray_region = even_odd_region(&[algebraic_ray_path], policy)?;
     let algebraic_ray_query = CurvePoint2::from(Point2::new(r!(1 / 2), r!(3 / 8)));
@@ -460,7 +462,10 @@ fn benchmark_lens(policy: &PredicatePolicy) -> Result<(), Box<dyn Error>> {
     let upper = QuadraticBezier2::new(pt!(0, 0), pt!(2, 4), pt!(4, 0));
     let lower = QuadraticBezier2::new(pt!(4, 0), pt!(2, -4), pt!(0, 0));
     let lens_path = halved_loop(
-        [Curve2::from(upper.clone()), lower.clone().into()],
+        [
+            Curve2::try_from(upper.clone()).unwrap(),
+            lower.clone().try_into().unwrap(),
+        ],
         &half,
         policy,
     )?;
@@ -528,10 +533,12 @@ fn benchmark_lens(policy: &PredicatePolicy) -> Result<(), Box<dyn Error>> {
 
     let algebraic_cut = lens_cut(policy)?;
     let (head, tail) = under(policy, || {
-        Curve2::from(upper.clone()).split_at(algebraic_cut.into())
+        Curve2::try_from(upper.clone())
+            .unwrap()
+            .split_at(algebraic_cut.into())
     })?
     .into_certified();
-    let algebraic_path = CurvePath2::try_new(vec![head, tail, lower.into()])?;
+    let algebraic_path = CurvePath2::try_new(vec![head, tail, lower.try_into().unwrap()])?;
     let algebraic_region = even_odd_region(&[algebraic_path], policy)?;
     assert!(algebraic_region.has_algebraic_fragments());
     benchmark_interior(
@@ -637,7 +644,14 @@ fn benchmark_conic(policy: &PredicatePolicy) -> Result<(), Box<dyn Error>> {
         pt!(0, 0),
         r!(1 / 2),
     )?;
-    let conic_path = halved_loop([conic_upper.into(), conic_lower.into()], &half, policy)?;
+    let conic_path = halved_loop(
+        [
+            conic_upper.try_into().unwrap(),
+            conic_lower.try_into().unwrap(),
+        ],
+        &half,
+        policy,
+    )?;
     let mut last_area = None;
     let started = Instant::now();
     let mut conic_checksum = 0_usize;

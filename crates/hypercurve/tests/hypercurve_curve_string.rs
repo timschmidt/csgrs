@@ -950,8 +950,13 @@ fn curve_string_trim_between_curve_intersections_evidence_overlap_blocker() {
 /// Clip a line to two disjoint rectangles and check the two retained intervals independently.
 #[test]
 fn curve_path_trim_inside_region_splits_disconnected_inside_windows() {
-    let curve =
-        CurvePath2::try_new(vec![LineSeg2::try_new(p(-2, 1), p(8, 1)).unwrap().into()]).unwrap();
+    let curve = CurvePath2::try_new(vec![
+        LineSeg2::try_new(p(-2, 1), p(8, 1))
+            .unwrap()
+            .try_into()
+            .unwrap(),
+    ])
+    .unwrap();
     let region = crate::support::under(&policy(), || {
         CurveRegion2::try_from_native_material_contours(vec![
             rectangle(0, 0, 2, 2),
@@ -981,8 +986,13 @@ fn curve_path_trim_inside_region_respects_holes() {
     })
     .unwrap()
     .into_value();
-    let curve =
-        CurvePath2::try_new(vec![LineSeg2::try_new(p(1, 2), p(9, 2)).unwrap().into()]).unwrap();
+    let curve = CurvePath2::try_new(vec![
+        LineSeg2::try_new(p(1, 2), p(9, 2))
+            .unwrap()
+            .try_into()
+            .unwrap(),
+    ])
+    .unwrap();
 
     let trimmed = crate::support::under(&policy(), || curve.trim_inside_region(&region))
         .unwrap()
@@ -996,8 +1006,13 @@ fn curve_path_trim_inside_region_respects_holes() {
 #[test]
 fn curve_path_trim_inside_region_retains_boundary_overlap() {
     let region = rectangle_region(0, 0, 4, 4);
-    let curve =
-        CurvePath2::try_new(vec![LineSeg2::try_new(p(0, 0), p(4, 0)).unwrap().into()]).unwrap();
+    let curve = CurvePath2::try_new(vec![
+        LineSeg2::try_new(p(0, 0), p(4, 0))
+            .unwrap()
+            .try_into()
+            .unwrap(),
+    ])
+    .unwrap();
 
     let trimmed = crate::support::under(&policy(), || curve.trim_inside_region(&region))
         .unwrap()

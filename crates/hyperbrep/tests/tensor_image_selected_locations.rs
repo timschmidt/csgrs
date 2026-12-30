@@ -228,10 +228,13 @@ fn paraboloid_face() -> (Model, Surface) {
             )
         };
         let pcurve = builder
-            .pcurve(Pcurve::new(Curve2::from(
-                LineSeg2::try_new(Uv::from_values(from.0, from.1), Uv::from_values(to.0, to.1))
-                    .unwrap(),
-            )))
+            .pcurve(Pcurve::new(
+                Curve2::try_from(
+                    LineSeg2::try_new(Uv::from_values(from.0, from.1), Uv::from_values(to.0, to.1))
+                        .unwrap(),
+                )
+                .unwrap(),
+            ))
             .unwrap();
         uses.push(builder.edge_use(&edge, direction, &pcurve, map).unwrap());
     }
@@ -361,7 +364,8 @@ fn tensor_inverse_splits_both_face_uses_replays_fresh_and_splits_again() {
 fn native_tensor_sources_keep_all_visits_spline_charts_and_third_coordinate_checks() {
     let a = alpha();
     let source =
-        Curve2::from(LineSeg2::try_new(Uv::from_values(0, 0), Uv::from_values(1, 0)).unwrap());
+        Curve2::try_from(LineSeg2::try_new(Uv::from_values(0, 0), Uv::from_values(1, 0)).unwrap())
+            .unwrap();
     let patch = Surface::rational_bezier(
         (0..2)
             .map(|v| {
@@ -437,7 +441,7 @@ fn native_tensor_sources_keep_all_visits_spline_charts_and_third_coordinate_chec
     .unwrap()
     .point_at(&a)
     .unwrap();
-    let spline = Curve2::from(
+    let spline = Curve2::try_from(
         NurbsCurve2::try_new(
             1,
             vec![
@@ -449,7 +453,8 @@ fn native_tensor_sources_keep_all_visits_spline_charts_and_third_coordinate_chec
             vec![(-2).into(), (-2).into(), 1.into(), 4.into(), 4.into()],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     for source in [source, spline] {
         let curve = Curve3::tensor_image(patch.clone(), source).unwrap();
         let found = params(&curve, &query);
@@ -470,9 +475,10 @@ fn native_tensor_sources_keep_all_visits_spline_charts_and_third_coordinate_chec
 #[test]
 fn constant_projection_does_not_hide_axial_preimages_or_whole_collapse() {
     let a = alpha();
-    let source = Curve2::from(
+    let source = Curve2::try_from(
         LineSeg2::try_new(Uv::new(0.into(), q(1, 2)), Uv::new(1.into(), q(1, 2))).unwrap(),
-    );
+    )
+    .unwrap();
     let patch = Surface::rational_bezier(
         (0..2)
             .map(|v| {
@@ -572,7 +578,7 @@ fn mixed_projection_components_recover_all_finite_spatial_visits() {
         vec![vec![Real::one(); 3]; 3],
     )
     .unwrap();
-    let source = Curve2::from(
+    let source = Curve2::try_from(
         NurbsCurve2::try_new(
             1,
             vec![
@@ -598,7 +604,8 @@ fn mixed_projection_components_recover_all_finite_spatial_visits() {
             ],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let curve = Curve3::tensor_image(patch, source).unwrap();
     let query = selector().point_at(&alpha()).unwrap();
     assert!(query.try_coordinates().is_none());

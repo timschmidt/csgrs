@@ -100,7 +100,7 @@ fuzz_target!(|data: &[u8]| {
     };
 
     let selected = CurveParameter2::from(BezierParameter2::Algebraic(parameter));
-    let general = Curve2::from(curve.clone());
+    let general = Curve2::try_from(curve.clone()).unwrap();
     let point = support::under(&policy, || general.point_at(&selected))
         .expect("a finite polynomial point at a selected parameter must complete");
     let tangent = support::under(&policy, || general.derivative_at(&selected))
@@ -142,7 +142,7 @@ fuzz_target!(|data: &[u8]| {
     }
 
     if let Some(conic) = conic {
-        let general = Curve2::from(conic.clone());
+        let general = Curve2::try_from(conic.clone()).unwrap();
         let rational_point = support::under(&policy, || general.point_at(&selected));
         if mode == 2 {
             // Weights (1, -1, 1) exclude t = 1/2 from the authored domain,

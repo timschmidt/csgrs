@@ -44,8 +44,8 @@ use support::*;
 /// Nonzero-fill admission is required; failures panic.
 fn parabola_region() -> CurveRegion2 {
     let boundary = CurvePath2::try_new(vec![
-        Curve2::from(QuadraticBezier2::new(p(-2, 4), p(0, -4), p(2, 4))),
-        Curve2::from(LineSeg2::try_new(p(2, 4), p(-2, 4)).expect("segment")),
+        Curve2::try_from(QuadraticBezier2::new(p(-2, 4), p(0, -4), p(2, 4))).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(p(2, 4), p(-2, 4)).expect("segment")).unwrap(),
     ])
     .expect("closed boundary");
     CurveRegion2::try_from_boundary_paths(&[boundary], FillRule::NonZero).expect("region")

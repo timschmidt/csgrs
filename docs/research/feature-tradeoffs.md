@@ -14,6 +14,38 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Native curve owners and similarity maps (29 December 2026)
+
+**Keep for explicit failure.** Relative to `7827a3a67`, native
+chart and curve refusal now reach the caller. The composed image
+map uses the same fallible shared storage without a weak count.
+On x86-64 its allocation fell from 360 to 352 bytes. After warmup,
+wrapping the line (0,0)–(4,2), reversing, evaluating at 1/2,
+splitting, reflecting one piece and checking the endpoints and
+second reversal took 28 requests on both revisions. Requested
+bytes fell from 5,632 to 5,624 and peak live growth from 5,112
+to 5,104. Both retained zero additional bytes after drop.
+The first strict sample also saved eight requested and peak bytes.
+
+Four alternating paired timing series used 40 pairs of 20 line
+chains or 120 pairs of six successive profile cuts per column.
+Values are median paired elapsed time changes. Concurrent builds
+affected absolute times, especially the fourth cut series.
+
+| Completed workload | A | B | C | D |
+| --- | ---: | ---: | ---: | ---: |
+| Line chain, strict | +5.72% | +7.27% | +6.69% | +6.39% |
+| Line chain, approximate policy | +5.62% | +5.83% | +5.58% | +5.47% |
+| Six cuts | +0.94% | +1.26% | +1.06% | +0.92% |
+
+All six cuts remained certified with 15,431 requests and
+3,254,219 bytes per chain. The development executable text
+grew by 468 bytes for the line chain and 1,256 for the cuts.
+Shipped sizes were not measured. Revisit native wrapping and
+image map traffic together at the next phase close. Preserve
+typed refusal, chart identity and replay on any faster path.
+See the [audit and evidence](rustdoc-audit.part-6.md#native-curve-owners-and-similarity-maps-29-december-2026).
+
 ### Analytic parallel owners (29 December 2026)
 
 Keep [fallible parallel construction](rustdoc-audit.md#analytic-parallel-owners-29-december-2026).

@@ -285,10 +285,12 @@ fn circular_offset_run_storage() {
     let circle = CurvePath2::try_new(vec![
         CircularArc2::try_from_center(p(2, 0), p(-2, 0), p(0, 0), false)
             .unwrap()
-            .into(),
+            .try_into()
+            .unwrap(),
         CircularArc2::try_from_center(p(-2, 0), p(2, 0), p(0, 0), false)
             .unwrap()
-            .into(),
+            .try_into()
+            .unwrap(),
     ])
     .unwrap();
     let disk = CurveRegion2::try_from_boundary_paths(&[circle], FillRule::NonZero).unwrap();

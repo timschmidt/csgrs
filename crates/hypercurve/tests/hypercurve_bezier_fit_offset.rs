@@ -1878,8 +1878,8 @@ fn levien_parallel_tangents_retain_exact_hermite_controls() {
 #[test]
 fn certified_curve_path_parallel_preserves_smooth_exact_connections() {
     let path = CurvePath2::try_new(vec![
-        Curve2::from(QuadraticBezier2::new(p(1, 0), p(1, 1), p(0, 1))),
-        Curve2::from(QuadraticBezier2::new(p(0, 1), p(-1, 1), p(-1, 0))),
+        Curve2::try_from(QuadraticBezier2::new(p(1, 0), p(1, 1), p(0, 1))).unwrap(),
+        Curve2::try_from(QuadraticBezier2::new(p(0, 1), p(-1, 1), p(-1, 0))).unwrap(),
     ])
     .unwrap();
     let options = crate::support::under_value(&policy(), || {
@@ -1907,7 +1907,7 @@ fn certified_curve_path_parallel_preserves_smooth_exact_connections() {
 fn certified_curve_path_promotes_rational_ph_span_without_chords() {
     let source =
         RationalQuadraticBezier2::try_new(p(1, 0), p(1, 1), p(0, 1), r(1), r(1), r(2)).unwrap();
-    let path = CurvePath2::try_new(vec![Curve2::from(source)]).unwrap();
+    let path = CurvePath2::try_new(vec![Curve2::try_from(source).unwrap()]).unwrap();
     let options = crate::support::under_value(&policy(), || {
         BezierParallelVerificationOptions::try_new(q(1, 20), 12)
     })
@@ -1934,8 +1934,8 @@ fn certified_curve_path_promotes_rational_ph_span_without_chords() {
 #[test]
 fn certified_curve_path_parallel_leaves_corner_join_to_higher_layer() {
     let path = CurvePath2::try_new(vec![
-        Curve2::from(QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 0))),
-        Curve2::from(QuadraticBezier2::new(p(2, 0), p(2, 1), p(2, 2))),
+        Curve2::try_from(QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 0))).unwrap(),
+        Curve2::try_from(QuadraticBezier2::new(p(2, 0), p(2, 1), p(2, 2))).unwrap(),
     ])
     .unwrap();
     let options = crate::support::under_value(&policy(), || {
@@ -1967,10 +1967,14 @@ fn stationary_ph_boundary_path() -> CurvePath2 {
     )
     .unwrap();
     CurvePath2::try_new(vec![
-        Curve2::from(source.clone()),
-        Curve2::from(LineSeg2::try_new(source.end().clone(), Point2::new(r(-1), q(1, 2))).unwrap()),
-        Curve2::from(LineSeg2::try_new(Point2::new(r(-1), q(1, 2)), p(-1, 0)).unwrap()),
-        Curve2::from(LineSeg2::try_new(p(-1, 0), p(0, 0)).unwrap()),
+        Curve2::try_from(source.clone()).unwrap(),
+        Curve2::try_from(
+            LineSeg2::try_new(source.end().clone(), Point2::new(r(-1), q(1, 2))).unwrap(),
+        )
+        .unwrap(),
+        Curve2::try_from(LineSeg2::try_new(Point2::new(r(-1), q(1, 2)), p(-1, 0)).unwrap())
+            .unwrap(),
+        Curve2::try_from(LineSeg2::try_new(p(-1, 0), p(0, 0)).unwrap()).unwrap(),
     ])
     .unwrap()
 }
@@ -2170,10 +2174,10 @@ fn stationary_ph_inward_offsets_preserve_sets_through_boundary_paths() {
 #[test]
 fn curve_region_exact_offset_retains_analytic_parallel_arrangement() {
     let path = CurvePath2::try_new(vec![
-        Curve2::from(QuadraticBezier2::new(p(1, 0), p(1, 1), p(0, 1))),
-        Curve2::from(QuadraticBezier2::new(p(0, 1), p(-1, 1), p(-1, 0))),
-        Curve2::from(QuadraticBezier2::new(p(-1, 0), p(-1, -1), p(0, -1))),
-        Curve2::from(QuadraticBezier2::new(p(0, -1), p(1, -1), p(1, 0))),
+        Curve2::try_from(QuadraticBezier2::new(p(1, 0), p(1, 1), p(0, 1))).unwrap(),
+        Curve2::try_from(QuadraticBezier2::new(p(0, 1), p(-1, 1), p(-1, 0))).unwrap(),
+        Curve2::try_from(QuadraticBezier2::new(p(-1, 0), p(-1, -1), p(0, -1))).unwrap(),
+        Curve2::try_from(QuadraticBezier2::new(p(0, -1), p(1, -1), p(1, 0))).unwrap(),
     ])
     .unwrap();
     let region = crate::support::under(&policy(), || {
@@ -2198,10 +2202,10 @@ fn curve_region_exact_offset_retains_analytic_parallel_arrangement() {
 #[test]
 fn curve_region_authored_corner_stays_on_exact_offset_path() {
     let path = CurvePath2::try_new(vec![
-        Curve2::from(QuadraticBezier2::new(p(0, 0), p(1, -1), p(2, 0))),
-        Curve2::from(QuadraticBezier2::new(p(2, 0), p(2, 1), p(2, 2))),
-        Curve2::from(QuadraticBezier2::new(p(2, 2), p(1, 3), p(0, 2))),
-        Curve2::from(QuadraticBezier2::new(p(0, 2), p(-1, 1), p(0, 0))),
+        Curve2::try_from(QuadraticBezier2::new(p(0, 0), p(1, -1), p(2, 0))).unwrap(),
+        Curve2::try_from(QuadraticBezier2::new(p(2, 0), p(2, 1), p(2, 2))).unwrap(),
+        Curve2::try_from(QuadraticBezier2::new(p(2, 2), p(1, 3), p(0, 2))).unwrap(),
+        Curve2::try_from(QuadraticBezier2::new(p(0, 2), p(-1, 1), p(0, 0))).unwrap(),
     ])
     .unwrap();
     let region = crate::support::under(&policy(), || {

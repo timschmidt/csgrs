@@ -464,7 +464,8 @@ mod tests {
             .map(|i| {
                 LineSeg2::try_new(corners[i].clone(), corners[(i + 1) % 4].clone())
                     .unwrap()
-                    .into()
+                    .try_into()
+                    .unwrap()
             })
             .collect();
         CurvePath2::try_new(curves).unwrap()
@@ -474,13 +475,14 @@ mod tests {
     /// Even a tiny gap or overlap prevents a complete boundary witness.
     #[test]
     fn section_tiling_requires_exact_adjacency() {
-        let line = Curve2::from(
+        let line = Curve2::try_from(
             LineSeg2::try_new(
                 CurvePoint2::from_values(0, 0),
                 CurvePoint2::from_values(1, 0),
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
         let range = |a: Real, b: Real| {
             hypercurve::CurveParameterRange2::try_new(a.into(), b.into()).unwrap()
         };
@@ -504,8 +506,13 @@ mod tests {
     fn profile_location_preserves_a_denied_root_refinement() {
         let p = CurvePoint2::from_values;
         let cap = CurvePath2::try_new(vec![
-            QuadraticBezier2::new(p(0, 0), p(2, 4), p(4, 0)).into(),
-            LineSeg2::try_new(p(4, 0), p(0, 0)).unwrap().into(),
+            QuadraticBezier2::new(p(0, 0), p(2, 4), p(4, 0))
+                .try_into()
+                .unwrap(),
+            LineSeg2::try_new(p(4, 0), p(0, 0))
+                .unwrap()
+                .try_into()
+                .unwrap(),
         ])
         .unwrap();
         let point = p(2, 1).into();
@@ -537,7 +544,8 @@ mod tests {
                 CurvePoint2::from_values(3, 1),
             )
             .unwrap()
-            .into(),
+            .try_into()
+            .unwrap(),
         ])
         .unwrap();
         let point = CurvePoint2::new(2.into(), (Real::one() / Real::from(2)).unwrap()).into();

@@ -280,14 +280,16 @@ fn generated_quadratic_report_retains_native_curve_authority() {
         Curve2, CurvePath2, CurveRegionLoopRole, FillRule, LineSeg2, Point2, QuadraticBezier2,
     };
     let path = CurvePath2::try_new(vec![
-        Curve2::from(QuadraticBezier2::new(
+        Curve2::try_from(QuadraticBezier2::new(
             Point2::from_values(0, 0),
             Point2::from_values(1, 2),
             Point2::from_values(2, 0),
-        )),
-        Curve2::from(
+        ))
+        .unwrap(),
+        Curve2::try_from(
             LineSeg2::try_new(Point2::from_values(2, 0), Point2::from_values(0, 0)).unwrap(),
-        ),
+        )
+        .unwrap(),
     ])
     .unwrap();
     let native = hypercurve::CurveRegion2::try_from_boundary_paths_with_loop_semantics(

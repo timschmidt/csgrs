@@ -36,13 +36,16 @@ fn circle_image(
         )
         .unwrap();
     let pcurve = builder
-        .pcurve(Pcurve::new(Curve2::from(
-            LineSeg2::try_new(
-                CurvePoint2::new(Real::zero(), height.clone()),
-                CurvePoint2::new(Real::tau(), height.clone()),
+        .pcurve(Pcurve::new(
+            Curve2::try_from(
+                LineSeg2::try_new(
+                    CurvePoint2::new(Real::zero(), height.clone()),
+                    CurvePoint2::new(Real::tau(), height.clone()),
+                )
+                .unwrap(),
             )
             .unwrap(),
-        )))
+        ))
         .unwrap();
     let edge_use = builder
         .edge_use(
@@ -158,7 +161,9 @@ fn diagonal_line_on_an_affine_extrusion_preserves_endpoint_agreement() {
         CurvePoint2::from_values(1, 2),
     )
     .unwrap();
-    let uv = builder.pcurve(Pcurve::new(line.into())).unwrap();
+    let uv = builder
+        .pcurve(Pcurve::new(line.try_into().unwrap()))
+        .unwrap();
     let straight = Curve3::line(a.clone(), b.clone()).unwrap();
     let bent = Curve3::rational_bezier(
         vec![a, Point3::new(0.into(), 1.into(), 0.into()), b],

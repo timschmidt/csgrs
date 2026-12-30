@@ -449,7 +449,8 @@ fn mixed_common_components_keep_other_crossings_and_endpoint_contacts() {
             Point2::from_values(ends[2], ends[3]),
         )
         .unwrap()
-        .into()
+        .try_into()
+        .unwrap()
     };
     let a_lines = [[-2, -2, 0, 0], [-2, 2, 0, 0], [0, 0, 2, -2], [0, 0, 2, 2]].map(authored);
     let b_lines = [[-2, -2, 1, 1], [1, -2, 1, 1], [1, 1, 1, 2], [1, 1, 2, 2]].map(authored);

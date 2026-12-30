@@ -13,13 +13,14 @@ fn path(points: &[(i32, i32)]) -> CurvePath2 {
             .map(|i| {
                 let a = points[i];
                 let b = points[(i + 1) % points.len()];
-                Curve2::from(
+                Curve2::try_from(
                     LineSeg2::try_new(
                         CurvePoint2::new(a.0.into(), a.1.into()),
                         CurvePoint2::new(b.0.into(), b.1.into()),
                     )
                     .unwrap(),
                 )
+                .unwrap()
             })
             .collect(),
     )
@@ -56,7 +57,7 @@ fn circle_path(radius: i32, clockwise: bool) -> CurvePath2 {
             .map(|index| {
                 let (x, y) = points[index];
                 let (nx, ny) = points[(index + 1) % 4];
-                Curve2::from(
+                Curve2::try_from(
                     CircularArc2::try_from_center(
                         CurvePoint2::new(x.into(), y.into()),
                         CurvePoint2::new(nx.into(), ny.into()),
@@ -65,6 +66,7 @@ fn circle_path(radius: i32, clockwise: bool) -> CurvePath2 {
                     )
                     .unwrap(),
                 )
+                .unwrap()
             })
             .collect(),
     )
@@ -286,7 +288,7 @@ fn partial_circles_and_near_circles_do_not_become_boundary_proofs() {
         );
     }
     let semi = CurvePath2::try_new(vec![
-        Curve2::from(
+        Curve2::try_from(
             CircularArc2::try_from_center(
                 CurvePoint2::new(5.into(), 0.into()),
                 CurvePoint2::new((-5).into(), 0.into()),
@@ -294,14 +296,16 @@ fn partial_circles_and_near_circles_do_not_become_boundary_proofs() {
                 false,
             )
             .unwrap(),
-        ),
-        Curve2::from(
+        )
+        .unwrap(),
+        Curve2::try_from(
             LineSeg2::try_new(
                 CurvePoint2::new((-5).into(), 0.into()),
                 CurvePoint2::new(5.into(), 0.into()),
             )
             .unwrap(),
-        ),
+        )
+        .unwrap(),
     ])
     .unwrap();
     let (model, face) =
@@ -424,13 +428,14 @@ fn partial_coverage_and_near_offsets_do_not_become_boundary_proofs() {
 fn boundary_endpoint_agreement_does_not_certify_a_forged_spatial_image() {
     let (model, face) = fixture();
     let original = model.to_json().unwrap();
-    let pcurve = Curve2::from(
+    let pcurve = Curve2::try_from(
         LineSeg2::try_new(
             CurvePoint2::new(0.into(), 0.into()),
             CurvePoint2::new(8.into(), 0.into()),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let forged = SurfaceIntersectionCurve::from_exact_pcurves(
         Curve3::rational_bezier(
             vec![p(0, 0, 0), p(4, 0, 1), p(8, 0, 0)],
@@ -961,12 +966,13 @@ fn bridge_sheet() -> (ArenaModel, FaceId, [SurfaceIntersectionCurve; 3]) {
     let a = CurvePoint2::from_values(1, 6);
     let b = CurvePoint2::from_values(3, 6);
     let cap = CurvePath2::try_new(vec![
-        Curve2::from(hypercurve::QuadraticBezier2::new(
+        Curve2::try_from(hypercurve::QuadraticBezier2::new(
             a.clone(),
             CurvePoint2::from_values(2, 8),
             b.clone(),
-        )),
-        Curve2::from(LineSeg2::try_new(b, a).unwrap()),
+        ))
+        .unwrap(),
+        Curve2::try_from(LineSeg2::try_new(b, a).unwrap()).unwrap(),
     ])
     .unwrap();
     let (model, face) = crate::construction::planar_face(

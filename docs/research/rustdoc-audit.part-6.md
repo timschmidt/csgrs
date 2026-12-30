@@ -4786,3 +4786,428 @@ and separate quotient checks. No new upstream defect emerged.
 Local evidence branch `rustdoc-parallel-owners-20261229` at
 `87848ceeaec6cdba3c9a0a9f8fb11648198a9329` retains `docs/evidence/2026-12-29-parallel-owners`
 (143 files, 750,156 bytes, digest `a4fb512e6d1b86d00dda10bfb591a328188eccad7144f1c234704a968d38fca5`).
+
+## Native curve owners and similarity maps (29 December 2026)
+
+On `7827a3a67` a child process wrapping the line from (0,0) to
+(4,0) aborted on refusal of either the 120-byte chart root or
+the 552-byte curve. Both cold and warm runs completed when the
+allocator allowed both requests. A separate child with the
+new native constructor reproduced an abort on the 360-byte map
+for translation by (3,4) of the segment (0,1)–(4,1).
+
+**Contract and review.** Hypercurve owns native parameter identity,
+exact incidence and whole-result publication under P14–P20, P30
+and P35–P37. Reviewed the conversions, affected operations and
+caller changes listed below. See the [migration](../MIGRATIONS.md#native-curves-retain-their-chart-fallibly-2026-12-29)
+for value, iterator and spline construction.
+
+- `TryFrom<CurveGeometry2>` reserves the original parameter root
+  before the immutable curve. Each native span delegates to it.
+  Directed segments retain their line or arc. Existing decomposed
+  spans still publish through their own lineage. The old native
+  constructor and import helper are gone. The four spline paths
+  retain their validation certainty and family on promotion.
+- Each native similarity records one shared map, composing with
+  the previous map when present. A refused map blocks transformation
+  before publication. Reversal and exact subdivision keep sharing the
+  original parameter evidence. Existing retained equality and image
+  correspondence checks still compare the represented maps.
+- Propagate failure through evaluation, intersection, corner
+  preparation and reconstruction, certified parallel construction,
+  path and region admission, finite projection and SVG replay.
+  The SVG writer accepts native data directly. A borrowed candidate
+  or a temporary source no longer needs its own parameter chart to
+  be serialized. Affine fragment diagnostics use the existing family
+  lookup. SVG path parsing reports a blocked quadratic after the
+  first line if storage for the second span is refused.
+- Hyperbrep, STEP, circuit materialization, board boundaries, DRC,
+  Hilbert paths and font outlines consume the result in their
+  existing error domains. The editor keeps the diagnostic text.
+  Fixture builders explicitly require storage where the test,
+  fuzz or benchmark assumes a completed construction. Clippy also
+  reproduced two stale mutable-key expectations on the parent.
+  Removed those expectations and retained the cache invariant on
+  the exact artifact number. No ordering rule changed.
+
+**Reviewed scope.** Entries identify files with changed Rust items
+or call sites. The list records this conversion review separately
+from the repository inventory and prior source audits.
+
+- `crates/hyperbrep-io/src/step/advanced/faces.rs`
+- `crates/hyperbrep-io/src/step/advanced/pcurves.rs`
+- `crates/hyperbrep-io/src/step/faceted.rs`
+- `crates/hyperbrep-io/src/step/write/advanced/geometry_tests.rs`
+- `crates/hyperbrep-io/tests/support/prism_export.rs`
+- `crates/hyperbrep-io/tests/support/region_extrusion.rs`
+- `crates/hyperbrep-io/tests/support/spline_exchange.rs`
+- `crates/hyperbrep/benches/kernel.rs`
+- `crates/hyperbrep/benches/selected_archive.rs`
+- `crates/hyperbrep/benches/spline_replay_cost.rs`
+- `crates/hyperbrep/examples/path_extrusion.rs`
+- `crates/hyperbrep/examples/perf_atlas.rs`
+- `crates/hyperbrep/examples/planar_face.rs`
+- `crates/hyperbrep/fuzz/fuzz_targets/analytic_solid_roundtrip.rs`
+- `crates/hyperbrep/fuzz/fuzz_targets/model_builder.rs`
+- `crates/hyperbrep/fuzz/fuzz_targets/topology_edit_roundtrip.rs`
+- `crates/hyperbrep/src/boolean_kernel.rs`
+- `crates/hyperbrep/src/boolean_kernel/periodic.rs`
+- `crates/hyperbrep/src/boolean_kernel/revolution.rs`
+- `crates/hyperbrep/src/boolean_kernel/seam_tests.rs`
+- `crates/hyperbrep/src/boolean_kernel/witnesses.rs`
+- `crates/hyperbrep/src/construction.rs`
+- `crates/hyperbrep/src/construction/loft.rs`
+- `crates/hyperbrep/src/construction/revolution.rs`
+- `crates/hyperbrep/src/construction/tests/publication.rs`
+- `crates/hyperbrep/src/construction/tests/revolution_trim.rs`
+- `crates/hyperbrep/src/error/refusals.rs`
+- `crates/hyperbrep/src/geometry.rs`
+- `crates/hyperbrep/src/geometry/bilinear.rs`
+- `crates/hyperbrep/src/geometry/curve_curve.rs`
+- `crates/hyperbrep/src/geometry/curve_extrusion.rs`
+- `crates/hyperbrep/src/geometry/curve_implicit.rs`
+- `crates/hyperbrep/src/geometry/curve_plane.rs`
+- `crates/hyperbrep/src/geometry/curve_revolution.rs`
+- `crates/hyperbrep/src/geometry/implicit_tensor.rs`
+- `crates/hyperbrep/src/geometry/location.rs`
+- `crates/hyperbrep/src/geometry/pcurve.rs`
+- `crates/hyperbrep/src/geometry/periodic_charts.rs`
+- `crates/hyperbrep/src/geometry/plane_tensor.rs`
+- `crates/hyperbrep/src/geometry/point.rs`
+- `crates/hyperbrep/src/geometry/point_queries.rs`
+- `crates/hyperbrep/src/geometry/selected_pcurves.rs`
+- `crates/hyperbrep/src/geometry/spline.rs`
+- `crates/hyperbrep/src/geometry/tensor_image_location.rs`
+- `crates/hyperbrep/src/geometry/tests/contact_storage.rs`
+- `crates/hyperbrep/src/geometry/tests/control_storage.rs`
+- `crates/hyperbrep/src/geometry/tests/curve_storage.rs`
+- `crates/hyperbrep/src/geometry/vector/storage.rs`
+- `crates/hyperbrep/src/persistence.rs`
+- `crates/hyperbrep/src/persistence/selection.rs`
+- `crates/hyperbrep/src/persistence/tests.rs`
+- `crates/hyperbrep/src/topology/edit/boundary/tests.rs`
+- `crates/hyperbrep/src/topology/edit/edge.rs`
+- `crates/hyperbrep/src/topology/edit/face.rs`
+- `crates/hyperbrep/src/topology/edit/surface_loop.rs`
+- `crates/hyperbrep/src/topology/helpers.rs`
+- `crates/hyperbrep/src/topology/measure.rs`
+- `crates/hyperbrep/src/topology/mod.rs`
+- `crates/hyperbrep/src/topology/profile.rs`
+- `crates/hyperbrep/src/topology/query.rs`
+- `crates/hyperbrep/src/topology/tests.rs`
+- `crates/hyperbrep/src/topology/tests/planar.rs`
+- `crates/hyperbrep/src/topology/transfer/proofs.rs`
+- `crates/hyperbrep/src/topology/transform/tests.rs`
+- `crates/hyperbrep/src/topology/validation/image/tests.rs`
+- `crates/hyperbrep/src/topology/validation/prism.rs`
+- `crates/hyperbrep/src/topology/validation/prism_topology.rs`
+- `crates/hyperbrep/src/topology/validation/retained_revolution.rs`
+- `crates/hyperbrep/src/topology/validation/revolution.rs`
+- `crates/hyperbrep/src/topology/validation/revolution/tests.rs`
+- `crates/hyperbrep/src/topology/validation/sphere.rs`
+- `crates/hyperbrep/src/topology/validation/tensor.rs`
+- `crates/hyperbrep/src/topology/validation/tensor_graph.rs`
+- `crates/hyperbrep/src/topology/validation/wire_tests.rs`
+- `crates/hyperbrep/src/topology/wire_geometry.rs`
+- `crates/hyperbrep/tests/archive_limits.rs`
+- `crates/hyperbrep/tests/archive_structure.rs`
+- `crates/hyperbrep/tests/chord_displacement_archive.rs`
+- `crates/hyperbrep/tests/curve_curve_contacts.rs`
+- `crates/hyperbrep/tests/face_charts.rs`
+- `crates/hyperbrep/tests/face_charts/folds.rs`
+- `crates/hyperbrep/tests/native_revolution.rs`
+- `crates/hyperbrep/tests/ownership.rs`
+- `crates/hyperbrep/tests/periodic_torus.rs`
+- `crates/hyperbrep/tests/profile_construction.rs`
+- `crates/hyperbrep/tests/region_extrusion.rs`
+- `crates/hyperbrep/tests/retained_parameters.rs`
+- `crates/hyperbrep/tests/retained_region_extrusion.rs`
+- `crates/hyperbrep/tests/selected_query_archive.rs`
+- `crates/hyperbrep/tests/selected_topology.rs`
+- `crates/hyperbrep/tests/spatial_parameter_components.rs`
+- `crates/hyperbrep/tests/spline_replay.rs`
+- `crates/hyperbrep/tests/support/affine_curve_images.rs`
+- `crates/hyperbrep/tests/support/angular_images.rs`
+- `crates/hyperbrep/tests/support/closed_cone.rs`
+- `crates/hyperbrep/tests/support/closed_cylinder.rs`
+- `crates/hyperbrep/tests/support/coaxial_procedural.rs`
+- `crates/hyperbrep/tests/support/cone_continuation.rs`
+- `crates/hyperbrep/tests/support/edge_image_queries.rs`
+- `crates/hyperbrep/tests/support/edge_images.rs`
+- `crates/hyperbrep/tests/support/measurement_admission.rs`
+- `crates/hyperbrep/tests/support/parallel_pcurve_archive.rs`
+- `crates/hyperbrep/tests/support/parallel_profile_extrusion.rs`
+- `crates/hyperbrep/tests/support/pcurve_parameters.rs`
+- `crates/hyperbrep/tests/support/periodic_cylinder.rs`
+- `crates/hyperbrep/tests/support/plane_contacts.rs`
+- `crates/hyperbrep/tests/support/procedural_revolution.rs`
+- `crates/hyperbrep/tests/support/sectors.rs`
+- `crates/hyperbrep/tests/support/selected_planar_images.rs`
+- `crates/hyperbrep/tests/support/selected_procedural_profiles.rs`
+- `crates/hyperbrep/tests/support/selected_profile_source.rs`
+- `crates/hyperbrep/tests/support/selected_revolution.rs`
+- `crates/hyperbrep/tests/support/selected_surface_patches.rs`
+- `crates/hyperbrep/tests/support/similarity.rs`
+- `crates/hyperbrep/tests/support/stationary_straight_sweeps.rs`
+- `crates/hyperbrep/tests/tensor_face_splits.rs`
+- `crates/hyperbrep/tests/tensor_graph_solids.rs`
+- `crates/hyperbrep/tests/tensor_image_contacts.rs`
+- `crates/hyperbrep/tests/tensor_image_selected_locations.rs`
+- `crates/hyperbrep/tests/tensor_image_validation.rs`
+- `crates/hyperbrep/tests/work_budget.rs`
+- `crates/hypercircuit/src/layout/board_boundary.rs`
+- `crates/hypercircuit/src/materialize.rs`
+- `crates/hypercurve/benches/arc.rs`
+- `crates/hypercurve/benches/bezier_algebraic_parameter.rs`
+- `crates/hypercurve/benches/bezier_rational_overlap.rs`
+- `crates/hypercurve/benches/bezier_region.rs`
+- `crates/hypercurve/benches/bezier_split_materialization.rs`
+- `crates/hypercurve/benches/bezier_tangent_order.rs`
+- `crates/hypercurve/benches/bspline.rs`
+- `crates/hypercurve/benches/common/pathological.rs`
+- `crates/hypercurve/benches/curve_path.rs`
+- `crates/hypercurve/benches/curve_region_boolean_batch.rs`
+- `crates/hypercurve/benches/dispatch_trace.rs`
+- `crates/hypercurve/benches/editing.rs`
+- `crates/hypercurve/benches/finite_projection.rs`
+- `crates/hypercurve/benches/offset.rs`
+- `crates/hypercurve/benches/rational_bezier.rs`
+- `crates/hypercurve/benches/straight_skeleton.rs`
+- `crates/hypercurve/benchmarks/comparative.rs`
+- `crates/hypercurve/examples/hypercurve_ui/src/corner_scenes.rs`
+- `crates/hypercurve/examples/hypercurve_ui/src/geometry.rs`
+- `crates/hypercurve/examples/hypercurve_ui/src/geometry/retained.rs`
+- `crates/hypercurve/examples/hypercurve_ui/src/geometry/retained/tests.rs`
+- `crates/hypercurve/examples/hypercurve_ui/src/torture_scene.rs`
+- `crates/hypercurve/examples/perf_atlas.rs`
+- `crates/hypercurve/fuzz/fuzz_targets/bezier_algebraic_image.rs`
+- `crates/hypercurve/fuzz/fuzz_targets/bezier_arrangement.rs`
+- `crates/hypercurve/fuzz/fuzz_targets/bezier_region.rs`
+- `crates/hypercurve/fuzz/fuzz_targets/bezier_split_materialization.rs`
+- `crates/hypercurve/fuzz/fuzz_targets/bezier_tangent_order.rs`
+- `crates/hypercurve/fuzz/fuzz_targets/bspline.rs`
+- `crates/hypercurve/fuzz/fuzz_targets/curve_self_intersection.rs`
+- `crates/hypercurve/fuzz/fuzz_targets/curve_string_editing.rs`
+- `crates/hypercurve/fuzz/fuzz_targets/straight_skeleton.rs`
+- `crates/hypercurve/src/algebraic_image_tests.rs`
+- `crates/hypercurve/src/bezier.rs`
+- `crates/hypercurve/src/bezier_flatten.rs`
+- `crates/hypercurve/src/bezier_offset/conversion_tests.rs`
+- `crates/hypercurve/src/bezier_offset/cusp_semicircle/replay.rs`
+- `crates/hypercurve/src/bezier_offset/parallel_construction.rs`
+- `crates/hypercurve/src/bezier_offset/parallel_construction/tests.rs`
+- `crates/hypercurve/src/bezier_region.rs`
+- `crates/hypercurve/src/bezier_region/offset_spans.rs`
+- `crates/hypercurve/src/bezier_region/tests.rs`
+- `crates/hypercurve/src/bezier_region/tests/tangent_joins.rs`
+- `crates/hypercurve/src/bezier_retained_measure.rs`
+- `crates/hypercurve/src/bezier_split.rs`
+- `crates/hypercurve/src/bspline/decomposition_tests.rs`
+- `crates/hypercurve/src/curve.rs`
+- `crates/hypercurve/src/curve_box_containment.rs`
+- `crates/hypercurve/src/curve_corner_chain.rs`
+- `crates/hypercurve/src/curve_corner_cuts.rs`
+- `crates/hypercurve/src/curve_corner_cuts/storage_tests.rs`
+- `crates/hypercurve/src/curve_corner_domain.rs`
+- `crates/hypercurve/src/curve_corner_reconstruction.rs`
+- `crates/hypercurve/src/curve_corner_reconstruction/tests.rs`
+- `crates/hypercurve/src/curve_evaluation.rs`
+- `crates/hypercurve/src/curve_fillet.rs`
+- `crates/hypercurve/src/curve_intersection.rs`
+- `crates/hypercurve/src/curve_path_intersection.rs`
+- `crates/hypercurve/src/curve_region_boolean.rs`
+- `crates/hypercurve/src/curve_region_boolean/certified_successor_tests.rs`
+- `crates/hypercurve/src/curve_region_boolean/oblique_probe_tests.rs`
+- `crates/hypercurve/src/curve_region_boolean/pair_kernels.rs`
+- `crates/hypercurve/src/curve_region_boolean/sector_tests.rs`
+- `crates/hypercurve/src/curve_region_trim.rs`
+- `crates/hypercurve/src/curve_region_trim/replay_tests.rs`
+- `crates/hypercurve/src/curve_scalar_chart.rs`
+- `crates/hypercurve/src/curve_subdivision/tests.rs`
+- `crates/hypercurve/src/curve_support.rs`
+- `crates/hypercurve/src/curve_support_intersection.rs`
+- `crates/hypercurve/src/curve_support_intersection/endpoint_admission_tests.rs`
+- `crates/hypercurve/src/finite_projection.rs`
+- `crates/hypercurve/src/lib.rs`
+- `crates/hypercurve/src/native_storage_tests.rs`
+- `crates/hypercurve/src/nurbs/api_tests.rs`
+- `crates/hypercurve/src/policy/tests.rs`
+- `crates/hypercurve/src/polynomial_curve_section.rs`
+- `crates/hypercurve/src/polynomial_point/storage_tests.rs`
+- `crates/hypercurve/src/polynomial_spline/api_tests.rs`
+- `crates/hypercurve/src/rational_bezier_general.rs`
+- `crates/hypercurve/src/rational_bezier_general/circle_incidence_tests.rs`
+- `crates/hypercurve/src/rational_bezier_tests.rs`
+- `crates/hypercurve/src/region_pipeline_tests.rs`
+- `crates/hypercurve/src/straight_skeleton/tests.rs`
+- `crates/hypercurve/src/svg.rs`
+- `crates/hypercurve/src/svg/exact.rs`
+- `crates/hypercurve/src/svg/exact/graph.rs`
+- `crates/hypercurve/src/svg/exact/graph/circle_certificate_tests.rs`
+- `crates/hypercurve/src/svg/exact/graph/fidelity.rs`
+- `crates/hypercurve/src/svg/exact/graph/fidelity/tests.rs`
+- `crates/hypercurve/src/svg/exact/graph/points.rs`
+- `crates/hypercurve/src/svg/exact/graph/retained_bezier_tests.rs`
+- `crates/hypercurve/src/test_support.rs`
+- `crates/hypercurve/tests/bbox_initial_pair.rs`
+- `crates/hypercurve/tests/cancellation_release.rs`
+- `crates/hypercurve/tests/curve_box_containment.rs`
+- `crates/hypercurve/tests/curve_carrier_traits.rs`
+- `crates/hypercurve/tests/curve_injectivity.rs`
+- `crates/hypercurve/tests/disappearance_chains.rs`
+- `crates/hypercurve/tests/hypercurve_analytic_parallel_region.rs`
+- `crates/hypercurve/tests/hypercurve_arc_bezier.rs`
+- `crates/hypercurve/tests/hypercurve_bezier_evaluation.rs`
+- `crates/hypercurve/tests/hypercurve_bezier_fit_offset.rs`
+- `crates/hypercurve/tests/hypercurve_composed_workloads.rs`
+- `crates/hypercurve/tests/hypercurve_curve.rs`
+- `crates/hypercurve/tests/hypercurve_curve_intersection.rs`
+- `crates/hypercurve/tests/hypercurve_curve_point.rs`
+- `crates/hypercurve/tests/hypercurve_curve_range.rs`
+- `crates/hypercurve/tests/hypercurve_curve_region_boolean.rs`
+- `crates/hypercurve/tests/hypercurve_curve_region_boolean_fuzz.rs`
+- `crates/hypercurve/tests/hypercurve_curve_region_promotion.rs`
+- `crates/hypercurve/tests/hypercurve_curve_region_stroke.rs`
+- `crates/hypercurve/tests/hypercurve_curve_string.rs`
+- `crates/hypercurve/tests/hypercurve_derivative_completeness.rs`
+- `crates/hypercurve/tests/hypercurve_exact_closure.rs`
+- `crates/hypercurve/tests/hypercurve_open_path_compositions.rs`
+- `crates/hypercurve/tests/hypercurve_path_closure.rs`
+- `crates/hypercurve/tests/hypercurve_pcb_boolean_regressions.rs`
+- `crates/hypercurve/tests/hypercurve_rational_bezier.rs`
+- `crates/hypercurve/tests/hypercurve_stationary_fillets.rs`
+- `crates/hypercurve/tests/hypercurve_svg.rs`
+- `crates/hypercurve/tests/line_constant_coordinates.rs`
+- `crates/hypercurve/tests/modeling_sampling.rs`
+- `crates/hypercurve/tests/native_curve_images.rs`
+- `crates/hypercurve/tests/native_linear_stroke.rs`
+- `crates/hypercurve/tests/native_linear_stroke_contracts.rs`
+- `crates/hypercurve/tests/parabola_offset_identities.rs`
+- `crates/hypercurve/tests/parallel_fidelity.rs`
+- `crates/hypercurve/tests/parameter_charts.rs`
+- `crates/hypercurve/tests/parameter_component_construction.rs`
+- `crates/hypercurve/tests/parameter_component_transport.rs`
+- `crates/hypercurve/tests/path_orientation.rs`
+- `crates/hypercurve/tests/polynomial_algebraic_similarities.rs`
+- `crates/hypercurve/tests/polynomial_boundary_components.rs`
+- `crates/hypercurve/tests/polynomial_closure_composition.rs`
+- `crates/hypercurve/tests/polynomial_generated_lines.rs`
+- `crates/hypercurve/tests/polynomial_multiplicities.rs`
+- `crates/hypercurve/tests/polynomial_pair_charts.rs`
+- `crates/hypercurve/tests/polynomial_point_locations.rs`
+- `crates/hypercurve/tests/polynomial_probe_contacts.rs`
+- `crates/hypercurve/tests/polynomial_projection.rs`
+- `crates/hypercurve/tests/polynomial_query_fibers.rs`
+- `crates/hypercurve/tests/polynomial_rational_sections.rs`
+- `crates/hypercurve/tests/polynomial_region_admission.rs`
+- `crates/hypercurve/tests/polynomial_selected_abscissas.rs`
+- `crates/hypercurve/tests/polynomial_vertical_components.rs`
+- `crates/hypercurve/tests/qualified_closure.rs`
+- `crates/hypercurve/tests/qualified_region_queries.rs`
+- `crates/hypercurve/tests/rational_box_containment.rs`
+- `crates/hypercurve/tests/rational_circle_line.rs`
+- `crates/hypercurve/tests/rational_image_locations.rs`
+- `crates/hypercurve/tests/rational_point_images.rs`
+- `crates/hypercurve/tests/rational_query_guards.rs`
+- `crates/hypercurve/tests/ray_filter_extreme_coordinates.rs`
+- `crates/hypercurve/tests/repeated_offset_identities.rs`
+- `crates/hypercurve/tests/selected_coefficient_roots.rs`
+- `crates/hypercurve/tests/selected_point_definitions.rs`
+- `crates/hypercurve/tests/selected_polynomial_points.rs`
+- `crates/hypercurve/tests/selected_query_derivatives.rs`
+- `crates/hypercurve/tests/selected_rational_locations.rs`
+- `crates/hypercurve/tests/similarity_policy_closure.rs`
+- `crates/hypercurve/tests/span_parameter_transport.rs`
+- `crates/hypercurve/tests/spline_cancellation.rs`
+- `crates/hypercurve/tests/straight_skeleton_circular_pairs.rs`
+- `crates/hypercurve/tests/straight_skeleton_radicals.rs`
+- `crates/hypercurve/tests/support/implicit_map_components.rs`
+- `crates/hypercurve/tests/support/joint_form_arithmetic.rs`
+- `crates/hypercurve/tests/support/point_affine_forms.rs`
+- `crates/hypercurve/tests/support/polynomial_line_fixtures.rs`
+- `crates/hypercurve/tests/support/polynomial_sections.rs`
+- `crates/hypercurve/tests/support/rational_point_forms.rs`
+- `crates/hypercurve/tests/support/retained_bezier_images.rs`
+- `crates/hypercurve/tests/support/semicircle.rs`
+- `crates/hypercurve/tests/svg_chord_replay.rs`
+- `crates/hypercurve/tests/svg_circle_replay.rs`
+- `crates/hypercurve/tests/svg_decimal_ingress.rs`
+- `crates/hypercurve/tests/svg_parallel_replay.rs`
+- `crates/hypercurve/tests/svg_region_replay.rs`
+- `crates/hypercurve/tests/svg_selected_replay.rs`
+- `crates/hypercurve/tests/tangent_relations.rs`
+- `crates/hypercurve/tests/work_budget.rs`
+- `crates/hyperdrc/src/checks/artifacts.rs`
+- `crates/hyperdrc/src/checks/artifacts/placement.rs`
+- `crates/hyperdrc/src/checks/distance/native_regressions.rs`
+- `crates/hyperdrc/src/checks/layer/contour_regressions.rs`
+- `crates/hyperdrc/src/geometry/affine_regressions.rs`
+- `crates/hyperdrc/src/geometry/primitives.rs`
+- `crates/hyperdrc/src/geometry/types/tests.rs`
+- `crates/hyperdrc/src/region/area_regressions.rs`
+- `crates/hyperdrc/src/region/handoff_regressions.rs`
+- `crates/hyperdrc/src/region/projection_regressions.rs`
+- `crates/hyperdrc/tests/native_aggregation.rs`
+- `crates/hypergraphics/examples/perf_atlas.rs`
+- `crates/hypergraphics/src/scene.rs`
+- `src/curve/native.rs`
+- `src/curve/truetype.rs`
+- `tests/downstream_profiles.rs`
+- `tests/qualified_region_queries.rs`
+- `tests/receipt_composition.rs`
+- `tests/storage_failures.rs`
+- `tests/svg_region_replay.rs`
+- `tests/svg_selected_replay.rs`
+
+**Acceptance evidence.** Selections overlap. Counts refer to
+the named configurations and targets.
+
+- The native storage suite rejects the chart root and shared curve,
+  including periodic and nonperiodic polynomial splines and NURBS
+  under both policies. Retrying a directed line keeps the exact
+  midpoint and traversal on reversal and split. The native map
+  regression rejects both first and composed translations, retries
+  and consumes each image. The allocator probe now returns a
+  transformation blocker for the line on the 352-byte request.
+- The root selections passed 100 tests in debug and release.
+  The real allocator refused the first and second requests on
+  successive line builds, then allowed a retry with no third
+  request. The 229 focused tests cover 121 Hypercurve and 11
+  Hyperbrep unit cases, 79 curve, spline and SVG integration cases
+  and 18 profile, region and spline replay cases. Another 62 checks
+  covered STEP, circuit layout, DRC and graphics. The editor passed
+  22 retained-source tests. WASI passed 26 tests. Both affected fuzz
+  workspaces compiled. No fuzz campaign was run.
+- The README, doctests and migration examples passed 38 checks.
+  Default and all-feature public and private Rustdoc for Hypercurve
+  and Hyperbrep passed field, derived method and link checks.
+  The test views cover seven libraries and 109 changed integration
+  roots. The expanded Hypercurve test crate exposes 15 explicit
+  `TryFrom` implementations for `Curve2` and no infallible `From`
+  implementation. The repository inventory covered 3,564 Rust
+  files, 1,278 block-local declarations and 104,888 parsed
+  declarations. Of these, 103,057 had literal documentation.
+  The remainder resolved to 1,828 inner module comments and three
+  README inclusions. Rechecked 115 integration digests. Refreshed
+  152 local interval inventory rows with the same candidate count.
+  These inventories do not establish a complete semantic audit.
+- Workspace all-target checks, formatting and affected Clippy with
+  warnings denied passed. Cargo reported unused dependencies for
+  `doc-image-embed` and `csgrs-wasm-docs` during ordinary compilation.
+  Both appear under `cfg(doc)`. The session waiver covers full CI.
+- [Timing and memory](feature-tradeoffs.md#native-curve-owners-and-similarity-maps-29-december-2026)
+  include a slower short line chain and a smaller live map. Direct
+  endpoints, certainty, rational statistics and 52 dispatch rows
+  matched. The six-cut snapshot matched byte for byte for each
+  policy, including 240 points, 480 triangles and 720 dispatch rows.
+  The release comparison preceded the last two comment-only doctest
+  corrections. Scalar arithmetic, fidelity receipts and replay steps
+  still contain infallible allocations.
+- The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+  matches the archived reproducer, 40 serial failures, four controls
+  and separate quotient checks. These new failures belong to the
+  local chart implementation. No upstream finding was added.
+
+Local evidence branch `rustdoc-native-owners-20261229` at
+`42e55843f4a5858be441a7fa17cd9465e49dba10` retains `docs/evidence/2026-12-29-native-owners`
+(195 files, 1,810,444 bytes, digest `84aac88e219426ce80946c2b2614aa8ffa2ee34f93b06d39a90900d13aa0fb4c`).

@@ -975,7 +975,7 @@ mod reversal_tests {
             let q = promote().unwrap();
             assert_eq!(q.control(), &p(1, 0));
             assert_eq!(q.retained_exact_line_image(), Some(&line));
-            let source = Curve2::from(line.clone());
+            let source = Curve2::try_from(line.clone()).unwrap();
             let query = || source.native_bezier_fragments_with_policy(&policy);
             assert_eq!(
                 refuse_line_image(0, query).unwrap_err(),

@@ -5,6 +5,35 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Native curves retain their chart fallibly (2026-12-29)
+
+Replace `Curve2::new(geometry)`, `Curve2::from(span)` and implicit
+`.into()` conversions to `Curve2` with `Curve2::try_from(value)?` or
+`.try_into()?`. This applies to lines, arcs, directed wire segments,
+Bézier spans, splines and the corresponding native geometry enums.
+The error is `CurveError::StorageUnavailable` if either the original
+parameter chart or the shared curve cannot be allocated. Keep a clone
+of the input if you need to retry. Wrapping a native geometry starts
+a fresh chart. Use `NativeBezierFragment2::into_curve()?` to retain a
+decomposed span’s existing parameter lineage.
+
+```rust
+use hypercurve::{Curve2, CurvePath2, LineSeg2, Point2};
+
+let p = Point2::from_values;
+let lines = [LineSeg2::try_new(p(0, 0), p(2, 0))?,
+             LineSeg2::try_new(p(2, 0), p(2, 3))?];
+let curves = lines.into_iter().map(Curve2::try_from).collect::<Result<Vec<_>, _>>()?;
+let path = CurvePath2::try_new(curves)?;
+assert_eq!(path.curves()[1].end().coordinates(), Some(&p(2, 3)));
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+The four spline constructors on `Curve2` continue to return
+`ExactCurveResult`. A refused owner blocks construction with the
+spline family and `UncertaintyReason::StorageUnavailable`. Scalar
+arithmetic and unrelated buffers still have separate allocation limits.
+
 ## Fallible analytic parallel construction (2026-12-29)
 
 Use `BezierParallel2::from_source(source, distance)?` to retain a
@@ -63,15 +92,14 @@ let curve = RationalBezier2::try_new(
 )?;
 let reversed = curve.reversed()?;
 assert_eq!(reversed.start(), line.end());
-let native = Curve2::from(reversed);
+let native = Curve2::try_from(reversed)?;
 let span = native.native_bezier_fragments()?[0].clone().into_curve()?;
 assert_eq!(span.point_at(&half.into())?.coordinates(), Some(&midpoint));
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-These changes cover the indicated storage requests. Initial native
-wrapping with `Curve2::new` and some scalar arithmetic still use
-infallible allocation. See [analytic parallel construction](#fallible-analytic-parallel-construction-2026-12-29)
+These changes cover the indicated storage requests. Some scalar
+arithmetic still uses infallible allocation. See [analytic parallel construction](#fallible-analytic-parallel-construction-2026-12-29)
 for the shared parallel records.
 
 ## Affine control points and Bernstein weights (2026-12-29)

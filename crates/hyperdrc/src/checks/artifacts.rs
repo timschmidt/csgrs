@@ -1260,6 +1260,7 @@ impl NumericUnit {
 ///
 /// Source numbers are rational; exponent expansion beyond Rational's resource
 /// budget is reported as unavailable instead of approximating or dropping it.
+/// Rational caches leave the value and key ordering unchanged after insertion.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ArtifactNumber(
     /// Exact finite cell value, reduced modulo a turn only for rotation keys.
@@ -1423,10 +1424,6 @@ fn single_metadata_value<T: Clone>(values: Option<&BTreeSet<T>>) -> Option<T> {
 }
 
 /// List exact angles in increasing order with at most six named references per angle.
-#[expect(
-    clippy::mutable_key_type,
-    reason = "Rational caches preserve the exact value and ordering"
-)]
 fn describe_rotation_groups(rotations: &BTreeMap<ArtifactNumber, BTreeSet<String>>) -> String {
     rotations
         .iter()

@@ -400,7 +400,7 @@ fn planar_sheet(
         if recovered_turn && let Some(CurveGeometry2::RationalBezier(bezier)) = curve.geometry() {
             match bezier.fit_exact_line_image().map_err(GeometryError::from) {
                 Ok(BezierLineImageFitRelation::Fit(fit)) => {
-                    projected.push(Curve2::from(fit.line().clone()));
+                    projected.push(Curve2::try_from(fit.line().clone())?);
                     continue;
                 }
                 Err(error) if !error.allows_alternative_proof() => return Err(error),

@@ -71,7 +71,9 @@ fn staged() -> Staged {
             CurvePoint2::new(points[next].x.clone(), points[next].y.clone()),
         )
         .unwrap();
-        let pcurve = builder.pcurve(Pcurve::new(Curve2::from(line))).unwrap();
+        let pcurve = builder
+            .pcurve(Pcurve::new(Curve2::try_from(line).unwrap()))
+            .unwrap();
         let edge_use = builder
             .edge_use(
                 &edge,
@@ -616,13 +618,14 @@ fn quadrilateral(points: [(i32, i32); 4]) -> CurvePath2 {
             .map(|i| {
                 let (x, y) = points[i];
                 let (u, v) = points[(i + 1) % 4];
-                Curve2::from(
+                Curve2::try_from(
                     LineSeg2::try_new(
                         CurvePoint2::new(Real::from(x), Real::from(y)),
                         CurvePoint2::new(Real::from(u), Real::from(v)),
                     )
                     .unwrap(),
                 )
+                .unwrap()
             })
             .collect(),
     )

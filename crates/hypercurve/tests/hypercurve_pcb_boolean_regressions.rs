@@ -336,9 +336,11 @@ fn rotated_rounded_pad() -> CurveRegion2 {
     let top = &height - &radius;
     let p = |x: &Real, y: &Real| Point2::new(x.clone(), y.clone());
     let zero = Real::zero();
-    let line = |start: Point2, end: Point2| Curve2::from(LineSeg2::try_new(start, end).unwrap());
+    let line = |start: Point2, end: Point2| {
+        Curve2::try_from(LineSeg2::try_new(start, end).unwrap()).unwrap()
+    };
     let arc = |start: Point2, end: Point2, center: Point2| {
-        Curve2::from(CircularArc2::try_from_center(start, end, center, false).unwrap())
+        Curve2::try_from(CircularArc2::try_from_center(start, end, center, false).unwrap()).unwrap()
     };
     let path = CurvePath2::try_new(vec![
         line(p(&radius, &zero), p(&right, &zero)),
@@ -417,13 +419,16 @@ fn mapped_point(map: &AffineMap, x: &Real, y: &Real) -> hypercurve::CurvePoint2 
 /// with round caps, whose edges lie on `x + y = 236.02 ± sqrt(2)/10`.
 fn board_route() -> CurveRegion2 {
     use hypercurve::{Curve2, CurvePath2, LineSeg2, OffsetCap, OffsetCornerStyle2};
-    let centerline = CurvePath2::try_new(vec![Curve2::from(
-        LineSeg2::try_new(
-            Point2::new(ratio(279, 2), ratio(2413, 25)),
-            Point2::new(ratio(1439, 10), ratio(2303, 25)),
+    let centerline = CurvePath2::try_new(vec![
+        Curve2::try_from(
+            LineSeg2::try_new(
+                Point2::new(ratio(279, 2), ratio(2413, 25)),
+                Point2::new(ratio(1439, 10), ratio(2303, 25)),
+            )
+            .unwrap(),
         )
         .unwrap(),
-    )])
+    ])
     .unwrap();
     CurveRegion2::stroke_path(
         &centerline,
@@ -690,13 +695,16 @@ fn distinct_crossings_of_one_shared_circle_and_line_stay_distinct() {
     // projection, stay distinct.
     use hypercurve::RegionPointLocation::{Inside, Outside};
     use hypercurve::{Curve2, CurvePath2, LineSeg2, OffsetCap, OffsetCornerStyle2};
-    let centerline = CurvePath2::try_new(vec![Curve2::from(
-        LineSeg2::try_new(
-            Point2::new(ratio(139, 1), ratio(4_767, 50)),
-            Point2::new(ratio(141, 1), ratio(4_867, 50)),
+    let centerline = CurvePath2::try_new(vec![
+        Curve2::try_from(
+            LineSeg2::try_new(
+                Point2::new(ratio(139, 1), ratio(4_767, 50)),
+                Point2::new(ratio(141, 1), ratio(4_867, 50)),
+            )
+            .unwrap(),
         )
         .unwrap(),
-    )])
+    ])
     .unwrap();
     let route = CurveRegion2::stroke_path(
         &centerline,
@@ -732,13 +740,16 @@ fn nearly_tangent_crossings_of_one_shared_circle_and_line_stay_distinct() {
     use hypercurve::RegionPointLocation::{Inside, Outside};
     use hypercurve::{Curve2, CurvePath2, LineSeg2, OffsetCap, OffsetCornerStyle2};
     let offset = ratio(43_682_144_613, 1_000_000_000);
-    let centerline = CurvePath2::try_new(vec![Curve2::from(
-        LineSeg2::try_new(
-            Point2::new(ratio(139, 1), ratio(139, 1) - &offset),
-            Point2::new(ratio(141, 1), ratio(141, 1) - &offset),
+    let centerline = CurvePath2::try_new(vec![
+        Curve2::try_from(
+            LineSeg2::try_new(
+                Point2::new(ratio(139, 1), ratio(139, 1) - &offset),
+                Point2::new(ratio(141, 1), ratio(141, 1) - &offset),
+            )
+            .unwrap(),
         )
         .unwrap(),
-    )])
+    ])
     .unwrap();
     let route = CurveRegion2::stroke_path(
         &centerline,
@@ -774,13 +785,16 @@ fn tangent_contacts_of_one_shared_circle_and_line_decide_exactly() {
     use hypercurve::RegionPointLocation::{Inside, Outside};
     use hypercurve::{Curve2, CurvePath2, LineSeg2, OffsetCap, OffsetCornerStyle2};
     let offset = ratio(9_457_709, 250_000);
-    let centerline = CurvePath2::try_new(vec![Curve2::from(
-        LineSeg2::try_new(
-            Point2::new(ratio(136, 1), ratio(136, 1) - &offset),
-            Point2::new(ratio(144, 1), ratio(144, 1) - &offset),
+    let centerline = CurvePath2::try_new(vec![
+        Curve2::try_from(
+            LineSeg2::try_new(
+                Point2::new(ratio(136, 1), ratio(136, 1) - &offset),
+                Point2::new(ratio(144, 1), ratio(144, 1) - &offset),
+            )
+            .unwrap(),
         )
         .unwrap(),
-    )])
+    ])
     .unwrap();
     let route = CurveRegion2::stroke_path(
         &centerline,

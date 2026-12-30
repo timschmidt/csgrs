@@ -50,11 +50,12 @@ fuzz_target!(|data: &[u8]| {
 
     let policy = PredicatePolicy::STRICT;
     let curve = |chunk: &[u8]| {
-        Curve2::from(QuadraticBezier2::new(
+        Curve2::try_from(QuadraticBezier2::new(
             point(chunk[0], chunk[1]),
             point(chunk[2], chunk[3]),
             point(chunk[4], chunk[5]),
         ))
+        .unwrap()
     };
     let first = curve(&data[0..6]);
     let second = curve(&data[6..12]);

@@ -951,15 +951,6 @@ pub(super) fn validate_homogeneous_pcurve_controls(
     Ok(())
 }
 
-/// Retain the original segment as a native line or circular arc when
-/// building a general path for selected-point classification.
-pub(super) fn curve2_from_segment(segment: Segment2) -> Curve2 {
-    match segment {
-        Segment2::Line(line) => Curve2::from(line),
-        Segment2::Arc(arc) => Curve2::from(arc),
-    }
-}
-
 /// Reconstruct the projected profile from validated positive weights.
 /// Use quadratic or cubic polynomial storage for matching uniform nets,
 /// a rational quadratic for three nonuniform controls and the general
@@ -976,19 +967,21 @@ pub(super) fn planar_rational_bezier_curve(
     }
     let uniform = weights.iter().all(|weight| weight == &weights[0]);
     match (uniform, control_points.as_slice(), weights.as_slice()) {
-        (true, [start, control, end], _) => Ok(Curve2::from(QuadraticBezier2::new(
+        (true, [start, control, end], _) => Ok(Curve2::try_from(QuadraticBezier2::new(
             start.clone(),
             control.clone(),
             end.clone(),
-        ))),
-        (true, [start, first, second, end], _) => Ok(Curve2::from(CubicBezier2::new(
+        ))
+        .map_err(crate::GeometryError::from)?),
+        (true, [start, first, second, end], _) => Ok(Curve2::try_from(CubicBezier2::new(
             start.clone(),
             first.clone(),
             second.clone(),
             end.clone(),
-        ))),
+        ))
+        .map_err(crate::GeometryError::from)?),
         (false, [start, control, end], [start_weight, control_weight, end_weight]) => {
-            Ok(Curve2::from(
+            Ok(Curve2::try_from(
                 RationalQuadraticBezier2::try_new(
                     start.clone(),
                     control.clone(),
@@ -998,11 +991,13 @@ pub(super) fn planar_rational_bezier_curve(
                     end_weight.clone(),
                 )
                 .map_err(GeometryError::from)?,
-            ))
+            )
+            .map_err(crate::GeometryError::from)?)
         }
-        _ => Ok(Curve2::from(
+        _ => Ok(Curve2::try_from(
             RationalBezier2::try_new(control_points, weights).map_err(GeometryError::from)?,
-        )),
+        )
+        .map_err(crate::GeometryError::from)?),
     }
 }
 
@@ -1036,9 +1031,10 @@ pub(super) fn normalize_single_span_nurbs_pcurve(
             ))
         })
         .collect::<Result<Vec<_>, BuildError>>()?;
-    Ok(Curve2::from(
+    Ok(Curve2::try_from(
         RationalBezier2::from_homogeneous_controls(controls).map_err(GeometryError::from)?,
-    ))
+    )
+    .map_err(crate::GeometryError::from)?)
 }
 
 /// Check rational Bézier or NURBS control nets up to one nonzero scale.

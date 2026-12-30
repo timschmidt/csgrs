@@ -31,7 +31,7 @@ pub fn original_parallel_cap() -> CurveRegion2 {
     let lower_right = Point2::new(right.x().clone(), (-2).into());
     let quadratic_line = |a: Point2, b: Point2| {
         let midpoint = a.lerp(&b, (Real::one() / Real::from(2)).unwrap());
-        Curve2::from(QuadraticBezier2::new(a, midpoint, b))
+        Curve2::try_from(QuadraticBezier2::new(a, midpoint, b)).unwrap()
     };
     let path = CurvePath2::try_new(vec![
         analytic,
@@ -644,10 +644,11 @@ pub fn parallel_caps_keep_holes_and_components() {
     let hole = CurvePath2::try_new(
         (0..4)
             .map(|i| {
-                Curve2::from(
+                Curve2::try_from(
                     hypercurve::LineSeg2::try_new(points[i].clone(), points[(i + 1) % 4].clone())
                         .unwrap(),
                 )
+                .unwrap()
             })
             .collect(),
     )
@@ -705,7 +706,7 @@ pub fn parallel_caps_keep_holes_and_components() {
     let right = owner.parallel().point_at(&Real::one()).unwrap();
     let ll = Point2::new(left.x().clone(), (-2).into());
     let lr = Point2::new(right.x().clone(), (-2).into());
-    let line = |a, b| Curve2::from(hypercurve::LineSeg2::try_new(a, b).unwrap());
+    let line = |a, b| Curve2::try_from(hypercurve::LineSeg2::try_new(a, b).unwrap()).unwrap();
     let crossing = CurvePath2::try_new(vec![
         parallel,
         line(left, lr.clone()),
@@ -720,21 +721,23 @@ pub fn parallel_caps_keep_holes_and_components() {
 pub fn planar_lifts_share_native_source_evaluation() {
     let p = Point2::from_values;
     let sources = vec![
-        Curve2::from(hypercurve::LineSeg2::try_new(p(0, 0), p(4, 0)).unwrap()),
-        Curve2::from(QuadraticBezier2::new(p(0, 0), p(2, 2), p(4, 0))),
-        Curve2::from(hypercurve::CubicBezier2::new(
+        Curve2::try_from(hypercurve::LineSeg2::try_new(p(0, 0), p(4, 0)).unwrap()).unwrap(),
+        Curve2::try_from(QuadraticBezier2::new(p(0, 0), p(2, 2), p(4, 0))).unwrap(),
+        Curve2::try_from(hypercurve::CubicBezier2::new(
             p(0, 0),
             p(1, 2),
             p(3, 2),
             p(4, 0),
-        )),
-        Curve2::from(
+        ))
+        .unwrap(),
+        Curve2::try_from(
             hypercurve::RationalBezier2::try_new(
                 vec![p(0, 0), p(2, 2), p(4, 0)],
                 vec![1.into(), 2.into(), 1.into()],
             )
             .unwrap(),
-        ),
+        )
+        .unwrap(),
         Curve2::try_nurbs(
             2,
             vec![p(0, 0), p(2, 2), p(4, 0)],
@@ -742,9 +745,10 @@ pub fn planar_lifts_share_native_source_evaluation() {
             vec![2.into(), 2.into(), 2.into(), 4.into(), 4.into(), 4.into()],
         )
         .unwrap(),
-        Curve2::from(
+        Curve2::try_from(
             hypercurve::CircularArc2::try_from_center(p(1, 0), p(0, 1), p(0, 0), false).unwrap(),
-        ),
+        )
+        .unwrap(),
     ];
     for source in sources {
         if matches!(

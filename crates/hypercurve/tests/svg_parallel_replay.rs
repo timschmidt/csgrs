@@ -199,11 +199,18 @@ fn cap_path() -> CurvePath2 {
     let lower_right = Point2::new(right.x().clone(), (-2).into());
     CurvePath2::try_new(vec![
         unit_curve(parallel).reversed().unwrap(),
-        LineSeg2::try_new(left, lower_left.clone()).unwrap().into(),
+        LineSeg2::try_new(left, lower_left.clone())
+            .unwrap()
+            .try_into()
+            .unwrap(),
         LineSeg2::try_new(lower_left, lower_right.clone())
             .unwrap()
-            .into(),
-        LineSeg2::try_new(lower_right, right).unwrap().into(),
+            .try_into()
+            .unwrap(),
+        LineSeg2::try_new(lower_right, right)
+            .unwrap()
+            .try_into()
+            .unwrap(),
     ])
     .unwrap()
 }
@@ -690,7 +697,7 @@ fn chord_error_includes_binary64_rounding_on_native_and_parallel_lines() {
     };
     for curve in [
         unit_curve(line(base).parallel_left(Real::one()).unwrap()),
-        line(base + 1).into(),
+        line(base + 1).try_into().unwrap(),
     ] {
         let path = CurvePath2::try_new(vec![curve]).unwrap();
         if path.curves()[0].analytic_parallel().is_some() {
@@ -754,7 +761,7 @@ fn native_projection_subdivides_a_large_finite_arch() {
         Point2::new(exact_scale.clone(), exact_scale.clone()),
         Point2::new(&exact_scale * Real::from(2), Real::zero()),
     );
-    let path = CurvePath2::try_new(vec![source.into()]).unwrap();
+    let path = CurvePath2::try_new(vec![source.try_into().unwrap()]).unwrap();
     let projection = path
         .project_to_finite_polyline(
             &hypercurve::FiniteProjectionOptions::try_new(scale / 8.0).unwrap(),

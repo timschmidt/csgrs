@@ -120,14 +120,16 @@ fn check_injectivity_cancellation(fragment: bool) {
         RationalBezier2, UncertaintyReason, WorkBudget, WorkKind, evaluate_with_cancellable_budget,
     };
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-        let curve = Curve2::from(
+        let curve = Curve2::try_from(
             RationalBezier2::try_new(
                 vec![point(0, 0), point(1, 1), point(2, 0)],
                 vec![Real::one(), Real::from(2), Real::one()],
             )
             .unwrap(),
-        );
-        let retraced = Curve2::from(QuadraticBezier2::new(point(0, 0), point(1, 1), point(0, 0)));
+        )
+        .unwrap();
+        let retraced =
+            Curve2::try_from(QuadraticBezier2::new(point(0, 0), point(1, 1), point(0, 0))).unwrap();
         for (curve, expected) in [(curve, true), (retraced, false)] {
             let span = fragment.then(|| &curve.native_bezier_fragments().unwrap()[0]);
             let query = || match span {

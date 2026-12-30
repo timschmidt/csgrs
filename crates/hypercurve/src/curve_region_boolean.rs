@@ -4738,7 +4738,7 @@ fn prepare_carrier_curve(
             if let BezierSplitFragment2::Materialized { curve, .. } = fragment {
                 let geometry = crate::CurveGeometry2::from_materialized(curve);
                 let family = geometry.family();
-                Curve2::promote_native(geometry).map_err(|cause| {
+                Curve2::try_from(geometry).map_err(|cause| {
                     ExactCurveError::invalid(CurveOperation2::Boolean, family, cause)
                 })
             } else {

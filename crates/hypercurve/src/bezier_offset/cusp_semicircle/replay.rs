@@ -987,11 +987,16 @@ mod tests {
                         reflected,
                     )
                     .unwrap()
-                    .into(),
+                    .try_into()
+                    .unwrap(),
                     crate::LineSeg2::try_new(end, center.clone())
                         .unwrap()
-                        .into(),
-                    crate::LineSeg2::try_new(center, start).unwrap().into(),
+                        .try_into()
+                        .unwrap(),
+                    crate::LineSeg2::try_new(center, start)
+                        .unwrap()
+                        .try_into()
+                        .unwrap(),
                 ])
                 .unwrap();
                 let expected_sector = crate::CurveRegion2::try_from_boundary_paths(

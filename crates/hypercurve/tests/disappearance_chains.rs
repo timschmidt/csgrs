@@ -23,15 +23,16 @@ fn p(x: i64, y: i64) -> Point2 {
 
 /// Connect two distinct fixture points with a directed line segment.
 fn line(start: &Point2, end: &Point2) -> Curve2 {
-    Curve2::from(LineSeg2::try_new(start.clone(), end.clone()).unwrap())
+    Curve2::try_from(LineSeg2::try_new(start.clone(), end.clone()).unwrap()).unwrap()
 }
 
 /// Join two points on a common circle along its specified oriented sweep.
 fn arc(start: &Point2, end: &Point2, center: &Point2, clockwise: bool) -> Curve2 {
-    Curve2::from(
+    Curve2::try_from(
         CircularArc2::try_from_center(start.clone(), end.clone(), center.clone(), clockwise)
             .unwrap(),
     )
+    .unwrap()
 }
 
 /// A full circle as two half arcs, counterclockwise unless `clockwise`.

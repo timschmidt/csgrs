@@ -316,7 +316,7 @@ fn lines_meet_planar_images_in_and_across_their_plane() {
     )
     .unwrap();
     let image = Curve3::planar_image(
-        hypercurve::Curve2::from(arc),
+        hypercurve::Curve2::try_from(arc).unwrap(),
         Point3::origin(),
         Vector3::x(),
         Vector3::y(),
@@ -442,7 +442,7 @@ fn nurbs_meets_a_transverse_quadratic_at_its_knot() {
 #[test]
 fn rational_curve_pierces_a_planar_image_at_a_selected_parameter() {
     let parabola = Curve3::planar_image(
-        hypercurve::Curve2::from(
+        hypercurve::Curve2::try_from(
             hypercurve::RationalBezier2::try_new(
                 vec![
                     hypercurve::Point2::from_values(0, 0),
@@ -452,7 +452,8 @@ fn rational_curve_pierces_a_planar_image_at_a_selected_parameter() {
                 vec![Real::one(); 3],
             )
             .unwrap(),
-        ),
+        )
+        .unwrap(),
         Point3::origin(),
         Vector3::x(),
         Vector3::y(),
@@ -1078,12 +1079,13 @@ fn nodal_planar_image_retains_isolated_spatial_parameter_pairs() {
     use hypercurve::{CubicBezier2, Curve2, Point2 as PlanarPoint};
     let point = PlanarPoint::from_values;
     let curve = Curve3::planar_image(
-        Curve2::from(CubicBezier2::new(
+        Curve2::try_from(CubicBezier2::new(
             point(12, -9),
             point(-4, 13),
             point(-4, -13),
             point(12, 9),
-        )),
+        ))
+        .unwrap(),
         pi(0, 0, 2),
         Vector3::x(),
         Vector3::y(),
@@ -1215,7 +1217,10 @@ fn tensor_overlap_replays_both_source_parameters() {
         ];
         Curve3::tensor_image(
             patch.clone(),
-            hypercurve::Curve2::from(hypercurve::RationalBezier2::try_new(pts, weights).unwrap()),
+            hypercurve::Curve2::try_from(
+                hypercurve::RationalBezier2::try_new(pts, weights).unwrap(),
+            )
+            .unwrap(),
         )
         .unwrap()
     };
@@ -1278,7 +1283,8 @@ fn planar_intersection_preserves_a_refused_source_transform() {
         roots.remove(0).into()
     };
     let source =
-        Curve2::from(LineSeg2::try_new(Uv::from_values(0, 0), Uv::from_values(8, 0)).unwrap())
+        Curve2::try_from(LineSeg2::try_new(Uv::from_values(0, 0), Uv::from_values(8, 0)).unwrap())
+            .unwrap()
             .restrict_source(CurveParameterRange2::try_new(root(1), root(2)).unwrap())
             .unwrap();
     let image = Curve3::planar_image(source, Point3::origin(), Vector3::x(), Vector3::y()).unwrap();
@@ -1318,13 +1324,14 @@ fn projected_overlap_recovers_the_single_spatial_crossing() {
     use hypercurve::{Curve2, Point2 as Uv, RationalBezier2};
 
     let controls = [(0, 0), (1, 0), (2, 2), (3, 6)];
-    let source = Curve2::from(
+    let source = Curve2::try_from(
         RationalBezier2::try_new(
             controls.map(|(x, y)| Uv::from_values(x, y)).to_vec(),
             vec![Real::one(); 4],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let image = Curve3::planar_image(source, Point3::origin(), Vector3::x(), Vector3::y()).unwrap();
     let piercing = Curve3::rational_bezier(
         vec![pi(0, 0, -1), pi(1, 0, -1), pi(2, 2, -1), pi(3, 6, 1)],

@@ -780,8 +780,12 @@ impl CertifiedRevolutionBoundary {
     /// or share the existing path. Propagate refused storage and invalid joins.
     fn as_curve_path(&self) -> Result<CurvePath2, GeometryError> {
         match self {
-            Self::Native(contour) => CurvePath2::try_new(crate::reservation::geometry_table(
-                contour.segments().iter().cloned().map(curve2_from_segment),
+            Self::Native(contour) => CurvePath2::try_new(crate::reservation::collect_geometry(
+                contour
+                    .segments()
+                    .iter()
+                    .cloned()
+                    .map(|segment| Curve2::try_from(segment).map_err(GeometryError::from)),
             )?)
             .map_err(GeometryError::from),
             Self::Curved(path) => Ok(path.clone()),

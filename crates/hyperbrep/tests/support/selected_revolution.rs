@@ -802,11 +802,12 @@ pub fn selected_revolution_oblique_axes_tangencies_and_exact_gaps() {
     }
     // r=(2t-1)^2 and z=t meet the axis tangentially at t=1/2.
     let (start, end) = definition.source.parameter_endpoints();
-    let tangent = Curve2::from(QuadraticBezier2::new(
+    let tangent = Curve2::try_from(QuadraticBezier2::new(
         hypercurve::Point2::new(1.into(), 0.into()),
         hypercurve::Point2::new((-1).into(), q(1, 2)),
         hypercurve::Point2::new(1.into(), 1.into()),
     ))
+    .unwrap()
     .restrict_source(hypercurve::CurveParameterRange2::try_new(start.clone(), end.clone()).unwrap())
     .unwrap();
     let tangent =

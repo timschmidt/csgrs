@@ -46,15 +46,17 @@ fuzz_target!(|data: &[u8]| {
     } else {
         PredicatePolicy::APPROXIMATE_512
     };
-    let lower = Curve2::from(parabola(&a));
-    let upper = support::under(&policy, || Curve2::from(parabola(&b)).reversed())
-        .expect("reversal is exact");
+    let lower = Curve2::try_from(parabola(&a)).unwrap();
+    let upper = support::under(&policy, || {
+        Curve2::try_from(parabola(&b)).unwrap().reversed()
+    })
+    .expect("reversal is exact");
     let closing = LineSeg2::try_new(
         Point2::new(Real::one(), a.clone()),
         Point2::new(Real::one(), b.clone()),
     )
     .expect("distinct curvatures give a nonzero closing segment");
-    let path = CurvePath2::try_new(vec![lower, closing.into(), upper])
+    let path = CurvePath2::try_new(vec![lower, closing.try_into().unwrap(), upper])
         .expect("the lens boundary is connected");
     let region = support::under(&policy, || {
         CurveRegion2::try_from_boundary_paths(&[path], FillRule::EvenOdd)

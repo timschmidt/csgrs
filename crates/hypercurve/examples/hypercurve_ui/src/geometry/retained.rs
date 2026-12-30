@@ -249,11 +249,10 @@ impl Shape {
 pub(super) fn path_from_segments(segments: &[Segment2]) -> Result<CurvePath2, String> {
     let curves = segments
         .iter()
-        .map(|segment| match segment {
-            Segment2::Line(line) => Curve2::from(line.clone()),
-            Segment2::Arc(arc) => Curve2::from(arc.clone()),
-        })
-        .collect();
+        .cloned()
+        .map(Curve2::try_from)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
     CurvePath2::try_new(curves).map_err(|error| error.to_string())
 }
 

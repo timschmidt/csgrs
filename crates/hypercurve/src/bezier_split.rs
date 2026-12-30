@@ -3237,9 +3237,10 @@ mod finite_conic_split_regression {
                 for (general, source) in [
                     (
                         true,
-                        crate::Curve2::from(RationalBezier2::try_from(&conic).unwrap()),
+                        crate::Curve2::try_from(RationalBezier2::try_from(&conic).unwrap())
+                            .unwrap(),
                     ),
-                    (false, crate::Curve2::from(conic.clone())),
+                    (false, crate::Curve2::try_from(conic.clone()).unwrap()),
                 ] {
                     for reversed in [false, true] {
                         let source = if reversed {

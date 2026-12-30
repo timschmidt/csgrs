@@ -17,40 +17,44 @@ fn point(x: i32, y: i32) -> Point2 {
 
 /// A weighted quartic stroke whose alternating controls require subdivision for display.
 fn rational_path() -> CurvePath2 {
-    CurvePath2::try_new(vec![Curve2::from(
-        RationalBezier2::try_new(
-            vec![
-                point(0, 0),
-                point(1, 3),
-                point(2, -3),
-                point(3, 3),
-                point(4, 0),
-            ],
-            vec![
-                Real::one(),
-                Real::from(2),
-                Real::from(3),
-                Real::from(2),
-                Real::one(),
-            ],
+    CurvePath2::try_new(vec![
+        Curve2::try_from(
+            RationalBezier2::try_new(
+                vec![
+                    point(0, 0),
+                    point(1, 3),
+                    point(2, -3),
+                    point(3, 3),
+                    point(4, 0),
+                ],
+                vec![
+                    Real::one(),
+                    Real::from(2),
+                    Real::from(3),
+                    Real::from(2),
+                    Real::one(),
+                ],
+            )
+            .unwrap(),
         )
         .unwrap(),
-    )])
+    ])
     .unwrap()
 }
 
 /// An even-odd region bounded by three lines and an outward-bowing cubic.
 fn cubic_region() -> CurveRegion2 {
     let path = CurvePath2::try_new(vec![
-        Curve2::from(LineSeg2::try_new(point(0, 0), point(4, 0)).unwrap()),
-        Curve2::from(LineSeg2::try_new(point(4, 0), point(4, 4)).unwrap()),
-        Curve2::from(CubicBezier2::new(
+        Curve2::try_from(LineSeg2::try_new(point(0, 0), point(4, 0)).unwrap()).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(point(4, 0), point(4, 4)).unwrap()).unwrap(),
+        Curve2::try_from(CubicBezier2::new(
             point(4, 4),
             point(3, 6),
             point(1, 6),
             point(0, 4),
-        )),
-        Curve2::from(LineSeg2::try_new(point(0, 4), point(0, 0)).unwrap()),
+        ))
+        .unwrap(),
+        Curve2::try_from(LineSeg2::try_new(point(0, 4), point(0, 0)).unwrap()).unwrap(),
     ])
     .unwrap();
     CurveRegion2::try_from_boundary_paths(&[path], hypercurve::FillRule::EvenOdd).unwrap()

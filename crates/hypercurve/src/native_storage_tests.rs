@@ -71,17 +71,24 @@ fn native_single_span_storage_retry() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let cases: [(Curve2, _, _); 5] = [
             (
-                LineSeg2::try_new(p(0, 0), p(4, 0)).unwrap().into(),
+                LineSeg2::try_new(p(0, 0), p(4, 0))
+                    .unwrap()
+                    .try_into()
+                    .unwrap(),
                 3,
                 p(2, 0),
             ),
             (
-                QuadraticBezier2::new(p(0, 0), p(2, 4), p(4, 0)).into(),
+                QuadraticBezier2::new(p(0, 0), p(2, 4), p(4, 0))
+                    .try_into()
+                    .unwrap(),
                 3,
                 p(2, 2),
             ),
             (
-                CubicBezier2::new(p(0, 0), p(0, 4), p(4, 4), p(4, 0)).into(),
+                CubicBezier2::new(p(0, 0), p(0, 4), p(4, 4), p(4, 0))
+                    .try_into()
+                    .unwrap(),
                 4,
                 p(2, 3),
             ),
@@ -95,14 +102,16 @@ fn native_single_span_storage_retry() {
                     4.into(),
                 )
                 .unwrap()
-                .into(),
+                .try_into()
+                .unwrap(),
                 3,
                 p(2, 4),
             ),
             (
                 RationalBezier2::try_new(vec![p(0, 0), p(3, 6)], vec![1.into(), 2.into()])
                     .unwrap()
-                    .into(),
+                    .try_into()
+                    .unwrap(),
                 0,
                 p(2, 4),
             ),
@@ -209,7 +218,7 @@ fn native_spline_storage_retry() {
 /// lift must identify the caller even after native decomposition succeeds.
 #[test]
 fn native_lift_storage_context() {
-    let curve = Curve2::from(QuadraticBezier2::new(p(0, 0), p(2, 4), p(4, 0)));
+    let curve = Curve2::try_from(QuadraticBezier2::new(p(0, 0), p(2, 4), p(4, 0))).unwrap();
     let fragment = &curve.native_bezier_fragments().unwrap()[0];
     let at = CurveParameter2::from(ratio(1, 2));
     for skip in 0..3 {
@@ -248,7 +257,7 @@ fn native_arc_storage_retry() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let arc = CircularArc2::try_from_center(p(1, 0), p(-1, 0), p(0, 0), false).unwrap();
         arc.rational_bezier_decomposition().unwrap();
-        let curve = Curve2::from(arc);
+        let curve = Curve2::try_from(arc).unwrap();
         let native = || curve.native_bezier_fragments_with_policy(&policy);
         assert_eq!(
             with_refused_workspace(2, 0, native).unwrap_err(),
@@ -462,5 +471,154 @@ fn native_pair_operand_storage_retry() {
         let (outer, holes) = profiles[0].linear_contours().unwrap().unwrap();
         assert!(holes.is_empty());
         assert_eq!(outer.segments(), contour.segments());
+    }
+}
+
+/// Wrapping a validated spline must preserve both its family and the
+/// validation receipt. Neither shared owner may escape a refused attempt.
+#[test]
+fn native_spline_owner_retry() {
+    use crate::storage::interrupt_owner;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for periodic in [false, true] {
+            for rational in [false, true] {
+                let family = if rational {
+                    CurveFamily2::Nurbs
+                } else {
+                    CurveFamily2::PolynomialBSpline
+                };
+                let build = || {
+                    let points = vec![p(0, 0), p(2, 0), p(2, 2), p(0, 2)];
+                    let weights = vec![Real::one(); 4];
+                    let knots = if periodic {
+                        (0..=4).map(Real::from).collect()
+                    } else {
+                        [0, 0, 0, 1, 2, 2, 2].map(Real::from).to_vec()
+                    };
+                    match (periodic, rational) {
+                        (false, false) => {
+                            Curve2::try_polynomial_bspline_with_policy(2, points, knots, &policy)
+                        }
+                        (true, false) => Curve2::try_periodic_polynomial_bspline_with_policy(
+                            2, points, knots, &policy,
+                        ),
+                        (false, true) => {
+                            Curve2::try_nurbs_with_policy(2, points, weights, knots, &policy)
+                        }
+                        (true, true) => Curve2::try_periodic_nurbs_with_policy(
+                            2, points, weights, knots, &policy,
+                        ),
+                    }
+                };
+                for failure in [
+                    interrupt_owner::<CurveParameterLineageRoot2, _>(0, None, build),
+                    interrupt_owner::<CurveData2, _>(0, None, build),
+                ] {
+                    assert_eq!(
+                        failure.unwrap_err(),
+                        ExactCurveError::blocked(
+                            CurveOperation2::Construction,
+                            family,
+                            crate::UncertaintyReason::StorageUnavailable
+                        )
+                    );
+                }
+                let curve = certified(build().unwrap());
+                assert_eq!(curve.family(), family);
+                let spans = certified(curve.native_bezier_fragments_with_policy(&policy).unwrap());
+                assert_eq!(spans.len(), if periodic { 4 } else { 2 });
+                assert_eq!(spans[0].parameter_range(), (&Real::zero(), &Real::one()));
+            }
+        }
+    }
+}
+
+/// Native wrapping copies parameter evidence without evaluating the
+/// geometry. A refused chart or carrier leaves the same input reusable.
+#[test]
+fn native_chart_owner_retry() {
+    use crate::storage::interrupt_owner;
+    use crate::test_support::check_rational_dispatch;
+    let source = crate::Segment2::Line(LineSeg2::try_new(p(0, 0), p(4, 2)).unwrap());
+    let wrap = || Curve2::try_from(source.clone());
+    for failure in [
+        interrupt_owner::<CurveParameterLineageRoot2, _>(0, None, wrap),
+        interrupt_owner::<CurveData2, _>(0, None, wrap),
+    ] {
+        assert_eq!(failure.unwrap_err(), CurveError::StorageUnavailable);
+    }
+    let curve = check_rational_dispatch((0, 0), wrap).unwrap();
+    let mid = ratio(1, 2).into();
+    let (left, right) = curve.reversed().unwrap().split_at(mid).unwrap();
+    assert_eq!(left.start().coordinates(), Some(&p(4, 2)));
+    assert_eq!(left.end().coordinates(), Some(&p(2, 1)));
+    assert_eq!(right.start().coordinates(), Some(&p(2, 1)));
+    assert_eq!(right.end().coordinates(), Some(&p(0, 0)));
+}
+
+/// The second native span fails after SVG parsing has accumulated a line.
+/// Keep its quadratic family, discard the prefix and replay the complete path.
+#[cfg(feature = "svg")]
+#[test]
+fn native_svg_owner_retry() {
+    use crate::storage::interrupt_owner;
+    let parse = || crate::parse_svg_path_data("M0 0 L2 0 Q4 4 6 0");
+    for failure in [
+        interrupt_owner::<CurveParameterLineageRoot2, _>(1, None, parse),
+        interrupt_owner::<CurveData2, _>(1, None, parse),
+    ] {
+        assert_eq!(
+            failure.unwrap_err(),
+            crate::SvgError::Exact(ExactCurveError::blocked(
+                CurveOperation2::Construction,
+                CurveFamily2::QuadraticBezier,
+                crate::UncertaintyReason::StorageUnavailable,
+            ))
+        );
+    }
+    let paths = parse().unwrap();
+    assert_eq!(paths.len(), 1);
+    let curves = paths[0].path().curves();
+    assert_eq!(curves.len(), 2);
+    assert_eq!(curves[0].end().coordinates(), Some(&p(2, 0)));
+    assert_eq!(
+        curves[1]
+            .point_at(&ratio(1, 2).into())
+            .unwrap()
+            .coordinates(),
+        Some(&p(4, 2))
+    );
+}
+
+/// Deny the map on a fresh chart and after a previous image. A retry
+/// composes the translation exactly and keeps the original chart reusable.
+#[test]
+fn native_similarity_owner_retry() {
+    use crate::storage::interrupt_owner;
+    let source = Curve2::try_from(LineSeg2::try_new(p(0, 1), p(4, 1)).unwrap()).unwrap();
+    let translation = Similarity2::try_from_real_affine(
+        1.into(),
+        0.into(),
+        0.into(),
+        1.into(),
+        3.into(),
+        4.into(),
+    )
+    .unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let mut curve = source.clone();
+        for i in [1, 2] {
+            let apply = || curve.transform_similarity_with_policy(&translation, &policy);
+            assert_eq!(
+                interrupt_owner::<Similarity2, _>(0, None, apply).unwrap_err(),
+                refused(&curve, CurveOperation2::Transformation)
+            );
+            curve = certified(apply().unwrap());
+            assert_eq!(curve.start().coordinates(), Some(&p(3 * i, 1 + 4 * i)));
+            let (left, right) = curve.split_at(ratio(1, 2).into()).unwrap();
+            assert_eq!(left.end().coordinates(), Some(&p(2 + 3 * i, 1 + 4 * i)));
+            assert_eq!(left.end(), right.start());
+        }
+        assert_eq!(source.start().coordinates(), Some(&p(0, 1)));
     }
 }

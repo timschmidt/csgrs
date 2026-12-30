@@ -33,8 +33,8 @@ fn single_curve_geometry(curve: Curve2) -> SvgGeometry2 {
 fn single_imported_curve(geometry: &SvgGeometry2) -> Curve2 {
     match (geometry.wires(), geometry.paths()) {
         ([wire], []) => match wire.segments() {
-            [Segment2::Line(line)] => Curve2::from(line.clone()),
-            [Segment2::Arc(arc)] => Curve2::from(arc.clone()),
+            [Segment2::Line(line)] => Curve2::try_from(line.clone()).unwrap(),
+            [Segment2::Arc(arc)] => Curve2::try_from(arc.clone()).unwrap(),
             segments => panic!("expected one native segment, got {}", segments.len()),
         },
         ([], [path]) => {
@@ -80,7 +80,10 @@ fn exact_extension_round_trips_infinite_homogeneous_controls() {
         hypercurve::SplinePeriodicity2::NonPeriodic,
     )
     .unwrap();
-    for source in [Curve2::from(curve), Curve2::from(nurbs)] {
+    for source in [
+        Curve2::try_from(curve).unwrap(),
+        Curve2::try_from(nurbs).unwrap(),
+    ] {
         let document = export_svg_document(&single_curve_geometry(source.clone())).unwrap();
         let imported = single_imported_curve(&import_svg_document(&document).unwrap());
         assert_eq!(imported, source);
@@ -314,26 +317,32 @@ fn exact_extension_round_trips_every_curve_family() {
     let one_third = rational(1, 3);
     let square_root_two = Real::from(2).sqrt().unwrap();
     let curves = vec![
-        Curve2::from(
+        Curve2::try_from(
             LineSeg2::try_new(
                 Point2::new(square_root_two.clone(), Real::zero()),
                 Point2::new(square_root_two, Real::from(2)),
             )
             .unwrap(),
-        ),
-        Curve2::from(CircularArc2::from_bulge(point(0, 0), point(2, 0), rational(1, 2)).unwrap()),
-        Curve2::from(QuadraticBezier2::new(
+        )
+        .unwrap(),
+        Curve2::try_from(
+            CircularArc2::from_bulge(point(0, 0), point(2, 0), rational(1, 2)).unwrap(),
+        )
+        .unwrap(),
+        Curve2::try_from(QuadraticBezier2::new(
             point(0, 0),
             Point2::new(one_third.clone(), Real::from(2)),
             point(2, 0),
-        )),
-        Curve2::from(CubicBezier2::new(
+        ))
+        .unwrap(),
+        Curve2::try_from(CubicBezier2::new(
             point(0, 0),
             point(0, 2),
             Point2::new(Real::from(2), one_third.clone()),
             point(3, 0),
-        )),
-        Curve2::from(
+        ))
+        .unwrap(),
+        Curve2::try_from(
             RationalQuadraticBezier2::try_new(
                 point(0, 0),
                 point(1, 2),
@@ -343,15 +352,17 @@ fn exact_extension_round_trips_every_curve_family() {
                 Real::one(),
             )
             .unwrap(),
-        ),
-        Curve2::from(
+        )
+        .unwrap(),
+        Curve2::try_from(
             RationalBezier2::try_new(
                 vec![point(0, 0), point(1, 3), point(2, -1), point(4, 0)],
                 vec![Real::one(), one_third.clone(), Real::from(2), Real::one()],
             )
             .unwrap(),
-        ),
-        Curve2::from(
+        )
+        .unwrap(),
+        Curve2::try_from(
             crate::support::under(&PredicatePolicy::STRICT, || {
                 PolynomialSplineCurve2::try_new(
                     2,
@@ -361,8 +372,9 @@ fn exact_extension_round_trips_every_curve_family() {
             })
             .unwrap()
             .into_value(),
-        ),
-        Curve2::from(
+        )
+        .unwrap(),
+        Curve2::try_from(
             crate::support::under(&PredicatePolicy::STRICT, || {
                 NurbsCurve2::try_new(
                     2,
@@ -373,7 +385,8 @@ fn exact_extension_round_trips_every_curve_family() {
             })
             .unwrap()
             .into_value(),
-        ),
+        )
+        .unwrap(),
     ];
 
     for source in curves {
@@ -423,9 +436,9 @@ fn exact_extension_retains_periodic_spline_semantics() {
 #[test]
 fn exact_extension_round_trips_a_connected_mixed_family_path() {
     let curves = vec![
-        Curve2::from(LineSeg2::try_new(point(0, 0), point(1, 0)).unwrap()),
-        Curve2::from(QuadraticBezier2::new(point(1, 0), point(2, 2), point(3, 0))),
-        Curve2::from(
+        Curve2::try_from(LineSeg2::try_new(point(0, 0), point(1, 0)).unwrap()).unwrap(),
+        Curve2::try_from(QuadraticBezier2::new(point(1, 0), point(2, 2), point(3, 0))).unwrap(),
+        Curve2::try_from(
             RationalQuadraticBezier2::try_new(
                 point(3, 0),
                 point(4, -2),
@@ -435,14 +448,16 @@ fn exact_extension_round_trips_a_connected_mixed_family_path() {
                 Real::one(),
             )
             .unwrap(),
-        ),
-        Curve2::from(
+        )
+        .unwrap(),
+        Curve2::try_from(
             RationalBezier2::try_new(
                 vec![point(5, 0), point(6, 2), point(7, -2), point(8, 0)],
                 vec![Real::one(), Real::from(2), rational(1, 2), Real::one()],
             )
             .unwrap(),
-        ),
+        )
+        .unwrap(),
     ];
     let source = CurvePath2::try_new(curves).unwrap();
     let geometry = SvgGeometry2::new(
@@ -457,13 +472,14 @@ fn exact_extension_round_trips_a_connected_mixed_family_path() {
 /// Apply a translation to the exact rational curve while retaining its family.
 #[test]
 fn exact_extension_obeys_svg_transforms_without_family_demotion() {
-    let source = Curve2::from(
+    let source = Curve2::try_from(
         RationalBezier2::try_new(
             vec![point(0, 0), point(1, 2), point(2, -1), point(3, 0)],
             vec![Real::one(), rational(1, 3), Real::from(2), Real::one()],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let document = export_svg_document(&single_curve_geometry(source.clone()))
         .unwrap()
         .replacen("<path ", "<path transform=\"translate(3 4)\" ", 1);
@@ -489,27 +505,29 @@ fn exact_extension_obeys_svg_transforms_without_family_demotion() {
 fn native_svg_commands_round_trip_natively_representable_families() {
     let curves = [
         (
-            Curve2::from(LineSeg2::try_new(point(0, 0), point(2, 1)).unwrap()),
+            Curve2::try_from(LineSeg2::try_new(point(0, 0), point(2, 1)).unwrap()).unwrap(),
             " L ",
         ),
         (
-            Curve2::from(
+            Curve2::try_from(
                 CircularArc2::try_from_center(point(1, 0), point(-1, 0), point(0, 0), true)
                     .unwrap(),
-            ),
+            )
+            .unwrap(),
             " A ",
         ),
         (
-            Curve2::from(QuadraticBezier2::new(point(0, 0), point(1, 2), point(2, 0))),
+            Curve2::try_from(QuadraticBezier2::new(point(0, 0), point(1, 2), point(2, 0))).unwrap(),
             " Q ",
         ),
         (
-            Curve2::from(CubicBezier2::new(
+            Curve2::try_from(CubicBezier2::new(
                 point(0, 0),
                 point(1, 2),
                 point(2, 2),
                 point(3, 0),
-            )),
+            ))
+            .unwrap(),
             " C ",
         ),
     ];
@@ -531,9 +549,10 @@ fn native_svg_commands_round_trip_natively_representable_families() {
 /// Split a full turn for display while replaying its exact single-curve definition.
 #[test]
 fn full_circle_uses_two_native_arcs_and_exactly_round_trips_as_one_curve() {
-    let source = Curve2::from(
+    let source = Curve2::try_from(
         CircularArc2::try_from_center(point(2, 0), point(2, 0), point(0, 0), false).unwrap(),
-    );
+    )
+    .unwrap();
     let document = export_svg_document(&single_curve_geometry(source.clone())).unwrap();
     assert_eq!(document.matches(" A ").count(), 2);
     assert_eq!(
@@ -545,12 +564,15 @@ fn full_circle_uses_two_native_arcs_and_exactly_round_trips_as_one_curve() {
 /// Enforce the byte cap in both directions and reject malformed payloads across versions.
 #[test]
 fn exact_extension_is_bounded_and_strictly_validated() {
-    let geometry = single_curve_geometry(Curve2::from(CubicBezier2::new(
-        point(0, 0),
-        point(1, 2),
-        point(2, 2),
-        point(3, 0),
-    )));
+    let geometry = single_curve_geometry(
+        Curve2::try_from(CubicBezier2::new(
+            point(0, 0),
+            point(1, 2),
+            point(2, 2),
+            point(3, 0),
+        ))
+        .unwrap(),
+    );
     let small = SvgOptions {
         max_extension_bytes: 64,
         ..SvgOptions::default()

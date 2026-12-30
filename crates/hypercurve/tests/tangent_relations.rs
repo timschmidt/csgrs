@@ -29,8 +29,11 @@ fn retained_parallel_line_strokes_preserve_certified_rebuilds() {
         let join = Point2::new(2.into(), Real::one() + &distance);
         let end = Point2::new(3.into(), Real::one() + &distance);
         let first: Curve2 = match source_kind {
-            0 => LineSeg2::try_new(p(0, 1), p(2, 1)).unwrap().into(),
-            1 => source.into(),
+            0 => LineSeg2::try_new(p(0, 1), p(2, 1))
+                .unwrap()
+                .try_into()
+                .unwrap(),
+            1 => source.try_into().unwrap(),
             _ => Curve2::try_analytic_parallel(
                 source.parallel_left(distance.clone()).unwrap(),
                 hypercurve::BezierParameterRange2::try_new(
@@ -48,10 +51,15 @@ fn retained_parallel_line_strokes_preserve_certified_rebuilds() {
             let dy = (&distance / Real::from(2).sqrt().unwrap()).unwrap();
             let start = Point2::new(-dy.clone(), dy);
             let lead = Point2::new(start.x() - Real::one(), start.y() - Real::one());
-            curves.push(LineSeg2::try_new(lead, start).unwrap().into());
+            curves.push(LineSeg2::try_new(lead, start).unwrap().try_into().unwrap());
         }
         curves.push(first);
-        curves.push(LineSeg2::try_new(join.clone(), end).unwrap().into());
+        curves.push(
+            LineSeg2::try_new(join.clone(), end)
+                .unwrap()
+                .try_into()
+                .unwrap(),
+        );
         let path = CurvePath2::try_new(curves).unwrap();
         for reversed in [false, true] {
             let path = if reversed {

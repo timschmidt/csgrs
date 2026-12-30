@@ -529,7 +529,8 @@ fn integration_dependent_fiber_feeds_derivatives_and_another_polynomial() {
         vec![Real::one(); 3],
     )
     .unwrap()
-    .into();
+    .try_into()
+    .unwrap();
     // C(t)=(t,t^2), so the independent derivative is (1,2t).
     let jet = rational
         .derivatives_at(&parameter, 3)
@@ -635,7 +636,8 @@ fn integration_dependent_fiber_derivative_replays_cold_and_feeds_geometry() {
             vec![Real::one(); 3],
         )
         .unwrap()
-        .into()
+        .try_into()
+        .unwrap()
     }
     /// Check root selection, the saved line and its next polynomial evaluation after import.
     fn verify(text: &str) {

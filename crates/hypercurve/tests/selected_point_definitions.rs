@@ -40,13 +40,14 @@ fn nurbs_coordinate_images_replay_their_shared_selected_root() {
         vec![0.into(), 0.into(), 0.into(), 1.into(), 1.into(), 1.into()],
     )
     .unwrap();
-    let line = Curve2::from(
+    let line = Curve2::try_from(
         LineSeg2::try_new(
             Point2::new(q(17, 4), (-3).into()),
             Point2::new(q(17, 4), 3.into()),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     for contacts in [
         curve.intersect_curve(&line).unwrap(),
         line.intersect_curve(&curve).unwrap(),
@@ -458,9 +459,10 @@ fn affine_line_retraction_does_not_accept_an_off_support_source() {
         .parameter()
         .unwrap();
     assert!(parameter.affine_form_source().is_some());
-    let line = Curve2::from(
+    let line = Curve2::try_from(
         LineSeg2::try_new(Point2::from_values(0, 0), Point2::from_values(4, 0)).unwrap(),
-    );
+    )
+    .unwrap();
     let image = line.point_at(&parameter).unwrap();
     assert_eq!(
         image
@@ -565,7 +567,8 @@ fn selected_supports_preserve_available_affine_and_rational_query_sources() {
         vec![Real::one(); 2],
     )
     .unwrap()
-    .into();
+    .try_into()
+    .unwrap();
     let mapped = bezier
         .point_at(&t.into())
         .unwrap()

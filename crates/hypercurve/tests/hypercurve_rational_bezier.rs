@@ -44,7 +44,9 @@ fn point_parameters(
     policy: &PredicatePolicy,
 ) -> Option<Vec<Option<Real>>> {
     match crate::support::under(policy, || {
-        Curve2::from(curve.clone()).point_locations(&CurvePoint2::from(point.clone()))
+        Curve2::try_from(curve.clone())
+            .unwrap()
+            .point_locations(&CurvePoint2::from(point.clone()))
     })
     .unwrap()
     .value
@@ -387,7 +389,7 @@ fn shared_cancellation_resolves_rational_evaluation_and_bounds_blockers() {
 /// Promotion exposes one native rational span with the general rational family tag.
 #[test]
 fn top_level_general_rational_curve_preserves_family_and_native_geometry() {
-    let top_level = Curve2::from(curve());
+    let top_level = Curve2::try_from(curve()).unwrap();
 
     assert_eq!(top_level.family(), CurveFamily2::RationalBezier);
     let fragments = top_level.native_bezier_fragments().unwrap();

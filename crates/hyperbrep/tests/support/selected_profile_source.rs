@@ -17,7 +17,7 @@ pub(super) fn q(n: i32, d: i32) -> Real {
 
 /// Join distinct endpoints with a directed straight segment.
 pub(super) fn line(a: hypercurve::Point2, b: hypercurve::Point2) -> Curve2 {
-    LineSeg2::try_new(a, b).unwrap().into()
+    LineSeg2::try_new(a, b).unwrap().try_into().unwrap()
 }
 
 /// Subtract or XOR the rectangle [-3, 3] × [2, 5] with the capped parabola.
@@ -26,7 +26,9 @@ pub(super) fn line(a: hypercurve::Point2, b: hypercurve::Point2) -> Curve2 {
 pub fn profile(xor: bool, affine: bool, reverse: bool) -> (CurveRegion2, Real) {
     // x = 4t - 2, y = x^2; material lies between this parabola and y = 4.
     let path = CurvePath2::try_new(vec![
-        QuadraticBezier2::new(p(-2, 4), p(0, -4), p(2, 4)).into(),
+        QuadraticBezier2::new(p(-2, 4), p(0, -4), p(2, 4))
+            .try_into()
+            .unwrap(),
         line(p(2, 4), p(-2, 4)),
     ])
     .unwrap();

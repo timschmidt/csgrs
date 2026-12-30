@@ -556,9 +556,11 @@ fn benchmark_algebraic_round_offset(runner: &mut Runner) {
     };
     let selected = |curve: RationalBezier2| {
         crate::support::under(&policy, || {
-            Curve2::from(curve).point_at(&hypercurve::CurveParameter2::from(
-                hypercurve::BezierParameter2::Algebraic(parameter.clone()),
-            ))
+            Curve2::try_from(curve)
+                .unwrap()
+                .point_at(&hypercurve::CurveParameter2::from(
+                    hypercurve::BezierParameter2::Algebraic(parameter.clone()),
+                ))
         })
         .expect("selected benchmark endpoint")
         .into_certified()
@@ -1458,14 +1460,15 @@ fn benchmark_rational_bezier_self_contact_case(
     let raw_region = crate::support::under(&policy, || {
         CurveRegion2::try_from_boundary_paths_with_loop_semantics(
             &[CurvePath2::try_new(vec![
-                Curve2::from(hypercurve_curve.clone()),
-                Curve2::from(
+                Curve2::try_from(hypercurve_curve.clone()).unwrap(),
+                Curve2::try_from(
                     LineSeg2::try_new(
                         Point2::new(real(controls[3][0]), real(controls[3][1])),
                         Point2::new(real(controls[0][0]), real(controls[0][1])),
                     )
                     .expect("self-contact fixture closes with a nondegenerate line"),
-                ),
+                )
+                .unwrap(),
             ])
             .expect("self-contact benchmark path is connected")],
             &[CurveRegionLoopRole::Material],
@@ -1481,7 +1484,7 @@ fn benchmark_rational_bezier_self_contact_case(
     // a single midpoint split. Fixture construction stays outside timing.
     let lower_cut = real(0.49);
     let upper_cut = real(0.51);
-    let hypercurve_carrier = Curve2::from(hypercurve_curve.clone());
+    let hypercurve_carrier = Curve2::try_from(hypercurve_curve.clone()).unwrap();
     let (hypercurve_left, _) = completed(crate::support::under(&policy, || {
         hypercurve_curve.split_at_exact(&lower_cut)
     }));
@@ -1489,8 +1492,8 @@ fn benchmark_rational_bezier_self_contact_case(
         hypercurve_curve.split_at_exact(&upper_cut)
     }));
     let (hypercurve_left, hypercurve_right) = (
-        Curve2::from(hypercurve_left),
-        Curve2::from(hypercurve_right),
+        Curve2::try_from(hypercurve_left).unwrap(),
+        Curve2::try_from(hypercurve_right).unwrap(),
     );
     let (curvo_left, _) = curvo_curve
         .try_split(0.49)

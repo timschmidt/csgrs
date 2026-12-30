@@ -57,7 +57,7 @@ fn rational_pcurve_persistence_retains_infinite_homogeneous_controls() {
     let curve = semicircle();
     let mut builder = ArenaModelBuilder::new();
     let id = builder
-        .pcurve(Pcurve::new(Curve2::from(curve.clone())))
+        .pcurve(Pcurve::new(Curve2::try_from(curve.clone()).unwrap()))
         .unwrap();
     let model = builder.finish().unwrap();
     refuse_archive_array::<[Real; 3]>(&model, 3, 0);
@@ -121,7 +121,7 @@ fn homogeneous_nurbs_pcurve_persistence_retains_controls_and_periodicity() {
     for source in [finite, periodic] {
         let mut builder = ArenaModelBuilder::new();
         let id = builder
-            .pcurve(Pcurve::new(Curve2::from(source.clone())))
+            .pcurve(Pcurve::new(Curve2::try_from(source.clone()).unwrap()))
             .unwrap();
         let model = builder.finish().unwrap();
         refuse_archive_array::<[Real; 3]>(&model, source.homogeneous_controls().len(), 0);
@@ -183,7 +183,8 @@ fn reversed_planar_sources_retry() {
     let radius = (Real::from(3) / Real::from(4)).unwrap();
     let range =
         hypercurve::CurveParameterRange2::try_new(Real::zero().into(), half.into()).unwrap();
-    let restricted = Curve2::from(semicircle())
+    let restricted = Curve2::try_from(semicircle())
+        .unwrap()
         .restrict_source(range)
         .unwrap()
         .reversed()
@@ -226,7 +227,7 @@ fn reversed_planar_sources_retry() {
 /// original selection available to replay and evaluate again.
 #[test]
 fn selected_planar_controls_retry() {
-    for source in [Curve2::from(semicircle()), reversed_parallel()] {
+    for source in [Curve2::try_from(semicircle()).unwrap(), reversed_parallel()] {
         let point = source.point_at(&selection::quintic_root().into()).unwrap();
         assert!(point.coordinates().is_none());
         let chord = Curve2::try_line(point.clone(), CurvePoint2::from_values(3, 0).into()).unwrap();
@@ -445,7 +446,9 @@ fn spatial_primitives_splines_and_surface_families_round_trip() {
         false,
     )
     .unwrap();
-    builder.pcurve(Pcurve::new(Curve2::from(arc))).unwrap();
+    builder
+        .pcurve(Pcurve::new(Curve2::try_from(arc).unwrap()))
+        .unwrap();
 
     let model = builder.finish().unwrap();
     let json = model.to_json().unwrap();
@@ -707,7 +710,7 @@ fn tensor_archive_storage_retry() {
     )
     .unwrap();
     let image = builder
-        .curve(Curve3::tensor_image(patch, diagonal.into()).unwrap())
+        .curve(Curve3::tensor_image(patch, diagonal.try_into().unwrap()).unwrap())
         .unwrap();
     let model = builder.finish().unwrap();
     #[cfg(feature = "dispatch-trace")]

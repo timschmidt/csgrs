@@ -327,10 +327,10 @@ exact signatures.
   point_at, derivative_at, insert_knot, insert_knots, remove_knot,
   elevated_to_degree, split_at, subcurve, clamped_subcurve, reversed,
   transform_similarity, native_subcurves}`.
-- Exact Bézier spans of any spline come from the unified curve:
-  `Curve2::from(spline).native_bezier_fragments()` returns each span as
-  `CurveGeometry2`, the same authored-family vocabulary used by `Curve2::new`,
-  with its exact source parameter interval.
+- Use `let curve = Curve2::try_from(spline)?;` before borrowing
+  `curve.native_bezier_fragments()?`. Each `NativeBezierFragment2`
+  carries its exact source parameter interval. Its `curve()` method
+  returns the local `CurveGeometry2` for inspection.
 - NURBS and rational Bézier spans share `HomogeneousControl2` coefficients.
   Extraction, knot insertion/removal, and degree recomposition preserve zero
   and mixed control weights without affine projection. `weights()` borrows
@@ -344,13 +344,16 @@ exact signatures.
   retain degree one. Bounds and monotonicity use the actual curve denominator.
 - Wrapped evaluation and one-sided evaluation are available on periodic spline
   carriers through the `*_wrapped` and `*_side` method families.
-- `Curve2::{new, try_line, try_analytic_parallel, try_from_bezier_range,
+- `Curve2::{try_from, try_line, try_analytic_parallel, try_from_bezier_range,
   point_locations,
   try_polynomial_bspline, try_nurbs,
   try_periodic_polynomial_bspline, try_periodic_nurbs, family, point_at,
   derivative_at, bounds, box_containment, split_at, subcurve, reversed,
   transform_similarity, native_bezier_fragments, trim_inside_region,
   trim_inside_region_with_parameters}` is the common owned carrier.
+  Wrapping a line, arc, Bézier or spline with `Curve2::try_from`
+  starts a fresh parameter chart. Refusing storage for either the chart
+  or curve returns `CurveError::StorageUnavailable`.
   Publish a prepared native span with `span.into_curve()?`. This keeps
   its source chart and can fail to allocate a fresh curve owner.
   `bounds` is a cached conservative enclosure, the control hull for polynomial

@@ -38,15 +38,17 @@ fn native_lines_locate_selected_points_in_their_original_chart() {
     .isolate_unit_interval_roots()
     .unwrap();
     let alpha: CurveParameter2 = roots[0].clone().into();
-    let source = Curve2::from(
+    let source = Curve2::try_from(
         LineSeg2::try_new(Point2::from_values(0, 0), Point2::from_values(2, 1)).unwrap(),
-    );
+    )
+    .unwrap();
     let query = source.point_at(&alpha).unwrap();
     assert!(query.coordinates().is_none());
     let query = query.definition().unwrap().into_point().unwrap();
-    let target = Curve2::from(
+    let target = Curve2::try_from(
         LineSeg2::try_new(Point2::from_values(-2, -1), Point2::from_values(4, 2)).unwrap(),
-    );
+    )
+    .unwrap();
     let third = rational(1, 3);
     let expected = alpha.affine_image(&third, &third).unwrap();
     for (curve, expected) in [
@@ -89,20 +91,22 @@ fn native_lines_locate_selected_points_in_their_original_chart() {
     assert!(
         matches!(clipped.point_locations(&query).unwrap(), CurvePointLocations2::Locations(v) if v.is_empty())
     );
-    let off_support = Curve2::from(
+    let off_support = Curve2::try_from(
         LineSeg2::try_new(Point2::from_values(0, 1), Point2::from_values(2, 2)).unwrap(),
-    );
+    )
+    .unwrap();
     assert!(
         matches!(off_support.point_locations(&query).unwrap(), CurvePointLocations2::Locations(v) if v.is_empty())
     );
     let epsilon = rational(1, 1_u64 << 60);
-    let nearby = Curve2::from(
+    let nearby = Curve2::try_from(
         LineSeg2::try_new(
             Point2::new(Real::zero(), epsilon.clone()),
             Point2::new(2.into(), Real::one() + epsilon),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     assert!(
         matches!(nearby.point_locations(&query).unwrap(), CurvePointLocations2::Locations(v) if v.is_empty())
     );
@@ -123,9 +127,10 @@ fn selected_chord_reversal_transports_the_point_order_chart() {
     .unwrap();
     let alpha: CurveParameter2 = roots[0].clone().into();
     let point = |y| {
-        Curve2::from(
+        Curve2::try_from(
             LineSeg2::try_new(Point2::from_values(0, y), Point2::from_values(2, y)).unwrap(),
         )
+        .unwrap()
         .point_at(&alpha)
         .unwrap()
     };

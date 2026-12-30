@@ -58,7 +58,11 @@ fn parameters() -> impl Iterator<Item = Real> {
 fn region() -> CurveRegion2 {
     let parabola = parabola();
     let chord = LineSeg2::try_new(parabola.end().clone(), parabola.start().clone()).unwrap();
-    let path = CurvePath2::try_new(vec![Curve2::from(parabola), Curve2::from(chord)]).unwrap();
+    let path = CurvePath2::try_new(vec![
+        Curve2::try_from(parabola).unwrap(),
+        Curve2::try_from(chord).unwrap(),
+    ])
+    .unwrap();
     support::under(&STRICT, || {
         CurveRegion2::try_from_boundary_paths(&[path], FillRule::NonZero)
     })

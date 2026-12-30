@@ -25,7 +25,8 @@ fn svg_adapter_retains_exact_filled_annulus_before_further_offsets() {
         CurvePath2::try_new(vec![
             CircularArc2::try_from_center(p.clone(), p, center.clone(), clockwise)
                 .unwrap()
-                .into(),
+                .try_into()
+                .unwrap(),
         ])
         .unwrap()
     };
@@ -203,7 +204,8 @@ fn svg_adapter_replays_empty_results_and_preserves_qualification() {
     let boundary = CurvePath2::try_new(vec![
         CircularArc2::try_from_center(start.clone(), start, center, false)
             .unwrap()
-            .into(),
+            .try_into()
+            .unwrap(),
     ])
     .unwrap();
     let source =
@@ -242,7 +244,8 @@ fn svg_adapter_replays_empty_results_and_preserves_qualification() {
                 Point2::new(Real::zero(), Real::one()),
                 end,
             )
-            .into(),
+            .try_into()
+            .unwrap(),
         ])
         .unwrap();
         CurveRegion2::try_from_boundary_paths(&[path], FillRule::EvenOdd).unwrap()

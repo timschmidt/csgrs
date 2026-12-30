@@ -157,9 +157,10 @@ fn cheap_geometry_and_domain_errors_remain_distinct_from_resource_failure() {
 fn endpoint_query() -> impl Fn() -> hypercurve::ExactCurveResult<hypercurve::CurvePoint2> {
     use hypercurve::{Curve2, LineSeg2, Point2};
 
-    let curve = Curve2::from(
+    let curve = Curve2::try_from(
         LineSeg2::try_new(Point2::from_values(0, 0), Point2::from_values(1, 0)).unwrap(),
-    );
+    )
+    .unwrap();
     let tiny: Real = "1e-2000".parse().unwrap();
     let parameter = (Real::one() + (Real::pi() + &tiny + &tiny).exp().unwrap()
         - (Real::pi() + tiny).exp().unwrap())
@@ -262,7 +263,7 @@ fn promotion_exhaustion_cannot_publish_a_partial_curve_intersection() {
     };
 
     let curve = |points: [(i32, i32); 4]| {
-        Curve2::from(
+        Curve2::try_from(
             RationalBezier2::try_new(
                 points
                     .into_iter()
@@ -272,6 +273,7 @@ fn promotion_exhaustion_cannot_publish_a_partial_curve_intersection() {
             )
             .unwrap(),
         )
+        .unwrap()
     };
     let first = curve([(0, 0), (0, 1), (1, 0), (1, 1)]);
     let second = curve([(0, 1), (0, 0), (1, 1), (1, 0)]);

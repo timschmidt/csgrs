@@ -16,14 +16,15 @@ fn check_vertical(ordinates: Vec<Real>, weights: Vec<Real>, expected: &[Real]) {
     let point = CurvePoint2::from(pt!(r!(3 / 5), r!(4 / 5)));
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         for (swapped, reversed) in [(false, false), (true, false), (false, true), (true, true)] {
-            let circle = Curve2::from(
+            let circle = Curve2::try_from(
                 RationalBezier2::try_new(
                     vec![pt!(1, 0), pt!(1, 1), pt!(0, 1)],
                     vec![r!(1), r!(1), r!(2)],
                 )
                 .unwrap(),
-            );
-            let vertical = Curve2::from(
+            )
+            .unwrap();
+            let vertical = Curve2::try_from(
                 RationalBezier2::try_new(
                     ordinates
                         .iter()
@@ -32,7 +33,8 @@ fn check_vertical(ordinates: Vec<Real>, weights: Vec<Real>, expected: &[Real]) {
                     weights.clone(),
                 )
                 .unwrap(),
-            );
+            )
+            .unwrap();
             let vertical = if reversed {
                 vertical.reversed().unwrap()
             } else {

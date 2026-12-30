@@ -140,7 +140,7 @@ pub(crate) fn positive_radius(curve: &Curve2) -> Result<bool, GeometryError> {
         return Ok(false);
     }
     let axis_end = CurvePoint2::new(Real::zero(), bounds.max_y() + Real::one());
-    let axis = Curve2::from(LineSeg2::try_new(axis_start, axis_end)?);
+    let axis = Curve2::try_from(LineSeg2::try_new(axis_start, axis_end)?)?;
     let hits = curve.intersect_curve(&axis)?;
     if !hits.is_complete() {
         return Err(GeometryError::UnsupportedIntersection);

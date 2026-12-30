@@ -698,10 +698,11 @@ fn native_admission_counts_nested_depth_and_retries_the_original_offset() {
     let path = CurvePath2::try_new(
         (0..32)
             .map(|x| {
-                Curve2::from(
+                Curve2::try_from(
                     LineSeg2::try_new(Point2::from_values(x, 0), Point2::from_values(x + 1, 0))
                         .unwrap(),
                 )
+                .unwrap()
             })
             .collect(),
     )

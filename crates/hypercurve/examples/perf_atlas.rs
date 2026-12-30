@@ -519,7 +519,7 @@ impl Shape {
 
     /// Wrap validated geometry as an exact curve for public operations.
     fn curve(&self, f: &Frame) -> Sample<Curve2> {
-        self.geometry(f).map(Curve2::new)
+        Ok(Curve2::try_from(self.geometry(f)?)?)
     }
 
     /// Construct a straight or circular contour segment and reject other templates.

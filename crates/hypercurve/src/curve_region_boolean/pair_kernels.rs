@@ -554,8 +554,10 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 false,
             )
             .map_err(|cause| self.invalid(parallel_index, cause))?;
-        let line_curve = Curve2::from(line);
-        let other_curve = Curve2::from(curve.clone());
+        let line_curve =
+            Curve2::try_from(line).map_err(|cause| self.invalid(parallel_index, cause))?;
+        let other_curve =
+            Curve2::try_from(curve.clone()).map_err(|cause| self.invalid(curve_index, cause))?;
         let (first, second) = if parallel_is_first {
             (&line_curve, &other_curve)
         } else {
@@ -710,8 +712,10 @@ impl<'a> CurveRegionBooleanContext<'a> {
             && let Some(range) = regular_range
             && let Some((component, _)) = component
         {
-            let line_curve = crate::Curve2::from(line.clone());
-            let component_curve = crate::Curve2::from(component);
+            let line_curve = crate::Curve2::try_from(line.clone())
+                .map_err(|cause| self.invalid(line_index, cause))?;
+            let component_curve = crate::Curve2::try_from(component)
+                .map_err(|cause| self.invalid(parallel_index, cause))?;
             let (first, second) = if parallel_is_first {
                 (&component_curve, &line_curve)
             } else {

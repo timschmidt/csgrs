@@ -54,8 +54,12 @@ fn lens(
         ]
     } else {
         vec![
-            QuadraticBezier2::new(map(-1, 0), map(0, -1), map(1, 0)).into(),
-            QuadraticBezier2::new(map(1, 0), map(0, 1), map(-1, 0)).into(),
+            QuadraticBezier2::new(map(-1, 0), map(0, -1), map(1, 0))
+                .try_into()
+                .unwrap(),
+            QuadraticBezier2::new(map(1, 0), map(0, 1), map(-1, 0))
+                .try_into()
+                .unwrap(),
         ]
     };
     let path = CurvePath2::try_new(curves).unwrap();

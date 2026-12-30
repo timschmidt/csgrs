@@ -995,13 +995,14 @@ fuzz_target!(|bytes: &[u8]| {
             CurvePath2::try_new(
                 (0..4)
                     .map(|index| {
-                        Curve2::from(
+                        Curve2::try_from(
                             LineSeg2::try_new(
                                 points[index].clone(),
                                 points[(index + 1) % 4].clone(),
                             )
                             .expect("fixed nondegenerate containment fuzz edge"),
                         )
+                        .unwrap()
                     })
                     .collect(),
             )
@@ -1350,7 +1351,8 @@ fuzz_target!(|bytes: &[u8]| {
     let planar_11 = planar_point(planar_width.clone(), planar_height.clone());
     let planar_01 = planar_point(Real::zero(), planar_height.clone());
     let planar_line = |start: CurvePoint2, end: CurvePoint2| {
-        Curve2::from(LineSeg2::try_new(start, end).expect("distinct fuzz rectangle vertices"))
+        Curve2::try_from(LineSeg2::try_new(start, end).expect("distinct fuzz rectangle vertices"))
+            .unwrap()
     };
     let Ok(planar_bottom) = Curve2::try_nurbs(
         2,

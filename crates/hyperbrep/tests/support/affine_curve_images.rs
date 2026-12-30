@@ -94,7 +94,8 @@ pub fn affine_images_cover_native_and_retained_families() {
                 hypercurve::Point2::from_values(1, 2),
                 hypercurve::Point2::from_values(2, 0),
             )
-            .into(),
+            .try_into()
+            .unwrap(),
             Point3::origin(),
             Vector3::x(),
             Vector3::y(),

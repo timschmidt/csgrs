@@ -298,13 +298,14 @@ mod tests {
     #[test]
     fn reassembly_does_not_hide_a_source_without_injectivity_evidence() {
         let uv = |x, y| CurvePoint2::new(Real::from(x), Real::from(y));
-        let source = Curve2::from(
+        let source = Curve2::try_from(
             RationalBezier2::try_new(
                 vec![uv(0, 0), uv(2, 3), uv(-2, 3), uv(0, 0)],
                 vec![Real::one(); 4],
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
         let half = (Real::one() / Real::from(2)).unwrap();
         let first = source
             .restrict_source(

@@ -118,8 +118,8 @@ fuzz_target!(|data: &[u8]| {
         .segments()
         .iter()
         .map(|segment| match segment {
-            Segment2::Line(line) => Curve2::from(line.clone()),
-            Segment2::Arc(arc) => Curve2::from(arc.clone()),
+            Segment2::Line(line) => Curve2::try_from(line.clone()).unwrap(),
+            Segment2::Arc(arc) => Curve2::try_from(arc.clone()).unwrap(),
         })
         .collect();
     if let Ok(path) = CurvePath2::try_new(curves) {

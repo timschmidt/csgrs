@@ -113,7 +113,8 @@ fn path_bounds_preserve_a_tiny_gap_at_a_large_translation() {
             Point2::new(x.clone(), b.into()),
         )
         .unwrap()
-        .into()
+        .try_into()
+        .unwrap()
     };
     let left = CurvePath2::try_new(vec![vertical(&x, -1, 0), vertical(&x, 0, 1)]).unwrap();
     let right = CurvePath2::try_new(vec![vertical(&(&x + &gap), 1, -1)]).unwrap();

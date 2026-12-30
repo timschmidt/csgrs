@@ -59,7 +59,10 @@ fn boundary_admission_rejects_disconnected_spline_spans() {
         })
         .unwrap()
         .into_certified();
-        for curve in [Curve2::from(spline), Curve2::from(nurbs)] {
+        for curve in [
+            Curve2::try_from(spline).unwrap(),
+            Curve2::try_from(nurbs).unwrap(),
+        ] {
             let path = CurvePath2::try_new(vec![curve]).unwrap();
             assert_same_point(&path.start(), &path.end(), &policy);
             for error in [
@@ -92,8 +95,8 @@ fn selected_open_chamfers_reenter_the_public_path_api() {
     let end = pt!(1, 2);
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let path = CurvePath2::try_new(vec![
-            Curve2::from(LineSeg2::try_new(start.clone(), pt!(0, 0)).unwrap()),
-            Curve2::from(QuadraticBezier2::new(pt!(0, 0), pt!(0, 1), end.clone())),
+            Curve2::try_from(LineSeg2::try_new(start.clone(), pt!(0, 0)).unwrap()).unwrap(),
+            Curve2::try_from(QuadraticBezier2::new(pt!(0, 0), pt!(0, 1), end.clone())).unwrap(),
         ])
         .unwrap();
         let first = crate::support::under(&policy, || {
@@ -193,7 +196,7 @@ fn selected_spline_chamfers_keep_every_untrimmed_span() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         for source in shifted_splines(&policy) {
             let path = CurvePath2::try_new(vec![
-                Curve2::from(LineSeg2::try_new(pt!(-4, 0), pt!(0, 0)).unwrap()),
+                Curve2::try_from(LineSeg2::try_new(pt!(-4, 0), pt!(0, 0)).unwrap()).unwrap(),
                 source.clone(),
             ])
             .unwrap();
@@ -237,10 +240,11 @@ fn selected_chamfers_preserve_all_major_arc_contacts() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let end = Point2::new(r!(3 / 5), r!(4 / 5));
         let path = CurvePath2::try_new(vec![
-            Curve2::from(QuadraticBezier2::new(pt!(0, -2), pt!(1, -1), pt!(1, 0))),
-            Curve2::from(
+            Curve2::try_from(QuadraticBezier2::new(pt!(0, -2), pt!(1, -1), pt!(1, 0))).unwrap(),
+            Curve2::try_from(
                 CircularArc2::try_from_center(pt!(1, 0), end.clone(), pt!(0, 0), true).unwrap(),
-            ),
+            )
+            .unwrap(),
         ])
         .unwrap();
         for setback in [1, 2] {
@@ -296,10 +300,10 @@ fn selected_chamfers_preserve_all_major_arc_contacts() {
 fn selected_path_chamfers_close_through_all_region_booleans() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let path = CurvePath2::try_new(vec![
-            Curve2::from(LineSeg2::try_new(pt!(-4, 0), pt!(0, 0)).unwrap()),
-            Curve2::from(QuadraticBezier2::new(pt!(0, 0), pt!(0, 1), pt!(1, 2))),
-            Curve2::from(LineSeg2::try_new(pt!(1, 2), pt!(-4, 2)).unwrap()),
-            Curve2::from(LineSeg2::try_new(pt!(-4, 2), pt!(-4, 0)).unwrap()),
+            Curve2::try_from(LineSeg2::try_new(pt!(-4, 0), pt!(0, 0)).unwrap()).unwrap(),
+            Curve2::try_from(QuadraticBezier2::new(pt!(0, 0), pt!(0, 1), pt!(1, 2))).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(pt!(1, 2), pt!(-4, 2)).unwrap()).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(pt!(-4, 2), pt!(-4, 0)).unwrap()).unwrap(),
         ])
         .unwrap();
         // Rotating to the edited closing vertex also exercises publication of
@@ -344,10 +348,11 @@ fn selected_path_chamfers_close_through_all_region_booleans() {
             let cutter = CurvePath2::try_new(
                 (0..4)
                     .map(|i| {
-                        Curve2::from(
+                        Curve2::try_from(
                             LineSeg2::try_new(corners[i].clone(), corners[(i + 1) % 4].clone())
                                 .unwrap(),
                         )
+                        .unwrap()
                     })
                     .collect(),
             )
@@ -399,8 +404,8 @@ fn selected_open_fillets_accept_a_subsequent_chamfer() {
         let start = pt!(-4, 0);
         let end = pt!(1, 2);
         let path = CurvePath2::try_new(vec![
-            Curve2::from(LineSeg2::try_new(start.clone(), pt!(0, 0)).unwrap()),
-            Curve2::from(QuadraticBezier2::new(pt!(0, 0), pt!(0, 1), end.clone())),
+            Curve2::try_from(LineSeg2::try_new(start.clone(), pt!(0, 0)).unwrap()).unwrap(),
+            Curve2::try_from(QuadraticBezier2::new(pt!(0, 0), pt!(0, 1), end.clone())).unwrap(),
         ])
         .unwrap();
         let filleted = crate::support::under(&policy, || {
@@ -446,7 +451,7 @@ fn selected_spline_fillets_preserve_knot_charts_and_other_spans() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         for source in shifted_splines(&policy) {
             let path = CurvePath2::try_new(vec![
-                Curve2::from(LineSeg2::try_new(pt!(-4, 0), pt!(0, 0)).unwrap()),
+                Curve2::try_from(LineSeg2::try_new(pt!(-4, 0), pt!(0, 0)).unwrap()).unwrap(),
                 source.clone(),
             ])
             .unwrap();
@@ -509,16 +514,18 @@ fn check_major_arc_fillet(clockwise: bool) {
         },
         r!(3923 / 2150),
     );
-    let arc = Curve2::from(
+    let arc = Curve2::try_from(
         CircularArc2::try_from_center(corner.clone(), arc_end.clone(), center, clockwise).unwrap(),
-    );
+    )
+    .unwrap();
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let path = CurvePath2::try_new(vec![
-            Curve2::from(QuadraticBezier2::new(
+            Curve2::try_from(QuadraticBezier2::new(
                 pt!(0, 0),
                 Point2::new(r!(1 / 2), Real::zero()),
                 corner.clone(),
-            )),
+            ))
+            .unwrap(),
             arc.clone(),
         ])
         .unwrap();
@@ -546,7 +553,9 @@ fn check_major_arc_fillet(clockwise: bool) {
                 .iter()
                 .map(|span| {
                     crate::support::under(&policy, || {
-                        Curve2::from(span.curve().clone()).point_at(&r!(1 / 2).into())
+                        Curve2::try_from(span.curve().clone())
+                            .unwrap()
+                            .point_at(&r!(1 / 2).into())
                     })
                     .unwrap()
                     .into_certified()
@@ -586,7 +595,7 @@ fn check_major_arc_fillet(clockwise: bool) {
             for candidate in &candidates {
                 assert_open_path(candidate, &start, &end, &policy);
             }
-            let closing = Curve2::from(LineSeg2::try_new(end, start).unwrap());
+            let closing = Curve2::try_from(LineSeg2::try_new(end, start).unwrap()).unwrap();
             let selected = candidates
                 .iter()
                 .filter(|candidate| {
@@ -716,19 +725,20 @@ fn homogeneous_boundary_closes_through_boolean_corners_and_offset() {
         .unwrap()
         .into_certified();
         for curve in [
-            Curve2::from(curve),
-            Curve2::from(elevated),
-            Curve2::from(
+            Curve2::try_from(curve).unwrap(),
+            Curve2::try_from(elevated).unwrap(),
+            Curve2::try_from(
                 crate::support::under(&policy, || nurbs.elevated_to_degree(12))
                     .unwrap()
                     .into_certified(),
-            ),
-            Curve2::from(nurbs),
+            )
+            .unwrap(),
+            Curve2::try_from(nurbs).unwrap(),
         ] {
             let material = admit(
                 CurvePath2::try_new(vec![
                     curve,
-                    Curve2::from(LineSeg2::try_new(pt!(-1, 0), pt!(1, 0)).unwrap()),
+                    Curve2::try_from(LineSeg2::try_new(pt!(-1, 0), pt!(1, 0)).unwrap()).unwrap(),
                 ])
                 .unwrap(),
                 &policy,
@@ -738,9 +748,10 @@ fn homogeneous_boundary_closes_through_boolean_corners_and_offset() {
                     [pt!(0, -1), pt!(2, -1), pt!(2, 2), pt!(0, 2), pt!(0, -1)]
                         .windows(2)
                         .map(|points| {
-                            Curve2::from(
+                            Curve2::try_from(
                                 LineSeg2::try_new(points[0].clone(), points[1].clone()).unwrap(),
                             )
+                            .unwrap()
                         })
                         .collect(),
                 )
@@ -944,7 +955,8 @@ mod finite_fixed_distance_domains {
                 corner.clone(),
             )
             .unwrap();
-            let original = CurvePath2::try_new(vec![line.into(), curved.clone()]).unwrap();
+            let original =
+                CurvePath2::try_new(vec![line.try_into().unwrap(), curved.clone()]).unwrap();
             for reversed in [false, true] {
                 cases += 1;
                 let path = if reversed {
@@ -1098,7 +1110,7 @@ mod finite_selected_point_domains {
                 true,
             )
             .unwrap();
-            let original = CurvePath2::try_new(vec![arc.into(), curved]).unwrap();
+            let original = CurvePath2::try_new(vec![arc.try_into().unwrap(), curved]).unwrap();
             for reversed in [false, true] {
                 cases += 1;
                 let path = if reversed {
@@ -1187,7 +1199,10 @@ fn cancelled_corner_edits_block_and_retry() {
     let path = CurvePath2::try_new(
         [pt!(0, 0), pt!(4, 0), pt!(4, 4), pt!(0, 4), pt!(0, 0)]
             .windows(2)
-            .map(|ends| Curve2::from(LineSeg2::try_new(ends[0].clone(), ends[1].clone()).unwrap()))
+            .map(|ends| {
+                Curve2::try_from(LineSeg2::try_new(ends[0].clone(), ends[1].clone()).unwrap())
+                    .unwrap()
+            })
             .collect(),
     )
     .unwrap();

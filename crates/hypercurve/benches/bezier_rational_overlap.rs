@@ -41,8 +41,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let rational_tail = decided(crate::support::under_classified_result(&policy, || {
         rational_curve.subcurve_between_exact(&q(1, 2), &r(1))
     })?);
-    let curve = Curve2::from(rational_curve);
-    let tail = Curve2::from(rational_tail);
+    let curve = Curve2::try_from(rational_curve).unwrap();
+    let tail = Curve2::try_from(rational_tail).unwrap();
 
     let iterations = 250_u32;
     let started = Instant::now();

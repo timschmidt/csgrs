@@ -194,9 +194,10 @@ impl Builder {
                     Point2::new(origin.x() + &velocity[0] * t, origin.y() + &velocity[1] * t)
                 };
                 let native = LineSeg2::try_new(at(&a), at(&b))
+                    .and_then(Curve2::try_from)
                     .map_err(|e| site.error(ErrorKind::Geometry(e.into())))?;
                 (
-                    Pcurve::new(native.into()),
+                    Pcurve::new(native),
                     correspondence,
                     SourceCurveParameters {
                         curve: id,
@@ -246,9 +247,10 @@ impl Builder {
                     end: (b / angle).map_err(|e| site.error(ErrorKind::Numeric(e)))?,
                 };
                 let arc = CircularArc2::try_from_center(from, to, center, !same_sense)
+                    .and_then(Curve2::try_from)
                     .map_err(|e| site.error(ErrorKind::Geometry(e.into())))?;
                 (
-                    Pcurve::new(arc.into()),
+                    Pcurve::new(arc),
                     ParameterCorrespondence::angular_sweep(),
                     parameters,
                 )

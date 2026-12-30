@@ -61,19 +61,21 @@ fn quintic() -> BivariatePolynomial {
 #[test]
 fn polynomial_branch_consumes_retained_rational_abscissa() {
     // C(t)=(t^3,t^2); at y=1/2 the positive t and x=t^3 remain correlated.
-    let cubic = Curve2::from(hypercurve::CubicBezier2::new(
+    let cubic = Curve2::try_from(hypercurve::CubicBezier2::new(
         Point2::from_values(0, 0),
         Point2::from_values(0, 0),
         Point2::new(0.into(), q(1, 3)),
         Point2::from_values(1, 1),
-    ));
-    let line = Curve2::from(
+    ))
+    .unwrap();
+    let line = Curve2::try_from(
         hypercurve::LineSeg2::try_new(
             Point2::new(0.into(), q(1, 2)),
             Point2::new(1.into(), q(1, 2)),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let contact = cubic.intersect_curve(&line).unwrap();
     assert_eq!(contact.contacts().len(), 1);
     let point = contact.contacts()[0].point().clone();
@@ -121,15 +123,18 @@ fn polynomial_branch_consumes_fifth_degree_rational_abscissa() {
             )
         })
         .collect();
-    let source =
-        Curve2::from(hypercurve::RationalBezier2::try_new(controls, vec![Real::one(); 6]).unwrap());
-    let line = Curve2::from(
+    let source = Curve2::try_from(
+        hypercurve::RationalBezier2::try_new(controls, vec![Real::one(); 6]).unwrap(),
+    )
+    .unwrap();
+    let line = Curve2::try_from(
         hypercurve::LineSeg2::try_new(
             Point2::new(0.into(), q(1, 2)),
             Point2::new(1.into(), q(1, 2)),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let contact = source.intersect_curve(&line).unwrap();
     assert_eq!(contact.contacts().len(), 1);
     let point = contact.contacts()[0].point().clone();
@@ -168,11 +173,12 @@ fn polynomial_branch_consumes_generic_quintic_abscissa_without_projection() {
     let roots = polynomial.isolate_unit_interval_roots().unwrap();
     assert_eq!(roots.len(), 1);
     let parameter = roots[0].clone().into();
-    let source = Curve2::from(QuadraticBezier2::new(
+    let source = Curve2::try_from(QuadraticBezier2::new(
         Point2::from_values(0, 0),
         Point2::new(0.into(), q(-1, 2)),
         Point2::from_values(1, -1),
-    ));
+    ))
+    .unwrap();
     let point = source.point_at(&parameter).unwrap();
     assert!(point.coordinates().is_none());
     on(&point, quintic());
@@ -209,11 +215,12 @@ fn generic_parameter() -> hypercurve::BezierParameter2 {
 
 /// Evaluate (t², −t) at the selected quintic root, preserving the shared parameter.
 fn generic_point() -> CurvePoint2 {
-    Curve2::from(QuadraticBezier2::new(
+    Curve2::try_from(QuadraticBezier2::new(
         Point2::from_values(0, 0),
         Point2::new(0.into(), q(-1, 2)),
         Point2::from_values(1, -1),
     ))
+    .unwrap()
     .point_at(&generic_parameter().into())
     .unwrap()
 }
@@ -548,11 +555,12 @@ fn selected_abscissa_consumes_zero_distance_source_definition() {
 /// Separate two selected base roots and a 2⁻⁸⁰ shift of one abscissa on the same parabola.
 #[test]
 fn selected_abscissa_distinguishes_changed_sources_and_nearby_values() {
-    let source = Curve2::from(QuadraticBezier2::new(
+    let source = Curve2::try_from(QuadraticBezier2::new(
         Point2::from_values(0, 0),
         Point2::new(0.into(), q(-1, 2)),
         Point2::from_values(1, -1),
-    ));
+    ))
+    .unwrap();
     let set = curves(polynomial_from_parabola());
     let branch = &set.curves()[0];
     let mut results = Vec::new();

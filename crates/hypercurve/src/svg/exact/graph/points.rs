@@ -93,7 +93,7 @@ impl GraphWriter {
         if let Some((_, index)) = self.point_sources.get(&key) {
             return Ok(*index);
         }
-        let index = self.native_curve(&Curve2::from(source.clone()))?;
+        let index = self.native_curve(&CurveGeometry2::RationalBezier(source.clone()))?;
         remember(&mut self.point_sources, key, (source.clone(), index))?;
         Ok(index)
     }

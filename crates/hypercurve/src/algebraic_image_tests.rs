@@ -720,7 +720,7 @@ mod finite_parameter_interval_contract {
     fn exterior_root_images_preserve_equations_and_native_curve_domains() {
         let source =
             QuadraticBezier2::new(pt!(0, 0), Point2::new(r!(1 / 2), Real::zero()), pt!(1, 1));
-        let native = Curve2::from(source.clone());
+        let native = Curve2::try_from(source.clone()).unwrap();
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             for sign in [-1, 1] {
                 let root = square_root(sign, &policy);
@@ -900,8 +900,9 @@ mod rational_resultant_projection {
                 Classification::Decided(std::cmp::Ordering::Equal)
             );
         }
-        let topology = Curve2::from(parabola)
-            .intersection_topology_with_policy(&Curve2::from(horizontal), &policy)
+        let topology = Curve2::try_from(parabola)
+            .unwrap()
+            .intersection_topology_with_policy(&Curve2::try_from(horizontal).unwrap(), &policy)
             .unwrap();
         assert_eq!(topology.certainty, crate::CurveCertainty::Certified);
         let topology = topology.into_value();

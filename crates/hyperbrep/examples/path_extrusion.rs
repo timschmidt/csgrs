@@ -7,7 +7,8 @@ use hypercurve::{Curve2, CurvePath2, LineSeg2, Point2};
 /// the resulting 4 × 3 region from z = 0 to z = 2 and check its exact volume.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let point = |x, y| Point2::new(Real::from(x), Real::from(y));
-    let line = |x0, y0, x1, y1| LineSeg2::try_new(point(x0, y0), point(x1, y1)).map(Curve2::from);
+    let line =
+        |x0, y0, x1, y1| LineSeg2::try_new(point(x0, y0), point(x1, y1)).and_then(Curve2::try_from);
     let boundary = CurvePath2::try_new(vec![
         Curve2::try_nurbs(
             2,

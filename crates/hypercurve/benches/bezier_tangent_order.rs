@@ -29,7 +29,7 @@ fn parabola(k: i32) -> QuadraticBezier2 {
 /// A lens whose two sides share the origin with one horizontal tangent, so
 /// admission orders the branch vertex by curvature.
 fn tangent_lens(a: i32, b: i32, policy: &PredicatePolicy) -> CurvePath2 {
-    let upper = crate::support::under(policy, || Curve2::from(parabola(b)).reversed())
+    let upper = crate::support::under(policy, || Curve2::try_from(parabola(b)).unwrap().reversed())
         .expect("reversal is exact")
         .into_value();
     let closing = LineSeg2::try_new(
@@ -37,8 +37,12 @@ fn tangent_lens(a: i32, b: i32, policy: &PredicatePolicy) -> CurvePath2 {
         Point2::new(Real::one(), Real::from(b)),
     )
     .expect("distinct curvatures give a nonzero closing segment");
-    CurvePath2::try_new(vec![Curve2::from(parabola(a)), closing.into(), upper])
-        .expect("the lens boundary is connected")
+    CurvePath2::try_new(vec![
+        Curve2::try_from(parabola(a)).unwrap(),
+        closing.try_into().unwrap(),
+        upper,
+    ])
+    .expect("the lens boundary is connected")
 }
 
 /// Rebuild the even-odd region and classify the point halfway between the two

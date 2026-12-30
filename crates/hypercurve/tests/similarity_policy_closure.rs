@@ -130,9 +130,10 @@ fn certified_selected_similarity_created_under_approximate_policy_keeps_strict_e
     ] {
         check_point(&point, &reference, parameter);
     }
-    let cut = Curve2::from(
+    let cut = Curve2::try_from(
         LineSeg2::try_new(Point2::from_values(0, 4), Point2::from_values(5, 4)).unwrap(),
-    );
+    )
+    .unwrap();
     let topology = image.intersection_topology(&cut).unwrap();
     assert!(topology.result().is_complete());
     assert_eq!(topology.result().contacts().len(), 1);

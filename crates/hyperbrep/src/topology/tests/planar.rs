@@ -417,9 +417,9 @@ fn staging_geometry_retry() {
     exhausted(with_refused_reservation::<Curve3, _>(0, &mut curve));
     let line = curve().unwrap();
     let mut pcurve = || {
-        builder.pcurve(Pcurve::new(Curve2::from(
-            LineSeg2::try_new(uv(0, 0), uv(2, 0)).unwrap(),
-        )))
+        builder.pcurve(Pcurve::new(
+            Curve2::try_from(LineSeg2::try_new(uv(0, 0), uv(2, 0)).unwrap()).unwrap(),
+        ))
     };
     exhausted(with_refused_reservation::<Pcurve, _>(0, &mut pcurve));
     let chart = pcurve().unwrap();
@@ -568,11 +568,8 @@ fn staging_mixed_wire_retry() {
 
     // Elevate the last side without changing its image or linear parameter.
     let last = builder.edge_uses[uses[2].index()].pcurve;
-    builder.pcurves[last.index()] = Pcurve::new(Curve2::from(QuadraticBezier2::new(
-        uv(0, 2),
-        uv(0, 1),
-        uv(0, 0),
-    )));
+    builder.pcurves[last.index()] =
+        Pcurve::new(Curve2::try_from(QuadraticBezier2::new(uv(0, 2), uv(0, 1), uv(0, 0))).unwrap());
     exhausted(with_refused_reservation::<EdgeUseId, _>(1, || {
         assert_eq!(
             builder
@@ -621,7 +618,7 @@ fn staging_wire_rewrite_retry() {
     let last = builder.edge_uses[uses[2].index()].pcurve;
     let original = std::mem::replace(
         &mut builder.pcurves[last.index()],
-        Pcurve::new(Curve2::from(LineSeg2::new_unchecked(uv(0, 2), uv(0, 2)))),
+        Pcurve::new(Curve2::try_from(LineSeg2::new_unchecked(uv(0, 2), uv(0, 2))).unwrap()),
     );
     let before = builder.pcurves.clone();
     assert_eq!(
@@ -666,7 +663,7 @@ fn staging_line_fragment_evidence() {
     let original = add_planar_wire(&mut builder, &[(0, 0), (2, 0), (4, 0), (0, 3)]);
     let uses = unstage_wire(&mut builder, original);
 
-    let source = Curve2::from(LineSeg2::try_new(uv(0, 0), uv(4, 0)).unwrap());
+    let source = Curve2::try_from(LineSeg2::try_new(uv(0, 0), uv(4, 0)).unwrap()).unwrap();
     let half = (Real::one() / r(2)).unwrap();
     let (first, second) = source.split_at(half.clone().into()).unwrap();
     let fragments = [first, second];
@@ -717,7 +714,7 @@ fn staging_collapsed_interior_line() {
     let chart = builder.edge_uses[uses[0].index()].pcurve;
     let original = std::mem::replace(
         &mut builder.pcurves[chart.index()],
-        Pcurve::new(Curve2::from(LineSeg2::new_unchecked(uv(0, 0), uv(0, 0)))),
+        Pcurve::new(Curve2::try_from(LineSeg2::new_unchecked(uv(0, 0), uv(0, 0))).unwrap()),
     );
     assert_eq!(
         builder.wire_with_simplicity_certificate(uses.clone(), true),
@@ -777,9 +774,10 @@ fn staging_wall_chart_corners() {
     let path = CurvePath2::try_new(
         (0..3)
             .map(|i| {
-                Curve2::from(
+                Curve2::try_from(
                     LineSeg2::try_new(corners[i].clone(), corners[(i + 1) % 3].clone()).unwrap(),
                 )
+                .unwrap()
             })
             .collect(),
     )

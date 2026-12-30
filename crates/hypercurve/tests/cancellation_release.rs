@@ -83,7 +83,8 @@ fn stroke_source_arcs() -> [RationalQuadraticBezier2; 2] {
 fn filleted_arc_bevel_stroke() -> hypercurve::ExactCurveResult<hypercurve::CurveRegion2> {
     use hypercurve::{CurveCornerMode2, CurveFillet2, CurveRegion2, OffsetCap, OffsetCornerStyle2};
     let [first, second] = stroke_source_arcs();
-    let path = CurvePath2::try_new(vec![first.into(), second.into()]).unwrap();
+    let path =
+        CurvePath2::try_new(vec![first.try_into().unwrap(), second.try_into().unwrap()]).unwrap();
     let filleted = path
         .fillet_vertex(
             1,

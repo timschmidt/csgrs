@@ -189,11 +189,13 @@ fn native_quadratic_is_not_a_polyline() {
         QuadraticBezier2,
     };
     let p = |x: i32, y: i32| Point2::from_values(x, y);
-    let line = |a, b| Curve2::from(LineSeg2::try_new(a, b).unwrap());
+    let line = |a, b| Curve2::try_from(LineSeg2::try_new(a, b).unwrap()).unwrap();
     let path = CurvePath2::try_new(vec![
         line(p(0, 0), p(8, 0)),
         line(p(8, 0), p(8, 8)),
-        QuadraticBezier2::new(p(8, 8), p(4, 2), p(0, 8)).into(),
+        QuadraticBezier2::new(p(8, 8), p(4, 2), p(0, 8))
+            .try_into()
+            .unwrap(),
         line(p(0, 8), p(0, 0)),
     ])
     .unwrap();
@@ -543,7 +545,7 @@ fn acid_trap_stationary_derivative() {
         Point2, QuadraticBezier2,
     };
     let p = |x: i32, y: i32| Point2::from_values(x, y);
-    let line = |a, b| Curve2::from(LineSeg2::try_new(a, b).unwrap());
+    let line = |a, b| Curve2::try_from(LineSeg2::try_new(a, b).unwrap()).unwrap();
     let review = |first: Curve2| {
         let path = CurvePath2::try_new(vec![first, line(p(4, 0), p(0, 4)), line(p(0, 4), p(0, 0))])
             .unwrap();
@@ -556,12 +558,20 @@ fn acid_trap_stationary_derivative() {
         let input = PcbRegion::new(native, None);
         acid_trap_candidates("edge", &input, &70.into())
     };
-    let straight = review(QuadraticBezier2::new(p(0, 0), p(0, 0), p(4, 0)).into());
+    let straight = review(
+        QuadraticBezier2::new(p(0, 0), p(0, 0), p(4, 0))
+            .try_into()
+            .unwrap(),
+    );
     assert_eq!(
         only(&straight, "acid-trap-candidate").locations(),
         [[4., 0.], [0., 4.]]
     );
-    let rows = review(CubicBezier2::new(p(0, 0), p(0, 0), p(1, -1), p(4, 0)).into());
+    let rows = review(
+        CubicBezier2::new(p(0, 0), p(0, 0), p(1, -1), p(4, 0))
+            .try_into()
+            .unwrap(),
+    );
     assert_eq!(rows.len(), 2, "{rows:?}");
     let failure = only(&rows[..1], "geometry-uncertainty");
     assert!(

@@ -8,7 +8,7 @@ use crate::test_support::{assert_same_point, point, ratio};
 /// Both representations need one fragment attributed to the line.
 #[test]
 fn source_splice() {
-    let line = Curve2::from(LineSeg2::try_new(point(0, 0), point(4, 0)).unwrap());
+    let line = Curve2::try_from(LineSeg2::try_new(point(0, 0), point(4, 0)).unwrap()).unwrap();
     let op = CurveOperation2::Chamfer;
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let restricted = line
@@ -53,8 +53,14 @@ fn source_splice() {
 #[test]
 fn retained_splice() {
     let path = CurvePath2::try_new(vec![
-        LineSeg2::try_new(point(-4, 0), point(0, 0)).unwrap().into(),
-        LineSeg2::try_new(point(0, 0), point(0, 4)).unwrap().into(),
+        LineSeg2::try_new(point(-4, 0), point(0, 0))
+            .unwrap()
+            .try_into()
+            .unwrap(),
+        LineSeg2::try_new(point(0, 0), point(0, 4))
+            .unwrap()
+            .try_into()
+            .unwrap(),
     ])
     .unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {

@@ -63,9 +63,13 @@ fn contact_pair(case: usize) -> (Curve3, Curve3) {
             let uv = hypercurve::Point2::from_values;
             let cubic =
                 hypercurve::CubicBezier2::new(uv(12, -9), uv(-4, 13), uv(-4, -13), uv(12, 9));
-            let image =
-                Curve3::planar_image(Curve2::from(cubic), p(0, 0, 2), Vector3::x(), Vector3::y())
-                    .unwrap();
+            let image = Curve3::planar_image(
+                Curve2::try_from(cubic).unwrap(),
+                p(0, 0, 2),
+                Vector3::x(),
+                Vector3::y(),
+            )
+            .unwrap();
             let other = if case == 8 {
                 line(p(3, 0, 0), p(3, 0, 4))
             } else {
@@ -682,7 +686,7 @@ fn tensor_cone_storage_retry() {
         CurvePoint2::new(r(1), q(1, 2)),
     )
     .unwrap();
-    let generator = Curve3::tensor_image(patch, uv.into()).unwrap();
+    let generator = Curve3::tensor_image(patch, uv.try_into().unwrap()).unwrap();
     let cone = Surface::cone(
         Point3::origin(),
         Vector3::x(),

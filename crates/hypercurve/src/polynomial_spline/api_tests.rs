@@ -170,7 +170,7 @@ fn polynomial_spline_construction_obeys_terminal_policy_without_replacing_knots(
     );
     assert_eq!(derivatives.value.len(), 2);
 
-    let top_level = Curve2::from(evaluation_curve);
+    let top_level = Curve2::try_from(evaluation_curve).unwrap();
     let top_level_point = top_level
         .point_at_with_policy(
             &symbolic_half.clone().into(),
@@ -303,7 +303,8 @@ fn polynomial_exact_edits_obey_terminal_policy_through_unit_weight_nurbs() {
             if blocker.operation() == CurveOperation2::Transformation
                 && blocker.family() == Some(CurveFamily2::PolynomialBSpline)
     ));
-    let transformed = Curve2::from(curve.clone())
+    let transformed = Curve2::try_from(curve.clone())
+        .unwrap()
         .transform_similarity_with_policy(&transform, &CurveContext::APPROXIMATE_512)
         .expect("Curve2 must propagate the policy through polynomial reconstruction");
     assert_eq!(
@@ -311,7 +312,7 @@ fn polynomial_exact_edits_obey_terminal_policy_through_unit_weight_nurbs() {
         crate::CurveCertainty::Approximate512Consumed
     );
     assert!(matches!(
-        Curve2::from(curve).reversed_with_policy(&CurveContext::STRICT),
+        Curve2::try_from(curve).unwrap().reversed_with_policy(&CurveContext::STRICT),
         Err(ExactCurveError::Blocked(blocker))
             if blocker.operation() == CurveOperation2::Reversal
     ));
@@ -884,7 +885,7 @@ fn periodic_polynomial_wrapping_obeys_terminal_policy() {
             .into_value()
     );
 
-    let top_level = Curve2::from(curve);
+    let top_level = Curve2::try_from(curve).unwrap();
     let top_level_point = top_level
         .point_at_wrapped_with_policy(&wrapped_seam, &CurveContext::APPROXIMATE_512)
         .expect("Curve2 must preserve wrapped terminal certainty");

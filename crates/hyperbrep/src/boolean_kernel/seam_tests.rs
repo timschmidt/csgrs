@@ -235,7 +235,8 @@ fn planar_refusal_at_pcurve_side() {
             hypercurve::Point2::from_values(2, 0),
         )
         .unwrap()
-        .into(),
+        .try_into()
+        .unwrap(),
     );
     let run = || line.parameters_at_point(&hypercurve::Point2::from_values(1, 0).into());
     check(Query::Side, run, std::convert::identity);
@@ -907,8 +908,8 @@ fn collapsed_fiber_keeps_off_seam_tangency_and_overlap() {
     let [a, b, c] =
         [1, 2, 3].map(|u| hypercurve::Point2::from_values(u, if u == 2 { -1 } else { 1 }));
     let outer = CurvePath2::try_new(vec![
-        Curve2::from(LineSeg2::try_new(c.clone(), a.clone()).unwrap()),
-        Curve2::from(hypercurve::QuadraticBezier2::new(a, b, c)),
+        Curve2::try_from(LineSeg2::try_new(c.clone(), a.clone()).unwrap()).unwrap(),
+        Curve2::try_from(hypercurve::QuadraticBezier2::new(a, b, c)).unwrap(),
     ])
     .unwrap();
     for (v, retained) in [(-1, false), (0, true), (1, true), (2, false)] {
@@ -1929,8 +1930,13 @@ fn ray_common_intervals_retry() {
 fn nonnative_planar_line_cut() {
     let uv = hypercurve::Point2::from_values;
     let path = CurvePath2::try_new(vec![
-        LineSeg2::try_new(uv(0, 0), uv(4, 0)).unwrap().into(),
-        hypercurve::QuadraticBezier2::new(uv(4, 0), uv(2, 8), uv(0, 0)).into(),
+        LineSeg2::try_new(uv(0, 0), uv(4, 0))
+            .unwrap()
+            .try_into()
+            .unwrap(),
+        hypercurve::QuadraticBezier2::new(uv(4, 0), uv(2, 8), uv(0, 0))
+            .try_into()
+            .unwrap(),
     ])
     .unwrap();
     let (model, _) = crate::construction::extrude_path(&path, 0.into(), 2.into()).unwrap();

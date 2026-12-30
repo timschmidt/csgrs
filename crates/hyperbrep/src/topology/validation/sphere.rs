@@ -1182,7 +1182,9 @@ fn spherical_rectangle_is_not_a_cap() {
                 .edge(vertices[i], vertices[j], id, curve.domain().clone())
                 .unwrap();
             let line = LineSeg2::try_new(corners[i].clone(), corners[j].clone()).unwrap();
-            let pcurve = builder.pcurve(Pcurve::new(Curve2::from(line))).unwrap();
+            let pcurve = builder
+                .pcurve(Pcurve::new(Curve2::try_from(line).unwrap()))
+                .unwrap();
             let scale = if i % 2 == 0 {
                 quarter.clone()
             } else {

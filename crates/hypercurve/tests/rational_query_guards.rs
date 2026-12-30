@@ -305,7 +305,8 @@ fn rational_quotient_guards_survive_cold_native_replay_and_subdivision() {
                 vec![Real::one(); 3],
             )
             .unwrap()
-            .into();
+            .try_into()
+            .unwrap();
             let curve = source
                 .restrict_source(CurveParameterRange2::try_new(Real::zero().into(), end).unwrap())
                 .unwrap();

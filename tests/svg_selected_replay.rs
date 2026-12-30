@@ -18,7 +18,9 @@ use std::fmt::Write;
 /// Checks source geometry retention and a further restriction's independently known start.
 fn svg_adapter_replays_selected_source_before_further_restriction() {
     let point = |x: i32, y: i32| Point2::new(x.into(), y.into());
-    let source: Curve2 = QuadraticBezier2::new(point(0, 0), point(1, 2), point(2, 0)).into();
+    let source: Curve2 = QuadraticBezier2::new(point(0, 0), point(1, 2), point(2, 0))
+        .try_into()
+        .unwrap();
     let beta = BezierParameter2::Algebraic(
         BezierAlgebraicParameter2::try_isolate(
             BezierParameterPolynomial::try_new_power_basis(vec![

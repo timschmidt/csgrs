@@ -33,7 +33,7 @@ restrictions retain a conservative bound, and `source_parameter_at` uses the
 existing selected-parameter/lineage authority without scalar projection.
 Earlier construction errors remain visible through the immediate source;
 this receipt does not silently add them into an end-to-end error budget.
-`Curve2::new(curve.geometry().unwrap().clone())` explicitly creates an
+`Curve2::try_from(curve.geometry().unwrap().clone())?` explicitly creates an
 unverified source model. Allocation identity is only a sharing accelerator.
 
 Similarities transport the bound by their positive scale. An affine SVG image

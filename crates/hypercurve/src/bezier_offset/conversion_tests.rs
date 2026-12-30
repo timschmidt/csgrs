@@ -152,11 +152,18 @@ fn independent_oblique_chords_support_constrained_fillet_families() {
     };
     let radius = &a * q(2, 3);
     let witness = CurvePath2::try_new(vec![
-        LineSeg2::try_new(p(-3, 0), p(-2, 0)).unwrap().into(),
+        LineSeg2::try_new(p(-3, 0), p(-2, 0))
+            .unwrap()
+            .try_into()
+            .unwrap(),
         CircularArc2::try_from_center(p(-2, 0), p(-2, 2), p(-2, 1), false)
             .unwrap()
-            .into(),
-        LineSeg2::try_new(p(-2, 2), p(-3, 2)).unwrap().into(),
+            .try_into()
+            .unwrap(),
+        LineSeg2::try_new(p(-2, 2), p(-3, 2))
+            .unwrap()
+            .try_into()
+            .unwrap(),
     ])
     .unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -209,7 +216,7 @@ fn independent_oblique_chords_support_constrained_fillet_families() {
         for (retained, first) in [
             (
                 false,
-                Curve2::from(LineSeg2::try_new(p(-3, 0), p(0, 0)).unwrap()),
+                Curve2::try_from(LineSeg2::try_new(p(-3, 0), p(0, 0)).unwrap()).unwrap(),
             ),
             (true, Curve2::try_from(chord).unwrap()),
         ] {
@@ -5639,7 +5646,7 @@ fn rational_parallel_endpoint_uses_transverse_tangent_before_exterior_germs() {
         panic!("the regular parallel is admitted");
     };
     let evidence = parallel
-        .intersect_curve_with_policy(&crate::Curve2::from(normal_line), &policy)
+        .intersect_curve_with_policy(&crate::Curve2::try_from(normal_line).unwrap(), &policy)
         .unwrap()
         .value;
     assert!(evidence.is_complete());
@@ -22732,7 +22739,7 @@ fn assert_mixed_circle_intersections(
         crate::BezierSplitFragment2::AlgebraicCuspSemicircle(fragment),
     )
     .unwrap();
-    let target = crate::Curve2::from(target.clone());
+    let target = crate::Curve2::try_from(target.clone()).unwrap();
     for swapped in [false, true] {
         let (first, second) = if swapped {
             (&target, &circle)
@@ -23801,7 +23808,7 @@ fn curve_region_retains_and_classifies_an_algebraic_cusp_semicircle() {
         assert!(region.has_algebraic_fragments());
 
         let two = Real::from(2_i8);
-        let source = Curve2::from(
+        let source = Curve2::try_from(
             LineSeg2::try_new(
                 Point2::new(
                     center.x() - (&radial_x * &two),
@@ -23813,7 +23820,8 @@ fn curve_region_retains_and_classifies_an_algebraic_cusp_semicircle() {
                 ),
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
         let trimmed = source
             .trim_inside_region_with_parameters_with_policy(&region, &policy)
             .expect("a rational line must trim against the retained algebraic circle");
@@ -23840,7 +23848,7 @@ fn curve_region_retains_and_classifies_an_algebraic_cusp_semicircle() {
             } else {
                 (start.clone(), end.clone(), clockwise)
             };
-            let source = Curve2::from(
+            let source = Curve2::try_from(
                 crate::CircularArc2::try_from_center(
                     arc_start,
                     arc_end,
@@ -23848,7 +23856,8 @@ fn curve_region_retains_and_classifies_an_algebraic_cusp_semicircle() {
                     arc_clockwise,
                 )
                 .expect("valid rational carrier on the selected semicircle"),
-            );
+            )
+            .unwrap();
             let trimmed = source
                 .trim_inside_region_with_parameters_with_policy(&region, &policy)
                 .expect("a coincident rational arc must retain the selected circle boundary");
@@ -24209,13 +24218,14 @@ fn simple_general_algebraic_cusp_loop_regularizes_without_materializing_its_fiel
         let square = CurvePath2::try_new(
             (0..corners.len())
                 .map(|index| {
-                    Curve2::from(
+                    Curve2::try_from(
                         LineSeg2::try_new(
                             corners[index].clone(),
                             corners[(index + 1) % corners.len()].clone(),
                         )
                         .unwrap(),
                     )
+                    .unwrap()
                 })
                 .collect(),
         )

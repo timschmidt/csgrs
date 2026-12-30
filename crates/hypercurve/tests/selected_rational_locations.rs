@@ -46,7 +46,8 @@ fn monomials(degree: usize, x: usize, y: usize) -> Curve2 {
         vec![Real::one(); degree + 1],
     )
     .unwrap()
-    .into()
+    .try_into()
+    .unwrap()
 }
 /// Extract finite point locations and reject a continuous parameter component.
 fn parameters(curve: &Curve2, point: &CurvePoint2) -> Vec<CurveParameter2> {
@@ -108,7 +109,7 @@ fn independent_selected_queries_invert_polynomial_and_rational_spans() {
     let below = polynomial.point_at(&half_parameter).unwrap();
     assert!(parameters(&restricted, &below).is_empty());
     assert_eq!(t.compare(&expected).unwrap(), Ordering::Equal);
-    let rational = Curve2::from(
+    let rational = Curve2::try_from(
         RationalBezier2::try_new(
             vec![
                 Point2::from_values(0, 0),
@@ -119,7 +120,8 @@ fn independent_selected_queries_invert_polynomial_and_rational_spans() {
             vec![1.into(), q(4, 3), q(5, 3), 2.into()],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     // (X,Y)=(a^4,a^6) -> (X^2/(X+Y),XY/(X+Y)). The original
     // denominator remains guarded; no independent a coordinate is recovered.
     let p = |rows: Vec<Vec<Real>>| BivariatePolynomial::new(rows);
@@ -159,17 +161,19 @@ fn independent_selected_queries_invert_polynomial_and_rational_spans() {
 /// Locate both visits on a retracing quadratic and check restricted, vertical and constant controls.
 #[test]
 fn selected_inverse_keeps_all_visits_constant_coordinates_and_trim_domains() {
-    let query = Curve2::from(
+    let query = Curve2::try_from(
         hypercurve::LineSeg2::try_new(Point2::from_values(0, 0), Point2::from_values(1, 0))
             .unwrap(),
     )
+    .unwrap()
     .point_at(&alpha())
     .unwrap();
-    let retraced = Curve2::from(hypercurve::QuadraticBezier2::new(
+    let retraced = Curve2::try_from(hypercurve::QuadraticBezier2::new(
         Point2::from_values(1, 0),
         Point2::from_values(-1, 0),
         Point2::from_values(1, 0),
-    ));
+    ))
+    .unwrap();
     let visits = agrees(&retraced, &query, 2);
     assert!(
         visits
@@ -187,11 +191,12 @@ fn selected_inverse_keeps_all_visits_constant_coordinates_and_trim_domains() {
         )
         .unwrap();
     agrees(&restricted, &query, 1);
-    let vertical = Curve2::from(hypercurve::QuadraticBezier2::new(
+    let vertical = Curve2::try_from(hypercurve::QuadraticBezier2::new(
         Point2::from_values(0, 0),
         Point2::from_values(0, 0),
         Point2::from_values(0, 1),
-    ));
+    ))
+    .unwrap();
     let swapped = query
         .rational_image(&hypercurve::RationalMap2::new(
             [
@@ -202,9 +207,10 @@ fn selected_inverse_keeps_all_visits_constant_coordinates_and_trim_domains() {
         ))
         .unwrap();
     agrees(&vertical, &swapped, 1);
-    let constant = Curve2::from(
+    let constant = Curve2::try_from(
         RationalBezier2::try_new(vec![Point2::from_values(0, 0); 3], vec![Real::one(); 3]).unwrap(),
-    );
+    )
+    .unwrap();
     assert!(parameters(&constant, &query).is_empty());
     let zero = swapped
         .affine_form(Real::one(), Real::zero(), Real::zero())
@@ -217,7 +223,7 @@ fn selected_inverse_keeps_all_visits_constant_coordinates_and_trim_domains() {
 fn retained_native_points_keep_all_visits_on_folded_and_multispan_curves() {
     // (x,y)=((t-1/2)^2,(t-1/2)^4). The selected source image has two
     // independent visits given by the two roots of 8t^2-8t+1.
-    let folded = Curve2::from(
+    let folded = Curve2::try_from(
         RationalBezier2::try_new(
             [q(1, 4), Real::zero(), q(-1, 12), Real::zero(), q(1, 4)]
                 .into_iter()
@@ -227,7 +233,8 @@ fn retained_native_points_keep_all_visits_on_folded_and_multispan_curves() {
             vec![Real::one(); 5],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let roots: Vec<CurveParameter2> = BezierParameterPolynomial::try_new_power_basis(
         [1, -8, 8].into_iter().map(Real::from).collect(),
     )
@@ -372,10 +379,11 @@ fn retained_native_inverse_respects_trimmed_and_reversed_domains() {
 #[test]
 fn selected_queries_keep_original_poles_and_entire_span_outcomes() {
     let a = alpha();
-    let point = Curve2::from(
+    let point = Curve2::try_from(
         hypercurve::LineSeg2::try_new(Point2::from_values(0, 0), Point2::from_values(1, 0))
             .unwrap(),
     )
+    .unwrap()
     .point_at(&a)
     .unwrap();
     let zero = point
@@ -388,16 +396,17 @@ fn selected_queries_keep_original_poles_and_entire_span_outcomes() {
         ))
         .unwrap();
     assert!(zero.coordinates().is_none());
-    let constant = Curve2::from(
+    let constant = Curve2::try_from(
         RationalBezier2::try_new(vec![Point2::from_values(0, 0); 3], vec![Real::one(); 3]).unwrap(),
-    );
+    )
+    .unwrap();
     assert!(matches!(
         constant.point_locations(&zero).unwrap(),
         CurvePointLocations2::EntireCurve
     ));
     // Homogeneous (X,W)=(t(2t-1)^2,(2t-1)^2). The authored
     // denominator excludes t=1/2 even though the supporting image has a limit.
-    let punctured = Curve2::from(
+    let punctured = Curve2::try_from(
         RationalBezier2::try_new(
             vec![
                 Point2::from_values(0, 0),
@@ -408,9 +417,10 @@ fn selected_queries_keep_original_poles_and_entire_span_outcomes() {
             vec![1.into(), q(-1, 3), q(-1, 3), 1.into()],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     agrees(&punctured, &point, 1);
-    let half = Curve2::from(
+    let half = Curve2::try_from(
         RationalBezier2::try_new(
             (0..=5)
                 .map(|i| {
@@ -424,6 +434,7 @@ fn selected_queries_keep_original_poles_and_entire_span_outcomes() {
         )
         .unwrap(),
     )
+    .unwrap()
     .point_at(&a)
     .unwrap();
     assert!(half.coordinates().is_none());
@@ -456,16 +467,18 @@ fn selected_spline_locations_keep_authored_knots_and_shared_seams() {
     )
     .unwrap();
     let a = alpha();
-    let query = Curve2::from(
+    let query = Curve2::try_from(
         hypercurve::LineSeg2::try_new(Point2::from_values(0, 0), Point2::from_values(1, 0))
             .unwrap(),
     )
+    .unwrap()
     .point_at(&a)
     .unwrap();
-    let expected = Curve2::from(
+    let expected = Curve2::try_from(
         hypercurve::LineSeg2::try_new(Point2::from_values(-2, 0), Point2::from_values(1, 0))
             .unwrap(),
     )
+    .unwrap()
     .point_at(&a)
     .unwrap()
     .affine_form(1.into(), 0.into(), 0.into())
@@ -549,11 +562,12 @@ fn near_selected_preimages_remain_distinct_and_partial_constant_spans_stay_expli
             BivariatePolynomial::new(vec![vec![Real::one()]]),
         ))
         .unwrap();
-    let target = Curve2::from(hypercurve::QuadraticBezier2::new(
+    let target = Curve2::try_from(hypercurve::QuadraticBezier2::new(
         Point2::from_values(1, 0),
         Point2::from_values(-2, 0),
         Point2::from_values(4, 0),
-    ));
+    ))
+    .unwrap();
     let mut visits = agrees(&target, &point, 2);
     if visits[0].compare(&visits[1]).unwrap() == Ordering::Greater {
         visits.swap(0, 1);

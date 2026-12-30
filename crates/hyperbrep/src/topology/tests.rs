@@ -76,13 +76,16 @@ fn add_planar_triangle(builder: &mut ArenaModelBuilder) -> (FaceId, [EdgeId; 3])
             )
             .unwrap();
         let pcurve = builder
-            .pcurve(Pcurve::new(Curve2::from(
-                LineSeg2::try_new(
-                    parameter_points[index].clone(),
-                    parameter_points[next].clone(),
+            .pcurve(Pcurve::new(
+                Curve2::try_from(
+                    LineSeg2::try_new(
+                        parameter_points[index].clone(),
+                        parameter_points[next].clone(),
+                    )
+                    .unwrap(),
                 )
                 .unwrap(),
-            )))
+            ))
             .unwrap();
         let edge_use = builder
             .edge_use(
@@ -144,15 +147,18 @@ fn planar_circle_model() -> (ArenaModel, [EdgeUseId; 4]) {
             )
             .unwrap();
         let pcurve = builder
-            .pcurve(Pcurve::new(Curve2::from(
-                CircularArc2::try_from_center(
-                    parameters[index].clone(),
-                    parameters[next].clone(),
-                    uv(0, 0),
-                    false,
+            .pcurve(Pcurve::new(
+                Curve2::try_from(
+                    CircularArc2::try_from_center(
+                        parameters[index].clone(),
+                        parameters[next].clone(),
+                        uv(0, 0),
+                        false,
+                    )
+                    .unwrap(),
                 )
                 .unwrap(),
-            )))
+            ))
             .unwrap();
         uses.push(
             builder
@@ -332,9 +338,9 @@ fn revolution_patch_certifies_complete_meridian_and_latitude_images() {
         .zip(correspondences)
         .map(|(((edge, (start, end)), direction), correspondence)| {
             let pcurve = builder
-                .pcurve(Pcurve::new(Curve2::from(
-                    LineSeg2::try_new(start, end).unwrap(),
-                )))
+                .pcurve(Pcurve::new(
+                    Curve2::try_from(LineSeg2::try_new(start, end).unwrap()).unwrap(),
+                ))
                 .unwrap();
             builder
                 .edge_use(edge, direction, pcurve, correspondence)
@@ -386,15 +392,18 @@ fn analytic_image_certificate_rejects_a_sheared_arc_between_matching_endpoints()
             )
             .unwrap();
         let pcurve = builder
-            .pcurve(Pcurve::new(Curve2::from(
-                CircularArc2::try_from_center(
-                    parameter_points[index].0.clone(),
-                    parameter_points[index].1.clone(),
-                    uv(0, 0),
-                    false,
+            .pcurve(Pcurve::new(
+                Curve2::try_from(
+                    CircularArc2::try_from_center(
+                        parameter_points[index].0.clone(),
+                        parameter_points[index].1.clone(),
+                        uv(0, 0),
+                        false,
+                    )
+                    .unwrap(),
                 )
                 .unwrap(),
-            )))
+            ))
             .unwrap();
         uses.push(
             builder
@@ -449,9 +458,9 @@ fn add_planar_wire(builder: &mut ArenaModelBuilder, coordinates: &[(i32, i32)]) 
             )
             .unwrap();
         let pcurve = builder
-            .pcurve(Pcurve::new(Curve2::from(
-                LineSeg2::try_new(uv(x0, y0), uv(x1, y1)).unwrap(),
-            )))
+            .pcurve(Pcurve::new(
+                Curve2::try_from(LineSeg2::try_new(uv(x0, y0), uv(x1, y1)).unwrap()).unwrap(),
+            ))
             .unwrap();
         uses.push(
             builder
@@ -526,9 +535,9 @@ fn builder_rejects_topologically_disconnected_wires() {
             )
             .unwrap();
         let pcurve = builder
-            .pcurve(Pcurve::new(Curve2::from(
-                LineSeg2::try_new(uv(start, 0), uv(end, 0)).unwrap(),
-            )))
+            .pcurve(Pcurve::new(
+                Curve2::try_from(LineSeg2::try_new(uv(start, 0), uv(end, 0)).unwrap()).unwrap(),
+            ))
             .unwrap();
         uses.push(
             builder
@@ -561,9 +570,9 @@ fn finish_reports_orphan_topology_instead_of_publishing_invalid_model() {
         .edge(start, end, curve, (ParameterDomain::unit()).into())
         .unwrap();
     let pcurve = builder
-        .pcurve(Pcurve::new(Curve2::from(
-            LineSeg2::try_new(uv(0, 0), uv(1, 0)).unwrap(),
-        )))
+        .pcurve(Pcurve::new(
+            Curve2::try_from(LineSeg2::try_new(uv(0, 0), uv(1, 0)).unwrap()).unwrap(),
+        ))
         .unwrap();
     let edge_use = builder
         .edge_use(
@@ -892,12 +901,17 @@ mod planar;
 fn revolution_boundary_point_image_contact() {
     let path =
         |curve| CertifiedRevolutionBoundary::Curved(CurvePath2::try_new(vec![curve]).unwrap());
-    let constant = path(QuadraticBezier2::new(uv(2, 1), uv(2, 1), uv(2, 1)).into());
+    let constant = path(
+        QuadraticBezier2::new(uv(2, 1), uv(2, 1), uv(2, 1))
+            .try_into()
+            .unwrap(),
+    );
     let line = |height| {
         path(
             LineSeg2::try_new(uv(1, height), uv(3, height))
                 .unwrap()
-                .into(),
+                .try_into()
+                .unwrap(),
         )
     };
     let hit = line(1);

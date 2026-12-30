@@ -166,8 +166,10 @@ fn irrational_extrema_survive_signed_weights_knots_and_reversal() {
         for scale in [1, -7] {
             let (controls, weights, peak) = fixture(scale);
             let degree = controls.len() - 1;
-            let native =
-                Curve2::from(RationalBezier2::try_new(controls.clone(), weights.clone()).unwrap());
+            let native = Curve2::try_from(
+                RationalBezier2::try_new(controls.clone(), weights.clone()).unwrap(),
+            )
+            .unwrap();
             let knots = [
                 vec![Real::from(2); degree + 1],
                 vec![Real::from(5); degree + 1],
@@ -177,11 +179,12 @@ fn irrational_extrema_survive_signed_weights_knots_and_reversal() {
             let CurveGeometry2::Nurbs(spline) = spline.geometry().unwrap() else {
                 panic!("NURBS carrier");
             };
-            let knotted = Curve2::from(
+            let knotted = Curve2::try_from(
                 spline
                     .insert_knots(vec![Real::from(3), Real::from(4)])
                     .unwrap(),
-            );
+            )
+            .unwrap();
             for (representation, curve) in [("native", native), ("knotted", knotted)] {
                 let reversed = curve.reversed().unwrap();
                 require_peak(&curve, &peak, &format!("{family}/{scale}/{representation}"));
@@ -207,13 +210,14 @@ fn irrational_extrema_survive_signed_weights_knots_and_reversal() {
 fn repeated_derivative_root_and_constant_coordinate_keep_exact_tangency() {
     // y=1-(2t-1)^4, with a multiplicity-three derivative root at t=1/2.
     // x is identically zero. Both endpoint values are zero and max y=1.
-    let curve = Curve2::from(
+    let curve = Curve2::try_from(
         RationalBezier2::try_new(
             [0, 2, 0, 2, 0].map(|y| Point2::from_values(0, y)).to_vec(),
             vec![Real::one(); 5],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     require_peak(&curve, &Point2::from_values(0, 1), "flat-quartic");
 }
 
@@ -221,7 +225,7 @@ fn repeated_derivative_root_and_constant_coordinate_keep_exact_tangency() {
 #[test]
 fn selected_extremum_witness_survives_similarity_and_source_drop() {
     let (controls, weights, peak) = quartic(1);
-    let curve = Curve2::from(RationalBezier2::try_new(controls, weights).unwrap());
+    let curve = Curve2::try_from(RationalBezier2::try_new(controls, weights).unwrap()).unwrap();
     // Quarter turn and reflection, each scaled by two and translated.
     for (a, b, d, e, axis, boundary, expected) in [
         (
@@ -325,13 +329,14 @@ fn selected_extremum_witness_survives_similarity_and_source_drop() {
 fn a_pole_cannot_be_certified_as_a_finite_contained_curve() {
     // W(t)=1-2t has an interior zero. The homogeneous numerator does not
     // vanish there, so this is an actual pole, not a removable singularity.
-    let curve = Curve2::from(
+    let curve = Curve2::try_from(
         RationalBezier2::try_new(
             [0, 1, 2, 3].map(|x| Point2::from_values(x, x)).to_vec(),
             [q(1, 1), q(1, 3), q(-1, 3), q(-1, 1)].to_vec(),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     for policy in [
         PredicatePolicy::STRICT,
         PredicatePolicy::APPROXIMATE_512,
@@ -367,7 +372,9 @@ fn selected_trims_keep_only_extrema_in_the_active_source_chart() {
     let upper = root(&[-3, 0, 4]);
     let before_peak = root(&[-1, 0, 8]);
     let (controls, weights, peak) = quartic(1);
-    let native = Curve2::from(RationalBezier2::try_new(controls.clone(), weights.clone()).unwrap());
+    let native =
+        Curve2::try_from(RationalBezier2::try_new(controls.clone(), weights.clone()).unwrap())
+            .unwrap();
     let spline = Curve2::try_nurbs(
         4,
         controls,
@@ -378,7 +385,7 @@ fn selected_trims_keep_only_extrema_in_the_active_source_chart() {
     let CurveGeometry2::Nurbs(spline) = spline.geometry().unwrap() else {
         panic!("NURBS carrier");
     };
-    let spline = Curve2::from(spline.insert_knots(vec![3.into(), 4.into()]).unwrap());
+    let spline = Curve2::try_from(spline.insert_knots(vec![3.into(), 4.into()]).unwrap()).unwrap();
     for (name, source, scale, offset) in [
         ("native", native, Real::one(), Real::zero()),
         ("nurbs", spline, 3.into(), 2.into()),
@@ -489,7 +496,7 @@ fn periodic_rational_spans_keep_the_exact_seam_extrema() {
 #[test]
 fn a_pole_outside_a_selected_trim_does_not_remove_its_finite_extrema() {
     use hypercurve::{BezierParameterPolynomial, CurveParameter2};
-    let source = Curve2::from(
+    let source = Curve2::try_from(
         RationalBezier2::try_new(
             [(0, 0), (1, 1), (0, 1), (1, 2)]
                 .map(|(x, y)| Point2::from_values(x, y))
@@ -497,7 +504,8 @@ fn a_pole_outside_a_selected_trim_does_not_remove_its_finite_extrema() {
             vec![Real::one(), q(1, 3), q(-1, 3), -Real::one()],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     // x=t, y=t(1-3t)/(1-2t). There is a pole at 1/2. On the
     // active range [1/sqrt(128),1/sqrt(8)], the unique maximum is
     // at (3-sqrt(3))/6, with y=1-sqrt(3)/2.
@@ -530,7 +538,7 @@ fn a_pole_outside_a_selected_trim_does_not_remove_its_finite_extrema() {
 fn exhausted_root_work_remains_retryable_under_a_larger_budget() {
     use hypercurve::{WorkBudget, WorkKind, evaluate_with_budget};
     let (controls, weights, peak) = quartic(1);
-    let curve = Curve2::from(RationalBezier2::try_new(controls, weights).unwrap());
+    let curve = Curve2::try_from(RationalBezier2::try_new(controls, weights).unwrap()).unwrap();
     let envelope = below(peak.y().clone());
     let exhausted = evaluate_with_budget(PredicatePolicy::STRICT, WorkBudget::ZERO, || {
         curve.box_containment(&envelope)

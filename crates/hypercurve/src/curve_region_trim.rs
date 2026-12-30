@@ -1230,10 +1230,10 @@ mod tests {
     #[test]
     fn exact_curve_trim_intersects_materialized_quadratic_region_boundaries() {
         let path = CurvePath2::try_new(vec![
-            Curve2::from(LineSeg2::try_new(p(0, 0), p(4, 0)).unwrap()),
-            Curve2::from(LineSeg2::try_new(p(4, 0), p(4, 4)).unwrap()),
-            Curve2::from(QuadraticBezier2::new(p(4, 4), p(2, 6), p(0, 4))),
-            Curve2::from(LineSeg2::try_new(p(0, 4), p(0, 0)).unwrap()),
+            Curve2::try_from(LineSeg2::try_new(p(0, 0), p(4, 0)).unwrap()).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(p(4, 0), p(4, 4)).unwrap()).unwrap(),
+            Curve2::try_from(QuadraticBezier2::new(p(4, 4), p(2, 6), p(0, 4))).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(p(0, 4), p(0, 0)).unwrap()).unwrap(),
         ])
         .unwrap();
         let region = CurveRegion2::try_from_boundary_paths_with_loop_semantics_with_policy(
@@ -1244,7 +1244,7 @@ mod tests {
         )
         .unwrap()
         .into_value();
-        let line = Curve2::from(LineSeg2::try_new(p(2, -1), p(2, 6)).unwrap());
+        let line = Curve2::try_from(LineSeg2::try_new(p(2, -1), p(2, 6)).unwrap()).unwrap();
 
         let outcome = line
             .trim_inside_region_with_parameters_with_policy(&region, &CurveContext::APPROXIMATE_512)
@@ -1270,8 +1270,8 @@ mod tests {
     fn exact_curve_path_trim_groups_adjacent_source_curves() {
         let region = native_region(vec![rectangle(0, 0, 4, 4)], Vec::new());
         let path = CurvePath2::try_new(vec![
-            Curve2::from(LineSeg2::try_new(p(-1, 2), p(2, 2)).unwrap()),
-            Curve2::from(LineSeg2::try_new(p(2, 2), p(5, 2)).unwrap()),
+            Curve2::try_from(LineSeg2::try_new(p(-1, 2), p(2, 2)).unwrap()).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(p(2, 2), p(5, 2)).unwrap()).unwrap(),
         ])
         .unwrap();
 
@@ -1290,10 +1290,10 @@ mod tests {
     fn exact_curve_path_trim_merges_a_closed_path_across_its_authored_seam() {
         let region = native_region(vec![rectangle(-2, -2, 0, 2)], Vec::new());
         let path = CurvePath2::try_new(vec![
-            Curve2::from(LineSeg2::try_new(p(-1, 1), p(1, 1)).unwrap()),
-            Curve2::from(LineSeg2::try_new(p(1, 1), p(1, -1)).unwrap()),
-            Curve2::from(LineSeg2::try_new(p(1, -1), p(-1, -1)).unwrap()),
-            Curve2::from(LineSeg2::try_new(p(-1, -1), p(-1, 1)).unwrap()),
+            Curve2::try_from(LineSeg2::try_new(p(-1, 1), p(1, 1)).unwrap()).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(p(1, 1), p(1, -1)).unwrap()).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(p(1, -1), p(-1, -1)).unwrap()).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(p(-1, -1), p(-1, 1)).unwrap()).unwrap(),
         ])
         .unwrap();
 
@@ -1316,8 +1316,10 @@ mod tests {
     #[test]
     fn exact_curve_path_trim_merges_a_periodic_curve_across_its_parameter_seam() {
         let region = native_region(vec![rectangle(0, -3, 3, 3)], Vec::new());
-        let circle =
-            Curve2::from(CircularArc2::try_from_center(p(2, 0), p(2, 0), p(0, 0), false).unwrap());
+        let circle = Curve2::try_from(
+            CircularArc2::try_from_center(p(2, 0), p(2, 0), p(0, 0), false).unwrap(),
+        )
+        .unwrap();
         let path = CurvePath2::try_new(vec![circle]).unwrap();
 
         let retained = path
@@ -1338,9 +1340,9 @@ mod tests {
     #[test]
     fn exact_curve_path_trim_retains_algebraic_boundary_images() {
         let boundary = CurvePath2::try_new(vec![
-            Curve2::from(QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 2))),
-            Curve2::from(LineSeg2::try_new(p(2, 2), p(0, 2)).unwrap()),
-            Curve2::from(LineSeg2::try_new(p(0, 2), p(0, 0)).unwrap()),
+            Curve2::try_from(QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 2))).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(p(2, 2), p(0, 2)).unwrap()).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(p(0, 2), p(0, 0)).unwrap()).unwrap(),
         ])
         .unwrap();
         let region = CurveRegion2::try_from_boundary_paths_with_loop_semantics_with_policy(
@@ -1351,9 +1353,9 @@ mod tests {
         )
         .unwrap()
         .into_value();
-        let source = CurvePath2::try_new(vec![Curve2::from(
-            LineSeg2::try_new(p(-1, 1), p(3, 1)).unwrap(),
-        )])
+        let source = CurvePath2::try_new(vec![
+            Curve2::try_from(LineSeg2::try_new(p(-1, 1), p(3, 1)).unwrap()).unwrap(),
+        ])
         .unwrap();
 
         let outcome = source
@@ -1390,7 +1392,7 @@ mod tests {
     #[test]
     fn exact_curve_trim_splits_a_line_across_material_and_hole_boundaries() {
         let region = native_region(vec![rectangle(0, 0, 6, 4)], vec![rectangle(2, 1, 4, 3)]);
-        let line = Curve2::from(LineSeg2::try_new(p(-1, 2), p(7, 2)).unwrap());
+        let line = Curve2::try_from(LineSeg2::try_new(p(-1, 2), p(7, 2)).unwrap()).unwrap();
         let fragments = line
             .trim_inside_region_with_policy(&region, &CurveContext::STRICT)
             .unwrap()
@@ -1405,7 +1407,7 @@ mod tests {
     fn exact_curve_trim_retains_a_positive_length_boundary_overlap() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             let region = native_region(vec![rectangle(0, 0, 4, 4)], Vec::new());
-            let source = Curve2::from(LineSeg2::try_new(p(-1, 0), p(5, 0)).unwrap());
+            let source = Curve2::try_from(LineSeg2::try_new(p(-1, 0), p(5, 0)).unwrap()).unwrap();
             let trimmed = source
                 .trim_inside_region_with_parameters_with_policy(&region, &policy)
                 .expect("a shared finite boundary must have exact closed-set trim semantics");
@@ -1435,9 +1437,9 @@ mod tests {
     fn exact_path_trim_connects_inside_fragments_across_a_hole_boundary_overlap() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             let region = native_region(vec![rectangle(0, 0, 6, 4)], vec![rectangle(2, 1, 4, 3)]);
-            let source = CurvePath2::try_new(vec![Curve2::from(
-                LineSeg2::try_new(p(0, 1), p(6, 1)).unwrap(),
-            )])
+            let source = CurvePath2::try_new(vec![
+                Curve2::try_from(LineSeg2::try_new(p(0, 1), p(6, 1)).unwrap()).unwrap(),
+            ])
             .unwrap();
             let trimmed = source
                 .trim_inside_region_with_policy(&region, &policy)
@@ -1454,7 +1456,7 @@ mod tests {
     #[test]
     fn parameter_retaining_trim_reports_canonical_boundary_provenance() {
         let region = native_region(vec![rectangle(0, 0, 6, 4)], vec![rectangle(2, 1, 4, 3)]);
-        let line = Curve2::from(LineSeg2::try_new(p(-1, 2), p(7, 2)).unwrap());
+        let line = Curve2::try_from(LineSeg2::try_new(p(-1, 2), p(7, 2)).unwrap()).unwrap();
         let fragments = line
             .trim_inside_region_with_parameters_with_policy(&region, &CurveContext::STRICT)
             .unwrap()
@@ -1498,8 +1500,10 @@ mod tests {
     #[test]
     fn exact_curve_trim_retains_a_full_circles_right_semicircle() {
         let region = native_region(vec![rectangle(0, -3, 3, 3)], Vec::new());
-        let circle =
-            Curve2::from(CircularArc2::try_from_center(p(2, 0), p(2, 0), p(0, 0), false).unwrap());
+        let circle = Curve2::try_from(
+            CircularArc2::try_from_center(p(2, 0), p(2, 0), p(0, 0), false).unwrap(),
+        )
+        .unwrap();
         let fragments = circle
             .trim_inside_region_with_policy(&region, &CurveContext::STRICT)
             .unwrap()
@@ -1564,7 +1568,8 @@ mod tests {
                 Classification::Uncertain(_)
             ));
             let parameter = CurveParameter2::from_selected_fiber(selected);
-            let original = Curve2::from(QuadraticBezier2::new(p(0, 0), p(2, 0), p(4, 4)));
+            let original =
+                Curve2::try_from(QuadraticBezier2::new(p(0, 0), p(2, 0), p(4, 4))).unwrap();
             let source = original
                 .subcurve_with_policy(parameter.clone(), Real::one().into(), &policy)
                 .unwrap();
@@ -1610,13 +1615,14 @@ mod tests {
                         Classification::Decided(true)
                     );
                 }
-                let cutter = Curve2::from(
+                let cutter = Curve2::try_from(
                     LineSeg2::try_new(
                         Point2::new(q(5, 2), -Real::one()),
                         Point2::new(q(5, 2), Real::from(5)),
                     )
                     .unwrap(),
-                );
+                )
+                .unwrap();
                 let contacts = piece
                     .curve()
                     .intersect_curve_with_policy(&cutter, &policy)
@@ -1744,13 +1750,14 @@ mod tests {
             let path = CurvePath2::try_new(
                 (0..points.len())
                     .map(|index| {
-                        Curve2::from(
+                        Curve2::try_from(
                             LineSeg2::try_new(
                                 points[index].clone(),
                                 points[(index + 1) % points.len()].clone(),
                             )
                             .unwrap(),
                         )
+                        .unwrap()
                     })
                     .collect(),
             )
@@ -1903,7 +1910,7 @@ mod tests {
                         for region in [&region, &normalized.value] {
                             for source in &sources {
                                 for reverse_source in [false, true] {
-                                    let source = Curve2::from(source.clone());
+                                    let source = Curve2::try_from(source.clone()).unwrap();
                                     let source = if reverse_source {
                                         source.reversed_with_policy(&policy).unwrap().value
                                     } else {
@@ -2198,7 +2205,7 @@ mod tests {
     /// Contact with the rectangle at one parabola minimum contributes no length.
     #[test]
     fn isolated_tangency_does_not_create_a_trimmed_curve() {
-        let source = Curve2::from(QuadraticBezier2::new(p(-1, 1), p(0, -1), p(1, 1)));
+        let source = Curve2::try_from(QuadraticBezier2::new(p(-1, 1), p(0, -1), p(1, 1))).unwrap();
         let region = native_region(vec![rectangle(-2, -2, 2, 0)], Vec::new());
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             let trimmed = source
@@ -2220,7 +2227,7 @@ mod tests {
             ],
             vec![rectangle(-4, -4, 4, 4), rectangle(-2, -2, 2, 2)],
         );
-        let source = Curve2::from(LineSeg2::try_new(p(-6, 0), p(6, 0)).unwrap());
+        let source = Curve2::try_from(LineSeg2::try_new(p(-6, 0), p(6, 0)).unwrap()).unwrap();
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             let trimmed = source
                 .trim_inside_region_with_policy(&region, &policy)
@@ -2254,8 +2261,12 @@ mod tests {
             .map(Real::from)
             .collect::<Vec<_>>();
         vec![
-            QuadraticBezier2::new(point.clone(), point.clone(), point.clone()).into(),
-            CubicBezier2::new(point.clone(), point.clone(), point.clone(), point.clone()).into(),
+            QuadraticBezier2::new(point.clone(), point.clone(), point.clone())
+                .try_into()
+                .unwrap(),
+            CubicBezier2::new(point.clone(), point.clone(), point.clone(), point.clone())
+                .try_into()
+                .unwrap(),
             RationalQuadraticBezier2::try_new(
                 point.clone(),
                 point.clone(),
@@ -2265,13 +2276,15 @@ mod tests {
                 Real::from(3),
             )
             .unwrap()
-            .into(),
+            .try_into()
+            .unwrap(),
             RationalBezier2::try_new(
                 vec![point.clone(); 4],
                 [1, 2, 3, 1].into_iter().map(Real::from).collect(),
             )
             .unwrap()
-            .into(),
+            .try_into()
+            .unwrap(),
             decided(
                 RationalBezier2::from_homogeneous_controls_with_policy(
                     vec![
@@ -2283,7 +2296,8 @@ mod tests {
                 )
                 .unwrap(),
             )
-            .into(),
+            .try_into()
+            .unwrap(),
             Curve2::try_polynomial_bspline_with_policy(
                 1,
                 vec![point.clone(); 4],
@@ -2354,7 +2368,8 @@ mod tests {
             let parameter = CurveParameter2::from_selected_fiber(selected);
             for point in [p(0, 0), p(5, 0), p(6, 0)] {
                 let original =
-                    Curve2::from(QuadraticBezier2::new(point.clone(), point.clone(), point));
+                    Curve2::try_from(QuadraticBezier2::new(point.clone(), point.clone(), point))
+                        .unwrap();
                 let source = original
                     .subcurve_with_policy(parameter.clone(), Real::one().into(), &policy)
                     .unwrap()
@@ -2392,9 +2407,9 @@ mod tests {
                 .unwrap(),
             );
             for source in [
-                Curve2::from(QuadraticBezier2::new(p(0, 0), p(2, 0), p(0, 0))),
-                Curve2::from(CubicBezier2::new(p(0, 0), p(2, 0), p(0, 2), p(0, 0))),
-                Curve2::from(rational),
+                Curve2::try_from(QuadraticBezier2::new(p(0, 0), p(2, 0), p(0, 0))).unwrap(),
+                Curve2::try_from(CubicBezier2::new(p(0, 0), p(2, 0), p(0, 2), p(0, 0))).unwrap(),
+                Curve2::try_from(rational).unwrap(),
             ] {
                 for source in [
                     source.clone(),
@@ -2431,9 +2446,15 @@ mod tests {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             for constant in constant_curves(p(0, 0), &policy) {
                 let path = CurvePath2::try_new(vec![
-                    LineSeg2::try_new(p(-3, 0), p(0, 0)).unwrap().into(),
+                    LineSeg2::try_new(p(-3, 0), p(0, 0))
+                        .unwrap()
+                        .try_into()
+                        .unwrap(),
                     constant,
-                    LineSeg2::try_new(p(0, 0), p(3, 0)).unwrap().into(),
+                    LineSeg2::try_new(p(0, 0), p(3, 0))
+                        .unwrap()
+                        .try_into()
+                        .unwrap(),
                 ])
                 .unwrap();
                 let result = path
@@ -2472,9 +2493,17 @@ mod tests {
     fn excluded_nonconstant_excursion_breaks_a_path_despite_equal_endpoints() {
         let region = native_region(vec![rectangle(-2, -2, 0, 2)], Vec::new());
         let path = CurvePath2::try_new(vec![
-            LineSeg2::try_new(p(-1, -1), p(0, 0)).unwrap().into(),
-            QuadraticBezier2::new(p(0, 0), p(2, 0), p(0, 0)).into(),
-            LineSeg2::try_new(p(0, 0), p(-1, 1)).unwrap().into(),
+            LineSeg2::try_new(p(-1, -1), p(0, 0))
+                .unwrap()
+                .try_into()
+                .unwrap(),
+            QuadraticBezier2::new(p(0, 0), p(2, 0), p(0, 0))
+                .try_into()
+                .unwrap(),
+            LineSeg2::try_new(p(0, 0), p(-1, 1))
+                .unwrap()
+                .try_into()
+                .unwrap(),
         ])
         .unwrap();
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -2615,13 +2644,26 @@ mod tests {
     #[test]
     fn constant_prefix_and_suffix_preserve_a_closed_path_seam() {
         let region = native_region(vec![rectangle(-2, -2, 0, 2)], Vec::new());
-        let constant = Curve2::from(QuadraticBezier2::new(p(-1, 1), p(-1, 1), p(-1, 1)));
+        let constant =
+            Curve2::try_from(QuadraticBezier2::new(p(-1, 1), p(-1, 1), p(-1, 1))).unwrap();
         let path = CurvePath2::try_new(vec![
             constant.clone(),
-            LineSeg2::try_new(p(-1, 1), p(1, 1)).unwrap().into(),
-            LineSeg2::try_new(p(1, 1), p(1, -1)).unwrap().into(),
-            LineSeg2::try_new(p(1, -1), p(-1, -1)).unwrap().into(),
-            LineSeg2::try_new(p(-1, -1), p(-1, 1)).unwrap().into(),
+            LineSeg2::try_new(p(-1, 1), p(1, 1))
+                .unwrap()
+                .try_into()
+                .unwrap(),
+            LineSeg2::try_new(p(1, 1), p(1, -1))
+                .unwrap()
+                .try_into()
+                .unwrap(),
+            LineSeg2::try_new(p(1, -1), p(-1, -1))
+                .unwrap()
+                .try_into()
+                .unwrap(),
+            LineSeg2::try_new(p(-1, -1), p(-1, 1))
+                .unwrap()
+                .try_into()
+                .unwrap(),
             constant,
         ])
         .unwrap();
@@ -2668,7 +2710,7 @@ mod tests {
                                     .point_image(&policy),
                                 Classification::Decided(Some(p(0, 0)))
                             );
-                            Curve2::from(component)
+                            Curve2::try_from(component).unwrap()
                         }
                         None => {
                             let fragment = decided(

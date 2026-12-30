@@ -98,7 +98,7 @@ fn image(controls: &[HomogeneousPoint3], surface: &RevolutionSurface) -> Geometr
     Ok(if collapsed {
         Image::Point(first)
     } else {
-        Image::Curve(Curve2::from(RationalBezier2::try_new(points, weight)?))
+        Image::Curve(Curve2::try_from(RationalBezier2::try_new(points, weight)?)?)
     })
 }
 

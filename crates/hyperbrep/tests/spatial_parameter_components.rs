@@ -24,7 +24,7 @@ fn fixture() -> (Curve3, GeometricPoint3) {
         vec![vec![Real::one(); 2]; 2],
     )
     .unwrap();
-    let source = Curve2::from(
+    let source = Curve2::try_from(
         NurbsCurve2::try_new(
             1,
             vec![
@@ -37,7 +37,8 @@ fn fixture() -> (Curve3, GeometricPoint3) {
             vec![0.into(), 0.into(), 1.into(), 2.into(), 3.into(), 3.into()],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let curve = Curve3::tensor_image(tensor, source).unwrap();
     let selector = Curve3::rational_bezier(
         [-5, -7, -9, -11, -13, 145]
@@ -339,7 +340,7 @@ fn coincident_spatial_endpoints_retain_distinct_one_sided_source_germs() {
         vec![vec![Real::one(); 3]; 2],
     )
     .unwrap();
-    let source = Curve2::from(
+    let source = Curve2::try_from(
         NurbsCurve2::try_new(
             1,
             vec![
@@ -361,7 +362,8 @@ fn coincident_spatial_endpoints_retain_distinct_one_sided_source_germs() {
             ],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let curve = Curve3::tensor_image(patch, source).unwrap();
     let (_, query) = fixture();
     let CurveParameterLocation::Components(components) = curve.parameters_of(&query).unwrap()

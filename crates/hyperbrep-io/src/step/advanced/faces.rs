@@ -142,7 +142,7 @@ impl Builder {
             None
         };
         let mut uses = Vec::new();
-        let mut segments = Vec::new();
+        let mut segments = Vec::<Segment2>::new();
         let mut curves: Option<Vec<Curve2>> = None;
         let mut previous_vertex = None;
         let mut previous_parameter = None;
@@ -176,7 +176,8 @@ impl Builder {
                             site,
                         )?
                     };
-                    let curve = segment_curve(&segment);
+                    let curve = Curve2::try_from(segment.clone())
+                        .map_err(|e| site.error(ErrorKind::Geometry(e.into())))?;
                     (curve, Some(segment), correspondence)
                 };
             previous_vertex = Some(to);
@@ -192,7 +193,12 @@ impl Builder {
             if segment.is_none() && curves.is_none() {
                 let mut path = Vec::new();
                 for segment in segments.drain(..) {
-                    push(&mut path, segment_curve(&segment)).map_err(|kind| site.error(kind))?;
+                    push(
+                        &mut path,
+                        Curve2::try_from(segment)
+                            .map_err(|e| site.error(ErrorKind::Geometry(e.into())))?,
+                    )
+                    .map_err(|kind| site.error(kind))?;
                 }
                 curves = Some(path);
             }
@@ -263,13 +269,5 @@ impl Builder {
             order(site, &area, &Real::zero())?
         };
         Ok((wire, sign))
-    }
-}
-
-/// Lift a native line or circular contour segment into the corresponding exact curve variant.
-fn segment_curve(segment: &Segment2) -> Curve2 {
-    match segment {
-        Segment2::Line(line) => line.clone().into(),
-        Segment2::Arc(arc) => arc.clone().into(),
     }
 }

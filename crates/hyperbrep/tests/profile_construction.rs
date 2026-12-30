@@ -10,7 +10,7 @@ fn circle(x: i32, r: i32, clockwise: bool) -> (Contour2, CurvePath2) {
         .unwrap();
     (
         Contour2::try_new(vec![Segment2::Arc(arc.clone())]).unwrap(),
-        CurvePath2::try_new(vec![Curve2::from(arc)]).unwrap(),
+        CurvePath2::try_new(vec![Curve2::try_from(arc).unwrap()]).unwrap(),
     )
 }
 
@@ -98,9 +98,13 @@ fn thin_annulus_supplies_interior_face_witnesses() {
     )
     .unwrap();
     for seam in [UV::from_values(995, 0), UV::from_values(597, 796)] {
-        let inner = CurvePath2::try_new(vec![Curve2::from(
-            CircularArc2::try_from_center(seam.clone(), seam, UV::from_values(0, 0), true).unwrap(),
-        )])
+        let inner = CurvePath2::try_new(vec![
+            Curve2::try_from(
+                CircularArc2::try_from_center(seam.clone(), seam, UV::from_values(0, 0), true)
+                    .unwrap(),
+            )
+            .unwrap(),
+        ])
         .unwrap();
         let ring = builder::extrude_path_region(&outer, &[inner], (-1).into(), 1.into()).unwrap();
         let graph = boolean::intersection_graph(
@@ -198,7 +202,13 @@ fn overlapping_extrusions_preserve_input_order() {
             Vec::new(),
         ));
         paths.push((
-            CurvePath2::try_new(lines.into_iter().map(Curve2::from).collect()).unwrap(),
+            CurvePath2::try_new(
+                lines
+                    .into_iter()
+                    .map(|span| Curve2::try_from(span).unwrap())
+                    .collect(),
+            )
+            .unwrap(),
             Vec::new(),
         ));
     }

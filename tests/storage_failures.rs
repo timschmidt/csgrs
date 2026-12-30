@@ -14,7 +14,8 @@ fn radius_two_disk() -> hypercurve::CurveRegion2 {
     let arcs = [2, -2].map(|x| {
         CircularArc2::try_from_center(point(x), point(-x), point(0), false)
             .unwrap()
-            .into()
+            .try_into()
+            .unwrap()
     });
     let path = CurvePath2::try_new(Vec::from(arcs)).unwrap();
     CurveRegion2::try_from_boundary_paths(&[path], FillRule::NonZero).unwrap()
@@ -266,13 +267,14 @@ fn rational_pair_retries_contact_publication() {
         evaluate_under,
     };
     let diagonal = |y: i32| {
-        Curve2::from(
+        Curve2::try_from(
             RationalBezier2::try_new(
                 vec![Point2::from_values(0, y), Point2::from_values(2, 2 - y)],
                 vec![Real::one(); 2],
             )
             .unwrap(),
         )
+        .unwrap()
     };
     let first = diagonal(0);
     let second = diagonal(2);
@@ -581,11 +583,12 @@ fn native_fragment_storage_survives_the_modeling_boundary() {
         Real,
     };
     use std::alloc::Layout;
-    let curve = Curve2::from(QuadraticBezier2::new(
+    let curve = Curve2::try_from(QuadraticBezier2::new(
         Point2::from_values(0, 0),
         Point2::from_values(2, 4),
         Point2::from_values(4, 0),
-    ));
+    ))
+    .unwrap();
     let classify = || curve.has_certified_injective_image();
     for layout in [
         Layout::new::<NativeBezierFragment2>(),
@@ -3147,7 +3150,7 @@ fn arc_reversal_storage_is_retryable() {
         refuse(layout, 0, || edge.reversed()),
         Err(CurveError::StorageUnavailable)
     ));
-    let curve = Curve2::from(arc.clone());
+    let curve = Curve2::try_from(arc.clone()).unwrap();
     assert!(
         matches!(refuse(layout,0,||curve.reversed()),Err(ExactCurveError::Blocked(b))
         if b.reason()==UncertaintyReason::StorageUnavailable && b.operation()==CurveOperation2::Reversal
@@ -3518,7 +3521,7 @@ fn rational_reversal_storage_is_retryable() {
     let points = [(0, 0), (1, 2), (2, 0)].map(|(x, y)| Point2::from_values(x, y));
     let weights = [1, 3, 2].map(Real::from);
     let source = RationalBezier2::try_new(points.to_vec(), weights.to_vec()).unwrap();
-    let curve = Curve2::from(source.clone());
+    let curve = Curve2::try_from(source.clone()).unwrap();
     let parallel = hypercurve::BezierParallel2::from_source(
         hypercurve::BezierParallelSource2::Rational(source.clone()),
         Real::one(),
@@ -3579,7 +3582,7 @@ fn line_interpolation_storage_is_retryable() {
     let line = LineSeg2::try_new(p(0), p(4)).unwrap();
     let half = (Real::one() / Real::from(2)).unwrap();
     let segment = Segment2::Line(line.clone());
-    let curve = Curve2::from(line.clone());
+    let curve = Curve2::try_from(line.clone()).unwrap();
     let (result, layout) =
         test_allocation::try_refuse(None, 0, || Point2::try_from([Real::zero(), Real::one()]));
     assert_eq!(result, Err(CurveError::StorageUnavailable));
@@ -3626,7 +3629,7 @@ fn native_curve_publication_storage_is_retryable() {
     };
     let source =
         LineSeg2::try_new(Point2::from_values(0, 1), Point2::from_values(4, 1)).unwrap();
-    let curve = Curve2::from(source);
+    let curve = Curve2::try_from(source).unwrap();
     let half = (Real::one() / Real::from(2)).unwrap();
     let split = || curve.split_at(half.clone().into());
     let transform = Similarity2::try_from_real_affine(
@@ -3719,7 +3722,7 @@ fn reversal_and_line_dispatch() {
             .unwrap();
             let reverse = span.reversed().unwrap();
             assert_eq!(reverse.point_at(&t).unwrap(), expected);
-            let curve = Curve2::from(reverse);
+            let curve = Curve2::try_from(reverse).unwrap();
             let view = curve.native_bezier_fragments().unwrap()[0]
                 .clone()
                 .into_curve()
@@ -3846,5 +3849,36 @@ fn analytic_parallel_composition_dispatch() {
             }
             assert_eq!(counts.correlation_summary().approximation_events, 0);
         }
+    }
+}
+
+/// The two allocations for a native line are its parameter root and
+/// shared curve. Neither refusal may abort the process or alter a retry.
+#[test]
+fn native_curve_owner_refusal_retries_the_same_chart() {
+    use hypercurve::{Curve2, CurveGeometry2, LineSeg2, Point2, Real};
+    let p = Point2::from_values;
+    let line = LineSeg2::try_new(p(0, 0), p(4, 0)).unwrap();
+    let build = || Curve2::try_from(line.clone());
+    for _ in 0..2 {
+        for skip in 0..2 {
+            assert_eq!(
+                refuse(None, skip, build).unwrap_err(),
+                CurveError::StorageUnavailable
+            );
+        }
+        let (result, denied) = test_allocation::try_refuse(None, 2, build);
+        assert!(denied.is_none());
+        let curve = result.unwrap();
+        assert_eq!(curve.geometry(), Some(&CurveGeometry2::Line(line.clone())));
+        let half = (Real::one() / Real::from(2)).unwrap();
+        assert_eq!(
+            curve.point_at(&half.into()).unwrap().coordinates(),
+            Some(&p(2, 0))
+        );
+        assert_eq!(
+            curve.reversed().unwrap().start().coordinates(),
+            Some(&p(4, 0))
+        );
     }
 }

@@ -924,7 +924,7 @@ fn project_curve_region_loop_to_curve_path(
             let BezierSplitFragment2::Materialized { curve, .. } = fragment else {
                 unreachable!("the materialized fast path checked every fragment");
             };
-            curves.push(Curve2::promote_native(crate::CurveGeometry2::from_bezier(
+            curves.push(Curve2::try_from(crate::CurveGeometry2::from_bezier(
                 curve.clone(),
             ))?);
         }
@@ -1022,15 +1022,15 @@ fn project_curve_region_loop_to_curve_path(
             let start = std::mem::replace(&mut previous, end.clone());
             match piece {
                 Piece::Bezier(curve) => {
-                    projected_subcurve_with_endpoints(curve, start, end).map(Curve2::from)
+                    projected_subcurve_with_endpoints(curve, start, end).and_then(Curve2::try_from)
                 }
                 Piece::Line(_) => crate::LineSeg2::try_new(start, end)
-                    .map(Curve2::from)
                     .map_err(|_| {
                         CurveError::Topology(
                             "finite curve projection produced a degenerate line".into(),
                         )
-                    }),
+                    })
+                    .and_then(Curve2::try_from),
             }
         },
     ))?)?;
@@ -2404,15 +2404,16 @@ mod tests {
     /// Join three line segments to a cubic arch to form a closed test path.
     fn cubic_cap() -> CurvePath2 {
         CurvePath2::try_new(vec![
-            Curve2::from(LineSeg2::try_new(point(0, 0), point(4, 0)).unwrap()),
-            Curve2::from(LineSeg2::try_new(point(4, 0), point(4, 4)).unwrap()),
-            Curve2::from(CubicBezier2::new(
+            Curve2::try_from(LineSeg2::try_new(point(0, 0), point(4, 0)).unwrap()).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(point(4, 0), point(4, 4)).unwrap()).unwrap(),
+            Curve2::try_from(CubicBezier2::new(
                 point(4, 4),
                 point(3, 5),
                 point(1, 5),
                 point(0, 4),
-            )),
-            Curve2::from(LineSeg2::try_new(point(0, 4), point(0, 0)).unwrap()),
+            ))
+            .unwrap(),
+            Curve2::try_from(LineSeg2::try_new(point(0, 4), point(0, 0)).unwrap()).unwrap(),
         ])
         .unwrap()
     }
@@ -2428,7 +2429,7 @@ mod tests {
         let mut prefix = Vec::new();
         append_bezier_subcurve_samples(&mut prefix, &span, &options, strict, 1, 0, None).unwrap();
         assert_eq!(prefix.len(), 3);
-        let path = CurvePath2::try_new(vec![arch.into()]).unwrap();
+        let path = CurvePath2::try_new(vec![arch.try_into().unwrap()]).unwrap();
         assert!(
             path.project_with_segment_limit(&options, strict, 1)
                 .unwrap()
@@ -2478,11 +2479,9 @@ mod tests {
         let (start_x, end_x) = terminally_equal_x_pair();
         let start = Point2::new(start_x, Real::zero());
         let end = Point2::new(end_x, Real::zero());
-        let path = CurvePath2::try_new(vec![Curve2::from(QuadraticBezier2::new(
-            start,
-            point(0, 1),
-            end,
-        ))])
+        let path = CurvePath2::try_new(vec![
+            Curve2::try_from(QuadraticBezier2::new(start, point(0, 1), end)).unwrap(),
+        ])
         .unwrap();
         let options = FiniteProjectionOptions::try_new(10.0).unwrap();
 
@@ -2508,11 +2507,9 @@ mod tests {
         let (start_x, end_x) = terminally_equal_x_pair();
         let start = Point2::new(start_x, Real::zero());
         let end = Point2::new(end_x, Real::zero());
-        let path = CurvePath2::try_new(vec![Curve2::from(QuadraticBezier2::new(
-            start,
-            point(0, 1),
-            end,
-        ))])
+        let path = CurvePath2::try_new(vec![
+            Curve2::try_from(QuadraticBezier2::new(start, point(0, 1), end)).unwrap(),
+        ])
         .unwrap();
         let region =
             crate::policy::resolve_certified_operation(&CurveContext::APPROXIMATE_512, |attempt| {
@@ -2595,14 +2592,16 @@ mod tests {
     #[test]
     fn materialized_curve_path_projection_preserves_conic_provenance() {
         let circle = CurvePath2::try_new(vec![
-            Curve2::from(
+            Curve2::try_from(
                 CircularArc2::try_from_center(point(1, 0), point(-1, 0), point(0, 0), false)
                     .unwrap(),
-            ),
-            Curve2::from(
+            )
+            .unwrap(),
+            Curve2::try_from(
                 CircularArc2::try_from_center(point(-1, 0), point(1, 0), point(0, 0), false)
                     .unwrap(),
-            ),
+            )
+            .unwrap(),
         ])
         .unwrap();
         let region = CurveRegion2::try_from_boundary_paths_with_policy(
@@ -2636,13 +2635,14 @@ mod tests {
         let a = Point2::new(third.clone(), Real::zero());
         let b = Point2::new(&third + Real::from(4), Real::zero());
         let path = CurvePath2::try_new(vec![
-            Curve2::from(LineSeg2::try_new(a.clone(), b.clone()).unwrap()),
-            Curve2::from(CubicBezier2::new(
+            Curve2::try_from(LineSeg2::try_new(a.clone(), b.clone()).unwrap()).unwrap(),
+            Curve2::try_from(CubicBezier2::new(
                 b.clone(),
                 point(4, 3),
                 point(0, 3),
                 a.clone(),
-            )),
+            ))
+            .unwrap(),
         ])
         .unwrap();
         let region =
@@ -2676,12 +2676,15 @@ mod tests {
     #[test]
     fn modeling_samples_cannot_upgrade_qualified_endpoint_connectivity() {
         let (start_x, end_x) = terminally_equal_x_pair();
-        let path = CurvePath2::try_new(vec![Curve2::from(CubicBezier2::new(
-            Point2::new(start_x, Real::zero()),
-            point(2, 0),
-            point(2, 1),
-            Point2::new(end_x, Real::zero()),
-        ))])
+        let path = CurvePath2::try_new(vec![
+            Curve2::try_from(CubicBezier2::new(
+                Point2::new(start_x, Real::zero()),
+                point(2, 0),
+                point(2, 1),
+                Point2::new(end_x, Real::zero()),
+            ))
+            .unwrap(),
+        ])
         .unwrap();
         let qualified =
             crate::policy::resolve_certified_operation(&CurveContext::APPROXIMATE_512, |attempt| {
@@ -2733,10 +2736,11 @@ mod projection_boundaries {
         let path = CurvePath2::try_new(
             (0..3)
                 .map(|i| {
-                    Curve2::from(
+                    Curve2::try_from(
                         LineSeg2::try_new(vertices[i].clone(), vertices[(i + 1) % 3].clone())
                             .unwrap(),
                     )
+                    .unwrap()
                 })
                 .collect(),
         )
@@ -2863,7 +2867,8 @@ mod projection_boundaries {
         let options = FiniteProjectionOptions::try_new(1.0).unwrap();
         for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
             crate::evaluate_under(policy, || {
-                let path = CurvePath2::try_new(vec![homogeneous_parabola().into()]).unwrap();
+                let path =
+                    CurvePath2::try_new(vec![homogeneous_parabola().try_into().unwrap()]).unwrap();
                 let project = || path.project_to_finite_polyline(&options);
                 let refused = Err(ExactCurveError::blocked_unattributed(
                     CurveOperation2::Evaluation,

@@ -73,7 +73,8 @@ fn quarter_circle() -> Curve2 {
         2.into(),
     )
     .unwrap()
-    .into()
+    .try_into()
+    .unwrap()
 }
 
 /// Check the unique fourth-quadrant contact against both equations and both parameterizations.
@@ -139,21 +140,23 @@ fn finite_contact(branch: &Curve2, curve: &Curve2, other_equation: &BivariatePol
 #[test]
 fn polynomial_spans_keep_finite_polynomial_contacts() {
     let set = curves(quintic());
-    let negative = Curve2::from(QuadraticBezier2::new(
+    let negative = Curve2::try_from(QuadraticBezier2::new(
         Point2::from_values(0, 0),
         Point2::new(0.into(), q(-1, 2)),
         Point2::from_values(1, -1),
-    ));
+    ))
+    .unwrap();
     finite_contact(
         &set.curves()[0],
         &negative,
         &polynomial(&[&[0, 0, 1], &[-1]]),
     );
-    let positive = Curve2::from(QuadraticBezier2::new(
+    let positive = Curve2::try_from(QuadraticBezier2::new(
         Point2::from_values(0, 0),
         Point2::new(0.into(), q(1, 2)),
         Point2::from_values(1, 1),
-    ));
+    ))
+    .unwrap();
     for (a, b) in [(&set.curves()[0], &positive), (&positive, &set.curves()[0])] {
         assert!(a.intersection_topology(b).unwrap().result().is_disjoint());
     }
@@ -172,11 +175,12 @@ fn polynomial_spans_keep_common_component_correspondence() {
     let set = curves(polynomial(&[&[0, 1], &[], &[-1]]));
     assert_eq!(set.curves().len(), 1);
     let branch = &set.curves()[0];
-    let quadratic = Curve2::from(QuadraticBezier2::new(
+    let quadratic = Curve2::try_from(QuadraticBezier2::new(
         Point2::from_values(-1, 1),
         Point2::from_values(0, -1),
         Point2::from_values(1, 1),
-    ));
+    ))
+    .unwrap();
     for (a, b, swapped) in [(branch, &quadratic, false), (&quadratic, branch, true)] {
         let topology = a.intersection_topology(b).unwrap();
         assert!(topology.result().contacts().is_empty());
@@ -271,19 +275,21 @@ fn rational_spans_keep_common_component_correspondence() {
 #[test]
 fn polynomial_branch_consumes_retained_rational_abscissa() {
     // C(t)=(t^3,t^2); at y=1/2 the positive t and x=t^3 remain correlated.
-    let cubic = Curve2::from(hypercurve::CubicBezier2::new(
+    let cubic = Curve2::try_from(hypercurve::CubicBezier2::new(
         Point2::from_values(0, 0),
         Point2::from_values(0, 0),
         Point2::new(0.into(), q(1, 3)),
         Point2::from_values(1, 1),
-    ));
-    let line = Curve2::from(
+    ))
+    .unwrap();
+    let line = Curve2::try_from(
         hypercurve::LineSeg2::try_new(
             Point2::new(0.into(), q(1, 2)),
             Point2::new(1.into(), q(1, 2)),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let contact = cubic.intersect_curve(&line).unwrap();
     assert_eq!(contact.contacts().len(), 1);
     let point = contact.contacts()[0].point().clone();
@@ -331,15 +337,18 @@ fn polynomial_branch_consumes_fifth_degree_rational_abscissa() {
             )
         })
         .collect();
-    let source =
-        Curve2::from(hypercurve::RationalBezier2::try_new(controls, vec![Real::one(); 6]).unwrap());
-    let line = Curve2::from(
+    let source = Curve2::try_from(
+        hypercurve::RationalBezier2::try_new(controls, vec![Real::one(); 6]).unwrap(),
+    )
+    .unwrap();
+    let line = Curve2::try_from(
         hypercurve::LineSeg2::try_new(
             Point2::new(0.into(), q(1, 2)),
             Point2::new(1.into(), q(1, 2)),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let contact = source.intersect_curve(&line).unwrap();
     assert_eq!(contact.contacts().len(), 1);
     let point = contact.contacts()[0].point().clone();
@@ -378,11 +387,12 @@ fn polynomial_branch_consumes_generic_quintic_abscissa_without_projection() {
     let roots = polynomial.isolate_unit_interval_roots().unwrap();
     assert_eq!(roots.len(), 1);
     let parameter = roots[0].clone().into();
-    let source = Curve2::from(QuadraticBezier2::new(
+    let source = Curve2::try_from(QuadraticBezier2::new(
         Point2::from_values(0, 0),
         Point2::new(0.into(), q(-1, 2)),
         Point2::from_values(1, -1),
-    ));
+    ))
+    .unwrap();
     let point = source.point_at(&parameter).unwrap();
     assert!(point.coordinates().is_none());
     on(&point, quintic());
@@ -424,7 +434,7 @@ fn rational_components_keep_monotone_visits_and_algebraic_clips() {
     let equation = polynomial(&[&[0, 1], &[], &[-1]]);
     let set = curves(equation.clone());
     // C(t)=((2t-1)^2,(2t-1)^4) visits the same parabola twice.
-    let curve = Curve2::from(
+    let curve = Curve2::try_from(
         hypercurve::RationalBezier2::try_new(
             vec![
                 Point2::from_values(1, 1),
@@ -436,7 +446,8 @@ fn rational_components_keep_monotone_visits_and_algebraic_clips() {
             vec![Real::one(); 5],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     for (a, b, swapped) in [
         (&set.curves()[0], &curve, false),
         (&curve, &set.curves()[0], true),
@@ -528,11 +539,12 @@ fn rational_common_support_keeps_other_branch_endpoint_contacts() {
             .unwrap(),
         Ordering::Less
     );
-    let diagonal = Curve2::from(QuadraticBezier2::new(
+    let diagonal = Curve2::try_from(QuadraticBezier2::new(
         Point2::from_values(-1, -1),
         Point2::from_values(0, 0),
         Point2::from_values(1, 1),
-    ));
+    ))
+    .unwrap();
     let result = other.intersect_curve(&diagonal).unwrap();
     assert!(result.overlaps().is_empty());
     assert_eq!(result.contacts().len(), 1);
@@ -555,11 +567,12 @@ fn polynomial_rational_sections_keep_finite_domains_and_tangency() {
         (q(1, 4), 2, false),
         (-q(1, 1 << 20), 0, false),
     ] {
-        let line = Curve2::from(QuadraticBezier2::new(
+        let line = Curve2::try_from(QuadraticBezier2::new(
             Point2::new((-1).into(), y.clone()),
             Point2::new(0.into(), y.clone()),
             Point2::new(1.into(), y.clone()),
-        ));
+        ))
+        .unwrap();
         for (a, b) in [(&set.curves()[0], &line), (&line, &set.curves()[0])] {
             let topology = a.intersection_topology(b).unwrap();
             assert!(topology.result().overlaps().is_empty());
@@ -581,11 +594,12 @@ fn polynomial_rational_sections_keep_finite_domains_and_tangency() {
             }
         }
     }
-    let horizontal = Curve2::from(QuadraticBezier2::new(
+    let horizontal = Curve2::try_from(QuadraticBezier2::new(
         Point2::new((-1).into(), q(1, 4)),
         Point2::new(0.into(), q(1, 4)),
         Point2::new(1.into(), q(1, 4)),
-    ));
+    ))
+    .unwrap();
     let restricted = horizontal
         .restrict_source(CurveParameterRange2::try_new(q(1, 2).into(), Real::one().into()).unwrap())
         .unwrap();
@@ -605,7 +619,7 @@ fn polynomial_rational_sections_keep_finite_domains_and_tangency() {
 #[test]
 fn polynomial_rational_sections_consume_native_circular_charts() {
     let set = curves(quintic());
-    let arc = Curve2::from(
+    let arc = Curve2::try_from(
         hypercurve::CircularArc2::try_from_center(
             Point2::from_values(1, 0),
             Point2::from_values(0, -1),
@@ -613,7 +627,8 @@ fn polynomial_rational_sections_consume_native_circular_charts() {
             true,
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     finite_contact(&set.curves()[0], &arc, &circle_equation());
 }
 
@@ -630,12 +645,14 @@ fn polynomial_rational_sections_keep_spline_source_charts() {
         .into_iter()
         .map(Real::from)
         .collect();
-    let polynomial_spline = Curve2::from(
+    let polynomial_spline = Curve2::try_from(
         hypercurve::PolynomialSplineCurve2::try_new(2, controls.clone(), knots.clone()).unwrap(),
-    );
-    let rational_spline = Curve2::from(
+    )
+    .unwrap();
+    let rational_spline = Curve2::try_from(
         hypercurve::NurbsCurve2::try_new(2, controls, vec![Real::one(); 4], knots).unwrap(),
-    );
+    )
+    .unwrap();
     let equation = polynomial(&[&[0, 1], &[], &[-1]]);
     let set = curves(equation.clone());
     for spline in [polynomial_spline, rational_spline] {
@@ -678,11 +695,12 @@ fn polynomial_rational_sections_keep_spline_source_charts() {
 #[test]
 fn polynomial_rational_sections_keep_transformed_charts() {
     let set = curves(quintic());
-    let source = Curve2::from(QuadraticBezier2::new(
+    let source = Curve2::try_from(QuadraticBezier2::new(
         Point2::from_values(0, 0),
         Point2::new(0.into(), q(-1, 2)),
         Point2::from_values(1, -1),
-    ));
+    ))
+    .unwrap();
     for (transform, world, reflected) in [
         (
             hypercurve::Similarity2::try_from_real_affine(
@@ -750,12 +768,13 @@ fn rational_cusp_component_keeps_one_overlap_without_duplicate_contact() {
     let set = curves(equation.clone());
     assert_eq!(set.curves().len(), 2);
     // With t=2u-1, C(u)=(t^2,t^3); the two visits meet at the cusp.
-    let cusp = Curve2::from(hypercurve::CubicBezier2::new(
+    let cusp = Curve2::try_from(hypercurve::CubicBezier2::new(
         Point2::from_values(1, -1),
         Point2::new(q(-1, 3), 1.into()),
         Point2::new(q(-1, 3), (-1).into()),
         Point2::from_values(1, 1),
-    ));
+    ))
+    .unwrap();
     for branch in set.curves() {
         for (a, b) in [(branch, &cusp), (&cusp, branch)] {
             let topology = a.intersection_topology(b).unwrap();
@@ -787,11 +806,12 @@ fn rational_cusp_component_keeps_one_overlap_without_duplicate_contact() {
 #[test]
 fn rational_common_components_keep_transforms_and_traversal() {
     let set = curves(polynomial(&[&[0, 1], &[], &[-1]]));
-    let source = Curve2::from(QuadraticBezier2::new(
+    let source = Curve2::try_from(QuadraticBezier2::new(
         Point2::from_values(-1, 1),
         Point2::from_values(0, -1),
         Point2::from_values(1, 1),
-    ));
+    ))
+    .unwrap();
     for (transform, equation) in [
         (
             hypercurve::Similarity2::try_from_real_affine(
@@ -869,11 +889,12 @@ fn polynomial_overlap_parameters_use_original_source_chart() {
     .unwrap()
     .isolate_unit_interval_roots()
     .unwrap();
-    let source = Curve2::from(QuadraticBezier2::new(
+    let source = Curve2::try_from(QuadraticBezier2::new(
         Point2::from_values(0, 0),
         Point2::new(0.into(), q(-1, 2)),
         Point2::from_values(1, -1),
-    ));
+    ))
+    .unwrap();
     let point = source.point_at(&roots[0].clone().into()).unwrap();
     let x = point
         .affine_form(1.into(), 0.into(), 0.into())
@@ -899,7 +920,7 @@ fn polynomial_overlap_parameters_use_original_source_chart() {
 #[test]
 fn polynomial_rational_sections_keep_degree_seven_source_relations() {
     // C(t)=(t^7,-t); the contact parameter solves t^7+t^5+5t-5=0.
-    let source = Curve2::from(
+    let source = Curve2::try_from(
         hypercurve::RationalBezier2::try_new(
             (0..=7)
                 .map(|i| Point2::new(if i == 7 { Real::one() } else { Real::zero() }, q(-i, 7)))
@@ -907,7 +928,8 @@ fn polynomial_rational_sections_keep_degree_seven_source_relations() {
             vec![Real::one(); 8],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let set = curves(quintic());
     finite_contact(
         &set.curves()[0],
@@ -921,11 +943,12 @@ fn polynomial_rational_sections_keep_degree_seven_source_relations() {
 fn polynomial_rational_sections_retry_and_replay() {
     let (a, b, point) = {
         let set = curves(quintic());
-        let source = Curve2::from(QuadraticBezier2::new(
+        let source = Curve2::try_from(QuadraticBezier2::new(
             Point2::from_values(0, 0),
             Point2::new(0.into(), q(-1, 2)),
             Point2::from_values(1, -1),
-        ));
+        ))
+        .unwrap();
         let denied = hypersolve::work_budget::with_budget(
             hypersolve::work_budget::WorkBudget::ZERO,
             || {
@@ -981,11 +1004,12 @@ fn rational_overlaps_keep_selected_trims_across_policies() {
     .unwrap()
     .isolate_unit_interval_roots()
     .unwrap();
-    let source = Curve2::from(QuadraticBezier2::new(
+    let source = Curve2::try_from(QuadraticBezier2::new(
         Point2::from_values(0, 0),
         Point2::new(0.into(), q(-1, 2)),
         Point2::from_values(1, -1),
-    ));
+    ))
+    .unwrap();
     let selected = source
         .point_at(&roots[0].clone().into())
         .unwrap()
@@ -995,11 +1019,12 @@ fn rational_overlaps_keep_selected_trims_across_policies() {
     assert!(selected.as_bezier_parameter().is_none());
     let equation = polynomial(&[&[0, 1], &[], &[-1]]);
     let set = curves(equation.clone());
-    let rational = Curve2::from(QuadraticBezier2::new(
+    let rational = Curve2::try_from(QuadraticBezier2::new(
         Point2::from_values(-1, 1),
         Point2::from_values(0, -1),
         Point2::from_values(1, 1),
-    ));
+    ))
+    .unwrap();
     let overlap = set.curves()[0]
         .intersect_curve(&rational)
         .unwrap()
@@ -1074,7 +1099,7 @@ fn rational_overlaps_keep_selected_trims_across_policies() {
 #[test]
 fn polynomial_rational_sections_keep_degree_thirty_seven_source_relations() {
     // C(t)=(t^37,-t), retaining the base selection t^37+t^5+5t-5=0.
-    let source = Curve2::from(
+    let source = Curve2::try_from(
         hypercurve::RationalBezier2::try_new(
             (0..=37)
                 .map(|i| Point2::new(if i == 37 { Real::one() } else { Real::zero() }, q(-i, 37)))
@@ -1082,7 +1107,8 @@ fn polynomial_rational_sections_keep_degree_thirty_seven_source_relations() {
             vec![Real::one(); 38],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let set = curves(quintic());
     let mut y = vec![Real::zero(); 38];
     y[37] = Real::one();
@@ -1186,14 +1212,15 @@ fn constant_rational_span_selects_one_graph_fiber() {
 /// denominator zero. Only a trim excluding it can be a closed fiber.
 #[test]
 fn constant_graph_fiber_preserves_the_original_pole() {
-    let source = Curve2::from(
+    let source = Curve2::try_from(
         hypercurve::RationalBezier2::from_homogeneous_controls(
             [-1, 0, 1]
                 .map(|w| hypercurve::HomogeneousControl2::new(0.into(), w.into(), w.into()))
                 .to_vec(),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let set = curves(circle_equation());
     let branch = &set.curves()[1];
     assert!(

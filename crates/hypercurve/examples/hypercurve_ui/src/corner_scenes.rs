@@ -480,7 +480,7 @@ fn edit_all_corners(
         let connector = match operation {
             CornerOperation::Fillet => {
                 CircularArc2::try_from_center(start, end, witness.center.clone(), witness.clockwise)
-                    .map(Curve2::from)
+                    .and_then(Curve2::try_from)
                     .map_err(|error| format!("vertex {vertex_index}: {error}"))?
             }
             CornerOperation::Chamfer => {
@@ -768,7 +768,7 @@ fn eight_family_loop(template: LoopTemplate) -> Result<CurvePath2, String> {
 /// endpoint or radius data.
 fn circular_arc_curve(start: Point2, end: Point2, center: Point2) -> Result<Curve2, String> {
     CircularArc2::try_from_center(start, end, center, false)
-        .map(Curve2::from)
+        .and_then(Curve2::try_from)
         .map_err(string_error)
 }
 
@@ -781,11 +781,14 @@ fn affine_family_curve(family: CurveFamily2, start: Point2, end: Point2) -> Resu
     let second_third = interpolate_point(&start, &end, rational(2, 3));
     Ok(match family {
         CurveFamily2::Line => line_curve(start, end)?,
-        CurveFamily2::QuadraticBezier => Curve2::from(QuadraticBezier2::new(start, midpoint, end)),
-        CurveFamily2::CubicBezier => {
-            Curve2::from(CubicBezier2::new(start, first_third, second_third, end))
+        CurveFamily2::QuadraticBezier => {
+            Curve2::try_from(QuadraticBezier2::new(start, midpoint, end)).map_err(string_error)?
         }
-        CurveFamily2::RationalQuadraticBezier => Curve2::from(
+        CurveFamily2::CubicBezier => {
+            Curve2::try_from(CubicBezier2::new(start, first_third, second_third, end))
+                .map_err(string_error)?
+        }
+        CurveFamily2::RationalQuadraticBezier => Curve2::try_from(
             RationalQuadraticBezier2::try_new(
                 start,
                 midpoint,
@@ -795,14 +798,16 @@ fn affine_family_curve(family: CurveFamily2, start: Point2, end: Point2) -> Resu
                 Real::one(),
             )
             .map_err(string_error)?,
-        ),
-        CurveFamily2::RationalBezier => Curve2::from(
+        )
+        .map_err(string_error)?,
+        CurveFamily2::RationalBezier => Curve2::try_from(
             RationalBezier2::try_new(
                 vec![start, first_third, second_third, end],
                 vec![Real::one(); 4],
             )
             .map_err(string_error)?,
-        ),
+        )
+        .map_err(string_error)?,
         CurveFamily2::PolynomialBSpline => {
             Curve2::try_polynomial_bspline(1, vec![start, end], linear_spline_knots())
                 .map_err(string_error)?
@@ -872,7 +877,7 @@ fn sample_path(path: &CurvePath2) -> Result<Polyline, String> {
 /// Construct a nondegenerate exact line segment and return its validation diagnostic on failure.
 fn line_curve(start: Point2, end: Point2) -> Result<Curve2, String> {
     LineSeg2::try_new(start, end)
-        .map(Curve2::from)
+        .and_then(Curve2::try_from)
         .map_err(string_error)
 }
 

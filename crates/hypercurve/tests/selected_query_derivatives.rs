@@ -83,7 +83,8 @@ fn selected_query_derivative_source() -> (Curve2, CurveParameter2) {
         vec![Real::one(); 3],
     )
     .unwrap()
-    .into();
+    .try_into()
+    .unwrap();
     (curve, parameter)
 }
 /// Requires the first three derivatives to be (1,2t), (0,2) and (0,0), and replays the first.
@@ -176,7 +177,8 @@ fn selected_query_derivative_rational_quotient() {
         vec![1.into(), 1.into(), 2.into()],
     )
     .unwrap()
-    .into();
+    .try_into()
+    .unwrap();
     // C(t)=(t,t^2)/(1+t^2): independent quotient-rule expectations.
     let t = point
         .rational_form(polynomial(&[&[0, 1], &[1]]), polynomial(&[&[4]]))
@@ -259,7 +261,8 @@ fn selected_query_high_polynomial_jets_differentiate_original_source() {
         vec![Real::one(); 8],
     )
     .unwrap()
-    .into();
+    .try_into()
+    .unwrap();
     for t in [cubic, joint] {
         let parameter = t.parameter().unwrap();
         let derivatives = source.derivatives_at(&parameter, 9).unwrap();
@@ -292,7 +295,8 @@ fn selected_query_rational_jets_match_closed_form() {
         vec![1.into(), 2.into()],
     )
     .unwrap()
-    .into();
+    .try_into()
+    .unwrap();
     let denominator = constant(&point, 1).add(&t).unwrap();
     let mut factorial = 1;
     let jet = source.derivatives_at(&t.parameter().unwrap(), 6).unwrap();
@@ -329,7 +333,8 @@ fn selected_query_spline_jets_keep_source_scale_and_reversal() {
         vec![2.into(), 2.into(), 2.into(), 5.into(), 5.into(), 5.into()],
     )
     .unwrap()
-    .into();
+    .try_into()
+    .unwrap();
     let restricted = spline
         .restrict_source(
             CurveParameterRange2::try_new(CurveParameter2::from(Real::from(2)), parameter.clone())
@@ -368,7 +373,8 @@ fn selected_query_equal_knot_uses_requested_side() {
         vec![0.into(), 0.into(), 1.into(), 2.into(), 2.into()],
     )
     .unwrap()
-    .into();
+    .try_into()
+    .unwrap();
     for (side, expected) in [
         (CurveParameterSide2::Left, Point2::from_values(1, 0)),
         (CurveParameterSide2::Right, Point2::from_values(0, 2)),
@@ -444,7 +450,8 @@ fn selected_query_jets_validate_domains_and_retry_budgets() {
         vec![1.into(), (-1).into()],
     )
     .unwrap()
-    .into();
+    .try_into()
+    .unwrap();
     for order in [0, 3] {
         assert!(matches!(
             pole.derivatives_at(&half, order),
@@ -708,7 +715,8 @@ fn polynomial_derivative_at_a_jump_requires_a_side() {
     check_translated_spline_joint(|controls, knots| {
         PolynomialSplineCurve2::try_new(1, controls, knots)
             .unwrap()
-            .into()
+            .try_into()
+            .unwrap()
     });
 }
 
@@ -718,6 +726,7 @@ fn nurbs_derivative_at_a_jump_requires_a_side() {
     check_translated_spline_joint(|controls, knots| {
         NurbsCurve2::try_new(1, controls, [2, 2, 3, 3].map(Real::from).to_vec(), knots)
             .unwrap()
-            .into()
+            .try_into()
+            .unwrap()
     });
 }

@@ -174,13 +174,15 @@ fn original_bezier_extrusion_fixture_now_keeps_its_chart_and_complete_solid() {
             ProfilePoint::from_values(1, 1),
             ProfilePoint::from_values(2, 0),
         )
-        .into(),
+        .try_into()
+        .unwrap(),
         LineSeg2::try_new(
             ProfilePoint::from_values(2, 0),
             ProfilePoint::from_values(0, 0),
         )
         .unwrap()
-        .into(),
+        .try_into()
+        .unwrap(),
     ])
     .unwrap();
     let bodies = hyperbrep::builder::extrude_path(&path, 0.into(), 1.into()).unwrap();

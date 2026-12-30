@@ -275,7 +275,9 @@ pub(super) fn scalar_projection(coefficients: Vec<Real>) -> GeometryResult<Curve
     );
     let mut weights = reserved_geometry_buffer(count)?;
     weights.resize(count, Real::one());
-    Ok(Curve2::from(RationalBezier2::try_new(points, weights)?))
+    Ok(Curve2::try_from(RationalBezier2::try_new(
+        points, weights,
+    )?)?)
 }
 
 /// Isolate the roots of a nonzero Bernstein polynomial on `[0,1]` and give

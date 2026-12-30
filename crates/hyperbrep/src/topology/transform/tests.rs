@@ -18,9 +18,10 @@ fn one_pcurve_shared_by_planar_and_axial_charts_is_separated_on_scaling() {
     let path = CurvePath2::try_new(
         (0..4)
             .map(|i| {
-                Curve2::from(
+                Curve2::try_from(
                     LineSeg2::try_new(points[i].clone(), points[(i + 1) % 4].clone()).unwrap(),
                 )
+                .unwrap()
             })
             .collect(),
     )

@@ -420,17 +420,19 @@ mod image_map_tests {
     fn intersecting_plane_line_images_prove_the_full_parameter_law() {
         let half = (Real::one() / Real::from(2)).unwrap();
         let quarter = (Real::one() / Real::from(4)).unwrap();
-        let first_source = Curve2::from(
+        let first_source = Curve2::try_from(
             hypercurve::LineSeg2::try_new(Point2::from_values(0, -1), Point2::from_values(0, 1))
                 .unwrap(),
-        );
-        let target_source = Curve2::from(
+        )
+        .unwrap();
+        let target_source = Curve2::try_from(
             hypercurve::LineSeg2::try_new(
                 Point2::new(quarter.clone(), half.clone()),
                 Point2::new(&quarter + &half, half.clone()),
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
         let first = Curve3::planar_image(
             first_source,
             Point3::new(0.into(), 0.into(), half.clone()),
@@ -467,11 +469,12 @@ mod image_map_tests {
         }
         // Equal endpoints do not prove the affine parameter law: this source
         // traverses the same straight support quadratically.
-        let nonlinear = Curve2::from(hypercurve::QuadraticBezier2::new(
+        let nonlinear = Curve2::try_from(hypercurve::QuadraticBezier2::new(
             Point2::new(quarter.clone(), half.clone()),
             Point2::new(quarter.clone(), half.clone()),
             Point2::new(quarter + &half, half.clone()),
-        ));
+        ))
+        .unwrap();
         let nonlinear = Curve3::planar_image(
             nonlinear,
             Point3::new(0.into(), (-2).into(), (-2).into()),
@@ -500,13 +503,14 @@ mod image_map_tests {
         .unwrap();
         let alpha: hypercurve::CurveParameter2 = roots[0].clone().into();
         let point = |y: Real| {
-            Curve2::from(
+            Curve2::try_from(
                 hypercurve::LineSeg2::try_new(
                     Point2::new(Real::zero(), y.clone()),
                     Point2::new(Real::one(), y),
                 )
                 .unwrap(),
             )
+            .unwrap()
             .point_at(&alpha)
             .unwrap()
         };

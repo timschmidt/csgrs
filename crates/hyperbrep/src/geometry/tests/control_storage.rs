@@ -428,7 +428,7 @@ fn control_storage_plane_round_trip() {
 /// their controls, including the two unequal endpoint weights.
 #[test]
 fn control_storage_quadratic_lift() {
-    let curve = Curve2::from(
+    let curve = Curve2::try_from(
         hypercurve::RationalQuadraticBezier2::try_new(
             CurvePoint2::from_values(0, 0),
             CurvePoint2::from_values(1, 2),
@@ -438,7 +438,8 @@ fn control_storage_quadratic_lift() {
             r(4),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let origin = Point3::origin();
     let (u, v) = (Vector3::x(), Vector3::y());
     assert!(
@@ -1103,7 +1104,7 @@ fn selected_derivative_projection_composition() {
 #[test]
 fn control_storage_joined_bezier_spans() {
     let curves = [(0, 1, 3), (2, 6, 2)].map(|(x, a, b)| {
-        Curve2::from(
+        Curve2::try_from(
             RationalBezier2::try_new(
                 vec![
                     CurvePoint2::new(r(x), r(0)),
@@ -1113,6 +1114,7 @@ fn control_storage_joined_bezier_spans() {
             )
             .unwrap(),
         )
+        .unwrap()
     });
     let boundaries = [0, 1, 2].map(r);
     let join = || concatenate_rational_bezier_spans_as_nurbs(&curves, &boundaries);

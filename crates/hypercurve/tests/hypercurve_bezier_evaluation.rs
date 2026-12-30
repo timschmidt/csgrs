@@ -111,13 +111,14 @@ fn certified_exact_scalar_segmentation_covers_rational_bezier_and_nurbs() {
     let options =
         crate::support::under_value(&policy, || BezierFlatteningOptions::try_new(q(1, 64), 16))
             .unwrap();
-    let rational = Curve2::from(
+    let rational = Curve2::try_from(
         RationalBezier2::try_new(
             vec![p(0, 0), p(1, 3), p(3, -2), p(5, 0)],
             vec![r(1), r(2), r(3), r(1)],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let nurbs = crate::support::under(&policy, || {
         Curve2::try_nurbs(
             2,
@@ -181,24 +182,25 @@ fn check_quarter_contacts(ax: i32, ay: i32, w: i32, h: i32) {
     use support::IntoCertified;
     let point = |x, y| p(ax + w * x, ay + h * y);
     let other = |start, end| {
-        Curve2::from(CubicBezier2::new(
+        Curve2::try_from(CubicBezier2::new(
             point(0, start),
             point(2, 0),
             point(4, 0),
             point(6, end),
         ))
+        .unwrap()
     };
     let quadratic = QuadraticBezier2::new(point(0, 0), point(3, 62), point(6, 0));
     let cubic = CubicBezier2::new(point(0, 0), point(2, 4), point(4, 4), point(6, 0));
     for (a, b, height, root) in [
         (
-            Curve2::from(quadratic),
+            Curve2::try_from(quadratic).unwrap(),
             other(48, 192),
             124,
             ((r(793).sqrt().unwrap() - r(19)) / r(18)).unwrap(),
         ),
         (
-            Curve2::from(cubic),
+            Curve2::try_from(cubic).unwrap(),
             other(4, 36),
             12,
             ((r(3).sqrt().unwrap() - r(1)) / r(2)).unwrap(),

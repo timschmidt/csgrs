@@ -40,14 +40,15 @@ fn annulus_profile(b: Real) -> hypercurve::CurvePath2 {
     use hypercurve::{Curve2, CurvePath2, LineSeg2, Point2, QuadraticBezier2};
     let p = |x, y| Point2::from_values(x, y);
     CurvePath2::try_new(vec![
-        Curve2::from(LineSeg2::try_new(p(2, 0), p(4, 0)).unwrap()),
-        Curve2::from(LineSeg2::try_new(p(4, 0), p(4, 2)).unwrap()),
-        Curve2::from(LineSeg2::try_new(p(4, 2), p(2, 2)).unwrap()),
-        Curve2::from(QuadraticBezier2::new(
+        Curve2::try_from(LineSeg2::try_new(p(2, 0), p(4, 0)).unwrap()).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(p(4, 0), p(4, 2)).unwrap()).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(p(4, 2), p(2, 2)).unwrap()).unwrap(),
+        Curve2::try_from(QuadraticBezier2::new(
             p(2, 2),
             Point2::new(b, Real::one()),
             p(2, 0),
-        )),
+        ))
+        .unwrap(),
     ])
     .unwrap()
 }

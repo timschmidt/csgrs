@@ -199,7 +199,8 @@ mod curve_receipts {
                 .map(|pair| {
                     LineSeg2::try_new(pair[0].clone(), pair[1].clone())
                         .unwrap()
-                        .into()
+                        .try_into()
+                        .unwrap()
                 })
                 .collect(),
         )

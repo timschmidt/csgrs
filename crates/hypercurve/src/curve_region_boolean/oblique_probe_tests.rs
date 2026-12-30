@@ -39,7 +39,7 @@ fn branches(equation: BivariatePolynomial, y: [i32; 2]) -> PolynomialCurveSet2 {
 
 /// Join two exact fixture vertices in traversal order.
 fn line(start: Point2, end: Point2) -> Curve2 {
-    LineSeg2::try_new(start, end).unwrap().into()
+    LineSeg2::try_new(start, end).unwrap().try_into().unwrap()
 }
 
 /// y^2 <= x <= 1/4.

@@ -21,7 +21,8 @@ fn rectangle(left: Real, bottom: Real, right: Real, top: Real) -> CurvePath2 {
             .map(|i| {
                 LineSeg2::try_new(points[i].clone(), points[(i + 1) % 4].clone())
                     .unwrap()
-                    .into()
+                    .try_into()
+                    .unwrap()
             })
             .collect(),
     )
@@ -226,7 +227,10 @@ fn open_bulge_records_preserve_the_arc_without_a_closing_edge() {
         panic!("the first unit bulge describes one semicircle");
     };
     let path = wire.to_curve_path().unwrap();
-    assert_eq!(path.curves(), &[Curve2::from(expected.clone())]);
+    assert_eq!(
+        path.curves(),
+        &[Curve2::try_from(expected.clone()).unwrap()]
+    );
     assert_ne!(path.start(), path.end());
 }
 

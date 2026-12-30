@@ -110,10 +110,6 @@ pub(super) fn analyze_centroid(artifact: &TextArtifact) -> ArtifactAnalysis {
     }
 
     let mut occurrences = BTreeMap::<String, usize>::new();
-    #[expect(
-        clippy::mutable_key_type,
-        reason = "Rational caches preserve the exact value and ordering"
-    )]
     let mut placements = BTreeMap::<(ArtifactNumber, ArtifactNumber, String), Vec<String>>::new();
     for (line, row) in &table.rows {
         let mut row_reference = None;

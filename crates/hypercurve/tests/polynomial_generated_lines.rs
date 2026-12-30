@@ -59,7 +59,7 @@ fn generated_rational_line_reuses_polynomial_sections() {
     let set = curves(quintic_equation());
     let start = Point2::from_values(0, -2);
     let end = Point2::from_values(0, 2);
-    let native = Curve2::from(LineSeg2::try_new(start.clone(), end.clone()).unwrap());
+    let native = Curve2::try_from(LineSeg2::try_new(start.clone(), end.clone()).unwrap()).unwrap();
     vertical_contact(&set.curves()[0], &native);
     let generated = Curve2::try_line(start.into(), end.into()).unwrap();
     vertical_contact(&set.curves()[0], &generated);
@@ -71,13 +71,14 @@ fn generated_rational_line_reuses_polynomial_sections() {
 fn generated_selected_endpoint_line_reuses_polynomial_sections() {
     let set = curves(quintic_equation());
     let root = Real::from(2).sqrt().unwrap();
-    let native = Curve2::from(
+    let native = Curve2::try_from(
         LineSeg2::try_new(
             Point2::new(Real::zero(), -root.clone()),
             Point2::new(Real::zero(), root),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     vertical_contact(&set.curves()[0], &native);
     let endpoints = curves(polynomial(&[&[-2, 0, 1]]));
     assert_eq!(endpoints.curves().len(), 2);
@@ -100,13 +101,14 @@ fn generated_selected_line_retains_common_component_overlap() {
     let set = curves(polynomial(&[&[-2, 0, 1]]));
     let source = &set.curves()[0];
     let y = -Real::from(2).sqrt().unwrap();
-    let native = Curve2::from(
+    let native = Curve2::try_from(
         LineSeg2::try_new(
             Point2::new((-1).into(), y.clone()),
             Point2::new(1.into(), y),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let generated = Curve2::try_line(source.start(), source.end()).unwrap();
     for line in [native, generated] {
         for (a, b) in [(source, &line), (&line, source)] {
@@ -785,7 +787,7 @@ fn nonlinear_image_sections_consume_parameter_preserving_rational_lines() {
         polynomial(&[&[4]]),
     );
     let branch = set.curves()[0].rational_image(&map).unwrap();
-    let line = Curve2::from(
+    let line = Curve2::try_from(
         hypercurve::RationalBezier2::try_new(
             vec![
                 Point2::from_values(0, -2),
@@ -795,7 +797,8 @@ fn nonlinear_image_sections_consume_parameter_preserving_rational_lines() {
             vec![Real::one(); 3],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     vertical_contact(&branch, &line);
     vertical_contact(&branch.reversed().unwrap(), &line.reversed().unwrap());
 }
@@ -810,7 +813,7 @@ fn collinear_rational_spans_keep_nonlinear_parameter_correspondences() {
         vec![Real::one(); 3],
         vec![Real::one(), 2.into(), Real::one()],
     ] {
-        let line = Curve2::from(
+        let line = Curve2::try_from(
             hypercurve::RationalBezier2::try_new(
                 vec![
                     Point2::from_values(0, -2),
@@ -820,7 +823,8 @@ fn collinear_rational_spans_keep_nonlinear_parameter_correspondences() {
                 weights,
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
         vertical_contact(&set.curves()[0], &line);
     }
 }

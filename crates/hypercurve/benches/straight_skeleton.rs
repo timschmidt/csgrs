@@ -69,8 +69,8 @@ fn as_curve_path(source: &Contour2) -> CurvePath2 {
             .iter()
             .cloned()
             .map(|segment| match segment {
-                Segment2::Line(line) => Curve2::from(line),
-                Segment2::Arc(arc) => Curve2::from(arc),
+                Segment2::Line(line) => Curve2::try_from(line).unwrap(),
+                Segment2::Arc(arc) => Curve2::try_from(arc).unwrap(),
             })
             .collect(),
     )

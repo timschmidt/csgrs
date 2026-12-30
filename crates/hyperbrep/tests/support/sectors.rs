@@ -361,7 +361,7 @@ pub fn annular_partition() -> u64 {
                 .map(|i| {
                     let a = points[i];
                     let b = points[(i + 1) % 4];
-                    Curve2::from(
+                    Curve2::try_from(
                         CircularArc2::try_from_center(
                             Point2::new(a.0.into(), a.1.into()),
                             Point2::new(b.0.into(), b.1.into()),
@@ -370,6 +370,7 @@ pub fn annular_partition() -> u64 {
                         )
                         .unwrap(),
                     )
+                    .unwrap()
                 })
                 .collect(),
         )

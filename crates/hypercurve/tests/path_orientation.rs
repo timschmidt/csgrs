@@ -9,7 +9,7 @@ fn p(x: i32, y: i32) -> Point2 {
 
 /// Construct the directed line edge between distinct fixture vertices.
 fn line(a: Point2, b: Point2) -> Curve2 {
-    LineSeg2::try_new(a, b).unwrap().into()
+    LineSeg2::try_new(a, b).unwrap().try_into().unwrap()
 }
 
 /// Join the listed vertices in order, including the closing edge back to the first.
@@ -42,7 +42,10 @@ fn simple_loop_orientation_uses_winding_without_a_represented_integral() {
             )
             .unwrap()
         } else {
-            RationalBezier2::try_new(controls, weights).unwrap().into()
+            RationalBezier2::try_new(controls, weights)
+                .unwrap()
+                .try_into()
+                .unwrap()
         };
         let path = CurvePath2::try_new(vec![
             curve,
@@ -80,7 +83,9 @@ fn simple_loop_orientation_uses_winding_without_a_represented_integral() {
 #[test]
 fn orientation_keeps_selected_boolean_boundaries() {
     let path = CurvePath2::try_new(vec![
-        QuadraticBezier2::new(p(-2, 4), p(0, -4), p(2, 4)).into(),
+        QuadraticBezier2::new(p(-2, 4), p(0, -4), p(2, 4))
+            .try_into()
+            .unwrap(),
         line(p(2, 4), p(-2, 4)),
     ])
     .unwrap();

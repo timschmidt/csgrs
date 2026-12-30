@@ -169,7 +169,7 @@ pub fn rational_curve_source_and_authored_values() {
         BezierParameterInterval::try_new(q(3, 4), q(7, 8)).unwrap(),
     )
     .unwrap();
-    let curve = Curve2::from(
+    let curve = Curve2::try_from(
         RationalBezier2::try_new(
             vec![
                 Point2::from_values(0, 0),
@@ -179,7 +179,8 @@ pub fn rational_curve_source_and_authored_values() {
             vec![1.into(); 3],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let point = curve
         .point_at(&BezierParameter2::Algebraic(selected).into())
         .unwrap();

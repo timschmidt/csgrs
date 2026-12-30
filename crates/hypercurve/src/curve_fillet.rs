@@ -55,8 +55,8 @@ impl CurveFillet2 {
     ///
     /// let p = |x: i32, y: i32| Point2::from_values(x, y);
     /// let path = CurvePath2::try_new(vec![
-    ///     LineSeg2::try_new(p(0, 0), p(4, 0)).unwrap().into(),
-    ///     LineSeg2::try_new(p(4, 0), p(4, 4)).unwrap().into(),
+    ///     LineSeg2::try_new(p(0, 0), p(4, 0)).unwrap().try_into().unwrap(),
+    ///     LineSeg2::try_new(p(4, 0), p(4, 4)).unwrap().try_into().unwrap(),
     /// ]).unwrap();
     /// let mode = CurveCornerMode2::TrimOrExtend;
     /// let mut request = CurveFillet2::new(1.into());
@@ -825,10 +825,11 @@ pub(super) fn replay_coincident_linear_parallel_fillet(
             parameterization,
             ..
         } => match parameterization {
-            Some(curve) => Curve2::from((*curve).clone()),
-            None => Curve2::from(
+            Some(curve) => Curve2::try_from((*curve).clone()).map_err(invalid)?,
+            None => Curve2::try_from(
                 QuadraticBezier2::from_line_segment((*source).clone()).map_err(invalid)?,
-            ),
+            )
+            .map_err(invalid)?,
         },
         FilletLinearSource2::AlgebraicChord(chord) => {
             let support = chord_support.expect("a represented chord support is prepared once");
@@ -3096,7 +3097,7 @@ mod tests {
             r!(2),
         )
         .unwrap();
-        let input = Curve2::from(conic);
+        let input = Curve2::try_from(conic).unwrap();
         let request = CurveFillet2::new(Real::one());
         let binding = FilletConstraintBinding2 {
             request: &request,
@@ -3304,7 +3305,8 @@ mod tests {
             let source = CurvePath2::try_new(vec![
                 CircularArc2::try_from_center(p(0, -1), p(1, 0), p(0, 0), false)
                     .unwrap()
-                    .into(),
+                    .try_into()
+                    .unwrap(),
                 spline,
             ])
             .unwrap();
@@ -3324,7 +3326,8 @@ mod tests {
             let witness = CurvePath2::try_new(vec![
                 CircularArc2::try_from_center(p(0, -1), inner.clone(), p(0, 0), false)
                     .unwrap()
-                    .into(),
+                    .try_into()
+                    .unwrap(),
                 CircularArc2::try_from_center(
                     inner.clone(),
                     outer.clone(),
@@ -3332,10 +3335,12 @@ mod tests {
                     clockwise,
                 )
                 .unwrap()
-                .into(),
+                .try_into()
+                .unwrap(),
                 CircularArc2::try_from_center(outer.clone(), remote.clone(), p(0, 0), clockwise)
                     .unwrap()
-                    .into(),
+                    .try_into()
+                    .unwrap(),
             ])
             .unwrap();
             for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -3721,16 +3726,26 @@ mod tests {
                 .unwrap()
                 .value;
                 let source = CurvePath2::try_new(vec![
-                    LineSeg2::try_new(p(-3, 0), p(0, 0)).unwrap().into(),
+                    LineSeg2::try_new(p(-3, 0), p(0, 0))
+                        .unwrap()
+                        .try_into()
+                        .unwrap(),
                     spline,
                 ])
                 .unwrap();
                 let witness = CurvePath2::try_new(vec![
-                    LineSeg2::try_new(p(-3, 0), p(-1, 0)).unwrap().into(),
+                    LineSeg2::try_new(p(-3, 0), p(-1, 0))
+                        .unwrap()
+                        .try_into()
+                        .unwrap(),
                     CircularArc2::try_from_center(p(-1, 0), p(-1, 2), p(-1, 1), false)
                         .unwrap()
-                        .into(),
-                    LineSeg2::try_new(p(-1, 2), p(-3, 2)).unwrap().into(),
+                        .try_into()
+                        .unwrap(),
+                    LineSeg2::try_new(p(-1, 2), p(-3, 2))
+                        .unwrap()
+                        .try_into()
+                        .unwrap(),
                 ])
                 .unwrap();
                 for reversed in [false, true] {
@@ -3867,11 +3882,18 @@ mod tests {
             .unwrap()
             .value;
             let witness = CurvePath2::try_new(vec![
-                LineSeg2::try_new(p(-3, 0), p(-2, 0)).unwrap().into(),
+                LineSeg2::try_new(p(-3, 0), p(-2, 0))
+                    .unwrap()
+                    .try_into()
+                    .unwrap(),
                 CircularArc2::try_from_center(p(-2, 0), p(-2, 2), p(-2, 1), false)
                     .unwrap()
-                    .into(),
-                LineSeg2::try_new(p(-2, 2), p(-3, 2)).unwrap().into(),
+                    .try_into()
+                    .unwrap(),
+                LineSeg2::try_new(p(-2, 2), p(-3, 2))
+                    .unwrap()
+                    .try_into()
+                    .unwrap(),
             ])
             .unwrap();
             for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -3891,7 +3913,7 @@ mod tests {
                 assert!(retained.start().coordinates().is_none());
                 assert!(retained.end().coordinates().is_none());
                 for (representation, first) in [
-                    Curve2::from(line),
+                    Curve2::try_from(line).unwrap(),
                     Curve2::try_from(chord).unwrap(),
                     Curve2::try_from(retained).unwrap(),
                 ]
@@ -4063,7 +4085,7 @@ mod tests {
                                 .unwrap()
                             })
                         } else {
-                            lines.clone().map(Curve2::from)
+                            lines.clone().map(|span| Curve2::try_from(span).unwrap())
                         };
                         for previous_mode in
                             [CurveCornerMode2::TrimOnly, CurveCornerMode2::TrimOrExtend]
@@ -4313,7 +4335,7 @@ mod tests {
             )
             .unwrap();
             let curves = [
-                Curve2::from(arc.clone()),
+                Curve2::try_from(arc.clone()).unwrap(),
                 Curve2::try_from(fragment.clone()).unwrap(),
             ];
             let mut request = CurveFillet2::new(q(3, 4));
@@ -4354,11 +4376,12 @@ mod tests {
                 let (other, center, radius, arc_start, circle_contact, parallel_contact) =
                     if representation == 0 {
                         (
-                            Curve2::from(QuadraticBezier2::new(
+                            Curve2::try_from(QuadraticBezier2::new(
                                 Point2::from_values(-1, 0),
                                 Point2::from_values(0, 2),
                                 Point2::from_values(1, 0),
-                            )),
+                            ))
+                            .unwrap(),
                             Point2::from_values(0, 0),
                             Real::one(),
                             Point2::from_values(0, -1),
@@ -4421,9 +4444,10 @@ mod tests {
                 same(&other.start(), &join.clone().into(), &policy);
                 let arc =
                     CircularArc2::try_from_center(arc_start, join, center.clone(), true).unwrap();
-                let source = CurvePath2::try_new_with_policy(vec![arc.into(), other], &policy)
-                    .unwrap()
-                    .value;
+                let source =
+                    CurvePath2::try_new_with_policy(vec![arc.try_into().unwrap(), other], &policy)
+                        .unwrap()
+                        .value;
                 for reversed in [false, true] {
                     let path = if reversed {
                         source.reversed_with_policy(&policy).unwrap().value
@@ -4516,8 +4540,9 @@ mod tests {
                 true,
             )
             .unwrap()
-            .into(),
-            curve.into(),
+            .try_into()
+            .unwrap(),
+            curve.try_into().unwrap(),
         ])
         .unwrap();
         let cutter = CurvePath2::try_new(vec![
@@ -4526,7 +4551,8 @@ mod tests {
                 Point2::new(q(-1, 20), q(399, 400) + q(1, 10000)),
             )
             .unwrap()
-            .into(),
+            .try_into()
+            .unwrap(),
         ])
         .unwrap();
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -4587,8 +4613,13 @@ mod tests {
     fn generated_selected_fillet_circle(policy: &CurveContext) -> Curve2 {
         let p = Point2::from_values;
         let source = CurvePath2::try_new(vec![
-            LineSeg2::try_new(p(-4, 0), p(0, 0)).unwrap().into(),
-            QuadraticBezier2::new(p(0, 0), p(0, 1), p(1, 2)).into(),
+            LineSeg2::try_new(p(-4, 0), p(0, 0))
+                .unwrap()
+                .try_into()
+                .unwrap(),
+            QuadraticBezier2::new(p(0, 0), p(0, 1), p(1, 2))
+                .try_into()
+                .unwrap(),
         ])
         .unwrap();
         let generated = source
@@ -4900,7 +4931,8 @@ mod tests {
     fn native_circle_fillet_retains_selected_contacts_through_reconstruction() {
         let p = Point2::from_values;
         let arc = |start, end| {
-            Curve2::from(CircularArc2::try_from_center(start, end, p(0, 0), false).unwrap())
+            Curve2::try_from(CircularArc2::try_from_center(start, end, p(0, 0), false).unwrap())
+                .unwrap()
         };
         let quarter_path =
             || CurvePath2::try_new(vec![arc(p(1, 0), p(0, 1)), arc(p(0, 1), p(-1, 0))]).unwrap();
@@ -4936,7 +4968,8 @@ mod tests {
                     vec![Real::one(), Real::one(), Real::from(2)],
                 )
                 .unwrap()
-                .into();
+                .try_into()
+                .unwrap();
                 let point = source
                     .point_at_with_policy(&roots[0].clone().into(), &policy)
                     .unwrap()
@@ -5091,7 +5124,8 @@ mod tests {
                 false,
             )
             .unwrap()
-            .into(),
+            .try_into()
+            .unwrap(),
             CircularArc2::try_from_center(
                 Point2::from_values(0, 1),
                 Point2::from_values(-1, 0),
@@ -5099,7 +5133,8 @@ mod tests {
                 false,
             )
             .unwrap()
-            .into(),
+            .try_into()
+            .unwrap(),
         ])
         .unwrap();
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -5166,7 +5201,8 @@ mod tests {
                                 path.start().coordinates().unwrap().clone(),
                             )
                             .unwrap()
-                            .into(),
+                            .try_into()
+                            .unwrap(),
                         );
                         crate::CurveRegion2::try_from_boundary_paths_with_policy(
                             &[CurvePath2::try_new(curves).unwrap()],
@@ -5295,10 +5331,12 @@ mod tests {
             let path = CurvePath2::try_new(vec![
                 LineSeg2::try_new(Point2::from_values(0, 0), Point2::from_values(2, 0))
                     .unwrap()
-                    .into(),
+                    .try_into()
+                    .unwrap(),
                 LineSeg2::try_new(Point2::from_values(2, 0), Point2::from_values(2, 2))
                     .unwrap()
-                    .into(),
+                    .try_into()
+                    .unwrap(),
             ])
             .unwrap();
             let mut request = CurveFillet2::new(Real::one());
@@ -5355,7 +5393,8 @@ mod tests {
                 spline,
                 LineSeg2::try_new(Point2::from_values(4, 0), Point2::from_values(4, 4))
                     .unwrap()
-                    .into(),
+                    .try_into()
+                    .unwrap(),
             ])
             .unwrap();
             for reversed in [false, true] {
@@ -5436,7 +5475,8 @@ mod tests {
                 circle,
                 LineSeg2::try_new(Point2::from_values(1, 0), Point2::from_values(6, 0))
                     .unwrap()
-                    .into(),
+                    .try_into()
+                    .unwrap(),
             ])
             .unwrap();
             for reversed in [false, true] {
@@ -5465,7 +5505,8 @@ mod tests {
                         Point2::new(q(3, 5), Real::one()),
                     )
                     .unwrap()
-                    .into(),
+                    .try_into()
+                    .unwrap(),
                 ])
                 .unwrap();
                 for (visit, parameter) in [q(10, 3), q(22, 3)].into_iter().enumerate() {
@@ -5524,7 +5565,8 @@ mod tests {
                     source,
                     LineSeg2::try_new(Point2::from_values(4, 0), Point2::from_values(4, 4))
                         .unwrap()
-                        .into(),
+                        .try_into()
+                        .unwrap(),
                 ],
                 &policy,
             )
@@ -5673,8 +5715,11 @@ mod tests {
                         for inserted in &edited.curves()[1..edited.curves().len() - 1] {
                             let mut preparation =
                                 crate::bezier_region::CornerCarrierPreparation2::from_curve(
-                                    inserted, true,
-                                );
+                                    inserted,
+                                    true,
+                                    CurveOperation2::Fillet,
+                                )
+                                .unwrap();
                             preparation
                                 .prepare(CurveOperation2::Fillet, &policy)
                                 .unwrap();
@@ -5899,7 +5944,8 @@ mod tests {
                                         vertices[(i + 1) % 4].clone(),
                                     )
                                     .unwrap()
-                                    .into()
+                                    .try_into()
+                                    .unwrap()
                                 })
                                 .collect(),
                         )
@@ -6051,8 +6097,11 @@ mod stationary_continuous_family_regression {
                     for inserted in &edited.curves()[1..edited.curves().len() - 1] {
                         let mut preparation =
                             crate::bezier_region::CornerCarrierPreparation2::from_curve(
-                                inserted, true,
-                            );
+                                inserted,
+                                true,
+                                CurveOperation2::Fillet,
+                            )
+                            .unwrap();
                         preparation
                             .prepare(CurveOperation2::Fillet, &policy)
                             .unwrap();
@@ -6180,7 +6229,8 @@ mod algebraic_bridge_fillet_regression {
             .unwrap();
             let next = LineSeg2::try_new(join, Point2::new(-Real::one(), q(1, 2)))
                 .unwrap()
-                .into();
+                .try_into()
+                .unwrap();
             let path = CurvePath2::try_new_with_policy(vec![previous, next], &policy)
                 .unwrap()
                 .value;
@@ -6452,7 +6502,8 @@ mod stationary_family_composition_regression {
                                         vertices[(i + 1) % 4].clone(),
                                     )
                                     .unwrap()
-                                    .into()
+                                    .try_into()
+                                    .unwrap()
                                 })
                                 .collect(),
                         )
@@ -6498,7 +6549,7 @@ mod stationary_retained_point_constraint_regression {
         // its coordinates or borrowing the queried parallel's source identity.
         let origin = Point2::new(point.x() - Real::one(), point.y() - Real::from(2));
         let end = Point2::new(point.x() + Real::one(), point.y() + Real::from(2));
-        let source = Curve2::from(QuadraticBezier2::new(origin.clone(), origin, end));
+        let source = Curve2::try_from(QuadraticBezier2::new(origin.clone(), origin, end)).unwrap();
         let polynomial = decided(
             crate::BezierParameterPolynomial::try_new_power_basis_with_policy(
                 vec![-Real::one(), Real::zero(), Real::from(2)],
@@ -6848,11 +6899,14 @@ mod incident_parallel_cusp_fillet_regression {
             .try_into()
             .unwrap();
             let next: Curve2 = if polynomial_line {
-                QuadraticBezier2::new(join.clone(), line_contact.clone(), line_end.clone()).into()
+                QuadraticBezier2::new(join.clone(), line_contact.clone(), line_end.clone())
+                    .try_into()
+                    .unwrap()
             } else {
                 LineSeg2::try_new(join.clone(), line_end.clone())
                     .unwrap()
-                    .into()
+                    .try_into()
+                    .unwrap()
             };
             let path =
                 certified(CurvePath2::try_new_with_policy(vec![previous, next], &policy).unwrap());
@@ -7040,7 +7094,8 @@ mod incident_parallel_cusp_nonlinear_regression {
                     control(&dy, &ny, join.y(), Real::from(2), q(1, 4)),
                 ),
             )
-            .into();
+            .try_into()
+            .unwrap();
             let path =
                 certified(CurvePath2::try_new_with_policy(vec![previous, next], &policy).unwrap());
             for reversed in [false, true] {
@@ -7156,8 +7211,9 @@ mod constrained_regular_loop_fillet_regression {
                 vec![
                     LineSeg2::try_new(Point2::new(q(3, 16), -Real::from(2)), join.clone())
                         .unwrap()
-                        .into(),
-                    curve.clone().into(),
+                        .try_into()
+                        .unwrap(),
+                    curve.clone().try_into().unwrap(),
                 ],
                 &policy,
             )

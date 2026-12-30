@@ -16,11 +16,9 @@ use hyperreal::{Real, RealSign};
 fn square_with_bottom(bottom: Curve2) -> CurvePath2 {
     let corners = [(4, 0), (4, 4), (0, 4), (0, 0)].map(|(x, y)| Point2::from_values(x, y));
     let mut edges = vec![bottom];
-    edges.extend(
-        corners
-            .windows(2)
-            .map(|p| Curve2::from(LineSeg2::try_new(p[0].clone(), p[1].clone()).unwrap())),
-    );
+    edges.extend(corners.windows(2).map(|p| {
+        Curve2::try_from(LineSeg2::try_new(p[0].clone(), p[1].clone()).unwrap()).unwrap()
+    }));
     CurvePath2::try_new(edges).unwrap()
 }
 
@@ -50,7 +48,7 @@ fn line_image_skeleton_preserves_traversal() {
     for bottom in [
         Curve2::try_polynomial_bspline(1, points([0, 3, 1, 4]), knots.clone()).unwrap(),
         Curve2::try_nurbs(1, points([0, 3, 1, 4]), vec![Real::one(); 4], knots).unwrap(),
-        Curve2::from(cubic),
+        Curve2::try_from(cubic).unwrap(),
     ] {
         let path = square_with_bottom(bottom);
         let result = path.straight_skeleton().unwrap();
@@ -74,11 +72,14 @@ fn line_image_skeleton_preserves_traversal() {
 
     // With all weights one, the same cubic has derivative 12(1 − 2t)².
     let bottom = RationalBezier2::try_new(points([0, 4, 0, 4]), vec![Real::one(); 4]).unwrap();
-    let expected = square_with_bottom(Curve2::from(
-        LineSeg2::try_new(Point2::from_values(0, 0), Point2::from_values(4, 0)).unwrap(),
-    ));
+    let expected = square_with_bottom(
+        Curve2::try_from(
+            LineSeg2::try_new(Point2::from_values(0, 0), Point2::from_values(4, 0)).unwrap(),
+        )
+        .unwrap(),
+    );
     assert_eq!(
-        square_with_bottom(bottom.into())
+        square_with_bottom(bottom.try_into().unwrap())
             .straight_skeleton()
             .unwrap(),
         expected.straight_skeleton().unwrap()
@@ -93,7 +94,7 @@ fn retained_square_edges_keep_source_indices_and_collapse_time() {
         BezierParameter2, BezierParameterRange2, CurveParameterRange2, QuadraticBezier2,
     };
     let point = Point2::from_values;
-    let whole = Curve2::from(LineSeg2::try_new(point(-2, 0), point(6, 0)).unwrap());
+    let whole = Curve2::try_from(LineSeg2::try_new(point(-2, 0), point(6, 0)).unwrap()).unwrap();
     let quarter = (Real::one() / Real::from(4)).unwrap();
     let trim = whole
         .restrict_source(
@@ -160,9 +161,10 @@ fn retained_quarter_arc_keeps_the_selected_sweep() {
     let east = Point2::from_values(1, 0);
     let north = Point2::from_values(0, 1);
     let center = Point2::from_values(0, 0);
-    let circle = Curve2::from(
+    let circle = Curve2::try_from(
         CircularArc2::try_from_center(east.clone(), east.clone(), center, false).unwrap(),
-    );
+    )
+    .unwrap();
     let trim = circle
         .restrict_source(
             CurveParameterRange2::try_new(
@@ -173,8 +175,11 @@ fn retained_quarter_arc_keeps_the_selected_sweep() {
         )
         .unwrap();
     assert!(trim.geometry().is_none());
-    let path =
-        CurvePath2::try_new(vec![trim, LineSeg2::try_new(north, east).unwrap().into()]).unwrap();
+    let path = CurvePath2::try_new(vec![
+        trim,
+        LineSeg2::try_new(north, east).unwrap().try_into().unwrap(),
+    ])
+    .unwrap();
     let expected = ((Real::from(2) - Real::from(2).sqrt().unwrap()) / Real::from(4)).unwrap();
     for path in [path.clone(), path.reversed().unwrap()] {
         let evidence = path.straight_skeleton().unwrap();
@@ -199,11 +204,12 @@ fn retained_quarter_arc_keeps_the_selected_sweep() {
 #[test]
 fn retained_bowed_span_identifies_the_unavailable_wavefront() {
     use hypercurve::{CurveFamily2, CurveParameterRange2, QuadraticBezier2};
-    let source = Curve2::from(QuadraticBezier2::new(
+    let source = Curve2::try_from(QuadraticBezier2::new(
         Point2::from_values(0, 0),
         Point2::from_values(2, 4),
         Point2::from_values(4, 0),
-    ));
+    ))
+    .unwrap();
     let quarter = (Real::one() / Real::from(4)).unwrap();
     let trim = source
         .restrict_source(

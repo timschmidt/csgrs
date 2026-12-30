@@ -69,7 +69,8 @@ const CUSP: &[(usize, usize, i64)] = &[(0, 2, 1), (3, 0, -1)];
 fn vertical(x: Real, y0: Real, y1: Real) -> Curve2 {
     LineSeg2::try_new(Point2::new(x.clone(), y0), Point2::new(x, y1))
         .unwrap()
-        .into()
+        .try_into()
+        .unwrap()
 }
 
 /// Return the exact separation 2⁻⁸⁰ used near branch events and trim boundaries.
@@ -1257,7 +1258,8 @@ fn segment(start: [Real; 2], end: [Real; 2]) -> Curve2 {
     let [x1, y1] = end;
     LineSeg2::try_new(Point2::new(x0, y0), Point2::new(x1, y1))
         .unwrap()
-        .into()
+        .try_into()
+        .unwrap()
 }
 
 /// `16x^2 - 16x + 16y^2 - 16y + 7`: the circle of radius 1/4 about (1/2, 1/2).

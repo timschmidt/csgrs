@@ -38,8 +38,8 @@ fn rational_convex_cap() -> CurveRegion2 {
     )
     .unwrap();
     let path = CurvePath2::try_new(vec![
-        Curve2::from(curve),
-        Curve2::from(LineSeg2::try_new(point(5, 0), point(0, 0)).unwrap()),
+        Curve2::try_from(curve).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(point(5, 0), point(0, 0)).unwrap()).unwrap(),
     ])
     .unwrap();
     CurveRegion2::try_from_boundary_paths_with_loop_semantics(
@@ -119,7 +119,8 @@ fn overlapping_material_rectangles() -> CurveRegion2 {
             points
                 .windows(2)
                 .map(|pair| {
-                    Curve2::from(LineSeg2::try_new(pair[0].clone(), pair[1].clone()).unwrap())
+                    Curve2::try_from(LineSeg2::try_new(pair[0].clone(), pair[1].clone()).unwrap())
+                        .unwrap()
                 })
                 .collect(),
         )
@@ -236,10 +237,19 @@ fn curved_offset_regularizes_interior_folds_despite_convex_endpoint_turns() {
     )
     .unwrap();
     let path = CurvePath2::try_new(vec![
-        LineSeg2::try_new(point(0, 0), point(1, 0)).unwrap().into(),
-        LineSeg2::try_new(point(1, 0), point(1, 1)).unwrap().into(),
-        top.into(),
-        LineSeg2::try_new(point(0, 1), point(0, 0)).unwrap().into(),
+        LineSeg2::try_new(point(0, 0), point(1, 0))
+            .unwrap()
+            .try_into()
+            .unwrap(),
+        LineSeg2::try_new(point(1, 0), point(1, 1))
+            .unwrap()
+            .try_into()
+            .unwrap(),
+        top.try_into().unwrap(),
+        LineSeg2::try_new(point(0, 1), point(0, 0))
+            .unwrap()
+            .try_into()
+            .unwrap(),
     ])
     .unwrap();
     let region = CurveRegion2::try_from_boundary_paths_with_loop_semantics(
@@ -317,7 +327,8 @@ fn authored_rational_boolean_operands_do_not_require_signed_area() {
             .map(|pair| {
                 LineSeg2::try_new(pair[0].clone(), pair[1].clone())
                     .unwrap()
-                    .into()
+                    .try_into()
+                    .unwrap()
             })
             .collect(),
     )

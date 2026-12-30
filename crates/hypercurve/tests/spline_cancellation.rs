@@ -248,7 +248,8 @@ fn restricted_interior_cancellation() {
 /// An identical upper endpoint can bypass native point evaluation entirely.
 #[test]
 fn restricted_endpoint_cancellation() {
-    let line = Curve2::from(hypercurve::LineSeg2::try_new(pt!(0, 0), pt!(2, 0)).unwrap());
+    let line =
+        Curve2::try_from(hypercurve::LineSeg2::try_new(pt!(0, 0), pt!(2, 0)).unwrap()).unwrap();
     check_restricted_signal(&line, true);
     for curve in splines(false) {
         check_restricted_signal(&curve, true);

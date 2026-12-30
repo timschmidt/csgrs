@@ -341,9 +341,9 @@ mod tests {
         .unwrap();
         let path = CurvePath2::try_new(vec![
             bottom,
-            Curve2::from(LineSeg2::try_new(p(4, 1), p(4, 2)).unwrap()),
-            Curve2::from(LineSeg2::try_new(p(4, 2), p(2, 2)).unwrap()),
-            Curve2::from(LineSeg2::try_new(p(2, 2), p(2, 1)).unwrap()),
+            Curve2::try_from(LineSeg2::try_new(p(4, 1), p(4, 2)).unwrap()).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(p(4, 2), p(2, 2)).unwrap()).unwrap(),
+            Curve2::try_from(LineSeg2::try_new(p(2, 2), p(2, 1)).unwrap()).unwrap(),
         ])
         .unwrap();
         let (model, _) = crate::construction::revolve_path(&path).unwrap();

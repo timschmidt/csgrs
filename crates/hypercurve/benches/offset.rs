@@ -101,9 +101,9 @@ fn bench_arc_offset(name: &str, segment: &Segment2, iterations: u32) -> CurveRes
 /// joins and round caps. Counts the returned boundary loops.
 fn bench_curve_region_path_stroke(iterations: u32) -> CurveResult<()> {
     let path = CurvePath2::try_new(vec![
-        Curve2::from(LineSeg2::try_new(p(0, 0), p(4, 0))?),
-        Curve2::from(LineSeg2::try_new(p(4, 0), p(4, 3))?),
-        Curve2::from(LineSeg2::try_new(p(4, 3), p(7, 3))?),
+        Curve2::try_from(LineSeg2::try_new(p(0, 0), p(4, 0))?).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(p(4, 0), p(4, 3))?).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(p(4, 3), p(7, 3))?).unwrap(),
     ])
     .expect("benchmark path is exactly connected");
     let policy = PredicatePolicy::STRICT;
@@ -271,7 +271,7 @@ fn bench_bezier_parallel_intersections(
 ) -> CurveResult<()> {
     let policy = PredicatePolicy::STRICT;
     let parallel_curve = unit_parallel_curve(parallel)?;
-    let other_curve = Curve2::from(other.clone());
+    let other_curve = Curve2::try_from(other.clone()).unwrap();
     let started = Instant::now();
     let mut contact_count = 0_usize;
     for _ in 0..iterations {
@@ -505,7 +505,7 @@ fn bench_bezier_parallel_boundary_parameter_fiber(iterations: u32) -> CurveResul
     let policy = PredicatePolicy::STRICT;
 
     let parallel_curve = unit_parallel_curve(&parallel)?;
-    let constant_curve = Curve2::from(constant.clone());
+    let constant_curve = Curve2::try_from(constant.clone()).unwrap();
     let started = Instant::now();
     let mut contact_count = 0_usize;
     for _ in 0..iterations {
@@ -698,7 +698,9 @@ fn bench_bezier_parallel_intersection_lanes() -> CurveResult<()> {
         let cold_parallel = ph_overlap_source.clone().parallel_left(s(1))?;
         let cold_curve = unit_parallel_curve(&cold_parallel)?;
         let contacts = crate::support::under(&PredicatePolicy::STRICT, || {
-            cold_curve.intersect_curve(black_box(&Curve2::from(ph_overlap_target.clone())))
+            cold_curve.intersect_curve(black_box(
+                &Curve2::try_from(ph_overlap_target.clone()).unwrap(),
+            ))
         })
         .expect("the cold PH overlap replay must remain exact")
         .value;
@@ -752,10 +754,10 @@ fn bench_certified_bezier_parallel_construction(iterations: u32) -> CurveResult<
 /// offsets.
 fn curve_region_bezier_offset_fixture() -> Result<CurveRegion2, Box<dyn std::error::Error>> {
     let source_path = CurvePath2::try_new(vec![
-        Curve2::from(QuadraticBezier2::new(p(1, 0), p(1, 1), p(0, 1))),
-        Curve2::from(QuadraticBezier2::new(p(0, 1), p(-1, 1), p(-1, 0))),
-        Curve2::from(QuadraticBezier2::new(p(-1, 0), p(-1, -1), p(0, -1))),
-        Curve2::from(QuadraticBezier2::new(p(0, -1), p(1, -1), p(1, 0))),
+        Curve2::try_from(QuadraticBezier2::new(p(1, 0), p(1, 1), p(0, 1))).unwrap(),
+        Curve2::try_from(QuadraticBezier2::new(p(0, 1), p(-1, 1), p(-1, 0))).unwrap(),
+        Curve2::try_from(QuadraticBezier2::new(p(-1, 0), p(-1, -1), p(0, -1))).unwrap(),
+        Curve2::try_from(QuadraticBezier2::new(p(0, -1), p(1, -1), p(1, 0))).unwrap(),
     ])?;
     Ok(crate::support::under(&PredicatePolicy::STRICT, || {
         CurveRegion2::try_from_boundary_paths_with_loop_semantics(
@@ -914,7 +916,11 @@ fn curve_region_algebraic_partition_fixture(
                 .into_value();
         vec![fragment]
     };
-    curves.push(QuadraticBezier2::new(p(2, 0), p(1, 0), p(0, 0)).into());
+    curves.push(
+        QuadraticBezier2::new(p(2, 0), p(1, 0), p(0, 0))
+            .try_into()
+            .unwrap(),
+    );
     if cyclic_seam {
         curves.rotate_left(1);
     }

@@ -116,7 +116,7 @@ fn assert_escapes_at(
 /// Separate the enclosing control hull from the attained peak and check a direct endpoint escape.
 #[test]
 fn cubic_containment_decides_the_image_not_the_control_hull() {
-    let curve = Curve2::from(fixture_cubic());
+    let curve = Curve2::try_from(fixture_cubic()).unwrap();
     let path = CurvePath2::try_new(vec![curve.clone()]).unwrap();
     // The cached enclosure is the control hull: it rejects `y <= 5/2`.
     assert_eq!(
@@ -149,7 +149,7 @@ fn cubic_containment_decides_the_image_not_the_control_hull() {
 /// Splitting, reversing and inserting knots can change hull bounds while preserving the exact peak.
 #[test]
 fn containment_is_independent_of_subdivision_and_traversal() {
-    let curve = Curve2::from(fixture_cubic());
+    let curve = Curve2::try_from(fixture_cubic()).unwrap();
     let cut = |curve: &Curve2, parameter: Real| curve.split_at(CurveParameter2::from(parameter));
     let (left_half, right_half) = cut(&curve, ratio(1, 2)).unwrap();
     let (left_third, right_third) = cut(&curve, ratio(1, 3)).unwrap();
@@ -172,7 +172,7 @@ fn containment_is_independent_of_subdivision_and_traversal() {
         for knot in knots {
             spline = spline.insert_knot(knot.clone()).unwrap();
         }
-        Curve2::from(spline)
+        Curve2::try_from(spline).unwrap()
     };
     let paths = [
         vec![curve.clone()],
@@ -221,12 +221,15 @@ fn containment_is_independent_of_subdivision_and_traversal() {
 /// Reflect and transpose the model to exercise lower bounds and horizontal extrema.
 #[test]
 fn minimum_sides_and_the_x_axis_use_the_same_extrema() {
-    let mirrored = CurvePath2::try_new(vec![Curve2::from(CubicBezier2::new(
-        point(8, 0),
-        point(9, -3),
-        point(11, -3),
-        point(12, 0),
-    ))])
+    let mirrored = CurvePath2::try_new(vec![
+        Curve2::try_from(CubicBezier2::new(
+            point(8, 0),
+            point(9, -3),
+            point(11, -3),
+            point(12, 0),
+        ))
+        .unwrap(),
+    ])
     .unwrap();
     let above = |min_y: Real| closed_box(Real::from(-100), min_y, Real::from(100), Real::from(100));
     assert_contained(&mirrored, &above(ratio(-5, 2)));
@@ -239,12 +242,15 @@ fn minimum_sides_and_the_x_axis_use_the_same_extrema() {
         &Point2::new(Real::from(10), ratio(-9, 4)),
     );
 
-    let transposed = CurvePath2::try_new(vec![Curve2::from(CubicBezier2::new(
-        point(0, 8),
-        point(3, 9),
-        point(3, 11),
-        point(0, 12),
-    ))])
+    let transposed = CurvePath2::try_new(vec![
+        Curve2::try_from(CubicBezier2::new(
+            point(0, 8),
+            point(3, 9),
+            point(3, 11),
+            point(0, 12),
+        ))
+        .unwrap(),
+    ])
     .unwrap();
     let left_of =
         |max_x: Real| closed_box(Real::from(-100), Real::from(-100), max_x, Real::from(100));
@@ -263,12 +269,15 @@ fn minimum_sides_and_the_x_axis_use_the_same_extrema() {
 fn an_irrational_extremum_is_decided_without_subdivision() {
     // y(t) = 9t - 15t^2 + 6t^3 peaks at t = (5 - sqrt 7)/6 with
     // y = 5/9 + 7 sqrt(7)/18, derived by hand from the power basis.
-    let path = CurvePath2::try_new(vec![Curve2::from(CubicBezier2::new(
-        point(0, 0),
-        point(1, 3),
-        point(2, 1),
-        point(3, 0),
-    ))])
+    let path = CurvePath2::try_new(vec![
+        Curve2::try_from(CubicBezier2::new(
+            point(0, 0),
+            point(1, 3),
+            point(2, 1),
+            point(3, 0),
+        ))
+        .unwrap(),
+    ])
     .unwrap();
     let sqrt7 = Real::from(7).sqrt().unwrap();
     let peak_y = ratio(5, 9) + ratio(7, 18) * sqrt7.clone();
@@ -319,9 +328,12 @@ fn an_irrational_extremum_is_decided_without_subdivision() {
 #[test]
 fn circular_arcs_use_cardinal_extrema() {
     let arc = |start: Point2, end: Point2, clockwise: bool| {
-        CurvePath2::try_new(vec![Curve2::from(
-            CircularArc2::try_from_center(start, end, point(0, 0), clockwise).unwrap(),
-        )])
+        CurvePath2::try_new(vec![
+            Curve2::try_from(
+                CircularArc2::try_from_center(start, end, point(0, 0), clockwise).unwrap(),
+            )
+            .unwrap(),
+        ])
         .unwrap()
     };
     let upper = arc(point(1, 0), point(-1, 0), false);
@@ -356,13 +368,14 @@ fn circular_arcs_use_cardinal_extrema() {
 #[test]
 fn rational_extrema_complete_and_preserve_first_escape_order() {
     // y(t) = 18t(1 - t) / D(t) with weights 1, 2, 2, 1 peaks at 18/7 < 3.
-    let rational = Curve2::from(
+    let rational = Curve2::try_from(
         RationalBezier2::try_new(
             vec![point(0, 0), point(1, 3), point(2, 3), point(3, 0)],
             [1, 2, 2, 1].map(Real::from).to_vec(),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let alone = CurvePath2::try_new(vec![rational.clone()]).unwrap();
     assert_contained(&alone, &below(Real::from(3)));
     assert_contained(&alone, &below(ratio(14, 5)));
@@ -377,13 +390,14 @@ fn rational_extrema_complete_and_preserve_first_escape_order() {
 
     let path = CurvePath2::try_new(vec![
         rational,
-        Curve2::from(LineSeg2::try_new(point(3, 0), point(4, 0)).unwrap()),
-        Curve2::from(CubicBezier2::new(
+        Curve2::try_from(LineSeg2::try_new(point(3, 0), point(4, 0)).unwrap()).unwrap(),
+        Curve2::try_from(CubicBezier2::new(
             point(4, 0),
             point(5, 3),
             point(7, 3),
             point(8, 0),
-        )),
+        ))
+        .unwrap(),
     ])
     .unwrap();
     let index = assert_escapes_at(
@@ -421,8 +435,13 @@ fn unsupported_extrema_stay_typed_and_a_definite_escape_wins() {
     }
     let path = CurvePath2::try_new(vec![
         curve.clone(),
-        LineSeg2::try_new(point(3, 0), point(4, 0)).unwrap().into(),
-        CubicBezier2::new(point(4, 0), point(5, 3), point(7, 3), point(8, 0)).into(),
+        LineSeg2::try_new(point(3, 0), point(4, 0))
+            .unwrap()
+            .try_into()
+            .unwrap(),
+        CubicBezier2::new(point(4, 0), point(5, 3), point(7, 3), point(8, 0))
+            .try_into()
+            .unwrap(),
     ])
     .unwrap();
     assert_eq!(
@@ -501,7 +520,8 @@ fn flattening_bounds_set_distance_not_same_parameter_distance() {
     // t = 1/2: the flattening certificate is not a same-parameter bound.
     let cubic = CubicBezier2::new(point(0, 0), point(0, 0), point(0, 0), point(1, 0));
     let options = BezierFlatteningOptions::try_new(ratio(1, 16), 12).unwrap();
-    let polyline = Curve2::from(cubic.clone())
+    let polyline = Curve2::try_from(cubic.clone())
+        .unwrap()
         .segment_certified(&options)
         .unwrap();
     assert_eq!(polyline.points().len(), 2);
@@ -520,7 +540,7 @@ fn flattening_bounds_set_distance_not_same_parameter_distance() {
 /// Check exact containment and escaping members after reversal, subdivision and dropping the source handle.
 #[test]
 fn rational_cubic_containment_matches_its_exact_peak() {
-    let source = Curve2::from(
+    let source = Curve2::try_from(
         RationalBezier2::try_new(
             [(0, 0), (1, 3), (2, 3), (3, 0)]
                 .map(|(x, y)| Point2::new(x.into(), y.into()))
@@ -528,7 +548,8 @@ fn rational_cubic_containment_matches_its_exact_peak() {
             [1, 2, 2, 1].map(Real::from).to_vec(),
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let peak = Point2::new(ratio(3, 2), ratio(18, 7));
     assert!(
         source
@@ -625,7 +646,7 @@ fn rational_cubic_containment_matches_its_exact_peak() {
 #[test]
 fn curve_and_path_containment_preserve_a_denied_scope() {
     use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
-    let line = Curve2::from(LineSeg2::try_new(point(0, 0), point(1, 1)).unwrap());
+    let line = Curve2::try_from(LineSeg2::try_new(point(0, 0), point(1, 1)).unwrap()).unwrap();
     let path = CurvePath2::try_new(vec![line.clone()]).unwrap();
     for envelope in [below(0.into()), below(1.into())] {
         for policy in POLICIES {
@@ -662,7 +683,8 @@ fn rational_extremum_work_refusal_retries_on_the_same_curve() {
             vec![Real::one(); 4],
         )
         .unwrap()
-        .into();
+        .try_into()
+        .unwrap();
         let envelope = below(Real::one());
         let query = || certified(policy, || curve.box_containment(&envelope));
         let denied = with_budget(WorkBudget::ZERO, || {

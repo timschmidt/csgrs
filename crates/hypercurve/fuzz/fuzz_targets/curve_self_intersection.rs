@@ -78,12 +78,13 @@ fuzz_target!(|data: &[u8]| {
         .map(|pair| Point2::new(coordinate(pair[0]), coordinate(pair[1])))
         .collect();
     let split = (Real::from(i32::from(data[8] % 15) + 1) / Real::from(16)).unwrap();
-    let curve = Curve2::from(CubicBezier2::new(
+    let curve = Curve2::try_from(CubicBezier2::new(
         controls[0].clone(),
         controls[1].clone(),
         controls[2].clone(),
         controls[3].clone(),
-    ));
+    ))
+    .unwrap();
     let Some(whole) =
         support::certified_under(&policy, || curve.self_intersections()).and_then(complete)
     else {
@@ -104,7 +105,7 @@ fuzz_target!(|data: &[u8]| {
         )
     })
     .and_then(|nurbs| support::under(&policy, || nurbs.insert_knot(split.clone())))
-    .map(Curve2::from);
+    .map(|span| Curve2::try_from(span).unwrap());
     if let Ok(refined) = refined
         && let Some(result) =
             support::certified_under(&policy, || refined.self_intersections()).and_then(complete)

@@ -51,7 +51,7 @@ fn assert_same(actual: &CurvePoint2, expected: &CurvePoint2, policy: &CurveConte
 /// shared endpoint and traversal on the same input after each retry.
 #[test]
 fn subdivision_retries_cut_and_piece_storage() {
-    let line = Curve2::from(crate::LineSeg2::try_new(p(0, 0), p(2, 0)).unwrap());
+    let line = Curve2::try_from(crate::LineSeg2::try_new(p(0, 0), p(2, 0)).unwrap()).unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let split = || line.split_at_parameters([q(1, 2).into(), q(1, 2).into()], &policy);
         for slots in [1, 2] {
@@ -182,7 +182,7 @@ fn native_span_publication_preserves_geometry_and_parameter_lineage() {
 fn published_spline_span_lineage_keeps_each_radical_knot() {
     let knots = [2, 3, 5].map(|n| Real::from(n).sqrt().unwrap());
     let [a, b, c] = &knots;
-    let source = Curve2::from(
+    let source = Curve2::try_from(
         NurbsCurve2::try_new(
             1,
             vec![p(0, 0), p(1, 0), p(1, 1)],
@@ -190,7 +190,8 @@ fn published_spline_span_lineage_keeps_each_radical_knot() {
             vec![a.clone(), a.clone(), b.clone(), c.clone(), c.clone()],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let spans = source.native_bezier_fragments().unwrap();
     assert_eq!(spans.len(), 2);
     for (span, ends) in spans.iter().zip(knots.windows(2)) {
@@ -221,7 +222,7 @@ fn published_spline_span_lineage_keeps_each_radical_knot() {
 #[test]
 fn transformed_parameter_lineage_does_not_certify_unrelated_curve_overlap() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let source = Curve2::from(QuadraticBezier2::new(p(0, 0), p(1, 1), p(2, 0)));
+        let source = Curve2::try_from(QuadraticBezier2::new(p(0, 0), p(1, 1), p(2, 0))).unwrap();
         let restricted = source
             .subcurve_with_policy(q(1, 8).into(), q(7, 8).into(), &policy)
             .unwrap()
@@ -350,11 +351,12 @@ fn authored_sources(policy: &CurveContext) -> [Curve2; 8] {
         .map(Real::from)
         .collect::<Vec<_>>();
     [
-        Curve2::from(LineSeg2::try_new(p(0, 0), p(4, 0)).unwrap()),
-        Curve2::from(CircularArc2::try_from_center(p(1, 0), p(0, 1), p(0, 0), true).unwrap()),
-        Curve2::from(QuadraticBezier2::new(p(0, 0), p(1, 1), p(2, 0))),
-        Curve2::from(CubicBezier2::new(p(0, 0), p(1, 1), p(2, -1), p(3, 0))),
-        Curve2::from(
+        Curve2::try_from(LineSeg2::try_new(p(0, 0), p(4, 0)).unwrap()).unwrap(),
+        Curve2::try_from(CircularArc2::try_from_center(p(1, 0), p(0, 1), p(0, 0), true).unwrap())
+            .unwrap(),
+        Curve2::try_from(QuadraticBezier2::new(p(0, 0), p(1, 1), p(2, 0))).unwrap(),
+        Curve2::try_from(CubicBezier2::new(p(0, 0), p(1, 1), p(2, -1), p(3, 0))).unwrap(),
+        Curve2::try_from(
             RationalQuadraticBezier2::try_new(
                 p(0, 0),
                 p(1, 1),
@@ -364,8 +366,9 @@ fn authored_sources(policy: &CurveContext) -> [Curve2; 8] {
                 Real::one(),
             )
             .unwrap(),
-        ),
-        Curve2::from(
+        )
+        .unwrap(),
+        Curve2::try_from(
             RationalBezier2::try_new(
                 vec![p(0, 0), p(1, 1), p(2, 2), p(3, 1), p(4, 0)],
                 vec![
@@ -377,13 +380,15 @@ fn authored_sources(policy: &CurveContext) -> [Curve2; 8] {
                 ],
             )
             .unwrap(),
-        ),
-        Curve2::from(
+        )
+        .unwrap(),
+        Curve2::try_from(
             PolynomialSplineCurve2::try_new_with_policy(2, controls.clone(), knots.clone(), policy)
                 .unwrap()
                 .value,
-        ),
-        Curve2::from(
+        )
+        .unwrap(),
+        Curve2::try_from(
             NurbsCurve2::try_new_with_policy(
                 2,
                 controls,
@@ -393,7 +398,8 @@ fn authored_sources(policy: &CurveContext) -> [Curve2; 8] {
             )
             .unwrap()
             .value,
-        ),
+        )
+        .unwrap(),
     ]
 }
 
@@ -509,7 +515,8 @@ fn selected_subdivision_keeps_all_authored_families_and_flat_source_charts() {
                         .value;
                     assert_same(&actual, &expected, &policy);
                     if let BezierSplitFragment2::SelectedFiber(fragment) = &span.fragment {
-                        let root = Curve2::from(fragment.rational_curve().unwrap().clone());
+                        let root =
+                            Curve2::try_from(fragment.rational_curve().unwrap().clone()).unwrap();
                         let points = if fragment.is_reversed() {
                             [fragment.end_point(), fragment.start_point()]
                         } else {
@@ -676,7 +683,10 @@ fn selected_spline_subdivision_preserves_jumps_and_one_sided_cuts() {
             )
             .unwrap()
         });
-        for source in [Curve2::from(polynomial), Curve2::from(rational)] {
+        for source in [
+            Curve2::try_from(polynomial).unwrap(),
+            Curve2::try_from(rational).unwrap(),
+        ] {
             let restricted = source
                 .subcurve_with_policy(start.clone(), end.clone(), &policy)
                 .unwrap()
@@ -758,11 +768,13 @@ fn selected_spline_subdivision_preserves_jumps_and_one_sided_cuts() {
 fn selected_source_ranges_reenter_public_path_corner_operations() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let [start, _, end] = selected_parameters(&policy);
-        let previous = Curve2::from(LineSeg2::try_new(p(-4, 0), p(0, 0)).unwrap())
+        let previous = Curve2::try_from(LineSeg2::try_new(p(-4, 0), p(0, 0)).unwrap())
+            .unwrap()
             .subcurve_with_policy(start, Real::one().into(), &policy)
             .unwrap()
             .value;
-        let next = Curve2::from(QuadraticBezier2::new(p(0, 0), p(0, 1), p(1, 2)))
+        let next = Curve2::try_from(QuadraticBezier2::new(p(0, 0), p(0, 1), p(1, 2)))
+            .unwrap()
             .subcurve_with_policy(Real::zero().into(), end, &policy)
             .unwrap()
             .value;
@@ -838,15 +850,16 @@ fn source_domain_chamfers_preserve_all_selected_major_arc_contacts() {
             CurveFamily2::CircularArc,
         )
         .unwrap();
-        let arc = Curve2::from(
+        let arc = Curve2::try_from(
             CircularArc2::try_from_center(p(1, 0), Point2::new(q(3, 5), q(4, 5)), p(0, 0), true)
                 .unwrap(),
         )
+        .unwrap()
         .subcurve_with_policy(Real::zero().into(), end, &policy)
         .unwrap()
         .value;
         let path = CurvePath2::try_new(vec![
-            Curve2::from(LineSeg2::try_new(p(1, -2), p(1, 0)).unwrap()),
+            Curve2::try_from(LineSeg2::try_new(p(1, -2), p(1, 0)).unwrap()).unwrap(),
             arc,
         ])
         .unwrap();
@@ -910,10 +923,11 @@ fn source_domain_chamfers_preserve_all_selected_major_arc_contacts() {
 #[test]
 fn source_domain_circle_extensions_do_not_republish_authored_chamfer_contacts() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let source = Curve2::from(
+        let source = Curve2::try_from(
             CircularArc2::try_from_center(p(1, 0), Point2::new(q(3, 5), q(4, 5)), p(0, 0), true)
                 .unwrap(),
-        );
+        )
+        .unwrap();
         let end = decided(
             selected_parameters(&policy)[0]
                 .affine_image_unbounded(&q(1, 64), &q(63, 64), &policy)
@@ -928,7 +942,7 @@ fn source_domain_circle_extensions_do_not_republish_authored_chamfer_contacts() 
         for reversed in [false, true] {
             let solve = |arc: Curve2| {
                 let path = CurvePath2::try_new(vec![
-                    Curve2::from(LineSeg2::try_new(p(1, -2), p(1, 0)).unwrap()),
+                    Curve2::try_from(LineSeg2::try_new(p(1, -2), p(1, 0)).unwrap()).unwrap(),
                     arc,
                 ])
                 .unwrap();
@@ -1004,7 +1018,7 @@ fn source_domain_circle_extensions_do_not_republish_authored_chamfer_contacts() 
 fn circular_spline_extensions_preserve_complements_and_closed_endpoint_ownership() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let weight = q(1, 2).sqrt().unwrap();
-        let source = Curve2::from(
+        let source = Curve2::try_from(
             NurbsCurve2::try_new_with_policy(
                 2,
                 vec![
@@ -1033,7 +1047,8 @@ fn circular_spline_extensions_preserve_complements_and_closed_endpoint_ownership
             )
             .unwrap()
             .value,
-        );
+        )
+        .unwrap();
         let end = decided(
             selected_parameters(&policy)[0]
                 .affine_image_unbounded(&q(3, 64), &q(189, 64), &policy)
@@ -1048,7 +1063,7 @@ fn circular_spline_extensions_preserve_complements_and_closed_endpoint_ownership
         for selected in [false, true] {
             for reversed in [false, true] {
                 let path = CurvePath2::try_new(vec![
-                    Curve2::from(LineSeg2::try_new(p(1, -2), p(1, 0)).unwrap()),
+                    Curve2::try_from(LineSeg2::try_new(p(1, -2), p(1, 0)).unwrap()).unwrap(),
                     if selected {
                         selected_source.clone()
                     } else {
@@ -1146,10 +1161,11 @@ fn circular_spline_extensions_preserve_complements_and_closed_endpoint_ownership
 #[test]
 fn source_domain_fillets_preserve_all_selected_major_arc_contacts() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let native = Curve2::from(
+        let native = Curve2::try_from(
             CircularArc2::try_from_center(p(1, 0), Point2::new(q(3, 5), q(4, 5)), p(0, 0), true)
                 .unwrap(),
-        );
+        )
+        .unwrap();
         let weight = q(1, 2).sqrt().unwrap();
         let spline = Curve2::try_nurbs_with_policy(
             2,
@@ -1203,7 +1219,7 @@ fn source_domain_fillets_preserve_all_selected_major_arc_contacts() {
                     source.clone()
                 };
                 let path = CurvePath2::try_new(vec![
-                    Curve2::from(LineSeg2::try_new(p(-3, 0), p(1, 0)).unwrap()),
+                    Curve2::try_from(LineSeg2::try_new(p(-3, 0), p(1, 0)).unwrap()).unwrap(),
                     arc,
                 ])
                 .unwrap();
@@ -1302,8 +1318,10 @@ fn source_domain_fillets_preserve_all_selected_major_arc_contacts() {
 #[test]
 fn source_domain_fillets_continue_circular_splines_across_projective_infinity() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let native =
-            Curve2::from(CircularArc2::try_from_center(p(1, 0), p(-1, 0), p(0, 0), false).unwrap());
+        let native = Curve2::try_from(
+            CircularArc2::try_from_center(p(1, 0), p(-1, 0), p(0, 0), false).unwrap(),
+        )
+        .unwrap();
         let weight = q(1, 2).sqrt().unwrap();
         let splines = [
             [2, 1, 1, 1, 2].into_iter().map(Real::from).collect(),
@@ -1335,7 +1353,7 @@ fn source_domain_fillets_continue_circular_splines_across_projective_infinity() 
         for circle in std::iter::once(native).chain(splines) {
             let family = circle.family();
             let path = CurvePath2::try_new(vec![
-                Curve2::from(QuadraticBezier2::new(p(-3, 0), p(-1, 0), p(1, 0))),
+                Curve2::try_from(QuadraticBezier2::new(p(-3, 0), p(-1, 0), p(1, 0))).unwrap(),
                 circle,
             ])
             .unwrap();
@@ -1427,7 +1445,7 @@ fn assert_selected_circular_chart_fillets(
             circle.clone()
         };
         let path = CurvePath2::try_new(vec![
-            Curve2::from(QuadraticBezier2::new(p(-3, 0), p(-1, 0), p(1, 0))),
+            Curve2::try_from(QuadraticBezier2::new(p(-3, 0), p(-1, 0), p(1, 0))).unwrap(),
             circle,
         ])
         .unwrap();
@@ -1513,7 +1531,7 @@ fn selected_circular_chart_fillets_continue_across_projective_infinity() {
             ([Real::from(2), Real::from(-1), Real::one()], true),
         ] {
             let [first_weight, middle_weight, last_weight] = weights;
-            let circle = Curve2::from(
+            let circle = Curve2::try_from(
                 RationalQuadraticBezier2::try_new(
                     p(1, 0),
                     p(1, 1),
@@ -1523,7 +1541,8 @@ fn selected_circular_chart_fillets_continue_across_projective_infinity() {
                     last_weight,
                 )
                 .unwrap(),
-            );
+            )
+            .unwrap();
             assert_selected_circular_chart_fillets(
                 circle,
                 clockwise,
@@ -1744,7 +1763,7 @@ fn exterior_circular_intervals_retain_complete_corner_contacts() {
 #[test]
 fn selected_circular_chart_extensions_own_parent_endpoints() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let source = Curve2::from(
+        let source = Curve2::try_from(
             RationalQuadraticBezier2::try_new(
                 p(1, 0),
                 p(1, 1),
@@ -1754,7 +1773,8 @@ fn selected_circular_chart_extensions_own_parent_endpoints() {
                 Real::one(),
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
         let end = decided(
             selected_parameters(&policy)[0]
                 .affine_image_unbounded(&q(1, 64), &q(63, 64), &policy)
@@ -1767,7 +1787,7 @@ fn selected_circular_chart_extensions_own_parent_endpoints() {
             .unwrap()
             .value;
         let path = CurvePath2::try_new(vec![
-            Curve2::from(QuadraticBezier2::new(p(-3, 0), p(-1, 0), p(1, 0))),
+            Curve2::try_from(QuadraticBezier2::new(p(-3, 0), p(-1, 0), p(1, 0))).unwrap(),
             source,
         ])
         .unwrap();
@@ -1840,7 +1860,7 @@ fn selected_circular_chart_extensions_own_parent_endpoints() {
 #[test]
 fn selected_circular_corner_chamfers_retain_the_incident_point_field() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let source = Curve2::from(
+        let source = Curve2::try_from(
             RationalQuadraticBezier2::try_new(
                 p(1, 0),
                 p(1, 1),
@@ -1850,7 +1870,8 @@ fn selected_circular_corner_chamfers_retain_the_incident_point_field() {
                 Real::one(),
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
         let weights = [Real::from(2), Real::one(), Real::one()];
         for source in [
             source,
@@ -1987,11 +2008,12 @@ fn source_domain_nonlinear_fillet_crosses_circular_chart_infinity() {
         // and tangent (4,-3). Its right offset of radius 12/25 is
         // (-7/5,-12/25), tangent to the circle at the expected point.
         let path = CurvePath2::try_new(vec![
-            Curve2::from(QuadraticBezier2::new(
+            Curve2::try_from(QuadraticBezier2::new(
                 p(-3, 3),
                 Point2::new(-q(153, 125), -q(423, 250)),
                 p(1, 0),
-            )),
+            ))
+            .unwrap(),
             spline,
         ])
         .unwrap();
@@ -2122,7 +2144,7 @@ fn source_domain_fillets_own_surviving_spline_tangents_and_reenter_chamfers() {
                         source.clone()
                     };
                     let path = CurvePath2::try_new(vec![
-                        Curve2::from(LineSeg2::try_new(p(-4, 0), p(0, 0)).unwrap()),
+                        Curve2::try_from(LineSeg2::try_new(p(-4, 0), p(0, 0)).unwrap()).unwrap(),
                         source,
                     ])
                     .unwrap();
@@ -2319,10 +2341,11 @@ fn assert_finite_line_circle_fillets(
 #[test]
 fn source_domain_fillets_preserve_unmarked_affine_bezier_contacts() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let arc = Curve2::from(
+        let arc = Curve2::try_from(
             CircularArc2::try_from_center(p(1, 0), Point2::new(q(3, 5), q(4, 5)), p(0, 0), true)
                 .unwrap(),
-        );
+        )
+        .unwrap();
         let end = decided(
             selected_parameters(&policy)[0]
                 .affine_image_unbounded(&q(1, 64), &q(63, 64), &policy)
@@ -2337,7 +2360,7 @@ fn source_domain_fillets_preserve_unmarked_affine_bezier_contacts() {
         // No line-construction witness: these ordinary Bezier controls
         // must describe the same exact path as the native line above.
         let path = CurvePath2::try_new(vec![
-            Curve2::from(QuadraticBezier2::new(p(-3, 0), p(-1, 0), p(1, 0))),
+            Curve2::try_from(QuadraticBezier2::new(p(-3, 0), p(-1, 0), p(1, 0))).unwrap(),
             arc,
         ])
         .unwrap();
@@ -2380,10 +2403,11 @@ fn source_domain_fillets_preserve_unmarked_affine_bezier_contacts() {
 #[test]
 fn source_domain_fillets_map_selected_line_contacts_into_spline_charts() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let arc = Curve2::from(
+        let arc = Curve2::try_from(
             CircularArc2::try_from_center(p(1, 0), Point2::new(q(3, 5), q(4, 5)), p(0, 0), true)
                 .unwrap(),
-        );
+        )
+        .unwrap();
         let end = decided(
             selected_parameters(&policy)[0]
                 .affine_image_unbounded(&q(1, 64), &q(63, 64), &policy)
@@ -2485,7 +2509,7 @@ fn source_domain_chamfers_cover_spline_knots_and_distinct_source_locations() {
                     source.clone()
                 };
                 let path = CurvePath2::try_new(vec![
-                    Curve2::from(LineSeg2::try_new(p(0, -3), p(0, 0)).unwrap()),
+                    Curve2::try_from(LineSeg2::try_new(p(0, -3), p(0, 0)).unwrap()).unwrap(),
                     source,
                 ])
                 .unwrap();
@@ -2543,7 +2567,7 @@ fn source_domain_chamfers_cover_spline_knots_and_distinct_source_locations() {
         .unwrap()
         .value;
         let path = CurvePath2::try_new(vec![
-            Curve2::from(LineSeg2::try_new(p(0, -2), p(0, 0)).unwrap()),
+            Curve2::try_from(LineSeg2::try_new(p(0, -2), p(0, 0)).unwrap()).unwrap(),
             source,
         ])
         .unwrap();
@@ -2846,7 +2870,7 @@ fn selected_circle_subdivision_preserves_frame_and_outer_tangency() {
 #[test]
 fn selected_chord_subdivision_reuses_incidence_and_traversal() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let line = Curve2::from(LineSeg2::try_new(p(0, 0), p(4, 0)).unwrap());
+        let line = Curve2::try_from(LineSeg2::try_new(p(0, 0), p(4, 0)).unwrap()).unwrap();
         let chord = decided(
             crate::BezierAlgebraicChord2::try_new_from_certified_distinct_endpoints(
                 line.start(),
@@ -2960,7 +2984,8 @@ fn selected_source_range_regions_close_through_boolean_offset_and_boolean() {
             family,
         )
         .unwrap();
-        let source = Curve2::from(QuadraticBezier2::new(p(0, 0), p(2, 4), p(4, 0)))
+        let source = Curve2::try_from(QuadraticBezier2::new(p(0, 0), p(2, 4), p(4, 0)))
+            .unwrap()
             .subcurve_with_policy(start, end, &policy)
             .unwrap()
             .value;
@@ -2991,10 +3016,11 @@ fn selected_source_range_regions_close_through_boolean_offset_and_boolean() {
         let cutter = CurvePath2::try_new(
             (0..4)
                 .map(|index| {
-                    Curve2::from(
+                    Curve2::try_from(
                         LineSeg2::try_new(corners[index].clone(), corners[(index + 1) % 4].clone())
                             .unwrap(),
                     )
+                    .unwrap()
                 })
                 .collect(),
         )

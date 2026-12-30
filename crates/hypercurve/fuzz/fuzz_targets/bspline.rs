@@ -55,7 +55,7 @@ fuzz_target!(|data: &[u8]| {
     if let Ok(spline) = support::under(&policy, || {
         PolynomialSplineCurve2::try_new(degree, controls.clone(), knots.clone())
     }) {
-        touch_native_fragments(Curve2::from(spline), &policy);
+        touch_native_fragments(Curve2::try_from(spline).unwrap(), &policy);
     }
     let weights = controls
         .iter()
@@ -89,7 +89,7 @@ fuzz_target!(|data: &[u8]| {
             continue;
         };
         let spline = spline;
-        touch_native_fragments(Curve2::from(spline.clone()), &policy);
+        touch_native_fragments(Curve2::try_from(spline.clone()).unwrap(), &policy);
         if let Ok(refined) = support::under(&policy, || spline.insert_knot(Real::one())) {
             let _ = support::under(&policy, || refined.remove_knot(Real::one()));
         }

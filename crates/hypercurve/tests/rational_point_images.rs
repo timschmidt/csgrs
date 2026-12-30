@@ -41,7 +41,7 @@ fn source_and_independent_circle_point() -> (CurvePoint2, CurvePoint2) {
         )
         .unwrap(),
     );
-    let parabola = Curve2::from(
+    let parabola = Curve2::try_from(
         RationalBezier2::try_new(
             vec![
                 Point2::from_values(0, 0),
@@ -51,9 +51,10 @@ fn source_and_independent_circle_point() -> (CurvePoint2, CurvePoint2) {
             vec![1.into(); 3],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     // Independent Bernstein data for (2t/(1+t²), (1-t²)/(1+t²)).
-    let circle = Curve2::from(
+    let circle = Curve2::try_from(
         RationalBezier2::try_new(
             vec![
                 Point2::from_values(0, 1),
@@ -63,7 +64,8 @@ fn source_and_independent_circle_point() -> (CurvePoint2, CurvePoint2) {
             vec![1.into(), 1.into(), 2.into()],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     (
         parabola.point_at(&parameter.clone().into()).unwrap(),
         circle.point_at(&parameter.into()).unwrap(),

@@ -496,7 +496,7 @@ fn planar_view(
             return Ok(None);
         }
         return Ok(Some(PlanarView {
-            curve: Curve2::from(LineSeg2::try_new(project(a)?, project(b)?)?),
+            curve: Curve2::try_from(LineSeg2::try_new(project(a)?, project(b)?)?)?,
             scale: Real::one(),
             offset: Real::zero(),
         }));

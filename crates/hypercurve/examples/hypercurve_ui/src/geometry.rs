@@ -386,40 +386,42 @@ impl CurvePrimitive {
         match *self {
             Self::Line { start, end } => {
                 LineSeg2::try_new(point_from_vertex(start), point_from_vertex(end))
-                    .map(Curve2::from)
+                    .and_then(Curve2::try_from)
                     .map_err(|error| error.to_string())
             }
             Self::CircularArc { start, end, bulge } => {
                 let bulge = real_checked(bulge, "circular arc bulge")?;
                 if bulge == Real::zero() {
                     return LineSeg2::try_new(point_from_vertex(start), point_from_vertex(end))
-                        .map(Curve2::from)
+                        .and_then(Curve2::try_from)
                         .map_err(|error| error.to_string());
                 }
                 CircularArc2::from_bulge(point_from_vertex(start), point_from_vertex(end), bulge)
-                    .map(Curve2::from)
+                    .and_then(Curve2::try_from)
                     .map_err(|error| error.to_string())
             }
             Self::QuadraticBezier {
                 start,
                 control,
                 end,
-            } => Ok(Curve2::from(QuadraticBezier2::new(
+            } => Curve2::try_from(QuadraticBezier2::new(
                 point_from_vertex(start),
                 point_from_vertex(control),
                 point_from_vertex(end),
-            ))),
+            ))
+            .map_err(|error| error.to_string()),
             Self::CubicBezier {
                 start,
                 control1,
                 control2,
                 end,
-            } => Ok(Curve2::from(CubicBezier2::new(
+            } => Curve2::try_from(CubicBezier2::new(
                 point_from_vertex(start),
                 point_from_vertex(control1),
                 point_from_vertex(control2),
                 point_from_vertex(end),
-            ))),
+            ))
+            .map_err(|error| error.to_string()),
             Self::RationalQuadratic {
                 start,
                 control,
@@ -431,7 +433,7 @@ impl CurvePrimitive {
                 [start, control, end],
                 [start_weight, control_weight, end_weight],
             )
-            .map(Curve2::from),
+            .and_then(|curve| Curve2::try_from(curve).map_err(|error| error.to_string())),
         }
     }
 

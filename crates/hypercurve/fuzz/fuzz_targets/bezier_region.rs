@@ -119,11 +119,12 @@ fuzz_target!(|data: &[u8]| {
             break;
         }
         let (start, end) = (point(chunk[0], chunk[1]), point(chunk[4], chunk[5]));
-        let curve = Curve2::from(QuadraticBezier2::new(
+        let curve = Curve2::try_from(QuadraticBezier2::new(
             start.clone(),
             point(chunk[2], chunk[3]),
             end.clone(),
-        ));
+        ))
+        .unwrap();
         let mut cuts = Vec::new();
         if !matches!(chunk[6] % 17, 0 | 16) {
             cuts.push(BezierParameter2::Exact(unit_from_byte(chunk[6])));
@@ -138,7 +139,8 @@ fuzz_target!(|data: &[u8]| {
             let Ok(closing) = LineSeg2::try_new(end.clone(), start.clone()) else {
                 continue;
             };
-            let Ok(path) = CurvePath2::try_new(vec![head, tail, closing.into()]) else {
+            let Ok(path) = CurvePath2::try_new(vec![head, tail, closing.try_into().unwrap()])
+            else {
                 continue;
             };
             if let Ok(region) = CurveRegion2::try_from_boundary_paths(

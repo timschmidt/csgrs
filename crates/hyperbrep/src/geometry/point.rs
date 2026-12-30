@@ -731,7 +731,9 @@ impl Curve3 {
         if let CurveGeometry3::Line(line) = &self.data.geometry {
             let controls = geometry_table([&line.start, &line.end].into_iter().map(point))?;
             let weights = geometry_table(std::iter::repeat_n(Real::one(), 2))?;
-            return Ok(RationalBezier2::try_new(controls, weights)?.into());
+            return Ok(Curve2::try_from(RationalBezier2::try_new(
+                controls, weights,
+            )?)?);
         }
         let net = super::rational_net(self).ok_or(GeometryError::UnsupportedSelectedEvaluation)?;
         net.image(geometry_table(net.controls.iter().map(point))?)
@@ -920,7 +922,8 @@ mod tests {
             Point2::from_values(2, 1),
             Point2::from_values(3, 0),
         )
-        .into();
+        .try_into()
+        .unwrap();
         let mut curve =
             Curve3::planar_image(source, Point3::origin(), Vector3::x(), Vector3::y()).unwrap();
         let weak = curve.observe_lifetime();

@@ -374,7 +374,8 @@ impl ArenaModelBuilder {
             };
             let profile_curve = match represented_profile.exact_data() {
                 Curve3ExactData::Line(_) => {
-                    Curve2::from(LineSeg2::try_new(start, end).map_err(GeometryError::from)?)
+                    Curve2::try_from(LineSeg2::try_new(start, end).map_err(GeometryError::from)?)
+                        .map_err(crate::GeometryError::from)?
                 }
                 Curve3ExactData::RationalBezier {
                     control_points,
@@ -466,7 +467,7 @@ impl ArenaModelBuilder {
                     )? {
                         return Ok(None);
                     }
-                    Curve2::from(arc)
+                    Curve2::try_from(arc).map_err(crate::GeometryError::from)?
                 }
                 _ => return Ok(None),
             };
@@ -494,7 +495,9 @@ impl ArenaModelBuilder {
             else {
                 return Ok(None);
             };
-            profile_curves.extend(planar_segments.into_iter().map(curve2_from_segment));
+            for segment in planar_segments {
+                profile_curves.push(Curve2::try_from(segment).map_err(GeometryError::from)?);
+            }
         }
 
         let mut ordered = reserved_geometry_buffer(profile_curves.len())?;

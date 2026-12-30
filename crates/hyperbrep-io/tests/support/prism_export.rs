@@ -94,7 +94,7 @@ fn annular_prism() -> BodySet {
             [((r, 0), (-r, 0)), ((-r, 0), (r, 0))]
                 .into_iter()
                 .map(|(a, b)| {
-                    Curve2::from(
+                    Curve2::try_from(
                         CircularArc2::try_from_center(
                             UV::new(a.0.into(), a.1.into()),
                             UV::new(b.0.into(), b.1.into()),
@@ -103,6 +103,7 @@ fn annular_prism() -> BodySet {
                         )
                         .unwrap(),
                     )
+                    .unwrap()
                 })
                 .collect(),
         )

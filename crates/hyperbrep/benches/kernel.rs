@@ -879,10 +879,11 @@ fn main() {
 
     let curve_point = |x, y| CurvePoint2::new(Real::from(x), Real::from(y));
     let line = |x0, y0, x1, y1| {
-        Curve2::from(
+        Curve2::try_from(
             LineSeg2::try_new(curve_point(x0, y0), curve_point(x1, y1))
                 .expect("benchmark planar line"),
         )
+        .unwrap()
     };
     let planar_outer = CurvePath2::try_new(vec![
         Curve2::try_nurbs(
@@ -1463,34 +1464,38 @@ fn main() {
         .next()
         .expect("one selected entity");
     let partial_outline = CurvePath2::try_new(vec![
-        Curve2::from(
+        Curve2::try_from(
             LineSeg2::try_new(
                 CurvePoint2::new(Real::one(), -Real::one()),
                 CurvePoint2::new(Real::from(3), -Real::one()),
             )
             .expect("benchmark partial plane edge"),
-        ),
-        Curve2::from(
+        )
+        .unwrap(),
+        Curve2::try_from(
             LineSeg2::try_new(
                 CurvePoint2::new(Real::from(3), -Real::one()),
                 CurvePoint2::new(Real::from(3), Real::from(3)),
             )
             .expect("benchmark partial plane edge"),
-        ),
-        Curve2::from(
+        )
+        .unwrap(),
+        Curve2::try_from(
             LineSeg2::try_new(
                 CurvePoint2::new(Real::from(3), Real::from(3)),
                 CurvePoint2::new(Real::one(), Real::from(3)),
             )
             .expect("benchmark partial plane edge"),
-        ),
-        Curve2::from(
+        )
+        .unwrap(),
+        Curve2::try_from(
             LineSeg2::try_new(
                 CurvePoint2::new(Real::one(), Real::from(3)),
                 CurvePoint2::new(Real::one(), -Real::one()),
             )
             .expect("benchmark partial plane edge"),
-        ),
+        )
+        .unwrap(),
     ])
     .expect("benchmark partial plane outline");
     let partial_plane_selection = builder::planar_face(
@@ -1934,26 +1939,30 @@ fn main() {
     let curve_start = CurvePoint2::new(Real::zero(), quarter.clone());
     let curve_end = CurvePoint2::new(Real::one(), three_quarters.clone());
     let curved_region = CurvePath2::try_new(vec![
-        Curve2::from(QuadraticBezier2::new(
+        Curve2::try_from(QuadraticBezier2::new(
             curve_start.clone(),
             CurvePoint2::new(half.clone(), Real::zero()),
             curve_end.clone(),
-        )),
-        Curve2::from(
+        ))
+        .unwrap(),
+        Curve2::try_from(
             LineSeg2::try_new(curve_end, CurvePoint2::new(Real::one(), Real::from(2)))
                 .expect("benchmark curved region right edge"),
-        ),
-        Curve2::from(
+        )
+        .unwrap(),
+        Curve2::try_from(
             LineSeg2::try_new(
                 CurvePoint2::new(Real::one(), Real::from(2)),
                 CurvePoint2::new(Real::zero(), Real::from(2)),
             )
             .expect("benchmark curved region upper edge"),
-        ),
-        Curve2::from(
+        )
+        .unwrap(),
+        Curve2::try_from(
             LineSeg2::try_new(CurvePoint2::new(Real::zero(), Real::from(2)), curve_start)
                 .expect("benchmark curved region left edge"),
-        ),
+        )
+        .unwrap(),
     ])
     .expect("benchmark curved region");
     let curved_plane_selection = builder::planar_face(
@@ -2087,8 +2096,11 @@ fn main() {
             .contains_point(&CurvePoint2::new(half.clone(), quarter.clone()))
             .expect("lower incidence")
     );
-    let circular_region = CurvePath2::try_new(vec![Curve2::from(upper), Curve2::from(lower)])
-        .expect("benchmark circular region");
+    let circular_region = CurvePath2::try_new(vec![
+        Curve2::try_from(upper).unwrap(),
+        Curve2::try_from(lower).unwrap(),
+    ])
+    .expect("benchmark circular region");
     let circular_plane_selection = builder::planar_face(
         &circular_region,
         &[],
@@ -2125,11 +2137,12 @@ fn main() {
     let mixed_start = CurvePoint2::new(quarter.clone(), half.clone());
     let mixed_end = CurvePoint2::new(three_quarters.clone(), half.clone());
     let mixed_region = CurvePath2::try_new(vec![
-        Curve2::from(QuadraticBezier2::new(
+        Curve2::try_from(QuadraticBezier2::new(
             mixed_start.clone(),
             CurvePoint2::new(half.clone(), three_quarters.clone()),
             mixed_end.clone(),
-        )),
+        ))
+        .unwrap(),
         Curve2::try_nurbs(
             3,
             vec![

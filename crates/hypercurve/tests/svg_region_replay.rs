@@ -145,7 +145,8 @@ fn filled_circle_metadata_preserves_exact_boundary_across_display_tolerances() {
     let circle = CurvePath2::try_new(vec![
         CircularArc2::try_from_center(endpoint.clone(), endpoint, center.clone(), false)
             .unwrap()
-            .into(),
+            .try_into()
+            .unwrap(),
     ])
     .unwrap();
     let source = geometry(&[circle]);
@@ -399,7 +400,9 @@ fn compound_fill_replay_applies_svg_transforms_to_exact_boundaries() {
 fn compound_fill_and_legacy_strokes_replay_without_consuming_approximation() {
     let filled = geometry(&[rectangle(0, 0, 2, 2)]);
     let path = CurvePath2::try_new(vec![
-        QuadraticBezier2::new(point(3, 0), point(4, 2), point(5, 0)).into(),
+        QuadraticBezier2::new(point(3, 0), point(4, 2), point(5, 0))
+            .try_into()
+            .unwrap(),
     ])
     .unwrap();
     let source = SvgGeometry2::new(filled.region().clone(), vec![], vec![path.clone()]);
@@ -497,8 +500,12 @@ fn qualified_empty_region() -> CurveRegion2 {
     let qualified = hypercurve::provisional(|| {
         let start = Point2::new(Real::e().sin(), Real::zero());
         let end = Point2::new(Real::e().sin() + zero, Real::zero());
-        let path = CurvePath2::try_new(vec![QuadraticBezier2::new(start, point(0, 1), end).into()])
-            .unwrap();
+        let path = CurvePath2::try_new(vec![
+            QuadraticBezier2::new(start, point(0, 1), end)
+                .try_into()
+                .unwrap(),
+        ])
+        .unwrap();
         CurveRegion2::try_from_boundary_paths(&[path], FillRule::EvenOdd).unwrap()
     });
     assert_eq!(
@@ -720,7 +727,9 @@ fn empty_region_export_keeps_inherited_topology_qualification_with_a_stroke() {
     let region = qualified_empty_region();
     assert!(region.is_empty());
     let stroke = CurvePath2::try_new(vec![
-        QuadraticBezier2::new(point(0, 0), point(1, 1), point(2, 0)).into(),
+        QuadraticBezier2::new(point(0, 0), point(1, 1), point(2, 0))
+            .try_into()
+            .unwrap(),
     ])
     .unwrap();
     for paths in [vec![stroke], vec![]] {
@@ -1071,12 +1080,14 @@ fn replayed_circular_joins_support_further_offsets_through_collapse() {
 #[test]
 fn replayed_chamfered_ellipse_keeps_its_retained_arc_range() {
     let circle = CurvePath2::try_new(vec![
-        Curve2::from(
+        Curve2::try_from(
             CircularArc2::try_from_center(point(1, 0), point(-1, 0), point(0, 0), false).unwrap(),
-        ),
-        Curve2::from(
+        )
+        .unwrap(),
+        Curve2::try_from(
             CircularArc2::try_from_center(point(-1, 0), point(1, 0), point(0, 0), false).unwrap(),
-        ),
+        )
+        .unwrap(),
     ])
     .unwrap();
     let ellipse = geometry(&[circle])

@@ -145,7 +145,7 @@ fn two_arc_skeleton_selects_the_terminal_side_of_each_circle() {
                         let Segment2::Arc(arc) = segment else {
                             unreachable!()
                         };
-                        Curve2::from(arc.clone())
+                        Curve2::try_from(arc.clone()).unwrap()
                     })
                     .collect(),
             )
@@ -472,7 +472,7 @@ fn smooth_circle_cover_is_independent_of_arc_subdivision() {
                         let Segment2::Arc(arc) = segment else {
                             unreachable!()
                         };
-                        Curve2::from(arc.clone())
+                        Curve2::try_from(arc.clone()).unwrap()
                     })
                     .collect(),
             )

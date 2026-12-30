@@ -62,7 +62,7 @@ fn family_edge(family: u8, start: Point2, end: Point2, outward: i16, weight: &Re
     let second = affine_control(&start, &end, 4, outward);
     let middle = affine_control(&start, &end, 3, outward);
     match family % 8 {
-        0 => Curve2::from(LineSeg2::try_new(start, end).unwrap()),
+        0 => Curve2::try_from(LineSeg2::try_new(start, end).unwrap()).unwrap(),
         1 => {
             let chord = (end.x() - start.x()).abs();
             let bulge = (integer(outward.abs()) / chord).unwrap();
@@ -77,11 +77,11 @@ fn family_edge(family: u8, start: Point2, end: Point2, outward: i16, weight: &Re
             } else {
                 bulge
             };
-            Curve2::from(CircularArc2::from_bulge(start, end, bulge).unwrap())
+            Curve2::try_from(CircularArc2::from_bulge(start, end, bulge).unwrap()).unwrap()
         }
-        2 => Curve2::from(QuadraticBezier2::new(start, middle, end)),
-        3 => Curve2::from(CubicBezier2::new(start, first, second, end)),
-        4 => Curve2::from(
+        2 => Curve2::try_from(QuadraticBezier2::new(start, middle, end)).unwrap(),
+        3 => Curve2::try_from(CubicBezier2::new(start, first, second, end)).unwrap(),
+        4 => Curve2::try_from(
             RationalQuadraticBezier2::try_new(
                 start,
                 middle,
@@ -91,14 +91,16 @@ fn family_edge(family: u8, start: Point2, end: Point2, outward: i16, weight: &Re
                 Real::one(),
             )
             .unwrap(),
-        ),
-        5 => Curve2::from(
+        )
+        .unwrap(),
+        5 => Curve2::try_from(
             RationalBezier2::try_new(
                 vec![start, first, second, end],
                 vec![Real::one(), weight.clone(), weight.clone(), Real::one()],
             )
             .unwrap(),
-        ),
+        )
+        .unwrap(),
         6 => Curve2::try_polynomial_bspline(
             3,
             vec![start, first, second, end],
@@ -158,7 +160,8 @@ fn seed_region(seed: &Seed) -> CurveRegion2 {
             -seed.curvature,
             &weight,
         ),
-        Curve2::from(LineSeg2::try_new(point(max_x, min_y), point(max_x, max_y)).unwrap()),
+        Curve2::try_from(LineSeg2::try_new(point(max_x, min_y), point(max_x, max_y)).unwrap())
+            .unwrap(),
         family_edge(
             seed.upper,
             point(max_x, max_y),
@@ -166,7 +169,8 @@ fn seed_region(seed: &Seed) -> CurveRegion2 {
             seed.curvature,
             &weight,
         ),
-        Curve2::from(LineSeg2::try_new(point(min_x, max_y), point(min_x, min_y)).unwrap()),
+        Curve2::try_from(LineSeg2::try_new(point(min_x, max_y), point(min_x, min_y)).unwrap())
+            .unwrap(),
     ])
     .unwrap();
     certified_region(|| {
@@ -1983,12 +1987,14 @@ fn chamfered_ellipse_offset_closing_returns_the_input() {
     use hypercurve::{Axis2, CurveFamily2};
 
     let circle = CurvePath2::try_new(vec![
-        Curve2::from(
+        Curve2::try_from(
             CircularArc2::try_from_center(point(1, 0), point(-1, 0), point(0, 0), false).unwrap(),
-        ),
-        Curve2::from(
+        )
+        .unwrap(),
+        Curve2::try_from(
             CircularArc2::try_from_center(point(-1, 0), point(1, 0), point(0, 0), false).unwrap(),
-        ),
+        )
+        .unwrap(),
     ])
     .unwrap();
     let disk = certified_region(|| {
@@ -2011,7 +2017,7 @@ fn chamfered_ellipse_offset_closing_returns_the_input() {
             .iter()
             .zip([(1, -10), (1, 10), (-10, 10), (-10, -10)])
             .map(|(&(x0, y0), (x1, y1))| {
-                Curve2::from(LineSeg2::try_new(point(x0, y0), point(x1, y1)).unwrap())
+                Curve2::try_from(LineSeg2::try_new(point(x0, y0), point(x1, y1)).unwrap()).unwrap()
             })
             .collect(),
     )

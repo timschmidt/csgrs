@@ -322,7 +322,7 @@ pub fn cap_curves() -> Vec<Curve2> {
             (lower_right, right),
         ]
         .into_iter()
-        .map(|(a, b)| Curve2::from(LineSeg2::try_new(a, b).unwrap())),
+        .map(|(a, b)| Curve2::try_from(LineSeg2::try_new(a, b).unwrap()).unwrap()),
     );
     curves
 }

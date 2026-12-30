@@ -77,13 +77,14 @@ fn exterior_selected_bezier_ranges_retain_their_chart_through_repeated_cuts() {
             })
             .unwrap(),
         );
-        let horizontal = Curve2::from(
+        let horizontal = Curve2::try_from(
             LineSeg2::try_new(
                 Point2::new(Real::from(-1), q(1, 2)),
                 Point2::new(Real::from(2), q(1, 2)),
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
         let intersections = certified(
             crate::support::under(&policy, || whole.intersect_curve(&horizontal)).unwrap(),
         );
@@ -332,8 +333,13 @@ fn bezier_range_construction_reuses_selected_fiber_parameters() {
     ));
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let path = CurvePath2::try_new(vec![
-            LineSeg2::try_new(p(-4, 0), p(0, 0)).unwrap().into(),
-            QuadraticBezier2::new(p(0, 0), p(0, 1), p(1, 2)).into(),
+            LineSeg2::try_new(p(-4, 0), p(0, 0))
+                .unwrap()
+                .try_into()
+                .unwrap(),
+            QuadraticBezier2::new(p(0, 0), p(0, 1), p(1, 2))
+                .try_into()
+                .unwrap(),
         ])
         .unwrap();
         let CurveCornerSolutions2::Unique(path) = certified(
@@ -349,7 +355,7 @@ fn bezier_range_construction_reuses_selected_fiber_parameters() {
         ) else {
             panic!("one selected chamfer")
         };
-        let crossing = Curve2::from(source.clone());
+        let crossing = Curve2::try_from(source.clone()).unwrap();
         let intersections = certified(
             crate::support::under(&policy, || path.curves()[1].intersect_curve(&crossing)).unwrap(),
         );

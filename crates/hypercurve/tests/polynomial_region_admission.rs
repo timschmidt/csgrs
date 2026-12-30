@@ -71,13 +71,14 @@ fn parabola_path() -> CurvePath2 {
     let range = CurveParameterRange2::try_new(Real::zero().into(), q(1, 4).into()).unwrap();
     CurvePath2::try_new(vec![
         set.curves()[0].restrict_source(range.clone()).unwrap(),
-        Curve2::from(
+        Curve2::try_from(
             LineSeg2::try_new(
                 Point2::new(q(1, 4), q(-1, 2)),
                 Point2::new(q(1, 4), q(1, 2)),
             )
             .unwrap(),
-        ),
+        )
+        .unwrap(),
         set.curves()[1]
             .restrict_source(range)
             .unwrap()
@@ -153,7 +154,10 @@ fn rectangle(x0: Real, x1: Real, y0: Real, y1: Real) -> CurveRegion2 {
     ];
     let curves = (0..4)
         .map(|i| {
-            Curve2::from(LineSeg2::try_new(points[i].clone(), points[(i + 1) % 4].clone()).unwrap())
+            Curve2::try_from(
+                LineSeg2::try_new(points[i].clone(), points[(i + 1) % 4].clone()).unwrap(),
+            )
+            .unwrap()
         })
         .collect();
     CurveRegion2::try_from_boundary_paths(
@@ -505,7 +509,8 @@ fn polynomial_region_boolean_reuses_generic_quintic_trim_and_replay() {
     ];
     let mut curves = vec![set.curves()[0].clone()];
     curves.extend((0..3).map(|i| {
-        Curve2::from(LineSeg2::try_new(points[i].clone(), points[i + 1].clone()).unwrap())
+        Curve2::try_from(LineSeg2::try_new(points[i].clone(), points[i + 1].clone()).unwrap())
+            .unwrap()
     }));
     let region = CurveRegion2::try_from_boundary_paths(
         &[CurvePath2::try_new(curves).unwrap()],
@@ -627,9 +632,10 @@ fn polynomial_region_boolean_reuses_generic_quintic_trim_and_replay() {
 #[test]
 fn polynomial_region_clips_open_authored_curves() {
     let region = parabola_region();
-    let line = Curve2::from(
+    let line = Curve2::try_from(
         LineSeg2::try_new(Point2::from_values(-1, 0), Point2::from_values(1, 0)).unwrap(),
-    );
+    )
+    .unwrap();
     let pieces = line.trim_inside_region(&region).unwrap();
     assert_eq!(pieces.len(), 1);
     assert!(
@@ -704,10 +710,12 @@ fn polynomial_region_mixed_circular_boolean_retains_original_supports() {
             false,
         )
         .unwrap()
-        .into(),
+        .try_into()
+        .unwrap(),
         hypercurve::CircularArc2::try_from_center(left, right, center, false)
             .unwrap()
-            .into(),
+            .try_into()
+            .unwrap(),
     ])
     .unwrap();
     let disk = CurveRegion2::try_from_boundary_paths(&[circle], FillRule::NonZero).unwrap();
@@ -1101,7 +1109,8 @@ fn right_cap(lower: Curve2, upper: Curve2) -> CurvePath2 {
         lower,
         LineSeg2::try_new(Point2::from_values(1, -1), Point2::from_values(1, 1))
             .unwrap()
-            .into(),
+            .try_into()
+            .unwrap(),
         upper.reversed().unwrap(),
     ])
     .unwrap()
@@ -1200,7 +1209,8 @@ fn polynomial_region_node_keeps_two_material_lobes_at_shared_vertex() {
         left[1].reversed().unwrap(),
         LineSeg2::try_new(Point2::from_values(-1, 1), Point2::from_values(-1, -1))
             .unwrap()
-            .into(),
+            .try_into()
+            .unwrap(),
     ])
     .unwrap();
     let right = right_cap(right[0].clone(), right[1].clone());
@@ -1262,13 +1272,14 @@ fn elliptic_chamfer_admission_source() -> CurveRegion2 {
     let range = CurveParameterRange2::try_new(Real::from(-1).into(), Real::zero().into()).unwrap();
     let path = CurvePath2::try_new(vec![
         set.curves()[0].restrict_source(range.clone()).unwrap(),
-        Curve2::from(
+        Curve2::try_from(
             LineSeg2::try_new(
                 Point2::new(0.into(), (-1).into()),
                 Point2::new(0.into(), 1.into()),
             )
             .unwrap(),
-        ),
+        )
+        .unwrap(),
         set.curves()[1]
             .restrict_source(range)
             .unwrap()

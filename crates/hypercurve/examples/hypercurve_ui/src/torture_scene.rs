@@ -484,7 +484,7 @@ fn fuzzed_region(
         display_curves.push(CurvePrimitive::Line { start, end });
         exact_curves.push(
             LineSeg2::try_new(exact_point(start)?, exact_point(end)?)
-                .map(Curve2::from)
+                .and_then(Curve2::try_from)
                 .map_err(|error| error.to_string())?,
         );
     }

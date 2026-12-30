@@ -31,11 +31,12 @@ pub(super) fn selected() -> CurveParameter2 {
 
 /// Restrict the parabola (t,t²) from 1/4 through the selected cubic parameter.
 fn retained() -> SurfaceIntersectionPcurve {
-    let curve = Curve2::from(QuadraticBezier2::new(
+    let curve = Curve2::try_from(QuadraticBezier2::new(
         CurvePoint2::from_values(0, 0),
         CurvePoint2::new(q(1, 2), 0.into()),
         CurvePoint2::from_values(1, 1),
     ))
+    .unwrap()
     .restrict_source(CurveParameterRange2::try_new(q(1, 4).into(), selected()).unwrap())
     .unwrap();
     SurfaceIntersectionPcurve::retained_curve(curve).unwrap()
@@ -50,11 +51,12 @@ fn selected_retained_pcurve_materializes() {
 /// Replay the represented restriction in original, reversed and trimmed-then-reversed charts.
 #[test]
 fn represented_retained_pcurves_keep_directed_parameter_correspondence() {
-    let curve = Curve2::from(QuadraticBezier2::new(
+    let curve = Curve2::try_from(QuadraticBezier2::new(
         CurvePoint2::from_values(0, 0),
         CurvePoint2::new(q(1, 2), 0.into()),
         CurvePoint2::from_values(1, 1),
     ))
+    .unwrap()
     .restrict_source(CurveParameterRange2::try_new(q(1, 4).into(), q(3, 4).into()).unwrap())
     .unwrap();
     let original = SurfaceIntersectionPcurve::retained_curve(curve).unwrap();
@@ -516,13 +518,14 @@ fn face_classification_consumes_retained_pcurve_images() {
             .map(|i| {
                 let (x, y) = vertices[i];
                 let (a, b) = vertices[(i + 1) % 4];
-                Curve2::from(
+                Curve2::try_from(
                     LineSeg2::try_new(
                         CurvePoint2::from_values(x, y),
                         CurvePoint2::from_values(a, b),
                     )
                     .unwrap(),
                 )
+                .unwrap()
             })
             .collect(),
     )
@@ -670,7 +673,8 @@ fn directed_parameter_round_trip() {
                         CurvePoint2::new(q(1, 2), 0.into()),
                         CurvePoint2::from_values(1, 1),
                     )
-                    .into(),
+                    .try_into()
+                    .unwrap(),
                 );
                 let (first, second) = pcurve.split_at(&input).unwrap();
                 let reversed = first.reversed().unwrap();

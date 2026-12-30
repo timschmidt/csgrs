@@ -26,7 +26,7 @@ fn p(x: i32, y: i32) -> Point2 {
 
 /// Build a directed path segment from two distinct integer-coordinate endpoints.
 fn line(start_x: i32, start_y: i32, end_x: i32, end_y: i32) -> Curve2 {
-    Curve2::from(LineSeg2::try_new(p(start_x, start_y), p(end_x, end_y)).unwrap())
+    Curve2::try_from(LineSeg2::try_new(p(start_x, start_y), p(end_x, end_y)).unwrap()).unwrap()
 }
 
 /// Classify a represented point in a completed stroke using the public region query.
@@ -152,7 +152,7 @@ fn round_turns_on_a_retraced_bezier_extend_beyond_its_butt_caps() {
         vec![Real::one(); 5],
     )
     .unwrap();
-    let path = CurvePath2::try_new(vec![source.into()]).unwrap();
+    let path = CurvePath2::try_new(vec![source.try_into().unwrap()]).unwrap();
     let stroke = crate::support::under(&PredicatePolicy::STRICT, || {
         CurveRegion2::stroke_path(&path, s(2), &OffsetCornerStyle2::Round, OffsetCap::Butt)
     })
@@ -274,9 +274,9 @@ fn closed_path_stroke_is_cyclic_and_does_not_apply_caps() {
 /// At half-width equal to the source radius the inner semicircle collapses. Check the surviving stroke under strict policy.
 #[test]
 fn exact_path_stroke_handles_an_arc_parallel_radius_collapse() {
-    let path = CurvePath2::try_new(vec![Curve2::from(
-        CircularArc2::from_bulge(p(0, 0), p(2, 0), s(1)).unwrap(),
-    )])
+    let path = CurvePath2::try_new(vec![
+        Curve2::try_from(CircularArc2::from_bulge(p(0, 0), p(2, 0), s(1)).unwrap()).unwrap(),
+    ])
     .unwrap();
     let stroke = crate::support::under(&PredicatePolicy::STRICT, || {
         CurveRegion2::stroke_path(&path, s(1), &OffsetCornerStyle2::Round, OffsetCap::Round)
@@ -296,9 +296,9 @@ fn exact_path_stroke_handles_an_arc_parallel_radius_collapse() {
 /// Probe the circular endpoint in its oriented tangent frame to distinguish butt, round and square caps.
 #[test]
 fn curved_endpoint_caps_use_the_exact_one_sided_tangent() {
-    let path = CurvePath2::try_new(vec![Curve2::from(
-        CircularArc2::from_bulge(p(0, 0), p(2, 0), s(-1)).unwrap(),
-    )])
+    let path = CurvePath2::try_new(vec![
+        Curve2::try_from(CircularArc2::from_bulge(p(0, 0), p(2, 0), s(-1)).unwrap()).unwrap(),
+    ])
     .unwrap();
     let stroke =
         |cap| CurveRegion2::stroke_path(&path, q(1, 2), &OffsetCornerStyle2::Round, cap).unwrap();
@@ -326,11 +326,9 @@ fn curved_endpoint_caps_use_the_exact_one_sided_tangent() {
 /// Check the square extension at either end of a straight quadratic whose first derivative vanishes there.
 #[test]
 fn square_cap_uses_the_first_nonzero_endpoint_derivative() {
-    let start_singular = CurvePath2::try_new(vec![Curve2::from(QuadraticBezier2::new(
-        p(0, 0),
-        p(0, 0),
-        p(4, 0),
-    ))])
+    let start_singular = CurvePath2::try_new(vec![
+        Curve2::try_from(QuadraticBezier2::new(p(0, 0), p(0, 0), p(4, 0))).unwrap(),
+    ])
     .unwrap();
     let start_stroke = CurveRegion2::stroke_path(
         &start_singular,
@@ -344,11 +342,9 @@ fn square_cap_uses_the_first_nonzero_endpoint_derivative() {
         RegionPointLocation::Inside
     );
 
-    let end_singular = CurvePath2::try_new(vec![Curve2::from(QuadraticBezier2::new(
-        p(0, 0),
-        p(4, 0),
-        p(4, 0),
-    ))])
+    let end_singular = CurvePath2::try_new(vec![
+        Curve2::try_from(QuadraticBezier2::new(p(0, 0), p(4, 0), p(4, 0))).unwrap(),
+    ])
     .unwrap();
     let end_stroke = CurveRegion2::stroke_path(
         &end_singular,
@@ -380,7 +376,7 @@ fn nonlinear_source_cusp_endpoint_uses_its_exact_one_sided_frame() {
         CubicBezier2::new(p(1, 1), Point2::new(third, Real::zero()), p(0, 0), p(0, 0)),
     ];
     for curve in curves {
-        let path = CurvePath2::try_new(vec![Curve2::from(curve)]).unwrap();
+        let path = CurvePath2::try_new(vec![Curve2::try_from(curve).unwrap()]).unwrap();
         for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::reset();
@@ -425,12 +421,9 @@ fn nonlinear_source_cusp_endpoint_uses_its_exact_one_sided_frame() {
 /// Compare strict and approximate-policy stroke values and inspect the boundary for a retained analytic parallel.
 #[test]
 fn nonlinear_path_stroke_retains_exact_parallels_under_both_policies() {
-    let path = CurvePath2::try_new(vec![Curve2::from(CubicBezier2::new(
-        p(0, 0),
-        p(1, 2),
-        p(3, 2),
-        p(4, 0),
-    ))])
+    let path = CurvePath2::try_new(vec![
+        Curve2::try_from(CubicBezier2::new(p(0, 0), p(1, 2), p(3, 2), p(4, 0))).unwrap(),
+    ])
     .unwrap();
     let run = |policy| {
         crate::support::under(policy, || {
@@ -468,12 +461,15 @@ fn exact_path_stroke_splits_an_interior_source_cusp() {
     // one-sided tangents.  A stroke must partition at that source singularity
     // and regularize the two branch bands instead of rejecting the whole
     // authored cubic.
-    let path = CurvePath2::try_new(vec![Curve2::from(CubicBezier2::new(
-        p(1, -1),
-        Point2::new(q(-1, 3), s(1)),
-        Point2::new(q(-1, 3), s(-1)),
-        p(1, 1),
-    ))])
+    let path = CurvePath2::try_new(vec![
+        Curve2::try_from(CubicBezier2::new(
+            p(1, -1),
+            Point2::new(q(-1, 3), s(1)),
+            Point2::new(q(-1, 3), s(-1)),
+            p(1, 1),
+        ))
+        .unwrap(),
+    ])
     .unwrap();
 
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -533,7 +529,7 @@ fn exact_path_stroke_preserves_an_even_multiplicity_stationary_source() {
         vec![Real::one(); 5],
     )
     .unwrap();
-    let path = CurvePath2::try_new(vec![Curve2::from(curve)]).unwrap();
+    let path = CurvePath2::try_new(vec![Curve2::try_from(curve).unwrap()]).unwrap();
 
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         #[cfg(feature = "dispatch-trace")]
@@ -590,7 +586,7 @@ fn exact_path_stroke_splits_a_nonuniform_rational_source_cusp() {
         vec![s(8), s(4), s(2), s(1)],
     )
     .unwrap();
-    let path = CurvePath2::try_new(vec![Curve2::from(curve)]).unwrap();
+    let path = CurvePath2::try_new(vec![Curve2::try_from(curve).unwrap()]).unwrap();
 
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         #[cfg(feature = "dispatch-trace")]
@@ -665,14 +661,16 @@ fn rational_nurbs_path_stroke_retains_exact_parallels_under_both_policies() {
 fn path_stroke_obeys_the_approximate_512_connectivity_terminal() {
     let (left_form, right_form) = support::terminally_equal_pair(Real::pi() + Real::e());
     let curves = vec![
-        Curve2::from(LineSeg2::try_new(p(0, 0), Point2::new(left_form, Real::zero())).unwrap()),
-        Curve2::from(
+        Curve2::try_from(LineSeg2::try_new(p(0, 0), Point2::new(left_form, Real::zero())).unwrap())
+            .unwrap(),
+        Curve2::try_from(
             LineSeg2::try_new(
                 Point2::new(right_form, Real::zero()),
                 Point2::new(s(8), s(0)),
             )
             .unwrap(),
-        ),
+        )
+        .unwrap(),
     ];
     assert!(matches!(
         crate::support::under(&PredicatePolicy::STRICT, || CurvePath2::try_new(
@@ -724,20 +722,22 @@ fn path_stroke_obeys_the_approximate_512_connectivity_terminal() {
 fn path_stroke_obeys_the_approximate_512_closure_terminal() {
     let (left_form, right_form) = support::terminally_equal_pair(Real::pi() + Real::e());
     let path = CurvePath2::try_new(vec![
-        Curve2::from(
+        Curve2::try_from(
             LineSeg2::try_new(
                 Point2::new(left_form, Real::zero()),
                 Point2::new(s(8), s(0)),
             )
             .unwrap(),
-        ),
-        Curve2::from(
+        )
+        .unwrap(),
+        Curve2::try_from(
             LineSeg2::try_new(
                 Point2::new(s(8), s(0)),
                 Point2::new(right_form, Real::zero()),
             )
             .unwrap(),
-        ),
+        )
+        .unwrap(),
     ])
     .unwrap();
     assert!(matches!(

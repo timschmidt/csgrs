@@ -46,7 +46,8 @@ fn curves(equation: &BivariatePolynomial) -> PolynomialCurveSet2 {
 fn line(x0: Real, y0: Real, x1: Real, y1: Real) -> Curve2 {
     LineSeg2::try_new(Point2::new(x0, y0), Point2::new(x1, y1))
         .unwrap()
-        .into()
+        .try_into()
+        .unwrap()
 }
 /// Require the retained branch, full defining equation and unique factor record to agree on the expected multiplicity.
 fn has_source(curve: &Curve2, original: &BivariatePolynomial, exponent: usize) {
@@ -360,7 +361,8 @@ fn repeated_circle_consumes_an_authored_rational_overlap() {
         2.into(),
     )
     .unwrap()
-    .into();
+    .try_into()
+    .unwrap();
     let lower = &set.curves()[0];
     for (first, second) in [(lower, &rational), (&rational, lower)] {
         let result = first.intersect_curve(second).unwrap();

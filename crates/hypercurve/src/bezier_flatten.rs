@@ -807,7 +807,7 @@ mod tests {
 
         let options = BezierFlatteningOptions::try_new(Real::one(), 8).unwrap();
         for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-            let curve = Curve2::from(homogeneous_parabola());
+            let curve = Curve2::try_from(homogeneous_parabola()).unwrap();
             curve.native_bezier_fragments().unwrap();
             let query = || curve.segment_certified(&options);
             let stopped = |reason| {

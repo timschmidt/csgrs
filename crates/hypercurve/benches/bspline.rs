@@ -28,8 +28,12 @@ fn q(numerator: i32, denominator: i32) -> Real {
 
 /// Materialize native fragments on a unified carrier and require the expected
 /// number of nonempty parameter intervals before reporting the count.
-fn fragment_count(curve: impl Into<Curve2>, policy: &PredicatePolicy, expected: usize) -> usize {
-    let curve = curve.into();
+fn fragment_count(
+    curve: impl TryInto<Curve2, Error = hypercurve::CurveError>,
+    policy: &PredicatePolicy,
+    expected: usize,
+) -> usize {
+    let curve = curve.try_into().unwrap();
     let count = crate::support::under(policy, || curve.native_bezier_fragments())
         .expect("benchmark spline decomposition remains exact")
         .into_certified()
@@ -208,7 +212,7 @@ fn main() {
         elapsed / iterations
     );
 
-    let promoted_polynomial = Curve2::from(cached_polynomial);
+    let promoted_polynomial = Curve2::try_from(cached_polynomial).unwrap();
     assert_eq!(
         promoted_polynomial.native_bezier_fragments().unwrap().len(),
         2

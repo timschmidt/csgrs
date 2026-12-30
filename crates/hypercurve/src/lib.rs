@@ -43,8 +43,8 @@
 //! ```
 //! use hypercurve::{Curve2, LineSeg2, Point2, PredicatePolicy, evaluate_under};
 //!
-//! let a = Curve2::from(LineSeg2::try_new(Point2::from_values(0, 0), Point2::from_values(2, 2))?);
-//! let b = Curve2::from(LineSeg2::try_new(Point2::from_values(0, 2), Point2::from_values(2, 0))?);
+//! let a = Curve2::try_from(LineSeg2::try_new(Point2::from_values(0, 0), Point2::from_values(2, 2))?)?;
+//! let b = Curve2::try_from(LineSeg2::try_new(Point2::from_values(0, 2), Point2::from_values(2, 0))?)?;
 //! let attempt = evaluate_under(PredicatePolicy::APPROXIMATE_512, || a.intersect_curve(&b));
 //! let report = attempt.certified().expect("integer diagonals need no terminal decision")?;
 //! assert!(report.is_complete());

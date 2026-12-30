@@ -200,9 +200,10 @@ fn chart_square(lo: i32, hi: i32) -> hypercurve::CurvePath2 {
     CurvePath2::try_new(
         (0..4)
             .map(|i| {
-                Curve2::from(
+                Curve2::try_from(
                     LineSeg2::try_new(square[i].clone(), square[(i + 1) % 4].clone()).unwrap(),
                 )
+                .unwrap()
             })
             .collect(),
     )
@@ -218,14 +219,19 @@ fn sector_boundary([a, b, c, d]: [hypercurve::Point2; 4]) -> hypercurve::CurvePa
     use hypercurve::{CircularArc2, CurvePath2, LineSeg2, Point2};
     let origin = Point2::from_values(0, 0);
     CurvePath2::try_new(vec![
-        LineSeg2::try_new(a.clone(), b.clone()).unwrap().into(),
+        LineSeg2::try_new(a.clone(), b.clone())
+            .unwrap()
+            .try_into()
+            .unwrap(),
         CircularArc2::try_from_center(b, c.clone(), origin.clone(), false)
             .unwrap()
-            .into(),
-        LineSeg2::try_new(c, d.clone()).unwrap().into(),
+            .try_into()
+            .unwrap(),
+        LineSeg2::try_new(c, d.clone()).unwrap().try_into().unwrap(),
         CircularArc2::try_from_center(d, a, origin, true)
             .unwrap()
-            .into(),
+            .try_into()
+            .unwrap(),
     ])
     .unwrap()
 }
@@ -435,9 +441,10 @@ fn check_generator_visits(profile: Curve3, visits: [(Real, i32); 2]) {
     let path = CurvePath2::try_new(
         (0..4)
             .map(|i| {
-                Curve2::from(
+                Curve2::try_from(
                     LineSeg2::try_new(corners[i].clone(), corners[(i + 1) % 4].clone()).unwrap(),
                 )
+                .unwrap()
             })
             .collect(),
     )
@@ -565,12 +572,13 @@ fn generator_anchor_keeps_selected_cutter_endpoint() {
         vec![Real::one(); 4],
     )
     .unwrap();
-    let mut curves = vec![Curve2::from(edge)];
+    let mut curves = vec![Curve2::try_from(edge).unwrap()];
     for [(a, b), (c, d)] in [[(1, 3), (1, 5)], [(1, 5), (-1, 5)], [(-1, 5), (-1, 0)]] {
         curves.push(
             LineSeg2::try_new(Point2::from_values(a, b), Point2::from_values(c, d))
                 .unwrap()
-                .into(),
+                .try_into()
+                .unwrap(),
         );
     }
     let path = CurvePath2::try_new(curves).unwrap();

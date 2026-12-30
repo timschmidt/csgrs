@@ -33,7 +33,7 @@ fn ph_cubic() -> CubicBezier2 {
 
 /// Join two distinct exact endpoints with a directed segment.
 fn line(start: &Point2, end: &Point2) -> Curve2 {
-    Curve2::from(LineSeg2::try_new(start.clone(), end.clone()).unwrap())
+    Curve2::try_from(LineSeg2::try_new(start.clone(), end.clone()).unwrap()).unwrap()
 }
 
 /// Assemble the supplied boundary paths using nonzero winding.
@@ -49,7 +49,7 @@ fn region(paths: &[CurvePath2]) -> CurveRegion2 {
 fn ph_region() -> CurveRegion2 {
     let end = Point2::new(fraction(2, 3), Real::one());
     region(&[CurvePath2::try_new(vec![
-        Curve2::from(ph_cubic()),
+        Curve2::try_from(ph_cubic()).unwrap(),
         line(&end, &Point2::new(Real::zero(), Real::zero())),
     ])
     .unwrap()])
@@ -119,13 +119,14 @@ fn ph_dilation_matches_its_rational_offset_boundary() {
     let chord_start = Point2::new(fraction(2, 3) + &nx, Real::one() + &ny);
     let chord_end = Point2::new(nx, ny);
     let arc = |start: &Point2, end: &Point2, center: &Point2| {
-        Curve2::from(
+        Curve2::try_from(
             CircularArc2::try_from_center(start.clone(), end.clone(), center.clone(), false)
                 .unwrap(),
         )
+        .unwrap()
     };
     let expected = region(&[CurvePath2::try_new(vec![
-        Curve2::from(rational),
+        Curve2::try_from(rational).unwrap(),
         arc(&cubic_end, &chord_start, &corner),
         line(&chord_start, &chord_end),
         arc(&chord_end, &cubic_start, &origin),

@@ -1866,13 +1866,14 @@ fn curve_trim_retains_selected_field_algebraic_chord_boundaries() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let region = selected_field_algebraic_chord_rectangle(&policy);
         let half = (Real::one() / Real::from(2_i8)).expect("nonzero denominator");
-        let source = Curve2::from(
+        let source = Curve2::try_from(
             LineSeg2::try_new(
                 Point2::new(Real::from(-1_i8), half.clone()),
                 Point2::new(Real::one(), half.clone()),
             )
             .expect("valid horizontal cutter"),
-        );
+        )
+        .unwrap();
 
         let trimmed = source
             .trim_inside_region_with_parameters_with_policy(&region, &policy)
@@ -1935,9 +1936,10 @@ fn curve_trim_retains_selected_field_algebraic_chord_overlaps() {
             } else {
                 (pt!(-1, 0), pt!(1, 0))
             };
-            let source = Curve2::from(
+            let source = Curve2::try_from(
                 LineSeg2::try_new(start, end).expect("valid horizontal overlap source"),
-            );
+            )
+            .unwrap();
 
             let trimmed = source
                 .trim_inside_region_with_parameters_with_policy(&region, &policy)
@@ -5722,7 +5724,7 @@ fn finite_self_crossing_regions_retain_boundary_ownership_on_reentry() {
                 for reversed in [false, true] {
                     let mut curves = vec![
                         source.clone(),
-                        Curve2::from(LineSeg2::try_new(p(3, 6), p(3, -6)).unwrap()),
+                        Curve2::try_from(LineSeg2::try_new(p(3, 6), p(3, -6)).unwrap()).unwrap(),
                     ];
                     if reversed {
                         curves = curves
@@ -6040,7 +6042,7 @@ fn curved_face_windings_preserve_crossings_tangencies_overlaps_and_nested_holes(
                             [(0, -1), (1, -1), (1, 0)],
                         ]
                         .map(|[start, control, end]| {
-                            Curve2::from(
+                            Curve2::try_from(
                                 crate::RationalQuadraticBezier2::try_new(
                                     point(start.0, start.1),
                                     point(control.0, control.1),
@@ -6051,6 +6053,7 @@ fn curved_face_windings_preserve_crossings_tangencies_overlaps_and_nested_holes(
                                 )
                                 .unwrap(),
                             )
+                            .unwrap()
                         })
                         .to_vec();
                         if reversed {
@@ -6938,8 +6941,10 @@ fn affine_region_classifies_a_general_algebraic_cusp_point_in_its_source_field()
             let right = pt!(10, -10);
             CurveRegion2::try_from_boundary_paths_with_loop_semantics_with_policy(
                 &[CurvePath2::try_new(vec![
-                    Curve2::from(LineSeg2::try_new(left.clone(), right.clone()).unwrap()),
-                    Curve2::from(QuadraticBezier2::new(right, pt!(0, control_y), left)),
+                    Curve2::try_from(LineSeg2::try_new(left.clone(), right.clone()).unwrap())
+                        .unwrap(),
+                    Curve2::try_from(QuadraticBezier2::new(right, pt!(0, control_y), left))
+                        .unwrap(),
                 ])
                 .unwrap()],
                 &[CurveRegionLoopRole::Material],
@@ -6989,9 +6994,9 @@ fn affine_region_classifies_a_general_algebraic_cusp_point_in_its_source_field()
         let parabola_region =
             CurveRegion2::try_from_boundary_paths_with_loop_semantics_with_policy(
                 &[CurvePath2::try_new(vec![
-                    Curve2::from(parabola),
-                    Curve2::from(LineSeg2::try_new(pt!(1, 1), pt!(0, 1)).unwrap()),
-                    Curve2::from(LineSeg2::try_new(pt!(0, 1), pt!(0, 0)).unwrap()),
+                    Curve2::try_from(parabola).unwrap(),
+                    Curve2::try_from(LineSeg2::try_new(pt!(1, 1), pt!(0, 1)).unwrap()).unwrap(),
+                    Curve2::try_from(LineSeg2::try_new(pt!(0, 1), pt!(0, 0)).unwrap()).unwrap(),
                 ])
                 .unwrap()],
                 &[CurveRegionLoopRole::Material],
@@ -7024,16 +7029,19 @@ fn affine_region_classifies_a_general_algebraic_cusp_point_in_its_source_field()
         let dyadic_crossing_region =
             CurveRegion2::try_from_boundary_paths_with_loop_semantics_with_policy(
                 &[CurvePath2::try_new(vec![
-                    Curve2::from(
+                    Curve2::try_from(
                         LineSeg2::try_new(lower_left.clone(), lower_right.clone()).unwrap(),
-                    ),
-                    Curve2::from(QuadraticBezier2::new(
+                    )
+                    .unwrap(),
+                    Curve2::try_from(QuadraticBezier2::new(
                         lower_right,
                         pt!(0, 0),
                         upper_right.clone(),
-                    )),
-                    Curve2::from(LineSeg2::try_new(upper_right, upper_left.clone()).unwrap()),
-                    Curve2::from(LineSeg2::try_new(upper_left, lower_left).unwrap()),
+                    ))
+                    .unwrap(),
+                    Curve2::try_from(LineSeg2::try_new(upper_right, upper_left.clone()).unwrap())
+                        .unwrap(),
+                    Curve2::try_from(LineSeg2::try_new(upper_left, lower_left).unwrap()).unwrap(),
                 ])
                 .unwrap()],
                 &[CurveRegionLoopRole::Material],
@@ -7055,16 +7063,22 @@ fn affine_region_classifies_a_general_algebraic_cusp_point_in_its_source_field()
         let tangent_lower_right = Point2::new(Real::from(3_i8), ninth.clone());
         let tangent_region = CurveRegion2::try_from_boundary_paths_with_loop_semantics_with_policy(
             &[CurvePath2::try_new(vec![
-                Curve2::from(QuadraticBezier2::new(
+                Curve2::try_from(QuadraticBezier2::new(
                     tangent_start.clone(),
                     Point2::new(Real::zero(), -(&ninth * Real::from(2_i8))),
                     tangent_end.clone(),
-                )),
-                Curve2::from(LineSeg2::try_new(tangent_end, tangent_upper_right.clone()).unwrap()),
-                Curve2::from(
+                ))
+                .unwrap(),
+                Curve2::try_from(
+                    LineSeg2::try_new(tangent_end, tangent_upper_right.clone()).unwrap(),
+                )
+                .unwrap(),
+                Curve2::try_from(
                     LineSeg2::try_new(tangent_upper_right, tangent_lower_right.clone()).unwrap(),
-                ),
-                Curve2::from(LineSeg2::try_new(tangent_lower_right, tangent_start).unwrap()),
+                )
+                .unwrap(),
+                Curve2::try_from(LineSeg2::try_new(tangent_lower_right, tangent_start).unwrap())
+                    .unwrap(),
             ])
             .unwrap()],
             &[CurveRegionLoopRole::Material],
@@ -7846,13 +7860,14 @@ pub(super) fn square_region(min_x: i8, min_y: i8, max_x: i8, max_y: i8) -> Curve
     ];
     let curves = (0..points.len())
         .map(|index| {
-            Curve2::from(
+            Curve2::try_from(
                 LineSeg2::try_new(
                     points[index].clone(),
                     points[(index + 1) % points.len()].clone(),
                 )
                 .unwrap(),
             )
+            .unwrap()
         })
         .collect();
     CurveRegion2::try_from_boundary_paths_with_policy(
@@ -10744,7 +10759,7 @@ fn retained_parallel_tangent_refusal_and_retry() {
                 BezierParameterRange2::from_exact(Real::zero(), Real::one()),
             )
             .unwrap();
-            let b = crate::Curve2::from(rational.clone());
+            let b = crate::Curve2::try_from(rational.clone()).unwrap();
             let intersect = || parallel.intersections(&rational, &policy);
             let curve = BezierSubcurve2::RationalQuadratic(span);
             let discover = || {
@@ -10853,18 +10868,25 @@ fn orientation_preserves_witness_refusals() {
             // Then come two more promotions, the derivative power rows
             // and the left and right side-ray workspaces.
             (
-                Curve2::from(QuadraticBezier2::new(pt!(0, 0), pt!(2, 3), pt!(4, 0))),
+                Curve2::try_from(QuadraticBezier2::new(pt!(0, 0), pt!(2, 3), pt!(4, 0))).unwrap(),
                 3,
                 0..20,
             ),
             // The unary pair table needs four slots before replay
             // reaches the winding proof for the retained power basis.
-            (crate::test_support::weighted_cubic().into(), 4, 1..2),
+            (
+                crate::test_support::weighted_cubic().try_into().unwrap(),
+                4,
+                1..2,
+            ),
         ] {
             let family = curve.family();
             let path = CurvePath2::try_new(vec![
                 curve,
-                LineSeg2::try_new(pt!(4, 0), pt!(0, 0)).unwrap().into(),
+                LineSeg2::try_new(pt!(4, 0), pt!(0, 0))
+                    .unwrap()
+                    .try_into()
+                    .unwrap(),
             ])
             .unwrap();
             let query = || {

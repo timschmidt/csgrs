@@ -157,13 +157,18 @@ impl Curve2 {
     /// support. A chart with no supported scalar conversion returns a typed
     /// blocker. The view retains the original source and endpoint selections.
     pub fn scalar_chart(&self) -> ExactCurveResult<CurveScalarChart2<'_>> {
+        let invalid =
+            |cause| ExactCurveError::invalid(CurveOperation2::NativeTopology, self.family(), cause);
         let authored = match self.retained_fragment() {
             Some(BezierSplitFragment2::RetainedBezier { source_curve, .. }) => {
-                Some(Curve2::from(source_curve.clone()))
+                Some(Curve2::try_from(source_curve.clone()).map_err(invalid)?)
             }
-            Some(BezierSplitFragment2::SelectedFiber(fragment)) => {
-                fragment.rational_curve().cloned().map(Curve2::from)
-            }
+            Some(BezierSplitFragment2::SelectedFiber(fragment)) => fragment
+                .rational_curve()
+                .cloned()
+                .map(Curve2::try_from)
+                .transpose()
+                .map_err(invalid)?,
             _ => None,
         };
         if let Some(source) = authored
@@ -277,7 +282,9 @@ impl Curve2 {
             Ordering::Equal => return Err(invalid(crate::CurveError::InvalidCurveRange)),
         };
         let range = CurveParameterRange2::try_new(start, end)?;
-        let curve = Curve2::from(line.clone()).restrict_source(range)?;
+        let curve = Curve2::try_from(line.clone())
+            .map_err(invalid)?
+            .restrict_source(range)?;
         let curve = if reversed { curve.reversed()? } else { curve };
         let line = match curve.geometry() {
             Some(crate::CurveGeometry2::Line(native)) => native.clone(),

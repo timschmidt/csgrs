@@ -294,7 +294,13 @@ fn extracted_bspline_spans_feed_unified_region_area() {
             .spans()
             .to_vec(),
     );
-    let path = CurvePath2::try_new(fragments.into_iter().map(Curve2::from).collect()).unwrap();
+    let path = CurvePath2::try_new(
+        fragments
+            .into_iter()
+            .map(|span| Curve2::try_from(span).unwrap())
+            .collect(),
+    )
+    .unwrap();
     let region = CurveRegion2::try_from_boundary_paths_with_policy(
         &[path],
         crate::FillRule::EvenOdd,
@@ -577,7 +583,13 @@ fn equal_weight_retained_rational_cubic_spans_feed_unified_region_area() {
             .into_value()
             .native_subcurves(&policy()),
     );
-    let path = CurvePath2::try_new(fragments.into_iter().map(Curve2::from).collect()).unwrap();
+    let path = CurvePath2::try_new(
+        fragments
+            .into_iter()
+            .map(|span| Curve2::try_from(span).unwrap())
+            .collect(),
+    )
+    .unwrap();
     let region = CurveRegion2::try_from_boundary_paths_with_policy(
         &[path],
         crate::FillRule::EvenOdd,
@@ -750,7 +762,13 @@ fn extracted_rational_bspline_spans_feed_conic_region_area() {
             .into_value()
             .native_subcurves(&policy()),
     );
-    let path = CurvePath2::try_new(fragments.into_iter().map(Curve2::from).collect()).unwrap();
+    let path = CurvePath2::try_new(
+        fragments
+            .into_iter()
+            .map(|span| Curve2::try_from(span).unwrap())
+            .collect(),
+    )
+    .unwrap();
     let region = CurveRegion2::try_from_boundary_paths_with_policy(
         &[path],
         crate::FillRule::EvenOdd,

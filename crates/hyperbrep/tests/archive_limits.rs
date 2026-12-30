@@ -59,7 +59,9 @@ fn refused_planar_export_preserves_the_spline() {
     )
     .unwrap();
     let mut builder = ModelBuilder::new();
-    builder.pcurve(Pcurve::new(Curve2::from(curve))).unwrap();
+    builder
+        .pcurve(Pcurve::new(Curve2::try_from(curve).unwrap()))
+        .unwrap();
     let model = builder.finish().unwrap();
     let expected = model.to_json().unwrap();
     for layout in [

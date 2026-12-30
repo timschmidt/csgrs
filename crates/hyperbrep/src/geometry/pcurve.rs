@@ -463,20 +463,20 @@ impl SurfaceIntersectionPcurve {
                     )
                 }
                 SurfaceIntersectionPcurveMapping::TensorIsoV { constant } => {
-                    let curve = orient_curve(Curve2::from(LineSeg2::try_new(
+                    let curve = orient_curve(Curve2::try_from(LineSeg2::try_new(
                         CurvePoint2::new(compact(ordered_source_start), compact(constant)),
                         CurvePoint2::new(compact(ordered_source_end), compact(constant)),
-                    )?))?;
+                    )?)?)?;
                     materialized_surface_pcurve_from_matching_domains(
                         curve,
                         &self.domain.represented_domain()?,
                     )
                 }
                 SurfaceIntersectionPcurveMapping::TensorIsoU { constant } => {
-                    let curve = orient_curve(Curve2::from(LineSeg2::try_new(
+                    let curve = orient_curve(Curve2::try_from(LineSeg2::try_new(
                         CurvePoint2::new(compact(constant), compact(ordered_source_start)),
                         CurvePoint2::new(compact(constant), compact(ordered_source_end)),
-                    )?))?;
+                    )?)?)?;
                     materialized_surface_pcurve_from_matching_domains(
                         curve,
                         &self.domain.represented_domain()?,
@@ -548,12 +548,12 @@ impl SurfaceIntersectionPcurve {
                     .clone();
                 let span = &upper - &lower;
                 require_positive(&span, GeometryError::InvalidParameterDomain)?;
-                Curve2::from(hypercurve::NurbsCurve2::try_new(
+                Curve2::try_from(hypercurve::NurbsCurve2::try_new(
                     1,
                     vec![point(lower.clone()), point(upper.clone())],
                     vec![Real::one(); 2],
                     vec![lower.clone(), lower, upper.clone(), upper],
-                )?)
+                )?)?
                 .restrict_source(range)?
             }
             _ => return Ok(None),

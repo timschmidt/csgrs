@@ -124,13 +124,16 @@ pub fn loft(sections: &[LoftSection]) -> Result<(ArenaModel, SolidId), Construct
         let mut bottom_uses = reserved_geometry_buffer(count)?;
         for index in (0..count).rev() {
             let next = (index + 1) % count;
-            let pcurve = builder.pcurve(Pcurve::new(Curve2::from(
-                LineSeg2::try_new(
-                    curve_point(&profiles[0][next]),
-                    curve_point(&profiles[0][index]),
+            let pcurve = builder.pcurve(Pcurve::new(
+                Curve2::try_from(
+                    LineSeg2::try_new(
+                        curve_point(&profiles[0][next]),
+                        curve_point(&profiles[0][index]),
+                    )
+                    .map_err(GeometryError::from)?,
                 )
-                .map_err(GeometryError::from)?,
-            )))?;
+                .map_err(crate::GeometryError::from)?,
+            ))?;
             bottom_uses.push(builder.edge_use(
                 rings[0][index],
                 Direction::Reversed,
@@ -149,13 +152,16 @@ pub fn loft(sections: &[LoftSection]) -> Result<(ArenaModel, SolidId), Construct
         let top = profiles.len() - 1;
         for index in 0..count {
             let next = (index + 1) % count;
-            let pcurve = builder.pcurve(Pcurve::new(Curve2::from(
-                LineSeg2::try_new(
-                    curve_point(&profiles[top][index]),
-                    curve_point(&profiles[top][next]),
+            let pcurve = builder.pcurve(Pcurve::new(
+                Curve2::try_from(
+                    LineSeg2::try_new(
+                        curve_point(&profiles[top][index]),
+                        curve_point(&profiles[top][next]),
+                    )
+                    .map_err(GeometryError::from)?,
                 )
-                .map_err(GeometryError::from)?,
-            )))?;
+                .map_err(crate::GeometryError::from)?,
+            ))?;
             top_uses.push(builder.edge_use(
                 rings[top][index],
                 Direction::Forward,
@@ -227,13 +233,16 @@ pub fn loft(sections: &[LoftSection]) -> Result<(ArenaModel, SolidId), Construct
                 ];
                 let mut uses = reserved_geometry_buffer(4)?;
                 for (edge, direction, start, end) in side_specs {
-                    let pcurve = builder.pcurve(Pcurve::new(Curve2::from(
-                        LineSeg2::try_new(
-                            parameter_points[start].clone(),
-                            parameter_points[end].clone(),
+                    let pcurve = builder.pcurve(Pcurve::new(
+                        Curve2::try_from(
+                            LineSeg2::try_new(
+                                parameter_points[start].clone(),
+                                parameter_points[end].clone(),
+                            )
+                            .map_err(GeometryError::from)?,
                         )
-                        .map_err(GeometryError::from)?,
-                    )))?;
+                        .map_err(crate::GeometryError::from)?,
+                    ))?;
                     uses.push(builder.edge_use(
                         edge,
                         direction,

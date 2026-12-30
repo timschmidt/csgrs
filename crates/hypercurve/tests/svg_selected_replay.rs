@@ -27,7 +27,9 @@ fn point(x: i32, y: i32) -> Point2 {
 
 /// The parabola with parameterization (2t, 4t(1−t)).
 fn source() -> Curve2 {
-    QuadraticBezier2::new(point(0, 0), point(1, 2), point(2, 0)).into()
+    QuadraticBezier2::new(point(0, 0), point(1, 2), point(2, 0))
+        .try_into()
+        .unwrap()
 }
 
 /// Selects a real power-basis root using the supplied isolating interval.
@@ -237,7 +239,8 @@ fn algebraic_coefficients_and_authoritative_metadata_survive_replay() {
         Point2::new(a.clone(), b.clone()),
         Point2::new(Real::from(2) * &a, Real::zero()),
     )
-    .into();
+    .try_into()
+    .unwrap();
     let trimmed = restrict(&native, Real::zero().into(), beta().into());
     let document = export_svg_document(&geometry(vec![trimmed])).unwrap();
     let start = document.find(" d=\"").unwrap() + 4;
@@ -309,18 +312,20 @@ fn source_restrictions_replay_each_authored_family_in_its_original_chart() {
         .map(Real::from)
         .collect::<Vec<_>>();
     let sources = vec![
-        Curve2::from(hypercurve::LineSeg2::try_new(point(0, 0), point(3, 0)).unwrap()),
-        Curve2::from(
+        Curve2::try_from(hypercurve::LineSeg2::try_new(point(0, 0), point(3, 0)).unwrap()).unwrap(),
+        Curve2::try_from(
             hypercurve::CircularArc2::from_bulge(point(0, 0), point(2, 0), q(1, 2)).unwrap(),
-        ),
+        )
+        .unwrap(),
         source(),
-        Curve2::from(hypercurve::CubicBezier2::new(
+        Curve2::try_from(hypercurve::CubicBezier2::new(
             point(0, 0),
             point(0, 2),
             point(2, 1),
             point(3, 0),
-        )),
-        Curve2::from(
+        ))
+        .unwrap(),
+        Curve2::try_from(
             hypercurve::RationalQuadraticBezier2::try_new(
                 point(0, 0),
                 point(1, 2),
@@ -330,14 +335,16 @@ fn source_restrictions_replay_each_authored_family_in_its_original_chart() {
                 Real::one(),
             )
             .unwrap(),
-        ),
-        Curve2::from(
+        )
+        .unwrap(),
+        Curve2::try_from(
             hypercurve::RationalBezier2::try_new(
                 vec![point(0, 0), point(1, 2), point(2, -1), point(3, 0)],
                 vec![Real::one(), q(1, 3), 2.into(), Real::one()],
             )
             .unwrap(),
-        ),
+        )
+        .unwrap(),
         Curve2::try_polynomial_bspline(2, controls.clone(), knots.clone()).unwrap(),
         Curve2::try_nurbs(2, controls, vec![Real::one(), q(1, 3), Real::one()], knots).unwrap(),
     ];
@@ -556,7 +563,8 @@ fn svg_segment_limit_counts_edges_after_the_initial_move() {
                 .map(|i| {
                     hypercurve::LineSeg2::try_new(point(i, 0), point(i + 1, 0))
                         .unwrap()
-                        .into()
+                        .try_into()
+                        .unwrap()
                 })
                 .collect(),
         )
@@ -619,7 +627,8 @@ fn exact_extension_byte_exhaustion_does_not_poison_retry() {
 fn finite_projection_consumes_the_retained_domain_and_traversal() {
     let native: Curve2 = hypercurve::LineSeg2::try_new(point(0, 0), point(8, 0))
         .unwrap()
-        .into();
+        .try_into()
+        .unwrap();
     let trimmed = restrict(&native, q(1, 4).into(), q(3, 4).into());
     let options = hypercurve::FiniteProjectionOptions::try_new(0.01).unwrap();
     for (curve, expected) in [

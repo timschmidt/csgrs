@@ -118,7 +118,8 @@ fn semicircle_uses_two_quarter_spans_with_exact_join() {
 /// Trim the lower semicircle at two rational chart parameters and recover both selected endpoints after promotion.
 #[test]
 fn rationally_trimmed_semicircle_redecomposes_exactly() {
-    let source = Curve2::from(CircularArc2::from_bulge(p(0, 0), p(2, 0), r(1)).unwrap());
+    let source =
+        Curve2::try_from(CircularArc2::from_bulge(p(0, 0), p(2, 0), r(1)).unwrap()).unwrap();
     let quarter = (r(1) / r(4)).unwrap();
     let three_quarters = (r(3) / r(4)).unwrap();
     let trimmed = source
@@ -286,7 +287,9 @@ fn directed_sweep_evaluation_round_trips_minor_major_and_full_arcs() {
         panic!("minor-arc rational parameter was not certified");
     };
     let minor_replayed = crate::support::under(&policy, || {
-        Curve2::from(minor.clone()).point_at(&minor_parameter.clone().into())
+        Curve2::try_from(minor.clone())
+            .unwrap()
+            .point_at(&minor_parameter.clone().into())
     })
     .unwrap()
     .into_value();
@@ -308,7 +311,8 @@ fn directed_sweep_evaluation_round_trips_minor_major_and_full_arcs() {
         panic!("strict major-arc rational parameter was not certified");
     };
     assert_eq!(
-        crate::support::under(&policy, || Curve2::from(major.clone())
+        crate::support::under(&policy, || Curve2::try_from(major.clone())
+            .unwrap()
             .point_at(&strict_major_parameter.clone().into()))
         .unwrap()
         .into_value(),
@@ -335,7 +339,9 @@ fn directed_sweep_evaluation_round_trips_minor_major_and_full_arcs() {
             panic!("major-arc rational parameter was not certified");
         };
         let replayed = crate::support::under(&policy, || {
-            Curve2::from(major.clone()).point_at(&parameter.clone().into())
+            Curve2::try_from(major.clone())
+                .unwrap()
+                .point_at(&parameter.clone().into())
         })
         .unwrap()
         .into_value();
@@ -482,9 +488,10 @@ fn sweep_fraction_orders_full_circle_cardinal_points_exactly() {
 /// A shared semicircle promotion and a closing diameter retain the lower arc junction and directed boundary endpoints.
 #[test]
 fn top_level_arc_reuses_promotion_and_builds_mixed_boundary() {
-    let arc = Curve2::new(CurveGeometry2::CircularArc(
+    let arc = Curve2::try_from(CurveGeometry2::CircularArc(
         CircularArc2::try_from_center(p(-1, 0), p(1, 0), p(0, 0), false).unwrap(),
-    ));
+    ))
+    .unwrap();
     let clone = arc.clone();
     let fragments = arc.native_bezier_fragments().unwrap();
 
@@ -507,7 +514,7 @@ fn top_level_arc_reuses_promotion_and_builds_mixed_boundary() {
         p(0, -1).into()
     );
 
-    let closing = Curve2::from(LineSeg2::try_new(p(1, 0), p(-1, 0)).unwrap());
+    let closing = Curve2::try_from(LineSeg2::try_new(p(1, 0), p(-1, 0)).unwrap()).unwrap();
     let path = CurvePath2::try_new(vec![arc, closing]).unwrap();
     let boundary = path.boundary_loop().unwrap();
     assert_eq!(boundary.len(), 3);
@@ -563,7 +570,7 @@ fn public_arc_native_topology_obeys_terminal_policy_once() {
                 && blocker.reason() == UncertaintyReason::RealSign
     ));
 
-    let curve = Curve2::from(arc.clone());
+    let curve = Curve2::try_from(arc.clone()).unwrap();
     let approximate_curve_fragments =
         crate::support::under(&PredicatePolicy::APPROXIMATE_512, || {
             curve.native_bezier_fragments()

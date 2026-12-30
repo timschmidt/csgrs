@@ -500,10 +500,10 @@ pub(super) fn winding_on_grid(
         if loop_path.classify_point(&point.clone().into())? != ContourPointLocation::Inside {
             return Ok(None);
         }
-        let ray = Curve2::from(LineSeg2::try_new(
+        let ray = Curve2::try_from(LineSeg2::try_new(
             point,
             hypercurve::Point2::new(beyond.clone(), y),
-        )?);
+        )?)?;
         let mut total = 0_i32;
         for curve in loop_path.curves() {
             let crossing = curve.intersect_curve(&ray)?;

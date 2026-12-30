@@ -4633,8 +4633,8 @@ mod native_dispatch_tests {
     fn rational_pair_table_refuses_work_before_retaining_a_map() {
         let a = crate::test_support::weighted_cubic();
         let b = a.reversed().unwrap();
-        let first = Curve2::from(a.clone());
-        let second = Curve2::from(b.clone());
+        let first = Curve2::try_from(a.clone()).unwrap();
+        let second = Curve2::try_from(b.clone()).unwrap();
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             let prepare = || {
                 prepare_rational_pairs(
@@ -4670,8 +4670,8 @@ mod native_dispatch_tests {
     /// refinement. A refused scope must still stop preparation itself.
     #[test]
     fn native_pair_preparation_denial_and_retry() {
-        let a = Curve2::from(LineSeg2::try_new(point(-1, 0), point(1, 0)).unwrap());
-        let b = Curve2::from(LineSeg2::try_new(point(0, -1), point(0, 1)).unwrap());
+        let a = Curve2::try_from(LineSeg2::try_new(point(-1, 0), point(1, 0)).unwrap()).unwrap();
+        let b = Curve2::try_from(LineSeg2::try_new(point(0, -1), point(0, 1)).unwrap()).unwrap();
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             let prepare = || CurveIntersectionContext::try_new(&a, &b, &policy);
             crate::test_support::after_denial(|| {
@@ -4695,8 +4695,8 @@ mod native_dispatch_tests {
     /// not turn a denied bounds or incidence proof into a geometric miss.
     #[test]
     fn singleton_proof_denial_and_retry() {
-        let a = Curve2::from(LineSeg2::try_new(point(-1, 0), point(0, 0)).unwrap());
-        let b = Curve2::from(LineSeg2::try_new(point(0, 0), point(0, 1)).unwrap());
+        let a = Curve2::try_from(LineSeg2::try_new(point(-1, 0), point(0, 0)).unwrap()).unwrap();
+        let b = Curve2::try_from(LineSeg2::try_new(point(0, 0), point(0, 1)).unwrap()).unwrap();
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             let query = || certified_singleton_aabb_intersection(&a, &b, &policy);
             crate::test_support::after_denial(|| {
@@ -4754,8 +4754,9 @@ mod native_dispatch_tests {
     /// same context must return both original pieces on a fresh attempt.
     #[test]
     fn intersection_report_retries_disjoint_topology() {
-        let first = Curve2::from(LineSeg2::try_new(point(0, 0), point(2, 0)).unwrap());
-        let second = Curve2::from(LineSeg2::try_new(point(0, 1), point(2, 1)).unwrap());
+        let first = Curve2::try_from(LineSeg2::try_new(point(0, 0), point(2, 0)).unwrap()).unwrap();
+        let second =
+            Curve2::try_from(LineSeg2::try_new(point(0, 1), point(2, 1)).unwrap()).unwrap();
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             let context = CurveIntersectionContext::try_new(&first, &second, &policy).unwrap();
             assert!(context.result().unwrap().is_disjoint());
@@ -4781,10 +4782,11 @@ mod native_dispatch_tests {
     #[test]
     fn intersection_report_retries_a_refused_crossing() {
         let diagonal = |y: i8| {
-            Curve2::from(
+            Curve2::try_from(
                 RationalBezier2::try_new(vec![point(0, y), point(2, 2 - y)], vec![Real::one(); 2])
                     .unwrap(),
             )
+            .unwrap()
         };
         let (first, second) = (diagonal(0), diagonal(2));
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -5036,7 +5038,7 @@ mod native_dispatch_tests {
     /// prepared intersection reports that fact in a fresh operation scope.
     #[test]
     fn prepared_semicircle_replays_terminal_certainty_on_each_read() {
-        let arc = Curve2::from(
+        let arc = Curve2::try_from(
             CircularArc2::try_from_center(
                 point(3, 0),
                 point(3, 2),
@@ -5047,8 +5049,9 @@ mod native_dispatch_tests {
                 false,
             )
             .unwrap(),
-        );
-        let line = Curve2::from(LineSeg2::try_new(point(2, 1), point(5, 1)).unwrap());
+        )
+        .unwrap();
+        let line = Curve2::try_from(LineSeg2::try_new(point(2, 1), point(5, 1)).unwrap()).unwrap();
         let policy = CurveContext::APPROXIMATE_512;
         let prepared = resolve_certified_operation(&policy, |p| {
             CurveIntersectionContext::try_new(&arc, &line, p)
@@ -5109,44 +5112,47 @@ mod native_dispatch_tests {
             let gap = (Real::one() / Real::from(1_000_000_000_000_i64)).unwrap();
             let near = center.translated(Real::one() - &gap, Real::zero());
             let outside = center.translated(Real::one() + &gap, Real::zero());
-            let outside_line = Curve2::from(line(
+            let outside_line = Curve2::try_from(line(
                 outside.translated(Real::zero(), Real::from(-1)),
                 outside.translated(Real::zero(), Real::one()),
-            ));
-            let arc_curve = Curve2::from(arc.clone());
+            ))
+            .unwrap();
+            let arc_curve = Curve2::try_from(arc.clone()).unwrap();
             let absent =
                 CurveIntersectionContext::try_new(&outside_line, &arc_curve, &policy).unwrap();
             assert!(absent.result().unwrap().contacts().is_empty());
             let cases = [
                 (
-                    Curve2::from(line(point(-1, 0), point(0, 0))),
-                    Curve2::from(line(point(0, 0), point(0, 1))),
+                    Curve2::try_from(line(point(-1, 0), point(0, 0))).unwrap(),
+                    Curve2::try_from(line(point(0, 0), point(0, 1))).unwrap(),
                     RealSign::Positive,
                 ),
                 (
-                    Curve2::from(line(point(-1, 0), point(0, 0))),
-                    Curve2::from(line(point(0, 0), point(1, 0))),
+                    Curve2::try_from(line(point(-1, 0), point(0, 0))).unwrap(),
+                    Curve2::try_from(line(point(0, 0), point(1, 0))).unwrap(),
                     RealSign::Zero,
                 ),
                 (
-                    Curve2::from(
+                    Curve2::try_from(
                         QuadraticBezier2::from_line_segment(line(point(0, 0), point(2, 0)))
                             .unwrap(),
-                    ),
-                    Curve2::from(arc.clone()),
+                    )
+                    .unwrap(),
+                    Curve2::try_from(arc.clone()).unwrap(),
                     RealSign::Positive,
                 ),
                 (
-                    Curve2::from(line(point(1, -1), point(1, 1))),
-                    Curve2::from(arc.clone()),
+                    Curve2::try_from(line(point(1, -1), point(1, 1))).unwrap(),
+                    Curve2::try_from(arc.clone()).unwrap(),
                     RealSign::Zero,
                 ),
                 (
-                    Curve2::from(line(
+                    Curve2::try_from(line(
                         near.translated(Real::zero(), Real::from(-1)),
                         near.translated(Real::zero(), Real::one()),
-                    )),
-                    Curve2::from(arc),
+                    ))
+                    .unwrap(),
+                    Curve2::try_from(arc).unwrap(),
                     RealSign::Positive,
                 ),
             ];
@@ -5212,18 +5218,20 @@ mod native_dispatch_tests {
     /// parameters of the crossing.
     #[test]
     fn degree_elevated_affine_lines_keep_native_pair_dispatch() {
-        let horizontal = Curve2::from(
+        let horizontal = Curve2::try_from(
             QuadraticBezier2::from_line_segment(
                 LineSeg2::try_new(point(0, 0), point(4, 0)).unwrap(),
             )
             .unwrap(),
-        );
-        let vertical = Curve2::from(
+        )
+        .unwrap();
+        let vertical = Curve2::try_from(
             QuadraticBezier2::from_line_segment(
                 LineSeg2::try_new(point(2, -2), point(2, 2)).unwrap(),
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
         let context =
             CurveIntersectionContext::try_new(&horizontal, &vertical, &CurveContext::STRICT)
                 .unwrap();
@@ -5254,7 +5262,7 @@ mod native_dispatch_tests {
 
     /// Antipodal vertical radii give a certified support even when the center has a symbolic abscissa.
     fn upper_to_lower_semicircle(x: Real, radius: i32) -> Curve2 {
-        Curve2::from(
+        Curve2::try_from(
             CircularArc2::try_from_center(
                 Point2::new(x.clone(), Real::from(radius)),
                 Point2::new(x.clone(), Real::from(-radius)),
@@ -5263,6 +5271,7 @@ mod native_dispatch_tests {
             )
             .unwrap(),
         )
+        .unwrap()
     }
 
     /// Two concentric semicircles of distinct radii have no contacts. Preparing this pair
@@ -5484,8 +5493,8 @@ mod native_dispatch_tests {
         };
         let a = quarter(2);
         let b = quarter(0);
-        let first = Curve2::from(a.clone());
-        let second = Curve2::from(b.clone());
+        let first = Curve2::try_from(a.clone()).unwrap();
+        let second = Curve2::try_from(b.clone()).unwrap();
         let relation = CircleCircleRelation::Tangent { point: point(1, 0) };
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             let prepare = |batch: &mut CurveIntersectionBatchCache| {
@@ -5672,8 +5681,8 @@ mod native_dispatch_tests {
         for first_span in first.spans() {
             for second_span in second.spans() {
                 let context = CurveIntersectionContext::try_new_with_batch_cache(
-                    &Curve2::from(first_span.curve().clone()),
-                    &Curve2::from(second_span.curve().clone()),
+                    &Curve2::try_from(first_span.curve().clone()).unwrap(),
+                    &Curve2::try_from(second_span.curve().clone()).unwrap(),
                     &CurveContext::STRICT,
                     &mut cache,
                 )
@@ -5721,8 +5730,12 @@ mod point_component_dispatch_tests {
     /// splines with nonunit authored charts.
     fn constants(policy: &CurveContext) -> Vec<Curve2> {
         vec![
-            QuadraticBezier2::new(p(0, 0), p(0, 0), p(0, 0)).into(),
-            CubicBezier2::new(p(0, 0), p(0, 0), p(0, 0), p(0, 0)).into(),
+            QuadraticBezier2::new(p(0, 0), p(0, 0), p(0, 0))
+                .try_into()
+                .unwrap(),
+            CubicBezier2::new(p(0, 0), p(0, 0), p(0, 0), p(0, 0))
+                .try_into()
+                .unwrap(),
             RationalQuadraticBezier2::try_new(
                 p(0, 0),
                 p(0, 0),
@@ -5732,10 +5745,12 @@ mod point_component_dispatch_tests {
                 3.into(),
             )
             .unwrap()
-            .into(),
+            .try_into()
+            .unwrap(),
             RationalBezier2::try_new(vec![p(0, 0); 5], vec![Real::one(); 5])
                 .unwrap()
-                .into(),
+                .try_into()
+                .unwrap(),
             certified(
                 Curve2::try_polynomial_bspline_with_policy(
                     1,
@@ -5763,9 +5778,9 @@ mod point_component_dispatch_tests {
     #[test]
     fn native_constant_images_retain_complete_parameter_fibers() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-            let crossing = Curve2::from(LineSeg2::try_new(p(-1, 0), p(1, 0)).unwrap());
-            let ending = Curve2::from(LineSeg2::try_new(p(0, 0), p(1, 0)).unwrap());
-            let excluded = Curve2::from(LineSeg2::try_new(p(-1, 1), p(1, 1)).unwrap());
+            let crossing = Curve2::try_from(LineSeg2::try_new(p(-1, 0), p(1, 0)).unwrap()).unwrap();
+            let ending = Curve2::try_from(LineSeg2::try_new(p(0, 0), p(1, 0)).unwrap()).unwrap();
+            let excluded = Curve2::try_from(LineSeg2::try_new(p(-1, 1), p(1, 1)).unwrap()).unwrap();
             for constant in constants(&policy) {
                 let count = certified(
                     constant
@@ -5851,10 +5866,10 @@ mod point_component_dispatch_tests {
     #[test]
     fn native_endpoint_shortcut_does_not_erase_retraced_or_spline_visits() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-            let line = Curve2::from(LineSeg2::try_new(p(-1, 0), p(0, 0)).unwrap());
+            let line = Curve2::try_from(LineSeg2::try_new(p(-1, 0), p(0, 0)).unwrap()).unwrap();
             let sources = [
                 (
-                    Curve2::from(QuadraticBezier2::new(p(0, 0), p(1, 0), p(0, 0))),
+                    Curve2::try_from(QuadraticBezier2::new(p(0, 0), p(1, 0), p(0, 0))).unwrap(),
                     Real::one(),
                 ),
                 (
@@ -5934,8 +5949,8 @@ mod point_component_dispatch_tests {
                 )
                 .unwrap(),
             );
-            let source = Curve2::from(source);
-            let line = Curve2::from(LineSeg2::try_new(p(-1, 0), p(1, 0)).unwrap());
+            let source = Curve2::try_from(source).unwrap();
+            let line = Curve2::try_from(LineSeg2::try_new(p(-1, 0), p(1, 0)).unwrap()).unwrap();
             let result = certified(source.intersect_curve_with_policy(&line, &policy).unwrap());
             assert!(!result.is_complete());
             assert!(result.parameter_components().is_empty());
@@ -5953,7 +5968,7 @@ mod point_component_dispatch_tests {
     #[test]
     fn singleton_incidence_merges_spline_seams_but_keeps_distinct_visits() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-            let line = Curve2::from(LineSeg2::try_new(p(-1, 0), p(0, 0)).unwrap());
+            let line = Curve2::try_from(LineSeg2::try_new(p(-1, 0), p(0, 0)).unwrap()).unwrap();
             for count in [3, 5] {
                 let controls = (0..count)
                     .map(|index| p(if index % 2 == 0 { 1 } else { 0 }, 0))
@@ -6088,16 +6103,18 @@ mod overlap_restriction_tests {
                     .as_ref(),
                 Some(clipped.first_range().end())
             );
-            let a = Curve2::from(
+            let a = Curve2::try_from(
                 first_spans[overlap.first_span_index()]
                     .native_curve()
                     .clone(),
-            );
-            let b = Curve2::from(
+            )
+            .unwrap();
+            let b = Curve2::try_from(
                 second_spans[overlap.second_span_index()]
                     .native_curve()
                     .clone(),
-            );
+            )
+            .unwrap();
             for (a_parameter, b_parameter) in [
                 (
                     clipped.first_range().start(),
@@ -6194,12 +6211,14 @@ mod overlap_restriction_tests {
     /// endpoint.
     #[test]
     fn native_line_overlap_restriction_retains_affine_transport_and_open_ends() {
-        let first = Curve2::from(
+        let first = Curve2::try_from(
             LineSeg2::try_new(Point2::from_values(0, 0), Point2::from_values(4, 0)).unwrap(),
-        );
-        let second = Curve2::from(
+        )
+        .unwrap();
+        let second = Curve2::try_from(
             LineSeg2::try_new(Point2::from_values(6, 0), Point2::from_values(2, 0)).unwrap(),
-        );
+        )
+        .unwrap();
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             for second in [
                 second.clone(),
@@ -6216,7 +6235,7 @@ mod overlap_restriction_tests {
     /// the same arc.
     #[test]
     fn native_arc_overlap_restriction_retains_distinct_rational_charts() {
-        let first = Curve2::from(
+        let first = Curve2::try_from(
             CircularArc2::try_from_center(
                 Point2::from_values(1, 0),
                 Point2::from_values(0, 1),
@@ -6224,8 +6243,9 @@ mod overlap_restriction_tests {
                 false,
             )
             .unwrap(),
-        );
-        let second = Curve2::from(
+        )
+        .unwrap();
+        let second = Curve2::try_from(
             CircularArc2::try_from_center(
                 Point2::new(r!(3 / 5), r!(4 / 5)),
                 Point2::from_values(-1, 0),
@@ -6233,7 +6253,8 @@ mod overlap_restriction_tests {
                 false,
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             for second in [
                 second.clone(),

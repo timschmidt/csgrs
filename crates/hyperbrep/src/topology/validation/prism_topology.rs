@@ -1104,10 +1104,10 @@ fn prism_storage_projection() {
         hypercurve::RationalBezier2::try_new(vec![p(2, 0), p(3, 1), p(2, 2)], vec![Real::one(); 3])
             .unwrap();
     let path = CurvePath2::try_new(vec![
-        Curve2::from(LineSeg2::try_new(p(0, 0), p(2, 0)).unwrap()),
-        Curve2::from(curve),
-        Curve2::from(LineSeg2::try_new(p(2, 2), p(0, 2)).unwrap()),
-        Curve2::from(LineSeg2::try_new(p(0, 2), p(0, 0)).unwrap()),
+        Curve2::try_from(LineSeg2::try_new(p(0, 0), p(2, 0)).unwrap()).unwrap(),
+        Curve2::try_from(curve).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(p(2, 2), p(0, 2)).unwrap()).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(p(0, 2), p(0, 0)).unwrap()).unwrap(),
     ])
     .unwrap();
     let (model, solid) =

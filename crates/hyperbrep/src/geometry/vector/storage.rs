@@ -39,7 +39,8 @@ fn derivative_owner_retry() {
             CurvePoint2::from_values(1, 1),
             CurvePoint2::from_values(2, 0),
         )
-        .into(),
+        .try_into()
+        .unwrap(),
         Point3::origin(),
         Vector3::x(),
         Vector3::y(),

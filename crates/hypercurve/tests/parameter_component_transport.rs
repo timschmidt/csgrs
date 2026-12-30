@@ -23,7 +23,7 @@ fn p(rows: Vec<Vec<i32>>) -> BivariatePolynomial {
 /// Clip an interval from a mixed preimage after reversing and scaling its source chart.
 #[test]
 fn mixed_components_transport_original_charts_and_exact_restrictions() {
-    let source = Curve2::from(
+    let source = Curve2::try_from(
         NurbsCurve2::try_new(
             1,
             vec![
@@ -36,7 +36,8 @@ fn mixed_components_transport_original_charts_and_exact_restrictions() {
             vec![0.into(), 0.into(), 1.into(), 2.into(), 3.into(), 3.into()],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let CurvePointLocations2::Components(components) = source
         .point_locations(&Point2::from_values(0, 0).into())
         .unwrap()
@@ -89,9 +90,10 @@ fn mixed_components_transport_original_charts_and_exact_restrictions() {
 /// The excluded pole of a removable factor stays excluded after reversal and clipping.
 #[test]
 fn original_guard_punctures_survive_chart_reversal_and_boundary_clipping() {
-    let source = Curve2::from(
+    let source = Curve2::try_from(
         LineSeg2::try_new(Point2::from_values(0, 0), Point2::from_values(1, 0)).unwrap(),
-    );
+    )
+    .unwrap();
     let map = RationalMap2::new(
         [p(vec![vec![-2], vec![4]]), p(vec![vec![-3], vec![6]])],
         p(vec![vec![-1], vec![2]]),
@@ -131,7 +133,7 @@ fn original_guard_punctures_survive_chart_reversal_and_boundary_clipping() {
 /// Clipping at an isolated polynomial root preserves its exact order and membership.
 #[test]
 fn selected_clipping_endpoint_retains_its_original_root() {
-    let source = Curve2::from(
+    let source = Curve2::try_from(
         NurbsCurve2::try_new(
             1,
             vec![
@@ -144,7 +146,8 @@ fn selected_clipping_endpoint_retains_its_original_root() {
             vec![0.into(), 0.into(), 1.into(), 2.into(), 3.into(), 3.into()],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let CurvePointLocations2::Components(components) = source
         .point_locations(&Point2::from_values(0, 0).into())
         .unwrap()
@@ -180,7 +183,7 @@ fn selected_clipping_endpoint_retains_its_original_root() {
 /// Two germs at a discontinuous knot yield distinct values in their respective charts.
 #[test]
 fn source_components_select_distinct_one_sided_values_and_reject_changed_charts() {
-    let source = Curve2::from(
+    let source = Curve2::try_from(
         NurbsCurve2::try_new(
             1,
             vec![
@@ -193,7 +196,8 @@ fn source_components_select_distinct_one_sided_values_and_reject_changed_charts(
             vec![0.into(), 0.into(), 1.into(), 1.into(), 2.into(), 2.into()],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let mut values = Vec::new();
     for x in [0, 1] {
         let CurvePointLocations2::Components(components) = source
@@ -264,7 +268,7 @@ fn uncut_interior_endpoint_keeps_its_local_parameter_evidence() {
 fn common_point_preimage_retains_the_local_cut_on_a_radical_knot_span() {
     let a = Real::from(2).sqrt().unwrap();
     let b = Real::from(3).sqrt().unwrap();
-    let source = Curve2::from(
+    let source = Curve2::try_from(
         NurbsCurve2::try_new(
             1,
             vec![Point2::from_values(0, 0), Point2::from_values(2, 0)],
@@ -272,7 +276,8 @@ fn common_point_preimage_retains_the_local_cut_on_a_radical_knot_span() {
             vec![a.clone(), a, b.clone(), b],
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let locus = source
         .point_locations(&Point2::from_values(1, 0).into())
         .unwrap();

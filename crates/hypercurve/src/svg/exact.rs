@@ -64,7 +64,9 @@ pub(super) fn encode_path(
     writer.write_bytes(MAGIC)?;
     writer.write_len(path.curves().len())?;
     for curve in path.curves() {
-        writer.write_curve(curve)?;
+        writer.write_curve(curve.geometry().ok_or_else(|| {
+            SvgError::Geometry("exact SVG metadata does not encode selected curve carriers".into())
+        })?)?;
     }
     encode_bytes(PREFIX, &writer.bytes)
 }
@@ -301,17 +303,14 @@ impl ExactWriter {
 
     /// Write the native family tag and its authoring data. Selected carriers need the graph encoder.
     /// Write the directed bulge. A sign change can allocate a scalar before encoding.
-    fn write_curve(&mut self, curve: &Curve2) -> SvgResult<()> {
-        match curve.geometry() {
-            None => Err(SvgError::Geometry(
-                "exact SVG metadata does not encode selected curve carriers".into(),
-            )),
-            Some(CurveGeometry2::Line(line)) => {
+    fn write_curve(&mut self, curve: &CurveGeometry2) -> SvgResult<()> {
+        match curve {
+            CurveGeometry2::Line(line) => {
                 self.write_u8(0)?;
                 self.write_point(line.start())?;
                 self.write_point(line.end())
             }
-            Some(CurveGeometry2::CircularArc(arc)) => {
+            CurveGeometry2::CircularArc(arc) => {
                 self.write_u8(1)?;
                 self.write_point(arc.start())?;
                 self.write_point(arc.end())?;
@@ -323,20 +322,20 @@ impl ExactWriter {
                 }
                 Ok(())
             }
-            Some(CurveGeometry2::QuadraticBezier(curve)) => {
+            CurveGeometry2::QuadraticBezier(curve) => {
                 self.write_u8(2)?;
                 self.write_point(curve.start())?;
                 self.write_point(curve.control())?;
                 self.write_point(curve.end())
             }
-            Some(CurveGeometry2::CubicBezier(curve)) => {
+            CurveGeometry2::CubicBezier(curve) => {
                 self.write_u8(3)?;
                 self.write_point(curve.start())?;
                 self.write_point(curve.control1())?;
                 self.write_point(curve.control2())?;
                 self.write_point(curve.end())
             }
-            Some(CurveGeometry2::RationalQuadraticBezier(curve)) => {
+            CurveGeometry2::RationalQuadraticBezier(curve) => {
                 self.write_u8(4)?;
                 for point in curve.control_points() {
                     self.write_point(point)?;
@@ -346,19 +345,19 @@ impl ExactWriter {
                 }
                 Ok(())
             }
-            Some(CurveGeometry2::RationalBezier(curve)) => {
+            CurveGeometry2::RationalBezier(curve) => {
                 self.write_u8(5)?;
                 self.write_homogeneous_controls(curve.homogeneous_controls())?;
                 Ok(())
             }
-            Some(CurveGeometry2::PolynomialBSpline(curve)) => {
+            CurveGeometry2::PolynomialBSpline(curve) => {
                 self.write_u8(6)?;
                 self.write_len(curve.degree())?;
                 self.write_points(curve.control_points())?;
                 self.write_reals(curve.knots())?;
                 self.write_periodicity(curve.periodicity())
             }
-            Some(CurveGeometry2::Nurbs(curve)) => {
+            CurveGeometry2::Nurbs(curve) => {
                 self.write_u8(7)?;
                 self.write_len(curve.degree())?;
                 self.write_homogeneous_controls(curve.homogeneous_controls())?;
@@ -530,7 +529,7 @@ impl<'a> ExactReader<'a> {
     /// construction failures and check any retained circular bulge before publishing it.
     fn read_curve(&mut self) -> SvgResult<Curve2> {
         let curve = match self.read_u8()? {
-            0 => Curve2::from(
+            0 => CurveGeometry2::Line(
                 LineSeg2::try_new(self.read_point()?, self.read_point()?)
                     .map_err(|cause| native_error(CurveFamily2::Line, cause))?,
             ),
@@ -543,7 +542,7 @@ impl<'a> ExactReader<'a> {
                 if let Some(bulge) = &bulge {
                     validate_arc_bulge(&start, &end, &center, clockwise, bulge)?;
                 }
-                Curve2::from(
+                CurveGeometry2::CircularArc(
                     CircularArc2::try_from_center_with_bulge(
                         start,
                         end,
@@ -554,12 +553,12 @@ impl<'a> ExactReader<'a> {
                     .map_err(|cause| native_error(CurveFamily2::CircularArc, cause))?,
                 )
             }
-            2 => Curve2::from(QuadraticBezier2::new(
+            2 => CurveGeometry2::QuadraticBezier(QuadraticBezier2::new(
                 self.read_point()?,
                 self.read_point()?,
                 self.read_point()?,
             )),
-            3 => Curve2::from(CubicBezier2::new(
+            3 => CurveGeometry2::CubicBezier(CubicBezier2::new(
                 self.read_point()?,
                 self.read_point()?,
                 self.read_point()?,
@@ -568,7 +567,7 @@ impl<'a> ExactReader<'a> {
             4 => {
                 let points = [self.read_point()?, self.read_point()?, self.read_point()?];
                 let weights = [self.read_real()?, self.read_real()?, self.read_real()?];
-                Curve2::from(
+                CurveGeometry2::RationalQuadraticBezier(
                     RationalQuadraticBezier2::try_new(
                         points[0].clone(),
                         points[1].clone(),
@@ -587,7 +586,7 @@ impl<'a> ExactReader<'a> {
                     &CurveContext::STRICT,
                 )
                 .map_err(|cause| native_error(CurveFamily2::RationalBezier, cause))?;
-                Curve2::from(
+                CurveGeometry2::RationalBezier(
                     ExactCurveError::decided_for(
                         CurveOperation2::Construction,
                         CurveFamily2::RationalBezier,
@@ -601,7 +600,7 @@ impl<'a> ExactReader<'a> {
                 let points = self.read_points()?;
                 let knots = self.read_reals()?;
                 let periodicity = self.read_periodicity()?;
-                Curve2::from(
+                CurveGeometry2::PolynomialBSpline(
                     PolynomialSplineCurve2::try_new_expanded_with_periodicity(
                         degree,
                         points,
@@ -616,7 +615,7 @@ impl<'a> ExactReader<'a> {
                 let controls = self.read_homogeneous_controls()?;
                 let knots = self.read_reals()?;
                 let periodicity = self.read_periodicity()?;
-                Curve2::from(
+                CurveGeometry2::Nurbs(
                     NurbsCurve2::from_homogeneous_raw(
                         degree,
                         controls,
@@ -633,12 +632,13 @@ impl<'a> ExactReader<'a> {
                 )));
             }
         };
-        Ok(curve)
+        let family = curve.family();
+        Curve2::try_from(curve).map_err(|cause| native_error(family, cause))
     }
 }
 
 /// Attribute a rejected native constructor to the curve family in the archive.
-fn native_error(family: CurveFamily2, cause: CurveError) -> SvgError {
+pub(super) fn native_error(family: CurveFamily2, cause: CurveError) -> SvgError {
     SvgError::Exact(ExactCurveError::invalid(
         CurveOperation2::Construction,
         family,
@@ -718,7 +718,9 @@ mod tests {
                 Point2::from_values(2, 0),
             ),
         ] {
-            writer.write_curve(&curve.into()).unwrap();
+            writer
+                .write_curve(&CurveGeometry2::QuadraticBezier(curve))
+                .unwrap();
         }
         let exact = encode_bytes(PREFIX, &writer.bytes).unwrap();
         format!(
@@ -773,7 +775,7 @@ mod tests {
                 let arc = CircularArc2::from_bulge(p(1, 0), p(4, 0), b.clone()).unwrap();
                 let expected = CircularArc2::from_bulge(p(4, 0), p(1, 0), -b).unwrap();
                 let encode = |a: CircularArc2| {
-                    let path = CurvePath2::try_new(vec![Curve2::from(a)]).unwrap();
+                    let path = CurvePath2::try_new(vec![Curve2::try_from(a).unwrap()]).unwrap();
                     encode_path(&path, 1_048_576, 64).unwrap()
                 };
                 let encoded = encode(arc.reversed().unwrap());
@@ -830,7 +832,10 @@ mod tests {
                 if valid {
                     let expected =
                         CircularArc2::from_bulge(start.clone(), end.clone(), bulge.into()).unwrap();
-                    assert_eq!(replay.unwrap().curves(), &[Curve2::from(expected)]);
+                    assert_eq!(
+                        replay.unwrap().curves(),
+                        &[Curve2::try_from(expected).unwrap()]
+                    );
                 } else {
                     assert!(
                         matches!(

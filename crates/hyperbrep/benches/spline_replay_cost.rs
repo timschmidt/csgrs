@@ -51,7 +51,8 @@ fn sheet(family: usize) -> Model {
     let curve: Curve2 = match family {
         0 => RationalBezier2::try_new(controls.to_vec(), weights.to_vec())
             .unwrap()
-            .into(),
+            .try_into()
+            .unwrap(),
         1 => RationalQuadraticBezier2::try_new(
             controls[0].clone(),
             controls[1].clone(),
@@ -61,7 +62,8 @@ fn sheet(family: usize) -> Model {
             weights[2].clone(),
         )
         .unwrap()
-        .into(),
+        .try_into()
+        .unwrap(),
         2 => Curve2::try_nurbs(
             2,
             controls.to_vec(),
@@ -95,9 +97,18 @@ fn sheet(family: usize) -> Model {
     };
     let boundary = CurvePath2::try_new(vec![
         curve,
-        LineSeg2::try_new(uv(2, 0), uv(2, 2)).unwrap().into(),
-        LineSeg2::try_new(uv(2, 2), uv(0, 2)).unwrap().into(),
-        LineSeg2::try_new(uv(0, 2), uv(0, 0)).unwrap().into(),
+        LineSeg2::try_new(uv(2, 0), uv(2, 2))
+            .unwrap()
+            .try_into()
+            .unwrap(),
+        LineSeg2::try_new(uv(2, 2), uv(0, 2))
+            .unwrap()
+            .try_into()
+            .unwrap(),
+        LineSeg2::try_new(uv(0, 2), uv(0, 0))
+            .unwrap()
+            .try_into()
+            .unwrap(),
     ])
     .unwrap();
     builder::planar_face(&boundary, &[], Point3::origin(), Vector3::x(), Vector3::y())

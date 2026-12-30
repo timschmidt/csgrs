@@ -128,7 +128,7 @@ pub fn round_trip(cap: OffsetCap, reverse: bool) -> Result<(String, String), Box
             CurvePoint2::new(a.0.into(), a.1.into()),
             CurvePoint2::new(b.0.into(), b.1.into()),
         )?
-        .into(),
+        .try_into()?,
     ])?;
     let region = hypercurve::evaluate_under(hypercurve::PredicatePolicy::STRICT, || {
         CurveRegion2::stroke_path(&path, Real::one(), &OffsetCornerStyle2::Round, cap)

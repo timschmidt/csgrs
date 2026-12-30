@@ -23,10 +23,11 @@ fn rectangle(x0: i32, y0: i32, x1: i32, y1: i32) -> CurvePath2 {
     CurvePath2::try_new(
         (0..4)
             .map(|index| {
-                Curve2::from(
+                Curve2::try_from(
                     LineSeg2::try_new(points[index].clone(), points[(index + 1) % 4].clone())
                         .expect("benchmark rectangle edges are nonzero"),
                 )
+                .unwrap()
             })
             .collect(),
     )
@@ -50,7 +51,7 @@ fn path_region(path: &CurvePath2, policy: &PredicatePolicy) -> CurveRegion2 {
 /// Counterclockwise unit circle on the x axis with its seam at the right.
 /// The fixture uses small centers so the seam abscissa fits in an i32.
 fn full_circle(center_x: i32) -> Curve2 {
-    Curve2::from(
+    Curve2::try_from(
         CircularArc2::try_from_center(
             pt!(center_x + 1, 0),
             pt!(center_x + 1, 0),
@@ -59,6 +60,7 @@ fn full_circle(center_x: i32) -> Curve2 {
         )
         .expect("benchmark circle is valid"),
     )
+    .unwrap()
 }
 
 /// Close an x-increasing cubic with vertical sides and a horizontal base
@@ -69,12 +71,17 @@ fn closed_under_cubic(curve: CubicBezier2, lower_y: i32) -> CurvePath2 {
     let lower_end = Point2::new(end.x().clone(), Real::from(lower_y));
     let lower_start = Point2::new(start.x().clone(), Real::from(lower_y));
     CurvePath2::try_new(vec![
-        Curve2::from(curve),
-        Curve2::from(LineSeg2::try_new(end, lower_end.clone()).expect("benchmark side is nonzero")),
-        Curve2::from(
+        Curve2::try_from(curve).unwrap(),
+        Curve2::try_from(
+            LineSeg2::try_new(end, lower_end.clone()).expect("benchmark side is nonzero"),
+        )
+        .unwrap(),
+        Curve2::try_from(
             LineSeg2::try_new(lower_end, lower_start.clone()).expect("benchmark base is nonzero"),
-        ),
-        Curve2::from(LineSeg2::try_new(lower_start, start).expect("benchmark side is nonzero")),
+        )
+        .unwrap(),
+        Curve2::try_from(LineSeg2::try_new(lower_start, start).expect("benchmark side is nonzero"))
+            .unwrap(),
     ])
     .expect("benchmark curved path is connected")
 }
@@ -166,7 +173,7 @@ fn main() {
         elapsed / classification_iterations
     );
 
-    let native = Curve2::from(QuadraticBezier2::new(pt!(0, 0), pt!(2, 4), pt!(4, 0)));
+    let native = Curve2::try_from(QuadraticBezier2::new(pt!(0, 0), pt!(2, 4), pt!(4, 0))).unwrap();
     crate::support::under(&policy, || native.native_bezier_fragments())
         .expect("benchmark native curve promotes exactly")
         .into_certified();
@@ -344,23 +351,27 @@ fn main() {
     );
 
     let partial_arc_first = CurvePath2::try_new(vec![
-        Curve2::from(
+        Curve2::try_from(
             CircularArc2::try_from_center(pt!(5, 0), pt!(-5, 0), pt!(0, 0), false)
                 .expect("benchmark semicircle is valid"),
-        ),
-        Curve2::from(
+        )
+        .unwrap(),
+        Curve2::try_from(
             LineSeg2::try_new(pt!(-5, 0), pt!(5, 0)).expect("benchmark diameter is nonzero"),
-        ),
+        )
+        .unwrap(),
     ])
     .expect("benchmark semicircle path is connected");
     let partial_arc_second = CurvePath2::try_new(vec![
-        Curve2::from(
+        Curve2::try_from(
             CircularArc2::try_from_center(pt!(4, 3), pt!(0, 5), pt!(0, 0), false)
                 .expect("benchmark subarc is valid"),
-        ),
-        Curve2::from(
+        )
+        .unwrap(),
+        Curve2::try_from(
             LineSeg2::try_new(pt!(0, 5), pt!(4, 3)).expect("benchmark subarc chord is nonzero"),
-        ),
+        )
+        .unwrap(),
     ])
     .expect("benchmark circular-segment path is connected");
     let partial_arc_first_region = path_region(&partial_arc_first, &policy);
@@ -416,12 +427,13 @@ fn main() {
         elapsed / boolean_iterations
     );
 
-    let lineage_source = Curve2::from(CubicBezier2::new(
+    let lineage_source = Curve2::try_from(CubicBezier2::new(
         pt!(0, 0),
         pt!(1, 3),
         pt!(3, 3),
         pt!(4, 0),
-    ));
+    ))
+    .unwrap();
     let lineage_first = crate::support::under(&policy, || {
         lineage_source.subcurve(r!(0).into(), r!(3 / 4).into())
     })

@@ -224,7 +224,9 @@ fn project_bezier(
     }));
     let mut weights = reserved_geometry_buffer(rational.weights.len())?;
     weights.extend_from_slice(&rational.weights);
-    Ok(Curve2::from(RationalBezier2::try_new(controls, weights)?))
+    Ok(Curve2::try_from(RationalBezier2::try_new(
+        controls, weights,
+    )?)?)
 }
 
 /// Map each Bézier preimage into its knot span and deduplicate isolated seam parameters.

@@ -445,7 +445,7 @@ impl Default for CurveRegion2 {
 /// // The arch has y = x(2 - x) for 0 <= x <= 2. Its chord closes the cap.
 /// let p = |x: i32, y: i32| Point2::new(x.into(), y.into());
 /// let path = CurvePath2::try_new(vec![
-///     QuadraticBezier2::new(p(0, 0), p(1, 2), p(2, 0)).into(),
+///     QuadraticBezier2::new(p(0, 0), p(1, 2), p(2, 0)).try_into().unwrap(),
 ///     Curve2::try_line(p(2, 0).into(), p(0, 0).into()).unwrap(),
 /// ]).unwrap();
 /// let cap = CurveRegion2::try_from_boundary_paths_with_loop_semantics(
@@ -2442,8 +2442,7 @@ fn promote_closed_segments(
             Segment2::Arc(arc) => CurveGeometry2::CircularArc(arc),
         };
         let family = geometry.family();
-        Curve2::promote_native(geometry)
-            .map_err(|cause| ExactCurveError::invalid(op, family, cause))
+        Curve2::try_from(geometry).map_err(|cause| ExactCurveError::invalid(op, family, cause))
     }))?;
     CurvePath2::from_certified_closed_curves(
         ExactCurveError::decided(op, curves)?,
@@ -3803,7 +3802,9 @@ impl CurveRegion2 {
                     }
                     let fragments = native_loops[index].fragments();
                     let mut curves = decided!(crate::storage::workspace(fragments.len()), Ok);
-                    curves.extend(fragments.iter().cloned().map(Curve2::from));
+                    for span in fragments {
+                        curves.push(Curve2::try_from(span.clone())?);
+                    }
                     match CurvePath2::try_new_raw(curves, policy) {
                         Ok(path) => native_paths[index] = Some(path),
                         Err(ExactCurveError::Invalid { cause, .. }) => return Err(cause),
@@ -6836,10 +6837,10 @@ fn represented_boundary_loop_is_simple(
                         return Ok(Classification::Uncertain(reason));
                     }
                 }
-                curves.push(Curve2::from(curve.clone()));
+                curves.push(Curve2::try_from(curve.clone())?);
             }
             _ => match retained_line_fragment_segment(fragment, policy)? {
-                Classification::Decided(line) => curves.push(Curve2::from(line)),
+                Classification::Decided(line) => curves.push(Curve2::try_from(line)?),
                 Classification::Uncertain(_) => {
                     return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
                 }
@@ -7907,8 +7908,13 @@ mod single_loop_corner_publication_tests {
     fn selected_circle_corner_candidates_publish_normalized_single_loops() {
         let p = Point2::from_values;
         let path = CurvePath2::try_new(vec![
-            LineSeg2::try_new(p(2, 0), p(4, 0)).unwrap().into(),
-            crate::QuadraticBezier2::new(p(4, 0), p(3, 4), p(2, 0)).into(),
+            LineSeg2::try_new(p(2, 0), p(4, 0))
+                .unwrap()
+                .try_into()
+                .unwrap(),
+            crate::QuadraticBezier2::new(p(4, 0), p(3, 4), p(2, 0))
+                .try_into()
+                .unwrap(),
         ])
         .unwrap();
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -8196,7 +8202,8 @@ mod retained_point_classification_tests {
                 .map(|i| {
                     LineSeg2::try_new(vertices[i].clone(), vertices[(i + 1) % 4].clone())
                         .unwrap()
-                        .into()
+                        .try_into()
+                        .unwrap()
                 })
                 .collect(),
         )
@@ -8269,8 +8276,11 @@ mod retained_point_classification_tests {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             let line =
                 LineSeg2::try_new(Point2::from_values(0, 0), Point2::from_values(2, 0)).unwrap();
-            let path =
-                CurvePath2::try_new(vec![line.clone().into(), line.reversed().into()]).unwrap();
+            let path = CurvePath2::try_new(vec![
+                line.clone().try_into().unwrap(),
+                line.reversed().try_into().unwrap(),
+            ])
+            .unwrap();
             let filled = CurveRegion2::try_from_boundary_paths_with_policy(
                 std::slice::from_ref(&path),
                 crate::FillRule::EvenOdd,
@@ -8312,7 +8322,9 @@ mod retained_point_classification_tests {
             );
             let top =
                 LineSeg2::try_new(Point2::from_values(1, 1), Point2::from_values(-1, 1)).unwrap();
-            let path = CurvePath2::try_new(vec![lower.into(), top.into()]).unwrap();
+            let path =
+                CurvePath2::try_new(vec![lower.try_into().unwrap(), top.try_into().unwrap()])
+                    .unwrap();
             let cap = CurveRegion2::try_from_boundary_paths_with_policy(
                 &[path],
                 crate::FillRule::EvenOdd,

@@ -130,7 +130,8 @@ pub fn native_parameter_fields_share_rational_queries() {
             vec![1.into(); 4],
         )
         .unwrap()
-        .into()
+        .try_into()
+        .unwrap()
     };
     let a = curve(vec![
         (0.into(), 0.into()),

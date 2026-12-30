@@ -114,7 +114,9 @@ impl Grid {
         };
         let pcurve = self
             .builder
-            .pcurve(Pcurve::new(Curve2::from(LineSeg2::try_new(a, b).unwrap())))
+            .pcurve(Pcurve::new(
+                Curve2::try_from(LineSeg2::try_new(a, b).unwrap()).unwrap(),
+            ))
             .unwrap();
         self.builder
             .edge_use(&edge, direction, &pcurve, correspondence)
@@ -139,7 +141,10 @@ impl Grid {
                 !top,
             )
             .unwrap();
-            let pcurve = self.builder.pcurve(Pcurve::new(Curve2::from(arc))).unwrap();
+            let pcurve = self
+                .builder
+                .pcurve(Pcurve::new(Curve2::try_from(arc).unwrap()))
+                .unwrap();
             uses.push(
                 self.builder
                     .edge_use(

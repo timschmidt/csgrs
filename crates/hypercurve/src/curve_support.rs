@@ -1176,7 +1176,7 @@ mod tests {
                 Point2::from_values(2, 2),
             );
             let support = CurveSupport2::Bezier(BezierSubcurve2::Quadratic(source.clone()));
-            let source = Curve2::from(source);
+            let source = Curve2::try_from(source).unwrap();
             let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();
             let polynomial = decided(
                 BezierParameterPolynomial::try_new_power_basis_with_policy(

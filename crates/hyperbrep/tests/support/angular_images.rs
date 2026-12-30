@@ -56,10 +56,13 @@ pub fn proofs() {
                     )
                 };
                 let pcurve = builder
-                    .pcurve(Pcurve::new(Curve2::from(
-                        LineSeg2::try_new(Uv::new(a, Real::zero()), Uv::new(b, Real::zero()))
-                            .unwrap(),
-                    )))
+                    .pcurve(Pcurve::new(
+                        Curve2::try_from(
+                            LineSeg2::try_new(Uv::new(a, Real::zero()), Uv::new(b, Real::zero()))
+                                .unwrap(),
+                        )
+                        .unwrap(),
+                    ))
                     .unwrap();
                 let surface = builder
                     .surface(

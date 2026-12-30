@@ -23,7 +23,8 @@ fn positive_height_qualified_empty_region() -> (Real, CurveRegion2) {
             Point2::new(Real::one(), height.clone()),
             point(2, 0),
         )
-        .into(),
+        .try_into()
+        .unwrap(),
         Curve2::try_line(point(2, 0).into(), point(0, 0).into()).unwrap(),
     ])
     .unwrap();
@@ -591,8 +592,12 @@ fn qualified_nonempty_similarity_output_retains_source_topology_receipt() {
 fn round_erosion_strip_proof_retains_normalization_receipts() {
     use hypercurve::{BooleanOp, CurveOperation2, OffsetCornerStyle2, evaluate_under};
     let path = CurvePath2::try_new(vec![
-        QuadraticBezier2::new(point(4, 0), point(6, -1), point(8, 0)).into(),
-        QuadraticBezier2::new(point(8, 0), point(6, 1), point(4, 0)).into(),
+        QuadraticBezier2::new(point(4, 0), point(6, -1), point(8, 0))
+            .try_into()
+            .unwrap(),
+        QuadraticBezier2::new(point(8, 0), point(6, 1), point(4, 0))
+            .try_into()
+            .unwrap(),
     ])
     .unwrap();
     let lens = CurveRegion2::try_from_boundary_paths_with_loop_semantics(

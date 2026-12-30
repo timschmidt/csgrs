@@ -214,7 +214,8 @@ fn selected_query_parameters_feed_affine_and_rational_evaluation() {
         vec![Real::one(); 3],
     )
     .unwrap()
-    .into();
+    .try_into()
+    .unwrap();
     let evaluated = curve.point_at(&t).unwrap();
     assert_relation(&evaluated, polynomial(&[&[0, -1], &[], &[1]]));
     assert_eq!(
@@ -574,7 +575,8 @@ fn selected_query_restriction_reconstruction_and_native_replay() {
         vec![Real::one(); 3],
     )
     .unwrap()
-    .into();
+    .try_into()
+    .unwrap();
     if let Some(path) = std::env::var_os(INPUT) {
         verify(&std::fs::read_to_string(path).unwrap(), &source, &end);
         return;

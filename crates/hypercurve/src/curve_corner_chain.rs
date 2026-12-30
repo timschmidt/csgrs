@@ -186,8 +186,10 @@ impl<'a> CurveCornerChain2<'a> {
         let next_index = vertex_index;
         let previous_fragment = &self.fragments()[previous_index];
         let next_fragment = &self.fragments()[next_index];
-        let mut previous_source = CornerCarrierPreparation2::admit(previous_fragment);
-        let mut next_source = CornerCarrierPreparation2::admit(next_fragment);
+        let mut previous_source =
+            CornerCarrierPreparation2::admit(previous_fragment, CurveOperation2::Chamfer)?;
+        let mut next_source =
+            CornerCarrierPreparation2::admit(next_fragment, CurveOperation2::Chamfer)?;
         let previous_family = previous_source.family();
         let next_family = next_source.family();
         let previous_sign = validate_corner_design_value(
@@ -1116,8 +1118,10 @@ impl<'a> CurveCornerChain2<'a> {
         let next_solve_index = next_run_authority.unwrap_or(next_index);
         let previous_solve_fragment = &self.fragments()[previous_solve_index];
         let next_solve_fragment = &self.fragments()[next_solve_index];
-        let mut previous_source = CornerCarrierPreparation2::admit(previous_solve_fragment);
-        let mut next_source = CornerCarrierPreparation2::admit(next_solve_fragment);
+        let mut previous_source =
+            CornerCarrierPreparation2::admit(previous_solve_fragment, CurveOperation2::Fillet)?;
+        let mut next_source =
+            CornerCarrierPreparation2::admit(next_solve_fragment, CurveOperation2::Fillet)?;
         let previous_family = previous_source.family();
         let next_family = next_source.family();
         let radius_sign =
@@ -4795,21 +4799,24 @@ mod tests {
         let q = |n: i64, d: i64| (Real::from(n) / Real::from(d)).unwrap();
         let end = Point2::new(-q(14, 65), q(196, 325));
         let mut curves = vec![
-            Curve2::from(QuadraticBezier2::new(
+            Curve2::try_from(QuadraticBezier2::new(
                 Point2::from_values(0, 0),
                 Point2::new(q(1, 2), Real::zero()),
                 Point2::from_values(1, 1),
-            )),
-            Curve2::from(QuadraticBezier2::new(
+            ))
+            .unwrap(),
+            Curve2::try_from(QuadraticBezier2::new(
                 Point2::from_values(1, 1),
                 Point2::new(q(99, 130), q(282, 325)),
                 end.clone(),
-            )),
+            ))
+            .unwrap(),
         ];
         if closed {
-            curves.push(Curve2::from(
-                LineSeg2::try_new(end, Point2::from_values(0, 0)).unwrap(),
-            ));
+            curves.push(
+                Curve2::try_from(LineSeg2::try_new(end, Point2::from_values(0, 0)).unwrap())
+                    .unwrap(),
+            );
         }
         crate::CurvePath2::try_new(curves).unwrap()
     }

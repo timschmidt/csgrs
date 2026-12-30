@@ -62,10 +62,10 @@ pub(super) fn axial_support_traces(
         let a = crate::Point2::new(a.x().clone(), bounds.min_y().clone());
         let b = crate::Point2::new(a.x.clone(), bounds.max_y().clone());
         let curve = Curve3::line(surface.evaluate_real(&a)?, surface.evaluate_real(&b)?)?;
-        let pcurve = crate::Pcurve::new(Curve2::from(LineSeg2::try_new(
+        let pcurve = crate::Pcurve::new(Curve2::try_from(LineSeg2::try_new(
             hypercurve::Point2::new(a.x, a.y),
             hypercurve::Point2::new(b.x, b.y),
-        )?));
+        )?)?);
         // On a native cylinder, constant u makes the entire v image affine.
         let support = SurfaceIntersectionCurve::from_certified_iso_boundary(
             curve,
@@ -393,7 +393,7 @@ mod tests {
         .unwrap();
         let trace = SurfaceIntersectionCurve::from_certified_iso_boundary(
             Curve3::line(meridian_point(1), meridian_point(3)).unwrap(),
-            &crate::Pcurve::new(line.into()),
+            &crate::Pcurve::new(line.try_into().unwrap()),
             &Real::one(),
             &Real::zero(),
         )

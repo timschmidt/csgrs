@@ -37,7 +37,8 @@ fn polynomial() -> Curve2 {
         Point2::new(q(2, 3), 0.into()),
         Point2::from_values(1, 1),
     )
-    .into()
+    .try_into()
+    .unwrap()
 }
 
 /// Evaluate the cubic at its selected root while keeping both coordinates correlated.
@@ -170,9 +171,10 @@ fn parallel(distance: i32) -> Curve2 {
 /// Compare the two signed parallels at one source parameter against the line x + y = 3.
 pub fn analytic_form_incidence_preserves_the_positive_normal_sheet() {
     let curve = parallel(1);
-    let line = Curve2::from(
+    let line = Curve2::try_from(
         LineSeg2::try_new(Point2::from_values(0, 3), Point2::from_values(4, -1)).unwrap(),
-    );
+    )
+    .unwrap();
     let contact = curve.intersect_curve(&line).unwrap();
     assert!(contact.is_complete());
     assert_eq!(contact.contacts().len(), 1);

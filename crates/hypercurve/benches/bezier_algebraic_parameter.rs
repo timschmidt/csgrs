@@ -386,7 +386,7 @@ fn main() -> CurveResult<()> {
     let started = Instant::now();
     let mut transformed = 0_usize;
     let selected = hypercurve::CurveParameter2::from(BezierParameter2::Algebraic(midpoint.clone()));
-    let general = hypercurve::Curve2::from(curve.clone());
+    let general = hypercurve::Curve2::try_from(curve.clone()).unwrap();
     for _ in 0..iterations {
         let point = crate::support::under(&policy, || general.point_at(black_box(&selected)))
             .expect("the selected point remains exact")
@@ -422,7 +422,7 @@ fn main() -> CurveResult<()> {
     )?;
     let started = Instant::now();
     let mut rational_transformed = 0_usize;
-    let general_conic = hypercurve::Curve2::from(conic.clone());
+    let general_conic = hypercurve::Curve2::try_from(conic.clone()).unwrap();
     for _ in 0..iterations {
         let point = crate::support::under(&policy, || general_conic.point_at(black_box(&selected)))
             .expect("the selected conic point remains exact")

@@ -198,7 +198,7 @@ fn nurbs_construction_obeys_terminal_policy_without_replacing_knots() {
     assert_eq!(derivatives.value.len(), 2);
     assert_eq!(derivatives.value[0], derivative.value);
 
-    let evaluation_top_level = Curve2::from(evaluation_curve.clone());
+    let evaluation_top_level = Curve2::try_from(evaluation_curve.clone()).unwrap();
     let top_level_point = evaluation_top_level
         .point_at_with_policy(
             &symbolic_half.clone().into(),
@@ -286,7 +286,7 @@ fn nurbs_subdivision_reconstruction_obeys_terminal_policy() {
     );
     assert_eq!(subcurve.value.parameter_domain(), (&r(0), &parameter));
 
-    let top_level = Curve2::from(curve.clone());
+    let top_level = Curve2::try_from(curve.clone()).unwrap();
     let top_level_split = top_level
         .split_at_with_policy(parameter.clone().into(), &CurveContext::APPROXIMATE_512)
         .expect("Curve2 must propagate the selected policy into its NURBS carrier");
@@ -476,7 +476,8 @@ fn nurbs_exact_edits_isolate_terminal_policy_and_replay_retained_proofs() {
         r(3),
     )
     .unwrap();
-    let transformed = Curve2::from(curve.clone())
+    let transformed = Curve2::try_from(curve.clone())
+        .unwrap()
         .transform_similarity_with_policy(&transform, &CurveContext::APPROXIMATE_512)
         .expect("Curve2 transformation must preserve the terminal policy");
     assert_eq!(
@@ -484,7 +485,7 @@ fn nurbs_exact_edits_isolate_terminal_policy_and_replay_retained_proofs() {
         crate::CurveCertainty::Approximate512Consumed
     );
     assert!(matches!(
-        Curve2::from(curve).transform_similarity_with_policy(&transform, &CurveContext::STRICT),
+        Curve2::try_from(curve).unwrap().transform_similarity_with_policy(&transform, &CurveContext::STRICT),
         Err(ExactCurveError::Blocked(blocker))
             if blocker.operation() == CurveOperation2::Transformation
     ));
@@ -542,7 +543,7 @@ fn linear_nurbs_evaluates_and_promotes_with_source_provenance() {
     };
     assert_eq!(span.degree(), 1);
 
-    let top_level = Curve2::from(curve);
+    let top_level = Curve2::try_from(curve).unwrap();
     let fragments = top_level
         .native_bezier_fragments_with_policy(&CurveContext::STRICT)
         .unwrap()
@@ -648,7 +649,7 @@ fn nurbs_internal_corner_requires_explicit_derivative_side() {
     assert_eq!((left.dx(), left.dy()), (&r(1), &r(0)));
     assert_eq!((right.dx(), right.dy()), (&r(0), &r(1)));
 
-    let top_level = Curve2::from(curve);
+    let top_level = Curve2::try_from(curve).unwrap();
     assert!(
         top_level
             .derivative_at_with_policy(&r(1).into(), &CurveContext::STRICT)
@@ -709,7 +710,7 @@ fn discontinuous_nurbs_knot_requires_explicit_point_side() {
     assert_eq!(left.end(), &p(2, 0));
     assert_eq!(right.start(), &p(10, 0));
 
-    let top_level = Curve2::from(curve);
+    let top_level = Curve2::try_from(curve).unwrap();
     assert_eq!(
         top_level
             .point_at_side_with_policy(
@@ -1886,7 +1887,7 @@ fn periodic_nurbs_wrapping_obeys_terminal_policy() {
             .into_value()
     );
 
-    let top_level = Curve2::from(curve);
+    let top_level = Curve2::try_from(curve).unwrap();
     let top_level_point = top_level
         .point_at_wrapped_with_policy(&wrapped_seam, &CurveContext::APPROXIMATE_512)
         .expect("Curve2 must preserve wrapped NURBS certainty");
@@ -2305,8 +2306,8 @@ fn spline_parameter_search_preserves_every_discontinuous_knot_side() {
         .unwrap()
         .into_value();
         for (curve, local_x, local_dx) in [
-            (Curve2::from(polynomial), q(1, 4), r(1)),
-            (Curve2::from(rational), q(1, 2), q(4, 3)),
+            (Curve2::try_from(polynomial).unwrap(), q(1, 4), r(1)),
+            (Curve2::try_from(rational).unwrap(), q(1, 2), q(4, 3)),
         ] {
             for i in 0..SPANS {
                 let width = r(2 * i + 1);

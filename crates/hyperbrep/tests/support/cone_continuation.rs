@@ -362,7 +362,7 @@ pub fn captured_circle_query() {
     .unwrap();
     // This clockwise arc runs from (-4,3) to (-sqrt(5),2*sqrt(5)).
     // It stays in the upper-left quadrant, so (5,0) is on its circle only.
-    let curve = hypercurve::Curve2::from(arc);
+    let curve = hypercurve::Curve2::try_from(arc).unwrap();
     let hypercurve::CurvePointLocations2::Locations(locations) =
         curve.point_locations(&point("point").into()).unwrap()
     else {
@@ -395,7 +395,7 @@ pub fn overlap_contacts() {
     .unwrap();
     let region = CurveRegion2::try_from_native_contours(vec![contour], Vec::new()).unwrap();
     for reversed in [false, true] {
-        let mut source = Curve2::from(
+        let mut source = Curve2::try_from(
             CircularArc2::try_from_center(
                 Point2::from_values(-5, 0),
                 Point2::from_values(0, 5),
@@ -403,7 +403,8 @@ pub fn overlap_contacts() {
                 true,
             )
             .unwrap(),
-        );
+        )
+        .unwrap();
         if reversed {
             source = source.reversed().unwrap();
         }
@@ -439,7 +440,8 @@ pub fn overlap_contacts() {
                     "retain the already owned endpoint image"
                 );
                 assert_eq!(&expected, endpoint);
-                let CurvePointLocations2::Locations(locations) = Curve2::from(boundary.clone())
+                let CurvePointLocations2::Locations(locations) = Curve2::try_from(boundary.clone())
+                    .unwrap()
                     .point_locations(contact.point().unwrap())
                     .unwrap()
                 else {

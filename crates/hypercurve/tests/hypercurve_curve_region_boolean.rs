@@ -271,13 +271,14 @@ fn square_path(min_x: i64, min_y: i64, max_x: i64, max_y: i64) -> CurvePath2 {
     ];
     let curves = (0..points.len())
         .map(|index| {
-            Curve2::from(
+            Curve2::try_from(
                 LineSeg2::try_new(
                     points[index].clone(),
                     points[(index + 1) % points.len()].clone(),
                 )
                 .unwrap(),
             )
+            .unwrap()
         })
         .collect();
     CurvePath2::try_new(curves).unwrap()
@@ -593,9 +594,17 @@ fn selected_fillet_region_intersection_closes_through_exterior_cap_booleans() {
     let ratio = |n: i32, d: i32| (Real::from(n) / Real::from(d)).unwrap();
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let path = CurvePath2::try_new(vec![
-            LineSeg2::try_new(point(-4, 0), point(0, 0)).unwrap().into(),
-            QuadraticBezier2::new(point(0, 0), point(0, 1), point(1, 2)).into(),
-            LineSeg2::try_new(point(1, 2), point(-4, 0)).unwrap().into(),
+            LineSeg2::try_new(point(-4, 0), point(0, 0))
+                .unwrap()
+                .try_into()
+                .unwrap(),
+            QuadraticBezier2::new(point(0, 0), point(0, 1), point(1, 2))
+                .try_into()
+                .unwrap(),
+            LineSeg2::try_new(point(1, 2), point(-4, 0))
+                .unwrap()
+                .try_into()
+                .unwrap(),
         ])
         .unwrap();
         let fillet = crate::support::under(&policy, || {
@@ -759,13 +768,14 @@ fn symbolic_rectangle(width: Real) -> CurveRegion2 {
     ];
     let curves = (0..points.len())
         .map(|index| {
-            Curve2::from(
+            Curve2::try_from(
                 LineSeg2::try_new(
                     points[index].clone(),
                     points[(index + 1) % points.len()].clone(),
                 )
                 .unwrap(),
             )
+            .unwrap()
         })
         .collect();
     CurveRegion2::try_from_boundary_paths(
@@ -779,12 +789,13 @@ fn symbolic_rectangle(width: Real) -> CurveRegion2 {
 /// symbolic middle control sets the depth of the cap below y = 4.
 fn symbolic_quadratic_cap(control_y: Real, policy: &PredicatePolicy) -> CurveRegion2 {
     let path = CurvePath2::try_new(vec![
-        Curve2::from(QuadraticBezier2::new(
+        Curve2::try_from(QuadraticBezier2::new(
             point(-2, 4),
             Point2::new(Real::zero(), control_y),
             point(2, 4),
-        )),
-        Curve2::from(LineSeg2::try_new(point(2, 4), point(-2, 4)).unwrap()),
+        ))
+        .unwrap(),
+        Curve2::try_from(LineSeg2::try_new(point(2, 4), point(-2, 4)).unwrap()).unwrap(),
     ])
     .unwrap();
     crate::support::under(policy, || {
@@ -812,10 +823,10 @@ fn symbolic_general_line_region(control_y: Real, policy: &PredicatePolicy) -> Cu
     )
     .unwrap();
     let path = CurvePath2::try_new(vec![
-        Curve2::from(bottom),
-        Curve2::from(LineSeg2::try_new(point(4, 0), point(4, 4)).unwrap()),
-        Curve2::from(LineSeg2::try_new(point(4, 4), point(0, 4)).unwrap()),
-        Curve2::from(LineSeg2::try_new(point(0, 4), point(0, 0)).unwrap()),
+        Curve2::try_from(bottom).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(point(4, 0), point(4, 4)).unwrap()).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(point(4, 4), point(0, 4)).unwrap()).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(point(0, 4), point(0, 0)).unwrap()).unwrap(),
     ])
     .unwrap();
     crate::support::under(policy, || {
@@ -848,7 +859,7 @@ fn symbolic_elevated_circle(center_x: Real, policy: &PredicatePolicy) -> CurveRe
                 .unwrap()
                 .elevated_to_degree(3)
                 .unwrap();
-            curves.push(Curve2::from(general));
+            curves.push(Curve2::try_from(general).unwrap());
         }
     }
     crate::support::under(policy, || {
@@ -1688,12 +1699,13 @@ fn approximate_policy_reports_a_consumed_terminal_instead_of_relabeling_it_exact
 fn regularized_topology_does_not_upgrade_terminal_connectivity() {
     let delta = support::terminally_unresolved_zero() + Real::from(2_i8).powi_i64(-1024).unwrap();
     let curves = vec![
-        Curve2::from(LineSeg2::try_new(point(0, 0), point(1, 0)).unwrap()),
-        Curve2::from(
+        Curve2::try_from(LineSeg2::try_new(point(0, 0), point(1, 0)).unwrap()).unwrap(),
+        Curve2::try_from(
             LineSeg2::try_new(Point2::new(Real::one() + delta, Real::zero()), point(1, 1)).unwrap(),
-        ),
-        Curve2::from(QuadraticBezier2::new(point(1, 1), point(1, 2), point(0, 1))),
-        Curve2::from(LineSeg2::try_new(point(0, 1), point(0, 0)).unwrap()),
+        )
+        .unwrap(),
+        Curve2::try_from(QuadraticBezier2::new(point(1, 1), point(1, 2), point(0, 1))).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(point(0, 1), point(0, 0)).unwrap()).unwrap(),
     ];
     assert!(
         crate::support::under(&PredicatePolicy::STRICT, || CurvePath2::try_new(
@@ -1790,12 +1802,13 @@ fn regularized_topology_does_not_upgrade_terminal_connectivity() {
 fn empty_output_does_not_certify_an_approximate_normalization() {
     let height = support::terminally_unresolved_zero() + Real::from(2).powi_i64(-1024).unwrap();
     let path = CurvePath2::try_new(vec![
-        Curve2::from(QuadraticBezier2::new(
+        Curve2::try_from(QuadraticBezier2::new(
             point(0, 0),
             Point2::new(Real::one(), height.clone()),
             point(2, 0),
-        )),
-        Curve2::from(LineSeg2::try_new(point(2, 0), point(0, 0)).unwrap()),
+        ))
+        .unwrap(),
+        Curve2::try_from(LineSeg2::try_new(point(2, 0), point(0, 0)).unwrap()).unwrap(),
     ])
     .unwrap();
     let construct = |policy: &PredicatePolicy| {
@@ -1883,8 +1896,8 @@ fn curve_path_construction_obeys_the_approximate_512_terminal() {
     let first_end = Point2::new(first_end_x, Real::zero());
     let second_start = Point2::new(second_start_x, Real::zero());
     let curves = vec![
-        Curve2::from(LineSeg2::try_new(point(0, 0), first_end).unwrap()),
-        Curve2::from(LineSeg2::try_new(second_start, point(0, 1)).unwrap()),
+        Curve2::try_from(LineSeg2::try_new(point(0, 0), first_end).unwrap()).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(second_start, point(0, 1)).unwrap()).unwrap(),
     ];
 
     assert!(matches!(
@@ -2088,12 +2101,13 @@ fn curved_region_boolean_respects_nested_hole_roles() {
 #[test]
 fn algebraic_curved_region_output_can_feed_another_boolean() {
     let curved = CurvePath2::try_new(vec![
-        Curve2::from(QuadraticBezier2::new(
+        Curve2::try_from(QuadraticBezier2::new(
             point(-2, 4),
             point(0, -4),
             point(2, 4),
-        )),
-        Curve2::from(LineSeg2::try_new(point(2, 4), point(-2, 4)).unwrap()),
+        ))
+        .unwrap(),
+        Curve2::try_from(LineSeg2::try_new(point(2, 4), point(-2, 4)).unwrap()).unwrap(),
     ])
     .unwrap();
     let cutter_path = square_path(-3, 2, 3, 5);
@@ -2146,12 +2160,13 @@ fn algebraic_curved_region_output_can_feed_another_boolean() {
 #[test]
 fn retained_regions_clip_shared_source_components_to_carrier_ranges() {
     let curved = CurvePath2::try_new(vec![
-        Curve2::from(QuadraticBezier2::new(
+        Curve2::try_from(QuadraticBezier2::new(
             point(-2, 4),
             point(0, -4),
             point(2, 4),
-        )),
-        Curve2::from(LineSeg2::try_new(point(2, 4), point(-2, 4)).unwrap()),
+        ))
+        .unwrap(),
+        Curve2::try_from(LineSeg2::try_new(point(2, 4), point(-2, 4)).unwrap()).unwrap(),
     ])
     .unwrap();
     let policy = PredicatePolicy::STRICT;
@@ -2197,34 +2212,43 @@ fn retained_regions_clip_degree_equivalent_shared_images_to_carrier_ranges() {
     let quadratic_control = point(0, -4);
     let quadratic_end = point(2, 4);
     let quadratic = CurvePath2::try_new(vec![
-        Curve2::from(QuadraticBezier2::new(
+        Curve2::try_from(QuadraticBezier2::new(
             quadratic_start.clone(),
             quadratic_control.clone(),
             quadratic_end.clone(),
-        )),
-        Curve2::from(LineSeg2::try_new(quadratic_end.clone(), quadratic_start.clone()).unwrap()),
+        ))
+        .unwrap(),
+        Curve2::try_from(
+            LineSeg2::try_new(quadratic_end.clone(), quadratic_start.clone()).unwrap(),
+        )
+        .unwrap(),
     ])
     .unwrap();
     let cubic_first_control = Point2::new(r!(-2 / 3), r!(-4 / 3));
     let cubic_second_control = Point2::new(r!(2 / 3), r!(-4 / 3));
     let cubic = CurvePath2::try_new(vec![
-        Curve2::from(CubicBezier2::new(
+        Curve2::try_from(CubicBezier2::new(
             quadratic_start.clone(),
             cubic_first_control.clone(),
             cubic_second_control.clone(),
             quadratic_end.clone(),
-        )),
-        Curve2::from(LineSeg2::try_new(quadratic_end.clone(), quadratic_start.clone()).unwrap()),
+        ))
+        .unwrap(),
+        Curve2::try_from(
+            LineSeg2::try_new(quadratic_end.clone(), quadratic_start.clone()).unwrap(),
+        )
+        .unwrap(),
     ])
     .unwrap();
     let reversed_cubic = CurvePath2::try_new(vec![
-        Curve2::from(CubicBezier2::new(
+        Curve2::try_from(CubicBezier2::new(
             quadratic_end.clone(),
             cubic_second_control,
             cubic_first_control,
             quadratic_start.clone(),
-        )),
-        Curve2::from(LineSeg2::try_new(quadratic_start, quadratic_end).unwrap()),
+        ))
+        .unwrap(),
+        Curve2::try_from(LineSeg2::try_new(quadratic_start, quadratic_end).unwrap()).unwrap(),
     ])
     .unwrap();
     let policy = PredicatePolicy::STRICT;
@@ -2267,12 +2291,13 @@ fn retained_regions_clip_mobius_reparameterized_conics_to_carrier_ranges() {
     let control = point(0, -4);
     let end = point(2, 4);
     let quadratic = CurvePath2::try_new(vec![
-        Curve2::from(QuadraticBezier2::new(
+        Curve2::try_from(QuadraticBezier2::new(
             start.clone(),
             control.clone(),
             end.clone(),
-        )),
-        Curve2::from(LineSeg2::try_new(end.clone(), start.clone()).unwrap()),
+        ))
+        .unwrap(),
+        Curve2::try_from(LineSeg2::try_new(end.clone(), start.clone()).unwrap()).unwrap(),
     ])
     .unwrap();
     // Scaling homogeneous Bernstein control i by lambda^i composes the
@@ -2280,25 +2305,27 @@ fn retained_regions_clip_mobius_reparameterized_conics_to_carrier_ranges() {
     // and traversal are unchanged, but corresponding clipped parameters are
     // neither identical nor unit complements.
     let reparameterized = CurvePath2::try_new(vec![
-        Curve2::from(
+        Curve2::try_from(
             RationalBezier2::try_new(
                 vec![start.clone(), control.clone(), end.clone()],
                 vec![Real::one(), Real::from(2_i8), Real::from(4_i8)],
             )
             .unwrap(),
-        ),
-        Curve2::from(LineSeg2::try_new(end.clone(), start.clone()).unwrap()),
+        )
+        .unwrap(),
+        Curve2::try_from(LineSeg2::try_new(end.clone(), start.clone()).unwrap()).unwrap(),
     ])
     .unwrap();
     let reversed_reparameterized = CurvePath2::try_new(vec![
-        Curve2::from(
+        Curve2::try_from(
             RationalBezier2::try_new(
                 vec![end.clone(), control, start.clone()],
                 vec![Real::from(4_i8), Real::from(2_i8), Real::one()],
             )
             .unwrap(),
-        ),
-        Curve2::from(LineSeg2::try_new(start.clone(), end.clone()).unwrap()),
+        )
+        .unwrap(),
+        Curve2::try_from(LineSeg2::try_new(start.clone(), end.clone()).unwrap()).unwrap(),
     ])
     .unwrap();
 
@@ -2345,19 +2372,21 @@ fn retained_regions_clip_non_axis_monotone_mobius_cubic_components() {
     // authored x and y coordinates reverse direction in the open domain.
     let controls = [point(0, 0), point(7, -5), point(8, -4), point(3, 3)];
     let polynomial = CurvePath2::try_new(vec![
-        Curve2::from(CubicBezier2::new(
+        Curve2::try_from(CubicBezier2::new(
             controls[0].clone(),
             controls[1].clone(),
             controls[2].clone(),
             controls[3].clone(),
-        )),
-        Curve2::from(LineSeg2::try_new(controls[3].clone(), controls[0].clone()).unwrap()),
+        ))
+        .unwrap(),
+        Curve2::try_from(LineSeg2::try_new(controls[3].clone(), controls[0].clone()).unwrap())
+            .unwrap(),
     ])
     .unwrap();
     // Scaling homogeneous Bernstein control i by 2^i composes t with the
     // projective map 2s / (1 + s) without changing the image or traversal.
     let reparameterized = CurvePath2::try_new(vec![
-        Curve2::from(
+        Curve2::try_from(
             RationalBezier2::try_new(
                 controls.to_vec(),
                 vec![
@@ -2368,8 +2397,10 @@ fn retained_regions_clip_non_axis_monotone_mobius_cubic_components() {
                 ],
             )
             .unwrap(),
-        ),
-        Curve2::from(LineSeg2::try_new(controls[3].clone(), controls[0].clone()).unwrap()),
+        )
+        .unwrap(),
+        Curve2::try_from(LineSeg2::try_new(controls[3].clone(), controls[0].clone()).unwrap())
+            .unwrap(),
     ])
     .unwrap();
 
@@ -2386,8 +2417,9 @@ fn retained_regions_clip_non_axis_monotone_mobius_cubic_components() {
     )
     .unwrap();
     let shared = crate::support::under(&PredicatePolicy::STRICT, || {
-        Curve2::from(polynomial_rational.clone())
-            .intersect_curve(&Curve2::from(projective_rational.clone()))
+        Curve2::try_from(polynomial_rational.clone())
+            .unwrap()
+            .intersect_curve(&Curve2::try_from(projective_rational.clone()).unwrap())
     })
     .unwrap()
     .into_certified();
@@ -2472,42 +2504,45 @@ fn retained_regions_clip_non_axis_monotone_mobius_cubic_components() {
 #[test]
 fn independent_nonlinear_line_parameters_compact_to_reusable_regions() {
     let first = CurvePath2::try_new(vec![
-        Curve2::from(
+        Curve2::try_from(
             RationalBezier2::try_new(
                 vec![point(0, 0), point(1, 0), point(4, 0)],
                 vec![Real::one(); 3],
             )
             .unwrap(),
-        ),
-        Curve2::from(LineSeg2::try_new(point(4, 0), point(4, 4)).unwrap()),
-        Curve2::from(LineSeg2::try_new(point(4, 4), point(0, 4)).unwrap()),
-        Curve2::from(LineSeg2::try_new(point(0, 4), point(0, 0)).unwrap()),
+        )
+        .unwrap(),
+        Curve2::try_from(LineSeg2::try_new(point(4, 0), point(4, 4)).unwrap()).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(point(4, 4), point(0, 4)).unwrap()).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(point(0, 4), point(0, 0)).unwrap()).unwrap(),
     ])
     .unwrap();
     let second = CurvePath2::try_new(vec![
-        Curve2::from(
+        Curve2::try_from(
             RationalBezier2::try_new(
                 vec![point(0, 0), point(3, 0), point(4, 0)],
                 vec![Real::one(); 3],
             )
             .unwrap(),
-        ),
-        Curve2::from(LineSeg2::try_new(point(4, 0), point(4, 4)).unwrap()),
-        Curve2::from(LineSeg2::try_new(point(4, 4), point(0, 4)).unwrap()),
-        Curve2::from(LineSeg2::try_new(point(0, 4), point(0, 0)).unwrap()),
+        )
+        .unwrap(),
+        Curve2::try_from(LineSeg2::try_new(point(4, 0), point(4, 4)).unwrap()).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(point(4, 4), point(0, 4)).unwrap()).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(point(0, 4), point(0, 0)).unwrap()).unwrap(),
     ])
     .unwrap();
     let second_reversed = CurvePath2::try_new(vec![
-        Curve2::from(
+        Curve2::try_from(
             RationalBezier2::try_new(
                 vec![point(4, 0), point(3, 0), point(0, 0)],
                 vec![Real::one(); 3],
             )
             .unwrap(),
-        ),
-        Curve2::from(LineSeg2::try_new(point(0, 0), point(0, 4)).unwrap()),
-        Curve2::from(LineSeg2::try_new(point(0, 4), point(4, 4)).unwrap()),
-        Curve2::from(LineSeg2::try_new(point(4, 4), point(4, 0)).unwrap()),
+        )
+        .unwrap(),
+        Curve2::try_from(LineSeg2::try_new(point(0, 0), point(0, 4)).unwrap()).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(point(0, 4), point(4, 4)).unwrap()).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(point(4, 4), point(4, 0)).unwrap()).unwrap(),
     ])
     .unwrap();
 
@@ -2610,11 +2645,12 @@ fn collinear_retraced_quadratic_loop_regularizes_to_empty() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let start = point(-128, -32);
         let end = point(-128, -128);
-        let curve = Curve2::from(QuadraticBezier2::new(
+        let curve = Curve2::try_from(QuadraticBezier2::new(
             start.clone(),
             point(-128, 127),
             end.clone(),
-        ));
+        ))
+        .unwrap();
         // Roots of 2t^2 - 1 and 8t^2 - 1 select irrational interior cuts.
         for (square, lower, upper) in [(2, q(2, 3), q(3, 4)), (8, q(1, 3), q(2, 5))] {
             let polynomial = decided(
@@ -2643,7 +2679,7 @@ fn collinear_retraced_quadratic_loop_regularizes_to_empty() {
                 .unwrap()
                 .into_certified();
             let closing = LineSeg2::try_new(end.clone(), start.clone()).unwrap();
-            let path = CurvePath2::try_new(vec![head, tail, closing.into()]).unwrap();
+            let path = CurvePath2::try_new(vec![head, tail, closing.try_into().unwrap()]).unwrap();
             let region = crate::support::under(&policy, || {
                 CurveRegion2::try_from_boundary_paths(&[path], FillRule::EvenOdd)
             })
@@ -2694,10 +2730,11 @@ fn overlapping_diagonal_track_pieces_regularize_to_one_loop() {
             CurvePath2::try_new(
                 (0..4)
                     .map(|i| {
-                        Curve2::from(
+                        Curve2::try_from(
                             LineSeg2::try_new(point(points[i]), point(points[(i + 1) % 4]))
                                 .unwrap(),
                         )
+                        .unwrap()
                     })
                     .collect(),
             )

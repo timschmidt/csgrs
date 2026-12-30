@@ -242,7 +242,7 @@ impl GraphWriter {
                 }
                 Err(error) => return Err(error),
             };
-            let source = self.native_curve(&Curve2::from(source_curve.clone()))?;
+            let source = self.native_curve(&CurveGeometry2::from_bezier(source_curve.clone()))?;
             let start = self.parameter(start)?;
             let end = self.parameter(end)?;
             let index = self.begin(tag)?;
@@ -302,19 +302,14 @@ impl GraphWriter {
         if let Some(index) = self.sources.get(&key) {
             return Ok(*index);
         }
-        let index = self.native_curve(curve)?;
+        let index = self.native_curve(geometry)?;
         remember(&mut self.sources, key, index)?;
         Ok(index)
     }
 
-    /// Writes one native record without memoizing its address, which may
-    /// belong to a temporary wrapper.
-    fn native_curve(&mut self, curve: &Curve2) -> SvgResult<u32> {
-        let Some(geometry) = curve.geometry() else {
-            return Err(SvgError::Unsupported(
-                "exact SVG metadata does not encode this generated curve definition".into(),
-            ));
-        };
+    /// Encode native data directly, including temporary source spans whose
+    /// address cannot serve as a persistent graph key.
+    fn native_curve(&mut self, geometry: &CurveGeometry2) -> SvgResult<u32> {
         // A retained circle is construction evidence, not a cache: later
         // offsets use its exact center and radius instead of reconstructing
         // them from the controls. Replay checks it against the native curve.
@@ -324,7 +319,7 @@ impl GraphWriter {
             (Some(_), _) => CIRCULAR_CONIC,
             (None, _) => NATIVE_CURVE,
         })?;
-        self.writer.write_curve(curve)?;
+        self.writer.write_curve(geometry)?;
         if let Some(circle) = circle {
             self.writer.write_point(&circle.center)?;
             self.writer.write_real(&circle.radius_squared)?;
@@ -346,9 +341,13 @@ impl GraphWriter {
             *index
         } else {
             let native = match source {
-                BezierParallelSource2::Quadratic(curve) => Curve2::from(curve.clone()),
-                BezierParallelSource2::Cubic(curve) => Curve2::from(curve.clone()),
-                BezierParallelSource2::Rational(curve) => Curve2::from(curve.clone()),
+                BezierParallelSource2::Quadratic(curve) => {
+                    CurveGeometry2::QuadraticBezier(curve.clone())
+                }
+                BezierParallelSource2::Cubic(curve) => CurveGeometry2::CubicBezier(curve.clone()),
+                BezierParallelSource2::Rational(curve) => {
+                    CurveGeometry2::RationalBezier(curve.clone())
+                }
             };
             let index = self.native_curve(&native)?;
             remember(
@@ -644,7 +643,10 @@ fn read_definitions(
                     source
                         .clone()
                         .with_implicit_quadratic_conic(implicit, Some(circle))
-                        .into(),
+                        .try_into()
+                        .map_err(|cause| {
+                            super::native_error(crate::CurveFamily2::RationalBezier, cause)
+                        })?,
                 )
             }
             CIRCULAR_CONIC => {
@@ -662,7 +664,9 @@ fn read_definitions(
                     &CurveContext::STRICT,
                 )))?
                 .ok_or_else(|| malformed("exact circle certificate does not hold for its curve"))?;
-                Definition::Curve(Curve2::from(conic))
+                Definition::Curve(Curve2::try_from(conic).map_err(|cause| {
+                    super::native_error(crate::CurveFamily2::RationalQuadraticBezier, cause)
+                })?)
             }
             SCALAR_PARAMETER => Definition::Parameter(BezierParameter2::Exact(reader.read_real()?)),
             SELECTED_ROOT => {

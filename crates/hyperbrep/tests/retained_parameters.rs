@@ -231,13 +231,14 @@ fn topology_transfer_reports_unmaterialized_cuts_without_changing_the_source() {
 
     let p = Point2::from_values;
     let outer = CurvePath2::try_new(vec![
-        Curve2::from(
+        Curve2::try_from(
             RationalBezier2::try_new(vec![p(0, 0), p(0, 0), p(1, 0)], vec![Real::one(); 3])
                 .unwrap(),
-        ),
-        Curve2::from(LineSeg2::try_new(p(1, 0), p(1, 1)).unwrap()),
-        Curve2::from(LineSeg2::try_new(p(1, 1), p(0, 1)).unwrap()),
-        Curve2::from(LineSeg2::try_new(p(0, 1), p(0, 0)).unwrap()),
+        )
+        .unwrap(),
+        Curve2::try_from(LineSeg2::try_new(p(1, 0), p(1, 1)).unwrap()).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(p(1, 1), p(0, 1)).unwrap()).unwrap(),
+        Curve2::try_from(LineSeg2::try_new(p(0, 1), p(0, 0)).unwrap()).unwrap(),
     ])
     .unwrap();
     let sheet =
@@ -787,10 +788,11 @@ fn planar_cut_preserves_undecided_boundary_incidence() {
             .map(|i| {
                 let (x, y) = corners[i];
                 let (u, v) = corners[(i + 1) % 4];
-                Curve2::from(
+                Curve2::try_from(
                     LineSeg2::try_new(Point2::from_values(x, y), Point2::from_values(u, v))
                         .unwrap(),
                 )
+                .unwrap()
             })
             .collect(),
     )

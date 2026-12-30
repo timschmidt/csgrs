@@ -72,7 +72,7 @@ fn chart_wire(model: &mut ModelBuilder, corners: &[(i32, i32)]) -> WireKey {
             Point2::new(angle(s), t.into()),
         )
         .unwrap();
-        let pcurve = model.pcurve(Pcurve::new(line.into())).unwrap();
+        let pcurve = model.pcurve(Pcurve::new(line.try_into().unwrap())).unwrap();
         let (from, to) = if a == i { (lo, hi) } else { (hi, lo) };
         let map = ParameterCorrespondence::affine(to - &from, from).unwrap();
         uses.push(model.edge_use(&edge, direction, &pcurve, map).unwrap());
@@ -222,9 +222,10 @@ fn check_radial_trim(
         CurveRegionBoundaryKind2::{Hole, Material},
     };
     assert_eq!(x * x + y * y, 100);
-    let ray = Curve2::from(
+    let ray = Curve2::try_from(
         LineSeg2::try_new(Point2::from_values(0, 0), Point2::from_values(x, y)).unwrap(),
-    );
+    )
+    .unwrap();
     let pieces = ray.trim_inside_region_with_parameters(region).unwrap();
     assert_eq!(pieces.len(), ranges.len());
     for (piece, &(lo, hi)) in pieces.iter().zip(ranges) {
@@ -342,7 +343,7 @@ fn paired_holes_across_the_angular_seam() {
         let arc =
             CircularArc2::try_from_center(seam.clone(), seam, Point2::from_values(0, 0), false)
                 .unwrap();
-        CurvePath2::try_new(vec![arc.into()]).unwrap()
+        CurvePath2::try_new(vec![arc.try_into().unwrap()]).unwrap()
     };
     let plane = builder::planar_face(
         &chart_square(-6, 6),

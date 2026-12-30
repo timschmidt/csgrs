@@ -30,7 +30,8 @@ fn path(end: [i32; 2]) -> CurvePath2 {
             Point2::from_values(end[0], end[1]),
         )
         .unwrap()
-        .into(),
+        .try_into()
+        .unwrap(),
     ])
     .unwrap()
 }
@@ -105,7 +106,7 @@ fn unresolved_single_line_closure_keeps_the_strict_blocker() {
         Point2::new(support::terminally_unresolved_zero(), Real::zero()),
     )
     .unwrap();
-    let path = CurvePath2::try_new(vec![line.into()]).unwrap();
+    let path = CurvePath2::try_new(vec![line.try_into().unwrap()]).unwrap();
     for cap in [OffsetCap::Butt, OffsetCap::Round] {
         let result = CurveRegion2::stroke_path(&path, Real::one(), &OffsetCornerStyle2::Round, cap);
         assert!(matches!(result, Err(ExactCurveError::Blocked(blocker))
@@ -125,7 +126,8 @@ fn many_capsules_preserve_tangent_contacts_and_nested_union_area() {
                 Point2::from_values(6 * index + 4, 0),
             )
             .unwrap()
-            .into(),
+            .try_into()
+            .unwrap(),
         ])
         .unwrap();
         paths.extend(stroke(&source, OffsetCap::Round).boundary_paths().unwrap());
@@ -171,7 +173,8 @@ fn capsule_aggregation_keeps_the_exact_path_without_finite_enclosures() {
                 Point2::new(&center + Real::from(4), Real::from(y)),
             )
             .unwrap()
-            .into(),
+            .try_into()
+            .unwrap(),
         ])
         .unwrap();
         paths.extend(stroke(&source, OffsetCap::Round).boundary_paths().unwrap());
@@ -194,8 +197,10 @@ fn independent_diagonal_capsules_preserve_exact_total_area() {
         let x = Real::from((10 * index) as u32);
         let start = Point2::new(&x + Real::pi(), Real::from(17));
         let end = Point2::new(start.x() + Real::from(dx), start.y() + Real::from(dy));
-        let path =
-            CurvePath2::try_new(vec![LineSeg2::try_new(start, end).unwrap().into()]).unwrap();
+        let path = CurvePath2::try_new(vec![
+            LineSeg2::try_new(start, end).unwrap().try_into().unwrap(),
+        ])
+        .unwrap();
         boundaries.extend(stroke(&path, OffsetCap::Round).boundary_paths().unwrap());
         expected += Real::from(2) * Real::from(dx * dx + dy * dy).sqrt().unwrap() + Real::pi();
     }
@@ -324,7 +329,7 @@ fn butt_stroke_has_a_direct_filled_left_certificate() {
             let reverse =
                 LineSeg2::try_new(Point2::from_values(dx, dy), Point2::from_values(0, 0)).unwrap();
             let reversed = stroke(
-                &CurvePath2::try_new(vec![reverse.into()]).unwrap(),
+                &CurvePath2::try_new(vec![reverse.try_into().unwrap()]).unwrap(),
                 OffsetCap::Butt,
             );
             assert!(
@@ -379,7 +384,7 @@ fn diagonal_butt_stroke_replays_before_boolean() {
                         LineSeg2::try_new(Point2::from_values(1, 1), Point2::from_values(0, 0))
                             .unwrap();
                     let reverse = stroke(
-                        &CurvePath2::try_new(vec![line.into()]).unwrap(),
+                        &CurvePath2::try_new(vec![line.try_into().unwrap()]).unwrap(),
                         OffsetCap::Butt,
                     );
                     assert!(

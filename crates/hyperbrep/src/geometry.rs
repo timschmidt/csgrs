@@ -501,17 +501,17 @@ impl Pcurve {
             hypercurve::Point2::new(&reflection_sum - point.x(), point.y().clone())
         };
         match self.curve.geometry() {
-            Some(CurveGeometry2::Line(line)) => Ok(Self::new(Curve2::from(
+            Some(CurveGeometry2::Line(line)) => Ok(Self::new(Curve2::try_from(
                 hypercurve::LineSeg2::try_new(reflect(line.end()), reflect(line.start()))?,
-            ))),
-            Some(CurveGeometry2::CircularArc(arc)) => Ok(Self::new(Curve2::from(
+            )?)),
+            Some(CurveGeometry2::CircularArc(arc)) => Ok(Self::new(Curve2::try_from(
                 hypercurve::CircularArc2::try_from_center(
                     reflect(arc.end()),
                     reflect(arc.start()),
                     reflect(arc.center()),
                     arc.is_clockwise(),
                 )?,
-            ))),
+            )?)),
             _ => {
                 let reflection = hypercurve::Similarity2::try_from_real_affine(
                     -Real::one(),
@@ -4635,10 +4635,10 @@ impl Surface {
                 ))
             })
             .collect::<GeometryResult<Vec<_>>>()?;
-        Ok(Some(Curve2::from(RationalBezier2::try_new(
+        Ok(Some(Curve2::try_from(RationalBezier2::try_new(
             controls,
             common_weights,
-        )?)))
+        )?)?))
     }
 
     /// Returns the canonical exact parameter domain.
@@ -6643,10 +6643,10 @@ pub(crate) fn project_curve_to_plane_frame(
             .map(|point| CurvePoint2::new(point.x, point.y))
     };
     match &curve.data.geometry {
-        CurveGeometry3::Line(line) => Ok(Some(Curve2::from(LineSeg2::try_new(
+        CurveGeometry3::Line(line) => Ok(Some(Curve2::try_from(LineSeg2::try_new(
             project(&line.start)?,
             project(&line.end)?,
-        )?))),
+        )?)?)),
         CurveGeometry3::CircleArc(data) => {
             let center = project(&data.center)?;
             let projected_x =
@@ -6686,9 +6686,9 @@ pub(crate) fn project_curve_to_plane_frame(
                 &Real::zero(),
                 crate::STRICT_PREDICATES,
             ))? == Ordering::Less;
-            Ok(Some(Curve2::from(CircularArc2::try_from_center(
+            Ok(Some(Curve2::try_from(CircularArc2::try_from_center(
                 start, end, center, clockwise,
-            )?)))
+            )?)?))
         }
         _ => spline::rational_net(curve)
             .map(|net| net.project(project))
@@ -6849,7 +6849,7 @@ fn linear_section_pcurve_carriers(
     let span = profile.domain().represented_end()? - profile.domain().represented_start()?;
     match &profile.data.geometry {
         CurveGeometry3::Line(line) => Ok(Some(vec![MaterializedSurfacePcurve {
-            curve: Curve2::from(LineSeg2::try_new(
+            curve: Curve2::try_from(LineSeg2::try_new(
                 section_parameter_point(
                     profile.domain().represented_start()?.clone(),
                     coefficient(&line.start)?,
@@ -6860,7 +6860,7 @@ fn linear_section_pcurve_carriers(
                     coefficient(&line.end)?,
                     profile_axis,
                 ),
-            )?),
+            )?)?,
             correspondence: SurfacePcurveCorrespondence::Affine {
                 scale: span,
                 offset: profile.domain().represented_start()?.clone(),
@@ -7111,7 +7111,7 @@ fn rational_linear_section_carrier(
         elevated_weights.push(elevated_weight);
     }
     Ok(MaterializedSurfacePcurve {
-        curve: Curve2::from(RationalBezier2::try_new(elevated_points, elevated_weights)?),
+        curve: Curve2::try_from(RationalBezier2::try_new(elevated_points, elevated_weights)?)?,
         correspondence: SurfacePcurveCorrespondence::Affine {
             scale: parameter_span.clone(),
             offset: parameter_start.clone(),
@@ -12183,9 +12183,13 @@ mod tests {
     /// Clip the reversed middle half of a retained segment with increasing source parameters and decreasing x.
     #[test]
     fn retained_clipping_preserves_restricted_reversed_domain() {
-        let source = SurfaceIntersectionPcurve::retained_curve(Curve2::from(
-            LineSeg2::try_new(CurvePoint2::new(r(0), r(0)), CurvePoint2::new(r(4), r(0))).unwrap(),
-        ))
+        let source = SurfaceIntersectionPcurve::retained_curve(
+            Curve2::try_from(
+                LineSeg2::try_new(CurvePoint2::new(r(0), r(0)), CurvePoint2::new(r(4), r(0)))
+                    .unwrap(),
+            )
+            .unwrap(),
+        )
         .unwrap();
         let restricted = source
             .subcurve(&q(1, 4).into(), &q(3, 4).into())
@@ -12291,15 +12295,18 @@ mod tests {
     #[test]
     fn circular_pcurve_contact_parameter_replays_exact_point() {
         let point = Point2::new(r(3), r(4));
-        let curve = Pcurve::new(Curve2::from(
-            CircularArc2::try_from_center(
-                CurvePoint2::new(r(5), r(0)),
-                CurvePoint2::new(r(0), r(5)),
-                CurvePoint2::new(r(0), r(0)),
-                false,
+        let curve = Pcurve::new(
+            Curve2::try_from(
+                CircularArc2::try_from_center(
+                    CurvePoint2::new(r(5), r(0)),
+                    CurvePoint2::new(r(0), r(5)),
+                    CurvePoint2::new(r(0), r(0)),
+                    false,
+                )
+                .unwrap(),
             )
             .unwrap(),
-        ));
+        );
         for curve in [curve.clone(), curve.reversed().unwrap()] {
             let parameters = curve.parameters_at_point(&retained_uv(&point)).unwrap();
             assert_eq!(parameters.len(), 1);
@@ -12318,15 +12325,18 @@ mod tests {
                     .is_empty()
             );
         }
-        let full = Pcurve::new(Curve2::from(
-            CircularArc2::try_from_center(
-                CurvePoint2::new(r(5), r(0)),
-                CurvePoint2::new(r(5), r(0)),
-                CurvePoint2::new(r(0), r(0)),
-                false,
+        let full = Pcurve::new(
+            Curve2::try_from(
+                CircularArc2::try_from_center(
+                    CurvePoint2::new(r(5), r(0)),
+                    CurvePoint2::new(r(5), r(0)),
+                    CurvePoint2::new(r(0), r(0)),
+                    false,
+                )
+                .unwrap(),
             )
             .unwrap(),
-        ));
+        );
         let parameters = full
             .parameters_at_point(&retained_uv(&Point2::new(r(5), r(0))))
             .unwrap();
@@ -12342,13 +12352,16 @@ mod tests {
             let start = Point2::new(r(1), r(2));
             let point = |t: Real| Point2::new(&start.x + r(dx) * &t, &start.y + r(dy) * t);
             let end = point(Real::one());
-            let pcurve = Pcurve::new(Curve2::from(
-                LineSeg2::try_new(
-                    CurvePoint2::new(start.x.clone(), start.y.clone()),
-                    CurvePoint2::new(end.x, end.y),
+            let pcurve = Pcurve::new(
+                Curve2::try_from(
+                    LineSeg2::try_new(
+                        CurvePoint2::new(start.x.clone(), start.y.clone()),
+                        CurvePoint2::new(end.x, end.y),
+                    )
+                    .unwrap(),
                 )
                 .unwrap(),
-            ));
+            );
             for (curve, reversed) in [(pcurve.clone(), false), (pcurve.reversed().unwrap(), true)] {
                 for t in [Real::zero(), q(1, 4), q(1, 2), Real::one()] {
                     let expected = point(t.clone());
@@ -12536,13 +12549,16 @@ mod tests {
     /// Require strict endpoint rejection despite a provisional caller, warm cache and preview policy, then verify scope restoration.
     #[test]
     fn pcurve_evaluation_is_strict_inside_an_approximate_scope() {
-        let curve = Pcurve::new(Curve2::from(
-            hypercurve::LineSeg2::try_new(
-                CurvePoint2::new(r(0), r(0)),
-                CurvePoint2::new(r(1), r(0)),
+        let curve = Pcurve::new(
+            Curve2::try_from(
+                hypercurve::LineSeg2::try_new(
+                    CurvePoint2::new(r(0), r(0)),
+                    CurvePoint2::new(r(1), r(0)),
+                )
+                .unwrap(),
             )
             .unwrap(),
-        ));
+        );
         let tiny: Real = "1e-2000".parse().unwrap();
         let first = (Real::pi() + &tiny + &tiny).exp().unwrap();
         let second = (Real::pi() + tiny).exp().unwrap();
@@ -14432,13 +14448,14 @@ mod tests {
         let selected: hypercurve::CurveParameter2 = roots[0].clone().into();
         assert!(selected.scalar().is_none());
         let point = |y: i32| {
-            Curve2::from(
+            Curve2::try_from(
                 hypercurve::LineSeg2::try_new(
                     CurvePoint2::from_values(0, y),
                     CurvePoint2::from_values(2, y),
                 )
                 .unwrap(),
             )
+            .unwrap()
             .point_at(&selected)
             .unwrap()
         };
@@ -15322,9 +15339,13 @@ mod tests {
             forged_controls[1].x().clone() + Real::one(),
             forged_controls[1].y().clone(),
         );
-        let forged = Pcurve::new(Curve2::from(
-            RationalBezier2::try_new(forged_controls, graph.weights().cloned().collect()).unwrap(),
-        ));
+        let forged = Pcurve::new(
+            Curve2::try_from(
+                RationalBezier2::try_new(forged_controls, graph.weights().cloned().collect())
+                    .unwrap(),
+            )
+            .unwrap(),
+        );
         let mut edit = split.edit();
         edit.replace_pcurve(graph_use.pcurve(), forged).unwrap();
         assert!(
@@ -15645,9 +15666,13 @@ mod tests {
             forged_controls[1].x().clone() + Real::one(),
             forged_controls[1].y().clone(),
         );
-        let forged = Pcurve::new(Curve2::from(
-            RationalBezier2::try_new(forged_controls, graph.weights().cloned().collect()).unwrap(),
-        ));
+        let forged = Pcurve::new(
+            Curve2::try_from(
+                RationalBezier2::try_new(forged_controls, graph.weights().cloned().collect())
+                    .unwrap(),
+            )
+            .unwrap(),
+        );
         let mut edit = split.edit();
         edit.replace_pcurve(graph_use.pcurve(), forged).unwrap();
         assert!(
@@ -16014,9 +16039,13 @@ mod tests {
             forged_controls[1].x().clone() + Real::one(),
             forged_controls[1].y().clone(),
         );
-        let forged = Pcurve::new(Curve2::from(
-            RationalBezier2::try_new(forged_controls, graph.weights().cloned().collect()).unwrap(),
-        ));
+        let forged = Pcurve::new(
+            Curve2::try_from(
+                RationalBezier2::try_new(forged_controls, graph.weights().cloned().collect())
+                    .unwrap(),
+            )
+            .unwrap(),
+        );
         let mut edit = split.edit();
         edit.replace_pcurve(graph_use.pcurve(), forged).unwrap();
         assert!(
@@ -16101,13 +16130,16 @@ mod tests {
             forged_controls[1].x().clone() + Real::one(),
             forged_controls[1].y().clone(),
         );
-        let forged = Pcurve::new(Curve2::from(
-            RationalBezier2::try_new(
-                forged_controls,
-                native_graph_curve.weights().cloned().collect(),
+        let forged = Pcurve::new(
+            Curve2::try_from(
+                RationalBezier2::try_new(
+                    forged_controls,
+                    native_graph_curve.weights().cloned().collect(),
+                )
+                .unwrap(),
             )
             .unwrap(),
-        ));
+        );
         let mut edit = native_split.edit();
         edit.replace_pcurve(native_graph_use.pcurve(), forged)
             .unwrap();
@@ -16540,13 +16572,14 @@ mod tests {
         let partial_outline = hypercurve::CurvePath2::try_new(
             (0..4)
                 .map(|index| {
-                    Curve2::from(
+                    Curve2::try_from(
                         LineSeg2::try_new(
                             partial_points[index].clone(),
                             partial_points[(index + 1) % 4].clone(),
                         )
                         .unwrap(),
                     )
+                    .unwrap()
                 })
                 .collect(),
         )
@@ -16631,13 +16664,14 @@ mod tests {
             hypercurve::CurvePath2::try_new(
                 (0..4)
                     .map(|index| {
-                        Curve2::from(
+                        Curve2::try_from(
                             LineSeg2::try_new(
                                 points[index].clone(),
                                 points[(index + 1) % 4].clone(),
                             )
                             .unwrap(),
                         )
+                        .unwrap()
                     })
                     .collect(),
             )
