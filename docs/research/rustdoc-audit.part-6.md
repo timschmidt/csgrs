@@ -7399,3 +7399,74 @@ finding or upstream rerun.
 Local evidence branch `rustdoc-binary-views-20261230` at
 `49d257b6bfd1939ff93e7458569147e166b1914a` retains `docs/evidence/2026-12-30-binary-views`
 (120 files, 486,666 bytes, digest `0deffec35c32fe4c4bf0910e971d82a32a6a9e69440b5d10c06477e83732b461`).
+
+## Symbolic binary32 narrowing (30 December 2026)
+
+**Parent witnesses.** On `cb2b09452` the first binary32 display of
+`exp(69.31471811559917394075)` had bits `71800000`. With both cache
+features, reading binary64 changed the next binary32 result to
+`71800001`. Six exponential inputs of both signs covered both
+directions of error, signed zero changing to the smallest subnormal
+and overflow changing to the largest finite value. The corresponding
+host binary64 proposals could miss the rounding boundary by many ULPs.
+Separately, fine prior sampling of a sine just below twice the smallest
+normal caused a factor-of-two error in both widths. The negative
+sine of one scaled by `2^-1076` lost its sign on binary64 underflow.
+
+**Scope.** Hyperreal owns guarded primitive packing, cross-width reuse
+and bounded graph enclosures (P4–P6, P9, P10, P30, P35–P37).
+Reviewed the changed methods and tests, the binary64 proposal sources,
+cache ranking, graph filters, sign and magnitude queries, interval
+arithmetic and downstream projection calls.
+
+- `crates/hyperreal/src/computable/node/structural_analysis.rs`
+- `crates/hyperreal/src/real/convert.rs`
+- `crates/hyperreal/tests/checked_scientific.rs`
+
+**Contract.** A nearest-even binary64 view of a stored rational can
+support narrowing when both neighbors agree. A symbolic proposal
+has no such error bound. With a wide entry, try up to 32 visits to
+the retained graph and enclose its outer rational scale separately.
+An interval strictly on one side of zero whose endpoints select the
+same binary32 bits establishes that rounding throughout by monotonicity.
+Check interruption before accepting. Missing graphs, unsupported forms,
+zero crossings and disagreement fall through to guarded evaluation.
+The binary64 entry keeps priority. This bounds filter visits only.
+The lossy fallback can still pick the even neighbor at the last guard
+or display zero for an unresolved sign. Use checked rounding for proof.
+
+On the minimum grid the count of least subnormals equals the unsigned
+encoding through twice the smallest normal. The upper bits can encode
+exponent two after a carry. Retain them and preserve a resolved negative
+sign even when binary64 magnitude search stops. Directed MPFR bounds,
+the sine deficit bound, both read orders, clones, stop and retry guard
+the changes. The three original regressions failed before the fix.
+See [measured mixed-width costs](feature-tradeoffs.md#symbolic-binary32-narrowing-30-december-2026)
+for the remaining slowdown, including sine and square root.
+
+**Checks.** Passed 1,379 Hyperreal tests including four separately
+bounded runs, 51 doctests, 156 cache configuration repetitions and
+165 downstream tests across Hyperlimit, Hyperlattice, Hyperspatial,
+Hypermesh GPU export and csgrs adapter failures. Workspace all-target
+all-feature checking, Hyperreal Clippy with warnings denied and
+workspace formatting passed. Cargo reported two existing unused
+documentation dependencies.
+
+Seven public/private Rustdoc pairs checked 6,034 pages without
+local link errors. Repeated inventory checks covered 3,907 fields
+including test views and 3,791 derived methods. Both harnesses
+matched all 1,288 registrations to documented expansions. The source
+scan found 103,225 literal docs in 105,066 declarations, 1,838 inner
+module docs and three README inclusions. All 1,284 block locals,
+115 integration digests and 14 interval tests passed. The scaled
+enclosure helper adds one lexical interval candidate.
+
+The owner waived the full workflow matrix. These counts
+do not establish repository-wide semantic review. The
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches 40 archived failures and four controls. No new CORE
+finding or upstream rerun.
+
+Local evidence branch `rustdoc-symbolic-narrowing-20261230` at
+`1328069d30c67e065945a6478fac266ed827ce84` retains `docs/evidence/2026-12-30-symbolic-narrowing`
+(118 files, 457,298 bytes, digest `c92a33c9387a0f7fd0b6b1e55bc136053dfb4a6135b5d580f6e4b711991ce6bf`).

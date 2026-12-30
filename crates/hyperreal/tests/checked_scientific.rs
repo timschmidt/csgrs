@@ -599,3 +599,123 @@ fn quantile_seed_routes_keep_their_dispatch_counts() {
         );
     }
 }
+
+/// Directed MPFR parses and exponentials straddle the exact value.
+/// Both bounds must pick the same nearest binary32 result, including
+/// at underflow and overflow. Exercise both orders and a warmed clone.
+#[test]
+fn symbolic_narrowing_ignores_host_exponential_roundoff() {
+    mpfr::cleanup_on_thread_exit();
+    for (input, bits) in [
+        ("69.31471811559917394075", 0x7180_0000),
+        ("76.24618992119862703494", 0x7680_0001),
+        ("49.90659705992070527707", 0x6380_0000),
+        ("-83.17766160758879413104", 0x0380_0000),
+        ("-103.97207708399179641259", 0),
+        ("88.72283908187067677363", f32::INFINITY.to_bits()),
+    ] {
+        for round in [Round::Down, Round::Up] {
+            let mut bound = Float::with_val_round(256, Float::parse(input).unwrap(), round).0;
+            bound.exp_round(round);
+            assert_eq!(
+                bound.to_f32_round(Round::Nearest).to_bits(),
+                bits,
+                "{input}"
+            );
+        }
+        for sign in [1, -1] {
+            let make = || Real::from(sign) * scalar(input).exp().unwrap();
+            let result = f32::from_bits(bits) * sign as f32;
+            let expected = result.is_finite().then_some(result.to_bits());
+            let check = |x: &Real| {
+                assert_eq!(
+                    x.to_f32_lossy().map(f32::to_bits),
+                    expected,
+                    "{input} * {sign}"
+                );
+            };
+            assert_eq!(
+                make().to_f32_rounded(-512).map(f32::to_bits),
+                expected.ok_or(Problem::OutOfRange)
+            );
+            let x = make();
+            check(&x);
+            let wide = x.to_f64_lossy().unwrap();
+            check(&x);
+            assert_eq!(x.to_f64_lossy(), Some(wide));
+            let y = make();
+            assert_eq!(y.to_f64_lossy(), Some(wide));
+            check(&y);
+            check(&y.clone());
+        }
+    }
+}
+
+/// A quarter of a least subnormal below twice the smallest normal
+/// rounds up. For these positive arguments x, x³/6 bounds the sine
+/// deficit by much less than the remaining quarter. Use odd symmetry
+/// and prime the node with a fine sample before requesting display bits.
+#[test]
+fn symbolic_narrowing_carries_past_the_first_normal_binade() {
+    let power = |n| Real::from(2).powi_i64(n).unwrap();
+    for sign in [1, -1] {
+        let make =
+            |n, bits: i64| (Real::from(sign) * power(n) * (Real::one() - power(-bits))).sin();
+        let x = make(-125, 26);
+        let narrow = sign as f32 * 2.0 * f32::MIN_POSITIVE;
+        assert_eq!(x.to_f32_rounded(-256), Ok(narrow));
+        assert_eq!(x.to_f32_lossy(), Some(narrow));
+        let y = make(-1021, 55);
+        let wide = f64::from(sign) * 2.0 * f64::MIN_POSITIVE;
+        assert_eq!(y.to_f64_rounded(-1536), Ok(wide));
+        assert_eq!(y.to_f64_lossy(), Some(wide));
+    }
+}
+
+/// The scaled negative sine has known sign and magnitude below
+/// one quarter of a least subnormal, even if the MSD search stops.
+#[test]
+fn symbolic_narrowing_preserves_known_underflow_signs() {
+    for sign in [1, -1] {
+        let x = Real::from(sign).sin() * Real::from(2).powi_i64(-1076).unwrap();
+        let zero = f64::from(sign) * 0.0;
+        assert_eq!(x.to_f64_lossy().unwrap().to_bits(), zero.to_bits());
+        assert_eq!(x.to_f32_lossy().unwrap().to_bits(), (zero as f32).to_bits());
+        assert_eq!(x.to_f64_rounded(-1536).unwrap().to_bits(), zero.to_bits());
+    }
+}
+
+/// Check the rational scale and its sign when filtering a warmed pi.
+/// The consecutive dyadics straddle (1 + 2^-24)/pi, where outward
+/// binary64 products can overlap the binary32 rounding boundary.
+#[test]
+fn symbolic_narrowing_checks_both_scaled_interval_endpoints() {
+    mpfr::cleanup_on_thread_exit();
+    for (n, shift, expected) in [
+        (13_i64, 0, 0x4223_5ce2),
+        (1_433_540_370_251_324, 52, 0x3f80_0000),
+        (1_433_540_370_251_325, 52, 0x3f80_0001),
+    ] {
+        for round in [Round::Down, Round::Up] {
+            let pi = Float::with_val_round(256, rug::float::Constant::Pi, round).0;
+            let mut product = Float::with_val_round(256, &pi * n, round).0;
+            product >>= shift;
+            assert_eq!(product.to_f32_round(Round::Nearest).to_bits(), expected);
+        }
+        for sign in [1, -1] {
+            let scale = Real::from(n * sign) * Real::from(2).powi_i64(-i64::from(shift)).unwrap();
+            let flag = Arc::new(AtomicBool::new(false));
+            let mut value = scale * Real::pi();
+            value.abort(flag.clone());
+            let target = f32::from_bits(expected) * sign as f32;
+            let wide = value.to_f64_lossy().unwrap();
+            assert_eq!(value.to_f32_lossy(), Some(target));
+            assert_eq!(value.to_f64_lossy(), Some(wide));
+            assert_eq!(value.to_f32_rounded(-128), Ok(target));
+            flag.store(true, Ordering::Relaxed);
+            assert_eq!(value.to_f32_lossy(), None);
+            flag.store(false, Ordering::Relaxed);
+            assert_eq!(value.to_f32_lossy(), Some(target));
+        }
+    }
+}

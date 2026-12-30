@@ -14,6 +14,23 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Symbolic binary32 narrowing (30 December 2026)
+
+Keep [source-based narrowing](rustdoc-audit.md#symbolic-binary32-narrowing-30-december-2026).
+The previous fast path could change overflow to a finite result after a
+binary64 read. In twelve alternating release pairs, repeated binary32
+reads after binary64 took a median 16.5 ns for `1/3`, 21 ns for pi and
+39 ns for `13*pi`, previously 15.5, 15.8 and 15.8 ns. The scaled
+interval filter avoided the 1.23 µs and five allocations seen with
+unconditional symbolic reevaluation. When the filter declined,
+`sin(9)` and `sqrt(2)` took 325 and 214 ns, up from 15.8 ns each.
+All six final warmed cases including `exp(1)` had zero allocator calls.
+
+The development probe grew 1,056 bytes and the release rlib shrank
+1,698 bytes. Neither measures a shipped image. Revisit mixed-width
+costs and filter coverage at phase close, especially for graphics
+rows with radicals and trigonometric coordinates.
+
 ### Explicit binary projections (30 December 2026)
 
 Keep [explicit float projection](rustdoc-audit.md#explicit-binary-projections-30-december-2026).

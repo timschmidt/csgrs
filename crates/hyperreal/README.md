@@ -361,9 +361,12 @@ requires another decision method.
 Even with both cache features off, `Real::to_f64_lossy` reads and stores
 binary64 views. A plain rational clone starts with an empty cache in
 that configuration. Either feature lets a plain rational clone retain
-its warmed view and lets binary32 conversion reuse a suitable binary64
-view. An existing binary64 entry takes precedence over storing a binary32
-entry.
+its warmed view. Binary32 conversion can then reuse a stored rational’s
+binary64 view away from rounding boundaries. A symbolic binary64 view
+can include host math error. Binary32 conversion instead tries an
+outward interval from the original expression, then falls back to
+guarded evaluation if the bounds do not settle rounding. The binary64
+entry stays in the cache.
 
 Enable the optional expression language with the `simple` feature in the
 source checkout.

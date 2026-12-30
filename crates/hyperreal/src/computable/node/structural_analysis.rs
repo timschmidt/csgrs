@@ -1266,6 +1266,22 @@ impl Computable {
         }
     }
 
+    /// Enclose the exact scaled basis for a binary32 request when the
+    /// primitive cache holds a symbolic binary64 view. Ignore that view's
+    /// bits. Spend at most 32 recipe visits and one outer scale product.
+    /// Large rational components, unsupported recipes or nonfinite bounds
+    /// decline the filter. The caller handles cancellation and rounding.
+    #[cfg(any(feature = "cached-f32-approx", feature = "cached-f64-approx"))]
+    pub(crate) fn scaled_binary64_filter_bounds(&self, scale: &Rational) -> Option<[f64; 2]> {
+        let basis = self.binary64_filter_interval(&mut 32)?;
+        let value = if scale.is_one() {
+            basis
+        } else {
+            basis.multiply(Binary64Interval::from_rational(scale)?)?
+        };
+        Some([value.lower, value.upper])
+    }
+
     #[inline(never)]
     /// Try a 32-visit interval filter and require separation beyond the caller's 2^p band.
     /// A singleton zero interval proves zero; all other unseparated cases return None.

@@ -216,7 +216,9 @@ fn stable_rounded_magnitude(c: &Computable, precision: Precision) -> u64 {
 /// Use the fixed -149 subnormal grid at msd <= -126; otherwise request msd-24
 /// and re-evaluate after each rounding carry. The caller supplies an admitted MSD
 /// estimate and handles sign/range; this helper neither reports uncertainty nor
-/// creates a signed float. Exponent one handles subnormal-to-normal carry.
+/// creates a signed float. On the fixed grid the unsigned encoding equals
+/// the rounded count of least subnormals up to and including twice the
+/// smallest normal. Its exponent field can therefore be 0, 1 or 2.
 #[inline(never)]
 fn sig_exp_32_stable(c: &Computable, mut msd: Precision) -> (u32, u32) {
     /// Mask of stored fraction bits; the implicit normal leading bit is excluded.
@@ -228,12 +230,7 @@ fn sig_exp_32_stable(c: &Computable, mut msd: Precision) -> (u32, u32) {
         // Subnormal output needs the fixed minimum precision, independent of
         // the discovered MSD.
         let sig = stable_rounded_magnitude(c, -149) as u32;
-        // It is possible for that top bit to be set, so we're not a denormal
-        if sig > SIG_BITS {
-            (sig & SIG_BITS, 1)
-        } else {
-            (sig, 0)
-        }
+        (sig & SIG_BITS, sig >> 23)
     } else {
         // Normal output requests just enough bits for the f32 significand, then
         // repairs the exponent if rounding carried into a new top bit.
@@ -309,10 +306,14 @@ impl Real {
     /// Significand rounding tries 8, 24 and 64 guard bits. If the interval
     /// still straddles a transition it selects the even neighbor.
     ///
-    /// With either cache feature, read reusable F64 views; cached-f32-approx also
-    /// reads/writes F32 entries. F64(None) implies binary32 overflow. Finite F64
-    /// proposals are reused only through the neighborhood test. Store F32 only
-    /// into an empty, non-aborted cache; an existing F64 entry is not downgraded.
+    /// Either cache feature permits narrowing a stored rational's
+    /// binary64 view. Symbolic binary64 shortcuts have no one-ULP
+    /// error bound, so even agreement of neighboring proposals cannot
+    /// justify reuse. Try an outward enclosure of the scaled expression
+    /// (up to 32 graph visits) and require both bounds to round alike.
+    /// If the filter declines, use the generic guarded computation.
+    /// With cached-f32-approx a binary32 view can fill an empty cache.
+    /// A binary64 view takes precedence and stays in place.
     #[inline]
     pub fn to_f32_lossy(&self) -> Option<f32> {
         if self.projection_interrupted() {
@@ -322,10 +323,19 @@ impl Real {
         match self.primitive_approx_cache.get() {
             #[cfg(feature = "cached-f32-approx")]
             PrimitiveApproxCache::F32(value) => return value,
-            PrimitiveApproxCache::F64(None) => return None,
-            PrimitiveApproxCache::F64(Some(value)) => {
-                if let Some(value) = unambiguous_f32_from_f64(value) {
-                    return value;
+            PrimitiveApproxCache::F64(proposal) => {
+                if self.exact_rational_ref().is_some() {
+                    if let Some(value) = unambiguous_f32_from_f64(proposal?) {
+                        return value;
+                    }
+                } else if let Some(basis) = &self.computable
+                    && let Some([lower, upper]) =
+                        basis.scaled_binary64_filter_bounds(&self.rational)
+                    && (lower > 0.0 || upper < 0.0)
+                    && (lower as f32).to_bits() == (upper as f32).to_bits()
+                {
+                    let value = lower as f32;
+                    return (value.is_finite() && !self.is_aborted()).then_some(value);
                 }
             }
             PrimitiveApproxCache::Empty => {}
@@ -418,7 +428,7 @@ fn rounded_rational_f64(rational: &Rational) -> Option<f64> {
     })
 }
 
-/// Reuses a binary64 approximation only when its complete one-ULP neighborhood
+/// Given a nearest binary64 view of a stored rational, check that its one-ULP neighborhood
 /// maps to the same binary32 result. This rejects binary32 midpoints and their
 /// immediate neighbors, where narrowing an approximate proposal could select
 /// a different adjacent value. Signed zero deliberately falls through so the
@@ -451,11 +461,7 @@ fn sig_exp_64_stable(c: &Computable, mut msd: Precision) -> (u64, u64) {
         // Subnormal f64 path mirrors f32 with the wider significand and lower
         // minimum precision.
         let sig = stable_rounded_magnitude(c, -1074);
-        if sig > SIG_BITS {
-            (sig & SIG_BITS, 1)
-        } else {
-            (sig, 0)
-        }
+        (sig & SIG_BITS, sig >> 52)
     } else {
         // Normal f64 path requests 53 useful bits and handles one-bit carry from
         // rounding by shifting the significand and bumping the exponent.
@@ -576,8 +582,8 @@ impl Real {
     /// Symbolic shortcuts use host arithmetic. If an intermediate scale,
     /// radicand or exponential loses normal range, evaluate the full
     /// expression before rounding. The final result can be subnormal.
-    /// The generic path can return positive zero on unresolved sign
-    /// or absent magnitude. Negative underflow can lose its sign.
+    /// An unresolved sign can give positive zero. If the sign is
+    /// known, the generic path preserves it even on underflow.
     /// There is no general enclosure or nearest-rounding guarantee.
     /// Generic significand rounding tries 8, 24 and 64 guard bits and
     /// selects the even neighbor if a transition remains unresolved.
@@ -604,7 +610,8 @@ impl Real {
     /// nonfinite shortcuts fall through. A rounded zero or subnormal
     /// factor may lose significant bits before rescaling. Keep the exact
     /// graph in that case. Generic sign/magnitude searches stop at
-    /// -1075; missing sign/magnitude returns +0, while overflow returns None.
+    /// -1075. A missing sign gives +0 and missing magnitude gives
+    /// zero with the resolved sign. Overflow returns None.
     /// Does not read/write the primitive view cache, but scalar/node caches may
     /// still be populated. This method is neither a proof API nor an abort status.
     fn to_f64_lossy_uncached(&self) -> Option<f64> {
@@ -687,7 +694,7 @@ impl Real {
         let c = self.fold_ref();
         let sign = match self.refine_sign_until(-1075) {
             // Borrowed conversion refuses to do unbounded refinement for sign.
-            // Returning signed zero here keeps approximate-center users from
+            // Returning positive zero here keeps approximate-center users from
             // accidentally forcing exact evaluation of unresolved expressions.
             Some(sign) => sign,
             None => return Some(0.0),
@@ -699,8 +706,7 @@ impl Real {
         };
 
         let Some(msd) = c.iter_msd_stop(-1075) else {
-            // Magnitude below f64's minimum representable scale.
-            return Some(0.0);
+            return Some(f64::from_bits(neg << NEG_BITS.trailing_zeros()));
         };
         if msd > 1023 {
             return None;

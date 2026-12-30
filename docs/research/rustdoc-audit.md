@@ -66431,6 +66431,10 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Explicit binary projections](rustdoc-audit.part-6.md#explicit-binary-projections-30-december-2026)
 
+## Symbolic binary32 narrowing (30 December 2026)
+
+[Symbolic binary32 narrowing](rustdoc-audit.part-6.md#symbolic-binary32-narrowing-30-december-2026)
+
 ## Next work
 
 Apply the [pre-release caller migration](#exact-control-net-inputs-29-december-2026)
@@ -66441,8 +66445,10 @@ into remaining direct lossy projections and signal propagation.
 Follow [scalar projection](#scalar-projection-and-rounding-stops-30-december-2026)
 through native formatting markers. Follow
 [explicit binary projections](#explicit-binary-projections-30-december-2026)
-into symbolic cache narrowing, unresolved display signs and
-finite angular estimates when projected points coincide.
+into finite angular estimates when projected points coincide.
+Follow [symbolic binary32 narrowing](#symbolic-binary32-narrowing-30-december-2026)
+into unresolved signs after large rescaling and mixed-width costs
+for radical and trigonometric coordinates.
 Follow [checked decimal storage](#checked-decimal-storage-30-december-2026)
 into canonical ratio reduction and big-integer allocation failures.
 Follow [ABI ownership](#abi-ownership-and-guarded-display-rounding-30-december-2026)
