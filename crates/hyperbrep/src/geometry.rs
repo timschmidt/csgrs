@@ -5431,9 +5431,14 @@ impl Surface {
     /// isolated points and singular branches when the homogeneous pullback is
     /// admitted by Hypersolve's default finite-fiber topology controls and a
     /// whole-rectangle injectivity proof certifies its planar spatial image.
-    /// A single clamped NURBS span can also retain a plane section in its
-    /// authored knot rectangle when a native profile hit lacks scalar coordinates
-    /// and the plane projection certifies injectivity on the whole span.
+    /// For a single clamped NURBS span, a native solver can decline the
+    /// patch or encounter a selected hit without scalar coordinates.
+    /// The polynomial solver then keeps the original knot rectangle, including
+    /// shifted or unequal knot ranges. Strict one-sided control heights prove
+    /// emptiness and all-zero heights prove containment. Otherwise this route
+    /// requires an injective plane projection over the rectangle and complete
+    /// topology under the default solver limits. A refused branch table
+    /// returns numeric exhaustion before publishing any section.
     /// On a translated profile, a transverse cut can also have isolated
     /// contacts on either limit of the ruling. These survive alongside
     /// the clipped graphs unless their spatial images are already covered.
@@ -7694,21 +7699,39 @@ fn intersect_coaxial_revolutions(
     }
 }
 
-/// Try native NURBS sections first. If a selected point or parameter lacks a
-/// scalar view on a single span, retain its polynomial branch in the knot chart.
+/// Prefer translated and bilinear sections. A single clamped span also
+/// admits a polynomial section in its own knot chart. A capability decline
+/// there preserves the native diagnosis. Never retry a resource refusal.
 fn intersect_plane_nurbs_surface(
     plane: &PlaneSurface,
     surface: &NurbsSurface,
 ) -> GeometryResult<SurfaceSurfaceIntersection> {
-    match intersect_plane_native_nurbs(plane, surface) {
+    let original = match intersect_plane_native_nurbs(plane, surface) {
         Err(
-            original @ (GeometryError::UnrepresentablePoint
+            error @ (GeometryError::UnsupportedIntersection
+            | GeometryError::UnrepresentablePoint
             | GeometryError::UnrepresentableParameter),
-        ) if surface.is_single_span() => match plane_tensor::intersect_nurbs_span(plane, surface) {
-            Err(GeometryError::UnsupportedIntersection) => Err(original),
-            result => result,
-        },
-        result => result,
+        ) if surface.is_single_span() => error,
+        result => return result,
+    };
+    if let Some(receipt) = hypersolve::work_budget::exhaustion() {
+        return Err(GeometryError::WorkBudget(receipt));
+    }
+    // An unrepresentable hit already establishes contact. Only a native
+    // capability decline needs the initial hull test.
+    let result = if original == GeometryError::UnsupportedIntersection
+        && let Some(section) = plane_tensor::hull_section(plane, surface.homogeneous_controls()?)
+    {
+        Ok(section)
+    } else {
+        plane_tensor::intersect_nurbs_span(plane, surface)
+    };
+    if let Some(receipt) = hypersolve::work_budget::exhaustion() {
+        return Err(GeometryError::WorkBudget(receipt));
+    }
+    match result {
+        Err(GeometryError::UnsupportedIntersection) => Err(original),
+        other => other,
     }
 }
 

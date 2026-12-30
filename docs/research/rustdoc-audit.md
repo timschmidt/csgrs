@@ -66633,20 +66633,25 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Axis factors and root exclusion](rustdoc-audit.part-6.md#axis-factors-and-root-exclusion-30-december-2026)
 
+## Single-span NURBS plane sections (30 December 2026)
+
+[Single-span NURBS plane sections](rustdoc-audit.part-6.md#single-span-nurbs-plane-sections-30-december-2026)
+
 ## Next work
 
-At this checkpoint 383 Rust files match explicit versions and 3,223
+At this checkpoint 394 Rust files match explicit versions and 3,213
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Check the fallback for private scalar owners, boxed fractions and
 multiword limbs separately from the [folded cubic](rustdoc-audit.part-6.md#rational-shifts-and-square-factors-30-december-2026).
-Review Bareiss and coefficient adapters. Follow whole vertical
-intervals and residual crossings in `hyperbrep/src/geometry/implicit_tensor.rs`.
+Review Bareiss and coefficient adapters. Follow native translated
+NURBS sections and seam handling through `hyperbrep/src/geometry.rs`
+and the remaining cases in `tests/support/plane_tensor_sections.rs`.
 Check the other parameter-pair selectors and cache paths in
 `bezier_offset/bivariate_replay.rs` and the remaining resultant
 routines outside the axis proofs.
-Check replay records in Hyperlimit, Hypersdf, Hyperbrep and Hypercurve
-against their own harnesses.
+Check replay records in Hyperlimit, Hypersdf and Hypercurve,
+and Hyperbrep receivers outside the shared model harness.
 Trace stopped work and coefficient storage through optional reductions,
 late publication and the remaining scalar separation paths. Check
 the other speed constructions in `parallel/point.rs` and the retained

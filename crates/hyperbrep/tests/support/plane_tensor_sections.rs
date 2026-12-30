@@ -2390,3 +2390,7 @@ pub fn bilinear_repeated_controls() {
         },
     );
 }
+
+/// Nonlinear sections in one clamped, shifted tensor cell.
+#[path = "single_span_sections.rs"]
+pub(super) mod single_span;

@@ -187,3 +187,45 @@ fn bilinear_radical_edge() {
 fn bilinear_repeated_controls() {
     support::bilinear_repeated_controls();
 }
+
+/// Check both arms of a crossing, a loop, containment and isolated contacts on a shifted knot rectangle.
+#[test]
+fn single_span_section_topology() {
+    support::single_span::topology();
+}
+
+/// Require an injective projection and a complete work receipt before returning any branches.
+#[test]
+fn single_span_section_retry() {
+    support::single_span::retry();
+}
+
+/// Swap operands and recut the double vertical component after cold native replay.
+#[test]
+fn single_span_section_replay() {
+    support::single_span::replay();
+}
+
+/// A receiver that confirms twice, even with the same identity, cannot
+/// establish which single model was checked. Exercise the actual child output.
+#[test]
+fn cold_replay_rejects_ambiguous_receipts() {
+    /// Carries the identity to print after the expected confirmation.
+    const KEY: &str = "HYPERBREP_EXTRA_SECTION_RECEIPT";
+    if let Ok(extra) = std::env::var(KEY) {
+        model_replay::confirm(KEY);
+        model_replay::confirm(&extra);
+        return;
+    }
+    for extra in [KEY, "HYPERBREP_DIFFERENT_SECTION_RECEIPT"] {
+        let error = std::panic::catch_unwind(|| {
+            model_replay::send("cold_replay_rejects_ambiguous_receipts", KEY, extra, "");
+        })
+        .expect_err("accepted more than one confirmation");
+        assert!(
+            error
+                .downcast_ref::<String>()
+                .is_some_and(|message| message.contains("ambiguous verified selected model"))
+        );
+    }
+}

@@ -93,28 +93,49 @@ fn graph_archive(heights: [Real; 3]) -> String {
     model.to_json().unwrap()
 }
 
+/// As in other model receivers, an empty value selects stdin and a
+/// nonempty value names an archive file.
+const CHILD: &str = "HYPERBREP_EMPTY_AXIS_SECTION_CHILD";
+/// Exact libtest filter shared by the stdin and file senders.
+const CASE: &str = "empty_axis_sections_replay_in_a_fresh_process_and_intersect_again";
+
 /// Replay each strictly signed graph in its own process and intersect the restored surfaces again.
 #[test]
 fn empty_axis_sections_replay_in_a_fresh_process_and_intersect_again() {
-    /// External callers may still supply a native JSON document inline.
-    const CHILD: &str = "HYPERBREP_EMPTY_AXIS_SECTION_CHILD";
-    /// Complete libtest name used by the archive receiver.
-    const CASE: &str = "empty_axis_sections_replay_in_a_fresh_process_and_intersect_again";
-    let input = std::env::var_os(CHILD);
-    if let Some(document) = input.as_ref().filter(|document| !document.is_empty()) {
-        check_archive(document.to_str().expect("native JSON must be UTF-8"));
-        return;
-    }
+    let receiving = std::env::var_os(CHILD).is_some();
     // The three Bernstein nets represent u²+1, u−3 and (u−2)² on [0,1].
-    // Each new receiver consumes just the one archive sent to its stdin.
+    // Each new receiver consumes only one archive.
     for heights in [
         [1.into(), 1.into(), 2.into()],
         [(-3).into(), half(-5), (-2).into()],
         [4.into(), 2.into(), 1.into()],
     ] {
         model_replay::in_both(CASE, CHILD, || graph_archive(heights), check_archive);
-        if input.is_some() {
+        if receiving {
             return;
         }
+    }
+}
+
+/// The common process selector must identify a native archive by path
+/// and return the same confirmation as a document received on stdin.
+#[test]
+fn empty_section_archive_path() {
+    use std::io::Write;
+    let path = std::env::temp_dir().join(format!(
+        "hyperbrep-empty-section-{}.json",
+        std::process::id()
+    ));
+    let archive = graph_archive([1.into(), 1.into(), 2.into()]);
+    let file = std::fs::File::create_new(&path).unwrap();
+    let replay = std::panic::catch_unwind(|| {
+        let mut output = file;
+        output.write_all(archive.as_bytes()).unwrap();
+        drop(output);
+        model_replay::send(CASE, CHILD, path.to_str().unwrap(), "");
+    });
+    std::fs::remove_file(path).unwrap();
+    if let Err(error) = replay {
+        std::panic::resume_unwind(error);
     }
 }

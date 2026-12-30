@@ -11635,3 +11635,114 @@ Local evidence branch `rustdoc-axis-factors-20261230` at
 `c9664d30e7c99b8f857b97d2d62421eeda5a2c52` retains
 `docs/evidence/2026-12-30-axis-factors` (112 files, 381,844 bytes,
 digest `950faf4fa7c71473d164b48e9256fa5daf48f220dc2a0f0218332490d92178ea`).
+
+## Single-span NURBS plane sections (30 December 2026)
+
+Hyperbrep owns plane dispatch, native knot coordinates, spatial
+images, pcurves and publication. Hypersolve decomposes the plane
+pullback. Hypercurve retains selected branches, including exchanged
+vertical charts. The affected properties are P4–P6, P8–P10, P20,
+P24, P26, P30 and P35–P37.
+
+On `36a2342fd67fe3c52cb58063a5301353d64dbbbb`, native
+`UnsupportedIntersection` prevented a single clamped span from
+reaching its polynomial solver. All three public regressions
+failed. Direct decomposition of an identically zero residual
+returned `ZeroPolynomial`. Refusing the 5,760-byte allocation for
+four branches aborted the child with status 134.
+
+Translated and bilinear paths still run first. On a capability
+decline for a single span, strict one-sided homogeneous heights
+exclude the plane. All-zero heights prove containment. Otherwise
+the existing solver requires an injective plane projection on
+the entire knot rectangle and complete decomposition under its
+default limits. A zero polynomial there covers the bounded patch.
+An unavailable projection retains the original diagnosis. The
+fallback checks the active solver stop before and after the
+attempt and reserves the branch table before publishing. The
+refused table now returns numeric exhaustion. Retry recovers
+all four branches. This adds no general multi-span solver or
+completion guarantee for folded projections.
+
+### Acceptance witnesses
+
+The public tests use `s=(u−2)/2` and `t=(v+3)/4`. For the graph
+of (2s−1)(2t−1), each of four simple arms meets the center and
+one distinct boundary endpoint. The loop meets u=3 at v=−2
+and v=0. Separate tests verify an isolated center, a disjoint
+patch, containment in both orders, a folded projection, zero
+work, active cancellation and successful retries. With homogeneous
+height (2s−1)² and weight 1+s the vertical component has exponent
+two. Checked both pcurves, trimming, reversal, image certificates,
+affine transport, fresh-process native validation, swapped
+operands and a transverse cut of the restored curve.
+
+The parent replay helper accepted multiple confirmations.
+The empty section test interpreted a filename as JSON. Actual
+child processes now reject duplicated or conflicting confirmations
+and accept a single identified response on both file and stdin
+transfers. Removed the inline environment document convention
+from that test. No library interchange format changed.
+
+### Review boundary
+
+Read 4,140 lines across eleven files. Reviewed clamped basis
+expansion, control hulls, implicit equations, isolated points,
+vertical factors and residual crossings, chart containment,
+strict nested work, allocation refusals, retry and child replay.
+The large geometry dispatcher and the parent plane test support
+module received focused review only.
+
+- Whole-file SHA-256 `crates/hyperbrep/src/geometry/plane_tensor.rs` `36fade8db4b99834dc04fed47c784e60b0bb6742e0d52467791817ba1cfdf56c`
+- Whole-file SHA-256 `crates/hyperbrep/src/geometry/implicit_tensor.rs` `41ce615f6eea4f077d2fd196438ad8321ea66f35eecd642d84ccef2317693f4f`
+- Whole-file SHA-256 `crates/hyperbrep/src/geometry/surface_point/rational.rs` `766b4016ae4c7a11dec36ae58adc2acada764dbb786aef8c8235dea5a4f4ebd8`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/single_span_sections.rs` `d8c5a7fc6a560433d1ac3fccec360473ad0d1c4fa4ad65ad4285ccda7a576178`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/tensor_fixture.rs` `1bccfe02a0a45c6b95002b4e4c10b28cef3062b0bcbfd543fe4e38b7502f078d`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/model_replay.rs` `838c4a807b4fcfcbcb7ef4a4789b53458997b1aebcf99e04774b670506a37796`
+- Whole-file SHA-256 `crates/hyperbrep/tests/plane_tensor_sections.rs` `01eb3b829f2c24d64de13fa523dbff2f95d7c8b096e3411cbdd8b5462ac628f9`
+- Whole-file SHA-256 `crates/hyperbrep/tests/empty_plane_sections.rs` `45824e25da00b2d30d361ae46dfbffe76f186944feed30486ab080bfae73db42`
+- Whole-file SHA-256 `crates/hyperbrep/src/context.rs` `1ccd22fad8c60f242e0305e4dc954eb3c661e306541ca18939efea795501d310`
+- Whole-file SHA-256 `crates/hyperbrep/src/reservation.rs` `a3063a81f9e73e962240d846b38526b2118722a836b0d115d1e29ae4ae359b1e`
+- Whole-file SHA-256 `crates/hyperbrep/src/reservation/buffer.rs` `d224410372edc713bf79a69682467a9d9694d5120333ffe04c568ce317f74fb0`
+
+### Checks and limits
+
+On six shifted unit-weight biquadratic graphs the public probe
+changed 24 unsupported results into completed sections across
+two calls under each outer policy. All 20 previously successful
+direct summaries, work counts and traces matched. The isolated
+point has its own coordinate assertion in the public test.
+The crossing used 16 refinements and ten promotions, the double
+ruling five and eleven, the loop 109 and two, the isolated
+point five and two. Both hull decisions used zero of either
+unit. The common development executable grew 2,240 bytes.
+No timing, peak memory or shipped size comparison.
+
+During development the default and all-feature Hyperbrep
+selections passed 206 and 296 tests. After the last regression
+the corresponding library selections passed 113 and 120 tests,
+plus nine doctests each. The final section reruns passed 45 tests.
+WASI Preview 1 passed 17 in-process tests with Node's experimental
+runner. Hyperbrep IO passed 23 unit and exchange tests. Counts
+overlap. Formatting and all-target all-feature Hyperbrep Clippy
+passed. Full workflows were waived.
+
+Public and private Hyperbrep Rustdoc passed with warnings denied
+at default and all features. Checked fields, derived methods,
+links and 18 rendered pages. Nightly expansion matched 804
+library tests and 36 integration registrations. Both integration
+suites and the 120 selected library tests passed on nightly.
+Of 105,515 parsed declarations, 103,627 had literal docs, 1,885
+used inner module docs and three included READMEs. All 1,303
+block-local declarations and 115 integration digests matched.
+The staged patch replayed against all nine candidate files.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 20 serial issue IDs, 40 failing checks, four
+controls and the R7 split of three failures and five passes. No new
+CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-tensor-sections-20261230` at
+`194fdd74b14a74d4f29b352ee066a6d000fcade5` retains
+`docs/evidence/2026-12-30-tensor-sections` (126 files, 385,440 bytes,
+digest `661e9c34361d3b3c552bd2b5370c4d77079b6d6a318332ab4fa0a63aeaa55b46`).

@@ -3,6 +3,10 @@
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 
+/// Start each receiver's confirmation on a fresh line so libtest's
+/// progress prefix cannot become part of the model identity.
+const RECEIPT: &str = "verified selected model ";
+
 /// Send the produced model to one fresh libtest receiver and require its fixture-specific confirmation.
 /// An empty input variable selects stdin. A path still selects an external archive fixture.
 pub(super) fn in_child(
@@ -28,12 +32,14 @@ pub(super) fn in_child(
 
 /// Emit the receiver identity only after all archive checks have succeeded.
 pub(super) fn confirm(input: &str) {
-    println!("\nverified selected model {input}");
+    println!("\n{RECEIPT}{input}");
 }
 
-/// Pipe the archive to the named test with its stdin selector and reject a successful zero-test exit.
+/// Pipe the archive to the named test with its stdin selector. Require
+/// a successful child and exactly one model confirmation with the requested
+/// identity. An unmatched filter, duplicate receipt or conflicting identity fails.
 pub(super) fn send(test: &str, input: &str, selector: &str, document: &str) {
-    let receipt = format!("verified selected model {input}");
+    let receipt = format!("{RECEIPT}{input}");
     #[cfg(target_os = "linux")]
     let executable = "/proc/self/exe";
     #[cfg(not(target_os = "linux"))]
@@ -54,9 +60,15 @@ pub(super) fn send(test: &str, input: &str, selector: &str, document: &str) {
         "{stdout}{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(
-        stdout.lines().any(|line| line == receipt),
+    let mut confirmations = stdout.lines().filter(|line| line.starts_with(RECEIPT));
+    assert_eq!(
+        confirmations.next(),
+        Some(receipt.as_str()),
         "missing {receipt}: {stdout}"
+    );
+    assert!(
+        confirmations.next().is_none(),
+        "ambiguous {receipt}: {stdout}"
     );
     sent.unwrap();
 }

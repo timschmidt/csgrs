@@ -5,23 +5,17 @@ use hypercurve::RationalMap2;
 use hypersolve::BivariatePolynomial;
 use hypersolve::bivariate_topology::BivariateCurveDomain;
 
-/// Section a positive-weight patch by an unbounded plane. Strict one-sided
-/// control heights prove emptiness. Otherwise isolate the full pullback zero
-/// set and certify a chart before publishing spatial points and curves.
-/// A curve can retain its tensor chart when its plane pcurve is unavailable.
-/// Check the patch copies and reserve one result per UV branch, including
-/// those assembled later without a plane pcurve.
-pub(super) fn intersect(
+/// A positive-weight tensor lies in the convex hull of its controls.
+/// Strictly one-sided heights exclude the plane and all-zero heights
+/// put the whole second operand on it. Mixed or undecided signs and
+/// zeros on an otherwise one-sided hull need a separate proof.
+pub(super) fn hull_section(
     plane: &PlaneSurface,
-    surface: &RationalBezierSurface,
-) -> GeometryResult<SurfaceSurfaceIntersection> {
-    // A positive-weight tensor lies in its control-point convex hull. Strict
-    // one-sided homogeneous plane values prove an empty section without
-    // constructing a projection polynomial. Zeros mixed with one sign are
-    // deliberately left to complete decomposition (boundary contacts matter).
+    controls: &[Vec<HomogeneousPoint3>],
+) -> Option<SurfaceSurfaceIntersection> {
     let normal = plane.u.cross(&plane.v);
     let mut signs = [false; 3];
-    'controls: for row in surface.homogeneous_controls()? {
+    for row in controls {
         for point in row {
             let displacement = Vector3::new([
                 &point.x - &plane.origin.x * &point.w,
@@ -33,8 +27,7 @@ pub(super) fn intersect(
                 &Real::zero(),
                 crate::STRICT_PREDICATES,
             )) else {
-                signs = [true; 3];
-                break 'controls;
+                return None;
             };
             let index = match order {
                 Ordering::Less => 0,
@@ -43,17 +36,33 @@ pub(super) fn intersect(
             };
             signs[index] = true;
             if signs[0] && signs[2] {
-                break 'controls;
+                return None;
             }
         }
     }
     if signs == [true, false, false] || signs == [false, false, true] {
-        return Ok(SurfaceSurfaceIntersection::None);
+        return Some(SurfaceSurfaceIntersection::None);
     }
     if signs == [false, true, false] {
-        return Ok(SurfaceSurfaceIntersection::ContainedSurface(
+        return Some(SurfaceSurfaceIntersection::ContainedSurface(
             SurfaceIntersectionOperand::Second,
         ));
+    }
+    None
+}
+
+/// Section a positive-weight patch by an unbounded plane. Strict one-sided
+/// control heights prove emptiness. Otherwise isolate the full pullback zero
+/// set and certify a chart before publishing spatial points and curves.
+/// A curve can retain its tensor chart when its plane pcurve is unavailable.
+/// Check the patch copies and reserve one result per UV branch, including
+/// those assembled later without a plane pcurve.
+pub(super) fn intersect(
+    plane: &PlaneSurface,
+    surface: &RationalBezierSurface,
+) -> GeometryResult<SurfaceSurfaceIntersection> {
+    if let Some(section) = hull_section(plane, surface.homogeneous_controls()?) {
+        return Ok(section);
     }
     let (equation, map) = pullback(plane, surface)?;
     let mut zero = true;
@@ -242,9 +251,11 @@ fn lift_projected_section(plane: &PlaneSurface, projected: &Curve2) -> GeometryR
     })
 }
 
-/// Recover a selected section in the original knot rectangle of a clamped
-/// single-span patch. The complete plane projection must be injective on
-/// this rectangle before it can own the spatial section parameterization.
+/// Section one clamped NURBS cell with the plane as first operand.
+/// After the hull test, use the original knot rectangle for both projection
+/// and zero isolation. Whole-chart injectivity makes distinct UV components
+/// distinct spatial images. Keep the selected branch and its multiplicity
+/// in the two pcurves. A refused output table discards the whole section.
 pub(super) fn intersect_nurbs_span(
     plane: &PlaneSurface,
     surface: &NurbsSurface,
@@ -269,8 +280,19 @@ pub(super) fn intersect_nurbs_span(
     if !implicit_tensor::certify_projection(&map, &rectangle)? {
         return Err(GeometryError::UnsupportedIntersection);
     }
-    let set = implicit_tensor::decompose_rectangle(&equation, &domain)?;
-    let mut curves = Vec::with_capacity(set.curves().len());
+    let set = match implicit_tensor::decompose_rectangle(&equation, &domain) {
+        // A zero polynomial has no finite curve decomposition. Here its
+        // exact zero set is the whole bounded patch, including its edges.
+        Err(GeometryError::PolynomialTopology(
+            hypersolve::bivariate_topology::BivariateTopologyError::ZeroPolynomial,
+        )) => {
+            return Ok(SurfaceSurfaceIntersection::ContainedSurface(
+                SurfaceIntersectionOperand::Second,
+            ));
+        }
+        other => other?,
+    };
+    let mut curves = reserved_geometry_buffer(set.curves().len())?;
     for uv in set.curves() {
         curves.push(projected_polynomial_section(plane, &map, uv)?);
     }
@@ -693,6 +715,100 @@ mod chart_domain_tests {
     use super::*;
     use hypercurve::PolynomialCurveSet2;
     use hypersolve::bivariate_topology::{BivariateCurveDomain, decompose_bivariate_curve};
+
+    /// X=u−2, Y=v+3 with the supplied Bernstein heights on a shifted knot rectangle.
+    fn biquadratic_graph(height: impl Fn(i32, i32) -> i32) -> (Surface, Surface) {
+        let points = [0, 1, 2].map(|j: i32| {
+            [0, 1, 2]
+                .map(|i: i32| Point3::new(i.into(), j.into(), height(i, j).into()))
+                .to_vec()
+        });
+        let patch = Surface::nurbs(
+            2,
+            2,
+            points.to_vec(),
+            vec![vec![Real::one(); 3]; 3],
+            [2, 2, 2, 4, 4, 4].map(Real::from).to_vec(),
+            [-3, -3, -3, -1, -1, -1].map(Real::from).to_vec(),
+        )
+        .unwrap();
+        let plane = Surface::plane(Point3::origin(), Vector3::x(), Vector3::y()).unwrap();
+        (plane, patch)
+    }
+
+    /// Bypass the control hull to exercise a zero residual discovered
+    /// during polynomial decomposition. Every point of this chart lies
+    /// on the plane, including the four boundaries.
+    #[test]
+    fn zero_span_pullback_contains_the_patch() {
+        let (plane, patch) = biquadratic_graph(|_, _| 0);
+        let SurfaceGeometry::Plane(plane) = &plane.data.geometry else {
+            unreachable!()
+        };
+        let SurfaceGeometry::Nurbs(span) = &patch.data.geometry else {
+            unreachable!()
+        };
+        assert!(matches!(
+            intersect_nurbs_span(plane, span).unwrap(),
+            SurfaceSurfaceIntersection::ContainedSurface(SurfaceIntersectionOperand::Second)
+        ));
+    }
+
+    /// Refuse the four-branch output table for Z=(u−3)(v+2) after decomposition.
+    /// The same operands must recover all four half-branches without approximation.
+    #[test]
+    fn crossing_span_output_storage() {
+        let (plane, patch) = biquadratic_graph(|i, j| (i - 1) * (j - 1));
+        let run = || plane.intersect_surface(&patch);
+        let denied =
+            crate::reservation::with_refused_layout::<SurfaceIntersectionCurve, _>(Some(4), 0, run)
+                .unwrap_err();
+        assert_eq!(
+            denied,
+            GeometryError::Numeric(hyperreal::Problem::Exhausted)
+        );
+        assert!(denied.is_resource_failure());
+        assert!(!denied.allows_alternative_proof());
+        for policy in [
+            hypercurve::PredicatePolicy::STRICT,
+            hypercurve::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            #[cfg(feature = "dispatch-trace")]
+            let run = || {
+                use hyperreal::dispatch_trace;
+                dispatch_trace::reset();
+                let answer = dispatch_trace::with_recording(run);
+                let trace = dispatch_trace::take_trace();
+                assert_eq!(
+                    trace.path_count("hypercurve", "point-polynomial-sign", "dispatch"),
+                    24
+                );
+                assert_eq!(
+                    trace.path_count(
+                        "hypercurve",
+                        "algebraic-parameter-sign",
+                        "retained-interval-sign"
+                    ),
+                    22
+                );
+                assert_eq!(trace.correlation_summary().approximation_events, 0);
+                answer
+            };
+            let answer = hypercurve::evaluate_under(policy, run)
+                .certified()
+                .unwrap()
+                .unwrap();
+            let SurfaceSurfaceIntersection::Curves(branches) = answer else {
+                panic!("four transverse half-branches");
+            };
+            assert_eq!(branches.len(), 4);
+            assert!(
+                branches
+                    .iter()
+                    .all(|b| b.polynomial_contact_exponent() == Some(1))
+            );
+        }
+    }
 
     /// A selected branch in a taller topology box can leave the unit patch in
     /// its interior. A contained branch from the same box must still certify.

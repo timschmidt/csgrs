@@ -14,6 +14,21 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Single-span NURBS plane sections (30 December 2026)
+
+Keep the [single-span plane solver after a native decline](rustdoc-audit.part-6.md#single-span-nurbs-plane-sections-30-december-2026).
+Six formerly unsupported graphs now complete under both outer policies.
+The two-arc loop used 109 solver refinements and two promotions.
+A strict one-sided hull and a coplanar hull each needed zero of either
+unit. All 20 previously successful direct solver observations retained
+their outcomes, solver counts and dispatch traces. Refusing the 5,760-byte
+crossing output now returns exhaustion and permits retry.
+
+The common x86-64 Linux development test executable grew from
+102,404,488 to 102,406,728 bytes. The new public completions have no
+successful public baseline for timing. Peak memory and shipped sizes
+remain unmeasured.
+
 ### Axis factors and root exclusion (30 December 2026)
 
 Keep the [work checks around axis proofs and polynomial GCDs](rustdoc-audit.part-6.md#axis-factors-and-root-exclusion-30-december-2026).
