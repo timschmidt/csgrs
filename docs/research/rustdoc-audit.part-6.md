@@ -11866,3 +11866,128 @@ Local evidence branch `rustdoc-ruling-seams-20261230` at
 `e4d5dd25ede3d9021608969e55ee7a817a32ae6a` retains
 `docs/evidence/2026-12-30-ruling-seams` (117 files, 333,580 bytes,
 digest `104a7b1b8093055f3f1e2c09c9f7ac0310189aff1ab898b6a89a7fb0af57d606`).
+
+## Selected section charts (30 December 2026)
+
+Hyperbrep owns both affine charts and the contact rows on a
+surface intersection. Hypercurve owns exact source restriction,
+selected parameter transport and directed planar endpoints.
+The affected properties are P4–P6, P8–P10, P15, P17–P20,
+P24, P26–P27, P30 and P35–P37.
+
+On `49a7a4dc9240dadd8dbddc836d431b7a1c69d5a4`,
+both new public tests and six private cases failed. A cubic
+section could be evaluated at the selected root of `2t³ = 1`.
+Both materialization tests stopped at `UnrepresentableParameter`.
+Three more chart cases failed on lines or shifted knots. An
+already cancelled graph returned the representation error and
+two tests found unchecked storage. Separate allocator probes
+aborted on a 16-byte control row and on 280-byte contact copies
+during reversal, represented subdivision and selected restriction.
+
+### Affine charts and boundary evidence
+
+For spatial parameter s and native carrier parameter u, the
+same source parameter satisfies `a u + b = m s + c`. The image
+of the cut interval uses `u = (m s + c − b) / a`. The inverse
+uses `s = (a u + b − c) / m`. Only known slopes divide.
+The directed endpoint check also composes any chart change
+needed on reversal. Projection preserves native line, rational
+Bézier and NURBS parameters. A translated graph keeps its
+span map or joins adjacent spans before applying the selected
+limits. The latter can require building the entire profile.
+Arbitrary spatial subdivision, angular selected sweeps and
+general face admission remain separate problems.
+
+On the extrusion of `(t³,t,0)` cut by `z = x`, the two UV
+images are `(t,t³)` and `(t³,t)`. The tests cover the lower
+cut at 1/4, midpoint parameter 1/2 and selected upper cut.
+Both directions and both cubic families produce eight pcurves.
+A fresh process checks their endpoint images, interior and byte
+replay. The private cases also cover a reflected trim of the
+single interval [2,10], selected limits on and across unequal
+spans, stopped work and retry. Updated the support matrix to
+reflect the passing two-branch interior-circle regression.
+
+A nonempty contact row now has one checked shared owner. Cloning
+or reversing a trace reuses its rows. Trimming drops evidence
+at each replaced end independently. The rejection tests cover
+all four owner slots, both iso controls, weights and knots.
+Refusing the control row now yields numeric exhaustion. None
+of the three former contact-copy requests occurs on the probe.
+An owner can retain spare capacity. No global resource bound.
+
+### Review boundary
+
+Read 5,495 lines across sixteen files, including the revised
+pcurve implementation. Reviewed spatial parameter ownership,
+inverse component transport, contact merging, boundary coverage,
+selected and periodic charts, plane generators, axial cuts and
+replayed parallel curves. The parent geometry and Boolean
+dispatchers and the seam test module received focused review only.
+
+- Whole-file SHA-256 `crates/hyperbrep/tests/pcurve_evaluation.rs` `02d3188fb0779c39cdbe8d8624b49c8f0ebc99ea03dc65a6878ac30709fe56fe`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/pcurve_evaluation.rs` `16625997eaa0f2742816b74e1eec765cf98c5385ea7055a6d8284b352c7e1c99`
+- Whole-file SHA-256 `crates/hyperbrep/src/geometry/pcurve.rs` `aeb642a69ffd3d1e5efa41264d3efaf289441b7ec79212af0672723896cfc8ac`
+- Whole-file SHA-256 `crates/hyperbrep/src/geometry/selected_pcurves.rs` `82cc5ea6c2a2326fdcb5658a4604292469b2b84980d19444fceb305069f96f93`
+- Whole-file SHA-256 `crates/hyperbrep/src/geometry/axial_lines.rs` `1c8b88d8e29d9333500b5790b2570e297bb4ffeb421b53912e8d75d278a044c2`
+- Whole-file SHA-256 `crates/hyperbrep/src/boolean_kernel/intervals.rs` `3a53f2b1c609d1303d1b088812ea3f2e0ac5343e85ed3afa96d20ad9d4939026`
+- Whole-file SHA-256 `crates/hyperbrep/src/parameter.rs` `6c8808af1e8cb99230d324f7a807e2a6ae6c1616e016db8bf3cb167e81002dde`
+- Whole-file SHA-256 `crates/hyperbrep/src/geometry/spline.rs` `e2f5520afb72363b9010658795d4f87e57d99e50f451e16f318f5b9861c4483c`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/edit/boundary.rs` `a0f6448dad2aaff1e5f7cba3d0f5d1af8fb6fbfc0626d2e55fad083ed38f3679`
+- Whole-file SHA-256 `crates/hyperbrep/src/geometry/parameter_components.rs` `07c767fbdf2812a375c2a835144f0729d9b33bca56e9073a3ddb87d8a8f4e48e`
+- Whole-file SHA-256 `crates/hyperbrep/tests/axial_cuts.rs` `71942421aab03b8b9a01eb3ca41107f035e1e6a8a6c656fe68d2b78ed83658c3`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/axial_cuts.rs` `e78e6e50b695c358908b1cb038ef53b370cca62edcc57a82717adbcc7faf080a`
+- Whole-file SHA-256 `crates/hyperbrep/tests/axial_shells.rs` `0e3c02fe65f750c61161a2c77bed722a7fcea69dd0fa71abef06bbebfbc6db8c`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/axial_shells.rs` `0922480fe2092a004a084fd56c589990e4b9c666a70f8cba4fe27abaf2652886`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/closed_cylinder.rs` `18e048838a9cc623bb0fae31f300291f818d5bedbcbe52199d277f68278012db`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/parallel_pcurve_archive.rs` `99ece39e7dcadce813c4d7efe719b394e1e4a728ea7b5e8e087f4c2588b77778`
+
+### Checks and limits
+
+The common harness repeated five workloads twice under each
+outer policy. A development version constructed an extra unit
+scalar and temporary rational in the iso case. The regression
+locks the original 13 unit constructions. All 20 final records
+matched on serialized outputs, solver work and full dispatch
+snapshots. The cylinder–cuboid graph and partition of both
+operands used 96 refinements and zero promotions per run.
+Including contact attachment and serialization of both partitioned
+models, each run requested 39,456 fewer bytes in 48 fewer calls.
+The other cases started with existing traces or charts. Across
+all 20 records the thread-local count fell from 212,358 to 212,118
+requests and from 33,669,592 to 33,498,328 requested bytes.
+Reallocations count at the new size. The x86-64 Linux development
+executable grew by 28,176 bytes. No timing, peak or shipped size
+conclusion.
+
+During development the broader default and all-feature selections
+passed 314 and 318 tests. Later runs passed 249 and 252 library
+tests plus nine doctests each and 21 and 35 integration tests.
+Another 54 affected integration cases passed. Hyperbrep IO passed
+23 unit and exchange tests. After adding the shifted single-span
+case all 19 selected chart tests passed at default, all features
+and nightly. WASI Preview 1 passed 31 in-process tests under
+Node's experimental runner. Counts overlap. Formatting and
+all-target all-feature Hyperbrep Clippy passed. Full CI was waived.
+
+Public and private Hyperbrep Rustdoc passed with warnings denied
+at default and all features. Checked fields, derived methods,
+links and 28 rendered pages. Corrected an interval parsed as
+a broken link in a test helper. Nightly expansion matched 814
+library and 29 integration registrations across five suites.
+Of 105,545 parsed declarations, 103,656 had literal docs, 1,886
+used inner module docs and three included READMEs. All 1,303
+block-local declarations and 115 integration digests matched.
+Verified the capability increment and replayed the staged patch
+against all twelve candidate files.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 20 serial issue IDs, 40 failing checks, four
+controls and the R7 split of three failures and five passes. No new
+CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-pcurve-charts-20261230` at
+`9bcee5aee9477b10acd1f0409e9934659d3dec06` retains
+`docs/evidence/2026-12-30-pcurve-charts` (108 files, 597,946 bytes,
+digest `699b0db65ab19dd40ba10e5d907d67fcc14a990fc5d77f295ada398e54ab68f4`).

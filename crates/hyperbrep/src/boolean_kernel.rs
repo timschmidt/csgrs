@@ -3632,12 +3632,12 @@ fn push_contained_face_curve_fragments(
                     SurfaceIntersectionOperand::First,
                     copy_contacts(&start_contacts)?,
                     copy_contacts(&end_contacts)?,
-                )
+                )?
                 .with_boundary_contacts(
                     SurfaceIntersectionOperand::Second,
                     start_contacts,
                     end_contacts,
-                ),
+                )?,
         )?;
     }
     Ok(true)
@@ -7202,7 +7202,7 @@ fn trim_conic_to_planar_face(
                     surface,
                     operand,
                 )?
-                .with_boundary_contacts(operand, start_contacts, end_contacts),
+                .with_boundary_contacts(operand, start_contacts, end_contacts)?,
             )?;
         }
     }
@@ -7281,12 +7281,12 @@ fn merge_adjacent_planar_surface_fragments(
                 .expect("nonempty group")
                 .end_boundary_contacts(operand),
         )?;
-        Ok(SurfaceIntersectionCurve::on_single_plane(
+        SurfaceIntersectionCurve::on_single_plane(
             concatenate_spatial_rational_beziers(&group)?,
             surface,
             operand,
         )?
-        .with_boundary_contacts(operand, start_contacts, end_contacts))
+        .with_boundary_contacts(operand, start_contacts, end_contacts)
     }))
 }
 

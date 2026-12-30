@@ -438,10 +438,18 @@ fn unavailable_and_selected_angular_images_remain_typed() {
     }
 }
 
-/// Evaluate an algebraic parameter on each spline span in both axis orders, including reversal and restriction.
-#[test]
-fn selected_linear_sections_use_all_native_spans_and_axis_charts() {
-    // Two unequal knot spans represent (t+2,0,0), t in [-2,7].
+/// The plane z=x in the frame where the u coordinate equals x.
+fn section_plane() -> PlaneSurface {
+    PlaneSurface {
+        origin: Point3::origin(),
+        u: Vector3::from_xyz(1.into(), 0.into(), 1.into()),
+        v: Vector3::y(),
+    }
+}
+
+/// Return `(t+2,0,0)` on the two unequal spans `[−2,3]` and `[3,7]`
+/// and the plane z=x used to solve the ruling coefficient.
+fn shifted_profile() -> (Curve3, PlaneSurface) {
     let profile = Curve3::nurbs(
         1,
         [0, 5, 9]
@@ -451,11 +459,14 @@ fn selected_linear_sections_use_all_native_spans_and_axis_charts() {
         vec![(-2).into(), (-2).into(), 3.into(), 7.into(), 7.into()],
     )
     .unwrap();
-    let plane = PlaneSurface {
-        origin: Point3::origin(),
-        u: Vector3::from_xyz(1.into(), 0.into(), 1.into()),
-        v: Vector3::y(),
-    };
+    let plane = section_plane();
+    (profile, plane)
+}
+
+/// Evaluate an algebraic parameter on each spline span in both axis orders, including reversal and restriction.
+#[test]
+fn selected_linear_sections_use_all_native_spans_and_axis_charts() {
+    let (profile, plane) = shifted_profile();
     for axis in [TensorAxis::U, TensorAxis::V] {
         // denominator -1 gives -x; the retained scale -2 and offset 5 give 2t+9.
         let mapping = SurfaceIntersectionPcurve::linear_plane_section(
@@ -503,6 +514,72 @@ fn selected_linear_sections_use_all_native_spans_and_axis_charts() {
                         .unwrap()
                         .coincides_with(&expected)
                         .unwrap()
+                );
+            }
+        }
+    }
+}
+
+/// A selected cut may cross the knot at 3 or stay in the first span.
+/// Both endpoint selectors and the spatial chart survive joining the
+/// spans, clipping the result and reversing the retained interval.
+#[test]
+fn selected_graph_across_knots() {
+    let (profile, plane) = shifted_profile();
+    let map = SurfaceIntersectionPcurve::linear_plane_section(
+        profile,
+        &plane,
+        1.into(),
+        TensorAxis::U,
+        1.into(),
+        0.into(),
+    );
+    let root = Parameter::from(selected());
+    for shift in [1, 4] {
+        let end = root.affine_image(&Real::one(), &Real::from(shift)).unwrap();
+        let part = map.subcurve(&root, &end).unwrap();
+        for (chart, sign) in [(part.clone(), 1), (part.reversed().unwrap(), -1)] {
+            let materialized = chart.materialize().unwrap();
+            let clipped = chart.clipping_carriers().unwrap().unwrap();
+            assert_eq!(clipped.len(), 1);
+            for piece in [&materialized, &clipped[0]] {
+                let (first, last) = piece.curve().parameter_endpoints();
+                for (local, expected) in [
+                    (first, chart.domain().start()),
+                    (last, chart.domain().end()),
+                ] {
+                    let spatial = piece.spatial_parameter_at(local).unwrap();
+                    assert_eq!(spatial.compare(expected).unwrap(), Ordering::Equal);
+                    let uv = expected
+                        .curve_parameter()
+                        .affine_point(sign.into(), 0.into(), sign.into(), 2.into())
+                        .unwrap();
+                    assert!(
+                        piece
+                            .curve()
+                            .point_at(local)
+                            .unwrap()
+                            .coincides_with(&uv)
+                            .unwrap()
+                    );
+                }
+            }
+            if shift == 4 {
+                let knot = Parameter::from(Real::from(3 * sign));
+                assert!(
+                    chart
+                        .point_at(&knot)
+                        .unwrap()
+                        .coincides_with(&CurvePoint2::from_values(3, 5).into())
+                        .unwrap()
+                );
+                assert_eq!(
+                    materialized
+                        .spatial_parameter_at(&Real::from(3).into())
+                        .unwrap()
+                        .compare(&knot)
+                        .unwrap(),
+                    Ordering::Equal
                 );
             }
         }
@@ -731,4 +808,263 @@ fn directed_parameter_round_trip() {
         #[cfg(not(feature = "dispatch-trace"))]
         assert!(check().certified().is_some());
     }
+}
+
+/// The degree-one support for a selected iso range needs two controls,
+/// two weights and four knots. Refusing any row must leave the map usable.
+#[test]
+fn selected_iso_storage_retry() {
+    use crate::reservation::with_refused_layout;
+    let map = SurfaceIntersectionPcurve::tensor_iso_v(retained().domain, 3.into());
+    let run = || map.materialize();
+    for error in [
+        with_refused_layout::<CurvePoint2, _>(Some(2), 0, run).unwrap_err(),
+        with_refused_layout::<Real, _>(Some(2), 0, run).unwrap_err(),
+        with_refused_layout::<Real, _>(Some(4), 0, run).unwrap_err(),
+    ] {
+        assert_eq!(error, GeometryError::Numeric(hyperreal::Problem::Exhausted));
+    }
+    verify_selected_mapping(&map);
+    #[cfg(feature = "dispatch-trace")]
+    {
+        use hyperreal::dispatch_trace;
+        dispatch_trace::reset();
+        dispatch_trace::with_recording(|| {
+            let mut builder = crate::ModelBuilder::new();
+            builder
+                .pcurve(Pcurve::new(run().unwrap().curve().clone()))
+                .unwrap();
+            builder.finish().unwrap().to_json().unwrap()
+        });
+        assert_eq!(
+            dispatch_trace::take_trace().path_count("real", "constructor", "one"),
+            13
+        );
+    }
+}
+
+/// Trace endpoints can have boundary owners on both charts. Deny
+/// every retained row in turn, then verify orientation and contact
+/// identity. An interior cut must drop only the replaced endpoint.
+#[test]
+fn selected_contact_storage_retry() {
+    use crate::reservation::with_refused_reservation;
+    use SurfaceIntersectionOperand::{First, Second};
+    let plane = Surface::plane(Point3::origin(), Vector3::x(), Vector3::y()).unwrap();
+    let line = Curve3::line(Point3::origin(), Point3::new(1.into(), 0.into(), 0.into())).unwrap();
+    let source = SurfaceIntersectionCurve::on_plane(line, &plane).unwrap();
+    let contact = |x: i32| {
+        let point = Point3::new(x.into(), 0.into(), 0.into());
+        SurfaceIntersectionBoundaryContact::new(
+            Curve3::line(point.clone(), Point3::new(x.into(), 1.into(), 0.into())).unwrap(),
+            Real::zero().into(),
+            None,
+            CurvePoint2::from_values(x, 0).into(),
+            point.into(),
+        )
+    };
+    let attach = || {
+        let mut trace = source.clone();
+        for operand in [First, Second] {
+            trace = trace.with_boundary_contacts(operand, vec![contact(0)], vec![contact(1)])?;
+        }
+        Ok::<_, GeometryError>(trace)
+    };
+    for skip in 0..4 {
+        assert_eq!(
+            with_refused_reservation::<Vec<SurfaceIntersectionBoundaryContact>, _>(skip, attach)
+                .unwrap_err(),
+            GeometryError::Numeric(hyperreal::Problem::Exhausted)
+        );
+    }
+    let trace = attach().unwrap();
+    let reverse = trace.reversed().unwrap();
+    let left = trace.subcurve(&Real::zero(), &q(3, 4)).unwrap();
+    let right = trace
+        .restrict_source(ParameterRange::new(selected().into(), Real::one().into()).unwrap())
+        .unwrap();
+    let inner = trace.subcurve(&q(1, 4), &q(3, 4)).unwrap();
+    for operand in [First, Second] {
+        let start = trace.start_boundary_contacts(operand);
+        let end = trace.end_boundary_contacts(operand);
+        for (actual, expected) in [
+            (reverse.start_boundary_contacts(operand), end),
+            (reverse.end_boundary_contacts(operand), start),
+            (left.start_boundary_contacts(operand), start),
+            (right.end_boundary_contacts(operand), end),
+        ] {
+            assert!(std::ptr::eq(actual, expected));
+            assert_eq!(actual.len(), 1);
+            assert!(
+                actual[0]
+                    .curve()
+                    .shares_parameterization(expected[0].curve())
+            );
+            assert!(
+                actual[0]
+                    .spatial_point()
+                    .coincides_with(expected[0].spatial_point())
+                    .unwrap()
+            );
+        }
+        assert!(left.end_boundary_contacts(operand).is_empty());
+        assert!(right.start_boundary_contacts(operand).is_empty());
+        assert!(inner.start_boundary_contacts(operand).is_empty());
+        assert!(inner.end_boundary_contacts(operand).is_empty());
+    }
+}
+
+/// A represented trim followed by reversal maps s to 8 − 4s.
+/// Selected cuts must respect this shifted and reflected relation for
+/// the projected line and the solved graph, including the local inverse.
+#[test]
+fn selected_native_line_charts() {
+    let plane = section_plane();
+    let profile =
+        Curve3::line(Point3::origin(), Point3::new(8.into(), 0.into(), 0.into())).unwrap();
+    let spatial =
+        Curve3::line(Point3::origin(), Point3::new(8.into(), 0.into(), 8.into())).unwrap();
+    let cut = Parameter::from(selected());
+    for (i, map) in [
+        SurfaceIntersectionPcurve::plane_projection(spatial, &plane),
+        SurfaceIntersectionPcurve::linear_plane_section(
+            profile,
+            &plane,
+            1.into(),
+            TensorAxis::U,
+            1.into(),
+            0.into(),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mapped = map
+            .reparameterized_subcurve(&Real::one(), &q(1, 2), &ParameterDomain::unit())
+            .unwrap();
+        let selected = mapped.subcurve(&Real::zero().into(), &cut).unwrap();
+        let materialized = selected.materialize().unwrap();
+        let (_, end) = materialized.curve().parameter_endpoints();
+        assert_eq!(
+            materialized
+                .spatial_parameter_at(end)
+                .unwrap()
+                .compare(&cut)
+                .unwrap(),
+            Ordering::Equal
+        );
+        let expected = if i == 0 {
+            cut.curve_parameter()
+                .affine_point((-4).into(), 8.into(), 0.into(), 0.into())
+        } else {
+            cut.curve_parameter()
+                .affine_point(-q(1, 2), 1.into(), (-4).into(), 8.into())
+        }
+        .unwrap();
+        assert!(
+            materialized
+                .curve()
+                .end()
+                .coincides_with(&expected)
+                .unwrap()
+        );
+        assert!(
+            selected
+                .point_at(&cut)
+                .unwrap()
+                .coincides_with(&expected)
+                .unwrap()
+        );
+    }
+}
+
+/// An already cancelled operation must not publish a selected graph
+/// inside its callback. Retrying the identical chart remains possible.
+#[test]
+fn selected_graph_stop() {
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    let (profile, plane) = shifted_profile();
+    let map = SurfaceIntersectionPcurve::linear_plane_section(
+        profile,
+        &plane,
+        1.into(),
+        TensorAxis::U,
+        1.into(),
+        0.into(),
+    )
+    .subcurve(&Real::zero().into(), &selected().into())
+    .unwrap();
+    let token = CancellationToken::new();
+    let mut error = None;
+    let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        token.cancel();
+        error = map.materialize().err();
+    });
+    assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+    assert!(
+        error
+            .as_ref()
+            .is_some_and(GeometryError::is_resource_failure),
+        "{error:?}"
+    );
+    map.materialize().unwrap();
+}
+
+/// One span maps its local Bézier chart to the native interval by
+/// t = 2 + 8u. Reversing the upper half gives t = 10 − 4s. The
+/// extrusion graph in swapped axes must be (8 − 4s, 10 − 4s).
+#[test]
+fn selected_single_span_chart() {
+    let profile = Curve3::nurbs(
+        1,
+        vec![Point3::origin(), Point3::new(8.into(), 0.into(), 0.into())],
+        vec![Real::one(); 2],
+        [2, 2, 10, 10].map(Real::from).to_vec(),
+    )
+    .unwrap();
+    let plane = section_plane();
+    let cut = Parameter::from(selected());
+    let map = SurfaceIntersectionPcurve::linear_plane_section(
+        profile,
+        &plane,
+        1.into(),
+        TensorAxis::V,
+        1.into(),
+        0.into(),
+    )
+    .reparameterized_subcurve(&10.into(), &6.into(), &ParameterDomain::unit())
+    .unwrap()
+    .subcurve(&Real::zero().into(), &cut)
+    .unwrap();
+    let carrier = map.materialize().unwrap();
+    let (start, end) = carrier.curve().parameter_endpoints();
+    assert_eq!(start.scalar(), Some(&Real::one()));
+    assert_eq!(
+        carrier
+            .spatial_parameter_at(end)
+            .unwrap()
+            .compare(&cut)
+            .unwrap(),
+        Ordering::Equal
+    );
+    let expected = cut
+        .curve_parameter()
+        .affine_point((-4).into(), 8.into(), (-4).into(), 10.into())
+        .unwrap();
+    assert!(carrier.curve().end().coincides_with(&expected).unwrap());
+    assert!(
+        map.point_at(&cut)
+            .unwrap()
+            .coincides_with(&expected)
+            .unwrap()
+    );
+    assert_eq!(
+        carrier
+            .spatial_parameter_at(&q(3, 4).into())
+            .unwrap()
+            .try_real(),
+        Some(&q(1, 2))
+    );
 }

@@ -2986,14 +2986,38 @@ impl SurfaceIntersectionBoundaryContact {
     }
 }
 
+/// One immutable row per retained end. Sharing the row lets cloned,
+/// trimmed and reversed traces keep every incident edge in source order.
+/// An absent row carries no proof and requires no allocation.
+type ContactRow = Option<triomphe::Arc<Vec<SurfaceIntersectionBoundaryContact>>>;
+
 /// Boundary incidences for one operand, grouped by trace traversal.
-/// Several edges may meet at an endpoint. Empty lists carry no incidence proof.
+/// Several edges may meet at an endpoint. Each end can be dropped
+/// independently when a restriction moves that bound into the interior.
 #[derive(Clone, Debug, Default)]
 struct SurfaceIntersectionBoundaryContacts {
     /// Candidate owners at the first point of the current traversal.
-    start: Vec<SurfaceIntersectionBoundaryContact>,
+    start: ContactRow,
     /// Candidate owners at the last point of the current traversal.
-    end: Vec<SurfaceIntersectionBoundaryContact>,
+    end: ContactRow,
+}
+
+impl SurfaceIntersectionBoundaryContacts {
+    /// Share the evidence at exactly the unchanged ends of a restriction.
+    fn retained(&self, start: bool, end: bool) -> Self {
+        Self {
+            start: if start { self.start.clone() } else { None },
+            end: if end { self.end.clone() } else { None },
+        }
+    }
+
+    /// Exchange endpoint rows without reversing the incident edges.
+    fn reversed(&self) -> Self {
+        Self {
+            start: self.end.clone(),
+            end: self.start.clone(),
+        }
+    }
 }
 
 /// Identifies an operand of a surface intersection.
@@ -3393,20 +3417,29 @@ impl SurfaceIntersectionCurve {
         self
     }
 
-    /// Replace both endpoint lists on one operand using the current traversal order.
+    /// Replace both endpoint lists on one operand in traversal order.
+    /// Move each nonempty row into a checked shared owner. If either
+    /// owner is refused, discard both rows and return numeric exhaustion.
     pub(crate) fn with_boundary_contacts(
         mut self,
         operand: SurfaceIntersectionOperand,
         start: Vec<SurfaceIntersectionBoundaryContact>,
         end: Vec<SurfaceIntersectionBoundaryContact>,
-    ) -> Self {
+    ) -> GeometryResult<Self> {
+        let share = |row: Vec<SurfaceIntersectionBoundaryContact>| {
+            if row.is_empty() {
+                Ok(None)
+            } else {
+                share_geometry(row).map(Some)
+            }
+        };
         let contacts = match operand {
             SurfaceIntersectionOperand::First => &mut self.first_boundary_contacts,
             SurfaceIntersectionOperand::Second => &mut self.second_boundary_contacts,
         };
-        contacts.start = start;
-        contacts.end = end;
-        self
+        contacts.start = share(start)?;
+        contacts.end = share(end)?;
+        Ok(self)
     }
 
     /// Returns the exact model-space intersection curve.
@@ -3449,6 +3482,8 @@ impl SurfaceIntersectionCurve {
             SurfaceIntersectionOperand::First => &self.first_boundary_contacts.start,
             SurfaceIntersectionOperand::Second => &self.second_boundary_contacts.start,
         }
+        .as_deref()
+        .map_or(&[], Vec::as_slice)
     }
 
     /// Borrow all recorded boundary hits at the current traversal end on this operand.
@@ -3460,6 +3495,8 @@ impl SurfaceIntersectionCurve {
             SurfaceIntersectionOperand::First => &self.first_boundary_contacts.end,
             SurfaceIntersectionOperand::Second => &self.second_boundary_contacts.end,
         }
+        .as_deref()
+        .map_or(&[], Vec::as_slice)
     }
 
     /// Restricts a planar or tensor image, including supported affine images,
@@ -3478,24 +3515,14 @@ impl SurfaceIntersectionCurve {
             let curve = self.curve.restrict_source(range.clone())?;
             let start = range.start().compare(self.curve.domain().start())? == Ordering::Equal;
             let end = range.end().compare(self.curve.domain().end())? == Ordering::Equal;
-            let contacts = |source: &SurfaceIntersectionBoundaryContacts| {
-                SurfaceIntersectionBoundaryContacts {
-                    start: if start {
-                        source.start.clone()
-                    } else {
-                        Vec::new()
-                    },
-                    end: if end { source.end.clone() } else { Vec::new() },
-                }
-            };
             Ok(Self {
                 curve,
                 first_pcurve: self.first_pcurve.subcurve(range.start(), range.end())?,
                 second_pcurve: self.second_pcurve.subcurve(range.start(), range.end())?,
                 image_certificates: self.image_certificates,
                 polynomial_contact_exponent: self.polynomial_contact_exponent,
-                first_boundary_contacts: contacts(&self.first_boundary_contacts),
-                second_boundary_contacts: contacts(&self.second_boundary_contacts),
+                first_boundary_contacts: self.first_boundary_contacts.retained(start, end),
+                second_boundary_contacts: self.second_boundary_contacts.retained(start, end),
             })
         })
     }
@@ -3542,30 +3569,12 @@ impl SurfaceIntersectionCurve {
                 second_pcurve,
                 image_certificates: self.image_certificates,
                 polynomial_contact_exponent: self.polynomial_contact_exponent,
-                first_boundary_contacts: SurfaceIntersectionBoundaryContacts {
-                    start: if retain_start {
-                        self.first_boundary_contacts.start.clone()
-                    } else {
-                        Vec::new()
-                    },
-                    end: if retain_end {
-                        self.first_boundary_contacts.end.clone()
-                    } else {
-                        Vec::new()
-                    },
-                },
-                second_boundary_contacts: SurfaceIntersectionBoundaryContacts {
-                    start: if retain_start {
-                        self.second_boundary_contacts.start.clone()
-                    } else {
-                        Vec::new()
-                    },
-                    end: if retain_end {
-                        self.second_boundary_contacts.end.clone()
-                    } else {
-                        Vec::new()
-                    },
-                },
+                first_boundary_contacts: self
+                    .first_boundary_contacts
+                    .retained(retain_start, retain_end),
+                second_boundary_contacts: self
+                    .second_boundary_contacts
+                    .retained(retain_start, retain_end),
             })
         })
     }
@@ -3581,14 +3590,8 @@ impl SurfaceIntersectionCurve {
                 second_pcurve: self.second_pcurve.reversed()?,
                 image_certificates: self.image_certificates,
                 polynomial_contact_exponent: self.polynomial_contact_exponent,
-                first_boundary_contacts: SurfaceIntersectionBoundaryContacts {
-                    start: self.first_boundary_contacts.end.clone(),
-                    end: self.first_boundary_contacts.start.clone(),
-                },
-                second_boundary_contacts: SurfaceIntersectionBoundaryContacts {
-                    start: self.second_boundary_contacts.end.clone(),
-                    end: self.second_boundary_contacts.start.clone(),
-                },
+                first_boundary_contacts: self.first_boundary_contacts.reversed(),
+                second_boundary_contacts: self.second_boundary_contacts.reversed(),
             })
         })
     }

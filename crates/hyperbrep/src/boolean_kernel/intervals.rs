@@ -21,7 +21,8 @@ pub(super) struct RetainedInterval<const N: usize> {
 
 impl<const N: usize> RetainedInterval<N> {
     /// Restrict both pcurves with the spatial curve and transfer each
-    /// endpoint list to its specified operand. Propagate restriction errors.
+    /// endpoint list to its specified operand. Propagate restriction and
+    /// contact ownership failures before yielding the trace.
     pub(super) fn fragment(
         self,
         trace: &SurfaceIntersectionCurve,
@@ -33,7 +34,7 @@ impl<const N: usize> RetainedInterval<N> {
             .zip(self.start_contacts)
             .zip(self.end_contacts)
         {
-            part = part.with_boundary_contacts(operand, start, end);
+            part = part.with_boundary_contacts(operand, start, end)?;
         }
         Ok(part)
     }
@@ -44,9 +45,7 @@ impl<const N: usize> RetainedInterval<N> {
 pub(super) fn copy_contacts(
     contacts: &[SurfaceIntersectionBoundaryContact],
 ) -> Result<Vec<SurfaceIntersectionBoundaryContact>, GeometryError> {
-    let mut copy = reserved_geometry_buffer(contacts.len())?;
-    copy.extend_from_slice(contacts);
-    Ok(copy)
+    crate::reservation::copy_slice(contacts)
 }
 
 /// Keep incidence only at a bound retained by the intersection. A new

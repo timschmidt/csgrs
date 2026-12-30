@@ -294,8 +294,10 @@ deterministic native archive replay; see the
 [image evidence](https://github.com/timschmidt/csgrs-evidence/blob/b20000e377626a41b6ff8e6f87aee2b20ebd7865/crates/hyperbrep/docs/evidence/2026-10-19-selected-fiber-images/README.md).
 This does not supply general rational planar/spatial maps, branch derivatives,
 filled arrangements, tensor-surface images, both section charts or whole
-implicit-branch archives. The original
-public biquadratic interior-loop section still reports `UnsupportedIntersection`.
+implicit-branch archives. The plane section solver also handles the
+[biquadratic interior loop](../tests/support/plane_tensor_sections.rs).
+The regression checks both semicircles, their common endpoints and
+their images on both operands without a boundary seed.
 
 Materialized pcurve correspondence now accepts retained `CurveParameter2`
 values and returns spatial `Parameter` values, with strict domain membership.
@@ -305,6 +307,18 @@ chart. Represented iso carriers retain native lines. Angular selected interior
 queries still fail typed when their coordinates are unavailable. The complete
 section evaluator and selected angular/procedural surface images remain open boundaries.
 See the [parameter-map evidence](https://github.com/timschmidt/csgrs-evidence/blob/b20000e377626a41b6ff8e6f87aee2b20ebd7865/crates/hyperbrep/docs/evidence/2026-10-19-selected-pcurve-maps/README.md).
+
+For [selected cuts in an affine chart](../../../docs/research/rustdoc-audit.part-6.md#selected-section-charts-30-december-2026),
+`SurfaceIntersectionPcurve::materialize` keeps the full native plane
+projection or transverse ruling graph and restricts its source.
+This covers lines, positive-weight rational Béziers and clamped NURBS
+when the carrier, order and chart maps are certified. A multi-span
+graph joins at represented profile knots before applying selected
+limits. Its construction can still require every source span.
+A restricted pcurve determines UV coordinates on one operand.
+It does not establish that the spatial curve can be split at the
+same parameter or that a face contains the trace. Angular sweep
+materialization still requires represented spatial bounds.
 
 Retained pcurve `point_at` accepts `Parameter` and returns
 `hypercurve::CurvePoint2`, preserving selected UV images. Native rational

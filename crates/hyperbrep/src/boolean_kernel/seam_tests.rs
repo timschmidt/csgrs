@@ -1669,6 +1669,7 @@ fn conic_group_storage_retry() {
             SurfaceIntersectionCurve::on_single_plane(curve, &plane, operand)
                 .unwrap()
                 .with_boundary_contacts(operand, vec![start], vec![end])
+                .unwrap()
         };
         let spans = [
             span(

@@ -6988,6 +6988,45 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.part-6.md#translated-profile-sections-30-december-2026",
       "limits": "Requires a recognized translation, decided predicates and representable cuts. Checked tables do not bound all scalar, box or downstream allocations."
+    },
+    {
+      "id": "selected-section-charts",
+      "source_base_revision": "49a7a4dc9",
+      "properties": [
+        "P4",
+        "P5",
+        "P6",
+        "P8",
+        "P9",
+        "P10",
+        "P15",
+        "P17",
+        "P18",
+        "P19",
+        "P20",
+        "P24",
+        "P26",
+        "P27",
+        "P30",
+        "P35",
+        "P36",
+        "P37"
+      ],
+      "change": "Restrict native plane projections and ruling graphs in their affine source charts at selected cuts. Share each nonempty endpoint contact list with checked ownership. Preserve directed correspondence and discard contacts only at moved bounds.",
+      "source": "../src/geometry/pcurve.rs",
+      "regressions": [
+        "selected_section_carriers",
+        "selected_carrier_replay",
+        "selected_native_line_charts",
+        "selected_single_span_chart",
+        "selected_graph_across_knots",
+        "selected_graph_stop",
+        "selected_iso_storage_retry",
+        "selected_contact_storage_retry",
+        "original_full_interior_loop"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.part-6.md#selected-section-charts-30-december-2026",
+      "limits": "Selected UV cuts do not extend arbitrary spatial subdivision, angular charts or general face admission. A graph can require the whole profile. Each nonempty endpoint list adds a shared owner. No bound on all nested allocations."
     }
   ],
   "work_packages": [

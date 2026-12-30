@@ -276,7 +276,10 @@ impl SurfaceIntersectionPcurve {
         })
     }
 
-    /// Returns the same exact parameter-space image with reversed traversal.
+    /// Reverse traversal while retaining the image. Represented bounds
+    /// use reflection about their midpoint. With a selected bound, negate
+    /// the parameter instead and carry the sign into the source map.
+    /// Incompatible parameter charts and undecided order propagate.
     pub fn reversed(&self) -> GeometryResult<Self> {
         crate::context::strict(|| {
             let domain_sum = self
@@ -298,7 +301,12 @@ impl SurfaceIntersectionPcurve {
     /// parameters, including angular sweep correspondence for circular arcs.
     /// A mapping that cannot be represented by one Hypercurve carrier remains
     /// explicitly unsupported. For a translated profile, restricted spans
-    /// keep their spatial endpoints as knot boundaries when joined.
+    /// with represented bounds keep their spatial endpoints as knot
+    /// boundaries when joined. Selected cuts of native lines, rational
+    /// Béziers and NURBS use the full projected curve or ruling graph
+    /// with an exact source restriction. This keeps the endpoint selectors
+    /// and requires an affine correspondence. Angular sweeps still need
+    /// represented spatial bounds.
     /// A refused span, control or boundary table returns numeric exhaustion
     /// without consuming the original mapping. A trace with no operand chart returns
     /// [`GeometryError::UnsupportedIntersection`] even when a domain endpoint is selected.
@@ -429,42 +437,10 @@ impl SurfaceIntersectionPcurve {
                     }
                 }
                 SurfaceIntersectionPcurveMapping::LinearPlaneSection { .. } => {
-                    let mut carriers = self
+                    let carriers = self
                         .clipping_carriers()?
                         .ok_or(GeometryError::UnsupportedIntersection)?;
-                    if carriers.len() == 1 {
-                        return Ok(carriers.remove(0));
-                    }
-                    let mut curves = reserved_geometry_buffer(carriers.len())?;
-                    let mut boundaries =
-                        reserved_geometry_buffer(carriers.len().saturating_add(1))?;
-                    for carrier in carriers {
-                        let domain = carrier.curve.parameter_domain();
-                        let (start, end) = domain
-                            .scalar_endpoints()
-                            .ok_or(GeometryError::UnsupportedPcurveContour)?;
-                        if boundaries.is_empty() {
-                            boundaries.push(
-                                carrier
-                                    .spatial_parameter_at(&start.clone().into())?
-                                    .try_real()
-                                    .cloned()
-                                    .ok_or(GeometryError::UnrepresentableParameter)?,
-                            );
-                        }
-                        boundaries.push(
-                            carrier
-                                .spatial_parameter_at(&end.clone().into())?
-                                .try_real()
-                                .cloned()
-                                .ok_or(GeometryError::UnrepresentableParameter)?,
-                        );
-                        curves.push(carrier.curve);
-                    }
-                    materialized_surface_pcurve_from_matching_domains(
-                        concatenate_rational_bezier_spans_as_nurbs(&curves, &boundaries)?,
-                        &self.domain.represented_domain()?,
-                    )
+                    MaterializedSurfacePcurve::join_graph(carriers, &self.domain)
                 }
                 SurfaceIntersectionPcurveMapping::TensorIsoV { constant } => {
                     let curve = orient_curve(Curve2::try_from(LineSeg2::try_new(
@@ -493,19 +469,61 @@ impl SurfaceIntersectionPcurve {
     /// A selected interval keeps its source chart: dividing its endpoints to
     /// force a unit interval would discard their common root authority.
     fn materialize_selected_chart(&self) -> GeometryResult<Option<MaterializedSurfacePcurve>> {
-        if !matches!(
-            self.mapping,
-            SurfaceIntersectionPcurveMapping::RetainedCurve { .. }
-                | SurfaceIntersectionPcurveMapping::TensorIsoU { .. }
-                | SurfaceIntersectionPcurveMapping::TensorIsoV { .. }
-        ) {
-            return Ok(None);
-        }
         let selected = self.domain.try_real_endpoints().is_none()
             || matches!(&self.mapping, SurfaceIntersectionPcurveMapping::RetainedCurve { curve }
                 if curve.parameter_domain().scalar_endpoints().is_none());
         if !selected {
             return Ok(None);
+        }
+        match &self.mapping {
+            SurfaceIntersectionPcurveMapping::PlaneProjection {
+                spatial,
+                origin,
+                u,
+                v,
+            } if matches!(
+                spatial.kind(),
+                Curve3Kind::Line | Curve3Kind::RationalBezier | Curve3Kind::Nurbs
+            ) =>
+            {
+                let projected = project_curve_to_plane_frame(spatial, origin, u, v)?
+                    .ok_or(GeometryError::UnsupportedIntersection)?;
+                return self
+                    .restrict_native_chart(projected, &Real::one(), &Real::zero())
+                    .map(Some);
+            }
+            SurfaceIntersectionPcurveMapping::LinearPlaneSection {
+                profile,
+                plane_origin,
+                plane_normal,
+                denominator,
+                profile_axis,
+                coefficient_scale,
+                coefficient_offset,
+            } => {
+                let carriers = linear_section_pcurve_carriers(
+                    profile,
+                    plane_origin,
+                    plane_normal,
+                    denominator,
+                    *profile_axis,
+                    coefficient_scale,
+                    coefficient_offset,
+                )?
+                .ok_or(GeometryError::UnsupportedIntersection)?;
+                let graph = MaterializedSurfacePcurve::join_graph(carriers, profile.domain())?;
+                let (scale, offset) = graph
+                    .correspondence
+                    .affine_coefficients()
+                    .ok_or(GeometryError::UnsupportedPcurveContour)?;
+                return self
+                    .restrict_native_chart(graph.curve, scale, offset)
+                    .map(Some);
+            }
+            SurfaceIntersectionPcurveMapping::RetainedCurve { .. }
+            | SurfaceIntersectionPcurveMapping::TensorIsoU { .. }
+            | SurfaceIntersectionPcurveMapping::TensorIsoV { .. } => {}
+            _ => return Ok(None),
         }
         let range = self
             .domain
@@ -554,9 +572,12 @@ impl SurfaceIntersectionPcurve {
                 require_positive(&span, GeometryError::InvalidParameterDomain)?;
                 Curve2::try_from(hypercurve::NurbsCurve2::try_new(
                     1,
-                    vec![point(lower.clone()), point(upper.clone())],
-                    vec![Real::one(); 2],
-                    vec![lower.clone(), lower, upper.clone(), upper],
+                    crate::reservation::geometry_vec([point(lower.clone()), point(upper.clone())])?,
+                    {
+                        let unit = Real::one();
+                        crate::reservation::geometry_vec([unit.clone(), unit])?
+                    },
+                    crate::reservation::geometry_vec([lower.clone(), lower, upper.clone(), upper])?,
                 )?)?
                 .restrict_source(range)?
             }
@@ -570,6 +591,32 @@ impl SurfaceIntersectionPcurve {
             &self.domain,
         )
         .map(Some)
+    }
+
+    /// Equate the profile parameters a·local + b and m·spatial + c.
+    /// Restrict in the native chart, keeping the defining root at each
+    /// cut. Check the inverse map against both directed spatial bounds.
+    /// Neither division uses an endpoint. Invalid scales, incompatible
+    /// charts and undecided parameter order propagate to the caller.
+    fn restrict_native_chart(
+        &self,
+        curve: Curve2,
+        a: &Real,
+        b: &Real,
+    ) -> GeometryResult<MaterializedSurfacePcurve> {
+        let m = &self.source_scale;
+        let delta = &self.source_offset - b;
+        let range = self.domain.affine_image(
+            &(m / a).map_err(GeometryError::Numeric)?,
+            &(&delta / a).map_err(GeometryError::Numeric)?,
+        )?;
+        let curve = curve.restrict_source(range.curve_range()?)?;
+        orient_affine_surface_pcurve(
+            curve,
+            (a / m).map_err(GeometryError::Numeric)?,
+            (-delta / m).map_err(GeometryError::Numeric)?,
+            &self.domain,
+        )
     }
 
     /// Map the target interval endpoints affinely to two represented locations in this domain, preserving their supplied order.
@@ -596,19 +643,25 @@ impl SurfaceIntersectionPcurve {
         })
     }
 
-    /// Return the ordered exact planar pieces for clipping. Linear sections expose restricted rational spans. An unavailable mapping gives `None`, and other failures propagate.
+    /// Return the ordered planar pieces for clipping. A translated
+    /// profile exposes rational spans at represented cuts. Selected cuts
+    /// restrict the joined graph without creating scalar knots. An
+    /// unavailable mapping gives `None`. Other failures propagate.
     pub(crate) fn clipping_carriers(
         &self,
     ) -> GeometryResult<Option<Vec<MaterializedSurfacePcurve>>> {
-        let SurfaceIntersectionPcurveMapping::LinearPlaneSection {
-            profile,
-            plane_origin,
-            plane_normal,
-            denominator,
-            profile_axis,
-            coefficient_scale,
-            coefficient_offset,
-        } = &self.mapping
+        let (
+            SurfaceIntersectionPcurveMapping::LinearPlaneSection {
+                profile,
+                plane_origin,
+                plane_normal,
+                denominator,
+                profile_axis,
+                coefficient_scale,
+                coefficient_offset,
+            },
+            Some((start, end)),
+        ) = (&self.mapping, self.domain.try_real_endpoints())
         else {
             return match self.materialize() {
                 Ok(carrier) => Ok(Some(crate::reservation::geometry_vec([carrier])?)),
@@ -631,9 +684,8 @@ impl SurfaceIntersectionPcurve {
         else {
             return Ok(None);
         };
-        let source_start =
-            &self.source_scale * self.domain.represented_start()? + &self.source_offset;
-        let source_end = &self.source_scale * self.domain.represented_end()? + &self.source_offset;
+        let source_start = &self.source_scale * start + &self.source_offset;
+        let source_end = &self.source_scale * end + &self.source_offset;
         let descending = decided_order(compare_reals(
             &source_start,
             &source_end,
@@ -717,6 +769,45 @@ impl SurfaceIntersectionPcurve {
 }
 
 impl MaterializedSurfacePcurve {
+    /// Preserve a single graph's local correspondence. For adjacent
+    /// rational spans, join at their represented spatial boundaries
+    /// before restricting at any selected parameter. Incompatible spans,
+    /// unresolved joins and refused rows fail without a partial graph.
+    fn join_graph(mut carriers: Vec<Self>, domain: &ParameterRange) -> GeometryResult<Self> {
+        if carriers.len() == 1 {
+            return Ok(carriers.remove(0));
+        }
+        let mut curves = reserved_geometry_buffer(carriers.len())?;
+        let mut boundaries = reserved_geometry_buffer(carriers.len().saturating_add(1))?;
+        for carrier in carriers {
+            let domain = carrier.curve.parameter_domain();
+            let (start, end) = domain
+                .scalar_endpoints()
+                .ok_or(GeometryError::UnsupportedPcurveContour)?;
+            if boundaries.is_empty() {
+                boundaries.push(
+                    carrier
+                        .spatial_parameter_at(&start.clone().into())?
+                        .try_real()
+                        .cloned()
+                        .ok_or(GeometryError::UnrepresentableParameter)?,
+                );
+            }
+            boundaries.push(
+                carrier
+                    .spatial_parameter_at(&end.clone().into())?
+                    .try_real()
+                    .cloned()
+                    .ok_or(GeometryError::UnrepresentableParameter)?,
+            );
+            curves.push(carrier.curve);
+        }
+        materialized_surface_pcurve_from_matching_domains(
+            concatenate_rational_bezier_spans_as_nurbs(&curves, &boundaries)?,
+            &domain.represented_domain()?,
+        )
+    }
+
     /// Returns the exact Hypercurve carrier.
     pub const fn curve(&self) -> &Curve2 {
         &self.curve

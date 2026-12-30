@@ -14,6 +14,20 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Selected section charts (30 December 2026)
+
+Keep [native graph restrictions and shared endpoint contacts](rustdoc-audit.part-6.md#selected-section-charts-30-december-2026).
+A nonempty contact list costs one additional shared owner on attachment.
+Reversal and restriction can then share unchanged lists without copying
+their records. In each of four runs, building the cylinder–cuboid
+graph, partitioning both operands and serializing the models took
+48 fewer allocation requests and 39,456 fewer requested bytes.
+Each run used 96 refinements and zero promotions. All 20
+comparison records matched in output bytes, dispatch and solver work.
+The development executable grew from 102,528,264 to 102,556,440 bytes
+on x86-64 Linux. No timing, peak memory or shipped size claim.
+A selected graph can still require construction of all profile spans.
+
 ### Translated profile sections (30 December 2026)
 
 Keep the [complete transverse clip and checked graph storage](rustdoc-audit.part-6.md#translated-profile-sections-30-december-2026).

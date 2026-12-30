@@ -233,3 +233,122 @@ pub fn selected_evaluation_policy_budget_and_recovery() {
         assert_eq!(result.certainty(), hypercurve::CurveCertainty::Certified);
     }
 }
+
+/// In the extrusion chart the image is (t,t³). The plane chart exchanges
+/// the coordinates. At the upper cut t³ = 1/2 and the lower cut is t = 1/4.
+fn endpoints(plane: bool) -> [hypercurve::CurvePoint2; 2] {
+    if plane {
+        [
+            Uv::new(q(1, 64), q(1, 4)).into(),
+            selected()
+                .affine_point(0.into(), q(1, 2), 1.into(), 0.into())
+                .unwrap(),
+        ]
+    } else {
+        [
+            Uv::new(q(1, 4), q(1, 64)).into(),
+            selected()
+                .affine_point(1.into(), 0.into(), 0.into(), q(1, 2))
+                .unwrap(),
+        ]
+    }
+}
+
+/// Save both directions of the graph and its plane projection, for each
+/// profile family. Reversal of this selected interval sends s to −s.
+pub fn carrier_archive() -> String {
+    let mut builder = ModelBuilder::new();
+    for nurbs in [false, true] {
+        let trace = section(nurbs);
+        for (plane, map) in [(false, trace.first_pcurve()), (true, trace.second_pcurve())] {
+            let part = map.subcurve(&q(1, 4).into(), &selected().into()).unwrap();
+            for chart in [part.clone(), part.reversed().unwrap()] {
+                let materialized = chart.materialize().unwrap();
+                let (first, last) = materialized.curve().parameter_endpoints();
+                for (local, spatial) in [
+                    (first, chart.domain().start()),
+                    (last, chart.domain().end()),
+                ] {
+                    let value = materialized.spatial_parameter_at(local).unwrap();
+                    assert_eq!(value.compare(spatial).unwrap(), std::cmp::Ordering::Equal);
+                    let point = materialized.curve().point_at(local).unwrap();
+                    assert!(
+                        point
+                            .coincides_with(&chart.point_at(spatial).unwrap())
+                            .unwrap()
+                    );
+                }
+                assert!(matches!(
+                    materialized.spatial_parameter_at(&Real::one().into()),
+                    Err(GeometryError::ParameterOutsideDomain)
+                ));
+                let local = q(1, 2).into();
+                let mid = materialized.spatial_parameter_at(&local).unwrap();
+                let expected = if plane {
+                    Uv::new(q(1, 8), q(1, 2))
+                } else {
+                    Uv::new(q(1, 2), q(1, 8))
+                };
+                assert!(
+                    chart
+                        .point_at(&mid)
+                        .unwrap()
+                        .coincides_with(&expected.into())
+                        .unwrap()
+                );
+                builder
+                    .pcurve(Pcurve::new(materialized.curve().clone()))
+                    .unwrap();
+            }
+        }
+    }
+    builder.finish().unwrap().to_json().unwrap()
+}
+
+/// Rebuild the cubic selector independently and check both directed
+/// endpoint images, the interior and byte-stable native reserialization.
+pub fn check_carrier_archive(document: &str) {
+    let model = RawModel::from_json(document, &ArchiveLimits::default())
+        .unwrap()
+        .validate()
+        .unwrap();
+    assert_eq!(model.pcurves().count(), 8);
+    for (i, chart) in model.pcurves().enumerate() {
+        let plane = i % 4 >= 2;
+        let mut expected = endpoints(plane);
+        if i % 2 == 1 {
+            expected.reverse();
+        }
+        for (actual, point) in [chart.curve().start(), chart.curve().end()]
+            .into_iter()
+            .zip(expected)
+        {
+            assert!(actual.coincides_with(&point).unwrap());
+        }
+        let mid = chart.point_at(&q(1, 2).into()).unwrap();
+        let point = if plane {
+            Uv::new(q(1, 8), q(1, 2))
+        } else {
+            Uv::new(q(1, 2), q(1, 8))
+        };
+        assert!(mid.coincides_with(&point.into()).unwrap());
+    }
+    assert_eq!(model.to_json().unwrap(), document);
+}
+
+/// Both ambient policies must certify the same eight carrier definitions.
+pub fn selected_section_carriers() {
+    let mut previous = None;
+    for policy in [
+        hypercurve::PredicatePolicy::STRICT,
+        hypercurve::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        let json = hypercurve::evaluate_under(policy, carrier_archive)
+            .certified()
+            .unwrap();
+        check_carrier_archive(&json);
+        if let Some(first) = previous.replace(json.clone()) {
+            assert_eq!(first, json);
+        }
+    }
+}

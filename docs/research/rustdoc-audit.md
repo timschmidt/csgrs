@@ -66641,16 +66641,23 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Translated profile sections](rustdoc-audit.part-6.md#translated-profile-sections-30-december-2026)
 
+## Selected section charts (30 December 2026)
+
+[Selected section charts](rustdoc-audit.part-6.md#selected-section-charts-30-december-2026)
+
 ## Next work
 
-At this checkpoint 406 Rust files match explicit versions and 3,202
+At this checkpoint 421 Rust files match explicit versions and 3,187
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Check the fallback for private scalar owners, boxed fractions and
 multiword limbs separately from the [folded cubic](rustdoc-audit.part-6.md#rational-shifts-and-square-factors-30-december-2026).
-Review Bareiss and coefficient adapters. Trace parameter domains and
-box allocations through the remaining Hyperbrep pcurve consumers,
-including restriction, reversal and face validation.
+Review Bareiss and coefficient adapters. Trace selected parameter
+charts through Hyperbrep's spatial subdivision and face partitions,
+including `topology/edit/boundary/tests.rs`, `topology/edit/partition.rs`
+and the remaining `boolean_kernel/partition.rs` consumers. Check
+boxed results, shared owner overhead and retained capacity when
+many endpoint contacts coalesce.
 Check the other parameter-pair selectors and cache paths in
 `bezier_offset/bivariate_replay.rs` and the remaining resultant
 routines outside the axis proofs.
