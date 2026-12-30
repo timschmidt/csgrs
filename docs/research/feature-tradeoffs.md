@@ -14,6 +14,43 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Weighted tangent signs (29 December 2026)
+
+Keep [checked direction and projection proofs](rustdoc-audit.md#weighted-tangent-signs-29-december-2026).
+On x86-64 Linux at `2266ecd73`, the first dot query on (1,8)
+and (2,3) normalized both chords. With rational weights the
+common positive scale cancels. A separate vector regression
+found nine requests totaling 1,080 bytes after work refusal.
+Admitting the chord before rotating or weighting the vector
+eliminates all nine. The two vector signs also need no requests
+on the successful retry.
+
+| Optimized strict probe | First requests before | Second requests before | After, first / second |
+| --- | ---: | ---: | ---: |
+| Dot | 34 | 17 | 0 / 0 |
+| Weighted cancellation | 28 | 17 | 0 / 0 |
+| Projection | 12 | 1 | 0 / 0 |
+| Cardinal partner turn | 8 | 0 | 0 / 0 |
+| Oblique partner turn | 0 | 0 | 0 / 0 |
+| Explicit unit vector | 8 | 0 | 8 / 0 |
+
+Each pair of calls shares a fresh chord. The probe compared
+the parent with the direction changes before the vector caller
+fix. The second policy loop shared scalar cache state. It also
+reached zero requests for all five sign queries. The first unit
+query in each loop still requested 976 bytes. The committed
+tests pin zero requests for the selected direct and vector
+queries. Recheck storage when expanding the coefficient domain.
+
+The final six-cut driver retained the same 15,158 requests
+and 3,220,915 requested bytes. Its development image grew by
+5,672 text and 2,528 BSS bytes with data unchanged. Shipped
+images were outside this check. Four alternating 120-pair
+series on CPU 4 gave paired median changes of −0.946% and
+−0.732% during builds, then −0.066% and −0.074% after them.
+The quiet series give no evidence of a material speed change.
+The cut snapshots including traces agreed under both policies.
+
 ### Rational chord directions (29 December 2026)
 
 Keep [the retained rational direction](rustdoc-audit.md#rational-chord-directions-29-december-2026).

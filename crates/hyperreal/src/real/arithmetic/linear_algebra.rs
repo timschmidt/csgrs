@@ -128,10 +128,67 @@ impl AffineDet2ExactWordFilter {
     /// even when the exact result would fit after cancellation.
     #[inline]
     pub fn direction_cross_sign(&self, other: &Self) -> Option<RealSign> {
+        self.weighted_direction_sign(other, 1, 0)
+    }
+
+    /// Sign `scales[0] * cross(u,v) + scales[1] * dot(u,v)`, where
+    /// `u` and `v` are the directed displacements of these two lines.
+    ///
+    /// Both products have the same positive homogeneous scale. The
+    /// common rotation to left normals preserves both. A zero scale
+    /// skips that product, even if it would overflow. A zero direction
+    /// gives zero when the coefficients can be represented.
+    ///
+    /// Return `None` if either scale lacks an exact rational view, the
+    /// positive-weight conversion fails, or any required intermediate
+    /// exceeds `i128`. Conversion may reduce lazy ratios and allocate.
+    #[inline]
+    pub fn direction_cross_dot_sign(
+        &self,
+        other: &Self,
+        scales: [&Real; 2],
+    ) -> Option<RealSign> {
+        let [cross, dot, _] = Real::exact_rational_homogeneous_point2_i128(scales)?;
+        self.weighted_direction_sign(other, cross, dot)
+    }
+
+    /// Sign `coefficients[0] * dx + coefficients[1] * dy` for this
+    /// directed displacement. Neither its length nor its position is
+    /// needed. The conversion, allocation and overflow limits are those
+    /// of [`Self::direction_cross_dot_sign`].
+    #[inline]
+    pub fn direction_linear_form_sign(&self, coefficients: [&Real; 2]) -> Option<RealSign> {
+        // With v = (0,1), cross(u,v) = dx and dot(u,v) = dy.
+        let vertical = Self { line: [-1, 0, 0] };
+        self.direction_cross_dot_sign(&vertical, coefficients)
+    }
+
+    /// Use only the two normal components. Check each active product
+    /// and scale separately before adding the two signed terms.
+    #[inline]
+    fn weighted_direction_sign(
+        &self,
+        other: &Self,
+        cross: i128,
+        dot: i128,
+    ) -> Option<RealSign> {
         let [a, b, _] = self.line;
         let [c, d, _] = other.line;
-        let cross = a.checked_mul(d)?.checked_sub(b.checked_mul(c)?)?;
-        Some(match cross.cmp(&0) {
+        let turn = if cross == 0 {
+            0
+        } else {
+            a.checked_mul(d)?
+                .checked_sub(b.checked_mul(c)?)?
+                .checked_mul(cross)?
+        };
+        let projection = if dot == 0 {
+            0
+        } else {
+            a.checked_mul(c)?
+                .checked_add(b.checked_mul(d)?)?
+                .checked_mul(dot)?
+        };
+        Some(match turn.checked_add(projection)?.cmp(&0) {
             Ordering::Less => RealSign::Negative,
             Ordering::Equal => RealSign::Zero,
             Ordering::Greater => RealSign::Positive,

@@ -6809,7 +6809,7 @@ impl ChordTangent2 {
         }
     }
 
-    /// Prepare the direction for a checked cross sign. An unrelated
+    /// Prepare a direction for checked sign predicates. An unrelated
     /// translation changes only the unused line constant. Ineligible
     /// coordinates or overflow leave the metric predicate available.
     fn direction_filter(&self) -> Option<hyperreal::AffineDet2ExactWordFilter> {

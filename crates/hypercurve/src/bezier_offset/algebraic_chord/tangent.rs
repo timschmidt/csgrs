@@ -1,6 +1,7 @@
 //! Chord tangent relations, cross/dot signs and oriented sides.
 
 use super::*;
+use hyperreal::AffineDet2ExactWordFilter;
 
 impl BezierAlgebraicChord2 {
     /// The same determinant serves scalar support queries and the batched
@@ -578,6 +579,29 @@ impl BezierAlgebraicChord2 {
         }))
     }
 
+    /// Prepare both traversal directions without requesting metric
+    /// normalization. At least one deferred direction must benefit.
+    /// The other can be a stored unit vector or a cardinal certificate.
+    /// A missing proof or width overflow leaves the usual predicates
+    /// available. The caller admits both chords before using this pair.
+    fn unscaled_direction_pair(&self, other: &Self) -> Option<[AffineDet2ExactWordFilter; 2]> {
+        let left = self.data.certified_tangent.as_deref();
+        let right = other.data.certified_tangent.as_deref();
+        if !matches!(left, Some(ChordTangent2::Rational { .. }))
+            && !matches!(right, Some(ChordTangent2::Rational { .. }))
+        {
+            return None;
+        }
+        let prepare = |chord: &Self, tangent: Option<&ChordTangent2>| {
+            if let Some(tangent) = tangent {
+                return tangent.direction_filter();
+            }
+            let (x, y) = chord.certified_axis_direction()?.unit_tangent();
+            ChordTangent2::Unit([x, y]).direction_filter()
+        };
+        Some([prepare(self, left)?, prepare(other, right)?])
+    }
+
     /// Returns only construction-owned or compact represented evidence for
     /// `self x other`. This deliberately excludes endpoint-box refinement and
     /// recursive norms so callers can exhaust provenance before selecting a
@@ -619,13 +643,7 @@ impl BezierAlgebraicChord2 {
         // Positive lengths cancel from the cross sign. The homogeneous
         // filter also proves parallelism. Overflow leaves the ordinary
         // represented tangent predicate available.
-        if let (Some(first), Some(second)) = (
-            self.data.certified_tangent.as_deref(),
-            other.data.certified_tangent.as_deref(),
-        ) && (matches!(first, ChordTangent2::Rational { .. })
-            || matches!(second, ChordTangent2::Rational { .. }))
-            && let Some(a) = first.direction_filter()
-            && let Some(b) = second.direction_filter()
+        if let Some([a, b]) = self.unscaled_direction_pair(other)
             && let Some(sign) = a.direction_cross_sign(&b)
         {
             #[cfg(feature = "dispatch-trace")]
@@ -663,7 +681,10 @@ impl BezierAlgebraicChord2 {
 
     /// Signs `cross_scale * (self x other) + dot_scale * (self dot other)`.
     /// Both products share the same positive normalization factor, so the
-    /// unnormalized endpoint differences are authoritative. Independent
+    /// unnormalized endpoint differences are authoritative. Checked
+    /// rational weights can decide both signs and exact cancellation
+    /// without normalizing either direction. Overflow or unsupported
+    /// coefficients leave the represented predicate available. Independent
     /// selected endpoint fields are refined in place and only an
     /// APPROXIMATE_512 query may terminate an unresolved equality.
     /// Require a complete weighted interval at 512 steps for that decision.
@@ -762,9 +783,9 @@ impl BezierAlgebraicChord2 {
         ) && triomphe::Arc::ptr_eq(first, second)
         {
             // Exact parallel translations clone this shared construction
-            // authority.  Its vector is certified unit length, so the cross
-            // is exactly zero and the dot exactly one; asking the scalar DAG
-            // to rediscover x*y-y*x would lose the commutative identity.
+            // authority. The normalized directions coincide, so their
+            // cross is zero and their dot is one even when the shared
+            // direction has no stored unit components.
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
                 "hypercurve",
@@ -775,6 +796,19 @@ impl BezierAlgebraicChord2 {
                 Classification::Uncertain(UncertaintyReason::RealSign),
                 Classification::Decided,
             ));
+        }
+        if cross_scale.abort_signal().is_none()
+            && dot_scale.abort_signal().is_none()
+            && let Some([first, second]) = self.unscaled_direction_pair(other)
+            && let Some(sign) = first.direction_cross_dot_sign(&second, [cross_scale, dot_scale])
+        {
+            #[cfg(feature = "dispatch-trace")]
+            hyperreal::dispatch_trace::record(
+                "hypercurve",
+                "algebraic-chord-tangent-relation",
+                "unscaled-rational-cross-dot",
+            );
+            return Ok(Classification::Decided(sign));
         }
         // This is a structural fast path, not a prerequisite for the complete
         // tangent predicate below.  Do not invoke `axis_direction` here to
@@ -1160,6 +1194,9 @@ impl BezierAlgebraicChord2 {
 
     /// Signs one exact linear form of this chord's traversal tangent.
     ///
+    /// A retained rational direction can use checked integer projection
+    /// before any unit vector is needed. An ineligible coefficient or
+    /// overflow leaves the metric evaluation available.
     /// Ordinary algebraic endpoint images use their retained polynomial
     /// predicates first, including exact zero. Try interval signs before
     /// adjoining fields. After a recursive direction check, only a complete
@@ -1173,6 +1210,33 @@ impl BezierAlgebraicChord2 {
     ) -> CurveResult<Classification<RealSign>> {
         self.validate_policy(policy)?;
         decided!(self.consume_policy(policy), Ok);
+        self.admitted_tangent_linear_form_sign(coefficient_x, coefficient_y, policy)
+    }
+
+    /// Evaluate a projection after the caller has checked work and
+    /// consumed the chord policy. Vector callers share this fallback
+    /// without replaying admission after forming the coefficients.
+    fn admitted_tangent_linear_form_sign(
+        &self,
+        coefficient_x: &Real,
+        coefficient_y: &Real,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<RealSign>> {
+        if let Some(tangent @ ChordTangent2::Rational { .. }) =
+            self.data.certified_tangent.as_deref()
+            && coefficient_x.abort_signal().is_none()
+            && coefficient_y.abort_signal().is_none()
+            && let Some(direction) = tangent.direction_filter()
+            && let Some(sign) = direction.direction_linear_form_sign([coefficient_x, coefficient_y])
+        {
+            #[cfg(feature = "dispatch-trace")]
+            hyperreal::dispatch_trace::record(
+                "hypercurve",
+                "algebraic-chord-tangent-linear-form",
+                "unscaled-rational-projection",
+            );
+            return Ok(Classification::Decided(sign));
+        }
         if let Some(tangent) = self.certified_unit_tangent() {
             let value = &tangent.0 * coefficient_x + &tangent.1 * coefficient_y;
             return Ok(real_sign(&value, policy).map_or(
@@ -1380,24 +1444,60 @@ impl BezierAlgebraicChord2 {
         }
     }
 
-    /// Reduce a chord-first cross or dot to a linear form. For the cross,
-    /// rotate the supplied vector clockwise before projecting.
+    /// Prepare the chord and an arbitrary anchored vector in that
+    /// order. Preserve the supplied vector scale and allow zero. A
+    /// signal, missing rational representation or checked overflow
+    /// leaves the ordinary coefficient construction available.
+    fn unscaled_vector_pair(
+        &self,
+        vector: &(Real, Real),
+    ) -> Option<[AffineDet2ExactWordFilter; 2]> {
+        let tangent @ ChordTangent2::Rational { .. } = self.data.certified_tangent.as_deref()?
+        else {
+            return None;
+        };
+        if vector.0.abort_signal().is_some() || vector.1.abort_signal().is_some() {
+            return None;
+        }
+        let zero = Real::zero();
+        Some([
+            tangent.direction_filter()?,
+            AffineDet2ExactWordFilter::from_reals([&zero, &zero], [&vector.0, &vector.1])?,
+        ])
+    }
+
+    /// Project directly for the dot product. For a chord-first turn,
+    /// admit the chord before trying a checked determinant or rotating
+    /// the vector clockwise for the ordinary projection.
     pub(in crate::bezier_offset) fn tangent_relation_to_vector_sign(
         &self,
         vector: &(Real, Real),
         cross: bool,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
-        let (coefficient_x, coefficient_y) = if cross {
-            (vector.1.clone(), -vector.0.clone())
-        } else {
-            (vector.0.clone(), vector.1.clone())
-        };
-        self.tangent_linear_form_sign(&coefficient_x, &coefficient_y, policy)
+        if !cross {
+            return self.tangent_linear_form_sign(&vector.0, &vector.1, policy);
+        }
+        self.validate_policy(policy)?;
+        decided!(self.consume_policy(policy), Ok);
+        if let Some([direction, anchor]) = self.unscaled_vector_pair(vector)
+            && let Some(sign) = direction.direction_cross_sign(&anchor)
+        {
+            #[cfg(feature = "dispatch-trace")]
+            hyperreal::dispatch_trace::record(
+                "hypercurve",
+                "algebraic-chord-tangent-linear-form",
+                "unscaled-rational-vector-cross",
+            );
+            return Ok(Classification::Decided(sign));
+        }
+        self.admitted_tangent_linear_form_sign(&vector.1, &(-vector.0.clone()), policy)
     }
 
-    /// Signs `cross_scale * (anchor x tangent) +
-    /// dot_scale * (anchor dot tangent)` without normalizing this chord.
+    /// Sign `cross_scale * (anchor x tangent) + dot_scale * (anchor dot tangent)`.
+    /// Check the work scope and policy before combining the coefficients.
+    /// A checked anchor-first relation avoids both coefficient construction
+    /// and normalization. The projection fallback can allocate.
     pub(crate) fn tangent_cross_dot_vector_linear_combination_sign(
         &self,
         anchor: &(Real, Real),
@@ -1405,9 +1505,25 @@ impl BezierAlgebraicChord2 {
         dot_scale: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
+        self.validate_policy(policy)?;
+        decided!(self.consume_policy(policy), Ok);
+        if cross_scale.abort_signal().is_none()
+            && dot_scale.abort_signal().is_none()
+            && let Some([direction, vector]) = self.unscaled_vector_pair(anchor)
+            && let Some(sign) =
+                vector.direction_cross_dot_sign(&direction, [cross_scale, dot_scale])
+        {
+            #[cfg(feature = "dispatch-trace")]
+            hyperreal::dispatch_trace::record(
+                "hypercurve",
+                "algebraic-chord-tangent-linear-form",
+                "unscaled-rational-anchor-cross-dot",
+            );
+            return Ok(Classification::Decided(sign));
+        }
         let coefficient_x = dot_scale * &anchor.0 - cross_scale * &anchor.1;
         let coefficient_y = cross_scale * &anchor.0 + dot_scale * &anchor.1;
-        self.tangent_linear_form_sign(&coefficient_x, &coefficient_y, policy)
+        self.admitted_tangent_linear_form_sign(&coefficient_x, &coefficient_y, policy)
     }
 
     /// Signs `cross_scale * (T_chord x T_parallel) + dot_scale *

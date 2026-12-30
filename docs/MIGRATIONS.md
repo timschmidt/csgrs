@@ -5,6 +5,26 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Account for weighted tangent proofs (2026-12-29)
+
+When inspecting dispatch traces, count the exact direction proof
+before attributing a tangent query to metric normalization.
+
+| Operation | Path | Decision |
+| --- | --- | --- |
+| `algebraic-chord-tangent-relation` | `unscaled-rational-cross` | Includes a cardinal partner |
+| `algebraic-chord-tangent-relation` | `unscaled-rational-cross-dot` | Dot product or weighted turn and projection |
+| `algebraic-chord-tangent-linear-form` | `unscaled-rational-projection` | Projection onto two supplied coefficients |
+| `algebraic-chord-tangent-linear-form` | `unscaled-rational-vector-cross` | Chord crossed with a vector |
+| `algebraic-chord-tangent-linear-form` | `unscaled-rational-anchor-cross-dot` | Vector first in a weighted relation |
+
+For `AffineDet2ExactWordFilter::direction_cross_dot_sign`, supply
+weights in cross, dot order. For `direction_linear_form_sign`,
+supply coefficients in x, y order. Both return the exact sign,
+including zero. Keep the fallback on `None`. Changing the operand
+order reverses the cross term alone. Neither result establishes
+a metric length or finite segment intersection.
+
 ## Trace rational line decisions directly (2026-12-29)
 
 Trace consumers can now observe `line-endpoint-admission` with

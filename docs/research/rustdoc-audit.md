@@ -66367,6 +66367,10 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Rational chord directions](rustdoc-audit.part-6.md#rational-chord-directions-29-december-2026)
 
+## Weighted tangent signs (29 December 2026)
+
+[Weighted tangent signs](rustdoc-audit.part-6.md#weighted-tangent-signs-29-december-2026)
+
 ## Next work
 
 Apply the [pre-release caller migration](#exact-control-net-inputs-29-december-2026)
@@ -66376,9 +66380,9 @@ paired entry points. Follow [signed small fractions and cold negation](#signed-s
 into private storage for a cold 31/29, transient misses and the
 measured cost of successive cuts. Revisit edit retention costs and
 the remaining unchecked point images on arcs and cubic controls.
-Follow [rational chord directions](#rational-chord-directions-29-december-2026)
-into fallible private rational storage for metric normalization
-and wider determinant fallbacks. Continue [retained curve owners](#retained-curve-owners-29-december-2026)
+Follow [weighted tangent signs](#weighted-tangent-signs-29-december-2026)
+into fallible private scalar storage for explicit unit vectors,
+lazy coefficient reduction and wider determinant fallbacks. Continue [retained curve owners](#retained-curve-owners-29-december-2026)
 through lazy first-order Bézier image construction.
 Follow [report buffers](#hyperdrc-report-buffers-and-sampled-widths-27-december-2026)
 into native contour copies and the upstream profile materialization

@@ -1015,3 +1015,205 @@ fn rational_chord_keeps_direction_until_metric_use() {
         assert_eq!(translated.certified_unit_tangent(), Some(expected));
     }
 }
+
+/// The displacements (1,8) and (2,3) have cross −13 and dot 26.
+/// Their lengths involve different radicals. A sign proof, including
+/// exact cancellation, must leave both metric caches untouched.
+#[test]
+fn weighted_rational_tangents_do_not_normalize() {
+    use RealSign::{Negative, Positive, Zero};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let chord = |a: Point2, b: Point2| {
+            decided_ok(BezierAlgebraicChord2::try_new(a.into(), b.into(), &policy))
+        };
+        let first = chord(pt!(0, 0), pt!(1, 8));
+        let second = chord(pt!(3, 5), pt!(5, 8));
+        let axis = horizontal(7, 9);
+        let weighted = |left: &BezierAlgebraicChord2, right: &BezierAlgebraicChord2, x, y| {
+            left.tangent_cross_dot_linear_combination_sign(right, &x, &y, &policy)
+        };
+        let linear = |x, y| first.tangent_linear_form_sign(&x, &y, &policy);
+        let check_cold = || {
+            for chord in [&first, &second] {
+                let Some(ChordTangent2::Rational { unit, .. }) =
+                    chord.data.certified_tangent.as_deref()
+                else {
+                    panic!("expected retained direction");
+                };
+                assert!(unit.get().is_none(), "a sign query forced a metric owner");
+            }
+        };
+        after_denial(|| {
+            for result in [
+                weighted(&first, &second, r!(2), r!(1)),
+                first.tangent_dot_sign(&axis, &policy),
+                linear(r!(8), r!(-1)),
+            ] {
+                assert_eq!(
+                    result.unwrap(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                );
+            }
+        });
+        check_cold();
+        let (cross, dot) = (r!(2 / 3), r!(1 / 3));
+        let query = || {
+            assert_eq!(
+                decided_ok(first.tangent_dot_sign(&second, &policy)),
+                Positive
+            );
+            assert_eq!(
+                decided_ok(weighted(&first, &second, cross.clone(), dot.clone())),
+                Zero
+            );
+            assert_eq!(decided_ok(linear(r!(8), r!(-1))), Zero);
+            assert_eq!(
+                decided_ok(axis.tangent_cross_sign(&first, &policy)),
+                Positive
+            );
+        };
+        let before = crate::bezier_offset::allocations();
+        query();
+        assert_eq!(crate::bezier_offset::allocations(), before);
+        #[cfg(feature = "dispatch-trace")]
+        {
+            use hyperreal::dispatch_trace as trace;
+            trace::reset();
+            trace::with_recording(query);
+            let result = trace::take_trace();
+            for (operation, path, count) in [
+                (
+                    "algebraic-chord-tangent-relation",
+                    "unscaled-rational-cross-dot",
+                    2,
+                ),
+                (
+                    "algebraic-chord-tangent-relation",
+                    "unscaled-rational-cross",
+                    1,
+                ),
+                (
+                    "algebraic-chord-tangent-linear-form",
+                    "unscaled-rational-projection",
+                    1,
+                ),
+            ] {
+                assert_eq!(
+                    result.path_count("hypercurve", operation, path),
+                    count,
+                    "{path}"
+                );
+            }
+            assert_eq!(result.correlation_summary().approximation_events, 0);
+        }
+        check_cold();
+        assert_eq!(
+            decided_ok(weighted(&first, &second, r!(3 / 5), r!(2 / 7))),
+            Negative
+        );
+        assert_eq!(
+            decided_ok(weighted(&second, &first, r!(3 / 5), r!(2 / 7))),
+            Positive
+        );
+        assert_eq!(decided_ok(weighted(&first, &second, r!(0), r!(0))), Zero);
+        assert_eq!(decided_ok(first.tangent_dot_sign(&axis, &policy)), Positive);
+        assert_eq!(decided_ok(weighted(&first, &axis, r!(1), r!(8))), Zero);
+        assert_eq!(decided_ok(linear(r!(-9), r!(1))), Negative);
+        let reversed = first.reversed().unwrap();
+        assert_eq!(
+            decided_ok(reversed.tangent_dot_sign(&second, &policy)),
+            Negative
+        );
+        assert_eq!(
+            decided_ok(reversed.tangent_dot_vector_sign(&(r!(-2), r!(1)), &policy)),
+            Negative
+        );
+        check_cold();
+        // An unsupported scale must still reach the represented predicate.
+        // After it warms the metric cache, the exact signs must agree.
+        assert_eq!(decided_ok(linear(Real::pi(), r!(0))), Positive);
+        query();
+        after_denial(|| {
+            assert_eq!(
+                first.tangent_dot_sign(&second, &policy).unwrap(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+        });
+    }
+}
+
+/// Rotating (65,3) would require a private negative owner. The turn
+/// against (1,8) is −517. In anchor-first order it is +517 and the
+/// dot is 89, so weights (89,−517) cancel exactly.
+#[test]
+fn rational_vector_signs_do_not_materialize_coefficients() {
+    use crate::bezier_offset::allocations;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let chord = decided_ok(BezierAlgebraicChord2::try_new(
+            pt!(0, 0).into(),
+            pt!(1, 8).into(),
+            &policy,
+        ));
+        let anchor = (r!(65), r!(3));
+        let (cross, dot) = (r!(89), r!(-517));
+        let turn = || chord.tangent_cross_vector_sign(&anchor, &policy);
+        let weighted = || {
+            chord.tangent_cross_dot_vector_linear_combination_sign(&anchor, &cross, &dot, &policy)
+        };
+        after_denial(|| {
+            let before = allocations();
+            for result in [turn(), weighted()] {
+                assert_eq!(
+                    result.unwrap(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                );
+            }
+            assert_eq!(allocations(), before, "denied vector work allocated");
+        });
+        let query = || {
+            assert_eq!(decided_ok(turn()), RealSign::Negative);
+            assert_eq!(decided_ok(weighted()), RealSign::Zero);
+        };
+        let before = allocations();
+        query();
+        assert_eq!(allocations(), before, "vector sign allocated");
+        #[cfg(feature = "dispatch-trace")]
+        {
+            use hyperreal::dispatch_trace as trace;
+            trace::reset();
+            trace::with_recording(query);
+            let result = trace::take_trace();
+            for path in [
+                "unscaled-rational-vector-cross",
+                "unscaled-rational-anchor-cross-dot",
+            ] {
+                assert_eq!(
+                    result.path_count("hypercurve", "algebraic-chord-tangent-linear-form", path),
+                    1
+                );
+            }
+            assert_eq!(result.correlation_summary().approximation_events, 0);
+        }
+        let zero = (Real::zero(), Real::zero());
+        assert_eq!(
+            decided_ok(chord.tangent_cross_vector_sign(&zero, &policy)),
+            RealSign::Zero
+        );
+        assert_eq!(
+            decided_ok(
+                chord
+                    .tangent_cross_dot_vector_linear_combination_sign(&zero, &cross, &dot, &policy)
+            ),
+            RealSign::Zero
+        );
+        let reversed = chord.reversed().unwrap();
+        assert_eq!(
+            decided_ok(reversed.tangent_cross_vector_sign(&anchor, &policy)),
+            RealSign::Positive
+        );
+        assert_eq!(
+            decided_ok(chord.tangent_cross_vector_sign(&(Real::pi(), Real::zero()), &policy)),
+            RealSign::Negative
+        );
+    }
+}

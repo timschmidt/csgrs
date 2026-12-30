@@ -5906,3 +5906,95 @@ finding or upstream run.
 Local evidence branch `rustdoc-private-ratios-20261229` at
 `7210a89cdb98af40fc3fb86b2ecebf38a88a0bf5` retains `docs/evidence/2026-12-29-private-ratios`
 (279 files, 1,296,529 bytes, digest `4dcf8ade0f871444f4fb2de0fdae7dec5ae65ef5807f69e58db75610c69187e7`).
+
+## Weighted tangent signs (29 December 2026)
+
+**Reproduction.** At `2266ecd73`, a dot query on displacements
+(1,8) and (2,3) created a metric owner. The dot is 26, the
+cross is −13 and weights (2/3,1/3) cancel exactly. Neither
+√65 nor √13 is needed for any of these signs. The first fix
+avoided normalization but left the two vector callers forming
+coefficients before admission. With work denied, the turn and
+weighted queries for anchor (65,3) still requested 1,080 bytes
+across nine allocations.
+
+**Review.** Checked scalar filters, directed traversal, work
+admission, sign consumption, cancellation and the regression
+fixtures for P1–P6, P8–P10, P14–P20, P30 and P35–P37.
+
+- `crates/hypercurve/src/bezier_offset.rs`
+- `crates/hypercurve/src/bezier_offset/algebraic_chord/tangent.rs`
+- `crates/hypercurve/src/bezier_offset/conversion_tests/chord_builders.rs`
+- `crates/hyperreal/src/real/arithmetic/linear_algebra.rs`
+- `crates/hyperreal/src/real/arithmetic/tests.rs`
+
+Hyperreal owns the checked integer proof. Left normals rotate
+both directions equally. The positive homogeneous weights and
+both lengths multiply the cross and dot by a common positive
+factor. Clearing rational coefficient denominators therefore
+preserves the weighted sign. A zero coefficient skips that term.
+For projection onto (a,b), use the vertical unit vector as the
+second direction with weights (a,b). Out-of-range intermediates
+decline the filter. Compared all 20,000 small rational triangles
+with direct affine arithmetic. Covered zero scales, unrelated
+denominators, negative limits, overflow before cancellation,
+overflow on scaling and addition, and a symbolic coefficient.
+
+Hypercurve admits the traversal before vector arithmetic. The
+chord-first turn against (65,3) is −517. For the anchor-first
+relation used in angular ordering the turn is +517, the dot is
+89 and weights (89,−517) give zero. Test both query orders,
+denial and retry, reversal, zero input, cardinal partners,
+symbolic fallback and the subsequent warm query. Require zero
+requests in the selected sign windows under both policies.
+The [trace notes](../MIGRATIONS.md#account-for-weighted-tangent-proofs-2026-12-29)
+identify the new decisions. Tests pin the exact path counts and
+exclude approximation. See the [costs](feature-tradeoffs.md#weighted-tangent-signs-29-december-2026)
+for separate sign and metric measurements.
+
+**Evidence.** All six cut snapshots matched the parent under
+`STRICT` and `APPROXIMATE_512`, including 240 vertices, 480
+triangles, paired edges, volumes, certainty, statistics and
+742 dispatch rows. Native SVG bytes matched for slopes ±1
+through ±8. Separate readers checked all four defining points,
+the exterior crossing, re-export and exact subdivision.
+
+- Hyperreal passed 1,254 all-feature units, eight default
+  determinant tests and 48 doctests. Four multi-billion-bit
+  unit cases stayed ignored.
+- Hypercurve passed 523 selected units and 114 integration
+  tests. The three ignored stroke cases passed separately on
+  both optimized revisions. The focused 14 tests also passed
+  on default native and all-feature WASI builds. The root
+  passed 74 units and 108 integration tests.
+- Workspace formatting, targeted Clippy with warnings denied
+  and all-feature all-target workspace checking passed. Cargo
+  retained manifest warnings for `csgrs-wasm-docs` and
+  `doc-image-embed`.
+- Checked public and private default and all-feature
+  documentation for both libraries. Derived methods and links
+  passed across 10,855 page visits. Verified the three library
+  test roots through JSON, fields and expansion. Ordinary
+  Rustdoc JSON omits test harness functions. Checked the two
+  new registrations directly in the expansion. All 5,102
+  registered tests had docs.
+- Across 3,564 tracked Rust files, all 1,285 block-local
+  declarations and 103,124 of 104,955 parsed declarations
+  had literal docs. Resolved the remaining 1,828 inner module
+  docs and three included READMEs. Matched 115 integration
+  digests and passed 14 interval inventory tests. Moved eight
+  local candidate rows and retained historical and external
+  records. Both Alumina trees were unavailable. Repository-wide
+  semantic review continues. Full CI was waived.
+
+**Limits.** Converting lazy rational coordinates can allocate.
+Private scalar storage for metric normalization and wider
+fallbacks can still abort on refusal. These observations do
+not bound total work or memory. Rechecked the
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against 40 archived failures and four controls. No new CORE
+finding or upstream run.
+
+Local evidence branch `rustdoc-metric-chords-20261229` at
+`52f7ef94971eda2afff07fa3c99bc5bceb1f4cdb` retains `docs/evidence/2026-12-29-metric-chords`
+(207 files, 744,999 bytes, digest `5c11f884ab286e0ebc28e612a5d61afd7949613b9191442ddbdb77e84b11c5cd`).

@@ -2244,6 +2244,51 @@ mod tests {
         // Each product has magnitude 2^126. Only the negative turn fits.
         assert_eq!(up.direction_cross_sign(&down), None);
         assert_eq!(down.direction_cross_sign(&up), Some(Negative));
+
+        // The translations cancel and the weights are positive. The directions
+        // (2,3) and (−3,2) are perpendicular. The linear form 3x−2y
+        // annihilates the first one.
+        let zero = Real::zero();
+        let one = Real::one();
+        assert_eq!(
+            forward.direction_cross_dot_sign(&left, [&zero, &one]),
+            Some(Zero)
+        );
+        assert_eq!(
+            forward.direction_cross_dot_sign(&left, [&ratio(-2, 3), &one]),
+            Some(Negative)
+        );
+        assert_eq!(
+            forward.direction_linear_form_sign([&ratio(3, 5), &ratio(-2, 5)]),
+            Some(Zero)
+        );
+        assert_eq!(
+            forward.direction_linear_form_sign([&ratio(1, 2), &ratio(-1, 4)]),
+            Some(Positive)
+        );
+        assert_eq!(forward.direction_linear_form_sign([&Real::pi(), &zero]), None);
+        // A skipped dot would overflow. The cross still fits. Conversely
+        // the mixed pair has an overflowing cross but vanishing dot.
+        assert_eq!(up.direction_cross_dot_sign(&up, [&one, &zero]), Some(Zero));
+        assert_eq!(up.direction_cross_dot_sign(&up, [&zero, &one]), None);
+        assert_eq!(up.direction_cross_dot_sign(&down, [&zero, &one]), Some(Zero));
+        assert_eq!(up.direction_cross_dot_sign(&down, [&one, &zero]), None);
+        assert_eq!(
+            down.direction_cross_dot_sign(&up, [&ratio(-1, 1), &zero]),
+            None
+        );
+        assert_eq!(
+            diagonal.direction_cross_dot_sign(&diagonal, [&zero, &zero]),
+            Some(Zero)
+        );
+        // Both scaled terms fit individually, but their sum is 2^127.
+        let east = filter(&origin, &[-Real::from(i64::MIN), Real::zero()]);
+        let northeast = filter(&origin, &[-Real::from(i64::MIN), -Real::from(i64::MIN)]);
+        assert_eq!(east.direction_cross_dot_sign(&northeast, [&one, &one]), None);
+        assert_eq!(
+            east.direction_cross_dot_sign(&northeast, [&one, &ratio(-1, 1)]),
+            Some(Zero)
+        );
     }
 
     /// Check prepared and direct word-sized rational orientations with unrelated
@@ -2294,8 +2339,9 @@ mod tests {
         assert!(AffineDet2ExactWordQuery::from_reals([&Real::pi(), &Real::zero()]).is_none());
     }
 
-    /// Require a word-sized orientation and compare it with the exact rational determinant
-    /// for every generated small rational triangle.
+    /// Require checked orientation, weighted edge relation and linear
+    /// projection for every generated small rational triangle. Compare
+    /// each sign with independent affine rational evaluation.
     #[test]
     fn affine_det2_exact_word_filter_matches_randomized_rationals() {
         let mut state = 0x3c6e_f372_fe94_f82b_u64;
@@ -2319,6 +2365,30 @@ mod tests {
             assert_eq!(
                 filter.sign(c),
                 Some(exact_affine_det2_sign(a, b, c)),
+                "values={values:?}",
+            );
+
+            // The second edge shares the origin, not the denominator.
+            // Evaluate in affine rational coordinates so this oracle never
+            // consumes either filter's homogeneous normal or weight.
+            let second = AffineDet2ExactWordFilter::from_reals(a, c).unwrap();
+            let [ax, ay] = a.map(|v| v.exact_rational().unwrap());
+            let [bx, by] = b.map(|v| v.exact_rational().unwrap());
+            let [cx, cy] = c.map(|v| v.exact_rational().unwrap());
+            let (x, y) = (&bx - &ax, &by - &ay);
+            let (u, v) = (&cx - ax, &cy - ay);
+            let cross = &x * &v - &y * &u;
+            let dot = &x * &u + &y * &v;
+            let combined = bx * cross + by * dot;
+            let projection = cx * x + cy * y;
+            assert_eq!(
+                filter.direction_cross_dot_sign(&second, b),
+                Some(real_sign_from_num(combined.sign())),
+                "values={values:?}",
+            );
+            assert_eq!(
+                filter.direction_linear_form_sign(c),
+                Some(real_sign_from_num(projection.sign())),
                 "values={values:?}",
             );
         }
