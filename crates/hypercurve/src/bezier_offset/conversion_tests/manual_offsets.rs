@@ -118,7 +118,10 @@ pub(super) fn correlated_circle_partition() {
             ));
         }
         fragments.push(BezierSplitFragment2::AlgebraicCuspSemicircle(
-            BezierAlgebraicCuspSemicircleFragment2::full(upper.complementary_half(), &policy),
+            BezierAlgebraicCuspSemicircleFragment2::full(
+                upper.complementary_half().unwrap(),
+                &policy,
+            ),
         ));
         CurveRegion2::try_new_with_loop_topology(
             vec![CurveRegionBoundaryLoop2::new(fragments, &policy).unwrap()],
@@ -505,8 +508,8 @@ pub(super) fn pair_mapped_lens() {
                 .ok()?,
             )
             .ok()?;
-        let first_lower = first_upper.complementary_half();
-        let second_lower = second_upper.complementary_half();
+        let first_lower = first_upper.complementary_half().unwrap();
+        let second_lower = second_upper.complementary_half().unwrap();
         let (
             BezierAlgebraicCuspSemicirclePairIntersections2::Contacts {
                 contacts: top_contacts,

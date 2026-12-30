@@ -432,7 +432,7 @@ fn cached_frame_refuses_denied_work() {
             })
         ));
     });
-    assert!(Arc::ptr_eq(
+    assert!(triomphe::Arc::ptr_eq(
         &first.data,
         &cache.semicircle(&source, &transform).unwrap().data
     ));

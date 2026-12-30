@@ -120,7 +120,7 @@ fn complementary_contact() {
     let contact = cusp_contact::vertical_contact(2, &policy);
     let circle = contact.map_contact().0.data.semicircle.clone();
     let point = CurvePoint2::from(contact);
-    for half in [circle.clone(), circle.complementary_half()] {
+    for half in [circle.clone(), circle.complementary_half().unwrap()] {
         let query = || half.retained_point_incidence_sign(&point, &policy);
         after_denial(|| {
             assert_eq!(

@@ -10483,3 +10483,95 @@ Local evidence branch `rustdoc-cusp-equations-20261230` at
 `89e95750360ea972a87c297ae4668af2311a2482` retains
 `docs/evidence/2026-12-30-cusp-equations` (98 files, 412,773 bytes,
 digest `a3835007b57ef0255a977ac612447a77aec9999e3a044faf930ff7c6e087882a`).
+
+## Selected circle frames (30 December 2026)
+
+On `03d7e5260b5fdb5d22fb2cd55e584521bea0b949`, Hypercurve owns
+the frame, chart, evidence and operation failure channels (P1, P4,
+P6, P8–P10, P17–P20, P30, P35–P37). Take the positive root of
+t²−1/3, center (0,0), normal (1,0), unit weight and distance one.
+Refusing the first one-slot Real row during reduction returned a
+successful point with the retained expression. The caller treated
+a resource failure as permission to skip coordinate reduction.
+
+### Failure and retry
+
+The one-root frame now reserves the rows for the center plus normal
+and quarter-turn terms before reducing the three homogeneous
+coordinates. A refused reduction propagates. A proved zero weight
+remains a topology error. Only a non-resource decline can retain the
+certified expression. The regression refuses each of 14 construction
+and copy rows and the next three reservations separately. It checks
+denied work, the selected equation and the exact point (1,0) on retry.
+The tangent case recovers (3,4) over unit weight. Both policies run
+the same checks.
+
+Reversal negates the signed radius and switches traversal. The
+complement keeps traversal. Each new half shares the frame and owns
+an empty equation cache. A refused shared owner now reaches the
+construction, incidence, corner or fillet caller. Retrying a reflected
+direct frame with x′ = 5−2x and y′ = 2y−7 checks both diameter
+endpoints, signed radius −2 and the retained selection. The parallel
+and chord normal cases deny their inner owners separately. The
+test-only cusp constructor still requires positive squared speed,
+negative signed curvature polynomial and a vanishing residual.
+
+### Review boundaries
+
+Reviewed the represented and recursive circle frames, the extracted
+rational frame and the new storage tests. Reconciled the checked
+power rows, storage conversions, incident point chart choice and
+three earlier conversion test files with their preceding reviews.
+Other caller changes received local review only. The recursive
+affine substitution keeps descending Horner order and propagates
+row failures. Retrieving the field base can still build an unchecked
+extension list. Individual scalar allocations remain separate.
+
+The numerator probe evaluated the displacement of (2+3t,0) by
+five times (1,0). Before and after the change the result was
+[7,3] and [0]. Across both policies the warm calls each requested
+four allocations totaling 240 bytes. Separate traces counted two
+exact rational multiplications, two zero constructions and no
+approximation event. These figures cover the numerator pair alone.
+They give no bound on reduction, peak memory or operation latency.
+
+- Whole-file SHA-256 `crates/hypercurve/src/storage.rs` `0867092fba12d5f3fc0b0c54efd8540165872a1be25abfaf8655e964d660afef`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/cusp_semicircle/frames.rs` `75008d8de420ea586e26defb7f1313dc5a61cbe751528dac9e17318cc58eed71`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/cusp_semicircle/rational_frame.rs` `3ed690e9bbc6affc87fb820f233403ff8f7a9699551d02beaa931eaee9399da5`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/frame_storage.rs` `896d540a1ae77b635c0a7399981daad949397e0d6f081eac8253ad7c7dff883c`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/chord_tangents.rs` `2c8f68a4f8074a6f7514875a7305f7e09ed878d6a367b1ca52a98c5a4b7548d1`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/cusp_center.rs` `7092fd5dfcdf798eb4d9fc18e63eb97a134895cf1d0efe648385072fa87aae09`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/circle_residual.rs` `6c030945433030d88cc4d08aa120ade839797d4f3edb21395dc831bd8510fd3e`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/cusp_semicircle/incident_point.rs` `fd3768cab86afb371f2fd798eef94430412a3ed83163a978e8277ba46038be55`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_power.rs` `5733b06182bc2611964bc9e9a6f468fd89d0cc5e32e2802ed1b2e9d3bfd93fb5`
+
+### Checks and limits
+
+Default and all-feature Hypercurve public and private Rustdoc passed
+with warnings denied. Checked 12,587 and 13,222 declarations, fields,
+derived members, exports and links. Nightly checked 3,909 registered
+tests. Negative controls removed two test sources and three module
+descriptions in memory. Across the repository 103,492 of 105,360
+parsed declarations had literal documentation, 1,865 used inner
+module docs and three included READMEs. All 1,284 block-local
+declarations and 115 integration digests matched.
+
+Linux passed 143 default and 147 traced unit tests, 13 additional
+geometry tests, 22 doctests and 90 public storage tests. Nightly
+and Node WASI preview 1 each passed 147 units. Node emitted its
+experimental runtime warning. Release passed 13 analytic region,
+34 stationary fillet and 11 SVG circle replay cases including
+fresh-process replay and subsequent Boolean use. Counts overlap.
+Formatting and Hypercurve all-feature all-target Clippy passed.
+Replayed both patches on the parent and verified 30 tested file
+digests. Full workflows were waived.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 20 serial issue IDs, 40 failing checks, four
+controls and the R7 split of three failures and five passes. No new
+CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-cusp-frames-20261230` at
+`f745775b20f010173fecab43da649d55df655134` retains
+`docs/evidence/2026-12-30-cusp-frames` (68 files, 291,027 bytes,
+digest `15fa7ce19edc923c9ac11f6b8fbafc4da5d389f8348ce8cae271c81499e20bc0`).

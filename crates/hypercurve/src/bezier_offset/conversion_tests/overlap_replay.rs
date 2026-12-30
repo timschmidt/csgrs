@@ -508,7 +508,9 @@ fn selected_parallel_endpoint_uses_only_the_retained_side() {
 fn pair_transport_checks_the_trim_in_its_own_chart() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let (circle, _, full) = general_analytic_circle_overlap(&policy);
-        let reversed = synthetic_independent_unit_cusp_semicircle(&policy).reversed();
+        let reversed = synthetic_independent_unit_cusp_semicircle(&policy)
+            .reversed()
+            .unwrap();
         let BezierAlgebraicCuspSemicirclePairIntersections2::Overlap(pair) =
             decided_ok(circle.pair_intersections(&reversed, &policy))
         else {
@@ -711,7 +713,7 @@ fn partial_pair_orders_the_full_target_chart() {
         let source = decided_ok(quarter.cusp_parameter_for_other(&r!(1 / 2).into(), &policy));
         for reversed in [false, true] {
             let target = if reversed {
-                second.reversed()
+                second.reversed().unwrap()
             } else {
                 second.clone()
             };
@@ -761,7 +763,7 @@ fn qualified_pair() -> BezierAlgebraicCuspSemicirclePairOverlap2 {
     let circle = synthetic_independent_unit_cusp_semicircle(&policy);
     let pair = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
         policy.observe_approximate_512();
-        circle_pair_overlap(&circle, &circle.reversed(), &policy)
+        circle_pair_overlap(&circle, &circle.reversed().unwrap(), &policy)
     })
     .into_unverified();
     assert_eq!(pair.data.policy, policy);

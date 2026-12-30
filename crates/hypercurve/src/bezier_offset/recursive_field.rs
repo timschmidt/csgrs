@@ -811,7 +811,7 @@ impl BezierRecursiveLineParameterIdentity2 {
     /// other line before comparing. An unproved comparison or two different stored
     /// similarities yields false.
     pub(super) fn same_parameterization(&self, other: &Self) -> bool {
-        if !Arc::ptr_eq(&self.source_frame, &other.source_frame)
+        if !triomphe::Arc::ptr_eq(&self.source_frame, &other.source_frame)
             || self.source_clockwise != other.source_clockwise
             || compare_reals(
                 &self.source_radial_distance,

@@ -5777,7 +5777,7 @@ fn check_selected_fiber_rational_overlap(exact_center: bool) {
         (CurveContext::APPROXIMATE_512, true),
     ] {
         let (circle, quarter) = selected_fiber_rational_quarter(exact_center, &policy);
-        for circle in [circle.clone(), circle.reversed()] {
+        for circle in [circle.clone(), circle.reversed().unwrap()] {
             for reverse_source in [false, true] {
                 let quarter = if reverse_source {
                     quarter.reversed().unwrap()
@@ -6060,7 +6060,7 @@ fn selected_fiber_rational_component_publishes_its_isolated_endpoint() {
             (CurveContext::APPROXIMATE_512, true),
         ] {
             let (circle, _) = selected_fiber_rational_quarter(exact_center, &policy);
-            for circle in [circle.clone(), circle.reversed()] {
+            for circle in [circle.clone(), circle.reversed().unwrap()] {
                 for reverse_source in [false, true] {
                     let source = if reverse_source {
                         opposite_quarter.reversed().unwrap()
@@ -6215,7 +6215,7 @@ fn selected_fiber_rational_component_rejects_the_conjugate_circle() {
                         .unwrap(),
                     )
                     .unwrap();
-                    for circle in [circle.clone(), circle.reversed()] {
+                    for circle in [circle.clone(), circle.reversed().unwrap()] {
                         for source in [quarter.clone(), quarter.reversed().unwrap()] {
                             let outcome =
                                 crate::policy::resolve_certified_value(&policy, |attempt| {
@@ -6493,12 +6493,13 @@ fn circle_pair_parameter_order_reuses_angles_across_frames_and_radii() {
     for clockwise in [false, true] {
         for radius in [1_i8, -2_i8] {
             let circle = BezierAlgebraicCuspSemicircle2 {
-                data: Arc::new(BezierAlgebraicCuspSemicircleData2 {
+                data: crate::storage::share(BezierAlgebraicCuspSemicircleData2 {
                     parallel_system_cache: Mutex::default(),
                     frame: source.data.frame.clone(),
                     radial_distance: Real::from(radius),
                     clockwise,
-                }),
+                })
+                .unwrap(),
             };
             for spacing in [1_i8, 2_i8, 3_i8] {
                 let translation = [
@@ -11605,7 +11606,7 @@ fn general_algebraic_cusp_semicircle_is_exact_shared_and_oriented() {
             );
         }
 
-        let reversed = semicircle.reversed();
+        let reversed = semicircle.reversed().unwrap();
         assert!(!reversed.is_clockwise());
         let Classification::Decided(forward_point) =
             semicircle.point_at(&one_quarter, &policy).unwrap()
@@ -11779,7 +11780,7 @@ fn rational_incidence_derivative_is_the_exact_tangent_cross_sign_authority() {
         &Real::from(2_i8),
     );
 
-    for circle in [circle.clone(), circle.reversed()] {
+    for circle in [circle.clone(), circle.reversed().unwrap()] {
         let system = circle.rational_system(&target).unwrap();
         let tangent_sign =
             circle.rational_incidence_tangent_cross_sign_polynomial(&system.incidence);
@@ -11847,9 +11848,10 @@ fn algebraic_cusp_semicircle_similarities_transform_the_shared_frame_exactly() {
             assert_eq!(
                 semicircle
                     .reversed()
+                    .unwrap()
                     .transform_similarity(&transform)
                     .unwrap(),
-                transformed.reversed(),
+                transformed.reversed().unwrap(),
             );
 
             for (parameter, (expected_x, expected_y)) in [Real::zero(), half.clone(), Real::one()]
@@ -13711,7 +13713,7 @@ fn algebraic_cusp_semicircle_rational_contacts_distinguish_both_endpoints() {
                 ],
             ),
             (
-                semicircle.reversed(),
+                semicircle.reversed().unwrap(),
                 [
                     BezierAlgebraicCuspSemicircleContactLocation2::Start,
                     BezierAlgebraicCuspSemicircleContactLocation2::End,
@@ -14215,7 +14217,7 @@ fn pair_radial_circle_extends_over_the_regular_analytic_incident_ray() {
         let mut finite_count = 0_usize;
         let mut extended_count = 0_usize;
         let mut has_exterior = false;
-        for half_circle in [circle.clone(), circle.complementary_half()] {
+        for half_circle in [circle.clone(), circle.complementary_half().unwrap()] {
             let Classification::Decided(
                 BezierAlgebraicCuspSemicircleParallelIntersections2::Mapped {
                     contacts: finite,
@@ -15284,7 +15286,7 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
         let Classification::Decided(BezierAlgebraicCuspSemicirclePairIntersections2::Overlap(
             pair_overlap,
         )) = semicircle
-            .pair_intersections(&independent_semicircle.reversed(), &policy)
+            .pair_intersections(&independent_semicircle.reversed().unwrap(), &policy)
             .unwrap()
         else {
             panic!("independent reversed cusp fields must retain their coincident overlap");
@@ -16639,7 +16641,7 @@ fn chamfer_transported_mapped_cusp_cut_inverts_on_analytic_overlap() {
         )
         .unwrap();
         let target_parallel = parallel.transform_similarity(&half_turn).unwrap();
-        let target_semicircle = fragment.semicircle().complementary_half();
+        let target_semicircle = fragment.semicircle().complementary_half().unwrap();
         let Classification::Decided(BezierAlgebraicCuspSemicircleParallelIntersections2::Mapped {
             overlaps,
             contacts: unexpected_contacts,
@@ -19254,7 +19256,7 @@ fn algebraic_cusp_semicircle_parallel_endpoint_respects_reversal() {
                 RealSign::Negative,
             ),
             (
-                semicircle.reversed(),
+                semicircle.reversed().unwrap(),
                 BezierAlgebraicCuspSemicircleContactLocation2::End,
                 RealSign::Positive,
             ),
@@ -19667,7 +19669,9 @@ fn algebraic_cusp_semicircle_pair_replays_independent_selected_roots() {
         );
 
         let independent_reversed =
-            synthetic_reducible_cusp_semicircle((3, 4), ((2, 3), (4, 5)), &policy).reversed();
+            synthetic_reducible_cusp_semicircle((3, 4), ((2, 3), (4, 5)), &policy)
+                .reversed()
+                .unwrap();
         let Classification::Decided(BezierAlgebraicCuspSemicirclePairIntersections2::Overlap(
             pair_overlap,
         )) = first
@@ -19767,8 +19771,8 @@ fn algebraic_cusp_semicircle_reoffsets_pair_mapped_lens() {
                             )
                             .unwrap(),
                         )?;
-                let first_lower = first_upper.complementary_half();
-                let second_lower = second_upper.complementary_half();
+                let first_lower = first_upper.complementary_half().unwrap();
+                let second_lower = second_upper.complementary_half().unwrap();
 
                 let Classification::Decided(
                     BezierAlgebraicCuspSemicirclePairIntersections2::Contacts {
@@ -20382,7 +20386,7 @@ assert!(unexpected_contacts.is_empty(), "unexpected contacts");
                     );
                 }
 
-                let reversed_target = target.reversed();
+                let reversed_target = target.reversed().unwrap();
                 let Classification::Decided(
                     BezierAlgebraicCuspSemicirclePairIntersections2::Overlap(
                         reversed_overlap,
@@ -20949,7 +20953,7 @@ fn algebraic_cusp_semicircle_pair_handles_tangent_disjoint_and_coincident_suppor
         ));
         assert!(matches!(
             first
-                .pair_intersections(&first.reversed(), &policy)
+                .pair_intersections(&first.reversed().unwrap(), &policy)
                 .unwrap(),
             Classification::Decided(BezierAlgebraicCuspSemicirclePairIntersections2::Overlap(_),),
         ));
@@ -21023,7 +21027,10 @@ fn algebraic_cusp_semicircle_pair_maps_full_partial_and_endpoint_only_overlap() 
 
         for (second, expected_orientation) in [
             (first.clone(), CurveOverlapOrientation2::Same),
-            (first.reversed(), CurveOverlapOrientation2::Reversed),
+            (
+                first.reversed().unwrap(),
+                CurveOverlapOrientation2::Reversed,
+            ),
         ] {
             let Classification::Decided(BezierAlgebraicCuspSemicirclePairIntersections2::Overlap(
                 overlap,
@@ -21329,7 +21336,9 @@ fn algebraic_cusp_semicircle_pair_maps_full_partial_and_endpoint_only_overlap() 
         );
 
         let independent_reversed =
-            synthetic_reducible_cusp_semicircle((3, 4), ((2, 3), (4, 5)), &policy).reversed();
+            synthetic_reducible_cusp_semicircle((3, 4), ((2, 3), (4, 5)), &policy)
+                .reversed()
+                .unwrap();
         let Classification::Decided(BezierAlgebraicCuspSemicirclePairIntersections2::Overlap(
             independent_pair_overlap,
         )) = first
@@ -21712,7 +21721,7 @@ fn algebraic_cusp_semicircle_pair_maps_full_partial_and_endpoint_only_overlap() 
             ],
         );
 
-        let reversed_partial = partial.reversed();
+        let reversed_partial = partial.reversed().unwrap();
         let Classification::Decided(BezierAlgebraicCuspSemicirclePairIntersections2::Overlap(
             overlap,
         )) = first
@@ -21774,12 +21783,13 @@ fn algebraic_cusp_semicircle_pair_maps_full_partial_and_endpoint_only_overlap() 
         }
 
         let larger = BezierAlgebraicCuspSemicircle2 {
-            data: Arc::new(BezierAlgebraicCuspSemicircleData2 {
+            data: crate::storage::share(BezierAlgebraicCuspSemicircleData2 {
                 parallel_system_cache: Mutex::default(),
                 frame: first.data.frame.clone(),
                 radial_distance: Real::from(2_i8),
                 clockwise: first.is_clockwise(),
-            }),
+            })
+            .unwrap(),
         };
         assert!(matches!(
             first.pair_intersections(&larger, &policy).unwrap(),
@@ -21925,8 +21935,10 @@ fn curve_region_offset_transports_an_internal_correlated_circle_partition() {
             "independently transformed partitions must retain structural authority",
         );
 
-        let lower =
-            BezierAlgebraicCuspSemicircleFragment2::full(upper.complementary_half(), &policy);
+        let lower = BezierAlgebraicCuspSemicircleFragment2::full(
+            upper.complementary_half().unwrap(),
+            &policy,
+        );
         assert!(
             first
                 .coalesced_with_next(&lower, &policy)
@@ -23050,7 +23062,7 @@ fn reconstructed_circle_overlap_reuses_parameter_identity_and_inverse() {
         let source = BezierAlgebraicCuspSemicircleParameter2::Exact(r!(3 / 4));
         for reversed in [false, true] {
             let second = if reversed {
-                rotated.reversed()
+                rotated.reversed().unwrap()
             } else {
                 rotated.clone()
             };
@@ -23098,7 +23110,7 @@ fn reconstructed_circle_overlap_reuses_parameter_identity_and_inverse() {
                 // Full reversed overlaps use a unit-complement fast path.
                 // Repeated inverse transports must reuse this mapped cut,
                 // keeping its proof depth and allocation identity bounded.
-                let opposite = second.reversed();
+                let opposite = second.reversed().unwrap();
                 let forward = overlap(&second, &opposite);
                 let backward = if swapped {
                     overlap(&opposite, &second)
@@ -23260,10 +23272,10 @@ fn synthetic_selected_cusp_semicircle(
     )
     .unwrap();
     BezierAlgebraicCuspSemicircle2 {
-        data: Arc::new(BezierAlgebraicCuspSemicircleData2 {
+        data: crate::storage::share(BezierAlgebraicCuspSemicircleData2 {
             parallel_system_cache: Mutex::default(),
             frame: BezierSelectedCircleFrame2::Rational(BezierParallelAlgebraicCuspFrame2 {
-                data: Arc::new(BezierParallelAlgebraicCuspFrameData2 {
+                data: crate::storage::share(BezierParallelAlgebraicCuspFrameData2 {
                     parallel: Some(source.parallel_left(Real::zero()).unwrap()),
                     cardinal_normal: None,
                     represented_unit_normal: None,
@@ -23274,11 +23286,13 @@ fn synthetic_selected_cusp_semicircle(
                     normal_x_numerator: vec![Real::one()],
                     normal_y_numerator: vec![Real::zero()],
                     denominator: vec![Real::one()],
-                }),
+                })
+                .unwrap(),
             }),
             radial_distance,
             clockwise,
-        }),
+        })
+        .unwrap(),
     }
 }
 
@@ -23461,10 +23475,10 @@ fn synthetic_selected_cusp_semicircle_with_normal(
         panic!("the synthetic selected circle must have a rational frame");
     };
     BezierAlgebraicCuspSemicircle2 {
-        data: Arc::new(BezierAlgebraicCuspSemicircleData2 {
+        data: crate::storage::share(BezierAlgebraicCuspSemicircleData2 {
             parallel_system_cache: Mutex::default(),
             frame: BezierSelectedCircleFrame2::Rational(BezierParallelAlgebraicCuspFrame2 {
-                data: Arc::new(BezierParallelAlgebraicCuspFrameData2 {
+                data: crate::storage::share(BezierParallelAlgebraicCuspFrameData2 {
                     parallel: frame.data.parallel.clone(),
                     cardinal_normal: frame.data.cardinal_normal,
                     represented_unit_normal: frame.data.represented_unit_normal.clone(),
@@ -23475,11 +23489,13 @@ fn synthetic_selected_cusp_semicircle_with_normal(
                     normal_x_numerator,
                     normal_y_numerator,
                     denominator: frame.data.denominator.clone(),
-                }),
+                })
+                .unwrap(),
             }),
             radial_distance: source.radial_distance().clone(),
             clockwise: source.is_clockwise(),
-        }),
+        })
+        .unwrap(),
     }
 }
 
@@ -23530,10 +23546,10 @@ fn synthetic_reducible_cusp_semicircle(
     .unwrap();
     let parallel = source.parallel_left(Real::zero()).unwrap();
     BezierAlgebraicCuspSemicircle2 {
-        data: Arc::new(BezierAlgebraicCuspSemicircleData2 {
+        data: crate::storage::share(BezierAlgebraicCuspSemicircleData2 {
             parallel_system_cache: Mutex::default(),
             frame: BezierSelectedCircleFrame2::Rational(BezierParallelAlgebraicCuspFrame2 {
-                data: Arc::new(BezierParallelAlgebraicCuspFrameData2 {
+                data: crate::storage::share(BezierParallelAlgebraicCuspFrameData2 {
                     parallel: Some(parallel),
                     cardinal_normal: None,
                     represented_unit_normal: None,
@@ -23544,11 +23560,13 @@ fn synthetic_reducible_cusp_semicircle(
                     normal_x_numerator: vec![Real::one()],
                     normal_y_numerator: vec![Real::zero()],
                     denominator: vec![Real::one()],
-                }),
+                })
+                .unwrap(),
             }),
             radial_distance: Real::one(),
             clockwise: false,
-        }),
+        })
+        .unwrap(),
     }
 }
 
@@ -23996,12 +24014,13 @@ fn simple_general_algebraic_cusp_loop_regularizes_without_materializing_its_fiel
                     == Ok(Classification::Decided(true))
         }));
         let complement = BezierAlgebraicCuspSemicircle2 {
-            data: Arc::new(BezierAlgebraicCuspSemicircleData2 {
+            data: crate::storage::share(BezierAlgebraicCuspSemicircleData2 {
                 parallel_system_cache: Mutex::default(),
                 frame: semicircle.data.frame.clone(),
                 radial_distance: -quarter.clone(),
                 clockwise: semicircle.is_clockwise(),
-            }),
+            })
+            .unwrap(),
         };
         let Classification::Decided(
             BezierAlgebraicCuspSemicirclePairIntersections2::EndpointContacts(contacts),
@@ -24086,12 +24105,13 @@ fn algebraic_cusp_disk_classifies_an_independent_selected_root_directly() {
             &policy,
         );
         let lower = BezierAlgebraicCuspSemicircle2 {
-            data: Arc::new(BezierAlgebraicCuspSemicircleData2 {
+            data: crate::storage::share(BezierAlgebraicCuspSemicircleData2 {
                 parallel_system_cache: Mutex::default(),
                 frame: upper.data.frame.clone(),
                 radial_distance: -Real::one(),
                 clockwise: false,
-            }),
+            })
+            .unwrap(),
         };
         let boundary = crate::CurveRegionBoundaryLoop2::new(
             vec![
@@ -24283,8 +24303,10 @@ fn distinct_mapped_algebraic_cusp_endpoint_fields_classify_directly() {
                 Classification::Decided(_)
             ));
         }
-        let lower =
-            BezierAlgebraicCuspSemicircleFragment2::full(upper.complementary_half(), &policy);
+        let lower = BezierAlgebraicCuspSemicircleFragment2::full(
+            upper.complementary_half().unwrap(),
+            &policy,
+        );
         let boundary = crate::CurveRegionBoundaryLoop2::new(
             vec![
                 crate::BezierSplitFragment2::AlgebraicCuspSemicircle(first),
@@ -28785,7 +28807,7 @@ fn dense_chord_normal_full_circle_region(
     circle: BezierAlgebraicCuspSemicircle2,
     policy: &CurveContext,
 ) -> CurveRegion2 {
-    let complementary_circle = circle.complementary_half();
+    let complementary_circle = circle.complementary_half().unwrap();
     let boundary = CurveRegionBoundaryLoop2::new(
         vec![
             BezierSplitFragment2::AlgebraicCuspSemicircle(
@@ -28912,7 +28934,7 @@ fn rank_independent_chord_normal_circle_publishes_rational_overlap() {
             Classification::Decided(None)
         ));
 
-        for (circle, reversed) in [(circle.clone(), false), (circle.reversed(), true)] {
+        for (circle, reversed) in [(circle.clone(), false), (circle.reversed().unwrap(), true)] {
             for weight_sign in [1_i8, -1_i8] {
                 let quarter = RationalBezier2::try_from(&rational_unit_circle_quarter(
                     pt!(0, 1),
@@ -33348,7 +33370,7 @@ fn recursive_exact_line_contact_chord(policy: &CurveContext) -> BezierAlgebraicC
         result => panic!("the selected half must meet the exact line: {result:?}"),
     };
     let first = contact_point(&support);
-    let second = contact_point(&support.complementary_half());
+    let second = contact_point(&support.complementary_half().unwrap());
     let Classification::Decided(chord) =
         BezierAlgebraicChord2::try_new(first, second, policy).unwrap()
     else {
@@ -35837,7 +35859,8 @@ fn recursively_pair_radial_circles_intersect_and_recurse_exactly() {
         let second = recursive
             .transform_similarity(&translate)
             .unwrap()
-            .complementary_half();
+            .complementary_half()
+            .unwrap();
         let result = first.pair_intersections(&second, &policy).unwrap();
         let Classification::Decided(BezierAlgebraicCuspSemicirclePairIntersections2::Contacts {
             contacts,
@@ -35972,7 +35995,8 @@ fn independently_encoded_recursive_circles_intersect_and_recurse_exactly() {
         let second = recursively_pair_radial_half(&policy)
             .transform_similarity(&translate)
             .unwrap()
-            .complementary_half();
+            .complementary_half()
+            .unwrap();
         let result = first.pair_intersections(&second, &policy).unwrap();
         let Classification::Decided(BezierAlgebraicCuspSemicirclePairIntersections2::Contacts {
             contacts,
@@ -36092,7 +36116,8 @@ fn independently_encoded_rotated_recursive_circles_intersect_exactly() {
         let second = recursively_pair_radial_half(&policy)
             .transform_similarity(&rotate)
             .unwrap()
-            .complementary_half();
+            .complementary_half()
+            .unwrap();
         for (left, right) in [(&first, &second), (&second, &first)] {
             let result = left.pair_intersections(right, &policy).unwrap();
             let Classification::Decided(
@@ -36293,7 +36318,7 @@ fn independently_encoded_scaled_rotated_recursive_circles_intersect_exactly() {
             Classification::Decided(RealSign::Zero)
         );
 
-        let second = transformed.complementary_half();
+        let second = transformed.complementary_half().unwrap();
         for (left, right) in [(&first, &second), (&second, &first)] {
             let result = left.pair_intersections(right, &policy).unwrap();
             let Classification::Decided(
@@ -36413,7 +36438,9 @@ fn differently_factored_selected_roots_share_frame_axes_and_translation() {
 #[test]
 fn unrelated_recursive_circle_centers_intersect_exactly() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let first = recursively_pair_radial_half(&policy).complementary_half();
+        let first = recursively_pair_radial_half(&policy)
+            .complementary_half()
+            .unwrap();
         let second = recursively_pair_radial_rational_center_half(&policy);
         assert!(
             matches!(
@@ -36492,7 +36519,9 @@ fn represented_recursive_contact_centers_handle_exact_tangency() {
     let half = r!(1 / 2);
     let quarter = r!(1 / 4);
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let support = recursively_pair_radial_half(&policy).complementary_half();
+        let support = recursively_pair_radial_half(&policy)
+            .complementary_half()
+            .unwrap();
         let author = recursively_pair_radial_rational_center_half(&policy);
         let Classification::Decided(BezierAlgebraicCuspSemicirclePairIntersections2::Contacts {
             contacts,
@@ -36649,8 +36678,8 @@ fn represented_recursive_contact_centers_handle_exact_tangency() {
                 ));
             }
         };
-        let parent_reversed = parent.reversed();
-        let nested_reversed = nested.reversed();
+        let parent_reversed = parent.reversed().unwrap();
+        let nested_reversed = nested.reversed().unwrap();
         for (first_half, second_half, tangent_dot) in [
             (&parent, &nested, RealSign::Negative),
             (&parent_reversed, &nested, RealSign::Positive),
@@ -36668,12 +36697,12 @@ fn represented_recursive_contact_centers_handle_exact_tangency() {
         else {
             panic!("the internal parent must retain its three-quarter radius");
         };
-        let internal_nested = nested.complementary_half();
+        let internal_nested = nested.complementary_half().unwrap();
         assert_tangent(&internal_parent, &internal_nested, RealSign::Positive);
         assert_tangent(&internal_nested, &internal_parent, RealSign::Positive);
 
-        let parent_complement = parent.complementary_half();
-        let nested_complement = nested.complementary_half();
+        let parent_complement = parent.complementary_half().unwrap();
+        let nested_complement = nested.complementary_half().unwrap();
         for (first_half, second_half) in [
             (&parent_complement, &nested),
             (&parent, &nested_complement),
@@ -36712,7 +36741,8 @@ fn nonstructural_recursive_centers_handle_exact_tangency() {
         let first = recursively_pair_radial_rational_center_half(&policy)
             .transform_similarity(&translate)
             .unwrap()
-            .complementary_half();
+            .complementary_half()
+            .unwrap();
         let second = recursively_pair_radial_half(&policy);
         assert!(
             matches!(
@@ -36771,7 +36801,9 @@ fn independently_reencoded_recursive_parent_handles_exact_tangency() {
     let half = r!(1 / 2);
     let quarter = r!(1 / 4);
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let authored_parent = recursively_pair_radial_half(&policy).complementary_half();
+        let authored_parent = recursively_pair_radial_half(&policy)
+            .complementary_half()
+            .unwrap();
         let author = recursively_pair_radial_rational_center_half(&policy);
         let Classification::Decided(BezierAlgebraicCuspSemicirclePairIntersections2::Contacts {
             contacts,
@@ -36801,6 +36833,7 @@ fn independently_reencoded_recursive_parent_handles_exact_tangency() {
         };
         let independently_reencoded = recursively_pair_radial_half(&policy)
             .complementary_half()
+            .unwrap()
             .scaled_radial_distance(&half, &policy)
             .unwrap();
         let Classification::Decided(Some(parent)) = independently_reencoded else {
@@ -36885,7 +36918,10 @@ fn independently_encoded_recursive_circles_map_all_coincident_half_relations() {
         let aligned = recursively_pair_radial_rational_center_half(&policy);
         for (second, expected_orientation) in [
             (aligned.clone(), CurveOverlapOrientation2::Same),
-            (aligned.reversed(), CurveOverlapOrientation2::Reversed),
+            (
+                aligned.reversed().unwrap(),
+                CurveOverlapOrientation2::Reversed,
+            ),
         ] {
             for (left, right) in [(&first, &second), (&second, &first)] {
                 let result = left.pair_intersections(right, &policy).unwrap();
@@ -36900,8 +36936,9 @@ fn independently_encoded_recursive_circles_map_all_coincident_half_relations() {
             }
         }
 
-        let complementary =
-            recursively_pair_radial_rational_center_half(&policy).complementary_half();
+        let complementary = recursively_pair_radial_rational_center_half(&policy)
+            .complementary_half()
+            .unwrap();
         for (left, right) in [(&first, &complementary), (&complementary, &first)] {
             let result = left.pair_intersections(right, &policy).unwrap();
             let Classification::Decided(
@@ -36920,7 +36957,10 @@ fn independently_encoded_recursive_circles_map_all_coincident_half_relations() {
             .unwrap();
         for (second, expected_orientation) in [
             (partial.clone(), CurveOverlapOrientation2::Same),
-            (partial.reversed(), CurveOverlapOrientation2::Reversed),
+            (
+                partial.reversed().unwrap(),
+                CurveOverlapOrientation2::Reversed,
+            ),
         ] {
             for (left, right) in [(&first, &second), (&second, &first)] {
                 let result = left.pair_intersections(right, &policy).unwrap();
@@ -37014,7 +37054,7 @@ fn pair_radial_authored_tangency_survives_scaled_reflection() {
         else {
             panic!("the pair-radial child must retain its half radius");
         };
-        let child = child.complementary_half();
+        let child = child.complementary_half().unwrap();
         let Classification::Decided(Some(parent)) =
             parent.scaled_radial_distance(&half, &policy).unwrap()
         else {
@@ -37087,7 +37127,8 @@ fn recursively_pair_radial_circles_handle_tangent_and_disjoint_supports() {
         let tangent = first
             .transform_similarity(&translate(Real::one()))
             .unwrap()
-            .complementary_half();
+            .complementary_half()
+            .unwrap();
         let result = first.pair_intersections(&tangent, &policy).unwrap();
         let Classification::Decided(BezierAlgebraicCuspSemicirclePairIntersections2::Contacts {
             contacts,
@@ -37133,7 +37174,8 @@ fn recursively_pair_radial_circles_handle_tangent_and_disjoint_supports() {
         let disjoint = first
             .transform_similarity(&translate(Real::from(2_i8)))
             .unwrap()
-            .complementary_half();
+            .complementary_half()
+            .unwrap();
         assert!(matches!(
             first.pair_intersections(&disjoint, &policy).unwrap(),
             Classification::Decided(BezierAlgebraicCuspSemicirclePairIntersections2::NoContacts),
@@ -37159,7 +37201,8 @@ fn recursive_line_contact_circles_reject_disjoint_supports_without_flattening() 
         let second = first
             .transform_similarity(&translate)
             .unwrap()
-            .complementary_half();
+            .complementary_half()
+            .unwrap();
         for (left, right) in [(&first, &second), (&second, &first)] {
             assert!(matches!(
                 left.pair_intersections(right, &policy).unwrap(),
@@ -37237,8 +37280,8 @@ fn recursive_line_contact_circles_publish_tangent_contacts_without_flattening() 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let first = recursively_line_contact_radial_half(&policy);
         let second = first.transform_similarity(&translate).unwrap();
-        let first_halves = [first.clone(), first.complementary_half()];
-        let second_halves = [second.clone(), second.complementary_half()];
+        let first_halves = [first.clone(), first.complementary_half().unwrap()];
+        let second_halves = [second.clone(), second.complementary_half().unwrap()];
         let mut retained_pair = None;
         for (first_index, first_half) in first_halves.iter().enumerate() {
             for (second_index, second_half) in second_halves.iter().enumerate() {
@@ -38299,7 +38342,7 @@ fn rational_circle_tangent_dot_follows_both_traversals() {
             synthetic_independent_unit_cusp_semicircle(&policy),
             independent_pair_radial_unit_circle(&policy),
         ] {
-            for circle in [circle.clone(), circle.reversed()] {
+            for circle in [circle.clone(), circle.reversed().unwrap()] {
                 for (cutter, reversed) in
                     [(cutter.clone(), false), (cutter.reversed().unwrap(), true)]
                 {
@@ -39323,7 +39366,7 @@ fn nested_independent_cusp_disks_complete_all_region_booleans() {
             &policy,
         );
         let disk = |upper: BezierAlgebraicCuspSemicircle2| {
-            let lower = upper.complementary_half();
+            let lower = upper.complementary_half().unwrap();
             let boundary = crate::CurveRegionBoundaryLoop2::new(
                 vec![
                     crate::BezierSplitFragment2::AlgebraicCuspSemicircle(
@@ -46788,6 +46831,7 @@ fn selected_parallel_normal_circle_accepts_a_center_locus_cusp() {
                 assert_point(
                     circle
                         .reversed()
+                        .unwrap()
                         .point_evidence_at(&q(1, 2), &CurveContext::STRICT)
                         .unwrap(),
                     midpoint_x.clone(),
@@ -46796,6 +46840,7 @@ fn selected_parallel_normal_circle_accepts_a_center_locus_cusp() {
                 assert_point(
                     circle
                         .complementary_half()
+                        .unwrap()
                         .point_evidence_at(&q(1, 2), &CurveContext::STRICT)
                         .unwrap(),
                     -midpoint_x,
@@ -46916,7 +46961,7 @@ fn selected_parallel_normal_circle_retains_every_represented_point_exactly() {
             Real::zero(),
         );
 
-        let reversed = circle.reversed();
+        let reversed = circle.reversed().unwrap();
         assert_point(
             reversed.start_point_evidence(&policy).unwrap(),
             Real::from(-2_i8),
@@ -46933,7 +46978,7 @@ fn selected_parallel_normal_circle_retains_every_represented_point_exactly() {
             Real::zero(),
         );
 
-        let complementary = circle.complementary_half();
+        let complementary = circle.complementary_half().unwrap();
         assert_point(
             complementary.point_evidence_at(&half, &policy).unwrap(),
             Real::one(),
@@ -47008,14 +47053,14 @@ fn selected_parallel_normal_radial_tangent_excludes_the_complementary_half() {
 
         assert!(matches!(
             selected
-                .complementary_half()
+                .complementary_half().unwrap()
                 .radial_displaced_chord_tangent_intersections(&tangent, &policy)
                 .unwrap(),
             Classification::Decided(Some(contacts)) if contacts.is_empty(),
         ));
         assert!(matches!(
             selected
-                .complementary_half()
+                .complementary_half().unwrap()
                 .chord_intersections(&tangent, &policy)
                 .unwrap(),
             Classification::Decided(contacts) if contacts.is_empty(),
@@ -47083,7 +47128,7 @@ fn selected_parallel_normal_tangent_replay_accepts_an_exact_center_parameter() {
         };
         let expected = CurvePoint2::from(center.translated(-one.clone(), Real::zero()));
         let mut contact_count = 0;
-        for half_circle in [circle.clone(), circle.complementary_half()] {
+        for half_circle in [circle.clone(), circle.complementary_half().unwrap()] {
             let Classification::Decided((intersections, parameter_map)) = half_circle
                 .certified_tangent_rational_intersections(
                     &rational, &support, &two, &three, &policy,
@@ -47152,14 +47197,14 @@ fn selected_parallel_normal_circle_pair_decides_every_concentric_case() {
         ));
         assert!(matches!(
             first
-                .pair_intersections(&independently_built.reversed(), &policy)
+                .pair_intersections(&independently_built.reversed().unwrap(), &policy)
                 .unwrap(),
             Classification::Decided(BezierAlgebraicCuspSemicirclePairIntersections2::Overlap(_)),
         ));
         let Classification::Decided(
             BezierAlgebraicCuspSemicirclePairIntersections2::EndpointContacts(contacts),
         ) = first
-            .pair_intersections(&independently_built.complementary_half(), &policy)
+            .pair_intersections(&independently_built.complementary_half().unwrap(), &policy)
             .unwrap()
         else {
             panic!("complementary general selected halves must share their endpoints");
@@ -52300,7 +52345,7 @@ fn selected_parallel_normal_circle_keeps_contacts_when_center_refines_to_exact()
         else {
             panic!("the regular selected circle must construct");
         };
-        for circle in [circle.clone(), circle.reversed()] {
+        for circle in [circle.clone(), circle.reversed().unwrap()] {
             // The circle centered at (1/2, 0) has two irrational contacts
             // with x=0, both in the selected left semicircle.
             let outcome = crate::policy::resolve_certified_value(&policy, |attempt| {
@@ -54111,7 +54156,10 @@ fn selected_parallel_normal_circle_reuses_rationalized_analytic_parallel_compone
             ),
             selected_after,
             BezierSplitFragment2::AlgebraicCuspSemicircle(
-                BezierAlgebraicCuspSemicircleFragment2::full(circle.complementary_half(), &policy),
+                BezierAlgebraicCuspSemicircleFragment2::full(
+                    circle.complementary_half().unwrap(),
+                    &policy,
+                ),
             ),
         ];
         let selected_boundary = CurveRegionBoundaryLoop2::new(selected_fragments, &policy)
@@ -54130,7 +54178,7 @@ fn selected_parallel_normal_circle_reuses_rationalized_analytic_parallel_compone
                 ),
                 BezierSplitFragment2::AlgebraicCuspSemicircle(
                     BezierAlgebraicCuspSemicircleFragment2::full(
-                        circle.complementary_half(),
+                        circle.complementary_half().unwrap(),
                         &policy,
                     ),
                 ),
@@ -54248,7 +54296,10 @@ fn selected_parallel_normal_circle_reuses_rationalized_analytic_parallel_compone
             ),
             analytic_after,
             BezierSplitFragment2::AlgebraicCuspSemicircle(
-                BezierAlgebraicCuspSemicircleFragment2::full(circle.complementary_half(), &policy),
+                BezierAlgebraicCuspSemicircleFragment2::full(
+                    circle.complementary_half().unwrap(),
+                    &policy,
+                ),
             ),
         ];
         let analytic_boundary = CurveRegionBoundaryLoop2::new(analytic_fragments, &policy)
@@ -54468,7 +54519,7 @@ fn selected_source_range_retains_incident_endpoint_and_contacts_locally() {
                         CurveParameterRange2::new_validated(lower.clone(), end.clone().into())
                     };
                     let mut retained = Vec::new();
-                    for half_circle in [circle.clone(), circle.complementary_half()] {
+                    for half_circle in [circle.clone(), circle.complementary_half().unwrap()] {
                         let result = half_circle
                             .parallel_intersections(&support, &range, None, &policy)
                             .unwrap();
@@ -56211,7 +56262,7 @@ fn selected_fiber_genuinely_analytic_contacts_complete_region_booleans() {
                 ),
                 BezierSplitFragment2::AlgebraicCuspSemicircle(
                     BezierAlgebraicCuspSemicircleFragment2::full(
-                        first_half.complementary_half(),
+                        first_half.complementary_half().unwrap(),
                         &policy,
                     ),
                 ),
@@ -56403,7 +56454,7 @@ fn selected_fiber_rational_circle_overlaps_complete_region_booleans() {
         else {
             panic!("the algebraic selected circle must construct");
         };
-        let second_half = first_half.complementary_half();
+        let second_half = first_half.complementary_half().unwrap();
         let quarter = r!(1 / 4);
         let three_quarters = &half + &quarter;
         let partial_first_half = |start: Real, end: Real| {
@@ -56573,7 +56624,7 @@ fn selected_fiber_analytic_circle_overlaps_complete_region_booleans() {
         else {
             panic!("the algebraic selected circle must construct");
         };
-        let second_half = first_half.complementary_half();
+        let second_half = first_half.complementary_half().unwrap();
         let quarter = r!(1 / 4);
         let three_quarters = &half + &quarter;
         let partial_first_half = |start: Real, end: Real| {
@@ -64061,7 +64112,7 @@ fn semicircle_pair_preserves_work_refusal_on_coincident_supports() {
     use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let first = synthetic_reducible_cusp_semicircle((3, 4), ((2, 3), (4, 5)), &policy);
-        let other = first.reversed();
+        let other = first.reversed().unwrap();
         let intersect = || first.pair_intersections(&other, &policy).unwrap();
         let denied = with_budget(WorkBudget::ZERO, || {
             consume(WorkKind::RootRefinement, 1).unwrap_err();
@@ -64119,6 +64170,7 @@ fn coincident_diameter_fallback_keeps_resource_refusals() {
 
 /// Scalar center recovery, inherited qualification and typed refusal.
 mod cusp_center;
+mod frame_storage;
 
 /// Selected circle contact and frame regressions.
 mod cusp_contact;

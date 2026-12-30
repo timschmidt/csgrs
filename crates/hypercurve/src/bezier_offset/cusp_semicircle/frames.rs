@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::policy::{classify_result_with_work, optional_predicate, optional_specialization};
+use crate::storage::{copy, proof_slots, singleton};
 
 /// Combine both evaluated radial components in axis order. A work refusal
 /// takes precedence over storage failure, and either outranks an unsupported
@@ -567,7 +568,7 @@ impl BezierAlgebraicCuspSemicircle2 {
         let dense =
             |coefficients: &[Real]| DenseTensorPolynomial::from_axis_polynomial(1, 0, coefficients);
         let root = bezier_parameter_root_representation(&center_parameter)?;
-        let roots = decided!(crate::storage::singleton(root), Ok);
+        let roots = decided!(singleton(root), Ok);
         // Certification above proves positive speed, so the speed row
         // is nonempty and its axis is valid.
         let Some(speed) = dense(&parallel_speed_squared_polynomial(differential)?) else {
@@ -720,6 +721,7 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// a common field embedding. Form the auxiliary point `C-N` before
     /// certifying both projective denominators positive. A missing embedding
     /// can decline, but an undecided denominator sign blocks the result.
+    /// Refusing any coordinate row stops before the next field import.
     fn recursive_rational_circle_frame_authority_with_values(
         &self,
         field: RecursiveQuadraticField,
@@ -729,15 +731,15 @@ impl BezierAlgebraicCuspSemicircle2 {
             return Ok(Classification::Decided(None));
         };
         let center_distance = frame.center_parallel_distance();
-        let (center_x, center_y) = frame.point_numerators_at_parallel_distance(&center_distance);
+        let (center_x, center_y) = frame.point_numerators_at_parallel_distance(&center_distance)?;
         let Some((denominator, center_x, center_y, normal_x, normal_y)) = decided!(
             optional_recursive_image((|| {
                 Ok((
-                    value(frame.data.denominator.clone())?,
+                    value(proof_slots(copy(&frame.data.denominator))?)?,
                     value(center_x)?,
                     value(center_y)?,
-                    value(frame.data.normal_x_numerator.clone())?,
-                    value(frame.data.normal_y_numerator.clone())?,
+                    value(proof_slots(copy(&frame.data.normal_x_numerator))?)?,
+                    value(proof_slots(copy(&frame.data.normal_y_numerator))?)?,
                 ))
             })()),
             Ok
@@ -828,7 +830,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             return Ok(Classification::Decided(None));
         };
         let source = parameter_representation(&frame.data.parameter, policy)?;
-        let sources = decided!(crate::storage::singleton(source), Ok);
+        let sources = decided!(singleton(source), Ok);
         let Some(field) = decided!(recursive_rational_base(sources), Ok) else {
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
@@ -844,14 +846,14 @@ impl BezierAlgebraicCuspSemicircle2 {
         let base = base.clone();
         self.recursive_rational_circle_frame_authority_with_values(field, move |coefficients| {
             let coefficients = if coefficients.is_empty() {
-                vec![Real::zero()]
+                proof_slots(singleton(Real::zero()))?
             } else {
                 coefficients
             };
             let dimension = coefficients.len();
             recursive_quadratic_rational_value(
                 &base,
-                DenseTensorPolynomial::try_new(vec![dimension], coefficients)
+                DenseTensorPolynomial::try_new(proof_slots(singleton(dimension))?, coefficients)
                     .ok_or(UncertaintyReason::StorageUnavailable)?,
             )
         })
@@ -862,7 +864,9 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// of that field's source axes. This preserves the known correlation and
     /// avoids projecting five coordinates through a foreign-field resultant.
     /// Try axes in source order. A missing relation allows the next axis.
-    /// A refused proof stops before lifting any coordinate.
+    /// A refused proof stops before lifting any coordinate. Form
+    /// each affine pullback in descending Horner order. A refused
+    /// intermediate row blocks the entire frame.
     pub(in crate::bezier_offset) fn recursive_rational_circle_frame_authority_in_field(
         &self,
         field: &RecursiveQuadraticField,
@@ -901,9 +905,11 @@ impl BezierAlgebraicCuspSemicircle2 {
                     let (axis, scale, offset) =
                         relation.as_ref().ok_or(UncertaintyReason::Unsupported)?;
                     let linear = [offset.clone(), scale.clone()];
-                    let mut composed = vec![Real::zero()];
+                    let mut composed = proof_slots(singleton(Real::zero()))?;
                     for coefficient in coefficients.iter().rev() {
-                        composed = polynomial_multiply(&composed, &linear);
+                        composed = proof_slots(crate::bezier_algebraic_image::quotient::product(
+                            &composed, &linear,
+                        ))?;
                         composed[0] += coefficient;
                     }
                     let polynomial = DenseTensorPolynomial::from_axis_polynomial(

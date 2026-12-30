@@ -63,7 +63,7 @@ pub(crate) enum CircleParameterDefinition2 {
 impl BezierAlgebraicCuspSemicircle2 {
     /// Identifies a live shared circle allocation for deduplication within one writer.
     pub(crate) fn replay_storage_key(&self) -> *const () {
-        Arc::as_ptr(&self.data).cast()
+        triomphe::Arc::as_ptr(&self.data).cast()
     }
 
     /// Extracts the chord frame when its retained evidence is admissible for strict replay.

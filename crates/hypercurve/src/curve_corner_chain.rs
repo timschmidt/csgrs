@@ -1354,7 +1354,12 @@ impl<'a> CurveCornerChain2<'a> {
     ) -> ExactCurveResult<Option<RetainedDeferredArcContact2>> {
         let zero = CurveParameter2::from(BezierParameter2::Exact(Real::zero()));
         let one = CurveParameter2::from(BezierParameter2::Exact(Real::one()));
-        let circles = [fillet.clone(), fillet.complementary_half()];
+        let circles = [
+            fillet.clone(),
+            fillet
+                .complementary_half()
+                .map_err(|cause| curve_region_edit_error(CurveOperation2::Fillet, cause))?,
+        ];
         for (fillet_half, circle) in circles.iter().enumerate() {
             let intersections = circle.certified_tangent_rational_intersections(
                 source,
@@ -1952,7 +1957,9 @@ impl<'a> CurveCornerChain2<'a> {
         }
         let crosses_complementary_half = contact.fillet_half != 0;
         let terminal_circle = if crosses_complementary_half {
-            fillet.complementary_half()
+            fillet
+                .complementary_half()
+                .map_err(|cause| curve_region_edit_error(CurveOperation2::Fillet, cause))?
         } else {
             fillet.clone()
         };
@@ -2291,7 +2298,9 @@ impl<'a> CurveCornerChain2<'a> {
             );
         }
         let terminal_circle = if sweep_halves == 2 {
-            fillet.complementary_half()
+            fillet
+                .complementary_half()
+                .map_err(|cause| curve_region_edit_error(CurveOperation2::Fillet, cause))?
         } else {
             fillet.clone()
         };
@@ -2508,7 +2517,9 @@ impl<'a> CurveCornerChain2<'a> {
             };
             let crosses_complementary_half = parameter.is_algebraic_cusp_complement();
             let terminal_circle = if crosses_complementary_half {
-                fillet.complementary_half()
+                fillet
+                    .complementary_half()
+                    .map_err(|cause| curve_region_edit_error(CurveOperation2::Fillet, cause))?
             } else {
                 fillet.clone()
             };
@@ -2544,7 +2555,9 @@ impl<'a> CurveCornerChain2<'a> {
             CurveFamily2::RationalBezier,
         )?;
         let terminal_circle = if sweep_halves == 2 {
-            fillet.complementary_half()
+            fillet
+                .complementary_half()
+                .map_err(|cause| curve_region_edit_error(CurveOperation2::Fillet, cause))?
         } else {
             fillet.clone()
         };
@@ -2768,7 +2781,9 @@ impl<'a> CurveCornerChain2<'a> {
             CurveFamily2::CircularArc,
         )?;
         let terminal_circle = if sweep_halves == 2 {
-            fillet.complementary_half()
+            fillet
+                .complementary_half()
+                .map_err(|cause| curve_region_edit_error(CurveOperation2::Fillet, cause))?
         } else {
             fillet.clone()
         };
@@ -2782,7 +2797,10 @@ impl<'a> CurveCornerChain2<'a> {
                 crate::bezier_offset::BezierAlgebraicCuspSemicircleParameter2::Exact(Real::one());
             let companion_is_complement = companion_cut.parameter.is_algebraic_cusp_complement();
             let (companion_circle, companion_start, companion_end) = if companion_is_complement {
-                complementary_companion = companion.semicircle().complementary_half();
+                complementary_companion = companion
+                    .semicircle()
+                    .complementary_half()
+                    .map_err(|cause| curve_region_edit_error(CurveOperation2::Fillet, cause))?;
                 (&complementary_companion, &zero, &one)
             } else {
                 (
@@ -2897,13 +2915,18 @@ impl<'a> CurveCornerChain2<'a> {
             CurveFamily2::CircularArc,
         )?;
         let terminal_circle = if sweep_halves == 2 {
-            fillet.complementary_half()
+            fillet
+                .complementary_half()
+                .map_err(|cause| curve_region_edit_error(CurveOperation2::Fillet, cause))?
         } else {
             fillet.clone()
         };
         let complementary_companion;
         let companion_circle = if companion_cut.parameter.is_algebraic_cusp_complement() {
-            complementary_companion = companion.semicircle().complementary_half();
+            complementary_companion = companion
+                .semicircle()
+                .complementary_half()
+                .map_err(|cause| curve_region_edit_error(CurveOperation2::Fillet, cause))?;
             &complementary_companion
         } else {
             companion.semicircle()
@@ -2966,7 +2989,10 @@ impl<'a> CurveCornerChain2<'a> {
         let complementary_companion;
         let companion_is_complement = companion_cut.parameter.is_algebraic_cusp_complement();
         let companion_circle = if companion_is_complement {
-            complementary_companion = companion.semicircle().complementary_half();
+            complementary_companion = companion
+                .semicircle()
+                .complementary_half()
+                .map_err(|cause| curve_region_edit_error(CurveOperation2::Fillet, cause))?;
             &complementary_companion
         } else {
             companion.semicircle()
@@ -2978,7 +3004,12 @@ impl<'a> CurveCornerChain2<'a> {
                 UncertaintyReason::Unsupported,
             ));
         }
-        let fillet_halves = [fillet.clone(), fillet.complementary_half()];
+        let fillet_halves = [
+            fillet.clone(),
+            fillet
+                .complementary_half()
+                .map_err(|cause| curve_region_edit_error(CurveOperation2::Fillet, cause))?,
+        ];
         let endpoint = |location| match location {
             crate::bezier_offset::BezierAlgebraicCuspSemicircleContactLocation2::Start => {
                 crate::bezier_offset::BezierAlgebraicCuspSemicircleParameter2::Exact(Real::zero())
@@ -3159,7 +3190,7 @@ impl<'a> CurveCornerChain2<'a> {
             fragments.push(BezierSplitFragment2::AlgebraicCuspSemicircle(
                 crate::BezierAlgebraicCuspSemicircleFragment2::from_certified_range(
                     if complementary {
-                        circle.complementary_half()
+                        circle.complementary_half().map_err(invalid)?
                     } else {
                         circle.clone()
                     },

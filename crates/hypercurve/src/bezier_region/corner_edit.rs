@@ -446,7 +446,10 @@ pub(super) fn rebind_retained_cusp_run_cut(
     let complementary = cut.parameter.is_algebraic_cusp_complement();
     let complementary_semicircle;
     let source_semicircle = if complementary {
-        complementary_semicircle = source.semicircle().complementary_half();
+        complementary_semicircle = source
+            .semicircle()
+            .complementary_half()
+            .map_err(|cause| curve_region_edit_error(operation, cause))?;
         &complementary_semicircle
     } else {
         source.semicircle()
@@ -918,7 +921,9 @@ pub(super) fn retained_cusp_fragment_extension(
         }
     };
     let base = fragment.semicircle().clone();
-    let complement = base.complementary_half();
+    let complement = base
+        .complementary_half()
+        .map_err(|cause| curve_region_edit_error(operation, cause))?;
     let mut result = crate::curve::corner_storage(operation, crate::storage::workspace(3))?;
     let mut push = |semicircle: &crate::bezier_offset::BezierAlgebraicCuspSemicircle2,
                     range_start: crate::bezier_offset::BezierAlgebraicCuspSemicircleParameter2,

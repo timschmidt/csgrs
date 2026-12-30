@@ -4799,7 +4799,7 @@ mod tests {
                 panic!("a selected fillet circle")
             };
             let circle = fragment.semicircle();
-            let halves = [circle.clone(), circle.complementary_half()].map(|half| {
+            let halves = [circle.clone(), circle.complementary_half().unwrap()].map(|half| {
                 Curve2::from_retained_fragment(
                     crate::BezierSplitFragment2::AlgebraicCuspSemicircle(
                         crate::BezierAlgebraicCuspSemicircleFragment2::full(half, &policy),

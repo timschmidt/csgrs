@@ -20,6 +20,14 @@ pub(crate) fn polynomial_scaled(mut coefficients: Vec<Real>, scale: &Real) -> Ve
     coefficients
 }
 
+/// Scale an immutable row without touching its source. Reserve all
+/// coefficient slots before multiplying, including the padded high zeros.
+pub(crate) fn scaled_copy(coefficients: &[Real], scale: &Real) -> CurveResult<Vec<Real>> {
+    let mut result = require_slots(workspace(coefficients.len()))?;
+    result.extend(coefficients.iter().map(|value| value * scale));
+    Ok(result)
+}
+
 /// Reserve the longer length before adding or subtracting in power order.
 /// Supply each missing coefficient separately to preserve scalar dispatch.
 fn combine(

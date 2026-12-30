@@ -1315,12 +1315,16 @@ impl FilletOffsetCarrier2<'_, '_> {
                 let complementary =
                     anchor_parameter.is_some_and(CurveParameter2::is_algebraic_cusp_complement);
                 let support_circle = if complementary {
-                    support.semicircle().complementary_half()
+                    support.semicircle().complementary_half().map_err(|cause| {
+                        ExactCurveError::invalid(CurveOperation2::Fillet, family, cause)
+                    })?
                 } else {
                     support.semicircle().clone()
                 };
                 let source_circle = if complementary {
-                    source.semicircle().complementary_half()
+                    source.semicircle().complementary_half().map_err(|cause| {
+                        ExactCurveError::invalid(CurveOperation2::Fillet, family, cause)
+                    })?
                 } else {
                     source.semicircle().clone()
                 };
@@ -3155,7 +3159,11 @@ pub(super) fn fillet_offset_centers(
                 CurveParameterRange2::from_bezier_range(analytic_range.clone())
             };
             let complementary_support = (cusp_mode == CurveCornerMode2::TrimOrExtend)
-                .then(|| cusp_support.semicircle().complementary_half());
+                .then(|| cusp_support.semicircle().complementary_half())
+                .transpose()
+                .map_err(|cause| {
+                    ExactCurveError::invalid(CurveOperation2::Fillet, cusp_family, cause)
+                })?;
             // Every selected-circle frame enters the same complete
             // circle/parallel authority. Extension changes only the chart
             // domains: the authored half owns both diameter endpoints, its
@@ -3604,11 +3612,17 @@ pub(super) fn fillet_offset_centers(
                 "selected-circle-pair-authority",
             );
 
-            let offset_complement = offset_circle.complementary_half();
+            let offset_complement = offset_circle.complementary_half().map_err(|cause| {
+                ExactCurveError::invalid(CurveOperation2::Fillet, arc_family, cause)
+            })?;
             let arc_mode = domains[usize::from(!arc_is_previous)].mode();
             let cusp_mode = domains[usize::from(arc_is_previous)].mode();
             let cusp_complement = (cusp_mode == CurveCornerMode2::TrimOrExtend)
-                .then(|| cusp.semicircle().complementary_half());
+                .then(|| cusp.semicircle().complementary_half())
+                .transpose()
+                .map_err(|cause| {
+                    ExactCurveError::invalid(CurveOperation2::Fillet, cusp_family, cause)
+                })?;
             let cusp_charts = [
                 Some((cusp.semicircle(), false)),
                 cusp_complement.as_ref().map(|circle| (circle, true)),
@@ -4181,9 +4195,17 @@ pub(super) fn fillet_offset_centers(
                 }))
             };
             let previous_complement = (previous_mode == CurveCornerMode2::TrimOrExtend)
-                .then(|| previous_support.semicircle().complementary_half());
+                .then(|| previous_support.semicircle().complementary_half())
+                .transpose()
+                .map_err(|cause| {
+                    ExactCurveError::invalid(CurveOperation2::Fillet, previous_family, cause)
+                })?;
             let next_complement = (next_mode == CurveCornerMode2::TrimOrExtend)
-                .then(|| next_support.semicircle().complementary_half());
+                .then(|| next_support.semicircle().complementary_half())
+                .transpose()
+                .map_err(|cause| {
+                    ExactCurveError::invalid(CurveOperation2::Fillet, next_family, cause)
+                })?;
             let previous_charts = [
                 Some((previous_support.semicircle(), false)),
                 previous_complement.as_ref().map(|circle| (circle, true)),
@@ -4660,7 +4682,13 @@ pub(super) fn fillet_offset_centers(
             )?;
             contacts.extend(base_contacts.into_iter().map(|contact| (contact, false)));
             if cusp_mode == CurveCornerMode2::TrimOrExtend {
-                let complementary = cusp_support.semicircle().complementary_half();
+                let complementary =
+                    cusp_support
+                        .semicircle()
+                        .complementary_half()
+                        .map_err(|cause| {
+                            ExactCurveError::invalid(CurveOperation2::Fillet, cusp_family, cause)
+                        })?;
                 let complementary_contacts = match complementary
                     .chord_support_intersections(chord_support, policy)
                     .map_err(|cause| {
@@ -4983,7 +5011,12 @@ pub(super) fn fillet_offset_centers(
             let arc_mode = domains[usize::from(chord_is_previous)].mode();
             for (circle, complementary) in [
                 (offset_circle.clone(), false),
-                (offset_circle.complementary_half(), true),
+                (
+                    offset_circle.complementary_half().map_err(|cause| {
+                        ExactCurveError::invalid(CurveOperation2::Fillet, arc_family, cause)
+                    })?,
+                    true,
+                ),
             ] {
                 let intersections = if chord_mode == CurveCornerMode2::TrimOrExtend {
                     circle.chord_support_intersections(intersection_chord, policy)
@@ -6113,8 +6146,14 @@ pub(super) fn fillet_cut_from_center(
             let complementary_support;
             let complementary_source;
             let (support_semicircle, source_semicircle) = if complementary {
-                complementary_support = support.semicircle().complementary_half();
-                complementary_source = source.semicircle().complementary_half();
+                complementary_support =
+                    support.semicircle().complementary_half().map_err(|cause| {
+                        ExactCurveError::invalid(CurveOperation2::Fillet, family, cause)
+                    })?;
+                complementary_source =
+                    source.semicircle().complementary_half().map_err(|cause| {
+                        ExactCurveError::invalid(CurveOperation2::Fillet, family, cause)
+                    })?;
                 (&complementary_support, &complementary_source)
             } else {
                 (support.semicircle(), source.semicircle())

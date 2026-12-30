@@ -66585,16 +66585,21 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Parallel cusp equations](rustdoc-audit.part-6.md#parallel-cusp-equations-30-december-2026)
 
+## Selected circle frames (30 December 2026)
+
+[Selected circle frames](rustdoc-audit.part-6.md#selected-circle-frames-30-december-2026)
+
 ## Next work
 
-At this checkpoint 296 Rust files match explicit versions and 3,298
+At this checkpoint 299 Rust files match explicit versions and 3,297
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Check the fallback for private scalar owners, boxed fractions and
 multiword limbs separately from the [folded cubic](rustdoc-audit.part-6.md#rational-shifts-and-square-factors-30-december-2026).
-Trace the remaining products and shared owners in the algebraic cusp
-frame in `bezier_offset/parallel.rs`, the other speed constructions
-in `parallel/point.rs` and the retained projective field reductions.
+Review Hypersolve's `base_and_extension_path` and Hypercurve's
+callers. Even a request for just the base can allocate the extension
+list. Check the other speed constructions in `parallel/point.rs`
+and the retained projective field reductions.
 Trace unchecked grid sums, products and derivatives
 to the existing checked methods and their callers. Review scalar
 division errors that become unavailable reductions. Check remaining

@@ -3122,7 +3122,7 @@ mod circle_dispatch_tests {
             let second =
                 Curve2::from_retained_fragment(BezierSplitFragment2::AlgebraicCuspSemicircle(
                     BezierAlgebraicCuspSemicircleFragment2::full(
-                        fragment.semicircle().complementary_half(),
+                        fragment.semicircle().complementary_half().unwrap(),
                         &policy,
                     ),
                 ))

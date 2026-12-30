@@ -837,25 +837,22 @@ impl BezierAlgebraicCuspSemicircle2 {
                     radial_distance = -radial_distance;
                 }
                 (
-                    Arc::new(BezierSelectedRadialFrameData2 {
+                    crate::storage::share(BezierSelectedRadialFrameData2 {
                         center_parameter: source_parameter.clone(),
                         normal_denominator,
                         similarity_source: None,
                         policy: frame.policy,
-                    }),
+                    })?,
                     radial_distance,
                     self.is_clockwise() ^ transform.reverses_orientation(),
                 )
             };
         Ok(Some((
-            Self {
-                data: Arc::new(BezierAlgebraicCuspSemicircleData2 {
-                    parallel_system_cache: Mutex::default(),
-                    frame: BezierSelectedCircleFrame2::SelectedRadial(source_frame),
-                    radial_distance,
-                    clockwise,
-                }),
-            },
+            Self::from_frame(
+                BezierSelectedCircleFrame2::SelectedRadial(source_frame),
+                radial_distance,
+                clockwise,
+            )?,
             transform,
         )))
     }

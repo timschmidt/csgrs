@@ -1051,7 +1051,7 @@ fn sibling_circle_tangency_preserves_half_chart_and_finite_range_ownership() {
                         chord_carrier.fragment_index = 1;
                         let mut target = cusp_test_carrier(
                             if complementary {
-                                circle.complementary_half()
+                                circle.complementary_half().unwrap()
                             } else {
                                 circle.clone()
                             },
@@ -4130,7 +4130,7 @@ fn unit_disk_on_normal(source: &QuadraticBezier2, policy: &CurveContext) -> Curv
     .unwrap();
     material_loop(
         policy,
-        [half.clone(), half.complementary_half()]
+        [half.clone(), half.complementary_half().unwrap()]
             .map(|circle| {
                 BezierSplitFragment2::AlgebraicCuspSemicircle(
                     BezierAlgebraicCuspSemicircleFragment2::full(circle, policy),
@@ -6747,7 +6747,7 @@ fn cusp_test_carrier(
 fn unary_cusp_regularization_samples_sides_in_the_selected_field() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let first = cusp_test_semicircle(&policy);
-        let second = first.complementary_half();
+        let second = first.complementary_half().unwrap();
         let forward = vec![
             BezierSplitFragment2::AlgebraicCuspSemicircle(
                 BezierAlgebraicCuspSemicircleFragment2::full(first, &policy),
@@ -7179,7 +7179,7 @@ fn cusp_overlap_clipping_maps_partial_carriers_in_both_orientations() {
                 (half.clone(), three_quarters.clone()),
             ),
             (
-                first.reversed(),
+                first.reversed().unwrap(),
                 Real::zero(),
                 two_fifths.clone(),
                 (three_fifths.clone(), three_quarters.clone()),

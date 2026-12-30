@@ -13,6 +13,7 @@ mod parallel_kernel;
 mod parameters;
 mod point_ray;
 mod points;
+mod rational_frame;
 mod rational_kernel;
 #[cfg(feature = "svg")]
 mod replay;
@@ -23,6 +24,26 @@ pub(crate) use replay::{
 };
 
 impl BezierAlgebraicCuspSemicircle2 {
+    /// Attach a certified frame to a nonzero signed radius. Every new
+    /// half starts with an empty equation cache. A refused owner or
+    /// interrupted operation leaves any earlier carrier untouched.
+    pub(in crate::bezier_offset) fn from_frame(
+        frame: BezierSelectedCircleFrame2,
+        radial_distance: Real,
+        clockwise: bool,
+    ) -> CurveResult<Self> {
+        crate::policy::curve_result_with_work(|| {
+            Ok(Self {
+                data: crate::storage::share(BezierAlgebraicCuspSemicircleData2 {
+                    parallel_system_cache: Mutex::default(),
+                    frame,
+                    radial_distance,
+                    clockwise,
+                })?,
+            })
+        })
+    }
+
     /// Return +1 for counterclockwise traversal and −1 for clockwise.
     /// Multiplying the left-rotated radius by this sign orients the tangent.
     #[inline]
@@ -130,20 +151,17 @@ impl BezierAlgebraicCuspSemicircle2 {
         // The radial frame uses the source unit normal, not the derivative
         // of the center locus. Its finiteness and positive speed are already
         // certified above, including when the parallel derivative vanishes.
-        Ok(Classification::Decided(Some(Self {
-            data: Arc::new(BezierAlgebraicCuspSemicircleData2 {
-                parallel_system_cache: Mutex::default(),
-                frame: BezierSelectedCircleFrame2::ParallelNormal(Arc::new(
-                    BezierSelectedParallelNormalFrameData2 {
-                        center_support,
-                        center_parameter,
-                        policy: policy.retained_object_policy(),
-                    },
-                )),
-                radial_distance,
-                clockwise,
-            }),
-        })))
+        Ok(Classification::Decided(Some(Self::from_frame(
+            BezierSelectedCircleFrame2::ParallelNormal(crate::storage::share(
+                BezierSelectedParallelNormalFrameData2 {
+                    center_support,
+                    center_parameter,
+                    policy: policy.retained_object_policy(),
+                },
+            )?),
+            radial_distance,
+            clockwise,
+        )?)))
     }
 
     /// Builds a selected circle around arbitrary retained center evidence,
@@ -167,20 +185,17 @@ impl BezierAlgebraicCuspSemicircle2 {
             Some(RealSign::Positive | RealSign::Negative) => {}
             None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
         }
-        Ok(Classification::Decided(Some(Self {
-            data: Arc::new(BezierAlgebraicCuspSemicircleData2 {
-                parallel_system_cache: Mutex::default(),
-                frame: BezierSelectedCircleFrame2::ChordNormal(Arc::new(
-                    BezierSelectedChordNormalFrameData2 {
-                        anchor,
-                        center,
-                        policy: policy.retained_object_policy(),
-                    },
-                )),
-                radial_distance,
-                clockwise,
-            }),
-        })))
+        Ok(Classification::Decided(Some(Self::from_frame(
+            BezierSelectedCircleFrame2::ChordNormal(crate::storage::share(
+                BezierSelectedChordNormalFrameData2 {
+                    anchor,
+                    center,
+                    policy: policy.retained_object_policy(),
+                },
+            )?),
+            radial_distance,
+            clockwise,
+        )?)))
     }
 
     /// Builds a circle centered at a selected point of `support`. Dividing its
@@ -267,21 +282,18 @@ impl BezierAlgebraicCuspSemicircle2 {
                 );
             }
         };
-        Ok(Classification::Decided(Some(Self {
-            data: Arc::new(BezierAlgebraicCuspSemicircleData2 {
-                parallel_system_cache: Mutex::default(),
-                frame: BezierSelectedCircleFrame2::SelectedRadial(Arc::new(
-                    BezierSelectedRadialFrameData2 {
-                        center_parameter,
-                        normal_denominator,
-                        similarity_source: None,
-                        policy: policy.retained_object_policy(),
-                    },
-                )),
-                radial_distance,
-                clockwise,
-            }),
-        })))
+        Ok(Classification::Decided(Some(Self::from_frame(
+            BezierSelectedCircleFrame2::SelectedRadial(crate::storage::share(
+                BezierSelectedRadialFrameData2 {
+                    center_parameter,
+                    normal_denominator,
+                    similarity_source: None,
+                    policy: policy.retained_object_policy(),
+                },
+            )?),
+            radial_distance,
+            clockwise,
+        )?)))
     }
 
     /// Builds the shared selected-algebraic circle carrier around a retained
@@ -317,38 +329,37 @@ impl BezierAlgebraicCuspSemicircle2 {
         let parameter = decided!(algebraic_chord_image_parameter(center, policy)?, Ok);
         let [source_x_numerator, source_y_numerator, denominator] =
             decided!(algebraic_chord_owned_coordinate_polynomials(center)?, Ok);
-        let normal_x_numerator = polynomial_scale(&denominator, &Real::from(cardinal_normal.0));
-        let normal_y_numerator = polynomial_scale(&denominator, &Real::from(cardinal_normal.1));
-        Ok(Classification::Decided(Some(Self {
-            data: Arc::new(BezierAlgebraicCuspSemicircleData2 {
-                parallel_system_cache: Mutex::default(),
-                frame: BezierSelectedCircleFrame2::Rational(BezierParallelAlgebraicCuspFrame2 {
-                    data: Arc::new(BezierParallelAlgebraicCuspFrameData2 {
-                        parallel: None,
-                        cardinal_normal: Some(cardinal_normal),
-                        represented_unit_normal: None,
-                        direct_center: Some(center.clone()),
-                        parameter,
-                        source_x_numerator,
-                        source_y_numerator,
-                        normal_x_numerator,
-                        normal_y_numerator,
-                        denominator,
-                    }),
-                }),
-                radial_distance,
-                clockwise,
+        let normal_x_numerator =
+            crate::bezier_power::scaled_copy(&denominator, &Real::from(cardinal_normal.0))?;
+        let normal_y_numerator =
+            crate::bezier_power::scaled_copy(&denominator, &Real::from(cardinal_normal.1))?;
+        Ok(Classification::Decided(Some(Self::from_frame(
+            BezierSelectedCircleFrame2::Rational(BezierParallelAlgebraicCuspFrame2 {
+                data: crate::storage::share(BezierParallelAlgebraicCuspFrameData2 {
+                    parallel: None,
+                    cardinal_normal: Some(cardinal_normal),
+                    represented_unit_normal: None,
+                    direct_center: Some(center.clone()),
+                    parameter,
+                    source_x_numerator,
+                    source_y_numerator,
+                    normal_x_numerator,
+                    normal_y_numerator,
+                    denominator,
+                })?,
             }),
-        })))
+            radial_distance,
+            clockwise,
+        )?)))
     }
 
     /// Builds a selected-algebraic circle around a retained one-field center
     /// with a represented exact unit radial direction.
     ///
-    /// Unlike the cardinal offset fast path, this constructor admits an exact
-    /// oblique frame. The unit certificate is proved under STRICT before it is
-    /// retained, so APPROXIMATE_512 can never turn an approximate construction
-    /// direction into persistent circle evidence.
+    /// Accept oblique directions as well as cardinal ones. The caller
+    /// supplies an exact unit certificate. This method does not check
+    /// the norm again. A terminal approximate equality cannot supply
+    /// the certificate. Refusing either the frame or circle blocks construction.
     pub(crate) fn from_retained_center_and_certified_unit_normal(
         center: &CurvePoint2,
         unit_normal: (Real, Real),
@@ -377,6 +388,7 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// - center: `(X * normal_denominator, Y * normal_denominator)`;
     /// - normal: `(X - center_x * W, Y - center_y * W)`.
     ///
+    /// A refused coefficient row or frame owner stops construction.
     /// Other retained point forms reuse the general chord-normal frame with
     /// an exact similarity of the certified radial as its tangent direction.
     pub(crate) fn from_retained_center_and_certified_concentric_normal(
@@ -463,43 +475,44 @@ impl BezierAlgebraicCuspSemicircle2 {
         let parameter = decided!(algebraic_chord_image_parameter(center, policy)?, Ok);
         let [center_x_numerator, center_y_numerator, center_denominator] =
             decided!(algebraic_chord_owned_coordinate_polynomials(center)?, Ok);
-        let source_x_numerator = polynomial_scale(&center_x_numerator, &normal_denominator);
-        let source_y_numerator = polynomial_scale(&center_y_numerator, &normal_denominator);
-        let normal_x_numerator = polynomial_subtract(
+        let source_x_numerator =
+            crate::bezier_power::scaled_copy(&center_x_numerator, &normal_denominator)?;
+        let source_y_numerator =
+            crate::bezier_power::scaled_copy(&center_y_numerator, &normal_denominator)?;
+        let normal_x_numerator = crate::bezier_power::polynomial_difference(
             &center_x_numerator,
-            &polynomial_scale(&center_denominator, support_center.x()),
-        );
-        let normal_y_numerator = polynomial_subtract(
+            &crate::bezier_power::scaled_copy(&center_denominator, support_center.x())?,
+        )?;
+        let normal_y_numerator = crate::bezier_power::polynomial_difference(
             &center_y_numerator,
-            &polynomial_scale(&center_denominator, support_center.y()),
-        );
-        let denominator = polynomial_scale(&center_denominator, &normal_denominator);
-        Ok(Classification::Decided(Some(Self {
-            data: Arc::new(BezierAlgebraicCuspSemicircleData2 {
-                parallel_system_cache: Mutex::default(),
-                frame: BezierSelectedCircleFrame2::Rational(BezierParallelAlgebraicCuspFrame2 {
-                    data: Arc::new(BezierParallelAlgebraicCuspFrameData2 {
-                        parallel: None,
-                        cardinal_normal: None,
-                        represented_unit_normal: None,
-                        direct_center: Some(center.clone()),
-                        parameter,
-                        source_x_numerator,
-                        source_y_numerator,
-                        normal_x_numerator,
-                        normal_y_numerator,
-                        denominator,
-                    }),
-                }),
-                radial_distance,
-                clockwise,
+            &crate::bezier_power::scaled_copy(&center_denominator, support_center.y())?,
+        )?;
+        let denominator =
+            crate::bezier_power::scaled_copy(&center_denominator, &normal_denominator)?;
+        Ok(Classification::Decided(Some(Self::from_frame(
+            BezierSelectedCircleFrame2::Rational(BezierParallelAlgebraicCuspFrame2 {
+                data: crate::storage::share(BezierParallelAlgebraicCuspFrameData2 {
+                    parallel: None,
+                    cardinal_normal: None,
+                    represented_unit_normal: None,
+                    direct_center: Some(center.clone()),
+                    parameter,
+                    source_x_numerator,
+                    source_y_numerator,
+                    normal_x_numerator,
+                    normal_y_numerator,
+                    denominator,
+                })?,
             }),
-        })))
+            radial_distance,
+            clockwise,
+        )?)))
     }
 
     /// Use a caller-certified unit normal and signed radius. A zero radius
     /// declines construction. Keep a single algebraic center in its own
     /// field and carry other center definitions with a direction chord.
+    /// Refusing either normal row or a shared owner blocks the whole circle.
     pub(super) fn from_retained_center_frame(
         center: &CurvePoint2,
         unit_normal: (Real, Real),
@@ -538,30 +551,27 @@ impl BezierAlgebraicCuspSemicircle2 {
         let parameter = decided!(algebraic_chord_image_parameter(center, policy)?, Ok);
         let [source_x_numerator, source_y_numerator, denominator] =
             decided!(algebraic_chord_owned_coordinate_polynomials(center)?, Ok);
-        let normal_x_numerator = polynomial_scale(&denominator, &unit_normal.0);
-        let normal_y_numerator = polynomial_scale(&denominator, &unit_normal.1);
-        let represented_unit_normal = Arc::new(unit_normal);
-        Ok(Classification::Decided(Some(Self {
-            data: Arc::new(BezierAlgebraicCuspSemicircleData2 {
-                parallel_system_cache: Mutex::default(),
-                frame: BezierSelectedCircleFrame2::Rational(BezierParallelAlgebraicCuspFrame2 {
-                    data: Arc::new(BezierParallelAlgebraicCuspFrameData2 {
-                        parallel: None,
-                        cardinal_normal: None,
-                        represented_unit_normal: Some(represented_unit_normal),
-                        direct_center: Some(center.clone()),
-                        parameter,
-                        source_x_numerator,
-                        source_y_numerator,
-                        normal_x_numerator,
-                        normal_y_numerator,
-                        denominator,
-                    }),
-                }),
-                radial_distance,
-                clockwise,
+        let normal_x_numerator = crate::bezier_power::scaled_copy(&denominator, &unit_normal.0)?;
+        let normal_y_numerator = crate::bezier_power::scaled_copy(&denominator, &unit_normal.1)?;
+        let represented_unit_normal = crate::storage::share(unit_normal)?;
+        Ok(Classification::Decided(Some(Self::from_frame(
+            BezierSelectedCircleFrame2::Rational(BezierParallelAlgebraicCuspFrame2 {
+                data: crate::storage::share(BezierParallelAlgebraicCuspFrameData2 {
+                    parallel: None,
+                    cardinal_normal: None,
+                    represented_unit_normal: Some(represented_unit_normal),
+                    direct_center: Some(center.clone()),
+                    parameter,
+                    source_x_numerator,
+                    source_y_numerator,
+                    normal_x_numerator,
+                    normal_y_numerator,
+                    denominator,
+                })?,
             }),
-        })))
+            radial_distance,
+            clockwise,
+        )?)))
     }
 
     /// Read the center support offset, using zero when the frame has no parallel.
@@ -728,7 +738,8 @@ impl BezierAlgebraicCuspSemicircle2 {
 
     /// Publish the signed radius of an admitted offset or rescaling.
     /// Only a zero sign removes the circle. The changed radius invalidates
-    /// the equations of previous parallel intersections.
+    /// the equations of previous parallel intersections. Refusing the
+    /// replacement owner leaves the original cache untouched.
     fn with_radial_distance(
         &self,
         radial_distance: Real,
@@ -737,43 +748,36 @@ impl BezierAlgebraicCuspSemicircle2 {
         match real_sign(&radial_distance, policy) {
             Some(RealSign::Zero) => Ok(Classification::Decided(None)),
             Some(RealSign::Positive | RealSign::Negative) => {
-                Ok(Classification::Decided(Some(Self {
-                    data: Arc::new(BezierAlgebraicCuspSemicircleData2 {
-                        parallel_system_cache: Mutex::default(),
-                        frame: self.data.frame.clone(),
-                        radial_distance,
-                        clockwise: self.data.clockwise,
-                    }),
-                })))
+                Ok(Classification::Decided(Some(Self::from_frame(
+                    self.data.frame.clone(),
+                    radial_distance,
+                    self.data.clockwise,
+                )?)))
             }
             None => Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
         }
     }
 
-    /// Returns the same geometric half circle with traversal reversed.
+    /// Reverse traversal by negating the signed radius and reversing the turn.
+    /// Refuse the reversal if its independent cache cannot be allocated.
     #[cfg(test)]
-    pub(crate) fn reversed(&self) -> Self {
-        Self {
-            data: Arc::new(BezierAlgebraicCuspSemicircleData2 {
-                parallel_system_cache: Mutex::default(),
-                frame: self.data.frame.clone(),
-                radial_distance: -self.data.radial_distance.clone(),
-                clockwise: !self.data.clockwise,
-            }),
-        }
+    pub(crate) fn reversed(&self) -> CurveResult<Self> {
+        Self::from_frame(
+            self.data.frame.clone(),
+            -self.data.radial_distance.clone(),
+            !self.data.clockwise,
+        )
     }
 
     /// Returns the other oriented half of the same supporting circle while
-    /// preserving counterclockwise/clockwise traversal sense.
-    pub(crate) fn complementary_half(&self) -> Self {
-        Self {
-            data: Arc::new(BezierAlgebraicCuspSemicircleData2 {
-                parallel_system_cache: Mutex::default(),
-                frame: self.data.frame.clone(),
-                radial_distance: -self.data.radial_distance.clone(),
-                clockwise: self.data.clockwise,
-            }),
-        }
+    /// preserving counterclockwise/clockwise traversal sense. The new
+    /// chart needs its own equation cache. Refusal leaves the source intact.
+    pub(crate) fn complementary_half(&self) -> CurveResult<Self> {
+        Self::from_frame(
+            self.data.frame.clone(),
+            -self.data.radial_distance.clone(),
+            self.data.clockwise,
+        )
     }
 
     /// Applies a certified similarity without reconstructing the cusp proof.
@@ -781,6 +785,8 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// The retained parameter remains valid because curve parameterization is
     /// unchanged. Uniform scale multiplies the signed radius, while reflection
     /// also reverses the transformed source's left normal and circle traversal.
+    /// Storage failure withholds the transformed circle and leaves
+    /// the original root selection available for retry.
     pub(crate) fn transform_similarity(&self, transform: &Similarity2) -> CurveResult<Self> {
         BezierAlgebraicCuspSemicircleSimilarityCache2::default().semicircle(self, transform)
     }
@@ -2063,7 +2069,7 @@ impl BezierAlgebraicCuspSemicircle2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<CurveParameter2>> {
         decided!(crate::policy::decided_after_work(()), Ok);
-        let halves = [self.clone(), self.complementary_half()];
+        let halves = [self.clone(), self.complementary_half()?];
         let publish = |parameter: BezierAlgebraicCuspSemicircleParameter2, complementary| {
             if complementary {
                 // Both closed half charts contain the diameter endpoints.
@@ -7662,7 +7668,7 @@ impl<'a> BezierAlgebraicCuspSemicircleSimilarityCache2<'a> {
             BezierSelectedCircleFrame2::ChordNormal(frame) => {
                 let anchor =
                     require_projection(self.chord(&frame.anchor, transform, &frame.policy)?)?;
-                BezierSelectedCircleFrame2::ChordNormal(Arc::new(
+                BezierSelectedCircleFrame2::ChordNormal(crate::storage::share(
                     BezierSelectedChordNormalFrameData2 {
                         anchor,
                         center: CurvePoint2::from(BezierSimilarityPoint2::from_retained_policy(
@@ -7672,7 +7678,7 @@ impl<'a> BezierAlgebraicCuspSemicircleSimilarityCache2<'a> {
                         )?),
                         policy: frame.policy,
                     },
-                ))
+                )?)
             }
             BezierSelectedCircleFrame2::SelectedRadial(frame) => {
                 let source_semicircle = frame.center_parameter.semicircle_carrier().clone();
@@ -7691,14 +7697,14 @@ impl<'a> BezierAlgebraicCuspSemicircleSimilarityCache2<'a> {
                 if transform.reverses_orientation() {
                     normal_denominator = -normal_denominator;
                 }
-                BezierSelectedCircleFrame2::SelectedRadial(Arc::new(
+                BezierSelectedCircleFrame2::SelectedRadial(crate::storage::share(
                     BezierSelectedRadialFrameData2 {
                         center_parameter,
                         normal_denominator,
                         similarity_source: frame.similarity_source.clone(),
                         policy: frame.policy,
                     },
-                ))
+                )?)
             }
             BezierSelectedCircleFrame2::Rational(_)
             | BezierSelectedCircleFrame2::ParallelNormal(_) => {
@@ -7725,7 +7731,7 @@ impl<'a> BezierAlgebraicCuspSemicircleSimilarityCache2<'a> {
         if let Some(transformed) = self
             .semicircles
             .iter()
-            .find(|(cached, _)| Arc::ptr_eq(&cached.data, &source.data))
+            .find(|(cached, _)| triomphe::Arc::ptr_eq(&cached.data, &source.data))
             .map(|(_, transformed)| transformed.clone())
         {
             return Ok(transformed);
@@ -7740,30 +7746,28 @@ impl<'a> BezierAlgebraicCuspSemicircleSimilarityCache2<'a> {
             BezierSelectedCircleFrame2::SelectedRadial(transformed_frame),
         ) = (&source.data.frame, &frame)
         {
-            let similarity_source = source_frame.similarity_source.clone().unwrap_or_else(|| {
-                Arc::new(BezierSelectedRadialSimilaritySource2 {
+            let similarity_source = match &source_frame.similarity_source {
+                Some(source) => source.clone(),
+                None => crate::storage::share(BezierSelectedRadialSimilaritySource2 {
                     frame: source_frame.clone(),
                     radial_distance: source.radial_distance().clone(),
                     clockwise: source.is_clockwise(),
-                })
-            });
-            frame = BezierSelectedCircleFrame2::SelectedRadial(Arc::new(
+                })?,
+            };
+            frame = BezierSelectedCircleFrame2::SelectedRadial(crate::storage::share(
                 BezierSelectedRadialFrameData2 {
                     center_parameter: transformed_frame.center_parameter.clone(),
                     normal_denominator: transformed_frame.normal_denominator.clone(),
                     similarity_source: Some(similarity_source),
                     policy: transformed_frame.policy,
                 },
-            ));
+            )?);
         }
-        let transformed = BezierAlgebraicCuspSemicircle2 {
-            data: Arc::new(BezierAlgebraicCuspSemicircleData2 {
-                parallel_system_cache: Mutex::default(),
-                frame,
-                radial_distance,
-                clockwise: source.is_clockwise() ^ transform.reverses_orientation(),
-            }),
-        };
+        let transformed = BezierAlgebraicCuspSemicircle2::from_frame(
+            frame,
+            radial_distance,
+            source.is_clockwise() ^ transform.reverses_orientation(),
+        )?;
         let transformed = require_projection(Classification::Decided(transformed))?;
         crate::storage::require_slots(publish_cache_entry(
             &mut self.semicircles,
@@ -8245,385 +8249,5 @@ impl<'a> BezierAlgebraicCuspSemicircleSimilarityCache2<'a> {
             (data.clone(), source_carrier.clone(), transformed.clone()),
         ))?;
         Ok(transformed)
-    }
-}
-
-impl BezierParallelAlgebraicCuspFrame2 {
-    /// Return the offset of the stored parallel, or zero for a direct center.
-    #[inline]
-    pub(super) fn center_parallel_distance(&self) -> Real {
-        self.data
-            .parallel
-            .as_ref()
-            .map_or_else(Real::zero, |parallel| parallel.distance().clone())
-    }
-
-    /// Recovers an exact cardinal frame certificate from the retained
-    /// polynomial normal when construction did not cache one. Only STRICT
-    /// zero proofs are accepted because this certificate is reusable.
-    pub(super) fn certified_cardinal_normal(&self) -> CurveResult<Option<(i8, i8)>> {
-        if let Some(normal) = self.data.cardinal_normal {
-            return Ok(Some(normal));
-        }
-        let parameter = BezierParameter2::Algebraic(self.data.parameter.clone());
-        for candidate @ (x, y) in [(1_i8, 0_i8), (-1, 0), (0, 1), (0, -1)] {
-            let residual_x = polynomial_subtract(
-                &self.data.normal_x_numerator,
-                &polynomial_scale(&self.data.denominator, &Real::from(x)),
-            );
-            let residual_y = polynomial_subtract(
-                &self.data.normal_y_numerator,
-                &polynomial_scale(&self.data.denominator, &Real::from(y)),
-            );
-            if signed_coefficients_at_parameter(&residual_x, &parameter, &CurveContext::STRICT)?
-                == Classification::Decided(RealSign::Zero)
-                && signed_coefficients_at_parameter(&residual_y, &parameter, &CurveContext::STRICT)?
-                    == Classification::Decided(RealSign::Zero)
-            {
-                return Ok(Some(candidate));
-            }
-        }
-        Ok(None)
-    }
-
-    /// Carry the selected root into the new frame. Scale the source
-    /// and weight together and reverse the left normal under reflection.
-    /// Keep a cardinal shortcut only for a proved axis direction. Propagate
-    /// errors from normalizing the unit vector or transforming the parallel.
-    pub(super) fn transform_similarity(&self, transform: &Similarity2) -> CurveResult<Self> {
-        debug_assert!(self.data.direct_center.is_none() || self.data.parallel.is_none());
-        let zero = Real::zero();
-        let source_length = self
-            .data
-            .source_x_numerator
-            .len()
-            .max(self.data.source_y_numerator.len())
-            .max(self.data.denominator.len());
-        let mut source_x_numerator = Vec::with_capacity(source_length);
-        let mut source_y_numerator = Vec::with_capacity(source_length);
-        for index in 0..source_length {
-            let (x, y) = transform.transform_homogeneous_coordinates(
-                self.data.source_x_numerator.get(index).unwrap_or(&zero),
-                self.data.source_y_numerator.get(index).unwrap_or(&zero),
-                self.data.denominator.get(index).unwrap_or(&zero),
-            );
-            source_x_numerator.push(x * transform.scale());
-            source_y_numerator.push(y * transform.scale());
-        }
-
-        let normal_length = self
-            .data
-            .normal_x_numerator
-            .len()
-            .max(self.data.normal_y_numerator.len());
-        let orientation = Real::from(if transform.reverses_orientation() {
-            -1_i8
-        } else {
-            1_i8
-        });
-        let mut normal_x_numerator = Vec::with_capacity(normal_length);
-        let mut normal_y_numerator = Vec::with_capacity(normal_length);
-        for index in 0..normal_length {
-            let (x, y) = transform.transform_vector_coordinates(
-                self.data.normal_x_numerator.get(index).unwrap_or(&zero),
-                self.data.normal_y_numerator.get(index).unwrap_or(&zero),
-            );
-            normal_x_numerator.push(&orientation * x);
-            normal_y_numerator.push(&orientation * y);
-        }
-
-        let cardinal_normal = self.data.cardinal_normal.and_then(|(x, y)| {
-            let (x, y) = transform.transform_vector_coordinates(&Real::from(x), &Real::from(y));
-            let x = &orientation * x;
-            let y = &orientation * y;
-            match (
-                real_sign(&x, &CurveContext::STRICT),
-                real_sign(&y, &CurveContext::STRICT),
-            ) {
-                (Some(RealSign::Positive), Some(RealSign::Zero)) => Some((1, 0)),
-                (Some(RealSign::Negative), Some(RealSign::Zero)) => Some((-1, 0)),
-                (Some(RealSign::Zero), Some(RealSign::Positive)) => Some((0, 1)),
-                (Some(RealSign::Zero), Some(RealSign::Negative)) => Some((0, -1)),
-                _ => None,
-            }
-        });
-        let represented_unit_normal = self
-            .data
-            .represented_unit_normal
-            .as_ref()
-            .map(|normal| {
-                let (x, y) = transform.transform_vector_coordinates(&normal.0, &normal.1);
-                Ok::<_, CurveError>(Arc::new((
-                    (&orientation * x / transform.scale())?,
-                    (&orientation * y / transform.scale())?,
-                )))
-            })
-            .transpose()?;
-        let source_x_numerator = polynomial_trim_structural_zeros(source_x_numerator);
-        let source_y_numerator = polynomial_trim_structural_zeros(source_y_numerator);
-        let normal_x_numerator = polynomial_trim_structural_zeros(normal_x_numerator);
-        let normal_y_numerator = polynomial_trim_structural_zeros(normal_y_numerator);
-        let denominator = polynomial_scale(&self.data.denominator, transform.scale());
-        let direct_center = self
-            .data
-            .direct_center
-            .as_ref()
-            .map(|center| {
-                RationalBezierAlgebraicPointImage2::from_retained_expression(
-                    self.data.parameter.clone(),
-                    center.parameter().clone(),
-                    source_x_numerator.clone(),
-                    source_y_numerator.clone(),
-                    denominator.clone(),
-                    "retained an exact transformed algebraic circle center",
-                )
-            })
-            .transpose()?;
-        Ok(Self {
-            data: Arc::new(BezierParallelAlgebraicCuspFrameData2 {
-                parallel: self
-                    .data
-                    .parallel
-                    .as_ref()
-                    .map(|parallel| parallel.transform_similarity(transform))
-                    .transpose()?,
-                cardinal_normal,
-                represented_unit_normal,
-                direct_center,
-                parameter: self.data.parameter.clone(),
-                source_x_numerator,
-                source_y_numerator,
-                normal_x_numerator,
-                normal_y_numerator,
-                denominator,
-            }),
-        })
-    }
-
-    /// Displace the source by the signed distance along its unit normal.
-    /// Both polynomial numerators still use the frame denominator and root.
-    pub(super) fn point_numerators_at_parallel_distance(
-        &self,
-        distance: &Real,
-    ) -> (Vec<Real>, Vec<Real>) {
-        (
-            polynomial_add(
-                &self.data.source_x_numerator,
-                &polynomial_scale(&self.data.normal_x_numerator, distance),
-            ),
-            polynomial_add(
-                &self.data.source_y_numerator,
-                &polynomial_scale(&self.data.normal_y_numerator, distance),
-            ),
-        )
-    }
-
-    /// Recovers a represented constant unit normal when both homogeneous
-    /// normal numerators are structurally proportional to the frame
-    /// denominator. This covers exact similarities of direct cardinal frames
-    /// without storing two extra scalars on every selected circle.
-    pub(super) fn represented_unit_normal(&self) -> CurveResult<Option<(Real, Real)>> {
-        let denominator = &self.data.denominator;
-        let Some(pivot) = denominator
-            .iter()
-            .position(|coefficient| coefficient.zero_status() == ZeroKnowledge::NonZero)
-        else {
-            #[cfg(feature = "dispatch-trace")]
-            hyperreal::dispatch_trace::record(
-                "hypercurve",
-                "selected-circle-represented-normal",
-                "no-pivot",
-            );
-            return Ok(None);
-        };
-        let zero = Real::zero();
-        let proportional_scale = |numerator: &[Real]| -> CurveResult<Option<Real>> {
-            let pivot_numerator = numerator.get(pivot).unwrap_or(&zero);
-            let scale = (pivot_numerator / &denominator[pivot])?;
-            let count = numerator.len().max(denominator.len());
-            for index in 0..count {
-                let numerator_coefficient = numerator.get(index).unwrap_or(&zero);
-                let denominator_coefficient = denominator.get(index).unwrap_or(&zero);
-                if Real::diff_of_products(
-                    numerator_coefficient,
-                    &denominator[pivot],
-                    pivot_numerator,
-                    denominator_coefficient,
-                )
-                .zero_status()
-                    != ZeroKnowledge::Zero
-                {
-                    return Ok(None);
-                }
-            }
-            Ok(Some(scale))
-        };
-        let (Some(x), Some(y)) = (
-            proportional_scale(&self.data.normal_x_numerator)?,
-            proportional_scale(&self.data.normal_y_numerator)?,
-        ) else {
-            #[cfg(feature = "dispatch-trace")]
-            hyperreal::dispatch_trace::record(
-                "hypercurve",
-                "selected-circle-represented-normal",
-                "not-proportional",
-            );
-            return Ok(None);
-        };
-        if (Real::dot2_refs([&x, &y], [&x, &y]) - Real::one()).zero_status() != ZeroKnowledge::Zero
-        {
-            #[cfg(feature = "dispatch-trace")]
-            hyperreal::dispatch_trace::record(
-                "hypercurve",
-                "selected-circle-represented-normal",
-                "unit-unresolved",
-            );
-            return Ok(None);
-        }
-        Ok(Some((x, y)))
-    }
-
-    /// Signs the retained unit normal dotted with a represented vector in the
-    /// frame's single algebraic field.  Evaluating the homogeneous numerator
-    /// and denominator separately preserves cancellations that are lost when
-    /// the center and a displaced endpoint are reconstructed independently.
-    pub(super) fn normal_dot_vector_sign(
-        &self,
-        vector: &(Real, Real),
-        policy: &CurveContext,
-    ) -> CurveResult<Classification<RealSign>> {
-        if let Some(normal) = &self.data.represented_unit_normal {
-            let negative_normal_x = -normal.0.clone();
-            let dot = Real::diff_of_products(&normal.1, &vector.1, &negative_normal_x, &vector.0);
-            return Ok(real_sign(&dot, policy)
-                .map(Classification::Decided)
-                .unwrap_or(Classification::Uncertain(UncertaintyReason::RealSign)));
-        }
-        let parameter = BezierParameter2::Algebraic(self.data.parameter.clone());
-        let numerator = polynomial_add(
-            &polynomial_scale(&self.data.normal_x_numerator, &vector.0),
-            &polynomial_scale(&self.data.normal_y_numerator, &vector.1),
-        );
-        let numerator = match signed_coefficients_at_parameter(&numerator, &parameter, policy)? {
-            Classification::Decided(RealSign::Zero) => {
-                return Ok(Classification::Decided(RealSign::Zero));
-            }
-            Classification::Decided(sign @ (RealSign::Positive | RealSign::Negative)) => sign,
-            Classification::Uncertain(reason) => {
-                return Ok(Classification::Uncertain(reason));
-            }
-        };
-        let denominator =
-            match signed_coefficients_at_parameter(&self.data.denominator, &parameter, policy)? {
-                Classification::Decided(sign @ (RealSign::Positive | RealSign::Negative)) => sign,
-                Classification::Decided(RealSign::Zero) => {
-                    return Err(CurveError::Topology(
-                        "a selected-circle frame retained a zero homogeneous denominator".into(),
-                    ));
-                }
-                Classification::Uncertain(reason) => {
-                    return Ok(Classification::Uncertain(reason));
-                }
-            };
-        Ok(Classification::Decided(product_sign(
-            numerator,
-            denominator,
-        )))
-    }
-
-    /// Form a point in the selected field from the source and unit normal
-    /// `N`. Add the weighted sum of `N` and its counterclockwise quarter
-    /// turn divided by the caller's certified nonzero source scale.
-    /// A vanishing denominator contradicts that proof. If compact image
-    /// construction is undecided otherwise, retain the homogeneous expression.
-    pub(super) fn point_image_from_frame_scales(
-        &self,
-        source_scale: &Real,
-        normal_scale: &Real,
-        tangent_scale: &Real,
-        policy: &CurveContext,
-    ) -> CurveResult<RationalBezierAlgebraicPointImage2> {
-        let x_numerator = polynomial_subtract(
-            &polynomial_add(
-                &polynomial_scale(&self.data.source_x_numerator, source_scale),
-                &polynomial_scale(&self.data.normal_x_numerator, normal_scale),
-            ),
-            &polynomial_scale(&self.data.normal_y_numerator, tangent_scale),
-        );
-        let y_numerator = polynomial_add(
-            &polynomial_add(
-                &polynomial_scale(&self.data.source_y_numerator, source_scale),
-                &polynomial_scale(&self.data.normal_y_numerator, normal_scale),
-            ),
-            &polynomial_scale(&self.data.normal_x_numerator, tangent_scale),
-        );
-        let denominator = polynomial_scale(&self.data.denominator, source_scale);
-        let image = rational_point_image_from_power_basis(
-            &self.data.parameter,
-            x_numerator.clone(),
-            y_numerator.clone(),
-            denominator.clone(),
-            policy,
-        )?;
-        Ok(match image {
-            Classification::Decided(image) => image,
-            Classification::Uncertain(UncertaintyReason::Boundary) => {
-                return Err(CurveError::Topology(
-                    "a certified selected-circle frame point acquired a zero denominator".into(),
-                ));
-            }
-            Classification::Uncertain(_) => {
-                // The selected frame and nonzero source scale already certify this affine denominator.
-                RationalBezierAlgebraicPointImage2::from_retained_expression(
-                    self.data.parameter.clone(),
-                    crate::bezier_algebraic_image::parameter_representation(
-                        &self.data.parameter,
-                        &policy.strict_counterpart(),
-                    )?,
-                    x_numerator,
-                    y_numerator,
-                    denominator,
-                    "retained a certified algebraic cusp-frame point expression",
-                )?
-            }
-        })
-    }
-
-    /// Combine the normal and its counterclockwise quarter turn over the
-    /// supplied denominator scale. Preserve derivative magnitude and pass
-    /// through any failure or uncertainty from strict image construction.
-    pub(super) fn tangent_image_from_frame_scales(
-        &self,
-        normal_scale: &Real,
-        tangent_scale: &Real,
-        denominator_scale: &Real,
-        policy: &CurveContext,
-    ) -> CurveResult<Classification<RationalBezierAlgebraicTangentImage2>> {
-        let dx_numerator = polynomial_subtract(
-            &polynomial_scale(&self.data.normal_x_numerator, normal_scale),
-            &polynomial_scale(&self.data.normal_y_numerator, tangent_scale),
-        );
-        let dy_numerator = polynomial_add(
-            &polynomial_scale(&self.data.normal_y_numerator, normal_scale),
-            &polynomial_scale(&self.data.normal_x_numerator, tangent_scale),
-        );
-        rational_tangent_image_from_power_basis(
-            &self.data.parameter,
-            dx_numerator,
-            dy_numerator,
-            polynomial_scale(&self.data.denominator, denominator_scale),
-            policy,
-        )
-    }
-
-    /// Specialize the frame point to a pure signed normal displacement.
-    /// The center and both diameter endpoints can reuse the same root
-    /// even when only a retained expression is available.
-    pub(crate) fn point_image_at_parallel_distance(
-        &self,
-        distance: &Real,
-        policy: &CurveContext,
-    ) -> CurveResult<RationalBezierAlgebraicPointImage2> {
-        self.point_image_from_frame_scales(&Real::one(), distance, &Real::zero(), policy)
     }
 }

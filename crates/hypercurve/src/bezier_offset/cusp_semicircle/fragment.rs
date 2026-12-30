@@ -3486,7 +3486,7 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
     > {
         let source = self.endpoint_parameter(start_endpoint);
         let target_semicircle = if complementary {
-            self.data.semicircle.complementary_half()
+            self.data.semicircle.complementary_half()?
         } else {
             self.data.semicircle.clone()
         };

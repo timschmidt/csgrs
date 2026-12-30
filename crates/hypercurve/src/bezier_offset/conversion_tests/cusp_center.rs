@@ -424,7 +424,10 @@ fn circle_scale_qualification() {
 fn circle_chart_qualification() {
     let source = qualified_center_circle();
     let permit = CurveContext::APPROXIMATE_512;
-    for (other, complementary) in [(source.clone(), false), (source.complementary_half(), true)] {
+    for (other, complementary) in [
+        (source.clone(), false),
+        (source.complementary_half().unwrap(), true),
+    ] {
         assert_eq!(
             qualified_replay(|| Ok(source.shared_frame_chart_relation(&other, &permit))),
             Some(complementary)
@@ -662,7 +665,7 @@ fn circle_cover_range_qualification() {
     let circle = scalar_circle(&CurveContext::STRICT);
     let halves = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
         policy.observe_approximate_512();
-        [circle.clone(), circle.complementary_half()]
+        [circle.clone(), circle.complementary_half().unwrap()]
             .map(|half| BezierAlgebraicCuspSemicircleFragment2::full(half, &policy))
     })
     .into_unverified();

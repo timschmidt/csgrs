@@ -9672,7 +9672,7 @@ fn selected_radial_disk(
             ),
             BezierSplitFragment2::AlgebraicCuspSemicircle(
                 crate::BezierAlgebraicCuspSemicircleFragment2::full(
-                    semicircle.complementary_half(),
+                    semicircle.complementary_half().unwrap(),
                     policy,
                 ),
             ),
@@ -11216,7 +11216,7 @@ fn translated_pair_native_circles_fillet_after_boolean_crossing() {
                     ),
                     BezierSplitFragment2::AlgebraicCuspSemicircle(
                         crate::BezierAlgebraicCuspSemicircleFragment2::full(
-                            circle.complementary_half(),
+                            circle.complementary_half().unwrap(),
                             &policy,
                         ),
                     ),
@@ -11418,7 +11418,7 @@ fn selected_parallel_ray_vertices_use_spatial_endpoint_ownership() {
         };
         let Classification::Decided(quarter) =
             crate::BezierAlgebraicCuspSemicircleFragment2::try_new(
-                circle.complementary_half(),
+                circle.complementary_half().unwrap(),
                 crate::bezier_offset::BezierAlgebraicCuspSemicircleParameter2::Exact(Real::zero()),
                 crate::bezier_offset::BezierAlgebraicCuspSemicircleParameter2::Exact(q(1, 2)),
                 false,
@@ -12117,7 +12117,7 @@ fn boundary_side_rays_skip_retained_cusp_contacts_across_loops() {
             Classification::Decided(Some(0)),
         );
         let represented_complement = crate::BezierAlgebraicCuspSemicircleFragment2::full(
-            represented_support.complementary_half(),
+            represented_support.complementary_half().unwrap(),
             &policy,
         );
         assert_eq!(
@@ -12232,7 +12232,7 @@ fn boundary_side_rays_skip_retained_cusp_contacts_across_loops() {
         // The complementary half intersects the northward ray at the top.
         // It cannot certify the bottom point as its own origin.
         let opposite = crate::BezierAlgebraicCuspSemicircleFragment2::full(
-            support.complementary_half(),
+            support.complementary_half().unwrap(),
             &policy,
         );
         let arcs = [AlgebraicRayRetainedFragment2::AlgebraicCusp(
@@ -15509,7 +15509,7 @@ fn selected_circle_extension_reconstructs_every_half_chart_path() {
                 base_counts.sort_unstable();
                 assert_eq!(base_counts, vec![1, 3]);
 
-                let complement = circle.complementary_half();
+                let complement = circle.complementary_half().unwrap();
                 let cut = parameter(1, 2);
                 // The same local number on opposite halves identifies
                 // different points. Only the solver uses the temporary flag.
@@ -15607,7 +15607,7 @@ fn selected_circle_extension_reconstructs_every_half_chart_path() {
                     };
                     assert_eq!(complementary, expected_complement);
                     let target = if complementary {
-                        circle.complementary_half()
+                        circle.complementary_half().unwrap()
                     } else {
                         circle.clone()
                     };
@@ -19506,7 +19506,10 @@ fn retained_half_relation_refusal() {
             ),
         )
         .unwrap();
-        for (target, opposite) in [(circle.clone(), false), (circle.complementary_half(), true)] {
+        for (target, opposite) in [
+            (circle.clone(), false),
+            (circle.complementary_half().unwrap(), true),
+        ] {
             for operation in [CurveOperation2::Fillet, CurveOperation2::Chamfer] {
                 let query = || retained_cusp_half_relation(&circle, &target, operation, &policy);
                 after_denial(|| {

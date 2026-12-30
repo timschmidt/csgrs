@@ -6255,7 +6255,8 @@ impl BezierParallel2 {
     /// Build rational point and normal data at a selected offset cusp. Require positive
     /// squared speed, negative signed curvature polynomial and zero squared residual.
     /// Stationarity, the wrong sign or a nonroot gives `None`. Negative squared speed is
-    /// a topology error and unresolved signs propagate.
+    /// a topology error and unresolved signs propagate. Refusing a product
+    /// or shared owner leaves no partial frame.
     #[cfg(test)]
     pub(super) fn algebraic_parallel_cusp_frame(
         &self,
@@ -6304,32 +6305,37 @@ impl BezierParallel2 {
             }
         }
 
-        let mut normal_x_numerator = polynomial_multiply(&differential.tangent_y, &speed_squared);
-        let mut normal_y_numerator = polynomial_scale(
-            &polynomial_multiply(&differential.tangent_x, &speed_squared),
+        let multiply = |left: &[Real], right: &[Real]| {
+            require_slots(crate::bezier_algebraic_image::quotient::product(
+                left, right,
+            ))
+        };
+        let mut normal_x_numerator = multiply(&differential.tangent_y, &speed_squared)?;
+        let mut normal_y_numerator = crate::bezier_power::polynomial_scaled(
+            multiply(&differential.tangent_x, &speed_squared)?,
             &Real::from(-1_i8),
         );
         let denominator = if let Some(weight) = source.weight {
-            normal_x_numerator = polynomial_multiply(&normal_x_numerator, weight);
-            normal_y_numerator = polynomial_multiply(&normal_y_numerator, weight);
-            polynomial_multiply(weight, &signed_curvature)
+            normal_x_numerator = multiply(&normal_x_numerator, weight)?;
+            normal_y_numerator = multiply(&normal_y_numerator, weight)?;
+            multiply(weight, &signed_curvature)?
         } else {
-            signed_curvature.clone()
+            require_slots(storage::copy(&signed_curvature))?
         };
         Ok(Classification::Decided(Some(
             BezierParallelAlgebraicCuspFrame2 {
-                data: Arc::new(BezierParallelAlgebraicCuspFrameData2 {
+                data: crate::storage::share(BezierParallelAlgebraicCuspFrameData2 {
                     parallel: Some(self.clone()),
                     cardinal_normal: None,
                     represented_unit_normal: None,
                     direct_center: None,
                     parameter: parameter.clone(),
-                    source_x_numerator: polynomial_multiply(source.x_numerator, &signed_curvature),
-                    source_y_numerator: polynomial_multiply(source.y_numerator, &signed_curvature),
+                    source_x_numerator: multiply(source.x_numerator, &signed_curvature)?,
+                    source_y_numerator: multiply(source.y_numerator, &signed_curvature)?,
                     normal_x_numerator,
                     normal_y_numerator,
                     denominator,
-                }),
+                })?,
             },
         )))
     }
@@ -6384,14 +6390,11 @@ impl BezierParallel2 {
         Ok(
             match self.algebraic_parallel_cusp_frame(parameter, policy)? {
                 Classification::Decided(Some(frame)) => {
-                    Classification::Decided(Some(BezierAlgebraicCuspSemicircle2 {
-                        data: Arc::new(BezierAlgebraicCuspSemicircleData2 {
-                            parallel_system_cache: Mutex::default(),
-                            frame: BezierSelectedCircleFrame2::Rational(frame),
-                            radial_distance,
-                            clockwise,
-                        }),
-                    }))
+                    Classification::Decided(Some(BezierAlgebraicCuspSemicircle2::from_frame(
+                        BezierSelectedCircleFrame2::Rational(frame),
+                        radial_distance,
+                        clockwise,
+                    )?))
                 }
                 Classification::Decided(None) => Classification::Decided(None),
                 Classification::Uncertain(reason) => Classification::Uncertain(reason),

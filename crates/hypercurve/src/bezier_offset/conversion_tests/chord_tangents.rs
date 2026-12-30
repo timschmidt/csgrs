@@ -19,7 +19,11 @@ fn cuts(
     } else {
         synthetic_independent_unit_cusp_semicircle(policy)
     };
-    let circle = if reversed { circle.reversed() } else { circle };
+    let circle = if reversed {
+        circle.reversed().unwrap()
+    } else {
+        circle
+    };
     let y = if pair { -height } else { height };
     let endpoint = |x, square: Real| {
         let BezierParameter2::Algebraic(parameter) =

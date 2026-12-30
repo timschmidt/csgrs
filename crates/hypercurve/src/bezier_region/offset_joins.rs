@@ -927,7 +927,7 @@ pub(super) fn append_retained_parallel_round_join(
             }
         };
         let terminal_circle = if sweep_halves == 2 {
-            fillet.complementary_half()
+            fillet.complementary_half()?
         } else {
             fillet.clone()
         };

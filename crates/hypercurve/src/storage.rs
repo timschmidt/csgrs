@@ -9,9 +9,15 @@ use crate::{
 /// Convert a refused collection reservation into the native storage error.
 /// Preserve other reasons if the storage layer also reports interrupted work.
 pub(crate) fn require_slots<T>(value: Classification<T>) -> CurveResult<T> {
+    proof_slots(value).map_err(proof_error)
+}
+
+/// Return owned storage to a field computation that propagates raw
+/// uncertainty reasons. Keep a work interruption distinct from refusal.
+pub(crate) fn proof_slots<T>(value: Classification<T>) -> Result<T, UncertaintyReason> {
     match value {
         Classification::Decided(value) => Ok(value),
-        Classification::Uncertain(reason) => Err(proof_error(reason)),
+        Classification::Uncertain(reason) => Err(reason),
     }
 }
 

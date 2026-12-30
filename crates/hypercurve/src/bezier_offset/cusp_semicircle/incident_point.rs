@@ -226,7 +226,7 @@ impl BezierAlgebraicCuspSemicircle2 {
         let radial = crate::policy::curve_result_with_work(|| crate::storage::share(radial))?;
         let complementary = tangent != radius_sign;
         let semicircle = if complementary {
-            self.complementary_half()
+            self.complementary_half()?
         } else {
             self.clone()
         };
@@ -608,10 +608,13 @@ mod tests {
             Err(CurveError::InvalidCurveParameter)
         ));
         assert!(matches!(
-            strict.complementary_half().replay_parameter_definition(
-                CircleParameterDefinition2::IncidentPoint(point.clone()),
-                &CurveContext::STRICT
-            ),
+            strict
+                .complementary_half()
+                .unwrap()
+                .replay_parameter_definition(
+                    CircleParameterDefinition2::IncidentPoint(point.clone()),
+                    &CurveContext::STRICT
+                ),
             Err(CurveError::InvalidBezierRange)
         ));
         let qualified =

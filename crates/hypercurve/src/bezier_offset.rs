@@ -556,7 +556,7 @@ carrier_traits!(BezierParallel2 { data });
 #[derive(Clone, Debug)]
 pub(crate) struct BezierParallelAlgebraicCuspFrame2 {
     /// Common root selection, homogeneous coordinates and any retained source evidence.
-    data: Arc<BezierParallelAlgebraicCuspFrameData2>,
+    data: triomphe::Arc<BezierParallelAlgebraicCuspFrameData2>,
 }
 
 /// Exact center/radial frame shared by the authoritative selected-circle
@@ -573,7 +573,7 @@ enum BezierSelectedCircleFrame2 {
     /// Use the regular source tangent to orient the circle at a point on its parallel.
     ParallelNormal(
         /// Offset center locus and the parameter that selects its center and source normal.
-        Arc<BezierSelectedParallelNormalFrameData2>,
+        triomphe::Arc<BezierSelectedParallelNormalFrameData2>,
     ),
     /// The center is retained point evidence and the parameter-zero radius is
     /// the exact unit left normal of one algebraic chord.  Points in this
@@ -581,7 +581,7 @@ enum BezierSelectedCircleFrame2 {
     /// endpoint and center fields never need a primitive-element compositum.
     ChordNormal(
         /// Independent center evidence and the chord supplying the orthonormal axes.
-        Arc<BezierSelectedChordNormalFrameData2>,
+        triomphe::Arc<BezierSelectedChordNormalFrameData2>,
     ),
     /// The circle center is one mapped point on an existing selected circle,
     /// and its parameter-zero radius is that source circle's certified radial
@@ -590,7 +590,7 @@ enum BezierSelectedCircleFrame2 {
     /// primitive element for the two selected centers and contact radical.
     SelectedRadial(
         /// Mapped contact and signed divisor selecting the unit radial direction.
-        Arc<BezierSelectedRadialFrameData2>,
+        triomphe::Arc<BezierSelectedRadialFrameData2>,
     ),
 }
 
@@ -628,7 +628,7 @@ struct BezierSelectedRadialFrameData2 {
     /// Ultimate pre-similarity frame. One shared pointer preserves the exact
     /// authored coefficient field and replaces much larger independently
     /// rebuilt composita on transformed line/circle predicates.
-    similarity_source: Option<Arc<BezierSelectedRadialSimilaritySource2>>,
+    similarity_source: Option<triomphe::Arc<BezierSelectedRadialSimilaritySource2>>,
     /// Retained construction policy checked before consuming this frame.
     policy: CurveContext,
 }
@@ -651,7 +651,7 @@ struct BezierCircleParallelSystemCacheEntry2 {
 #[derive(Debug)]
 struct BezierSelectedRadialSimilaritySource2 {
     /// Radial frame before the chain of similarities.
-    frame: Arc<BezierSelectedRadialFrameData2>,
+    frame: triomphe::Arc<BezierSelectedRadialFrameData2>,
     /// Signed radius of the circle in that frame.
     radial_distance: Real,
     /// Traversal before reflections in the transport chain.
@@ -673,7 +673,7 @@ struct BezierParallelAlgebraicCuspFrameData2 {
     /// authored from a represented vector. Keeping one shared pointer avoids
     /// trying to factor that vector back out of expanded algebraic
     /// homogeneous coefficients at every endpoint query.
-    represented_unit_normal: Option<Arc<(Real, Real)>>,
+    represented_unit_normal: Option<triomphe::Arc<(Real, Real)>>,
     /// Original retained center image for a directly framed circle. This is a
     /// cache/provenance handle only; the polynomial frame remains authoritative.
     direct_center: Option<RationalBezierAlgebraicPointImage2>,
@@ -695,7 +695,7 @@ impl PartialEq for BezierParallelAlgebraicCuspFrame2 {
     /// Recognize shared storage or matching source, root, coefficients and normal provenance.
     /// The optional direct-center cache does not participate.
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.data, &other.data)
+        triomphe::Arc::ptr_eq(&self.data, &other.data)
             || (self.data.parallel == other.data.parallel
                 && self.data.cardinal_normal == other.data.cardinal_normal
                 && self.data.represented_unit_normal == other.data.represented_unit_normal
@@ -715,13 +715,13 @@ impl PartialEq for BezierSelectedCircleFrame2 {
         match (self, other) {
             (Self::Rational(first), Self::Rational(second)) => first == second,
             (Self::ParallelNormal(first), Self::ParallelNormal(second)) => {
-                Arc::ptr_eq(first, second) || first == second
+                triomphe::Arc::ptr_eq(first, second) || first == second
             }
             (Self::ChordNormal(first), Self::ChordNormal(second)) => {
-                Arc::ptr_eq(first, second) || first == second
+                triomphe::Arc::ptr_eq(first, second) || first == second
             }
             (Self::SelectedRadial(first), Self::SelectedRadial(second)) => {
-                Arc::ptr_eq(first, second)
+                triomphe::Arc::ptr_eq(first, second)
             }
             (
                 Self::Rational(_),
@@ -748,10 +748,13 @@ impl PartialEq for BezierSelectedCircleFrame2 {
 /// For center `C`, signed radial distance `r` and unit direction `N`, the
 /// diameter endpoints are `C + r N` and `C - r N`. Traversal selects the half.
 /// Clones share both the definition and the pair-equation cache.
+/// A change to the chart, radius or turn requires a fresh owner and
+/// empty cache. Failure to reserve the frame or carrier returns a
+/// storage error. The original selection remains available for retry.
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicCuspSemicircle2 {
     /// Shared diameter, turn and target-equation cache.
-    data: Arc<BezierAlgebraicCuspSemicircleData2>,
+    data: triomphe::Arc<BezierAlgebraicCuspSemicircleData2>,
 }
 
 /// Oriented diameter and local frame defining one half of a circle.
@@ -771,7 +774,7 @@ struct BezierAlgebraicCuspSemicircleData2 {
 impl PartialEq for BezierAlgebraicCuspSemicircle2 {
     /// Compare definition identity or matching frame, signed radius and turn, ignoring cached systems.
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.data, &other.data)
+        triomphe::Arc::ptr_eq(&self.data, &other.data)
             || (self.data.frame == other.data.frame
                 && self.data.radial_distance == other.data.radial_distance
                 && self.data.clockwise == other.data.clockwise)
@@ -3756,7 +3759,7 @@ struct BezierRecursiveParameterChart2 {
 #[derive(Clone, Debug)]
 struct BezierRecursiveLineParameterIdentity2 {
     /// Original selected center and support, shared across known similarities.
-    source_frame: Arc<BezierSelectedRadialFrameData2>,
+    source_frame: triomphe::Arc<BezierSelectedRadialFrameData2>,
     /// Signed distance along the original frame normal to the start of the arc.
     source_radial_distance: Real,
     /// Traversal of the source half before any orientation reversal.
@@ -7273,14 +7276,16 @@ impl BezierSelectedCircleFrame2 {
     fn shares_storage(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Rational(first), Self::Rational(second)) => {
-                Arc::ptr_eq(&first.data, &second.data)
+                triomphe::Arc::ptr_eq(&first.data, &second.data)
             }
             (Self::ParallelNormal(first), Self::ParallelNormal(second)) => {
-                Arc::ptr_eq(first, second)
+                triomphe::Arc::ptr_eq(first, second)
             }
-            (Self::ChordNormal(first), Self::ChordNormal(second)) => Arc::ptr_eq(first, second),
+            (Self::ChordNormal(first), Self::ChordNormal(second)) => {
+                triomphe::Arc::ptr_eq(first, second)
+            }
             (Self::SelectedRadial(first), Self::SelectedRadial(second)) => {
-                Arc::ptr_eq(first, second)
+                triomphe::Arc::ptr_eq(first, second)
             }
             (
                 Self::Rational(_),
@@ -7364,13 +7369,13 @@ impl BezierSelectedCircleFrame2 {
     fn transform_similarity(&self, transform: &Similarity2) -> CurveResult<Self> {
         match self {
             Self::Rational(frame) => Ok(Self::Rational(frame.transform_similarity(transform)?)),
-            Self::ParallelNormal(frame) => Ok(Self::ParallelNormal(Arc::new(
+            Self::ParallelNormal(frame) => Ok(Self::ParallelNormal(crate::storage::share(
                 BezierSelectedParallelNormalFrameData2 {
                     center_support: frame.center_support.transform_similarity(transform)?,
                     center_parameter: frame.center_parameter.clone(),
                     policy: frame.policy,
                 },
-            ))),
+            )?)),
             Self::ChordNormal(_) | Self::SelectedRadial(_) => Err(CurveError::Topology(
                 "a correlated selected circle requires cached similarity transport".into(),
             )),
@@ -7382,9 +7387,8 @@ impl BezierSelectedCircleFrame2 {
         &self,
         distance: &Real,
     ) -> CurveResult<(Vec<Real>, Vec<Real>)> {
-        Ok(self
-            .rational_required()?
-            .point_numerators_at_parallel_distance(distance))
+        self.rational_required()?
+            .point_numerators_at_parallel_distance(distance)
     }
 
     /// Construct the one-root rational image at the given signed normal distance, propagating frame or image construction errors.

@@ -520,7 +520,7 @@ fn dispatched_radius() {
             (&circle, &chord, RealSign::Negative),
             (&circle, &chord.reversed().unwrap(), RealSign::Positive),
             (
-                &circle.reversed(),
+                &circle.reversed().unwrap(),
                 &chord.reversed().unwrap(),
                 RealSign::Negative,
             ),
