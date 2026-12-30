@@ -66517,13 +66517,15 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Perf Atlas outcome diagnostics](rustdoc-audit.part-6.md#perf-atlas-outcome-diagnostics-30-december-2026)
 
+## Torus and Taylor test harnesses (30 December 2026)
+
+[Torus and Taylor test harnesses](rustdoc-audit.part-6.md#torus-and-taylor-test-harnesses-30-december-2026)
+
 ## Next work
 
 At this checkpoint 150 Rust files match explicit versions and 3,426
 lack one. Reconcile earlier references with source revisions and read
-each missing or changed version before crediting it. Check outstanding
-generated code in the integration notes, including the Hypersdf torus
-enclosure and Hyperdynamics field Taylor recurrence.
+each missing or changed version before crediting it.
 Follow the ownership of the incident radial pair, angular parameter,
 chord endpoint translations and tangent images through refusal and retry.
 Trace stationary images, vertical events and retracing through other

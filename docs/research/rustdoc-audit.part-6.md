@@ -8738,3 +8738,62 @@ Local evidence branch `rustdoc-atlas-probes-20261230` at
 `796e6b020751343a5843d1e79c91f7e691b5ed70` retains
 `docs/evidence/2026-12-30-atlas-probes` (116 files, 488,724 bytes,
 digest `e63ec6ba12e75b74d848f38f738623c5cebccc723635e53b3ee9f40e3619fd50`).
+
+## Torus and Taylor test harnesses (30 December 2026)
+
+Reread all 400 lines of these integration fixtures and checked their
+generated code. Both replace existing versions. No kernel changes.
+
+- Whole-file SHA-256 `crates/hypersdf/tests/torus_enclosure.rs` `2a8360a54e3b2d033ce31e66a1c6817bf1d2554af6d503717cc9cfdc5859cf60`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/field_taylor_recurrence.rs` `01d98b50f763d417eb77e602da0d37ff93428b7cf858c30956c4bd90a50529e2`
+
+Two missing acceptance checks at `b7de8a411` concerned certainty and
+composition (P9, P17, P19, P30).
+
+- Hypersdf classification can retain a location independently of
+  certification. Require certified evidence on all the ring and spindle
+  queries, including the point intervals and the offset. The ring
+  report must retain sign equivalence. For squared radial coordinate
+  u and axial square a the ring polynomial is (u + a + 15)² − 64u.
+  It increases with a on the fixture. The minimum at (17, 0) and maximum
+  at (37, 1) give −64 and 441. The spindle test at u = 1 instead needs
+  the axial stationary point at a = 9 between positive endpoint values.
+- Hyperdynamics paired accepted segments by index. Equal lengths alone
+  cannot show that coefficients refer to the same time spans. Require
+  strictly advancing contiguous segments from zero to 1/4, consumption
+  of each method's own previous endpoint, agreement of both time bounds
+  and the reported final box. Keep coefficient, remainder, endpoint
+  overlap and width assertions for rotation, quadratic and time-dependent
+  growth and the guarded quotient. The two schemes can give different
+  valid boxes. Overlap alone cannot certify either method.
+
+Each test generates a descriptor with name, source span, integration
+kind, no expected panic and no ignore flag. Its static wrapper invokes
+the named function and passes the result to libtest. The generated main
+passes all descriptor references to libtest and returns its exit code.
+The test listings matched all 24 registrations across eight builds.
+Checked the structural equality marker and generated discriminant
+comparison for Widths. This compares the two width rules by variant.
+The inherited eq prose rendered on all four private enum pages. Raw
+JSON lists that member without local prose. Raw private Rustdoc excludes
+test functions. Checked 72 raw pages and 96 supplemental pages with the
+test attributes removed in disposable copies. Compared the rendered test
+prose to source. Used original builds for expansion, listing and execution.
+
+Linux and wasm32-wasip1 at minimal applicable and all features passed
+31 native and 30 direct guest tests, including adjacent Taylor evolution
+cases. An initial direct guest attempt to launch child processes aborted.
+With the repository conformance driver a native parent compared reports
+and budgets from two fresh WASI guests. Verified both receipts. Node
+reported experimental WASI support. The two reviewed targets passed
+Clippy with warnings denied in each configuration. Workspace formatting,
+1,284 block locals and 115 integration hashes passed. Literal docs covered
+103,325 of 105,172 parsed declarations with 1,844 inner docs and three
+README inclusions. Full workflows were waived. The
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md) still matches
+archived results. No upstream rerun or additional case.
+
+Local evidence branch `rustdoc-torus-recurrence-20261230` at
+`59683115a27b2e11201ac01943fdc5485af5822c` retains
+`docs/evidence/2026-12-30-torus-recurrence` (62 files, 155,677 bytes,
+digest `4ecaa7e816f2549a59564b68ac993d5be5b5fdc939dfcfcd604786ae42c0f2e0`).

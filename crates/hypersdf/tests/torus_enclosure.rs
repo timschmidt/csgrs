@@ -1,9 +1,11 @@
-//! Attained bounds for torus polynomial fields and cell classification near the outer equator.
+//! Check certification separately from the sign and range of the torus
+//! polynomial. Its values are not Euclidean distances. Ring and spindle
+//! fixtures exercise radial and axial stationary points respectively.
 use hyperlimit::Point3;
 use hyperreal::{Rational, Real};
 use hypersdf::{Sdf, SdfCellLocation, SdfCoordinate, SdfExpr};
 
-/// Construct an exact fixture coordinate with a nonzero denominator.
+/// Construct an exact fixture coordinate, failing the test for a zero denominator.
 fn q(numerator: i64, denominator: u64) -> Real {
     Real::new(Rational::fraction(numerator, denominator).unwrap())
 }
@@ -44,6 +46,7 @@ fn cells_just_outside_the_outer_equator_are_certified_outside() {
             &point(&x0, &Real::zero(), &Real::zero()),
             &point(&x1, &g, &g),
         );
+        assert!(cell.evidence.is_certified(), "gap 2^-{k}");
         assert_eq!(
             cell.location,
             SdfCellLocation::ConservativeOutside,
@@ -60,11 +63,13 @@ fn cells_inside_the_tube_are_certified_inside_and_straddling_cells_are_boundary(
     let lo = &Real::from(4) - &h;
     let hi = &Real::from(4) + &h;
     let inside = field_sdf.classify_cell(&point(&lo, &-&h, &-&h), &point(&hi, &h, &h));
+    assert!(inside.evidence.is_certified());
     assert_eq!(inside.location, SdfCellLocation::ConservativeInside);
     let straddle = field_sdf.classify_cell(
         &point(&q(9, 2), &Real::zero(), &Real::zero()),
         &point(&q(11, 2), &h, &h),
     );
+    assert!(straddle.evidence.is_certified());
     assert_eq!(straddle.location, SdfCellLocation::Boundary);
 }
 
@@ -77,7 +82,13 @@ fn the_interval_is_the_exact_range_over_the_cell() {
     let field_sdf = torus();
     let min = point(&Real::from(3), &Real::zero(), &Real::zero());
     let max = point(&Real::from(6), &Real::from(1), &Real::from(1));
-    let interval = field_sdf.interval_cell(&min, &max).interval.unwrap();
+    let report = field_sdf.interval_cell(&min, &max);
+    assert!(report.is_certified());
+    let interval = report.interval.unwrap();
+    assert_eq!(
+        interval.metric_status,
+        hypersdf::SdfMetricStatus::SignEquivalent
+    );
     assert!(
         (&interval.lower - &Real::from(-64)).definitely_zero(),
         "{:?}",
@@ -100,6 +111,7 @@ fn the_interval_is_the_exact_range_over_the_cell() {
 
 /// On this spindle-torus segment the field is (u − 13)² − 144 for u in [4, 9].
 /// It decreases from −63 to −128, and the entire segment has negative sign.
+/// Subtracting one from the field translates both attained bounds by −1.
 #[test]
 fn spindle_torus_sign_separation_preserves_attained_bounds() {
     let origin = Point3::new(Real::zero(), Real::zero(), Real::zero());
@@ -120,12 +132,13 @@ fn spindle_torus_sign_separation_preserves_attained_bounds() {
         interval.metric_status,
         hypersdf::SdfMetricStatus::SignEquivalent
     );
-    assert_eq!(
-        sdf.classify_cell(&min, &max).location,
-        SdfCellLocation::ConservativeInside
-    );
+    let cell = sdf.classify_cell(&min, &max);
+    assert!(cell.evidence.is_certified());
+    assert_eq!(cell.location, SdfCellLocation::ConservativeInside);
     let shifted = Sdf::new(sdf.expr().clone().offset(Real::one()));
-    let shifted_range = shifted.interval_cell(&min, &max).interval.unwrap();
+    let shifted_report = shifted.interval_cell(&min, &max);
+    assert!(shifted_report.is_certified());
+    let shifted_range = shifted_report.interval.unwrap();
     assert_eq!(shifted_range.lower, Real::from(-129));
     assert_eq!(shifted_range.upper, Real::from(-64));
 }
@@ -158,13 +171,14 @@ fn spindle_cell_with_positive_corners_contains_an_axial_minimum() {
             range.metric_status,
             hypersdf::SdfMetricStatus::SignEquivalent
         );
-        assert_eq!(
-            sdf.classify_cell(&first, &last).location,
-            SdfCellLocation::Boundary
-        );
+        let cell = sdf.classify_cell(&first, &last);
+        assert!(cell.evidence.is_certified());
+        assert_eq!(cell.location, SdfCellLocation::Boundary);
         for (along, value) in [(0, 65), (3, -16), (5, 240)] {
             let at = axial_point(along);
-            let point_range = sdf.interval_cell(&at, &at).interval.unwrap();
+            let point_report = sdf.interval_cell(&at, &at);
+            assert!(point_report.is_certified());
+            let point_range = point_report.interval.unwrap();
             assert_eq!(point_range.lower, Real::from(value));
             assert_eq!(point_range.upper, Real::from(value));
         }

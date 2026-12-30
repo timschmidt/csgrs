@@ -1,4 +1,6 @@
-//! Compare default Taylor-mode ODE recurrence with explicitly selected stage formulas.
+//! Compare the default Taylor recurrence with explicit stage formulas on
+//! the same accepted time intervals. Overlap checks compatibility of the
+//! enclosures without requiring identical coefficients or endpoint boxes.
 #![cfg(feature = "taylor-evolution")]
 use hyperdynamics::field::{
     EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition,
@@ -55,6 +57,7 @@ fn s(id: SymbolId) -> Expr {
 }
 
 /// Expected relation between final endpoint widths on each lane.
+/// Derived equality selects the rule by variant without comparing intervals.
 #[derive(PartialEq)]
 enum Widths {
     /// Allow a difference of at most 2⁻³⁰ times the formula width plus 2⁻⁶⁰.
@@ -62,8 +65,9 @@ enum Widths {
     /// Require strictly narrower recurrence widths on every lane.
     Narrower,
 }
-/// Run both methods through time 1/4 and check completion, overlap of corresponding
-/// coefficient and remainder intervals, and the specified endpoint-width relation.
+/// Check that both methods cover [0, 1/4] without gaps and consume their own
+/// previous endpoints. Compare coefficient and remainder intervals only after
+/// matching both segment times, then check the specified endpoint-width relation.
 /// The supplied order is at least one so a lower-order restriction is available.
 fn agree<const N: usize>(
     f: ExpressionField<N>,
@@ -113,7 +117,28 @@ fn agree<const N: usize>(
     );
     assert!(matches!(new.status(), FlowTaylorEvolutionStatus::Completed));
     assert_eq!(old.segments().len(), new.segments().len());
+    for report in [&old, &new] {
+        assert_eq!(report.reached_time(), &d(1, 1, -2));
+        let mut state = &initial;
+        let start = d(0, 0, 0);
+        let mut time = &start;
+        for segment in report.segments() {
+            let proposal = segment.picard().proposal();
+            assert_eq!(&proposal.start, time);
+            assert_eq!(&proposal.initial, state);
+            assert_eq!(
+                time.compare_singleton(&proposal.end, &mut a()).unwrap(),
+                std::cmp::Ordering::Less
+            );
+            time = &proposal.end;
+            state = segment.end_enclosure();
+        }
+        assert_eq!(time, report.reached_time());
+        assert_eq!(Some(state), report.end_enclosure());
+    }
     for (old, new) in old.segments().zip(new.segments()) {
+        assert_eq!(old.picard().proposal().start, new.picard().proposal().start);
+        assert_eq!(old.picard().proposal().end, new.picard().proposal().end);
         let (old, new) = (old.evidence(), new.evidence());
         assert_eq!(old.coefficients().len(), new.coefficients().len());
         let pairs = old

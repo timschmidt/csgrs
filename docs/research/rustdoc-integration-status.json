@@ -316,9 +316,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "4cc91b7d7e57350fd567f63a8e350b298aeb046a005143b313590860d1a1e1d4",
-      "review_base_revision": "cc612d08c",
-      "reviewed_sha256": "b371b86ec183ac665c1862af9f17464fbcd670bf98b8abe504e53984904bffb8",
-      "generated_scope": "All-feature test harness executed. Generated harness and PartialEq implementation documentation remain open."
+      "review_base_revision": "b7de8a411",
+      "reviewed_sha256": "01d98b50f763d417eb77e602da0d37ff93428b7cf858c30956c4bd90a50529e2",
+      "generated_scope": "Checked both methods' segment times, endpoint reuse and exact horizon before comparing intervals. Reviewed the generated descriptor, wrapper and harness entry point on Linux and WASI with taylor-evolution and all features. Verified the structural marker and discriminant comparison for Widths, rendered PartialEq::eq and a separate render of the test function."
     },
     {
       "path": "crates/hyperdynamics/tests/fixtures/flow_noise_trace.txt",
@@ -659,9 +659,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "e40759c96205f9be6112d31b22f2b15a1a41bc04e57612be382f5e1265bce77c",
-      "review_base_revision": "2a63b397d",
-      "reviewed_sha256": "459f66b5d1d1718044f41859655a17abdc70f3f5bdc6d70a9bfc078ff7091080",
-      "generated_scope": "All four tests compiled and ran in minimal and all-feature builds. Generated test-harness documentation remains open. Five tests now pass on native and WASI. Read the axial interior stationary-point case, rendered the nine authored functions and checked all 4096 ring atlas cells against an integer oracle."
+      "review_base_revision": "b7de8a411",
+      "reviewed_sha256": "2a8360a54e3b2d033ce31e66a1c6817bf1d2554af6d503717cc9cfdc5859cf60",
+      "generated_scope": "Checked certification for every ring and spindle classification and interval, including the shifted field and axial point probes. Reviewed five generated descriptors, their wrappers and harness entry point against test listings on Linux and WASI with minimal and all features. Inspected private helpers and supplemental renders of the five test functions."
     },
     {
       "path": "crates/hypersolve/CHANGELOG.md",
