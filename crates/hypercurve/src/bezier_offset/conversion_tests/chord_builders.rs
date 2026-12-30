@@ -747,7 +747,7 @@ fn chord_cut_storage_retry() {
         let build = || BezierAlgebraicChord2::from_unit_direction(&unit, &policy);
         assert_eq!(refuse_chord(0, build), Err(CurveError::StorageUnavailable));
         assert_eq!(
-            interrupt_owner::<[Real; 2], _>(0, None, build),
+            interrupt_owner::<ChordTangent2, _>(0, None, build),
             Err(CurveError::StorageUnavailable)
         );
         let chord = decided_ok(build());
@@ -765,12 +765,12 @@ fn chord_cut_storage_retry() {
             );
         }
         assert_eq!(
-            interrupt_owner::<[Real; 2], _>(0, None, cut),
+            interrupt_owner::<ChordTangent2, _>(0, None, cut),
             Err(CurveError::StorageUnavailable)
         );
         assert_eq!(refuse_chord(0, cut), Err(CurveError::StorageUnavailable));
         assert_eq!(
-            interrupt_owner::<[Real; 2], _>(0, None, || chord.reversed()),
+            interrupt_owner::<ChordTangent2, _>(0, None, || chord.reversed()),
             Err(CurveError::StorageUnavailable)
         );
         let piece = decided_ok(cut()).unwrap();
@@ -913,5 +913,105 @@ fn chord_displacement_owner_retry() {
             assert_same_point(&image, &Point2::from_values(-x - 2, y - 1).into(), &policy);
             assert_same_point(&point.into(), &Point2::from_values(x, y).into(), &policy);
         }
+    }
+}
+
+/// Rational support signs need no metric evaluation. Translation changes
+/// the line constant, reversal changes the sign, and optional cache refusal
+/// must preserve the Euclidean unit vector and leave a fresh retry.
+#[test]
+fn rational_chord_keeps_direction_until_metric_use() {
+    use crate::classify::LineSide;
+    use crate::storage::interrupt_owner;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let chord = |a: Point2, b: Point2| {
+            decided_ok(BezierAlgebraicChord2::try_new(a.into(), b.into(), &policy))
+        };
+        let first = chord(pt!(0, 0), pt!(3, 4));
+        let second = chord(pt!(5, 1), pt!(1, 4));
+        let Some(ChordTangent2::Rational { unit, .. }) = first.data.certified_tangent.as_deref()
+        else {
+            panic!("expected rational direction")
+        };
+        let point = pt!(3, 5).into();
+        after_denial(|| {
+            assert_eq!(
+                first.tangent_cross_sign(&second, &policy).unwrap(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+            assert_eq!(
+                first.certified_tangent_side(&point, &policy),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+        });
+        let query = || {
+            assert_eq!(
+                decided_ok(first.tangent_cross_sign(&second, &policy)),
+                RealSign::Positive
+            );
+            assert_eq!(
+                first.certified_tangent_side(&point, &policy),
+                Classification::Decided(LineSide::Left)
+            );
+        };
+        #[cfg(feature = "dispatch-trace")]
+        {
+            use hyperreal::dispatch_trace as trace;
+            trace::reset();
+            trace::with_recording(query);
+            let result = trace::take_trace();
+            assert_eq!(
+                result.path_count(
+                    "hypercurve",
+                    "algebraic-chord-tangent-relation",
+                    "unscaled-rational-cross"
+                ),
+                1
+            );
+            assert_eq!(
+                result.path_count(
+                    "hypercurve",
+                    "algebraic-chord-side-kernel",
+                    "unscaled-rational-side"
+                ),
+                1
+            );
+            assert_eq!(result.correlation_summary().approximation_events, 0);
+        }
+        #[cfg(not(feature = "dispatch-trace"))]
+        query();
+        let reversed = first.reversed().unwrap();
+        assert_eq!(
+            decided_ok(reversed.tangent_cross_sign(&second, &policy)),
+            RealSign::Negative
+        );
+        assert_eq!(
+            reversed.certified_tangent_side(&point, &policy),
+            Classification::Decided(LineSide::Right)
+        );
+        assert_eq!(
+            first.certified_tangent_side(&pt!(6, 8).into(), &policy),
+            Classification::Decided(LineSide::On)
+        );
+        assert!(unit.get().is_none());
+        let direction = || first.certified_unit_tangent().unwrap();
+        let expected = (r!(3 / 5), r!(4 / 5));
+        assert_eq!(
+            interrupt_owner::<[Real; 2], _>(0, None, direction),
+            expected
+        );
+        assert!(unit.get().is_none());
+        assert_eq!(direction(), expected);
+        assert!(unit.get().is_some());
+        assert_eq!(
+            reversed.certified_unit_tangent(),
+            Some((r!(-3 / 5), r!(-4 / 5)))
+        );
+        let translated = decided_ok(first.translated(&Real::zero(), &Real::from(2), &policy));
+        assert_eq!(
+            translated.certified_tangent_side(&point, &policy),
+            Classification::Decided(LineSide::Right)
+        );
+        assert_eq!(translated.certified_unit_tangent(), Some(expected));
     }
 }

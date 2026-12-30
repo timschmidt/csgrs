@@ -54,7 +54,11 @@ impl BezierAlgebraicChord2 {
     ///
     /// Algebraic equality is certified from shared source evidence, disjoint
     /// source bounds, or represented coordinate roots. A decision unavailable
-    /// under `policy` is returned as uncertainty; no endpoint is rounded.
+    /// under `policy` is returned as uncertainty. Equal endpoints give
+    /// [`CurveError::ZeroLengthLine`]. A refused chord or direction owner
+    /// gives [`CurveError::StorageUnavailable`]. Oblique rational endpoints
+    /// can define traversal directly, deferring normalization until a metric
+    /// query. Scalar evaluation and wider predicates can still allocate.
     pub fn try_new(
         start: CurvePoint2,
         end: CurvePoint2,
@@ -232,7 +236,7 @@ impl BezierAlgebraicChord2 {
                 end,
                 parameter_axis,
                 certified_axis_aligned,
-                certified_unit_tangent: None,
+                certified_tangent: None,
                 certified_circle_transverse_endpoints: 0,
                 parallel_tangent_contacts: None,
                 source: None,
@@ -282,7 +286,7 @@ impl BezierAlgebraicChord2 {
         );
         triomphe::Arc::get_mut(&mut chord.data)
             .expect("a newly constructed direction chord has unique ownership")
-            .certified_unit_tangent = Some(storage::share([x.clone(), y.clone()])?);
+            .certified_tangent = Some(storage::share(ChordTangent2::Unit([x.clone(), y.clone()]))?);
         Ok(Classification::Decided(chord))
     }
 
@@ -363,10 +367,10 @@ impl BezierAlgebraicChord2 {
         } else {
             false
         };
-        let mut pair_unit_tangent = pair_unit_tangent.or_else(|| {
-            strict_common_retained_line_unit_tangent(&start, &end, parameter_axis, policy)
-        });
-        if pair_unit_tangent.is_none()
+        let mut tangent = pair_unit_tangent
+            .map(|(x, y)| ChordTangent2::Unit([x, y]))
+            .or_else(|| strict_common_retained_line_tangent(&start, &end, parameter_axis, policy));
+        if tangent.is_none()
             && [&start, &end].into_iter().any(|point| {
                 point_retains_joint_field(point) || matches!(&point.0, CurvePointData2::Endpoint(_))
             })
@@ -382,7 +386,8 @@ impl BezierAlgebraicChord2 {
                     if let Classification::Decided(direction) =
                         crate::direction::UnitDirection2::from_direction(&displacement)?
                     {
-                        pair_unit_tangent = Some(direction.components().clone());
+                        let (x, y) = direction.components();
+                        tangent = Some(ChordTangent2::Unit([x.clone(), y.clone()]));
                     }
                 }
                 Classification::Uncertain(reason) if reason.is_resource_failure() => {
@@ -391,9 +396,8 @@ impl BezierAlgebraicChord2 {
                 Classification::Decided(None) | Classification::Uncertain(_) => (),
             }
         }
-        let pair_axis_aligned = pair_unit_tangent.as_ref().is_some_and(|(x, y)| {
-            x.zero_status() == ZeroKnowledge::Zero || y.zero_status() == ZeroKnowledge::Zero
-        });
+        let pair_axis_aligned = matches!(&tangent, Some(ChordTangent2::Unit([x,y])) if
+            x.zero_status() == ZeroKnowledge::Zero || y.zero_status() == ZeroKnowledge::Zero);
         // A selected coordinate can be constant without being a rational
         // literal.  Retain that STRICT proof here: later round joins need the
         // cardinal unit tangent structurally, and should not promote an
@@ -429,12 +433,10 @@ impl BezierAlgebraicChord2 {
             };
         let certified_axis_aligned =
             parallel_axis_aligned || pair_axis_aligned || strict_axis_aligned;
-        let certified_unit_tangent = if certified_axis_aligned {
+        let certified_tangent = if certified_axis_aligned {
             None
         } else {
-            pair_unit_tangent
-                .map(|(x, y)| storage::share([x, y]))
-                .transpose()?
+            tangent.map(storage::share).transpose()?
         };
         let retained_contact_support = if let (
             CurvePoint2(CurvePointData2::AlgebraicCuspChord(first)),
@@ -494,7 +496,7 @@ impl BezierAlgebraicChord2 {
                 end,
                 parameter_axis,
                 certified_axis_aligned,
-                certified_unit_tangent,
+                certified_tangent,
                 certified_circle_transverse_endpoints: 0,
                 parallel_tangent_contacts: None,
                 source: retained_contact_support,
@@ -523,7 +525,7 @@ impl BezierAlgebraicChord2 {
                 end,
                 parameter_axis: direction.parameter_axis(),
                 certified_axis_aligned: true,
-                certified_unit_tangent: None,
+                certified_tangent: None,
                 certified_circle_transverse_endpoints: 0,
                 parallel_tangent_contacts: None,
                 source: None,
@@ -558,7 +560,7 @@ impl BezierAlgebraicChord2 {
                     coordinate_increases,
                 },
                 certified_axis_aligned: false,
-                certified_unit_tangent: None,
+                certified_tangent: None,
                 certified_circle_transverse_endpoints: 0,
                 parallel_tangent_contacts: None,
                 source: None,
@@ -631,7 +633,7 @@ impl BezierAlgebraicChord2 {
                 end: CurvePoint2::from(line.end().clone()),
                 parameter_axis: self.data.parameter_axis,
                 certified_axis_aligned: self.data.certified_axis_aligned,
-                certified_unit_tangent: self.data.certified_unit_tangent.clone(),
+                certified_tangent: self.data.certified_tangent.clone(),
                 certified_circle_transverse_endpoints: 0,
                 parallel_tangent_contacts: None,
                 source: None,
@@ -688,11 +690,11 @@ impl BezierAlgebraicChord2 {
                 parameter_axis: self.data.parameter_axis,
                 certified_axis_aligned: self.data.certified_axis_aligned
                     && other.data.certified_axis_aligned,
-                certified_unit_tangent: self
+                certified_tangent: self
                     .data
-                    .certified_unit_tangent
+                    .certified_tangent
                     .clone()
-                    .or_else(|| other.data.certified_unit_tangent.clone()),
+                    .or_else(|| other.data.certified_tangent.clone()),
                 certified_circle_transverse_endpoints: u8::from(
                     self.certified_circle_transverse_endpoint(false),
                 ) | (u8::from(
@@ -790,11 +792,11 @@ impl BezierAlgebraicChord2 {
                     coordinate_increases: !self.data.parameter_axis.coordinate_increases,
                 },
                 certified_axis_aligned: self.data.certified_axis_aligned,
-                certified_unit_tangent: self
+                certified_tangent: self
                     .data
-                    .certified_unit_tangent
+                    .certified_tangent
                     .as_ref()
-                    .map(|tangent| storage::share([-tangent[0].clone(), -tangent[1].clone()]))
+                    .map(|tangent| storage::share(tangent.reversed()))
                     .transpose()?,
                 certified_circle_transverse_endpoints: ((self
                     .data
@@ -1475,7 +1477,7 @@ impl BezierAlgebraicChord2 {
                 end: end.point().clone(),
                 parameter_axis: self.data.parameter_axis,
                 certified_axis_aligned: self.data.certified_axis_aligned,
-                certified_unit_tangent: self.data.certified_unit_tangent.clone(),
+                certified_tangent: self.data.certified_tangent.clone(),
                 certified_circle_transverse_endpoints: 0,
                 parallel_tangent_contacts: None,
                 source: Some(self.retained_support().clone()),
@@ -2212,12 +2214,16 @@ impl BezierAlgebraicChord2 {
         })
     }
 
-    /// Returns reusable exact unit-tangent evidence for this traversal.
-    /// Cardinal chords synthesize it without storage; transformed certified
-    /// chords retain one shared two-scalar allocation.
+    /// Check for direction evidence without evaluating its metric scale.
+    pub(super) fn has_certified_tangent(&self) -> bool {
+        self.data.certified_tangent.is_some() || self.certified_axis_direction().is_some()
+    }
+
+    /// Recover unit components from a stored direction or a cardinal proof.
+    /// Rational displacements normalize on demand and can allocate.
     pub(crate) fn certified_unit_tangent(&self) -> Option<(Real, Real)> {
-        if let Some(tangent) = &self.data.certified_unit_tangent {
-            return Some((tangent[0].clone(), tangent[1].clone()));
+        if let Some(tangent) = &self.data.certified_tangent {
+            return tangent.unit();
         }
         self.certified_axis_direction()
             .map(|direction| direction.unit_tangent())
@@ -2769,9 +2775,10 @@ impl BezierAlgebraicChord2 {
         Ok(None)
     }
 
-    /// Classifies a point against this support from a retained traversal
-    /// tangent and exact endpoint enclosures. This preserves the compact
-    /// transformed-chord certificate without adjoining the endpoint fields.
+    /// Classify using the current directed endpoints when a checked
+    /// rational determinant suffices. Otherwise try retained traversal
+    /// evidence and endpoint enclosures. Validate the query and consume
+    /// the support policy before either proof.
     pub(crate) fn certified_tangent_side(
         &self,
         point: &CurvePoint2,
@@ -2805,6 +2812,29 @@ impl BezierAlgebraicChord2 {
         // evidence), then use the selected policy solely for the final
         // coordinate comparison.
         let strict_axis_direction = self.strict_axis_direction(policy);
+        // The exact Cartesian endpoints are already in traversal order.
+        // Use them directly even when the metric scale is still deferred.
+        // Overflow or an unavailable coordinate keeps the existing fallback.
+        if matches!(
+            self.data.certified_tangent.as_deref(),
+            Some(ChordTangent2::Rational { .. })
+        ) && let (Some(a), Some(b), Some(c)) = (
+            self.start().coordinates(),
+            self.end().coordinates(),
+            point.coordinates(),
+        ) && let Some(sign) = Real::exact_rational_affine_det2_word_sign(
+            [a.x(), a.y()],
+            [b.x(), b.y()],
+            [c.x(), c.y()],
+        ) {
+            #[cfg(feature = "dispatch-trace")]
+            hyperreal::dispatch_trace::record(
+                "hypercurve",
+                "algebraic-chord-side-kernel",
+                "unscaled-rational-side",
+            );
+            return Classification::Decided(crate::classify::LineSide::from_real_sign(sign));
+        }
         let tangent = self
             .certified_unit_tangent()
             .or_else(|| strict_axis_direction.map(|direction| direction.unit_tangent()));
@@ -3034,10 +3064,16 @@ impl BezierAlgebraicChord2 {
                 },
             )));
         }
-        if let Some(tangent) = &self.data.certified_unit_tangent
+        if matches!(
+            self.data.certified_tangent.as_deref(),
+            Some(ChordTangent2::Rational { .. })
+        ) {
+            return Ok(Classification::Decided(None));
+        }
+        if let Some(ChordTangent2::Unit([tx, ty])) = self.data.certified_tangent.as_deref()
             && let (Some(x), Some(y)) = (
-                real_sign(&tangent[0], &CurveContext::STRICT),
-                real_sign(&tangent[1], &CurveContext::STRICT),
+                real_sign(tx, &CurveContext::STRICT),
+                real_sign(ty, &CurveContext::STRICT),
             )
         {
             #[cfg(feature = "dispatch-trace")]
@@ -3236,15 +3272,15 @@ impl BezierAlgebraicChord2 {
         if !forward {
             parameter_axis.coordinate_increases = !parameter_axis.coordinate_increases;
         }
-        let certified_unit_tangent = self
+        let certified_tangent = self
             .data
-            .certified_unit_tangent
+            .certified_tangent
             .as_ref()
             .map(|tangent| {
                 if forward {
                     Ok(tangent.clone())
                 } else {
-                    storage::share([-tangent[0].clone(), -tangent[1].clone()])
+                    storage::share(tangent.reversed())
                 }
             })
             .transpose()?;
@@ -3254,7 +3290,7 @@ impl BezierAlgebraicChord2 {
                 end: end_parameter.point().clone(),
                 parameter_axis,
                 certified_axis_aligned: self.data.certified_axis_aligned,
-                certified_unit_tangent,
+                certified_tangent,
                 certified_circle_transverse_endpoints: 0,
                 parallel_tangent_contacts: None,
                 // These points are certified on this infinite support but may
@@ -3292,7 +3328,7 @@ impl BezierAlgebraicChord2 {
                 end,
                 parameter_axis: self.data.parameter_axis,
                 certified_axis_aligned: self.data.certified_axis_aligned,
-                certified_unit_tangent: self.data.certified_unit_tangent.clone(),
+                certified_tangent: self.data.certified_tangent.clone(),
                 certified_circle_transverse_endpoints: 0,
                 parallel_tangent_contacts: None,
                 source: Some(self.clone()),
@@ -3343,7 +3379,7 @@ impl BezierAlgebraicChord2 {
                 end,
                 parameter_axis: self.data.parameter_axis,
                 certified_axis_aligned: self.data.certified_axis_aligned,
-                certified_unit_tangent: self.data.certified_unit_tangent.clone(),
+                certified_tangent: self.data.certified_tangent.clone(),
                 certified_circle_transverse_endpoints: 0,
                 parallel_tangent_contacts: None,
                 source,
@@ -3655,17 +3691,17 @@ impl BezierAlgebraicChord2 {
         m01: &Real,
         m10: &Real,
         m11: &Real,
-    ) -> CurveResult<Option<triomphe::Arc<[Real; 2]>>> {
+    ) -> CurveResult<Option<triomphe::Arc<ChordTangent2>>> {
         let Some((x, y)) = self.certified_unit_tangent() else {
             return Ok(None);
         };
         let transformed_x = m00 * &x + m01 * &y;
         let transformed_y = m10 * x + m11 * y;
         let length = (&transformed_x * &transformed_x + &transformed_y * &transformed_y).sqrt()?;
-        Ok(Some(storage::share([
+        Ok(Some(storage::share(ChordTangent2::Unit([
             (transformed_x / &length)?,
             (transformed_y / length)?,
-        ])?))
+        ]))?))
     }
 
     /// Transform the two endpoints of a root support. Reuse a transported
@@ -3715,7 +3751,7 @@ impl BezierAlgebraicChord2 {
             Ok
         );
         let certified_direction = self.affine_transformed_axis_direction(m00, m01, m10, m11);
-        let certified_unit_tangent = if certified_direction.is_some() {
+        let certified_tangent = if certified_direction.is_some() {
             None
         } else {
             self.affine_transformed_unit_tangent(m00, m01, m10, m11)?
@@ -3730,7 +3766,7 @@ impl BezierAlgebraicChord2 {
                 end,
                 parameter_axis,
                 certified_axis_aligned: certified_direction.is_some(),
-                certified_unit_tangent,
+                certified_tangent,
                 certified_circle_transverse_endpoints: 0,
                 parallel_tangent_contacts: None,
                 source: None,
@@ -3834,7 +3870,7 @@ impl BezierAlgebraicChord2 {
         let orientation_reversed = self.retained_support_orientation_is_reversed();
         let mut parameter_axis = transformed_support.data.parameter_axis;
         parameter_axis.coordinate_increases ^= orientation_reversed;
-        let certified_unit_tangent = if transformed_support.data.certified_axis_aligned {
+        let certified_tangent = if transformed_support.data.certified_axis_aligned {
             None
         } else {
             self.affine_transformed_unit_tangent(m00, m01, m10, m11)?
@@ -3845,7 +3881,7 @@ impl BezierAlgebraicChord2 {
                 end,
                 parameter_axis,
                 certified_axis_aligned: transformed_support.data.certified_axis_aligned,
-                certified_unit_tangent,
+                certified_tangent,
                 certified_circle_transverse_endpoints: 0,
                 parallel_tangent_contacts: None,
                 source: Some(transformed_support),
@@ -5582,7 +5618,7 @@ impl BezierAlgebraicChord2 {
                 end: CurvePoint2::from(end),
                 parameter_axis: self.data.parameter_axis,
                 certified_axis_aligned: self.data.certified_axis_aligned,
-                certified_unit_tangent: self.data.certified_unit_tangent.clone(),
+                certified_tangent: self.data.certified_tangent.clone(),
                 certified_circle_transverse_endpoints: 0,
                 parallel_tangent_contacts: None,
                 source: None,

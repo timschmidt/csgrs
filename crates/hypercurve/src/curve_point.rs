@@ -536,7 +536,10 @@ impl CurvePoint2 {
                 unreachable!("endpoint projections handled above")
             }
             (Self(CurvePointData2::Exact(first)), Self(CurvePointData2::Exact(second))) => {
-                match is_zero(&first.distance_squared(second), policy) {
+                match first
+                    .immediate_equality(second)
+                    .or_else(|| is_zero(&first.distance_squared(second), policy))
+                {
                     Some(equal) => Classification::Decided(equal),
                     None => Classification::Uncertain(UncertaintyReason::RealSign),
                 }

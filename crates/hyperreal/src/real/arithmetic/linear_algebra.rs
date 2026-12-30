@@ -117,6 +117,27 @@ impl AffineDet2ExactWordFilter {
         })
     }
 
+    /// Return the sign of the cross product of the two directed displacements.
+    ///
+    /// The first two line coefficients are the left normal multiplied by
+    /// both positive endpoint weights. Rotating both directions by a quarter
+    /// turn preserves the determinant. The constant terms play no role.
+    /// A zero displacement gives zero, just as parallel directions do.
+    /// This does not decide coincidence or finite segment membership.
+    /// Return `None` if either product or the subtraction overflows `i128`,
+    /// even when the exact result would fit after cancellation.
+    #[inline]
+    pub fn direction_cross_sign(&self, other: &Self) -> Option<RealSign> {
+        let [a, b, _] = self.line;
+        let [c, d, _] = other.line;
+        let cross = a.checked_mul(d)?.checked_sub(b.checked_mul(c)?)?;
+        Some(match cross.cmp(&0) {
+            Ordering::Less => RealSign::Negative,
+            Ordering::Equal => RealSign::Zero,
+            Ordering::Greater => RealSign::Positive,
+        })
+    }
+
     /// Convert `c` to a checked homogeneous query, then evaluate its exact orientation.
     ///
     /// Returns positive, negative or zero when all conversion and dot-product steps

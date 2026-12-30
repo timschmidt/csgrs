@@ -6745,19 +6745,94 @@ fn strict_common_retained_line_coefficients(
     Some(first)
 }
 
-/// Recover an oriented unit tangent from shared displacements, an axis certificate,
+/// Exact traversal evidence. Only metric consumers require unit length.
+/// A trim or translation preserves direction even if both endpoints change.
+#[derive(Debug)]
+enum ChordTangent2 {
+    /// The construction or replay already established length one.
+    Unit(
+        /// Horizontal and vertical components in traversal order.
+        [Real; 2],
+    ),
+    /// An oblique rational direction. Both coordinates differ strictly.
+    Rational {
+        /// Original points in traversal order. They need not be on the
+        /// translated support, so only their difference is authoritative.
+        points: [Point2; 2],
+        /// Optional successful metric evaluation. A failed evaluation or
+        /// refused cache allocation leaves the direction available for retry.
+        unit: std::sync::OnceLock<triomphe::Arc<[Real; 2]>>,
+    },
+}
+
+impl ChordTangent2 {
+    /// Retain a pair with two proved nonzero rational differences.
+    fn rational(start: &Point2, end: &Point2) -> Self {
+        Self::Rational {
+            points: [start.clone(), end.clone()],
+            unit: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// Recover the unit vector for metric operations or replay. Exact
+    /// normalization can allocate private scalar owners. Cache only success
+    /// and keep the computed answer even if its optional owner is refused.
+    fn unit(&self) -> Option<(Real, Real)> {
+        match self {
+            Self::Unit([x, y]) => Some((x.clone(), y.clone())),
+            Self::Rational {
+                points: [start, end],
+                unit,
+            } => {
+                if let Some(value) = unit.get() {
+                    return Some((value[0].clone(), value[1].clone()));
+                }
+                let (x, y) = end.delta_from(start);
+                let (x, y) = Real::normalize2(&x, &y).ok()?;
+                if let Ok(value) = crate::storage::share([x.clone(), y.clone()]) {
+                    let _ = unit.set(value);
+                }
+                Some((x, y))
+            }
+        }
+    }
+
+    /// Reverse the defining points or the transported unit components.
+    /// A unit cached for the previous traversal has the wrong sign.
+    fn reversed(&self) -> Self {
+        match self {
+            Self::Unit([x, y]) => Self::Unit([-x.clone(), -y.clone()]),
+            Self::Rational {
+                points: [start, end],
+                ..
+            } => Self::rational(end, start),
+        }
+    }
+
+    /// Prepare the direction for a checked cross sign. An unrelated
+    /// translation changes only the unused line constant. Ineligible
+    /// coordinates or overflow leave the metric predicate available.
+    fn direction_filter(&self) -> Option<hyperreal::AffineDet2ExactWordFilter> {
+        let zero = Real::zero();
+        let (a, b) = match self {
+            Self::Rational { points: [a, b], .. } => ([a.x(), a.y()], [b.x(), b.y()]),
+            Self::Unit([x, y]) => ([&zero, &zero], [x, y]),
+        };
+        hyperreal::AffineDet2ExactWordFilter::from_reals(a, b)
+    }
+}
+
+/// Recover an oriented tangent from shared displacements, an axis certificate,
 /// exact endpoints or proportional retained line coefficients. Use the selected
-/// parameter axis to orient support evidence and decline if the direction cannot be
-/// proved. Exact normalization can retain a rational radical without
-/// its evaluation graph. A failed length or division also declines this
-/// certificate and leaves the caller to try its next proof.
-/// These scalar operations have no aggregate storage budget.
-fn strict_common_retained_line_unit_tangent(
+/// parameter axis to orient support evidence. Keep rational displacements
+/// unscaled until a metric query. A failed symbolic normalization declines
+/// the certificate. Scalar operations have no aggregate storage bound.
+fn strict_common_retained_line_tangent(
     start: &CurvePoint2,
     end: &CurvePoint2,
     parameter_axis: BezierAlgebraicChordParameterAxis2,
     policy: &CurveContext,
-) -> Option<(Real, Real)> {
+) -> Option<ChordTangent2> {
     if let (
         CurvePoint2(CurvePointData2::AlgebraicChordParallel(start)),
         CurvePoint2(CurvePointData2::AlgebraicChordParallel(end)),
@@ -6803,7 +6878,7 @@ fn strict_common_retained_line_unit_tangent(
                 RealSign::Zero => return None,
             };
             if selected_increases == parameter_axis.coordinate_increases {
-                return Some((direction_x, direction_y));
+                return Some(ChordTangent2::Unit([direction_x, direction_y]));
             }
         }
     }
@@ -6841,17 +6916,28 @@ fn strict_common_retained_line_unit_tangent(
         } else {
             -1_i8
         });
-        return Some(match parameter_axis.axis {
-            Axis2::X => (direction, Real::zero()),
-            Axis2::Y => (Real::zero(), direction),
-        });
+        return Some(ChordTangent2::Unit(match parameter_axis.axis {
+            Axis2::X => [direction, Real::zero()],
+            Axis2::Y => [Real::zero(), direction],
+        }));
     }
 
     if let (CurvePoint2(CurvePointData2::Exact(start)), CurvePoint2(CurvePointData2::Exact(end))) =
         (start, end)
     {
+        // Keep active cancellation signals on the original evaluation path.
+        if [start.x(), start.y(), end.x(), end.y()]
+            .iter()
+            .all(|x| x.abort_signal().is_none())
+            && start.x().immediate_equality(end.x()) == Some(false)
+            && start.y().immediate_equality(end.y()) == Some(false)
+        {
+            return Some(ChordTangent2::rational(start, end));
+        }
         let (direction_x, direction_y) = end.delta_from(start);
-        return Real::normalize2(&direction_x, &direction_y).ok();
+        return Real::normalize2(&direction_x, &direction_y)
+            .ok()
+            .map(|(x, y)| ChordTangent2::Unit([x, y]));
     }
 
     let first = strict_common_retained_line_coefficients(start, end)?;
@@ -6873,7 +6959,9 @@ fn strict_common_retained_line_unit_tangent(
         direction_x = -direction_x;
         direction_y = -direction_y;
     }
-    Real::normalize2(&direction_x, &direction_y).ok()
+    Real::normalize2(&direction_x, &direction_y)
+        .ok()
+        .map(|(x, y)| ChordTangent2::Unit([x, y]))
 }
 
 /// Shared endpoints, traversal chart and construction evidence of one
@@ -6890,10 +6978,9 @@ struct BezierAlgebraicChordData2 {
     /// Proof that the other coordinate is constant, so `parameter_axis`
     /// determines the complete cardinal traversal direction.
     certified_axis_aligned: bool,
-    /// Exact unit traversal tangent retained when a certified chord is mapped
-    /// away from a cardinal direction. Axis-aligned chords derive the same
-    /// evidence without this allocation.
-    certified_unit_tangent: Option<triomphe::Arc<[Real; 2]>>,
+    /// Shared traversal direction. Cardinal chords can derive their unit
+    /// components from the axis proof without this allocation.
+    certified_tangent: Option<triomphe::Arc<ChordTangent2>>,
     /// Bit 0/1 proves that the traversal start/end direction is transverse to
     /// the retained circle tangent carried by that endpoint. The two bits fit
     /// existing alignment padding and avoid replaying a multi-field predicate
@@ -15480,7 +15567,7 @@ impl BezierAlgebraicChordSupportPredicate2 {
                 ray,
             })),
             Classification::Uncertain(UncertaintyReason::Unsupported)
-                if chord.certified_unit_tangent().is_some() =>
+                if chord.has_certified_tangent() =>
             {
                 Ok(Classification::Decided(Self::CertifiedTangent {
                     chord: chord.clone(),
@@ -15597,7 +15684,7 @@ impl BezierAlgebraicChordSupportPredicate2 {
         // a represented unit-tangent predicate; selected circle/chord
         // contacts otherwise expand their compact local field merely to
         // rediscover the support that authored them.
-        if support_chord.certified_unit_tangent().is_some() {
+        if support_chord.has_certified_tangent() {
             let certified_tangent_side = support_chord.certified_tangent_side(point, policy);
             if let Some(side) = decided!(optional_predicate(certified_tangent_side), Ok) {
                 return Ok(Classification::Decided(side));

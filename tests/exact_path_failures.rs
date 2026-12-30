@@ -298,7 +298,10 @@ fn control_net_dispatch() {
             );
         });
         let counts = trace::take_trace();
-        assert_eq!(counts.layer_count("hypercurve"), 4);
+        let admissions =
+            counts.path_count("hypercurve", "line-endpoint-admission", "distinct-rational");
+        assert_eq!(admissions, 3);
+        assert_eq!(counts.layer_count("hypercurve"), 4 + admissions);
         // Debug builds validate two canonical linear point witnesses.
         // Each validation adds exactly five rational comparisons.
         let comparisons = if cfg!(debug_assertions) { 131 } else { 121 };

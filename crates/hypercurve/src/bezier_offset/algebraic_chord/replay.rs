@@ -8,17 +8,18 @@ impl BezierAlgebraicChord2 {
     /// this record if it reconstructs both components byte for byte. A cardinal
     /// direction inferred solely from axis alignment needs no stored vector.
     pub(crate) fn native_replay_unit_tangent(&self) -> Option<[Real; 2]> {
-        let tangent = self.data.certified_unit_tangent.as_deref()?;
+        let (tx, ty) = self.data.certified_tangent.as_deref()?.unit()?;
         if self.start().coordinates().is_some()
             && self.end().coordinates().is_some()
-            && let Some((x, y)) = strict_common_retained_line_unit_tangent(
+            && let Some((x, y)) = strict_common_retained_line_tangent(
                 self.start(),
                 self.end(),
                 self.data.parameter_axis,
                 &CurveContext::STRICT,
             )
-            && x.to_bytes() == tangent[0].to_bytes()
-            && y.to_bytes() == tangent[1].to_bytes()
+            .and_then(|direction| direction.unit())
+            && x.to_bytes() == tx.to_bytes()
+            && y.to_bytes() == ty.to_bytes()
         {
             // Definition equality is an encoding optimization only. Equal
             // values can use different exact expressions and project through
@@ -26,7 +27,7 @@ impl BezierAlgebraicChord2 {
             // transported definition needed for deterministic replay.
             return None;
         }
-        Some(tangent.clone())
+        Some([tx, ty])
     }
 
     /// Prove unit length, then reuse a matching direction or check that the
@@ -67,7 +68,8 @@ impl BezierAlgebraicChord2 {
             }
         }
         let mut chord = self.clone();
-        chord.exclusive_data()?.certified_unit_tangent = Some(storage::share(tangent)?);
+        chord.exclusive_data()?.certified_tangent =
+            Some(storage::share(ChordTangent2::Unit(tangent))?);
         Ok(Classification::Decided(chord))
     }
 

@@ -2763,11 +2763,24 @@ fn ring_recovery_dispatch() {
 
     let coords = [[0, 0], [4, 0], [4, 1], [2, 3], [0, 1]];
     let rows = coords.map(|p| p.map(Real::from));
-    let check = |limit| {
+    let check = |limit, admissions| {
         let counts = trace::take_trace();
-        assert_eq!(counts.layer_count("hypercurve"), 14);
-        assert_eq!(counts.layer_count("hyperlimit"), limit);
-        assert_eq!(counts.operation_count("hyperlimit", "orient2d"), 17);
+        let sides = counts.path_count(
+            "hypercurve",
+            "algebraic-chord-side-kernel",
+            "unscaled-rational-side",
+        );
+        assert_eq!(sides, 4);
+        assert_eq!(
+            counts.path_count("hypercurve", "line-endpoint-admission", "distinct-rational"),
+            admissions
+        );
+        // Four of the same seventeen orientations now finish in the
+        // checked support determinant. Pin the remaining paths separately.
+        assert_eq!(counts.layer_count("hypercurve"), 14 + sides + admissions);
+        assert_eq!(counts.layer_count("hyperlimit") + sides, limit);
+        assert_eq!(counts.operation_count("hyperlimit", "orient2d"), 13);
+        assert_eq!(counts.operation_count("hyperlimit", "orient2d") + sides, 17);
         assert_eq!(
             counts.path_count("hypercurve", "regularization-successor", "forced-bijection"),
             5
@@ -2783,7 +2796,7 @@ fn ring_recovery_dispatch() {
         trace::reset();
         let result =
             trace::with_recording(|| curve::polygon_with_context(&rows, context)).unwrap();
-        check(23);
+        check(23, 31);
         assert_eq!(result.certainty, GeometryCertainty::Certified);
         assert_eq!(result.value.filled_area().unwrap(), Some(Real::from(8)));
         trace::reset();
@@ -2821,7 +2834,7 @@ fn ring_recovery_dispatch() {
             })
         });
         assert_eq!(replay.certainty(), CurveCertainty::Certified);
-        check(24);
+        check(24, 63);
     }
 }
 
@@ -3427,12 +3440,40 @@ fn similarity_and_support_intersection_replay_storage() {
     }
 }
 
-/// Intersect y = mx with y = m(4 − x) outside both chords. Refuse
-/// each cold request in a fresh process so a previous slope cannot
-/// supply a missing signed integer. Each warm sweep must need exactly
-/// one memo, two tangent/chord pairs and a crossing record.
+/// Equal and distinct Cartesian endpoints require no distance owner,
+/// including a vertical line and a noncardinal chord of squared length 65.
 #[test]
-fn oblique_crossing_reuses_signed_interval_translation() {
+fn endpoint_equality_needs_no_squared_length_owner() {
+    use hypercurve::{CurvePoint2, LineSeg2, Point2};
+    let start = Point2::from_values(0, 0);
+    for (x, y) in [(1, 8), (0, 65), (65, 0), (0, 0)] {
+        let end = Point2::from_values(x, y);
+        let a = CurvePoint2::from(start.clone());
+        let b = CurvePoint2::from(end.clone());
+        let same = x == 0 && y == 0;
+        let (equal, denied) = test_allocation::try_refuse(None, 0, || a.coincides_with(&b));
+        assert!(denied.is_none());
+        assert_eq!(equal.unwrap(), same);
+        let (line, denied) = test_allocation::try_refuse(None, 0, || {
+            LineSeg2::try_new(start.clone(), end.clone())
+        });
+        assert!(denied.is_none());
+        if same {
+            assert_eq!(line, Err(CurveError::ZeroLengthLine));
+        } else {
+            let line = line.unwrap();
+            assert_eq!(line.start(), &start);
+            assert_eq!(line.end(), &end);
+        }
+    }
+}
+
+/// Intersect y = mx with y = m(4 − x) outside both chords. Refuse
+/// each cold request in a fresh process to exclude warmed scalar caches.
+/// Even when m or the squared length exceeds the integer pool, both
+/// sweeps need only the memo, two tangent/chord pairs and crossing record.
+#[test]
+fn oblique_crossing_defers_metric_owners() {
     /// Signed slope and index of the one allocation denied in the child.
     #[cfg(not(target_family = "wasm"))]
     const KEY: &str = "CSGRS_COLD_OBLIQUE_REQUEST";
@@ -3445,13 +3486,13 @@ fn oblique_crossing_reuses_signed_interval_translation() {
         }
     }
 
-    for slope in (1..=7).flat_map(|m| [m, -m]) {
+    for slope in (1..=8).chain([64, 65, 1000]).flat_map(|m| [m, -m]) {
         #[cfg(not(target_family = "wasm"))]
-        for index in 0..=cold_oblique_owners(slope)[5] + 1 {
+        for index in 0..=6 {
             let child = std::process::Command::new(std::env::current_exe().unwrap())
                 .args([
                     "--exact",
-                    "oblique_crossing_reuses_signed_interval_translation",
+                    "oblique_crossing_defers_metric_owners",
                     "--nocapture",
                 ])
                 .env(KEY, format!("{slope},{index}"))
@@ -3467,21 +3508,7 @@ fn oblique_crossing_reuses_signed_interval_translation() {
     }
 }
 
-/// Positions of the six required owners before the first replay.
-/// Optional scalar cache publications can occur between them.
-fn cold_oblique_owners(slope: i32) -> [usize; 6] {
-    match slope {
-        3 => [0, 1, 2, 6, 7, 10],
-        4 => [0, 1, 2, 5, 6, 9],
-        5 | -5 => [0, 3, 4, 8, 9, 14],
-        6 | -6 => [0, 3, 4, 8, 9, 18],
-        7 | -7 => [0, 1, 2, 5, 6, 15],
-        1 | -1 | 2 | -2 | -3 | -4 => [0, 1, 2, 5, 6, 10],
-        _ => unreachable!(),
-    }
-}
-
-/// Require (2, 2m) on optional denial and on every retry and replay.
+/// Require (2, 2m) after the sixth request and on every retry and replay.
 /// Mandatory refusals must retain the operation and family. With no
 /// cold index, warm once before refusing every owner in order.
 fn check_oblique_crossing(slope: i32, cold: Option<usize>) {
@@ -3494,19 +3521,19 @@ fn check_oblique_crossing(slope: i32, cold: Option<usize>) {
         second: [p(3, slope).into(), p(4, 0).into()],
     };
     let expected = p(2, 2 * slope).into();
-    let (requests, owners) = if let Some(index) = cold {
-        (index..=index, cold_oblique_owners(slope))
+    let requests = if let Some(index) = cold {
+        index..=index
     } else {
         let warm = input.clone().into_point().unwrap();
         assert!(warm.coincides_with(&expected).unwrap());
-        (0..=6, [0, 1, 2, 3, 4, 5])
+        0..=6
     };
     for skip in requests {
         let attempt = input.clone();
         let (result, denied) =
             test_allocation::try_refuse(None, skip, || attempt.into_point());
-        assert_eq!(denied.is_none(), skip == owners[5] + 1);
-        if !owners.contains(&skip) {
+        assert_eq!(denied.is_none(), skip == 6);
+        if skip == 6 {
             assert!(result.unwrap().coincides_with(&expected).unwrap());
         } else {
             let Err(ExactCurveError::Blocked(blocker)) = result else {
@@ -4098,12 +4125,18 @@ fn parallel_fidelity_composition_dispatch() {
         });
         assert!(run.is_certified());
         let counts = trace::take_trace();
+        // Five line admissions and two point comparisons each save a
+        // squared distance and its two coordinate differences.
+        assert_eq!(
+            counts.path_count("hypercurve", "line-endpoint-admission", "distinct-rational"),
+            5
+        );
         for (operation, path, expected) in [
             ("mul", "exact-rational", 32),
             ("add", "same-symbolic-basis", 19),
-            ("sub", "same-symbolic-basis", 29),
+            ("sub", "same-symbolic-basis", 15),
             ("sqrt", "rational-perfect-square", 1),
-            ("product_sum", "exact-rational-known-shared-denom", 15),
+            ("product_sum", "exact-rational-known-shared-denom", 8),
         ] {
             assert_eq!(counts.path_count("real", operation, path), expected, "{path}");
         }

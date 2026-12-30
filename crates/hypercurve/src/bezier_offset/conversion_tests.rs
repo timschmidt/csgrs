@@ -8319,7 +8319,7 @@ fn split_chord_linear_tangents_reuse_the_oriented_support() {
         // query must use the retained straight support's endpoints.
         triomphe::Arc::get_mut(&mut base.data)
             .unwrap()
-            .certified_unit_tangent = None;
+            .certified_tangent = None;
         assert!(base.certified_unit_tangent().is_none());
         let point = |square: &Real| {
             CurvePoint2::from(BezierAnalyticParallelPoint2::new(

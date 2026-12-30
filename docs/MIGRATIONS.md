@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Trace rational line decisions directly (2026-12-29)
+
+Trace consumers can now observe `line-endpoint-admission` with
+`distinct-rational` when coordinate comparisons establish distinct
+endpoints. A retained oblique direction can decide crossing and side
+without computing a unit vector. Count `unscaled-rational-cross` and
+`unscaled-rational-side` on the corresponding chord predicates.
+A metric query can now incur the first normalization cost.
+
+`AffineDet2ExactWordFilter::direction_cross_sign` compares directed
+displacements. A zero result includes a zero displacement. Callers
+must check nondegeneracy separately and retain an exact fallback
+when checked arithmetic returns `None`. The native point and chord
+formats are unchanged.
+
 ## Choose transient rational storage (2026-12-29)
 
 Replace `Rational::with_transient_arithmetic(f)` with

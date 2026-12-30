@@ -57,6 +57,16 @@ impl PartialEq for Point2 {
 }
 
 impl Point2 {
+    /// Prove coincidence or separation of two rational points without
+    /// constructing a displacement or a squared distance. Both coordinate
+    /// pairs must have immediate scalar proofs. An unresolved comparison
+    /// leaves the caller's symbolic or wider distance test available.
+    pub(crate) fn immediate_equality(&self, other: &Self) -> Option<bool> {
+        let horizontal = self.x().immediate_equality(other.x())?;
+        let vertical = self.y().immediate_equality(other.y())?;
+        Some(horizontal && vertical)
+    }
+
     /// Check x then y using point equality's scalar proofs. Neither
     /// coordinate pair needs a point owner. Unproved equality returns false.
     pub(crate) fn coordinates_match(left: [&Real; 2], right: [&Real; 2]) -> bool {

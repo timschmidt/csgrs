@@ -14,6 +14,42 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Rational chord directions (29 December 2026)
+
+Keep [the retained rational direction](rustdoc-audit.md#rational-chord-directions-29-december-2026).
+On x86-64 Linux at `c467dbbac`, the exterior supporting-line
+crossing at each of slopes ±8 aborted on 26 cold and 25 warm
+individual allocation refusals. The new definition replay has
+six requests in either state. Each refusal yields a typed storage
+error. Exact coordinate comparisons avoid squared lengths. Two
+retained endpoints supply direction until a metric query needs
+the unit vector. Recheck cache lifetime and metric costs when
+extending fallible arithmetic to private scalar storage.
+
+| Warm isolated slope-8 round trip under either policy | Before | After |
+| --- | ---: | ---: |
+| Allocation requests | 770 | 696 |
+| Requested bytes | 63,536 | 54,112 |
+| Peak additional bytes | 20,032 | 12,272 |
+| Additional bytes retained after drop | 0 | 0 |
+
+Each policy ran 128 iterations with construction, definition
+export and replay, and two point checks. Allocation totals for
+reflection, axial, diagonal and slope-3 controls stayed fixed.
+Over twelve complete six-cut runs per policy, peak live bytes
+fell from 321,118 to 320,214 and final live bytes from 106,660
+to 106,452. The first run requested 4,030,810 bytes across 16,349
+allocations, down 1,056 bytes and six requests. The release
+development driver gained 9,784 text and 136 data bytes and
+lost 1,736 BSS bytes. Shipped images were outside this check.
+
+Four alternating 120-pair series on CPU 4 gave median time changes
+of −0.324%, −0.204%, −0.135% and −0.116%. These small differences
+do not resolve the earlier throughput question. Exact cut results
+and receipts matched. The changed predicate dispatch is recorded
+in the [caller notes](../MIGRATIONS.md#trace-rational-line-decisions-directly-2026-12-29)
+and pinned in the regression tests.
+
 ### Transient integer publication (29 December 2026)
 
 Keep [integer publication for directed chord differences](rustdoc-audit.md#transient-integer-publication-29-december-2026).

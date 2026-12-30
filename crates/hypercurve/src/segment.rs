@@ -121,18 +121,41 @@ impl LineSeg2 {
         })
     }
 
-    /// Constructs a directed chord. Equal endpoint representations or a known zero
-    /// squared length give [`CurveError::ZeroLengthLine`]. If the immediate length
-    /// test is inconclusive, the segment carries no proof of distinctness.
-    pub fn try_new(start: Point2, end: Point2) -> CurveResult<Self> {
+    /// Reject known coincidence before retaining a new or mapped support.
+    /// A rational coordinate proof avoids allocating the squared distance.
+    /// Otherwise retain the existing representation and length checks.
+    /// Return false only when distinctness remains unproved.
+    fn check_endpoints(start: &Point2, end: &Point2) -> CurveResult<bool> {
+        match start.immediate_equality(end) {
+            Some(false) => {
+                #[cfg(feature = "dispatch-trace")]
+                hyperreal::dispatch_trace::record(
+                    "hypercurve",
+                    "line-endpoint-admission",
+                    "distinct-rational",
+                );
+                return Ok(true);
+            }
+            Some(true) => return Err(CurveError::ZeroLengthLine),
+            None => {}
+        }
         if start == end {
             return Err(CurveError::ZeroLengthLine);
         }
-        let endpoints_decided_distinct = match start.distance_squared(&end).zero_status() {
-            ZeroKnowledge::Zero => return Err(CurveError::ZeroLengthLine),
-            ZeroKnowledge::NonZero => true,
-            ZeroKnowledge::Unknown => false,
-        };
+        match start.distance_squared(end).zero_status() {
+            ZeroKnowledge::Zero => Err(CurveError::ZeroLengthLine),
+            ZeroKnowledge::NonZero => Ok(true),
+            ZeroKnowledge::Unknown => Ok(false),
+        }
+    }
+
+    /// Construct a directed chord. Check rational coordinates directly
+    /// before forming a squared length. Equal endpoint representations or
+    /// a proved zero length give [`CurveError::ZeroLengthLine`]. If the
+    /// available tests are inconclusive, the segment carries no proof
+    /// of distinctness. Wider distance calculations can allocate.
+    pub fn try_new(start: Point2, end: Point2) -> CurveResult<Self> {
+        let endpoints_decided_distinct = Self::check_endpoints(&start, &end)?;
         Ok(Self {
             start,
             end,
@@ -493,14 +516,7 @@ impl LineSeg2 {
     where
         F: FnMut(&Point2) -> CurveResult<Point2>,
     {
-        if start == end {
-            return Err(CurveError::ZeroLengthLine);
-        }
-        let endpoints_decided_distinct = match start.distance_squared(&end).zero_status() {
-            ZeroKnowledge::Zero => return Err(CurveError::ZeroLengthLine),
-            ZeroKnowledge::NonZero => true,
-            ZeroKnowledge::Unknown => false,
-        };
+        let endpoints_decided_distinct = Self::check_endpoints(&start, &end)?;
         let support = self
             .has_retained_support
             .then(|| self.support.get())
@@ -2433,7 +2449,16 @@ mod policy_cache_tests {
                     });
                     let trace = dispatch_trace::take_trace();
                     assert_eq!(trace.path_count("real", "add", "same-symbolic-basis"), 13);
-                    assert_eq!(trace.path_count("real", "sub", "same-symbolic-basis"), 13);
+                    // Three exact admissions each avoid both coordinate subtractions.
+                    assert_eq!(trace.path_count("real", "sub", "same-symbolic-basis"), 7);
+                    assert_eq!(
+                        trace.path_count(
+                            "hypercurve",
+                            "line-endpoint-admission",
+                            "distinct-rational"
+                        ),
+                        3
+                    );
                     assert_eq!(
                         trace.path_count(
                             "hyperlimit",

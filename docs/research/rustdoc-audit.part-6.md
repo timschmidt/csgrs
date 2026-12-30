@@ -5786,3 +5786,123 @@ finding or upstream run.
 Local evidence branch `rustdoc-interval-differences-20261229` at
 `7c1fed8d135c9862b2ce45805f44b0d5bae03ed3` retains `docs/evidence/2026-12-29-interval-differences`
 (253 files, 944,366 bytes, digest `4425469c66c71dfa70511be100748722caf7fced4d9a481fee5b3889242a75a7`).
+
+## Rational chord directions (29 December 2026)
+
+**Reproduction.** On `c467dbbac`, the lines from (0,0) to
+(1,m) and (3,m) to (4,0) meet at (2,2m) for nonzero m.
+The parameters 2 and −1 require the infinite supports. At
+each of m = ±8, a single refused allocation during definition
+replay aborted 26 fresh and 25 primed processes. The optimized
+regression reproduced the 104-byte abort on cold request 1.
+The squared length 65 exceeds the small integer pool.
+
+Deferring normalization alone left four aborts in coincidence
+and segment admission. Comparing immediate coordinates eliminated
+those squares. At slope 65, forming the direction itself still
+allocated for 0 − 65. Retaining the two points avoids that
+subtraction until a metric consumer needs the components.
+
+**Review.** Reviewed rational direction, line admission,
+coincidence, support incidence, replay, refusal and dispatch
+paths for P1–P6, P8–P10, P14–P20, P30 and P35–P37.
+
+- `crates/hypercurve/src/bezier_offset.rs`
+- `crates/hypercurve/src/bezier_offset/algebraic_chord.rs`
+- `crates/hypercurve/src/bezier_offset/algebraic_chord/replay.rs`
+- `crates/hypercurve/src/bezier_offset/algebraic_chord/tangent.rs`
+- `crates/hypercurve/src/bezier_offset/conversion_tests.rs`
+- `crates/hypercurve/src/bezier_offset/conversion_tests/chord_builders.rs`
+- `crates/hypercurve/src/curve_point.rs`
+- `crates/hypercurve/src/point.rs`
+- `crates/hypercurve/src/segment.rs`
+- `crates/hyperreal/src/real/arithmetic/linear_algebra.rs`
+- `crates/hyperreal/src/real/arithmetic/tests.rs`
+- `tests/exact_path_failures.rs`
+- `tests/storage_failures.rs`
+
+Hyperreal compares the two left normals after positive
+homogeneous scaling. Rotating both displacements preserves
+their determinant. A zero sign includes degenerate inputs.
+Either product or the difference overflowing declines the
+filter. Tests cover unrelated denominators, reversal, parallel
+and zero directions, overflow before cancellation and the
+representable negative limit.
+
+Hypercurve retains both points for oblique rational directions
+when both differences are proved nonzero and the inputs carry
+no cancellation signal. Translation preserves direction.
+Side tests use the current endpoints because translation changes
+the line constant. Reversal swaps the original pair and drops
+the old unit cache. Metric consumers normalize on demand. A
+refused optional cache keeps the computed result available
+and allows a later publication. Checked work denial, reversal,
+translation, incidence and retry under both policies. Wider
+or undecided coordinate comparisons retain the distance path.
+
+**Evidence.** The optimized regression covers both signs of
+1 through 8, 64, 65 and 1000. Each fresh and primed run now
+requires six requests. Refusing each in turn yields one
+construction blocker and five line evaluation blockers.
+Checked exact retry and replay after each refusal. The warm
+WASI regression passed. A debug probe before the final trace
+changes covered 133 signed slopes in both states. A separate
+test refuses the first allocation during Cartesian coincidence
+and line construction, including equal and cardinal inputs.
+
+For both signs through magnitude 8 under `STRICT` and
+`APPROXIMATE_512`, the SVG bytes matched the parent. A fresh
+reader checked the four source points and (2,2m), reproduced
+the file and split the resulting line at (1,m). Snapshots of
+six successive cuts matched in all 240 vertices, 480 triangles,
+volumes, paired edges and certainty. See the
+[tradeoff ledger](feature-tradeoffs.md#rational-chord-directions-29-december-2026)
+for memory, size and timing.
+
+This resource correction changes dispatch. On the six cuts,
+234 direct endpoint proofs replace 468 differences and 234
+squared lengths. Temporary rationals fell from 16,294 to 15,565.
+The offset fixtures pin three admissions and seven remaining
+subtractions. Parallel fidelity pins five admissions, 15
+subtractions and eight product sums after two additional
+point comparisons. Ring recovery still checks 17 orientations,
+now 13 general and four checked rational decisions, with 31
+or 63 endpoint proofs. The control net trace checks three
+additional admissions. Debug and optimized ring and parallel
+probes matched. See the [trace migration](../MIGRATIONS.md#trace-rational-line-decisions-directly-2026-12-29).
+
+- Hyperreal passed 1,254 all-feature units with four ignored,
+  eight default determinant tests and 48 doctests. Hypercurve
+  passed 342 selected units and 78 integration tests. The root
+  passed 74 units and 108 integration tests including 78
+  storage tests.
+- Workspace formatting, targeted Clippy with warnings denied
+  and all-feature all-target workspace checking passed. Cargo
+  retained manifest warnings for `csgrs-wasm-docs` and
+  `doc-image-embed`.
+- Documented the missing tuple field on `ChordTangent2::Unit`.
+  The public and private default and all-feature views of
+  Hyperreal and Hypercurve passed link and derived checks
+  across 10,855 page visits. Checked five test roots through
+  JSON, fields and expansion. All 5,186 registered tests
+  had documentation.
+- Across 3,564 tracked Rust files, all 1,285 block-local
+  declarations and 103,116 of 104,947 parsed declarations
+  had literal docs. Resolved 1,828 inner module docs and
+  three included READMEs. Matched 115 integration digests
+  and passed 14 interval inventory tests. Moved 46 local
+  candidate rows and preserved historical and external
+  records. The two Alumina trees were unavailable. Semantic
+  review continues. Full CI was waived.
+
+**Limits.** Metric normalization, private rational arithmetic
+and wider fallbacks can still abort under storage refusal.
+These finite results give no general allocation bound. The
+earlier successive-cut slowdown remains open. Rechecked the
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against 40 archived failures and four controls. No new CORE
+finding or upstream run.
+
+Local evidence branch `rustdoc-private-ratios-20261229` at
+`7210a89cdb98af40fc3fb86b2ecebf38a88a0bf5` retains `docs/evidence/2026-12-29-private-ratios`
+(279 files, 1,296,529 bytes, digest `4dcf8ade0f871444f4fb2de0fdae7dec5ae65ef5807f69e58db75610c69187e7`).

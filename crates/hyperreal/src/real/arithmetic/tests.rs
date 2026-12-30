@@ -2213,6 +2213,39 @@ mod tests {
         assert_eq!(reductions(), 1);
     }
 
+    /// Positive denominator clearing preserves turns and reversal. Even
+    /// exact cancellation cannot justify an overflowing word operation.
+    #[test]
+    fn affine_det2_word_direction_cross_sign() {
+        use RealSign::{Negative, Positive, Zero};
+        let filter = |a: &[Real; 2], b: &[Real; 2]| {
+            AffineDet2ExactWordFilter::from_reals([&a[0], &a[1]], [&b[0], &b[1]]).unwrap()
+        };
+        let ratio = |n, d| Real::new(Rational::fraction(n, d).unwrap());
+        let a = [ratio(1, 2), ratio(-1, 3)];
+        let b = [ratio(5, 2), ratio(8, 3)];
+        let c = [ratio(-5, 7), ratio(3, 5)];
+        let d = [ratio(-26, 7), ratio(13, 5)];
+        let parallel = [ratio(2, 7), ratio(21, 10)];
+        let forward = filter(&a, &b);
+        let left = filter(&c, &d);
+        assert_eq!(forward.direction_cross_sign(&left), Some(Positive));
+        assert_eq!(left.direction_cross_sign(&forward), Some(Negative));
+        assert_eq!(filter(&b, &a).direction_cross_sign(&left), Some(Negative));
+        assert_eq!(forward.direction_cross_sign(&filter(&c, &parallel)), Some(Zero));
+        assert_eq!(forward.direction_cross_sign(&filter(&d, &d)), Some(Zero));
+        let origin = [Real::zero(), Real::zero()];
+        let wide: Real = "1e20".parse().unwrap();
+        let diagonal = filter(&origin, &[wide.clone(), wide]);
+        assert_eq!(diagonal.direction_cross_sign(&diagonal), None);
+        let high = Real::from(i64::MIN);
+        let up = filter(&origin, &[high.clone(), high.clone()]);
+        let down = filter(&origin, &[-high.clone(), high]);
+        // Each product has magnitude 2^126. Only the negative turn fits.
+        assert_eq!(up.direction_cross_sign(&down), None);
+        assert_eq!(down.direction_cross_sign(&up), Some(Negative));
+    }
+
     /// Check prepared and direct word-sized rational orientations with unrelated
     /// denominators, zero at the endpoints and a symbolic coordinate outside the word
     /// domain.

@@ -610,11 +610,31 @@ impl BezierAlgebraicChord2 {
             return Some(Ok(Classification::Decided(sign)));
         }
         if let (Some(first), Some(second)) = (
-            self.data.certified_unit_tangent.as_ref(),
-            other.data.certified_unit_tangent.as_ref(),
+            self.data.certified_tangent.as_ref(),
+            other.data.certified_tangent.as_ref(),
         ) && triomphe::Arc::ptr_eq(first, second)
         {
             return Some(Ok(Classification::Decided(RealSign::Zero)));
+        }
+        // Positive lengths cancel from the cross sign. The homogeneous
+        // filter also proves parallelism. Overflow leaves the ordinary
+        // represented tangent predicate available.
+        if let (Some(first), Some(second)) = (
+            self.data.certified_tangent.as_deref(),
+            other.data.certified_tangent.as_deref(),
+        ) && (matches!(first, ChordTangent2::Rational { .. })
+            || matches!(second, ChordTangent2::Rational { .. }))
+            && let Some(a) = first.direction_filter()
+            && let Some(b) = second.direction_filter()
+            && let Some(sign) = a.direction_cross_sign(&b)
+        {
+            #[cfg(feature = "dispatch-trace")]
+            hyperreal::dispatch_trace::record(
+                "hypercurve",
+                "algebraic-chord-tangent-relation",
+                "unscaled-rational-cross",
+            );
+            return Some(Ok(Classification::Decided(sign)));
         }
         let (Some(first), Some(second)) = (
             self.certified_unit_tangent(),
@@ -737,8 +757,8 @@ impl BezierAlgebraicChord2 {
             ));
         }
         if let (Some(first), Some(second)) = (
-            self.data.certified_unit_tangent.as_ref(),
-            other.data.certified_unit_tangent.as_ref(),
+            self.data.certified_tangent.as_ref(),
+            other.data.certified_tangent.as_ref(),
         ) && triomphe::Arc::ptr_eq(first, second)
         {
             // Exact parallel translations clone this shared construction
