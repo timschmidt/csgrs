@@ -14,7 +14,9 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering::Relaxed};
 
-/// System allocator with allocation, byte, live and peak counters.
+/// Forward allocations to the system and measure successful requests
+/// process-wide once a resource atlas activates counting. Overlapping
+/// measurements share one peak and can include unrelated thread activity.
 pub struct CountingAllocator;
 
 /// Enable updates across all threads once a resource atlas starts.
@@ -115,7 +117,10 @@ pub(crate) struct Mark {
     live: i64,
 }
 
-/// Heap use of one call, relative to its start.
+/// Requested heap usage relative to the start of one call. The default
+/// snapshot has five zero counters. Cloning copies the observations.
+/// Equality compares all five fields, including both request counts.
+/// Reading the counters separately does not give an atomic snapshot.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Heap {
     /// New allocations (excluding reallocations).
@@ -127,6 +132,8 @@ pub struct Heap {
     /// Highest live bytes above the starting live total.
     pub peak: u64,
     /// Live bytes above the start while the result is still held.
+    /// A net decrease reports zero here. Residue accounting separately
+    /// retains the signed change through destruction of the result.
     pub retained: u64,
 }
 

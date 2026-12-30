@@ -770,6 +770,7 @@ fn update_benchmarks_score(config: Config, path: &Path, score: PromotedScore, ti
 /// Persisted history, active replay eligibility and score provenance across a refresh.
 mod tests {
     use super::*;
+    use crate::test_directory;
 
     /// Test-only report identity and switches independent of each crate's benchmark settings.
     const FIXTURE: Config = Config {
@@ -778,17 +779,6 @@ mod tests {
         skip_env: "PERF_ATLAS_TEST_SKIP_FIXTURE_REPORTS",
         case_count_env: "PERF_ATLAS_TEST_FIXTURE_CASES",
     };
-
-    /// Make an isolated report directory. WASI requires a writable preopen
-    /// at TMPDIR or the current directory because it has no default temp path.
-    fn test_directory() -> tempfile::TempDir {
-        #[cfg(target_os = "wasi")]
-        {
-            tempfile::tempdir_in(std::env::var_os("TMPDIR").unwrap_or_else(|| ".".into())).unwrap()
-        }
-        #[cfg(not(target_os = "wasi"))]
-        tempfile::tempdir().unwrap()
-    }
 
     /// Inline tables and array-of-tables spellings select the same sorted names.
     /// An unreadable declaration must stop a refresh before it can retire live seeds.

@@ -94,10 +94,11 @@ impl Probe {
         (unsafe { self.base.add(self.page) }, self.size - self.page)
     }
 
-    /// Run `f` on the private stack and return its stack depth in bytes.
+    /// Run `f` on the private stack. Return its calibrated page extent
+    /// in bytes, or no depth if reset or residency measurement failed.
     ///
-    /// Panics inside `f` are caught on the private stack and resumed after
-    /// switching back, so they propagate normally to the caller.
+    /// Catch unwinding panics on the private stack and resume them after
+    /// switching back. An aborting panic terminates the process.
     pub(crate) fn run<R>(&mut self, f: impl FnOnce() -> R) -> (R, Option<usize>) {
         let (low, len) = self.usable();
         // SAFETY: `low..low+len` is our own writable private mapping; after
@@ -220,11 +221,15 @@ mod tests {
     }
 }
 
-/// The interpreter has no assembly stack switch. Preserve the callback
-/// result without claiming a measured depth of zero.
-#[cfg(miri)]
+/// Without a native stack switch, preserve the callback result and
+/// distinguish an unavailable measurement from a measured zero.
+#[cfg(not(all(
+    not(miri),
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+)))]
 #[test]
-fn interpreter_has_no_private_stack() {
+fn unsupported_probe_reports_no_depth() {
     assert!(Probe::new(1 << 20).is_none());
     let mut calls = 0;
     let measured = Probe.run(|| {

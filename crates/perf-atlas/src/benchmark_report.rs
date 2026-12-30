@@ -350,7 +350,7 @@ mod tests {
     /// Each malformed source or replacement must fail before changing the old file.
     #[test]
     fn malformed_markers_and_invalid_utf8_preserve_the_report() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_directory();
         let path = dir.path().join("benchmarks.md");
         let section = format!("{BEGIN}\nnew\n{END}\n");
         for old in [
@@ -390,7 +390,7 @@ mod tests {
     #[test]
     fn follows_report_symlinks_and_preserves_permissions() {
         use std::os::unix::fs::{PermissionsExt, symlink};
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_directory();
         let path = dir.path().join("report.md");
         let link = dir.path().join("benchmarks.md");
         let section = format!("{BEGIN}\nfirst\n{END}\n");

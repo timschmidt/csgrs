@@ -507,7 +507,7 @@ mod tests {
     /// and a zero fastest time gives no finite relative ratio.
     #[test]
     fn reports_only_observed_statistics() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_directory();
         sample(
             &dir.path().join("a"),
             "first",
@@ -537,7 +537,7 @@ mod tests {
     /// Different result directories claiming the same full ID cannot silently replace each other.
     #[test]
     fn duplicate_stored_ids_are_an_error() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_directory();
         sample(
             &dir.path().join("a"),
             "duplicate",
@@ -560,7 +560,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn criterion_directory_aliases_do_not_repeat_measurements() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_directory();
         let case = dir.path().join("case");
         sample(&case, "single", "a", r#"{"mean":{"point_estimate":1}}"#);
         std::os::unix::fs::symlink(dir.path(), case.join("ancestor")).unwrap();
@@ -574,7 +574,7 @@ mod tests {
     /// quoted hash characters belong to the path. Also recognize a directory target.
     #[test]
     fn catalog_respects_cargo_paths_and_multiline_features() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_directory();
         fs::write(
             dir.path().join("Cargo.toml"),
             r#"

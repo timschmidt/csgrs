@@ -138,16 +138,6 @@ mod tests {
         }],
     }];
 
-    /// Independent report and estimate roots within a writable WASI preopen or native temp directory.
-    fn fixture() -> tempfile::TempDir {
-        tempfile::tempdir_in(
-            std::env::var_os("TMPDIR")
-                .map(std::path::PathBuf::from)
-                .unwrap_or_else(std::env::temp_dir),
-        )
-        .unwrap()
-    }
-
     /// Exercise the production file-to-file publication path with deterministic directory selection.
     fn refresh(root: &Path) -> io::Result<()> {
         publish(
@@ -163,7 +153,7 @@ mod tests {
     /// Invalid JSON, unrelated statistics, and unusable means must leave the prior report intact.
     #[test]
     fn invalid_estimates_preserve_catalog() {
-        let dir = fixture();
+        let dir = crate::test_directory();
         let root = dir.path();
         let new = root.join("g/b/new");
         fs::create_dir_all(&new).unwrap();
@@ -189,7 +179,7 @@ mod tests {
     /// Bad marker pairs and invalid UTF-8 preserve every existing byte on failure.
     #[test]
     fn damaged_catalog_is_never_reinitialized() {
-        let dir = fixture();
+        let dir = crate::test_directory();
         let report = dir.path().join("benchmarks.md");
         for bytes in [
             &b"\xff"[..],
@@ -210,7 +200,7 @@ mod tests {
     /// under the mean. Repeating the same publication produces identical bytes.
     #[test]
     fn reports_stored_mean_and_confidence_only() {
-        let dir = fixture();
+        let dir = crate::test_directory();
         let root = dir.path();
         let report = root.join("benchmarks.md");
         let prefix = "manual <!-- BEGIN probe -->  \r\n";

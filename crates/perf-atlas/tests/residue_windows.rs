@@ -1,4 +1,6 @@
 //! Isolate process-wide allocation counts while exercising the public JSON report.
+mod support;
+
 use perf_atlas::{Atlas, Config, CountingAllocator, Outcome};
 use std::{cell::RefCell, rc::Rc};
 
@@ -37,7 +39,7 @@ impl Drop for FailedCall {
 /// Reason text and diagnostic counter storage belong to the report itself.
 #[test]
 fn residue_combines_callback_and_drop_deltas_before_clamping() {
-    let path = std::env::temp_dir().join(format!("atlas-windows-{}.json", std::process::id()));
+    let path = support::report_path();
     let mut atlas = Atlas::new(
         "residue",
         Config {
@@ -65,7 +67,7 @@ fn residue_combines_callback_and_drop_deltas_before_clamping() {
     );
     atlas.finish();
     let json = std::fs::read_to_string(&path).unwrap();
-    std::fs::remove_file(path).unwrap();
+    path.close().unwrap();
     let residues: Vec<u64> = json
         .split("\"residue\":")
         .skip(1)

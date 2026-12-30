@@ -1,4 +1,6 @@
 //! Resource atlases measure heap, stack, shape and counters per call.
+mod support;
+
 use perf_atlas::{Atlas, Config, CountingAllocator, Shape, Shaped};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -43,12 +45,12 @@ fn resources(json: &str, key: &str) -> Vec<f64> {
         .collect()
 }
 
-/// Exercise peak/retained heap, recursion depth, deferred shape, counters and panic reporting.
+/// Exercise heap, recursion depth, deferred shape, counters and explicit failure.
+/// An unwinding target must also report a caught panic as an error point.
 #[test]
 fn resource_points_record_heap_stack_shape_counters_and_failures() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-    let path =
-        std::env::temp_dir().join(format!("perf-atlas-resources-{}.json", std::process::id()));
+    let path = support::report_path();
     let mut atlas = Atlas::new(
         "test",
         Config {
@@ -57,7 +59,7 @@ fn resource_points_record_heap_stack_shape_counters_and_failures() {
             peak_ceiling: 48 << 20,
             ..Config::quick()
         },
-        Some(path.to_string_lossy().into_owned()),
+        Some(path.to_str().unwrap().to_owned()),
     );
     atlas.counter("events", events);
     // Allocate m KiB and either retain the buffer or drop it inside the call.
@@ -87,6 +89,7 @@ fn resource_points_record_heap_stack_shape_counters_and_failures() {
     atlas.operation("g", "recursion", "frames", "recursive frames");
     // Unsupported hosts run on the ordinary test thread stack.
     let native_probe = cfg!(all(
+        not(miri),
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ));
@@ -96,12 +99,17 @@ fn resource_points_record_heap_stack_shape_counters_and_failures() {
         [1.0, 2.0, 3.0]
     };
     atlas.sweep("frames", &depths, |m, _| m as u64, |&d| recurse(d));
-    // A panicking call is an error point, not a crash.
-    atlas.operation("g", "panics", "m", "panics");
-    atlas.sweep("k", &[1.0], |m, _| m, |_: &f64| -> u64 { panic!("boom") });
+    atlas.operation("g", "failure", "m", "returns error code 17");
+    atlas.sweep("k", &[1.0], |m, _| m, |_| Err::<u64, _>(17));
+    // An aborting panic cannot reach the atlas's catch_unwind boundary.
+    #[cfg(panic = "unwind")]
+    {
+        atlas.operation("g", "panics", "m", "panics");
+        atlas.sweep("k", &[1.0], |m, _| m, |_: &f64| -> u64 { panic!("boom") });
+    }
     atlas.finish();
     let json = std::fs::read_to_string(&path).unwrap();
-    std::fs::remove_file(&path).ok();
+    path.close().unwrap();
     assert!(json.contains("\"metric\":\"resources\""));
     assert!(json.contains("\"counters\":[\"events\"]"));
 
@@ -132,6 +140,12 @@ fn resource_points_record_heap_stack_shape_counters_and_failures() {
         assert!(stacks.iter().all(|s| s.is_nan()));
         assert!(json.contains("\"stack_measured\":false"));
     }
+    let report: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let failure = &report["operations"][2]["series"][0]["points"][0];
+    assert_eq!(failure[5], "error");
+    assert_eq!(failure[6], "17");
+    assert_eq!(failure[7]["succeeded"], false);
+    #[cfg(panic = "unwind")]
     assert!(json.contains("\"panic: boom\""));
 }
 
@@ -144,7 +158,7 @@ fn residue_counts_bytes_left_after_the_result_is_dropped() {
         /// Hold buffers for the lifetime of this test thread.
         static CACHE: RefCell<Vec<Vec<u8>>> = const { RefCell::new(Vec::new()) };
     }
-    let path = std::env::temp_dir().join(format!("perf-atlas-residue-{}.json", std::process::id()));
+    let path = support::report_path();
     let mut atlas = Atlas::new(
         "test",
         Config {
@@ -152,7 +166,7 @@ fn residue_counts_bytes_left_after_the_result_is_dropped() {
             stack_reserve: 16 << 20,
             ..Config::quick()
         },
-        Some(path.to_string_lossy().into_owned()),
+        Some(path.to_str().unwrap().to_owned()),
     );
     atlas.operation("g", "cache", "KiB", "grows a cache each call");
     atlas.sweep(
@@ -163,7 +177,7 @@ fn residue_counts_bytes_left_after_the_result_is_dropped() {
     );
     atlas.finish();
     let json = std::fs::read_to_string(&path).unwrap();
-    std::fs::remove_file(&path).ok();
+    path.close().unwrap();
     let residue = resources(&json, "residue");
     assert!(residue[0] >= 65536.0, "{residue:?}");
 }
@@ -172,8 +186,7 @@ fn residue_counts_bytes_left_after_the_result_is_dropped() {
 #[test]
 fn unavailable_stack_preserves_callback_and_reports_null_depth() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-    let path =
-        std::env::temp_dir().join(format!("perf-atlas-no-stack-{}.json", std::process::id()));
+    let path = support::report_path();
     let mut atlas = Atlas::new(
         "fallback",
         Config {
@@ -196,7 +209,7 @@ fn unavailable_stack_preserves_callback_and_reports_null_depth() {
     );
     atlas.finish();
     let json = std::fs::read_to_string(&path).unwrap();
-    std::fs::remove_file(path).unwrap();
+    path.close().unwrap();
     assert_eq!(calls, 2);
     assert!(json.contains(",1,\"ok\",null,{"));
     assert!(json.contains("\"stack_measured\":false"));

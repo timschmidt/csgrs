@@ -66513,14 +66513,17 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Main integration review history](rustdoc-audit.part-6.md#main-integration-review-history-30-december-2026)
 
+## Perf Atlas outcome diagnostics (30 December 2026)
+
+[Perf Atlas outcome diagnostics](rustdoc-audit.part-6.md#perf-atlas-outcome-diagnostics-30-december-2026)
+
 ## Next work
 
-At this checkpoint 145 Rust files match explicit versions and 3,430
-lack one. The total includes the earlier integration reviews. Reconcile
-other earlier references with source revisions and read each missing or
-changed version before crediting it. Check outstanding generated-code
-scope in the integration notes, including Perf Atlas memory, stack and
-resource fixtures.
+At this checkpoint 150 Rust files match explicit versions and 3,426
+lack one. Reconcile earlier references with source revisions and read
+each missing or changed version before crediting it. Check outstanding
+generated code in the integration notes, including the Hypersdf torus
+enclosure and Hyperdynamics field Taylor recurrence.
 Follow the ownership of the incident radial pair, angular parameter,
 chord endpoint translations and tangent images through refusal and retry.
 Trace stationary images, vertical events and retracing through other

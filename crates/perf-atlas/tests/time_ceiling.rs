@@ -1,4 +1,6 @@
 //! Preserve the initial callback outcome even when there is no second call.
+mod support;
+
 use perf_atlas::{Atlas, Config, CountingAllocator, Outcome};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -45,7 +47,7 @@ fn initial_call_outcomes_survive_time_stops() {
         (true, Some("qualified")),
     ];
     for resources in [false, true] {
-        let path = std::env::temp_dir().join(format!("atlas-time-{}.json", std::process::id()));
+        let path = support::report_path();
         let mut atlas = Atlas::new(
             "test",
             Config {
@@ -71,7 +73,7 @@ fn initial_call_outcomes_survive_time_stops() {
         }
         atlas.finish();
         let bytes = std::fs::read(&path).unwrap();
-        std::fs::remove_file(path).unwrap();
+        path.close().unwrap();
         let report: Value = serde_json::from_slice(&bytes).unwrap();
         for (index, (pass, message)) in cases.into_iter().enumerate() {
             let op = &report["operations"][index];
@@ -95,6 +97,86 @@ fn initial_call_outcomes_survive_time_stops() {
                 assert_eq!(point[2], point[3]);
                 assert!(point[7].is_null());
             }
+        }
+    }
+}
+
+/// Each composite must skip successes before a failure and between a
+/// silent failure and the first diagnostic. Probe rejects the wrong
+/// accessor even if another member could supply the right text.
+#[test]
+fn composite_failure_skips_successes() {
+    let success = || Probe {
+        pass: true,
+        message: Some("qualified"),
+    };
+    let silent = || Probe {
+        pass: false,
+        message: None,
+    };
+    let failure = |message| Probe {
+        pass: false,
+        message: Some(message),
+    };
+    let pair = (success(), failure("pair"));
+    let list = vec![silent(), success(), failure("list"), failure("later")];
+    assert!(!pair.succeeded());
+    assert_eq!(pair.reason().as_deref(), Some("pair"));
+    assert!(!list.succeeded());
+    assert_eq!(list.reason().as_deref(), Some("list"));
+    assert_eq!((silent(), success()).reason(), None);
+    assert_eq!(
+        (vec![silent(), success()], pair).reason().as_deref(),
+        Some("pair")
+    );
+}
+
+/// Keep the nested failure text when inspecting the timing probe and
+/// the fresh measured call in resource mode. A caught panic or a note
+/// on the successful prefix cannot stand in for the failed operation.
+#[test]
+fn nested_failure_reaches_the_report() {
+    for resources in [false, true] {
+        let path = support::report_path();
+        let mut atlas = Atlas::new(
+            "nested",
+            Config {
+                resources,
+                stack_reserve: 1 << 20,
+                ..Config::quick()
+            },
+            Some(path.to_str().unwrap().to_owned()),
+        );
+        atlas.operation("outcome", "nested", "count", "failure inside a vector");
+        atlas.sweep(
+            "mixed",
+            &[1.0],
+            |_, _| (),
+            |_| {
+                let pass = || Probe {
+                    pass: true,
+                    message: Some("qualified"),
+                };
+                (
+                    pass(),
+                    vec![
+                        pass(),
+                        Probe {
+                            pass: false,
+                            message: Some("invalid"),
+                        },
+                    ],
+                )
+            },
+        );
+        atlas.finish();
+        let report: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        path.close().unwrap();
+        let point = &report["operations"][0]["series"][0]["points"][0];
+        assert_eq!(point[5], "error");
+        assert_eq!(point[6], "invalid");
+        if resources {
+            assert_eq!(point[7]["succeeded"], false);
         }
     }
 }

@@ -1,4 +1,6 @@
 //! Public resource reports retain callback outcomes independently of sampling stops.
+mod support;
+
 use perf_atlas::{Atlas, Config, CountingAllocator};
 use serde_json::Value;
 
@@ -16,7 +18,7 @@ fn allocate(outcome: &bool) -> bool {
 /// Compare identical workloads with opposite outcomes across all three sampling APIs.
 #[test]
 fn heap_ceiling_preserves_failure_and_success_across_sampling_modes() {
-    let path = std::env::temp_dir().join(format!("atlas-ceiling-{}.json", std::process::id()));
+    let path = support::report_path();
     let mut atlas = Atlas::new(
         "test",
         Config {
@@ -41,7 +43,7 @@ fn heap_ceiling_preserves_failure_and_success_across_sampling_modes() {
     }
     atlas.finish();
     let report: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    std::fs::remove_file(path).unwrap();
+    path.close().unwrap();
     for (i, pass) in [false, true].into_iter().enumerate() {
         let op = &report["operations"][i];
         let grid = &op["grids"][0];

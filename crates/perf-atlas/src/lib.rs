@@ -249,6 +249,8 @@ impl Rng {
 /// actually checks the intended completion condition and preserves needed evidence.
 pub trait Outcome {
     /// Report whether this callback result satisfies the caller's completion contract.
+    /// Return a stable decision. A failed tuple or vector can query this
+    /// status again when selecting the diagnostic to report.
     fn succeeded(&self) -> bool;
     /// Optional evidence about a successful probe or measured call, such as its predicate
     /// certainty. Sweep and fuzz points store this text in their diagnostic slot. Grid cells
@@ -401,6 +403,16 @@ always_succeeds!(
     f64,
     String
 );
+/// A successful member may only support success notes. Ask for its
+/// failure diagnostic only when its own decision warrants that call.
+fn failure_reason(value: &impl Outcome) -> Option<String> {
+    if value.succeeded() {
+        None
+    } else {
+        value.reason()
+    }
+}
+
 /// Combine the completion, diagnostic and shape of two callback results.
 impl<A: Outcome, B: Outcome> Outcome for (A, B) {
     /// Require both tuple members to succeed, short-circuiting before the second when the first fails.
@@ -415,9 +427,9 @@ impl<A: Outcome, B: Outcome> Outcome for (A, B) {
                 .flatten(),
         )
     }
-    /// Return the first available member reason, preferring the left, without checking which member failed.
+    /// Return the first diagnostic supplied by a failed member, left to right.
     fn reason(&self) -> Option<String> {
-        self.0.reason().or_else(|| self.1.reason())
+        failure_reason(&self.0).or_else(|| failure_reason(&self.1))
     }
     /// Take componentwise maxima across all available child shapes.
     fn shape(&self) -> Option<Shape> {
@@ -434,9 +446,9 @@ impl<T: Outcome> Outcome for Vec<T> {
     fn success_note(&self) -> Option<String> {
         joined_notes(self.iter().filter_map(Outcome::success_note))
     }
-    /// Return the first available element reason, without independently checking that element's status.
+    /// Skip successes and silent failures. Return the first supplied failure diagnostic.
     fn reason(&self) -> Option<String> {
-        self.iter().find_map(Outcome::reason)
+        self.iter().find_map(failure_reason)
     }
     /// Take componentwise maxima across all available child shapes.
     fn shape(&self) -> Option<Shape> {
@@ -1035,7 +1047,7 @@ impl Atlas {
     /// Ordinary failed Outcome probes retain timings and do not stop the series. Their
     /// finite timings also feed prediction. A time ceiling stores the initial duration and
     /// outcome as ok-ceiling or error-ceiling with any diagnostic. A heap ceiling preserves the measured result
-    /// status. A panic stores an error and stops. Prediction
+    /// status. A caught unwinding panic stores an error and stops. Prediction
     /// marks its first omitted point predicted; all subsequent points are skipped. An
     /// empty axis still appends an empty Series. No complete-axis or hard-timeout promise
     /// is made; measurement's setup, reuse, and resource limitations apply.
@@ -1576,6 +1588,18 @@ pub fn ladder(lo: u64, hi: u64, steps: usize) -> Vec<f64> {
     out
 }
 
+#[cfg(all(test, feature = "benchmark-report"))]
+/// Make an isolated report directory. WASI requires a writable preopen
+/// at TMPDIR or the current directory because it has no default temp path.
+pub(crate) fn test_directory() -> tempfile::TempDir {
+    #[cfg(target_os = "wasi")]
+    {
+        tempfile::tempdir_in(std::env::var_os("TMPDIR").unwrap_or_else(|| ".".into())).unwrap()
+    }
+    #[cfg(not(target_os = "wasi"))]
+    tempfile::tempdir().unwrap()
+}
+
 /// Bounded harness regressions for generation, record assembly, fresh inputs, and unwind reporting.
 #[cfg(test)]
 mod tests {
@@ -1598,10 +1622,10 @@ mod tests {
     }
 
     #[test]
-    /// Exercise small sweep/fuzz/grid records, one JSON quote, fresh inputs, panic stopping, and a ladder.
+    /// Exercise small sweep/fuzz/grid records, one JSON quote, fresh inputs and a ladder.
     ///
-    /// Asserts selected row counts, no repeated use of each fresh Cell, a formatted panic
-    /// reason and following skipped point, and one four-value ladder. All outer inputs
+    /// Asserts selected row counts, no repeated use of each fresh Cell and one
+    /// four-value ladder. All outer inputs
     /// share a factory-owned cache primed by the first probe. Despite the name,
     /// it does not call finish or parse a complete JSON document. Uses real clocks and
     /// quick settings, so severe scheduling delays can affect its stopping assumptions.
@@ -1657,7 +1681,13 @@ mod tests {
         assert!(used.get() > 1 && built.get() >= used.get());
         assert_eq!(warm_reads.get(), used.get() - 1);
 
-        // A panic is recorded as a failed point and ends the series.
+        assert_eq!(ladder(1, 1000, 4), vec![1.0, 10.0, 100.0, 1000.0]);
+    }
+
+    /// A caught unwinding panic ends the series and preserves its message.
+    #[cfg(panic = "unwind")]
+    #[test]
+    fn unwinding_panic_stops_sweep() {
         let mut atlas = Atlas::new("test", Config::quick(), None);
         atlas.operation("g", "panics", "m", "panics at m = 2");
         atlas.sweep(
@@ -1670,6 +1700,5 @@ mod tests {
         assert_eq!(points[1].status, "error");
         assert_eq!(points[1].reason.as_deref(), Some("panic: boom 2"));
         assert_eq!(points[2].status, "skipped");
-        assert_eq!(ladder(1, 1000, 4), vec![1.0, 10.0, 100.0, 1000.0]);
     }
 }

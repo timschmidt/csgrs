@@ -911,45 +911,45 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "13abe55f3662845f145c0fe25f7782d64ee283b754cac2c785f234715de7172e",
-      "review_base_revision": "47206476c",
-      "reviewed_sha256": "297a8e844d4dd35556424517e47525f70fa37fb6bd92371570199d626c87eb0f",
-      "generated_scope": "Package manifest. Linux target dependencies supply stack probing, serde_json is a test dependency. Reviewed the optional non-default scalar dependency and both harness configurations. Verified the benchmark-report feature and optional reporting dependencies against the locked graph. The feature is disabled by default."
+      "review_base_revision": "a12f323a4",
+      "reviewed_sha256": "82d0e6231db2fede42fc443ed63097642ef62040b5979da445ab4589b0d333f0",
+      "generated_scope": "Package manifest. Linux target dependencies supply stack probing, serde_json is a test dependency. Reviewed the optional non-default scalar dependency and both harness configurations. Verified the benchmark-report feature and optional reporting dependencies against the locked graph. The feature is disabled by default. Test report paths now use the same tempfile version with default features off, including when benchmark-report is disabled. Native and WASI tests used the frozen lockfile."
     },
     {
       "path": "crates/perf-atlas/src/lib.rs",
       "overlaps_rustdoc_branch": true,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "5c2dbb0d606af702c021f9308a3ab6a3d0be295d0a5996d9b9c92a4f72a7fcfe",
-      "generated_scope": "Reconciled the whole-file review at 8770db430 with all subsequent changes to sampling, outcome composition, memory and stack measurement, ceilings, registration, serialization and scalar feature exposure. Exercised core and all-feature tests, macro-provided Outcome implementations, native private docs and integration consumers. Dedicated module and workload evidence is recorded in the audit ledger. Reviewed the benchmark-report module gate and checked feature-enabled private documentation and both WebAssembly builds. Verified successful callback notes propagate through shaped, tuple and vector observations and reach sweep records in timing and resource modes. Grid diagnostics are limited to initial time stops. Reviewed the signed warmup and measured sample index range, executed its doctest at the full u32 sample limit and exercised both geometry benchmark drivers. Reviewed the retained_fuzz module gate and its four benchmark consumers. Verified the default-free and reporting test configurations and private reporting API inventory. Exercised probe-to-sample reuse of factory-owned state with distinct outer inputs. Reviewed the allocator, heap and optional scalar-node re-exports and verified their private Rustdoc inventory with all features. Checked both initial call windows, time stops and their outcome hooks in all three sampling modes. Verified default and all-feature private items, expanded test registration, resource counters and Wasm builds. Reviewed explicit inlining of CountingAllocator, Heap and ScalarNodes. Checked their separate introduction paragraphs in ordinary and hidden-inclusive public HTML with all features. The compiler-generated Eq field assertions still lack inline prose.",
-      "review_base_revision": "e114aa746",
-      "reviewed_sha256": "53948493e9797b281004825baaca90ef86be418079939660481ac7e7f71fdb85"
+      "generated_scope": "Reconciled the whole-file review at 8770db430 with all subsequent changes to sampling, outcome composition, memory and stack measurement, ceilings, registration, serialization and scalar feature exposure. Exercised core and all-feature tests, macro-provided Outcome implementations, native private docs and integration consumers. Dedicated module and workload evidence is recorded in the audit ledger. Reviewed the benchmark-report module gate and checked feature-enabled private documentation and both WebAssembly builds. Verified successful callback notes propagate through shaped, tuple and vector observations and reach sweep records in timing and resource modes. Grid diagnostics are limited to initial time stops. Reviewed the signed warmup and measured sample index range, executed its doctest at the full u32 sample limit and exercised both geometry benchmark drivers. Reviewed the retained_fuzz module gate and its four benchmark consumers. Verified the default-free and reporting test configurations and private reporting API inventory. Exercised probe-to-sample reuse of factory-owned state with distinct outer inputs. Reviewed the allocator, heap and optional scalar-node re-exports and verified their private Rustdoc inventory with all features. Checked both initial call windows, time stops and their outcome hooks in all three sampling modes. Verified default and all-feature private items, expanded test registration, resource counters and Wasm builds. Reviewed explicit inlining of CountingAllocator, Heap and ScalarNodes. Checked their separate introduction paragraphs in ordinary and hidden-inclusive public HTML with all features. The compiler-generated Eq field assertions still lack inline prose. Reviewed all authored code again, including the 16 unconditional Outcome implementations and the callback diagnostics for tuples and vectors. Checked the compiler field assertions and method links on Linux and WASI Preview 1. Compared test registrations with both harnesses at defaults and all features. The unwinding-only panic case is separate from portable sweep checks.",
+      "review_base_revision": "a12f323a4",
+      "reviewed_sha256": "658c0d8c16c08bb6b5ff54beb598735caf8a080e9e55c350adceb4a8f855f216"
     },
     {
       "path": "crates/perf-atlas/src/memory.rs",
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "0fabf58b4bd41fa4ac691ccec444d5448ce03a97b2b4b1eb8a55dcf74d54b378",
-      "review_base_revision": "37a76d19a",
-      "reviewed_sha256": "5d0e64fa1c8734d798c75a616c004360e89ded6a56119553931deb5e7ee23049",
-      "generated_scope": "Derived trait documentation remains open. The allocator installation doctest compiles."
+      "review_base_revision": "a12f323a4",
+      "reviewed_sha256": "5a0b3d6cebfefd1494788aba5cf4dcd19549ee670b98dba896ceed5226ee56ed",
+      "generated_scope": "Read all allocator entry points and the signed measurement windows. Reviewed Clone, Copy, Debug, Default, PartialEq, Eq and marker expansions across Mark and Heap on native Linux and WASI Preview 1. The hidden Eq check requires a u64 field type. Checked public and private method links and field prose at defaults and all features. The allocator installation doctest compiles."
     },
     {
       "path": "crates/perf-atlas/src/stack.rs",
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "e64faf541ecae4e6f5b1cb3efd689096b041f61231b63bac0e9b0162eea6e3ac",
-      "review_base_revision": "0070734f9",
-      "reviewed_sha256": "dcca3fefcdf12957b48dc220db7eb42b39742afaa3e5ce67909c16dd05045211",
-      "generated_scope": "Native tests executed, WASI test configuration compiled. Generated test harness and TLS expansion review remains open. Reproduced the missing psm stack switch under Miri. Checked the unavailable-depth callback in Miri and native probing on Linux."
+      "review_base_revision": "a12f323a4",
+      "reviewed_sha256": "7a7d72658dc5d37c4f43b1b2c3885c457f3bf1500274f6d2e55c1c4b33937a90",
+      "generated_scope": "Reviewed native reservation, calibration, reset, residency, unwind and fallback paths. Checked native and WASI Preview 1 registrations against test executables. Native Linux exercised probing. WASI and Miri exercised the unavailable-depth callback. This module defines no thread-local key."
     },
     {
       "path": "crates/perf-atlas/tests/resources.rs",
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "4c62c39dce52bde3e4e12f4a71d13492ee0b7c3117f7f79b4236ab93ae3c58c6",
-      "review_base_revision": "7a54952b1",
-      "reviewed_sha256": "830a7f4c08c84dc51928ad919ddbcd28cd1db8583cad1376487337d418a67df1",
-      "generated_scope": "Native tests executed, WASI test configuration compiled. Generated test harness and TLS expansion review remains open."
+      "review_base_revision": "a12f323a4",
+      "reviewed_sha256": "8af47e33d370295683ebe697cdb9c573658f36df2b0688a5462a8e2c98296ba3",
+      "generated_scope": "Reviewed allocator delegation, test descriptors, entry point, thread-local CACHE initialization and access on native Linux and WASI Preview 1 at defaults and all features. Executed both reports and fallback checks. Panic reporting requires unwinding. Miri exercised the cache and unavailable-stack cases."
     },
     {
       "path": "docs/MIGRATIONS.md",

@@ -24,3 +24,5 @@ psm = "0.1.32"
 
 [dev-dependencies]
 serde_json = "1"
+# Report fixtures need isolated output paths even without benchmark-report.
+tempfile = { version = "3", default-features = false }

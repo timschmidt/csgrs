@@ -8666,3 +8666,75 @@ The new register check uses merge bytes as a fixed historical baseline.
 The existing check still compares current review digests separately.
 
 - Whole-file SHA-256 `scripts/test-rustdoc-scope.py` `19c2ee7770312c697f0af5c1a2e7ee440e860b58c509c4d322cbbd93cb510eec`
+
+## Perf Atlas outcome diagnostics (30 December 2026)
+
+Perf Atlas owns callback completion, diagnostic selection and resource
+reporting (P6, P8–P9, P35–P37). At `a12f323a4` a failed tuple or vector
+could take a diagnostic from an earlier success. A test member that
+rejects failure queries after success panicked. The corrected traversal
+rechecks each member's stable completion status and takes the first
+available reason from a failure, skipping silent failures. This can
+add status calls on the error path. No change to success notes, shape
+aggregation, timing policy or geometry dispatch. Pair, vector and nested
+witnesses include failures without reasons. The writer must retain
+`error` and `invalid` in timing and resource modes and a false completion
+bit in the resource record.
+
+Read all 2,762 lines of the following versions. Followed the first
+timed callback, warm-up, fresh resource measurement, ceiling stops,
+result destruction and JSON output. Reviewed affected test sites in
+the benchmark report, Criterion reader and binary reader and retained
+fuzz module separately. Those site checks give no whole-file credit.
+
+- Whole-file SHA-256 `crates/perf-atlas/src/memory.rs` `5a0b3d6cebfefd1494788aba5cf4dcd19549ee670b98dba896ceed5226ee56ed`
+- Whole-file SHA-256 `crates/perf-atlas/src/stack.rs` `7a7d72658dc5d37c4f43b1b2c3885c457f3bf1500274f6d2e55c1c4b33937a90`
+- Whole-file SHA-256 `crates/perf-atlas/tests/resources.rs` `8af47e33d370295683ebe697cdb9c573658f36df2b0688a5462a8e2c98296ba3`
+- Whole-file SHA-256 `crates/perf-atlas/tests/support/mod.rs` `dc14498dd553e41592da1917f6e6294e5454d260c7c02d671876aecfacccac6a`
+- Whole-file SHA-256 `crates/perf-atlas/tests/ceiling_outcome.rs` `35315538d8dd11f31614705af70ecb08fc7d16dc45a6b3c1ce25b5037f796c5e`
+- Whole-file SHA-256 `crates/perf-atlas/tests/residue_windows.rs` `ae0a25476a3fe80474e7a549e9a88b8677c0fef1649a64c6247daa262e1a0151`
+- Whole-file SHA-256 `crates/perf-atlas/tests/success_notes.rs` `77160a4d350e03b8e33b1f3a32ed6ae711da1ab4718d39ca959f472e4bd92285`
+- Whole-file SHA-256 `crates/perf-atlas/tests/time_ceiling.rs` `789756493e85f0d43d8adbf919e569c8559783613f0637838b29da4ecd2f31c8`
+- Whole-file SHA-256 `crates/perf-atlas/src/lib.rs` `658c0d8c16c08bb6b5ff54beb598735caf8a080e9e55c350adceb4a8f855f216`
+
+- Heap counters measure changes during active windows. Live bytes at
+  return clamp to zero. Residue adds the signed drop change before
+  clamping and excludes intervening diagnostic work. The retained
+  buffer witness checks 4,096, 2,048 and zero bytes. Reviewed the
+  generated thread-local key and storage lifetime, four allocator
+  entry points, Mark and Heap derives, including equality of all five
+  counters, and the 16 unconditional success implementations.
+- Native stack probing estimates touched pages relative to the baseline
+  and excludes the guard. Unsupported probes preserve the callback and
+  report absent depth. Five focused Miri tests exercised that fallback,
+  residue and composite failures with isolation disabled for host file
+  access. They cannot validate native stack page residency.
+- All five report test binaries and all-feature library tests exposed
+  temporary directory failures on WASI. The tests now reserve unique
+  paths under a writable preopen and check report cleanup. Library
+  tests share a directory helper. With paths repaired the intentional
+  panics aborted WASI execution. Panic recovery assertions run on
+  unwinding targets. Ordinary returned errors run on both targets.
+
+Linux and wasm32-wasip1 at minimal and all features passed 111 test
+executions including host doctests. Node supplied a writable preopen.
+Optimized all-feature Linux passed 43 tests. All four host feature
+sets and all-feature WASI passed all-target Clippy with warnings denied.
+All 23 workspace Atlas examples compiled with all features. Ten renderer
+tests and workspace formatting passed.
+
+Nightly public and private docs with warnings denied and test builds
+covered all four target and feature pairs. Checked 550 link pages,
+222 derived entries, 784 field checks and 107/107 registrations against
+expanded harnesses across 24 binaries. Counts include repeated views.
+The repository inventory found 103,325 literal docs in 105,172 parsed
+declarations, 1,844 inner docs and three README inclusions. All 1,284
+block locals and 115 integration hashes matched. Full workflows were
+waived. The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matched archived evidence including 40 failures, four controls and R7.
+No new upstream case or live rerun.
+
+Local evidence branch `rustdoc-atlas-probes-20261230` at
+`796e6b020751343a5843d1e79c91f7e691b5ed70` retains
+`docs/evidence/2026-12-30-atlas-probes` (116 files, 488,724 bytes,
+digest `e63ec6ba12e75b74d848f38f738623c5cebccc723635e53b3ee9f40e3619fd50`).

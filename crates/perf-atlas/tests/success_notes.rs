@@ -1,6 +1,8 @@
 //! Verify the JSON diagnostics for callback-defined qualifications in sweep and fuzz
 //! samples. The labels identify the inspected call and its nested outcome. They
 //! are fixtures for reporting and do not certify any numerical result.
+mod support;
+
 use perf_atlas::{Atlas, Config, CountingAllocator, Outcome, Shaped};
 
 /// Enable heap observations in this isolated test process.
@@ -30,10 +32,7 @@ impl Outcome for Receipt {
 #[test]
 fn successful_points_retain_composed_notes_in_both_modes() {
     for resources in [false, true] {
-        let path = std::env::temp_dir().join(format!(
-            "atlas-note-{}-{resources}.json",
-            std::process::id()
-        ));
+        let path = support::report_path();
         let mut atlas = Atlas::new(
             "notes",
             Config {
@@ -60,7 +59,7 @@ fn successful_points_retain_composed_notes_in_both_modes() {
         }
         atlas.finish();
         let bytes = std::fs::read(&path).unwrap();
-        std::fs::remove_file(path).unwrap();
+        path.close().unwrap();
         let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         for method in ["series", "fuzz"] {
             let points = json["operations"][0][method][0]["points"]
