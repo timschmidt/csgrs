@@ -66521,6 +66521,10 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Torus and Taylor test harnesses](rustdoc-audit.part-6.md#torus-and-taylor-test-harnesses-30-december-2026)
 
+## K06 release recheck (30 December 2026)
+
+[K06 release recheck](rustdoc-audit.part-6.md#k06-release-recheck-30-december-2026)
+
 ## Next work
 
 At this checkpoint 150 Rust files match explicit versions and 3,426

@@ -14,6 +14,23 @@ CHECKPOINTS = Path(__file__).resolve().parents[1] / "crates/hypercurve/benchmark
 class CheckpointTests(unittest.TestCase):
     """Check the arithmetic of stored observations independently of current performance."""
 
+    def test_k06_intercepts(self):
+        """Keep the two absolute intercepts distinct from the cusp displacements."""
+        report = (CHECKPOINTS.parents[1] / "PERFORMANCE.md").read_text()
+        fixtures = report.split("## K06:", 1)[1].split("### Agreement", 1)[0]
+        header = "| Fixture | Center (1024 k) | Above (1024 k) | Below (1024 k) |"
+        self.assertEqual(fixtures.count(header), 1)
+        table = fixtures.split(header)[1].strip().split("\n\n", 1)[0]
+        rows = []
+        for line in table.splitlines()[1:]:
+            name, *values = map(str.strip, line.strip("|").split("|"))
+            rows.append((name.strip("`"), *map(int, values)))
+        self.assertCountEqual(rows, [
+            ("sqrt-center", -241, 1024, -1024),
+            ("cubic-cusp", -1883, -1883 + 154, -1883 - 154),
+            ("ellipse-cusp", -635, -635 + 154, -635 - 154),
+        ])
+
     def test_recorded_medians(self):
         """Match sample arrays and medians by workload and unit in the same object."""
         def objects(value):

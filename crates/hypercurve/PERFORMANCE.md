@@ -523,9 +523,15 @@ All fixtures are in `src/bezier_offset/k06_selected_field_bench.rs`.
 
 The ellipse quarter is a rational quadratic with weights 1, 1, 2.
 
-Each fixture is cut by three lines of slope ⅓:
-- one passing within 10⁻³ of the center;
-- two shifted vertically by about 0.6 r.
+Each fixture uses three lines `y = x/3 + k`. The center line passes near
+the circle center. The cusp fixtures shift it vertically by ±154/1024.
+The square-root fixture uses absolute intercepts of ±1.
+
+| Fixture | Center (1024 k) | Above (1024 k) | Below (1024 k) |
+| --- | ---: | ---: | ---: |
+| `sqrt-center` | -241 | 1024 | -1024 |
+| `cubic-cusp` | -1883 | -1729 | -2037 |
+| `ellipse-cusp` | -635 | -481 | -789 |
 
 Each line is both an exact `BezierAlgebraicChord2` and a one-branch
 `PolynomialCurveSet2` with identical endpoints. Both checks are asserted.
@@ -552,12 +558,21 @@ the solver never polls. The deadline excludes setup, point matching and
 timed calls. Each timed list must match the initial certified kernel list
 before the harness prints the result.
 
-Two December release runs with tracing each failed the benchmark. Each
+Two 16 December release runs with tracing each failed the benchmark. Each
 certified 14 of 18 comparisons. The general route missed the deadline for
 both shifted ellipse-cusp lines under each policy. The four incomplete
 cases supply no timings or evidence of differing point sets. The
 [Rustdoc audit](../../docs/research/rustdoc-audit.md#hypercurve-k06-contact-benchmark-16-december-2026)
 records the configurations and logs.
+
+The [30 December recheck](../../docs/research/rustdoc-audit.part-6.md#k06-release-recheck-30-december-2026)
+at `7b91d601d` certified all 18 comparisons with `dispatch-trace`.
+Both policies selected one, zero and two ellipse contacts for the center,
+above and below lines respectively. The slowest initial general call
+took 95.945 s. The two tests including point matching, diagnostics and
+timed repeats took 5,798.36 s. This single traced run establishes
+completion for those inputs on that build. It cannot isolate the cause
+of the timing difference or establish a general time bound.
 
 ### Measurements
 

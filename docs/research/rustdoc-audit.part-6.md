@@ -8797,3 +8797,61 @@ Local evidence branch `rustdoc-torus-recurrence-20261230` at
 `59683115a27b2e11201ac01943fdc5485af5822c` retains
 `docs/evidence/2026-12-30-torus-recurrence` (62 files, 155,677 bytes,
 digest `4ecaa7e816f2549a59564b68ac993d5be5b5fdc939dfcfcd604786ae42c0f2e0`).
+
+## K06 release recheck (30 December 2026)
+
+The two ignored Hypercurve release diagnostics passed in 5,798.36 s.
+The already running executable used the point changes committed as
+`7b91d601d8f175fe64d7cd3ee8f03dbe6f87c817`. Verified the full
+diff from `7a23caf75` against the archived point-only patch. The release
+result predates later cancellation and allocation probe changes. The
+four focused controls passed at `c2becc5af` both at defaults and with
+SVG and tracing. The two release diagnostics were ignored in those
+control runs.
+
+The [16 December traced run](rustdoc-audit.md#hypercurve-k06-contact-benchmark-16-december-2026)
+certified 14 of 18 cases. The four shifted ellipse cases were incomplete.
+The recheck with `dispatch-trace` certified 18 of 18 with the same
+120 s initial allowance per route. Strict and approximate-512 policies
+both yielded these counts from two full-circle sections per line.
+
+| Fixture | Center | Above | Below |
+| --- | ---: | ---: | ---: |
+| Square-root center | 1 | 2 | 0 |
+| Cubic cusp | 1 | 1 | 1 |
+| Ellipse cusp | 1 | 0 | 2 |
+
+The general route took 82.712, 94.859 and 95.945 s on the three initial
+strict ellipse calls and 82.967, 94.876 and 95.807 s under the other
+policy. The largest printed initial kernel time was 0.014 s. The
+watchdog excludes setup, exact matching and repeats. Each timed point
+list also had to match the initial certified kernel contacts, with
+one-to-one correspondence in both directions and agreement of both
+equality predicates. Only positions were compared. Half selection
+borrows the kernel predicate. Parameters, tangent signs, general curve
+closure and a bound on total work remain outside this comparison.
+
+Tracing used one cold sample per route. The slow general ellipse calls
+had no warm samples. General cold allocation totals for these six calls
+ranged from 166,476,241,252 to 174,490,997,780 requested bytes per call.
+These totals include repeated allocation and do not measure peak memory.
+All 18 paired trace lists matched across policies, while only eight of
+36 matched between revisions. This shared-host observation cannot
+attribute the change in completion to a particular edit (P36–P37).
+
+[Hypercurve performance](../../crates/hypercurve/PERFORMANCE.md#agreement)
+previously described all three cases as symmetric shifts of the center
+line. Verified all nine source tuples at `88bdf6e16`, `7b91d601d` and
+`509513dee`. Only the cusp fixtures add and subtract 154/1024. The
+square-root intercepts are −241/1024, 1 and −1. The checkpoint regression
+failed before the exact table and all five checks passed afterward.
+Read the 142-line script including its decimal median, overlap,
+context ratio and heap checks. Reviewed the K06 section separately.
+Full workflows were waived.
+
+- Whole-file SHA-256 `scripts/test-hypercurve-checkpoints.py` `6efe72e181981780ac08d77c4c7572c5e801073c714b1a0bfb87b6fff620ab97`
+
+Local evidence branch `rustdoc-k06-recheck-20261230` at
+`6a9b5c2f626de3f598016a0bb24d0ba81430d0e7` retains
+`docs/evidence/2026-12-30-k06-recheck` (16 files, 73,343 bytes,
+digest `092de3be8aa53cba398360693dc52b4a9724dfcf7cb26d50186ef3a29f8e4b19`).
