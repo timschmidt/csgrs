@@ -18,7 +18,7 @@ pub(crate) struct RationalPointImage2 {
 
 impl RationalPointImage2 {
     /// Check the original denominator under the active policy, then reserve
-    /// each map grid and row before publishing the shared point. Refusal
+    /// each map grid, row and shared image owner. Refusal
     /// leaves the source and the borrowed map intact for retry.
     pub(crate) fn construct(
         source: &CurvePoint2,
@@ -29,13 +29,15 @@ impl RationalPointImage2 {
             if let Classification::Uncertain(reason) = Self::validate_map(source, map, policy)? {
                 return Ok(Classification::Uncertain(reason));
             }
-            Ok(map.copy_definition().map(|map| {
-                CurvePoint2(CurvePointData2::RationalImage(std::sync::Arc::new(Self {
-                    source: source.clone(),
-                    map,
-                    policy: policy.retained_object_policy(),
-                })))
-            }))
+            let map = decided!(map.copy_definition(), Ok);
+            let image = crate::storage::share(Self {
+                source: source.clone(),
+                map,
+                policy: policy.retained_object_policy(),
+            })?;
+            Ok(crate::policy::decided_after_work(CurvePoint2(
+                CurvePointData2::RationalImage(image),
+            )))
         })
         .map_err(|cause| {
             ExactCurveError::invalid_unattributed(CurveOperation2::Construction, cause)
@@ -45,16 +47,20 @@ impl RationalPointImage2 {
         })
     }
 
-    /// Require a nonzero denominator at the selected source and propagate any reached solver work limit.
+    /// Require a nonzero denominator at the selected source. Classify
+    /// resource failures before a consumer can retry the guard or
+    /// report ordinary predicate uncertainty. A proved pole stays invalid.
     pub(crate) fn validate_map(
         source: &CurvePoint2,
         map: &RationalMap2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<()>> {
-        let sign = crate::bezier_offset::point_rational_denominator_sign(
-            source,
-            map.denominator(),
-            policy,
+        let sign = crate::policy::classify_resource_errors(
+            crate::bezier_offset::point_rational_denominator_sign(
+                source,
+                map.denominator(),
+                policy,
+            ),
         )?;
         // The shared scope also reports exhaustion, but a constructor must
         // not publish a point between the reached limit and that boundary.
@@ -79,7 +85,8 @@ impl RationalPointImage2 {
         policy.consume_retained_policy(self.policy)
     }
 
-    /// Recheck the guard and enclose both quotients using the requested source refinement.
+    /// Recheck the guard and enclose both quotients at the requested
+    /// refinement. Failure to reserve a corner stops the full map chain.
     pub(crate) fn bounds(&self, steps: usize, policy: &CurveContext) -> Classification<Aabb2> {
         // This guard's sign is proved in one scope that also proves, once
         // each, the guard of every image ancestor it is evaluated through.
@@ -108,10 +115,7 @@ impl RationalPointImage2 {
             ),
         };
         let source = decided!(source);
-        self.map.bounds(&source).map_or(
-            Classification::Uncertain(UncertaintyReason::Predicate),
-            Classification::Decided,
-        )
+        self.map.point_bounds(&source)
     }
 }
 
@@ -193,7 +197,7 @@ mod tests {
         let source = source();
         // A synthetic already-qualified dependency exercises provenance even
         // when the local map and consumed equality are exact identities.
-        let qualified = CurvePoint2(CurvePointData2::RationalImage(std::sync::Arc::new(
+        let qualified = CurvePoint2(CurvePointData2::RationalImage(triomphe::Arc::new(
             RationalPointImage2 {
                 source: source.clone(),
                 map: identity(),
@@ -241,7 +245,7 @@ mod tests {
     #[test]
     /// Reject a qualified source during strict replay even inside an approximate caller.
     fn rational_point_native_replay_stays_strict_inside_provisional() {
-        let qualified = CurvePoint2(CurvePointData2::RationalImage(std::sync::Arc::new(
+        let qualified = CurvePoint2(CurvePointData2::RationalImage(triomphe::Arc::new(
             RationalPointImage2 {
                 source: source(),
                 map: identity(),
@@ -260,7 +264,7 @@ mod tests {
     #[test]
     /// Require the source guard before evaluating a constant affine form.
     fn rational_point_constant_affine_queries_keep_qualification() {
-        let qualified = CurvePoint2(CurvePointData2::RationalImage(std::sync::Arc::new(
+        let qualified = CurvePoint2(CurvePointData2::RationalImage(triomphe::Arc::new(
             RationalPointImage2 {
                 source: source(),
                 map: identity(),
@@ -280,5 +284,108 @@ mod tests {
             order,
             Classification::Uncertain(UncertaintyReason::Unsupported)
         ));
+    }
+
+    /// Keep a selected coordinate and its shared map available after
+    /// either a first image owner or its successor was refused.
+    /// Cancellation during allocation also prevents publication.
+    #[test]
+    fn refused_image_owner_retries() {
+        use crate::{storage::interrupt_owner, test_support::assert_storage_blocker};
+        let map = identity();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let base = source();
+            for point in [&base, &base.rational_image(&map).unwrap()] {
+                let query = || {
+                    crate::evaluate_under(policy.predicate_policy(), || point.rational_image(&map))
+                        .certified()
+                        .unwrap()
+                };
+                assert_storage_blocker(
+                    interrupt_owner::<RationalPointImage2, _>(0, None, query),
+                    CurveOperation2::Construction,
+                );
+                let token = crate::CancellationToken::new();
+                let attempt = crate::evaluate_with_cancellable_budget(
+                    policy.predicate_policy(),
+                    crate::WorkBudget::UNLIMITED,
+                    &token,
+                    || {
+                        let result = interrupt_owner::<RationalPointImage2, _>(
+                            0,
+                            Some(token.clone()),
+                            || point.rational_image(&map),
+                        );
+                        assert!(matches!(result, Err(ExactCurveError::Blocked(b))
+                            if b.operation() == CurveOperation2::Construction
+                            && b.reason() == UncertaintyReason::BudgetExhausted));
+                    },
+                );
+                assert_eq!(
+                    attempt.result.unwrap_err().kind(),
+                    crate::WorkKind::Cancellation
+                );
+                let image = query().unwrap();
+                assert!(image.coincides_with(&base).unwrap());
+                assert!(image.shares_storage(&image.clone()));
+                let key = image.replay_storage_key().unwrap();
+                assert_eq!(image.clone().replay_storage_key(), Some(key));
+                let restored = image.definition().unwrap().into_point().unwrap();
+                assert_ne!(restored.replay_storage_key().unwrap(), key);
+                assert!(restored.coincides_with(&base).unwrap());
+            }
+        }
+    }
+
+    /// The positive root of 2x⁷=1 lies in [3/4,1]. Both identity
+    /// maps retain its original abscissa and zero ordinate. Failure
+    /// at either map must reach the outer bounds consumer.
+    #[test]
+    fn refused_image_corners_retry() {
+        let map = identity();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let base = source();
+            let image = base
+                .rational_image(&map)
+                .unwrap()
+                .rational_image(&map)
+                .unwrap();
+            let query = || {
+                crate::evaluate_under(policy.predicate_policy(), || image.bounds())
+                    .certified()
+                    .unwrap()
+            };
+            let expected = query().unwrap();
+            let rebuild = || {
+                crate::evaluate_under(policy.predicate_policy(), || {
+                    base.rational_image(&map)
+                        .unwrap()
+                        .rational_image(&map)
+                        .unwrap()
+                        .bounds()
+                        .unwrap()
+                })
+                .certified()
+                .unwrap()
+            };
+            assert_eq!(
+                crate::test_support::check_rational_dispatch((0, 446), rebuild),
+                expected
+            );
+            assert_eq!(expected.min(), &crate::Point2::new(r!(3 / 4), Real::zero()));
+            assert_eq!(expected.max(), &crate::Point2::from_values(1, 0));
+            // Twelve reservations for guard and source enclosures,
+            // followed by the two corners of each successive image.
+            for skip in 0..16 {
+                let refused = crate::Point2::refuse_storage(skip, query);
+                assert!(
+                    matches!(&refused, Err(ExactCurveError::Blocked(b))
+                    if b.operation() == CurveOperation2::Evaluation
+                    && b.reason() == UncertaintyReason::StorageUnavailable),
+                    "request {skip}: {refused:?}"
+                );
+                assert_eq!(query().unwrap(), expected);
+            }
+        }
     }
 }

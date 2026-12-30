@@ -66549,13 +66549,18 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Chord witnesses and arc offsets](rustdoc-audit.part-6.md#chord-witnesses-and-arc-offsets-30-december-2026)
 
+## Rational image owners and enclosures (30 December 2026)
+
+[Rational image owners and enclosures](rustdoc-audit.part-6.md#rational-image-owners-and-enclosures-30-december-2026)
+
 ## Next work
 
-At this checkpoint 233 Rust files match explicit versions and 3,350
+At this checkpoint 240 Rust files match explicit versions and 3,343
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
-Check the shared rational image allocation and the map box error
-conversion in `crates/hypercurve/src/curve_point/rational_image.rs`.
+Check which resource failures can reach the conversion of
+`endpoint.validate_image(policy)` errors to predicate uncertainty
+in `crates/hypercurve/src/bezier_offset.rs`.
 Follow guard and endpoint validation errors through strict retry and
 comparison. Review deferred cusp and analytic parallel translations,
 the outer angular parameter with its weak inverse, scalar payloads,

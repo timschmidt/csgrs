@@ -95,8 +95,10 @@ fn require_peak(curve: &Curve2, peak: &Point2, name: &str) {
                             .unwrap(),
                         Ordering::Greater
                     );
-                    // An inserted knot is a legal first witness when already
-                    // outside. At the near-peak bound, only the peak escapes.
+                    // An inserted knot can already escape the looser box.
+                    // At the near-peak bound, the extremum is the only
+                    // escaping candidate among the span ends and stationary
+                    // points. Other points near the extremum also escape.
                     if *bound_name == "below" {
                         assert!(escape.point().coincides_with(&peak.clone().into()).unwrap());
                     }
@@ -205,7 +207,9 @@ fn irrational_extrema_survive_signed_weights_knots_and_reversal() {
     }
 }
 
-/// Check the triple stationary root of 1 − (2t − 1)⁴ when the other coordinate is constant.
+/// Check the triple stationary root of 1 − (2t − 1)⁴ with constant x.
+/// The extremum is unique, but points on either side of it can also
+/// lie above the inset box. At t = 1/2 ± 2⁻⁵² the loss is only 2⁻²⁰⁴.
 #[test]
 fn repeated_derivative_root_and_constant_coordinate_keep_exact_tangency() {
     // y=1-(2t-1)^4, with a multiplicity-three derivative root at t=1/2.
@@ -218,7 +222,26 @@ fn repeated_derivative_root_and_constant_coordinate_keep_exact_tangency() {
         .unwrap(),
     )
     .unwrap();
-    require_peak(&curve, &Point2::from_values(0, 1), "flat-quartic");
+    let peak = Point2::from_values(0, 1);
+    require_peak(&curve, &peak, "flat-quartic");
+    let border = below(Real::one() - Real::from(2).powi_i64(-200).unwrap());
+    let near = Point2::new(
+        Real::zero(),
+        Real::one() - Real::from(2).powi_i64(-204).unwrap(),
+    );
+    let step = Real::from(2).powi_i64(-52).unwrap();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        evaluate_under(policy, || {
+            for t in [q(1, 2) - &step, q(1, 2) + &step] {
+                let point = curve.point_at(&t.into()).unwrap();
+                assert!(point.coincides_with(&near.clone().into()).unwrap());
+                assert!(!point.coincides_with(&peak.clone().into()).unwrap());
+                assert!(!border.contains_point(&near).unwrap());
+            }
+        })
+        .certified()
+        .unwrap();
+    }
 }
 
 /// Check transformed extrema and replay an endpoint witness after dropping the transformed curve.

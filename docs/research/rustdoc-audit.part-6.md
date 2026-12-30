@@ -9455,3 +9455,96 @@ Local evidence branch `rustdoc-chord-interior-20261230` at
 `b98d423d56eff3d27687cd5e5f0e7e8d268ed2d6` retains
 `docs/evidence/2026-12-30-chord-interior` (94 files, 329,535 bytes,
 digest `249a94d9b6ad762e659cc8a4467ecd2d240c7a35ee1a4cbf1d33b2bf1662dd50`).
+
+## Rational image owners and enclosures (30 December 2026)
+
+Hypercurve owns rational images of selected points and their box
+refinement (P6, P8–P10, P17–P20, P30, P36). An enclosure can straddle
+a pole even after proving the selected point has nonzero weight.
+That geometric uncertainty permits refinement. Refusal to store a
+corner must stop the query.
+
+On the parent the test hook missed the shared image allocation.
+For two identity images of `(α,0)` where `α > 0` and `2α⁷ = 1`, refusing
+the first map corner after twelve guard and source requests returned
+success with x in `[7/8,15/16]`. The tighter enclosure contains the
+root but concealed the refusal.
+
+- Reserve the image owner after copying the map. Check for cancellation
+  before publishing the point. Preserve resource failures from the
+  denominator proof and share the enclosure error handling with
+  polynomial points. Keep the original source, policy and replay tag.
+- Under both policies interrupt construction at the first and second
+  image, retry and check coincidence. A clone shares the replay key.
+  A fresh definition reconstructs the same point under a distinct key.
+  Refuse each of sixteen point reservations individually, including
+  both corners of each map. The retry returns `[3/4,1] × {0}`.
+- Three warm Linux x86-64 samples per policy and revision used 2,697
+  allocation or resize requests each. Requested bytes changed from
+  203,960 to 203,944. Separate certified calls preserved zero rational
+  comparisons, 446 rational products and zero approximation events.
+  This measures two identity images and their enclosure only.
+- The flat quartic `y = 1 − (2t − 1)⁴` has a unique maximum. Both
+  `t = 1/2 ± 2⁻⁵²` give `y = 1 − 2⁻²⁰⁴`, above the inset top
+  `1 − 2⁻²⁰⁰`. Corrected the witness description and checked these
+  two nonstationary parameters separately from the peak returned by
+  the extrema search.
+
+Verified five prior whole-file digests and reviewed those changes.
+Read seven more integration files (3,148 lines). Cases include a
+seventh-root parabola mapped to a circle with independent Bernstein
+controls, excluded divisors after replay and subdivision, repeated
+map construction and sign counts, periodic and knotted extrema,
+ordered polynomial events separated by powers of two, secant error
+versus source fidelity and incidence at nodes and cusps.
+
+- Whole-file SHA-256 `crates/hypercurve/src/curve_point.rs` `16350660b5f750f1967ef4d7914fc8bc8a1483edd6d3e9a9fa631710a545aaff`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_point/rational_image.rs` `a9d40606b2c2d4a22c6bf6cafa0679f8ea9c9ba48bb171c3ecf292f2e676bc36`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_point/definition.rs` `6490d1a54266da2315ac259e1f63044e1272f963644452a51cfcfb1b16cd3629`
+- Whole-file SHA-256 `crates/hypercurve/src/rational_map.rs` `d8394ab184e04e6588f644f78a98c0e21695237f50783004226717b5266ebef6`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_point.rs` `9f42b7d4219928efcb87edf5a8a41e4a24f56bc7a2151e198237fefbc8724e67`
+- Whole-file SHA-256 `crates/hypercurve/tests/rational_point_images.rs` `319bf9848d0d28c1d140459149f3fc8589fe039bc086f4e43bd7831edf699e1f`
+- Whole-file SHA-256 `crates/hypercurve/tests/polynomial_map_sharing.rs` `2100abe8d590ce9b102823971304e6453a8f3cf9521d70dddac87ae29bc2fbc3`
+- Whole-file SHA-256 `crates/hypercurve/tests/rational_query_guards.rs` `a48c296fcee2427e702b5aec9c513287bfeddd394c9f3f1fb0564ca31399cc00`
+- Whole-file SHA-256 `crates/hypercurve/tests/rational_box_containment.rs` `2ef8b2ba2aa18bab2d62c53ac7ce8ba59cef6c6a6a04fe8604153a04995bfe6a`
+- Whole-file SHA-256 `crates/hypercurve/tests/polynomial_point_order.rs` `fd858e01b9bd29eb894d389414c9c5424996894f63ac2033706b77bdf5108419`
+- Whole-file SHA-256 `crates/hypercurve/tests/polynomial_projection.rs` `bd7a89c98438b39c9aaf98476e0765c674e951f38557e62fcad55d3175773c7b`
+- Whole-file SHA-256 `crates/hypercurve/tests/polynomial_point_locations.rs` `5ea644bd4d60498412036ba05ad24a9f682c2583e629f829bdaa4d4158bce7d7`
+
+### Checks and limits
+
+Hypercurve public and private Rustdoc passed with warnings denied
+under default and all features. Reusing old output directories
+prevented pairing. Rebuilt in fresh directories and repeated both
+declaration checks against the new inventories (12,567 and 13,202).
+Links, exports, derived methods, 3,317 and 3,451 library fields,
+3,474 unit fields, 3,848 unit registrations and twelve integration
+inventories passed. Removing five test paths and six module descriptions
+in memory triggered the expected failures. Literal prose covered
+103,396 of 105,250 parsed declarations. Inner module docs accounted
+for 1,851 and included READMEs for three. All 1,284 block locals and
+115 integration digests passed.
+
+Linux passed 346 default, 349 traced SVG and 349 all-feature unit
+cases. Stable passed 172 cases across 17 integration targets and
+repeated 11 after the quartic edit. Nightly passed 81 cases across
+twelve targets. Hyperbrep passed 15 cases across four targets.
+Formatting and traced SVG Clippy for library and tests passed.
+Selections overlap. Full workflows were waived.
+
+Node WASI preview 1 passed 151 unit cases and 60 integration cases.
+Two more replay tests cannot launch their own child here because
+`current_exe` is unsupported. Both passed on Linux. For WASI, a
+temporary producer wrote each document to a file and Node started
+the unmodified receiver in a fresh process. Both receivers verified
+the geometry and printed the required receipt. This checks the
+replay independently of the unsupported launch step.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 20 serial issue IDs, 40 failing checks, four
+controls and R7 split. No new CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-rational-boxes-20261230` at
+`8629da577ba1dd9b24ac82d69af9ded0881700e3` retains
+`docs/evidence/2026-12-30-rational-boxes` (90 files, 295,348 bytes,
+digest `ecc9b9e8802d1f39f249d91b2f0ff7c3de435dd6771e90114bff06db5aa7bab6`).

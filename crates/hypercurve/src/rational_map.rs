@@ -235,6 +235,19 @@ impl RationalMap2 {
         )
     }
 
+    /// Enclose a selected point after its denominator was checked at
+    /// that point. A wider source box can still straddle a pole, so a
+    /// geometric decline permits refinement. Resource failures stop it.
+    pub(crate) fn point_bounds(&self, source: &Aabb2) -> Classification<Aabb2> {
+        match self.bounds(source) {
+            Ok(image) => Classification::Decided(image),
+            Err(ExactCurveError::Blocked(b)) if b.reason().is_resource_failure() => {
+                Classification::Uncertain(b.reason())
+            }
+            Err(_) => Classification::Uncertain(UncertaintyReason::Predicate),
+        }
+    }
+
     /// Carry an admitted image box into a subsequent operation. After
     /// checking the original guard, remove dependency on a common weight
     /// when both quotients are affine. Independent numerator and weight
@@ -432,8 +445,8 @@ impl CurvePoint2 {
     /// before applying the map. Other representations can return a typed
     /// blocker even when the weight is known to be nonzero.
     ///
-    /// A refused grid, coefficient row, scalar point owner or polynomial
-    /// point and map owner reports [`UncertaintyReason::StorageUnavailable`].
+    /// Refusal of a grid, coefficient row, scalar point, shared rational
+    /// image or polynomial point and map owner reports [`UncertaintyReason::StorageUnavailable`].
     /// Retry with the same source and map. Scalars and other source
     /// families have separate allocation requirements.
     pub fn rational_image(&self, map: &RationalMap2) -> ExactCurveResult<Self> {

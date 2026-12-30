@@ -524,13 +524,7 @@ impl PolynomialPoint2 {
             decided!(crate::storage::push(&mut maps, map));
         }
         for map in maps.into_iter().rev() {
-            bounds = match map.bounds(&bounds) {
-                Ok(image) => image,
-                Err(ExactCurveError::Blocked(b)) if b.reason().is_resource_failure() => {
-                    return Classification::Uncertain(b.reason());
-                }
-                Err(_) => return Classification::Uncertain(UncertaintyReason::Predicate),
-            };
+            bounds = decided!(map.point_bounds(&bounds));
         }
         Classification::Decided(bounds)
     }

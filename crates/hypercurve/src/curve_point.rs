@@ -148,8 +148,8 @@ impl CurvePoint2 {
     /// A native polynomial fiber needs temporary storage proportional
     /// to its map count. Joint points enclose the two coordinate queries
     /// in their common field. Refusing a coordinate grid, map traversal
-    /// buffer or a box corner for a polynomial or retained chord point
-    /// blocks evaluation with
+    /// buffer or a corner of a polynomial, rational image or retained
+    /// chord enclosure blocks evaluation with
     /// [`crate::UncertaintyReason::StorageUnavailable`] and leaves the point reusable.
     pub fn bounds(&self) -> crate::ExactCurveResult<Aabb2> {
         crate::ExactCurveError::decided(
@@ -210,7 +210,7 @@ pub(crate) enum CurvePointData2 {
     /// A shared rational map of an exact point, retaining its original poles.
     RationalImage(
         /// Shared source, coordinate numerators and original denominator.
-        std::sync::Arc<RationalPointImage2>,
+        triomphe::Arc<RationalPointImage2>,
     ),
     /// The contact point is retained as exact algebraic point evidence.
     ///
@@ -312,7 +312,7 @@ impl CurvePoint2 {
             (
                 Self(CurvePointData2::RationalImage(first)),
                 Self(CurvePointData2::RationalImage(second)),
-            ) => std::sync::Arc::ptr_eq(first, second),
+            ) => triomphe::Arc::ptr_eq(first, second),
             (
                 Self(CurvePointData2::AlgebraicChordPair(_)),
                 Self(CurvePointData2::AlgebraicChordPair(_)),

@@ -168,7 +168,7 @@ impl CurvePoint2 {
             }
             CurvePointData2::Polynomial(point) => Some(point.replay_storage_key()),
             CurvePointData2::RationalImage(point) => {
-                Some((10, std::sync::Arc::as_ptr(point).cast()))
+                Some((10, triomphe::Arc::as_ptr(point).cast()))
             }
             CurvePointData2::Similarity(point) => Some((5, point.replay_storage_key())),
             CurvePointData2::AlgebraicChordPair(point) => Some((6, point.replay_storage_key())),
