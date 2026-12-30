@@ -88,8 +88,8 @@ pub(super) fn import(
 /// Reserve both row tables before any read. Counts are complete triples
 /// from views of at most u32::MAX elements. Promote every coordinate, even
 /// unused ones, and reject the first invalid index. Geometry stays local
-/// until the final mesh constructor takes both buffers. That constructor
-/// still allocates shared storage separately.
+/// until the mesh takes both exact-capacity buffers. Shared headers and
+/// construction facts still allocate separately.
 fn mesh_from_rows(
     vertices: usize,
     faces: usize,
@@ -262,7 +262,7 @@ mod tests {
     #[test]
     fn raw_mesh_indices_are_checked_before_normal_access() {
         let mut mesh = wedge();
-        mesh.triangles = [Triangle::new(0, 1, usize::MAX)].into();
+        mesh.triangles = hypermesh::MeshRows::share([Triangle::new(0, 1, usize::MAX)]);
         assert_eq!(positions(&mesh).unwrap().len(), 15);
         assert!(matches!(
             indices(&mesh),

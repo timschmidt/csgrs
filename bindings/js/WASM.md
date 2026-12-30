@@ -95,10 +95,11 @@ format certifies topology after rounding. Keep the original geometry
 and construction receipts for subsequent modeling.
 
 Native staging tables report `resource_exhausted` for size overflow
-and `resource_unavailable` for refused reservations. Host arrays,
-scalar storage and final shared mesh allocations have separate costs.
-An input can fit the row tables and still exhaust linear memory while
-the native mesh is being constructed.
+and `resource_unavailable` for refused reservations. The mesh takes ownership
+of exact-capacity row buffers without a second full copy. Exporting a
+channel still requires room for its own table. A refused export leaves
+the mesh available for another operation. Host arrays, scalar storage,
+shared headers and construction facts can still exhaust memory.
 
 ## Certainty and query status
 

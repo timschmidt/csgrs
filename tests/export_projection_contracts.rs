@@ -273,7 +273,7 @@ mod stl_contract {
             Err(IoError::Geometry { .. })
         ));
         let mut mutated = original.clone();
-        for point in Arc::make_mut(&mut mutated.positions) {
+        for point in Arc::make_mut(&mut mutated.positions).iter_mut() {
             point.x += Real::from(1_u32 << 24);
         }
         assert!(matches!(

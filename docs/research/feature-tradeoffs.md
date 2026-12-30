@@ -14,6 +14,28 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Shared mesh rows (30 December 2026)
+
+Keep the [row owner](rustdoc-audit.md#shared-mesh-rows-30-december-2026).
+The 64 MiB WASM fixture now imports 3,145,728 faces and reports both
+refused index exports. The linked module shrank by 5,934 bytes. Development
+executables changed by +3,280 bytes for the Hypermesh benchmark and
+−1,400 for successive operations.
+
+With one boxed native mesh, peak requested heap on that input fell
+from 150,995,120 to 75,497,808 bytes. Live storage after construction
+matched. Two weak handles alone retained 64 bytes even for empty tables
+(previously 32 empty or 75,497,648 at that face count). Copy-on-write
+with a strong clone cost one extra allocation on the 31/79 fixture.
+Spare capacity can require resizing. The 48 square drill steps including
+interchange allocated 1,259,216 fewer bytes with 17 extra calls and
+64 more bytes at the largest step start. Peak growth matched.
+Across twelve alternating pairs pinned to one CPU, median step totals
+changed from 328.508 to 328.677 ms for those drills and 56.403 to
+56.290 ms for 16 cube unions. Both ranges overlapped. Recheck allocation
+counts, small meshes and timings at phase close. Shared headers and
+scalar allocations remain outside checked row reservation.
+
 ### Checked indexed mesh arrays (30 December 2026)
 
 Keep the [array changes](rustdoc-audit.md#indexed-mesh-arrays-and-planar-triangulation-30-december-2026).

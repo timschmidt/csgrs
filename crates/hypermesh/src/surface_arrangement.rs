@@ -6400,8 +6400,8 @@ mod tests {
                 .unwrap();
                 assert_eq!(out.certainty, expected);
                 assert_eq!(out.value.vertices.len(), 8);
-                assert_eq!(&out.value.vertices[..4], first.positions.as_ref());
-                assert_eq!(&out.value.vertices[4..], second.positions.as_ref());
+                assert_eq!(&out.value.vertices[..4], &first.positions[..]);
+                assert_eq!(&out.value.vertices[4..], &second.positions[..]);
                 let union = &out.value.results[0];
                 assert_eq!(
                     union.triangles.as_ref(),

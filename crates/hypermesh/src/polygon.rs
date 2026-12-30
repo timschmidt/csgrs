@@ -10,6 +10,7 @@ use crate::geometry::{
     Classification, Plane, affine_projective_point_decision, axis_ref, cross_arrays,
     retain_exact_axis_plane_coordinate, sub_points,
 };
+use crate::mesh::MeshRows;
 use crate::predicate::{
     Point3PredicateQuery, classify_projective_point_decision, compare_real_decision,
 };
@@ -170,7 +171,7 @@ enum RetainedSourcePredicateQueries {
 pub(crate) struct RetainedSourcePositions {
     /// Canonical position rows also used when a predicate needs the full exact
     /// expression.
-    positions: Arc<[Point3]>,
+    positions: Arc<MeshRows<Point3>>,
     /// Optional fast filter for all referenced rows. A missing schedule uses ordinary
     /// predicates.
     predicate_queries: Option<RetainedSourcePredicateQueries>,
@@ -179,7 +180,7 @@ pub(crate) struct RetainedSourcePositions {
 impl RetainedSourcePositions {
     #[cfg(test)]
     /// Share positions without preparing a rational query schedule in this test fixture.
-    pub(crate) fn shared(positions: Arc<[Point3]>) -> Arc<Self> {
+    pub(crate) fn shared(positions: Arc<MeshRows<Point3>>) -> Arc<Self> {
         Arc::new(Self {
             positions,
             predicate_queries: None,
@@ -194,7 +195,7 @@ impl RetainedSourcePositions {
     /// supply Hyperreal's certified rational filter query, it retains no
     /// partial schedule and every predicate uses the ordinary exact cascade.
     pub(crate) fn shared_with_predicate_queries(
-        positions: Arc<[Point3]>,
+        positions: Arc<MeshRows<Point3>>,
         referenced: &[bool],
     ) -> HypermeshResult<Arc<Self>> {
         if positions.len() != referenced.len() {
@@ -274,7 +275,7 @@ impl RetainedSourcePositions {
 
     #[cfg(test)]
     /// Expose the shared position owner so tests can check allocation identity.
-    pub(crate) fn owner(&self) -> &Arc<[Point3]> {
+    pub(crate) fn owner(&self) -> &Arc<MeshRows<Point3>> {
         &self.positions
     }
 }
@@ -2107,7 +2108,8 @@ mod tests {
     #[test]
     /// Check dense and sparse lookup, missing scalar filters and a mismatched usage schedule.
     fn retained_source_predicate_queries_follow_referenced_vertex_ids() {
-        let positions: Arc<[Point3]> = Arc::from([point(0, 0, 0), point(1, 0, 0), point(0, 1, 0)]);
+        let positions: Arc<MeshRows<Point3>> =
+            MeshRows::share([point(0, 0, 0), point(1, 0, 0), point(0, 1, 0)]);
         let dense = RetainedSourcePositions::shared_with_predicate_queries(
             Arc::clone(&positions),
             &[true, true, true],
@@ -2138,7 +2140,7 @@ mod tests {
         assert!(indexed.predicate_query(3).is_none());
 
         let unavailable = RetainedSourcePositions::shared_with_predicate_queries(
-            Arc::from([
+            MeshRows::share([
                 point(0, 0, 0),
                 Point3::new(Real::pi(), Real::zero(), Real::zero()),
             ]),
@@ -2179,7 +2181,8 @@ mod tests {
     #[test]
     fn retained_query_reservations_preserve_source_and_retry() {
         use std::{alloc::Layout, error::Error};
-        let positions: Arc<[Point3]> = (0..11).map(|i| point(i, 0, 0)).collect();
+        let positions: Arc<MeshRows<Point3>> =
+            MeshRows::share((0..11).map(|i| point(i, 0, 0)).collect::<Vec<_>>());
         let mut used = [false; 11];
         used[3] = true;
         used[10] = true;
@@ -2230,7 +2233,8 @@ mod tests {
     /// indirection. A missing position inside the referenced prefix still does.
     #[test]
     fn retained_query_schedule_excludes_unused_suffix() {
-        let positions: Arc<[Point3]> = (0..5).map(|i| point(i, 0, 0)).collect();
+        let positions: Arc<MeshRows<Point3>> =
+            MeshRows::share((0..5).map(|i| point(i, 0, 0)).collect::<Vec<_>>());
         for usage in [
             [true, true, true, false, false],
             [true, false, true, false, false],
@@ -2330,7 +2334,7 @@ mod tests {
     #[test]
     /// Reject a compact row count mismatch and an absent source-face cache slot.
     fn retained_source_planes_reject_misaligned_compact_rows() {
-        let positions = RetainedSourcePositions::shared(Arc::from([
+        let positions = RetainedSourcePositions::shared(MeshRows::share([
             point(0, 0, 0),
             point(1, 0, 0),
             point(0, 1, 0),

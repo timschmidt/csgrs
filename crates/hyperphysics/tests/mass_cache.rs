@@ -15,8 +15,8 @@ fn native_mass_cache_allocation_is_optional() {
     // layout selected by Vec on this target and verify each public-path refusal.
     /// Inline fields used to calibrate the first cache-table reservation on this target.
     type CacheRow = (
-        std::sync::Arc<[hypermesh::Point3]>,
-        std::sync::Arc<[hypermesh::Triangle]>,
+        std::sync::Arc<hypermesh::MeshRows<hypermesh::Point3>>,
+        std::sync::Arc<hypermesh::MeshRows<hypermesh::Triangle>>,
         Real,
         hyperphysics::MassPropertyReport3,
     );

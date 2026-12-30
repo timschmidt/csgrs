@@ -140,7 +140,7 @@ fn gltf_exports_and_scene_objects_retain_native_causes() {
 fn obj_invalid_index_cause_and_context_survive_export() {
     for index in [3, usize::MAX] {
         let mut mesh = normal_fixture();
-        mesh.triangles = vec![Triangle::new(0, 1, index)].into();
+        mesh.triangles = hypermesh::MeshRows::share(vec![Triangle::new(0, 1, index)]);
         let native = HypermeshError::VertexIndexOutOfBounds {
             index,
             vertex_count: 3,

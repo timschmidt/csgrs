@@ -49,20 +49,20 @@ fn fresh(mesh: &TriangleMesh) -> TriangleMesh {
 /// the entire position buffer, preserving triangle connectivity.
 fn translate_positions(mesh: &mut TriangleMesh, copy_on_write: bool) {
     if copy_on_write {
-        for point in Arc::make_mut(&mut mesh.positions) {
+        for point in Arc::make_mut(&mut mesh.positions).iter_mut() {
             point.x = &point.x + Real::from(10);
         }
     } else {
-        mesh.positions = mesh
-            .positions
-            .iter()
-            .cloned()
-            .map(|mut point| {
-                point.x = &point.x + Real::from(10);
-                point
-            })
-            .collect::<Vec<_>>()
-            .into();
+        mesh.positions = MeshRows::share(
+            mesh.positions
+                .iter()
+                .cloned()
+                .map(|mut point| {
+                    point.x = &point.x + Real::from(10);
+                    point
+                })
+                .collect::<Vec<_>>(),
+        );
     }
 }
 
@@ -143,7 +143,7 @@ fn cached_empty_bounds_do_not_hide_replacement_geometry() {
 fn edited_topology_is_revalidated_through_derived_meshes() {
     let mut mesh = cube();
     warm_validity(&mesh);
-    mesh.triangles = mesh.triangles[1..].to_vec().into();
+    mesh.triangles = MeshRows::share(mesh.triangles[1..].to_vec());
     assert_open(&fresh(&mesh));
     assert_open(&mesh);
     assert_open(&mesh.reversed_winding());
@@ -285,7 +285,7 @@ fn wide_plane_schedule_is_recomputed_for_changed_coordinates() {
     polygon_soup(&STRICT, &[mesh.as_ref()]).unwrap();
     let denominator = Rational::new(2).powi(2048_i64.into()).unwrap();
     let scale = Real::from((&denominator + Rational::one()) / &denominator);
-    for point in Arc::make_mut(&mut mesh.positions) {
+    for point in Arc::make_mut(&mut mesh.positions).iter_mut() {
         point.x = &point.x * &scale;
         point.y = &point.y * &scale;
         point.z = &point.z * &scale;
@@ -308,7 +308,7 @@ fn cache_guards_preserve_unchanged_facts_without_owning_source_buffers() {
     let clone = mesh.clone();
     let cached_bounds = Arc::clone(mesh.facts.exact_bounds.get().unwrap().as_ref().unwrap());
     let mut edited = mesh.clone();
-    edited.triangles = edited.triangles[1..].to_vec().into();
+    edited.triangles = MeshRows::share(edited.triangles[1..].to_vec());
     assert_bounds(&edited, 0, 1);
     assert!(Arc::ptr_eq(
         edited.facts.exact_bounds.get().unwrap().as_ref().unwrap(),
@@ -329,8 +329,8 @@ fn cache_guards_preserve_unchanged_facts_without_owning_source_buffers() {
         "mesh-fact-layout mesh={} facts={} weak_positions={} weak_triangles={}",
         std::mem::size_of::<TriangleMesh>(),
         std::mem::size_of::<TriangleMeshFacts>(),
-        std::mem::size_of::<Weak<[Point3]>>(),
-        std::mem::size_of::<Weak<[Triangle]>>()
+        std::mem::size_of::<Weak<MeshRows<Point3>>>(),
+        std::mem::size_of::<Weak<MeshRows<Triangle>>>()
     );
 }
 
@@ -385,7 +385,7 @@ fn indexed_closure_keeps_triangle_validation_and_pwn_multiplicity() {
         );
 
         let mut invalid = fresh(&mesh);
-        invalid.triangles = vec![Triangle::new(0, 1, 8), Triangle::new(0, 8, 1)].into();
+        invalid.triangles = MeshRows::share(vec![Triangle::new(0, 1, 8), Triangle::new(0, 8, 1)]);
         assert!(matches!(
             invalid.validate_closed_pwn(&context),
             Err(HypermeshError::VertexIndexOutOfBounds {
@@ -396,7 +396,10 @@ fn indexed_closure_keeps_triangle_validation_and_pwn_multiplicity() {
 
         let mut degenerate = fresh(&mesh);
         degenerate.positions =
-            vec![Point3::new(Real::zero(), Real::zero(), Real::zero()); 8].into();
+            MeshRows::share(vec![
+                Point3::new(Real::zero(), Real::zero(), Real::zero());
+                8
+            ]);
         assert!(degenerate.has_paired_indexed_edges().unwrap());
         assert!(matches!(
             degenerate.validate_closed_pwn(&context),
@@ -504,7 +507,7 @@ fn indexed_pairing_reports_invalid_indices_and_failed_growth() {
         assert!(mesh.has_paired_indexed_edges().unwrap());
     }
     let mut invalid = fresh(&mesh);
-    invalid.triangles = vec![Triangle::new(0, 8, 1)].into();
+    invalid.triangles = MeshRows::share(vec![Triangle::new(0, 8, 1)]);
     assert_eq!(
         invalid.has_paired_indexed_edges(),
         Err(HypermeshError::VertexIndexOutOfBounds {
@@ -538,4 +541,82 @@ fn opposite_faces_only_pair_by_index() {
             (false, MeshCertainty::Certified)
         );
     }
+}
+
+/// Each exact-capacity table used to be copied into a second allocation
+/// with the Arc counters. Refuse the two measured layouts separately and
+/// require ownership transfer, even for open or repeated triangle rows.
+#[test]
+fn publishing_full_vectors_adopts_both_allocations() {
+    use std::alloc::Layout;
+    let positions = Layout::array::<Point3>(31).unwrap();
+    let triangles = Layout::array::<Triangle>(79).unwrap();
+    for table in [positions, triangles] {
+        let duplicate = Layout::new::<[usize; 2]>()
+            .extend(table)
+            .unwrap()
+            .0
+            .pad_to_align();
+        let points = vec![Point3::origin(); 31];
+        let faces = vec![Triangle::new(0, 0, 0); 79];
+        let before = (points.as_ptr(), faces.as_ptr());
+        let (mesh, refused) = crate::test_allocation::try_refuse(Some(duplicate), 0, || {
+            TriangleMesh::new(points, faces)
+        });
+        assert_eq!(refused, None);
+        assert_eq!(mesh.positions.as_ptr(), before.0);
+        assert_eq!(mesh.triangles.as_ptr(), before.1);
+        assert_eq!(mesh.positions.len(), 31);
+        assert_eq!(mesh.triangles.len(), 79);
+        assert_eq!(
+            mesh.construction_evidence(),
+            ConstructionEvidence::UNTRACKED
+        );
+    }
+}
+
+/// Two independent empty slices must remain distinguishable. Replacing
+/// either side of a borrowed view loses its native source qualification,
+/// while borrowing the same rows through a clone preserves it.
+#[test]
+fn empty_borrowed_rows_keep_individual_source_identity() {
+    let evidence = ConstructionEvidence::DECLARED_COORDINATES.with_sampling();
+    let make = || TriangleMesh::from_construction(Vec::new(), Vec::new(), evidence);
+    let source = make();
+    let clone = source.clone();
+    let other = make();
+    let mut view = source.as_ref();
+    view.positions = &clone.positions;
+    view.triangles = &clone.triangles;
+    assert_eq!(view.construction_evidence(), evidence);
+    view.positions = &other.positions;
+    assert_eq!(
+        view.construction_evidence(),
+        evidence.after_buffer_mutation()
+    );
+    assert!(view.position_owner().is_none());
+    view.positions = &source.positions;
+    view.triangles = &other.triangles;
+    assert_eq!(
+        view.construction_evidence(),
+        evidence.after_buffer_mutation()
+    );
+    assert!(view.geometry_facts().is_none());
+}
+
+/// With a single strong owner, copy-on-write can keep the point allocation
+/// when it detaches the weak cache key. An identical data address must never
+/// reinstate the old bounds, construction receipt or topology facts.
+#[test]
+fn weak_detachment_invalidates_evidence_without_moving_rows() {
+    let mut mesh = cube();
+    assert_bounds(&mesh, 0, 1);
+    warm_validity(&mesh);
+    let original = mesh.positions.as_ptr();
+    translate_positions(&mut mesh, true);
+    assert_eq!(original, mesh.positions.as_ptr());
+    assert!(mesh.position_facts().is_none());
+    assert!(mesh.geometry_facts().is_none());
+    assert!(mesh.construction_evidence().buffers_changed());
+    assert_bounds(&mesh, 10, 11);
 }

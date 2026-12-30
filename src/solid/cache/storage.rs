@@ -122,9 +122,9 @@ pub(in crate::solid) enum DistributionParameters {
 /// of distinct buffers is deliberately not a cache hit.
 struct MeshStorage {
     /// Retained position allocation identity.
-    positions: Arc<[Point3]>,
+    positions: Arc<hypermesh::MeshRows<Point3>>,
     /// Retained triangle-index allocation identity.
-    triangles: Arc<[Triangle]>,
+    triangles: Arc<hypermesh::MeshRows<Triangle>>,
     /// Effective construction qualifications at insertion, including invalidated history.
     construction: hypermesh::ConstructionEvidence,
 }

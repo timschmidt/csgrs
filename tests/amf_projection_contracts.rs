@@ -179,7 +179,7 @@ fn tiny_closed_body_stays_closed_after_an_external_read() {
 fn failures_remain_explicit_before_any_bytes_are_written() {
     let (mut source, _) = triangle(1.0, 0);
     let huge = format!("1{}", "0".repeat(1000)).parse::<Real>().unwrap();
-    for point in std::sync::Arc::make_mut(&mut source.positions) {
+    for point in std::sync::Arc::make_mut(&mut source.positions).iter_mut() {
         point.x = huge.clone();
     }
     let mut sink = b"unchanged".to_vec();

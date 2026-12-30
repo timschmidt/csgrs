@@ -27,6 +27,9 @@ use crate::surface_reduction::RetainedPlaneClasses;
 use crate::winding::mesh_winding_number_decision;
 
 mod concatenation;
+mod rows;
+/// Fixed-length buffers used for mesh coordinates and triangle indices.
+pub use rows::MeshRows;
 
 /// Triangle: three indices into a [`TriangleMesh`]'s position buffer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -55,9 +58,9 @@ impl Triangle {
 #[derive(Debug)]
 pub(crate) struct TriangleMeshFacts {
     /// Weak position identity used to detect edits without retaining old coordinates.
-    source_positions: Weak<[Point3]>,
+    source_positions: Weak<MeshRows<Point3>>,
     /// Weak index-buffer identity additionally required by topology-dependent facts.
-    source_triangles: Weak<[Triangle]>,
+    source_triangles: Weak<MeshRows<Triangle>>,
     /// Certified bounds of the position table, including a cached empty extent.
     exact_bounds: OnceLock<Option<Arc<ExactAabb>>>,
     /// Strongest recorded certainty for closed piecewise-winding-number input.
@@ -77,8 +80,8 @@ pub(crate) struct TriangleMeshFacts {
 impl TriangleMeshFacts {
     /// Bind fresh caches and the supplied arrangement evidence to these allocations.
     fn new(
-        positions: &Arc<[Point3]>,
-        triangles: &Arc<[Triangle]>,
+        positions: &Arc<MeshRows<Point3>>,
+        triangles: &Arc<MeshRows<Triangle>>,
         embedded_complex: Option<MeshCertainty>,
         plane_classes: Option<Arc<RetainedPlaneClasses>>,
     ) -> Self {
@@ -100,12 +103,12 @@ impl TriangleMeshFacts {
     }
 
     /// Test position allocation identity for position-only consumers.
-    fn matches_positions(&self, positions: &Arc<[Point3]>) -> bool {
+    fn matches_positions(&self, positions: &Arc<MeshRows<Point3>>) -> bool {
         std::ptr::eq(self.source_positions.as_ptr(), Arc::as_ptr(positions))
     }
 
     /// Test index allocation identity before using a topology-dependent fact.
-    fn matches_triangles(&self, triangles: &Arc<[Triangle]>) -> bool {
+    fn matches_triangles(&self, triangles: &Arc<MeshRows<Triangle>>) -> bool {
         std::ptr::eq(self.source_triangles.as_ptr(), Arc::as_ptr(triangles))
     }
 
@@ -139,9 +142,9 @@ impl TriangleMeshFacts {
 #[derive(Clone, Debug)]
 pub struct TriangleMesh {
     /// Vertex positions. Use `Arc::make_mut` for edits; retained identities hold weak references.
-    pub positions: Arc<[Point3]>,
+    pub positions: Arc<MeshRows<Point3>>,
     /// Triangle indices. Use `Arc::make_mut` for edits; retained identities hold weak references.
-    pub triangles: Arc<[Triangle]>,
+    pub triangles: Arc<MeshRows<Triangle>>,
     /// Position and topology facts shared with clones while buffer identities match.
     pub(crate) facts: Arc<TriangleMeshFacts>,
     /// Construction qualifications for the original geometry, requalified after mutation.
@@ -160,7 +163,7 @@ impl TriangleMesh {
     /// Use [`Self::from_construction`] to explicitly start a declared-coordinate
     /// claim or carry evidence at a construction boundary.
     pub fn new(positions: Vec<Point3>, triangles: Vec<Triangle>) -> Self {
-        Self::from_shared_positions(positions.into(), triangles)
+        Self::from_shared_positions(MeshRows::share(positions), triangles)
     }
 
     /// Creates a new construction claim with the supplied qualifications.
@@ -173,13 +176,13 @@ impl TriangleMesh {
         triangles: Vec<Triangle>,
         evidence: ConstructionEvidence,
     ) -> Self {
-        Self::from_shared_construction(positions.into(), triangles, evidence)
+        Self::from_shared_construction(MeshRows::share(positions), triangles, evidence)
     }
 
     /// Share the existing position arena across triangle rows with untracked
     /// source history. Construction defers index and surface validation.
     pub(crate) fn from_shared_positions(
-        positions: Arc<[Point3]>,
+        positions: Arc<MeshRows<Point3>>,
         triangles: Vec<Triangle>,
     ) -> Self {
         Self::from_shared_construction(positions, triangles, ConstructionEvidence::UNTRACKED)
@@ -188,7 +191,7 @@ impl TriangleMesh {
     /// Attach the supplied provenance to indexed geometry backed by an existing
     /// position arena. Derived bounds, planes and closure facts start uncomputed.
     pub(crate) fn from_shared_construction(
-        positions: Arc<[Point3]>,
+        positions: Arc<MeshRows<Point3>>,
         triangles: Vec<Triangle>,
         construction: ConstructionEvidence,
     ) -> Self {
@@ -203,7 +206,7 @@ impl TriangleMesh {
     /// triangle, let a later arrangement merge its coplanar triangles without
     /// retesting them.
     pub(crate) fn from_shared_embedded_complex(
-        positions: Arc<[Point3]>,
+        positions: Arc<MeshRows<Point3>>,
         triangles: Vec<Triangle>,
         construction: ConstructionEvidence,
         certainty: MeshCertainty,
@@ -221,13 +224,13 @@ impl TriangleMesh {
     /// Bind fresh fact storage to the two immutable buffers. Arrangement callers
     /// may supply the embedded-complex receipt and matching plane classes.
     fn from_shared_parts(
-        positions: Arc<[Point3]>,
+        positions: Arc<MeshRows<Point3>>,
         triangles: Vec<Triangle>,
         construction: ConstructionEvidence,
         embedded_complex: Option<MeshCertainty>,
         plane_classes: Option<Arc<RetainedPlaneClasses>>,
     ) -> Self {
-        let triangles = Arc::<[Triangle]>::from(triangles);
+        let triangles = MeshRows::share(triangles);
         let facts = Arc::new(TriangleMeshFacts::new(
             &positions,
             &triangles,
@@ -1030,7 +1033,7 @@ impl TriangleMesh {
         add_capacity::<Triangle>(0, count, operation)?;
         let mut positions = reserved(self.positions.len(), "subdivision positions")?;
         positions.extend_from_slice(&self.positions);
-        let mut triangles = std::borrow::Cow::Borrowed(self.triangles.as_ref());
+        let mut triangles = std::borrow::Cow::Borrowed(&self.triangles[..]);
         let two = Real::from(2_u8);
         for _ in 0..levels.get() {
             let mut midpoints = HashMap::<(usize, usize), usize>::new();
@@ -1535,8 +1538,8 @@ impl<'a> TriangleMeshRef<'a> {
     pub fn construction_evidence(self) -> ConstructionEvidence {
         match self.native {
             Some(native)
-                if std::ptr::eq(self.positions, native.positions.as_ref())
-                    && std::ptr::eq(self.triangles, native.triangles.as_ref()) =>
+                if std::ptr::eq(self.positions, &native.positions[..])
+                    && std::ptr::eq(self.triangles, &native.triangles[..]) =>
             {
                 native.construction_evidence()
             }
@@ -1604,13 +1607,13 @@ impl<'a> TriangleMeshRef<'a> {
     /// Check that the view still borrows its native owner’s complete coordinate slice.
     fn position_owner(self) -> Option<&'a TriangleMesh> {
         self.native
-            .filter(|native| std::ptr::eq(self.positions, native.positions.as_ref()))
+            .filter(|native| std::ptr::eq(self.positions, &native.positions[..]))
     }
 
     /// Require both borrowed slices and both underlying fact identities to match.
     fn geometry_facts(self) -> Option<&'a TriangleMeshFacts> {
         self.position_owner()
-            .filter(|native| std::ptr::eq(self.triangles, native.triangles.as_ref()))
+            .filter(|native| std::ptr::eq(self.triangles, &native.triangles[..]))
             .and_then(TriangleMesh::geometry_facts)
     }
 }
@@ -1777,7 +1780,7 @@ pub(crate) fn build_polygon_soup_internal(
             })?;
         let source_positions = RetainedSourcePositions::shared_with_predicate_queries(
             position_owner.map_or_else(
-                || Arc::<[Point3]>::from(mesh.positions),
+                || MeshRows::share(mesh.positions),
                 |native| Arc::clone(&native.positions),
             ),
             &source_usage.referenced,
@@ -2854,8 +2857,8 @@ mod tests {
     fn mesh_fact_header_stays_compact() {
         // Source identities are required for correctness with public buffer
         // edits. Keep the previous 80-byte budget for the remaining facts.
-        let identities =
-            std::mem::size_of::<Weak<[Point3]>>() + std::mem::size_of::<Weak<[Triangle]>>();
+        let identities = std::mem::size_of::<Weak<MeshRows<Point3>>>()
+            + std::mem::size_of::<Weak<MeshRows<Triangle>>>();
         assert!(
             std::mem::size_of::<TriangleMeshFacts>() <= 80 + identities,
             "cold mesh facts occupy {} bytes",

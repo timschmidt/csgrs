@@ -167,6 +167,8 @@ pub use intersection::PairwiseIntersection;
 /// Classify closed convex polygon intersection and attach the supplied counterpart index
 /// to contacts.
 pub use intersection::intersect_polygons;
+/// Fixed-length position and triangle tables with copy-on-write ownership.
+pub use mesh::MeshRows;
 /// Keep source polygons, operand winding transitions and bounds together for arrangement
 /// construction.
 pub use mesh::PolygonSoup;

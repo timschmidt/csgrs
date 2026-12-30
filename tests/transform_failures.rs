@@ -143,10 +143,10 @@ fn separate_components_may_have_opposite_projective_scale_signs() {
     ] {
         let result = solid::transform_with_context(&mesh, &reciprocal_x(), context).unwrap();
         assert_eq!(result.certainty, csgrs::GeometryCertainty::Certified);
-        assert_eq!(result.value.positions.as_ref(), &expected);
+        assert_eq!(&result.value.positions[..], &expected);
         // The determinant is -1; reverse winding to preserve the represented orientation.
         assert_eq!(
-            result.value.triangles.as_ref(),
+            &result.value.triangles[..],
             &[Triangle::new(2, 1, 0), Triangle::new(5, 4, 3)]
         );
     }

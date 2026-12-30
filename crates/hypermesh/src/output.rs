@@ -8,7 +8,7 @@ use hyperlattice::Point3;
 use crate::ConstructionEvidence;
 use crate::context::MeshCertainty;
 use crate::error::{HypermeshError, HypermeshResult, reserved};
-use crate::mesh::{Triangle, TriangleMesh};
+use crate::mesh::{MeshRows, Triangle, TriangleMesh};
 use crate::surface_reduction::RetainedPlaneClasses;
 
 /// Input triangle whose plane carries an output triangle.
@@ -59,11 +59,11 @@ pub struct BooleanMeshResult {
 pub struct BooleanMeshBatch {
     /// Exact vertices used by at least one requested result. Use `Arc::make_mut`
     /// to edit; doing so invalidates the retained construction identity.
-    pub vertices: Arc<[Point3]>,
+    pub vertices: Arc<MeshRows<Point3>>,
     /// Requested results in program-root order. Use `Arc::make_mut` to edit.
     pub results: Arc<[BooleanMeshResult]>,
     /// Identity of the position arena at construction, retained without owning its contents.
-    source_vertices: Weak<[Point3]>,
+    source_vertices: Weak<MeshRows<Point3>>,
     /// Identity of the root rows paired with that arena when evidence was recorded.
     source_results: Weak<[BooleanMeshResult]>,
     /// Inherited source qualifications attached to that buffer pair.
@@ -169,7 +169,7 @@ impl BooleanMeshBatch {
         embedded_complex: Option<MeshCertainty>,
         plane_classes: Vec<Option<Arc<RetainedPlaneClasses>>>,
     ) -> Self {
-        let vertices: Arc<[Point3]> = vertices.into();
+        let vertices = MeshRows::share(vertices);
         let results: Arc<[BooleanMeshResult]> = results.into();
         Self {
             source_vertices: Arc::downgrade(&vertices),
@@ -394,13 +394,15 @@ mod tests {
             triangle: 0,
             orientation: 1,
         };
+        let vertices = vec![
+            point(0, 0, 0),
+            point(1, 0, 0),
+            point(0, 1, 0),
+            point(0, 0, 1),
+        ];
+        let address = vertices.as_ptr();
         let batch = BooleanMeshBatch::new(
-            vec![
-                point(0, 0, 0),
-                point(1, 0, 0),
-                point(0, 1, 0),
-                point(0, 0, 1),
-            ],
+            vertices,
             vec![
                 BooleanMeshResult {
                     triangles: vec![[0, 1, 2]],
@@ -414,7 +416,9 @@ mod tests {
                 },
             ],
         );
+        assert_eq!(batch.vertices.as_ptr(), address);
         let meshes = batch.into_triangle_meshes().unwrap();
+        assert_eq!(meshes[0].positions.as_ptr(), address);
         assert!(Arc::ptr_eq(&meshes[0].positions, &meshes[1].positions));
         assert_eq!(meshes[0].triangles[0], Triangle::new(0, 1, 2));
         assert_eq!(meshes[1].triangles[0], Triangle::new(0, 3, 1));

@@ -390,7 +390,7 @@ fn warming_then_mutating_an_operand_cannot_hide_invalid_topology() {
     let mut source = solid::cube(Real::one()).expect("valid primitive fixture");
     let empty = solid::empty();
     assert_box(&source.try_union(&empty).unwrap(), [0; 3], [1; 3]);
-    source.triangles = vec![source.triangles[0]].into();
+    source.triangles = hypermesh::MeshRows::share(vec![source.triangles[0]]);
     for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
         for operation in OPERATIONS {
             assert_eq!(

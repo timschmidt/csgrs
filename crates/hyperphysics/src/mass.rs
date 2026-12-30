@@ -15,9 +15,9 @@ use crate::{ClosedTriangleMesh3, ExactMaterial, PhysicsError, PhysicsResult, Tri
 #[derive(Clone)]
 struct CachedTriangleMeshMassProperties {
     /// Input coordinates retained in their original allocation.
-    positions: Arc<[Point3]>,
+    positions: Arc<hypermesh::MeshRows<Point3>>,
     /// Oriented indices retained in their original allocation.
-    triangles: Arc<[hypermesh::Triangle]>,
+    triangles: Arc<hypermesh::MeshRows<hypermesh::Triangle>>,
     /// Strictly positive density compared by Hyperreal structural equality.
     density: Real,
     /// Integral values and the signed-volume evidence returned on a hit.

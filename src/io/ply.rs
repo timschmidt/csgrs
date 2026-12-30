@@ -13,9 +13,9 @@ use std::sync::Arc;
 #[derive(Clone)]
 struct CachedPly {
     /// Position allocation forming the first identity component of the cache key.
-    positions: Arc<[Point3]>,
+    positions: Arc<hypermesh::MeshRows<Point3>>,
     /// Triangle allocation forming the second identity component of the cache key.
-    triangles: Arc<[Triangle]>,
+    triangles: Arc<hypermesh::MeshRows<Triangle>>,
     /// Validated comment, compared by text as the final cache key component.
     comment: String,
     /// Complete serialization, cloned for each caller so edits cannot alter the cache.

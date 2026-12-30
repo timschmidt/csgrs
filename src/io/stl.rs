@@ -13,9 +13,9 @@ use std::sync::Arc;
 #[derive(Clone)]
 struct CachedBinaryStl {
     /// Position identity; ownership prevents reuse of the allocation while cached.
-    positions: Arc<[Point3]>,
+    positions: Arc<hypermesh::MeshRows<Point3>>,
     /// Triangle identity, paired with positions rather than a geometric equality test.
-    triangles: Arc<[Triangle]>,
+    triangles: Arc<hypermesh::MeshRows<Triangle>>,
     /// Complete immutable bytes, copied into an independent vector for each caller.
     bytes: Arc<[u8]>,
 }

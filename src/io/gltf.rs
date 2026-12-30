@@ -20,9 +20,9 @@ type Matrix4 = [[f64; 4]; 4];
 #[derive(Clone)]
 struct CachedGltf {
     /// Owned position allocation used as an identity key, preventing allocation reuse.
-    positions: Arc<[Point3]>,
+    positions: Arc<hypermesh::MeshRows<Point3>>,
     /// Owned triangle allocation completing the geometry identity key.
-    triangles: Arc<[Triangle]>,
+    triangles: Arc<hypermesh::MeshRows<Triangle>>,
     /// Exact name text, also part of the serialization cache key.
     object_name: String,
     /// Complete JSON copied on return so callers cannot mutate the retained output.

@@ -893,8 +893,8 @@ fn addressable_mesh_reservations_keep_the_operation_and_retry() {
     assert_eq!(hull.triangles.len(), 4);
     assert!(positions.iter().all(|p| hull.positions.contains(p)));
     let joined = TriangleMesh::try_concatenate(std::slice::from_ref(&tetrahedron)).unwrap();
-    assert_eq!(&*joined.positions, &positions[..]);
-    assert_eq!(&*joined.triangles, &triangles[..]);
+    assert_eq!(&joined.positions[..], &positions[..]);
+    assert_eq!(&joined.triangles[..], &triangles[..]);
 }
 
 /// Refuse the first polygon box reservation, inspect the original cause,

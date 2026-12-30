@@ -83,8 +83,8 @@ impl MeshJs {
     ///
     /// Both native row tables reserve before conversion. Capacity overflow
     /// throws `resource_exhausted` and reservation failure throws
-    /// `resource_unavailable`. Scalar storage and the final shared mesh
-    /// allocations remain outside these checks.
+    /// `resource_unavailable`. The mesh adopts exact-capacity row buffers.
+    /// Scalar storage, shared headers and facts can still exhaust memory.
     #[wasm_bindgen(js_name = fromArrays)]
     pub fn from_arrays(
         positions: &Float64Array,

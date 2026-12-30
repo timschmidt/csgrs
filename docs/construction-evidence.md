@@ -58,7 +58,8 @@ meshes sharing geometry buffers cannot exchange differently qualified outputs.
 
 ### Boolean batch API migration
 
-`BooleanMeshBatch` now uses `Arc<[Point3]>` and `Arc<[BooleanMeshResult]>` with
+`BooleanMeshBatch` uses `Arc<MeshRows<Point3>>` for vertices and
+`Arc<[BooleanMeshResult]>` for results with
 private weak identity witnesses. Replace raw struct literals with
 `BooleanMeshBatch::new(vertices, results)`; use `.iter()` for iteration,
 `.to_vec()` for an owned vector, and `Arc::make_mut` for intentional edits.

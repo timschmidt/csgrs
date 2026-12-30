@@ -44,7 +44,7 @@ fn empty_bounds_are_absent_rather_than_a_point_at_the_origin() {
     assert_eq!(bounds.mins, Point3::origin());
     assert_eq!(bounds.maxs, Point3::origin());
     let placed = solid::float(&solid::center(&point).unwrap()).unwrap();
-    assert_eq!(placed.positions.as_ref(), &[Point3::origin()]);
+    assert_eq!(&placed.positions[..], &[Point3::origin()]);
 }
 
 #[test]

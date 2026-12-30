@@ -6790,3 +6790,102 @@ finding or upstream rerun.
 Local evidence branch `rustdoc-mesh-arrays-20261230` at
 `a1b33d0536e011eda56d6ea7600ad38ba95d0feb` retains `docs/evidence/2026-12-30-mesh-arrays`
 (109 files, 396,812 bytes, digest `96d9d2b04c784994352126ca2fbde70bf5898adb9ef7694bdb18b8ec88b180c2`).
+
+## Shared mesh rows (30 December 2026)
+
+**Failure and ownership.** At `ffcebfc5d`, publishing 31 positions or
+79 triangles into a second bulk allocation aborted when the allocator
+refused 4,480 or 1,912 bytes respectively. Under 64 MiB of WASM memory
+a valid raw table of 3,145,728 repeated faces fit the checked reservation
+and trapped while moving into shared storage. P4–P6, P9–P10, P19–P21,
+P30 and P35–P36 apply to native mesh ownership, cache keys, Boolean
+publication and downstream consumers. These repeated faces carry no
+closed-surface claim.
+
+Hypermesh now adopts exact-capacity vectors as boxed rows with separate
+shared headers. Each empty borrow retains the address of its own owner.
+A weak identity can detach without moving the payload. Cache reuse still
+requires the owner, even at the same row address. New fixtures refuse
+the old copies, exchange empty views, check weak detachment against warm
+bounds and verify that two Boolean results keep the input allocation.
+The WASM regression checks both refused exports, reuses the handle and
+retries after release. See [caller updates](../MIGRATIONS.md#share-indexed-mesh-rows-2026-12-30).
+Excess capacity, shared headers, scalar storage, construction facts and
+host arrays can still require unchecked allocations.
+
+**Review scope.** Reviewed the complete new row module and new tests.
+Reviewed the changed construction, borrow, fact retention, cache key,
+public type, slice access and mutation sites in the remaining files
+and the affected import and export contracts. Unchanged passages retain
+their earlier review scope.
+
+- `crates/hypermesh/fuzz/fuzz_targets/boolean_hyperreal_representations.rs`
+- `crates/hypermesh/src/lib.rs`
+- `crates/hypermesh/src/mesh.rs`
+- `crates/hypermesh/src/mesh/concatenation.rs`
+- `crates/hypermesh/src/mesh/fact_identity_tests.rs`
+- `crates/hypermesh/src/mesh/rows.rs`
+- `crates/hypermesh/src/output.rs`
+- `crates/hypermesh/src/polygon.rs`
+- `crates/hypermesh/src/surface_arrangement.rs`
+- `crates/hyperphysics/src/mass.rs`
+- `crates/hyperphysics/tests/mass_cache.rs`
+- `src/adapter/mesh.rs`
+- `src/io/gltf.rs`
+- `src/io/ply.rs`
+- `src/io/stl.rs`
+- `src/solid/cache/storage.rs`
+- `src/wasm/arrays.rs`
+- `src/wasm/mesh_js.rs`
+- `tests/amf_projection_contracts.rs`
+- `tests/bounds_failures.rs`
+- `tests/containment_inputs.rs`
+- `tests/empty_composition.rs`
+- `tests/export_projection_contracts.rs`
+- `tests/gltf_empty_composition.rs`
+- `tests/interchange_failures.rs`
+- `tests/ply_projection_contracts.rs`
+- `tests/slice_projection_contract.rs`
+- `tests/storage_failures.rs`
+- `tests/transform_failures.rs`
+
+**Evidence.** Under both policies the overlapping-cube single union
+and four-root program matched their parent geometry, sources, evidence,
+certainty and recorded dispatch, including 132 candidate intersections
+each. Three display channel digests matched. All 64 successive steps
+per run matched their recorded outcome, manifold and complexity fields.
+The pinned cube union conversion estimates were 370–372 ns before and
+354–356 ns after. Longer chain timings overlapped. See the
+[allocation and size tradeoffs](feature-tradeoffs.md#shared-mesh-rows-30-december-2026).
+Native requested heap includes one boxed mesh and releases every tracked
+byte at the end of each measured lifetime. Inline mesh and cold facts
+each shrank by 16 bytes on this host. These probes do not bound total
+allocator, stack or process memory.
+
+**Checks.** Workspace all-feature all-target checking, affected Clippy
+including WASM, both fuzz manifests, formatting and diff checks passed.
+Cargo emitted two existing optional dependency warnings. Passed 785
+registered and documented native tests, nine doctests, 39 FFI programs,
+55 Node tests, separate refusal and certainty scripts and TypeScript
+checks. The initial compile checks caught missed slice callers, fixed
+before the successful runs.
+
+Across 14 private and public host views for csgrs, Hypermesh and
+Hyperphysics, checked 5,976 linked pages, 3,218 fields, 5,181 derived
+methods and 592 associated types. Inspected the rendered row API and
+checked 26 development expansions and JSON inventories. The source scan
+found 103,120 literal declarations out of 104,953. The rest resolve to
+1,830 inner module docs and three README inclusions. All 1,285 local
+declarations and 115 integration digests passed. Fourteen interval
+tests passed. Updated the local inventory and retained existing external
+records for the two unavailable Alumina siblings.
+
+The owner waived the full workflow matrix. These counts
+cannot establish repository-wide semantic review. The
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches 40 archived failures and four controls. No new CORE
+finding or upstream rerun.
+
+Local evidence branch `rustdoc-mesh-ownership-20261230` at
+`acc295f892cef30c237fc03795e890cf9d0809d8` retains `docs/evidence/2026-12-30-mesh-ownership`
+(184 files, 788,472 bytes, digest `c39949d18dcc735c505bf49ea8fbd9db5db524b1f6a321fce8c1bd384015119f`).

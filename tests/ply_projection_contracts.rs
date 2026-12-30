@@ -307,7 +307,7 @@ fn projected_values_survive_cache_eviction_mutation_and_concurrent_use() {
     }
     assert_eq!(ply::to_ply(&source, "cache").unwrap(), expected);
     let mut changed = source.clone();
-    for point in Arc::make_mut(&mut changed.positions) {
+    for point in Arc::make_mut(&mut changed.positions).iter_mut() {
         point.x = real(-tiny);
     }
     let output = ply::to_ply(&changed, "cache").unwrap();
@@ -333,7 +333,7 @@ fn projected_values_survive_cache_eviction_mutation_and_concurrent_use() {
 fn failures_remain_explicit_and_conversion_leaves_writers_untouched() {
     let (mut source, _) = plane(1.0, 0);
     let huge = format!("1{}", "0".repeat(1000)).parse::<Real>().unwrap();
-    for point in Arc::make_mut(&mut source.positions) {
+    for point in Arc::make_mut(&mut source.positions).iter_mut() {
         point.x = huge.clone();
     }
     let mut sink = b"unchanged".to_vec();

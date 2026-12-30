@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Share indexed mesh rows (2026-12-30)
+
+`TriangleMesh` positions and triangles and `BooleanMeshBatch` vertices
+now use `Arc<MeshRows<T>>`. Pass vectors directly to the constructors.
+For a replacement table use `hypermesh::MeshRows::share(rows)`. An
+exact-capacity vector transfers its allocation, a vector with spare
+capacity can shrink and a borrowed slice is copied.
+
+Use `&mesh.positions[..]` for slice comparisons and
+`Arc::make_mut(&mut mesh.triangles).iter_mut()` for edits. Detaching
+either owner invalidates cached facts even if the row address survives.
+Rebuild the mesh to establish fresh construction evidence.
+
 ## Triangulate profiles and exchange indexed arrays (2026-12-30)
 
 Replace `curve::try_triangulate` with `curve::triangulate`. Keep the

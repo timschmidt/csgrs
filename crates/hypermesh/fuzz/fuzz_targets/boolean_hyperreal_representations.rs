@@ -281,7 +281,7 @@ mod tests {
     #[test]
     fn unproved_chart_cannot_pass_by_volume() {
         let mut batch = disjoint_batch();
-        for p in std::sync::Arc::make_mut(&mut batch.vertices) {
+        for p in std::sync::Arc::make_mut(&mut batch.vertices).iter_mut() {
             p.x += Real::pi();
         }
         assert_eq!(

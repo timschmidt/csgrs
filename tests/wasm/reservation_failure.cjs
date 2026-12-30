@@ -22,6 +22,30 @@ for (const attempt of [
 }
 console.log("WASM mesh row refusal and recovery passed");
 
+// One 36 MiB native table fits. Copying the same rows into a second
+// allocation used to trap during publication. The degenerate faces are
+// valid raw input. These checks make no closed-surface claim.
+const retainedFaces = 3 * 2 ** 20;
+const retained = MeshJs.fromArrays(Float64Array.of(1, 2, 3), new Uint32Array(3 * retainedFaces));
+try {
+  assert.equal(retained.triangleCount(), retainedFaces);
+  assert.equal(retained.vertexCount(), 1);
+  assert.deepEqual(retained.positions(), Float64Array.of(1, 2, 3));
+  // The original rows are still live. A second equally sized index
+  // buffer cannot fit. A failed export leaves the handle usable.
+  for (const exportRows of [() => retained.indices(), () => retained.toArrays()]) {
+    assert.throws(exportRows, error =>
+      error.name === "GeometryError" && error.code === "resource_unavailable");
+    assert.equal(retained.triangleCount(), retainedFaces);
+    assert.deepEqual(retained.positions(), Float64Array.of(1, 2, 3));
+  }
+} finally { retained.free(); }
+const retryMesh = MeshJs.fromArrays(Float64Array.of(0,0,0,1,0,0,0,1,0), Uint32Array.of(0,1,2));
+try {
+  assert.deepEqual(retryMesh.toArrays().indices, Uint32Array.of(0, 1, 2));
+} finally { retryMesh.free(); }
+console.log("WASM shared mesh publication, refused display and retry passed");
+
 // The pairs of native scalars fit wasm32's addressable Vec size, but the
 // table alone exceeds this process's limit on WebAssembly linear memory.
 const samples = 2 ** 22;

@@ -41,9 +41,9 @@ pub struct GraphicsMesh<S> {
 /// One successful graphics export retained with the source allocations it keys.
 struct CachedGraphicsMesh {
     /// Owned source position identity; prevents dangling pointer keys.
-    positions: Arc<[Point3]>,
+    positions: Arc<hypermesh::MeshRows<Point3>>,
     /// Owned source triangle identity, paired with the positions.
-    triangles: Arc<[Triangle]>,
+    triangles: Arc<hypermesh::MeshRows<Triangle>>,
     /// Conversion strategy identity, not merely the host scalar type.
     adapter: TypeId,
     /// Type-erased `GraphicsMesh<A::Scalar>` recovered after matching the key.

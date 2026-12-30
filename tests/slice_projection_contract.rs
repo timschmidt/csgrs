@@ -305,7 +305,7 @@ fn cache_states_and_mutation_preserve_section_meaning() {
             assert!(solid::slice_z(&mesh, 3).unwrap().0.is_empty());
             assert_hollow(&solid::slice_z(&mesh, 1).unwrap().0);
             let mut changed = mesh.clone();
-            changed.positions = Vec::new().into();
+            changed.positions = hypermesh::MeshRows::share(Vec::new());
             assert!(solid::slice_z(&changed, 1).is_err());
             assert!(solid::flatten(&changed).is_err());
             assert_hollow(&solid::slice_z(&mesh, 1).unwrap().0);

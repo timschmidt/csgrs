@@ -143,7 +143,7 @@ fn warmed_validation_does_not_survive_geometry_mutation() {
     mesh.validate_closed_pwn(&GeometryContext::STRICT.mesh_context())
         .unwrap();
     let mut triangles_changed = mesh.clone();
-    triangles_changed.triangles = mesh.triangles[..3].to_vec().into();
+    triangles_changed.triangles = hypermesh::MeshRows::share(mesh.triangles[..3].to_vec());
     assert_invalid(
         &triangles_changed,
         HypermeshError::OpenInput {

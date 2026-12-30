@@ -362,7 +362,7 @@ fn valid_unsigned_implicit_interleaved_and_sparse_accessors_keep_exact_rows() {
             for bytes in [serde_json::to_vec(&value).unwrap(), glb(value, true)] {
                 let result = from_gltf(&bytes).unwrap();
                 assert_eq!(
-                    &*result.mesh.positions,
+                    &result.mesh.positions[..],
                     &[
                         Point3::origin(),
                         Point3::new(1.into(), 0.into(), 0.into()),
@@ -533,7 +533,7 @@ fn default_scene_and_nested_transform_order_remain_explicit() {
     let result = import(&value).unwrap();
     assert_eq!(result.scene_index, 2);
     assert_eq!(
-        &*result.mesh.positions,
+        &result.mesh.positions[..],
         &[[10, 18, 28], [12, 18, 28], [10, 21, 28]].map(|[x, y, z]| Point3::new(
             x.into(),
             y.into(),
@@ -555,13 +555,13 @@ fn empty_cache_eviction_mutation_and_concurrent_exports_agree() {
     }
     assert_eq!(to_gltf(&empty, "empty").unwrap(), expected);
     let mut changed = empty.clone();
-    changed.positions = vec![Point3::origin()].into();
+    changed.positions = hypermesh::MeshRows::share(vec![Point3::origin()]);
     assert!(matches!(
         to_gltf(&changed, "empty"),
         Err(IoError::Geometry { format: "glTF", .. })
     ));
     let mut changed = empty.clone();
-    changed.triangles = vec![Triangle::new(0, 1, 2)].into();
+    changed.triangles = hypermesh::MeshRows::share(vec![Triangle::new(0, 1, 2)]);
     assert!(matches!(
         to_gltf(&changed, "empty"),
         Err(IoError::Construction { format: "glTF", .. })

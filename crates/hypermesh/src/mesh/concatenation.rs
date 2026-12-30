@@ -117,16 +117,16 @@ mod tests {
             TriangleMesh::try_concatenate(&[source.clone(), point.clone(), source.clone()])
                 .unwrap();
         assert_eq!(
-            result.positions.as_ref(),
+            &result.positions[..],
             [
-                source.positions.as_ref(),
-                point.positions.as_ref(),
-                source.positions.as_ref()
+                &source.positions[..],
+                &point.positions[..],
+                &source.positions[..]
             ]
             .concat()
         );
         assert_eq!(
-            result.triangles.as_ref(),
+            &result.triangles[..],
             &[Triangle::new(0, 1, 2), Triangle::new(4, 5, 6)]
         );
         assert_eq!(result.facts.valid_pwn.certainty(), None);
