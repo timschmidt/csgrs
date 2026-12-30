@@ -4214,7 +4214,12 @@ mod tests {
                 panic!("independently selected line endpoints")
             };
             assert!(previous.exact_line().is_none());
-            assert!(previous.strict_provenance_support_line(&policy).is_none());
+            assert!(
+                previous
+                    .strict_provenance_support_line(&policy)
+                    .unwrap()
+                    .is_none()
+            );
             assert!(previous.certified_unit_tangent().is_none());
             let next = previous
                 .parallel_left_retained(Real::from(2), &policy)

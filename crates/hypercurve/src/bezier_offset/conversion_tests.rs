@@ -200,7 +200,12 @@ fn independent_oblique_chords_support_constrained_fillet_families() {
             "independent oblique fillet source",
         );
         assert!(chord.exact_line().is_none());
-        assert!(chord.strict_provenance_support_line(&policy).is_none());
+        assert!(
+            chord
+                .strict_provenance_support_line(&policy)
+                .unwrap()
+                .is_none()
+        );
         let spline = Curve2::try_nurbs_with_policy(
             2,
             vec![p(0, 0), p(0, 1), p(0, 2), p(-1, 2), p(-3, 2)],
@@ -9811,6 +9816,7 @@ fn retained_offset_chord_rational_intersections_select_the_physical_support() {
         assert!(offset.exact_line().is_none());
         let support = offset
             .strict_provenance_support_line(&policy)
+            .unwrap()
             .expect("the retained transforms preserve the exact physical support");
         assert_eq!(support.start().y(), &Real::zero());
         assert_eq!(support.end().y(), &Real::zero());
@@ -28664,7 +28670,12 @@ fn oblique_retained_offset_chord_reuses_exact_line_contacts() {
             .parallel_left_retained(tenth.clone(), &policy)
             .unwrap();
         assert!(offset.exact_line().is_none());
-        assert!(offset.strict_provenance_support_line(&policy).is_none());
+        assert!(
+            offset
+                .strict_provenance_support_line(&policy)
+                .unwrap()
+                .is_none()
+        );
 
         #[cfg(feature = "dispatch-trace")]
         hyperreal::dispatch_trace::reset();
@@ -30686,7 +30697,12 @@ fn dense_chord_normal_tangency_retains_a_finite_endpoint() {
             "dense tangent target",
         );
         assert!(target.exact_line().is_none());
-        assert!(target.strict_retained_support_line(&policy).is_none());
+        assert!(
+            target
+                .strict_retained_support_line(&policy)
+                .unwrap()
+                .is_none()
+        );
         for reversed in [false, true] {
             let target = if reversed {
                 target.reversed().unwrap()
@@ -30897,7 +30913,12 @@ fn dense_chord_normal_independent_anchor_uses_rank_independent_fallback() {
             "independent chord-normal target",
         );
         assert!(target.exact_line().is_none());
-        assert!(target.strict_provenance_support_line(&policy).is_none());
+        assert!(
+            target
+                .strict_provenance_support_line(&policy)
+                .unwrap()
+                .is_none()
+        );
         assert_chord_contact(&target);
 
         let independent_target = dense_chord_normal_chord(
@@ -30914,6 +30935,7 @@ fn dense_chord_normal_independent_anchor_uses_rank_independent_fallback() {
         assert!(
             independent_target
                 .strict_provenance_support_line(&policy)
+                .unwrap()
                 .is_none()
         );
         assert_chord_contact(&independent_target);
@@ -31245,7 +31267,12 @@ fn dense_chord_normal_rejects_disjoint_and_finitely_clipped_chords() {
         );
         for chord in [disjoint, clipped.clone()] {
             assert!(chord.exact_line().is_none());
-            assert!(chord.strict_retained_support_line(&policy).is_none());
+            assert!(
+                chord
+                    .strict_retained_support_line(&policy)
+                    .unwrap()
+                    .is_none()
+            );
             assert!(matches!(
                 circle
                     .chord_normal_projective_chord_system(&chord, &policy)
@@ -37919,7 +37946,12 @@ fn pair_radial_circle_intersects_independent_field_chord_exactly() {
         };
         assert!(chord.certified_axis_direction().is_none());
         assert!(chord.exact_line().is_none());
-        assert!(chord.strict_provenance_support_line(&policy).is_none());
+        assert!(
+            chord
+                .strict_provenance_support_line(&policy)
+                .unwrap()
+                .is_none()
+        );
         let circle = independent_pair_radial_unit_circle(&policy);
 
         for (carrier, expected_tangent_sign) in [
@@ -38223,7 +38255,12 @@ fn pair_radial_circle_retains_independent_field_chord_tangency() {
         };
         assert!(chord.certified_axis_direction().is_none());
         assert!(chord.exact_line().is_none());
-        assert!(chord.strict_provenance_support_line(&policy).is_none());
+        assert!(
+            chord
+                .strict_provenance_support_line(&policy)
+                .unwrap()
+                .is_none()
+        );
         let circle = independent_pair_radial_unit_circle(&policy);
         let expected = Point2::new(
             (Real::from(2_i8).sqrt().unwrap() / Real::from(3_i8)).unwrap(),
@@ -38318,7 +38355,12 @@ fn pair_radial_circle_rejects_disjoint_and_finitely_clipped_four_field_chords() 
                 panic!("the four-field rejection chord must construct");
             };
             assert!(chord.exact_line().is_none());
-            assert!(chord.strict_provenance_support_line(&policy).is_none());
+            assert!(
+                chord
+                    .strict_provenance_support_line(&policy)
+                    .unwrap()
+                    .is_none()
+            );
             chord
         };
         let disjoint = chord(
@@ -41282,7 +41324,12 @@ fn regularized_retracing_line_chord_publishes_exact_component() {
             }
         };
         assert!(chord.exact_line().is_none());
-        assert!(chord.strict_provenance_support_line(&policy).is_none());
+        assert!(
+            chord
+                .strict_provenance_support_line(&policy)
+                .unwrap()
+                .is_none()
+        );
         let range = BezierParameterRange2::new_validated(
             BezierParameter2::Exact(half.clone()),
             BezierParameter2::Exact(Real::one()),
@@ -41466,7 +41513,12 @@ fn opaque_retracing_line_uses_constant_direction_rank_component() {
             }
         };
         assert!(chord.exact_line().is_none());
-        assert!(chord.strict_provenance_support_line(&policy).is_none());
+        assert!(
+            chord
+                .strict_provenance_support_line(&policy)
+                .unwrap()
+                .is_none()
+        );
         let parallel_intersections = chord
             .parallel_intersections_on_regular_range(
                 &parallel,

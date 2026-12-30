@@ -532,7 +532,12 @@ impl GraphWriter {
     /// Wrap a support or range only when replay needs the stored tangent definition.
     /// The wrapper inherits its source depth.
     fn chord_unit_tangent(&mut self, chord: &BezierAlgebraicChord2, source: u32) -> SvgResult<u32> {
-        let Some(tangent) = chord.native_replay_unit_tangent() else {
+        let Some(tangent) = certified(
+            chord
+                .native_replay_unit_tangent()
+                .map(Classification::Decided),
+        )?
+        else {
             return Ok(source);
         };
         let index = self.begin(CHORD_UNIT_TANGENT)?;

@@ -9122,3 +9122,114 @@ Local evidence branch `rustdoc-affine-recipes-20261230` at
 `77f0668ada1d6dd1cad5fea019aa117570f13015` retains
 `docs/evidence/2026-12-30-affine-recipes` (102 files, 491,865 bytes,
 digest `2869e0ae80c86449955c081e9274c372cefa59240110d5d3083b1a867d60cb75`).
+
+## Strict chord support and scalar charts (30 December 2026)
+
+Hypercurve owns selected coordinate evidence, directed supports and
+finite scalar charts (P6, P8–P9, P17–P20, P30, P35–P37). At
+`8c6927c92`, a refused Bernstein conversion looked like an absent
+line certificate. The public chart reported `Unsupported`. An axis
+probe could instead return the other endpoint's height, and a tangent
+probe could retry and publish a direction. Bounds also lost refused
+point storage. Three further regressions exposed a second projection
+after a refused row, an unchecked singleton point and a represented
+line shortcut that ignored denied work.
+
+- Propagate failures through the optional coordinate, coefficient
+  and line proofs. A genuine geometric decline still permits another
+  proof. Preserve the order of axis, field and ancestry tests.
+  Scalar charts, Boolean pairs, regularization, fillets, cusp and
+  rational contacts and replay consume the checked results directly.
+  Use the original finite domain for membership.
+- Select the positive root of `2t² = 1` on two independent segments
+  with displacement `(4,3)` starting at `(0,0)` and `(8,6)`.
+  Check `3x−4y = 0`, traversal in both directions, the unit vector
+  `(4/5,3/5)` and the original endpoints after chart conversion.
+  Moving just the second segment up one unit defeats the common
+  support proof. A separate horizontal case has height seven.
+- Refuse each of six cold coefficient rows. Cancellation at each
+  row blocks the public chart. Refuse all 32 enclosure point requests
+  and both support points independently, then the enclosing chart
+  endpoints. Check the distinct errors and exact retries. A constant
+  source selects the singleton `(1,2)`. The native and selected
+  support shortcuts both stop in an exhausted scope.
+- Six warm support calls per build on Linux x86-64 requested 56
+  allocations or resizes totaling 10,672 bytes each on both builds.
+  The two policies each supplied three observations. Separate traced
+  calls certified the same directed line with zero exact rational
+  comparisons, four exact rational products and no approximation.
+  The test pins these dispatch counts. The development probe covers
+  this proof only. It measures neither latency nor peak live memory.
+- The scale test now checks both zero and an unresolved sign in
+  strict and provisional calls. Both give certified diagnostics.
+  Only zero gives an invalid Bézier range. The unresolved sign gives
+  a `RealSign` blocker.
+
+Read the first seventeen files below (3,261 lines). Verified the
+parent digest of the last and reviewed its changes in context.
+Nineteen other changed Rust files received partial review. The
+reviews include transported chord tangents, replayed origins,
+coincident line visits, reversed charts, poles and repeated trims.
+Hyperbrep's selected image and parameter tests exercise the planar
+chart through spatial lifts, translation, validated reloads, invalid
+references and retry after promotion denial. The surface and parallel
+archive entries cover their test registrations only.
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/algebraic_chord/support.rs` `5440d3206a52f747a32a21fa209e2d88fcdd21761732ee52140720dc03c97a10`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/algebraic_chord/support_tests.rs` `0efe9e0f9dfc96f74d581bbaed02e8530f250e2e4f2dc52cca87301f1a5a0e13`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/algebraic_chord/replay.rs` `9aecca60cf87457d2ef58bb05df6fc11f861722fe77361243534094e21886979`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_scalar_chart.rs` `9d2f88372a21155f042fa63281efdac31428cc5cde46da5a2c9a7afa8abeda54`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/algebraic_chord/point_replay.rs` `51c6f27c58023f8e31e7aef05eb7cc12321a50a573f08e9aa0033e6f0a147630`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/algebraic_chord/point_replay/tests.rs` `c97d200dff68eb0b6122d9fb218eccd6ce1e6bde6d21084339794e376420ded4`
+- Whole-file SHA-256 `crates/hypercurve/tests/line_constant_coordinates.rs` `707ddbaca3ceac8b3a17945d7eb7b82aca64a4ff0eacfd060a4243cce3574b5e`
+- Whole-file SHA-256 `crates/hypercurve/tests/line_fragment_orientation.rs` `48d8ff03c86732f32f87d418e649bba5bec904c6bd361cda70c8f8db14f97265`
+- Whole-file SHA-256 `crates/hypercurve/tests/rational_circle_line.rs` `eef4490039a2d45f834c2f3133ff7368472d8a584c43e87dc1b6723cbd48a0e9`
+- Whole-file SHA-256 `crates/hypercurve/tests/parameter_charts.rs` `eea7f2701a4f5d3889aa0b5aff6a855144ff81748103c0ccae590a8e6faa1a26`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_curve_range.rs` `2a90b455f75cc34db294ccb9f1749cd513c2946a1d2153eba88be16b741b64ae`
+- Whole-file SHA-256 `crates/hyperbrep/tests/pcurve_parameters.rs` `c9697946492eaf04ac7f0bb4264356e702437ec7b80c2f76a11db70645e2a838`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/pcurve_parameters.rs` `a6356236126de8307ff44d2df04d9e5833e47767c53d7faa4d28ec58dff8b02a`
+- Whole-file SHA-256 `crates/hyperbrep/tests/selected_fiber_images.rs` `8ba61a0b6fb084f48a771443fd7a4699d92ec9e11fc4e6da17b21ae9b9231213`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/selected_fiber_images.rs` `a4fdf0cdc0dfc88723c1661144142da61f04fdad927eee73658a7ea6f5a073ed`
+- Whole-file SHA-256 `crates/hyperbrep/tests/surface_evaluation.rs` `db0792c733ed018b7070579d3bd6701250b47256d1c18ee322c6370b61e0dda4`
+- Whole-file SHA-256 `crates/hyperbrep/tests/parallel_pcurve_archive.rs` `76561d9efc1c47425c059c177639488ffd65eb9dfbb0bfb198d3e9deba80d2f8`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/displacement_replay.rs` `3b17013e04d16fb161102e3a7acdfe8e3e9dae400854f6999cf79fdb1b497cee`
+
+### Checks and limits
+
+Default and all-feature public and private Hypercurve documentation
+passed with warnings denied. Library inventories checked 3,317 and
+3,451 fields. The all-feature test inventory checked 3,831
+registrations and 3,474 fields. Five Hypercurve and four Hyperbrep
+integration inventories checked 20 and 15 registrations respectively.
+Derived methods, links, public exports and private helpers passed.
+Removing three registration paths and five module descriptions in
+memory produced the expected failures. Of 105,229 parsed declarations,
+103,376 had literal prose, 1,850 led to inner module documentation
+and three included READMEs. All 1,284 block locals and 115 integration
+digests passed.
+
+Linux passed 197 default, 198 traced SVG and 198 all-feature unit
+tests, 268 tests across 21 integration targets, 20 all-feature
+integration tests and the downstream checks. Hyperbrep passed its
+15 tests on both stable and nightly.
+The initial Node WASI run caught an unscoped qualified refusal in
+the new displacement assertion. The following trimmed-origin test
+passed alone and failed with that predecessor. The corrected test scopes the
+refusal, checks its receipt and asserts restoration. All 39 guest tests then
+passed together, including all eight reproduced support failures.
+The runner uses Node's experimental WASI API. Selections overlap.
+Formatting and traced SVG Clippy for the library and tests passed.
+Full workflows were waived. The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+still matches the archived cases and controls including R7. No new
+upstream finding or rerun.
+
+Other optional point and direction queries still return a bare
+`Option`. In particular, check consumers of the algebraic image's
+`exact_point` and the chord's `strict_axis_direction` separately.
+The checked paths here do not establish a total allocation bound
+or full semantic coverage.
+
+Local evidence branch `rustdoc-chord-support-20261230` at
+`589d4a6950224d695c9d102cb95c1b9adfc63bb7` retains
+`docs/evidence/2026-12-30-chord-support` (104 files, 487,740 bytes,
+digest `9566f5990694796d35a3764431ce3729efe8cfad7f4c9644f36e5c916356fc6e`).

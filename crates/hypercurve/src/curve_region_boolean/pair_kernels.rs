@@ -1855,11 +1855,14 @@ impl<'a> CurveRegionBooleanContext<'a> {
             return Ok(None);
         }
 
-        let support_line = chord
-            .exact_line()
-            .or_else(|| chord.strict_provenance_support_line(&self.data.policy));
         let Some(support_line) = self
-            .optional_pair_decision(pair, Classification::Decided(support_line))?
+            .optional_carrier_predicate(
+                pair,
+                chord_index,
+                chord
+                    .support_line(&self.data.policy)
+                    .map(Classification::Decided),
+            )?
             .flatten()
         else {
             return Ok(None);
@@ -2923,13 +2926,16 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
             parallel_carrier.start.clone(),
             parallel_carrier.end.clone(),
         );
-        let support_line = chord
-            .exact_line()
-            .or_else(|| chord.strict_provenance_support_line(&self.data.policy));
-        if hypersolve::work_budget::exhaustion().is_some() {
-            return Err(self.blocked_pair(pair, UncertaintyReason::BudgetExhausted));
-        }
-        let Some(support_line) = support_line else {
+        let Some(support_line) = self
+            .optional_carrier_predicate(
+                pair,
+                chord_index,
+                chord
+                    .support_line(&self.data.policy)
+                    .map(Classification::Decided),
+            )?
+            .flatten()
+        else {
             return self.uncertain_pair(pair, UncertaintyReason::Unsupported);
         };
         let mut authored_direction = None;

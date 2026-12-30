@@ -66537,12 +66537,17 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Recursive parameter identities](rustdoc-audit.part-6.md#recursive-parameter-identities-30-december-2026)
 
+## Strict chord support and scalar charts (30 December 2026)
+
+[Strict chord support and scalar charts](rustdoc-audit.part-6.md#strict-chord-support-and-scalar-charts-30-december-2026)
+
 ## Next work
 
-At this checkpoint 171 Rust files match explicit versions and 3,409
+At this checkpoint 188 Rust files match explicit versions and 3,394
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
-Trace failures in the optional strict line proof. Review deferred
+Check remaining callers of the optional algebraic point projection
+and strict axis direction for lost resource failures. Review deferred
 cusp and parallel translations, the outer angular parameter with
 its weak inverse, scalar payloads, recursive coefficient temporaries
 and remaining vector paths.

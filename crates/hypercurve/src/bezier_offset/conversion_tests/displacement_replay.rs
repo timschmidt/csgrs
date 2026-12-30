@@ -215,10 +215,47 @@ pub(super) fn check_optional_value<T: std::fmt::Debug + PartialEq>(
 #[test]
 fn displacement_exact_point_replays_policy() {
     let (start, _) = horizontal_offset(true);
-    check_optional_value(
-        || start.strict_exact_point(&CurveContext::APPROXIMATE_512),
-        pt!(0, 2),
-    );
+    let query = || start.strict_exact_point(&CurveContext::APPROXIMATE_512);
+    for _ in 0..2 {
+        let result = evaluate_under(PredicatePolicy::APPROXIMATE_512, query);
+        assert_eq!(
+            result.certainty(),
+            crate::CurveCertainty::Approximate512Consumed
+        );
+        assert_eq!(result.into_unverified().unwrap(), Some(pt!(0, 2)));
+        after_denial(|| {
+            assert_eq!(
+                query(),
+                Err(CurveError::UncertainFiniteCurveProjection {
+                    reason: UncertaintyReason::BudgetExhausted
+                })
+            )
+        });
+        assert_eq!(
+            CurveContext::APPROXIMATE_512
+                .strict_predicate_pass(query)
+                .unwrap(),
+            None
+        );
+        // The refusal occurs after the qualified source is consumed.
+        // Keep its receipt local even on a single-threaded guest.
+        let before = CurveContext::APPROXIMATE_512.retained_object_policy();
+        let denied = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
+            Point2::refuse_storage(0, query)
+        });
+        assert_eq!(
+            denied.certainty(),
+            crate::CurveCertainty::Approximate512Consumed
+        );
+        assert_eq!(
+            denied.into_unverified(),
+            Err(CurveError::StorageUnavailable)
+        );
+        assert_eq!(
+            CurveContext::APPROXIMATE_512.retained_object_policy(),
+            before
+        );
+    }
 }
 
 /// Both forms of the shift include the signed displacement.

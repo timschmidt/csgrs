@@ -7872,6 +7872,7 @@ impl BezierAlgebraicCuspSemicircle2 {
         let certified_support_line = exact_line
             .is_none()
             .then(|| chord.strict_provenance_support_line(policy))
+            .transpose()?
             .flatten();
         let retained_support = chord.retained_support();
         let retained_offset_support = matches!(

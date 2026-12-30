@@ -15,6 +15,9 @@ mod rational_kernel;
 #[cfg(feature = "svg")]
 mod replay;
 mod selected_points;
+mod support;
+#[cfg(test)]
+mod support_tests;
 mod tangent;
 
 /// Reuse a scalar speed only if its square equals the retained radicand
@@ -370,9 +373,10 @@ impl BezierAlgebraicChord2 {
         } else {
             false
         };
-        let mut tangent = pair_unit_tangent
-            .map(|(x, y)| ChordTangent2::Unit([x, y]))
-            .or_else(|| strict_common_retained_line_tangent(&start, &end, parameter_axis, policy));
+        let mut tangent = match pair_unit_tangent {
+            Some((x, y)) => Some(ChordTangent2::Unit([x, y])),
+            None => strict_common_retained_line_tangent(&start, &end, parameter_axis, policy)?,
+        };
         if tangent.is_none()
             && [&start, &end].into_iter().any(|point| {
                 point_retains_joint_field(point) || matches!(&point.0, CurvePointData2::Endpoint(_))
@@ -1073,20 +1077,12 @@ impl BezierAlgebraicChord2 {
                     .map(|order| order == std::cmp::Ordering::Equal),
             );
         }
-        if let Some(line) = self
-            .exact_line()
-            .or_else(|| self.strict_retained_support_line(policy))
-            .or_else(|| self.strict_provenance_support_line(policy))
-        {
+        if let Some(line) = self.collinearity_support(policy)? {
             return Ok(other
                 .has_non_collinear_support_with_exact_line(&line, policy)?
                 .map(|non_collinear| !non_collinear));
         }
-        if let Some(line) = other
-            .exact_line()
-            .or_else(|| other.strict_retained_support_line(policy))
-            .or_else(|| other.strict_provenance_support_line(policy))
-        {
+        if let Some(line) = other.collinearity_support(policy)? {
             return Ok(self
                 .has_non_collinear_support_with_exact_line(&line, policy)?
                 .map(|non_collinear| !non_collinear));
@@ -1310,19 +1306,21 @@ impl BezierAlgebraicChord2 {
         &self,
         other: &Self,
         policy: &CurveContext,
-    ) -> Option<Real> {
-        let line = self
-            .exact_line()
-            .or_else(|| self.strict_provenance_support_line(policy))?;
-        let other_line = other
-            .exact_line()
-            .or_else(|| other.strict_provenance_support_line(policy))?;
-        let (tangent_x, tangent_y) = other.certified_unit_tangent()?;
+    ) -> CurveResult<Option<Real>> {
+        let Some(line) = self.support_line(policy)? else {
+            return Ok(None);
+        };
+        let Some(other_line) = other.support_line(policy)? else {
+            return Ok(None);
+        };
+        let Some((tangent_x, tangent_y)) = other.certified_unit_tangent() else {
+            return Ok(None);
+        };
         let delta_x = line.start().x() - other_line.start().x();
         let delta_y = line.start().y() - other_line.start().y();
-        Some(Real::diff_of_products(
+        Ok(Some(Real::diff_of_products(
             &tangent_x, &delta_y, &tangent_y, &delta_x,
-        ))
+        )))
     }
 
     /// Restricts an exact affine line to an arbitrary finite scalar domain.
@@ -1816,19 +1814,17 @@ impl BezierAlgebraicChord2 {
                     Axis2::Y => point.y().clone(),
                 }),
                 CurvePoint2(CurvePointData2::Algebraic(point)) => {
-                    point.exact_coordinate(axis == Axis2::X, policy)
+                    point.exact_coordinate(axis == Axis2::X, policy)?
                 }
                 CurvePoint2(CurvePointData2::AlgebraicChordPair(point)) => {
-                    match point.exact_axis_coordinate(axis, policy)? {
-                        Classification::Decided(candidate) => candidate,
-                        Classification::Uncertain(_) => None,
-                    }
+                    require_projection(crate::policy::optional_specialization(
+                        point.exact_axis_coordinate(axis, policy)?,
+                    ))?
                 }
                 CurvePoint2(CurvePointData2::AlgebraicChordParallel(point)) => {
-                    match point.exact_axis_coordinate(axis, policy)? {
-                        Classification::Decided(candidate) => candidate,
-                        Classification::Uncertain(_) => None,
-                    }
+                    require_projection(crate::policy::optional_specialization(
+                        point.exact_axis_coordinate(axis, policy)?,
+                    ))?
                 }
                 CurvePoint2(CurvePointData2::AlgebraicCuspChord(point)) => point
                     .map_contact()
@@ -1846,8 +1842,8 @@ impl BezierAlgebraicChord2 {
                 ) => None,
             })
         };
-        let [first, second] = [support.start(), support.end()].map(candidate);
-        let (first, second) = (first?, second?);
+        let first = candidate(support.start())?;
+        let second = candidate(support.end())?;
         match (first, second) {
             (Some(first), Some(second))
                 if compare_reals(&first, &second, &CurveContext::STRICT)
@@ -1908,7 +1904,7 @@ impl BezierAlgebraicChord2 {
             )?,
             Ok
         );
-        if let Some(line) = self.strict_provenance_support_line(policy) {
+        if let Some(line) = self.strict_provenance_support_line(policy)? {
             let (delta_x, delta_y) = line.delta();
             let point = match self.data.parameter_axis.axis {
                 Axis2::X => {
@@ -3698,314 +3694,6 @@ impl BezierAlgebraicChord2 {
             return None;
         };
         LineSeg2::try_new(start.clone(), end.clone()).ok()
-    }
-
-    /// Materializes any STRICT-certified affine support without pretending
-    /// that the finite algebraic endpoints themselves are represented.
-    ///
-    /// This lets line/circle and line-side kernels use their compact exact
-    /// support path while finite containment remains owned by this chord's
-    /// retained endpoint parameters.
-    pub(crate) fn strict_retained_support_line(&self, policy: &CurveContext) -> Option<LineSeg2> {
-        self.validate_policy(policy).ok()?;
-        let [a, b, c] = strict_common_retained_line_coefficients(self.start(), self.end())?;
-        let strict = &CurveContext::STRICT;
-        let Classification::Decided(bounds) = self.conservative_bounds_refined(0, policy).ok()?
-        else {
-            return None;
-        };
-        let mut line = match self.data.parameter_axis.axis {
-            Axis2::X => {
-                if !matches!(
-                    real_sign(&b, strict)?,
-                    RealSign::Positive | RealSign::Negative
-                ) {
-                    return None;
-                }
-                let point = |x: Real| {
-                    let y = ((-(&a * &x) - &c) / &b).ok()?;
-                    Some(Point2::new(x, y))
-                };
-                LineSeg2::try_new(
-                    point(bounds.min().x().clone())?,
-                    point(bounds.max().x().clone())?,
-                )
-                .ok()?
-            }
-            Axis2::Y => {
-                if !matches!(
-                    real_sign(&a, strict)?,
-                    RealSign::Positive | RealSign::Negative
-                ) {
-                    return None;
-                }
-                let point = |y: Real| {
-                    let x = ((-(&b * &y) - &c) / &a).ok()?;
-                    Some(Point2::new(x, y))
-                };
-                LineSeg2::try_new(
-                    point(bounds.min().y().clone())?,
-                    point(bounds.max().y().clone())?,
-                )
-                .ok()?
-            }
-        };
-        let (delta_x, delta_y) = line.delta();
-        let component = match self.data.parameter_axis.axis {
-            Axis2::X => &delta_x,
-            Axis2::Y => &delta_y,
-        };
-        let line_increases = match real_sign(component, strict)? {
-            RealSign::Positive => true,
-            RealSign::Negative => false,
-            RealSign::Zero => return None,
-        };
-        if line_increases != self.data.parameter_axis.coordinate_increases {
-            line = line.reversed();
-        }
-        Some(line)
-    }
-
-    /// Materializes a construction-certified axis support with a canonical
-    /// unit tangent.
-    ///
-    /// Retained provenance can represent the same line with an arbitrary
-    /// nonzero algebraic endpoint separation.  That scale is irrelevant to
-    /// support predicates but expensive when it is carried into a resultant
-    /// or quadratic formula, so axis-aware consumers use this normalized
-    /// representation first.
-    pub(super) fn strict_canonical_axis_support_line(
-        &self,
-        policy: &CurveContext,
-    ) -> Option<LineSeg2> {
-        self.validate_policy(policy).ok()?;
-        let direction = self.certified_axis_direction()?;
-        let constant = self
-            .constant_axis_coordinate(
-                match direction.axis() {
-                    Axis2::X => Axis2::Y,
-                    Axis2::Y => Axis2::X,
-                },
-                policy,
-            )
-            .ok()??;
-        let (tangent_x, tangent_y) = direction.unit_tangent();
-        let anchor = match direction.axis() {
-            Axis2::X => Point2::new(Real::zero(), constant),
-            Axis2::Y => Point2::new(constant, Real::zero()),
-        };
-        LineSeg2::try_new(anchor.clone(), anchor.translated(tangent_x, tangent_y)).ok()
-    }
-
-    /// Extends the STRICT support adapter with authored axis and retained
-    /// source provenance for algorithms whose finite-domain checks remain on
-    /// this chord. Existing Boolean paths deliberately keep the narrower
-    /// endpoint-coefficient authority above.
-    pub(crate) fn strict_provenance_support_line(&self, policy: &CurveContext) -> Option<LineSeg2> {
-        if let Some(line) = self.strict_canonical_axis_support_line(policy) {
-            #[cfg(feature = "dispatch-trace")]
-            hyperreal::dispatch_trace::record(
-                "hypercurve",
-                "algebraic-chord-support-line",
-                "canonical-axis",
-            );
-            return Some(line);
-        }
-        if let Some(line) = self.strict_retained_support_line(policy) {
-            return Some(line);
-        }
-        self.validate_policy(policy).ok()?;
-        let strict = &CurveContext::STRICT;
-        let exact_endpoint = |point: &CurvePoint2| match point {
-            CurvePoint2(CurvePointData2::Exact(point)) => Some(point.clone()),
-            CurvePoint2(CurvePointData2::AlgebraicChordParallel(point)) => {
-                point.strict_exact_point(policy)
-            }
-            CurvePoint2(CurvePointData2::Algebraic(_))
-            | CurvePoint2(CurvePointData2::AlgebraicChordPair(_))
-            | CurvePoint2(CurvePointData2::AlgebraicCuspChord(_))
-            | CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(_))
-            | CurvePoint2(CurvePointData2::AnalyticParallel(_))
-            | CurvePoint2(
-                CurvePointData2::Similarity(_)
-                | CurvePointData2::Endpoint(_)
-                | CurvePointData2::Polynomial(_)
-                | CurvePointData2::RationalImage(_),
-            ) => None,
-        };
-        if let (Some(start), Some(end)) = (exact_endpoint(self.start()), exact_endpoint(self.end()))
-            && let Ok(line) = LineSeg2::try_new(start, end)
-        {
-            #[cfg(feature = "dispatch-trace")]
-            hyperreal::dispatch_trace::record(
-                "hypercurve",
-                "algebraic-chord-support-line",
-                "procedural-endpoints-canonicalized",
-            );
-            return Some(line);
-        }
-        // A procedural parallel can still have an ordinary canonical-Real
-        // support even when one of its finite source endpoints is composite.
-        // One exact source point and the retained unit tangent completely
-        // determine that support; rebuilding both displaced endpoints would
-        // introduce an unnecessary normalization field and can raise the
-        // analytic-parallel projection degree by an order of magnitude.
-        if let Some(line) = (|| {
-            let structural = chord_parallel_support_source(self, policy).ok()??;
-            let (source_tangent_x, source_tangent_y) =
-                structural.source.certified_unit_tangent()?;
-            let source_anchor = structural
-                .source
-                .start()
-                .coordinates()
-                .or_else(|| structural.source.end().coordinates())?;
-            let (unit_x, unit_y) = match structural.direction {
-                BezierAlgebraicChordUnitDisplacement2::LeftNormal => {
-                    (-source_tangent_y.clone(), source_tangent_x.clone())
-                }
-                BezierAlgebraicChordUnitDisplacement2::Tangent => {
-                    (source_tangent_x.clone(), source_tangent_y.clone())
-                }
-            };
-            let anchor = source_anchor.translated(
-                &unit_x * &structural.distance + &structural.translation_x,
-                &unit_y * &structural.distance + &structural.translation_y,
-            );
-            let tangent = self.certified_unit_tangent().or_else(|| {
-                let reversed = matches!(
-                    self.start(),
-                    CurvePoint2(CurvePointData2::AlgebraicChordParallel(point))
-                        if point.at_end
-                );
-                Some(if reversed {
-                    (-source_tangent_x.clone(), -source_tangent_y.clone())
-                } else {
-                    (source_tangent_x.clone(), source_tangent_y.clone())
-                })
-            })?;
-            LineSeg2::try_new(anchor.clone(), anchor.translated(tangent.0, tangent.1)).ok()
-        })() {
-            #[cfg(feature = "dispatch-trace")]
-            hyperreal::dispatch_trace::record(
-                "hypercurve",
-                "algebraic-chord-support-line",
-                "procedural-parallel-exact-anchor",
-            );
-            return Some(line);
-        }
-        let inherited = self
-            .data
-            .source
-            .as_ref()
-            .and_then(|source| {
-                source
-                    .exact_line()
-                    .or_else(|| source.strict_provenance_support_line(policy))
-                    .map(|line| (line, Some(source.data.parameter_axis)))
-            })
-            .or_else(|| {
-                let (
-                    CurvePoint2(CurvePointData2::Similarity(start)),
-                    CurvePoint2(CurvePointData2::Similarity(end)),
-                ) = (self.start(), self.end())
-                else {
-                    return None;
-                };
-                if start.data.transform != end.data.transform
-                    || !policy.accepts_retained_policy(start.data.policy)
-                    || !policy.accepts_retained_policy(end.data.policy)
-                {
-                    return None;
-                }
-                let Classification::Decided(source) =
-                    Self::try_new_from_certified_distinct_endpoints(
-                        start.data.source.clone(),
-                        end.data.source.clone(),
-                        policy,
-                    )
-                    .ok()?
-                else {
-                    return None;
-                };
-                let source_line = source
-                    .exact_line()
-                    .or_else(|| source.strict_provenance_support_line(policy));
-                let source_line = source_line?;
-                LineSeg2::try_new(
-                    start.data.transform.transform_point(source_line.start()),
-                    start.data.transform.transform_point(source_line.end()),
-                )
-                .ok()
-                .map(|line| (line, None))
-            });
-        let (mut line, inherited_parameter_axis) = if let Some((line, axis)) = inherited {
-            (line, axis)
-        } else if let (Some((tangent_x, tangent_y)), Some(anchor)) = (
-            self.certified_unit_tangent(),
-            self.start()
-                .coordinates()
-                .or_else(|| self.end().coordinates()),
-        ) {
-            #[cfg(feature = "dispatch-trace")]
-            hyperreal::dispatch_trace::record(
-                "hypercurve",
-                "algebraic-chord-support-line",
-                "exact-anchor-certified-tangent",
-            );
-            return LineSeg2::try_new(anchor.clone(), anchor.translated(tangent_x, tangent_y)).ok();
-        } else if self.data.certified_axis_aligned {
-            let constant = self
-                .constant_axis_coordinate(
-                    match self.data.parameter_axis.axis {
-                        Axis2::X => Axis2::Y,
-                        Axis2::Y => Axis2::X,
-                    },
-                    policy,
-                )
-                .ok()??;
-            let Classification::Decided(bounds) =
-                self.conservative_bounds_refined(0, policy).ok()?
-            else {
-                return None;
-            };
-            let line = match self.data.parameter_axis.axis {
-                Axis2::X => LineSeg2::try_new(
-                    Point2::new(bounds.min().x().clone(), constant.clone()),
-                    Point2::new(bounds.max().x().clone(), constant),
-                )
-                .ok()?,
-                Axis2::Y => LineSeg2::try_new(
-                    Point2::new(constant.clone(), bounds.min().y().clone()),
-                    Point2::new(constant, bounds.max().y().clone()),
-                )
-                .ok()?,
-            };
-            (line, None)
-        } else {
-            return None;
-        };
-        if let Some(inherited) = inherited_parameter_axis
-            && inherited.axis == self.data.parameter_axis.axis
-        {
-            if inherited.coordinate_increases != self.data.parameter_axis.coordinate_increases {
-                line = line.reversed();
-            }
-            return Some(line);
-        }
-        let (delta_x, delta_y) = line.delta();
-        let component = match self.data.parameter_axis.axis {
-            Axis2::X => &delta_x,
-            Axis2::Y => &delta_y,
-        };
-        let line_increases = match real_sign(component, strict)? {
-            RealSign::Positive => true,
-            RealSign::Negative => false,
-            RealSign::Zero => return None,
-        };
-        if line_increases != self.data.parameter_axis.coordinate_increases {
-            line = line.reversed();
-        }
-        Some(line)
     }
 
     /// Enclose the finite chord by the union of its endpoint boxes without

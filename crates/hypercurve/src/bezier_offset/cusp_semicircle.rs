@@ -1615,17 +1615,19 @@ impl BezierAlgebraicCuspSemicircle2 {
                         contact: contact.clone(),
                     },
                     map.data.semicircle.is_clockwise(),
-                    map.data
+                    match map
+                        .data
                         .chord
                         .retained_normal_offset_distance_with_tangent_reversal(
                             target_tangent_reversed,
-                        )
-                        .or_else(|| {
-                            map.data
-                                .chord
-                                .exact_left_normal_support_distance_to(&chord, policy)
-                        })
-                        .map(|distance| -distance),
+                        ) {
+                        Some(distance) => Some(distance),
+                        None => map
+                            .data
+                            .chord
+                            .exact_left_normal_support_distance_to(&chord, policy)?,
+                    }
+                    .map(|distance| -distance),
                     target_tangent_reversed,
                 )
             }
@@ -1652,14 +1654,15 @@ impl BezierAlgebraicCuspSemicircle2 {
                         contact: contact.clone(),
                     },
                     map.data.semicircle.is_clockwise(),
-                    mapped_chord
-                        .retained_normal_offset_distance_with_tangent_reversal(
-                            target_tangent_reversed,
-                        )
-                        .or_else(|| {
-                            mapped_chord.exact_left_normal_support_distance_to(&chord, policy)
-                        })
-                        .map(|distance| -distance),
+                    match mapped_chord.retained_normal_offset_distance_with_tangent_reversal(
+                        target_tangent_reversed,
+                    ) {
+                        Some(distance) => Some(distance),
+                        None => {
+                            mapped_chord.exact_left_normal_support_distance_to(&chord, policy)?
+                        }
+                    }
+                    .map(|distance| -distance),
                     target_tangent_reversed,
                 )
             }

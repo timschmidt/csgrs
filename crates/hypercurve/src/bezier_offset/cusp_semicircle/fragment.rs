@@ -3958,9 +3958,7 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         // but does not change the infinite tangent support. Reuse the exact
         // rational component to certify that support and the shared authored
         // endpoint without introducing a circle/chord resultant.
-        let line = chord
-            .exact_line()
-            .or_else(|| chord.strict_provenance_support_line(policy));
+        let line = chord.support_line(policy)?;
         if let Some(chord_line) = decided!(decided_after_work(line), Ok) {
             for circle_start in [true, false] {
                 let Some((parallel, _)) = self.endpoint_analytic_source(circle_start)? else {

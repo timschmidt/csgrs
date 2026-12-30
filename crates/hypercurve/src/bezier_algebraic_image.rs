@@ -684,7 +684,7 @@ mod policy_tests {
                         };
                         let image = retained(x, y, weight.clone());
                         let outcome = resolve_certified_operation(&policy, |attempt| {
-                            Ok::<_, ()>(image.exact_coordinate(use_x, attempt))
+                            image.exact_coordinate(use_x, attempt)
                         })
                         .unwrap();
                         assert_eq!(outcome.value, Some(constant.clone()));
@@ -721,7 +721,7 @@ mod policy_tests {
             )
             .unwrap();
             assert_eq!(
-                image.exact_coordinate(false, &policy),
+                image.exact_coordinate(false, &policy).unwrap(),
                 Some(point.y().clone())
             );
             assert!(image.parametric_source().unwrap().resolved.get().is_none());
@@ -733,7 +733,7 @@ mod policy_tests {
                 pole.iter().map(|c| c * point.y()).collect(),
                 pole,
             );
-            assert!(image.exact_coordinate(false, &policy).is_none());
+            assert!(image.exact_coordinate(false, &policy).unwrap().is_none());
             assert!(image.exact_point(&policy).is_none());
 
             // Neither an unresolved denominator nor an almost-constant
@@ -746,7 +746,7 @@ mod policy_tests {
             ] {
                 let image = retained(vec![Real::zero(), Real::one()], numerator, weight);
                 let outcome = resolve_certified_operation(&policy, |attempt| {
-                    Ok::<_, ()>(image.exact_coordinate(false, attempt))
+                    image.exact_coordinate(false, attempt)
                 })
                 .unwrap();
                 assert!(outcome.value.is_none());
@@ -1144,7 +1144,7 @@ impl RationalBezierAlgebraicPointImage2 {
     }
 
     /// Refine the isolator up to the requested step count and bound the corresponding subcurve.
-    /// Propagate uncertain bounds and return None for other point definitions.
+    /// A refused split retains its resource reason. Other point definitions yield no bound here.
     pub(crate) fn parametric_source_bounds_refined(
         &self,
         refinement_steps: usize,
@@ -1169,7 +1169,7 @@ impl RationalBezierAlgebraicPointImage2 {
             {
                 Ok(Classification::Decided(curve)) => curve.certified_bounds_classified(),
                 Ok(Classification::Uncertain(reason)) => Classification::Uncertain(reason),
-                Err(_) => Classification::Uncertain(crate::UncertaintyReason::Unsupported),
+                Err(error) => crate::policy::projection_failure(error),
             }
             .into()
         } else {
@@ -1425,62 +1425,70 @@ impl RationalBezierAlgebraicPointImage2 {
     /// selected affine image lies on the corresponding line.  This is a
     /// deliberately sufficient structural certificate: every residual and
     /// every nondegeneracy decision is made under [`CurveContext::STRICT`], so
-    /// an approximate terminal can never create geometry. This optional
-    /// certificate cannot distinguish an unavailable coefficient workspace
-    /// from an absent proof. Absence never proves nonincidence.
-    pub(crate) fn strict_retained_affine_line_coefficients(&self) -> Option<[Real; 3]> {
-        let (x, y, weight) = self.retained_coordinate_polynomials().ok()??;
-        let coefficient_count = x.len().max(y.len()).max(weight.len());
-        if coefficient_count < 2 {
-            return None;
-        }
-        let coefficient =
-            |source: &[Real], index: usize| source.get(index).cloned().unwrap_or_else(Real::zero);
-        let homogeneous = |index| {
-            [
-                coefficient(x, index),
-                coefficient(y, index),
-                coefficient(weight, index),
-            ]
-        };
-        let strict = &CurveContext::STRICT;
+    /// an approximate terminal can never create geometry.
+    /// Missing common coordinates or an unproved line yield no certificate.
+    /// A refused coefficient row or denied work stops support recovery.
+    pub(crate) fn strict_retained_affine_line_coefficients(
+        &self,
+    ) -> CurveResult<Option<[Real; 3]>> {
+        crate::policy::curve_result_with_work(|| {
+            let Some((x, y, weight)) = self.retained_coordinate_polynomials()? else {
+                return Ok(None);
+            };
+            let coefficient_count = x.len().max(y.len()).max(weight.len());
+            if coefficient_count < 2 {
+                return Ok(None);
+            }
+            let coefficient = |source: &[Real], index: usize| {
+                source.get(index).cloned().unwrap_or_else(Real::zero)
+            };
+            let homogeneous = |index| {
+                [
+                    coefficient(x, index),
+                    coefficient(y, index),
+                    coefficient(weight, index),
+                ]
+            };
+            let strict = &CurveContext::STRICT;
 
-        for first_index in 0..coefficient_count {
-            let first = homogeneous(first_index);
-            for second_index in (first_index + 1)..coefficient_count {
-                let second = homogeneous(second_index);
-                let candidate = [
-                    Real::diff_of_products(&first[1], &second[2], &first[2], &second[1]),
-                    Real::diff_of_products(&first[2], &second[0], &first[0], &second[2]),
-                    Real::diff_of_products(&first[0], &second[1], &first[1], &second[0]),
-                ];
-                let first_affine_sign = real_sign(&candidate[0], strict);
-                let second_affine_sign = real_sign(&candidate[1], strict);
-                if matches!(
-                    (first_affine_sign, second_affine_sign),
-                    (Some(RealSign::Zero), Some(RealSign::Zero))
-                ) {
-                    continue;
-                }
-                if first_affine_sign.is_none() || second_affine_sign.is_none() {
-                    continue;
-                }
-                let all_coefficients_incident = (0..coefficient_count).all(|index| {
-                    let point = homogeneous(index);
-                    real_sign(
-                        &Real::dot3_refs(
-                            [&candidate[0], &candidate[1], &candidate[2]],
-                            [&point[0], &point[1], &point[2]],
-                        ),
-                        strict,
-                    ) == Some(RealSign::Zero)
-                });
-                if all_coefficients_incident {
-                    return Some(candidate);
+            for first_index in 0..coefficient_count {
+                crate::policy::check_curve_work()?;
+                let first = homogeneous(first_index);
+                for second_index in (first_index + 1)..coefficient_count {
+                    let second = homogeneous(second_index);
+                    let candidate = [
+                        Real::diff_of_products(&first[1], &second[2], &first[2], &second[1]),
+                        Real::diff_of_products(&first[2], &second[0], &first[0], &second[2]),
+                        Real::diff_of_products(&first[0], &second[1], &first[1], &second[0]),
+                    ];
+                    let first_affine_sign = real_sign(&candidate[0], strict);
+                    let second_affine_sign = real_sign(&candidate[1], strict);
+                    if matches!(
+                        (first_affine_sign, second_affine_sign),
+                        (Some(RealSign::Zero), Some(RealSign::Zero))
+                    ) {
+                        continue;
+                    }
+                    if first_affine_sign.is_none() || second_affine_sign.is_none() {
+                        continue;
+                    }
+                    let all_coefficients_incident = (0..coefficient_count).all(|index| {
+                        let point = homogeneous(index);
+                        real_sign(
+                            &Real::dot3_refs(
+                                [&candidate[0], &candidate[1], &candidate[2]],
+                                [&point[0], &point[1], &point[2]],
+                            ),
+                            strict,
+                        ) == Some(RealSign::Zero)
+                    });
+                    if all_coefficients_incident {
+                        return Ok(Some(candidate));
+                    }
                 }
             }
-        }
-        None
+            Ok(None)
+        })
     }
 
     /// Compares two rational point expressions in one selected parameter
@@ -1640,7 +1648,7 @@ impl RationalBezierAlgebraicPointImage2 {
 
     /// Try a common scalar parameter first, then two independent coordinate
     /// witnesses. A missing witness permits another representation. A refused
-    /// promotion or refinement stops the query even if only one axis needs it.
+    /// point owner, promotion or refinement stops the query even if only one axis needs it.
     pub(crate) fn scalar_point_witness(
         &self,
         policy: &CurveContext,
@@ -1658,15 +1666,16 @@ impl RationalBezierAlgebraicPointImage2 {
                     Real::eval_poly(x_numerator, &parameter) / &denominator,
                     Real::eval_poly(y_numerator, &parameter) / denominator,
                 ) {
-                    return Ok(Classification::Decided(Some(Point2::new(x, y))));
+                    return Ok(Classification::Decided(Some(Point2::try_new(x, y)?)));
                 }
             }
             let Some(x) = decided!(self.scalar_coordinate_witness(true, policy)?, Ok) else {
                 return Ok(Classification::Decided(None));
             };
-            Ok(self
-                .scalar_coordinate_witness(false, policy)?
-                .map(|y| y.map(|y| Point2::new(x, y))))
+            let y = decided!(self.scalar_coordinate_witness(false, policy)?, Ok);
+            Ok(Classification::Decided(
+                y.map(|y| Point2::try_new(x, y)).transpose()?,
+            ))
         })
     }
 
@@ -1704,10 +1713,10 @@ impl RationalBezierAlgebraicPointImage2 {
             Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
         };
         let denominator = Real::eval_poly(denominator, &value);
-        Ok(Classification::Decided(Some(Point2::new(
+        Ok(Classification::Decided(Some(Point2::try_new(
             (Real::eval_poly(x, &value) / &denominator)?,
             (Real::eval_poly(y, &value) / denominator)?,
-        ))))
+        )?)))
     }
 
     /// Returns one represented coordinate even when the other coordinate
@@ -1717,11 +1726,17 @@ impl RationalBezierAlgebraicPointImage2 {
     /// to a represented pair: a point such as `(alpha, 0)` carries an exact
     /// reusable horizontal-line certificate in its second coordinate. The
     /// returned [`Real`] can be non-rational.
-    pub(crate) fn exact_coordinate(&self, use_x: bool, policy: &CurveContext) -> Option<Real> {
-        match self.scalar_coordinate_witness(use_x, policy) {
-            Ok(Classification::Decided(coordinate)) => coordinate,
-            _ => None,
-        }
+    /// Missing scalar evidence permits another proof. Resource refusal
+    /// on either the joint source or the axis image remains an error.
+    pub(crate) fn exact_coordinate(
+        &self,
+        use_x: bool,
+        policy: &CurveContext,
+    ) -> CurveResult<Option<Real>> {
+        crate::policy::require_projection(crate::policy::optional_coordinate_proof(
+            self.scalar_coordinate_witness(use_x, policy),
+        ))
+        .map(Option::flatten)
     }
 
     /// Accept a constant ratio only with a nonzero selected weight.

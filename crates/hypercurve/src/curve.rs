@@ -8330,7 +8330,12 @@ mod tests {
                 }
             };
             assert!(closing.exact_line().is_none());
-            assert!(closing.strict_provenance_support_line(&policy).is_none());
+            assert!(
+                closing
+                    .strict_provenance_support_line(&policy)
+                    .unwrap()
+                    .is_none()
+            );
             assert!(closing.certified_unit_tangent().is_none());
 
             for reversed in [false, true] {

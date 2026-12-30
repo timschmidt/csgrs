@@ -613,10 +613,13 @@ impl<'a> PreparedFilletCarrier2<'a> {
                 } else {
                     None
                 };
-                let Some(support) = canonical_axis_support
-                    .or_else(|| source.exact_line())
-                    .or_else(|| source.strict_provenance_support_line(policy))
-                else {
+                let support = match canonical_axis_support {
+                    Some(line) => Some(line),
+                    None => source.support_line(policy).map_err(|cause| {
+                        ExactCurveError::invalid(CurveOperation2::Fillet, family, cause)
+                    })?,
+                };
+                let Some(support) = support else {
                     return Ok(Self::AlgebraicChord { source });
                 };
                 let (unit_x, unit_y) = if let Some(unit) = source.certified_unit_tangent() {

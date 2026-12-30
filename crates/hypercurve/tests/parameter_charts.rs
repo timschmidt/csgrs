@@ -59,18 +59,36 @@ fn affine_charts_retain_selected_root_identity_and_orientation() {
     }
 }
 
-/// Reject zero or unproved nonzero scale under both decision policies.
+/// A zero scale collapses the chart. An unresolved sign cannot prove
+/// orientation. Both policies retain the distinct diagnostics and neither
+/// rejection requires an approximate terminal.
 #[test]
 fn affine_charts_require_certified_nonzero_scale_even_in_a_provisional_scope() {
+    use hypercurve::{CurveError, CurveOperation2, ExactCurveError, UncertaintyReason};
     let parameter = root();
-    assert!(parameter.affine_image(&Real::zero(), &Real::one()).is_err());
     let tiny: Real = "1e-2000".parse().unwrap();
     let scale =
         (Real::pi() + Real::from(2) * &tiny).exp().unwrap() - (Real::pi() + tiny).exp().unwrap();
-    assert!(parameter.affine_image(&scale, &Real::one()).is_err());
-    let attempted = hypercurve::provisional(|| parameter.affine_image(&scale, &Real::one()));
-    assert_eq!(attempted.certainty(), CurveCertainty::Certified);
-    assert!(attempted.into_unverified().is_err());
+    for (factor, collapses) in [(Real::zero(), true), (scale, false)] {
+        let query = || parameter.affine_image(&factor, &Real::one());
+        let strict = query().unwrap_err();
+        let attempted = hypercurve::provisional(query);
+        assert_eq!(attempted.certainty(), CurveCertainty::Certified);
+        assert_eq!(attempted.into_unverified().unwrap_err(), strict);
+        assert_eq!(strict.operation(), CurveOperation2::Evaluation);
+        if collapses {
+            assert!(matches!(
+                strict,
+                ExactCurveError::Invalid {
+                    cause: CurveError::InvalidBezierRange,
+                    ..
+                }
+            ));
+        } else {
+            assert!(matches!(strict, ExactCurveError::Blocked(blocker)
+                if blocker.reason() == UncertaintyReason::RealSign));
+        }
+    }
 }
 
 /// Transport the known rational value of a linear root through an affine map.

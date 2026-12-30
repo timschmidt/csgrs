@@ -6617,7 +6617,10 @@ impl BezierAlgebraicCuspSemicircleParameter2 {
         }
         if let (Some(rational_line), Some(chord_line)) = (
             rational_map.data.curve.exact_linear_parameterization_line(),
-            chord_map.data.chord.strict_provenance_support_line(policy),
+            chord_map
+                .data
+                .chord
+                .strict_provenance_support_line(policy)?,
         ) {
             let strict = &CurveContext::STRICT;
             let (rational_x, rational_y) = rational_line.delta();

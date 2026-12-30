@@ -6722,22 +6722,25 @@ impl PartialEq for BezierAnalyticParallelPoint2 {
     }
 }
 
-/// Recovers a reusable unit direction when independently selected endpoint
-/// fields retain the same exact affine support line.
-///
-/// Each endpoint certificate is coefficientwise and STRICT-only.  Exact
-/// proportionality of the two line equations then proves the chord direction
-/// without adjoining the selected fields merely to normalize their delta.
+/// Find proportional STRICT line certificates on independently
+/// selected endpoints. Either endpoint can lack the required chart.
+/// Stop at a failed coefficient proof before trying another field.
 fn strict_common_retained_line_coefficients(
     start: &CurvePoint2,
     end: &CurvePoint2,
-) -> Option<[Real; 3]> {
-    let first = start
-        .as_algebraic()?
-        .strict_retained_affine_line_coefficients()?;
-    let second = end
-        .as_algebraic()?
-        .strict_retained_affine_line_coefficients()?;
+) -> CurveResult<Option<[Real; 3]>> {
+    let Some(first) = start.as_algebraic() else {
+        return Ok(None);
+    };
+    let Some(first) = first.strict_retained_affine_line_coefficients()? else {
+        return Ok(None);
+    };
+    let Some(second) = end.as_algebraic() else {
+        return Ok(None);
+    };
+    let Some(second) = second.strict_retained_affine_line_coefficients()? else {
+        return Ok(None);
+    };
     let strict = &CurveContext::STRICT;
     for residual in [
         Real::diff_of_products(&first[0], &second[1], &first[1], &second[0]),
@@ -6745,10 +6748,10 @@ fn strict_common_retained_line_coefficients(
         Real::diff_of_products(&first[1], &second[2], &first[2], &second[1]),
     ] {
         if real_sign(&residual, strict) != Some(RealSign::Zero) {
-            return None;
+            return Ok(None);
         }
     }
-    Some(first)
+    Ok(Some(first))
 }
 
 /// Exact traversal evidence. Only metric consumers require unit length.
@@ -6832,142 +6835,156 @@ impl ChordTangent2 {
 /// exact endpoints or proportional retained line coefficients. Use the selected
 /// parameter axis to orient support evidence. Keep rational displacements
 /// unscaled until a metric query. A failed symbolic normalization declines
-/// the certificate. Scalar operations have no aggregate storage bound.
+/// the certificate. Denied work or coordinate storage stops construction. Scalar operations have no aggregate storage bound.
 fn strict_common_retained_line_tangent(
     start: &CurvePoint2,
     end: &CurvePoint2,
     parameter_axis: BezierAlgebraicChordParameterAxis2,
     policy: &CurveContext,
-) -> Option<ChordTangent2> {
-    if let (
-        CurvePoint2(CurvePointData2::AlgebraicChordParallel(start)),
-        CurvePoint2(CurvePointData2::AlgebraicChordParallel(end)),
-    ) = (start, end)
-        && start.data.source_point.is_none()
-        && end.data.source_point.is_none()
-        && start.at_end == end.at_end
-        && start.data.direction == end.data.direction
-        && start.data.source == end.data.source
-        && compare_reals(
-            &start.data.translation_x,
-            &end.data.translation_x,
-            &CurveContext::STRICT,
-        ) == Some(std::cmp::Ordering::Equal)
-        && compare_reals(
-            &start.data.translation_y,
-            &end.data.translation_y,
-            &CurveContext::STRICT,
-        ) == Some(std::cmp::Ordering::Equal)
-    {
-        let distance_order = compare_reals(
-            &start.data.distance,
-            &end.data.distance,
-            &CurveContext::STRICT,
-        )?;
-        if distance_order != std::cmp::Ordering::Equal {
-            let (tangent_x, tangent_y) = start.data.source.certified_unit_tangent()?;
-            let (mut direction_x, mut direction_y) = match start.data.direction {
-                BezierAlgebraicChordUnitDisplacement2::LeftNormal => (-tangent_y, tangent_x),
-                BezierAlgebraicChordUnitDisplacement2::Tangent => (tangent_x, tangent_y),
-            };
-            if distance_order == std::cmp::Ordering::Greater {
-                direction_x = -direction_x;
-                direction_y = -direction_y;
-            }
-            let selected = match parameter_axis.axis {
-                Axis2::X => &direction_x,
-                Axis2::Y => &direction_y,
-            };
-            let selected_increases = match real_sign(selected, &CurveContext::STRICT)? {
-                RealSign::Positive => true,
-                RealSign::Negative => false,
-                RealSign::Zero => return None,
-            };
-            if selected_increases == parameter_axis.coordinate_increases {
-                return Some(ChordTangent2::Unit([direction_x, direction_y]));
-            }
-        }
-    }
-    let exact_coordinate = |point: &CurvePoint2, axis: Axis2| match point {
-        CurvePoint2(CurvePointData2::Exact(point)) => Some(match axis {
-            Axis2::X => point.x().clone(),
-            Axis2::Y => point.y().clone(),
-        }),
-        CurvePoint2(CurvePointData2::Algebraic(point)) => {
-            point.exact_coordinate(axis == Axis2::X, policy)
-        }
-        CurvePoint2(CurvePointData2::AlgebraicChordPair(_))
-        | CurvePoint2(CurvePointData2::AlgebraicCuspChord(_))
-        | CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(_))
-        | CurvePoint2(CurvePointData2::AlgebraicChordParallel(_))
-        | CurvePoint2(CurvePointData2::AnalyticParallel(_))
-        | CurvePoint2(
-            CurvePointData2::Similarity(_)
-            | CurvePointData2::Endpoint(_)
-            | CurvePointData2::Polynomial(_)
-            | CurvePointData2::RationalImage(_),
-        ) => None,
-    };
-    let constant_axis = match parameter_axis.axis {
-        Axis2::X => Axis2::Y,
-        Axis2::Y => Axis2::X,
-    };
-    if let (Some(first), Some(second)) = (
-        exact_coordinate(start, constant_axis),
-        exact_coordinate(end, constant_axis),
-    ) && compare_reals(&first, &second, &CurveContext::STRICT) == Some(std::cmp::Ordering::Equal)
-    {
-        let direction = Real::from(if parameter_axis.coordinate_increases {
-            1_i8
-        } else {
-            -1_i8
-        });
-        return Some(ChordTangent2::Unit(match parameter_axis.axis {
-            Axis2::X => [direction, Real::zero()],
-            Axis2::Y => [Real::zero(), direction],
-        }));
-    }
-
-    if let (CurvePoint2(CurvePointData2::Exact(start)), CurvePoint2(CurvePointData2::Exact(end))) =
-        (start, end)
-    {
-        // Keep active cancellation signals on the original evaluation path.
-        if [start.x(), start.y(), end.x(), end.y()]
-            .iter()
-            .all(|x| x.abort_signal().is_none())
-            && start.x().immediate_equality(end.x()) == Some(false)
-            && start.y().immediate_equality(end.y()) == Some(false)
+) -> CurveResult<Option<ChordTangent2>> {
+    crate::policy::curve_result_with_work(|| {
+        if let (
+            CurvePoint2(CurvePointData2::AlgebraicChordParallel(start)),
+            CurvePoint2(CurvePointData2::AlgebraicChordParallel(end)),
+        ) = (start, end)
+            && start.data.source_point.is_none()
+            && end.data.source_point.is_none()
+            && start.at_end == end.at_end
+            && start.data.direction == end.data.direction
+            && start.data.source == end.data.source
+            && compare_reals(
+                &start.data.translation_x,
+                &end.data.translation_x,
+                &CurveContext::STRICT,
+            ) == Some(std::cmp::Ordering::Equal)
+            && compare_reals(
+                &start.data.translation_y,
+                &end.data.translation_y,
+                &CurveContext::STRICT,
+            ) == Some(std::cmp::Ordering::Equal)
         {
-            return Some(ChordTangent2::rational(start, end));
+            let Some(distance_order) = compare_reals(
+                &start.data.distance,
+                &end.data.distance,
+                &CurveContext::STRICT,
+            ) else {
+                return Ok(None);
+            };
+            if distance_order != std::cmp::Ordering::Equal {
+                let Some((tangent_x, tangent_y)) = start.data.source.certified_unit_tangent()
+                else {
+                    return Ok(None);
+                };
+                let (mut direction_x, mut direction_y) = match start.data.direction {
+                    BezierAlgebraicChordUnitDisplacement2::LeftNormal => (-tangent_y, tangent_x),
+                    BezierAlgebraicChordUnitDisplacement2::Tangent => (tangent_x, tangent_y),
+                };
+                if distance_order == std::cmp::Ordering::Greater {
+                    direction_x = -direction_x;
+                    direction_y = -direction_y;
+                }
+                let selected = match parameter_axis.axis {
+                    Axis2::X => &direction_x,
+                    Axis2::Y => &direction_y,
+                };
+                let selected_increases = match real_sign(selected, &CurveContext::STRICT) {
+                    Some(RealSign::Positive) => true,
+                    Some(RealSign::Negative) => false,
+                    Some(RealSign::Zero) | None => return Ok(None),
+                };
+                if selected_increases == parameter_axis.coordinate_increases {
+                    return Ok(Some(ChordTangent2::Unit([direction_x, direction_y])));
+                }
+            }
         }
-        let (direction_x, direction_y) = end.delta_from(start);
-        return Real::normalize2(&direction_x, &direction_y)
+        let exact_coordinate = |point: &CurvePoint2, axis: Axis2| -> CurveResult<_> {
+            Ok(match point {
+                CurvePoint2(CurvePointData2::Exact(point)) => Some(match axis {
+                    Axis2::X => point.x().clone(),
+                    Axis2::Y => point.y().clone(),
+                }),
+                CurvePoint2(CurvePointData2::Algebraic(point)) => {
+                    point.exact_coordinate(axis == Axis2::X, policy)?
+                }
+                CurvePoint2(CurvePointData2::AlgebraicChordPair(_))
+                | CurvePoint2(CurvePointData2::AlgebraicCuspChord(_))
+                | CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(_))
+                | CurvePoint2(CurvePointData2::AlgebraicChordParallel(_))
+                | CurvePoint2(CurvePointData2::AnalyticParallel(_))
+                | CurvePoint2(
+                    CurvePointData2::Similarity(_)
+                    | CurvePointData2::Endpoint(_)
+                    | CurvePointData2::Polynomial(_)
+                    | CurvePointData2::RationalImage(_),
+                ) => None,
+            })
+        };
+        let constant_axis = match parameter_axis.axis {
+            Axis2::X => Axis2::Y,
+            Axis2::Y => Axis2::X,
+        };
+        if let (Some(first), Some(second)) = (
+            exact_coordinate(start, constant_axis)?,
+            exact_coordinate(end, constant_axis)?,
+        ) && compare_reals(&first, &second, &CurveContext::STRICT)
+            == Some(std::cmp::Ordering::Equal)
+        {
+            let direction = Real::from(if parameter_axis.coordinate_increases {
+                1_i8
+            } else {
+                -1_i8
+            });
+            return Ok(Some(ChordTangent2::Unit(match parameter_axis.axis {
+                Axis2::X => [direction, Real::zero()],
+                Axis2::Y => [Real::zero(), direction],
+            })));
+        }
+
+        if let (
+            CurvePoint2(CurvePointData2::Exact(start)),
+            CurvePoint2(CurvePointData2::Exact(end)),
+        ) = (start, end)
+        {
+            // Keep active cancellation signals on the original evaluation path.
+            if [start.x(), start.y(), end.x(), end.y()]
+                .iter()
+                .all(|x| x.abort_signal().is_none())
+                && start.x().immediate_equality(end.x()) == Some(false)
+                && start.y().immediate_equality(end.y()) == Some(false)
+            {
+                return Ok(Some(ChordTangent2::rational(start, end)));
+            }
+            let (direction_x, direction_y) = end.delta_from(start);
+            return Ok(Real::normalize2(&direction_x, &direction_y)
+                .ok()
+                .map(|(x, y)| ChordTangent2::Unit([x, y])));
+        }
+
+        let Some(first) = strict_common_retained_line_coefficients(start, end)? else {
+            return Ok(None);
+        };
+        let strict = &CurveContext::STRICT;
+
+        // `(b, -a)` is tangent to `a*x + b*y + c = 0`.
+        let mut direction_x = first[1].clone();
+        let mut direction_y = -first[0].clone();
+        let selected_component = match parameter_axis.axis {
+            Axis2::X => &direction_x,
+            Axis2::Y => &direction_y,
+        };
+        let selected_increases = match real_sign(selected_component, strict) {
+            Some(RealSign::Positive) => true,
+            Some(RealSign::Negative) => false,
+            Some(RealSign::Zero) | None => return Ok(None),
+        };
+        if selected_increases != parameter_axis.coordinate_increases {
+            direction_x = -direction_x;
+            direction_y = -direction_y;
+        }
+        Ok(Real::normalize2(&direction_x, &direction_y)
             .ok()
-            .map(|(x, y)| ChordTangent2::Unit([x, y]));
-    }
-
-    let first = strict_common_retained_line_coefficients(start, end)?;
-    let strict = &CurveContext::STRICT;
-
-    // `(b, -a)` is tangent to `a*x + b*y + c = 0`.
-    let mut direction_x = first[1].clone();
-    let mut direction_y = -first[0].clone();
-    let selected_component = match parameter_axis.axis {
-        Axis2::X => &direction_x,
-        Axis2::Y => &direction_y,
-    };
-    let selected_increases = match real_sign(selected_component, strict)? {
-        RealSign::Positive => true,
-        RealSign::Negative => false,
-        RealSign::Zero => return None,
-    };
-    if selected_increases != parameter_axis.coordinate_increases {
-        direction_x = -direction_x;
-        direction_y = -direction_y;
-    }
-    Real::normalize2(&direction_x, &direction_y)
-        .ok()
-        .map(|(x, y)| ChordTangent2::Unit([x, y]))
+            .map(|(x, y)| ChordTangent2::Unit([x, y])))
+    })
 }
 
 /// Shared endpoints, traversal chart and construction evidence of one
@@ -13594,7 +13611,11 @@ fn algebraic_chord_endpoint_bounds_refined_impl(
         };
         return Classification::Decided(Aabb2::from_point(point.clone()));
     };
-    if let Some(point) = image.exact_point(policy) {
+    if let Some(point) = decided!(crate::policy::optional_coordinate_proof(
+        image.scalar_point_witness(policy)
+    ))
+    .flatten()
+    {
         return Classification::Decided(Aabb2::from_point(point));
     }
     if let Some(bounds) = image.parametric_source_bounds_refined(refinement_steps, policy) {
@@ -13615,7 +13636,8 @@ fn algebraic_chord_endpoint_bounds_refined_impl(
                     Ok(Classification::Uncertain(reason)) if reason.is_resource_failure() => {
                         return Classification::Uncertain(reason);
                     }
-                    Ok(Classification::Uncertain(_)) | Err(_) => {
+                    Err(error) => return crate::policy::projection_failure(error),
+                    Ok(Classification::Uncertain(_)) => {
                         return Classification::Uncertain(UncertaintyReason::Unsupported);
                     }
                 },
@@ -13632,10 +13654,7 @@ fn algebraic_chord_endpoint_bounds_refined_impl(
             if let (Some(denominator), Some(x), Some(y)) = (denominator, x, y)
                 && let (Some(x), Some(y)) = (x.divide(&denominator), y.divide(&denominator))
             {
-                return Classification::Decided(Aabb2::new_unchecked(
-                    Point2::new(x.lower, y.lower),
-                    Point2::new(x.upper, y.upper),
-                ));
+                return Aabb2::from_ordered_extrema(x.lower, y.lower, x.upper, y.upper);
             }
         }
     }

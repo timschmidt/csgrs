@@ -240,7 +240,7 @@ impl BezierAlgebraicChord2 {
             },
             policy,
         )?;
-        let exact_support_line = self.strict_provenance_support_line(policy);
+        let exact_support_line = self.strict_provenance_support_line(policy)?;
         let chord_axis_direction_sign = if self.data.parameter_axis.coordinate_increases {
             RealSign::Positive
         } else {
@@ -1249,10 +1249,7 @@ impl BezierAlgebraicChord2 {
         }
         #[cfg(feature = "dispatch-trace")]
         hyperreal::dispatch_trace::record("hypercurve", "algebraic-chord-pair", "general-rational");
-        if let Some(line) = self
-            .exact_line()
-            .or_else(|| self.strict_provenance_support_line(policy))
-        {
+        if let Some(line) = self.support_line(policy)? {
             if let Some(intersections) = decided!(
                 crate::policy::classify_resource_errors(
                     self.exact_line_retained_circle_intersections(

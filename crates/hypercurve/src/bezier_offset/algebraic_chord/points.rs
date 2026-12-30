@@ -632,7 +632,7 @@ impl BezierAlgebraicChordPairPoint2 {
                 Axis2::Y => point.y().clone(),
             }),
             CurvePoint2(CurvePointData2::Algebraic(point)) => {
-                point.exact_coordinate(axis == Axis2::X, policy)
+                point.exact_coordinate(axis == Axis2::X, policy)?
             }
             CurvePoint2(CurvePointData2::AlgebraicChordPair(_))
             | CurvePoint2(CurvePointData2::AlgebraicCuspChord(_))
@@ -2876,26 +2876,32 @@ impl BezierAlgebraicChordParallelPoint2 {
 
     /// Materializes this procedural point when its source already supplies
     /// both a represented endpoint and an exact retained unit tangent.
-    /// General normalized displacements stay lazy; this adapter only removes
-    /// a redundant normalization layer whose exact components are already
-    /// present as canonical `Real`s.
+    /// Other displacements stay lazy. Work and point-owner refusal stop
+    /// the support proof, including when both scalars are represented.
     pub(in crate::bezier_offset) fn strict_exact_point(
         &self,
         policy: &CurveContext,
-    ) -> Option<Point2> {
-        if !self.consume_policy(policy).is_decided() {
-            return None;
-        }
-        let source = self.source_endpoint().coordinates()?;
-        let (tangent_x, tangent_y) = self.data.source.certified_unit_tangent()?;
-        let (unit_x, unit_y) = match self.data.direction {
-            BezierAlgebraicChordUnitDisplacement2::LeftNormal => (-tangent_y, tangent_x),
-            BezierAlgebraicChordUnitDisplacement2::Tangent => (tangent_x, tangent_y),
-        };
-        Some(source.translated(
-            &unit_x * &self.data.distance + &self.data.translation_x,
-            &unit_y * &self.data.distance + &self.data.translation_y,
-        ))
+    ) -> CurveResult<Option<Point2>> {
+        crate::policy::curve_result_with_work(|| {
+            if !admit_optional_projection(self.consume_policy(policy))? {
+                return Ok(None);
+            }
+            let Some(source) = self.source_endpoint().coordinates() else {
+                return Ok(None);
+            };
+            let Some((tangent_x, tangent_y)) = self.data.source.certified_unit_tangent() else {
+                return Ok(None);
+            };
+            let (unit_x, unit_y) = match self.data.direction {
+                BezierAlgebraicChordUnitDisplacement2::LeftNormal => (-tangent_y, tangent_x),
+                BezierAlgebraicChordUnitDisplacement2::Tangent => (tangent_x, tangent_y),
+            };
+            Point2::try_new(
+                source.x() + (&unit_x * &self.data.distance + &self.data.translation_x),
+                source.y() + (&unit_y * &self.data.distance + &self.data.translation_y),
+            )
+            .map(Some)
+        })
     }
 
     /// Import the origins and direction into one field and reuse or
@@ -5173,7 +5179,7 @@ impl BezierAlgebraicChordParallelPoint2 {
                 Axis2::Y => point.y().clone(),
             }),
             CurvePoint2(CurvePointData2::Algebraic(point)) => {
-                point.exact_coordinate(axis == Axis2::X, policy)
+                point.exact_coordinate(axis == Axis2::X, policy)?
             }
             CurvePoint2(CurvePointData2::AlgebraicChordPair(point)) => {
                 decided!(point.exact_axis_coordinate(axis, policy)?, Ok)

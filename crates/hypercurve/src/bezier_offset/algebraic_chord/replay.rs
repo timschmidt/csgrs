@@ -7,8 +7,16 @@ impl BezierAlgebraicChord2 {
     /// expressions. For coordinate endpoints the ordinary constructor can omit
     /// this record if it reconstructs both components byte for byte. A cardinal
     /// direction inferred solely from axis alignment needs no stored vector.
-    pub(crate) fn native_replay_unit_tangent(&self) -> Option<[Real; 2]> {
-        let (tx, ty) = self.data.certified_tangent.as_deref()?.unit()?;
+    /// An interrupted reconstruction stops encoding before the record is omitted.
+    pub(crate) fn native_replay_unit_tangent(&self) -> CurveResult<Option<[Real; 2]>> {
+        let Some((tx, ty)) = self
+            .data
+            .certified_tangent
+            .as_deref()
+            .and_then(ChordTangent2::unit)
+        else {
+            return Ok(None);
+        };
         if self.start().coordinates().is_some()
             && self.end().coordinates().is_some()
             && let Some((x, y)) = strict_common_retained_line_tangent(
@@ -16,7 +24,7 @@ impl BezierAlgebraicChord2 {
                 self.end(),
                 self.data.parameter_axis,
                 &CurveContext::STRICT,
-            )
+            )?
             .and_then(|direction| direction.unit())
             && x.to_bytes() == tx.to_bytes()
             && y.to_bytes() == ty.to_bytes()
@@ -25,9 +33,9 @@ impl BezierAlgebraicChord2 {
             // values can use different exact expressions and project through
             // different finite enclosures, so value equality cannot omit the
             // transported definition needed for deterministic replay.
-            return None;
+            return Ok(None);
         }
-        Some([tx, ty])
+        Ok(Some([tx, ty]))
     }
 
     /// Prove unit length, then reuse a matching direction or check that the

@@ -156,6 +156,9 @@ impl Curve2 {
     /// denominator guards. Point-ordered chords require a certified affine
     /// support. A chart with no supported scalar conversion returns a typed
     /// blocker. The view retains the original source and endpoint selections.
+    /// Refusing a chord's coefficient rows or support points blocks
+    /// [native topology](CurveOperation2::NativeTopology) with
+    /// [storage unavailable](UncertaintyReason::StorageUnavailable).
     pub fn scalar_chart(&self) -> ExactCurveResult<CurveScalarChart2<'_>> {
         let invalid =
             |cause| ExactCurveError::invalid(CurveOperation2::NativeTopology, self.family(), cause);
@@ -228,6 +231,7 @@ impl Curve2 {
         };
         let support = chord
             .strict_provenance_support_line(policy)
+            .map_err(invalid)?
             .ok_or_else(blocked)?;
         let bounds = ExactCurveError::decided(
             operation,
@@ -252,9 +256,11 @@ impl Curve2 {
             }
         };
         let endpoint = |coordinate: &Real| -> crate::CurveResult<_> {
-            Ok(support
+            let t = ((coordinate - origin) / &delta)?;
+            let [x, y] = support
                 .start()
-                .lerp(support.end(), ((coordinate - origin) / &delta)?))
+                .affine_coordinates(support.end(), &(Real::one() - &t), &t);
+            crate::Point2::try_new(x, y)
         };
         let line = LineSeg2::try_new(
             endpoint(lower).map_err(invalid)?,

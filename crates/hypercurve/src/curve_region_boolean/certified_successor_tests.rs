@@ -4649,6 +4649,7 @@ fn algebraic_chord_analytic_parallel_pair_replays_contacts_and_overlap() {
         assert!(
             retracing_chord
                 .strict_provenance_support_line(&policy)
+                .unwrap()
                 .is_none()
         );
         let retracing_parallel = BezierParallel2::from_source(
@@ -4916,6 +4917,7 @@ fn algebraic_chord_analytic_parallel_pair_replays_contacts_and_overlap() {
         assert!(
             opaque_chord
                 .strict_provenance_support_line(&policy)
+                .unwrap()
                 .is_none()
         );
         let opaque_parallel = opaque_source

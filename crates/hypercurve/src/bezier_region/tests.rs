@@ -13566,7 +13566,12 @@ fn independent_field_chord_crosses_a_genuine_analytic_parallel_boolean() {
                 })
                 .expect("the retained triangle has one algebraic chord");
             assert!(chord.exact_line().is_none());
-            assert!(chord.strict_provenance_support_line(&policy).is_none());
+            assert!(
+                chord
+                    .strict_provenance_support_line(&policy)
+                    .unwrap()
+                    .is_none()
+            );
 
             let quarter = r!(1 / 4);
             let twentieth = r!(1 / 20);
@@ -13737,7 +13742,12 @@ fn independent_field_chord_replays_a_genuine_parallel_endpoint_contact() {
                 chord.clone()
             };
             assert!(chord.exact_line().is_none());
-            assert!(chord.strict_provenance_support_line(&policy).is_none());
+            assert!(
+                chord
+                    .strict_provenance_support_line(&policy)
+                    .unwrap()
+                    .is_none()
+            );
             let contacts = match chord.parallel_intersections(&parallel, &policy).unwrap() {
                 Classification::Decided(
                     crate::bezier_offset::BezierAlgebraicChordParallelIntersections2::Contacts(
@@ -13813,7 +13823,12 @@ fn nonrepresented_chord_parallel_corner_region(
             Classification::Uncertain(reason) => panic!("independent chord: {reason:?}"),
         };
     assert!(chord.exact_line().is_none());
-    assert!(chord.strict_provenance_support_line(policy).is_none());
+    assert!(
+        chord
+            .strict_provenance_support_line(policy)
+            .unwrap()
+            .is_none()
+    );
     let range = match BezierParameterRange2::try_new_with_policy(
         BezierParameter2::Exact(Real::zero()),
         parallel_parameter.clone(),
@@ -13899,7 +13914,12 @@ fn nonrepresented_chord_line_corner_region(policy: &CurveContext, reversed: bool
             Classification::Uncertain(reason) => panic!("independent corner chord: {reason:?}"),
         };
     assert!(chord.exact_line().is_none());
-    assert!(chord.strict_provenance_support_line(policy).is_none());
+    assert!(
+        chord
+            .strict_provenance_support_line(policy)
+            .unwrap()
+            .is_none()
+    );
     let line = LineSeg2::try_new(p(-1, 0), p(0, 0)).unwrap();
     let closing = match crate::BezierAlgebraicChord2::try_new(
         selected_point,
@@ -13981,7 +14001,12 @@ fn nonrepresented_cardinal_chord_pair_corner_region(
         )
         .unwrap();
         assert!(chord.exact_line().is_none());
-        assert!(chord.strict_provenance_support_line(policy).is_none());
+        assert!(
+            chord
+                .strict_provenance_support_line(policy)
+                .unwrap()
+                .is_none()
+        );
         assert!(chord.certified_unit_tangent().is_some());
         chord
     };
@@ -14062,7 +14087,12 @@ fn independent_oblique_chord_pair_corner_region(
     let next = chord(corner, next_end.clone());
     for incident in [&previous, &next] {
         assert!(incident.exact_line().is_none());
-        assert!(incident.strict_provenance_support_line(policy).is_none());
+        assert!(
+            incident
+                .strict_provenance_support_line(policy)
+                .unwrap()
+                .is_none()
+        );
         assert!(incident.certified_unit_tangent().is_none());
     }
     let closing = chord(next_end, previous_start);
@@ -14136,7 +14166,12 @@ fn nonrepresented_chord_rational_arc_corner_region(
     )
     .unwrap();
     assert!(previous.exact_line().is_none());
-    assert!(previous.strict_provenance_support_line(policy).is_none());
+    assert!(
+        previous
+            .strict_provenance_support_line(policy)
+            .unwrap()
+            .is_none()
+    );
 
     let half = r!(1 / 2);
     let selected_coordinate = half.sqrt().unwrap();
@@ -14310,7 +14345,12 @@ fn nonrepresented_chord_selected_circle_corner_region(
         Classification::Uncertain(reason) => panic!("the incident chord: {reason:?}"),
     };
     assert!(previous.exact_line().is_none());
-    assert!(previous.strict_provenance_support_line(policy).is_none());
+    assert!(
+        previous
+            .strict_provenance_support_line(policy)
+            .unwrap()
+            .is_none()
+    );
     assert!(previous.certified_unit_tangent().is_none());
     let closing = match crate::BezierAlgebraicChord2::try_new(end, independent, policy).unwrap() {
         Classification::Decided(chord) => chord,
@@ -14761,7 +14801,12 @@ fn independent_oblique_chord_pair_fillet_crosses_algebraic_chords_exactly() {
                     }
                 };
                 assert!(chord.exact_line().is_none());
-                assert!(chord.strict_provenance_support_line(&policy).is_none());
+                assert!(
+                    chord
+                        .strict_provenance_support_line(&policy)
+                        .unwrap()
+                        .is_none()
+                );
                 let carrier = if policy == CurveContext::APPROXIMATE_512 {
                     chord.reversed().unwrap()
                 } else {
@@ -15818,7 +15863,12 @@ fn retained_offset_independent_chord_crosses_a_genuine_analytic_parallel() {
             )
         ));
         assert!(offset.exact_line().is_none());
-        assert!(offset.strict_provenance_support_line(&policy).is_none());
+        assert!(
+            offset
+                .strict_provenance_support_line(&policy)
+                .unwrap()
+                .is_none()
+        );
 
         let quarter = r!(1 / 4);
         let translated =

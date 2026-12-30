@@ -1274,13 +1274,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
         let (first_sides, second_sides) = match representative {
             CurvePoint2(CurvePointData2::Exact(point)) => {
                 let (tangent_x, tangent_y) = first_chord
-                    .exact_line()
+                    .support_line(&self.data.policy)
+                    .map_err(|cause| self.invalid(overlap.first_carrier_index, cause))?
                     .map(|line| line.delta())
-                    .or_else(|| {
-                        first_chord
-                            .strict_provenance_support_line(&self.data.policy)
-                            .map(|line| line.delta())
-                    })
                     .or_else(|| first_chord.certified_unit_tangent())
                     .ok_or_else(|| {
                         self.blocked(overlap.first_carrier_index, UncertaintyReason::Unsupported)

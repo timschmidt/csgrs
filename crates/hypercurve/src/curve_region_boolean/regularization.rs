@@ -2532,13 +2532,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
         };
         if let CurvePoint2(CurvePointData2::Exact(representative)) = representative {
             let tangent = chord
-                .exact_line()
+                .support_line(&self.data.policy)
+                .map_err(|cause| self.invalid(carrier_index, cause))?
                 .map(|line| line.delta())
-                .or_else(|| {
-                    chord
-                        .strict_provenance_support_line(&self.data.policy)
-                        .map(|line| line.delta())
-                })
                 .or_else(|| chord.certified_unit_tangent());
             let Some((tangent_x, tangent_y)) = tangent else {
                 return self.regularized_fragment_decision_by_boundary_probe(
