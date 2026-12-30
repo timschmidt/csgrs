@@ -9514,7 +9514,7 @@ mod tests {
             assert_eq!(partition.faces.len(), 2);
             let shared = &partition.traces[0].splits[0].bridge().unwrap().face;
             assert!(partition.traces.iter().all(|trace| {
-                std::sync::Arc::ptr_eq(shared, &trace.splits[0].bridge().unwrap().face)
+                triomphe::Arc::ptr_eq(shared, &trace.splits[0].bridge().unwrap().face)
             }));
             assert!(partition.traces.iter().all(|trace| {
                 let [split] = trace.splits.as_slice() else {

@@ -7027,6 +7027,41 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.part-6.md#selected-section-charts-30-december-2026",
       "limits": "Selected UV cuts do not extend arbitrary spatial subdivision, angular charts or general face admission. A graph can require the whole profile. Each nonempty endpoint list adds a shared owner. No bound on all nested allocations."
+    },
+    {
+      "id": "shared-face-partition-records",
+      "source_base_revision": "b31fa7231",
+      "properties": [
+        "P4",
+        "P5",
+        "P6",
+        "P8",
+        "P9",
+        "P10",
+        "P15",
+        "P17",
+        "P18",
+        "P19",
+        "P20",
+        "P24",
+        "P26",
+        "P27",
+        "P30",
+        "P35",
+        "P36",
+        "P37"
+      ],
+      "change": "Check the shared edit allocation for each chain, loop and bridge cycle. Check bridge incidence, index and directed path storage before publishing the partition. Preserve source indices and the revisions owning the cut.",
+      "source": "../src/topology/edit/partition.rs",
+      "regressions": [
+        "chain_and_loop_members_identify_their_edges_in_the_edit_revision",
+        "bridge_record_reservation_retry",
+        "bridge_preserves_uncrossed_bezier_hole",
+        "selected_pcurve_endpoints_attach_without_boundary_contact_records",
+        "bridge_cycle_compacts_two_crossed_holes_into_two_exact_descendants"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.part-6.md#shared-face-partition-records-30-december-2026",
+      "limits": "Applies to these records and planning buffers. Arena growth, copy-on-write, cache rebuilding and nested geometry allocations remain separate. No expansion of admitted cuts or general resource guarantee."
     }
   ],
   "work_packages": [

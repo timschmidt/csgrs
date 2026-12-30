@@ -7,7 +7,8 @@ use crate::reservation::reserve_geometry_slot;
 
 /// Sparse rows sorted by source face. A face with no cut normally
 /// needs no storage, even in an arena with many unselected solids.
-/// Keep encounter order within each row until the face edit orders it.
+/// Append in encounter order. Merging collinear supports can remove an
+/// earlier entry and append the union at the end of its row.
 /// Lookup takes logarithmic time. Out-of-order insertion moves up to
 /// one row per previously encountered face.
 type TraceRows<T> = Vec<(FaceId, Vec<T>)>;
@@ -358,6 +359,9 @@ pub(super) fn partition_graph_faces(
 /// Drop a repeated trace on the same face when exact spatial data
 /// agree or the complete relation of the two chart images is a
 /// single closed overlap spanning both whole parameter domains.
+/// Equal spatial keys keep the earlier trace. On a chart proof prefer a
+/// line, circle or rational Bézier, in that order, over a generated image.
+/// Incomplete chart reports cannot prove a duplicate.
 /// A refused spatial comparison stops before a chart intersection can
 /// replace its diagnostic. Reuse the drained input for the output since
 /// each candidate contributes at most one trace.

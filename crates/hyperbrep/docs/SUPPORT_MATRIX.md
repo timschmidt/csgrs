@@ -1442,6 +1442,14 @@ intervals keep their existing rebasing. Chain matching and contact attachment
 can retain geometric points when an independent coordinate view is unavailable;
 remaining scalar-only topology consumers stay explicit blockers.
 
+Each open chain, enclosed loop or bridge cycle has one
+[shared edit record](../../../docs/research/rustdoc-audit.part-6.md#shared-face-partition-records-30-december-2026).
+A member keeps its source index and the revisions on either side of the
+edit. Refusal of the shared record or of bridge incidence, index or path
+storage returns numeric exhaustion. The source face remains available
+for retry even after earlier cuts were staged. Arena growth, model
+copying, cache rebuilding and nested geometry can allocate separately.
+
 Several plane-section traces over one plane frame with structurally distinct
 mapped sources keep caller order in face partitions (overlaps still fail
 explicitly), and selected planar-image ends are certified in the branch's own

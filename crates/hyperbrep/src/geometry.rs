@@ -14624,7 +14624,10 @@ mod tests {
                         receipt
                     })
                     .collect::<Vec<_>>();
-                assert!(Arc::ptr_eq(&receipts[0].chain, &receipts[1].chain));
+                assert!(triomphe::Arc::ptr_eq(
+                    &receipts[0].chain,
+                    &receipts[1].chain
+                ));
                 assert_ne!(receipts[0].chain_index, receipts[1].chain_index);
                 assert_eq!(receipts[0].chain.edges.len(), 2);
                 for edge in &receipts[0].chain.edges {

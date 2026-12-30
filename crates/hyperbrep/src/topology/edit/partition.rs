@@ -5,7 +5,8 @@
 mod chains;
 mod planar;
 use crate::reservation::{
-    geometry_vec, push_geometry, reserve_geometry_slot, reserved_geometry_buffer,
+    collect_geometry, geometry_entry, geometry_vec, push_geometry, reserve_geometry_slot,
+    reserved_geometry_buffer, share_geometry,
 };
 use crate::topology::*;
 use chains::{Incidence, TraceEnd, closed_trace_chains, open_trace_chains};
@@ -58,9 +59,13 @@ impl ArenaModel {
     /// Deterministically partitions one face by retained exact
     /// surface-intersection curves.
     ///
-    /// Curves use their retained exact data as a canonical ordering key when
-    /// that comparison is certifiable. Otherwise their stable authored order
-    /// and direction are retained; ordering is not a geometric predicate.
+    /// A complete boundary proof removes a trace before ordering. For
+    /// the rest, compare each curve with its reverse, keeping the input
+    /// direction on a tie or unresolved predicate. Order the chosen forms
+    /// by retained data. An unresolved comparison between traces or an
+    /// unavailable comparison of like mapped images uses source indices.
+    /// Other comparison errors propagate. Pairwise chart intersections
+    /// still have to exclude positive-length overlaps.
     /// Individual open segments attach to one current descendant. Uncrossed
     /// pieces may form one atomic chain or loop, and complete boundary overlaps
     /// retain their proof revision without splitting. The selected operand pcurve is
@@ -74,7 +79,8 @@ impl ArenaModel {
     ///
     /// An incomplete intersection preserves a planar reason, preferring
     /// resource failure over geometric uncertainty. A failed reservation
-    /// in endpoint selection stops the partition before publication.
+    /// in endpoint selection or for a shared chain, loop or bridge record
+    /// stops the partition before publication. Retry on the source face.
     pub fn split_face_by_surface_curves(
         &self,
         face_id: FaceId,
@@ -461,7 +467,7 @@ impl ArenaModel {
                 }
                 let (next, split) =
                     staged.split_face_by_surface_curve_chain(candidate, &pieces, operand)?;
-                let shared_split = Arc::new(split);
+                let shared_split = share_geometry(split)?;
                 for (chain_index, &index) in chain.iter().enumerate() {
                     let trace = &ordered[index];
                     traces.push(ArenaFaceTracePartition::single(
@@ -509,7 +515,7 @@ impl ArenaModel {
                         }
                     }
                 })?;
-                let split = Arc::new(split);
+                let split = share_geometry(split)?;
                 for (loop_index, &index) in chain.iter().enumerate() {
                     let trace = &ordered[index];
                     traces.push(ArenaFaceTracePartition::single(
@@ -626,7 +632,10 @@ impl ArenaModel {
     /// recognized, attachment, chart or validation failures propagate.
     /// An untouched hole contributes one exact chart point for assignment.
     /// Both descendants still require validation after wire compaction.
-    /// Refused endpoint, compaction or split record buffers stop publication.
+    /// Check storage for both incidence passes, boundary indices, chart
+    /// preparation, directed paths, compaction and the shared split record.
+    /// Refusal drops all staged revisions. Model copy-on-write and cache
+    /// reconstruction have separate allocation paths.
     pub(in crate::topology) fn split_face_by_surface_bridge_cycle(
         &self,
         face_id: FaceId,
@@ -668,14 +677,10 @@ impl ArenaModel {
         }
         let mut wire_incidence = std::collections::HashMap::<WireId, Vec<usize>>::new();
         for (bridge_index, (start_wire, end_wire)) in endpoint_wires.iter().enumerate() {
-            wire_incidence
-                .entry(*start_wire)
-                .or_default()
-                .push(bridge_index);
-            wire_incidence
-                .entry(*end_wire)
-                .or_default()
-                .push(bridge_index);
+            for &wire in [start_wire, end_wire] {
+                let row = geometry_entry(&mut wire_incidence, wire)?.or_default();
+                push_geometry(row, bridge_index)?;
+            }
         }
         if !wire_incidence.contains_key(outer)
             || wire_incidence
@@ -777,14 +782,13 @@ impl ArenaModel {
         let mut attached_incidence =
             std::collections::HashMap::<WireId, Vec<(usize, VertexId)>>::new();
         for (bridge_index, bridge) in attached.iter().enumerate() {
-            attached_incidence
-                .entry(bridge.start_wire)
-                .or_default()
-                .push((bridge_index, bridge.start_vertex));
-            attached_incidence
-                .entry(bridge.end_wire)
-                .or_default()
-                .push((bridge_index, bridge.end_vertex));
+            for (wire, vertex) in [
+                (bridge.start_wire, bridge.start_vertex),
+                (bridge.end_wire, bridge.end_vertex),
+            ] {
+                let row = geometry_entry(&mut attached_incidence, wire)?.or_default();
+                push_geometry(row, (bridge_index, vertex))?;
+            }
         }
         if attached_incidence
             .values()
@@ -801,52 +805,33 @@ impl ArenaModel {
                 Direction::Reversed => edge.end,
             }
         };
-        let wire_uses = |model: &ArenaModel, wire: WireId| {
-            model
-                .wire(wire)
-                .expect("validated bridge boundary wire")
-                .edge_uses
-                .clone()
-        };
         let unique_index = |model: &ArenaModel,
                             uses: &[EdgeUseId],
                             vertex: VertexId|
          -> Result<usize, TopologyEditError> {
-            let matches = uses
-                .iter()
-                .enumerate()
-                .filter_map(|(index, edge_use)| {
-                    (directed_start(model, *edge_use) == vertex).then_some(index)
-                })
-                .collect::<Vec<_>>();
-            match matches.as_slice() {
-                [index] => Ok(*index),
+            let mut matches = uses.iter().enumerate().filter_map(|(index, edge_use)| {
+                (directed_start(model, *edge_use) == vertex).then_some(index)
+            });
+            match (matches.next(), matches.next()) {
+                (Some(index), None) => Ok(index),
                 _ => Err(TopologyEditError::VertexNotOnOuterBoundary {
                     face: face_id,
                     vertex,
                 }),
             }
         };
-        let cyclic_path = |uses: &[EdgeUseId], from: usize, to: usize| {
-            let mut path = Vec::new();
-            let mut index = from;
-            while index != to {
-                path.push(uses[index]);
-                index = (index + 1) % uses.len();
+        // Bridge insertion appends edges and uses. Existing wires keep
+        // their paths until both descendants have been assembled.
+        let mut boundary_indices = std::collections::HashMap::new();
+        for (&wire, incidence) in &attached_incidence {
+            let uses = staged
+                .wire(wire)
+                .expect("validated bridge boundary wire")
+                .edge_uses();
+            for &(bridge_index, vertex) in incidence {
+                let index = unique_index(&staged, uses, vertex)?;
+                geometry_entry(&mut boundary_indices, (wire, bridge_index))?.or_insert(index);
             }
-            path
-        };
-        let mut boundary_uses = std::collections::HashMap::<WireId, Vec<EdgeUseId>>::new();
-        let mut boundary_indices = std::collections::HashMap::<(WireId, usize), usize>::new();
-        for (wire, incidence) in &attached_incidence {
-            let uses = wire_uses(&staged, *wire);
-            for (bridge_index, vertex) in incidence {
-                boundary_indices.insert(
-                    (*wire, *bridge_index),
-                    unique_index(&staged, &uses, *vertex)?,
-                );
-            }
-            boundary_uses.insert(*wire, uses);
         }
 
         /// Geometry and chart transport used to construct both directed bridge occurrences.
@@ -864,30 +849,27 @@ impl ArenaModel {
             /// Canonical end of the bridge edge.
             end_vertex: VertexId,
         }
-        let authored = attached
-            .iter()
-            .map(|bridge| {
-                let materialized = bridge.intersection.pcurve(operand).materialize()?;
-                let correspondence = match materialized.correspondence() {
-                    SurfacePcurveCorrespondence::Affine { scale, offset } => {
-                        ParameterCorrespondence::affine(scale.clone(), offset.clone())?
-                    }
-                    SurfacePcurveCorrespondence::AngularSweep { .. } => {
-                        return Err(TopologyEditError::UnsupportedFaceSplitCurve(
-                            bridge.intersection.curve().kind(),
-                        ));
-                    }
-                };
-                Ok(AuthoredBridge {
-                    curve: bridge.intersection.curve().clone(),
-                    pcurve: Pcurve::new(materialized.curve().clone()),
-                    correspondence,
-                    image_certificate: bridge.intersection.has_image_certificate(operand),
-                    start_vertex: bridge.start_vertex,
-                    end_vertex: bridge.end_vertex,
-                })
+        let authored = collect_geometry(attached.iter().map(|bridge| {
+            let materialized = bridge.intersection.pcurve(operand).materialize()?;
+            let correspondence = match materialized.correspondence() {
+                SurfacePcurveCorrespondence::Affine { scale, offset } => {
+                    ParameterCorrespondence::affine(scale.clone(), offset.clone())?
+                }
+                SurfacePcurveCorrespondence::AngularSweep { .. } => {
+                    return Err(TopologyEditError::UnsupportedFaceSplitCurve(
+                        bridge.intersection.curve().kind(),
+                    ));
+                }
+            };
+            Ok(AuthoredBridge {
+                curve: bridge.intersection.curve().clone(),
+                pcurve: Pcurve::new(materialized.curve().clone()),
+                correspondence,
+                image_certificate: bridge.intersection.has_image_certificate(operand),
+                start_vertex: bridge.start_vertex,
+                end_vertex: bridge.end_vertex,
             })
-            .collect::<Result<Vec<_>, TopologyEditError>>()?;
+        }))?;
 
         let mut staged = staged;
         let data = Arc::make_mut(&mut staged.data);
@@ -950,77 +932,71 @@ impl ArenaModel {
         };
         let first_bridge = &attached[0];
         let first_from_start = first_bridge.start_wire.index() < first_bridge.end_wire.index();
-        let build_path =
-            |from_start: bool| -> Result<(Vec<EdgeUseId>, Vec<EdgeUseId>), TopologyEditError> {
-                let (start_wire, start_vertex, mut current_wire, first_end_vertex) = if from_start {
-                    (
-                        first_bridge.start_wire,
-                        first_bridge.start_vertex,
-                        first_bridge.end_wire,
-                        first_bridge.end_vertex,
-                    )
-                } else {
-                    (
-                        first_bridge.end_wire,
-                        first_bridge.end_vertex,
-                        first_bridge.start_wire,
-                        first_bridge.start_vertex,
-                    )
-                };
-                let mut path = vec![bridge_use(0, start_vertex, first_end_vertex)];
-                let mut bridge_uses = vec![None; attached.len()];
-                bridge_uses[0] = Some(path[0]);
-                let mut current_bridge = 0;
-                let mut visited = std::collections::HashSet::from([0]);
-                loop {
-                    let incidence = &attached_incidence[&current_wire];
-                    let (next_bridge, next_vertex) = incidence
-                        .iter()
-                        .copied()
-                        .find(|(bridge_index, _)| *bridge_index != current_bridge)
-                        .expect("validated bridge-cycle degree");
-                    let uses = &boundary_uses[&current_wire];
-                    path.extend(cyclic_path(
-                        uses,
-                        boundary_indices[&(current_wire, current_bridge)],
-                        boundary_indices[&(current_wire, next_bridge)],
-                    ));
-                    if next_bridge == 0 {
-                        if current_wire != start_wire || next_vertex != start_vertex {
-                            return Err(TopologyEditError::DegenerateFaceSplit);
-                        }
-                        break;
-                    }
-                    if !visited.insert(next_bridge) {
+        let build_path = |from_start: bool| -> Result<_, TopologyEditError> {
+            let (start_wire, start_vertex, mut current_wire, first_end_vertex) = if from_start {
+                (
+                    first_bridge.start_wire,
+                    first_bridge.start_vertex,
+                    first_bridge.end_wire,
+                    first_bridge.end_vertex,
+                )
+            } else {
+                (
+                    first_bridge.end_wire,
+                    first_bridge.end_vertex,
+                    first_bridge.start_wire,
+                    first_bridge.start_vertex,
+                )
+            };
+            let mut path = geometry_vec([bridge_use(0, start_vertex, first_end_vertex)])?;
+            // The per-bridge output doubles as the visited set.
+            let mut bridge_uses = reserved_geometry_buffer(attached.len())?;
+            bridge_uses.resize(attached.len(), None);
+            bridge_uses[0] = Some(path[0]);
+            let mut current_bridge = 0;
+            loop {
+                let incidence = &attached_incidence[&current_wire];
+                let (next_bridge, next_vertex) = incidence
+                    .iter()
+                    .copied()
+                    .find(|(bridge_index, _)| *bridge_index != current_bridge)
+                    .expect("validated bridge-cycle degree");
+                let uses = &data.wires[current_wire.index()].edge_uses;
+                let mut index = boundary_indices[&(current_wire, current_bridge)];
+                let end = boundary_indices[&(current_wire, next_bridge)];
+                while index != end {
+                    push_geometry(&mut path, uses[index])?;
+                    index = (index + 1) % uses.len();
+                }
+                if next_bridge == 0 {
+                    if current_wire != start_wire || next_vertex != start_vertex {
                         return Err(TopologyEditError::DegenerateFaceSplit);
                     }
-                    let bridge = &attached[next_bridge];
-                    let (next_wire, opposite_vertex) = if bridge.start_wire == current_wire
-                        && bridge.start_vertex == next_vertex
-                    {
+                    break;
+                }
+                if bridge_uses[next_bridge].is_some() {
+                    return Err(TopologyEditError::DegenerateFaceSplit);
+                }
+                let bridge = &attached[next_bridge];
+                let (next_wire, opposite_vertex) =
+                    if bridge.start_wire == current_wire && bridge.start_vertex == next_vertex {
                         (bridge.end_wire, bridge.end_vertex)
                     } else if bridge.end_wire == current_wire && bridge.end_vertex == next_vertex {
                         (bridge.start_wire, bridge.start_vertex)
                     } else {
                         return Err(TopologyEditError::DegenerateFaceSplit);
                     };
-                    let use_id = bridge_use(next_bridge, next_vertex, opposite_vertex);
-                    path.push(use_id);
-                    bridge_uses[next_bridge] = Some(use_id);
-                    current_bridge = next_bridge;
-                    current_wire = next_wire;
-                }
-                if visited.len() != attached.len() {
-                    return Err(TopologyEditError::DegenerateFaceSplit);
-                }
-                Ok((
-                    path,
-                    bridge_uses
-                        .into_iter()
-                        .map(|edge_use| edge_use.expect("visited bridge has one use"))
-                        .collect(),
-                ))
-            };
+                let use_id = bridge_use(next_bridge, next_vertex, opposite_vertex);
+                push_geometry(&mut path, use_id)?;
+                bridge_uses[next_bridge] = Some(use_id);
+                current_bridge = next_bridge;
+                current_wire = next_wire;
+            }
+            if bridge_uses.contains(&None) {
+                return Err(TopologyEditError::DegenerateFaceSplit);
+            }
+            Ok((path, bridge_uses))
+        };
         let (first_path, first_face_bridge_uses) = build_path(first_from_start)?;
         let (second_path, second_face_bridge_uses) = build_path(!first_from_start)?;
 
@@ -1138,9 +1114,14 @@ impl ArenaModel {
             first_face_bridge_uses
                 .into_iter()
                 .zip(second_face_bridge_uses)
-                .map(|(first, second)| [first, second]),
+                .map(|(first, second)| {
+                    [
+                        first.expect("complete first path"),
+                        second.expect("complete second path"),
+                    ]
+                }),
         );
-        let split = Arc::new(ArenaBoundaryBridgeFaceSplit {
+        let split = share_geometry(ArenaBoundaryBridgeFaceSplit {
             edges: bridge_edges,
             edge_uses,
             first_wire,
@@ -1148,7 +1129,7 @@ impl ArenaModel {
             wire_remap,
             first_face: face_id,
             second_face,
-        });
+        })?;
         let mut traces = reserved_geometry_buffer(attached.len())?;
         for (bridge_index, bridge) in attached.into_iter().enumerate() {
             traces.push(ArenaFaceTracePartition {

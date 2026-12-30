@@ -14,6 +14,19 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Shared face partition records (30 December 2026)
+
+Keep [checked chain, loop and bridge ownership](rustdoc-audit.part-6.md#shared-face-partition-records-30-december-2026).
+A refused record now returns exhaustion and leaves the original face
+available for retry. On x86-64 Linux the chain and loop each requested
+eight fewer bytes at the same allocation count. Each three-bridge edit
+requested 756 fewer bytes in 18 fewer calls. Both operand partitions of
+the cylinder–cuboid graph together showed unchanged request traffic.
+All 16 paired outputs, predicate traces and work counts matched.
+The instrumented development test executable grew from 102,637,992 to
+102,686,408 bytes. These measurements exclude timing, peak memory and
+shipped size. Recheck when bridge assembly or model ownership changes.
+
 ### Selected section charts (30 December 2026)
 
 Keep [native graph restrictions and shared endpoint contacts](rustdoc-audit.part-6.md#selected-section-charts-30-december-2026).

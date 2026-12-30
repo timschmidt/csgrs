@@ -1109,7 +1109,9 @@ impl FaceRef<'_> {
     /// Duplicate, overlapping or ambiguously attached cuts fail. Trace
     /// indices in records and diagnostics refer to the caller's slice.
     /// A resource failure during attachment, arrangement or reservation
-    /// of the public history stops the partition. Retry on this face.
+    /// of the public history stops the partition. When a network needs
+    /// a shared chain, loop or bridge record, a refused allocation for
+    /// that record returns numeric exhaustion. Retry on this face.
     pub fn split_by_curves(self, curves: &[Curve3]) -> Result<FacePartition, TopologyEditError> {
         let (model, data) = self.model.inner.split_face_by_curves(self.id, curves)?;
         FacePartition::from_parts(self.model, model, data).map_err(Into::into)
@@ -1200,9 +1202,12 @@ impl FaceRef<'_> {
     /// A bridge cycle joins the outer wire and one or more holes, meeting
     /// each crossed wire twice at distinct vertices. Untouched holes keep
     /// their exact curves, including Bézier trims. Each must belong to one
-    /// validated descendant. Refused reservations for wire compaction
-    /// or per-trace snapshots, including the public revision history,
-    /// return a geometry error. The source is unchanged on failure.
+    /// validated descendant. Refusal of bridge incidence tables, directed
+    /// paths, wire compaction or per-trace snapshots returns a geometry
+    /// error. Each chain, loop or bridge cycle shares one edit record
+    /// among its members. If that allocation fails, the partition returns
+    /// numeric exhaustion even if an earlier cut succeeded. Retry on the
+    /// unchanged source revision.
     pub fn split_by_surface_curves(
         self,
         curves: &[SurfaceIntersectionCurve],
@@ -1225,7 +1230,8 @@ mod tests {
     /// Partition a cap by a two-piece crosscut, an enclosed triangle and an
     /// already covered side. Each source piece must select its own edge even
     /// when pieces arrive out of order and a later edit changes the face.
-    /// Refusing the public revision table must leave all pieces retryable.
+    /// Refusing either shared edit or the public revision table must leave
+    /// all pieces retryable, even after the crosscut has been staged.
     #[test]
     fn chain_and_loop_members_identify_their_edges_in_the_edit_revision() {
         let point = |(x, y): (i32, i32)| Point3::new(x.into(), y.into(), Real::one());
@@ -1255,12 +1261,19 @@ mod tests {
             .unwrap()
         });
         let run = || cap.split_by_surface_curves(&traces, SurfaceIntersectionOperand::First);
-        let error =
-            crate::reservation::with_refused_reservation::<TraceRevisions, _>(0, run).unwrap_err();
-        assert_eq!(
-            error,
-            TopologyEditError::Geometry(GeometryError::Numeric(hyperreal::Problem::Exhausted))
-        );
+        use crate::reservation::with_refused_reservation;
+        let original = cap.model().to_json().unwrap();
+        for result in [
+            with_refused_reservation::<ArenaSurfaceCurveChainFaceSplit, _>(0, run),
+            with_refused_reservation::<ArenaSurfaceCurveLoopFaceSplit, _>(0, run),
+            with_refused_reservation::<TraceRevisions, _>(0, run),
+        ] {
+            assert_eq!(
+                result.unwrap_err(),
+                TopologyEditError::Geometry(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+            );
+            assert_eq!(cap.model().to_json().unwrap(), original);
+        }
         let partition = run().unwrap();
         assert_eq!(partition.details().source_face(), cap);
         assert_eq!(partition.details().faces().len(), 3);
@@ -1268,6 +1281,7 @@ mod tests {
         let mut chain = [None; 2];
         let mut ring = [None; 3];
         let mut loop_record = None;
+        let mut chain_record = None;
         for trace in partition.details().traces() {
             let index = trace.source_index();
             assert!(!std::mem::replace(&mut seen[index], true));
@@ -1290,6 +1304,13 @@ mod tests {
                 assert!(step.source_model().same_revision(cap.model()));
                 assert!(!step.model().same_revision(partition.model()));
                 assert!(step.loop_member().is_none());
+                let ArenaSurfaceCurveFaceSplit::ChainMember(member) = step.data else {
+                    unreachable!()
+                };
+                assert!(triomphe::Arc::ptr_eq(
+                    *chain_record.get_or_insert(&member.chain),
+                    &member.chain
+                ));
                 (step.chain_member().unwrap(), &mut chain[..])
             } else {
                 assert!(step.model().same_revision(partition.model()));
@@ -1297,7 +1318,7 @@ mod tests {
                 let ArenaSurfaceCurveFaceSplit::LoopMember(member) = step.data else {
                     unreachable!()
                 };
-                assert!(Arc::ptr_eq(
+                assert!(triomphe::Arc::ptr_eq(
                     *loop_record.get_or_insert(&member.face),
                     &member.face
                 ));

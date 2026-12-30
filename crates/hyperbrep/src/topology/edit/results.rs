@@ -1,4 +1,10 @@
 //! Retained topology changes from splitting and partitioning.
+//!
+//! Read identifiers against the revision that produced the edit. A
+//! later cut can retain the same identifier for only part of an edge.
+//! Each member of an atomic path shares the topology record and keeps
+//! its own source position. Failure to allocate that record stops the
+//! partition before any member can escape.
 
 use crate::topology::*;
 
@@ -81,7 +87,7 @@ pub struct ArenaBoundaryBridgeCurveSplit {
     /// Index of this trace's bridge in [`ArenaBoundaryBridgeFaceSplit::edges`].
     pub bridge_index: usize,
     /// Shared bridge-cycle topology result.
-    pub face: Arc<ArenaBoundaryBridgeFaceSplit>,
+    pub face: triomphe::Arc<ArenaBoundaryBridgeFaceSplit>,
 }
 
 /// Stable result of one exact retained surface-curve split.
@@ -120,7 +126,7 @@ pub struct ArenaChainMemberCurveSplit {
     /// Position of this piece in the oriented chain.
     pub chain_index: usize,
     /// The complete atomic chain edit, shared by every member.
-    pub chain: Arc<ArenaSurfaceCurveChainFaceSplit>,
+    pub chain: triomphe::Arc<ArenaSurfaceCurveChainFaceSplit>,
 }
 
 /// One piece of a closed chain of traces split as a single loop.
@@ -129,7 +135,7 @@ pub struct ArenaLoopMemberCurveSplit {
     /// Position of this piece in the oriented loop.
     pub loop_index: usize,
     /// The complete loop split shared by every piece.
-    pub face: Arc<ArenaSurfaceCurveLoopFaceSplit>,
+    pub face: triomphe::Arc<ArenaSurfaceCurveLoopFaceSplit>,
 }
 
 impl ArenaSurfaceCurveFaceSplit {
@@ -238,24 +244,29 @@ pub struct ArenaSurfaceCurveChainFaceSplit {
 pub struct ArenaFacePartition {
     /// Original face ID; this remains the first descendant.
     pub source_face: FaceId,
-    /// Final descendant faces in deterministic split order.
+    /// Final descendants. Ordinary and open chain cuts insert the new
+    /// face beside its source. Deferred loops append the enclosed face.
     pub faces: Vec<FaceId>,
-    /// Canonical interior edit records followed by boundary records in input order.
+    /// Interior records in execution order, followed by covered traces
+    /// in discovery order. The planar adapter can sort before discovery.
     pub traces: Vec<ArenaFaceTracePartition>,
 }
 
 /// Exact arrangement segments and topology edits for one source trace.
 #[derive(Clone, Debug)]
 pub struct ArenaFaceTracePartition {
-    /// Index in the caller's trace slice.
+    /// Index in the caller's trace slice before sorting or reversal.
     pub source_index: usize,
     /// Arranged spatial segments, or the original unsplit boundary trace.
+    /// A chain member retains its ordered curve even if the path builder
+    /// reverses that piece to connect it to its neighbor.
     pub segments: Vec<Curve3>,
     /// Identity-stitched splits for interior segments; empty for boundary traces.
     pub splits: Vec<ArenaSurfaceCurveFaceSplit>,
     /// Complete overlap proof when the trace already belongs to the source boundary.
     pub boundary: Option<ArenaBoundarySurfaceTrace>,
-    /// Input and output revision for each retained split step.
+    /// Input and output revision for each retained split step, aligned
+    /// with the split records. Covered traces carry their own source.
     pub(crate) snapshots: Vec<(ArenaModel, ArenaModel)>,
 }
 

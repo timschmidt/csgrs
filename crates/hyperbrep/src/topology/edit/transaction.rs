@@ -1,4 +1,9 @@
-//! Transactional model replacements and commit.
+//! Stage replacements by arena index. The target slot must exist. New
+//! references, geometry and incidence are checked together on validation,
+//! so callers can repair dependent records in the same transaction.
+//! Replacements invalidate cached geometry and reusable certificates.
+//! Wire and face changes can also require fresh chart ownership before
+//! transforming. The original immutable model survives a rejected commit.
 
 use crate::topology::*;
 
@@ -329,7 +334,8 @@ impl ArenaEdit {
         })
     }
 
-    /// Commits this transaction as a new immutable model.
+    /// Consume the staged revision and replay validation. Return the
+    /// immutable model on success or the validation report on failure.
     pub fn commit(self) -> Result<ArenaModel, EditError> {
         crate::context::strict(|| self.staged.revalidated().map_err(EditError::Validation))
     }

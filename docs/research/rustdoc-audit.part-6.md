@@ -11991,3 +11991,106 @@ Local evidence branch `rustdoc-pcurve-charts-20261230` at
 `9bcee5aee9477b10acd1f0409e9934659d3dec06` retains
 `docs/evidence/2026-12-30-pcurve-charts` (108 files, 597,946 bytes,
 digest `699b0db65ab19dd40ba10e5d907d67fcc14a990fc5d77f295ada398e54ab68f4`).
+
+## Shared face partition records (30 December 2026)
+
+Hyperbrep owns the per-face arrangement, the revisions on each side
+of an edit and the record shared by its members. The affected
+properties are P4–P6, P8–P10, P15, P17–P20, P24, P26–P27, P30 and
+P35–P37. The geometric domain is unchanged.
+
+On `b31fa723190cbd83c187604b1f2a58341b314b38`, after successful
+geometric edits, refusing the next allocation at each shared owner
+aborted three separate test processes. The open chain requested 152
+bytes, the closed loop 80 and the bridge cycle 104. Two strengthened
+regressions also failed to find checked reservations. The same three
+injections now return numeric exhaustion, preserve the serialized
+source and permit another edit in the same process.
+
+### Source and revision ownership
+
+A complete boundary proof keeps the original curve and the revision
+owning its directed uses. A surface partition orders the remaining
+traces, matches exact endpoints and splits later cuts at earlier
+intersections. The planar adapter can reorder segments before boundary
+discovery. Use the retained source index to recover caller positions.
+For a graph this index addresses a prepared per-face list. The graph
+can extend or combine supports before assigning those positions.
+
+Each grouped edit now uses checked shared storage. The public cap
+regression refuses the crosscut record, the enclosed triangle record
+after the crosscut and the final revision table. Retry verifies both
+shared records, individual edges, opposite uses, the covered side and
+the intermediate revision. The three-bridge sheet also checks both
+incidence maps, the boundary index, the two directed walks and the
+shared record. Compaction retires one crossed hole. The untouched
+Bézier cap survives replay and another cut in its owning descendant.
+
+The planner borrows existing wire paths until both descendants are
+ready. It checks growth as it collects incidences, chart data and
+paths. Each bridge's directed use doubles as a visit marker. The slot
+must be filled on both walks before the pair can enter the result.
+Model copying, arena growth, cache rebuilding, replacement lists and
+nested geometric operations remain separate allocation paths.
+
+### Review boundary
+
+Read 7,750 lines in twelve files covering graph partitioning, planar
+fallback, path search, retained attachments, orientation and winding,
+revision-bound edits and their regression fixtures. The parent
+geometry and Boolean modules received focused pointer assertion
+review only. The transaction API checks reference ownership before
+staging. Its four list conversions still collect IDs infallibly.
+
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/edit/partition.rs` `e1fe22f01c280a35894b1aeb9b92dfbfa996e6f390609864b40b4c82a7900bc1`
+- Whole-file SHA-256 `crates/hyperbrep/src/boolean_kernel/partition.rs` `8acb17d008d6f3efa39513a7a609e074657e7b7545f418ee12ea1d189c38bf23`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/edit/boundary/tests.rs` `6c5bb8052821bcd1e09127c7d0429b67dcc20a5430285c9ea4436600d17884c4`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/edit/results.rs` `f11d4696885f4306cf70b2049437ff14ccde53fb4b27e388cccff86bb8308a58`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/edit/mod.rs` `ef37a291bddca02df12001f5beeb26b27b800ef177a025b0d92c018bde6f2541`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/edit/partition/planar.rs` `b4895cfc2ae6edf38fc867506d6fb327450f2b3b46b9bbbe7b8bc3efaecd6cef`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/edit/partition/chains.rs` `2cbba98fb12c34505d998fa7905c216d7982ef1511847c7b8295922943b13334`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/edit/transaction.rs` `1fa2c64e6a7fa5328e0f340a7070b631c20a3927d336ffe6b9f828a2d98b6e2d`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/edit/attachment.rs` `0d73dc508db5aa2f0bca19af98143e06848ebfdaa0ba7da0e80b17ba1bfec611`
+- Whole-file SHA-256 `crates/hyperbrep/src/ownership/changes.rs` `774148d44b27fbd90dd385242e06eed840a6f74d92a7a21899f2a4351f4ac22d`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/edit/surface_loop.rs` `31697ec9a722d30e31cdf8305d1e51b19ae5f5fb821e8d0ac256e5505b306fcd`
+- Whole-file SHA-256 `crates/hyperbrep/src/ownership/edits.rs` `4e792ab483aa0eb0ae88fcb503ada3433f13800518fbdc4de6e43bb87120ff0c`
+
+### Checks and limits
+
+Matched 16 parent and candidate records, two runs per outer policy
+for each of the three edits and a cylinder–cuboid graph with both
+partitions. Edit predicates stay strict. Serialized models, grouped
+edit details, dispatch and solver work matched. Each graph run used
+96 refinements. Each direct edit used zero. No promotions occurred.
+Allocation requests fell from 227,499 to 227,427 and requested bytes
+from 37,615,024 to 37,611,936 including reallocations at the new
+size. Each shared allocation saved eight bytes. The bridge fixture
+saved 18 requests and 756 bytes per run overall. The instrumented
+x86-64 Linux test executable grew by 48,416 bytes. No timing, peak
+memory or shipped size claim.
+
+Default and all-feature runs each passed 147 filtered library tests,
+nine doctests and 53 integration tests. Hyperbrep IO passed 23 unit
+and exchange tests. Nightly passed 147 library and 35 integration
+tests. WASI Preview 1 passed 39 tests under Node's experimental
+runner. Counts overlap. Formatting and all-target all-feature
+Hyperbrep Clippy passed. Full CI was waived.
+
+Public and private Hyperbrep Rustdoc passed with warnings denied at
+default and all features. Checked fields, derived methods, links
+and 30 rendered pages. Nightly expansion matched all 814 library
+and 35 selected integration registrations. Of 105,545 parsed
+declarations, 103,656 had literal docs, 1,886 used inner module
+docs and three included READMEs. All 1,303 block-local declarations
+and 115 integration review digests matched. Checked the capability
+increment and replayed the patch against all thirteen candidate files.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 20 serial issue IDs, 40 failing checks, four
+controls and the R7 split of three failures and five passes. No new
+CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-face-partitions-20261230` at
+`a2c2d541e6bdb5968b94506fc3b80ca21dfd0912` retains
+`docs/evidence/2026-12-30-face-partitions` (72 files, 305,532 bytes,
+digest `5282007913c62d34f52a94bb0b2307132479f9332d3c8f63b61b617e73040110`).

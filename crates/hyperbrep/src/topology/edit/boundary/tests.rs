@@ -1,4 +1,6 @@
-//! Exact coverage, orientation, bridge topology and spatial-image regressions.
+//! Exercise retained traces on trimmed sheets. Check exact coverage,
+//! spatial images, edit revisions, hole assignment and recovery after
+//! refused storage. Replay selected partitions before further cuts.
 
 use super::*;
 
@@ -1113,8 +1115,8 @@ fn check_replay_refusals<T, R>(
     }
 }
 
-/// Discard the staged subdivision even when compaction or recording
-/// the last bridge fails. A retry must share a single complete split.
+/// Discard the staged subdivision if either incidence map, either
+/// directed path, compaction, the shared edit or the last trace fails. A retry must share a single complete split.
 #[test]
 fn bridge_record_reservation_retry() {
     use crate::reservation::with_refused_reservation;
@@ -1130,6 +1132,16 @@ fn bridge_record_reservation_retry() {
         assert_eq!(model.to_json().unwrap(), original);
     };
     check(with_refused_reservation::<(WireId, WireId), _>(0, run).unwrap_err());
+    check(with_refused_reservation::<ArenaBoundaryBridgeFaceSplit, _>(0, run).unwrap_err());
+    check(with_refused_reservation::<(WireId, Vec<usize>), _>(0, run).unwrap_err());
+    check(with_refused_reservation::<(WireId, Vec<(usize, VertexId)>), _>(0, run).unwrap_err());
+    check(with_refused_reservation::<((WireId, usize), usize), _>(0, run).unwrap_err());
+    for skip in 0..2 {
+        check(
+            crate::reservation::with_refused_layout::<Option<EdgeUseId>, _>(Some(3), skip, run)
+                .unwrap_err(),
+        );
+    }
     check(with_refused_reservation::<WireId, _>(0, run).unwrap_err());
     // Each of six subdivisions reserves the complete owner table once.
     // The next reservation still belongs to wire compaction.
@@ -1160,7 +1172,10 @@ fn bridge_record_reservation_retry() {
             panic!("one bridge per material interval");
         };
         assert_eq!(piece.bridge_index, index);
-        assert!(Arc::ptr_eq(shared.get_or_insert(&piece.face), &piece.face));
+        assert!(triomphe::Arc::ptr_eq(
+            shared.get_or_insert(&piece.face),
+            &piece.face
+        ));
         assert_eq!(piece.face.edges.len(), 3);
         assert_eq!(
             piece.face.wire_remap[model.face(face).unwrap().inner()[1].index()],

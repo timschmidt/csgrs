@@ -1,4 +1,6 @@
-//! Topology editing and retained edit results.
+//! Stage subdivisions and replacements against immutable model revisions.
+//! Validate new boundaries before returning the edited arena. A multi-cut
+//! partition also retains the intermediate revisions that own its evidence.
 
 mod attachment;
 mod boundary;
@@ -11,7 +13,6 @@ mod surface_loop;
 mod transaction;
 
 /// Keep the source trace and descendant identities needed to inspect a cut after validation.
-///
 pub use results::*;
 
 impl super::ArenaModel {
