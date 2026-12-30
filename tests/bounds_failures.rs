@@ -164,37 +164,21 @@ fn undecided_bounds_retain_their_category_through_the_adapter() {
 /// Checks repeated empty curve bounds, certified empty Hilbert output, invalid-order
 /// validation before empty success and exact rectangle extrema.
 fn empty_curve_bounds_are_absent() {
-    let curve = hypercurve::CurveRegion2::empty();
-    assert!(
-        csgrs::curve::bounding_box(&curve, csgrs::GeometryContext::STRICT)
-            .and_then(csgrs::GeometryOutcome::require_certified)
-            .unwrap()
-            .is_none()
-    );
-    assert!(
-        csgrs::curve::bounding_box(&curve, csgrs::GeometryContext::STRICT)
-            .and_then(csgrs::GeometryOutcome::require_certified)
-            .unwrap()
-            .is_none()
-    );
-    let paths = csgrs::curve::hilbert_strings_with_context(
-        &curve,
-        2,
-        Real::zero(),
-        csgrs::GeometryContext::STRICT,
-    )
-    .unwrap();
-    assert!(paths.value.is_empty());
-    assert_eq!(paths.certainty, csgrs::GeometryCertainty::Certified);
-    assert!(
-        csgrs::curve::hilbert_strings_with_context(
-            &curve,
-            0,
-            Real::zero(),
-            csgrs::GeometryContext::STRICT
-        )
-        .is_err()
-    );
+    use csgrs::{GeometryContext, curve};
+    let empty = curve::empty();
+    for context in [
+        GeometryContext::STRICT,
+        GeometryContext::APPROXIMATE_512,
+        GeometryContext::STRICT,
+    ] {
+        let bounds = curve::bounding_box(&empty, context).unwrap();
+        assert!(bounds.require_certified().unwrap().is_none());
+        let paths = curve::hilbert_strings(&empty, 2, Real::zero(), context).unwrap();
+        assert!(paths.value.is_empty());
+        assert_eq!(paths.certainty, csgrs::GeometryCertainty::Certified);
+        let error = curve::hilbert_strings(&empty, 0, Real::zero(), context).unwrap_err();
+        assert_eq!(error.kind(), ValidationErrorKind::InvalidInput);
+    }
     let rectangle = csgrs::curve::rectangle(2, 3, csgrs::GeometryContext::STRICT)
         .and_then(csgrs::GeometryOutcome::require_certified)
         .expect("valid planar fixture");

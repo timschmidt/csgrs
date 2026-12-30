@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Keep clipping, text and planar field receipts (2026-12-30)
+
+In `csgrs::curve`, use `hilbert_paths`, `hilbert_strings`, `truetype_text`,
+`hershey_strings` and `metaballs` with a final `GeometryContext`. Drop
+the `_with_context` suffix on earlier policy-taking calls. Pass padding,
+text scale, stroke size and isovalue directly as `IntoReal` arguments.
+Each success now contains a `GeometryOutcome`.
+
+For certified geometry, pass `GeometryContext::STRICT` and call
+`require_certified()?` on the outcome. For an existing region outcome,
+use `and_then` as in the [clipping example](../readme.md#filled-regions-and-open-curves)
+to keep earlier qualifications even when no paths survive. Choose
+`hilbert_paths` for retained trim evidence or `hilbert_strings` for
+connected lines with scalar endpoints. In planar metaballs the policy
+applies to extraction. Hypersdf still validates and samples strictly.
+
 ## Carry native shape receipts into the next operation (2026-12-29)
 
 Choose a final `GeometryContext` for these functions in `csgrs::curve`.

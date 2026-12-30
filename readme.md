@@ -159,9 +159,9 @@ Invalid input, undecided predicates, scalar-domain errors and capacity failures
 remain distinct from successful empty results. Native topology failures retain
 their cause. These sampled polygons carry no analytic-fidelity bound.
 
-TrueType and Hershey text constructors also return typed failures; their
-context variants retain operation-local certainty. End-to-end provenance
-remains a separate open contract from these receipts.
+TrueType and Hershey text constructors return typed failures and retain
+the certainty of their own decisions. Carry earlier construction receipts
+through dependent operations with `GeometryOutcome::and_then`.
 
 Rendered filled constructors:
 
@@ -197,9 +197,9 @@ Rendered filled constructors:
 | <img src="docs/cycloidal_rack.png" width="144" alt="Filled cycloidal rack profile with visible edges and vertices"/> | `curve::cycloidal_rack(module: impl IntoReal, teeth: usize, clearance: impl IntoReal, segments_per_flank: usize, context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
 | <img src="docs/airfoil_naca4.png" width="144" alt="Filled NACA four-digit airfoil with visible edges and vertices"/> | `curve::airfoil_naca4(max_camber: impl IntoReal, camber_position: impl IntoReal, thickness: impl IntoReal, chord: impl IntoReal, samples: usize, context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
 | <img src="docs/bezier.png" width="144" alt="Filled exact Bezier boundary with visible edge and vertex"/> | `curve::bezier_region(control: &[[Real; 2]], context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
-| <img src="docs/metaballs_2d.png" width="144" alt="Filled planar metaball contours with visible edges and vertices"/> | `curve::metaballs(balls: &[(Point2, Real)], resolution: (usize, usize), iso_value: Real, padding: Real) -> Result<CurveRegion2, ValidationError>` |
+| <img src="docs/metaballs_2d.png" width="144" alt="Filled planar metaball contours with visible edges and vertices"/> | `curve::metaballs(balls: &[(Point2, Real)], resolution: (usize, usize), iso_value: impl IntoReal, padding: impl IntoReal, context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
 | <img src="docs/from_image.png" width="144" alt="Filled raster-traced region with visible edges and vertices"/> | `curve::from_image(image: &GrayImage, threshold: u8) -> Result<CurveRegion2, RasterTraceError>` |
-| <img src="docs/truetype.png" width="144" alt="Filled TrueType glyph regions with visible edges and vertices"/> | `curve::truetype_text(text: &str, font_data: &[u8], scale: Real) -> Result<CurveRegion2, ValidationError>` |
+| <img src="docs/truetype.png" width="144" alt="Filled TrueType glyph regions with visible edges and vertices"/> | `curve::truetype_text(text: &str, font_data: &[u8], scale: impl IntoReal, context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
 
 `curve::empty()` is intentionally image-free because it contains no visible
 geometry. `curve::polygon_points(points, context)` accepts a slice of native
@@ -238,8 +238,8 @@ Open constructors retain their native path/string topology:
 |---|---|
 | <img src="docs/bezier_path.png" width="144" alt="Exact open Bezier path with visible edge and authored vertices"/> | `curve::bezier_path(control: &[[Real; 2]], context: GeometryContext) -> Result<GeometryOutcome<CurvePath2>, ValidationError>` |
 | <img src="docs/bspline_path.png" width="144" alt="Exact open B-spline path with visible edge and authored vertices"/> | `curve::bspline_path(control: &[[Real; 2]], degree: usize, context: GeometryContext) -> Result<GeometryOutcome<CurvePath2>, ValidationError>` |
-| <img src="docs/hilbert_strings.png" width="144" alt="Open Hilbert curve strings with visible edges and vertices"/> | `curve::hilbert_strings(boundary: &CurveRegion2, order: usize, padding: Real) -> Result<Vec<CurveString2>, ValidationError>` |
-| <img src="docs/hershey_strings.png" width="144" alt="Open Hershey text curve strings with visible edges and vertices"/> | `curve::hershey_strings(text: &str, font: &hypercurve::hershey::Font<'_>, size: Real) -> Result<Vec<CurveString2>, ValidationError>` |
+| <img src="docs/hilbert_strings.png" width="144" alt="Open Hilbert curve strings with visible edges and vertices"/> | `curve::hilbert_strings(boundary: &CurveRegion2, order: usize, padding: impl IntoReal, context: GeometryContext) -> Result<GeometryOutcome<Vec<CurveString2>>, ValidationError>` |
+| <img src="docs/hershey_strings.png" width="144" alt="Open Hershey text curve strings with visible edges and vertices"/> | `curve::hershey_strings(text: &str, font: &hypercurve::hershey::Font<'_>, size: impl IntoReal, context: GeometryContext) -> Result<GeometryOutcome<Vec<CurveString2>>, ValidationError>` |
 
 `bezier_path`, `bspline_path`, and `bezier_region` retain the exact control net.
 Pass a `GeometryContext` and inspect the returned `GeometryOutcome` for
@@ -254,29 +254,38 @@ boundary can regularize to an empty region. Use `ValidationError::kind()`
 to distinguish invalid input, undecided closure and storage refusal.
 Native line and spline failures retain their causes.
 
-`curve::hilbert_paths(boundary, order, padding)` returns
-`Result<Vec<hypercurve::CurvePathRegionTrim2>, ValidationError>`. It intersects
-the exact finite Hilbert polyline with the closed filled region, retaining
-partial segments, holes, disconnected runs, boundary overlaps, source segment
-indices, parameter ranges, and boundary contacts. The retained curves can feed
-`CurvePath2::try_new` and further native operations without reconstructing
-selected endpoints. `hilbert_paths_with_context` also returns local certainty.
+Use `curve::hilbert_paths(boundary, order, padding, context)` for exact
+clipping against the closed filled set. Each connected run retains its
+source segment indices, parameter ranges, boundary overlaps and contact
+evidence. Retained fragments can feed `CurvePath2::try_new` directly.
+Use `curve::hilbert_strings` when only line strings are needed. It
+reports `Unsupported` if a selected endpoint lacks scalar coordinates.
 
-`hilbert_strings` returns `Result`.
-Its geometry-only view omits trim records and requires represented `Real`
-endpoints. Selected endpoints without that view return `Unsupported`;
-use `hilbert_paths` to retain them exactly. Clipping uses actual boundary
-contacts. Valid empty regions yield empty collections after parameter validation.
-Orders are 1–10; nonnegative padding insets the grid bounds and does not promise
-clearance from holes or other boundaries. The point-count cap is not a total
-work, memory, or cancellation budget. Neither API certifies inherited intent
-of an earlier approximate boundary construction.
+Orders range from 1 to 10. Nonnegative padding insets the bounding
+rectangle. It provides no clearance guarantee from holes or other
+boundaries. The grid point limit leaves trimming work and memory
+unbounded. Even empty regions require valid inputs. Carry the boundary
+receipt into the clipping result before extracting certified runs.
+
+```rust
+use csgrs::{GeometryContext, curve};
+
+fn main() -> Result<(), csgrs::errors::ValidationError> {
+    let policy = GeometryContext::STRICT;
+    let runs = curve::square(8, policy)?
+        .and_then(|region| curve::hilbert_paths(&region, 2, 1, policy))?
+        .require_certified()?;
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].fragments().len(), 15);
+    Ok(())
+}
+```
 
 The Hershey catalog is compiled into Hypercurve and exposed as
 `hypercurve::hershey::fonts`; no font files or runtime parser are required.
 
-Both text constructors return `Result`. Their `_with_context` variants return
-`GeometryOutcome` with local certainty. Invalid fonts, missing glyphs, failed
+Pass a final `GeometryContext` to both text constructors and inspect
+the returned `GeometryOutcome`. Invalid fonts, missing glyphs, failed
 outlines and undecided scales are errors, never successful empty or partial
 text. Valid empty text, whitespace and blank glyphs remain empty after input
 validation. Hershey sizes may be negative but must be provably nonzero;
@@ -492,11 +501,11 @@ coincident centers. There is no distance cutoff, singularity sentinel or
 one-cell exterior border. Diagnostic sign counts and extrema describe F, with
 negative meaning inside. This is not an analytic-surface fidelity guarantee.
 
-The 2D `curve::metaballs` returns `Result` and samples the same normalized
-native field.
-`curve::metaballs_with_context` also retains predicate certainty. It uses
-the core grid within the conservative bounds, without the 3D exterior
-border. Hypercurve owns exact marching-squares edge crossings and material/hole
+The 2D `curve::metaballs` samples the same normalized field on the
+core grid within the conservative bounds, without the 3D exterior
+border. Field validation, bounds and sampling remain strict. The final
+`GeometryContext` governs contour extraction and region admission. The
+returned `GeometryOutcome` retains the certainty of those decisions. Hypercurve owns exact marching-squares edge crossings and material/hole
 arrangement. Ambiguous cells retain the center-sample-sum sign rule (zero is
 inside). Chords define a deterministic polygonal proposal, not an exact bilinear
 level curve or certified approximation of the continuous field. Boundary samples
@@ -676,7 +685,8 @@ result or import report.
 | Native Real metaball meshing | `solid::metaballs_with_context` |
 | Native Real SDF meshing | `solid::sdf_with_context`, `sdf_expr_with_context` |
 | Curve construction | `curve::polygon`, `polygon_points`, `rectangle`, `square`, `circle`, `ellipse`, `regular_ngon`, `rounded_rectangle`, `bezier_path`, `bezier_region`, `bspline_path`, `involute_gear`, `cycloidal_gear`, `involute_rack`, `cycloidal_rack`, `airfoil_naca4` |
-| Curve transforms and queries | `curve::transformed`, `translated`, `rotated`, `scaled`, `bounding_box`, `classify_xy`, `hilbert_paths_with_context`, `hilbert_strings_with_context` |
+| Text and planar fields | `curve::truetype_text`, `hershey_strings`, `metaballs` |
+| Curve transforms and queries | `curve::transformed`, `translated`, `rotated`, `scaled`, `bounding_box`, `classify_xy`, `hilbert_paths`, `hilbert_strings` |
 | Mesh imports | `io::obj::from_obj_with_context`, `from_obj_attributed_with_context`, `io::dxf::from_dxf_with_context`, `io::vrml::from_vrml_with_context` |
 | Gerber conversion | `io::gerber::import_gerber_with_context`, `export_gerber_with_options_and_context` |
 

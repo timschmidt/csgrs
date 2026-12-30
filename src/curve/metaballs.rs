@@ -33,7 +33,7 @@ pub(crate) fn sample(
     let (nx, ny) = resolution;
     let count = MarchingSquaresGrid::checked_sample_count([nx, ny])?;
     let decisions = GeometryDecisions::new(context);
-    let mut sources = buffer(balls.len())?;
+    let mut sources = crate::solid::reserved(balls.len())?;
     sources.extend(balls.iter().map(|(center, radius)| {
         Metaball::new(
             Point3::new(center.x().clone(), center.y().clone(), Real::zero()),
@@ -47,7 +47,7 @@ pub(crate) fn sample(
     // Retain the original 2D core grid, without the 3D sampler's extra border.
     let x = axis(&bounds.mins.x, &bounds.maxs.x, nx)?;
     let y = axis(&bounds.mins.y, &bounds.maxs.y, ny)?;
-    let mut values = buffer(count)?;
+    let mut values = crate::solid::reserved(count)?;
     for (iy, y) in y.iter().enumerate() {
         for (ix, x) in x.iter().enumerate() {
             values.push(
@@ -70,24 +70,6 @@ pub(crate) fn sample(
     Ok(decisions.finish(region))
 }
 
-/// Reserves an empty buffer after checking its requested addressable byte count.
-///
-/// Multiplication overflow or more than `isize::MAX` bytes is `CapacityOverflow`;
-/// reservation failure is `AllocationFailed` with the element count. Length
-/// remains zero, and allocator rounding or subsequent scalar allocations are
-/// not bounded by this local capacity check.
-fn buffer<T>(count: usize) -> Result<Vec<T>, ValidationError> {
-    count
-        .checked_mul(size_of::<T>())
-        .filter(|&bytes| bytes <= isize::MAX as usize)
-        .ok_or(ValidationError::CapacityOverflow)?;
-    let mut result = Vec::new();
-    result
-        .try_reserve_exact(count)
-        .map_err(|_| ValidationError::AllocationFailed { elements: count })?;
-    Ok(result)
-}
-
 /// Equally spaced exact coordinates including `min` and `max`.
 ///
 /// The grid validator must already establish `count >= 2`; this helper does
@@ -100,7 +82,7 @@ fn axis(min: &Real, max: &Real, count: usize) -> Result<Vec<Real>, ValidationErr
         / Real::from(
             u64::try_from(count - 1).map_err(|_| ValidationError::CapacityOverflow)?,
         ))?;
-    let mut values = buffer(count)?;
+    let mut values = crate::solid::reserved(count)?;
     for i in 0..count {
         values.push(
             min + &step

@@ -230,11 +230,12 @@ fn label_edges(
     let two = Real::from(2);
     let mid =
         Point2::new(((&start.x + &end.x) / &two)?, ((&start.y + &end.y) / &two)?) + offset;
-    let strings = crate::curve::hershey_strings(
+    let strings = decisions.consume_geometry(crate::curve::hershey_strings(
         &text,
         &crate::curve::hershey::fonts::FUTURAL,
         Real::one(),
-    )?;
+        GeometryContext::new(decisions.predicate_policy()),
+    )?);
     let segments = strings.iter().flat_map(|string| string.segments());
     let samples = segments
         .clone()

@@ -765,8 +765,15 @@ fn main() {
             (Point2::new(Real::from(2), Real::zero()), Real::from(2)),
         ];
         curve_measurement(
-            &curve::metaballs(&balls, (48, 48), Real::one(), Real::one())
-                .expect("valid planar metaball fixture"),
+            &curve::metaballs(
+                &balls,
+                (48, 48),
+                Real::one(),
+                Real::one(),
+                GeometryContext::STRICT,
+            )
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("valid planar metaball fixture"),
             48 * 48,
         )
     });
@@ -796,15 +803,22 @@ fn main() {
                 "csgrs benchmark",
                 include_bytes!("../../asar.ttf"),
                 Real::from(24),
+                GeometryContext::STRICT,
             )
+            .and_then(csgrs::GeometryOutcome::require_certified)
             .expect("valid TrueType outlines"),
             15,
         )
     });
     config.run("feature", "text", "hershey_strokes", 8, || {
-        let strings =
-            curve::hershey_strings("CSGRS", &curve::hershey::fonts::FUTURAL, Real::from(2))
-                .expect("valid Hershey strokes");
+        let strings = curve::hershey_strings(
+            "CSGRS",
+            &curve::hershey::fonts::FUTURAL,
+            Real::from(2),
+            GeometryContext::STRICT,
+        )
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .expect("valid Hershey strokes");
         Measurement::new(4, strings.len() as u64, strings.len() as u64)
     });
     config.run("feature", "adapter", "bevy_mesh", 4, || {

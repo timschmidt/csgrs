@@ -273,7 +273,8 @@ fn render_readme_curves() {
     let curve_balls = [(Point2::new(r(0.0), r(0.0)), r(1.0))];
     render_curve(
         "metaballs_2d",
-        &curve::metaballs(&curve_balls, (24, 24), 1.0, 0.0)
+        &curve::metaballs(&curve_balls, (24, 24), 1.0, 0.0, GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
             .expect("valid planar metaball fixture"),
     );
     render_curve("from_image", &readme_raster_shape());
@@ -319,7 +320,9 @@ fn render_readme_curves() {
                 .expect("valid planar fixture"),
             4,
             0.12,
+            GeometryContext::STRICT,
         )
+        .and_then(csgrs::GeometryOutcome::require_certified)
         .expect("exact Hilbert strings in a square"),
     );
 }
@@ -329,14 +332,26 @@ fn render_readme_curves() {
 fn render_readme_text() {
     render_curve(
         "truetype",
-        &curve::truetype_text("CSG", include_bytes!("../asar.ttf"), 72.0)
-            .expect("valid TrueType outlines"),
+        &curve::truetype_text(
+            "CSG",
+            include_bytes!("../asar.ttf"),
+            72.0,
+            GeometryContext::STRICT,
+        )
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .expect("valid TrueType outlines"),
     );
     render_open_curves(
         "hershey_strings",
         &[],
-        &curve::hershey_strings("CSG", &hypercurve::hershey::fonts::ROWMANS, 1.0)
-            .expect("valid Hershey strokes"),
+        &curve::hershey_strings(
+            "CSG",
+            &hypercurve::hershey::fonts::ROWMANS,
+            1.0,
+            GeometryContext::STRICT,
+        )
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .expect("valid Hershey strokes"),
     );
 }
 

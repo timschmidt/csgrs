@@ -4454,3 +4454,54 @@ fn scalar_profile_vertex_tables_retry_after_each_refusal() {
         }
     }
 }
+
+/// The source list, X and Y coordinates and X-fastest sample table are
+/// separate reservations. Refuse each in turn before repeating the same
+/// construction and checking the sign-equivalent field's central material.
+#[cfg(all(feature = "curve", feature = "metaballs"))]
+#[test]
+fn planar_metaball_tables_recover_after_each_refusal() {
+    use csgrs::{GeometryContext, Real, curve};
+    use std::alloc::Layout;
+
+    let balls = [(hypercurve::Point2::from_values(0, 0), Real::one())];
+    let (nx, ny) = (5, 7);
+    for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+        let sample = || curve::metaballs(&balls, (nx, ny), 1, 1, context);
+        for (elements, layout) in [
+            (1, Layout::array::<hypersdf::Metaball>(1)),
+            (nx, Layout::array::<Real>(nx)),
+            (ny, Layout::array::<Real>(ny)),
+            (nx * ny, Layout::array::<Real>(nx * ny)),
+        ] {
+            let error = refuse(Some(layout.unwrap()), 0, sample).unwrap_err();
+            assert_eq!(error, ValidationError::AllocationFailed { elements });
+            assert_eq!(error.kind(), ValidationErrorKind::ResourceUnavailable);
+            let location = sample()
+                .unwrap()
+                .and_then(|region| curve::classify_xy(&region, 0, 0, GeometryContext::STRICT))
+                .unwrap()
+                .require_certified()
+                .unwrap();
+            assert_eq!(location, curve::RegionPointLocation::Inside);
+        }
+    }
+}
+
+/// An order-two grid supplies fifteen source lines. Refusing the table
+/// must yield a typed error before trimming, with no partial runs.
+#[cfg(feature = "curve")]
+#[test]
+fn hilbert_source_table_can_be_retried() {
+    use csgrs::{GeometryContext, curve};
+    let policy = GeometryContext::STRICT;
+    let region = curve::square(8, policy).unwrap().require_certified().unwrap();
+    let paths = || curve::hilbert_paths(&region, 2, 0, policy);
+    let lines = std::alloc::Layout::array::<hypercurve::Curve2>(15).unwrap();
+    let error = refuse(Some(lines), 0, paths).unwrap_err();
+    assert_eq!(error.kind(), ValidationErrorKind::ResourceUnavailable);
+    assert_eq!(error, ValidationError::AllocationFailed { elements: 15 });
+    let runs = paths().unwrap().require_certified().unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].fragments().len(), 15);
+}

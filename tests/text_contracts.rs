@@ -77,7 +77,10 @@ mod truetype {
     fn blank_text_is_distinct_from_font_glyph_and_scale_failures() {
         let font = text_font::font(false);
         for text in ["", " \n\t\r", "B"] {
-            let region = curve::truetype_text(text, &font, unit_size()).unwrap();
+            let region =
+                curve::truetype_text(text, &font, unit_size(), GeometryContext::STRICT)
+                    .and_then(csgrs::GeometryOutcome::require_certified)
+                    .unwrap();
             assert!(region.is_empty());
             let moved =
                 curve::translated(&region, Real::pi(), r(2), csgrs::GeometryContext::STRICT)
@@ -91,28 +94,30 @@ mod truetype {
             );
         }
         for text in ["", "R"] {
-            let error = curve::truetype_text(text, b"not a font", r(1)).unwrap_err();
+            let error =
+                curve::truetype_text(text, b"not a font", r(1), GeometryContext::STRICT)
+                    .unwrap_err();
             assert!(matches!(error, ValidationError::FontFace(_)));
             assert!(std::error::Error::source(&error).is_some());
             for size in [r(0), r(-1)] {
                 assert!(matches!(
-                    curve::truetype_text(text, &font, size),
+                    curve::truetype_text(text, &font, size, GeometryContext::STRICT),
                     Err(ValidationError::NonPositiveParameter { .. })
                 ));
             }
             assert_eq!(
-                curve::truetype_text(text, &font, unresolved_zero())
+                curve::truetype_text(text, &font, unresolved_zero(), GeometryContext::STRICT)
                     .unwrap_err()
                     .kind(),
                 ValidationErrorKind::Undecided
             );
         }
         assert!(matches!(
-            curve::truetype_text("R?R", &font, r(1)),
+            curve::truetype_text("R?R", &font, r(1), GeometryContext::STRICT),
             Err(ValidationError::MissingFontGlyph { character: '?' })
         ));
         assert!(matches!(
-            curve::truetype_text("RXR", &font, r(1)),
+            curve::truetype_text("RXR", &font, r(1), GeometryContext::STRICT),
             Err(ValidationError::InvalidFontOutline { glyph_id: 4 })
         ));
         for tag in [*b"cmap", *b"hmtx", *b"glyf"] {
@@ -122,14 +127,16 @@ mod truetype {
             // lazy table object parses; required layout tables fail up front.
             let text = if tag == *b"glyf" { "R" } else { "" };
             assert_eq!(
-                curve::truetype_text(text, &broken, r(1)).unwrap_err().kind(),
+                curve::truetype_text(text, &broken, r(1), GeometryContext::STRICT)
+                    .unwrap_err()
+                    .kind(),
                 ValidationErrorKind::InvalidInput
             );
         }
         let mut broken = font.clone();
         text_font::truncate_table(&mut broken, *b"loca", 4);
         assert!(matches!(
-            curve::truetype_text("B", &broken, r(1)),
+            curve::truetype_text("B", &broken, r(1), GeometryContext::STRICT),
             Err(ValidationError::InvalidFontOutline { .. })
         ));
     }
@@ -141,15 +148,13 @@ mod truetype {
     fn independent_square_and_quadratic_semantics_survive_composition() {
         let font = text_font::font(false);
         for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
-            let square =
-                curve::truetype_text_with_context("R", &font, unit_size(), context).unwrap();
+            let square = curve::truetype_text("R", &font, unit_size(), context).unwrap();
             assert_eq!(square.certainty, GeometryCertainty::Certified);
             exact(&area(&square.value), &r(10_000));
             assert_location(&square.value, 50, 50, curve::RegionPointLocation::Inside);
             assert_location(&square.value, 101, 50, curve::RegionPointLocation::Outside);
             assert_location(&square.value, 0, 50, curve::RegionPointLocation::Boundary);
-            let arch =
-                curve::truetype_text_with_context("Q", &font, unit_size(), context).unwrap();
+            let arch = curve::truetype_text("Q", &font, unit_size(), context).unwrap();
             assert_eq!(arch.certainty, GeometryCertainty::Certified);
             // x(t)=100t, y(t)=200t(1-t), integral y dx = 10,000/3.
             exact(&area(&arch.value), &q(10_000, 3));
@@ -212,7 +217,10 @@ mod truetype {
         ];
         let mut areas = Vec::new();
         for size in scales {
-            let region = curve::truetype_text("R", &font, size.clone()).unwrap();
+            let region =
+                curve::truetype_text("R", &font, size.clone(), GeometryContext::STRICT)
+                    .and_then(csgrs::GeometryOutcome::require_certified)
+                    .unwrap();
             let unit = size * q(127, 360_000);
             let actual = area(&region);
             exact(&actual, &(r(10_000) * &unit * &unit));
@@ -230,10 +238,14 @@ mod truetype {
     #[test]
     fn layout_advances_controls_and_class_coverage_have_independent_witnesses() {
         let font = text_font::font(true);
-        let region = curve::truetype_text("RR", &font, unit_size()).unwrap();
+        let region = curve::truetype_text("RR", &font, unit_size(), GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .unwrap();
         assert_location(&region, 850, 50, curve::RegionPointLocation::Inside); // covered R uses -200 pair adjustment
         assert_location(&region, 1050, 50, curve::RegionPointLocation::Outside);
-        let region = curve::truetype_text("QQ", &font, unit_size()).unwrap();
+        let region = curve::truetype_text("QQ", &font, unit_size(), GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .unwrap();
         assert_location(&region, 1050, 10, curve::RegionPointLocation::Inside); // Q is not in the coverage table
         assert_location(&region, 850, 10, curve::RegionPointLocation::Outside);
         for (text, x, y) in [
@@ -243,7 +255,10 @@ mod truetype {
             ("R\nR", 50, -950),
             ("R\rR", 50, 50),
         ] {
-            let region = curve::truetype_text(text, &font, unit_size()).unwrap();
+            let region =
+                curve::truetype_text(text, &font, unit_size(), GeometryContext::STRICT)
+                    .and_then(csgrs::GeometryOutcome::require_certified)
+                    .unwrap();
             assert_location(&region, x, y, curve::RegionPointLocation::Inside);
         }
     }
@@ -256,7 +271,7 @@ mod truetype {
     fn original_readme_and_benchmark_workloads_complete_under_both_policies() {
         for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
             for (text, size, boundary_loops) in [("CSG", 72, 3), ("csgrs benchmark", 24, 19)] {
-                let result = curve::truetype_text_with_context(
+                let result = curve::truetype_text(
                     text,
                     include_bytes!("../asar.ttf"),
                     r(size),
@@ -340,26 +355,32 @@ mod hershey {
             ("A", &degenerate, ValidationErrorKind::InvalidInput),
             ("AB", &valid, ValidationErrorKind::Unsupported),
         ] {
-            let error = curve::hershey_strings(text, font, r(1)).unwrap_err();
+            let error =
+                curve::hershey_strings(text, font, r(1), GeometryContext::STRICT).unwrap_err();
             assert_eq!(error.kind(), expected);
             assert!(matches!(error, ValidationError::HersheyText(_)));
             assert!(std::error::Error::source(&error).is_some());
         }
         assert!(matches!(
-            curve::hershey_strings("AB", &valid, r(1)),
+            curve::hershey_strings("AB", &valid, r(1), GeometryContext::STRICT),
             Err(ValidationError::HersheyText(TextError::Font(
                 HersheyError::NoSuchGlyph('B')
             )))
         ));
         for text in ["", "A"] {
             assert!(matches!(
-                curve::hershey_strings(text, &valid, r(0)),
+                curve::hershey_strings(text, &valid, r(0), GeometryContext::STRICT),
                 Err(ValidationError::HersheyText(TextError::ZeroSize))
             ));
             assert_eq!(
-                curve::hershey_strings(text, &valid, unresolved_zero())
-                    .unwrap_err()
-                    .kind(),
+                curve::hershey_strings(
+                    text,
+                    &valid,
+                    unresolved_zero(),
+                    GeometryContext::STRICT
+                )
+                .unwrap_err()
+                .kind(),
                 ValidationErrorKind::Undecided
             );
         }
@@ -373,8 +394,7 @@ mod hershey {
         for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
             for size in [r(1), r(-1), Real::pi()] {
                 let outcome =
-                    curve::hershey_strings_with_context("AA", &font, size.clone(), context)
-                        .unwrap();
+                    curve::hershey_strings("AA", &font, size.clone(), context).unwrap();
                 assert_eq!(outcome.certainty, GeometryCertainty::Certified);
                 assert_eq!(outcome.value.len(), 4);
                 for (stroke, (x0, y0, x1, y1)) in outcome.value.iter().zip([
@@ -395,8 +415,7 @@ mod hershey {
                 }
             }
             for text in ["", " \n\t"] {
-                let empty =
-                    curve::hershey_strings_with_context(text, &font, r(1), context).unwrap();
+                let empty = curve::hershey_strings(text, &font, r(1), context).unwrap();
                 assert!(empty.value.is_empty());
                 assert_eq!(empty.certainty, GeometryCertainty::Certified);
             }
@@ -404,8 +423,7 @@ mod hershey {
                 ("CSG", &fonts::ROWMANS, 1, 4, 55),
                 ("CSGRS", &fonts::FUTURAL, 2, 8, 85),
             ] {
-                let result =
-                    curve::hershey_strings_with_context(text, font, r(size), context).unwrap();
+                let result = curve::hershey_strings(text, font, r(size), context).unwrap();
                 assert_eq!(result.certainty, GeometryCertainty::Certified);
                 assert_eq!(result.value.len(), count);
                 assert_eq!(
@@ -414,5 +432,22 @@ mod hershey {
                 );
             }
         }
+    }
+}
+
+/// Nonfinite scalar imports fail before font validation or empty-text shortcuts.
+#[test]
+fn invalid_text_scale_precedes_font_parsing() {
+    for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+        #[cfg(feature = "truetype-text")]
+        assert!(matches!(
+            curve::truetype_text("", b"not a font", f64::INFINITY, context),
+            Err(ValidationError::InvalidNumber(_))
+        ));
+        #[cfg(feature = "hershey-text")]
+        assert!(matches!(
+            curve::hershey_strings("", &curve::hershey::fonts::FUTURAL, f32::NAN, context),
+            Err(ValidationError::InvalidNumber(_))
+        ));
     }
 }

@@ -3486,7 +3486,7 @@ fn graphic_profile(
             let point_height = (height.clone() * Real::from(360) / Real::from(127))
                 .map_err(|_| GeometryMaterializationError::Arithmetic)?;
             let profile = decisions
-                .consume_geometry(curve::truetype_text_with_context(
+                .consume_geometry(curve::truetype_text(
                     text,
                     &policy.font_data,
                     point_height,

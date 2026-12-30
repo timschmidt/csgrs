@@ -6,10 +6,10 @@
 mod uncertainty;
 
 use csgrs::{
-    Real, curve,
+    GeometryContext, Real, curve,
     errors::{ValidationError, ValidationErrorKind},
 };
-use hypercurve::{CurveRegion2, Point2};
+use hypercurve::Point2;
 
 /// Extracts a modeling failure category without treating successful geometry as an error.
 trait FailureKind {
@@ -20,17 +20,6 @@ impl<T> FailureKind for Result<T, ValidationError> {
     /// Borrows the result and maps only its error through the public category classifier.
     fn failure_kind(&self) -> Option<ValidationErrorKind> {
         self.as_ref().err().map(ValidationError::kind)
-    }
-}
-/// Success adapter used by the fixed sampled-region witnesses.
-trait IntoRegion {
-    /// Obtains the completed region or panics on a construction failure.
-    fn into_region(self) -> CurveRegion2;
-}
-impl IntoRegion for Result<CurveRegion2, ValidationError> {
-    /// Requires successful sampling without changing or further validating its region.
-    fn into_region(self) -> CurveRegion2 {
-        self.expect("valid sampled field")
     }
 }
 /// Constructs an exact integer planar point.
@@ -52,7 +41,8 @@ fn unknown_zero() -> Real {
 /// Requires zero radius to be invalid rather than successful empty geometry.
 fn zero_radius_is_invalid_instead_of_empty() {
     assert_eq!(
-        curve::metaballs(&one_ball(0.into()), (3, 3), 1, 0).failure_kind(),
+        curve::metaballs(&one_ball(0.into()), (3, 3), 1, 0, GeometryContext::STRICT)
+            .failure_kind(),
         Some(ValidationErrorKind::InvalidInput)
     );
 }
@@ -60,7 +50,14 @@ fn zero_radius_is_invalid_instead_of_empty() {
 /// Requires an unresolved exact-zero radius to retain the undecided category.
 fn unresolved_radius_preserves_uncertainty() {
     assert_eq!(
-        curve::metaballs(&one_ball(unknown_zero()), (3, 3), 1, 0).failure_kind(),
+        curve::metaballs(
+            &one_ball(unknown_zero()),
+            (3, 3),
+            1,
+            0,
+            GeometryContext::STRICT
+        )
+        .failure_kind(),
         Some(ValidationErrorKind::Undecided)
     );
 }
@@ -68,7 +65,8 @@ fn unresolved_radius_preserves_uncertainty() {
 /// Requires negative padding on a nonempty source list to remain invalid.
 fn negative_padding_is_invalid() {
     assert_eq!(
-        curve::metaballs(&one_ball(1.into()), (3, 3), 1, -1).failure_kind(),
+        curve::metaballs(&one_ball(1.into()), (3, 3), 1, -1, GeometryContext::STRICT)
+            .failure_kind(),
         Some(ValidationErrorKind::InvalidInput)
     );
 }
@@ -76,7 +74,7 @@ fn negative_padding_is_invalid() {
 /// Requires positive-isovalue validation even when no sources could generate material.
 fn empty_input_cannot_hide_invalid_iso() {
     assert_eq!(
-        curve::metaballs(&[], (3, 3), 0, 0).failure_kind(),
+        curve::metaballs(&[], (3, 3), 0, 0, GeometryContext::STRICT).failure_kind(),
         Some(ValidationErrorKind::InvalidInput)
     );
 }
@@ -84,7 +82,7 @@ fn empty_input_cannot_hide_invalid_iso() {
 /// Requires padding validation before successful empty-source handling.
 fn empty_input_cannot_hide_invalid_padding() {
     assert_eq!(
-        curve::metaballs(&[], (3, 3), 1, -1).failure_kind(),
+        curve::metaballs(&[], (3, 3), 1, -1, GeometryContext::STRICT).failure_kind(),
         Some(ValidationErrorKind::InvalidInput)
     );
 }
@@ -92,7 +90,8 @@ fn empty_input_cannot_hide_invalid_padding() {
 /// Requires a one-sample X dimension to be invalid instead of clamped or treated as empty.
 fn too_small_grid_is_not_empty_geometry() {
     assert_eq!(
-        curve::metaballs(&one_ball(1.into()), (1, 3), 1, 0).failure_kind(),
+        curve::metaballs(&one_ball(1.into()), (1, 3), 1, 0, GeometryContext::STRICT)
+            .failure_kind(),
         Some(ValidationErrorKind::InvalidInput)
     );
 }
@@ -100,7 +99,14 @@ fn too_small_grid_is_not_empty_geometry() {
 /// Checks an unaddressable grid maps to resource exhaustion; this does not exercise allocator exhaustion.
 fn grid_overflow_is_resource_exhaustion() {
     assert_eq!(
-        curve::metaballs(&one_ball(1.into()), (usize::MAX, 2), 1, 0).failure_kind(),
+        curve::metaballs(
+            &one_ball(1.into()),
+            (usize::MAX, 2),
+            1,
+            0,
+            GeometryContext::STRICT
+        )
+        .failure_kind(),
         Some(ValidationErrorKind::ResourceExhausted)
     );
 }
@@ -110,7 +116,9 @@ fn grid_overflow_is_resource_exhaustion() {
 fn normalized_unit_source_has_exact_diamond_area() {
     // F=(iso-I)/(iso+I), a=101/100: each axis crossing is
     // (a^2+1)/(2a)=20201/20200. The four crossings bound a diamond of area 2b^2.
-    let region = curve::metaballs(&one_ball(1.into()), (3, 3), 1, 0).into_region();
+    let region = curve::metaballs(&one_ball(1.into()), (3, 3), 1, 0, GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .expect("valid sampled field");
     let b = (Real::from(20201) / Real::from(20200)).unwrap();
     assert_eq!(region.filled_area().unwrap(), Some(Real::from(2) * &b * &b));
     assert_eq!(
@@ -128,7 +136,9 @@ fn normalized_unit_source_has_exact_diamond_area() {
 }
 #[test]
 /// Preserves four ring sources and the 25-by-25 grid, checking an exterior center and five interior probes.
-/// These selected memberships do not independently count boundary loops or prove full hole topology.
+/// Check one exterior owning one hole. On this grid the nine central
+/// samples form the only enclosed exterior component. The 184 material
+/// samples are edge-connected and there are no ambiguous diagonal cells.
 fn a_ring_of_sources_preserves_its_hole() {
     let balls = [point(-2, 0), point(2, 0), point(0, -2), point(0, 2)]
         .map(|center| (center, Real::one()));
@@ -139,8 +149,18 @@ fn a_ring_of_sources_preserves_its_hole() {
         (25, 25),
         (Real::from(11) / Real::from(10)).unwrap(),
         0,
+        GeometryContext::STRICT,
     )
-    .into_region();
+    .and_then(csgrs::GeometryOutcome::require_certified)
+    .expect("valid sampled field");
+    // With pitch (2 + 101/100 * sqrt(40/11)) / 12 the signed grid
+    // has 76 crossings on the outside and 12 around the central 3 × 3 block.
+    let profiles = region.boundary_profiles().unwrap();
+    assert_eq!(profiles.len(), 1);
+    let ring = &profiles[0];
+    assert_eq!(ring.holes().len(), 1);
+    assert_eq!(ring.material().len(), 76);
+    assert_eq!(ring.holes()[0].len(), 12);
     assert!(!region.is_empty());
     assert_eq!(
         curve::classify_xy(&region, 0, 0, csgrs::GeometryContext::STRICT)
@@ -163,7 +183,7 @@ fn a_ring_of_sources_preserves_its_hole() {
 /// Checks certified local work, empty/Boolean continuation and height-two extrusion edge/volume invariants.
 /// Recovery changes the radius rather than increasing the failing attempt's budget.
 fn failed_construction_does_not_contaminate_later_policies_or_composition() {
-    use csgrs::{GeometryCertainty, GeometryContext};
+    use csgrs::GeometryCertainty;
     use hypercurve::BooleanOp;
     use std::error::Error;
     for context in [
@@ -171,14 +191,8 @@ fn failed_construction_does_not_contaminate_later_policies_or_composition() {
         GeometryContext::APPROXIMATE_512,
         GeometryContext::STRICT,
     ] {
-        let error = curve::metaballs_with_context(
-            &one_ball(unknown_zero()),
-            (3, 3),
-            1.into(),
-            0.into(),
-            context,
-        )
-        .unwrap_err();
+        let error =
+            curve::metaballs(&one_ball(unknown_zero()), (3, 3), 1, 0, context).unwrap_err();
         assert_eq!(error.kind(), ValidationErrorKind::Undecided);
         assert!(matches!(
             error
@@ -187,16 +201,11 @@ fn failed_construction_does_not_contaminate_later_policies_or_composition() {
                 .downcast_ref::<hypersdf::SdfEvaluationError>(),
             Some(hypersdf::SdfEvaluationError::Undecided { .. })
         ));
-        let result = curve::metaballs_with_context(
-            &one_ball(1.into()),
-            (3, 3),
-            1.into(),
-            0.into(),
-            context,
-        )
-        .unwrap();
+        let result = curve::metaballs(&one_ball(1.into()), (3, 3), 1, 0, context).unwrap();
         assert_eq!(result.certainty, GeometryCertainty::Certified);
-        let empty = curve::metaballs(&[], (3, 3), 1, 0).unwrap();
+        let empty = curve::metaballs(&[], (3, 3), 1, 0, GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .unwrap();
         let accumulated = empty.boolean_region(&result.value, BooleanOp::Union).unwrap();
         assert_eq!(
             accumulated.filled_area().unwrap(),
@@ -235,7 +244,10 @@ fn failed_construction_does_not_contaminate_later_policies_or_composition() {
 #[test]
 /// Retains the 12-by-12 unit-source regression and requires nonempty material containing its center.
 fn the_original_twelve_by_twelve_closed_fixture_remains_supported() {
-    let region = curve::metaballs(&one_ball(1.into()), (12, 12), 1, 0).unwrap();
+    let region =
+        curve::metaballs(&one_ball(1.into()), (12, 12), 1, 0, GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .unwrap();
     assert!(!region.is_empty());
     assert_eq!(
         curve::classify_xy(&region, 0, 0, csgrs::GeometryContext::STRICT)
@@ -243,4 +255,17 @@ fn the_original_twelve_by_twelve_closed_fixture_remains_supported() {
             .value,
         curve::RegionPointLocation::Inside
     );
+}
+
+/// Numeric conversion precedes grid validation and the empty field shortcut.
+#[test]
+fn nonfinite_field_parameters_keep_the_import_error() {
+    for policy in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+        for (iso, padding) in [(f64::NAN, 0.0), (1.0, f64::INFINITY)] {
+            assert!(matches!(
+                curve::metaballs(&[], (0, 0), iso, padding, policy),
+                Err(ValidationError::InvalidNumber(_))
+            ));
+        }
+    }
 }

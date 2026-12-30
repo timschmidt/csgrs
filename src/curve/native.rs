@@ -2200,40 +2200,25 @@ pub fn bspline_path(
     Ok(decisions.finish(path))
 }
 
-/// Returns the exact native line-string view of [`hilbert_paths`] under the strict policy.
+/// Convert the clipped runs from [`hilbert_paths`] to Cartesian line strings.
 ///
-/// Shares its order, padding, bounds and closed-set clipping semantics. This
-/// geometry-only convenience omits trim contact/parameter records. Use
-/// [`hilbert_paths`] when those records or selected algebraic endpoints are
-/// needed. A fragment without represented `Real` endpoints returns a typed
-/// unsupported error; it is never replaced by a display chord or omitted.
+/// Padding, order, traversal and closed-set clipping follow [`hilbert_paths`].
+/// Copy each native line or rebuild a range-wrapped line from its exact
+/// represented endpoints. A selected endpoint without scalar coordinates
+/// returns [`ValidationError::UnsupportedPrimitive`]. Native connectivity
+/// checks apply to each run. A failed conversion returns no partial list.
+///
+/// The receipt includes clipping and conversion decisions, even when the
+/// result is empty. Use [`hilbert_paths`] to keep source parameters, contact
+/// records and selected algebraic endpoints.
 pub fn hilbert_strings(
     boundary: &CurveRegion2,
     order: usize,
     padding: impl IntoReal,
-) -> Result<Vec<CurveString2>, ValidationError> {
-    let padding = padding.into_real()?;
-    hilbert_strings_with_context(boundary, order, padding, GeometryContext::STRICT)
-        .map(GeometryOutcome::into_value)
-}
-
-/// Constructs [`hilbert_strings`] with explicit policy and aggregate local certainty.
-///
-/// Consumes the retained-path receipt, copies native lines where available, and
-/// rebuilds a line from exact represented endpoints for range-wrapped fragments.
-/// Selected endpoints without scalar coordinates produce `UnsupportedPrimitive`.
-/// Fragment and run order are preserved; each output string is checked for native
-/// connectivity. Failure returns no partial collection. The receipt includes
-/// trimming and conversion but does not restore discarded trim/contact records.
-pub fn hilbert_strings_with_context(
-    boundary: &CurveRegion2,
-    order: usize,
-    padding: Real,
     context: GeometryContext,
 ) -> Result<GeometryOutcome<Vec<CurveString2>>, ValidationError> {
     let decisions = GeometryDecisions::new(context);
-    let paths = decisions
-        .consume_geometry(hilbert_paths_with_context(boundary, order, padding, context)?);
+    let paths = decisions.consume_geometry(hilbert_paths(boundary, order, padding, context)?);
     let mut strings = solid::reserved(paths.len())?;
     for path in paths {
         let mut segments = solid::reserved(path.fragments().len())?;
@@ -2261,54 +2246,32 @@ pub fn hilbert_strings_with_context(
     Ok(decisions.finish(strings))
 }
 
-/// Clips a finite Hilbert cell-center polyline to a region's closed filled set.
+/// Clip a Hilbert traversal of cell centers to a region's closed filled set.
 ///
-/// Native trim records retain maximal connected runs in traversal order,
-/// source segment indices and parameters, and boundary contact evidence.
-/// Positive-length boundary overlaps are included; isolated contacts add no
-/// piece. Holes and disconnected components use the native exact trim kernel.
-/// Undecided or unsupported operations return typed errors without partial output.
-/// The convenience function uses the strict policy.
+/// Convert padding exactly, require `order` in `1..=10`, then check padding
+/// is nonnegative. Even an empty region requires valid arguments. It returns
+/// no runs and keeps the padding decision in the receipt. Otherwise inset
+/// the native bounding rectangle on each side by the padding. Its remaining
+/// width and height must both be positive. Algebraic trims can make the
+/// bounds conservative. Padding does not shrink individual contours.
 ///
-/// `order` must be in `1..=10`, and `padding` must be nonnegative. Both are
-/// validated before empty-region handling. Padding insets the rectangle returned
-/// by native bounds, not every boundary of the region; retained algebraic trims
-/// may give an enclosing rectangle larger than the tight bounds. Valid empty
-/// regions return an empty collection. Nonempty padded bounds must have positive
-/// width and height.
+/// For `N = 2^order`, visit the centers of the `N × N` equal cells of this
+/// rectangle. At order one the sequence is lower left, upper left, upper
+/// right, lower right. Join successive centers by exact line segments and
+/// trim that path against all components and holes. Retain positive-length
+/// boundary overlaps and omit isolated contacts. The maximal connected
+/// runs preserve traversal, source segment indices, parameters and contacts.
 ///
-/// For `N = 2^order`, the grid has `N*N` cell centers and `N*N - 1` source lines.
-/// Each center is `(xmin + padding + width*(i+1/2)/N,
-/// ymin + padding + height*(j+1/2)/N)` in the usable rectangle. The traversal
-/// starts at its lower-left cell; at order one it visits lower-left, upper-left,
-/// upper-right, then lower-right. The order cap limits generated points to
-/// 1,048,576; it is not a total-work, coefficient-growth, heap-byte or
-/// cancellation budget for native trimming.
+/// The receipt covers bounds, construction and trimming. A failure returns
+/// no partial paths. The order cap limits the grid to 1,048,576 points.
+/// It does not bound native trimming work, scalar growth or retained bytes.
 pub fn hilbert_paths(
     boundary: &CurveRegion2,
     order: usize,
     padding: impl IntoReal,
-) -> Result<Vec<CurvePathRegionTrim2>, ValidationError> {
-    let padding = padding.into_real()?;
-    hilbert_paths_with_context(boundary, order, padding, GeometryContext::STRICT)
-        .map(GeometryOutcome::into_value)
-}
-
-/// Constructs [`hilbert_paths`] with policy-explicit bounds, grid construction and trimming.
-///
-/// Rejects invalid order before testing padding. An empty bound returns no paths
-/// after padding validation; otherwise width is checked before height and each
-/// must be selected positive. The grid is constructed once as an ordered exact
-/// line path, then passed to native inside-region trimming.
-///
-/// The receipt covers consumed bounds, construction and trim decisions; it
-/// does not certify the intent of an earlier approximate region construction.
-pub fn hilbert_paths_with_context(
-    boundary: &CurveRegion2,
-    order: usize,
-    padding: Real,
     context: GeometryContext,
 ) -> Result<GeometryOutcome<Vec<CurvePathRegionTrim2>>, ValidationError> {
+    let padding = padding.into_real()?;
     let decisions = GeometryDecisions::new(context);
     if order == 0
         || order > 10
@@ -3930,49 +3893,33 @@ pub fn extrude_twisted(
     Ok(decisions.finish_mesh(mesh))
 }
 
-/// Filled contours sampled from Hypersdf's normalized inverse-square field.
+/// Sample the normalized inverse-square field and fill its marching-squares contours.
 ///
-/// Positive radii/iso, nonnegative padding and dimensions of at least two are
-/// required, including for empty inputs. Errors remain typed. The exact chord
-/// proposal uses native marching squares and nesting-aware region admission;
-/// its numerical certainty does not certify fidelity to the continuous field.
-/// With influence `I = sum(radius² / distance²)`, samples use
-/// `(iso_value - I) / (iso_value + I)`, continuously extended to -1 at centers.
-/// Interpolating that normalized field differs from interpolating the singular
-/// influence itself. The result adopts the extracted chords as its native model.
-/// This convenience wrapper uses strict policy and returns the region alone;
-/// [`metaballs_with_context`] retains the extraction's separate certainty receipt.
+/// Import the isovalue and padding exactly, in that order. Each grid dimension
+/// must be at least two and the sample table must be addressable. Hypersdf
+/// strictly validates a positive isovalue, positive radii and nonnegative
+/// padding. An empty list still requires valid grid and scalar arguments.
+///
+/// For `I = sum(radius² / distance²)`, sample `(iso_value - I) / (iso_value + I)`
+/// with value `-1` at a source center. The grid includes the bounds with no
+/// extra border. Interpolating these normalized samples generally places
+/// the crossings differently from interpolating the singular influence.
+///
+/// The selected policy governs contour extraction and region admission.
+/// The receipt concerns the adopted chords and gives no error bound against
+/// the continuous field. Failed samples retain their cause and index
+/// `[x, y, 0]`. Checked table reservations do not bound total work or scalar
+/// storage.
 #[cfg(feature = "metaballs")]
 pub fn metaballs(
     balls: &[(Point2, Real)],
     resolution: (usize, usize),
     iso_value: impl IntoReal,
     padding: impl IntoReal,
-) -> Result<CurveRegion2, ValidationError> {
-    let iso_value = iso_value.into_real()?;
-    let padding = padding.into_real()?;
-    metaballs_with_context(balls, resolution, iso_value, padding, GeometryContext::STRICT)
-        .map(GeometryOutcome::into_value)
-}
-
-/// Planar metaball sampling with the selected extraction policy and certainty.
-/// Field construction and conservative bounds remain strict.
-///
-/// Uses the core `resolution` grid, including its bounds, with no extra border.
-/// Dimensions and checked sample count precede field/iso/radius validation;
-/// padding is validated before an empty field returns an empty region. Failed
-/// field samples retain their native cause and grid index `[x, y, 0]`. Checked
-/// buffers report capacity/allocation failures but do not bound total work or
-/// scalar-expression memory. The receipt concerns extraction decisions, not
-/// continuous-field fidelity; see [`metaballs`].
-#[cfg(feature = "metaballs")]
-pub fn metaballs_with_context(
-    balls: &[(Point2, Real)],
-    resolution: (usize, usize),
-    iso_value: Real,
-    padding: Real,
     context: GeometryContext,
 ) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
+    let iso_value = iso_value.into_real()?;
+    let padding = padding.into_real()?;
     super::metaballs::sample(balls, resolution, iso_value, padding, context)
 }
 
@@ -3996,44 +3943,29 @@ pub fn from_image(
         .map(super::image::RasterTraceReport::into_region)
 }
 
-/// Filled native line and Bézier glyph outlines at a strictly positive point size.
+/// Fill native line and Bézier outlines from face zero of a TrueType font.
 ///
-/// Uses exactly 127/360 millimeters per point and retains the requested `Real`
-/// scale. Coordinates emitted by ttf-parser are promoted exactly from f32;
-/// this does not certify fidelity to coordinates before parser rounding.
-/// Layout uses horizontal advances and pair adjustments, with newline, carriage
-/// return and tab controls; it is not a shaping or bidirectional-text engine.
-/// Invalid fonts, missing glyphs and failed outlines return typed errors.
-/// All retained outlines use native nonzero-winding fill. Face index zero is
-/// selected, and scale/font/layout-table validation runs even for empty text.
-/// A newline resets X and moves the baseline downward; a carriage return only
-/// resets X; a tab adds four default advances rather than snapping to tab stops.
-/// No partial text is returned after an outline failure. This wrapper selects
-/// strict policy and removes the separate operation receipt from the return type.
+/// Import `scale` exactly and require a positive size in points before font
+/// parsing. Each point measures exactly 127/360 mm. Even empty text requires
+/// a valid scale, face and layout tables. Unsupported controls, missing
+/// glyphs and failed outlines return typed errors without partial geometry.
+///
+/// Apply horizontal advances and pair adjustments. Newline resets X and
+/// moves the baseline down, carriage return resets X alone and tab adds
+/// four default advances. Layout provides no general shaping or bidirectional
+/// reordering. Combine the retained outlines by nonzero winding.
+///
+/// The receipt includes scale validation and native outline admission.
+/// Coordinates are exact promotions of the parser's `f32` outputs. Earlier
+/// rounding by the parser is outside that claim.
 #[cfg(feature = "truetype-text")]
 pub fn truetype_text(
     text: &str,
     font_data: &[u8],
     scale: impl IntoReal,
-) -> Result<CurveRegion2, ValidationError> {
-    let scale = scale.into_real()?;
-    truetype_text_with_context(text, font_data, scale, GeometryContext::STRICT)
-        .map(GeometryOutcome::into_value)
-}
-
-/// Policy-explicit text construction with an operation-local certainty receipt.
-///
-/// Uses [`truetype_text`]'s parser, scale, layout and fill contract. Scale
-/// positivity is decided before font parsing, then native outline admission
-/// runs inside the same curve decision scope. The receipt does not certify
-/// source-font fidelity lost before the parser emitted its coordinates.
-#[cfg(feature = "truetype-text")]
-pub fn truetype_text_with_context(
-    text: &str,
-    font_data: &[u8],
-    scale: Real,
     context: GeometryContext,
 ) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
+    let scale = scale.into_real()?;
     let decisions = GeometryDecisions::new(context);
     positive_with(&scale, "font scale", &decisions)?;
     let region =
@@ -4041,44 +3973,26 @@ pub fn truetype_text_with_context(
     Ok(decisions.finish(region))
 }
 
-/// Hershey stroke geometry as native open curve strings in Cartesian coordinates.
+/// Lay out open Hershey pen strokes on a single Cartesian line.
 ///
-/// Hershey's source records use screen-style coordinates with positive Y
-/// pointing down. The returned geometry reflects that axis so positive Y
-/// points up, consistently with the rest of the planar curve API.
-/// Size must be provably nonzero; negative sizes are supported. Missing glyphs,
-/// malformed records and failed strokes return typed errors without partial text.
-/// Each pen-down run with at least two points becomes an open string. Whitespace,
-/// including newlines, advances X by six times `size` in a single-line layout;
-/// glyph advances use four-fifths of the encoded bearing width times `size`.
-/// The entire font record set and size are validated even for empty text.
-/// This wrapper selects strict policy; [`hershey_strings_with_context`] retains
-/// the separate operation receipt. Neither entry point creates filled glyphs.
+/// Import `size` exactly. Validate the nonzero size and the font records
+/// even for empty text. Negative sizes are allowed. Whitespace, including
+/// newline, advances X by six times the size. Glyph advances are four fifths
+/// of the encoded bearing width times the size. Each pen-down run with at
+/// least two points produces a string. No fill is inferred.
+///
+/// Reflect source coordinates by `(x, y) -> (x, -y)` to make Y point up.
+/// The receipt includes construction and reflection. Missing glyphs,
+/// malformed records, failed strokes and checked reservation failures
+/// return errors without partial output. No total memory bound is implied.
 #[cfg(feature = "hershey-text")]
 pub fn hershey_strings(
     text: &str,
     font: &hypercurve::hershey::Font<'_>,
     size: impl IntoReal,
-) -> Result<Vec<CurveString2>, ValidationError> {
-    let size = size.into_real()?;
-    hershey_strings_with_context(text, font, size, GeometryContext::STRICT)
-        .map(GeometryOutcome::into_value)
-}
-
-/// Policy-explicit Hershey text with an operation-local certainty receipt.
-///
-/// Applies [`hershey_strings`]'s layout, then reflects every native string by
-/// the exact similarity `(x, y) -> (x, -y)`. Construction and reflection share
-/// the decision scope. A failed stroke, transform or checked output allocation
-/// returns an error instead of a partial vector; checked buffers are not a
-/// total-work or retained-memory bound.
-#[cfg(feature = "hershey-text")]
-pub fn hershey_strings_with_context(
-    text: &str,
-    font: &hypercurve::hershey::Font<'_>,
-    size: Real,
     context: GeometryContext,
 ) -> Result<GeometryOutcome<Vec<CurveString2>>, ValidationError> {
+    let size = size.into_real()?;
     let decisions = GeometryDecisions::new(context);
     let strings = decisions.exact_curve(|| hypercurve::hershey::strings(text, font, size))?;
     let source_to_cartesian = decisions.exact_curve(|| {
@@ -5664,7 +5578,9 @@ mod tests {
                 .expect("valid planar fixture"),
             3,
             Real::one(),
+            GeometryContext::STRICT,
         )
+        .and_then(GeometryOutcome::require_certified)
         .expect("the square has an exact Hilbert line string");
         let points = strings
             .iter()
@@ -5695,9 +5611,14 @@ mod tests {
     #[cfg(feature = "hershey-text")]
     #[test]
     fn hershey_catalog_is_native_hypercurve_code() {
-        let strings =
-            hershey_strings("CSG", &crate::curve::hershey::fonts::FUTURAL, Real::one())
-                .unwrap();
+        let strings = hershey_strings(
+            "CSG",
+            &crate::curve::hershey::fonts::FUTURAL,
+            Real::one(),
+            GeometryContext::STRICT,
+        )
+        .and_then(GeometryOutcome::require_certified)
+        .unwrap();
 
         assert!(!strings.is_empty());
         assert_eq!(crate::curve::hershey::fonts::ALL.len(), 32);
@@ -5709,7 +5630,9 @@ mod tests {
     #[test]
     fn hershey_strings_convert_source_coordinates_to_y_up() {
         let font = crate::curve::hershey::Font::new(&["MWRMNV RRMVV"], 'A');
-        let strings = hershey_strings("A", &font, Real::one()).unwrap();
+        let strings = hershey_strings("A", &font, Real::one(), GeometryContext::STRICT)
+            .and_then(GeometryOutcome::require_certified)
+            .unwrap();
 
         assert_eq!(strings.len(), 2);
         let left = &strings[0].segments()[0];

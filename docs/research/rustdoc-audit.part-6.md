@@ -6389,3 +6389,91 @@ CORE finding or upstream rerun.
 Local evidence branch `rustdoc-planar-shapes-20261229` at
 `769edf7c50ccf6627147caaea40ecb9a55c734c6` retains `docs/evidence/2026-12-29-planar-shapes`
 (145 files, 737,851 bytes, digest `dcf4e686e80c77ec28049e774c221360ed6d6473a2398ad055d84102a36c8b50`).
+
+## Hilbert clipping, text and planar metaballs (30 December 2026)
+
+**Parent witness and domain.** At `e7f70d7d9` the qualified
+empty square regression in `tests/hilbert_trimming.rs` could
+not compile. The short clipping names took no policy and
+returned bare vectors. P5–P6, P8–P9, P17–P20, P25–P26 and
+P30 apply to scalar import, selected trim evidence, glyph
+construction, sampled contours, inherited certainty and typed
+failures. The [migration guide](../MIGRATIONS.md#keep-clipping-text-and-planar-field-receipts-2026-12-30)
+covers all five source changes.
+
+**Review.** Reviewed the affected declarations, tests and
+callers in 15 Rust files. The archived patch identifies each
+passage. Other code retains its previous review scope.
+
+- In `src/curve/native.rs` and `src/curve/mod.rs`, each of
+  `hilbert_paths`, `hilbert_strings`, `truetype_text`,
+  `hershey_strings` and `metaballs` now takes a final
+  `GeometryContext` and returns a decision receipt with its
+  geometry. Checked scalar conversion order, bounds, retained
+  parameters and contacts, string endpoint requirements,
+  exact promotion of parser outputs, stroke reflection and
+  whitespace advances. Checked the strict dimension label
+  caller in `src/parts/dimension.rs` and selected text policy
+  in `crates/hypercircuit/src/materialize.rs`.
+- In `src/curve/metaballs.rs` reused the checked table
+  reservation from `src/solid.rs`. Reviewed normalized samples,
+  exact grid positions and indexed errors. Hypersdf validates
+  and samples strictly. The chosen policy covers extraction.
+  Certainty for the adopted chords gives no continuous field
+  error bound.
+- Checked certified extraction in `examples/perf_atlas.rs`,
+  `examples/readme_renders.rs`, `benchmarks/rust/feature_pipeline.rs`
+  and `benchmarks/rust/profile_primitives.rs`. Reviewed invalid
+  scalar precedence in `tests/text_contracts.rs`, grid validation
+  and policy retry in `tests/bounds_failures.rs` and both views
+  of qualified empty clipping. A strict child succeeds locally
+  but neither combined result permits certified extraction.
+- In `tests/storage_failures.rs`, refused the Hilbert line
+  reservation and each of four field tables separately and
+  required successful retries. The first draft expected capacity
+  exhaustion on allocation refusal. Corrected the assertion to
+  `ResourceUnavailable` after checking `src/errors.rs`.
+  In `tests/curve_metaball_failures.rs` pinned the 25 by 25 ring
+  to 76 outer fragments and 12 around one hole. Independent
+  rational enclosures decide all 625 signs with no ambiguous
+  diagonal. The nine central exterior nodes are separated from
+  the 432 exterior nodes touching the outer component by 184
+  interior nodes. Retained both original resolutions in
+  `tests/curve_metaball_workloads.rs`.
+
+**Checks.** In fresh threads, one case per constructor under
+each policy matched parent SVG bytes, local receipts and
+dispatch counts. Ran the README clipping example. Passed 277
+all-feature csgrs tests including doctests, 147 reduced-feature
+tests and 14 release metaball tests. Superseded two earlier
+debug runs after the ring assertions changed. Both final debug
+runs left that case to release. Reran the bounds and clipping
+targets in both profiles after their final edits. Passed 166
+Hypercircuit library tests, three materialization tests and
+the fabrication test for pad and artwork intent.
+
+- Passed formatting, all-feature all-target workspace checking
+  and focused Clippy with warnings denied. Cargo reports two
+  unused dependencies for documentation macros under ordinary
+  compilation. Checked default and all-feature public and
+  private HTML and JSON for both libraries. Counts across views
+  include 6,283 linked pages, 7,397 fields, 10,261 derived
+  methods and 296 associated types. Checked 15 development
+  roots and matched all 483 documented registrations across
+  12 executables.
+- Reconciled 103,094 literal declarations, 1,828 inner docs
+  and three README inclusions. Checked all 1,285 block locals,
+  115 integration digests and 14 interval inventory tests.
+  Refreshed the local candidates and preserved historical
+  decisions and both unavailable Alumina sibling inventories.
+
+**Limits.** No total memory or work bound, performance comparison,
+continuous contour guarantee or full semantic audit is inferred.
+The owner waived the full workflow matrix. The
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 40 failures and four controls. No new
+CORE finding or upstream rerun.
+
+Local evidence branch `rustdoc-clip-text-20261230` at
+`9266928012d568742c0a60be3f391b643d8b6768` retains `docs/evidence/2026-12-30-clip-text`
+(84 files, 396,822 bytes, digest `c877a072c763bf982e75a537874c4351a0b81fb35950b85b9e0dc5d8d59389cb`).

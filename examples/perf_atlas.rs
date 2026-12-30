@@ -974,7 +974,13 @@ fn manufacturing(atlas: &mut Atlas) {
         |n, _| text.chars().cycle().take(n as usize).collect::<String>(),
         |line| {
             Shaped::new(
-                curve::hershey_strings(line, &hershey::fonts::FUTURAL, 1),
+                curve::hershey_strings(
+                    line,
+                    &hershey::fonts::FUTURAL,
+                    1,
+                    GeometryContext::STRICT,
+                )
+                .and_then(csgrs::GeometryOutcome::require_certified),
                 |strings| {
                     strings.as_ref().ok().map(|strings| Shape {
                         nodes: strings.len() as u64,

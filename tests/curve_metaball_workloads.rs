@@ -8,10 +8,10 @@ use hypercurve::{CurveRegionLoopRole, Point2};
 /// Samples at isovalue one under strict policy and requires a single material loop with positive area.
 /// Every source center must be inside; no continuous-field fidelity or timing bound is asserted.
 fn validate(balls: &[(Point2, Real)], resolution: usize, padding: Real) {
-    let result = curve::metaballs_with_context(
+    let result = curve::metaballs(
         balls,
         (resolution, resolution),
-        1.into(),
+        1,
         padding,
         GeometryContext::STRICT,
     )

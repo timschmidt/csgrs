@@ -353,7 +353,9 @@ fn main() {
                     .expect("valid planar fixture"),
                 3,
                 Real::from(1),
+                GeometryContext::STRICT,
             )
+            .and_then(csgrs::GeometryOutcome::require_certified)
             .expect("exact Hilbert strings in a square");
             Measurement::new(1, strings.len() as u64, strings.len() as u64)
         },

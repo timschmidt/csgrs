@@ -127,15 +127,9 @@ pub use native::bspline_path;
 /// Preserve trim records when clipping a Hilbert traversal of orders 1 through 10.
 ///
 pub use native::hilbert_paths;
-/// Inset the bounding rectangle and clip the Hilbert grid path under one policy.
-///
-pub use native::hilbert_paths_with_context;
 /// Return clipped Hilbert lines when their endpoints have native scalar coordinates.
 ///
 pub use native::hilbert_strings;
-/// Keep the clipping receipt while converting Hilbert fragments to line strings.
-///
-pub use native::hilbert_strings_with_context;
 
 // Profile conversion and mesh construction
 /// Request a modeling chord error in coordinate units without a fidelity guarantee.
@@ -181,26 +175,14 @@ pub use native::from_image;
 /// Return open lettering strokes for use as paths without filling glyphs.
 ///
 pub use native::hershey_strings;
-#[cfg(feature = "hershey-text")]
-/// Build native stroke strings and retain the certainty of text construction.
-///
-pub use native::hershey_strings_with_context;
 #[cfg(feature = "metaballs")]
 /// Adopt marching-squares chords as the boundary of a planar field model.
 ///
 pub use native::metaballs;
-#[cfg(feature = "metaballs")]
-/// Report extraction certainty separately from the sampled metaball region.
-///
-pub use native::metaballs_with_context;
 #[cfg(feature = "truetype-text")]
 /// Fill glyph contours while retaining their native Bézier segments.
 ///
 pub use native::truetype_text;
-#[cfg(feature = "truetype-text")]
-/// Apply the selected policy to glyph admission and retain the region receipt.
-///
-pub use native::truetype_text_with_context;
 
 /// Select the regularized material to retain in [`boolean`].
 pub use hypercurve::BooleanOp;

@@ -145,19 +145,19 @@ fn runs(paths: &[CurvePathRegionTrim2]) -> Vec<Run> {
 /// Checks both Hilbert views against nonempty independent directed runs across policy reuse.
 ///
 /// Requires certified strict/approximate/strict results and reassembles retained
-/// curves for a subsequent trim against empty geometry. Strict convenience APIs
-/// are also exercised; the string view is required to remain nonempty.
+/// curves for a subsequent trim against empty geometry. Check certified
+/// extraction separately and require nonempty strings for these fixtures.
 fn check(boundary: &CurveRegion2, expected: &[Run]) {
     for context in [
         GeometryContext::STRICT,
         GeometryContext::APPROXIMATE_512,
         GeometryContext::STRICT,
     ] {
-        let outcome = curve::hilbert_paths_with_context(boundary, 1, r(0), context)
+        let outcome = curve::hilbert_paths(boundary, 1, r(0), context)
             .expect("exact rational clipping must complete");
         assert_eq!(outcome.certainty, GeometryCertainty::Certified);
         assert_runs(&runs(&outcome.value), expected);
-        let strings = curve::hilbert_strings_with_context(boundary, 1, r(0), context)
+        let strings = curve::hilbert_strings(boundary, 1, r(0), context)
             .expect("rational trims must remain native line strings");
         assert_eq!(strings.certainty, GeometryCertainty::Certified);
         let actual = strings
@@ -192,10 +192,19 @@ fn check(boundary: &CurveRegion2, expected: &[Run]) {
         }
     }
     assert_runs(
-        &runs(&curve::hilbert_paths(boundary, 1, r(0)).unwrap()),
+        &runs(
+            &curve::hilbert_paths(boundary, 1, r(0), GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
+                .unwrap(),
+        ),
         expected,
     );
-    assert!(!curve::hilbert_strings(boundary, 1, r(0)).unwrap().is_empty());
+    assert!(
+        !curve::hilbert_strings(boundary, 1, r(0), GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -206,7 +215,9 @@ fn check(boundary: &CurveRegion2, expected: &[Run]) {
 fn holes_split_segments_and_retain_source_parameters_and_contacts() {
     let boundary = holed();
     check(&boundary, &hole_runs());
-    let paths = curve::hilbert_paths(&boundary, 1, r(0)).unwrap();
+    let paths = curve::hilbert_paths(&boundary, 1, r(0), GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .unwrap();
     for (piece, expected, at_end) in [
         (&paths[0].fragments()[0], (r(0), q(1, 8)), true),
         (&paths[1].fragments()[0], (q(3, 8), r(1)), false),
@@ -290,11 +301,11 @@ fn empty_results_invalid_parameters_and_subsequent_recovery_are_distinct() {
         .unwrap();
     let empty = square.boolean_region(&square, BooleanOp::Difference).unwrap();
     for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
-        let paths = curve::hilbert_paths_with_context(&empty, 1, r(0), context).unwrap();
+        let paths = curve::hilbert_paths(&empty, 1, r(0), context).unwrap();
         assert!(paths.value.is_empty());
         assert_eq!(paths.certainty, GeometryCertainty::Certified);
         assert!(
-            curve::hilbert_strings_with_context(&empty, 1, r(0), context)
+            curve::hilbert_strings(&empty, 1, r(0), context)
                 .unwrap()
                 .value
                 .is_empty()
@@ -302,18 +313,13 @@ fn empty_results_invalid_parameters_and_subsequent_recovery_are_distinct() {
         for boundary in [&square, &empty] {
             for (order, padding) in [(0, r(0)), (11, r(0)), (usize::MAX, r(0)), (1, r(-1))] {
                 assert_eq!(
-                    curve::hilbert_paths_with_context(
-                        boundary,
-                        order,
-                        padding.clone(),
-                        context
-                    )
-                    .unwrap_err()
-                    .kind(),
+                    curve::hilbert_paths(boundary, order, padding.clone(), context)
+                        .unwrap_err()
+                        .kind(),
                     ValidationErrorKind::InvalidInput
                 );
                 assert_eq!(
-                    curve::hilbert_strings(boundary, order, padding)
+                    curve::hilbert_strings(boundary, order, padding, context)
                         .unwrap_err()
                         .kind(),
                     ValidationErrorKind::InvalidInput
@@ -321,14 +327,24 @@ fn empty_results_invalid_parameters_and_subsequent_recovery_are_distinct() {
             }
         }
         assert_eq!(
-            curve::hilbert_paths_with_context(&square, 1, r(2), context)
+            curve::hilbert_paths(&square, 1, r(2), context)
                 .unwrap_err()
                 .kind(),
             ValidationErrorKind::InvalidInput
         );
     }
-    assert!(curve::hilbert_paths(&empty, 1, r(0)).unwrap().is_empty());
-    assert!(curve::hilbert_strings(&empty, 1, r(0)).unwrap().is_empty());
+    assert!(
+        curve::hilbert_paths(&empty, 1, r(0), GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        curve::hilbert_strings(&empty, 1, r(0), GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .unwrap()
+            .is_empty()
+    );
     let restored = empty.boolean_region(&square, BooleanOp::Union).unwrap();
     check(
         &restored,
@@ -348,41 +364,40 @@ fn unresolved_padding_keeps_its_policy_and_certainty_even_on_empty_regions() {
     let empty = curve::empty();
     for _ in 0..2 {
         assert_eq!(
-            curve::hilbert_paths(&empty, 1, zero.clone())
+            curve::hilbert_paths(&empty, 1, zero.clone(), GeometryContext::STRICT)
                 .unwrap_err()
                 .kind(),
             ValidationErrorKind::Undecided
         );
         assert_eq!(
-            curve::hilbert_strings(&empty, 1, zero.clone())
+            curve::hilbert_strings(&empty, 1, zero.clone(), GeometryContext::STRICT)
                 .unwrap_err()
                 .kind(),
             ValidationErrorKind::Undecided
         );
-        let paths = curve::hilbert_paths_with_context(
-            &empty,
-            1,
-            zero.clone(),
-            GeometryContext::APPROXIMATE_512,
-        )
-        .unwrap();
+        let paths =
+            curve::hilbert_paths(&empty, 1, zero.clone(), GeometryContext::APPROXIMATE_512)
+                .unwrap();
         assert!(paths.value.is_empty());
         assert_eq!(paths.certainty, GeometryCertainty::Approximate512Consumed);
-        let strings = curve::hilbert_strings_with_context(
-            &empty,
-            1,
-            zero.clone(),
-            GeometryContext::APPROXIMATE_512,
-        )
-        .unwrap();
+        let strings =
+            curve::hilbert_strings(&empty, 1, zero.clone(), GeometryContext::APPROXIMATE_512)
+                .unwrap();
         assert!(strings.value.is_empty());
         assert_eq!(strings.certainty, GeometryCertainty::Approximate512Consumed);
     }
     assert_eq!(
-        curve::hilbert_paths(&empty, 1, zero).unwrap_err().kind(),
+        curve::hilbert_paths(&empty, 1, zero, GeometryContext::STRICT)
+            .unwrap_err()
+            .kind(),
         ValidationErrorKind::Undecided
     );
-    assert!(curve::hilbert_paths(&empty, 10, r(0)).unwrap().is_empty());
+    assert!(
+        curve::hilbert_paths(&empty, 10, r(0), GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -423,13 +438,8 @@ fn original_benchmark_and_render_grids_remain_complete() {
         let side = 1_usize << order;
         let step = (width / Real::from(side as u64)).unwrap();
         let first = &padding + (&step / r(2)).unwrap();
-        let outcome = curve::hilbert_paths_with_context(
-            &boundary,
-            order,
-            padding,
-            GeometryContext::STRICT,
-        )
-        .unwrap();
+        let outcome =
+            curve::hilbert_paths(&boundary, order, padding, GeometryContext::STRICT).unwrap();
         assert_eq!(outcome.certainty, GeometryCertainty::Certified);
         assert_eq!(outcome.value.len(), 1);
         let pieces = outcome.value[0].fragments();
@@ -477,7 +487,7 @@ fn algebraic_trim_endpoints_remain_authoritative_and_reusable() {
         GeometryContext::APPROXIMATE_512,
         GeometryContext::STRICT,
     ] {
-        let outcome = curve::hilbert_paths_with_context(&boundary, 2, r(0), context).unwrap();
+        let outcome = curve::hilbert_paths(&boundary, 2, r(0), context).unwrap();
         assert_eq!(outcome.certainty, GeometryCertainty::Certified);
         assert!(!outcome.value.is_empty());
         assert!(
@@ -522,10 +532,62 @@ fn algebraic_trim_endpoints_remain_authoritative_and_reusable() {
             );
         }
         assert_eq!(
-            curve::hilbert_strings_with_context(&boundary, 2, r(0), context)
+            curve::hilbert_strings(&boundary, 2, r(0), context)
                 .unwrap_err()
                 .kind(),
             ValidationErrorKind::Unsupported
         );
+    }
+}
+
+/// Clipping a qualified empty square makes no new uncertain decision.
+/// The chain must still refuse certified extraction of either view.
+#[test]
+fn empty_hilbert_views_retain_the_boundary_construction_receipt() {
+    use csgrs::errors::ValidationError;
+    let sine = Real::e().sin();
+    let cosine = Real::e().cos();
+    let zero = uncertainty::terminal_zero(&sine * &sine + &cosine * &cosine - r(1));
+    let strict = GeometryContext::STRICT;
+    let square = || curve::square(zero.clone(), GeometryContext::APPROXIMATE_512).unwrap();
+    let paths = square()
+        .and_then(|boundary| {
+            let clipped = curve::hilbert_paths(&boundary, 1, 0.0, strict)?;
+            assert_eq!(clipped.certainty, GeometryCertainty::Certified);
+            Ok::<_, ValidationError>(clipped)
+        })
+        .unwrap();
+    assert!(paths.value.is_empty());
+    assert!(matches!(
+        paths.require_certified(),
+        Err(ValidationError::ApproximateOutcome)
+    ));
+    let strings = square()
+        .and_then(|boundary| curve::hilbert_strings(&boundary, 1, 0, strict))
+        .unwrap();
+    assert!(strings.value.is_empty());
+    assert!(matches!(
+        strings.require_certified(),
+        Err(ValidationError::ApproximateOutcome)
+    ));
+    assert_eq!(
+        curve::square(zero, strict).unwrap_err().kind(),
+        ValidationErrorKind::Undecided
+    );
+}
+
+/// Neither a bad order nor the absence of material can hide invalid scalar input.
+#[test]
+fn nonfinite_hilbert_padding_precedes_order_validation() {
+    use csgrs::errors::ValidationError;
+    for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+        assert!(matches!(
+            curve::hilbert_paths(&curve::empty(), 0, f64::NAN, context),
+            Err(ValidationError::InvalidNumber(_))
+        ));
+        assert!(matches!(
+            curve::hilbert_strings(&curve::empty(), 0, f32::INFINITY, context),
+            Err(ValidationError::InvalidNumber(_))
+        ));
     }
 }
