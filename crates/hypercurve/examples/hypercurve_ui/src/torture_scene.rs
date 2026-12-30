@@ -8,7 +8,7 @@ use hypercurve::{BooleanOp, Curve2, CurvePath2, CurveRegion2, LineSeg2, Point2, 
 use serde::{Deserialize, Serialize};
 
 use crate::geometry::{BooleanMode, CurvePrimitive, Polyline, Shape, Vertex};
-use crate::plotting::draw_shape;
+use crate::plotting::Layers;
 use crate::theme::Theme;
 
 /// Generate two thousand input pairs on first opening with the default workload.
@@ -248,6 +248,7 @@ impl TortureScene {
             Plot::new("curve_region_torture_plot")
                 .data_aspect(1.0)
                 .show(ui, |plot_ui| {
+                    let mut layers = Layers::default();
                     if self.fit_pending && self.fit_bounds.is_valid() {
                         plot_ui.set_plot_bounds(self.fit_bounds);
                         self.fit_pending = false;
@@ -258,8 +259,7 @@ impl TortureScene {
                         } else {
                             &self.result_display
                         };
-                        draw_shape(
-                            plot_ui,
+                        layers.shape(
                             "torture boolean results",
                             result,
                             theme.result,
@@ -267,16 +267,14 @@ impl TortureScene {
                             None,
                         );
                     } else {
-                        draw_shape(
-                            plot_ui,
+                        layers.shape(
                             "torture layer A",
                             &self.first_display,
                             theme.primary,
                             Some(theme.primary.gamma_multiply(0.10)),
                             None,
                         );
-                        draw_shape(
-                            plot_ui,
+                        layers.shape(
                             "torture layer B",
                             &self.second_display,
                             theme.secondary,
@@ -284,6 +282,7 @@ impl TortureScene {
                             None,
                         );
                     }
+                    layers.draw(plot_ui);
                 });
         });
     }

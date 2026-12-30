@@ -7761,3 +7761,85 @@ finding or upstream rerun.
 Local evidence branch `rustdoc-editor-drag-20261230` at
 `700164a67466611630b2c15acf9e50340df91b7c` retains `docs/evidence/2026-12-30-editor-drag`
 (90 files, 322,281 bytes, digest `43feee967386c7d2ccd3f1b15d58a550f799efa36ff4e7c2f54606357b67809d`).
+
+## Editor plot coordinates (30 December 2026)
+
+**Parent witnesses.** On `6d32e0a7a` a vertical unit segment
+at x = 2⁶⁰ and a lone marker at (−10¹⁵⁰, 10¹⁵⁰) produced
+zero-width viewports. Both hit the egui plot transform assertion
+in headless frames. A triangle with edge lengths 2⁻¹⁰⁷⁴ along
+the axes gave infinite slopes. The editor owns this projection
+boundary under P6, P29–30 and P35–37.
+
+**Review boundary.** Reviewed these files throughout. The evidence
+record includes source digests and lengths in `whole-files.txt`.
+
+- `crates/hypercurve/examples/hypercurve_ui/src/plotting.rs`
+- `crates/hypercurve/examples/hypercurve_ui/src/scenes/drag.rs`
+- `crates/hypercurve/examples/hypercurve_ui/src/main.rs`
+- `crates/hypercurve/examples/hypercurve_ui/src/theme.rs`
+- `crates/hypercurve/examples/hypercurve_ui/src/app.rs`
+- `crates/demo-support/web.rs`
+
+The native entry point configures the event loop. The browser
+loads the canvas, reports startup failure and schedules teardown
+after a lost WebGL context. Both create the same app and choose
+the scene palette from the current egui style. Reviewed the
+affected callers separately in the following modules.
+
+- `crates/hypercurve/examples/hypercurve_ui/src/corner_scenes.rs`
+- `crates/hypercurve/examples/hypercurve_ui/src/scenes.rs`
+- `crates/hypercurve/examples/hypercurve_ui/src/torture_scene.rs`
+
+**Projection.** Collect visible samples and independent markers
+before fitting the four editable views. Center a constant axis
+if the ordinary padding would vanish or midpoint arithmetic
+would overflow. Inspect extrema before subtracting opposite
+limits and apply one power of two to both axes near the exponent
+limits. A relative floor protects the aspect calculation for
+mixed spans. Keep manual units per plot and use the previous
+transform and units together for picking. Invert the captured
+conversion on edits and keep stationary components verbatim.
+
+The sampled display may still lose small features to underflow
+or screen rounding. Fitting changes no stored geometry. It gives
+no new topology or exactness guarantee. The fixed corner and
+stress views retain their own labels and model-unit bounds.
+See the [migration](../MIGRATIONS.md#share-display-coordinates-across-hypercurve-plot-layers-2026-12-30)
+and [measurements](feature-tradeoffs.md#editor-plot-coordinates-30-december-2026).
+
+**Evidence.** All 127 editor tests passed, including seven new
+regressions and arc-heavy slicing. Verified 127 registrations,
+both formatting checks, native and wasm32 all-target editor
+Clippy, a debug wasm32 build and 387 private Rustdoc pages
+without local link errors. No browser session or deployment.
+Twelve matched native pairs reproduced wire JSON, frame shape
+counts and paint hashes on the ordinary workloads.
+
+| Compiler view | Declarations | Trait members | Derived members | Fields |
+| --- | --- | --- | --- | --- |
+| Native binary | 509 | 23 | 80 | 171 |
+| wasm32 binary | 583 | 23 | 100 | 198 |
+| Native test | 630 | 23 | 103 | 199 |
+
+Both binaries omit the dedicated retained test file. The test
+inventory covers all 12 editor Rust sources. The shared URL
+module appears in the test and browser views, and browser
+startup appears in wasm32. Only derived members lacked individual
+prose. Checked expanded plot equality, cloning, debug formatting
+and defaults and both rendered targets.
+
+The repository inventory found 103,292 literal documentation
+sites in 105,134 declarations, 1,839 inner module docs and
+three README inclusions. All 1,284 block locals, 115 integration
+digests and 14 interval tests passed.
+
+The owner waived the full workflow matrix. These counts
+do not establish repository-wide semantic review. The
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches 40 archived failures and four controls. No new CORE
+finding or upstream rerun.
+
+Local evidence branch `rustdoc-editor-plot-20261230` at
+`1589e6ae4116ff447578933b34789d9c846494eb` retains `docs/evidence/2026-12-30-editor-plot`
+(114 files, 318,945 bytes, digest `085ec26471769e654deb9dc35a3a227ab47753776506daea908c53bc333c71f1`).

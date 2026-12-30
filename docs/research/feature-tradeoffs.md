@@ -14,6 +14,35 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Editor plot coordinates (30 December 2026)
+
+Keep [shared plot coordinates](rustdoc-audit.md#editor-plot-coordinates-30-december-2026)
+for extreme bounds. Twelve paired native development runs compared
+ordinary headless egui frames with an arc, a square with a hole and
+an intersection marker. The larger case adds 31 line layers. All
+pairs matched the shape counts and hashes of the paint commands.
+The probe includes sampling and frame output through paint commands.
+It excludes GPU work and window presentation.
+
+| Layers | Median µs, parent → current | Allocator calls | Bytes requested | Extra live bytes at peak |
+| --- | --- | --- | --- | --- |
+| 3 | 578 → 584 | 287 → 288 | 116,750 → 116,651 | 58,773 → 58,708 |
+| 34 | 819 → 804 | 912 → 855 | 602,992 → 601,940 | 525,198 → 523,074 |
+
+The initial implementation staged layers inline and requested
+620,324 bytes in the larger case. Reserving the contour count and
+transferring boxes directly to egui avoided that growth. The final
+native probe was 1,728 bytes smaller than the parent. All timed
+loops ended with zero net additional bytes. These comparisons use
+optimized UI code, debug dependencies and allocator instrumentation.
+Small timing differences do not establish a speed change.
+
+Separate live edits on a two-vertex wire took 3.26 µs for a line
+and 31.74 µs for a half-unit bulge, with eight and eleven allocations
+respectively. Both revisions already validate incident segments.
+Revisit the extra small-frame allocation, repeated arc validation
+and mixed-scale rendering at phase close.
+
 ### Editor drag (30 December 2026)
 
 Keep [incident handle edits](rustdoc-audit.md#editor-drag-30-december-2026).

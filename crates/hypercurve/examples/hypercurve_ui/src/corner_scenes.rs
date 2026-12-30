@@ -9,7 +9,7 @@ use hypercurve::{
 };
 
 use crate::geometry::{Polyline, Shape};
-use crate::plotting::draw_shape;
+use crate::plotting::Layers;
 use crate::theme::Theme;
 
 /// Requested finite projection chord error in model units for the source and edited outlines.
@@ -305,8 +305,8 @@ impl CornerScene {
             .data_aspect(1.0)
             .allow_drag(true)
             .show(ui, |plot_ui| {
-                draw_shape(
-                    plot_ui,
+                let mut layers = Layers::default();
+                layers.shape(
                     "source CurveRegion2",
                     &self.source_display,
                     theme.warning,
@@ -314,8 +314,7 @@ impl CornerScene {
                     None,
                 );
                 if let Some(result) = &self.result_display {
-                    draw_shape(
-                        plot_ui,
+                    layers.shape(
                         "result CurveRegion2",
                         result,
                         theme.result,
@@ -323,6 +322,7 @@ impl CornerScene {
                         None,
                     );
                 }
+                layers.draw(plot_ui);
                 plot_ui.text(
                     Text::new(
                         "corner operation label",

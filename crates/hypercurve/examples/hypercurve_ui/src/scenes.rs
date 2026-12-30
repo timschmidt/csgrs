@@ -4,7 +4,6 @@ mod drag;
 
 use drag::DragState;
 use egui::{CentralPanel, ScrollArea, SidePanel, Slider, TopBottomPanel};
-use egui_plot::Plot;
 use hypercurve::OffsetCap;
 use serde::{Deserialize, Serialize};
 
@@ -17,7 +16,7 @@ use crate::geometry::{
     curve_boolean_clip_contour, curve_boolean_lower_clip_contour, curve_showcase_contour,
     curve_showcase_polylines,
 };
-use crate::plotting::{draw_points, draw_polyline, draw_shape};
+use crate::plotting::show_editor;
 use crate::theme::Theme;
 use crate::torture_scene::TortureScene;
 #[cfg(any(target_arch = "wasm32", test))]
@@ -434,109 +433,99 @@ impl PlineBooleanScene {
         self.editor.ui(ctx, &mut self.polylines, theme);
 
         CentralPanel::default().show(ctx, |ui| {
-            Plot::new("pline_boolean_plot")
-                .data_aspect(1.0)
-                .allow_drag(false)
-                .show(ui, |plot_ui| {
-                    let show_sources = self.mode.boolean_mode().is_none();
-                    if show_sources && self.show_vertices {
-                        self.drag.update(plot_ui, &mut [&mut self.polylines[..2]]);
-                    } else {
-                        self.drag.update(plot_ui, &mut []);
-                    }
-                    self.last_error = None;
-                    let vertex = self.show_vertices.then_some(theme.vertex);
-                    if show_sources {
-                        draw_polyline(
-                            plot_ui,
-                            "polyline 1",
-                            &self.polylines[0],
-                            theme.primary,
-                            self.fill.then_some(theme.primary.gamma_multiply(0.18)),
-                            vertex,
-                        );
-                        draw_polyline(
-                            plot_ui,
-                            "polyline 2",
-                            &self.polylines[1],
-                            theme.secondary,
-                            self.fill.then_some(theme.secondary.gamma_multiply(0.18)),
-                            vertex,
-                        );
-                    }
+            show_editor(ui, "pline_boolean_plot", |plot_ui, layers, scale| {
+                let show_sources = self.mode.boolean_mode().is_none();
+                if show_sources && self.show_vertices {
+                    self.drag
+                        .update(plot_ui, scale, &mut [&mut self.polylines[..2]]);
+                } else {
+                    self.drag.update(plot_ui, scale, &mut []);
+                }
+                self.last_error = None;
+                let vertex = self.show_vertices.then_some(theme.vertex);
+                if show_sources {
+                    layers.polyline(
+                        "polyline 1",
+                        &self.polylines[0],
+                        theme.primary,
+                        self.fill.then_some(theme.primary.gamma_multiply(0.18)),
+                        vertex,
+                    );
+                    layers.polyline(
+                        "polyline 2",
+                        &self.polylines[1],
+                        theme.secondary,
+                        self.fill.then_some(theme.secondary.gamma_multiply(0.18)),
+                        vertex,
+                    );
+                }
 
-                    match self.mode {
-                        BooleanSceneMode::None => {}
-                        BooleanSceneMode::Intersects => {
-                            match contour_intersections(&self.polylines[0], &self.polylines[1]) {
-                                Ok((points, overlaps)) => {
-                                    draw_points(plot_ui, "intersections", &points, theme.error);
-                                    for (index, overlap) in overlaps.iter().enumerate() {
-                                        draw_polyline(
-                                            plot_ui,
-                                            format!("overlap {index}"),
-                                            overlap,
-                                            theme.warning,
-                                            None,
-                                            None,
-                                        );
-                                    }
+                match self.mode {
+                    BooleanSceneMode::None => {}
+                    BooleanSceneMode::Intersects => {
+                        match contour_intersections(&self.polylines[0], &self.polylines[1]) {
+                            Ok((points, overlaps)) => {
+                                layers.points("intersections", &points, theme.error);
+                                for (index, overlap) in overlaps.iter().enumerate() {
+                                    layers.polyline(
+                                        format!("overlap {index}"),
+                                        overlap,
+                                        theme.warning,
+                                        None,
+                                        None,
+                                    );
                                 }
-                                Err(error) => self.last_error = Some(error),
                             }
+                            Err(error) => self.last_error = Some(error),
                         }
-                        BooleanSceneMode::Slices => {
-                            match contour_slices(&self.polylines[0], &self.polylines[1]) {
-                                Ok((first, second)) => {
-                                    for (index, slice) in
-                                        first.iter().chain(second.iter()).enumerate()
-                                    {
-                                        draw_polyline(
-                                            plot_ui,
-                                            format!("slice {index}"),
-                                            slice,
-                                            multi_color(index),
-                                            None,
-                                            None,
-                                        );
-                                    }
-                                }
-                                Err(error) => self.last_error = Some(error),
-                            }
-                        }
-                        mode => {
-                            if let Some(op) = mode.boolean_mode() {
-                                match boolean_polylines(&self.polylines[0], &self.polylines[1], op)
+                    }
+                    BooleanSceneMode::Slices => {
+                        match contour_slices(&self.polylines[0], &self.polylines[1]) {
+                            Ok((first, second)) => {
+                                for (index, slice) in first.iter().chain(second.iter()).enumerate()
                                 {
-                                    Ok(Some(shape)) => {
-                                        let display = if self.segmented {
-                                            shape.segmented_for_display()
-                                        } else {
-                                            Ok(shape)
-                                        };
-                                        match display {
-                                            Ok(display) => draw_shape(
-                                                plot_ui,
-                                                "boolean result",
-                                                &display,
-                                                theme.result,
-                                                self.fill
-                                                    .then_some(theme.result.gamma_multiply(0.35)),
-                                                vertex,
-                                            ),
-                                            Err(error) => self.last_error = Some(error),
-                                        }
-                                    }
-                                    Ok(None) => {
-                                        self.last_error =
-                                            Some("hypercurve reported unresolved topology".into());
-                                    }
-                                    Err(error) => self.last_error = Some(error),
+                                    layers.polyline(
+                                        format!("slice {index}"),
+                                        slice,
+                                        multi_color(index),
+                                        None,
+                                        None,
+                                    );
                                 }
+                            }
+                            Err(error) => self.last_error = Some(error),
+                        }
+                    }
+                    mode => {
+                        if let Some(op) = mode.boolean_mode() {
+                            match boolean_polylines(&self.polylines[0], &self.polylines[1], op) {
+                                Ok(Some(shape)) => {
+                                    let display = if self.segmented {
+                                        shape.segmented_for_display()
+                                    } else {
+                                        Ok(shape)
+                                    };
+                                    match display {
+                                        Ok(display) => layers.shape(
+                                            "boolean result",
+                                            &display,
+                                            theme.result,
+                                            self.fill.then_some(theme.result.gamma_multiply(0.35)),
+                                            vertex,
+                                        ),
+                                        Err(error) => self.last_error = Some(error),
+                                    }
+                                }
+                                Ok(None) => {
+                                    self.last_error =
+                                        Some("hypercurve reported unresolved topology".into());
+                                }
+                                Err(error) => self.last_error = Some(error),
                             }
                         }
                     }
-                });
+                }
+            });
         });
     }
 }
@@ -691,50 +680,39 @@ impl PlineOffsetScene {
         self.editor.ui(ctx, &mut self.polylines, theme);
 
         CentralPanel::default().show(ctx, |ui| {
-            Plot::new("pline_offset_plot")
-                .data_aspect(1.0)
-                .allow_drag(false)
-                .show(ui, |plot_ui| {
-                    self.drag.update(plot_ui, &mut [&mut self.polylines[..1]]);
-                    let source = &self.polylines[0];
-                    draw_polyline(
-                        plot_ui,
-                        "source",
-                        source,
-                        theme.accent,
-                        None,
-                        Some(theme.vertex),
-                    );
-                    self.last_error = None;
-                    match self.build_offset_state() {
-                        Ok(OffsetPreview::Regions(shapes)) => {
-                            for (index, shape) in shapes.iter().enumerate() {
-                                let color = multi_color(index);
-                                draw_shape(
-                                    plot_ui,
-                                    &format!("offset {index}"),
-                                    shape,
-                                    color,
-                                    Some(color.gamma_multiply(0.16)),
-                                    None,
-                                );
-                            }
+            show_editor(ui, "pline_offset_plot", |plot_ui, layers, scale| {
+                self.drag
+                    .update(plot_ui, scale, &mut [&mut self.polylines[..1]]);
+                let source = &self.polylines[0];
+                layers.polyline("source", source, theme.accent, None, Some(theme.vertex));
+                self.last_error = None;
+                match self.build_offset_state() {
+                    Ok(OffsetPreview::Regions(shapes)) => {
+                        for (index, shape) in shapes.iter().enumerate() {
+                            let color = multi_color(index);
+                            layers.shape(
+                                &format!("offset {index}"),
+                                shape,
+                                color,
+                                Some(color.gamma_multiply(0.16)),
+                                None,
+                            );
                         }
-                        Ok(OffsetPreview::Edges(wires)) => {
-                            for (index, wire) in wires.iter().enumerate() {
-                                draw_polyline(
-                                    plot_ui,
-                                    format!("offset {index}"),
-                                    wire,
-                                    multi_color(index),
-                                    None,
-                                    None,
-                                );
-                            }
-                        }
-                        Err(error) => self.last_error = Some(error),
                     }
-                });
+                    Ok(OffsetPreview::Edges(wires)) => {
+                        for (index, wire) in wires.iter().enumerate() {
+                            layers.polyline(
+                                format!("offset {index}"),
+                                wire,
+                                multi_color(index),
+                                None,
+                                None,
+                            );
+                        }
+                    }
+                    Err(error) => self.last_error = Some(error),
+                }
+            });
         });
     }
 
@@ -854,69 +832,64 @@ impl MultiPlineBooleanScene {
                 });
             });
         CentralPanel::default().show(ctx, |ui| {
-            Plot::new("multi_boolean_plot")
-                .data_aspect(1.0)
-                .allow_drag(false)
-                .show(ui, |plot_ui| {
-                    if self.op.is_none() {
-                        self.drag.update(
-                            plot_ui,
-                            &mut [
-                                &mut self.first.materials,
-                                &mut self.first.holes,
-                                &mut self.second.materials,
-                                &mut self.second.holes,
-                            ],
-                        );
-                    } else {
-                        self.drag.update(plot_ui, &mut []);
-                    }
-                    self.last_error = None;
-                    if let Some(op) = self.op {
-                        match self.first.boolean(&self.second, op) {
-                            Ok(Some(result)) => {
-                                let display = if self.segmented {
-                                    result.segmented_for_display()
-                                } else {
-                                    Ok(result)
-                                };
-                                match display {
-                                    Ok(display) => draw_shape(
-                                        plot_ui,
-                                        "multi boolean result",
-                                        &display,
-                                        theme.result,
-                                        Some(theme.result.gamma_multiply(0.35)),
-                                        Some(theme.vertex),
-                                    ),
-                                    Err(error) => self.last_error = Some(error),
-                                }
+            show_editor(ui, "multi_boolean_plot", |plot_ui, layers, scale| {
+                if self.op.is_none() {
+                    self.drag.update(
+                        plot_ui,
+                        scale,
+                        &mut [
+                            &mut self.first.materials,
+                            &mut self.first.holes,
+                            &mut self.second.materials,
+                            &mut self.second.holes,
+                        ],
+                    );
+                } else {
+                    self.drag.update(plot_ui, scale, &mut []);
+                }
+                self.last_error = None;
+                if let Some(op) = self.op {
+                    match self.first.boolean(&self.second, op) {
+                        Ok(Some(result)) => {
+                            let display = if self.segmented {
+                                result.segmented_for_display()
+                            } else {
+                                Ok(result)
+                            };
+                            match display {
+                                Ok(display) => layers.shape(
+                                    "multi boolean result",
+                                    &display,
+                                    theme.result,
+                                    Some(theme.result.gamma_multiply(0.35)),
+                                    Some(theme.vertex),
+                                ),
+                                Err(error) => self.last_error = Some(error),
                             }
-                            Ok(None) => {
-                                self.last_error =
-                                    Some("hypercurve reported unresolved topology".into());
-                            }
-                            Err(error) => self.last_error = Some(error),
                         }
-                    } else {
-                        draw_shape(
-                            plot_ui,
-                            "shape 1",
-                            &self.first,
-                            theme.primary,
-                            Some(theme.primary.gamma_multiply(0.16)),
-                            Some(theme.primary),
-                        );
-                        draw_shape(
-                            plot_ui,
-                            "shape 2",
-                            &self.second,
-                            theme.secondary,
-                            Some(theme.secondary.gamma_multiply(0.16)),
-                            Some(theme.secondary),
-                        );
+                        Ok(None) => {
+                            self.last_error =
+                                Some("hypercurve reported unresolved topology".into());
+                        }
+                        Err(error) => self.last_error = Some(error),
                     }
-                });
+                } else {
+                    layers.shape(
+                        "shape 1",
+                        &self.first,
+                        theme.primary,
+                        Some(theme.primary.gamma_multiply(0.16)),
+                        Some(theme.primary),
+                    );
+                    layers.shape(
+                        "shape 2",
+                        &self.second,
+                        theme.secondary,
+                        Some(theme.secondary.gamma_multiply(0.16)),
+                        Some(theme.secondary),
+                    );
+                }
+            });
         });
     }
 }
@@ -1050,58 +1023,42 @@ impl MultiPlineOffsetScene {
         self.editor.ui(ctx, &mut self.polylines, theme);
 
         CentralPanel::default().show(ctx, |ui| {
-            self.last_error = Plot::new("multi_offset_plot")
-                .data_aspect(1.0)
-                .allow_drag(false)
-                .show(ui, |plot_ui| {
-                    self.drag.update(plot_ui, &mut [&mut self.polylines]);
-                    let source = Shape::from_display_winding(self.polylines.clone())?;
-                    draw_shape(
-                        plot_ui,
-                        "multi source",
-                        &source,
-                        theme.accent,
-                        None,
-                        Some(theme.vertex),
-                    );
+            self.last_error = show_editor(ui, "multi_offset_plot", |plot_ui, layers, scale| {
+                self.drag.update(plot_ui, scale, &mut [&mut self.polylines]);
+                let source = Shape::from_display_winding(self.polylines.clone())?;
+                layers.shape(
+                    "multi source",
+                    &source,
+                    theme.accent,
+                    None,
+                    Some(theme.vertex),
+                );
 
-                    let count = if self.mode == MultiOffsetMode::Offset {
-                        self.max_offset_count
+                let count = if self.mode == MultiOffsetMode::Offset {
+                    self.max_offset_count
+                } else {
+                    1
+                };
+                for (index, shape) in source
+                    .display_offsets(self.offset, count)?
+                    .iter()
+                    .enumerate()
+                {
+                    let color = if self.mode == MultiOffsetMode::Offset {
+                        multi_color(index)
                     } else {
-                        1
+                        theme.primary
                     };
-                    for (index, shape) in source
-                        .display_offsets(self.offset, count)?
-                        .iter()
-                        .enumerate()
-                    {
-                        let color = if self.mode == MultiOffsetMode::Offset {
-                            multi_color(index)
-                        } else {
-                            theme.primary
-                        };
-                        draw_shape(
-                            plot_ui,
-                            &format!("offset loops {index}"),
-                            shape,
-                            color,
-                            None,
-                            None,
-                        );
-                        if self.mode == MultiOffsetMode::OffsetIntersects {
-                            let points = shape.display_material_intersections()?;
-                            draw_points(
-                                plot_ui,
-                                "sampled offset intersections",
-                                &points,
-                                theme.error,
-                            );
-                        }
+                    layers.shape(&format!("offset loops {index}"), shape, color, None, None);
+                    if self.mode == MultiOffsetMode::OffsetIntersects {
+                        let points = shape.display_material_intersections()?;
+                        layers.points("sampled offset intersections", &points, theme.error);
                     }
-                    Ok(())
-                })
-                .inner
-                .err();
+                }
+                Ok(())
+            })
+            .inner
+            .err();
         });
     }
 }

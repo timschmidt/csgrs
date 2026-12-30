@@ -57,6 +57,18 @@ Editing a control or moving a loop between roles invalidates the affected
 snapshot. JSON and shared URLs store editor records. Loading them authors
 geometry from the stored coordinates.
 
+The Boolean and offset plots fit curves and intersection markers
+together. If a constant coordinate is too large for the plot to
+pad, the editor centers that axis. Near binary64 range limits it
+rescales both axes by the same power of two. Labels and edits use
+model units. Panning keeps the current display scale. Double-click
+to fit the visible layers again.
+
+A large difference in scale can still make small features disappear.
+Display coordinates can underflow or coincide on the binary32 screen.
+A label outside the representable model range reads `out of range`.
+Fitting the plot leaves the stored coordinates unchanged.
+
 Drag a visible handle with the primary button. If several overlap,
 the first in operand, material-before-hole, loop and table order wins.
 Use the table to reach a covered handle. Both copies of a joint move

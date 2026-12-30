@@ -1,7 +1,7 @@
 //! Primary-button editing and panning shared by single and compound plots.
 
 use crate::geometry::{Polyline, Vertex};
-use crate::plotting::find_near_vertex;
+use crate::plotting::{PlotScale, find_near_vertex};
 use egui::{PointerButton, Vec2};
 use egui_plot::{PlotTransform, PlotUi};
 
@@ -18,6 +18,8 @@ pub(super) struct DragState {
 struct Capture {
     /// Maps the total displacement using the axes at drag start.
     transform: PlotTransform,
+    /// Conversion used for both the initial hit and all subsequent edits.
+    scale: PlotScale,
     /// A press outside every visible handle pans the original bounds.
     target: Option<Handle>,
 }
@@ -37,7 +39,12 @@ struct Handle {
 impl DragState {
     /// Only the primary drag of this plot can change visible sources.
     /// Resolve ties in display order. Empty lists still allow panning.
-    pub(super) fn update(&mut self, plot: &mut PlotUi<'_>, groups: &mut [&mut [Polyline]]) {
+    pub(super) fn update(
+        &mut self,
+        plot: &mut PlotUi<'_>,
+        scale: PlotScale,
+        groups: &mut [&mut [Polyline]],
+    ) {
         let response = plot.response();
         if !response.dragged_by(PointerButton::Primary) {
             self.capture = None;
@@ -48,7 +55,7 @@ impl DragState {
                 return;
             };
             let target = groups.iter().enumerate().find_map(|(group, wires)| {
-                let (wire, index) = find_near_vertex(plot, pos, wires)?;
+                let (wire, index) = find_near_vertex(plot, scale, pos, wires)?;
                 Some(Handle {
                     group,
                     wire,
@@ -58,6 +65,7 @@ impl DragState {
             });
             self.capture = Some(Capture {
                 transform: *plot.transform(),
+                scale,
                 target,
             });
         }
@@ -94,8 +102,7 @@ impl Capture {
                 .get_mut(h.group)
                 .and_then(|group| group.get_mut(h.wire))
                 .ok_or("Missing drag loop")?;
-            let x = h.origin.x + dx;
-            let y = h.origin.y + dy;
+            let [x, y] = self.scale.moved([h.origin.x, h.origin.y], [dx, dy]);
             if (dx != 0. && x == h.origin.x) || (dy != 0. && y == h.origin.y) {
                 return Err("Drag is smaller than the coordinate spacing".into());
             }
@@ -141,7 +148,7 @@ mod pointer_tests {
                     .default_x_bounds(-extent, extent)
                     .default_y_bounds(-extent, extent)
                     .show(ui, |plot| {
-                        drag.update(plot, groups);
+                        drag.update(plot, PlotScale::MODEL, groups);
                     });
                 transform = Some(response.transform);
             });
@@ -322,5 +329,61 @@ mod pointer_tests {
         );
         assert!(drag.capture.is_none());
         assert_eq!(wire, original);
+    }
+
+    /// Hit an actual displayed endpoint after auto-fit. Moving it must
+    /// undo the display scale before the editor lifts the new coordinate.
+    #[test]
+    fn pointer_drag_inverts_the_automatic_scale() {
+        use crate::plotting::show_editor;
+        for extent in [2.0_f64.powi(-1010), 2.0_f64.powi(1010)] {
+            let ctx = egui::Context::default();
+            let mut drag = DragState::default();
+            let mut wire = Polyline::new();
+            wire.add(-extent, -extent, 0.);
+            wire.add(extent, extent, 0.);
+            let mut render = |events| {
+                let mut result = None;
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, Vec2::splat(700.))),
+                    events,
+                    ..Default::default()
+                };
+                let _ = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let plot = show_editor(ui, "scaled", |plot, layers, scale| {
+                            drag.update(plot, scale, &mut [std::slice::from_mut(&mut wire)]);
+                            layers.polyline(
+                                "source",
+                                &wire,
+                                egui::Color32::WHITE,
+                                None,
+                                Some(egui::Color32::WHITE),
+                            );
+                            plot.screen_from_plot(PlotPoint::from(scale.project([extent, extent])))
+                        });
+                        result = Some((plot.inner, plot.transform));
+                    });
+                });
+                result.unwrap()
+            };
+            render(vec![]);
+            render(vec![]);
+            let (origin, transform) = render(vec![]);
+            assert!(transform.frame().contains(origin));
+            let delta = (transform.frame().center() - origin) * 0.5;
+            render(vec![Event::PointerMoved(origin), button(origin, true)]);
+            render(vec![Event::PointerMoved(origin + delta)]);
+            assert!(drag.error.is_none(), "{:?}", drag.error);
+            let moved = wire.handle(1).unwrap();
+            for component in [moved.x, moved.y] {
+                assert!(
+                    (component / extent - 0.5).abs() < 1e-5,
+                    "{moved:?}, extent {extent}"
+                );
+            }
+            assert_eq!(wire.handle(0), Some(Vertex::new(-extent, -extent, 0.)));
+            wire.validate_editor_record(false).unwrap();
+        }
     }
 }

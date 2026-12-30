@@ -1,16 +1,15 @@
 //! Sample editor geometry for screen rendering, handle picking and plot bounds.
 //!
-//! Keep distinct binary64 positions until the plot transform applies the
-//! current zoom. Screen positions can still coincide after conversion to
-//! binary32. The sampled mesh carries no exact membership guarantee.
+//! Fit all visible layers in one binary64 frame. Extreme scale differences
+//! can underflow small coordinates, and distinct positions can coincide
+//! on the binary32 screen. The mesh gives no exact membership guarantee.
 
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use egui::{Color32, Shape as EguiShape};
 use egui_plot::{
-    PlotBounds, PlotGeometry, PlotItem, PlotItemBase, PlotPoint, PlotPoints, PlotTransform, PlotUi,
-    Points,
+    PlotBounds, PlotGeometry, PlotItem, PlotItemBase, PlotPoint, PlotTransform, PlotUi,
 };
 use lyon::path::Path;
 use lyon::tessellation::{
@@ -24,75 +23,319 @@ pub const PLOT_VERTEX_RADIUS: f32 = 4.0;
 /// Requested angular increment in radians for the display sampler’s circular segments.
 const SAMPLE_ANGLE_STEP: f64 = 0.04;
 
-/// Submit one sampled wire with optional fill and handle markers. Invalid coordinates or nonfinite
-/// samples suppress the item.
-pub fn draw_polyline(
-    plot_ui: &mut PlotUi<'_>,
-    name: impl Into<String>,
-    polyline: &Polyline,
-    stroke: Color32,
-    fill: Option<Color32>,
-    vertex_color: Option<Color32>,
-) {
-    let Some(item) = PolylinePlotItem::new(name, polyline) else {
-        return;
-    };
-    plot_ui.add(
-        item.stroke_color(stroke)
-            .fill_color(fill.unwrap_or(Color32::TRANSPARENT))
-            .vertex_color(vertex_color.unwrap_or(Color32::TRANSPARENT)),
-    );
+/// Common origin and power-of-two scale for the editable plot layers.
+/// Only display copies change. All axes, overlays and pointer edits in a
+/// frame use the same factor.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct PlotScale {
+    /// Center of each translated constant axis in the original model.
+    origin: [f64; 2],
+    /// Plot units per model unit. Always finite and strictly positive.
+    factor: f64,
 }
 
-/// Submit materials and holes in one compound plot item. A nonfinite loop suppresses the whole item
-/// so its other loops cannot paint a misleading fill.
-pub fn draw_shape(
-    plot_ui: &mut PlotUi<'_>,
-    name: &str,
-    shape: &Shape,
-    stroke: Color32,
-    fill: Option<Color32>,
-    vertex_color: Option<Color32>,
-) {
-    let Some(item) = ShapePlotItem::new(name, shape) else {
-        return;
+impl PlotScale {
+    /// No change of units on ordinary scenes and fixed demo plots.
+    pub(crate) const MODEL: Self = Self {
+        origin: [0.; 2],
+        factor: 1.,
     };
-    plot_ui.add(
-        item.stroke_color(stroke)
-            .fill_color(fill.unwrap_or(Color32::TRANSPARENT))
-            .vertex_color(vertex_color.unwrap_or(Color32::TRANSPARENT)),
-    );
-}
 
-/// Plot the finite members of an independent point overlay with markers at 1.5 times the handle
-/// radius.
-pub fn draw_points(plot_ui: &mut PlotUi<'_>, name: &str, points: &[[f64; 2]], color: Color32) {
-    let points: Vec<_> = points
-        .iter()
-        .copied()
-        .filter(|point| point.iter().all(|v| v.is_finite()))
-        .collect();
-    if points.is_empty() {
-        return;
+    /// Center a constant axis when a half-span of padding could vanish
+    /// or its midpoint calculation could overflow. This keeps a unit line
+    /// visible even at a constant abscissa of 10¹⁵⁰. For nonconstant
+    /// axes, examine extrema before subtracting possibly opposite limits.
+    fn for_bounds(bounds: PlotBounds) -> Self {
+        if !bounds.is_finite() {
+            return Self::MODEL;
+        }
+        let lo = bounds.min();
+        let hi = bounds.max();
+        let mut origin = [0.; 2];
+        let mut magnitude = 0_f64;
+        for i in 0..2 {
+            if lo[i] == hi[i] && lo[i] != 0. {
+                let span = hi[1 - i] - lo[1 - i];
+                let padding = if span > 0. { span * 0.5 } else { 0.5 };
+                if lo[i] + padding == lo[i]
+                    || lo[i] - padding == lo[i]
+                    || !padding.is_finite()
+                    || !(lo[i] + hi[i]).is_finite()
+                {
+                    origin[i] = lo[i];
+                    continue;
+                }
+            }
+            magnitude = magnitude.max(lo[i].abs()).max(hi[i].abs());
+        }
+        // Leave room to grow by a factor of at least 2¹²⁰,
+        // or lift the smallest subnormal clear of slope overflow.
+        let factor = if magnitude > 2_f64.powi(900) {
+            2_f64.powi(-128)
+        } else if magnitude != 0. && magnitude < 2_f64.powi(-900) {
+            2_f64.powi(1023)
+        } else {
+            1.
+        };
+        Self { origin, factor }
     }
-    plot_ui.points(
-        Points::new(name, PlotPoints::from(points))
-            .radius(PLOT_VERTEX_RADIUS * 1.5)
-            .color(color),
-    );
+
+    /// Map a model coordinate to the frame. Values on a very different
+    /// scale from the visible samples can still round together or overflow.
+    pub(crate) fn project(self, [x, y]: [f64; 2]) -> [f64; 2] {
+        [
+            (x - self.origin[0]) * self.factor,
+            (y - self.origin[1]) * self.factor,
+        ]
+    }
+
+    /// Apply the horizontal and vertical plot displacements to the authored position.
+    /// Keep unmoved components verbatim, even when the frame lost precision.
+    pub(crate) fn moved(self, position: [f64; 2], delta: [f64; 2]) -> [f64; 2] {
+        let projected = self.project(position);
+        std::array::from_fn(|i| {
+            if delta[i] == 0. {
+                position[i]
+            } else {
+                (projected[i] + delta[i]) / self.factor + self.origin[i]
+            }
+        })
+    }
+
+    /// Label ticks and hovered points in the model units used in the
+    /// editor. Off-model margins can exceed the range of binary64.
+    fn label(self, axis: usize, value: f64) -> String {
+        let model = value / self.factor + self.origin[axis];
+        if !model.is_finite() || (value != 0. && value / self.factor == 0.) {
+            return "out of range".into();
+        }
+        if model != 0. && !(1e-5..1e7).contains(&model.abs()) {
+            format!("{model:e}")
+        } else {
+            model.to_string()
+        }
+    }
+}
+
+/// Collect the visible layers before choosing units. A manual viewport
+/// keeps its previous units until the plot returns to automatic bounds.
+/// The callback receives the previous frame's scale for hit testing.
+/// The returned transform uses plot units, while labels use model units.
+pub(crate) fn show_editor<R>(
+    ui: &mut egui::Ui,
+    id: &'static str,
+    draw: impl FnOnce(&mut PlotUi<'_>, &mut Layers, PlotScale) -> R,
+) -> egui_plot::PlotResponse<R> {
+    let key = ui.make_persistent_id(("editor plot units", id));
+    let previous = ui
+        .data_mut(|data| data.get_temp(key))
+        .unwrap_or(PlotScale::MODEL);
+    let units = std::cell::Cell::new(previous);
+    let tick = |axis: usize, mark: egui_plot::GridMark| {
+        let scale = units.get();
+        if scale == PlotScale::MODEL && mark.value.abs() < 1e7 {
+            let decimals = (-mark.step_size.log10().round()) as usize;
+            egui::emath::format_with_decimals_in_range(mark.value, decimals..=decimals)
+        } else {
+            scale.label(axis, mark.value)
+        }
+    };
+    egui_plot::Plot::new(id)
+        .data_aspect(1.)
+        .allow_drag(false)
+        .x_axis_formatter(|mark, _| tick(0, mark))
+        .y_axis_formatter(|mark, _| tick(1, mark))
+        .label_formatter(|name, p| {
+            format!(
+                "{name}\nx = {}\ny = {}",
+                units.get().label(0, p.x),
+                units.get().label(1, p.y)
+            )
+        })
+        .show(ui, |plot| {
+            let mut layers = Layers::default();
+            let result = draw(plot, &mut layers, previous);
+            let scale = if plot.auto_bounds().all() {
+                PlotScale::for_bounds(layers.bounds())
+            } else {
+                previous
+            };
+            units.set(scale);
+            plot.ctx().data_mut(|data| data.insert_temp(key, scale));
+            layers.submit(plot, scale);
+            result
+        })
+}
+
+/// Ordered paint requests for one frame, sampled in binary64 model space.
+#[derive(Default)]
+pub(crate) struct Layers {
+    /// Each layer is a whole compound path or an independent set of markers.
+    #[expect(
+        clippy::vec_box,
+        reason = "PlotUi::add_item takes ownership of each box"
+    )]
+    items: Vec<Box<Layer>>,
+}
+
+impl Layers {
+    /// Sample one wire, omitting a malformed or nonfinite display.
+    pub(crate) fn polyline(
+        &mut self,
+        name: impl Into<String>,
+        wire: &Polyline,
+        stroke: Color32,
+        fill: Option<Color32>,
+        handles: Option<Color32>,
+    ) {
+        self.paths(name, std::iter::once(wire), stroke, fill, handles);
+    }
+
+    /// Sample material and holes together. A malformed hole must suppress
+    /// its entire layer so the fill cannot silently cover it.
+    pub(crate) fn shape(
+        &mut self,
+        name: &str,
+        shape: &Shape,
+        stroke: Color32,
+        fill: Option<Color32>,
+        handles: Option<Color32>,
+    ) {
+        self.paths(
+            name,
+            shape.materials.iter().chain(&shape.holes),
+            stroke,
+            fill,
+            handles,
+        );
+    }
+
+    /// Preserve loop order for one even-odd fill. Only retain handle
+    /// coordinates if this layer actually paints markers.
+    fn paths<'a>(
+        &mut self,
+        name: impl Into<String>,
+        wires: impl Iterator<Item = &'a Polyline>,
+        stroke: Color32,
+        fill: Option<Color32>,
+        handles: Option<Color32>,
+    ) {
+        let handles = handles.unwrap_or(Color32::TRANSPARENT);
+        let mut polylines = Vec::with_capacity(wires.size_hint().0);
+        for wire in wires {
+            let Some(path) = DrawPolyline::from_polyline(wire, handles != Color32::TRANSPARENT)
+            else {
+                return;
+            };
+            polylines.push(path);
+        }
+        let bounds = draw_polylines_bounds(&polylines);
+        let fill = fill.unwrap_or(Color32::TRANSPARENT);
+        self.items.push(Box::new(Layer {
+            base: PlotItemBase::new(name.into()),
+            bounds,
+            content: Content::Paths {
+                polylines,
+                stroke,
+                fill,
+                handles,
+            },
+        }));
+    }
+
+    /// Keep finite members of an independent point overlay, with the
+    /// usual egui hover information and markers at 1.5 times handle size.
+    pub(crate) fn points(&mut self, name: &str, points: &[[f64; 2]], color: Color32) {
+        let mut bounds = PlotBounds::NOTHING;
+        let points: Vec<_> = points
+            .iter()
+            .copied()
+            .filter(|p| p.iter().all(|v| v.is_finite()))
+            .map(PlotPoint::from)
+            .inspect(|p| bounds.extend_with(p))
+            .collect();
+        if !points.is_empty() {
+            self.items.push(Box::new(Layer {
+                base: PlotItemBase::new(name.into()),
+                bounds,
+                content: Content::Markers { points, color },
+            }));
+        }
+    }
+
+    /// Enclose all visible samples and overlays, excluding off-curve handles.
+    fn bounds(&self) -> PlotBounds {
+        let mut bounds = PlotBounds::NOTHING;
+        for item in &self.items {
+            bounds.merge(&item.bounds);
+        }
+        bounds
+    }
+
+    /// The fixed corner examples and generated stress corpus use ordinary
+    /// model units shared with their labels and explicit fit rectangles.
+    pub(crate) fn draw(self, plot: &mut PlotUi<'_>) {
+        self.submit(plot, PlotScale::MODEL);
+    }
+
+    /// Publish every layer in order with one representable automatic
+    /// viewport. Empty layers do not contribute to automatic bounds.
+    fn submit(mut self, plot: &mut PlotUi<'_>, scale: PlotScale) {
+        if scale != PlotScale::MODEL {
+            for item in &mut self.items {
+                item.rescale(scale);
+            }
+        }
+        let bounds = self.bounds();
+        if let Some(first) = self.items.first_mut()
+            && bounds.is_finite()
+        {
+            first.bounds = fit_bounds(bounds);
+        }
+        for item in self.items {
+            plot.add_item(item);
+        }
+    }
+}
+
+/// Widen collapsed axes when the ordinary padding would round away.
+/// The relative floor protects the equal-aspect expansion even
+/// when one axis is subnormal beside a much wider span. No samples
+/// or model coordinates are changed by this viewport adjustment.
+fn fit_bounds(bounds: PlotBounds) -> PlotBounds {
+    let mut lo = bounds.min();
+    let mut hi = bounds.max();
+    let span = bounds.width().max(bounds.height());
+    for i in 0..2 {
+        let width = hi[i] - lo[i];
+        let floor = span * f64::EPSILON;
+        if width == 0. {
+            let usual = if span == 0. { 0.5 } else { span * 0.5 };
+            if lo[i] - usual == hi[i] + usual {
+                lo[i] = lo[i].next_down();
+                hi[i] = hi[i].next_up();
+            }
+        } else if width < floor {
+            lo[i] -= floor;
+            hi[i] += floor;
+        }
+    }
+    PlotBounds::from_min_max(lo, hi)
 }
 
 /// Return the first polyline and flattened handle indices whose screen-space box contains the
 /// pointer. The box includes the input device’s aim radius.
 pub fn find_near_vertex(
     plot_ui: &PlotUi<'_>,
+    scale: PlotScale,
     coord: egui::Pos2,
     polylines: &[Polyline],
 ) -> Option<(usize, usize)> {
     let hit_size = 2.0 * (plot_ui.ctx().input(|i| i.aim_radius()) + PLOT_VERTEX_RADIUS);
     for (pline_index, polyline) in polylines.iter().enumerate() {
         for (vertex_index, vertex) in polyline.handles().enumerate() {
-            let screen = plot_ui.screen_from_plot(PlotPoint::new(vertex.x, vertex.y));
+            let screen =
+                plot_ui.screen_from_plot(PlotPoint::from(scale.project([vertex.x, vertex.y])));
             if !screen.is_finite() {
                 continue;
             }
@@ -110,7 +353,7 @@ pub fn find_near_vertex(
 struct DrawPolyline {
     /// Ordered chord endpoints used for path tessellation and plot bounds.
     points: Vec<[f64; 2]>,
-    /// Handle centers drawn independently of sampled chords.
+    /// Handle centers when requested, independent of sampled chords.
     vertices: Vec<[f64; 2]>,
     /// Whether to close the last chord back to the first sample.
     closed: bool,
@@ -119,235 +362,151 @@ struct DrawPolyline {
 impl DrawPolyline {
     /// Reject invalid controls or nonfinite samples. Preserve nearby
     /// positions because they may be far apart on screen after zooming.
-    fn from_polyline(polyline: &Polyline) -> Option<Self> {
+    fn from_polyline(polyline: &Polyline, with_handles: bool) -> Option<Self> {
         let points = polyline.plot_samples(SAMPLE_ANGLE_STEP).ok()?;
         Some(Self {
             points,
-            vertices: polyline.handles().map(|v| [v.x, v.y]).collect(),
+            vertices: if with_handles {
+                polyline.handles().map(|v| [v.x, v.y]).collect()
+            } else {
+                Vec::new()
+            },
             closed: polyline.is_closed(),
         })
     }
 }
 
-/// One sampled editor wire painted as a custom egui plot item.
-struct PolylinePlotItem {
-    /// Label returned to the plot legend.
-    name: String,
-    /// Single sampled wire consumed by the common path renderer.
-    polylines: Vec<DrawPolyline>,
-    /// Outline paint, with transparent selecting no stroke.
-    stroke_color: Color32,
-    /// Interior paint, with transparent selecting no fill.
-    fill_color: Color32,
-    /// Handle marker paint, with transparent hiding the handles.
-    vertex_color: Color32,
-    /// Item identity and common plot metadata used by egui_plot.
+/// Plot metadata, automatic range and display copies for one paint layer.
+struct Layer {
+    /// Name, identity and hover state used by egui.
     base: PlotItemBase,
+    /// Sample bounds in current units. The first layer also carries
+    /// any padding required to fit the full frame.
+    bounds: PlotBounds,
+    /// Screen paths and overlays share a single plot coordinate system.
+    content: Content,
 }
 
-impl PolylinePlotItem {
-    /// Create an initially transparent item when the wire supplies finite controls and samples.
-    fn new(name: impl Into<String>, polyline: &Polyline) -> Option<Self> {
-        let name = name.into();
-        Some(Self {
-            base: PlotItemBase::new(name.clone()),
-            name,
-            polylines: vec![DrawPolyline::from_polyline(polyline)?],
-            stroke_color: Color32::TRANSPARENT,
-            fill_color: Color32::TRANSPARENT,
-            vertex_color: Color32::TRANSPARENT,
-        })
-    }
-
-    /// Set the sampled path outline color.
-    fn stroke_color(mut self, color: Color32) -> Self {
-        self.stroke_color = color;
-        self
-    }
-
-    /// Set the color for Lyon’s default even-odd fill.
-    fn fill_color(mut self, color: Color32) -> Self {
-        self.fill_color = color;
-        self
-    }
-
-    /// Set the color of the circular control-handle markers.
-    fn vertex_color(mut self, color: Color32) -> Self {
-        self.vertex_color = color;
-        self
-    }
+/// Two kinds of geometry with different failure and picking semantics.
+enum Content {
+    /// One sampled path with any number of subpaths.
+    Paths {
+        /// Material loops followed by holes, or one open or closed wire.
+        polylines: Vec<DrawPolyline>,
+        /// Outline paint or transparent for no outline.
+        stroke: Color32,
+        /// Even-odd interior paint or transparent for no fill.
+        fill: Color32,
+        /// Marker paint or transparent for no handles.
+        handles: Color32,
+    },
+    /// Independent positions which can each supply a hover label.
+    Markers {
+        /// Finite intersections in submission order.
+        points: Vec<PlotPoint>,
+        /// Paint shared by all markers in this overlay.
+        color: Color32,
+    },
 }
 
-impl PlotItem for PolylinePlotItem {
-    /// Tessellate a representable screen-space path and append any representable handle markers.
-    fn shapes(&self, _ui: &egui::Ui, transform: &PlotTransform, shapes: &mut Vec<EguiShape>) {
-        if let Some(path) = polylines_path(&self.polylines, transform) {
-            push_path_shapes(&path, self.stroke_color, self.fill_color, shapes);
+impl Layer {
+    /// Convert only sampled display copies. A marker outside the
+    /// representable manual view cannot supply a position or hover label.
+    fn rescale(&mut self, scale: PlotScale) {
+        let convert = |point| scale.project(point);
+        self.bounds =
+            PlotBounds::from_min_max(convert(self.bounds.min()), convert(self.bounds.max()));
+        match &mut self.content {
+            Content::Paths { polylines, .. } => {
+                for wire in polylines {
+                    for point in wire.points.iter_mut().chain(&mut wire.vertices) {
+                        *point = convert(*point);
+                    }
+                }
+            }
+            Content::Markers { points, .. } => points.retain_mut(|p| {
+                [p.x, p.y] = convert([p.x, p.y]);
+                p.x.is_finite() && p.y.is_finite()
+            }),
         }
-        push_polyline_vertices(&self.polylines, self.vertex_color, transform, shapes);
+    }
+}
+
+impl PlotItem for Layer {
+    /// Reject an entire compound path if any chord cannot reach the
+    /// screen. Markers and handles can be drawn independently.
+    fn shapes(&self, _ui: &egui::Ui, transform: &PlotTransform, shapes: &mut Vec<EguiShape>) {
+        match &self.content {
+            Content::Paths {
+                polylines,
+                stroke,
+                fill,
+                handles,
+            } => {
+                if let Some(path) = polylines_path(polylines, transform) {
+                    push_path_shapes(&path, *stroke, *fill, shapes);
+                }
+                push_polyline_vertices(polylines, *handles, transform, shapes);
+            }
+            Content::Markers { points, color } => {
+                let radius = 1.5
+                    * PLOT_VERTEX_RADIUS
+                    * if self.highlighted() {
+                        std::f32::consts::SQRT_2
+                    } else {
+                        1.
+                    };
+                for point in points {
+                    let pos = transform.position_from_point(point);
+                    if pos.is_finite() {
+                        shapes.push(EguiShape::circle_filled(pos, radius, *color));
+                    }
+                }
+            }
+        }
     }
 
-    /// Samples are fixed when the item is built, independent of the visible x range.
+    /// Sampling is independent of the visible x range.
     fn initialize(&mut self, _x_range: RangeInclusive<f64>) {}
 
-    /// Borrow the scene-supplied plot label.
-    fn name(&self) -> &str {
-        &self.name
-    }
-
-    /// Use fill paint for the legend when enabled, otherwise use the stroke.
+    /// Prefer the fill color for a filled path in the legend.
     fn color(&self) -> Color32 {
-        if self.fill_color == Color32::TRANSPARENT {
-            self.stroke_color
-        } else {
-            self.fill_color
+        match &self.content {
+            Content::Markers { color, .. } => *color,
+            Content::Paths { stroke, fill, .. } => {
+                if *fill == Color32::TRANSPARENT {
+                    *stroke
+                } else {
+                    *fill
+                }
+            }
         }
     }
 
-    /// Ignore highlight requests for this custom-painted geometry.
-    fn highlight(&mut self) {}
-
-    /// Report the fixed unhighlighted state.
-    fn highlighted(&self) -> bool {
-        false
-    }
-
-    /// Disable the standard plot hover overlay for the sampled contours.
+    /// Only independent points participate in egui's standard hover overlay.
     fn allow_hover(&self) -> bool {
-        false
+        matches!(self.content, Content::Markers { .. })
     }
 
-    /// Expose no generic plot geometry for cursor inspection.
+    /// Curves use separate handle picking. Give egui only intersection points.
     fn geometry(&self) -> PlotGeometry<'_> {
-        PlotGeometry::None
+        match &self.content {
+            Content::Markers { points, .. } => PlotGeometry::Points(points),
+            Content::Paths { .. } => PlotGeometry::None,
+        }
     }
 
-    /// Enclose the sampled path points for plot auto-ranging.
+    /// Include the padded viewport during automatic fitting.
     fn bounds(&self) -> PlotBounds {
-        draw_polylines_bounds(&self.polylines)
+        self.bounds
     }
 
-    /// Borrow the common item metadata for plot bookkeeping.
+    /// Borrow the layer identity and hover metadata.
     fn base(&self) -> &PlotItemBase {
         &self.base
     }
 
-    /// Allow the plot to update the shared item metadata.
-    fn base_mut(&mut self) -> &mut PlotItemBase {
-        &mut self.base
-    }
-}
-
-/// A compound display path containing material contours followed by holes.
-struct ShapePlotItem {
-    /// Label returned to the plot legend.
-    name: String,
-    /// Sampled material contours followed by sampled holes in display order.
-    polylines: Vec<DrawPolyline>,
-    /// Outline paint, with transparent selecting no stroke.
-    stroke_color: Color32,
-    /// Interior paint, with transparent selecting no fill.
-    fill_color: Color32,
-    /// Handle marker paint, with transparent hiding the handles.
-    vertex_color: Color32,
-    /// Item identity and common plot metadata used by egui_plot.
-    base: PlotItemBase,
-}
-
-impl ShapePlotItem {
-    /// Collect every contour before creating the item. A failed contour cancels the compound
-    /// display.
-    fn new(name: impl Into<String>, shape: &Shape) -> Option<Self> {
-        let name = name.into();
-        Some(Self {
-            base: PlotItemBase::new(name.clone()),
-            name,
-            polylines: shape
-                .materials
-                .iter()
-                .chain(shape.holes.iter())
-                .map(DrawPolyline::from_polyline)
-                .collect::<Option<_>>()?,
-            stroke_color: Color32::TRANSPARENT,
-            fill_color: Color32::TRANSPARENT,
-            vertex_color: Color32::TRANSPARENT,
-        })
-    }
-
-    /// Set the sampled path outline color.
-    fn stroke_color(mut self, color: Color32) -> Self {
-        self.stroke_color = color;
-        self
-    }
-
-    /// Set the color for Lyon’s default even-odd fill.
-    fn fill_color(mut self, color: Color32) -> Self {
-        self.fill_color = color;
-        self
-    }
-
-    /// Set the color of the circular control-handle markers.
-    fn vertex_color(mut self, color: Color32) -> Self {
-        self.vertex_color = color;
-        self
-    }
-}
-
-impl PlotItem for ShapePlotItem {
-    /// Tessellate a representable screen-space path and append any representable handle markers.
-    fn shapes(&self, _ui: &egui::Ui, transform: &PlotTransform, shapes: &mut Vec<EguiShape>) {
-        if let Some(path) = polylines_path(&self.polylines, transform) {
-            push_path_shapes(&path, self.stroke_color, self.fill_color, shapes);
-        }
-        push_polyline_vertices(&self.polylines, self.vertex_color, transform, shapes);
-    }
-
-    /// Samples are fixed when the item is built, independent of the visible x range.
-    fn initialize(&mut self, _x_range: RangeInclusive<f64>) {}
-
-    /// Borrow the scene-supplied plot label.
-    fn name(&self) -> &str {
-        &self.name
-    }
-
-    /// Use fill paint for the legend when enabled, otherwise use the stroke.
-    fn color(&self) -> Color32 {
-        if self.fill_color == Color32::TRANSPARENT {
-            self.stroke_color
-        } else {
-            self.fill_color
-        }
-    }
-
-    /// Ignore highlight requests for this custom-painted geometry.
-    fn highlight(&mut self) {}
-
-    /// Report the fixed unhighlighted state.
-    fn highlighted(&self) -> bool {
-        false
-    }
-
-    /// Disable the standard plot hover overlay for the sampled contours.
-    fn allow_hover(&self) -> bool {
-        false
-    }
-
-    /// Expose no generic plot geometry for cursor inspection.
-    fn geometry(&self) -> PlotGeometry<'_> {
-        PlotGeometry::None
-    }
-
-    /// Enclose the sampled path points for plot auto-ranging.
-    fn bounds(&self) -> PlotBounds {
-        draw_polylines_bounds(&self.polylines)
-    }
-
-    /// Borrow the common item metadata for plot bookkeeping.
-    fn base(&self) -> &PlotItemBase {
-        &self.base
-    }
-
-    /// Allow the plot to update the shared item metadata.
+    /// Allow egui to highlight a selected overlay.
     fn base_mut(&mut self) -> &mut PlotItemBase {
         &mut self.base
     }
@@ -564,8 +723,18 @@ mod tests {
             .collect::<Vec<_>>();
         for hole in [legacy, explicit] {
             let shape = Shape::from_marked_loops(vec![outer.clone(), hole.marked_hole()]);
-            let item = ShapePlotItem::new("square frame", &shape).unwrap();
-            let path = polylines_path(&item.polylines, &transform).unwrap();
+            let mut layers = Layers::default();
+            layers.shape(
+                "square frame",
+                &shape,
+                Color32::TRANSPARENT,
+                Some(Color32::WHITE),
+                None,
+            );
+            let Content::Paths { polylines, .. } = &layers.items[0].content else {
+                panic!("missing paths")
+            };
+            let path = polylines_path(polylines, &transform).unwrap();
             let mut meshes = Vec::new();
             push_path_shapes(&path, Color32::TRANSPARENT, Color32::WHITE, &mut meshes);
             let [EguiShape::Mesh(mesh)] = meshes.as_slice() else {
@@ -581,7 +750,7 @@ mod tests {
                 area += (ab.x * ac.y - ab.y * ac.x).abs() / 2.0;
             }
             assert_eq!(area, 256.0 * 256.0 - 128.0 * 128.0);
-            assert_eq!(item.polylines[1].points, expected);
+            assert_eq!(polylines[1].points, expected);
         }
     }
 
@@ -599,7 +768,9 @@ mod tests {
         )
         .marked_hole();
         let shape = Shape::from_marked_loops(vec![material, hole]);
-        assert!(ShapePlotItem::new("invalid hole", &shape).is_none());
+        let mut layers = Layers::default();
+        layers.shape("invalid hole", &shape, Color32::WHITE, None, None);
+        assert!(layers.items.is_empty());
     }
 
     /// Squaring the radius used to overflow on this finite semicircle.
@@ -608,8 +779,12 @@ mod tests {
     fn large_semicircle_reaches_the_screen_when_samples_fit() {
         let arc = Polyline::closed(&[(1e300, 0.0, 1.0), (-1e300, 0.0, 0.0)]);
         assert!(arc.validate_finite().is_ok());
-        let item = PolylinePlotItem::new("semicircle", &arc).unwrap();
-        let points = &item.polylines[0].points;
+        let mut layers = Layers::default();
+        layers.polyline("semicircle", &arc, Color32::WHITE, None, None);
+        let Content::Paths { polylines, .. } = &layers.items[0].content else {
+            panic!("missing arc")
+        };
+        let points = &polylines[0].points;
         assert_eq!(points.first(), Some(&[1e300, 0.0]));
         assert!(points.contains(&[-1e300, 0.0]));
         assert!(points.iter().any(|p| p[1] > 0.99e300));
@@ -622,7 +797,7 @@ mod tests {
             PlotBounds::from_min_max([-1e300; 2], [1e300; 2]),
             [false, false],
         );
-        assert!(polylines_path(&item.polylines, &transform).is_some());
+        assert!(polylines_path(polylines, &transform).is_some());
     }
 
     /// With the same endpoints a bulge of 1e10 requires a sagitta
@@ -632,10 +807,14 @@ mod tests {
         let arc = Polyline::closed(&[(1e300, 0.0, 1e10), (-1e300, 0.0, 0.0)]);
         assert!(arc.validate_finite().is_ok());
         assert!(arc.plot_samples(SAMPLE_ANGLE_STEP).is_err());
-        assert!(PolylinePlotItem::new("overflow", &arc).is_none());
+        let mut layers = Layers::default();
+        layers.polyline("overflow", &arc, Color32::WHITE, None, None);
+        assert!(layers.items.is_empty());
         let material = Polyline::closed(&[(0., 0., 0.), (1., 0., 0.), (0., 1., 0.)]);
         let shape = Shape::from_marked_loops(vec![material, arc.marked_hole()]);
-        assert!(ShapePlotItem::new("overflow in hole", &shape).is_none());
+        let mut layers = Layers::default();
+        layers.shape("overflow in hole", &shape, Color32::WHITE, None, None);
+        assert!(layers.items.is_empty());
     }
 
     /// A finite model-space point can overflow the screen coordinate type after zooming.
@@ -647,7 +826,7 @@ mod tests {
             [false, false],
         );
         let outer = Polyline::closed(&[(0.0, 0.0, 0.0), (2.0, 0.0, 0.0), (0.0, 2.0, 0.0)]);
-        let mut loops = vec![DrawPolyline::from_polyline(&outer).unwrap()];
+        let mut loops = vec![DrawPolyline::from_polyline(&outer, true).unwrap()];
         assert!(polylines_path(&loops, &transform).is_some());
         loops.push(DrawPolyline {
             points: vec![[0.0, 0.0], [1e200, 1.0]],
@@ -655,5 +834,154 @@ mod tests {
             closed: true,
         });
         assert!(polylines_path(&loops, &transform).is_none());
+    }
+
+    /// Auto-fit real plot items without a display server. Check the
+    /// resulting transform instead of just the raw data extrema.
+    fn fit_plot(mut draw: impl FnMut(&mut Layers)) -> (PlotTransform, PlotScale) {
+        let ctx = egui::Context::default();
+        let mut transform = None;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::Vec2::splat(528.),
+            )),
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let plot = show_editor(ui, "fit", |_, layers, _| {
+                    draw(layers);
+                    PlotScale::for_bounds(layers.bounds())
+                });
+                transform = Some((plot.transform, plot.inner));
+            });
+        });
+        transform.unwrap()
+    }
+
+    /// A one-unit vertical segment has no horizontal extent. Its
+    /// ordinate span cannot pad an abscissa with much coarser spacing.
+    #[test]
+    fn auto_fit_translated_vertical_wire() {
+        let x = 2.0_f64.powi(60);
+        let mut wire = Polyline::new();
+        wire.add(x, 0., 0.);
+        wire.add(x, 1., 0.);
+        wire.validate_editor_record(false).unwrap();
+        let (transform, scale) =
+            fit_plot(|ui| ui.polyline("line", &wire, Color32::WHITE, None, None));
+        let [sx, sy] = transform.dpos_dvalue();
+        assert!(sx.is_finite() && sy.is_finite());
+        assert!(sy.abs() > transform.frame().height() as f64 * 0.75);
+        for y in [0., 1.] {
+            let pos = transform.position_from_point(&PlotPoint::from(scale.project([x, y])));
+            assert!(transform.frame().contains(pos), "{pos:?}");
+        }
+    }
+
+    /// A single retained intersection far from the origin needs a
+    /// representable range even with no other plot items.
+    #[test]
+    fn auto_fit_isolated_marker() {
+        let marker = [-1e150, 1e150];
+        let (transform, scale) = fit_plot(|ui| ui.points("hit", &[marker], Color32::WHITE));
+        let p = transform.position_from_point(&PlotPoint::from(scale.project(marker)));
+        assert!(transform.frame().contains(p), "{p:?}");
+    }
+
+    /// Subnormal coordinate spans must not produce infinite slopes
+    /// or prevent a triangle from spanning the viewport.
+    #[test]
+    fn auto_fit_subnormal_compound() {
+        let unit = f64::from_bits(1);
+        let wire = Polyline::closed(&[(0., 0., 0.), (unit, 0., 0.), (0., unit, 0.)]);
+        let shape = Shape::from_marked_loops(vec![wire]);
+        let (transform, scale) =
+            fit_plot(|ui| ui.shape("tiny", &shape, Color32::WHITE, None, None));
+        assert!(transform.dpos_dvalue().into_iter().all(f64::is_finite));
+        let a = transform.position_from_point(&PlotPoint::from(scale.project([0., 0.])));
+        let b = transform.position_from_point(&PlotPoint::from(scale.project([unit, unit])));
+        assert!(a.distance(b) > transform.frame().width().min(transform.frame().height()));
+        for vertex in shape.materials[0].handles() {
+            let p = transform
+                .position_from_point(&PlotPoint::from(scale.project([vertex.x, vertex.y])));
+            assert!(transform.frame().contains(p), "{p:?}");
+        }
+    }
+
+    /// Opposite extrema overflow a raw width. One scale must place
+    /// the midpoint and both endpoints consistently across layers.
+    #[test]
+    fn auto_fit_opposite_limits_and_shared_marker() {
+        let mut line = Polyline::new();
+        line.add(f64::MIN, 0., 0.);
+        line.add(f64::MAX, 0., 0.);
+        let before = line.clone();
+        let (transform, scale) = fit_plot(|layers| {
+            layers.polyline("wide", &line, Color32::WHITE, None, Some(Color32::WHITE));
+            layers.points("hits", &[[0., 0.], [f64::NAN, 1.]], Color32::RED);
+            assert_eq!(layers.items.len(), 2);
+            let hits = &layers.items[1];
+            assert_eq!(hits.name(), "hits");
+            assert!(hits.allow_hover());
+            assert!(matches!(hits.geometry(),PlotGeometry::Points(points) if points.len()==1));
+        });
+        assert_eq!(line, before);
+        assert!(transform.bounds().width().is_finite());
+        let [left, center, right] = [f64::MIN, 0., f64::MAX].map(|x| {
+            let p = scale.project([x, 0.]);
+            assert_eq!(scale.label(0, p[0]).parse::<f64>().unwrap(), x);
+            let screen = transform.position_from_point(&PlotPoint::from(p));
+            assert!(transform.frame().contains(screen));
+            screen
+        });
+        assert!(right.x - left.x > 0.75 * transform.frame().width());
+        assert!((center.x - transform.frame().center().x).abs() < 0.01);
+        assert_eq!(scale.label(0, f64::MAX), "out of range");
+    }
+
+    /// Tabs reuse the same panel allocation slot. Manual bounds must
+    /// retain the tab's own coordinate system across intervening plots.
+    #[test]
+    fn auto_fit_preserves_per_plot_units() {
+        let ctx = egui::Context::default();
+        let run = |id: &'static str, x: f64| {
+            let mut previous = None;
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    show_editor(ui, id, |plot, layers, scale| {
+                        previous = Some(scale);
+                        layers.points("marker", &[[x, x]], Color32::WHITE);
+                        plot.set_plot_bounds(PlotBounds::new_symmetrical(1.));
+                    });
+                });
+            });
+            previous.unwrap()
+        };
+        for x in [1e180, -1e180] {
+            let id = if x > 0. { "a" } else { "b" };
+            assert!(run(id, x) == PlotScale::MODEL);
+        }
+        for (id, x) in [("a", 1e180), ("b", -1e180)] {
+            let scale = run(id, x);
+            assert_eq!(scale.project([x, x]), [0., 0.]);
+            assert_eq!(scale.label(0, 0.).parse::<f64>().unwrap(), x);
+        }
+    }
+
+    /// A thin but nonconstant axis beside a unit span would overflow
+    /// the aspect ratio. The viewport can grow without rewriting a sample.
+    #[test]
+    fn auto_fit_mixed_spans_keep_the_long_axis_visible() {
+        let tiny = f64::from_bits(1);
+        let points = [[0., 0.], [tiny, 1.]];
+        let (transform, scale) = fit_plot(|layers| layers.points("mixed", &points, Color32::RED));
+        assert!(scale == PlotScale::MODEL);
+        assert_eq!(scale.project(points[1]), points[1]);
+        let [sx, sy] = transform.dpos_dvalue();
+        assert!(sx.is_finite() && sy.is_finite());
+        assert!((sx / sy + 1.).abs() < 1e-5);
+        assert!(sy.abs() > f64::from(transform.frame().height()) * 0.75);
     }
 }

@@ -5,6 +5,15 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Share display coordinates across Hypercurve plot layers (2026-12-30)
+
+Inside the demo, collect wires, shapes and intersection markers
+in one `Layers` value per frame. Use `show_editor` for editable
+plots and pass the supplied scale to drag handling. The transform
+in the plot response maps display coordinates. Labels, live edits
+and serialized records remain in model units. The fixed corner and
+stress scenes use `Layers::draw` in their existing model units.
+
 ## Edit only incident Hypercurve handles (2026-12-30)
 
 In the Hypercurve demo, `Polyline::handles()` now iterates in table
