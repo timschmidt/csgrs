@@ -37,6 +37,7 @@ use num::bigint::{BigInt, BigUint, Sign};
 use serde::{Deserialize, Serialize};
 
 mod decimal;
+mod decimal_digits;
 mod scientific;
 /// Select the letter used for the exponent in checked scientific output.
 pub use scientific::ScientificCase;

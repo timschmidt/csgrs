@@ -66423,6 +66423,10 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Scalar projection and rounding stops](rustdoc-audit.part-6.md#scalar-projection-and-rounding-stops-30-december-2026)
 
+## Checked decimal storage (30 December 2026)
+
+[Checked decimal storage](rustdoc-audit.part-6.md#checked-decimal-storage-30-december-2026)
+
 ## Next work
 
 Apply the [pre-release caller migration](#exact-control-net-inputs-29-december-2026)
@@ -66431,8 +66435,9 @@ that accept display-only arguments or lose certainty through
 paired entry points. Follow [graphics cancellation](#graphics-cancellation-and-cache-ownership-30-december-2026)
 into remaining direct lossy projections and signal propagation.
 Follow [scalar projection](#scalar-projection-and-rounding-stops-30-december-2026)
-through owned primitive views, native formatting markers and
-unchecked temporary strings in scientific digit generation.
+through owned primitive views and native formatting markers.
+Follow [checked decimal storage](#checked-decimal-storage-30-december-2026)
+into canonical ratio reduction and big-integer allocation failures.
 Follow [ABI ownership](#abi-ownership-and-guarded-display-rounding-30-december-2026)
 into nested diagnostic formatters and scalar storage.
 Check primitive view stability at symbolic shortcuts and unresolved

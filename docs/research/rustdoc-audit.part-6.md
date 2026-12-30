@@ -7224,3 +7224,81 @@ finding or upstream rerun.
 Local evidence branch `rustdoc-scalar-stops-20261230` at
 `3ebecb33da8eb8707c85301f731319649c5b3854` retains `docs/evidence/2026-12-30-scalar-stops`
 (139 files, 822,737 bytes, digest `f898eb8ce870f90751b74ac282914ff09236590d722f9728ce08cd96452fce9b`).
+
+## Checked decimal storage (30 December 2026)
+
+**Parent witnesses.** On `516bd2876`, one-shot refusal of each of eight
+byte allocations aborted separate release processes. Scientific zero at
+17 places used an 18-byte padding string. For `1/8` at six places, scientific
+output allocated one and two bytes for ratio lengths and seven for
+rounded digits. Rounding `9.9999` to three scientific places used five
+bytes before normalizing the carry. Adaptive `1/8` at six places used six
+bytes. Fixed `1/8` at 52 places used 52 bytes and a 71-digit integer of
+nines used 72 bytes. Refusal of the old 38-byte scientific output buffer
+already returned `Problem::Exhausted` and allowed retry.
+
+**Scope.** Hyperreal owns checked text for rational storage and the two
+rational endpoints in the shared rounding search. Reviewed the following
+sources for P4–P6, P9–P10, P30 and P35–P36, including the new private
+module, actual allocator hooks and downstream formatting boundaries.
+
+- `crates/hyperreal/src/real/arithmetic.rs`
+- `crates/hyperreal/src/real/arithmetic/decimal.rs`
+- `crates/hyperreal/src/real/arithmetic/decimal_digits.rs`
+- `crates/hyperreal/src/real/arithmetic/scientific.rs`
+- `crates/hyperreal/tests/checked_decimal.rs`
+
+The digit writer reserves one output and, for wide magnitudes, a table
+of powers. A rejected reservation returns `Problem::Exhausted`. The eight
+removed layouts now yield the required strings. The tests also deny
+each actual output and a three-entry table, then retry the same value.
+Canonical reduction, big-integer limbs and nested evaluations still
+have infallible allocations. The input guards do not cap total work.
+
+**Numerical review.** The initial scientific scale comes from exact
+decimal lengths. Bounds on the binary logarithm conversion leave at
+most one separating decade per component within four million bits.
+An integer comparison resolves it, splitting powers over one million.
+The initial scale limit still applies before a downward correction.
+Both word and wide paths round exact quotients to nearest with ties
+to even. A full-width scientific carry drops one zero and advances
+the exponent. Fixed output preserves a negative rounded zero.
+The stack conversion carries each binary limb across up to eight
+19-digit chunks. Wider splits pad the full remainder even when zero.
+The enclosing request guards, endpoint agreement, cancellation order
+and adaptive notation window are unchanged. No geometry decisions
+or public names moved.
+
+**Evidence.** Seven release boundary cases covered both exponent
+limits, a correction to `1e-1000001`, and ratios with components beyond
+a million decimal digits. An independent Python integer calculation
+matched 5,508 strings over 1,836 cases with varying
+precision. All 21 complete texts agreed in twelve alternating release
+pairs. The [tradeoffs](feature-tradeoffs.md#checked-decimal-storage-30-december-2026)
+include slower short fixed calls and fewer allocations for wide output.
+
+The all-feature Hyperreal run passed 1,328 tests including four
+individually bounded high-memory cases, plus 48 doctests. Four cache
+configurations passed 124 further integration cases. Another 132 tests
+passed across Gerber, fabrication, schematic, diagnostic, rule export
+and GenCAD consumers. Workspace all-feature all-target checking and
+targeted Clippy passed with the two existing unused Cargo dependency
+warnings. Formatting, 14 interval inventory tests and 115 integration
+digests passed. The interval inventory was unchanged.
+
+Seven public/private library pairs checked 6,034 pages with no local
+link errors. Repeated views checked 3,910 fields including test views
+and 3,791 derived methods. All 1,294 registrations in the three
+reviewed harnesses matched documented expansions. Source scanning
+resolved 103,222 literal docs among 105,063 declarations, 1,838 inner
+module docs, three README inclusions and all 1,290 block locals.
+
+The owner waived the full workflow matrix. These counts
+do not establish repository-wide semantic review. The
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches 40 archived failures and four controls. No new CORE
+finding or upstream rerun.
+
+Local evidence branch `rustdoc-checked-digits-20261230` at
+`9b195c4507e8f007e56f7d0d493c736bef6e2278` retains `docs/evidence/2026-12-30-checked-digits`
+(107 files, 511,397 bytes, digest `25950f85a54ccbad9f4ffc1c243eb887d1f9c3d96f8b149d399619035e651b2f`).

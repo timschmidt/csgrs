@@ -1,9 +1,9 @@
 //! Checked scientific output and the shared decimal and binary rounding search.
 
 use super::Real;
+use super::decimal_digits::{digit_count, rounded_text, ten_to};
 use crate::{Problem, Rational, ZeroKnowledge};
-use num::bigint::{BigUint, Sign};
-use num::{Integer, One};
+use num::bigint::Sign;
 
 /// Case of the exponent marker in [`Real::try_scientific`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,7 +60,10 @@ impl Real {
     /// These guards bound this formatter's requests and arithmetic expansion.
     /// They do not bound all work inside structural analysis or a single
     /// underlying approximation. Existing evaluation abort flags are honored
-    /// around numeric refinement; direct exact-rational proofs need none.
+    /// around numeric refinement. Stored rationals need no refinement.
+    /// Output string and decimal power table reservation failures return
+    /// [`Problem::Exhausted`]. Big-integer arithmetic and nested evaluation
+    /// can still abort on allocation failure.
     ///
     /// This checked API does not change the existing formatting traits. Those
     /// traits cannot return these typed failures and may still seek a leading
@@ -80,7 +83,7 @@ impl Real {
         case: ScientificCase,
     ) -> Result<String, Problem> {
         self.certify_rounding(decimal_places, min_precision, |value| {
-            round_rational(value, decimal_places, case)
+            round_scientific(value, decimal_places, case)
         })
     }
 
@@ -156,85 +159,49 @@ impl Real {
     }
 }
 
-/// Construct exact 10^exponent within the decimal expansion cap, otherwise Exhausted.
-/// The cap also makes the usize-to-u32 cast exact; allocation by BigUint is not
-/// independently budgeted or cancellable through this helper.
-fn ten_to(exponent: usize) -> Result<BigUint, Problem> {
-    if exponent > MAX_DECIMAL_DIGITS {
-        return Err(Problem::Exhausted);
-    }
-    Ok(BigUint::from(10_u8).pow(exponent as u32))
-}
-
-/// Produce normalized scientific digits by exact integer quotient/remainder rounding.
-/// The caller must bound decimal_places by MAX_DECIMAL_DIGITS before entry:
-/// reservation and the zero path use that precondition before ten_to is called.
-/// Nonzero rational parts are bit-limited; decimal digit counts bracket the
-/// exponent and one comparison corrects it. Ties select an even significand;
-/// a carry into the next decade increments the exponent and renormalizes digits.
-/// Zero is unsigned with exponent zero. Preserve case only in the exponent marker.
-/// Fallible string reservation and guarded powers report Exhausted; this does
-/// not turn every internal bigint/string allocation into a typed memory limit.
-pub(super) fn round_rational(
+/// Normalize the exact magnitude using the decimal lengths of both
+/// components. Their difference puts the scaled ratio in (0.1,10).
+/// One comparison selects the correct decade. Check the initial power
+/// before correction, so ratios just below 10^-1,000,000 can still use
+/// that power and a single multiplication by ten. Zero bypasses scaling.
+/// The shared writer handles ties, decade carry and output reservation.
+pub(super) fn round_scientific(
     value: &Rational,
     decimal_places: usize,
     case: ScientificCase,
 ) -> Result<String, Problem> {
-    let mut text = String::new();
-    text.try_reserve(decimal_places + 32)
-        .map_err(|_| Problem::Exhausted)?;
-    let mut exponent = 0_i64;
-    let digits = if value.sign() == Sign::NoSign {
-        "0".repeat(decimal_places + 1)
-    } else {
-        let numerator = value.numerator();
-        let denominator = value.denominator();
-        if numerator.bits() > MAX_RATIONAL_BITS || denominator.bits() > MAX_RATIONAL_BITS {
-            return Err(Problem::Exhausted);
-        }
-        // Decimal digit lengths bracket the normalized ratio in [0.1, 10).
-        // One exact comparison then selects its true decimal exponent.
-        exponent =
-            numerator.to_str_radix(10).len() as i64 - denominator.to_str_radix(10).len() as i64;
-        let power = ten_to(exponent.unsigned_abs() as usize)?;
-        let (mut numerator, denominator) = if exponent >= 0 {
-            (numerator.clone(), denominator * power)
-        } else {
-            (numerator * power, denominator.clone())
-        };
-        if numerator < denominator {
-            numerator *= 10_u8;
-            exponent -= 1;
-        }
-        numerator *= ten_to(decimal_places)?;
-        let (mut rounded, remainder) = numerator.div_rem(&denominator);
-        let twice_remainder = remainder << 1_usize;
-        if twice_remainder > denominator || (twice_remainder == denominator && rounded.is_odd()) {
-            rounded += BigUint::one();
-        }
-        let mut digits = rounded.to_str_radix(10);
-        if digits.len() > decimal_places + 1 {
-            // A rounding carry produces exactly 10^(decimal_places + 1).
-            rounded /= 10_u8;
-            exponent += 1;
-            digits = rounded.to_str_radix(10);
-        }
-        if value.sign() == Sign::Minus {
-            text.push('-');
-        }
-        digits
-    };
-    text.push_str(&digits[..1]);
-    if decimal_places != 0 {
-        text.push('.');
-        text.push_str(&digits[1..]);
+    let numerator = value.numerator();
+    let denominator = value.denominator();
+    if value.sign() == Sign::NoSign {
+        return rounded_text(
+            numerator,
+            denominator,
+            false,
+            decimal_places,
+            Some((case, 0)),
+        );
     }
-    text.push(match case {
-        ScientificCase::Lower => 'e',
-        ScientificCase::Upper => 'E',
-    });
-    text.push_str(&exponent.to_string());
-    Ok(text)
+    if numerator.bits() > MAX_RATIONAL_BITS || denominator.bits() > MAX_RATIONAL_BITS {
+        return Err(Problem::Exhausted);
+    }
+    let mut exponent = digit_count(numerator)? as i64 - digit_count(denominator)? as i64;
+    let power = ten_to(exponent.unsigned_abs() as usize)?;
+    let (mut numerator, denominator) = if exponent >= 0 {
+        (numerator.clone(), denominator * power)
+    } else {
+        (numerator * power, denominator.clone())
+    };
+    if numerator < denominator {
+        numerator *= 10_u8;
+        exponent -= 1;
+    }
+    rounded_text(
+        &numerator,
+        &denominator,
+        value.is_negative(),
+        decimal_places,
+        Some((case, exponent)),
+    )
 }
 
 /// Trigger a stop inside endpoint conversion. The late poll must cover

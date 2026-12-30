@@ -266,10 +266,11 @@ Supported rational-radical graphs may additionally receive a bounded
 algebraic-norm zero certificate; unsupported graphs preserve the same `None`
 result and caller-supplied precision floor.
 
-### Checked scientific output
+### Checked decimal output
 
 `Real::try_scientific` returns rounded scientific text or a typed failure. It
-preserves the requested significant-digit precision and exponent case. Exact
+uses the requested number of digits after the leading digit and preserves
+the exponent case. Exact
 halfway values round to an even last digit; non-rational values require both
 certified enclosure endpoints to round to the same text.
 
@@ -289,9 +290,18 @@ For checked scientific, adaptive, fixed and binary64 rounding, an observed
 stop returns `Problem::Cancelled` after request validation. Stored
 rationals use direct rounding even with the flag set. Keep a stop
 asserted until return and clear it before retry.
-The precision floor limits requests made by this method, not every operation
-inside an underlying expression. See its rustdoc for exact resource guards.
+The precision floor limits requests to the underlying expression. Each
+request can still require additional work. All three checked decimal methods
+return `Problem::Exhausted` if they cannot reserve the output string or the
+table of decimal powers used to split large integers. Rational reduction,
+big-integer arithmetic and expression evaluation can still abort on allocation
+failure. See `Real::try_scientific` for the input and precision limits.
 The returned decimal is a presentation value, not an exact serialization.
+
+Use `Real::try_fixed_decimal` to request fractional places even for very
+small or large magnitudes. A negative input that rounds to zero keeps its
+sign. For example, `-1/8` at two places gives `-0.12` and at zero places
+gives `-0`.
 
 The Rust `e` and `E` formatters can print `[UnknownZero]` after searching
 for a leading bit, `[Exhausted]` on interruption or an unresolved nonzero

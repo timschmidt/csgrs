@@ -258,3 +258,157 @@ fn fixed_decimal_word_boundaries_preserve_large_remainders() {
         );
     }
 }
+
+/// Exercise the actual allocator in this integration executable only.
+#[path = "../../hypermesh/src/test_allocation.rs"]
+mod test_allocation;
+
+/// Refuse each former byte string, then the output buffer itself.
+/// The old layouts must be gone. A failed output reservation must
+/// produce a typed refusal and leave a clean retry on the same value.
+fn check_text_storage(
+    run: impl Fn() -> Result<String, Problem>,
+    expected: &str,
+    removed: &[usize],
+) {
+    use std::alloc::Layout;
+    let text = run().unwrap();
+    assert_eq!(text, expected);
+    for &size in removed {
+        let layout = Layout::array::<u8>(size).unwrap();
+        let (result, refused) = test_allocation::try_refuse(Some(layout), 0, &run);
+        assert_eq!(refused, None, "unexpected temporary of {size} bytes");
+        assert_eq!(result.as_deref(), Ok(expected));
+    }
+    let output = Layout::array::<u8>(text.capacity()).unwrap();
+    assert_eq!(
+        test_allocation::refuse(Some(output), 0, &run),
+        Err(Problem::Exhausted)
+    );
+    assert_eq!(run().as_deref(), Ok(expected));
+}
+
+/// Isolate padding, both exponent length inputs, the rounded magnitude,
+/// a decade carry, adaptive digits and both kinds of wide fixed output.
+#[test]
+fn checked_digit_storage_is_recoverable() {
+    use hyperreal::ScientificCase::Lower;
+    let zero = Real::zero();
+    let eighth = scalar("1/8");
+    let carry = scalar("99999/10000");
+    let nines = "9".repeat(71);
+    let wide = scalar(&nines);
+    check_text_storage(
+        || zero.try_scientific(17, 0, Lower),
+        "0.00000000000000000e0",
+        &[18],
+    );
+    check_text_storage(
+        || eighth.try_scientific(6, 0, Lower),
+        "1.250000e-1",
+        &[1, 2, 7],
+    );
+    check_text_storage(|| carry.try_scientific(3, 0, Lower), "1.000e1", &[5]);
+    check_text_storage(|| eighth.try_decimal(6, 0), "0.125000", &[6]);
+    check_text_storage(
+        || eighth.try_fixed_decimal(52, 0),
+        &format!("0.125{}", "0".repeat(49)),
+        &[52],
+    );
+    check_text_storage(|| wide.try_fixed_decimal(0, 0), &nines, &[72]);
+}
+
+/// Keep full-width interior zeros when whole decimal blocks vanish.
+/// A run of nines must propagate a nearest-even carry across the same
+/// boundaries. The negative half-unit cases distinguish zero and two.
+#[test]
+fn wide_decimal_blocks_keep_padding_and_even_carries() {
+    use hyperreal::ScientificCase::Upper;
+    for width in [37, 38, 39, 75, 76, 77, 151, 152, 153, 609, 4096] {
+        let zeros = "0".repeat(width);
+        let integral = format!("1{zeros}7");
+        let value = scalar(&integral);
+        assert_eq!(
+            value.try_fixed_decimal(2, 0).unwrap(),
+            format!("{integral}.00")
+        );
+        assert_eq!(
+            value.try_scientific(width + 1, 0, Upper).unwrap(),
+            format!("1.{zeros}7E{}", width + 1)
+        );
+        let carry = scalar(&format!("-9.{}5", "9".repeat(width)));
+        assert_eq!(
+            carry.try_scientific(width, 0, Upper).unwrap(),
+            format!("-1.{zeros}E1")
+        );
+        assert_eq!(
+            carry.try_fixed_decimal(width, 0).unwrap(),
+            format!("-10.{zeros}")
+        );
+        let small = scalar(&format!("-0.{zeros}5"));
+        assert_eq!(
+            small.try_fixed_decimal(width, 0).unwrap(),
+            format!("-0.{zeros}")
+        );
+        let up = scalar(&format!("-0.{}15", &zeros[1..]));
+        assert_eq!(
+            up.try_fixed_decimal(width, 0).unwrap(),
+            format!("-0.{}2", &zeros[1..])
+        );
+    }
+}
+
+/// Zero takes no decimal power even at the output limit. Check the last
+/// admitted place, both exponent cases and refusal one place above it.
+#[test]
+fn zero_padding_reaches_the_decimal_place_limit() {
+    use hyperreal::ScientificCase::{Lower, Upper};
+    let zeros = "0".repeat(1_000_000);
+    let value = Real::zero();
+    assert_eq!(
+        value.try_fixed_decimal(zeros.len(), 0).unwrap(),
+        format!("0.{zeros}")
+    );
+    for (case, marker) in [(Lower, 'e'), (Upper, 'E')] {
+        assert_eq!(
+            value.try_scientific(zeros.len(), 0, case).unwrap(),
+            format!("0.{zeros}{marker}0")
+        );
+        assert_eq!(
+            value.try_scientific(zeros.len() + 1, 0, case),
+            Err(Problem::Exhausted)
+        );
+    }
+}
+
+/// A high binary limb can contribute two base-10^19 chunks. Compare
+/// powers of the limb radix and their neighbors with independent digits,
+/// including full limbs, zero limbs and values spanning several splits.
+#[test]
+fn decimal_chunks_preserve_binary_carries() {
+    use num::BigUint;
+    for limbs in [2, 3, 6, 7, 8, 9, 15, 16, 17, 32, 65] {
+        let power = BigUint::from(1_u8) << (64_usize * limbs);
+        for value in [&power - 1_u8, &power + 1_u8, &power * u64::MAX, power] {
+            let expected = value.to_str_radix(10);
+            let real = scalar(&expected);
+            assert_eq!(real.try_fixed_decimal(0, 0).unwrap(), expected);
+        }
+    }
+}
+
+/// A 609-digit integer needs three divisors for splits at 152, 304 and
+/// 608 digits. Refusing the table must discard the pending output and
+/// permit a fresh conversion.
+#[test]
+fn decimal_power_table_refusal_is_recoverable() {
+    let expected = "9".repeat(609);
+    let value = scalar(&expected);
+    let layout = std::alloc::Layout::array::<num::BigUint>(3).unwrap();
+    let run = || value.try_fixed_decimal(0, 0);
+    assert_eq!(
+        test_allocation::refuse(Some(layout), 0, run),
+        Err(Problem::Exhausted)
+    );
+    assert_eq!(run().unwrap(), expected);
+}

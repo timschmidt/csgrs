@@ -1,11 +1,10 @@
 //! Checked fixed and adaptive decimal output and an explicitly diagnostic display view.
 
 use super::Real;
-use super::scientific::{MAX_DECIMAL_DIGITS, MAX_RATIONAL_BITS, round_rational};
+use super::decimal_digits::rounded_text;
+use super::scientific::{MAX_RATIONAL_BITS, round_scientific};
 use crate::{Problem, Rational, ScientificCase};
 use core::fmt;
-use num::bigint::BigUint;
-use num::{Integer, One, ToPrimitive};
 
 /// Checked decimal output and a borrowed diagnostic wrapper over the same rounding path.
 impl Real {
@@ -33,9 +32,6 @@ impl Real {
         min_precision: i32,
     ) -> Result<String, Problem> {
         self.certify_rounding(decimal_places, min_precision, |value| {
-            if let Some(rounded) = scaled_word(value, decimal_places) {
-                return fixed_word_text(value.is_negative(), rounded, decimal_places);
-            }
             round_fixed(value, decimal_places)
         })
     }
@@ -168,82 +164,19 @@ fn round_adaptive(value: &Rational, places: usize) -> Result<String, Problem> {
     let minimum = Rational::fraction(1, 1 << 19).expect("nonzero denominator");
     let maximum = Rational::new(1 << 60);
     if magnitude < minimum || magnitude >= maximum {
-        return round_rational(value, places, ScientificCase::Lower);
+        return round_scientific(value, places, ScientificCase::Lower);
     }
     round_fixed(value, places)
 }
 
-/// Try the fixed-place scaling in one unsigned word. An oversized operand,
-/// power or product defers to the arbitrary-precision quotient. Compare the
-/// remainder to its complement to avoid overflow when doubling it. Increment
-/// only for a nonzero remainder, when the quotient is strictly below u128::MAX.
-fn scaled_word(value: &Rational, places: usize) -> Option<u128> {
-    let scale = 10_u128.checked_pow(u32::try_from(places).ok()?)?;
-    let numerator = value.numerator().to_u128()?.checked_mul(scale)?;
-    let denominator = value.denominator().to_u128()?;
-    let (quotient, remainder) = numerator.div_rem(&denominator);
-    let complement = denominator - remainder;
-    let up = remainder > complement || (remainder == complement && quotient.is_odd());
-    Some(quotient + u128::from(up))
-}
-
-/// Place the decimal point in the rounded magnitude. Reserve a single
-/// output buffer for at least one whole digit, optional sign and point,
-/// and at most 38 fractional digits as guaranteed by [`scaled_word`].
-fn fixed_word_text(negative: bool, rounded: u128, places: usize) -> Result<String, Problem> {
-    use core::fmt::Write;
-    let width = places + 1;
-    let digits = rounded.checked_ilog10().unwrap_or(0) as usize + 1;
-    let mut text = String::new();
-    text.try_reserve(digits.max(width) + 2)
-        .map_err(|_| Problem::Exhausted)?;
-    if negative {
-        text.push('-');
-    }
-    write!(text, "{rounded:0width$}").map_err(|_| Problem::Exhausted)?;
-    if places != 0 {
-        text.insert(text.len() - places, '.');
-    }
-    Ok(text)
-}
-
-/// Round a rational to a fixed number of fractional digits, ties to even.
-/// Check rational parts and decimal scaling before multiplication. Reserve
-/// space for the rounded integer and any leading fractional zeros. Only
-/// this string reservation is fallible here. BigUint allocation is separate.
-/// Retain the source's negative sign even when its rounded magnitude is zero.
+/// Round the exact ratio to fixed places, even when scientific notation
+/// would be shorter. The shared search already checked the place count.
+/// Reject oversized parts before scaling or allocating decimal digits.
 fn round_fixed(value: &Rational, places: usize) -> Result<String, Problem> {
-    if places > MAX_DECIMAL_DIGITS
-        || value.numerator().bits() > MAX_RATIONAL_BITS
-        || value.denominator().bits() > MAX_RATIONAL_BITS
-    {
+    let numerator = value.numerator();
+    let denominator = value.denominator();
+    if numerator.bits() > MAX_RATIONAL_BITS || denominator.bits() > MAX_RATIONAL_BITS {
         return Err(Problem::Exhausted);
     }
-    let numerator = value.numerator() * BigUint::from(10_u8).pow(places as u32);
-    let denominator = value.denominator();
-    let (mut rounded, remainder) = numerator.div_rem(denominator);
-    let twice_remainder = remainder << 1_usize;
-    if &twice_remainder > denominator || (&twice_remainder == denominator && rounded.is_odd()) {
-        rounded += BigUint::one();
-    }
-    let digits = rounded.to_str_radix(10);
-    let mut text = String::new();
-    text.try_reserve(digits.len().max(places) + 3)
-        .map_err(|_| Problem::Exhausted)?;
-    if value.is_negative() {
-        text.push('-');
-    }
-    if places == 0 {
-        text.push_str(&digits);
-    } else if digits.len() > places {
-        let split = digits.len() - places;
-        text.push_str(&digits[..split]);
-        text.push('.');
-        text.push_str(&digits[split..]);
-    } else {
-        text.push_str("0.");
-        text.extend(core::iter::repeat_n('0', places - digits.len()));
-        text.push_str(&digits);
-    }
-    Ok(text)
+    rounded_text(numerator, denominator, value.is_negative(), places, None)
 }

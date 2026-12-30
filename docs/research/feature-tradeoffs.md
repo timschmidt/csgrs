@@ -14,6 +14,30 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Checked decimal storage (30 December 2026)
+
+Keep [checked digit storage](rustdoc-audit.md#checked-decimal-storage-30-december-2026).
+Eight previously fatal allocation refusals now leave the exact requested
+text available. Refusing the output or the divisor table returns a typed
+failure. Big-integer limb allocation remains a separate risk.
+
+Twelve alternating release pairs on one CPU produced identical strings
+for 21 cases. Median scientific formatting time for `1/8` at six places
+fell from 493 to 259 ns, with five allocator calls down to one. For
+`1/3` fixed at 4,096 places the median fell from 161 to 108 µs, calls
+from 253 to 142 and peak additional live requests from 23,144 to
+20,491 bytes. The 1,200-digit all-nines numerator divided by seven
+took 35.66 and 18.43 µs at 50 fixed places, requesting 15,803 and
+9,356 bytes respectively.
+
+Short fixed outputs cost more in these samples. The six-place eighth
+rose from 148 to 165 ns with the same single nine-byte request.
+Three-place fixed rounding of `9.9999` rose from 140 to 157 ns and
+twelve-place fixed pi from 2.68 to 2.85 µs. Revisit short fixed calls
+at phase close. The development probe shrank by 3,152 bytes and the
+release rlib by 6,516 bytes. Shipped image size, stack high water and
+application throughput remain unmeasured.
+
 ### Scalar projection and rounding stops (30 December 2026)
 
 Keep [the range checks and cancellation handling](rustdoc-audit.md#scalar-projection-and-rounding-stops-30-december-2026).
