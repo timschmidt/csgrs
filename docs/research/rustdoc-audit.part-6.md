@@ -8548,3 +8548,121 @@ Local evidence branch `rustdoc-allocation-scopes-20261230` at
 `163b8f298b44000e58bc269f50feb9bea0628edc` retains
 `docs/evidence/2026-12-30-allocation-scopes` (56 files, 144,567 bytes,
 digest `5fb89c8ad9d04c53157062be5af6ad37053840174d0b36181898e7a45399b645`).
+
+## Main integration review history (30 December 2026)
+
+Reconciled the [incoming reviews](rustdoc-audit.md#main-integration-and-expanded-repair-scope-28-november-2026)
+against the [source register](rustdoc-integration-status.json) at
+`0711f449c`. The bullets below index the existing authored-file reviews.
+They do not assert a fresh read of these 77,502 lines. Each path retains
+the feature, generated-code and testing limits in its `generated_scope`.
+In particular, the Perf Atlas records distinguish authored code from
+derived methods, thread-local expansion and generated test harnesses.
+
+**Review identity.** Compared the first parent of `a67cb483f` with
+the merge tree. Excluding the ledger and the register itself leaves
+115 incoming paths. Checked each merge digest directly. The previous
+per-entry test accepted empty input, an omission, duplication, a
+replacement, an incorrect merge digest and a missing pending path.
+The new test pins the sorted path and merge-digest pairs. Reordering
+and reopening a review still pass. A wrong current digest still fails.
+All 27 scope tests passed. This change concerns audit evidence under
+P35–P37. It changes no Rust source or geometry. Full workflows were waived.
+
+**Historical check.** Read 980 register snapshots on the first-parent
+history. Matched all 233 completed Rust path and digest pairs at the
+commits recording them. Checked the 146 commits that touched these
+68 sources between the merge and the checkpoint. Five changes preceded
+corresponding register updates. The later confirmations at `b2a80ce85`,
+`d757024ad` and `70bfb733f` cover the recorded versions only. An
+intermediate edit does not inherit its predecessor's review. All 68
+current sources match the last completed records. Only 18 still match
+their first completed versions. This recovers 68 explicit Rust digests
+in the scope scan, bringing the count to 145 of 3,575. Absence of a
+digest still does not establish absence of a historical review.
+
+Local evidence branch `rustdoc-integration-history-20261230` at
+`84aa0f968697e9abdf7588476290de11eac796bd` retains
+`docs/evidence/2026-12-30-integration-history` (22 files, 83,189 bytes,
+digest `d07c34e72807b3fe169732221d4ac0f85f5494d305947b0844d3eee52b8ecbb8`).
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md) still
+matches the archived 40 failures, four controls and R7 leak evidence.
+No new upstream case or rerun.
+
+- Whole-file SHA-256 `crates/hyperbrep-io/examples/perf_atlas.rs` `a86ebcbfcf5aff8c18fea83b5a95990d5274230f1dd8c3d696ba0c2c7f95bfc2`
+- Whole-file SHA-256 `crates/hyperbrep/examples/perf_atlas.rs` `9fb34fc39457a27dceb3fe4e7f589bde5998300a515be7abcaf658a130c7a96f`
+- Whole-file SHA-256 `crates/hypercircuit/examples/perf_atlas.rs` `98457815a39705d8619cc76593a87aa7e5451947923ab41a2f94ce7a0a50defb`
+- Whole-file SHA-256 `crates/hypercurve/examples/perf_atlas.rs` `d5787266df805fc292db100d2fab93ec78f18debfa16d4a85165a61cc80fabd7`
+- Whole-file SHA-256 `crates/hypercurve/src/interval_ranges/tests.rs` `b573e7f7af2717811dea2e4e6224992835a3c4cdfbc38ea43ce8b03999b2fe75`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton.rs` `bb1d78fa098f0201ff654b340fedf9cc260776343b99ee1db5297d9d7b0f5337`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/line_builders.rs` `da686a1f421bbc15d7842a1701632d6a53af7385e017c461982475765745c7fe`
+- Whole-file SHA-256 `crates/hypercurve/tests/straight_skeleton_radicals.rs` `f20e4a34c12c24dbf260570d338125d09412585a54958ec88f00b9fff9f1bdad`
+- Whole-file SHA-256 `crates/hyperdrc/examples/perf_atlas.rs` `ee8b156cbd8cdf98b1f86b260b07cd0459693408f37194d7fef3144c35ede74e`
+- Whole-file SHA-256 `crates/hyperdynamics/benches/flow_noise_evolution.rs` `051f81cc4e766cabe2bdd69e4949e57a0afb58425f67c6f623487b890f7cf051`
+- Whole-file SHA-256 `crates/hyperdynamics/examples/flow_noise.rs` `f9d2da3ccb9a0bd1ed692d983c8141ed71b4a955929e0f75e3485244a5030e4a`
+- Whole-file SHA-256 `crates/hyperdynamics/examples/flow_noise_evolution.rs` `2ae65dd11c0a9253d2daf5f03e9a7cf5bf720079ef47ecbb21d0c7ce1fa4e321`
+- Whole-file SHA-256 `crates/hyperdynamics/examples/perf_atlas.rs` `8d1d9b85ff6b8461888e9d49100800174ac672162c0ac5a6c410b9f150ddac23`
+- Whole-file SHA-256 `crates/hyperdynamics/src/field.rs` `ea9afdc69a8fbb807585ea6ce7d778bd07043a139cc69c132b78ba3e979f00d5`
+- Whole-file SHA-256 `crates/hyperdynamics/src/field/coordinates/qr_evolution.rs` `0fc0e667530bd9f67ce0dcd079f83e4eb81ad756cf17ef99f3d53eac950add5c`
+- Whole-file SHA-256 `crates/hyperdynamics/src/field/taylor_flow.rs` `a97d1964df6aec059a19745e38d4e54d1144a43095f5ecab8caa65ee2dab5333`
+- Whole-file SHA-256 `crates/hyperdynamics/src/field/taylor_flow/noise.rs` `b38a55da730e8003eb681714a9345212a84d02f53737e28c773ce65631bdaaa8`
+- Whole-file SHA-256 `crates/hyperdynamics/src/field/taylor_flow/noise/evolution.rs` `bb8478f70c3ea554593e12b6eb967f55c3258853959275387bbdcb91759e4695`
+- Whole-file SHA-256 `crates/hyperdynamics/src/field/taylor_flow/orders.rs` `e66a17dcada66cf2da2e83a7d7ce57bc83206f2ad8d9ffabeeefae11c3655662`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/field_taylor_recurrence.rs` `b371b86ec183ac665c1862af9f17464fbcd670bf98b8abe504e53984904bffb8`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/flow_noise_evolution.rs` `8f732f021e0dfbbf9a044ef8ce9747dffabc8352acbc7b6385b8b378a38f0466`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/flow_noise_witness.rs` `2a34df13b68ca6a1971eb4817934f80abb728da6aaa8b6f8a309e8ad4e370f3a`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/flow_sensitivity.rs` `a34a0c35164af4cc0a6d6a9aa4afc559182f2cb3b11db52107f761b3b2b37adb`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/qr_evolution.rs` `0c67c62374e49a80e7ce558561f40d39efbcb2253952813db635524754d83084`
+- Whole-file SHA-256 `crates/hyperevolution/examples/perf_atlas.rs` `3617d944defab6c5f194d342ec7f49c814b96704beedee841f9ec89d68dfa600`
+- Whole-file SHA-256 `crates/hypergraphics/examples/perf_atlas.rs` `12c2ec9f7d9a33218fe407c9b0ca367627b7a974b522c4f0711122256e389d2f`
+- Whole-file SHA-256 `crates/hyperinterval/examples/perf_atlas.rs` `d2c10a04210200599b0d0e6b26e3d75f8a823240d8c8259181f9831a66c86cac`
+- Whole-file SHA-256 `crates/hyperlattice-interval/examples/perf_atlas.rs` `28aedf30dbebcbf49439fe59b3ab4365310b54cf9b584c467d79725f46fd4cdc`
+- Whole-file SHA-256 `crates/hyperlattice/examples/perf_atlas.rs` `5f2751cb10894ebf79d866201612f80644274f5e1e498d2d289cbfca050b7da7`
+- Whole-file SHA-256 `crates/hyperlimit/examples/perf_atlas.rs` `e8e4d8406dcc5c20108657c5e7b29fb463741b9ab2ce9a7bce87803fe422c794`
+- Whole-file SHA-256 `crates/hypermesh/examples/perf_atlas.rs` `10b3db989b45d949b5ab47307e1ec29a13c08c8c781bcb87068ded88f1f5eff7`
+- Whole-file SHA-256 `crates/hyperpack/examples/perf_atlas.rs` `2f9133b4e50335461a925d0006b77108d3511862fa3c23336f64b68526ae2532`
+- Whole-file SHA-256 `crates/hyperparts/examples/perf_atlas.rs` `8798408afe9f72e490bb2859de9d7bd9335f7cf126a3af1ef7949ff626498889`
+- Whole-file SHA-256 `crates/hyperpath/examples/perf_atlas.rs` `a9bb58c507d796ec4cd664bc5a9fa34e32d41a3f16fad03a75f867365d3be8b3`
+- Whole-file SHA-256 `crates/hyperphysics/examples/perf_atlas.rs` `e620cf8baf3894d65fc3cd7f19a7fafc819f493b64ae936727515fe7dcefb5a5`
+- Whole-file SHA-256 `crates/hyperreal/examples/perf_atlas.rs` `fc95acfaeb8575aef075d2d07ecaef898539063445003a5c38c56905bfa384b4`
+- Whole-file SHA-256 `crates/hyperreal/src/rational/arithmetic/construction.rs` `baed30eec6bf46bcc34c0e226472c9811dc9e1e628f5aded9bafca915e2d188d`
+- Whole-file SHA-256 `crates/hyperreal/src/rational/arithmetic/ops.rs` `d8515d144584a4bd1c9feb08d61fb54dda70db1328af76557ecc70a5e349e46a`
+- Whole-file SHA-256 `crates/hyperreal/src/rational/arithmetic/representation.rs` `a590bbc0d566e1349ebb824f3df2ce0d47ee4b955b461e5dd1fc256861829ce6`
+- Whole-file SHA-256 `crates/hyperreal/src/rational/arithmetic/retention_tests.rs` `c285c38c2966f00170f65ae33b38305c683ae45537b7c3ba826fab0881e1fa63`
+- Whole-file SHA-256 `crates/hyperreal/src/rational/arithmetic/squares_powers.rs` `ce479ff9365916a6859fa97022caa30cac4fdf4da04a050c6c3839f852906197`
+- Whole-file SHA-256 `crates/hypersdf/examples/perf_atlas.rs` `bfd643a5d9f4e7722b11e37adf338b740e0dbd540c7d9db8c9958d8e6acb55dc`
+- Whole-file SHA-256 `crates/hypersdf/src/interval.rs` `7fdf90d103e7d8c2024a7d22b5de16c7b2322cb6dfbb8d675410e907751d7c55`
+- Whole-file SHA-256 `crates/hypersdf/tests/torus_enclosure.rs` `459f66b5d1d1718044f41859655a17abdc70f3f5bdc6d70a9bfc078ff7091080`
+- Whole-file SHA-256 `crates/hypersolve/benches/support/benchmark_report.rs` `56167e10ce11862f71c71b78cf43b49ee791561a78624d6a04e5ab05a473967e`
+- Whole-file SHA-256 `crates/hypersolve/benches/taylor_composition.rs` `437f9a93bb6dc9e42953972d59c048ef6ed3468b1a3c507d93fa444d8dd5da39`
+- Whole-file SHA-256 `crates/hypersolve/benches/taylor_model_orders.rs` `390922ec984bbab24b036a23860abd0a1cb071cf898aafa45bcd63d459aa0159`
+- Whole-file SHA-256 `crates/hypersolve/benches/taylor_polynomial.rs` `c3423aa2ca1b5377b4a5b451f0f3daca97e48dcb35ea4adb4386686d7c1c1afc`
+- Whole-file SHA-256 `crates/hypersolve/examples/perf_atlas.rs` `64938b791f301dc483d7ed8ce8f1a7fdb947043be73fc3029e7abddef4ce2ed6`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program.rs` `53f240fc04eaf9fd706b90ec429384396e9c2e9775b6191718b29b28a282b930`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/taylor.rs` `bc73f2f7d5925913afcae72965c1db4e552a07b635985ff230274a7529289602`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/taylor/model.rs` `e3df117e2bfc37461046af9d3c771fdae665639bd506c8f82939fe61c4d14fd4`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/taylor/model/affine.rs` `690911207150d9957e1bf5c671ea0b1849792f56efc46395b06632284588c3e9`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/taylor/model/polynomial.rs` `ad3be09bdb0c95df2c2d8728f8b1bf113a32918e3b99728fdb9d4d4a8c8d371d`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/taylor/model/polynomial/composition.rs` `a522c2438a604116af8391664bc15d2718ac592f27e440420ed14170e65f18b6`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/taylor/model/recurrence.rs` `d357237a059f4d68a1d3b35e802363e10e44b6e52c04f9c74494aae906058dd0`
+- Whole-file SHA-256 `crates/hypersolve/tests/program_taylor_mean_value.rs` `ca4a2f03271b9166ade0eca518479943d2d4d44baa31ffea5c87bc8785503c93`
+- Whole-file SHA-256 `crates/hypersolve/tests/program_taylor_model.rs` `468c8f4ebeb2444e12df2f724928c4324afdb8aaf7547a99b7cc4e25b854aa52`
+- Whole-file SHA-256 `crates/hypersolve/tests/program_taylor_ode.rs` `61ae10c39aef10f26b3b1e13b9b92344ec12f38d4b2dfceaf152a4bcb6a2dc41`
+- Whole-file SHA-256 `crates/hypersolve/tests/program_taylor_recurrence.rs` `6a8d585a1e9b205c6644580f1aacedf34778e9f12470c25923c39da565d4092a`
+- Whole-file SHA-256 `crates/hyperspatial/examples/perf_atlas.rs` `710810c604d76c55fbec758ee2fa54ff97b5a4d3cdffe184f8a214328c78ede9`
+- Whole-file SHA-256 `crates/hypertri/examples/perf_atlas.rs` `335daa0362ebe06cf34dd7d620952ba29d3c529b0ab31652961153995809775b`
+- Whole-file SHA-256 `crates/hypervoxel/examples/perf_atlas.rs` `26992dc68563e6e605f390d6962434812d868742b6591c222f7dd4f93e004d6a`
+- Whole-file SHA-256 `crates/perf-atlas/src/lib.rs` `53948493e9797b281004825baaca90ef86be418079939660481ac7e7f71fdb85`
+- Whole-file SHA-256 `crates/perf-atlas/src/memory.rs` `5d0e64fa1c8734d798c75a616c004360e89ded6a56119553931deb5e7ee23049`
+- Whole-file SHA-256 `crates/perf-atlas/src/stack.rs` `dcca3fefcdf12957b48dc220db7eb42b39742afaa3e5ce67909c16dd05045211`
+- Whole-file SHA-256 `crates/perf-atlas/tests/resources.rs` `830a7f4c08c84dc51928ad919ddbcd28cd1db8583cad1376487337d418a67df1`
+- Whole-file SHA-256 `examples/perf_atlas.rs` `63a5a6c80fe1266b1876440e3b3aa48d5b635e416b55fca186ac5de07938691a`
+
+Read all 559 lines of the updated scope test and traced the index,
+reference and digest checks into the scanner. The isolated fixtures
+cover linked worktrees, changing ledgers, malformed paths and worktree
+edits. The manifest check includes nested and excluded packages.
+The new register check uses merge bytes as a fixed historical baseline.
+The existing check still compares current review digests separately.
+
+- Whole-file SHA-256 `scripts/test-rustdoc-scope.py` `19c2ee7770312c697f0af5c1a2e7ee440e860b58c509c4d322cbbd93cb510eec`

@@ -66509,12 +66509,18 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Allocation probes after unwinding](rustdoc-audit.part-6.md#allocation-probes-after-unwinding-30-december-2026)
 
+## Main integration review history (30 December 2026)
+
+[Main integration review history](rustdoc-audit.part-6.md#main-integration-review-history-30-december-2026)
+
 ## Next work
 
-All five remaining changed versions from the [first digest comparison](rustdoc-audit.part-6.md#historical-whole-file-versions)
-have been reread. At this checkpoint 77 Rust files match explicit whole-file
-digests and 3,498 lack one. Reconcile earlier references with source revisions
-and read each missing or changed version before crediting it.
+At this checkpoint 145 Rust files match explicit versions and 3,430
+lack one. The total includes the earlier integration reviews. Reconcile
+other earlier references with source revisions and read each missing or
+changed version before crediting it. Check outstanding generated-code
+scope in the integration notes, including Perf Atlas memory, stack and
+resource fixtures.
 Follow the ownership of the incident radial pair, angular parameter,
 chord endpoint translations and tangent images through refusal and retry.
 Trace stationary images, vertical events and retracing through other

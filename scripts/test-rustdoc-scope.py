@@ -523,6 +523,25 @@ class RepositoryManifests(unittest.TestCase):
 class IntegrationRegister(unittest.TestCase):
     """Check claims about current files in the checked-in main integration register."""
 
+    def test_integration_keeps_the_original_review_queue(self):
+        """Keep every incoming path and its merge-time digest, including pending reviews.
+
+        The per-file check cannot see removed entries or a duplicate replacing
+        another path. Bind this queue to the sorted pairs at a67cb483f so
+        shallow checkouts can verify it without the historical Git objects.
+        Review status, subsequent digests and row order can change independently.
+        """
+        register = SCRIPT.parents[1] / "docs/research/rustdoc-integration-status.json"
+        files = json.loads(register.read_bytes())["files"]
+        pairs = sorted((entry["path"], entry["merged_sha256"]) for entry in files)
+        self.assertEqual(len(pairs), 115)
+        self.assertEqual(len({path for path, _ in pairs}), len(pairs))
+        payload = json.dumps(pairs, separators=(",", ":")).encode()
+        self.assertEqual(
+            hashlib.sha256(payload).hexdigest(),
+            "43170a3e4d656f1d250b9393aa0fc95587e99a842c803cf0d44387664e16c5fe",
+        )
+
     def test_current_reviews_match_the_reviewed_bytes(self):
         """A subsequent edit needs a reviewed digest or an explicit pending status."""
         root = SCRIPT.parents[1]
