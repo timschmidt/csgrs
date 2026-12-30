@@ -67,13 +67,16 @@ pub(super) fn axial_support_traces(
             hypercurve::Point2::new(b.x, b.y),
         )?)?);
         // On a native cylinder, constant u makes the entire v image affine.
-        let support = SurfaceIntersectionCurve::from_certified_iso_boundary(
+        let mut support = SurfaceIntersectionCurve::from_certified_iso_boundary(
             curve,
             &pcurve,
             &Real::one(),
             &Real::zero(),
         )?
         .expect("a native constant-u cylinder line");
+        // Both local slots describe the same cylinder meridian. Neither
+        // proves an image on the opposing face of the original pair.
+        support.bind_image_sources(surface, surface);
         let intervals = retained_curve_face_intervals(
             model,
             face,
@@ -287,57 +290,6 @@ pub(super) fn periodic_face_trace_lifts(
     Ok(lifts)
 }
 
-/// Return whole-period translations that give a positive-length intersection
-/// with the trim interval. A constant input coordinate also retains equality
-/// at either trim endpoint. A nonperiodic coordinate gets zero translation.
-/// Reject more than three candidate turns before filtering point contacts.
-/// Propagate failed integer bounds and offset storage refusals.
-pub(super) fn periodic_offsets(
-    domain: &crate::SurfaceParameterDomain,
-    a: &Real,
-    b: &Real,
-    min: &Real,
-    max: &Real,
-) -> Result<Vec<Real>, GeometryError> {
-    let crate::SurfaceParameterDomain::Periodic { period, .. } = domain else {
-        return geometry_vec([Real::zero()]);
-    };
-    let lower = exact_min(a, b)?;
-    let upper = exact_max(a, b)?;
-    let first = ((min - &upper) / period)
-        .map_err(GeometryError::Numeric)?
-        .ceil_certified()
-        .map_err(GeometryError::Numeric)?;
-    let last = ((max - &lower) / period)
-        .map_err(GeometryError::Numeric)?
-        .floor_certified()
-        .map_err(GeometryError::Numeric)?;
-    let first = Real::new(hyperreal::Rational::from_bigint(first));
-    let last = Real::new(hyperreal::Rational::from_bigint(last));
-    // At most three copies intersect one supported period-wide chart.
-    // This bounds enumeration independently of a distant authored origin.
-    if exact_order(&(&last - &first), &Real::from(2))? == Ordering::Greater {
-        return Err(GeometryError::UnsupportedIntersection);
-    }
-    let mut offsets = Vec::new();
-    for step in 0..3 {
-        let turn = &first + Real::from(step);
-        if exact_order(&turn, &last)? == Ordering::Greater {
-            break;
-        }
-        let offset = turn * period;
-        let low = exact_max(&(&lower + &offset), min)?;
-        let high = exact_min(&(&upper + &offset), max)?;
-        let order = exact_order(&low, &high)?;
-        if order == Ordering::Less
-            || (order == Ordering::Equal && exact_order(&lower, &upper)? == Ordering::Equal)
-        {
-            push_geometry(&mut offsets, offset)?;
-        }
-    }
-    Ok(offsets)
-}
-
 /// Exercise the two fallback decisions on a real cylinder meridian.
 #[cfg(test)]
 mod tests {
@@ -443,6 +395,7 @@ mod tests {
         ));
         let result = run().unwrap();
         assert_eq!(result.len(), 1);
+        assert!(result[0].has_image_certificate_on(operand, face_surface(&model, face)));
         assert_eq!(result[0].start_boundary_contacts(operand).len(), 1);
         assert_eq!(result[0].end_boundary_contacts(operand).len(), 1);
     }

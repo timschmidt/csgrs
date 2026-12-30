@@ -1042,7 +1042,9 @@ impl<'a> BoundaryTraceOverlapRef<'a> {
 
     /// Returns the paired interval in the boundary pcurve's public chart.
     /// The endpoints correspond to those of [the trace interval](Self::trace_range)
-    /// in order, so this interval can descend.
+    /// in order, so this interval can descend. On a spherical rim a
+    /// seam can split one edge use across two trace intervals. Both
+    /// report parameters on the original directed use.
     pub fn boundary_range(self) -> &'a hypercurve::ParamRange {
         &self.data.boundary_range
     }
@@ -1123,6 +1125,9 @@ impl FaceRef<'_> {
     /// strictly between its limits. The first descendant keeps the lower
     /// part in the face chart, even when the supplied longitude decreases.
     /// A recognized boundary trace is degenerate for this single cut.
+    /// An operand proof applies only to its original carrier and chart.
+    /// A different carrier requires a fresh spatial image proof, even
+    /// when the chart coordinates appear identical.
     /// An exterior latitude returns [`TopologyEditError::ClosedFaceSplitNotInMaterial`].
     /// Undecided comparisons and validation failures publish no revision.
     pub fn split_by_surface_curve(
@@ -1179,7 +1184,9 @@ impl FaceRef<'_> {
         })
     }
     /// Partition using the pcurves of the selected operand. Complete boundary
-    /// overlaps retain a coverage proof. Interior traces may split singly or
+    /// overlaps retain a coverage proof. Spherical latitude coverage
+    /// includes whole-turn translations across the face seam and checks
+    /// the spatial image on this face. Interior traces may split singly or
     /// form an open chain, a closed loop or a boundary-component bridge.
     /// A junction on the face boundary separates adjacent cuts even
     /// when the traces together form a closed polygon. A detached simple

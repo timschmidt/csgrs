@@ -7172,6 +7172,41 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.part-6.md#polar-regions-30-december-2026",
       "limits": "Each region needs a single complete cap and contiguous full-turn bands of the same orientation on the same sphere with aligned or opposite poles. Retain the existing strict intersection, cylinder coverage, disk and material tests."
+    },
+    {
+      "id": "surface-proof-ownership",
+      "source_base_revision": "5c99934ea",
+      "properties": [
+        "P4",
+        "P5",
+        "P6",
+        "P8",
+        "P9",
+        "P10",
+        "P15",
+        "P17",
+        "P18",
+        "P19",
+        "P20",
+        "P26",
+        "P27",
+        "P30",
+        "P35",
+        "P36",
+        "P37"
+      ],
+      "change": "Bind retained spatial image proofs to their operand charts and revalidate other carriers before editing. Prove spherical latitude coverage across shifted seams with directed edge ranges.",
+      "source": "../src/topology/edit/boundary.rs",
+      "regressions": [
+        "retained_rim_in_shifted_charts",
+        "retained_rim_on_foreign_sphere",
+        "periodic_meridian_dispatch",
+        "subdivided_poles_dispatch",
+        "axial_support_storage_retry",
+        "periodic_offsets_storage_retry"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.part-6.md#surface-proof-ownership-and-rim-coverage-30-december-2026",
+      "limits": "Periodic boundary lifting covers line pcurves on validated spherical latitude circuits. The fallback uses sine only within the closed latitude chart. Other carriers still require a supported image proof."
     }
   ],
   "work_packages": [

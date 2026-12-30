@@ -27,6 +27,7 @@ mod revolution;
 pub(crate) mod sets;
 mod sweep;
 mod witnesses;
+use crate::geometry::periodic_charts::{exact_max, exact_min, exact_order, periodic_offsets};
 use periodic::periodic_face_trace_lifts;
 use revolution::coaxial_revolution_boolean;
 use witnesses::{face_interior_parameter_witnesses, planar_face_interior_witness};
@@ -45,7 +46,9 @@ use hypercurve::{
     LineLineIntersection, LineSeg2, RationalBezier2, RationalQuadraticBezier2, RegionPointLocation,
     Segment2, UncertaintyReason,
 };
-use hyperlimit::{PredicateOutcome, compare_reals, point3_equal};
+#[cfg(test)]
+use hyperlimit::compare_reals;
+use hyperlimit::{PredicateOutcome, point3_equal};
 
 use crate::construction::{
     ConstructionError, SphereVoid, extrude_curve_region, sphere_pair_boolean, sphere_with_voids,
@@ -2605,7 +2608,7 @@ fn intersect_face_carriers(
     match carrier_intersection {
         Ok(SurfaceSurfaceIntersection::None) => Ok(None),
         Ok(intersection) => {
-            let trim = trim_face_pair_intersection(
+            let mut trim = trim_face_pair_intersection(
                 first_model,
                 first_face,
                 second_model,
@@ -2613,6 +2616,23 @@ fn intersect_face_carriers(
                 &intersection,
                 &extrusion_visits,
             )?;
+            // Clipping lines, rays or coincident faces can create fresh
+            // parameterized traces without going through the carrier solver.
+            let bind = |trace: &mut SurfaceIntersectionCurve| {
+                trace.bind_image_sources(first_surface, second_surface);
+            };
+            match &mut trim {
+                FacePairTrim::SurfaceCurveFragments(parts)
+                | FacePairTrim::Components {
+                    surface_curve_fragments: parts,
+                    ..
+                } => parts.iter_mut().for_each(bind),
+                FacePairTrim::CoincidentFaces {
+                    first_traces,
+                    second_traces,
+                } => first_traces.iter_mut().chain(second_traces).for_each(bind),
+                _ => {}
+            }
             Ok(Some(ArenaFacePairIntersection {
                 first_face,
                 second_face,
@@ -5089,14 +5109,14 @@ fn parameters_in_face_trim(
         let bounds = hypersolve::decided!(crate::error::classified_present(region.bounds())?, Ok);
         let mut lifted = Vec::new();
         for point in parameters {
-            let u = periodic::periodic_offsets(
+            let u = periodic_offsets(
                 surface.domain().u(),
                 point.x(),
                 point.x(),
                 bounds.min_x(),
                 bounds.max_x(),
             )?;
-            let v = periodic::periodic_offsets(
+            let v = periodic_offsets(
                 surface.domain().v(),
                 point.y(),
                 point.y(),
@@ -7078,37 +7098,6 @@ fn disjoint_boolean(
         }
         BooleanOp::Xor => unreachable!("not exposed by HyperBREP"),
     }))
-}
-
-/// Compare real values with strict predicates. Preserve the required refinement and
-/// escalation stage on an unresolved decision.
-fn exact_order(left: &Real, right: &Real) -> Result<Ordering, GeometryError> {
-    match compare_reals(left, right, crate::STRICT_PREDICATES) {
-        PredicateOutcome::Decided { value, .. } => Ok(value),
-        PredicateOutcome::Unknown { needed, stage } => {
-            Err(GeometryError::PredicateUnresolved { needed, stage })
-        }
-    }
-}
-
-/// Clone the lesser bound, choosing the left representation on equality. Propagate an
-/// unresolved ordering.
-fn exact_min(left: &Real, right: &Real) -> Result<Real, GeometryError> {
-    Ok(if exact_order(left, right)? == Ordering::Greater {
-        right.clone()
-    } else {
-        left.clone()
-    })
-}
-
-/// Clone the greater bound, choosing the left representation on equality. Propagate
-/// an unresolved ordering.
-fn exact_max(left: &Real, right: &Real) -> Result<Real, GeometryError> {
-    Ok(if exact_order(left, right)? == Ordering::Less {
-        right.clone()
-    } else {
-        left.clone()
-    })
 }
 
 /// Clip a full elliptic or circular turn against a plane face opposite an untrimmed

@@ -865,7 +865,11 @@ impl ArenaModel {
                 curve: bridge.intersection.curve().clone(),
                 pcurve: Pcurve::new(materialized.curve().clone()),
                 correspondence,
-                image_certificate: bridge.intersection.has_image_certificate(operand),
+                image_certificate: bridge.intersection.has_image_certificate_on(
+                    operand,
+                    self.surface(face.surface())
+                        .expect("validated face surface"),
+                ),
                 start_vertex: bridge.start_vertex,
                 end_vertex: bridge.end_vertex,
             })

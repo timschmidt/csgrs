@@ -14,6 +14,20 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Surface proof ownership and rim coverage (30 December 2026)
+
+Keep [the two carrier references](rustdoc-audit.part-6.md#surface-proof-ownership-and-rim-coverage-30-december-2026)
+to prevent reuse of a proof on a foreign chart. A retained intersection
+grew from 1,376 to 1,392 bytes on x86-64 Linux. Its shared immutable
+surfaces can now live as long as the trace. Recheck retention for large
+tensor nets and high fragment counts. The 36 replay controls requested
+29,377,308 bytes in 159,593 calls, up 10,816 bytes and 124 calls.
+The four difference runs each required one more certified comparison
+to exclude a different rim. Without this latitude check, the candidate
+requested 29,537,116 bytes in 161,513 calls. The instrumented development
+test binary grew from 80,972,296 to 81,087,280 bytes including new
+tests. No peak memory, timing or shipped binary claim.
+
 ### Polar regions (30 December 2026)
 
 Keep [subdivided polar replay](rustdoc-audit.part-6.md#polar-regions-30-december-2026).

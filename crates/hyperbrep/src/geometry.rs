@@ -39,7 +39,7 @@ mod line_tensor;
 mod location;
 mod parameter_components;
 mod pcurve;
-mod periodic_charts;
+pub(crate) mod periodic_charts;
 mod planar_image;
 mod sweep_progress;
 /// Distinguish affine section progress from strictly positive nonlinear progress.
@@ -2902,7 +2902,10 @@ impl SurfaceIntersectionComponents {
 ///
 /// Each available pcurve maps the spatial parameter into its operand's chart.
 /// [`Self::polynomial_contact_exponent`] exposes factor multiplicity when the
-/// section retains that evidence.
+/// section retains that evidence. A proof of the spatial image belongs
+/// to a specific operand chart. Reversal and restriction carry that
+/// association through to face edits. An independent carrier requires
+/// validation of the image on the receiving face.
 #[derive(Clone, Debug)]
 pub struct SurfaceIntersectionCurve {
     /// Spatial image and common parameter domain used by both pcurves.
@@ -2913,6 +2916,9 @@ pub struct SurfaceIntersectionCurve {
     second_pcurve: SurfaceIntersectionPcurve,
     /// Whole-image correspondence established for each operand, in argument order.
     image_certificates: [bool; 2],
+    /// Immutable charts behind the operand proofs. A solver-local proof
+    /// without a bound chart cannot authorize an edit on another model.
+    image_sources: [Option<Surface>; 2],
     /// Factor order established from the selected branch or the native patch equation.
     polynomial_contact_exponent: Option<usize>,
     /// Contacts of the section endpoints with trimming edges on the first operand.
@@ -3204,6 +3210,7 @@ impl SurfaceIntersectionCurve {
             first_pcurve,
             second_pcurve,
             image_certificates: [true, true],
+            image_sources: [None, None],
             polynomial_contact_exponent: None,
             first_boundary_contacts: SurfaceIntersectionBoundaryContacts::default(),
             second_boundary_contacts: SurfaceIntersectionBoundaryContacts::default(),
@@ -3223,16 +3230,18 @@ impl SurfaceIntersectionCurve {
         first: &Surface,
         second: &Surface,
     ) -> GeometryResult<Self> {
-        let (SurfaceGeometry::Plane(first), SurfaceGeometry::Plane(second)) =
+        let (SurfaceGeometry::Plane(a), SurfaceGeometry::Plane(b)) =
             (&first.data.geometry, &second.data.geometry)
         else {
             return Err(GeometryError::UnsupportedIntersection);
         };
-        Ok(Self::new(
+        let mut trace = Self::new(
             curve.clone(),
-            SurfaceIntersectionPcurve::plane_projection(curve.clone(), first),
-            SurfaceIntersectionPcurve::plane_projection(curve, second),
-        ))
+            SurfaceIntersectionPcurve::plane_projection(curve.clone(), a),
+            SurfaceIntersectionPcurve::plane_projection(curve, b),
+        );
+        trace.bind_image_sources(first, second);
+        Ok(trace)
     }
 
     /// Project a known on-plane curve onto just the specified operand.
@@ -3246,7 +3255,9 @@ impl SurfaceIntersectionCurve {
             return Err(GeometryError::UnsupportedIntersection);
         };
         let plane_pcurve = SurfaceIntersectionPcurve::plane_projection(curve.clone(), plane);
-        Ok(Self::on_one_operand(curve, plane_pcurve, operand))
+        let mut trace = Self::on_one_operand(curve, plane_pcurve, operand);
+        trace.bind_image_sources(surface, surface);
+        Ok(trace)
     }
 
     /// Build a split trace with a certified chart on just the edited face.
@@ -3311,7 +3322,18 @@ impl SurfaceIntersectionCurve {
             domain: curve.domain().clone(),
             ..reference.clone()
         };
-        Ok(Some(Self::on_one_operand(curve, chart, operand)))
+        let mut joined = Self::on_one_operand(curve, chart, operand);
+        let index = operand as usize;
+        // A joined proof can be reused only if every contributing
+        // fragment was certified on this very chart.
+        if let Some(surface) = &first.image_sources[index]
+            && rest
+                .iter()
+                .all(|part| part.has_image_certificate_on(operand, surface))
+        {
+            joined.image_sources[index] = Some(surface.clone());
+        }
+        Ok(Some(joined))
     }
 
     /// Build test charts from native domains without granting either image certificate.
@@ -3410,6 +3432,7 @@ impl SurfaceIntersectionCurve {
     fn swapped(mut self) -> Self {
         std::mem::swap(&mut self.first_pcurve, &mut self.second_pcurve);
         self.image_certificates.swap(0, 1);
+        self.image_sources.swap(0, 1);
         std::mem::swap(
             &mut self.first_boundary_contacts,
             &mut self.second_boundary_contacts,
@@ -3465,12 +3488,31 @@ impl SurfaceIntersectionCurve {
         }
     }
 
-    /// Whether the entire trace image has been established on this operand.
-    pub(crate) const fn has_image_certificate(&self, operand: SurfaceIntersectionOperand) -> bool {
-        match operand {
-            SurfaceIntersectionOperand::First => self.image_certificates[0],
-            SurfaceIntersectionOperand::Second => self.image_certificates[1],
+    /// Attach the input charts in final operand order after solving or clipping.
+    /// Only an existing whole-image proof can retain its source.
+    pub(crate) fn bind_image_sources(&mut self, first: &Surface, second: &Surface) {
+        for (i, surface) in [first, second].into_iter().enumerate() {
+            self.image_sources[i] = self.image_certificates[i].then(|| surface.clone());
         }
+    }
+
+    /// Whether the solver established this image on its original operand.
+    pub(crate) const fn has_image_certificate(&self, operand: SurfaceIntersectionOperand) -> bool {
+        self.image_certificates[operand as usize]
+    }
+
+    /// Reuse the proof only on the same immutable carrier and chart. An
+    /// independently constructed surface, even an equivalent one, goes
+    /// through the ordinary spatial image validator before publication.
+    pub(crate) fn has_image_certificate_on(
+        &self,
+        operand: SurfaceIntersectionOperand,
+        surface: &Surface,
+    ) -> bool {
+        self.has_image_certificate(operand)
+            && self.image_sources[operand as usize]
+                .as_ref()
+                .is_some_and(|original| triomphe::Arc::ptr_eq(&original.data, &surface.data))
     }
 
     /// Borrow all recorded boundary hits at the current traversal start on this operand.
@@ -3520,6 +3562,7 @@ impl SurfaceIntersectionCurve {
                 first_pcurve: self.first_pcurve.subcurve(range.start(), range.end())?,
                 second_pcurve: self.second_pcurve.subcurve(range.start(), range.end())?,
                 image_certificates: self.image_certificates,
+                image_sources: self.image_sources.clone(),
                 polynomial_contact_exponent: self.polynomial_contact_exponent,
                 first_boundary_contacts: self.first_boundary_contacts.retained(start, end),
                 second_boundary_contacts: self.second_boundary_contacts.retained(start, end),
@@ -3568,6 +3611,7 @@ impl SurfaceIntersectionCurve {
                 first_pcurve,
                 second_pcurve,
                 image_certificates: self.image_certificates,
+                image_sources: self.image_sources.clone(),
                 polynomial_contact_exponent: self.polynomial_contact_exponent,
                 first_boundary_contacts: self
                     .first_boundary_contacts
@@ -3589,6 +3633,7 @@ impl SurfaceIntersectionCurve {
                 first_pcurve: self.first_pcurve.reversed()?,
                 second_pcurve: self.second_pcurve.reversed()?,
                 image_certificates: self.image_certificates,
+                image_sources: self.image_sources.clone(),
                 polynomial_contact_exponent: self.polynomial_contact_exponent,
                 first_boundary_contacts: self.first_boundary_contacts.reversed(),
                 second_boundary_contacts: self.second_boundary_contacts.reversed(),
@@ -5483,6 +5528,26 @@ impl Surface {
     /// Supply an empty vector. Only a successful generator section
     /// populates it. Other pairs follow the public dispatch unchanged.
     pub(crate) fn intersect_surface_recording(
+        &self,
+        other: &Self,
+        extrusion_visits: Option<&mut Vec<Parameter>>,
+    ) -> GeometryResult<SurfaceSurfaceIntersection> {
+        let mut result = self.solve_surface_pair(other, extrusion_visits)?;
+        let traces: &mut [SurfaceIntersectionCurve] = match &mut result {
+            SurfaceSurfaceIntersection::Curve(trace) => std::slice::from_mut(trace.as_mut()),
+            SurfaceSurfaceIntersection::Curves(traces) => traces,
+            SurfaceSurfaceIntersection::Components(parts) => &mut parts.surface_curves,
+            _ => &mut [],
+        };
+        for trace in traces {
+            trace.bind_image_sources(self, other);
+        }
+        Ok(result)
+    }
+
+    /// Dispatch the exact pair in the cheapest supported operand order.
+    /// Restore input order before the caller binds operand image proofs.
+    fn solve_surface_pair(
         &self,
         other: &Self,
         extrusion_visits: Option<&mut Vec<Parameter>>,

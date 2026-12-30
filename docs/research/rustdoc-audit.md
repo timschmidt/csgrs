@@ -66661,9 +66661,13 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Polar regions](rustdoc-audit.part-6.md#polar-regions-30-december-2026)
 
+## Surface proof ownership and rim coverage (30 December 2026)
+
+[Surface proof ownership and rim coverage](rustdoc-audit.part-6.md#surface-proof-ownership-and-rim-coverage-30-december-2026)
+
 ## Next work
 
-At this checkpoint 464 Rust files match explicit versions and 3,144
+At this checkpoint 466 Rust files match explicit versions and 3,142
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Check the fallback for private scalar owners, boxed fractions and
@@ -66671,13 +66675,12 @@ multiword limbs separately from the [folded cubic](rustdoc-audit.part-6.md#ratio
 Review Bareiss and coefficient adapters. Check arena copies, staged
 path and edge arrays, validation reports and single-solid publication
 in Hyperbrep. Follow selected parameters into `topology/edit/edge.rs`.
-Test a coincident rim across the periodic seam and a trace carried
-by a different surface chart. Check chart transport when a second
-cut uses an independently shifted cap after native replay. Review
-the solid builder and the remaining wire and contour proofs.
-Check how incomplete chart comparisons in `unique_surface_traces`
-propagate resource failures. Check boxed results and retained capacity
-when many endpoint contacts coalesce.
+Review the rest of `geometry.rs` and `boolean_kernel.rs`. Check
+retained carrier lifetimes for large tensor nets and high fragment
+counts. Test a second cut on an independently shifted cap after
+native replay. Review the solid builder and the remaining wire and
+contour proofs. Check boxed results and retained capacity when many
+endpoint contacts coalesce.
 Check the other parameter-pair selectors and cache paths in
 `bezier_offset/bivariate_replay.rs` and the remaining resultant
 routines outside the axis proofs.

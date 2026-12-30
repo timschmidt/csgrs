@@ -723,13 +723,23 @@ fn latitude_cut(
     z: i32,
     operand: SurfaceIntersectionOperand,
 ) -> Result<SurfaceCurveFaceSplit, TopologyEditError> {
+    let trace = latitude_trace(face.surface().geometry(), z, operand);
+    face.split_by_surface_curve(&trace, operand)
+}
+
+/// Retain both exact charts so that a trace can be checked against
+/// a different face or consumed as a boundary during a partition.
+fn latitude_trace(
+    sphere: &Surface,
+    z: i32,
+    operand: SurfaceIntersectionOperand,
+) -> SurfaceIntersectionCurve {
     let plane = Surface::plane(
         Point3::new(0.into(), 0.into(), z.into()),
         Vector3::x(),
         Vector3::y(),
     )
     .unwrap();
-    let sphere = face.surface().geometry();
     let section = match operand {
         SurfaceIntersectionOperand::First => sphere.intersect_surface(&plane),
         SurfaceIntersectionOperand::Second => plane.intersect_surface(sphere),
@@ -738,7 +748,7 @@ fn latitude_cut(
     let SurfaceSurfaceIntersection::Curve(trace) = section else {
         panic!("expected one axial circle at height {z}");
     };
-    face.split_by_surface_curve(&trace, operand)
+    *trace
 }
 
 /// Select the spherical strip, excluding the planar disks and polar caps.
@@ -1302,39 +1312,177 @@ fn subdivided_poles_fresh_replay() {
 }
 
 /// Count comparisons through a cut, archive transfer and volume query.
-/// Both ambient policies must certify the same lens with strict decisions.
+/// Both ambient policies must certify the lens and oriented difference.
+/// The latter needs one latitude comparison to exclude the opposite
+/// longitude lift before constructing translated lines.
 #[cfg(feature = "dispatch-trace")]
 #[test]
 fn subdivided_poles_dispatch() {
     use hyperreal::dispatch_trace;
     let (a, b) = intersecting_balls();
-    let lens = boolean::intersection(&a, &b).unwrap();
-    for policy in [
-        hypercurve::PredicatePolicy::STRICT,
-        hypercurve::PredicatePolicy::APPROXIMATE_512,
+    for (body, index, z, numerator, orderings, rationals) in [
+        (boolean::intersection(&a, &b).unwrap(), 0, 4, 104, 649, 244),
+        (boolean::difference(&a, &b).unwrap(), 1, 2, 396, 648, 241),
     ] {
-        let result = hypercurve::evaluate_under(policy, || {
-            dispatch_trace::reset();
-            let volume = dispatch_trace::with_recording(|| {
-                let cap = lens.model().faces().next().unwrap();
-                let cut = latitude_cut(cap, 4, SurfaceIntersectionOperand::First).unwrap();
-                let text = cut.model().to_json().unwrap();
-                let cold = RawModel::from_json(&text, &ArchiveLimits::default())
-                    .unwrap()
-                    .validate()
-                    .unwrap();
-                assert_eq!(cold.to_json().unwrap(), text);
-                cold.solids().next().unwrap().volume().unwrap()
+        for policy in [
+            hypercurve::PredicatePolicy::STRICT,
+            hypercurve::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let result = hypercurve::evaluate_under(policy, || {
+                dispatch_trace::reset();
+                let volume = dispatch_trace::with_recording(|| {
+                    let cap = body.model().faces().nth(index).unwrap();
+                    let cut = latitude_cut(cap, z, SurfaceIntersectionOperand::First).unwrap();
+                    let text = cut.model().to_json().unwrap();
+                    let cold = RawModel::from_json(&text, &ArchiveLimits::default())
+                        .unwrap()
+                        .validate()
+                        .unwrap();
+                    assert_eq!(cold.to_json().unwrap(), text);
+                    cold.solids().next().unwrap().volume().unwrap()
+                });
+                let trace = dispatch_trace::take_trace();
+                let count = |path| trace.path_count("hyperlimit", "compare_reals", path);
+                assert_eq!(count("certified-real-ordering"), orderings);
+                assert_eq!(count("exact-rational"), rationals);
+                volume
             });
-            let trace = dispatch_trace::take_trace();
-            let count = |path| trace.path_count("hyperlimit", "compare_reals", path);
-            assert_eq!(count("certified-real-ordering"), 649);
-            assert_eq!(count("exact-rational"), 244);
-            volume
-        });
-        equal_measure(
-            &result.certified().unwrap(),
-            &(Real::from(104) * Real::pi() / Real::from(3)).unwrap(),
-        );
+            equal_measure(
+                &result.certified().unwrap(),
+                &(Real::from(numerator) * Real::pi() / Real::from(3)).unwrap(),
+            );
+        }
     }
+}
+
+/// A complete rim stays a boundary when its own longitude chart
+/// crosses the seam of a new intersection at a different phase.
+#[test]
+fn retained_rim_in_shifted_charts() {
+    use SurfaceIntersectionOperand::*;
+    let source = partitioned_ball(true);
+    let data: Value = serde_json::from_str(&source.to_json().unwrap()).unwrap();
+    let face_index = band_face(&source).index();
+    for reverse in [false, true] {
+        let mut raw = data.clone();
+        change_poles(&mut raw, face_index, reverse);
+        for wire in [
+            raw["faces"][face_index]["outer"].clone(),
+            raw["faces"][face_index]["inner"][0].clone(),
+        ] {
+            let turns = if reverse { 1_000_000 } else { -1_000_000 };
+            map_wire(&mut raw, index(&wire), |u, v| {
+                [u + Real::from(turns) * Real::tau(), v]
+            });
+        }
+        let model = replay_chart(&raw).unwrap();
+        let face = band_face(&model);
+        for (z, operand) in [(-4, First), (3, Second)] {
+            let trace = latitude_trace(face.surface().geometry(), z, operand);
+            let result = face
+                .split_by_surface_curves(std::slice::from_ref(&trace), operand)
+                .unwrap();
+            assert_eq!(result.model().to_json().unwrap(), model.to_json().unwrap());
+            let record = result.details().traces().next().unwrap();
+            assert_eq!(record.splits().len(), 0);
+            let boundary = record.boundary().unwrap();
+            assert_eq!(boundary.operand(), operand);
+            // The seam bisects one half-circle. The other runs
+            // continuously between the first and last quarter turns.
+            let parts = boundary.overlaps().collect::<Vec<_>>();
+            assert_eq!(parts.len(), 3);
+            assert_eq!(parts[0].edge_use(), parts[2].edge_use());
+            assert_ne!(parts[0].edge_use(), parts[1].edge_use());
+            let ascending = (z == -4) != reverse;
+            for (part, (lo, hi, b0, b1)) in
+                parts.iter().zip([(0, 1, 1, 2), (1, 3, 0, 2), (3, 4, 0, 1)])
+            {
+                let fraction = |n, d| (Real::from(n) / Real::from(d)).unwrap();
+                equal_measure(part.trace_range().start(), &fraction(lo, 4));
+                equal_measure(part.trace_range().end(), &fraction(hi, 4));
+                let directed = |n| fraction(if ascending { n } else { 2 - n }, 2);
+                equal_measure(part.boundary_range().start(), &directed(b0));
+                equal_measure(part.boundary_range().end(), &directed(b1));
+                assert!(part.native_overlap().is_none());
+            }
+            // A reversed half of the trace remains a boundary even
+            // when its longitude interval straddles the authored seam.
+            let half = trace
+                .subcurve(&Real::zero(), &Real::pi())
+                .unwrap()
+                .reversed()
+                .unwrap();
+            let restricted = face.split_by_surface_curves(&[half], operand).unwrap();
+            let partial = restricted
+                .details()
+                .traces()
+                .next()
+                .unwrap()
+                .boundary()
+                .unwrap();
+            assert_eq!(partial.overlaps().len(), 2);
+            assert_eq!(
+                restricted.model().to_json().unwrap(),
+                model.to_json().unwrap()
+            );
+            assert!(matches!(
+                face.split_by_surface_curve(&trace, operand),
+                Err(TopologyEditError::DegenerateFaceSplit)
+            ));
+        }
+    }
+}
+
+/// Translating the sphere moves the circle. Rotating only the frame
+/// preserves the circle but changes its pointwise parameter map. Neither
+/// proof transfers. An independently reloaded matching chart still works.
+#[test]
+fn retained_rim_on_foreign_sphere() {
+    let source = partitioned_ball(true);
+    let translated = Surface::sphere(
+        Point3::new(1.into(), 0.into(), 0.into()),
+        Vector3::x(),
+        Vector3::y(),
+        Vector3::z(),
+        5.into(),
+    )
+    .unwrap();
+    let rotated = Surface::sphere(
+        Point3::origin(),
+        Vector3::y(),
+        -Vector3::x(),
+        Vector3::z(),
+        5.into(),
+    )
+    .unwrap();
+    let before = source.to_json().unwrap();
+    let face = band_face(&source);
+    let independent = replay_chart(&serde_json::from_str(&before).unwrap()).unwrap();
+    for operand in [
+        SurfaceIntersectionOperand::First,
+        SurfaceIntersectionOperand::Second,
+    ] {
+        for foreign in [&translated, &rotated] {
+            let trace = latitude_trace(foreign, 0, operand);
+            for curve in [&trace, &trace.reversed().unwrap()] {
+                let result = face.split_by_surface_curve(curve, operand);
+                assert!(
+                    matches!(result, Err(TopologyEditError::Validation(ref report)) if matches!(report.errors(),[BuildError::EdgeUseSupportMismatch])),
+                    "{:?}",
+                    result.as_ref().err()
+                );
+                assert!(
+                    face.split_by_surface_curves(std::slice::from_ref(curve), operand)
+                        .is_err()
+                );
+            }
+        }
+        // Replaying the same geometry creates a new carrier. A valid
+        // trace must still pass via complete image validation.
+        let trace = latitude_trace(band_face(&independent).surface().geometry(), 0, operand);
+        let cut = face.split_by_surface_curve(&trace, operand).unwrap();
+        assert_eq!(cut.model().faces().count(), 4);
+        check_ball(cut.model());
+    }
+    assert_eq!(source.to_json().unwrap(), before);
 }

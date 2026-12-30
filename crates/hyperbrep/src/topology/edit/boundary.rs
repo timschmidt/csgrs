@@ -3,11 +3,119 @@
 use crate::reservation::{push_geometry, reserved_geometry_buffer};
 use crate::topology::*;
 
+/// Compare directed segments in a common chart lift. If planar
+/// predicates cannot identify two forms of a latitude, use injectivity
+/// of sine on the closed spherical chart. Once all four ordinates agree,
+/// projecting both horizontal lines onto y = 0 preserves their overlap
+/// parameters. A terminal refusal at either stage aborts the edit.
+fn boundary_line_relation(
+    surface: &Surface,
+    trace: &LineSeg2,
+    boundary: &LineSeg2,
+) -> Result<LineLineIntersection, GeometryError> {
+    let checked = |a: &LineSeg2, b: &LineSeg2| {
+        let relation = a.intersect_line(b)?;
+        if let LineLineIntersection::Uncertain { reason } = relation {
+            let error = GeometryError::PlanarClassificationUnresolved(reason);
+            if !error.allows_alternative_proof() {
+                return Err(error);
+            }
+        }
+        Ok(relation)
+    };
+    let relation = checked(trace, boundary)?;
+    if surface.kind() != SurfaceKind::Sphere
+        || !matches!(relation, LineLineIntersection::Uncertain { .. })
+    {
+        return Ok(relation);
+    }
+    let crate::SurfaceParameterDomain::Closed(domain) = surface.domain().v() else {
+        return Ok(relation);
+    };
+    let height = boundary.start().y().clone().sin();
+    for point in [trace.start(), trace.end(), boundary.end()] {
+        if !domain.contains_real(point.y())?
+            || crate::geometry::periodic_charts::exact_order(&point.y().clone().sin(), &height)?
+                != std::cmp::Ordering::Equal
+        {
+            return Ok(relation);
+        }
+    }
+    let project = |line: &LineSeg2| {
+        LineSeg2::try_new(
+            CurvePoint2::new(line.start().x().clone(), Real::zero()),
+            CurvePoint2::new(line.end().x().clone(), Real::zero()),
+        )
+    };
+    checked(&project(trace)?, &project(boundary)?)
+}
+
 impl ArenaModel {
+    /// Find the trace copies meeting one validated spherical latitude.
+    /// The wire runs monotonically through a single turn, including any
+    /// subdivisions. Matching endpoint bounds prove the original lift
+    /// suffices in either direction. Otherwise bound the translations
+    /// exactly, independent of distance to the authored seam. A failed
+    /// bound or allocation aborts the edit. Other wire forms use the
+    /// ordinary chart test.
+    fn rim_trace_offsets(
+        &self,
+        surface: &Surface,
+        uses: &[EdgeUseId],
+        trace: &LineSeg2,
+    ) -> Result<Option<Vec<Real>>, GeometryError> {
+        use crate::geometry::periodic_charts::{exact_order, periodic_offsets};
+        let line = |id| {
+            let usage = self.edge_use(id).expect("validated wire use");
+            self.pcurve(usage.pcurve())
+                .expect("validated pcurve")
+                .line_segment()
+        };
+        let (Some(first), Some(last)) = (line(uses[0]), line(uses[uses.len() - 1])) else {
+            return Ok(None);
+        };
+        let (start, end) = (first.start().x(), last.end().x());
+        let (a, b) = (trace.start().x(), trace.end().x());
+        if (a == start && b == end) || (a == end && b == start) {
+            return Ok(None);
+        }
+        // A positive-length overlap with a latitude requires the
+        // trace's first ordinate to match, even for a partial turn.
+        // Avoid integer bounds and translated lines on distinct rims.
+        // If angle equality is undecided, keep the sine proof available.
+        let v = trace.start().y();
+        let rim = first.start().y();
+        if v != rim {
+            if let (Some(a), Some(b)) = (v.immediate_sign(), rim.immediate_sign())
+                && a != b
+            {
+                return Ok(None);
+            }
+            match exact_order(v, rim) {
+                Ok(std::cmp::Ordering::Equal) => {}
+                Ok(_) => return Ok(None),
+                Err(error) if error.allows_alternative_proof() => {}
+                Err(error) => return Err(error),
+            }
+        }
+        // A spherical face can also carry a closed chart polygon.
+        // Its end longitude equals its start, even when the first
+        // edge alone happens to be horizontal.
+        let (min, max) = match exact_order(start, end)? {
+            std::cmp::Ordering::Equal => return Ok(None),
+            std::cmp::Ordering::Greater => (end, start),
+            std::cmp::Ordering::Less => (start, end),
+        };
+        periodic_offsets(surface.domain().u(), a, b, min, max).map(Some)
+    }
+
     /// Prove complete parameter coverage on the outer or hole wires, then
     /// validate the spatial image against the actual face carrier. Line
-    /// overlaps carry paired ranges. Supported circular and polynomial-branch
-    /// overlaps retain their native span proofs. A gap, incomplete overlap
+    /// overlaps carry paired ranges. On a spherical rim, compare all
+    /// positive-length whole-turn lifts of the trace into that wire's
+    /// longitude interval. Translation preserves both local parameters.
+    /// Supported circular and polynomial-branch overlaps retain their
+    /// native span proofs. A gap, incomplete overlap
     /// evidence or inapplicable chart yields no proof. Failed strict
     /// comparisons and image validation errors propagate. Collect witnesses
     /// in wire order, then stably order them by increasing trace parameter.
@@ -38,35 +146,57 @@ impl ArenaModel {
         let pcurve = Pcurve::new(materialized.curve().clone());
         let order =
             |a: &Real, b: &Real| decided_model_order(compare_reals(a, b, crate::STRICT_PREDICATES));
+        let surface = self.surface(face.surface()).expect("validated surface");
         let mut overlaps = Vec::new();
         for wire in std::iter::once(outer).chain(face.inner().iter().copied()) {
-            for &edge_use_id in self.wire(wire).expect("validated face wire").edge_uses() {
+            let uses = self.wire(wire).expect("validated face wire").edge_uses();
+            let offsets = match (surface.kind(), pcurve.line_segment()) {
+                (SurfaceKind::Sphere, Some(trace)) => {
+                    self.rim_trace_offsets(surface, uses, trace)?
+                }
+                _ => None,
+            };
+            for &edge_use_id in uses {
                 let edge_use = self.edge_use(edge_use_id).expect("validated wire use");
                 let boundary = self.pcurve(edge_use.pcurve()).expect("validated pcurve");
                 if let (Some(trace), Some(boundary)) =
                     (pcurve.line_segment(), boundary.line_segment())
                 {
-                    match trace
-                        .intersect_line(boundary)
-                        .map_err(GeometryError::from)?
-                    {
-                        LineLineIntersection::Overlap {
-                            a_range, b_range, ..
-                        } => {
-                            push_geometry(
-                                &mut overlaps,
-                                ArenaBoundaryTraceOverlap {
-                                    edge_use: edge_use_id,
-                                    trace_range: a_range,
-                                    boundary_range: b_range,
-                                    native_overlap: None,
-                                },
-                            )?;
+                    let mut compare = |trace: &LineSeg2| -> Result<bool, TopologyEditError> {
+                        match boundary_line_relation(surface, trace, boundary)? {
+                            LineLineIntersection::Overlap {
+                                a_range, b_range, ..
+                            } => {
+                                push_geometry(
+                                    &mut overlaps,
+                                    ArenaBoundaryTraceOverlap {
+                                        edge_use: edge_use_id,
+                                        trace_range: a_range,
+                                        boundary_range: b_range,
+                                        native_overlap: None,
+                                    },
+                                )?;
+                            }
+                            LineLineIntersection::None | LineLineIntersection::Point { .. } => {}
+                            // A missing overlap certificate is not evidence of
+                            // coincidence. Leave it to the ordinary split validator.
+                            LineLineIntersection::Uncertain { .. } => return Ok(false),
                         }
-                        LineLineIntersection::None | LineLineIntersection::Point { .. } => {}
-                        // A missing overlap certificate is not evidence of
-                        // coincidence. Leave it to the ordinary split validator.
-                        LineLineIntersection::Uncertain { .. } => return Ok(None),
+                        Ok(true)
+                    };
+                    if let Some(offsets) = &offsets {
+                        for offset in offsets {
+                            let translate =
+                                |p: &CurvePoint2| CurvePoint2::new(p.x() + offset, p.y().clone());
+                            let shifted =
+                                LineSeg2::try_new(translate(trace.start()), translate(trace.end()))
+                                    .map_err(GeometryError::from)?;
+                            if !compare(&shifted)? {
+                                return Ok(None);
+                            }
+                        }
+                    } else if !compare(trace)? {
+                        return Ok(None);
                     }
                 } else if pcurve.circular_arc().is_some()
                     || pcurve.curve().polynomial_branch().is_some()
@@ -183,11 +313,7 @@ impl ArenaModel {
                 ParameterCorrespondence::angular_sweep()
             }
         };
-        let surface = builder.surface(
-            self.surface(face.surface())
-                .expect("validated surface")
-                .clone(),
-        )?;
+        let surface = builder.surface(surface.clone())?;
         builder.validate_edge_image(edge, Direction::Forward, pcurve, correspondence, surface)?;
         Ok(Some(ArenaBoundarySurfaceTrace {
             source: self.clone(),

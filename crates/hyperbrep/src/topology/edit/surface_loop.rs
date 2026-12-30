@@ -74,7 +74,11 @@ impl ArenaModel {
                     intersection.curve().clone(),
                     Pcurve::new(materialized.curve().clone()),
                     correspondence,
-                    intersection.has_image_certificate(operand),
+                    intersection.has_image_certificate_on(
+                        operand,
+                        self.surface(face.surface())
+                            .expect("validated face surface"),
+                    ),
                 ));
             }
 
@@ -370,7 +374,11 @@ impl ArenaModel {
                     intersection.curve().clone(),
                     Pcurve::new(materialized.curve().clone()),
                     correspondence,
-                    intersection.has_image_certificate(operand),
+                    intersection.has_image_certificate_on(
+                        operand,
+                        self.surface(face.surface())
+                            .expect("validated face surface"),
+                    ),
                 ));
             }
             let first = &oriented[0];

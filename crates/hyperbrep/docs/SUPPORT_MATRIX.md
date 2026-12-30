@@ -1658,6 +1658,14 @@ when polar axes reverse. This covers whole spheres, a strip between
 disks, a coaxial bore or two outward cylinder walls, and a polar region
 closed by a disk or one finite coaxial wall and disk.
 
+[Retained latitude traces](../../../docs/research/rustdoc-audit.part-6.md#surface-proof-ownership-and-rim-coverage-30-december-2026) can coincide with a rim
+even when their longitude seams differ. A partition preserves the
+directed overlap intervals, including both pieces of an edge split by
+the seam. A single cut reports a degenerate split. Both paths require
+the spatial image on the actual carrier. A matching latitude alone
+cannot transfer a proof to a translated sphere or a rotated frame.
+Replaying an equivalent chart requires fresh image validation.
+
 [Subdivided polar regions](../../../docs/research/rustdoc-audit.part-6.md#polar-regions-30-december-2026) also replay on
 strictly intersecting sphere pairs and coaxial cylinder ends. For a
 lens, union or oriented difference, each band must belong to the

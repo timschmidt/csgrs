@@ -23,13 +23,17 @@ impl ArenaModel {
         crate::context::strict(|| {
             let curve = intersection.curve();
             let pcurve = intersection.pcurve(operand);
-            let image_certificate = intersection.has_image_certificate(operand);
             let face = self
                 .face(face_id)
                 .ok_or(TopologyEditError::InvalidReference {
                     kind: EntityKind::Face,
                     index: face_id.index(),
                 })?;
+            let image_certificate = intersection.has_image_certificate_on(
+                operand,
+                self.surface(face.surface())
+                    .expect("validated face surface"),
+            );
             if self
                 .retained_surface_trace_on_boundary(face_id, intersection, operand)?
                 .is_some()

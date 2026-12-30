@@ -12458,3 +12458,123 @@ Local evidence branch `rustdoc-polar-groups-20261230` at
 `856f7e785f7f4429c089cc35e4193e6845f6253d` retains
 `docs/evidence/2026-12-30-polar-groups` (109 files, 513,016 bytes,
 digest `d89c93a424b06efb63ef939d4ca2fee2b1538199b4f7a31f775ca1a3f126dcc8`).
+
+## Surface proof ownership and rim coverage (30 December 2026)
+
+Hyperbrep owns the association between an exact intersection and
+its two operand charts. The edit layer proves coverage in the chart
+and validates the spatial image on the receiving face. Checked P4–P6,
+P8–P10, P15, P17–P20, P26–P27, P30 and P35–P37.
+
+### Reproductions and regression tests
+
+On `5c99934ea2ff682e0381c1952acc8c58f88c985c` a radius-five
+sphere centered at (1,0,0) supplied an equator for the origin
+sphere's band between z = −4 and 3. A single cut published an
+invalid revision because the operand flag bypassed the receiving
+surface's image check. Separately, the same band's own rim gave
+`FaceSplitTraceNotInSingleRegion` after a quarter turn and a
+whole turn of chart displacement. See `red.patch` and `red.log`.
+
+- `retained_rim_on_foreign_sphere` requires a validation report
+  containing `EdgeUseSupportMismatch` for that cut and for a
+  quarter-turned frame on the original sphere. The latter changes
+  correspondence while preserving the circle. Both operand orders
+  and traversal directions reject the single and partition edits.
+  An independently replayed matching carrier passes. The successful
+  cut preserves exact area, volume and selected point classifications.
+- `retained_rim_in_shifted_charts` checks both rims, both pole
+  directions and a further million turns of signed displacement.
+  The three trace intervals have lengths ¼, ½ and ¼. The first
+  and last visit the same use. The test checks all six directed
+  boundary parameters and a reversed half trace. The archive stays
+  identical and a single coincident cut gives `DegenerateFaceSplit`.
+
+### Implementation and review
+
+The surface solver attaches immutable source charts after restoring
+operand order. Face clipping can create additional traces, so the
+graph binds those proofs before publication. Restrictions and reversal
+keep the binding. A joined latitude inherits it only from fragments
+sharing a proved chart. Single cuts, chains, loops and bridges reuse
+a proof on that same carrier. Other carriers go through the spatial
+validator. An allocation comparison alone never rejects geometry.
+Meridian extension initially lost its source and increased the
+partition count from 1,848 to 1,880. Binding the generated meridian
+to the cylinder restored the existing assertion under both policies.
+
+The geometry layer now supplies the same bounded period enumeration
+to clipping and boundary coverage. It examines at most three candidate
+turns per axis before excluding point-only contacts on a varying
+coordinate. A closed chart polygon has equal end longitudes and
+keeps the ordinary comparison. For a latitude, a distinct initial
+ordinate rules out a positive overlap. An undecided angular equality
+can still admit a proof using sine on [−π/2, π/2]. Equal heights
+there imply equal ordinates, so horizontal projection preserves
+each local range. Terminal refusals propagate. Spatial image validation
+remains mandatory after complete boundary coverage. Overlap storage
+grows with the number of witnesses and insertion ordering can take
+quadratic comparisons. There is no general periodic polygon claim.
+
+Reviewed the two periodic modules, including refusal and retry,
+and reconciled changes to the six previously reviewed files below
+with their recorded parent versions. Traced solver, chart and face
+pair producers in `geometry.rs` and `boolean_kernel.rs` separately.
+Those two larger files still need complete review. For
+`unique_surface_traces`, Hypercurve's intersection evidence builder
+converts resource failures in pair blockers to errors before an
+incomplete chart report can reach the comparison. The consumer
+propagates those errors. No failure reproduced on that path.
+
+- Whole-file SHA-256 `crates/hyperbrep/tests/spherical_wall_frames.rs` `947be826e900bb2de089c8d5270ecc599fa57226281a4d76cb7d52aaa484db25`
+- Whole-file SHA-256 `crates/hyperbrep/src/ownership/changes.rs` `ca71fab0cd13e590acd155b7a5e864ad6454fe4d7a1059cb4c29cf87401cd865`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/edit/surface.rs` `278fe03aaa4df05077c24877c3182b8e4448e81c360ce39a9d240953d903221d`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/edit/surface_loop.rs` `eca37f3ab9e6bc72c68ec91f0f8c0bbbe9766ecd7a1c744d79156211524734c4`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/edit/partition.rs` `59dddc3160911d030d67851866bdc778590e6e3a0b313337cd138813a68c12b2`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/edit/boundary.rs` `3260d2c295ece7ca57ef2abd695c8e81a4d11968893897eb3a2100d0334cd3d7`
+- Whole-file SHA-256 `crates/hyperbrep/src/boolean_kernel/periodic.rs` `86fe6c46263f849beee45c272ccc70d7e9e0c9aa4e7c4ab38a58ea910404be5a`
+- Whole-file SHA-256 `crates/hyperbrep/src/geometry/periodic_charts.rs` `9923ca26b4f9f687149aba798ac621dee76e1bc3706642e67680a65dcffeb112`
+
+### Checks and limits
+
+On x86-64 Linux, nine controls ran twice under each ambient policy
+in a strict operation context. All 36 matched in serialized geometry,
+volume and recorded solver work. All had zero refinements and promotions.
+Dispatch matched on 32. Each of four difference runs required one
+additional certified real ordering to exclude a different latitude.
+The test pins 648 certified and 241 rational comparisons there and
+keeps the lens at 649 and 244. The 36 cases requested 29,377,308
+bytes in 159,593 calls, up 10,816 bytes and 124 calls. The trace grew
+by 16 bytes to 1,392 and can extend the lifetime of both surfaces.
+The instrumented development test binary grew by 114,984 bytes.
+See the [tradeoff record](feature-tradeoffs.md#surface-proof-ownership-and-rim-coverage-30-december-2026).
+No timing, peak memory or shipped size claim.
+
+Stable default and all features passed 275 and 280 selected library
+tests, nine doctests each and 66 and 80 integration checks. Hyperbrep
+IO passed 23 downstream tests. Nightly passed 280 library tests before
+the last meridian correction, then 70 integration checks and 76
+affected library tests on the final source. The all-feature ownership
+counts include a nested Linux address-limit process. WASI Preview 1
+passed 27 tests under Node's experimental runner. Counts overlap.
+Formatting and all-target all-feature Hyperbrep Clippy passed. Full
+CI was waived.
+
+Public and private Rustdoc passed with warnings denied for default
+and all features. Checked links, fields, derived methods and 24
+rendered pages. Nightly expansion matched 821 library and 69
+integration tests. Of 105,600 parsed declarations, 103,711 had
+literal docs, 1,886 used inner module docs and three included READMEs.
+All 1,303 block-local declarations and 115 integration review digests
+matched. Verified the capability increment and reapplied all fourteen
+candidate files against the parent.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 20 serial issue IDs, 40 failing checks, four
+controls and the R7 split of three failures and five passes. No new
+CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-rim-proof-20261230` at
+`2fc82a2a256ffeb9934da9a6c742fcb6582e4e8d` retains
+`docs/evidence/2026-12-30-rim-proof` (115 files, 676,188 bytes,
+digest `730b98e514345920a722b9302b673b284c0951099bc0fac72f4b8b1cdfdabbe8`).

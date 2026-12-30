@@ -1,5 +1,83 @@
-//! Certified chart transitions on coincident periodic native carriers.
+//! Exact bounds, whole-period lifts and transitions between coincident charts.
 use super::*;
+use crate::reservation::{geometry_vec, push_geometry};
+
+/// Compare real values with strict predicates. Preserve the required refinement and
+/// escalation stage on an unresolved decision.
+pub(crate) fn exact_order(left: &Real, right: &Real) -> Result<Ordering, GeometryError> {
+    decided_order(compare_reals(left, right, crate::STRICT_PREDICATES))
+}
+
+/// Clone the lesser bound, choosing the left representation on equality. Propagate an
+/// unresolved ordering.
+pub(crate) fn exact_min(left: &Real, right: &Real) -> Result<Real, GeometryError> {
+    Ok(if exact_order(left, right)? == Ordering::Greater {
+        right.clone()
+    } else {
+        left.clone()
+    })
+}
+
+/// Clone the greater bound, choosing the left representation on equality. Propagate
+/// an unresolved ordering.
+pub(crate) fn exact_max(left: &Real, right: &Real) -> Result<Real, GeometryError> {
+    Ok(if exact_order(left, right)? == Ordering::Less {
+        right.clone()
+    } else {
+        left.clone()
+    })
+}
+
+/// Return whole-period translations that give a positive-length intersection
+/// with the trim interval. A constant input coordinate also retains equality
+/// at either trim endpoint. A nonperiodic coordinate gets zero translation.
+/// Reject more than three candidate turns before filtering point contacts.
+/// Propagate failed integer bounds and offset storage refusals.
+pub(crate) fn periodic_offsets(
+    domain: &crate::SurfaceParameterDomain,
+    a: &Real,
+    b: &Real,
+    min: &Real,
+    max: &Real,
+) -> Result<Vec<Real>, GeometryError> {
+    let crate::SurfaceParameterDomain::Periodic { period, .. } = domain else {
+        return geometry_vec([Real::zero()]);
+    };
+    let lower = exact_min(a, b)?;
+    let upper = exact_max(a, b)?;
+    let first = ((min - &upper) / period)
+        .map_err(GeometryError::Numeric)?
+        .ceil_certified()
+        .map_err(GeometryError::Numeric)?;
+    let last = ((max - &lower) / period)
+        .map_err(GeometryError::Numeric)?
+        .floor_certified()
+        .map_err(GeometryError::Numeric)?;
+    let first = Real::new(hyperreal::Rational::from_bigint(first));
+    let last = Real::new(hyperreal::Rational::from_bigint(last));
+    // At most three copies intersect one supported period-wide chart.
+    // This bounds enumeration independently of a distant authored origin.
+    if exact_order(&(&last - &first), &Real::from(2))? == Ordering::Greater {
+        return Err(GeometryError::UnsupportedIntersection);
+    }
+    let mut offsets = Vec::new();
+    for step in 0..3 {
+        let turn = &first + Real::from(step);
+        if exact_order(&turn, &last)? == Ordering::Greater {
+            break;
+        }
+        let offset = turn * period;
+        let low = exact_max(&(&lower + &offset), min)?;
+        let high = exact_min(&(&upper + &offset), max)?;
+        let order = exact_order(&low, &high)?;
+        if order == Ordering::Less
+            || (order == Ordering::Equal && exact_order(&lower, &upper)? == Ordering::Equal)
+        {
+            push_geometry(&mut offsets, offset)?;
+        }
+    }
+    Ok(offsets)
+}
 
 impl SurfaceIntersectionCurve {
     /// Transport a validated affine iso boundary to the selected target slot.
