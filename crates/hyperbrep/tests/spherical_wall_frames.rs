@@ -1098,3 +1098,243 @@ fn split_latitude_dispatch() {
         );
     }
 }
+
+/// Radius-five sphere and coaxial radius-four cylinder crossing at ±3.
+fn polar_operands() -> (BodySet, BodySet) {
+    let ball = builder::sphere(5.into()).unwrap();
+    let tube = builder::cylinder(4.into(), 12.into())
+        .unwrap()
+        .transformed(&Matrix4::affine_translation([
+            0.into(),
+            0.into(),
+            (-6).into(),
+        ]))
+        .unwrap();
+    (ball, tube)
+}
+
+/// Find a polar end by its original rim height, independent of shell order.
+fn end_at(model: &Model, height: i32) -> FaceRef<'_> {
+    model
+        .faces()
+        .find(|face| {
+            if face.surface().kind() != SurfaceKind::Sphere || face.inner().len() != 0 {
+                return false;
+            }
+            let edge = face.outer().unwrap().edge_uses().next().unwrap().edge();
+            let z = &edge.start().point().try_coordinates().unwrap().z;
+            hyperlimit::compare_reals(z, &Real::from(height), STRICT_PREDICATES).value()
+                == Some(std::cmp::Ordering::Equal)
+        })
+        .unwrap()
+}
+
+/// Both ends left by cylinder minus sphere have an inward cap.
+/// Removing the 392π/3 intersection from 192π leaves 184π/3.
+#[test]
+fn subdivided_poles_in_cylinder_ends() {
+    use SolidPointLocation::*;
+    let (ball, tube) = polar_operands();
+    let mut model = boolean::difference(&tube, &ball).unwrap().into_model();
+    for sign in [-1, 1] {
+        let cap = end_at(&model, sign * 3);
+        let split = latitude_cut(cap, sign * 4, SurfaceIntersectionOperand::First).unwrap();
+        let text = split.model().to_json().unwrap();
+        model = RawModel::from_json(&text, &ArchiveLimits::default())
+            .unwrap()
+            .validate()
+            .unwrap();
+        assert_eq!(model.to_json().unwrap(), text);
+        assert_eq!(model.solids().count(), 2);
+        equal_volume(
+            &model,
+            &(Real::from(184) * Real::pi() / Real::from(3)).unwrap(),
+        );
+        for (x, z, expected) in [
+            (0, 0, Outside),
+            (3, 4, Boundary),
+            (3, -4, Boundary),
+            (3, 5, Inside),
+            (0, -5, Boundary),
+        ] {
+            assert_eq!(location(&model, x.into(), z.into()), expected);
+        }
+    }
+}
+
+/// A radius-four wall between z = ±3 encloses 96π. The two
+/// spherical ends each add 52π/3, even when cut into smaller faces.
+#[test]
+fn subdivided_poles_on_a_cylinder() {
+    use SolidPointLocation::*;
+    let (ball, tube) = polar_operands();
+    let mut model = boolean::intersection(&ball, &tube).unwrap().into_model();
+    for sign in [-1, 1] {
+        let cap = end_at(&model, sign * 3);
+        let split = latitude_cut(cap, sign * 4, SurfaceIntersectionOperand::Second).unwrap();
+        let mut raw = if sign < 0 {
+            change_wall_frames(split.model(), true)
+        } else {
+            serde_json::from_str(&split.model().to_json().unwrap()).unwrap()
+        };
+        change_poles(&mut raw, band_face(split.model()).index(), true);
+        raw["shells"][0].as_array_mut().unwrap().reverse();
+        model = replay_chart(&raw).unwrap();
+        equal_volume(
+            &model,
+            &(Real::from(392) * Real::pi() / Real::from(3)).unwrap(),
+        );
+        for (x, z, expected) in [
+            (0, 0, Inside),
+            (5, 0, Outside),
+            (4, 3, Boundary),
+            (3, -4, Boundary),
+            (0, 5, Boundary),
+        ] {
+            assert_eq!(location(&model, x.into(), z.into()), expected);
+        }
+    }
+}
+
+/// Equal balls sharing the radius-four latitude at z = 3.
+fn intersecting_balls() -> (BodySet, BodySet) {
+    let ball = builder::sphere(5.into()).unwrap();
+    let other = ball
+        .transformed(&Matrix4::affine_translation([0.into(), 0.into(), 6.into()]))
+        .unwrap();
+    (ball, other)
+}
+
+/// The two radius-five balls at z = 0 and z = 6 overlap in two
+/// caps of height two. Each contributes 52π/3 to the intersection.
+#[test]
+fn subdivided_poles_on_two_spheres() {
+    use SolidPointLocation::*;
+    let (ball, other) = intersecting_balls();
+    for (body, cuts, numerator, states) in [
+        (
+            boolean::intersection(&ball, &other).unwrap(),
+            [4, 2],
+            104,
+            [Outside, Inside, Outside],
+        ),
+        (
+            boolean::union(&ball, &other).unwrap(),
+            [0, 6],
+            896,
+            [Inside, Inside, Inside],
+        ),
+        (
+            boolean::difference(&ball, &other).unwrap(),
+            [0, 2],
+            396,
+            [Inside, Outside, Outside],
+        ),
+    ] {
+        let mut model = body.into_model();
+        for (i, z) in cuts.into_iter().enumerate() {
+            let cap = model.faces().nth(i).unwrap();
+            let split = latitude_cut(cap, z, SurfaceIntersectionOperand::First).unwrap();
+            let mut raw: Value = serde_json::from_str(&split.model().to_json().unwrap()).unwrap();
+            change_poles(&mut raw, band_face(split.model()).index(), true);
+            raw["shells"][0].as_array_mut().unwrap().reverse();
+            model = replay_chart(&raw).unwrap();
+            equal_volume(
+                &model,
+                &(Real::from(numerator) * Real::pi() / Real::from(3)).unwrap(),
+            );
+            assert_eq!(location(&model, 4.into(), 3.into()), Boundary);
+            for (z, state) in [0, 3, 6].into_iter().zip(states) {
+                assert_eq!(location(&model, 0.into(), z.into()), state);
+            }
+        }
+    }
+}
+
+/// After a fresh load and reflection, divide the other side of the lens
+/// and verify that the original overlap still has its two axial poles.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn subdivided_poles_fresh_replay() {
+    model_replay::in_both(
+        "subdivided_poles_fresh_replay",
+        "HYPERBREP_POLAR_RECEIVER",
+        || {
+            let (a, b) = intersecting_balls();
+            let lens = boolean::intersection(&a, &b).unwrap();
+            let cap = lens.model().faces().next().unwrap();
+            latitude_cut(cap, 4, SurfaceIntersectionOperand::First)
+                .unwrap()
+                .model()
+                .to_json()
+                .unwrap()
+        },
+        |text| {
+            let lens = RawModel::from_json(text, &ArchiveLimits::default())
+                .unwrap()
+                .validate()
+                .unwrap();
+            assert_eq!(lens.to_json().unwrap(), text);
+            let moved = lens
+                .transformed(&Matrix4::affine_nonuniform_scale([
+                    1.into(),
+                    1.into(),
+                    (-1).into(),
+                ]))
+                .unwrap();
+            let cap = moved.faces().nth(1).unwrap();
+            let cut = latitude_cut(cap, -2, SurfaceIntersectionOperand::Second).unwrap();
+            let model =
+                replay_chart(&serde_json::from_str(&cut.model().to_json().unwrap()).unwrap())
+                    .unwrap();
+            equal_volume(
+                &model,
+                &(Real::from(104) * Real::pi() / Real::from(3)).unwrap(),
+            );
+            for z in [-1, -5] {
+                assert_eq!(
+                    location(&model, 0.into(), z.into()),
+                    SolidPointLocation::Boundary
+                );
+            }
+        },
+    );
+}
+
+/// Count comparisons through a cut, archive transfer and volume query.
+/// Both ambient policies must certify the same lens with strict decisions.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn subdivided_poles_dispatch() {
+    use hyperreal::dispatch_trace;
+    let (a, b) = intersecting_balls();
+    let lens = boolean::intersection(&a, &b).unwrap();
+    for policy in [
+        hypercurve::PredicatePolicy::STRICT,
+        hypercurve::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        let result = hypercurve::evaluate_under(policy, || {
+            dispatch_trace::reset();
+            let volume = dispatch_trace::with_recording(|| {
+                let cap = lens.model().faces().next().unwrap();
+                let cut = latitude_cut(cap, 4, SurfaceIntersectionOperand::First).unwrap();
+                let text = cut.model().to_json().unwrap();
+                let cold = RawModel::from_json(&text, &ArchiveLimits::default())
+                    .unwrap()
+                    .validate()
+                    .unwrap();
+                assert_eq!(cold.to_json().unwrap(), text);
+                cold.solids().next().unwrap().volume().unwrap()
+            });
+            let trace = dispatch_trace::take_trace();
+            let count = |path| trace.path_count("hyperlimit", "compare_reals", path);
+            assert_eq!(count("certified-real-ordering"), 649);
+            assert_eq!(count("exact-rational"), 244);
+            volume
+        });
+        equal_measure(
+            &result.certified().unwrap(),
+            &(Real::from(104) * Real::pi() / Real::from(3)).unwrap(),
+        );
+    }
+}

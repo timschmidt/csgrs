@@ -14,6 +14,18 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Polar regions (30 December 2026)
+
+Keep [subdivided polar replay](rustdoc-audit.part-6.md#polar-regions-30-december-2026).
+All 16 completed x86-64 Linux controls matched in geometry, volume,
+work, dispatch and allocation requests. Each revision requested
+11,696,128 bytes in 59,041 calls. The 20 newly completed cut and replay
+runs requested 17,670,364 bytes in 100,428 calls. Grouping adds one
+checked face ID per participant before interval ordering. Recheck with
+longer chains and mixed chart frames. The instrumented development
+test executable grew from 80,939,800 to 80,972,152 bytes including
+tests. No timing, peak memory or shipped size claim.
+
 ### Spherical latitude edits (30 December 2026)
 
 Keep [repeated latitude cuts and replay](rustdoc-audit.part-6.md#spherical-latitude-edits-30-december-2026).

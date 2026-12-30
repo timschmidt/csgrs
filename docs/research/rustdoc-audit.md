@@ -66657,9 +66657,13 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Spherical latitude edits](rustdoc-audit.part-6.md#spherical-latitude-edits-30-december-2026)
 
+## Polar regions (30 December 2026)
+
+[Polar regions](rustdoc-audit.part-6.md#polar-regions-30-december-2026)
+
 ## Next work
 
-At this checkpoint 456 Rust files match explicit versions and 3,152
+At this checkpoint 464 Rust files match explicit versions and 3,144
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Check the fallback for private scalar owners, boxed fractions and
@@ -66667,9 +66671,10 @@ multiword limbs separately from the [folded cubic](rustdoc-audit.part-6.md#ratio
 Review Bareiss and coefficient adapters. Check arena copies, staged
 path and edge arrays, validation reports and single-solid publication
 in Hyperbrep. Follow selected parameters into `topology/edit/edge.rs`.
-Check replay after subdividing the two separated caps on a cylinder
-and after cutting one side of a lens. Test a coincident rim across the
-periodic seam and a trace carried by a different surface chart.
+Test a coincident rim across the periodic seam and a trace carried
+by a different surface chart. Check chart transport when a second
+cut uses an independently shifted cap after native replay. Review
+the solid builder and the remaining wire and contour proofs.
 Check how incomplete chart comparisons in `unique_surface_traces`
 propagate resource failures. Check boxed results and retained capacity
 when many endpoint contacts coalesce.

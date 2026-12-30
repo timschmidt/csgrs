@@ -167,11 +167,11 @@ impl Wire {
 pub(super) enum FaceBoundary {
     /// The complete closed support surface, with no artificial seam topology.
     WholeSurface,
-    /// One outer wire and zero or more inner wires.
+    /// One outer wire and zero or more additional boundary circuits.
     Trimmed {
-        /// Wire bounding the exterior of the chart region.
+        /// Exterior circuit, or the lower latitude of a full spherical band.
         outer: WireId,
-        /// Wires cutting holes in that region, in authored order.
+        /// Hole boundaries in authored order, or the upper latitude of a band.
         inner: Vec<WireId>,
     },
 }
@@ -206,7 +206,8 @@ impl Face {
         }
     }
 
-    /// Returns inner boundaries. Complete closed surfaces have none.
+    /// Return inner boundaries, including the upper rim of a spherical band.
+    /// A complete closed surface has none.
     pub fn inner(&self) -> &[WireId] {
         match &self.boundary {
             FaceBoundary::WholeSurface => &[],
@@ -219,7 +220,7 @@ impl Face {
         matches!(self.boundary, FaceBoundary::WholeSurface)
     }
 
-    /// Visit the outer wire before the holes, or yield no wires for a whole surface.
+    /// Visit the outer wire before the other circuits, or yield no wires for a whole surface.
     pub(in crate::topology) fn boundary_wires(&self) -> impl Iterator<Item = &WireId> {
         let outer = match &self.boundary {
             FaceBoundary::WholeSurface => None,

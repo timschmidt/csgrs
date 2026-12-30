@@ -2,10 +2,13 @@
 use crate::topology::*;
 use std::cmp::Ordering;
 
-/// Fit the ordered longitude cuts and their source rectangles in one
-/// turn. Keep an already common lift. Otherwise split at multiples of τ
-/// and rebuild just the longitude cuts. Return false for invalid extents.
-/// The caller still owns duplicate detection and the coverage proof.
+/// Fit positive chart rectangles and their sorted longitude cuts in
+/// one turn. The caller supplies every endpoint and checks coverage.
+/// A common lift of at most one turn passes through unchanged, even
+/// with a gap or overlap. Otherwise split at multiples of τ, rejecting
+/// invalid extents during rebasing, and rebuild just the longitude cuts.
+/// Discard both tables on error. Rebuilding the cuts can fail after the
+/// rectangles have changed and can take quadratic comparisons.
 pub(super) fn fit_longitudes(
     cuts: &mut Vec<Real>,
     rectangles: &mut Vec<[Real; 4]>,
@@ -89,6 +92,37 @@ mod tests {
     fn equal(a: &Real, b: &Real) {
         assert!(real_values_equal(a, b).unwrap());
     }
+    /// A gap survives a common lift. Two identical half turns in
+    /// different lifts still cover only half the wall after normalization.
+    /// A refused split buffer leaves the independent lifts available.
+    #[test]
+    fn fitting_longitudes_keeps_duplicate_half_turns() {
+        let half = [Real::zero(), Real::pi(), Real::zero(), Real::one()];
+        let mut rectangles = vec![half.clone()];
+        let mut cuts = vec![Real::zero(), Real::pi()];
+        assert!(fit_longitudes(&mut cuts, &mut rectangles).unwrap());
+        assert_eq!(cuts, [Real::zero(), Real::pi()]);
+        assert_eq!(rectangles, std::slice::from_ref(&half));
+        let end = Real::tau() + Real::pi();
+        cuts.extend([Real::tau(), end.clone()]);
+        rectangles.push([Real::tau(), end, Real::zero(), Real::one()]);
+        let originals = (cuts.clone(), rectangles.clone());
+        let denied = crate::reservation::with_refused_reservation::<[Real; 4], _>(0, || {
+            fit_longitudes(&mut cuts, &mut rectangles)
+        });
+        assert_eq!(
+            denied,
+            Err(BuildError::Geometry(GeometryError::Numeric(
+                hyperreal::Problem::Exhausted
+            )))
+        );
+        assert_eq!(cuts, originals.0);
+        assert_eq!(rectangles, originals.1);
+        assert!(fit_longitudes(&mut cuts, &mut rectangles).unwrap());
+        assert_eq!(cuts, [Real::zero(), Real::pi()]);
+        assert_eq!(rectangles, [half.clone(), half]);
+    }
+
     /// Check two copies crossing the seam up to a million turns from zero.
     #[test]
     fn rebasing_preserves_width_height_and_multiplicity_across_arbitrary_turns() {

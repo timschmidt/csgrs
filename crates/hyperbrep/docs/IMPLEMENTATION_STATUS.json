@@ -7136,6 +7136,42 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.part-6.md#spherical-latitude-edits-30-december-2026",
       "limits": "Full latitude wires on a common sphere with equal or opposite poles. The strip proof covers a connected chain. It does not combine disconnected cap groups or distinct spheres."
+    },
+    {
+      "id": "polar-regions",
+      "source_base_revision": "3e7e64f7c",
+      "properties": [
+        "P4",
+        "P5",
+        "P6",
+        "P8",
+        "P9",
+        "P10",
+        "P15",
+        "P17",
+        "P18",
+        "P19",
+        "P20",
+        "P26",
+        "P27",
+        "P30",
+        "P35",
+        "P36",
+        "P37"
+      ],
+      "change": "Recover two polar regions after interior latitude cuts. Separate distinct spheres by support and the ends of a single coaxial wall by hemisphere. Accept subdivisions on the inward ends of cylinder minus sphere.",
+      "source": "../src/topology/validation/sphere.rs",
+      "regressions": [
+        "subdivided_poles_on_a_cylinder",
+        "subdivided_poles_in_cylinder_ends",
+        "subdivided_poles_on_two_spheres",
+        "subdivided_poles_fresh_replay",
+        "subdivided_poles_dispatch",
+        "subdivided_polar_group_retry",
+        "fitting_longitudes_keeps_duplicate_half_turns"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.part-6.md#polar-regions-30-december-2026",
+      "limits": "Each region needs a single complete cap and contiguous full-turn bands of the same orientation on the same sphere with aligned or opposite poles. Retain the existing strict intersection, cylinder coverage, disk and material tests."
     }
   ],
   "work_packages": [

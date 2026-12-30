@@ -326,9 +326,9 @@ impl ArenaModelBuilder {
     }
 
     /// Recognize one end of a cylinder after subtracting a larger coaxial
-    /// sphere. A reversed polar cap meets the full outward wall at the
-    /// corresponding latitude. Express both the pole and the latitude in
-    /// the first wall chart. The far disk must lie beyond that pole.
+    /// sphere. A reversed cap and any contiguous reversed bands meet
+    /// the full outward wall at the exterior latitude. Express the pole
+    /// and rim in the first wall chart. The far disk lies beyond that pole.
     /// Return the side and sphere needed to reproduce the curved cut.
     pub(in crate::topology) fn certified_cylinder_sphere_component_shell(
         &self,
@@ -336,10 +336,7 @@ impl ArenaModelBuilder {
         side_faces: &[FaceId],
         sphere_faces: &[FaceId],
     ) -> Result<Option<CertifiedCylinderShell>, BuildError> {
-        let [sphere_face] = sphere_faces else {
-            return Ok(None);
-        };
-        let Some(sphere_cap) = self.certified_spherical_cap_face(*sphere_face)? else {
+        let Some(sphere_cap) = self.spherical_cap_region(sphere_faces)? else {
             return Ok(None);
         };
         if sphere_cap.orientation != Orientation::Reversed {
@@ -444,8 +441,8 @@ impl ArenaModelBuilder {
 
     /// Require an unperforated wall and two distinct disk groups with
     /// opposite axial normals adjusted for shell orientation. An outward
-    /// shell can instead have one inward spherical end. Reject other
-    /// surface families and faces with inner wires before grouping.
+    /// shell can instead have one inward spherical end. Only that
+    /// end may contain two-wire bands from further latitude cuts.
     pub(in crate::topology) fn certified_oriented_cylinder_shell(
         &self,
         shell: ShellId,
@@ -456,13 +453,16 @@ impl ArenaModelBuilder {
         let mut sphere_faces = Vec::new();
         for face_id in faces {
             let face = self.face_ref(*face_id)?;
-            if !face.inner().is_empty() {
-                return Ok(None);
-            }
             match self.surface_ref(face.surface)?.kind() {
-                SurfaceKind::Plane => {}
-                SurfaceKind::Cylinder => push_geometry(&mut side_faces, *face_id)?,
-                SurfaceKind::Sphere => push_geometry(&mut sphere_faces, *face_id)?,
+                SurfaceKind::Plane if face.inner().is_empty() => {}
+                SurfaceKind::Cylinder if face.inner().is_empty() => {
+                    push_geometry(&mut side_faces, *face_id)?
+                }
+                SurfaceKind::Sphere
+                    if face.inner().is_empty() || face.orientation == Orientation::Reversed =>
+                {
+                    push_geometry(&mut sphere_faces, *face_id)?
+                }
                 _ => return Ok(None),
             }
         }

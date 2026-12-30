@@ -295,7 +295,9 @@ impl<'a> FaceRef<'a> {
     ///
     /// A whole sphere has no boundary wires. In that case this returns
     /// `None`, [`Self::inner`] is empty and [`Self::is_whole_surface`] is true.
-    /// Trimmed faces on a sphere still have an outer wire.
+    /// A polar cap has one outer wire. On a full spherical band the outer
+    /// wire is the lower latitude in this face's chart. Reversing the
+    /// polar axis exchanges the lower and upper rims.
     ///
     /// ```
     /// use hyperbrep::{ArchiveLimits, RawModel, Real, builder};
@@ -322,7 +324,9 @@ impl<'a> FaceRef<'a> {
             id,
         })
     }
-    /// Iterates over inner trims in authored order.
+    /// Iterate over inner trims in authored order. On a full spherical band
+    /// this yields the upper latitude. Together with [`Self::outer`] it
+    /// bounds the strip even when the face encloses a cavity.
     pub fn inner(self) -> impl ExactSizeIterator<Item = WireRef<'a>> {
         self.record().inner().iter().map(move |&id| WireRef {
             model: self.model,

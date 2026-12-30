@@ -39,6 +39,14 @@ impl CertifiedSphericalCapFace {
     }
 }
 
+/// How the two polar regions meet in a closed shell.
+enum PolarJoin {
+    /// Distinct intersecting spheres share one latitude circle.
+    CommonRim,
+    /// Opposite ends of one sphere meet a coaxial cylindrical wall.
+    CylinderWall,
+}
+
 /// A connected spherical strip in the first face's polar frame.
 /// Every constituent wire has already passed the full-turn check.
 struct SphericalBand {
@@ -94,7 +102,7 @@ fn bands_are_contiguous(bands: &[(Real, Real)]) -> Result<bool, BuildError> {
 }
 
 impl ArenaModelBuilder {
-    /// Recognize a single forward band or a subdivision into full turns.
+    /// Require the requested orientation on every full-turn band.
     /// Align each face with the first chart, sort its interval and check
     /// the interior rims before using just the two exterior limits.
     /// A single band needs no auxiliary storage. Insertion of n intervals
@@ -102,6 +110,7 @@ impl ArenaModelBuilder {
     fn spherical_band(
         &self,
         faces: impl Iterator<Item = FaceId>,
+        orientation: Orientation,
     ) -> Result<Option<SphericalBand>, BuildError> {
         let mut faces = faces.peekable();
         let Some(&first) = faces.peek() else {
@@ -111,7 +120,7 @@ impl ArenaModelBuilder {
         let mut bands = Vec::new();
         while let Some(id) = faces.next() {
             let face = self.face_ref(id)?;
-            if face.orientation != Orientation::Forward {
+            if face.orientation != orientation {
                 return Ok(None);
             }
             let (Some(lower), [upper]) = (face.outer(), face.inner()) else {
@@ -161,7 +170,8 @@ impl ArenaModelBuilder {
     }
 
     /// Recover the full polar region from one cap and any adjacent
-    /// bands. Its exterior rim is the opposite end of the band chain.
+    /// bands with the same material orientation. The opposite end of the
+    /// band chain supplies the exterior rim.
     /// Require the same sphere, compatible poles and exact contact with
     /// the cap before moving its latitude to that exterior rim.
     pub(super) fn spherical_cap_region(
@@ -181,10 +191,10 @@ impl ArenaModelBuilder {
         let Some(cap) = self.certified_spherical_cap_face(id)? else {
             return Ok(None);
         };
-        if cap.orientation != Orientation::Forward {
-            return Ok(None);
-        }
-        let Some(band) = self.spherical_band(faces.iter().copied().filter(|other| *other != id))?
+        let Some(band) = self.spherical_band(
+            faces.iter().copied().filter(|other| *other != id),
+            cap.orientation,
+        )?
         else {
             return Ok(None);
         };
@@ -254,8 +264,114 @@ impl ArenaModelBuilder {
         }))
     }
 
-    /// Check two caps joined along a shared rim on strictly intersecting
-    /// spheres. Each selected pole's membership in the other ball identifies
+    /// Separate two caps and their bands before testing the exterior rims.
+    /// At a common rim the supports differ, so a band can belong to only
+    /// one sphere. On a cylinder both caps have the same support, but the
+    /// entire lower group lies below the equator and the upper group above.
+    /// Use the lower wire to assign a candidate. Adjacency, orientation
+    /// and both wall heights still have to pass the exact checks.
+    ///
+    /// Reserve one checked ID slot per face. Each cap proof can require
+    /// a further linear interval table and quadratic ordering work.
+    fn subdivided_cap_pair(
+        &self,
+        faces: &[FaceId],
+        join: PolarJoin,
+    ) -> Result<Option<(CertifiedSphericalCapFace, CertifiedSphericalCapFace)>, BuildError> {
+        let mut caps = [None; 2];
+        let mut count = 0;
+        for &id in faces {
+            let face = self.face_ref(id)?;
+            if self.surface_ref(face.surface)?.kind() != SurfaceKind::Sphere {
+                return Ok(None);
+            }
+            match face.inner() {
+                [] if count < 2 => {
+                    caps[count] = Some(id);
+                    count += 1;
+                }
+                [_] => {}
+                _ => return Ok(None),
+            }
+        }
+        let [Some(a), Some(b)] = caps else {
+            return Ok(None);
+        };
+        let reference = self.face_ref(a)?.surface;
+        let first_is_upper = match join {
+            PolarJoin::CommonRim => {
+                if self
+                    .spherical_chart_direction(self.face_ref(b)?.surface, reference)?
+                    .is_some()
+                {
+                    return Ok(None);
+                }
+                None
+            }
+            PolarJoin::CylinderWall => {
+                let Some(cap) = self.certified_spherical_cap_face(a)? else {
+                    return Ok(None);
+                };
+                Some(cap.upper)
+            }
+        };
+        let mut groups = crate::reservation::copy_slice(faces)?;
+        let mut split = 0;
+        for (i, &id) in faces.iter().enumerate() {
+            let first = if id == a || id == b {
+                id == a
+            } else {
+                let face = self.face_ref(id)?;
+                let direction = self.spherical_chart_direction(face.surface, reference)?;
+                if let Some(upper) = first_is_upper {
+                    let (Some(direction), Some(wire)) = (direction, face.outer()) else {
+                        return Ok(None);
+                    };
+                    let (latitude, _) = self.spherical_trim_coordinates(wire)?;
+                    let side = decided_model_order(compare_reals(
+                        &latitude,
+                        &Real::zero(),
+                        crate::STRICT_PREDICATES,
+                    ))?;
+                    if side == std::cmp::Ordering::Equal {
+                        return Ok(None);
+                    }
+                    let in_reference = match direction {
+                        Direction::Forward => side,
+                        Direction::Reversed => side.reverse(),
+                    };
+                    (in_reference == std::cmp::Ordering::Greater) == upper
+                } else {
+                    direction.is_some()
+                }
+            };
+            if first {
+                groups.swap(i, split);
+                split += 1;
+            }
+        }
+        let (left, right) = groups.split_at(split);
+        let Some(first) = self.spherical_cap_region(left)? else {
+            return Ok(None);
+        };
+        let Some(second) = self.spherical_cap_region(right)? else {
+            return Ok(None);
+        };
+        match join {
+            PolarJoin::CommonRim => Ok(Some((first, second))),
+            PolarJoin::CylinderWall
+                if first.orientation == Orientation::Forward
+                    && second.orientation == Orientation::Forward =>
+            {
+                Self::opposite_caps(first, second)
+            }
+            PolarJoin::CylinderWall => Ok(None),
+        }
+    }
+
+    /// Check two polar regions joined along the common rim of strictly
+    /// intersecting spheres, including subdivisions of either region.
+    /// Each selected pole's membership in the other ball identifies
     /// a lens, union or oriented difference. For a difference store the
     /// outward sphere first regardless of the supplied face order.
     pub(in crate::topology) fn certified_sphere_pair_shell(
@@ -263,14 +379,23 @@ impl ArenaModelBuilder {
         shell: ShellId,
     ) -> Result<Option<CertifiedSpherePairShell>, BuildError> {
         let faces = &self.shell_ref(shell)?.faces;
-        if faces.len() != 2 {
-            return Ok(None);
-        }
-        let Some(first) = self.certified_spherical_cap_face(faces[0])? else {
-            return Ok(None);
-        };
-        let Some(second) = self.certified_spherical_cap_face(faces[1])? else {
-            return Ok(None);
+        let (first, second) = match faces.as_slice() {
+            [a, b] => {
+                let Some(first) = self.certified_spherical_cap_face(*a)? else {
+                    return Ok(None);
+                };
+                let Some(second) = self.certified_spherical_cap_face(*b)? else {
+                    return Ok(None);
+                };
+                (first, second)
+            }
+            [_, _, _, ..] => {
+                let Some(pair) = self.subdivided_cap_pair(faces, PolarJoin::CommonRim)? else {
+                    return Ok(None);
+                };
+                pair
+            }
+            _ => return Ok(None),
         };
         let displacement = &second.center - &first.center;
         let distance_squared = displacement.norm_squared();
@@ -620,7 +745,7 @@ impl ArenaModelBuilder {
             radius,
             lower_latitude,
             upper_latitude,
-        }) = self.spherical_band(sphere_faces.iter().copied())?
+        }) = self.spherical_band(sphere_faces.iter().copied(), Orientation::Forward)?
         else {
             return Ok(None);
         };
@@ -782,6 +907,15 @@ impl ArenaModelBuilder {
         let Some(second) = self.certified_spherical_cap_face(second_id)? else {
             return Ok(None);
         };
+        Self::opposite_caps(first, second)
+    }
+
+    /// Express both regions in the first frame and require opposite
+    /// poles on a single sphere. The caller checks material orientation.
+    fn opposite_caps(
+        first: CertifiedSphericalCapFace,
+        second: CertifiedSphericalCapFace,
+    ) -> Result<Option<(CertifiedSphericalCapFace, CertifiedSphericalCapFace)>, BuildError> {
         if !points_equal(&first.center, &second.center)? {
             return Ok(None);
         }
@@ -795,7 +929,7 @@ impl ArenaModelBuilder {
     }
 
     /// Recognize coaxial radial clipping without planar ends. Two
-    /// opposite caps plus an outward wall retain the inner cylinder.
+    /// opposite polar regions plus an outward wall retain the inner cylinder.
     /// A band, possibly subdivided, with a reversed wall retains the material outside it.
     /// Require symmetric nonzero intersection heights and a complete
     /// wall between them with the exact latitude radius.
@@ -812,49 +946,52 @@ impl ArenaModelBuilder {
             upper_latitude,
             radial_side,
             cylinder_orientation,
-        ) = match sphere_faces {
-            [first_id, second_id] if self.face_ref(*first_id)?.inner().is_empty() => {
-                let Some((first, second)) =
-                    self.paired_spherical_caps(*first_id, *second_id, Orientation::Forward)?
-                else {
-                    return Ok(None);
-                };
-                let (lower, upper) = if first.upper {
-                    (second, first)
-                } else {
-                    (first, second)
-                };
-                (
-                    lower.center,
-                    lower.axis,
-                    lower.radius,
-                    lower.latitude,
-                    upper.latitude,
-                    CertifiedSphereRadialSide::Inside,
-                    Orientation::Forward,
-                )
-            }
-            _ => {
-                let Some(SphericalBand {
-                    center,
-                    axis,
-                    radius,
-                    lower_latitude,
-                    upper_latitude,
-                }) = self.spherical_band(sphere_faces.iter().copied())?
-                else {
-                    return Ok(None);
-                };
-                (
-                    center,
-                    axis,
-                    radius,
-                    lower_latitude,
-                    upper_latitude,
-                    CertifiedSphereRadialSide::Outside,
-                    Orientation::Reversed,
-                )
-            }
+        ) = if sphere_faces
+            .iter()
+            .any(|id| self.faces[id.index()].inner().is_empty())
+        {
+            let pair = match sphere_faces {
+                [a, b] => self.paired_spherical_caps(*a, *b, Orientation::Forward)?,
+                [_, _, _, ..] => self.subdivided_cap_pair(sphere_faces, PolarJoin::CylinderWall)?,
+                _ => None,
+            };
+            let Some((first, second)) = pair else {
+                return Ok(None);
+            };
+            let (lower, upper) = if first.upper {
+                (second, first)
+            } else {
+                (first, second)
+            };
+            (
+                lower.center,
+                lower.axis,
+                lower.radius,
+                lower.latitude,
+                upper.latitude,
+                CertifiedSphereRadialSide::Inside,
+                Orientation::Forward,
+            )
+        } else {
+            let Some(SphericalBand {
+                center,
+                axis,
+                radius,
+                lower_latitude,
+                upper_latitude,
+            }) = self.spherical_band(sphere_faces.iter().copied(), Orientation::Forward)?
+            else {
+                return Ok(None);
+            };
+            (
+                center,
+                axis,
+                radius,
+                lower_latitude,
+                upper_latitude,
+                CertifiedSphereRadialSide::Outside,
+                Orientation::Reversed,
+            )
         };
         let Some(cylinder) =
             self.certified_cylinder_side_faces(None, cylinder_faces, cylinder_orientation)?
@@ -933,7 +1070,7 @@ impl ArenaModelBuilder {
             radius,
             lower_latitude,
             upper_latitude,
-        }) = self.spherical_band(sphere_faces.iter().copied())?
+        }) = self.spherical_band(sphere_faces.iter().copied(), Orientation::Forward)?
         else {
             return Ok(None);
         };
@@ -1369,4 +1506,75 @@ fn latitude_band_order_and_retry() {
         intervals[0].1 = edge;
         assert!(!bands_are_contiguous(&intervals).unwrap());
     }
+}
+
+/// Refusing the face partition must leave a cut lens available for retry.
+/// Neither a wrong material orientation nor a third support may be absorbed
+/// into one of its two spherical regions.
+#[test]
+fn subdivided_polar_group_retry() {
+    let (lens, _) = crate::construction::sphere_pair_boolean(
+        Point3::origin(),
+        5.into(),
+        Point3::new(0.into(), 0.into(), 6.into()),
+        5.into(),
+        CertifiedSpherePairKind::Intersection,
+    )
+    .unwrap();
+    let (id, face) = lens.faces().next().unwrap();
+    let plane = Surface::plane(
+        Point3::new(0.into(), 0.into(), 4.into()),
+        Vector3::x(),
+        Vector3::y(),
+    )
+    .unwrap();
+    let crate::SurfaceSurfaceIntersection::Curve(trace) = lens
+        .surface(face.surface)
+        .unwrap()
+        .intersect_surface(&plane)
+        .unwrap()
+    else {
+        panic!("expected a full latitude");
+    };
+    let (cut, _) = lens
+        .split_face_by_surface_curve(id, &trace, SurfaceIntersectionOperand::First)
+        .unwrap();
+    let mut builder = ArenaModelBuilder::new();
+    cut.append_to_builder(&mut builder).unwrap();
+    let (shell, _) = cut.shells().next().unwrap();
+    let denied = crate::reservation::with_refused_layout::<FaceId, _>(Some(3), 0, || {
+        builder.certified_sphere_pair_shell(shell)
+    });
+    assert!(matches!(
+        denied,
+        Err(BuildError::Geometry(GeometryError::Numeric(
+            hyperreal::Problem::Exhausted
+        )))
+    ));
+    let index = builder
+        .faces
+        .iter()
+        .position(|f| !f.inner().is_empty())
+        .unwrap();
+    let support = builder.faces[index].surface;
+    let rejected = |b: &ArenaModelBuilder| b.certified_sphere_pair_shell(shell).unwrap().is_none();
+    builder.faces[index].orientation = Orientation::Reversed;
+    assert!(rejected(&builder));
+    builder.faces[index].orientation = Orientation::Forward;
+    builder.faces[index].surface = builder
+        .surface(
+            Surface::sphere(
+                Point3::new(0.into(), 0.into(), 7.into()),
+                Vector3::x(),
+                Vector3::y(),
+                Vector3::z(),
+                5.into(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    assert!(rejected(&builder));
+    builder.faces[index].surface = support;
+    let proof = builder.certified_sphere_pair_shell(shell).unwrap().unwrap();
+    assert!(matches!(proof.kind, CertifiedSpherePairKind::Intersection));
 }

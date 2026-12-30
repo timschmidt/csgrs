@@ -12337,3 +12337,124 @@ Local evidence branch `rustdoc-latitude-edits-20261230` at
 `cacd4297e3c4beebfd335169d1458d52313822fc` retains
 `docs/evidence/2026-12-30-latitude-edits` (109 files, 314,164 bytes,
 digest `fcb1a7c3cfab5ea91cca1f6ccdeb49f5265fcf0655ab90de98cdee224a2edff2`).
+
+## Polar regions (30 December 2026)
+
+Hyperbrep owns the reconstruction of spherical and cylindrical
+shells after exact latitude edits. The affected properties are
+P4–P6, P8–P10, P15, P17–P20, P26–P27, P30 and P35–P37.
+
+### Reproductions and correction
+
+On `3e7e64f7cfc7ee8706eace5386efe65de3cb107b` the first
+interior latitude cut of a lens survived as a live edit. Native
+validation then returned `DegenerateShellVolume`. Dividing a
+spherical end of a cylinder or an inward end left by subtracting
+the sphere gave `UnsupportedSolidShell` on reload. The separate
+probe reproduced the volume failure for union and oriented
+difference of the balls as well.
+
+The old sphere pair test required two faces. Now group the bands
+on strictly intersecting spheres by common support in compatible
+polar charts. On a cylinder joining opposite ends of one sphere,
+use the hemisphere of the lower wire in a common frame to propose
+the group. In both cases require one cap per group, the same
+material orientation throughout, exact support and pole agreement
+and adjacent latitude intervals all the way to the exterior rim.
+Retain the original closed incidence, pole membership, wall
+multiplicity, disk and height checks. Cylinder minus sphere can
+use inward bands together with an inward cap. The axis of the
+chart determines the lower and upper rims of a band, independent
+of the orientation of its material.
+
+With radius five and centers six apart, the common circle has
+radius four. Each cap of height two contributes 52π/3. The tests
+cut both operands successively and recover volumes 104π/3, 896π/3
+and 396π/3 for intersection, union and difference. They check
+membership on both sides of the shared rim and on the rim itself.
+A fresh receiver reloads the lens, reflects it, cuts the other side
+and checks volume and axial poles after a second reload. A coaxial
+cylinder of radius four and height twelve intersects the ball in
+a cylinder of height six with two spherical ends. The reloaded
+intersection has volume 392π/3. The two remaining components of
+the cylinder total 184π/3. The cases include independently shifted
+wall frames, exchanged poles and reversed shell order.
+
+### Review boundary
+
+Reviewed twelve file versions totaling 5,619 lines. This includes
+three updates against earlier reviews and a reread of the one-wall
+certificate. Followed the private face records through the borrowed
+face API, cap grouping, exact chart rectangle tests, period shifts,
+the multiplicity sweep and the public cylinder fixtures. Traced
+the relevant builder, volume and point query branches separately.
+Longitude normalization accepts a common lift with a gap and keeps
+both copies of a duplicated half turn after rebasing. The sweep
+and full-width check still determine wall coverage. The new test
+checks refusal of the split buffer before retry.
+
+The partition uses one checked face ID per participant. Interval
+ordering still requires up to quadratic comparisons and linear
+scratch space. Refusing the ID table gives numeric exhaustion.
+A reversed band or a third sphere cannot supply the two-region
+proof. Restoring the source admits the same lens on retry. This
+does not bound arena copies, scalar storage or whole-operation
+work. General patch networks and nonlatitude subdivisions remain
+outside the demonstrated cases.
+
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/validation/sphere.rs` `8777125b4f2583645285d3e769539bb4f95d8a3b21d8f3a280aaf3a9565ac82e`
+- Whole-file SHA-256 `crates/hyperbrep/tests/spherical_wall_frames.rs` `a3449082f858d683011ffaa88f5c7fbde57616b039a6c2f51bd67d462d40d68d`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/validation/sphere_cylinder.rs` `1907f9fc97e7e9bdb84772b7baf2c055f12af3e8309f4ee18195a112a9957343`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/validation/cylinder.rs` `8a85d8d1877b18c9acd22efbc4afb953d5e32923f9e67f7467d4897e9ad33998`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/records.rs` `d784c4103ffdea03ff2050ab17a72e15ec1a141c20f79baab54a62844822532d`
+- Whole-file SHA-256 `crates/hyperbrep/src/ownership/references.rs` `f7eb2ed90fb8559810783afb113c25b5f469d40f10c8136faf2edf26c9c056da`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/validation/chart.rs` `273a9c96923b6732f5dd1905452bcb186f70416e927ee1ae48e6ef31d3b299dc`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/validation/periodic_rectangles.rs` `224b625cdece6d1ceec2790db5572e8d09239fde5bc8283d92b6ef878e53b190`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/validation/rectangular_cover.rs` `cc79a7601835a36936bcc8a1c6658cc84db373f66f844c62e9d6ac9989c148d3`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/validation/rectangular_cover_tests.rs` `0630562f403ca485843ca05dda9246faf824fdfeb1998bd08b8faf1b9f76bef7`
+- Whole-file SHA-256 `crates/hyperbrep/tests/periodic_cylinder.rs` `7a4cd52b886942129a003ba4e4fff3d4c165d623e7c6e74cfddc394792bbc8c3`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/periodic_cylinder.rs` `7b385a257daf0c098f7cbd28fbf6a1e837eb5c37b8241a603f5ab6910aae0de6`
+
+### Checks and limits
+
+The parent and candidate each ran four controls twice under
+each ambient policy. All 16 matched in serialized geometry, total
+volume, dispatch, solver work and allocation requests. Each revision
+requested 11,696,128 bytes in 59,041 calls. All 20 previously failing
+runs now completed through replay and volume, requesting 17,670,364
+bytes in 100,428 calls. The strict context recorded no refinements or
+promotions. The lens test pins 649 certified real orderings and 244
+exact rational comparisons. The instrumented x86-64 Linux development
+test binary grew by 32,352 bytes including tests. No timing, peak
+memory or shipped size claim.
+
+Stable default and all features passed 136 and 140 selected library
+tests, nine doctests each and 64 and 77 integration tests. Hyperbrep
+IO passed 23 downstream tests. After adding the longitude test and
+replacing its unnecessary clone with a borrowed slice, reran nine
+library tests per configuration and both affected integration suites
+with 31 and 34 passes. Nightly passed 141 library and 67 integration
+tests, with nine library cases repeated on the final expansion.
+Both all-feature ownership runs passed a nested Linux address-limit
+test. WASI Preview 1 passed 31 tests under Node's experimental runner.
+Counts overlap. Formatting and all-target all-feature Hyperbrep
+Clippy passed. Full CI was waived.
+
+Public and private Hyperbrep Rustdoc passed with warnings denied
+for default and all features. Checked derived methods, fields, links
+and 24 rendered pages. Nightly expansion matched 821 library and
+67 integration tests. Of 105,591 parsed declarations, 103,702 had
+literal docs, 1,886 used inner module docs and three included READMEs.
+All 1,303 block-local declarations and 115 integration review digests
+matched. Verified the capability increment and reapplied all ten
+candidate files against the parent.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 20 serial issue IDs, 40 failing checks, four
+controls and the R7 split of three failures and five passes. No new
+CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-polar-groups-20261230` at
+`856f7e785f7f4429c089cc35e4193e6845f6253d` retains
+`docs/evidence/2026-12-30-polar-groups` (109 files, 513,016 bytes,
+digest `d89c93a424b06efb63ef939d4ca2fee2b1538199b4f7a31f775ca1a3f126dcc8`).

@@ -37,6 +37,7 @@ cannot establish coverage. See the [mixed span tests](../../../docs/research/rus
 | --- | --- | --- |
 | Finite cylinder | Independently shifted longitude bands and coincident wall frames, including an opposed axis, translated origin and T-junction. Subtract a strictly interior sphere and replay the cavity. | Different charts must describe the same cylinder and cover each required wall exactly once. |
 | Coaxial sphere and cylinder | One or two intersection latitudes, with coincident wall charts that can differ in origin, phase, whole turns and axis direction. Replay intersection, union and both differences, including two disjoint ends. | Requires the exact latitude, pole and disk tests for the selected shell. The two spherical caps can use opposite polar directions on the same axis line. |
+| Intersecting spheres | Replay a lens, union or difference after dividing one or both caps into full-turn bands and a polar face. | One sphere per region, with a common rim and strictly intersecting supports. Only the removed sphere has inward faces. |
 | Ring torus | One face with two closed seam edges, unequal columns and independent whole turns on either axis. A half ring can use one 180° column and two disks. | Rectangular patches in the same parameterization. Gaps fail. A repeated open cell gives `SelfIntersectingSolidShell`. The constructor still produces its usual grid. |
 | Partitioned sphere | Two complete polar caps, optionally separated by latitude bands. Each chart can shift longitude and swap poles. Outward shells and strictly contained reversed cavities replay. | All faces must lie on one sphere with a common polar axis line. Bands must cover the interval between caps exactly once. |
 | Spherical cap | One complete, consistently directed latitude loop strictly between the poles. | A regular spherical chart rectangle remains a patch. Its first edge cannot certify a cap. |
@@ -1655,8 +1656,18 @@ part in the face chart for either longitude direction. Native replay
 checks that successive bands on one sphere meet exactly, including
 when polar axes reverse. This covers whole spheres, a strip between
 disks, a coaxial bore or two outward cylinder walls, and a polar region
-closed by a disk or one finite coaxial wall and disk. A connected strip
-proof cannot certify separate cap groups or a lens on distinct spheres.
+closed by a disk or one finite coaxial wall and disk.
+
+[Subdivided polar regions](../../../docs/research/rustdoc-audit.part-6.md#polar-regions-30-december-2026) also replay on
+strictly intersecting sphere pairs and coaxial cylinder ends. For a
+lens, union or oriented difference, each band must belong to the
+same sphere as its cap and have the same material orientation.
+For a cylinder between two spherical ends, the two groups lie on
+opposite sides of the equator. Subtracting the sphere from the
+cylinder can instead leave separate solids with inward spherical ends.
+Each region must have one polar cap and an unbroken chain of full
+turns to its exterior rim. The wall must still cover the required
+cylinder exactly once.
 
 An authored-frame-aligned coaxial sphere/cylinder intersection similarly
 selects two periodic spherical caps and the central four-patch cylindrical
