@@ -1,9 +1,4 @@
 #![allow(unsafe_code)]
-#![allow(private_bounds, private_interfaces)]
-#![allow(
-    clippy::missing_safety_doc,
-    reason = "the generated C ABI shares one crate-level pointer and ownership contract"
-)]
 #![deny(unused)]
 
 //! C ABI for the scalar-adapted CSGRS surface.
@@ -26,7 +21,10 @@
 //! nor history guarantee fidelity to an analytic source.
 //!
 //! Status-returning calls translate adapter errors and catch unwinding panics.
-//! This does not catch aborts, allocation aborts, invalid-pointer access or
+//! A refused ABI owner or output table returns [`CsgrsStatus::ResourceUnavailable`].
+//! Real components remain owned by Rust until the whole record is ready.
+//! Checked reservations do not cover every scalar, cache or kernel allocation.
+//! The unwind catcher cannot catch aborts, invalid-pointer access or
 //! panics in the error-reporting code itself. Free functions have no unwind
 //! wrapper. There is no ABI-wide work, memory or cancellation budget.
 //!
@@ -52,14 +50,20 @@
 //! `Copy` ABI record does not duplicate ownership. Callers must copy borrowed
 //! error text before the next ABI call on that thread or thread termination.
 
+mod diagnostic;
+mod publication;
+#[cfg(test)]
+mod publication_tests;
+
 use csgrs::adapter::{
     Aabb3, AdapterError, F32, F64, I128, RawReal, Real, ScalarAdapter, ScalarCurve, ScalarMesh,
 };
 use csgrs::errors::ValidationError;
 use csgrs::{GeometryContext, curve::BooleanOp};
+use diagnostic::set_last_error;
 use hyperlattice::Matrix4;
-use std::cell::RefCell;
-use std::ffi::{CStr, CString, c_char};
+use publication::{OutputRow, Pending, out_handle, out_ptr, table};
+use std::ffi::{CStr, c_char};
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
@@ -101,7 +105,7 @@ pub enum CsgrsStatus {
     Unbounded = 9,
     /// The bounds query completed on empty geometry; no AABB was written.
     NoBounds = 10,
-    /// The native diagnostic specifically identifies unavailable storage.
+    /// A checked ABI reservation or a native operation reported unavailable storage.
     ResourceUnavailable = 11,
     /// The action unwound and was caught; aborts and memory unsafety are not caught.
     Panic = 255,
@@ -159,13 +163,13 @@ pub unsafe extern "C" fn csgrs_triangle_mesh_construction_evidence(
             TriangleMeshKind::I128(mesh) => mesh.native().construction_evidence(),
             TriangleMeshKind::Real(mesh) => mesh.native().construction_evidence(),
         };
-        *unsafe { out_ptr(out) }? = CsgrsConstructionEvidence {
+        unsafe { out_ptr(out) }?.write(CsgrsConstructionEvidence {
             source_history_missing: u8::from(evidence.source_history_missing()),
             approximate_512_consumed: u8::from(evidence.approximate_512_consumed()),
             coordinates_projected: u8::from(evidence.coordinates_projected()),
             source_sampled: u8::from(evidence.source_sampled()),
             buffers_changed: u8::from(evidence.buffers_changed()),
-        };
+        });
         Ok(())
     })
 }
@@ -620,32 +624,26 @@ impl From<ValidationError> for FfiError {
 /// Internal adapter/pointer outcome before conversion to a C status and diagnostic.
 type FfiResult<T> = Result<T, FfiError>;
 
-thread_local! {
-    /// Thread-local owned diagnostic; replacing it invalidates previously returned C pointers.
-    static LAST_ERROR: RefCell<CString> =
-        RefCell::new(CString::new("").expect("empty string has no interior nul"));
-}
-
 /// Compile-time bridge from one C layout to its native-backed scalar adapter.
 ///
 /// Implementations borrow raw real pointers under the exported caller contract.
 /// These safe private methods rely on that boundary; they do not validate non-null
-/// addresses. Export constructors transfer arrays without RAII for nested handles.
+/// addresses. Packing creates fresh output rows. Pending tables own their nested handles until transfer.
 trait Family {
     /// Native scalar conversion strategy.
     type Adapter: ScalarAdapter;
     /// C scalar input representation; real handles are borrowed.
     type CScalar: Copy;
     /// XY coordinate layout.
-    type CVec2: Copy;
+    type CVec2: OutputRow;
     /// XYZ coordinate layout.
-    type CVec3: Copy;
+    type CVec3: OutputRow;
     /// Row-major homogeneous matrix layout.
     type CMatrix4: Copy;
     /// Exported bound layout.
     type CAabb: Copy;
     /// Exported position/normal layout.
-    type CGraphicsVertex: Copy;
+    type CGraphicsVertex: OutputRow;
     /// Owning indexed-mesh array descriptor.
     type CMeshBuffers;
     /// Owning graphics array descriptor.
@@ -703,6 +701,17 @@ trait Family {
     ) -> Self::CRegionProfiles;
 }
 
+/// Import the sixteen coefficients in row-major order without a dynamic
+/// table. Stop at the first invalid scalar. Invertibility and applicability
+/// are properties of the requested operation, checked by its owner.
+fn import_matrix<F: Family>(values: [F::CScalar; 16]) -> FfiResult<Matrix4> {
+    let mut entries = std::array::from_fn(|_| Real::zero());
+    for (entry, value) in entries.iter_mut().zip(values) {
+        *entry = F::Adapter::into_real(F::scalar_to_adapter(value)?)?;
+    }
+    Ok(Matrix4::from_row_major(entries))
+}
+
 /// Zero-sized dispatch marker for the `F32` ABI family.
 struct F32Family;
 /// Zero-sized dispatch marker for the `F64` ABI family.
@@ -723,11 +732,6 @@ fn i128_to_parts(value: i128) -> CsgrsI128 {
         hi: (value >> 64) as i64,
         lo: value as u64,
     }
-}
-
-/// Allocate one opaque scalar owner; the caller must later free the returned handle.
-fn real_handle(value: Real) -> *mut CsgrsReal {
-    Box::into_raw(Box::new(CsgrsReal { inner: value }))
 }
 
 /// Clone a borrowed native scalar, diagnosing null without taking ownership.
@@ -754,8 +758,8 @@ fn real_to_i128(value: &Real) -> FfiResult<i128> {
 
 /// Implement value-layout conversions and family checks for binary floats and split integers.
 ///
-/// Scalar validation belongs to native ingress. The accepted `$family_tag` and
-/// `$scalar_from_real` arguments are not used by this expansion.
+/// Scalar validation belongs to native ingress. Output packing receives
+/// scalar values already converted by the selected adapter.
 macro_rules! impl_primitive_family {
     (
         $family:ty,
@@ -771,9 +775,7 @@ macro_rules! impl_primitive_family {
         $region_profiles:ty,
         $mesh_variant:ident,
         $region_variant:ident,
-        $family_tag:expr,
         $scalar_to_adapter:expr,
-        $scalar_from_real:expr,
         $vec2_to_array:expr,
         $vec3_to_array:expr,
         $vec2_from_array:expr,
@@ -782,6 +784,10 @@ macro_rules! impl_primitive_family {
         $aabb_from_parts:expr,
         $gvertex_from_parts:expr
     ) => {
+        impl OutputRow for $vec2 {}
+        impl OutputRow for $vec3 {}
+        impl OutputRow for $gvertex {}
+
         impl Family for $family {
             /// Native scalar conversion strategy.
             type Adapter = $adapter;
@@ -844,22 +850,7 @@ macro_rules! impl_primitive_family {
             ///
             /// This conversion does not establish invertibility or geometric applicability.
             fn matrix4_to_core(value: Self::CMatrix4) -> FfiResult<Matrix4> {
-                let values = ($matrix_values)(value);
-                let values = values
-                    .into_iter()
-                    .map(Self::scalar_to_adapter)
-                    .collect::<FfiResult<Vec<_>>>()?;
-                let values: [AdapterScalar<Self>; 16] = values.try_into().map_err(|_| {
-                    AdapterError::Validation("matrix must have 16 values".into())
-                })?;
-                let values = values
-                    .map(|value| <$adapter as ScalarAdapter>::into_real(value))
-                    .into_iter()
-                    .collect::<Result<Vec<_>, _>>()?;
-                let values: [Real; 16] = values.try_into().map_err(|_| {
-                    AdapterError::Validation("matrix must have 16 values".into())
-                })?;
-                Ok(Matrix4::from_row_major(values))
+                import_matrix::<Self>(($matrix_values)(value))
             }
 
             /// Pack already-exported extrema; the real family allocates six owned handles.
@@ -1058,9 +1049,7 @@ impl_primitive_family!(
     CsgrsRegionProfilesF32,
     F32,
     F32,
-    CsgrsScalarFamily::F32,
     |value: f32| Ok(value),
-    |value: &Real| F32::from_real(value).map_err(Into::into),
     |value: CsgrsVec2F32| [value.x, value.y],
     |value: CsgrsVec3F32| [value.x, value.y, value.z],
     |value: [f32; 2]| Ok(CsgrsVec2F32 {
@@ -1113,9 +1102,7 @@ impl_primitive_family!(
     CsgrsRegionProfilesF64,
     F64,
     F64,
-    CsgrsScalarFamily::F64,
     |value: f64| Ok(value),
-    |value: &Real| F64::from_real(value).map_err(Into::into),
     |value: CsgrsVec2F64| [value.x, value.y],
     |value: CsgrsVec3F64| [value.x, value.y, value.z],
     |value: [f64; 2]| Ok(CsgrsVec2F64 {
@@ -1168,9 +1155,7 @@ impl_primitive_family!(
     CsgrsRegionProfilesI128,
     I128,
     I128,
-    CsgrsScalarFamily::I128,
     |value: CsgrsI128| Ok(i128_from_parts(value)),
-    |value: &Real| real_to_i128(value).map(i128_to_parts),
     |value: CsgrsVec2I128| [value.x, value.y],
     |value: CsgrsVec3I128| [value.x, value.y, value.z],
     |value: [i128; 2]| Ok(CsgrsVec2I128 {
@@ -1259,52 +1244,33 @@ impl Family for RealFamily {
     /// Pack two already-exported adapter scalars; the real family allocates two owned handles.
     fn vec2_from_adapter(value: [Real; 2]) -> FfiResult<Self::CVec2> {
         let [x, y] = value;
+        let x = publication::scalar(x)?;
+        let y = publication::scalar(y)?;
         Ok(CsgrsVec2Real {
-            x: real_handle(x),
-            y: real_handle(y),
+            x: Box::into_raw(x),
+            y: Box::into_raw(y),
         })
     }
 
-    /// Pack three already-exported adapter scalars; the real family allocates three owned handles.
+    /// Allocate all three coordinates before transferring any ownership.
     fn vec3_from_adapter(value: [Real; 3]) -> FfiResult<Self::CVec3> {
-        let [x, y, z] = value;
-        Ok(CsgrsVec3Real {
-            x: real_handle(x),
-            y: real_handle(y),
-            z: real_handle(z),
-        })
+        Ok(publication::publish_triple(publication::triple(value)?))
     }
 
     /// Import all sixteen row-major coefficients into a native homogeneous matrix.
     ///
     /// This conversion does not establish invertibility or geometric applicability.
     fn matrix4_to_core(value: Self::CMatrix4) -> FfiResult<Matrix4> {
-        let values = value
-            .values
-            .into_iter()
-            .map(Self::scalar_to_adapter)
-            .collect::<FfiResult<Vec<_>>>()?;
-        let values: [Real; 16] = values
-            .try_into()
-            .map_err(|_| AdapterError::Validation("matrix must have 16 values".into()))?;
-        Ok(Matrix4::from_row_major(values))
+        import_matrix::<Self>(value.values)
     }
 
     /// Pack already-exported extrema; the real family allocates six owned handles.
     fn aabb_from_adapter(value: Aabb3<Real>) -> FfiResult<Self::CAabb> {
-        let [min_x, min_y, min_z] = value.mins;
-        let [max_x, max_y, max_z] = value.maxs;
+        let mins = publication::triple(value.mins)?;
+        let maxs = publication::triple(value.maxs)?;
         Ok(CsgrsAabb3Real {
-            mins: CsgrsVec3Real {
-                x: real_handle(min_x),
-                y: real_handle(min_y),
-                z: real_handle(min_z),
-            },
-            maxs: CsgrsVec3Real {
-                x: real_handle(max_x),
-                y: real_handle(max_y),
-                z: real_handle(max_z),
-            },
+            mins: publication::publish_triple(mins),
+            maxs: publication::publish_triple(maxs),
         })
     }
 
@@ -1313,9 +1279,11 @@ impl Family for RealFamily {
         position: [Real; 3],
         normal: [Real; 3],
     ) -> FfiResult<Self::CGraphicsVertex> {
+        let position = publication::triple(position)?;
+        let normal = publication::triple(normal)?;
         Ok(CsgrsGraphicsVertexReal {
-            position: Self::vec3_from_adapter(position)?,
-            normal: Self::vec3_from_adapter(normal)?,
+            position: publication::publish_triple(position),
+            normal: publication::publish_triple(normal),
         })
     }
 
@@ -1408,19 +1376,6 @@ unsafe fn free_boxed_slice<T>(ptr: *mut T, len: usize) {
     }
 }
 
-/// Replace this thread's diagnostic, escaping interior NULs as printable `\0`.
-///
-/// Allocation/formatting here is outside the action's panic catcher.
-fn set_last_error(message: impl fmt::Display) {
-    let sanitized = message.to_string().replace('\0', "\\0");
-    let c_string = CString::new(sanitized).unwrap_or_else(|_| {
-        CString::new("failed to format error").expect("literal has no interior nul")
-    });
-    LAST_ERROR.with(|slot| {
-        *slot.borrow_mut() = c_string;
-    });
-}
-
 /// Map pointer, family and bounds outcomes directly; preserve typed construction failures.
 ///
 /// Other adapter failures collapse to `ConversionFailed`; details remain in text.
@@ -1458,7 +1413,7 @@ fn status_for_validation_kind(kind: csgrs::errors::ValidationErrorKind) -> Csgrs
 fn ffi_status(action: impl FnOnce() -> FfiResult<()>) -> CsgrsStatus {
     match catch_unwind(AssertUnwindSafe(action)) {
         Ok(Ok(())) => {
-            set_last_error("");
+            diagnostic::clear();
             CsgrsStatus::Ok
         },
         Ok(Err(error)) => {
@@ -1470,29 +1425,6 @@ fn ffi_status(action: impl FnOnce() -> FfiResult<()>) -> CsgrsStatus {
             CsgrsStatus::Panic
         },
     }
-}
-
-/// Check null and borrow the output slot; no non-null pointer validity is checked.
-///
-/// # Safety
-/// The pointer must permit an exclusive aligned `T` reference for the chosen
-/// lifetime. The caller must not create an alias or outlive its storage.
-unsafe fn out_ptr<'a, T>(out: *mut T) -> FfiResult<&'a mut T> {
-    if out.is_null() {
-        Err(FfiError::NullPointer)
-    } else {
-        Ok(unsafe { &mut *out })
-    }
-}
-
-/// Allocate and publish an opaque owner after checking the output slot for null.
-///
-/// # Safety
-/// The slot must satisfy `out_ptr` and hold no ownership that would be lost on overwrite.
-unsafe fn out_handle<T>(out: *mut *mut T, value: T) -> FfiResult<()> {
-    let out = unsafe { out_ptr(out) }?;
-    *out = Box::into_raw(Box::new(value));
-    Ok(())
 }
 
 /// Check null and borrow a handle without validating its provenance.
@@ -1524,18 +1456,18 @@ unsafe fn c_slice<'a, T>(ptr: *const T, len: usize) -> FfiResult<&'a [T]> {
     }
 }
 
-/// Copy a NUL-terminated UTF-8 string; null and invalid UTF-8 become errors.
+/// Borrow NUL-terminated UTF-8. Reject null and malformed input.
 ///
 /// # Safety
-/// A non-null pointer must satisfy `CStr::from_ptr` for the entire read.
-unsafe fn c_str(ptr: *const c_char) -> FfiResult<String> {
+/// A non-null pointer must satisfy `CStr::from_ptr` for the entire returned lifetime.
+unsafe fn c_str<'a>(ptr: *const c_char) -> FfiResult<&'a str> {
     if ptr.is_null() {
         return Err(FfiError::NullPointer);
     }
     let text = unsafe { CStr::from_ptr(ptr) }
         .to_str()
         .map_err(|err| AdapterError::Validation(err.to_string()))?;
-    Ok(text.to_owned())
+    Ok(text)
 }
 
 /// Parse an entire signed decimal integer string using Rust's `i128` parser.
@@ -1577,7 +1509,7 @@ fn build_faces<'a>(offsets: &'a [usize], indices: &'a [usize]) -> FfiResult<Vec<
         )
         .into());
     }
-    let mut faces = Vec::with_capacity(offsets.len() - 1);
+    let mut faces = table(offsets.len() - 1)?;
     for window in offsets.windows(2) {
         let start = window[0];
         let end = window[1];
@@ -1591,46 +1523,40 @@ fn build_faces<'a>(offsets: &'a [usize], indices: &'a [usize]) -> FfiResult<Vec<
     Ok(faces)
 }
 
-/// Export vertices and ordered triangles through the family and transfer their arrays.
-///
-/// Float coordinates are projected; integer export may fail; real coordinates remain native.
-/// The descriptor has no destructor if a later output-pointer check fails.
+/// Convert indexed geometry after checking the destination. Reserve both
+/// tables before packing vertices. A failed row releases the entire prefix.
+/// Integer export can fail and floating coordinates can lose precision.
 fn create_mesh_buffers<F: Family>(mesh: &TriangleMeshOf<F>) -> FfiResult<F::CMeshBuffers> {
     let (vertices, indices) = mesh.vertices_and_indices()?;
-    let vertices = vertices
-        .into_iter()
-        .map(F::vec3_from_adapter)
-        .collect::<FfiResult<Vec<_>>>()?;
-    let indices = indices
-        .into_iter()
-        .map(|[a, b, c]| CsgrsTriangleU32 { a, b, c })
-        .collect();
-    Ok(F::mesh_buffers(vertices, indices))
+    let mut positions = Pending::new(vertices.len())?;
+    let mut faces = table(indices.len())?;
+    faces.extend(
+        indices
+            .into_iter()
+            .map(|[a, b, c]| CsgrsTriangleU32 { a, b, c }),
+    );
+    for vertex in vertices {
+        let row = F::vec3_from_adapter(vertex)?;
+        // SAFETY: the family has just transferred this complete row.
+        unsafe { positions.push(row) };
+    }
+    Ok(F::mesh_buffers(positions.publish(), faces))
 }
 
-/// Request native normals and adapter projections, then allocate graphics ABI arrays.
-///
-/// Normal certification/export can fail. No separate certainty receipt is returned,
-/// and raw arrays have no destructor if a later output-pointer check fails.
+/// Request native normals after checking the destination. Reserve the
+/// output tables before acquiring any position or normal handles. Release
+/// earlier rows on failure. No separate certainty receipt is returned.
 fn create_graphics_mesh<F: Family>(mesh: &TriangleMeshOf<F>) -> FfiResult<F::CGraphicsMesh> {
     let graphics = mesh.graphics_mesh()?;
-    let vertices = graphics
-        .vertices
-        .iter()
-        .cloned()
-        .map(|(position, normal)| F::graphics_vertex_from_adapter(position, normal))
-        .collect::<FfiResult<Vec<_>>>()?;
-    Ok(F::graphics_mesh(vertices, graphics.indices.to_vec()))
-}
-
-/// Reserve a C boundary table before importing or exporting any rows.
-/// Distinguish unrepresentable lengths from a host storage refusal.
-fn region_table<T>(count: usize) -> FfiResult<Vec<T>> {
-    std::alloc::Layout::array::<T>(count).map_err(|_| ValidationError::CapacityOverflow)?;
-    let mut rows = Vec::new();
-    rows.try_reserve_exact(count)
-        .map_err(|_| ValidationError::AllocationFailed { elements: count })?;
-    Ok(rows)
+    let mut vertices = Pending::new(graphics.vertices.len())?;
+    let mut indices = table(graphics.indices.len())?;
+    indices.extend_from_slice(&graphics.indices);
+    for (position, normal) in graphics.vertices.iter().cloned() {
+        let row = F::graphics_vertex_from_adapter(position, normal)?;
+        // SAFETY: both triples are fresh exports owned only by this table.
+        unsafe { vertices.push(row) };
+    }
+    Ok(F::graphics_mesh(vertices.publish(), indices))
 }
 
 /// Flatten certified sampled profiles as exterior-first rings with sentinel offsets.
@@ -1655,13 +1581,13 @@ fn create_region_profiles<F: Family>(
                 .ok_or(ValidationError::CapacityOverflow)?;
         }
     }
-    let mut points = region_table(point_count)?;
-    let mut ring_offsets = region_table(
+    let mut points = Pending::new(point_count)?;
+    let mut ring_offsets = table(
         ring_count
             .checked_add(1)
             .ok_or(ValidationError::CapacityOverflow)?,
     )?;
-    let mut region_offsets = region_table(
+    let mut region_offsets = table(
         profiles
             .len()
             .checked_add(1)
@@ -1673,24 +1599,34 @@ fn create_region_profiles<F: Family>(
     for profile in profiles {
         for ring in std::iter::once(profile.exterior).chain(profile.holes) {
             for point in ring {
-                points.push(F::vec2_from_adapter(point)?);
+                let row = F::vec2_from_adapter(point)?;
+                // SAFETY: the fresh pair has no other owner.
+                unsafe { points.push(row) };
             }
             ring_offsets.push(points.len());
         }
         region_offsets.push(ring_offsets.len() - 1);
     }
 
-    Ok(F::region_profiles(points, ring_offsets, region_offsets))
+    Ok(F::region_profiles(
+        points.publish(),
+        ring_offsets,
+        region_offsets,
+    ))
 }
 
 /// Generate one family's C entry points while delegating geometry to the shared adapters.
 ///
 /// Inputs are borrowed, new handles are published on success, and adapter errors
 /// flow through `ffi_status`. The expansion defines every generated function
-/// with its operation and pointer contract.
+/// with its operation and pointer contract. Concrete parameter types let
+/// Rust callers use the same declarations without naming private traits.
+/// Each call into the family implementation checks the layout types.
 macro_rules! export_family {
     (
         $family:ty,
+        types: ($scalar:ty, $vec2:ty, $vec3:ty, $matrix:ty, $aabb:ty,
+                $mesh_buffers:ty, $graphics_mesh:ty, $profiles:ty),
         mesh: {
             cube: $mesh_cube:ident,
             cuboid: $mesh_cuboid:ident,
@@ -1743,7 +1679,7 @@ macro_rules! export_family {
         /// its new owner must be freed once with the matching geometry free function.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $mesh_cube(
-            width: <$family as Family>::CScalar,
+            width: $scalar,
             out: *mut *mut CsgrsTriangleMesh,
         ) -> CsgrsStatus {
             ffi_status(|| {
@@ -1765,9 +1701,9 @@ macro_rules! export_family {
         /// its new owner must be freed once with the matching geometry free function.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $mesh_cuboid(
-            width: <$family as Family>::CScalar,
-            length: <$family as Family>::CScalar,
-            height: <$family as Family>::CScalar,
+            width: $scalar,
+            length: $scalar,
+            height: $scalar,
             out: *mut *mut CsgrsTriangleMesh,
         ) -> CsgrsStatus {
             ffi_status(|| {
@@ -1792,7 +1728,7 @@ macro_rules! export_family {
         /// its new owner must be freed once with the matching geometry free function.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $mesh_sphere(
-            radius: <$family as Family>::CScalar,
+            radius: $scalar,
             segments: usize,
             stacks: usize,
             out: *mut *mut CsgrsTriangleMesh,
@@ -1819,8 +1755,8 @@ macro_rules! export_family {
         /// its new owner must be freed once with the matching geometry free function.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $mesh_cylinder(
-            radius: <$family as Family>::CScalar,
-            height: <$family as Family>::CScalar,
+            radius: $scalar,
+            height: $scalar,
             segments: usize,
             out: *mut *mut CsgrsTriangleMesh,
         ) -> CsgrsStatus {
@@ -1847,7 +1783,7 @@ macro_rules! export_family {
         /// length); real point components borrow live scalar handles.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $mesh_polyhedron(
-            points: *const <$family as Family>::CVec3,
+            points: *const $vec3,
             point_len: usize,
             face_indices: *const usize,
             face_index_len: usize,
@@ -1856,11 +1792,11 @@ macro_rules! export_family {
             out: *mut *mut CsgrsTriangleMesh,
         ) -> CsgrsStatus {
             ffi_status(|| {
-                let points = unsafe { c_slice(points, point_len) }?
-                    .iter()
-                    .copied()
-                    .map(<$family as Family>::vec3_to_adapter)
-                    .collect::<FfiResult<Vec<_>>>()?;
+                let input = unsafe { c_slice(points, point_len) }?;
+                let mut points = table(input.len())?;
+                for &point in input {
+                    points.push(<$family as Family>::vec3_to_adapter(point)?);
+                }
                 let face_indices = unsafe { c_slice(face_indices, face_index_len) }?;
                 let face_offsets = unsafe { c_slice(face_offsets, face_offset_len) }?;
                 let faces = build_faces(face_offsets, face_indices)?;
@@ -1973,7 +1909,7 @@ macro_rules! export_family {
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $mesh_transform(
             mesh: *const CsgrsTriangleMesh,
-            matrix: <$family as Family>::CMatrix4,
+            matrix: $matrix,
             out: *mut *mut CsgrsTriangleMesh,
         ) -> CsgrsStatus {
             ffi_status(|| {
@@ -1995,9 +1931,9 @@ macro_rules! export_family {
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $mesh_translate(
             mesh: *const CsgrsTriangleMesh,
-            x: <$family as Family>::CScalar,
-            y: <$family as Family>::CScalar,
-            z: <$family as Family>::CScalar,
+            x: $scalar,
+            y: $scalar,
+            z: $scalar,
             out: *mut *mut CsgrsTriangleMesh,
         ) -> CsgrsStatus {
             ffi_status(|| {
@@ -2023,9 +1959,9 @@ macro_rules! export_family {
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $mesh_scale(
             mesh: *const CsgrsTriangleMesh,
-            sx: <$family as Family>::CScalar,
-            sy: <$family as Family>::CScalar,
-            sz: <$family as Family>::CScalar,
+            sx: $scalar,
+            sy: $scalar,
+            sz: $scalar,
             out: *mut *mut CsgrsTriangleMesh,
         ) -> CsgrsStatus {
             ffi_status(|| {
@@ -2050,9 +1986,9 @@ macro_rules! export_family {
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $mesh_rotate(
             mesh: *const CsgrsTriangleMesh,
-            x_degrees: <$family as Family>::CScalar,
-            y_degrees: <$family as Family>::CScalar,
-            z_degrees: <$family as Family>::CScalar,
+            x_degrees: $scalar,
+            y_degrees: $scalar,
+            z_degrees: $scalar,
             out: *mut *mut CsgrsTriangleMesh,
         ) -> CsgrsStatus {
             ffi_status(|| {
@@ -2141,13 +2077,13 @@ macro_rules! export_family {
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $mesh_bounding_box(
             mesh: *const CsgrsTriangleMesh,
-            out: *mut <$family as Family>::CAabb,
+            out: *mut $aabb,
         ) -> CsgrsStatus {
             ffi_status(|| {
                 let mesh = <$family as Family>::triangle_mesh_ref(unsafe { ptr_ref(mesh) }?)?;
                 let out = unsafe { out_ptr(out) }?;
                 let bounds = mesh.bounding_box()?.ok_or(FfiError::NoBounds)?;
-                *out = <$family as Family>::aabb_from_adapter(bounds)?;
+                out.write(<$family as Family>::aabb_from_adapter(bounds)?);
                 Ok(())
             })
         }
@@ -2165,11 +2101,11 @@ macro_rules! export_family {
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $mesh_vertices_and_indices(
             mesh: *const CsgrsTriangleMesh,
-            out: *mut <$family as Family>::CMeshBuffers,
+            out: *mut $mesh_buffers,
         ) -> CsgrsStatus {
             ffi_status(|| {
                 let mesh = <$family as Family>::triangle_mesh_ref(unsafe { ptr_ref(mesh) }?)?;
-                *unsafe { out_ptr(out) }? = create_mesh_buffers::<$family>(mesh)?;
+                unsafe { out_ptr(out) }?.write(create_mesh_buffers::<$family>(mesh)?);
                 Ok(())
             })
         }
@@ -2187,11 +2123,11 @@ macro_rules! export_family {
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $mesh_graphics_mesh(
             mesh: *const CsgrsTriangleMesh,
-            out: *mut <$family as Family>::CGraphicsMesh,
+            out: *mut $graphics_mesh,
         ) -> CsgrsStatus {
             ffi_status(|| {
                 let mesh = <$family as Family>::triangle_mesh_ref(unsafe { ptr_ref(mesh) }?)?;
-                *unsafe { out_ptr(out) }? = create_graphics_mesh::<$family>(mesh)?;
+                unsafe { out_ptr(out) }?.write(create_graphics_mesh::<$family>(mesh)?);
                 Ok(())
             })
         }
@@ -2206,7 +2142,7 @@ macro_rules! export_family {
         /// its new owner must be freed once with the matching geometry free function.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $region_square(
-            width: <$family as Family>::CScalar,
+            width: $scalar,
             out: *mut *mut CsgrsCurveRegion,
         ) -> CsgrsStatus {
             ffi_status(|| {
@@ -2229,8 +2165,8 @@ macro_rules! export_family {
         /// its new owner must be freed once with the matching geometry free function.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $region_rectangle(
-            width: <$family as Family>::CScalar,
-            length: <$family as Family>::CScalar,
+            width: $scalar,
+            length: $scalar,
             out: *mut *mut CsgrsCurveRegion,
         ) -> CsgrsStatus {
             ffi_status(|| {
@@ -2255,7 +2191,7 @@ macro_rules! export_family {
         /// its new owner must be freed once with the matching geometry free function.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $region_circle(
-            radius: <$family as Family>::CScalar,
+            radius: $scalar,
             segments: usize,
             out: *mut *mut CsgrsCurveRegion,
         ) -> CsgrsStatus {
@@ -2283,13 +2219,13 @@ macro_rules! export_family {
         /// length); real components must borrow live scalar handles.
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $region_polygon(
-            points: *const <$family as Family>::CVec2,
+            points: *const $vec2,
             point_len: usize,
             out: *mut *mut CsgrsCurveRegion,
         ) -> CsgrsStatus {
             ffi_status(|| {
                 let input = unsafe { c_slice(points, point_len) }?;
-                let mut rows = region_table(input.len())?;
+                let mut rows = table(input.len())?;
                 for &point in input {
                     rows.push(<$family as Family>::vec2_to_adapter(point)?);
                 }
@@ -2409,7 +2345,7 @@ macro_rules! export_family {
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $region_transform(
             region: *const CsgrsCurveRegion,
-            matrix: <$family as Family>::CMatrix4,
+            matrix: $matrix,
             out: *mut *mut CsgrsCurveRegion,
         ) -> CsgrsStatus {
             ffi_status(|| {
@@ -2435,9 +2371,9 @@ macro_rules! export_family {
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $region_translate(
             region: *const CsgrsCurveRegion,
-            x: <$family as Family>::CScalar,
-            y: <$family as Family>::CScalar,
-            z: <$family as Family>::CScalar,
+            x: $scalar,
+            y: $scalar,
+            z: $scalar,
             out: *mut *mut CsgrsCurveRegion,
         ) -> CsgrsStatus {
             ffi_status(|| {
@@ -2467,9 +2403,9 @@ macro_rules! export_family {
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $region_scale(
             region: *const CsgrsCurveRegion,
-            sx: <$family as Family>::CScalar,
-            sy: <$family as Family>::CScalar,
-            sz: <$family as Family>::CScalar,
+            sx: $scalar,
+            sy: $scalar,
+            sz: $scalar,
             out: *mut *mut CsgrsCurveRegion,
         ) -> CsgrsStatus {
             ffi_status(|| {
@@ -2499,9 +2435,9 @@ macro_rules! export_family {
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $region_rotate(
             region: *const CsgrsCurveRegion,
-            x_degrees: <$family as Family>::CScalar,
-            y_degrees: <$family as Family>::CScalar,
-            z_degrees: <$family as Family>::CScalar,
+            x_degrees: $scalar,
+            y_degrees: $scalar,
+            z_degrees: $scalar,
             out: *mut *mut CsgrsCurveRegion,
         ) -> CsgrsStatus {
             ffi_status(|| {
@@ -2533,7 +2469,7 @@ macro_rules! export_family {
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $region_bounding_box(
             region: *const CsgrsCurveRegion,
-            out: *mut <$family as Family>::CAabb,
+            out: *mut $aabb,
         ) -> CsgrsStatus {
             ffi_status(|| {
                 let region =
@@ -2543,7 +2479,7 @@ macro_rules! export_family {
                     .bounding_box(GeometryContext::STRICT)?
                     .require_certified()?
                     .ok_or(FfiError::NoBounds)?;
-                *out = <$family as Family>::aabb_from_adapter(bounds)?;
+                out.write(<$family as Family>::aabb_from_adapter(bounds)?);
                 Ok(())
             })
         }
@@ -2560,7 +2496,7 @@ macro_rules! export_family {
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $region_extrude(
             region: *const CsgrsCurveRegion,
-            height: <$family as Family>::CScalar,
+            height: $scalar,
             out: *mut *mut CsgrsTriangleMesh,
         ) -> CsgrsStatus {
             ffi_status(|| {
@@ -2588,7 +2524,7 @@ macro_rules! export_family {
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $region_extrude_vector(
             region: *const CsgrsCurveRegion,
-            direction: <$family as Family>::CVec3,
+            direction: $vec3,
             out: *mut *mut CsgrsTriangleMesh,
         ) -> CsgrsStatus {
             ffi_status(|| {
@@ -2619,7 +2555,7 @@ macro_rules! export_family {
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $region_revolve(
             region: *const CsgrsCurveRegion,
-            angle_degrees: <$family as Family>::CScalar,
+            angle_degrees: $scalar,
             segments: usize,
             out: *mut *mut CsgrsTriangleMesh,
         ) -> CsgrsStatus {
@@ -2650,7 +2586,7 @@ macro_rules! export_family {
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $region_revolve_solid(
             region: *const CsgrsCurveRegion,
-            angle_degrees: <$family as Family>::CScalar,
+            angle_degrees: $scalar,
             segments: usize,
             out: *mut *mut CsgrsTriangleMesh,
         ) -> CsgrsStatus {
@@ -2682,13 +2618,13 @@ macro_rules! export_family {
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $region_region_profiles(
             region: *const CsgrsCurveRegion,
-            out: *mut <$family as Family>::CRegionProfiles,
+            out: *mut $profiles,
         ) -> CsgrsStatus {
             ffi_status(|| {
                 let region =
                     <$family as Family>::curve_region_ref(unsafe { ptr_ref(region) }?)?;
                 let out = unsafe { out_ptr(out) }?;
-                *out = create_region_profiles::<$family>(region)?;
+                out.write(create_region_profiles::<$family>(region)?);
                 Ok(())
             })
         }
@@ -2697,6 +2633,8 @@ macro_rules! export_family {
 
 export_family!(
     F32Family,
+    types: (f32, CsgrsVec2F32, CsgrsVec3F32, CsgrsMatrix4F32, CsgrsAabb3F32,
+            CsgrsTriangleMeshBuffersF32, CsgrsGraphicsMeshF32, CsgrsRegionProfilesF32),
     mesh: {
         cube: csgrs_triangle_mesh_f32_cube,
         cuboid: csgrs_triangle_mesh_f32_cuboid,
@@ -2742,6 +2680,8 @@ export_family!(
 
 export_family!(
     F64Family,
+    types: (f64, CsgrsVec2F64, CsgrsVec3F64, CsgrsMatrix4F64, CsgrsAabb3F64,
+            CsgrsTriangleMeshBuffersF64, CsgrsGraphicsMeshF64, CsgrsRegionProfilesF64),
     mesh: {
         cube: csgrs_triangle_mesh_f64_cube,
         cuboid: csgrs_triangle_mesh_f64_cuboid,
@@ -2787,6 +2727,8 @@ export_family!(
 
 export_family!(
     I128Family,
+    types: (CsgrsI128, CsgrsVec2I128, CsgrsVec3I128, CsgrsMatrix4I128, CsgrsAabb3I128,
+            CsgrsTriangleMeshBuffersI128, CsgrsGraphicsMeshI128, CsgrsRegionProfilesI128),
     mesh: {
         cube: csgrs_triangle_mesh_i128_cube,
         cuboid: csgrs_triangle_mesh_i128_cuboid,
@@ -2832,6 +2774,8 @@ export_family!(
 
 export_family!(
     RealFamily,
+    types: (*const CsgrsReal, CsgrsVec2Real, CsgrsVec3Real, CsgrsMatrix4Real, CsgrsAabb3Real,
+            CsgrsTriangleMeshBuffersReal, CsgrsGraphicsMeshReal, CsgrsRegionProfilesReal),
     mesh: {
         cube: csgrs_triangle_mesh_real_cube,
         cuboid: csgrs_triangle_mesh_real_cuboid,
@@ -2878,10 +2822,12 @@ export_family!(
 /// Borrow the current thread's NUL-terminated diagnostic without clearing it.
 ///
 /// Copy the text before the next ABI call or thread exit. Status-returning calls
-/// replace it on both success and failure; free functions leave it unchanged.
+/// replace it on both success and failure. Free functions leave it unchanged.
+/// Success uses an empty string. Embedded NULs appear as `\0`. If message
+/// storage is refused, static fallback text accompanies the original status.
 #[unsafe(no_mangle)]
 pub extern "C" fn csgrs_last_error_message() -> *const c_char {
-    LAST_ERROR.with(|slot| slot.borrow().as_ptr())
+    diagnostic::pointer()
 }
 
 /// Allocate a native exact zero scalar.
@@ -2965,7 +2911,7 @@ pub unsafe extern "C" fn csgrs_real_from_i128_decimal(
 ) -> CsgrsStatus {
     ffi_status(|| {
         let text = unsafe { c_str(value) }?;
-        let value = parse_i128(&text)?;
+        let value = parse_i128(text)?;
         unsafe {
             out_handle(
                 out,
@@ -3017,7 +2963,7 @@ pub unsafe extern "C" fn csgrs_real_to_f64(
 ) -> CsgrsStatus {
     ffi_status(|| {
         let value = unsafe { ptr_ref(value) }?;
-        *unsafe { out_ptr(out) }? = F64::from_real(&value.inner)?;
+        unsafe { out_ptr(out) }?.write(F64::from_real(&value.inner)?);
         Ok(())
     })
 }
@@ -3037,7 +2983,7 @@ pub unsafe extern "C" fn csgrs_real_to_i128(
 ) -> CsgrsStatus {
     ffi_status(|| {
         let value = unsafe { ptr_ref(value) }?;
-        *unsafe { out_ptr(out) }? = i128_to_parts(real_to_i128(&value.inner)?);
+        unsafe { out_ptr(out) }?.write(i128_to_parts(real_to_i128(&value.inner)?));
         Ok(())
     })
 }
@@ -3107,12 +3053,12 @@ pub unsafe extern "C" fn csgrs_triangle_mesh_family(
 ) -> CsgrsStatus {
     ffi_status(|| {
         let value = unsafe { ptr_ref(value) }?;
-        *unsafe { out_ptr(out) }? = match value.inner {
+        unsafe { out_ptr(out) }?.write(match value.inner {
             TriangleMeshKind::F32(_) => CsgrsScalarFamily::F32,
             TriangleMeshKind::F64(_) => CsgrsScalarFamily::F64,
             TriangleMeshKind::I128(_) => CsgrsScalarFamily::I128,
             TriangleMeshKind::Real(_) => CsgrsScalarFamily::Real,
-        };
+        });
         Ok(())
     })
 }
@@ -3131,12 +3077,12 @@ pub unsafe extern "C" fn csgrs_curve_region_family(
 ) -> CsgrsStatus {
     ffi_status(|| {
         let value = unsafe { ptr_ref(value) }?;
-        *unsafe { out_ptr(out) }? = match value.inner {
+        unsafe { out_ptr(out) }?.write(match value.inner {
             CurveRegionKind::F32(_) => CsgrsScalarFamily::F32,
             CurveRegionKind::F64(_) => CsgrsScalarFamily::F64,
             CurveRegionKind::I128(_) => CsgrsScalarFamily::I128,
             CurveRegionKind::Real(_) => CsgrsScalarFamily::Real,
-        };
+        });
         Ok(())
     })
 }

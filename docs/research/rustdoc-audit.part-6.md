@@ -6957,3 +6957,105 @@ finding or upstream rerun.
 Local evidence branch `rustdoc-circuit-points-20261230` at
 `a3e94885bf61cc5f9a36e22f3dcd6cc9a9968086` retains `docs/evidence/2026-12-30-circuit-points`
 (115 files, 404,313 bytes, digest `c3e9c054c6302aef79bf81c0d31374f3837fa9fbc19c75515cb83918a8d17957`).
+
+## ABI ownership and guarded display rounding (30 December 2026)
+
+**Parent witnesses.** On `b2086e5c3` the Rust client could not call
+`csgrs_curve_region_f64_square` because the public signature exposed
+a private associated type. Seven forced owner allocation failures
+and two adapter table refusals aborted separate processes. With
+a unit cube, null destinations returned a pointer error after
+constructing indexed or graphics output. The allocation probe saw
+24 and 216 additional live scalar-sized allocations respectively.
+The mesh and region adapters, C publication boundary and primitive
+views are covered by P5–P6, P9, P19–P20, P30 and P35–P36.
+
+**Ownership.** Borrow writable slots as potentially uninitialized storage.
+Validate mesh destinations before acquiring output owners. Reserve
+host and ABI tables, keep incomplete coordinate groups boxed and
+let the pending table release completed rows on failure or unwind.
+Only completed descriptors transfer ownership. The message writer
+checks each escaped fragment and uses static fallback text if refused.
+Refusing the message buffer preserves the original status.
+Generated signatures now name concrete layouts. The matrix reader
+imports all sixteen coefficients in row order without dynamic tables.
+Shared graphics rows adopt their vectors. See the
+[caller changes](../MIGRATIONS.md#consume-mesh-rows-and-checked-abi-exports-2026-12-30).
+
+Scalar internals, cache entries, shared headers, nested formatters
+and geometry algorithms can still allocate without recovery. Neither
+the staged output nor successful local certification proves source
+fidelity. All exported region profiles still pass through binary64.
+
+**Projection.** The original and adapter-only builds both failed
+the full sphere comparison. One normal gave 0.9637554084744295 and
+0.9637554084744294 through different paths. A single approximation
+at the destination grid need not round to the nearest neighbor.
+Borrowed generic projections now share the owned guard schedule.
+Directed MPFR enclosures resolved both formats for the sines of
+integers 1 through 128. Fresh binary32 first failed at 5 before the
+fix. The regression exercises both conversion orders and finer
+prior refinement. Both sphere precisions agreed across all 48,384
+corners in two final runs. The unresolved even-neighbor choice,
+symbolic shortcuts and interrupted evaluation still limit the
+lossy contract. Use the proved rounding path when required.
+
+**Review scope.** Reviewed the new ABI modules throughout and the
+changed declarations, expansions, callers and regression fixtures
+in the remaining files. The numeric catalog now distinguishes
+checked word filters and shared radical normalization from GMP
+operations. The independent integer tests exercise cancellation,
+overflow and declined coefficients. The 3-4-5 vector and zero
+vector check exact normalization and rejection. Unchanged sections
+retain their earlier review scope.
+
+- `benchmarks/rust/adapter_graphics_export.rs`
+- `crates/csgrs-ffi/src/diagnostic.rs`
+- `crates/csgrs-ffi/src/lib.rs`
+- `crates/csgrs-ffi/src/publication.rs`
+- `crates/csgrs-ffi/src/publication_tests.rs`
+- `crates/csgrs-ffi/tests/region_storage.rs`
+- `crates/hyperreal/src/real/convert.rs`
+- `crates/hyperreal/tests/gmp_api_coverage.rs`
+- `src/adapter/curve.rs`
+- `src/adapter/mesh.rs`
+- `src/adapter/mod.rs`
+- `tests/native_boundary_failures.rs`
+- `tests/storage_failures.rs`
+
+**Validation.** All nine ABI probes returned the expected status
+and left the scalar-layout allocation count unchanged. These counts
+exclude reallocations and are specific to the fixture. Tests cover
+unchanged slots, rollback, retried exports and caller release.
+All 176 C symbols matched. Checked the public and private Rust
+declarations, a linked Rust client, 39 C, C++ and Python programs
+and nine Go tests. See [costs and limitations](feature-tradeoffs.md#abi-ownership-and-guarded-display-rounding-30-december-2026).
+
+Passed 21 ABI tests, 219 modeling tests, 55 doctests and 160
+conversion checks across four configurations. The all-feature Hyperreal run
+had one failure in the original GMP catalog. The corrected target
+passed all 14 tests. Counting that replacement once gives 1,672
+passes and four ignored high-memory tests across the library, CLI
+and 69 integration targets.
+Workspace checking covered all targets and features. Clippy passed
+with denied warnings for the changed crates and separately for the
+ABI defaults. Cargo reported two manifest warnings for dependencies
+used by `cfg(doc)`. Seven library configurations with both public
+and private HTML and nine development inventories checked
+6,833 pages, 4,175 fields, 4,275 derived methods and 296 associated
+types. Matched 1,513 test registrations with expanded documentation.
+The source inventory counted 103,167 literal declarations out of
+105,006 and resolved 1,836 inner module docs and three README
+inclusions. All 1,284 locals, 115 integration digests, 14 interval
+tests and formatting passed. Retained the two unavailable external
+Alumina inventories.
+
+The owner waived the full workflow matrix. These counts
+do not establish repository-wide semantic review. The
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches 40 archived failures and four controls. No new CORE
+finding or upstream rerun.
+
+Local evidence branch `rustdoc-abi-handles-20261230` at
+`0e0215adc9cb672d4d6985c397d9108b7d5ee61f` retains `docs/evidence/2026-12-30-abi-handles`
+(165 files, 3,004,889 bytes, digest `047198c692ddcb2eb177c3b30c8775662d767fc2f7d15d07a44e14162e9a1bc7`).

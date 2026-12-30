@@ -2,9 +2,9 @@
 //!
 //! Integer and finite IEEE inputs keep their exact values; decimal-looking float
 //! literals retain their binary fractions, so 0.1_f64 is not the rational 1/10.
-//! Float export is a separate boundary. Owned From conversions use guarded
-//! significand rounding and can return infinities; borrowed lossy methods return
-//! finite views or None and can return zero when a sign remains unresolved.
+//! Owned and borrowed generic float exports share guarded significand
+//! rounding. Owned conversions can return infinities. Borrowed lossy methods
+//! return finite views or None and can return zero for unresolved signs.
 //! [`Real::to_f64_rounded`] checks nearest-even rounding independently of
 //! those approximate views. No rounded result establishes an exact predicate.
 //!
@@ -248,42 +248,6 @@ fn sig_exp_32_stable(c: &Computable, mut msd: Precision) -> (u32, u32) {
     }
 }
 
-/// Return binary32 fields using one approximation at the selected output scale.
-/// The normal path repairs oversized significands by shifting the existing value;
-/// it does not use guard-bit rounding or re-evaluate after carry. Subnormals use
-/// precision -149. Internal caller preconditions bound the integer conversion;
-/// violations panic. These fields are an approximate view, not a certified bound.
-fn sig_exp_32(c: Computable, mut msd: Precision) -> (u32, u32) {
-    /// Mask of stored fraction bits; the implicit normal leading bit is excluded.
-    const SIG_BITS: u32 = 0x007f_ffff;
-    /// Carry threshold beyond the normal significand window, used to repair the exponent.
-    const OVERSIZE: u32 = SIG_BITS.next_power_of_two() << 1;
-
-    if msd <= -126 {
-        let sig = c
-            .approx(-149)
-            .magnitude()
-            .try_into()
-            .expect("Magnitude of the top bits should fit in a u32");
-        if sig > SIG_BITS {
-            (sig & SIG_BITS, 1)
-        } else {
-            (sig, 0)
-        }
-    } else {
-        let mut sig: u32 = c
-            .approx(msd - 24)
-            .magnitude()
-            .try_into()
-            .expect("Magnitude of the top bits should fit in a u32");
-        while sig >= OVERSIZE {
-            msd += 1;
-            sig >>= 1;
-        }
-        (sig & SIG_BITS, (126 + msd) as u32)
-    }
-}
-
 /// Consume Real into a lossy binary32 value, including signed zero or infinity.
 /// Guarded rounding has an even fallback at an unresolved final transition.
 impl From<Real> for f32 {
@@ -347,6 +311,8 @@ impl Real {
     /// For symbolic inputs the generic route searches sign and magnitude
     /// to -150. An unresolved sign can return positive zero. There is no
     /// general rounding or directed-error guarantee for that route.
+    /// Significand rounding tries 8, 24 and 64 guard bits. If the interval
+    /// still straddles a transition it selects the even neighbor.
     ///
     /// With either cache feature, read reusable F64 views; cached-f32-approx also
     /// reads/writes F32 entries. F64(None) implies binary32 overflow. Finite F64
@@ -430,7 +396,7 @@ impl Real {
         if msd > 127 {
             return None;
         }
-        let (sig_bits, exp) = sig_exp_32(c, msd);
+        let (sig_bits, exp) = sig_exp_32_stable(&c, msd);
         let neg_bits: u32 = neg << NEG_BITS.trailing_zeros();
         let exp_bits: u32 = exp << EXP_BITS.trailing_zeros();
         let bits = neg_bits | exp_bits | sig_bits;
@@ -499,41 +465,6 @@ fn sig_exp_64_stable(c: &Computable, mut msd: Precision) -> (u64, u64) {
         while sig >= OVERSIZE {
             msd += 1;
             sig = stable_rounded_magnitude(c, msd - 53);
-        }
-        (sig & SIG_BITS, (1022 + msd) as u64)
-    }
-}
-
-/// Binary64 fields from one approximate magnitude, repairing normal carry by shifts.
-/// Use precision -1074 for subnormals or msd-53 for normal values. This is the
-/// unguarded borrowed-export path; internal significand-fit violations panic.
-#[inline(never)]
-fn sig_exp_64(c: Computable, mut msd: Precision) -> (u64, u64) {
-    /// Mask of stored fraction bits; the implicit normal leading bit is excluded.
-    const SIG_BITS: u64 = 0x000f_ffff_ffff_ffff;
-    /// Carry threshold beyond the normal significand window, used to repair the exponent.
-    const OVERSIZE: u64 = SIG_BITS.next_power_of_two() << 1;
-
-    if msd <= -1022 {
-        let sig = c
-            .approx(-1074)
-            .magnitude()
-            .try_into()
-            .expect("Magnitude of the top bits should fit in a u64");
-        if sig > SIG_BITS {
-            (sig & SIG_BITS, 1)
-        } else {
-            (sig, 0)
-        }
-    } else {
-        let mut sig: u64 = c
-            .approx(msd - 53)
-            .magnitude()
-            .try_into()
-            .expect("Magnitude of the top bits should fit in a u64");
-        while sig >= OVERSIZE {
-            msd += 1;
-            sig >>= 1;
         }
         (sig & SIG_BITS, (1022 + msd) as u64)
     }
@@ -681,6 +612,8 @@ impl Real {
     /// can return positive zero on unresolved sign or absent magnitude, so negative
     /// underflow sign is not uniformly preserved across all representations. No
     /// directed enclosure, universal nearest rounding or typed cancellation is promised.
+    /// Generic significand rounding tries 8, 24 and 64 guard bits and
+    /// selects the even neighbor if a transition remains unresolved.
     #[inline]
     pub fn to_f64_lossy(&self) -> Option<f64> {
         if let PrimitiveApproxCache::F64(value) = self.primitive_approx_cache.get() {
@@ -780,7 +713,7 @@ impl Real {
             // reports overflow as None so callers can distinguish saturation.
             return None;
         }
-        let (sig_bits, exp) = sig_exp_64(c, msd);
+        let (sig_bits, exp) = sig_exp_64_stable(&c, msd);
         let neg_bits: u64 = neg << NEG_BITS.trailing_zeros();
         let exp_bits: u64 = exp << EXP_BITS.trailing_zeros();
         let bits = neg_bits | exp_bits | sig_bits;
@@ -1088,6 +1021,38 @@ mod tests {
         assert_eq!(sub, roundtrip(sub));
         let sub = f64::from_bits(0x000f_ffff_0000_0000);
         assert_eq!(sub, roundtrip(sub));
+    }
+
+    /// Compare borrowed projections with independently rounded MPFR enclosures.
+    /// One unguarded significand request used to miss both results at sin(9).
+    /// Exercise fresh graphs, a finer prior approximation and both cache orders.
+    #[test]
+    fn borrowed_sine_projections_agree_with_resolved_rounding() {
+        use rug::{Float, float::Round};
+        crate::mpfr_test::cleanup_on_thread_exit();
+        for n in 1..=128 {
+            let mut lo = Float::with_val(256, n);
+            let mut hi = lo.clone();
+            lo.sin_round(Round::Down);
+            hi.sin_round(Round::Up);
+            let expected = (lo.to_f32(), lo.to_f64());
+            assert_eq!(expected, (hi.to_f32(), hi.to_f64()), "oracle at {n}");
+            let value = Real::from(n).sin();
+            assert_eq!(value.to_f32_lossy(), Some(expected.0), "binary32 at {n}");
+            assert_eq!(value.to_f64_lossy(), Some(expected.1), "binary64 at {n}");
+            let warm = Real::from(n).sin();
+            let _ = warm.fold_ref().approx(-160);
+            assert_eq!(
+                warm.to_f64_lossy(),
+                Some(expected.1),
+                "warm binary64 at {n}"
+            );
+            assert_eq!(
+                warm.to_f32_lossy(),
+                Some(expected.0),
+                "warm binary32 at {n}"
+            );
+        }
     }
 
     // Sometimes during conversion the approximation fits without shifting, that's fine

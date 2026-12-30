@@ -244,7 +244,7 @@ fn graphics_failures<A: ScalarAdapter>() {
     let expected = [0, 0, 1].map(|v| A::from_real(&v.into()).unwrap());
     for _ in 0..2 {
         let graphics = good.graphics_mesh().unwrap();
-        assert_eq!(&*graphics.indices, [0, 1, 2]);
+        assert_eq!(&graphics.indices[..], [0, 1, 2]);
         for (_, normal) in graphics.vertices.iter() {
             assert_eq!(normal, &expected);
         }
@@ -307,7 +307,7 @@ fn exact_normal_values_and_integer_projection_contract_survive() {
         (Real::from(-4) / Real::from(5)).unwrap(),
         (Real::from(3) / Real::from(5)).unwrap(),
     ];
-    assert_eq!(&*graphics.indices, [0, 1, 2]);
+    assert_eq!(&graphics.indices[..], [0, 1, 2]);
     for (index, (position, normal)) in graphics.vertices.iter().enumerate() {
         let point = &mesh.positions[index];
         assert_eq!(position, &[point.x.clone(), point.y.clone(), point.z.clone()]);

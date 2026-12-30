@@ -14,6 +14,25 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### ABI ownership and guarded display rounding (30 December 2026)
+
+Keep [checked publication and shared conversion](rustdoc-audit.md#abi-ownership-and-guarded-display-rounding-30-december-2026).
+Refusing a handle now leaves the caller free to retry. In six alternating
+release pairs on one CPU, each averaging 200 warmed operations, allocating
+and freeing ABI zero took one allocation instead of two. Exporting an
+indexed cube used two allocations instead of five. Requested bytes fell
+from 2,064 to 1,296 for native rows and 624 to 336 for binary64. Warm
+graphics cache hits remained allocation-free. The Linux shared library
+shrank by 61,480 bytes and the static archive by 310,102 bytes. These
+measurements cover the combined change with 64 release codegen units.
+
+Guarded rounding restored agreement on the 48,384-corner sphere. Creating
+and projecting `sin(9)` to binary64 used 40 allocations instead of 35 and
+2,296 requested bytes instead of 2,192. Median time rose from 22.16 to
+23.42 µs for this corrected result. No general throughput or rounding
+guarantee follows. Recheck colder meshes, symbolic projections and
+unchecked cache costs at phase close.
+
 ### PCB profile storage (30 December 2026)
 
 Keep the [checked projection and placement tables](rustdoc-audit.md#pcb-profile-storage-30-december-2026).

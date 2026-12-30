@@ -107,7 +107,10 @@ finite region projections, and curve-to-solid operations.
   dimensions are validated before a zero-size shortcut.
 - Native diagnostics for unavailable storage report `RESOURCE_UNAVAILABLE`
   (11). This includes failed reservations for angular samples, projected
-  faces and Minkowski buffers. `RESOURCE_EXHAUSTED` (6) includes count
+  faces, Minkowski buffers, host mesh rows, ABI tables and opaque handles.
+  On refusal, Rust releases staged real components, including completed
+  rows. Retry with the original inputs. Scalar, cache and kernel allocations
+  can still abort. `RESOURCE_EXHAUSTED` (6) includes count
   and byte-size overflows, configured limits and cancellation. A returned
   construction error leaves the output slot untouched. The ABI cannot
   recover from an allocator abort.
@@ -144,7 +147,9 @@ finite region projections, and curve-to-solid operations.
   see the separate [WASM guide](../../bindings/js/WASM.md).
 - The last-error pointer is borrowed, thread-local, and valid only until the
   next ABI call on that thread or thread exit. Status-returning calls replace
-  the diagnostic on success as well as failure; free functions leave it unchanged.
+  the diagnostic on success as well as failure. Free functions leave it unchanged.
+  A refused message buffer yields `diagnostic storage unavailable` and preserves
+  the original status. Success clears the message without allocating.
 - Status-returning calls catch unwinding panics in their actions. Aborts,
   allocation aborts, invalid memory access and failures in error reporting are
   not caught; free functions have no unwind wrapper. There is no ABI-wide

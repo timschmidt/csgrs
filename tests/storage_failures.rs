@@ -4550,3 +4550,87 @@ fn raster_workspace_and_corner_storage_can_be_retried() {
         }
     }
 }
+
+/// Refuse each host table in turn. No incomplete export can enter the
+/// graphics cache. A retry preserves original vertex and triangle order.
+#[test]
+fn mesh_adapters_retry_each_host_table() {
+    use csgrs::adapter::{AdapterError, MeshVertex, RawTriangleMesh, Real, TriangleMeshF64};
+    use std::{alloc::Layout, sync::Arc};
+
+    let raw = RawTriangleMesh::cube(Real::one()).unwrap();
+    let expected = raw.vertices_and_indices().unwrap();
+    assert_eq!((expected.0.len(), expected.1.len()), (8, 12));
+    for (layout, elements) in [
+        (Layout::array::<[Real; 3]>(8).unwrap(), 8),
+        (Layout::array::<[u32; 3]>(12).unwrap(), 12),
+    ] {
+        let error = refuse(Some(layout), 0, || raw.vertices_and_indices()).unwrap_err();
+        assert_eq!(
+            error,
+            AdapterError::Construction(ValidationError::AllocationFailed { elements })
+        );
+        assert_eq!(raw.vertices_and_indices().unwrap(), expected);
+    }
+    let mesh = TriangleMeshF64::from_native(raw.into_native());
+    let rows = Some(Layout::array::<MeshVertex<f64>>(36).unwrap());
+    for _ in 0..2 {
+        let error = refuse(rows, 0, || mesh.graphics_mesh()).unwrap_err();
+        assert_eq!(
+            error,
+            AdapterError::Construction(ValidationError::AllocationFailed { elements: 36 })
+        );
+    }
+    let graphics = mesh.graphics_mesh().unwrap();
+    assert_eq!(graphics.vertices.len(), 36);
+    assert!(graphics.indices.iter().copied().eq(0..36));
+    let (again, miss) = test_allocation::try_refuse(None, 0, || mesh.graphics_mesh());
+    assert_eq!(miss, None);
+    let again = again.unwrap();
+    assert!(Arc::ptr_eq(&graphics.vertices, &again.vertices));
+    assert!(Arc::ptr_eq(&graphics.indices, &again.indices));
+}
+
+/// The adapter reserves the full coordinate table before importing a
+/// polyhedron or transforming a point. Neither operation consumes the input.
+#[test]
+fn mesh_import_and_point_transform_retry_after_refusal() {
+    use csgrs::{
+        GeometryContext,
+        adapter::{AdapterError, Real, TriangleMeshF64},
+    };
+    use hyperlattice::Matrix4;
+    use std::alloc::Layout;
+
+    let points = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]];
+    let faces: &[&[usize]] = &[&[0, 1, 2]];
+    let native = Some(Layout::array::<[Real; 3]>(3).unwrap());
+    let host = Some(Layout::array::<[f64; 3]>(3).unwrap());
+    let plain = || TriangleMeshF64::polyhedron(&points, faces);
+    let strict =
+        || TriangleMeshF64::polyhedron_with_context(&points, faces, GeometryContext::STRICT);
+    let matrix = Matrix4::identity();
+    let transform = || TriangleMeshF64::transform_adapter_points(&points, &matrix);
+    for error in [
+        refuse(native, 0, plain).unwrap_err(),
+        refuse(native, 0, strict).unwrap_err(),
+        refuse(host, 0, transform).unwrap_err(),
+    ] {
+        assert_eq!(
+            error,
+            AdapterError::Construction(ValidationError::AllocationFailed { elements: 3 })
+        );
+    }
+    let expected = (points.to_vec(), vec![[0, 1, 2]]);
+    assert_eq!(plain().unwrap().vertices_and_indices().unwrap(), expected);
+    assert_eq!(
+        strict()
+            .unwrap()
+            .require_certified()
+            .unwrap()
+            .vertices_and_indices()
+            .unwrap(),
+        expected
+    );
+    assert_eq!(transform().unwrap(), points);
+}

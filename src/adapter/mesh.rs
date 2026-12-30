@@ -4,16 +4,21 @@
 //! [`ScalarAdapter`]; scalar output conversion is an explicit boundary that may
 //! be lossy or fail. Context-bearing operations preserve local predicate receipts,
 //! independently of the mesh's inherited construction qualifications.
+//!
+//! Host row conversions reserve each destination table before filling it.
+//! A refused table returns a construction error and releases the partial
+//! conversion. Scalar internals, shared headers and cache entries can still
+//! allocate outside these checks.
 
-use super::Aabb3;
 use super::scalar::{
     AdapterError, AdapterResult, F32, F64, I128, RawReal, ScalarAdapter, real3_to_scalar,
     scalar3_to_real,
 };
+use super::{Aabb3, map_rows};
 use crate::solid::{self, SolidExt};
 use crate::{GeometryContext, GeometryOutcome};
 use hyperlattice::{Matrix4, Point3, Vector3};
-use hypermesh::{Triangle, TriangleMesh};
+use hypermesh::{MeshRows, Triangle, TriangleMesh};
 use std::{
     any::{Any, TypeId},
     cell::RefCell,
@@ -28,22 +33,24 @@ pub type IndexedMeshBuffers<S> = (Vec<[S; 3]>, Vec<[u32; 3]>);
 
 /// Shared flat-shaded rendering buffers in the selected host scalar format.
 ///
+/// The shared owners adopt the converted vertex vector and native index
+/// vector. Cloning shares both allocations. Borrow their slices for upload.
 /// Export may round positions and normals. These buffers carry no source-fidelity
 /// certificate and must not replace the native geometry in exact decisions.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GraphicsMesh<S> {
     /// Position/normal rows; triangle corners are emitted separately.
-    pub vertices: Arc<[MeshVertex<S>]>,
+    pub vertices: Arc<MeshRows<MeshVertex<S>>>,
     /// Flat triangle index stream into `vertices`.
-    pub indices: Arc<[u32]>,
+    pub indices: Arc<MeshRows<u32>>,
 }
 
 /// One successful graphics export retained with the source allocations it keys.
 struct CachedGraphicsMesh {
     /// Owned source position identity; prevents dangling pointer keys.
-    positions: Arc<hypermesh::MeshRows<Point3>>,
+    positions: Arc<MeshRows<Point3>>,
     /// Owned source triangle identity, paired with the positions.
-    triangles: Arc<hypermesh::MeshRows<Triangle>>,
+    triangles: Arc<MeshRows<Triangle>>,
     /// Conversion strategy identity, not merely the host scalar type.
     adapter: TypeId,
     /// Type-erased `GraphicsMesh<A::Scalar>` recovered after matching the key.
@@ -176,11 +183,7 @@ where
     /// surface; success does not validate the entire collection as a closed solid.
     /// Invalid indices or malformed faces fail. See [`solid::polyhedron`].
     pub fn polyhedron(points: &[[A::Scalar; 3]], faces: &[&[usize]]) -> AdapterResult<Self> {
-        let points = points
-            .iter()
-            .cloned()
-            .map(scalar3_to_real::<A>)
-            .collect::<AdapterResult<Vec<_>>>()?;
+        let points = map_rows(points, |row| scalar3_to_real::<A>(row.clone()))?;
         solid::polyhedron(&points, faces)
             .map(Self::from_native)
             .map_err(AdapterError::from)
@@ -510,11 +513,7 @@ where
         faces: &[&[usize]],
         context: GeometryContext,
     ) -> AdapterResult<GeometryOutcome<Self>> {
-        let points = points
-            .iter()
-            .cloned()
-            .map(scalar3_to_real::<A>)
-            .collect::<AdapterResult<Vec<_>>>()?;
+        let points = map_rows(points, |row| scalar3_to_real::<A>(row.clone()))?;
         solid::polyhedron_with_context(&points, faces, context)
             .map(|outcome| outcome.map(Self::from_native))
             .map_err(AdapterError::from)
@@ -527,6 +526,8 @@ where
     /// failed conversions remain errors; no partial buffer is returned. Rounded
     /// positions and normals carry no exact-geometry or unit-length guarantee.
     ///
+    /// The shared owners adopt full vertex and index buffers. Editing either
+    /// with `Arc::make_mut` leaves cached and previously returned rows intact.
     /// Successful results share buffers through an eight-entry thread-local FIFO
     /// keyed by both source allocation identities and adapter type. Hits do not
     /// refresh order; entries retain input and output until eviction or thread exit.
@@ -554,17 +555,13 @@ where
             .inner
             .to_exact_gpu_mesh_buffers()
             .map_err(AdapterError::from)?;
-        let vertices = mesh
-            .vertices
-            .iter()
-            .map(|(position, normal)| {
-                Ok((real3_to_scalar::<A>(position)?, real3_to_scalar::<A>(normal)?))
-            })
-            .collect::<AdapterResult<Vec<_>>>()?;
+        let vertices = map_rows(&mesh.vertices, |(position, normal)| {
+            Ok((real3_to_scalar::<A>(position)?, real3_to_scalar::<A>(normal)?))
+        })?;
 
         let graphics = GraphicsMesh {
-            vertices: vertices.into(),
-            indices: Arc::from(mesh.indices.as_slice()),
+            vertices: MeshRows::share(vertices),
+            indices: MeshRows::share(mesh.indices),
         };
         GRAPHICS_MESH_CACHE.with_borrow_mut(|entries| {
             /// Maximum retained exports per thread, not a byte limit.
@@ -588,25 +585,15 @@ where
     /// textual validation error. This function does not check index bounds or
     /// closed topology and does not export normals or construction evidence.
     pub fn vertices_and_indices(&self) -> AdapterResult<IndexedMeshBuffers<A::Scalar>> {
-        let vertices = self
-            .inner
-            .positions
-            .iter()
-            .map(point3_to_scalar::<A>)
-            .collect::<AdapterResult<Vec<_>>>()?;
-        let indices = self
-            .inner
-            .triangles
-            .iter()
-            .map(|triangle| {
-                let [a, b, c] = triangle.indices();
-                Ok([
-                    u32::try_from(a).map_err(index_error)?,
-                    u32::try_from(b).map_err(index_error)?,
-                    u32::try_from(c).map_err(index_error)?,
-                ])
-            })
-            .collect::<AdapterResult<Vec<_>>>()?;
+        let vertices = map_rows(&self.inner.positions, point3_to_scalar::<A>)?;
+        let indices = map_rows(&self.inner.triangles, |triangle| {
+            let [a, b, c] = triangle.indices();
+            Ok([
+                u32::try_from(a).map_err(index_error)?,
+                u32::try_from(b).map_err(index_error)?,
+                u32::try_from(c).map_err(index_error)?,
+            ])
+        })?;
         Ok((vertices, indices))
     }
 
@@ -618,18 +605,13 @@ where
         points: &[[A::Scalar; 3]],
         matrix: &Matrix4,
     ) -> AdapterResult<Vec<[A::Scalar; 3]>> {
-        points
-            .iter()
-            .cloned()
-            .map(scalar3_to_real::<A>)
-            .map(|point| {
-                let [x, y, z] = point?;
-                let transformed = matrix
-                    .transform_point3(&Point3::new(x, y, z))
-                    .map_err(AdapterError::from)?;
-                point3_to_scalar::<A>(&transformed)
-            })
-            .collect()
+        map_rows(points, |point| {
+            let [x, y, z] = scalar3_to_real::<A>(point.clone())?;
+            let transformed = matrix
+                .transform_point3(&Point3::new(x, y, z))
+                .map_err(AdapterError::from)?;
+            point3_to_scalar::<A>(&transformed)
+        })
     }
 
     /// Import XYZ components as a native vector without normalization.

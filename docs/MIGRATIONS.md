@@ -5,6 +5,25 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Consume mesh rows and checked ABI exports (2026-12-30)
+
+`adapter::GraphicsMesh` now holds `Arc<MeshRows<_>>` for both vertices
+and indices. Borrow `&graphics.vertices[..]` and `&graphics.indices[..]`
+for upload. Construct shared rows with `hypermesh::MeshRows::share(vec)`.
+Handle `AdapterError::Construction(ValidationError::AllocationFailed { .. })`
+when importing points or exporting mesh rows.
+
+Rust clients can import the generated functions directly from `csgrs_ffi`.
+Remove local declarations that bypassed private family types. C symbols
+and descriptor layouts are unchanged. On `RESOURCE_UNAVAILABLE` (11) no
+output ownership transfers, even when a late scalar allocation failed.
+Branch on status because message storage can itself be unavailable.
+
+Borrowed binary32 and binary64 projections of computable expressions now
+use guarded significand rounding. Regenerate display data that depends
+on the low bits of these lossy views. Exact sources remain authoritative.
+Use `Real::to_f64_rounded` when a proved binary64 rounding is required.
+
 ## Inspect PCB projection and envelope failures (2026-12-30)
 
 Handle `GeometryMaterializationError::ProjectionStorage { field, source }`

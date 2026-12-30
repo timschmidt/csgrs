@@ -185,6 +185,16 @@ const SEPARATELY_CLASSIFIED_NAMES: &[&str] = &[
     "compare_second_parameter",
     "compare_second_parameter_normalized",
     "compare_second_parameter_to_compact",
+    // Checked i128 line filters can decline on intermediate overflow.
+    // GMP integer signs have no corresponding refusal. The direction
+    // regression below checks both the signs and this distinction.
+    "direction_cross_sign",
+    "direction_cross_dot_sign",
+    "direction_linear_form_sign",
+    // Exact normalization retains a shared radical and can fail on
+    // domain or refinement. A GMP rational pair cannot express that
+    // general result. Check rational output and zero rejection below.
+    "normalize2",
     "exact_rational_dominant_affine_cross_axis",
     "exact_rational_line_intersection2_point_known_dyadic",
     "exact_rational_line_intersection2_point_known_dyadic_wide",
@@ -293,6 +303,49 @@ fn every_public_numeric_api_is_benchmarked_or_explicitly_classified() {
         stale_exclusions.is_empty(),
         "stale GMP benchmark classifications: {stale_exclusions:?}"
     );
+}
+
+/// Use the 3-4-5 triangle to check exact normalization and compare all
+/// three direction queries with unbounded integer formulas. The word
+/// filters can decline even a zero determinant if its products overflow.
+#[test]
+fn direction_filters_and_normalization_have_distinct_domains() {
+    use hyperreal::{AffineDet2ExactWordFilter, Problem, RealSign};
+
+    let zero = Real::zero();
+    let (x, y) = (Real::from(3), Real::from(4));
+    let direction =
+        |x: &Real, y: &Real| AffineDet2ExactWordFilter::from_reals([&zero, &zero], [x, y]).unwrap();
+    let a = direction(&x, &y);
+    let b = direction(&zero, &Real::from(5));
+    let (bx, by) = (Integer::from(0), Integer::from(5));
+    let cross: Integer = by.clone() * 3 - bx.clone() * 4;
+    let dot: Integer = bx * 3 + by * 4;
+    let sign = |value: Integer| match value.cmp(&Integer::from(0)) {
+        std::cmp::Ordering::Less => RealSign::Negative,
+        std::cmp::Ordering::Equal => RealSign::Zero,
+        std::cmp::Ordering::Greater => RealSign::Positive,
+    };
+    assert_eq!(a.direction_cross_sign(&b), Some(sign(cross.clone())));
+    for (p, q) in [(4, -3), (-4, 3), (1, 2), (-1, -2)] {
+        let weights = [&Real::from(p), &Real::from(q)];
+        assert_eq!(
+            a.direction_cross_dot_sign(&b, weights),
+            Some(sign(cross.clone() * p + dot.clone() * q))
+        );
+        assert_eq!(
+            a.direction_linear_form_sign(weights),
+            Some(sign(Integer::from(3) * p + Integer::from(4) * q))
+        );
+    }
+    let large = Real::integer((1_i128 << 80).into());
+    let diagonal = direction(&large, &large);
+    assert_eq!(diagonal.direction_cross_sign(&diagonal), None);
+    assert_eq!(a.direction_linear_form_sign([&Real::pi(), &zero]), None);
+    let (u, v) = Real::normalize2(&x, &y).unwrap();
+    assert_eq!(u, Real::new(Rational::fraction(3, 5).unwrap()));
+    assert_eq!(v, Real::new(Rational::fraction(4, 5).unwrap()));
+    assert_eq!(Real::normalize2(&zero, &zero), Err(Problem::DivideByZero));
 }
 
 /// Check the signed primitive row against explicit integer coordinates

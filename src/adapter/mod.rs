@@ -94,6 +94,19 @@ fn convert_bounds<A: ScalarAdapter>(
     })
 }
 
+/// Reserve the full adapter table before converting rows in source order.
+/// A failed reservation or conversion drops any rows owned by this call.
+fn map_rows<T, U>(
+    rows: &[T],
+    mut convert: impl FnMut(&T) -> AdapterResult<U>,
+) -> AdapterResult<Vec<U>> {
+    let mut output = crate::solid::reserved(rows.len())?;
+    for row in rows {
+        output.push(convert(row)?);
+    }
+    Ok(output)
+}
+
 /// Boundary regressions for primitive and exact scalar adapter strategies.
 #[cfg(test)]
 mod tests {
@@ -165,11 +178,11 @@ mod tests {
             .graphics_mesh()
             .unwrap();
         assert_eq!(actual.vertices.len(), 36);
-        assert_eq!(actual.indices.as_ref(), (0..36).collect::<Vec<_>>());
+        assert_eq!(&actual.indices[..], (0..36).collect::<Vec<_>>());
 
         let integer = ScalarMesh::<I128>::cube(2).unwrap().graphics_mesh().unwrap();
         assert_eq!(integer.vertices.len(), 36);
-        assert_eq!(integer.indices.as_ref(), (0..36).collect::<Vec<_>>());
+        assert_eq!(&integer.indices[..], (0..36).collect::<Vec<_>>());
     }
 
     /// Checks that an oversized exact cube fails binary32 graphics export.

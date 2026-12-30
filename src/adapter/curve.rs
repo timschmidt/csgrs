@@ -5,12 +5,12 @@
 //! receipts. [`ScalarCurve::region_profiles`] is a finite display/interchange
 //! projection even when the chosen adapter is [`RawReal`].
 
-use super::Aabb3;
 use super::mesh::ScalarMesh;
 use super::scalar::{
     AdapterError, AdapterResult, F32, F64, I128, RawReal, ScalarAdapter, real2_to_scalar,
     scalar2_to_real, scalar3_to_real,
 };
+use super::{Aabb3, map_rows};
 use crate::curve;
 use crate::{GeometryContext, GeometryOutcome};
 use hypercurve::CurveRegion2;
@@ -305,19 +305,6 @@ where
                 })
             })
     }
-}
-
-/// Reserve the full adapter table before converting rows in source order.
-/// A failed reservation or conversion drops any rows owned by this call.
-fn map_rows<T, U>(
-    rows: &[T],
-    mut convert: impl FnMut(&T) -> AdapterResult<U>,
-) -> AdapterResult<Vec<U>> {
-    let mut output = crate::solid::reserved(rows.len())?;
-    for row in rows {
-        output.push(convert(row)?);
-    }
-    Ok(output)
 }
 
 /// One projected material ring with its projected hole rings.

@@ -3,28 +3,11 @@
 #[path = "../../hypermesh/src/test_allocation.rs"]
 mod test_allocation;
 use csgrs_ffi::{
-    CsgrsRegionProfilesF64, CsgrsStatus, CsgrsVec2F64, csgrs_curve_region_free,
-    csgrs_region_profiles_f64_free,
+    CsgrsCurveRegion, CsgrsRegionProfilesF64, CsgrsStatus, CsgrsVec2F64,
+    csgrs_curve_region_f64_polygon, csgrs_curve_region_f64_region_profiles,
+    csgrs_curve_region_f64_square, csgrs_curve_region_free, csgrs_region_profiles_f64_free,
 };
-use std::{alloc::Layout, ffi::c_void, ptr};
-
-unsafe extern "C" {
-    /// Construct a zero-width square for the empty projection control.
-    fn csgrs_curve_region_f64_square(width: f64, out: *mut *mut c_void) -> CsgrsStatus;
-    /// Project a live borrowed region to three caller-owned arrays on success.
-    fn csgrs_curve_region_f64_region_profiles(
-        source: *const c_void,
-        out: *mut CsgrsRegionProfilesF64,
-    ) -> CsgrsStatus;
-
-    /// Import a borrowed array and transfer an opaque handle only on success.
-    /// Use the public C signature because the Rust export names a private family.
-    fn csgrs_curve_region_f64_polygon(
-        points: *const CsgrsVec2F64,
-        len: usize,
-        out: *mut *mut c_void,
-    ) -> CsgrsStatus;
-}
+use std::{alloc::Layout, ptr};
 
 /// Either input table can be refused. Neither failure may write the output
 /// slot, and retry with the original four vertices must publish a region.
@@ -37,7 +20,7 @@ fn polygon_import_recovers_after_either_reservation() {
     ] {
         let sentinel = ptr::dangling_mut();
         let mut out = sentinel;
-        let build = |slot: &mut *mut c_void| unsafe {
+        let build = |slot: &mut *mut CsgrsCurveRegion| unsafe {
             csgrs_curve_region_f64_polygon(points.as_ptr(), points.len(), slot)
         };
         let status = test_allocation::refuse(Some(layout), 0, || build(&mut out));
@@ -46,7 +29,7 @@ fn polygon_import_recovers_after_either_reservation() {
         assert_eq!(build(&mut out), CsgrsStatus::Ok);
         assert!(!out.is_null());
         assert_ne!(out, sentinel);
-        unsafe { csgrs_curve_region_free(out.cast()) };
+        unsafe { csgrs_curve_region_free(out) };
     }
 }
 
@@ -94,5 +77,5 @@ fn profile_destinations_and_sentinels_are_atomic() {
             csgrs_region_profiles_f64_free(out);
         }
     }
-    unsafe { csgrs_curve_region_free(empty.cast()) };
+    unsafe { csgrs_curve_region_free(empty) };
 }

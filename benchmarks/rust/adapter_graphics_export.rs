@@ -12,7 +12,7 @@ use csgrs::{
     adapter::{F32, F64, GraphicsMesh, RawTriangleMesh, ScalarMesh},
     solid,
 };
-use hypermesh::TriangleMesh;
+use hypermesh::{MeshRows, TriangleMesh};
 
 /// Number of timed exports emitted for each path after warmup.
 const SAMPLES: usize = 10;
@@ -27,18 +27,19 @@ fn separate_then_merge_f32(mesh: &TriangleMesh) -> GraphicsMesh<f32> {
         .graphics_mesh()
         .unwrap();
     GraphicsMesh {
-        vertices: buffers
-            .vertices
-            .iter()
-            .cloned()
-            .map(|(position, normal)| {
-                (
-                    position.map(|value| value.to_f32_lossy().unwrap()),
-                    normal.map(|value| value.to_f32_lossy().unwrap()),
-                )
-            })
-            .collect::<Vec<_>>()
-            .into(),
+        vertices: MeshRows::share(
+            buffers
+                .vertices
+                .iter()
+                .cloned()
+                .map(|(position, normal)| {
+                    (
+                        position.map(|value| value.to_f32_lossy().unwrap()),
+                        normal.map(|value| value.to_f32_lossy().unwrap()),
+                    )
+                })
+                .collect::<Vec<_>>(),
+        ),
         indices: buffers.indices,
     }
 }
@@ -51,18 +52,19 @@ fn separate_then_merge_f64(mesh: &TriangleMesh) -> GraphicsMesh<f64> {
         .graphics_mesh()
         .unwrap();
     GraphicsMesh {
-        vertices: buffers
-            .vertices
-            .iter()
-            .cloned()
-            .map(|(position, normal)| {
-                (
-                    position.map(|value| value.to_f64_lossy().unwrap()),
-                    normal.map(|value| value.to_f64_lossy().unwrap()),
-                )
-            })
-            .collect::<Vec<_>>()
-            .into(),
+        vertices: MeshRows::share(
+            buffers
+                .vertices
+                .iter()
+                .cloned()
+                .map(|(position, normal)| {
+                    (
+                        position.map(|value| value.to_f64_lossy().unwrap()),
+                        normal.map(|value| value.to_f64_lossy().unwrap()),
+                    )
+                })
+                .collect::<Vec<_>>(),
+        ),
         indices: buffers.indices,
     }
 }

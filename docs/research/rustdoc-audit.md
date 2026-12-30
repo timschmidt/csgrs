@@ -66411,12 +66411,19 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [PCB profile storage](rustdoc-audit.part-6.md#pcb-profile-storage-30-december-2026)
 
+## ABI ownership and guarded display rounding (30 December 2026)
+
+[ABI ownership and guarded display rounding](rustdoc-audit.part-6.md#abi-ownership-and-guarded-display-rounding-30-december-2026)
+
 ## Next work
 
 Apply the [pre-release caller migration](#exact-control-net-inputs-29-december-2026)
 throughout the stack. Check remaining modeling operations
 that accept display-only arguments or lose certainty through
-paired entry points and remaining ABI handle allocations.
+paired entry points. Follow [ABI ownership](#abi-ownership-and-guarded-display-rounding-30-december-2026)
+into cache storage, diagnostic formatters and scalar dependencies.
+Check primitive view stability at symbolic shortcuts and unresolved
+rounding boundaries.
 Follow [PCB profile storage](#pcb-profile-storage-30-december-2026)
 into receipt and omission tables, partial coverage and
 allocation while reporting failures. Follow [shared mesh rows](#shared-mesh-rows-30-december-2026)

@@ -30,7 +30,11 @@
  * - Copy borrowed diagnostic text before the next ABI call on that thread or
  *   thread exit. Status-returning calls replace it; free functions do not.
  *
- * Status calls catch unwinding panics in the action, not aborts, invalid memory
+ * A refused ABI handle or table reservation returns RESOURCE_UNAVAILABLE.
+ * Real exports release any completed components before returning that error.
+ * Diagnostic buffer refusal preserves the status with static fallback text.
+ * Kernel, scalar and cache allocations can still abort. Status calls catch
+ * unwinding panics in the action and cannot recover from aborts, invalid memory
  * access or failure during diagnostic formatting. Free functions have no unwind
  * catcher. These wrappers add no total-work, memory or cancellation budget.
  */
