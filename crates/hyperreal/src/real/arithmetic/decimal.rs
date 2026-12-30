@@ -59,8 +59,9 @@ impl Real {
     /// Uses the precision schedule, resource guards and abort handling of
     /// [`Self::try_scientific`]. Returns [`Problem::UnknownZero`] if the finite
     /// enclosure search cannot separate the value from zero, and
-    /// [`Problem::Exhausted`] if rounding or notation remains ambiguous, work
-    /// is aborted, or a conversion resource limit is exceeded. A positive
+    /// [`Problem::Exhausted`] if rounding or notation remains ambiguous
+    /// or a conversion resource limit is exceeded. An observed stop on
+    /// non-rational storage gives [`Problem::Cancelled`]. A positive
     /// `min_precision` returns [`Problem::OutOfRange`]. The requested refinement
     /// floor does not bound all work within an underlying approximation.
     ///
@@ -87,7 +88,7 @@ impl Real {
     /// The formatter's precision selects the decimal places as in
     /// [`Self::try_decimal`]. Without an explicit precision, it uses 32 places
     /// and removes trailing fractional zeros. Numeric conversion failures are
-    /// printed as nonnumeric markers such as `[UnknownZero]` or `[Exhausted]`.
+    /// printed as markers such as `[UnknownZero]`, `[Cancelled]` or `[Exhausted]`.
     /// The view never substitutes numeric zero for a failed conversion.
     ///
     /// Use [`Self::try_decimal`] when the caller must handle a typed failure.

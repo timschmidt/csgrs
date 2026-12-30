@@ -319,7 +319,7 @@ mod tests {
             scalar(&x, "bend.control0.x"),
             Err(Error::Projection {
                 field: "bend.control0.x".into(),
-                source: hyperreal::Problem::Exhausted,
+                source: hyperreal::Problem::Cancelled,
             })
         );
         stop.store(false, Ordering::Relaxed);

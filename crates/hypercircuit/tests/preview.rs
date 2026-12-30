@@ -383,7 +383,7 @@ fn preview_retries_after_cancellation_and_keeps_the_drawn_bits() {
         render().unwrap_err(),
         PcbSvgError::Projection {
             field: field.into(),
-            source: hyperreal::Problem::Exhausted
+            source: hyperreal::Problem::Cancelled
         }
     );
     stop.store(false, Ordering::Relaxed);

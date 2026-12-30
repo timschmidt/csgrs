@@ -66419,6 +66419,10 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Graphics cancellation and cache ownership](rustdoc-audit.part-6.md#graphics-cancellation-and-cache-ownership-30-december-2026)
 
+## Scalar projection and rounding stops (30 December 2026)
+
+[Scalar projection and rounding stops](rustdoc-audit.part-6.md#scalar-projection-and-rounding-stops-30-december-2026)
+
 ## Next work
 
 Apply the [pre-release caller migration](#exact-control-net-inputs-29-december-2026)
@@ -66426,6 +66430,9 @@ throughout the stack. Check remaining modeling operations
 that accept display-only arguments or lose certainty through
 paired entry points. Follow [graphics cancellation](#graphics-cancellation-and-cache-ownership-30-december-2026)
 into remaining direct lossy projections and signal propagation.
+Follow [scalar projection](#scalar-projection-and-rounding-stops-30-december-2026)
+through owned primitive views, native formatting markers and
+unchecked temporary strings in scientific digit generation.
 Follow [ABI ownership](#abi-ownership-and-guarded-display-rounding-30-december-2026)
 into nested diagnostic formatters and scalar storage.
 Check primitive view stability at symbolic shortcuts and unresolved

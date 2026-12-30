@@ -547,7 +547,7 @@ fn tscircuit_cancelled_projection_is_retryable() {
         export().unwrap_err(),
         TscircuitRoutingError::Scalar {
             field: "connections.A.A0.1.x".into(),
-            source: hyperreal::Problem::Exhausted,
+            source: hyperreal::Problem::Cancelled,
         }
     );
     stop.store(false, Ordering::Relaxed);

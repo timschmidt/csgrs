@@ -562,7 +562,7 @@ impl Real {
     /// Keep a stop request asserted through return so even a translated or
     /// cached decision cannot hide it. Rational storage needs no refinement.
     #[inline]
-    fn with_rounding_signal<T>(
+    pub(in crate::real) fn with_rounding_signal<T>(
         &self,
         decide: impl FnOnce() -> Result<T, Problem>,
     ) -> Result<T, Problem> {

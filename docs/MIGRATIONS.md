@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Handle interrupted scalar rounding (2026-12-30)
+
+Match `Problem::Cancelled` when `Real::try_scientific`, `try_decimal`,
+`try_fixed_decimal` or `to_f64_rounded` observes a stop. Keep the flag
+asserted until return and clear it before retry. Increasing the precision
+floor's magnitude cannot clear a stop. Request validation takes precedence,
+and stored rationals still round directly. `diagnostic_decimal` prints
+`[Cancelled]` for this case. Native formatting traits and `fixed_decimal`
+have their own marker rules.
+
+Borrowed `to_f32_lossy` and `to_f64_lossy` decline stopped symbolic
+inputs even on a cache hit. Handle `None` without substituting a number.
+For a typed binary64 decision, use `to_f64_rounded`. Recompute display
+buffers that used tiny intermediate factors. For example, the finite
+product `2^1023 * exp(-746)` previously displayed as zero.
+
 ## Handle interrupted graphics and shared rows (2026-12-30)
 
 `GraphicsMesh` stores both fixed tables in `triomphe::Arc<MeshRows<_>>`.

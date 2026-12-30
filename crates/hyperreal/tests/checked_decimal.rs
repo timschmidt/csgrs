@@ -113,7 +113,7 @@ fn unresolved_zero_rounding_and_notation_remain_typed() {
 }
 
 #[test]
-/// Require an asserted final-value abort flag to produce Exhausted and its diagnostic marker.
+/// Require an asserted final-value abort flag to produce Cancelled and its diagnostic marker.
 /// Exercise pi with and without a preceding interval query; do not claim mid-evaluation cancellation.
 fn final_value_abort_does_not_become_a_number() {
     for prepared in [false, true] {
@@ -122,10 +122,10 @@ fn final_value_abort_does_not_become_a_number() {
             let _ = value.certified_rational_interval(-256);
         }
         value.abort(Arc::new(AtomicBool::new(true)));
-        assert_eq!(value.try_decimal(6, -256), Err(Problem::Exhausted));
+        assert_eq!(value.try_decimal(6, -256), Err(Problem::Cancelled));
         assert_eq!(
             format!("{:.6}", value.diagnostic_decimal(-256)),
-            "[Exhausted]"
+            "[Cancelled]"
         );
     }
 }
@@ -233,7 +233,7 @@ fn fixed_decimal_retains_search_and_request_errors() {
     );
     let mut stopped = pi;
     stopped.abort(Arc::new(AtomicBool::new(true)));
-    assert_eq!(stopped.try_fixed_decimal(6, -256), Err(Problem::Exhausted));
+    assert_eq!(stopped.try_fixed_decimal(6, -256), Err(Problem::Cancelled));
 }
 
 /// Pin both sides of word scaling, multiplication and carry limits. A

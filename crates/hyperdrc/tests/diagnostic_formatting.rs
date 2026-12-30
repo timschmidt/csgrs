@@ -50,7 +50,7 @@ fn tracing_preserves_readiness_results_and_exposes_unavailable_values() {
     aborted.abort(Arc::new(AtomicBool::new(true)));
     for (value, expected) in [
         (unresolved_zero(), "[UnknownZero]"),
-        (aborted, "[Exhausted]"),
+        (aborted, "[Cancelled]"),
         ("1e-40".parse().unwrap(), "1.000000"),
     ] {
         for prepared in [false, true] {

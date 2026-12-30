@@ -247,7 +247,7 @@ not be replaced with an epsilon comparison.
 | Expression nodes | `negate`, `inverse`, `square`, `multiply`, `add`, `sqrt`, `exp`, `expm1`, `ln`, trig and inverse/hyperbolic methods |
 | Approximation | `approx`, `approx_signal` |
 | Decisions | `structural_facts`, `zero_status`, `sign_until`, `try_compare_to_until`, `try_compare_to` |
-| Cancellation | `abort` |
+| Cancellation | `abort`, `abort_signal`, `is_aborted` |
 
 `Computable::approx(p)` returns a scaled integer approximation at binary
 precision `p`; it does not promise a fixed decimal digit count.
@@ -284,7 +284,11 @@ assert_eq!(
 ```
 
 An enclosure search that cannot separate zero returns `Problem::UnknownZero`.
-Unresolved rounding, aborts and resource limits return `Problem::Exhausted`.
+Unresolved rounding and resource limits return `Problem::Exhausted`.
+For checked scientific, adaptive, fixed and binary64 rounding, an observed
+stop returns `Problem::Cancelled` after request validation. Stored
+rationals use direct rounding even with the flag set. Keep a stop
+asserted until return and clear it before retry.
 The precision floor limits requests made by this method, not every operation
 inside an underlying expression. See its rustdoc for exact resource guards.
 The returned decimal is a presentation value, not an exact serialization.
@@ -304,7 +308,7 @@ alternate formatter's leading-bit estimate.
 
 For human diagnostics, `Real::diagnostic_decimal(min_precision)` returns a
 borrowed display view. It respects the requested decimal precision and prints
-explicit nonnumeric failure markers such as `[UnknownZero]` or `[Exhausted]`.
+markers such as `[UnknownZero]`, `[Cancelled]` or `[Exhausted]`.
 Use `try_decimal` to handle the typed error in code; diagnostic text must never
 be used as numeric input to exact geometry or machine output.
 
@@ -383,7 +387,9 @@ obligations](verification/README.md).
   approximation can be produced. Stored rationals round to nearest with
   ties to even, including when a stop flag is set. Both `−2⁻¹⁰⁷⁵` and
   `−2⁻¹⁰⁷⁶` round to `−0.0` in binary64. For symbolic inputs, an unresolved
-  sign can give positive zero. Use the exact source for sign decisions.
+  sign can give positive zero. An observed stop on non-rational storage
+  yields `None` even with a warm primitive cache. A short pulse between
+  polls may go unnoticed. Use the exact source for sign decisions.
 - Structural equality is not algebraic equality. Use exact extraction or a
   certification API when a branch depends on the answer.
 - Some real-number questions cannot be decided within a bounded refinement

@@ -14,6 +14,24 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Scalar projection and rounding stops (30 December 2026)
+
+Keep [the range checks and cancellation handling](rustdoc-audit.md#scalar-projection-and-rounding-stops-30-december-2026).
+In twelve alternating release pairs on one CPU, constructing and
+displaying `2^1023 * exp(-746)` took a median 24.62 µs with 77 allocator
+calls and 5,216 bytes requested per operation. The old 13.48 µs path
+requested 4,752 bytes in 62 calls and returned zero. Only the new path
+agreed with the MPFR bounds. Revisit the cost of folding extreme scales
+at phase close. Any faster path must preserve both signs and the full
+range of the final product.
+
+Cached binary64 sine reads measured 6.15 and 5.84 ns before and after,
+binary32 reads 15.25 and 15.96 ns. Both remained allocation-free. The
+checked pi projection kept its 12 calls and 896 requested bytes. The
+development probe grew by 1,776 bytes and the release Hyperreal rlib by
+46 bytes. Neither measures a linked distribution. These observations
+include allocator instrumentation and concurrent build load.
+
 ### Graphics cancellation and cache ownership (30 December 2026)
 
 Keep [checked graphics owners and signal handling](rustdoc-audit.md#graphics-cancellation-and-cache-ownership-30-december-2026).

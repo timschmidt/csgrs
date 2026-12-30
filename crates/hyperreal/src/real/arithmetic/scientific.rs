@@ -33,10 +33,10 @@ impl Real {
     /// This is a lossy presentation boundary: the returned decimal is a rounded
     /// value, not an exact serialization or an input to an exact predicate.
     ///
-    /// Exact rationals are rounded directly. Other values are enclosed at
-    /// computable precisions `0, -16, -40, ...`, ending at `min_precision`.
-    /// Output is returned only when both exact enclosure endpoints round to
-    /// the same scientific string. A rational scale on this value also scales
+    /// Stored rationals and structural zero round directly. Other values
+    /// use enclosures at computable precisions `0, -16, -40, ...`, ending
+    /// at `min_precision`. Both exact endpoints must round to the same
+    /// scientific string. A rational scale on this value also scales
     /// those enclosures; `min_precision` is the underlying computable precision,
     /// not a guaranteed absolute error bound on the scaled value.
     ///
@@ -45,9 +45,13 @@ impl Real {
     /// * [`Problem::UnknownZero`]: the finite enclosure search cannot separate
     ///   this value from zero. An inconclusive search never formats as zero.
     /// * [`Problem::Exhausted`]: a requested enclosure proves nonzero but rounding
-    ///   remains ambiguous, evaluation is aborted, or a formatting resource limit is
-    ///   exceeded. An exact rational halfway case is decided directly; an
-    ///   unresolved expression at the same boundary can remain ambiguous.
+    ///   remains ambiguous or a formatting resource limit is exceeded.
+    ///   Stored rational ties are decided directly. An unresolved
+    ///   expression at the same boundary can remain ambiguous.
+    /// * [`Problem::Cancelled`] means the non-rational input's attached
+    ///   stop was observed after request validation or before returning.
+    ///   Keep a stop asserted through return. A pulse between polls can
+    ///   escape observation. Clear the flag before retry.
     /// * [`Problem::OutOfRange`]: `min_precision` is positive.
     ///
     /// At most 1,000,000 decimal places and 1,000,000 refinement bits are
@@ -89,8 +93,9 @@ impl Real {
     /// The callback must be sound on each Rational, with equal endpoint results
     /// implying identical output throughout the enclosed interval. Each
     /// caller uses nearest-even rounding and distinguishes notation regions
-    /// or overflow. Callback errors propagate immediately. A final check
-    /// rejects cancellation before returning an enclosure-based result.
+    /// or overflow. For non-rational storage the final signal check
+    /// covers structural zero, both endpoint callbacks and all failures.
+    /// An observed stop takes precedence over a callback or search error.
     ///
     /// Only enclosures requested in this search set `nonzero_proved`.
     /// At the floor, return UnknownZero if none excluded zero, even with
@@ -112,47 +117,42 @@ impl Real {
         if let Some(value) = self.exact_rational_ref() {
             return round(value);
         }
-        if self.is_aborted() {
-            return Err(Problem::Exhausted);
-        }
-        let zero = self.structural_facts().zero;
-        if zero == ZeroKnowledge::Zero {
-            return round(&Rational::zero());
-        }
-        // Use the enclosures requested by this call to distinguish the two
-        // refinement failures. A finer cached sign alone must not change an
-        // otherwise identical coarse search from UnknownZero to Exhausted.
-        let mut nonzero_proved = false;
-        let mut precision = 0_i32;
-        loop {
-            let [lower, upper] = self
-                .certified_rational_interval(precision)
-                .ok_or(Problem::Exhausted)?;
-            if lower.sign() == Sign::Plus || upper.sign() == Sign::Minus {
-                nonzero_proved = true;
-                let lower_output = round(&lower)?;
-                let upper_output = round(&upper)?;
-                // Each decimal notation has distinct spellings. Binary64
-                // overflow is also contiguous on this single side of zero.
-                if lower_output == upper_output {
-                    return if self.is_aborted() {
-                        Err(Problem::Exhausted)
-                    } else {
-                        Ok(lower_output)
-                    };
+        self.with_rounding_signal(|| {
+            let zero = self.structural_facts().zero;
+            if zero == ZeroKnowledge::Zero {
+                return round(&Rational::zero());
+            }
+            // Use the enclosures requested by this call to distinguish the two
+            // refinement failures. A finer cached sign alone must not change an
+            // otherwise identical coarse search from UnknownZero to Exhausted.
+            let mut nonzero_proved = false;
+            let mut precision = 0_i32;
+            loop {
+                let [lower, upper] = self
+                    .certified_rational_interval(precision)
+                    .ok_or(Problem::Exhausted)?;
+                if lower.sign() == Sign::Plus || upper.sign() == Sign::Minus {
+                    nonzero_proved = true;
+                    let lower_output = round(&lower)?;
+                    let upper_output = round(&upper)?;
+                    // Each decimal notation has distinct spellings. Binary64
+                    // overflow is also contiguous on this single side of zero.
+                    if lower_output == upper_output {
+                        return Ok(lower_output);
+                    }
                 }
+                if precision == min_precision {
+                    return Err(if nonzero_proved {
+                        Problem::Exhausted
+                    } else {
+                        Problem::UnknownZero
+                    });
+                }
+                // Validated bounds keep this arithmetic well inside i32. Clamp the
+                // last step so no request goes beyond the caller's chosen floor.
+                precision = ((precision * 3) / 2 - 16).max(min_precision);
             }
-            if precision == min_precision {
-                return Err(if nonzero_proved {
-                    Problem::Exhausted
-                } else {
-                    Problem::UnknownZero
-                });
-            }
-            // Validated bounds keep this arithmetic well inside i32. Clamp the
-            // last step so no request goes beyond the caller's chosen floor.
-            precision = ((precision * 3) / 2 - 16).max(min_precision);
-        }
+        })
     }
 }
 
@@ -235,4 +235,28 @@ pub(super) fn round_rational(
     });
     text.push_str(&exponent.to_string());
     Ok(text)
+}
+
+/// Trigger a stop inside endpoint conversion. The late poll must cover
+/// both agreement and callback failure. Invalid requests still fail first.
+#[test]
+fn rounding_observes_stops_during_endpoint_conversion() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut value = Real::pi();
+    value.abort(stop.clone());
+    for output in [Ok(()), Err(Problem::Exhausted)] {
+        let result = value.certify_rounding(0, -128, |_| {
+            stop.store(true, Relaxed);
+            output
+        });
+        assert_eq!(result, Err(Problem::Cancelled));
+        assert_eq!(value.to_f64_rounded(1), Err(Problem::OutOfRange));
+        assert_eq!(value.to_f64_rounded(i32::MIN), Err(Problem::Exhausted));
+        stop.store(false, Relaxed);
+        assert_eq!(value.to_f64_rounded(-128), Ok(std::f64::consts::PI));
+    }
 }

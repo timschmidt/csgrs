@@ -7146,3 +7146,81 @@ finding or upstream rerun.
 Local evidence branch `rustdoc-graphics-cache-20261230` at
 `25711daae0201ca0fbd83c543ad154adfa7eceb8` retains `docs/evidence/2026-12-30-graphics-cache`
 (223 files, 1,068,582 bytes, digest `f6d0d3cc4400409db456e93c112dc01a6544c1b5be3e321e5ed5e30aeea1b9a0`).
+
+## Scalar projection and rounding stops (30 December 2026)
+
+**Parent witnesses.** On `284e8f03e`, borrowed binary64 display of
+`2^1023 * exp(-746)` and `2^-1075 * exp(709)` gave zero, while the
+respective checked results were 9.332587370492159e-17 and
+2.0302163951398385e-16. The same loss affected signed rational
+powers of two and ten and a scaled exponential divided by pi.
+A stop on sin(9) could yield a successful zero or a prior approximation
+depending on warm state. Checked rounding reported exhaustion for an
+asserted flag even when the precision schedule sufficed on retry.
+
+**Review.** Traced primitive storage and publication, shared enclosure
+search, the decimal renderers, failure markers and caller expectations
+(P4–P6, P9–P10, P30, P35–P36). The paths below include the tests.
+Review in larger files covers the affected items and their consumers.
+
+- `crates/hypercircuit/src/materialize/projection.rs`
+- `crates/hypercircuit/tests/autoroute.rs`
+- `crates/hypercircuit/tests/preview.rs`
+- `crates/hyperdrc/tests/diagnostic_formatting.rs`
+- `crates/hyperreal/src/real/arithmetic/decimal.rs`
+- `crates/hyperreal/src/real/arithmetic/representation.rs`
+- `crates/hyperreal/src/real/arithmetic/scientific.rs`
+- `crates/hyperreal/src/real/convert.rs`
+- `crates/hyperreal/tests/checked_decimal.rs`
+- `crates/hyperreal/tests/checked_scientific.rs`
+
+**Projection.** If a scale, radicand or exponential leaves the normal
+range during a shortcut, Hyperreal can evaluate the complete folded
+expression before narrowing. Tests bracket scaled exponentials, powers
+and pi factors with directed MPFR operations. Elementary inequalities
+fix the expected subnormal bits of signed pi, e and sqrt(2) multiples.
+Separate probes retained genuine underflow down to exponent −1,000,000,000.
+The [measurements](feature-tradeoffs.md#scalar-projection-and-rounding-stops-30-december-2026)
+include extra work and allocation for the rescued normal result.
+Host arithmetic and the terminal guard-bit rule still offer no general
+nearest-rounding proof. An unresolved sign can still yield positive zero.
+
+**Cancellation.** The [migration](../MIGRATIONS.md#handle-interrupted-scalar-rounding-2026-12-30)
+distinguishes a refused optional projection, a cancelled checked result
+and a genuine search limit. Borrowed views poll before cache use and
+after uncached work. Checked rounding validates requests first, uses
+stored rationals directly and guards the remaining search with the
+integer rounder's signal checks. A controlled stop inside the endpoint
+callback covers both success and failure. Keep the flag set through
+return. A pulse or a signal lost before attachment can escape observation.
+Owned primitive conversions and ordinary formatting retain their separate
+limitations. No total-work or allocation bound follows from the floor.
+
+**Evidence.** Passed 1,322 Hyperreal tests including four high-memory
+tests run individually, plus 324 executions across four cache builds.
+The broader downstream selections passed 375 Hypercircuit and 582 root,
+mesh and ABI tests, with changed callers rechecked. All 61 selected
+doctests passed. The first debug DRC run entered release timing cases.
+Stopped that harness after the worker exceeded its release limit. The
+split run passed 2,459 debug unit tests, 64 integrations and all three
+original performance tests in the workflow's release profile.
+
+Workspace all-target all-feature checking and targeted Clippy passed,
+with two existing Cargo warnings for documentation dependencies.
+Eleven library configurations yielded 16,755 pages with no broken local
+links. The inventories checked 27,040 fields including development views
+and 25,560 derived methods across repeated configurations. All 1,565 registrations in the seven affected harnesses
+matched documented expansions. The source inventory resolved 103,205
+literal docs among 105,045 declarations, 1,837 inner module docs and
+three README inclusions. All 1,290 block locals, 115 integration digests,
+14 interval tests and formatting passed.
+
+The owner waived the full workflow matrix. These counts
+do not establish repository-wide semantic review. The
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches 40 archived failures and four controls. No new CORE
+finding or upstream rerun.
+
+Local evidence branch `rustdoc-scalar-stops-20261230` at
+`3ebecb33da8eb8707c85301f731319649c5b3854` retains `docs/evidence/2026-12-30-scalar-stops`
+(139 files, 822,737 bytes, digest `f898eb8ce870f90751b74ac282914ff09236590d722f9728ce08cd96452fce9b`).

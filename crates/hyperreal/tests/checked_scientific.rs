@@ -261,8 +261,8 @@ fn ambiguous_rounding_is_distinct_from_unresolved_zero() {
 
 #[test]
 /// Toggle one attached flag through abort, clear/succeed, abort and clear/succeed again.
-/// Require aborted enclosures to be absent and formatting to exhaust even after warming;
-/// this exercises sequential retry, not concurrent mid-call cancellation latency.
+/// Require absent enclosures and explicit cancellation even after warming.
+/// Exercise sequential retry without imposing a cancellation latency bound.
 fn final_value_abort_is_honored_after_warming_and_clearing() {
     let flag = Arc::new(AtomicBool::new(true));
     let mut value = unresolved_zero() + scalar("1e-40");
@@ -270,7 +270,7 @@ fn final_value_abort_is_honored_after_warming_and_clearing() {
     assert!(value.certified_rational_interval(-256).is_none());
     assert_eq!(
         value.try_scientific(6, -256, ScientificCase::Lower),
-        Err(Problem::Exhausted)
+        Err(Problem::Cancelled)
     );
     assert!(value.certified_rational_interval(-256).is_none());
     flag.store(false, Ordering::Relaxed);
@@ -282,7 +282,7 @@ fn final_value_abort_is_honored_after_warming_and_clearing() {
     assert!(value.certified_rational_interval(-256).is_none());
     assert_eq!(
         value.try_scientific(6, -256, ScientificCase::Lower),
-        Err(Problem::Exhausted)
+        Err(Problem::Cancelled)
     );
     flag.store(false, Ordering::Relaxed);
     assert_eq!(
@@ -368,7 +368,7 @@ fn native_scientific_stop_survives_folding_and_retry() {
     assert_eq!(format!("{:.3e}", value.clone()), "[Exhausted]");
     assert_eq!(
         value.try_scientific(3, -128, ScientificCase::Lower),
-        Err(Problem::Exhausted)
+        Err(Problem::Cancelled)
     );
     stop.store(false, Ordering::Relaxed);
     assert_eq!(format!("{value:.3E}"), "-1.571E0");
@@ -426,7 +426,53 @@ fn checked_binary64_refinement() {
     assert_eq!(value.to_f64_rounded(-80), Err(Problem::Exhausted));
     assert_eq!(value.to_f64_rounded(-256), Ok(1.0_f64.next_up()));
     flag.store(true, Ordering::Relaxed);
-    assert_eq!(value.to_f64_rounded(-256), Err(Problem::Exhausted));
+    assert_eq!(value.to_f64_rounded(-256), Err(Problem::Cancelled));
     flag.store(false, Ordering::Relaxed);
     assert_eq!(value.to_f64_rounded(-256), Ok(1.0_f64.next_up()));
+}
+
+/// Powers and an exponential divided by pi can round to zero before
+/// rescaling. Bound each positive factor with directed MPFR operations.
+/// Division takes the opposite bound on pi. The binary shift is exact.
+#[test]
+fn scaled_power_and_pi_products_keep_both_display_widths() {
+    mpfr::cleanup_on_thread_exit();
+    let bounds = |round, opposite| {
+        let mut binary = Float::with_val_round(256, Mpq::from((-3226, 3)), round).0;
+        binary.exp2_round(round);
+        let mut decimal = Float::with_val_round(256, Mpq::from((-973, 3)), round).0;
+        decimal.exp10_round(round);
+        let mut exp = Float::with_val(256, -746);
+        exp.exp_round(round);
+        let pi = Float::with_val_round(256, rug::float::Constant::Pi, round).0;
+        let divisor = Float::with_val_round(256, rug::float::Constant::Pi, opposite).0;
+        [
+            binary,
+            decimal,
+            Float::with_val_round(256, &exp * &pi, round).0,
+            Float::with_val_round(256, &exp / &divisor, round).0,
+        ]
+        .map(|mut x| {
+            x <<= 1023;
+            (x.to_f32(), x.to_f64())
+        })
+    };
+    let expected = bounds(Round::Down, Round::Up);
+    assert_eq!(expected, bounds(Round::Up, Round::Down));
+    let exp = Real::from(-746).exp().unwrap();
+    let factors = [
+        scalar("-3226/3").exp2().unwrap(),
+        scalar("-973/3").exp10().unwrap(),
+        Real::pi() * &exp,
+        Real::pi().inverse().unwrap() * exp,
+    ];
+    for (factor, (narrow, wide)) in factors.into_iter().zip(expected) {
+        assert!(narrow.is_normal());
+        let x = Real::from(2).powi_i64(1023).unwrap() * factor;
+        for (value, sign) in [(x.clone(), 1.0), (-x, -1.0)] {
+            assert_eq!(value.to_f64_lossy(), Some(sign * wide));
+            assert_eq!(value.to_f32_lossy(), Some(sign as f32 * narrow));
+            assert_eq!(value.to_f64_rounded(-2048), Ok(sign * wide));
+        }
+    }
 }

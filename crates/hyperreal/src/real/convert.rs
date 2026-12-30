@@ -12,9 +12,10 @@
 //! Lossy binary64 caching is unconditional; feature gates primarily affect binary32
 //! caching/reuse here. Precision floors and guard-bit schedules do not bound
 //! total evaluation work or memory. Borrowed rational projections round
-//! directly even with an asserted stop flag. Computable evaluations carry
-//! the signal and can return incorrect interrupted approximations under
-//! the Real::abort contract. These APIs have no typed cancellation result.
+//! directly even with an asserted stop flag. Borrowed symbolic views
+//! return None on an observed stop, including before cache reuse. Owned
+//! float conversions cannot report interruption. Checked rounding can
+//! distinguish cancellation from an exhausted refinement schedule.
 
 use crate::RealSign;
 use crate::real::{Class, PrimitiveApproxCache};
@@ -296,7 +297,16 @@ impl From<Real> for f32 {
 
 /// Borrowed finite binary32 projections with optional primitive-view caching.
 impl Real {
-    /// Return a finite borrowed lossy `f32` approximation, or `None` on overflow.
+    /// A stop blocks reuse and new work except for stored rationals,
+    /// which round without consulting an interruptible approximation.
+    #[inline]
+    fn projection_interrupted(&self) -> bool {
+        self.is_aborted() && self.exact_rational_ref().is_none()
+    }
+
+    /// Return a finite lossy `f32` view or `None` on overflow or an observed
+    /// stop for non-rational storage. Keep the flag set through return.
+    /// A pulse between polls may escape detection. Clear it before retry.
     ///
     /// This is an explicit primitive-float edge for rendering, IO, display,
     /// statistics, and external-library adapters. It is not a certified sign,
@@ -320,6 +330,9 @@ impl Real {
     /// into an empty, non-aborted cache; an existing F64 entry is not downgraded.
     #[inline]
     pub fn to_f32_lossy(&self) -> Option<f32> {
+        if self.projection_interrupted() {
+            return None;
+        }
         #[cfg(any(feature = "cached-f32-approx", feature = "cached-f64-approx"))]
         match self.primitive_approx_cache.get() {
             #[cfg(feature = "cached-f32-approx")]
@@ -334,13 +347,14 @@ impl Real {
         }
 
         let value = self.to_f32_lossy_uncached();
+        if self.is_aborted() {
+            return self.exact_rational_ref().and(value);
+        }
         #[cfg(feature = "cached-f32-approx")]
-        if !self.is_aborted()
-            && matches!(
-                self.primitive_approx_cache.get(),
-                PrimitiveApproxCache::Empty
-            )
-        {
+        if matches!(
+            self.primitive_approx_cache.get(),
+            PrimitiveApproxCache::Empty
+        ) {
             self.primitive_approx_cache
                 .set(PrimitiveApproxCache::F32(value));
         }
@@ -543,9 +557,10 @@ impl Real {
     ///
     /// A positive floor or proven overflow gives [`Problem::OutOfRange`].
     /// At the floor, failure to exclude zero gives [`Problem::UnknownZero`].
-    /// Ambiguous rounding after excluding zero, a floor below the limit,
-    /// cancellation during refinement or unavailable enclosures give
-    /// [`Problem::Exhausted`].
+    /// Ambiguous rounding after excluding zero, a floor below the limit
+    /// or unavailable enclosures give [`Problem::Exhausted`]. For other
+    /// than stored rationals, an observed stop gives [`Problem::Cancelled`]
+    /// under the polling rules of [`Self::try_scientific`].
     ///
     /// ```
     /// use hyperreal::{Problem, Real};
@@ -589,7 +604,7 @@ impl Real {
         Some(value)
     }
 
-    /// Return a finite borrowed lossy `f64` approximation, or `None` on overflow.
+    /// Return a finite lossy `f64` view or `None` on overflow or interruption.
     ///
     /// This is an explicit primitive-float edge for rendering, IO, display,
     /// statistics, and external-library adapters. It may round, underflow to
@@ -605,32 +620,44 @@ impl Real {
     /// A stored rational uses nearest-even rounding even when a stop flag
     /// is set. The midpoint above the greatest finite value overflows.
     /// Direct ratio conversion can allocate and has no cancellation budget.
+    /// For other inputs, an observed stop returns `None` even on a cache hit.
+    /// Keep the flag set through return and clear it before retry. The
+    /// polls can miss a transient signal. Use [`Self::to_f64_rounded`] to
+    /// distinguish cancellation from overflow and unresolved rounding.
     ///
     /// F64 cache lookup and storage occur even without cached-f64-approx. A miss
     /// can upgrade an F32 entry; store finite/overflow results only when not aborted.
-    /// Symbolic shortcuts use ordinary host floating arithmetic. The generic path
-    /// can return positive zero on unresolved sign or absent magnitude, so negative
-    /// underflow sign is not uniformly preserved across all representations. No
-    /// directed enclosure, universal nearest rounding or typed cancellation is promised.
+    /// Symbolic shortcuts use host arithmetic. If an intermediate scale,
+    /// radicand or exponential loses normal range, evaluate the full
+    /// expression before rounding. The final result can be subnormal.
+    /// The generic path can return positive zero on unresolved sign
+    /// or absent magnitude. Negative underflow can lose its sign.
+    /// There is no general enclosure or nearest-rounding guarantee.
     /// Generic significand rounding tries 8, 24 and 64 guard bits and
     /// selects the even neighbor if a transition remains unresolved.
     #[inline]
     pub fn to_f64_lossy(&self) -> Option<f64> {
+        if self.projection_interrupted() {
+            return None;
+        }
         if let PrimitiveApproxCache::F64(value) = self.primitive_approx_cache.get() {
             return value;
         }
 
         let value = self.to_f64_lossy_uncached();
-        if !self.is_aborted() {
-            self.primitive_approx_cache
-                .set(PrimitiveApproxCache::F64(value));
+        if self.is_aborted() {
+            return self.exact_rational_ref().and(value);
         }
+        self.primitive_approx_cache
+            .set(PrimitiveApproxCache::F64(value));
         value
     }
 
     /// Try exact rational conversion, unit-scale symbolic constants, then scaled
     /// symbolic host-float formulas before the generic folded graph. Failed or
-    /// nonfinite shortcuts fall through. Generic sign/magnitude searches stop at
+    /// nonfinite shortcuts fall through. A rounded zero or subnormal
+    /// factor may lose significant bits before rescaling. Keep the exact
+    /// graph in that case. Generic sign/magnitude searches stop at
     /// -1075; missing sign/magnitude returns +0, while overflow returns None.
     /// Does not read/write the primitive view cache, but scalar/node caches may
     /// still be populated. This method is neither a proof API nor an abort status.
@@ -649,7 +676,10 @@ impl Real {
                 Class::Pi => Some(std::f64::consts::PI),
                 Class::PiInv => Some(1.0 / std::f64::consts::PI),
                 Class::PiPow(power) => Some(std::f64::consts::PI.powi(i32::from(*power))),
-                Class::Sqrt(radicand) => radicand.to_f64_lossy().map(f64::sqrt),
+                Class::Sqrt(radicand) => radicand
+                    .to_f64_lossy()
+                    .filter(|r| r.is_normal())
+                    .map(f64::sqrt),
                 _ => None,
             };
             if let Some(value) = value
@@ -661,25 +691,43 @@ impl Real {
             return Some(std::f64::consts::TAU);
         }
 
-        if let Some(scale) = self.rational.to_f64_lossy() {
+        if let Some(scale) = self.rational.to_f64_lossy()
+            && scale.is_normal()
+        {
+            // Validate both factors before multiplying. In particular,
+            // exp(-746) rounds to zero on its own, while multiplying the
+            // exact value by 2^1023 gives a normal result in both widths.
+            let product = |a: f64, b: f64| {
+                if a.is_normal() && b.is_normal() {
+                    Some(a * b)
+                } else {
+                    None
+                }
+            };
             let value = match &self.class {
                 Class::Pi => Some(scale * std::f64::consts::PI),
                 Class::PiInv => Some(scale / std::f64::consts::PI),
                 Class::PiPow(power) => Some(scale * std::f64::consts::PI.powi(i32::from(*power))),
-                Class::Exp(exp) => exp.to_f64_lossy().map(|exp| scale * exp.exp()),
-                Class::Pow10(exp) => exp.to_f64_lossy().map(|exp| scale * 10_f64.powf(exp)),
-                Class::Pow2(exp) => exp.to_f64_lossy().map(|exp| scale * 2_f64.powf(exp)),
+                Class::Exp(exp) => exp.to_f64_lossy().and_then(|exp| product(scale, exp.exp())),
+                Class::Pow10(exp) => exp
+                    .to_f64_lossy()
+                    .and_then(|exp| product(scale, 10_f64.powf(exp))),
+                Class::Pow2(exp) => exp
+                    .to_f64_lossy()
+                    .and_then(|exp| product(scale, 2_f64.powf(exp))),
                 Class::PiExp(exp) => exp
                     .to_f64_lossy()
-                    .map(|exp| scale * std::f64::consts::PI * exp.exp()),
+                    .and_then(|exp| product(scale * std::f64::consts::PI, exp.exp())),
                 Class::PiInvExp(exp) => exp
                     .to_f64_lossy()
-                    .map(|exp| scale / std::f64::consts::PI * exp.exp()),
+                    .and_then(|exp| product(scale / std::f64::consts::PI, exp.exp())),
                 Class::Sqrt(radicand) => radicand
                     .to_f64_lossy()
+                    .filter(|r| r.is_normal())
                     .map(|radicand| scale * radicand.sqrt()),
                 Class::PiSqrt(radicand) => radicand
                     .to_f64_lossy()
+                    .filter(|r| r.is_normal())
                     .map(|radicand| scale * std::f64::consts::PI * radicand.sqrt()),
                 _ => None,
             };
@@ -1021,6 +1069,64 @@ mod tests {
         assert_eq!(sub, roundtrip(sub));
         let sub = f64::from_bits(0x000f_ffff_0000_0000);
         assert_eq!(sub, roundtrip(sub));
+    }
+
+    /// The scale alone rounds to zero. Measured in units of 2^-1074,
+    /// the products lie on either side of the half and 1.5 transitions.
+    /// Use 3 < pi < 4, 2 < e < 3 and 1 < sqrt(2) < 2.
+    #[test]
+    fn symbolic_scales_round_on_the_final_subnormal_grid() {
+        for (basis, units) in [
+            (Real::pi(), [2, 1, 0]),
+            (Real::e(), [1, 1, 0]),
+            (Real::from(2).sqrt().unwrap(), [1, 0, 0]),
+        ] {
+            for (power, bits) in [-1075, -1076, -1077].into_iter().zip(units) {
+                let value = Real::from(2).powi_i64(power).unwrap() * &basis;
+                assert_eq!(value.to_f64_lossy().map(f64::to_bits), Some(bits));
+                assert_eq!(
+                    (-value).to_f64_lossy().map(f64::to_bits),
+                    Some(bits | (1 << 63))
+                );
+            }
+        }
+    }
+
+    /// Converting either factor first can erase a representable product or
+    /// leave too few bits for narrowing. MPFR evaluates the exponential
+    /// outwards before the exact binary shift. Check both signs and orders.
+    #[test]
+    fn scaled_exponentials_survive_intermediate_underflow() {
+        use rug::{Float, float::Round};
+        crate::mpfr_test::cleanup_on_thread_exit();
+        for (shift, exponent) in [(1023, -746), (-1075, 709), (1000, -725), (-1073, 700)] {
+            let mut lo = Float::with_val(256, exponent);
+            let mut hi = lo.clone();
+            lo.exp_round(Round::Down);
+            hi.exp_round(Round::Up);
+            lo <<= shift;
+            hi <<= shift;
+            let expected = (lo.to_f32(), lo.to_f64());
+            assert_eq!(expected, (hi.to_f32(), hi.to_f64()));
+            assert!(expected.0.is_normal());
+            for sign in [1, -1] {
+                let make = || {
+                    Real::from(sign)
+                        * Real::from(2).powi_i64(i64::from(shift)).unwrap()
+                        * Real::from(exponent).exp().unwrap()
+                };
+                let narrow = Some(sign as f32 * expected.0);
+                let wide = Some(f64::from(sign) * expected.1);
+                let a = make();
+                assert_eq!(a.to_f32_lossy(), narrow);
+                assert_eq!(a.to_f64_lossy(), wide);
+                assert_eq!(a.to_f32_lossy(), narrow);
+                let b = make();
+                assert_eq!(b.to_f64_lossy(), wide);
+                assert_eq!(b.to_f32_lossy(), narrow);
+                assert_eq!(b.to_f64_rounded(-2048).ok(), wide);
+            }
+        }
     }
 
     /// Compare borrowed projections with independently rounded MPFR enclosures.
@@ -1531,22 +1637,38 @@ mod tests {
         );
     }
 
+    /// A stop blocks generic and symbolic projections, even after either
+    /// width populated a cache. Clearing it restores the same bits.
     #[test]
-    #[cfg(feature = "cached-f64-approx")]
-    /// With an already-set abort flag, require a lossy call to leave the cache empty; no result accuracy is asserted.
     fn aborted_lossy_conversion_is_not_cached() {
         use std::sync::Arc;
-        use std::sync::atomic::AtomicBool;
+        use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
-        let signal = Arc::new(AtomicBool::new(true));
-        let mut value = Real::pi();
-        value.abort(signal);
-        let _ = value.to_f64_lossy();
-
-        assert!(matches!(
-            value.primitive_approx_cache.get(),
-            PrimitiveApproxCache::Empty
-        ));
+        for mut value in [Real::pi(), Real::from(9).sin()] {
+            let expected = value.to_f64_rounded(-256).unwrap();
+            let signal = Arc::new(AtomicBool::new(true));
+            value.abort(signal.clone());
+            assert_eq!(value.to_f64_lossy(), None);
+            assert_eq!(value.to_f32_lossy(), None);
+            assert!(matches!(
+                value.primitive_approx_cache.get(),
+                PrimitiveApproxCache::Empty
+            ));
+            for narrow in [true, false] {
+                signal.store(false, Relaxed);
+                if narrow {
+                    assert_eq!(value.to_f32_lossy(), Some(expected as f32));
+                } else {
+                    assert_eq!(value.to_f64_lossy(), Some(expected));
+                }
+                signal.store(true, Relaxed);
+                assert_eq!(value.to_f32_lossy(), None);
+                assert_eq!(value.to_f64_lossy(), None);
+            }
+            signal.store(false, Relaxed);
+            assert_eq!(value.to_f64_lossy(), Some(expected));
+            assert_eq!(value.to_f32_lossy(), Some(expected as f32));
+        }
     }
 
     #[test]
