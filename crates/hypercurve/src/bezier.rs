@@ -239,9 +239,9 @@ impl QuadraticBezier2 {
     /// support and any offset history for later incidence, restriction and
     /// reversal. This does not validate an unchecked segment.
     ///
-    /// A refused owner for the line evidence returns
-    /// [`crate::CurveError::StorageUnavailable`]. Scalar evaluation and
-    /// point cloning have separate allocation requirements.
+    /// A refused midpoint or line owner returns
+    /// [`crate::CurveError::StorageUnavailable`]. A denied work scope
+    /// blocks the midpoint. Clones share the endpoint allocations.
     ///
     /// ```
     /// use hypercurve::{LineSeg2, Point2, QuadraticBezier2};
@@ -525,7 +525,8 @@ impl QuadraticBezier2 {
     /// are also excluded, although [`Self::point_at`] can extrapolate.
     /// A proved domain violation gives a boundary blocker. An unresolved
     /// order, unavailable nonzero denominator proof or denied work scope
-    /// can block interpolation. The returned curve stores the controls
+    /// can block interpolation. Refusal to store the middle control
+    /// gives a storage blocker. The returned curve stores the controls
     /// without retaining a separate interpolation constraint.
     ///
     /// ```
@@ -586,15 +587,22 @@ impl QuadraticBezier2 {
             / denominator.clone())?;
         let control_y =
             (((point_y - &(start.y() * &start_weight)) - &(end.y() * &end_weight)) / denominator)?;
-        Ok(Self::new(start, Point2::new(control_x, control_y), end))
+        Ok(Self::new(
+            start,
+            Point2::try_new(control_x, control_y)?,
+            end,
+        ))
     }
 
     /// Solve `B(1/2) = (start + 2 control + end) / 4` using the exact
     /// constant parameter. This arithmetic constructor performs no
-    /// parameter classification or independent replay. Scalar errors propagate.
+    /// parameter classification or independent replay. Propagate scalar
+    /// errors, denied work and any refusal to store the middle control.
     pub fn interpolate_midpoint(start: Point2, midpoint: Point2, end: Point2) -> CurveResult<Self> {
-        let half = (Real::one() / Real::from(2_i8))?;
-        Self::solve_interior_control(start, half, midpoint, end)
+        crate::policy::curve_result_with_work(|| {
+            let half = (Real::one() / Real::from(2_i8))?;
+            Self::solve_interior_control(start, half, midpoint, end)
+        })
     }
 
     /// Returns the start point.
@@ -623,14 +631,20 @@ impl QuadraticBezier2 {
     /// reducing multiplication count without introducing an approximate
     /// adapter. Other parameters retain the affine de Casteljau expression
     /// graph used by downstream exact predicates.
-    pub fn point_at(&self, t: Real) -> Point2 {
+    ///
+    /// A refused result allocation returns [`crate::CurveError::StorageUnavailable`].
+    /// A denied work scope blocks evaluation or publication. The scope
+    /// does not bound every allocation in scalar arithmetic.
+    pub fn point_at(&self, t: Real) -> CurveResult<Point2> {
+        crate::policy::curve_result_with_work(|| Point2::try_from(self.coordinates_at(t)))
+    }
+
+    /// Evaluate in the original chart without allocating intermediate
+    /// points. Only the caller decides whether to store the final pair.
+    fn coordinates_at(&self, t: Real) -> [Real; 2] {
         if t.exact_rational_ref().is_none() {
-            let one_minus_t = Real::one() - &t;
-            let left = self
-                .start
-                .lerp_with_weights(&self.control, &one_minus_t, &t);
-            let right = self.control.lerp_with_weights(&self.end, &one_minus_t, &t);
-            return left.lerp_with_weights(&right, &one_minus_t, &t);
+            let [_, cut, _] = self.subdivision_coordinates(&t, &(Real::one() - &t));
+            return cut;
         }
 
         let two = Real::from(2);
@@ -638,17 +652,29 @@ impl QuadraticBezier2 {
         let x_quadratic = self.start.x() - self.control.x() * &two + self.end.x();
         let y_linear = (self.control.y() - self.start.y()) * &two;
         let y_quadratic = self.start.y() - self.control.y() * &two + self.end.y();
-        Point2::new(
+        [
             self.start.x() + (x_linear + x_quadratic * &t) * &t,
             self.start.y() + (y_linear + y_quadratic * &t) * &t,
-        )
+        ]
+    }
+
+    /// De Casteljau construction in the original chart, including
+    /// extrapolation. Return the interior controls of the combined
+    /// child polygons in traversal order with the common cut once.
+    /// The caller supplies `1 − t` to reuse as the right chart scale.
+    pub(super) fn subdivision_coordinates(&self, t: &Real, one_minus_t: &Real) -> [[Real; 2]; 3] {
+        let left = self.start.affine_coordinates(&self.control, one_minus_t, t);
+        let right = self.control.affine_coordinates(&self.end, one_minus_t, t);
+        let cut = Point2::blend_coordinates(&left, &right, one_minus_t, t);
+        [left, cut, right]
     }
 
     /// Classifies whether `point` equals this curve at parameter `t`.
     ///
     /// Compare the exact squared distance to zero at the supplied parameter,
     /// including outside the unit interval. This does not search for a
-    /// parameter. An unresolved zero test or denied work returns a blocker.
+    /// parameter. An unresolved zero test, denied work or refused point storage
+    /// returns a blocker.
     pub fn contains_point_at_parameter(
         &self,
         point: &Point2,
@@ -673,14 +699,19 @@ impl QuadraticBezier2 {
         policy: &CurveContext,
     ) -> Classification<bool> {
         crate::policy::classify_with_work(|| {
-            point_equals_at_parameter(self.point_at(t), point, policy)
+            let value = decided!(
+                self.point_at(t)
+                    .map_or_else(crate::policy::projection_failure, Classification::Decided)
+            );
+            point_equals_at_parameter(value, point, policy)
         })
     }
 
     /// Returns a conservative convex-hull box for the control polygon.
     ///
     /// The box encloses the unit-interval image and can be loose. An
-    /// unresolved strict comparison or a denied work scope leaves it uncertain.
+    /// unresolved strict comparison, denied work or a refused corner
+    /// leaves it uncertain.
     pub fn control_hull_box(&self) -> Classification<Aabb2> {
         Aabb2::from_points(self.control_points())
     }
@@ -744,7 +775,8 @@ impl CubicBezier2 {
     /// Convert Hermite data to four Bernstein controls. Divide the two
     /// parameter derivatives by three, add the first to the start and
     /// subtract the second from the end. Zero derivatives are allowed.
-    /// Scalar errors propagate. No unit normalization or derivative
+    /// Scalar errors, denied work or refusal of either interior control
+    /// stop construction. No unit normalization or derivative
     /// record is stored separately from the controls.
     pub fn interpolate_hermite(
         start: Point2,
@@ -752,14 +784,20 @@ impl CubicBezier2 {
         end: Point2,
         end_tangent: EndpointTangent2,
     ) -> CurveResult<Self> {
-        let three = Real::from(3_i8);
-        let first_control_dx = (start_tangent.dx() / three.clone())?;
-        let first_control_dy = (start_tangent.dy() / three.clone())?;
-        let second_control_dx = (end_tangent.dx() / three.clone())?;
-        let second_control_dy = (end_tangent.dy() / three)?;
-        let control1 = start.translated(first_control_dx, first_control_dy);
-        let control2 = end.translated(-second_control_dx, -second_control_dy);
-        Ok(Self::new(start, control1, control2, end))
+        crate::policy::curve_result_with_work(|| {
+            let three = Real::from(3_i8);
+            let first_control_dx = (start_tangent.dx() / three.clone())?;
+            let first_control_dy = (start_tangent.dy() / three.clone())?;
+            let second_control_dx = (end_tangent.dx() / three.clone())?;
+            let second_control_dy = (end_tangent.dy() / three)?;
+            let control1 =
+                Point2::try_new(start.x() + first_control_dx, start.y() + first_control_dy)?;
+            let control2 = Point2::try_new(
+                end.x() + (-second_control_dx),
+                end.y() + (-second_control_dy),
+            )?;
+            Ok(Self::new(start, control1, control2, end))
+        })
     }
 
     /// Returns the start point.
@@ -793,19 +831,20 @@ impl CubicBezier2 {
     /// coordinates. Other parameters retain the de Casteljau expression graph
     /// used by downstream exact predicates. Both paths remain exact over
     /// [`Real`] inputs.
-    pub fn point_at(&self, t: Real) -> Point2 {
+    ///
+    /// A refused result allocation returns [`crate::CurveError::StorageUnavailable`].
+    /// A denied work scope blocks evaluation or publication. The scope
+    /// does not bound every allocation in scalar arithmetic.
+    pub fn point_at(&self, t: Real) -> CurveResult<Point2> {
+        crate::policy::curve_result_with_work(|| Point2::try_from(self.coordinates_at(t)))
+    }
+
+    /// Evaluate in the original chart without allocating intermediate
+    /// points. Only the caller decides whether to store the final pair.
+    fn coordinates_at(&self, t: Real) -> [Real; 2] {
         if t.exact_rational_ref().is_none() {
-            let one_minus_t = Real::one() - &t;
-            let p01 = self
-                .start
-                .lerp_with_weights(&self.control1, &one_minus_t, &t);
-            let p12 = self
-                .control1
-                .lerp_with_weights(&self.control2, &one_minus_t, &t);
-            let p23 = self.control2.lerp_with_weights(&self.end, &one_minus_t, &t);
-            let p012 = p01.lerp_with_weights(&p12, &one_minus_t, &t);
-            let p123 = p12.lerp_with_weights(&p23, &one_minus_t, &t);
-            return p012.lerp_with_weights(&p123, &one_minus_t, &t);
+            let [_, _, cut, _, _] = self.subdivision_coordinates(&t);
+            return cut;
         }
 
         let one_minus_t = Real::one() - &t;
@@ -819,7 +858,7 @@ impl CubicBezier2 {
             point.x().exact_rational_ref().is_some() && point.y().exact_rational_ref().is_some()
         });
         if !exact_coordinates {
-            return Point2::new(
+            return [
                 self.start.x() * &start_weight
                     + self.control1.x() * &control1_weight
                     + self.control2.x() * &control2_weight
@@ -828,7 +867,7 @@ impl CubicBezier2 {
                     + self.control1.y() * &control1_weight
                     + self.control2.y() * &control2_weight
                     + self.end.y() * &end_weight,
-            );
+            ];
         }
         let evaluate_coordinate = |coordinates: [&Real; 4]| {
             Real::exact_rational_signed_product_sum_known_exact(
@@ -841,7 +880,7 @@ impl CubicBezier2 {
                 ],
             )
         };
-        Point2::new(
+        [
             evaluate_coordinate([
                 self.start.x(),
                 self.control1.x(),
@@ -854,12 +893,30 @@ impl CubicBezier2 {
                 self.control2.y(),
                 self.end.y(),
             ]),
-        )
+        ]
+    }
+
+    /// De Casteljau construction in the original chart, including
+    /// extrapolation. Return the interior controls of the combined
+    /// child polygons in traversal order with the common cut once.
+    pub(super) fn subdivision_coordinates(&self, t: &Real) -> [[Real; 2]; 5] {
+        let one_minus_t = Real::one() - t;
+        let p01 = self
+            .start
+            .affine_coordinates(&self.control1, &one_minus_t, t);
+        let p12 = self
+            .control1
+            .affine_coordinates(&self.control2, &one_minus_t, t);
+        let p23 = self.control2.affine_coordinates(&self.end, &one_minus_t, t);
+        let p012 = Point2::blend_coordinates(&p01, &p12, &one_minus_t, t);
+        let p123 = Point2::blend_coordinates(&p12, &p23, &one_minus_t, t);
+        let cut = Point2::blend_coordinates(&p012, &p123, &one_minus_t, t);
+        [p01, p012, cut, p123, p23]
     }
 
     /// Test equality at the supplied parameter, including extrapolation.
-    /// An unresolved squared-distance zero test or denied work returns a
-    /// blocker. This does not search the segment for another parameter.
+    /// An unresolved squared-distance zero test, denied work or refused
+    /// point storage returns a blocker. This does not search the segment for another parameter.
     pub fn contains_point_at_parameter(
         &self,
         point: &Point2,
@@ -884,12 +941,16 @@ impl CubicBezier2 {
         policy: &CurveContext,
     ) -> Classification<bool> {
         crate::policy::classify_with_work(|| {
-            point_equals_at_parameter(self.point_at(t), point, policy)
+            let value = decided!(
+                self.point_at(t)
+                    .map_or_else(crate::policy::projection_failure, Classification::Decided)
+            );
+            point_equals_at_parameter(value, point, policy)
         })
     }
 
     /// Enclose the control polygon and unit-interval image. An unresolved
-    /// strict comparison or denied work can block the bound.
+    /// strict comparison, denied work or a refused corner can block the bound.
     pub fn control_hull_box(&self) -> Classification<Aabb2> {
         Aabb2::from_points(self.control_points())
     }
@@ -1253,3 +1314,6 @@ mod reversal_tests {
         assert_eq!((dx, dy), (Real::from(-6), Real::from(-6)));
     }
 }
+
+#[cfg(test)]
+mod evaluation_tests;

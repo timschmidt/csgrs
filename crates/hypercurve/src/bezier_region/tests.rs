@@ -17630,7 +17630,7 @@ fn native_query_bounds_use_exact_conservative_control_hulls() {
     for numerator in 0_i32..=8 {
         let parameter = (Real::from(numerator) / Real::from(8_i32)).unwrap();
         assert_eq!(
-            query_bounds.contains_point_with_policy(&cubic.point_at(parameter), &policy),
+            query_bounds.contains_point_with_policy(&cubic.point_at(parameter).unwrap(), &policy),
             Classification::Decided(true)
         );
     }

@@ -66561,14 +66561,19 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Recursive point witnesses and radial orientation](rustdoc-audit.part-6.md#recursive-point-witnesses-and-radial-orientation-30-december-2026)
 
+## Polynomial evaluation and subdivision (30 December 2026)
+
+[Polynomial evaluation and subdivision](rustdoc-audit.part-6.md#polynomial-evaluation-and-subdivision-30-december-2026)
+
 ## Next work
 
-At this checkpoint 257 Rust files match explicit versions and 3,327
+At this checkpoint 264 Rust files match explicit versions and 3,321
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
-Check cold translation in `parallel/point.rs::represented_point`,
-quadratic and cubic evaluation in `source_point_at` and
-`source_curve_point_at`, and the axis extrema in `bezier_topology`.
+Follow the general control rows in `bezier_metric::subdivide_controls_at`,
+the weighted interpolation and midpoint helpers and remaining raw
+translations. Check storage failure in the scalar operations beneath
+the point owners and in other callers of infallible construction.
 Check exact similarity images and the vector growth after proof
 collection in `recursive_quadratic.rs`. Trace temporary storage in
 Hypersolve's `exact_real_value_with_retained_witnesses`.

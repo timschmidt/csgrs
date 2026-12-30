@@ -327,14 +327,8 @@ impl FlattenableBezier for QuadraticBezier2 {
 
     /// Bisect by de Casteljau and preserve any interrupted line proof.
     fn split_half(&self, _policy: &CurveContext) -> Result<(Self, Self), UncertaintyReason> {
-        match self
-            .split_at_exact(half()?)
-            .map(Classification::Decided)
-            .unwrap_or_else(projection_failure)
-        {
-            Classification::Decided(children) => Ok(children),
-            Classification::Uncertain(reason) => Err(reason),
-        }
+        self.split_at_exact(half()?)
+            .map_err(crate::policy::projection_reason)
     }
 }
 
@@ -356,7 +350,8 @@ impl FlattenableBezier for CubicBezier2 {
 
     /// Uses exact de Casteljau interpolation at one half.
     fn split_half(&self, _policy: &CurveContext) -> Result<(Self, Self), UncertaintyReason> {
-        Ok(self.split_at_exact(half()?))
+        self.split_at_exact(half()?)
+            .map_err(crate::policy::projection_reason)
     }
 }
 

@@ -6938,12 +6938,12 @@ impl BezierParallel2 {
         policy: &CurveContext,
     ) -> Classification<Point2> {
         crate::policy::classify_with_work(|| match self.source() {
-            BezierParallelSource2::Quadratic(source) => {
-                Classification::Decided(source.point_at(parameter.clone()))
-            }
-            BezierParallelSource2::Cubic(source) => {
-                Classification::Decided(source.point_at(parameter.clone()))
-            }
+            BezierParallelSource2::Quadratic(source) => source
+                .point_at(parameter.clone())
+                .map_or_else(crate::policy::projection_failure, Classification::Decided),
+            BezierParallelSource2::Cubic(source) => source
+                .point_at(parameter.clone())
+                .map_or_else(crate::policy::projection_failure, Classification::Decided),
             BezierParallelSource2::Rational(source) => {
                 source.point_at_affine_classified(parameter, policy)
             }
@@ -7000,7 +7000,7 @@ impl BezierParallel2 {
             ));
         }
         let differential = self.differential()?;
-        let source_point = if let Some(source) = self.rational_source() {
+        let [source_x, source_y] = if let Some(source) = self.rational_source() {
             let source = source.homogeneous_power_basis()?;
             let weight = Real::eval_poly(&source.weight, parameter);
             match real_sign(&weight, policy) {
@@ -7010,16 +7010,16 @@ impl BezierParallel2 {
                 }
                 None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
             }
-            Point2::new(
+            [
                 (Real::eval_poly(&source.x_numerator, parameter) / &weight)?,
                 (Real::eval_poly(&source.y_numerator, parameter) / weight)?,
-            )
+            ]
         } else {
             let (source_x, source_y) = self.polynomial_power_basis()?;
-            Point2::new(
+            [
                 Real::eval_poly(source_x, parameter),
                 Real::eval_poly(source_y, parameter),
-            )
+            ]
         };
         let tangent_x = Real::eval_poly(&differential.tangent_x, parameter);
         let tangent_y = Real::eval_poly(&differential.tangent_y, parameter);
@@ -7039,9 +7039,12 @@ impl BezierParallel2 {
         let speed = speed_squared.sqrt()?;
         let normal_x = ((Real::zero() - &tangent_y) / &speed)?;
         let normal_y = (tangent_x / &speed)?;
-        Ok(classification_after_work(Classification::Decided(
-            source_point.translated(self.distance() * normal_x, self.distance() * normal_y),
-        )))
+        let dx = self.distance() * normal_x;
+        let dy = self.distance() * normal_y;
+        Ok(classification_after_work(
+            Point2::try_new(&source_x + dx, &source_y + dy)
+                .map_or_else(crate::policy::projection_failure, Classification::Decided),
+        ))
     }
 
     /// Evaluates the exact first derivative at any finite affine parameter.

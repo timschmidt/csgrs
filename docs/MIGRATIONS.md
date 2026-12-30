@@ -5,6 +5,32 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Handle polynomial Bézier evaluation and subdivision failures (2026-12-30)
+
+In Hypercurve, `QuadraticBezier2::point_at` and `CubicBezier2::point_at`
+now return `CurveResult<Point2>`. Both degrees accept extrapolation.
+`CubicBezier2::split_at_exact` now returns `CurveResult<(Self, Self)>`,
+matching the quadratic operation. Propagate each result before using
+the point or either child.
+
+```rust
+use hypercurve::{CubicBezier2, CurveResult, Point2, Real};
+
+fn cut(curve: &CubicBezier2, t: Real) -> CurveResult<Point2> {
+    let point = curve.point_at(t.clone())?;
+    let (left, right) = curve.split_at_exact(t)?;
+    assert_eq!(left.end(), right.start());
+    Ok(point)
+}
+```
+
+Refusal of point or child control storage returns
+`CurveError::StorageUnavailable`. Exhausted work returns
+`CurveError::UncertainFiniteCurveProjection` with
+`UncertaintyReason::BudgetExhausted`. A failed split publishes
+neither child. Retry with the original curve. The work scope does
+not bound every allocation in scalar arithmetic.
+
 ## Preserve stopped work in Hypersolve trivariate maps (2026-12-30)
 
 Handle `PolynomialProofError` in place of `TryReserveError` for these

@@ -280,7 +280,9 @@ impl CurvePrimitive {
                     point_from_vertex(control),
                     point_from_vertex(end),
                 );
-                for vertex in sample_bezier_vertices(18, |t| Ok(curve.point_at(t)))? {
+                for vertex in sample_bezier_vertices(18, |t| {
+                    curve.point_at(t).map_err(|error| error.to_string())
+                })? {
                     push_sample_point(points, [vertex.x, vertex.y], tolerance)?;
                 }
             }
@@ -296,7 +298,9 @@ impl CurvePrimitive {
                     point_from_vertex(control2),
                     point_from_vertex(end),
                 );
-                for vertex in sample_bezier_vertices(24, |t| Ok(curve.point_at(t)))? {
+                for vertex in sample_bezier_vertices(24, |t| {
+                    curve.point_at(t).map_err(|error| error.to_string())
+                })? {
                     push_sample_point(points, [vertex.x, vertex.y], tolerance)?;
                 }
             }

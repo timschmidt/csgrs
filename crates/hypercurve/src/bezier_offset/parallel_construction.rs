@@ -1486,7 +1486,7 @@ pub(super) fn construct_cubic_parallel_spans(
     }
     let half = (Real::one() / Real::from(2_i8))?;
     let midpoint = (&source_start + &source_end) * &half;
-    let (source_left, source_right) = source.split_at_exact(half.clone());
+    let (source_left, source_right) = source.split_at_exact(half.clone())?;
     let reduction = source.blend2d_two_quadratic_reduction()?;
     match construct_cubic_reduced_half(
         source_left,

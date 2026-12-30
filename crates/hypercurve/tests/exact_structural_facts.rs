@@ -340,7 +340,7 @@ fn cancelled_quadratic_fit_retains_the_work_error() {
             .unwrap()
             .unwrap();
         assert_eq!(retry.control(), &p(1, 2));
-        assert_eq!(retry.point_at(r!(1 / 2)), p(1, 1));
+        assert_eq!(retry.point_at(r!(1 / 2)).unwrap(), p(1, 1));
     }
 }
 
@@ -506,7 +506,7 @@ fn control_masks_are_indexed_in_bernstein_order() {
     let facts = folded.structural_facts();
     assert!(facts.derivative_y_components_known_zero());
     assert!(facts.endpoints_known_coincident());
-    assert_eq!(folded.point_at(r!(1 / 2)), p(1, 3));
+    assert_eq!(folded.point_at(r!(1 / 2)).unwrap(), p(1, 3));
     assert_eq!(folded.endpoint_tangent(BezierEndpoint::End).dx(), &r(-4));
 }
 
@@ -524,17 +524,17 @@ fn polynomial_constraints_replay_at_exact_parameters() {
             )
             .unwrap();
             assert_eq!(q.control(), &p(3, 9));
-            assert_eq!(q.point_at(r!(1 / 3)), p(2, 4));
+            assert_eq!(q.point_at(r!(1 / 3)).unwrap(), p(2, 4));
             assert!(q.contains_point_at_parameter(&p(12, -36), r(2)).unwrap());
             let midpoint = pt!(3, r!(9 / 2));
             let fitted =
                 QuadraticBezier2::interpolate_midpoint(p(0, 0), midpoint.clone(), p(6, 0)).unwrap();
-            assert_eq!(fitted.point_at(r!(1 / 2)), midpoint);
+            assert_eq!(fitted.point_at(r!(1 / 2)).unwrap(), midpoint);
             assert_eq!(fitted, q);
             let (left, right) = q.split_at_exact(r!(1 / 3)).unwrap();
             assert_eq!(left.end(), &p(2, 4));
             assert_eq!(right.start(), left.end());
-            assert_eq!(right.point_at(r!(1 / 4)), midpoint);
+            assert_eq!(right.point_at(r!(1 / 4)).unwrap(), midpoint);
             let a = EndpointTangent2::new(r(3), r(6));
             let b = EndpointTangent2::new(r(3), r(-6));
             let c =

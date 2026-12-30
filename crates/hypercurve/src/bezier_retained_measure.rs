@@ -480,7 +480,7 @@ fn retained_algebraic_source_extrema_bounds(
             start, end, &parameter, policy
         )) {
             Some(true) => {
-                let point = decided!(source_curve_point_at(source_curve, parameter, policy));
+                let point = decided!(source_curve.point_at_with_policy(&parameter, policy));
                 match accumulator.include_endpoint(native_endpoint_interval(&point)) {
                     Classification::Decided(()) => {}
                     Classification::Uncertain(reason) => return Classification::Uncertain(reason),
@@ -512,12 +512,10 @@ fn parameter_endpoint_interval(
     policy: &CurveContext,
 ) -> Classification<Option<EndpointInterval>> {
     match parameter {
-        BezierParameter2::Exact(value) => crate::policy::optional_predicate(source_curve_point_at(
-            source_curve,
-            value.clone(),
-            policy,
-        ))
-        .map(|point| point.as_ref().map(native_endpoint_interval)),
+        BezierParameter2::Exact(value) => {
+            crate::policy::optional_predicate(source_curve.point_at_with_policy(value, policy))
+                .map(|point| point.as_ref().map(native_endpoint_interval))
+        }
         BezierParameter2::Algebraic(_) => {
             let Some(image) = image else {
                 return Classification::Decided(None);
@@ -579,20 +577,6 @@ fn exact_parameter_inside_retained_range(
     };
     order(&parameter, end)
         .map(|end_cmp| end_cmp.map(|end_cmp| !start_cmp.is_gt() && !end_cmp.is_gt()))
-}
-
-/// Evaluates a retained source curve at an exact Bezier parameter.
-fn source_curve_point_at(
-    source_curve: &BezierSubcurve2,
-    parameter: Real,
-    policy: &CurveContext,
-) -> Classification<Point2> {
-    match source_curve {
-        BezierSubcurve2::Quadratic(curve) => Classification::Decided(curve.point_at(parameter)),
-        BezierSubcurve2::Cubic(curve) => Classification::Decided(curve.point_at(parameter)),
-        BezierSubcurve2::RationalQuadratic(curve) => curve.point_at_with_policy(parameter, policy),
-        BezierSubcurve2::Rational(curve) => curve.point_at_classified(&parameter, policy),
-    }
 }
 
 /// Preserve axis order and drop only strict equalities. An unresolved

@@ -1764,7 +1764,7 @@ fn validate_retained_source_endpoint_image(
             // Establish affine endpoint validity at admission, including the
             // nonzero denominator of a rational chart, before that shortcut.
             require_retained_proof(
-                subcurve_point_at(source_curve, parameter.clone(), policy),
+                source_curve.point_at_affine_with_policy(parameter, policy),
                 |reason| {
                     format!(
                         "could not certify retained boundary exact endpoint from source curve: {reason:?}"
@@ -7659,7 +7659,7 @@ fn retained_bezier_endpoint_point(
     policy: &CurveContext,
 ) -> Classification<Point2> {
     match parameter {
-        BezierParameter2::Exact(value) => subcurve_point_at(source_curve, value.clone(), policy),
+        BezierParameter2::Exact(value) => source_curve.point_at_affine_with_policy(value, policy),
         BezierParameter2::Algebraic(_) => {
             let Some(image) = image else {
                 return Classification::Uncertain(UncertaintyReason::Boundary);

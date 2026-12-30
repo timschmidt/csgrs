@@ -2814,7 +2814,8 @@ impl BezierAnalyticParallelPoint2 {
     /// evaluate a scalar source parameter directly. A zero displacement
     /// needs no unit frame. An unresolved nonzero shift at a stationary
     /// parameter reports a boundary. A missing scalar view returns `None`.
-    /// Refused storage for a cached witness blocks direct reevaluation.
+    /// Refusal to store a cached witness, the cold source or the
+    /// translated result stops the query without another projection.
     pub(crate) fn represented_point(
         &self,
         policy: &CurveContext,
@@ -2834,13 +2835,21 @@ impl BezierAnalyticParallelPoint2 {
             return Ok(Classification::Decided(None));
         };
         let source = decided!(self.data.parallel.source_point_at(parameter, policy), Ok);
+        let translated = |dx: Real, dy: Real| {
+            Point2::try_new(source.x() + dx, source.y() + dy)
+                .map(Some)
+                .map_or_else(
+                    crate::policy::projection_failure,
+                    crate::policy::decided_after_work,
+                )
+        };
         if self.data.parallel.distance().zero_status() == ZeroKnowledge::Zero
             && self.data.tangent_distance.zero_status() == ZeroKnowledge::Zero
         {
-            return Ok(Classification::Decided(Some(source.translated(
+            return Ok(translated(
                 self.data.translation_x.clone(),
                 self.data.translation_y.clone(),
-            ))));
+            ));
         }
         let (frame_tangent_x, frame_tangent_y) = self.frame_tangent_power_basis()?;
         let tangent_x = Real::eval_poly(frame_tangent_x, parameter);
@@ -2865,10 +2874,10 @@ impl BezierAnalyticParallelPoint2 {
         let frame_y = ((&tangent_x * self.data.parallel.distance()
             + &tangent_y * &self.data.tangent_distance)
             / speed)?;
-        Ok(Classification::Decided(Some(source.translated(
+        Ok(translated(
             frame_x + &self.data.translation_x,
             frame_y + &self.data.translation_y,
-        ))))
+        ))
     }
 
     /// Add a world-space shift without changing the selected root or frame.

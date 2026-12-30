@@ -37,7 +37,7 @@ fn main() {
     let started = Instant::now();
     for index in 0..iterations {
         let parameter = parameters[index as usize % parameters.len()].clone();
-        black_box(quadratic.point_at(black_box(parameter)));
+        black_box(quadratic.point_at(black_box(parameter)).unwrap());
     }
     let elapsed = started.elapsed();
     println!(
@@ -48,7 +48,7 @@ fn main() {
     let started = Instant::now();
     for index in 0..iterations {
         let parameter = parameters[index as usize % parameters.len()].clone();
-        black_box(cubic.point_at(black_box(parameter)));
+        black_box(cubic.point_at(black_box(parameter)).unwrap());
     }
     let elapsed = started.elapsed();
     println!(

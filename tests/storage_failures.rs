@@ -4669,3 +4669,66 @@ fn graphics_owner_refusal_is_atomic_and_retryable() {
     assert_eq!(refused, None);
     assert!(Arc::ptr_eq(&result.vertices, &hit.unwrap().vertices));
 }
+
+/// Refuse each actual control owner, including the shared cut. The
+/// primitive and the native curve must both stop on a refused summit.
+/// A second point request during evaluation would indicate an
+/// intermediate owner escaped the scalar calculation.
+#[test]
+fn polynomial_bezier_point_storage_is_retryable() {
+    use hypercurve::{
+        CubicBezier2, Curve2, CurveFamily2, CurveOperation2, ExactCurveError, Point2,
+        QuadraticBezier2, Real,
+    };
+    let p = Point2::from_values;
+    let q = QuadraticBezier2::new(p(0, 0), p(2, 4), p(4, 0));
+    let c = CubicBezier2::new(p(0, 0), p(2, 4), p(4, 4), p(6, 0));
+    let half = (Real::one() / Real::from(2)).unwrap();
+    let (result, layout) =
+        test_allocation::try_refuse(None, 0, || Point2::try_from([Real::zero(), Real::one()]));
+    assert_eq!(result, Err(CurveError::StorageUnavailable));
+    assert!(layout.is_some());
+    for (family, curve, peak, controls) in [
+        (
+            CurveFamily2::QuadraticBezier,
+            Curve2::try_from(q.clone()).unwrap(),
+            p(2, 2),
+            3,
+        ),
+        (
+            CurveFamily2::CubicBezier,
+            Curve2::try_from(c.clone()).unwrap(),
+            p(3, 3),
+            5,
+        ),
+    ] {
+        let point = || match family {
+            CurveFamily2::QuadraticBezier => q.point_at(half.clone()),
+            _ => c.point_at(half.clone()),
+        };
+        assert_eq!(refuse(layout, 0, point), Err(CurveError::StorageUnavailable));
+        let (retry, denied) = test_allocation::try_refuse(layout, 1, point);
+        assert!(denied.is_none());
+        assert_eq!(retry.unwrap(), peak);
+        let parameter = half.clone().into();
+        let query = || curve.point_at(&parameter);
+        let error = refuse(layout, 0, query).unwrap_err();
+        assert_eq!(error.family(), Some(family));
+        assert!(
+            matches!(error,ExactCurveError::Blocked(b) if b.reason()==UncertaintyReason::StorageUnavailable && b.operation()==CurveOperation2::Evaluation)
+        );
+        assert_eq!(query().unwrap().coordinates(), Some(&peak));
+        let cut = || match family {
+            CurveFamily2::QuadraticBezier => q
+                .split_at_exact(half.clone())
+                .map(|(a, b)| (a.end().clone(), b.start().clone())),
+            _ => c
+                .split_at_exact(half.clone())
+                .map(|(a, b)| (a.end().clone(), b.start().clone())),
+        };
+        for skip in 0..controls {
+            assert_eq!(refuse(layout, skip, cut), Err(CurveError::StorageUnavailable));
+            assert_eq!(cut().unwrap(), (peak.clone(), peak.clone()));
+        }
+    }
+}

@@ -275,7 +275,7 @@ fn zero_distance_keeps_inherited_fidelity_and_unverified_geometry_stays_unverifi
         let chord =
             LineSeg2::try_new(Point2::from_values(0, 0), Point2::from_values(1, 0)).unwrap();
         assert_eq!(
-            chord.point_at(q(1, 2)).unwrap().x() - source.point_at(q(1, 2)).x(),
+            chord.point_at(q(1, 2)).unwrap().x() - source.point_at(q(1, 2)).unwrap().x(),
             q(3, 8)
         );
         assert!(

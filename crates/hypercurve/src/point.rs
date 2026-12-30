@@ -115,7 +115,8 @@ impl Point2 {
         Arc::ptr_eq(&self.0, &other.0)
     }
 
-    /// Constructs a point from values convertible into Real coordinates.
+    /// Convert both values to Cartesian scalars and share them using the
+    /// infallible allocation in [`Self::new`].
     pub fn from_values<X, Y>(x: X, y: Y) -> Self
     where
         X: Into<Real>,
@@ -166,6 +167,7 @@ impl Point2 {
     }
 
     /// Evaluate `(1 − t) self + t other`. Parameters outside the unit interval extrapolate.
+    /// Result storage uses the infallible allocation in [`Self::new`].
     pub fn lerp(&self, other: &Self, t: Real) -> Self {
         let one_minus_t = Real::one() - &t;
         self.lerp_with_weights(other, &one_minus_t, &t)
@@ -186,9 +188,21 @@ impl Point2 {
         one_minus_t: &Real,
         t: &Real,
     ) -> [Real; 2] {
+        Self::blend_coordinates(&self.0.coordinates, &other.0.coordinates, one_minus_t, t)
+    }
+
+    /// Combine two coordinate pairs with complementary weights. Successive
+    /// de Casteljau levels can share the scalar expressions without allocating
+    /// a point owner for each intermediate pair.
+    pub(crate) fn blend_coordinates(
+        left: &[Real; 2],
+        right: &[Real; 2],
+        one_minus_t: &Real,
+        t: &Real,
+    ) -> [Real; 2] {
         [
-            (self.x() * one_minus_t) + (other.x() * t),
-            (self.y() * one_minus_t) + (other.y() * t),
+            (&left[0] * one_minus_t) + (&right[0] * t),
+            (&left[1] * one_minus_t) + (&right[1] * t),
         ]
     }
 
@@ -205,7 +219,8 @@ impl Point2 {
         )
     }
 
-    /// Translates the point by the given Real delta.
+    /// Add a Cartesian displacement and store the two exact sums using
+    /// the infallible allocation in [`Self::new`].
     pub fn translated(&self, dx: Real, dy: Real) -> Self {
         Self::new(self.x() + dx, self.y() + dy)
     }

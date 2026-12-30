@@ -120,7 +120,7 @@ fn exact_quadratic_split_materializes_native_subcurves() {
         panic!("second fragment should be a quadratic");
     };
 
-    let midpoint = curve.point_at(r!(1 / 2));
+    let midpoint = curve.point_at(r!(1 / 2)).unwrap();
     assert_eq!(midpoint, pt!(2, 2));
     assert_eq!(left.end(), &midpoint);
     assert_eq!(right.start(), &midpoint);
@@ -137,8 +137,8 @@ fn exact_cubic_subcurve_matches_original_endpoints_at_range_bounds() {
         .subcurve_between_exact_with_policy(&r!(1 / 4), &r!(3 / 4), &CurveContext::STRICT)
         .unwrap();
 
-    assert_eq!(subcurve.start(), &curve.point_at(r!(1 / 4)));
-    assert_eq!(subcurve.end(), &curve.point_at(r!(3 / 4)));
+    assert_eq!(subcurve.start(), &curve.point_at(r!(1 / 4)).unwrap());
+    assert_eq!(subcurve.end(), &curve.point_at(r!(3 / 4)).unwrap());
 }
 
 /// Restrict a conic with middle weight 1/2 to its first half. The finite
@@ -195,7 +195,7 @@ fn linear_algebraic_boundary_materializes_native_subcurves() {
     };
     assert_eq!(start.scalar(), Some(&r!(0)));
     assert_eq!(end.scalar(), Some(&r!(1 / 2)));
-    assert_eq!(left.end(), &curve.point_at(r!(1 / 2)));
+    assert_eq!(left.end(), &curve.point_at(r!(1 / 2)).unwrap());
 }
 
 /// Bracket the irrational cut by rational cuts. Keep the original quadratic and
@@ -504,8 +504,8 @@ proptest! {
             .subcurve_between_exact_with_policy(&start, &end, &CurveContext::STRICT)
             .map_err(|error| TestCaseError::fail(format!("split failed: {error:?}")))?;
 
-        prop_assert_eq!(subcurve.start(), &curve.point_at(start));
-        prop_assert_eq!(subcurve.end(), &curve.point_at(end));
+        prop_assert_eq!(subcurve.start(), &curve.point_at(start).unwrap());
+        prop_assert_eq!(subcurve.end(), &curve.point_at(end).unwrap());
     }
 }
 

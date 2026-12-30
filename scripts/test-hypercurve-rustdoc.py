@@ -220,10 +220,15 @@ def check_reviewed_sources(report):
         "polynomial_point/storage_tests.rs",
         "selected_field.rs",
         "bezier_fit.rs",
+        "bezier.rs",
+        "bezier_topology.rs",
+        "point.rs",
         "bezier_fit/tests.rs",
         "bezier_region.rs",
         "bezier_region/tests.rs",
         "bezier_split.rs",
+        "point/equality_tests.rs",
+        "bezier/evaluation_tests.rs",
         "bezier_offset/conversion_tests.rs",
         "bezier_offset/conversion_tests/chord_tangents.rs",
         "bezier_offset/conversion_tests/collinear_replay.rs",
@@ -275,7 +280,7 @@ def check_reviewed_sources(report):
     ):
         paths = {item["span"]["filename"] for item in items
                  if item["crate_id"] == 0 and item["span"] and "module" in item["inner"]
-                 and Path(item["span"]["filename"]).as_posix().endswith("/" + suffix)}
+                 and Path(item["span"]["filename"]).match("src/" + suffix)}
         if len(paths) != 1:
             raise SystemExit(f"expected one local module source for {suffix}")
         sources.update(paths)
@@ -338,6 +343,8 @@ def check_registered_tests(expanded):
         "facts.rs",
         "lib.rs", "bezier_fit/tests.rs", "bezier_region.rs", "bezier_region/tests.rs",
         "bezier_split.rs",
+        "point/equality_tests.rs",
+        "bezier/evaluation_tests.rs",
         "bezier_offset/conversion_tests.rs",
         "bezier_offset/conversion_tests/chord_tangents.rs",
         "bezier_offset/conversion_tests/collinear_replay.rs",

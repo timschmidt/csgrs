@@ -218,7 +218,7 @@ fn zero_distance_parallel_is_exact_source_even_at_source_cusp() {
                 panic!("identity parallel was uncertain: {reason:?}")
             }
         };
-    assert_eq!(point, source.point_at(midpoint));
+    assert_eq!(point, source.point_at(midpoint).unwrap());
     let analysis = match crate::support::under_classified_result(&policy(), || {
         parallel.singularity_analysis(&CurveParameterRange2::unit())
     })
@@ -1458,7 +1458,7 @@ fn blend2d_cubic_reduction_has_exact_join_and_bound() {
     );
     let reduction = source.blend2d_two_quadratic_reduction().unwrap();
     assert_eq!(reduction.first().end(), reduction.second().start());
-    assert_eq!(reduction.first().end(), &source.point_at(q(1, 2)));
+    assert_eq!(reduction.first().end(), &source.point_at(q(1, 2)).unwrap());
     assert_eq!(reduction.same_parameter_error_bound(), &q(1, 54));
     assert_eq!(
         reduction
@@ -1801,7 +1801,7 @@ fn levien_candidate_matches_parallel_endpoints_tangents_and_midpoint() {
             Classification::Decided(point) => point,
             Classification::Uncertain(reason) => panic!("parallel evaluation failed: {reason:?}"),
         };
-        let fitted = candidate.curve().point_at(parameter);
+        let fitted = candidate.curve().point_at(parameter).unwrap();
         assert_real_eq(fitted.x(), exact.x());
         assert_real_eq(fitted.y(), exact.y());
     }

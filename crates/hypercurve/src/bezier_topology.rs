@@ -467,7 +467,7 @@ impl CubicBezier2 {
 fn bounds_from_axis_extrema(
     endpoints: [&Point2; 2],
     axis_roots: [Classification<Vec<Real>>; 2],
-    point_at: impl Fn(Real) -> Point2,
+    point_at: impl Fn(Real) -> CurveResult<Point2>,
 ) -> Classification<Aabb2> {
     let [x, y] = axis_roots;
     let x = decided!(x);
@@ -475,7 +475,11 @@ fn bounds_from_axis_extrema(
     // These derivative lists contain at most two parameters each.
     // Keep both axes independent, including distinct near-endpoint roots.
     let mut extrema = decided!(workspace(x.len() + y.len()));
-    extrema.extend(x.into_iter().chain(y).map(point_at));
+    for parameter in x.into_iter().chain(y) {
+        extrema.push(decided!(
+            point_at(parameter).map_or_else(projection_failure, Classification::Decided)
+        ));
+    }
     Aabb2::from_points(endpoints.into_iter().chain(&extrema))
 }
 
@@ -493,7 +497,12 @@ fn cubic_dyadic_parameters_for_point(
             return Classification::Uncertain(UncertaintyReason::Unsupported);
         };
         let parameter = &step * &Real::from(numerator);
-        match point_coordinates_equal(&curve.point_at(parameter.clone()), point, policy) {
+        let candidate = decided!(
+            curve
+                .point_at(parameter.clone())
+                .map_or_else(projection_failure, Classification::Decided)
+        );
+        match point_coordinates_equal(&candidate, point, policy) {
             Some(true) => {
                 if let Err(reason) = push_unique_sorted(&mut parameters, parameter, policy) {
                     return Classification::Uncertain(reason);
@@ -902,7 +911,8 @@ fn quadratic_parameters_for_point(
         policy,
     ));
     quadratic_point_parameters_from_root_sets(point, x_roots, y_roots, policy, |t| {
-        Classification::Decided(quadratic_point_at_controls(controls, t))
+        quadratic_point_at_controls(controls, t)
+            .map_or_else(projection_failure, Classification::Decided)
     })
 }
 
@@ -953,10 +963,15 @@ pub(crate) fn quadratic_point_parameters_from_root_sets(
 }
 
 /// Evaluate a candidate by two de Casteljau levels in the original chart.
-fn quadratic_point_at_controls(controls: [&Point2; 3], t: Real) -> Point2 {
-    let left = controls[0].lerp(controls[1], t.clone());
-    let right = controls[1].lerp(controls[2], t.clone());
-    left.lerp(&right, t)
+fn quadratic_point_at_controls(controls: [&Point2; 3], t: Real) -> CurveResult<Point2> {
+    let left = controls[0].affine_coordinates(controls[1], &(Real::one() - &t), &t);
+    let right = controls[1].affine_coordinates(controls[2], &(Real::one() - &t), &t);
+    Point2::try_from(Point2::blend_coordinates(
+        &left,
+        &right,
+        &(Real::one() - &t),
+        &t,
+    ))
 }
 
 /// Solve the linear coordinate derivative after dropping its positive

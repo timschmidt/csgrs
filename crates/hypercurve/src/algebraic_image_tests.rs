@@ -429,7 +429,7 @@ proptest! {
 
         let point = decided_ok(curve.point_at_algebraic_parameter(&parameter, &CurveContext::STRICT));
         let tangent = decided_ok(curve.tangent_at_algebraic_parameter(&parameter, &CurveContext::STRICT));
-        let exact_point = curve.point_at(r!(1 / 2));
+        let exact_point = curve.point_at(r!(1 / 2)).unwrap();
 
         prop_assert_eq!(point.status(), BezierAlgebraicImageStatus::Transformed);
         prop_assert_eq!(

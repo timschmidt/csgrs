@@ -129,7 +129,10 @@ fn cubic_containment_decides_the_image_not_the_control_hull() {
     );
 
     let peak = Point2::new(Real::from(10), ratio(9, 4));
-    assert!(same_point(&fixture_cubic().point_at(ratio(1, 2)), &peak));
+    assert!(same_point(
+        &fixture_cubic().point_at(ratio(1, 2)).unwrap(),
+        &peak
+    ));
     assert_contained(&path, &below(ratio(5, 2)));
     assert_contained(&path, &below(ratio(9, 4)));
     assert_contained(&path, &below(ratio(9, 4) + tiny(100)));
@@ -528,7 +531,7 @@ fn flattening_bounds_set_distance_not_same_parameter_distance() {
     assert!(same_point(&polyline.points()[0], &point(0, 0)));
     assert!(same_point(&polyline.points()[1], &point(1, 0)));
     let half = ratio(1, 2);
-    let on_curve = cubic.point_at(half.clone());
+    let on_curve = cubic.point_at(half.clone()).unwrap();
     let same_parameter = half - on_curve.x().clone();
     assert_eq!(compare(&same_parameter, &ratio(3, 8)), Ordering::Equal);
     assert_eq!(

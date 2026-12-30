@@ -210,7 +210,7 @@ pub(crate) fn retained_native_fragment_segment(
                 {
                     match parameter.represented_quadratic_point_with_policy(policy)? {
                         Classification::Decided(Some(value)) => {
-                            return Ok(subcurve_point_at(source_curve, value, policy));
+                            return Ok(source_curve.point_at_affine_with_policy(&value, policy));
                         }
                         Classification::Decided(None) => {}
                         Classification::Uncertain(reason) => {

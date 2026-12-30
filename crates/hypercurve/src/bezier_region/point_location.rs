@@ -22,7 +22,7 @@ pub(super) fn native_loop_sample_point(
         Ok(half) => half,
         Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
     };
-    subcurve_point_at(fragment, half, policy)
+    fragment.point_at_affine_with_policy(&half, policy)
 }
 
 /// Seek a point on the boundary in traversal order. Materialized spans
@@ -55,18 +55,18 @@ pub(super) fn retained_loop_sample_point_evidence(
                     Classification::Uncertain(reason) => Classification::Uncertain(reason),
                 }
             }
-            BezierSplitFragment2::Materialized { curve, .. } => {
-                subcurve_point_at(curve, half.clone(), policy).map(CurvePoint2::from)
-            }
+            BezierSplitFragment2::Materialized { curve, .. } => curve
+                .point_at_affine_with_policy(&half, policy)
+                .map(CurvePoint2::from),
             BezierSplitFragment2::RetainedBezier {
                 start,
                 end,
                 source_curve,
                 ..
             } => match start.strict_scalar_between(end, policy)? {
-                Classification::Decided(parameter) => {
-                    subcurve_point_at(source_curve, parameter, policy).map(CurvePoint2::from)
-                }
+                Classification::Decided(parameter) => source_curve
+                    .point_at_affine_with_policy(&parameter, policy)
+                    .map(CurvePoint2::from),
                 Classification::Uncertain(reason) => Classification::Uncertain(reason),
             },
             BezierSplitFragment2::AnalyticParallel(fragment) => fragment
@@ -2454,7 +2454,7 @@ pub(super) fn classify_point_with_retained_ray_skipping_origin(
                                     Classification::Decided(order)
                                 } else {
                                     let contact_point = decided!(
-                                        subcurve_point_at(curve, parameter.clone(), policy),
+                                        curve.point_at_affine_with_policy(parameter, policy),
                                         Ok
                                     );
                                     let delta_x = contact_point.x() - point.x();
@@ -2783,7 +2783,7 @@ pub(super) fn classify_point_with_ray(
                                     Classification::Decided(order)
                                 } else {
                                     let contact_point = decided!(
-                                        subcurve_point_at(fragment, parameter.clone(), policy,),
+                                        fragment.point_at_affine_with_policy(parameter, policy),
                                         Ok
                                     );
                                     let delta_x = contact_point.x() - point.x();
@@ -3206,24 +3206,6 @@ pub(super) fn subcurve_query_bounds(
         }
         BezierSubcurve2::RationalQuadratic(curve) => curve.certified_bounds(),
         BezierSubcurve2::Rational(curve) => curve.certified_bounds_classified(),
-    }
-}
-
-/// Evaluate at the supplied scalar parameter. Polynomial spans evaluate directly.
-/// Rational spans classify denominator and policy failures. General rational
-/// evaluation accepts affine parameters outside the authored unit chart.
-pub(super) fn subcurve_point_at(
-    curve: &BezierSubcurve2,
-    parameter: Real,
-    policy: &CurveContext,
-) -> Classification<Point2> {
-    match curve {
-        BezierSubcurve2::Quadratic(curve) => Classification::Decided(curve.point_at(parameter)),
-        BezierSubcurve2::Cubic(curve) => Classification::Decided(curve.point_at(parameter)),
-        BezierSubcurve2::RationalQuadratic(curve) => curve.point_at_with_policy(parameter, policy),
-        // The owning fragment supplies the domain; retained endpoints and
-        // interior samples may lie outside the author's unit interval.
-        BezierSubcurve2::Rational(curve) => curve.point_at_affine_classified(&parameter, policy),
     }
 }
 

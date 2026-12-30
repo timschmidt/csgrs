@@ -2119,8 +2119,24 @@ impl Curve2 {
                         };
                         evaluate_promoted_arc(fragments, parameter, policy)
                     }
-                    CurveGeometry2::QuadraticBezier(curve) => Ok(curve.point_at(parameter.clone())),
-                    CurveGeometry2::CubicBezier(curve) => Ok(curve.point_at(parameter.clone())),
+                    CurveGeometry2::QuadraticBezier(curve) => {
+                        curve.point_at(parameter.clone()).map_err(|cause| {
+                            ExactCurveError::invalid(
+                                CurveOperation2::Evaluation,
+                                CurveFamily2::QuadraticBezier,
+                                cause,
+                            )
+                        })
+                    }
+                    CurveGeometry2::CubicBezier(curve) => {
+                        curve.point_at(parameter.clone()).map_err(|cause| {
+                            ExactCurveError::invalid(
+                                CurveOperation2::Evaluation,
+                                CurveFamily2::CubicBezier,
+                                cause,
+                            )
+                        })
+                    }
                     CurveGeometry2::RationalQuadraticBezier(curve) => {
                         match curve.point_at_with_policy(parameter.clone(), policy) {
                             Classification::Decided(point) => Ok(point),
@@ -8142,11 +8158,11 @@ mod tests {
             let exterior = source
                 .subcurve_between_affine_exact(&start, &Real::zero(), &policy)
                 .expect("a finite exterior interval ending at zero must materialize");
-            assert_eq!(exterior.start(), &source.point_at(start.clone()));
+            assert_eq!(exterior.start(), &source.point_at(start.clone()).unwrap());
             assert_eq!(exterior.end(), source.start());
             assert_eq!(
-                exterior.point_at(r!(1 / 2)),
-                source.point_at(middle.clone())
+                exterior.point_at(r!(1 / 2)).unwrap(),
+                source.point_at(middle.clone()).unwrap()
             );
         }
     }
@@ -8164,8 +8180,8 @@ mod tests {
         let source = Curve2::try_from(cubic.clone()).unwrap();
         let next_parameter = r!(1 / 4);
         let previous_parameter = r!(3 / 4);
-        let next_point = cubic.point_at(next_parameter.clone());
-        let previous_point = cubic.point_at(previous_parameter.clone());
+        let next_point = cubic.point_at(next_parameter.clone()).unwrap();
+        let previous_point = cubic.point_at(previous_parameter.clone()).unwrap();
         let next = CornerCut2 {
             parameter: exact_corner_parameter(next_parameter),
             point: next_point.clone().into(),
@@ -8193,13 +8209,16 @@ mod tests {
             let Some(CurveGeometry2::CubicBezier(body)) = body.geometry() else {
                 unreachable!();
             };
-            assert_eq!(body.point_at(r!(1 / 2)), cubic.point_at(r!(1 / 2)));
+            assert_eq!(
+                body.point_at(r!(1 / 2)).unwrap(),
+                cubic.point_at(r!(1 / 2)).unwrap()
+            );
         }
 
         let next_parameter = (-Real::one() / Real::from(4_i8)).unwrap();
         let previous_parameter = r!(5 / 4);
-        let next_point = cubic.point_at(next_parameter.clone());
-        let previous_point = cubic.point_at(previous_parameter.clone());
+        let next_point = cubic.point_at(next_parameter.clone()).unwrap();
+        let previous_point = cubic.point_at(previous_parameter.clone()).unwrap();
         let next = CornerCut2 {
             parameter: exact_corner_parameter(next_parameter),
             point: next_point.clone().into(),
@@ -8226,7 +8245,10 @@ mod tests {
             let Some(CurveGeometry2::CubicBezier(body)) = body.geometry() else {
                 unreachable!();
             };
-            assert_eq!(body.point_at(r!(1 / 2)), cubic.point_at(r!(1 / 2)));
+            assert_eq!(
+                body.point_at(r!(1 / 2)).unwrap(),
+                cubic.point_at(r!(1 / 2)).unwrap()
+            );
         }
     }
 

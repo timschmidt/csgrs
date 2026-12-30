@@ -88,11 +88,11 @@ fn optimized_polynomial_evaluation_matches_de_casteljau_exactly() {
 
     for parameter in parameters {
         assert_eq!(
-            quadratic.point_at(parameter.clone()),
+            quadratic.point_at(parameter.clone()).unwrap(),
             quadratic_de_casteljau(&quadratic, parameter.clone())
         );
         assert_eq!(
-            cubic.point_at(parameter.clone()),
+            cubic.point_at(parameter.clone()).unwrap(),
             cubic_de_casteljau(&cubic, parameter.clone())
         );
         let symbolic_expected = if parameter.exact_rational_ref().is_some() {
@@ -100,7 +100,10 @@ fn optimized_polynomial_evaluation_matches_de_casteljau_exactly() {
         } else {
             cubic_de_casteljau(&symbolic_cubic, parameter.clone())
         };
-        assert_eq!(symbolic_cubic.point_at(parameter), symbolic_expected);
+        assert_eq!(
+            symbolic_cubic.point_at(parameter).unwrap(),
+            symbolic_expected
+        );
     }
 }
 

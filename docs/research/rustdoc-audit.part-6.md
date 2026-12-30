@@ -9799,3 +9799,129 @@ Local evidence branch `rustdoc-point-witnesses-20261230` at
 `3181956ecffcb275478536d7f8054887867344d9` retains
 `docs/evidence/2026-12-30-point-witnesses` (118 files, 453,636 bytes,
 digest `6c05ce7f99f03de46a8ae8389b2cd1ae0fe06e07a9a0473344e5123ff0dd54f1`).
+
+## Polynomial evaluation and subdivision (30 December 2026)
+
+Hypercurve owns polynomial point storage and failure propagation
+through interpolation, restriction, topology and analytic parallels
+(P6, P8–P10, P17–P20, P30, P36). The parameter can lie outside the
+unit interval. Incidence and trimming still need the domain and
+branch of the selected piece.
+
+### Reproduction and repair
+
+Nine refusal tests missed their intended reservations on the parent.
+They cover extrema, contact, subcurve evaluation, cold translation,
+quadratic and cubic cuts, a parallel at positive distance, midpoint
+interpolation and Hermite interpolation. The parent passed the 84
+selected existing cases before the probes.
+
+Both polynomial `point_at` methods now return `CurveResult<Point2>`.
+Cubic `split_at_exact` returns a result containing both children,
+as for quadratics. Updated the callers and exercised the
+[migration example](../MIGRATIONS.md) at a cubic summit. The raw
+point constructors, translation and interpolation conveniences
+remain infallible. The checked operations reserve storage for
+published points and check work before returning. No work scope
+here bounds every allocation in the scalar expressions.
+
+Rational inputs retain the Horner or Bernstein products. Other
+inputs use coordinate pairs for the de Casteljau intermediates.
+Subdivision shares the cut and checks three new points for a
+quadratic and five for a cubic. Denying each in turn must leave
+the source usable. Checked both control polygons and evaluated
+the children at their midpoints. Solving for the quadratic control
+and constructing both cubic controls also check storage. Tests
+recover the original constraints and endpoint derivatives on retry.
+
+The affine subcurve query keeps the general rational continuation
+separate from evaluation on the unit span. Traced this distinction
+through bounds, splines, regions and native fragments. Checked
+point incidence, extrema and dyadic search for refusal before
+publishing candidates. The cold parallel tests translate (1,1)
+to (4,−1) and the stationary zero-distance result (2,0) to (5,−2)
+without demanding a normal at the stationary point. Public allocator
+tests also check the operation and family on the error.
+
+### Evaluation evidence
+
+For k equal to 2 or 3, the arch is (kt,2kt(1−t)). Checked the
+coordinates and certainty under both policies for t = 1/2 and
+t = √2. On x86-64, three warm measurements per policy gave one
+request for 104 bytes at the rational midpoint before and after.
+At √2 the quadratic changed from 16 requests for 1,248 bytes to
+14 for 1,040 and the cubic from 38 for 2,928 to 33 for 2,408.
+Separate traces gave zero exact rational comparisons, eight exact
+rational products at the midpoint and zero at √2, with no approximate
+events. Regression tests pin the rational counts. The evaluation
+benchmark completed. Overlap of independent enclosures in the
+benchmark alone proves neither exact equality nor a speedup.
+
+### Source review
+
+Matched three prior digests and reviewed the edits to retained
+measure, parallel points and structural facts. Read seven additional
+files (4,460 lines). Checked positive equality evidence against
+shared storage and fresh coincidence decisions, including cancellation,
+large and small scales and concurrent readers. Reviewed endpoint
+tangent order, transform preconditions, directed fragments and
+promotion of a line. For topology checked the constant-coordinate
+case, derivative roots near the boundary, contact sides and the
+remaining root at 1/4 after deflating 3/4. The 511 interior probes
+k/512 cannot find 1/3. The tests distinguish a decided bound from
+a symbolic query that could remain uncertain.
+
+Reviewed the quadratic and cubic evaluations, exterior parameters,
+weighted and spline segments, depth retry and benchmark controls.
+The two quarter-parameter fixtures also have positive roots
+(√793−19)/18 and (√3−1)/2 from the residual quadratic factors.
+Only the following versions receive whole-file credit.
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_retained_measure.rs` `7d6647e8dca5feb8a3d239318ae0d9ab9e2868e86cec89637ee4b03bf8a270e4`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/parallel_point.rs` `a9eb337861f2b89255446851e92730e35a30b6d0d1b7c22002ec1bfa9cbd0fbe`
+- Whole-file SHA-256 `crates/hypercurve/tests/exact_structural_facts.rs` `260857a48cb2a99366cdc7c5e0717de3bb445800e1cc80ae676f93a81add8052`
+- Whole-file SHA-256 `crates/hypercurve/src/point.rs` `f1d11333613ca168abb7d6d1579e7844c22c5a6870fd3a05b45dc2cd23efd817`
+- Whole-file SHA-256 `crates/hypercurve/src/point/equality_tests.rs` `f095ac99ecb548f269c3fa745f965af381bcc916d09526e04f1fa9d12ad59bdc`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier.rs` `5cd9348b743068261fb599677cc276dbad657804deb2ba73faba6cb90c94e296`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_topology.rs` `32d852f3b025e26d6f54087631f995131e26c5f2073bc37598e7000c748030d5`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier/evaluation_tests.rs` `06c102b4705fc2358f8c7b64a8bd14f4c2ff51e1074d0aefd3ebdbb8ef7513f8`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_bezier_evaluation.rs` `d76cbff0d84dab6d9a15ed9dd5516feb0f142234fd285323914b75665ced76b1`
+- Whole-file SHA-256 `crates/hypercurve/benches/bezier_evaluation.rs` `7a3ab9d84f731e3286613e16f0403d6447112c3a9441ed426ac01b6a7918bc4e`
+
+### Checks and limits
+
+Default and all-feature public and private Hypercurve Rustdoc
+passed with warnings denied. Checked links, exports, derived
+methods, 12,571 and 13,206 declarations, 3,317 and 3,451 fields,
+3,474 test fields, 3,870 unit registrations and 116 integration
+registrations. The checker initially conflated two modules named
+`point.rs`. It now matches paths relative to `src`. Removing two
+test sources and six module descriptions in memory triggered the
+expected diagnostics, including both point modules separately.
+
+Across the repository 103,430 of 105,286 parsed declarations and
+all 1,284 block locals had literal docs. Inner docs accounted for
+1,853 modules and included READMEs for three. All 115 tracked
+integration digests matched after reviewing the changed guide.
+These counts are separate from the whole-file review.
+
+Linux passed 280 default units, 285 traced SVG units, 285 all-feature
+units, 22 traced SVG doctests, 116 release cases in six integration
+binaries and three allocator tests. Node WASI preview 1 passed 59
+unit cases with its experimental runtime warning. Counts overlap.
+Formatting, all-feature all-target Hypercurve Clippy, WASM UI
+Clippy, native UI, fuzz binaries and selected downstream all-target
+checks passed. Cargo warned about the root doc-only dependency
+`doc-image-embed`. Full workflows were waived. Regenerated paired
+docs in fresh directories and removed a measurement probe from
+the disposable example tree before retrying. Verified all six
+patches against the parent and the final one against staged files.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 20 serial issue IDs, 40 failing checks, four
+controls and R7 split. No new CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-source-evaluation-20261230` at
+`0abecad9956c6b614d2ef6da5c6f8455911ba445` retains
+`docs/evidence/2026-12-30-source-evaluation` (123 files, 516,733 bytes,
+digest `54b5c69879b3824379133837e91a1455438ce5bab40a9ced5bbe167cb54270de`).

@@ -659,7 +659,7 @@ fn span_axis_extrema(
             Classification::Decided(false) => continue,
             Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
         }
-        match span_point_at(span, root, policy) {
+        match span.point_at_with_policy(&root, policy) {
             Classification::Decided(point) => points.push(point.into()),
             Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
         }
@@ -688,21 +688,6 @@ fn extremum_in_range(
         }
     }
     Ok(Classification::Decided(true))
-}
-
-/// Evaluate a scalar-parameter candidate. A rational span also needs a
-/// decided denominator to produce Cartesian coordinates.
-fn span_point_at(
-    span: &BezierSubcurve2,
-    parameter: crate::Real,
-    policy: &CurveContext,
-) -> Classification<Point2> {
-    match span {
-        BezierSubcurve2::Quadratic(curve) => Classification::Decided(curve.point_at(parameter)),
-        BezierSubcurve2::Cubic(curve) => Classification::Decided(curve.point_at(parameter)),
-        BezierSubcurve2::RationalQuadratic(curve) => curve.point_at_with_policy(parameter, policy),
-        BezierSubcurve2::Rational(curve) => curve.point_at_classified(&parameter, policy),
-    }
 }
 
 /// Borrow the coordinate compared to a side perpendicular to this axis.

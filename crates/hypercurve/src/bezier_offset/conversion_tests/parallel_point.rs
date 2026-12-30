@@ -471,3 +471,31 @@ fn scalar_witness_bounds_storage() {
         }
     }
 }
+
+/// Before projective caching, both the polynomial source and the
+/// translated image need checked storage. A stationary zero offset
+/// has no frame requirement. The regular offset uses the left normal.
+#[test]
+fn cold_translation_storage() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let stationary = BezierAnalyticParallelPoint2::new(
+            CubicBezier2::new(pt!(2, 0), pt!(2, 0), pt!(2, 0), pt!(2, 0))
+                .parallel_left(Real::zero())
+                .unwrap(),
+            BezierParameter2::Exact(r!(1 / 2)),
+            &policy,
+        );
+        for (source, expected) in [(unit_point(&policy), pt!(4, -1)), (stationary, pt!(5, -2))] {
+            let point = source.translated(&r!(3), &r!(-2), &policy).unwrap();
+            let query = || point.represented_point(&policy).unwrap();
+            for skip in 0..2 {
+                assert!(point.data.recursive_projective_point.get().is_none());
+                assert_eq!(
+                    Point2::refuse_storage(skip, query),
+                    Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                );
+                assert_eq!(decided(query()), Some(expected.clone()));
+            }
+        }
+    }
+}

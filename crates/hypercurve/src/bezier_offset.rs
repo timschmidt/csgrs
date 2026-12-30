@@ -341,7 +341,8 @@ impl BezierParallelSource2 {
     }
 
     /// Split the source at the parameter admitted by the parallel caller. Each child has a
-    /// fresh unit parameter. A quadratic may need line and contact storage. Rational
+    /// fresh unit parameter. Both polynomial families can refuse control storage. A quadratic
+    /// may also need line and contact evidence. Rational
     /// subdivision propagates its classified result or construction error.
     fn split_at_exact(
         &self,
@@ -357,7 +358,7 @@ impl BezierParallelSource2 {
                 )))
             }
             Self::Cubic(source) => {
-                let (left, right) = source.split_at_exact(parameter.clone());
+                let (left, right) = source.split_at_exact(parameter.clone())?;
                 Ok(Classification::Decided((
                     Self::Cubic(left),
                     Self::Cubic(right),

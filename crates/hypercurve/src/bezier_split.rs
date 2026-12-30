@@ -1898,15 +1898,21 @@ impl BezierSubcurve2 {
         }
     }
 
-    /// Evaluates this native subcurve at an exact local parameter.
+    /// Evaluate at an exact local parameter. Preserve work and result
+    /// storage refusals. The general rational evaluator checks its unit
+    /// chart. For a retained extension use [`Self::point_at_affine_with_policy`].
     pub(crate) fn point_at_with_policy(
         &self,
         parameter: &Real,
         policy: &CurveContext,
     ) -> Classification<Point2> {
         match self {
-            Self::Quadratic(curve) => Classification::Decided(curve.point_at(parameter.clone())),
-            Self::Cubic(curve) => Classification::Decided(curve.point_at(parameter.clone())),
+            Self::Quadratic(curve) => curve
+                .point_at(parameter.clone())
+                .map_or_else(crate::policy::projection_failure, Classification::Decided),
+            Self::Cubic(curve) => curve
+                .point_at(parameter.clone())
+                .map_or_else(crate::policy::projection_failure, Classification::Decided),
             Self::RationalQuadratic(curve) => curve.point_at_with_policy(parameter.clone(), policy),
             Self::Rational(curve) => curve.point_at_classified(parameter, policy),
         }
@@ -2198,7 +2204,7 @@ impl QuadraticBezier2 {
     ) -> CurveResult<QuadraticBezier2> {
         validate_ordered_exact_range(start, end, policy)?;
         if compare_reals(start, end, policy) == Some(Ordering::Equal) {
-            let point = self.point_at(start.clone());
+            let point = self.point_at(start.clone())?;
             return Ok(QuadraticBezier2::new(point.clone(), point.clone(), point));
         }
         if compare_reals(start, &Real::zero(), policy) == Some(Ordering::Equal)
@@ -2238,20 +2244,17 @@ impl QuadraticBezier2 {
     /// A promoted line retains directed support and incident contacts on
     /// each noncollapsed child when its orientation is known. A point child
     /// needs no line proof. An unresolved orientation cannot carry directed
-    /// contacts. A refused support, contact list or proof owner returns
+    /// contacts. A refused control, support, contact list or proof owner returns
     /// [`CurveError::StorageUnavailable`] without publishing either child.
     /// An interrupted work scope also fails. Scalar allocations have
     /// separate limits.
     pub fn split_at_exact(&self, t: Real) -> CurveResult<(Self, Self)> {
         crate::storage::require_slots(crate::policy::poll_work())?;
         let one_minus_t = Real::one() - &t;
-        let p01 = self
-            .start()
-            .lerp_with_weights(self.control(), &one_minus_t, &t);
-        let p12 = self
-            .control()
-            .lerp_with_weights(self.end(), &one_minus_t, &t);
-        let p012 = p01.lerp_with_weights(&p12, &one_minus_t, &t);
+        let [left, cut, right] = self.subdivision_coordinates(&t, &one_minus_t);
+        let p01 = Point2::try_from(left)?;
+        let p12 = Point2::try_from(right)?;
+        let p012 = Point2::try_from(cut)?;
         let children = if self.retained_exact_line_image().is_none() {
             (
                 Self::new(self.start().clone(), p01, p012.clone()),
@@ -2336,7 +2339,7 @@ impl CubicBezier2 {
     ) -> CurveResult<CubicBezier2> {
         validate_ordered_exact_range(start, end, policy)?;
         if compare_reals(start, end, policy) == Some(Ordering::Equal) {
-            let point = self.point_at(start.clone());
+            let point = self.point_at(start.clone())?;
             return Ok(CubicBezier2::new(
                 point.clone(),
                 point.clone(),
@@ -2350,45 +2353,50 @@ impl CubicBezier2 {
             return Ok(self.clone());
         }
         if compare_reals(start, &Real::zero(), policy) == Some(Ordering::Equal) {
-            let (left, _) = self.split_at_exact(end.clone());
+            let (left, _) = self.split_at_exact(end.clone())?;
             return Ok(left);
         }
         if compare_reals(end, &Real::one(), policy) == Some(Ordering::Equal) {
-            let (_, right) = self.split_at_exact(start.clone());
+            let (_, right) = self.split_at_exact(start.clone())?;
             return Ok(right);
         }
         if compare_reals(end, &Real::zero(), policy) == Some(Ordering::Equal) {
-            let (_, right) = self.split_at_exact(start.clone());
+            let (_, right) = self.split_at_exact(start.clone())?;
             let local_end = ((end - start) / (Real::one() - start))?;
-            let (middle, _) = right.split_at_exact(local_end);
+            let (middle, _) = right.split_at_exact(local_end)?;
             return Ok(middle);
         }
 
-        let (left, _) = self.split_at_exact(end.clone());
+        let (left, _) = self.split_at_exact(end.clone())?;
         let local_start = (start.clone() / end.clone())?;
-        let (_, middle) = left.split_at_exact(local_start);
+        let (_, middle) = left.split_at_exact(local_start)?;
         Ok(middle)
     }
 
-    /// Splits this cubic at one represented parameter.
-    pub fn split_at_exact(&self, t: Real) -> (CubicBezier2, CubicBezier2) {
-        let one_minus_t = Real::one() - &t;
-        let p01 = self
-            .start()
-            .lerp_with_weights(self.control1(), &one_minus_t, &t);
-        let p12 = self
-            .control1()
-            .lerp_with_weights(self.control2(), &one_minus_t, &t);
-        let p23 = self
-            .control2()
-            .lerp_with_weights(self.end(), &one_minus_t, &t);
-        let p012 = p01.lerp_with_weights(&p12, &one_minus_t, &t);
-        let p123 = p12.lerp_with_weights(&p23, &one_minus_t, &t);
-        let p0123 = p012.lerp_with_weights(&p123, &one_minus_t, &t);
-        (
-            CubicBezier2::new(self.start().clone(), p01, p012, p0123.clone()),
-            CubicBezier2::new(p0123, p123, p23, self.end().clone()),
-        )
+    /// Split at any represented parameter, including extrapolation.
+    /// The children map their unit intervals to `[0,t]` and `[t,1]`
+    /// and share the exact cut. Refusal of any control allocation
+    /// returns [`CurveError::StorageUnavailable`]. Denied work blocks
+    /// both children. Scalar arithmetic has separate resource costs.
+    pub fn split_at_exact(&self, t: Real) -> CurveResult<(Self, Self)> {
+        crate::policy::curve_result_with_work(|| {
+            let [p01, p012, cut, p123, p23] = self.subdivision_coordinates(&t);
+            let cut = Point2::try_from(cut)?;
+            Ok((
+                Self::new(
+                    self.start().clone(),
+                    Point2::try_from(p01)?,
+                    Point2::try_from(p012)?,
+                    cut.clone(),
+                ),
+                Self::new(
+                    cut,
+                    Point2::try_from(p123)?,
+                    Point2::try_from(p23)?,
+                    self.end().clone(),
+                ),
+            ))
+        })
     }
 }
 

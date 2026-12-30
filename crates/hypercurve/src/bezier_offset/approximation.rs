@@ -442,8 +442,8 @@ impl PolynomialBezierNode2 {
         }
     }
 
-    /// Evaluate the polynomial at the exact dyadic midpoint of the local chart.
-    pub(super) fn point_at_half(&self) -> Point2 {
+    /// Evaluate at the local midpoint and propagate work or point storage refusal.
+    pub(super) fn point_at_half(&self) -> CurveResult<Point2> {
         let half = (Real::one() / Real::from(2_i8)).expect("division by two is exact");
         match self {
             Self::Quadratic(curve) => curve.point_at(half),
@@ -452,7 +452,7 @@ impl PolynomialBezierNode2 {
     }
 
     /// Return the two exact de Casteljau halves in increasing parameter order. Each child uses
-    /// a new unit chart. A failed line restriction yields no pair to verify.
+    /// a new unit chart. Failed control storage or line restriction yields no pair to verify.
     pub(super) fn split_half(&self) -> CurveResult<(Self, Self)> {
         let half = (Real::one() / Real::from(2_i8))?;
         Ok(match self {
@@ -461,7 +461,7 @@ impl PolynomialBezierNode2 {
                 (Self::Quadratic(left), Self::Quadratic(right))
             }
             Self::Cubic(curve) => {
-                let (left, right) = curve.split_at_exact(half);
+                let (left, right) = curve.split_at_exact(half)?;
                 (Self::Cubic(left), Self::Cubic(right))
             }
         })
@@ -563,9 +563,9 @@ pub(super) fn verify_parallel_node(
     trace.maximum_depth = trace.maximum_depth.max(depth);
     let exact_midpoint = match distance {
         Some(distance) => decided!(source.exact_parallel_midpoint(distance, policy)?, Ok),
-        None => source.point_at_half(),
+        None => source.point_at_half()?,
     };
-    let candidate_midpoint = candidate.point_at_half();
+    let candidate_midpoint = candidate.point_at_half()?;
     let midpoint_error = exact_midpoint
         .distance_squared(&candidate_midpoint)
         .sqrt()?;

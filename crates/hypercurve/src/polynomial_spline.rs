@@ -1360,28 +1360,11 @@ fn evaluate_span(
             cause.into(),
         )
     })?;
-    match span {
-        BezierSubcurve2::Quadratic(curve) => Ok(curve.point_at(local)),
-        BezierSubcurve2::Cubic(curve) => Ok(curve.point_at(local)),
-        BezierSubcurve2::RationalQuadratic(curve) => {
-            match curve.point_at_with_policy(local, policy) {
-                Classification::Decided(point) => Ok(point),
-                Classification::Uncertain(reason) => Err(ExactCurveError::blocked(
-                    CurveOperation2::Evaluation,
-                    CurveFamily2::PolynomialBSpline,
-                    reason,
-                )),
-            }
-        }
-        BezierSubcurve2::Rational(curve) => match curve.point_at_classified(&local, policy) {
-            Classification::Decided(point) => Ok(point),
-            Classification::Uncertain(reason) => Err(ExactCurveError::blocked(
-                CurveOperation2::Evaluation,
-                CurveFamily2::PolynomialBSpline,
-                reason,
-            )),
-        },
-    }
+    ExactCurveError::decided_for(
+        CurveOperation2::Evaluation,
+        CurveFamily2::PolynomialBSpline,
+        span.point_at_with_policy(&local, policy),
+    )
 }
 
 /// Map the authored parameter affinely to the local unit interval using the nonempty

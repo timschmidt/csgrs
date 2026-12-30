@@ -931,8 +931,8 @@ mod tests {
             .unwrap();
         assert_eq!(quarter.parameter_span(), (&r!(1 / 2), &r!(1 / 2)));
         assert_eq!(
-            first.point_at(quarter.parameter_span().0.clone()),
-            curve.point_at(r!(1 / 4))
+            first.point_at(quarter.parameter_span().0.clone()).unwrap(),
+            curve.point_at(r!(1 / 4)).unwrap()
         );
     }
 
