@@ -445,7 +445,9 @@ fn render_readme_meshes() {
         &curve::circle(0.18, 32).expect("valid planar fixture"),
         1.0,
         0.0,
+        csgrs::GeometryContext::STRICT,
     )
+    .and_then(csgrs::GeometryOutcome::require_certified)
     .expect("valid planar transform fixture");
     render_mesh(
         "revolve",

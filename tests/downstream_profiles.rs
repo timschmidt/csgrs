@@ -53,8 +53,14 @@ fn parabola_region() -> CurveRegion2 {
 
 /// Builds the exact rectangle `[-3,3] × [2,5]` that removes the parabola's upper part.
 fn upper_cutter() -> CurveRegion2 {
-    curve::translated(&curve::rectangle(r(6), r(3)).expect("rectangle"), r(-3), r(2))
-        .expect("translation")
+    curve::translated(
+        &curve::rectangle(r(6), r(3)).expect("rectangle"),
+        r(-3),
+        r(2),
+        csgrs::GeometryContext::STRICT,
+    )
+    .and_then(csgrs::GeometryOutcome::require_certified)
+    .expect("translation")
 }
 
 /// Checks algebraic trims through difference, scaling and explicit sampled extrusion.
@@ -79,12 +85,18 @@ fn quadratic_bezier_region_keeps_algebraic_fragments_until_meshing() {
         "cut area",
     );
 
-    let scaled = curve::scaled(&cut, r(2), r(3)).expect("scale");
+    let scaled = curve::scaled(&cut, r(2), r(3), csgrs::GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .expect("scale");
     assert!(scaled.has_algebraic_fragments());
     let expected_area = r(16) * sqrt(2);
     assert_strictly_equal(&filled_area(&scaled), &expected_area, "scaled area");
     // Covariance: scaling the operands first gives the same set.
-    let scale = |region: &CurveRegion2| curve::scaled(region, r(2), r(3)).expect("scale");
+    let scale = |region: &CurveRegion2| {
+        curve::scaled(region, r(2), r(3), csgrs::GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("scale")
+    };
     let covariant = scale(&parabola_region())
         .boolean_region(&scale(&upper_cutter()), RegionOp::Difference)
         .expect("strict region difference");
@@ -127,7 +139,8 @@ fn quadratic_bezier_region_keeps_algebraic_fragments_until_meshing() {
     // the line at algebraic parameters, and their envelope is the conservative
     // bound of a rational parameter interval around them, so it encloses
     // [-2 sqrt 2, 2 sqrt 2] without promising those values.
-    let bounds = curve::bounding_box(&scaled)
+    let bounds = curve::bounding_box(&scaled, csgrs::GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
         .expect("strict bounds")
         .expect("nonempty region");
     assert_strictly_equal(&bounds.mins.y, &r(0), "minimum y");
@@ -196,8 +209,14 @@ fn base_area(mesh: &TriangleMesh) -> Real {
 /// below 0.063 is a smoke check, not a certified analytic error bound.
 #[test]
 fn round_offset_square_taper_keeps_its_exact_profile_measures() {
-    let square = curve::translated(&curve::square(r(50)).expect("square"), r(-25), r(-25))
-        .expect("translation");
+    let square = curve::translated(
+        &curve::square(r(50)).expect("square"),
+        r(-25),
+        r(-25),
+        csgrs::GeometryContext::STRICT,
+    )
+    .and_then(csgrs::GeometryOutcome::require_certified)
+    .expect("translation");
     let rounded = square
         .offset(r(10), &OffsetCornerStyle2::Round)
         .expect("round offset");
@@ -208,7 +227,8 @@ fn round_offset_square_taper_keeps_its_exact_profile_measures() {
         &(r(4500) + r(100) * Real::pi()),
         "rounded square area",
     );
-    let bounds = curve::bounding_box(&rounded)
+    let bounds = curve::bounding_box(&rounded, csgrs::GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
         .expect("strict bounds")
         .expect("nonempty region");
     for (actual, expected) in [
@@ -332,7 +352,8 @@ fn circle_wall_from_opposite_offsets_keeps_one_hole() {
                 if blocker.reason() == hypersolve::classification::UncertaintyReason::Ordering
         )
     };
-    let error = curve::bounding_box(&inner).expect_err("bounds of the eroded polygon");
+    let error = curve::bounding_box(&inner, csgrs::GeometryContext::STRICT)
+        .expect_err("bounds of the eroded polygon");
     assert!(is_ordering_blocker(&error), "{error:?}");
     let error =
         curve::classify_xy(&wall, r(15) - secant, r(0), csgrs::GeometryContext::STRICT)
@@ -377,7 +398,12 @@ fn collapsed_negative_offsets_are_empty_not_the_input() {
         for style in &styles {
             let collapsed = unit.offset(distance.clone(), style).expect("offset");
             assert!(collapsed.is_empty(), "{style:?}: the collapse is not empty");
-            assert_eq!(curve::bounding_box(&collapsed).expect("bounds"), None);
+            assert_eq!(
+                curve::bounding_box(&collapsed, csgrs::GeometryContext::STRICT)
+                    .and_then(csgrs::GeometryOutcome::require_certified)
+                    .expect("bounds"),
+                None
+            );
             // The empty result composes: extrusion is canonical empty and a
             // union with it keeps the other operand.
             let mesh = curve::try_extrude(&collapsed, r(1), GeometryContext::STRICT)
@@ -403,7 +429,8 @@ fn collapsed_negative_offsets_are_empty_not_the_input() {
             &(r(4) * tiny.clone() * tiny.clone()),
             "sliver area",
         );
-        let bounds = curve::bounding_box(&sliver)
+        let bounds = curve::bounding_box(&sliver, csgrs::GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
             .expect("bounds")
             .expect("nonempty");
         assert_strictly_equal(&bounds.mins.x, &(q(1, 2) - tiny.clone()), "sliver bound");
@@ -583,8 +610,14 @@ fn assert_twist_slices(mesh: &TriangleMesh, slices: i64) -> bool {
 /// of twist and final scales `(3/4,5/4)`. Returns the mesh for separate coordinate,
 /// face/edge, volume, topology and continuation assertions; failures panic.
 fn twisted_extrusion() -> TriangleMesh {
-    let hole = curve::translated(&curve::square(r(2)).expect("square"), r(1), r(1))
-        .expect("translation");
+    let hole = curve::translated(
+        &curve::square(r(2)).expect("square"),
+        r(1),
+        r(1),
+        csgrs::GeometryContext::STRICT,
+    )
+    .and_then(csgrs::GeometryOutcome::require_certified)
+    .expect("translation");
     let profile = curve::square(r(4))
         .expect("square")
         .boolean_region(&hole, RegionOp::Difference)

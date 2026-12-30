@@ -4330,3 +4330,37 @@ fn planar_query_point_storage_and_retry() {
         }
     }
 }
+
+/// Deny the region-wide loop table before transport. Neither a denied
+/// reflection nor its retry may change the source or lose the operation.
+#[cfg(feature = "curve")]
+#[test]
+fn reflected_region_table_allocation_retries() {
+    use csgrs::{GeometryCertainty, GeometryContext, curve};
+    use hypercurve::{CurveOperation2, CurveRegionBoundaryLoop2, ExactCurveError};
+    let square = curve::square(2).unwrap();
+    let layout = std::alloc::Layout::array::<CurveRegionBoundaryLoop2>(1).unwrap();
+    for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+        let reflect = || curve::scaled(&square, -2, 3, context);
+        let error = refuse(Some(layout), 0, reflect).unwrap_err();
+        assert_eq!(error.kind(), ValidationErrorKind::ResourceUnavailable);
+        assert!(
+            matches!(error, ValidationError::ExactCurve(ExactCurveError::Blocked(b))
+            if b.operation() == CurveOperation2::Transformation
+                && b.family().is_none()
+                && b.reason() == UncertaintyReason::StorageUnavailable)
+        );
+        let result = reflect().unwrap();
+        assert_eq!(result.certainty, GeometryCertainty::Certified);
+        let bounds = result
+            .and_then(|image| curve::bounding_box(&image, context))
+            .unwrap();
+        assert_eq!(bounds.certainty, GeometryCertainty::Certified);
+        let bounds = bounds.value.unwrap();
+        assert_eq!(
+            [bounds.mins.x, bounds.mins.y, bounds.maxs.x, bounds.maxs.y],
+            [-4, 0, 0, 6].map(csgrs::Real::from)
+        );
+        assert_eq!(square.filled_area().unwrap(), Some(csgrs::Real::from(4)));
+    }
+}

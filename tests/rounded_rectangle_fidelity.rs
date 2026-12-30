@@ -173,15 +173,17 @@ fn pipeline() -> csgrs::TriangleMesh {
     )
     .unwrap();
     assert_eq!(source.certainty, GeometryCertainty::Certified);
-    let translated = curve::translated_with_context(
-        &source.value,
-        10.into(),
-        (-3).into(),
-        GeometryContext::STRICT,
-    )
-    .unwrap();
+    let translated =
+        curve::translated(&source.value, 10, -3, GeometryContext::STRICT).unwrap();
     assert_eq!(translated.certainty, GeometryCertainty::Certified);
-    let cutter = curve::translated(&curve::square(1).unwrap(), 11, q(-5, 2)).unwrap();
+    let cutter = curve::translated(
+        &curve::square(1).unwrap(),
+        11,
+        q(-5, 2),
+        csgrs::GeometryContext::STRICT,
+    )
+    .and_then(csgrs::GeometryOutcome::require_certified)
+    .unwrap();
     let cut = hypercurve::evaluate_under(hyperlimit::PredicatePolicy::STRICT, || {
         translated
             .value

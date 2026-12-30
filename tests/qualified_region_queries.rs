@@ -116,7 +116,7 @@ fn csgrs_empty_bounds_preserve_inherited_topology_receipt() {
         csgrs::GeometryContext::APPROXIMATE_512,
         csgrs::GeometryContext::STRICT,
     ] {
-        let result = csgrs::curve::bounding_box_with_context(&region, context);
+        let result = csgrs::curve::bounding_box(&region, context);
         if context == csgrs::GeometryContext::STRICT {
             assert_eq!(
                 result.unwrap_err().kind(),
@@ -165,7 +165,7 @@ fn csgrs_region_query_controls_preserve_exact_and_inherited_certainty() {
                     .value,
                 expected
             );
-            let bounds = csgrs::curve::bounding_box_with_context(&region, context).unwrap();
+            let bounds = csgrs::curve::bounding_box(&region, context).unwrap();
             assert_eq!(
                 bounds
                     .value
@@ -192,7 +192,7 @@ fn csgrs_region_query_controls_preserve_exact_and_inherited_certainty() {
         csgrs::GeometryContext::STRICT,
     ] {
         let query = csgrs::curve::classify_xy(&region, 5, 5, context);
-        let bounds = csgrs::curve::bounding_box_with_context(&region, context);
+        let bounds = csgrs::curve::bounding_box(&region, context);
         if context == csgrs::GeometryContext::STRICT {
             assert_eq!(
                 query.unwrap_err().kind(),
@@ -269,4 +269,79 @@ fn empty_revolution_preserves_inherited_topology_receipt() {
             }
         }
     }
+}
+
+/// Identity and nonidentity maps must replay an empty region's topology
+/// under the caller's policy. Even a subsequent certified operation cannot
+/// authorize publication when a previous step consumed the terminal.
+#[test]
+fn planar_transforms_and_bounds_keep_qualified_emptiness() {
+    use csgrs::{
+        GeometryCertainty, GeometryContext,
+        adapter::RawCurveRegion,
+        curve,
+        errors::{ValidationError, ValidationErrorKind},
+    };
+    let (_, empty) = positive_height_qualified_empty_region();
+    let raw = RawCurveRegion::from_native(empty.clone());
+    for context in [
+        GeometryContext::STRICT,
+        GeometryContext::APPROXIMATE_512,
+        GeometryContext::STRICT,
+    ] {
+        for result in [
+            curve::transformed(&empty, &hyperlattice::Matrix4::identity(), context),
+            curve::translated(&empty, 1, -1, context),
+            curve::scaled(&empty, -2, 3, context),
+            curve::rotated(&empty, 90, context),
+        ] {
+            if context == GeometryContext::STRICT {
+                assert_eq!(result.unwrap_err().kind(), ValidationErrorKind::Undecided);
+                continue;
+            }
+            let mapped = result.unwrap();
+            assert!(mapped.value.is_empty());
+            assert_eq!(mapped.certainty, GeometryCertainty::Approximate512Consumed);
+            let query = mapped
+                .and_then(|region| curve::bounding_box(&region, context))
+                .unwrap();
+            assert!(query.value.is_none());
+            assert_eq!(query.certainty, GeometryCertainty::Approximate512Consumed);
+            let next = query
+                .clone()
+                .and_then(|_| curve::bounding_box(&curve::empty(), GeometryContext::STRICT))
+                .unwrap();
+            assert_eq!(
+                next.require_certified(),
+                Err(ValidationError::ApproximateOutcome)
+            );
+            assert_eq!(
+                query.require_certified(),
+                Err(ValidationError::ApproximateOutcome)
+            );
+        }
+        let query = raw
+            .translate(Real::one(), Real::zero(), Real::zero(), context)
+            .and_then(|mapped| mapped.and_then(|image| image.bounding_box(context)));
+        if context == GeometryContext::STRICT {
+            assert!(
+                matches!(query,Err(csgrs::adapter::AdapterError::Construction(error))
+                if error.kind()==ValidationErrorKind::Undecided)
+            );
+        } else {
+            let bounds = query.unwrap();
+            assert!(bounds.value.is_none());
+            assert_eq!(
+                bounds.require_certified().unwrap_err(),
+                ValidationError::ApproximateOutcome
+            );
+        }
+    }
+    let exact =
+        curve::bounding_box(&curve::empty(), GeometryContext::APPROXIMATE_512).unwrap();
+    assert_eq!(exact.require_certified().unwrap(), None);
+    assert_eq!(
+        ValidationError::ApproximateOutcome.kind(),
+        ValidationErrorKind::Undecided
+    );
 }

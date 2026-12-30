@@ -236,25 +236,14 @@ mod curve_receipts {
             assert!(evidence.source_history_missing());
             assert!(!evidence.source_sampled() && !evidence.coordinates_projected());
         }
-        let strict = curve::translated_with_context(
-            &region,
-            3.into(),
-            4.into(),
-            GeometryContext::STRICT,
-        )
-        .unwrap_err();
+        let strict = curve::translated(&region, 3, 4, GeometryContext::STRICT).unwrap_err();
         assert!(matches!(
             strict,
             ValidationError::ExactCurve(ExactCurveError::Blocked(_))
         ));
         assert_eq!(strict.kind(), ValidationErrorKind::Undecided);
-        let moved = curve::translated_with_context(
-            &region,
-            3.into(),
-            4.into(),
-            GeometryContext::APPROXIMATE_512,
-        )
-        .unwrap();
+        let moved =
+            curve::translated(&region, 3, 4, GeometryContext::APPROXIMATE_512).unwrap();
         drop(region);
         assert_eq!(moved.certainty, GeometryCertainty::Approximate512Consumed);
         let located = moved
@@ -278,8 +267,14 @@ mod curve_receipts {
     /// before constructing the independent retained-boundary control.
     fn approximate_region() -> (CurveRegion2, CurveRegion2) {
         let square = curve::square(Real::one()).unwrap();
-        let touching =
-            curve::translated(&square, Real::one() + unresolved_zero(), Real::zero()).unwrap();
+        let touching = curve::translated(
+            &square,
+            Real::one() + unresolved_zero(),
+            Real::zero(),
+            csgrs::GeometryContext::STRICT,
+        )
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .unwrap();
         assert!(matches!(
             square.boolean_region(&touching, RegionOp::Union),
             Err(ExactCurveError::Blocked(_))
@@ -331,8 +326,7 @@ mod curve_receipts {
             GeometryContext::STRICT,
         ] {
             let inside = curve::classify_xy(&union, Real::one(), half(), context);
-            let moved =
-                curve::translated_with_context(&union, Real::from(5), Real::zero(), context);
+            let moved = curve::translated(&union, Real::from(5), Real::zero(), context);
             let extruded = curve::try_extrude(&union, Real::one(), context);
             if context == GeometryContext::STRICT {
                 assert_inherited_topology_blocker(inside.unwrap_err());
@@ -385,8 +379,7 @@ mod curve_receipts {
                 )
             );
             let moved =
-                curve::translated_with_context(&rebuilt, Real::from(5), Real::zero(), context)
-                    .unwrap();
+                curve::translated(&rebuilt, Real::from(5), Real::zero(), context).unwrap();
             assert_eq!(moved.certainty, GeometryCertainty::Certified);
         }
     }
@@ -398,7 +391,7 @@ mod curve_receipts {
     /// and zero-height failure. The mapped area comparison is not an exact area proof.
     fn and_then_keeps_an_approximate_dependency_and_map_cannot_record_work() {
         let (union, rebuilt) = approximate_region();
-        let moved = curve::translated_with_context(
+        let moved = curve::translated(
             &union,
             Real::from(5),
             Real::zero(),
@@ -466,15 +459,13 @@ mod curve_receipts {
             }
         ));
 
-        let strict = curve::translated_with_context(
-            &rebuilt,
-            Real::from(5),
-            Real::zero(),
-            GeometryContext::STRICT,
-        )
-        .unwrap()
-        .and_then(|region| curve::try_extrude(&region, Real::one(), GeometryContext::STRICT))
-        .unwrap();
+        let strict =
+            curve::translated(&rebuilt, Real::from(5), Real::zero(), GeometryContext::STRICT)
+                .unwrap()
+                .and_then(|region| {
+                    curve::try_extrude(&region, Real::one(), GeometryContext::STRICT)
+                })
+                .unwrap();
         assert_eq!(strict.certainty, GeometryCertainty::Certified);
 
         let failed = moved.and_then(|region| {

@@ -16,7 +16,21 @@ const {
 const owned = [];
 /** Register an owned native handle for final cleanup; remove it before consuming it. */
 const keep = (value) => { owned.push(value); return value; };
+/** Check the strict operation's receipt before taking ownership of its result. */
+function takeCertifiedRegion(outcome) {
+  try {
+    assert.equal(outcome.certainty, Certainty.Certified);
+  } catch (error) {
+    outcome.free();
+    throw error;
+  }
+  return keep(outcome.intoRegion());
+}
 try {
+  for (const key of ["scale", "rotate", "transform", "translate", "boundingBox"]) {
+    assert.equal(key + "WithContext" in CurveRegionJs.prototype, false);
+  }
+  assert.equal("CurveBooleanResultJs" in wasm, false);
   assert.equal("containsXY" in CurveRegionJs.prototype, false);
   assert.equal("containsXYWithContext" in CurveRegionJs.prototype, false);
   const empty = keep(new CurveRegionJs());
@@ -32,7 +46,7 @@ try {
       assert.equal(query.status, Status.Decided);
       assert.equal(query.value, false);
       assert.equal(query.certainty, Certainty.Certified);
-      const bounds = keep(source.boundingBoxWithContext(approximate));
+      const bounds = keep(source.boundingBox(approximate));
       assert.equal(bounds.isEmpty, true);
       assert.equal(bounds.certainty, Certainty.Certified);
     }
@@ -42,13 +56,13 @@ try {
   const zeroWeight = keep(new Matrix4Js(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0));
   for (const source of [empty, square]) {
     for (const [operation, code] of [
-      [() => source.scale(0, 1), "invalid_input"],
-      [() => source.transform(planarPerspective), "unsupported"],
-      [() => source.transform(outOfPlane), "unsupported"],
-      [() => source.transform(zeroWeight), "unbounded"],
-      [() => source.translate(NaN, 0), "invalid_input"],
-      [() => source.rotate(Infinity), "invalid_input"],
-      [() => source.scale(1, NaN), "invalid_input"],
+      [() => source.scale(0, 1, false), "invalid_input"],
+      [() => source.transform(planarPerspective, false), "unsupported"],
+      [() => source.transform(outOfPlane, false), "unsupported"],
+      [() => source.transform(zeroWeight, false), "unbounded"],
+      [() => source.translate(NaN, 0, false), "invalid_input"],
+      [() => source.rotate(Infinity, false), "invalid_input"],
+      [() => source.scale(1, NaN, false), "invalid_input"],
       [() => source.classifyXY(NaN, 0, false), "invalid_input"],
     ]) {
       assert.throws(operation, (error) => error instanceof Error
@@ -56,13 +70,13 @@ try {
     }
     for (const approximate of [false, true]) {
       for (const [operation, code] of [
-        [() => source.scaleWithContext(0, 1, approximate), "invalid_input"],
-        [() => source.transformWithContext(planarPerspective, approximate), "unsupported"],
-        [() => source.transformWithContext(outOfPlane, approximate), "unsupported"],
-        [() => source.transformWithContext(zeroWeight, approximate), "unbounded"],
-        [() => source.translateWithContext(NaN, 0, approximate), "invalid_input"],
-        [() => source.rotateWithContext(Infinity, approximate), "invalid_input"],
-        [() => source.scaleWithContext(1, NaN, approximate), "invalid_input"],
+        [() => source.scale(0, 1, approximate), "invalid_input"],
+        [() => source.transform(planarPerspective, approximate), "unsupported"],
+        [() => source.transform(outOfPlane, approximate), "unsupported"],
+        [() => source.transform(zeroWeight, approximate), "unbounded"],
+        [() => source.translate(NaN, 0, approximate), "invalid_input"],
+        [() => source.rotate(Infinity, approximate), "invalid_input"],
+        [() => source.scale(1, NaN, approximate), "invalid_input"],
         [() => source.classifyXY(0, Infinity, approximate), "invalid_input"],
       ]) {
         assert.throws(operation, (error) => error instanceof Error
@@ -72,10 +86,11 @@ try {
   }
   const homogeneousPlanar = keep(new Matrix4Js(4, 0, 17, 2, 0, -6, 19, 4, 0, 0, 0, 0, 0, 0, 23, 2));
   for (const approximate of [false, true]) {
-    const outcome = square.transformWithContext(homogeneousPlanar, approximate);
+    const outcome = square.transform(homogeneousPlanar, approximate);
     assert.equal(outcome.certainty, Certainty.Certified);
+    assert.ok(outcome instanceof wasm.CurveRegionResultJs);
     const normalized = keep(outcome.intoRegion());
-    const bounds = keep(normalized.boundingBoxWithContext(false));
+    const bounds = keep(normalized.boundingBox(false));
     const minimum = keep(bounds.min), maximum = keep(bounds.max);
     assert.deepEqual([minimum.x, minimum.y, maximum.x, maximum.y], [1, -1, 3, 2]);
     assert.equal(keep(normalized.classifyXY(2, 0, false)).value, true);
@@ -162,8 +177,8 @@ try {
 
   // Preserve the inverse-rotation boundary witness and independent inside/outside
   // points; the assertions observe the result, not the internal proof dispatch.
-  const rotatedSquare = keep(square.rotate(13));
-  const restoredSquare = keep(rotatedSquare.rotate(-13));
+  const rotatedSquare = takeCertifiedRegion(square.rotate(13, false));
+  const restoredSquare = takeCertifiedRegion(rotatedSquare.rotate(-13, false));
   assert.equal(keep(restoredSquare.classifyXY(0.5, 0, false)).status, Status.Boundary);
   for (const approximate of [false, true, false]) {
     for (const [x, y, value, status] of [
@@ -185,12 +200,12 @@ try {
   assert.equal(exactBoundary.certainty, Certainty.Certified);
   // Keep the binary64 13.1-degree rotation/inverse boundary witness too.
   // These assertions do not measure field degree, resource use or proof dispatch.
-  const turnedSquare = keep(square.rotate(13.1));
-  assert.equal(keep(keep(turnedSquare.rotate(-13.1)).classifyXY(1, 0.5, false)).status, Status.Boundary);
+  const turnedSquare = takeCertifiedRegion(square.rotate(13.1, false));
+  assert.equal(keep(takeCertifiedRegion(turnedSquare.rotate(-13.1, false)).classifyXY(1, 0.5, false)).status, Status.Boundary);
   // For the composite-angle fixture, require strict uncertainty before and after
   // a qualified terminal result. The binary64 sum here preserves the exact sum
   // of these two finite angle values; no toleranced geometric equality is asserted.
-  const opaqueSquare = keep(keep(turnedSquare.rotate(0.5)).rotate(-(13.1 + 0.5)));
+  const opaqueSquare = takeCertifiedRegion(takeCertifiedRegion(turnedSquare.rotate(0.5, false)).rotate(-(13.1 + 0.5), false));
   for (const approximate of [false, true, false]) {
     const result = keep(opaqueSquare.classifyXY(1, 0.5, approximate));
     assert.equal(result.value, undefined);
@@ -202,12 +217,12 @@ try {
 
   const union = keep(square.union(square, false));
   assert.equal(union.certainty, Certainty.Certified);
-  const bounds = keep(square.boundingBoxWithContext(false));
+  const bounds = keep(square.boundingBox(false));
   assert.equal(bounds.certainty, Certainty.Certified);
   assert.equal(bounds.isEmpty, false);
   assert.equal(keep(bounds.min).x, 0);
   assert.equal(keep(bounds.max).x, 1);
-  const emptyCurveBounds = keep(empty.boundingBoxWithContext(false));
+  const emptyCurveBounds = keep(empty.boundingBox(false));
   assert.equal(emptyCurveBounds.isEmpty, true);
   assert.equal(emptyCurveBounds.min, undefined);
   assert.equal(emptyCurveBounds.max, undefined);
@@ -223,8 +238,8 @@ try {
   const sweepPath = (points) => points.map((xyz) => new Point3Js(...xyz));
   const ring = keep(CurveRegionJs.circle(0.08, 12));
   // R01: an unrelated component cannot change a signed authored meridian.
-  const negativeMeridian = keep(square.translate(-2, 0));
-  const positiveMeridian = keep(square.translate(1, 2));
+  const negativeMeridian = takeCertifiedRegion(square.translate(-2, 0, false));
+  const positiveMeridian = takeCertifiedRegion(square.translate(1, 2, false));
   const signedProfiles = keep(negativeMeridian.union(positiveMeridian, false).intoRegion());
   const meridianWitness = keep(new Point3Js(-1.5, 0.5, 0));
   for (const approximate of [false, true, false]) {
@@ -243,7 +258,7 @@ try {
   }
   // R20: keep the legacy swept boundary and request regularized material explicitly.
   const crossingRectangle = keep(CurveRegionJs.rectangle(5, 2));
-  const crossingProfile = keep(crossingRectangle.translate(-2, 0));
+  const crossingProfile = takeCertifiedRegion(crossingRectangle.translate(-2, 0, false));
   const solidWitness = keep(new Point3Js(1, 1, 0.5));
   for (const approximate of [false, true, false]) {
     for (const operation of ["revolve", "revolveSolid"]) {
@@ -292,7 +307,7 @@ try {
 
   // Derived native coordinates retain the unit width beyond binary64 spacing.
   // Display projection is separate; translate the solid back before inspecting it.
-  const distantSquare = keep(square.translate(2 ** 53, 0, 0));
+  const distantSquare = takeCertifiedRegion(square.translate(2 ** 53, 0, false));
   for (const approximate of [false, true]) {
     for (const height of [NaN, Infinity, -Infinity]) {
       assert.throws(() => distantSquare.extrude(height, approximate), (error) =>

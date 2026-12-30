@@ -128,6 +128,23 @@ impl<T> GeometryOutcome<T> {
         })
     }
 
+    /// Extract the value only if every decision covered by this receipt
+    /// was certified. Returns [`ValidationError::ApproximateOutcome`] if
+    /// a 512-bit terminal was consumed. Selecting approximate permission
+    /// alone does not cause failure.
+    ///
+    /// Use this at a certified-only boundary after combining any earlier
+    /// receipts with [`Self::and_then`]. This checks the supplied receipt.
+    /// It cannot validate the source or recover discarded history.
+    pub fn require_certified(self) -> Result<T, ValidationError> {
+        match self.certainty {
+            GeometryCertainty::Certified => Ok(self.value),
+            GeometryCertainty::Approximate512Consumed => {
+                Err(ValidationError::ApproximateOutcome)
+            },
+        }
+    }
+
     /// Consume the outcome and discard its operation-local certainty receipt.
     ///
     /// Retain or combine `certainty` first when subsequent work needs that claim.

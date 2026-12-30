@@ -318,9 +318,25 @@ Planar operations:
 `try_finite_profiles` is an explicit display/interchange projection. It is not a
 replacement for the native curve topology.
 
-The four `curve::transformed`/`translated`/`rotated`/`scaled` functions return
-`Result<CurveRegion2, ValidationError>`; failures are errors, not empty regions.
-Context variants retain operation-local certainty and native errors.
+Pass a `GeometryContext` last to `curve::transformed`, `translated`,
+`rotated`, `scaled`, and `bounding_box`. Each successful operation returns a
+`GeometryOutcome`. Use `and_then` to combine receipts. A consumer that needs
+certified decisions can check the combined receipt with `require_certified`.
+
+```rust
+use csgrs::{GeometryContext, curve};
+
+fn main() -> Result<(), csgrs::errors::ValidationError> {
+    let policy = GeometryContext::STRICT;
+    let square = curve::square(2)?;
+    let bounds = curve::scaled(&square, -2, 3, policy)?
+        .and_then(|image| curve::translated(&image, 1, 0, policy))?
+        .and_then(|image| curve::bounding_box(&image, policy))?
+        .require_certified()?;
+    assert!(bounds.is_some());
+    Ok(())
+}
+```
 
 `curve::classify_xy(&region, x, y, context)` returns a `GeometryOutcome` on
 success. Its `value` is `curve::RegionPointLocation::{Inside, Outside, Boundary}`.
@@ -338,14 +354,12 @@ is invalid input. Unproved constraints remain undecided, or explicitly
 qualified when the selected policy consumes approximate evidence. This corrects
 the old behavior that ignored these components and could publish a different set.
 
-Scalar adapters and native bindings share this admission path. They validate
-all three scalar inputs: Z translation must preserve the plane; Z scale has no
-effect on XY geometry; X/Y/Z rotations are applied in that order and their
-combined image must remain planar. An X half-turn is therefore a reflection,
-while an X quarter-turn is unsupported. WASM transforms and strict point queries
-throw `GeometryError` with a diagnostic `code`; contextual queries retain their
-explicit boundary/uncertain status. These receipts do not establish end-to-end
-provenance or an internal work, retained-memory, or cancellation bound.
+Scalar adapters validate all three inputs. Z translation must preserve the
+plane. Z scale has no effect on XY geometry. X/Y/Z rotations apply in that
+order and their combined image must remain planar. An X half-turn reflects
+the region. An X quarter-turn is unsupported. Native C calls require
+certified transforms and bounds. [WASM](bindings/js/WASM.md) exposes
+receipts and distinguishes boundary contact from an undecided predicate.
 
 ### Curves to solids
 
@@ -590,12 +604,13 @@ Context variants report operation-local predicate certainty; they do not certify
 the provenance of an earlier approximate construction. Transform work and
 allocation do not yet have an internal total-work, heap-byte, or cancellation bound.
 
-Bounds queries (`solid::bounding_box`, `curve::bounding_box`, their `try_`
-variants, and `SolidExt::exact_bounds`) return `Result<Option<Aabb>,
-ValidationError>`. Propagate errors with `?`, then handle `None` as a completed
-query on empty geometry. A point at the origin has `Some` zero-size bounds.
-Context queries retain the certainty receipt around the optional bounds.
-Scalar adapters follow the same optional-result contract. Mesh bounds validate
+`solid::bounding_box` and `SolidExt::exact_bounds` return
+`Result<Option<Aabb>, ValidationError>`. Planar `curve::bounding_box`
+returns `Result<GeometryOutcome<Option<Aabb>>, ValidationError>`.
+A completed empty query has no box. A point at the origin has a zero-size
+box. Algebraically trimmed curves can have loose enclosing bounds. A
+scalar export to floats can round the endpoints inward.
+Mesh bounds validate
 indices before reusing retained position facts; a bounds query does not validate
 closed-solid topology. `solid::center` and `float` return `Result`; they
 preserve canonical empty geometry and propagate bounds failures.
@@ -657,7 +672,7 @@ result or import report.
 | Native Real metaball meshing | `solid::metaballs_with_context` |
 | Native Real SDF meshing | `solid::sdf_with_context`, `sdf_expr_with_context` |
 | Curve construction | `curve::polygon_with_context`, `rectangle_with_context`, `square_with_context`, `circle_with_context`, `ellipse_with_context`, `regular_ngon_with_context`, `rounded_rectangle_with_context`, `bezier_path`, `bezier_region`, `bspline_path`, `involute_gear`, `cycloidal_gear`, `involute_rack`, `cycloidal_rack`, `airfoil_naca4` |
-| Curve transforms and queries | `curve::transformed_with_context`, `translated_with_context`, `rotated_with_context`, `scaled_with_context`, `bounding_box_with_context`, `classify_xy`, `hilbert_paths_with_context`, `hilbert_strings_with_context` |
+| Curve transforms and queries | `curve::transformed`, `translated`, `rotated`, `scaled`, `bounding_box`, `classify_xy`, `hilbert_paths_with_context`, `hilbert_strings_with_context` |
 | Mesh imports | `io::obj::from_obj_with_context`, `from_obj_attributed_with_context`, `io::dxf::from_dxf_with_context`, `io::vrml::from_vrml_with_context` |
 | Gerber conversion | `io::gerber::import_gerber_with_context`, `export_gerber_with_options_and_context` |
 
@@ -706,12 +721,13 @@ undecided predicates as errors rather than substituting empty geometry.
 
 Scalar mesh adapters expose `union_with_context`, `difference_with_context`,
 `intersection_with_context`, `xor_with_context`, and context-bearing transform,
-positioning, bounds, and polyhedron methods. Scalar curve adapters expose
-context-bearing transforms, bounds, and polygon construction. JavaScript mesh,
-curve, and plane wrappers provide corresponding `*WithContext` methods; the
-last argument selects the approximate terminal and the result exposes
-`approximate512Consumed` alongside its value. Selecting approximation does not
-suppress invalid-input or unsupported-operation errors.
+positioning, bounds, and polyhedron methods. Scalar curve adapters take the context as
+the last argument to `transform`, `translate`, `rotate`, `scale`, and
+`bounding_box`. Their polygon constructor also has a policy-aware form.
+JavaScript planar transforms and bounds take a final Boolean selecting
+approximate permission. The result records actual consumption in
+`approximate512Consumed`. Invalid inputs and unsupported operations
+still throw.
 
 Rendered solid operations:
 

@@ -165,8 +165,18 @@ fn undecided_bounds_retain_their_category_through_the_adapter() {
 /// validation before empty success and exact rectangle extrema.
 fn empty_curve_bounds_are_absent() {
     let curve = hypercurve::CurveRegion2::empty();
-    assert!(csgrs::curve::bounding_box(&curve).unwrap().is_none());
-    assert!(csgrs::curve::bounding_box(&curve).unwrap().is_none());
+    assert!(
+        csgrs::curve::bounding_box(&curve, csgrs::GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        csgrs::curve::bounding_box(&curve, csgrs::GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .unwrap()
+            .is_none()
+    );
     let paths = csgrs::curve::hilbert_strings_with_context(
         &curve,
         2,
@@ -186,7 +196,10 @@ fn empty_curve_bounds_are_absent() {
         .is_err()
     );
     let rectangle = csgrs::curve::rectangle(2, 3).expect("valid planar fixture");
-    let bounds = csgrs::curve::bounding_box(&rectangle).unwrap().unwrap();
+    let bounds = csgrs::curve::bounding_box(&rectangle, csgrs::GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .unwrap()
+        .unwrap();
     assert_eq!(bounds.mins, Point3::origin());
     assert_eq!(bounds.maxs, Point3::new(2.into(), 3.into(), 0.into()));
 }

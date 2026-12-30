@@ -5,6 +5,45 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Carry receipts through planar transforms and bounds (2026-12-29)
+
+Use one entry point per operation. Remove the `_with_context` suffix
+from calls that already pass a context. For calls that previously
+selected strict predicates implicitly, pass `GeometryContext::STRICT`
+as the last argument.
+
+| Rust surface | Names | Successful value inside `GeometryOutcome` |
+| --- | --- | --- |
+| `curve` | `transformed`, `translated`, `rotated`, `scaled` | `CurveRegion2` |
+| `curve` | `bounding_box` | `Option<Aabb>` |
+| `ScalarCurve` | `transform`, `translate`, `rotate`, `scale` | `ScalarCurve` |
+| `ScalarCurve` | `bounding_box` | Optional bounds in the selected scalar family |
+
+Pass numbers directly for native translation, rotation and scaling.
+Finite floats retain their binary values. A scalar adapter still
+validates the third component, even when a Z scale has no effect.
+
+Keep the outcome through dependent steps using
+[`and_then`](../readme.md). For a certified-only consumer, call
+`require_certified()?` on the combined outcome. It rejects actual
+terminal consumption with `ValidationError::ApproximateOutcome`
+(category `Undecided`). It accepts certified results under either
+policy. This check cannot reconstruct a receipt already discarded
+or certify the fidelity of a rounded export. Native C transform and
+bounds calls and fabrication profile scaling require a certified
+receipt before publication.
+
+For [JavaScript regions](../bindings/js/WASM.md), use `transform`,
+`translate`, `rotate`, `scale` and `boundingBox` with the policy flag
+last. Replace `CurveBooleanResultJs` annotations with
+`CurveRegionResultJs` for all region-producing outcomes, including
+Booleans. Read certainty before `intoRegion()`. The mesh API is unchanged.
+
+A denied loop, fragment or source table now returns a typed
+transformation blocker. Affine cubic and rational quadratic control
+storage failures retain the support family. Retry from the original
+region after storage is available.
+
 ## Classify planar points with a receipt (2026-12-29)
 
 Replace both `curve::contains_xy` and `curve::contains_xy_with_context`

@@ -6103,3 +6103,105 @@ regression belongs to CORE. No new upstream run.
 Local evidence branch `rustdoc-native-api-20261229` at
 `0b6d4c801cf8ed980ec38fe36e6d7e5bb313efc1` retains `docs/evidence/2026-12-29-native-api`
 (98 files, 393,804 bytes, digest `4e4c7e6610114c9c128cdfb51dd48825c23f9669ce5d905f6a1a5a51462f76a4`).
+
+## Planar transforms and bounds (29 December 2026)
+
+**Owner and witness.** At `ad2a709d7`, refusing the 192-byte
+loop table of a reflected square aborted the x86-64 Linux process
+with status 134. Hypercurve owned the reservation. The modeling,
+scalar and WASM APIs also offered paths that lost the separate
+certainty receipt. These findings concern P5–P6, P8–P9, P14–P20,
+P30, P35–P37 and P39.
+
+**Changes and review.** Checked the affected declarations,
+decision paths and callers across 45 Rust files. Untouched
+sections of large modules retain their previous audit status.
+
+- In `crates/hypercurve/src/bezier_region.rs`, reserve the
+  loop table, fragment rows and arrangement source rows through
+  the fallible storage layer. Reflect canonical walks in place,
+  reversing traversal and the corresponding source order.
+  `point.rs` and `bezier.rs` share the affine point image.
+  Affine cubic and rational quadratic control refusals retain
+  the support family. In `bezier_region/tests.rs` checked
+  refusal, retry, independent control coordinates and both
+  determinant signs. `tests/storage_failures.rs` checks the
+  original process failure through the public API.
+- [Migrate planar callers](../MIGRATIONS.md#carry-receipts-through-planar-transforms-and-bounds-2026-12-29)
+  to one operation with a final context. In `src/curve/native.rs`,
+  `src/curve/mod.rs`, `src/adapter/curve.rs` and
+  `src/adapter/mod.rs`, checked ordered conversion, weight,
+  plane preservation, singularity, scalar export and empty bounds.
+  In `src/context.rs` and `src/errors.rs`, certified extraction
+  rejects actual terminal use, including qualified absence.
+  `tests/qualified_region_queries.rs` carries a qualified map
+  through a bounds query and an independent certified step.
+  Reviewed rejection, exact composition and policy changes in
+  `tests/adapter_curve_failures.rs`, `tests/bounds_failures.rs`,
+  `tests/geometry_context.rs`, `tests/planar_operation_failures.rs`
+  and `tests/receipt_composition.rs`.
+- Checked strict publication in `crates/csgrs-ffi/src/lib.rs`
+  and `crates/hypercircuit/src/fabrication.rs`. Followed
+  profile transforms in `crates/hypercircuit/src/materialize.rs`,
+  `crates/hypercircuit/tests/fabrication.rs`, `src/io/gerber.rs`,
+  `tests/gerber_import.rs` and `tests/gerber_export.rs`.
+- In `src/wasm/curve_js.rs` and `src/wasm/mod.rs` checked the
+  common region outcome, consumption and optional bounds. Reviewed
+  `tests/wasm_certainty.rs`, `tests/wasm/geometry_certainty.cjs`,
+  `tests/wasm/geometry_certainty.ts`, `tests/wasm/reservation_failure.cjs`
+  and `bindings/js/WASM.md`. The generated region class has no
+  paired transform methods. The mesh surface is unchanged.
+- Traced exact outputs through `tests/adversarial_deep.rs`,
+  `tests/downstream_profiles.rs`, `tests/enclosure_workflows.rs`,
+  `tests/exact_path_failures.rs`, `tests/exact_profile_sweeps.rs`,
+  `tests/gear_airfoil_failures.rs`, `tests/hilbert_trimming.rs`,
+  `tests/rounded_rectangle_fidelity.rs`, `tests/sampled_profile_failures.rs`,
+  `tests/slice_projection_contract.rs`, `tests/support/successive_operations.rs`
+  and `tests/text_contracts.rs`. Reviewed strict inputs in
+  `examples/extrude.rs`, `examples/perf_atlas.rs`,
+  `examples/readme_renders.rs`, `benchmarks/rust/feature_pipeline.rs`,
+  `benchmarks/rust/profile_primitives.rs` and
+  `benchmarks/size-harness/src/bin/raster.rs`.
+
+**Checks and limits.**
+
+- Passed 473 all-feature csgrs tests across the library and
+  20 integration targets, seven doctests, 210 Hypercircuit
+  tests and 14 FFI unit tests. Hypercurve passed 134 selected
+  all-feature tests, 21 additional selections and three default
+  affine tests. Counts can overlap. Also exercised two successive
+  operations fixtures, eight atlas tests and reduced-feature
+  storage, transform and query targets.
+- The optimized sweep with curve, STL, OBJ and dispatch tracing
+  completed all 576 matrix rows and 31 other tests. Stopped the
+  duplicate all-feature debug sweep. No debug sweep pass claimed.
+  Passed 39 FFI consumer programs, 17 Go tests, 49 generated
+  binding Node cases, TypeScript checks and both guide examples.
+- Workspace all-feature all-target check, selected Clippy with
+  warnings denied, isolated raster checks and formatting passed.
+  Cargo still reports two manifest warnings for the documentation
+  dependencies `doc-image-embed` and `csgrs-wasm-docs`.
+  Full CI was waived.
+- Checked public and private Rustdoc for csgrs, Hypercurve and
+  Hypercircuit with default and all features, csgrs with WASM
+  alone and the FFI library with defaults. Counted 17,224 page
+  visits, 14,677 fields, 17,399 derived methods and 592 derived associated
+  types across those configurations. Verified rendered matrix
+  decision order in both views. Checked expanded tests against
+  binary registrations for 28 roots. All 4,526 tests had docs.
+- Scanned 3,564 Rust files. Literal documentation covered all
+  1,285 block-local items and 103,106 of 104,936 declarations.
+  Resolved 1,827 inner module docs and three included READMEs.
+  Verified 115 integration digests and 14 interval inventory
+  tests. Preserved historical and external inventory records.
+  Presence checks do not establish full semantic review.
+
+Other point constructors, scalar storage and similarity paths
+still need review. These checks establish neither a total work
+bound nor a performance comparison. The allocation failure was
+local to Hypercurve. Verified the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against 40 archived failures and four controls without rerunning CORE.
+
+Local evidence branch `rustdoc-planar-map-20261229` at
+`0ba5b2cbca4d9e688f1f8131c3772d29f298cdbf` retains `docs/evidence/2026-12-29-planar-map`
+(134 files, 562,260 bytes, digest `716aa494f820f3af05f2436d290b291995a37d5930012ad7c091202b32cd2f12`).

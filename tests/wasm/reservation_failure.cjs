@@ -13,7 +13,9 @@ const samples = 2 ** 22;
 const empty = new CurveRegionJs();
 const square = CurveRegionJs.square(1);
 const polygon = CurveRegionJs.regularNgon(64, 1);
-const offAxis = polygon.translate(3, 0);
+const shifted = polygon.translate(3, 0, false);
+assert.equal(shifted.certainty, GeometryCertaintyJs.Certified);
+const offAxis = shifted.intoRegion();
 polygon.free();
 try {
   for (const approximate of [false, true]) {

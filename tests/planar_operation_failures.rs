@@ -52,7 +52,7 @@ fn half() -> Real {
 /// Requires singular X scale to remain invalid before both empty and nonempty region handling.
 fn primary_scale_rejects_singular_input_including_empty() {
     for region in [curve::empty(), curve::square(1).unwrap()] {
-        let error = curve::scaled(&region, 0, 1)
+        let error = curve::scaled(&region, 0, 1, csgrs::GeometryContext::STRICT)
             .expect_err("singular scale became successful geometry");
         assert_eq!(error.kind(), csgrs::errors::ValidationErrorKind::InvalidInput);
     }
@@ -63,7 +63,7 @@ fn primary_scale_rejects_singular_input_including_empty() {
 fn primary_transform_rejects_singular_input_including_empty() {
     let matrix = Matrix4::affine_nonuniform_scale([0.into(), 1.into(), 1.into()]);
     for region in [curve::empty(), curve::square(1).unwrap()] {
-        assert!(curve::transformed(&region, &matrix).is_err());
+        assert!(curve::transformed(&region, &matrix, csgrs::GeometryContext::STRICT).is_err());
     }
 }
 
@@ -74,6 +74,7 @@ fn unknown_scale_does_not_become_empty_geometry() {
         &curve::square(1).unwrap(),
         zero_unknown_to_bounded_predicates(),
         1,
+        csgrs::GeometryContext::STRICT,
     )
     .expect_err("unknown determinant became successful geometry");
     assert_eq!(error.kind(), csgrs::errors::ValidationErrorKind::Undecided);
@@ -151,9 +152,14 @@ fn supported_homogeneous_scale_is_divided_out() {
     let values = [4, 0, 17, 2, 0, -6, 19, 4, 0, 0, 0, 0, 0, 0, 23, 2];
     for gauge in [1, -1, 3] {
         let matrix = Matrix4::from_row_major(values.map(|v| Real::from(v * gauge)));
-        let region = curve::transformed(&square, &matrix).unwrap();
+        let region = curve::transformed(&square, &matrix, csgrs::GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .unwrap();
         assert_eq!(region.filled_area().unwrap(), Some(6.into()));
-        let bounds = curve::bounding_box(&region).unwrap().unwrap();
+        let bounds = curve::bounding_box(&region, csgrs::GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .unwrap()
+            .unwrap();
         assert_eq!(bounds.mins.x, Real::one());
         assert_eq!(bounds.maxs.x, Real::from(3));
         assert_eq!(bounds.mins.y, Real::from(-1));
@@ -181,7 +187,7 @@ fn perspective_is_not_silently_discarded() {
         [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 1].map(Real::from),
     );
     for region in [curve::empty(), curve::square(1).unwrap()] {
-        let error = curve::transformed(&region, &matrix)
+        let error = curve::transformed(&region, &matrix, csgrs::GeometryContext::STRICT)
             .expect_err("perspective became an affine identity");
         assert_eq!(error.kind(), csgrs::errors::ValidationErrorKind::Unsupported);
     }
@@ -194,7 +200,7 @@ fn out_of_plane_geometry_is_not_silently_projected() {
         let mut matrix = Matrix4::identity();
         matrix.0[row][column] = 1.into();
         for region in [curve::empty(), curve::square(1).unwrap()] {
-            let error = curve::transformed(&region, &matrix)
+            let error = curve::transformed(&region, &matrix, csgrs::GeometryContext::STRICT)
                 .expect_err("out-of-plane image became an XY projection");
             assert_eq!(error.kind(), csgrs::errors::ValidationErrorKind::Unsupported);
         }
@@ -207,7 +213,7 @@ fn zero_homogeneous_weight_is_not_finite_geometry() {
     let mut matrix = Matrix4::identity();
     matrix.0[3][3] = 0.into();
     for region in [curve::empty(), curve::square(1).unwrap()] {
-        let error = curve::transformed(&region, &matrix)
+        let error = curve::transformed(&region, &matrix, csgrs::GeometryContext::STRICT)
             .expect_err("zero homogeneous weight became finite geometry");
         assert_eq!(error.kind(), csgrs::errors::ValidationErrorKind::Unbounded);
     }
@@ -218,7 +224,8 @@ fn zero_homogeneous_weight_is_not_finite_geometry() {
 fn a_zero_homogeneous_coordinate_image_is_invalid_instead_of_unbounded() {
     let matrix = Matrix4::from_row_major(std::array::from_fn(|_| Real::zero()));
     for region in [curve::empty(), curve::square(1).unwrap()] {
-        let error = curve::transformed(&region, &matrix).unwrap_err();
+        let error =
+            curve::transformed(&region, &matrix, csgrs::GeometryContext::STRICT).unwrap_err();
         assert_eq!(error.kind(), csgrs::errors::ValidationErrorKind::InvalidInput);
     }
 }
@@ -235,7 +242,7 @@ fn matrix_admission_uses_the_selected_policy_without_certainty_upgrade() {
         GeometryContext::APPROXIMATE_512,
         GeometryContext::STRICT,
     ] {
-        let result = curve::transformed_with_context(&square, &matrix, context);
+        let result = curve::transformed(&square, &matrix, context);
         if context == GeometryContext::STRICT {
             let error = result.expect_err("undecided plane constraint was ignored");
             assert_eq!(error.kind(), csgrs::errors::ValidationErrorKind::Undecided);
@@ -275,10 +282,19 @@ fn boundary_inside_outside_and_empty_queries_remain_definite() {
 /// Translates, reflects/scales, rotates and identity-transforms empty geometry before union and subtraction.
 /// Requires emptiness to remain consumable, restored area four and a subsequent empty difference.
 fn canonical_empty_transforms_feed_subsequent_composition() {
-    let empty = curve::translated(&curve::empty(), 2, 3).unwrap();
-    let empty = curve::scaled(&empty, -2, 3).unwrap();
-    let empty = curve::rotated(&empty, 90).unwrap();
-    let empty = curve::transformed(&empty, &Matrix4::identity()).unwrap();
+    let empty = curve::translated(&curve::empty(), 2, 3, csgrs::GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .unwrap();
+    let empty = curve::scaled(&empty, -2, 3, csgrs::GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .unwrap();
+    let empty = curve::rotated(&empty, 90, csgrs::GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .unwrap();
+    let empty =
+        curve::transformed(&empty, &Matrix4::identity(), csgrs::GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .unwrap();
     assert!(empty.is_empty());
     let square = curve::square(2).unwrap();
     let restored = empty.boolean_region(&square, BooleanOp::Union).unwrap();
@@ -296,11 +312,24 @@ fn canonical_empty_transforms_feed_subsequent_composition() {
 /// Height-two extrusion must be locally certified, have paired geometric edges and signed six-volume 216.
 fn strict_transforms_keep_holes_area_and_extrusion_volume() {
     let square = curve::square(2).unwrap();
-    let hole = curve::translated(&curve::square(1).unwrap(), half(), half()).unwrap();
+    let hole = curve::translated(
+        &curve::square(1).unwrap(),
+        half(),
+        half(),
+        csgrs::GeometryContext::STRICT,
+    )
+    .and_then(csgrs::GeometryOutcome::require_certified)
+    .unwrap();
     let cut = square.boolean_region(&hole, BooleanOp::Difference).unwrap();
-    let scaled = curve::scaled(&cut, -2, 3).unwrap();
-    let moved = curve::translated(&scaled, 5, -4).unwrap();
-    let rotated = curve::rotated(&moved, 90).unwrap();
+    let scaled = curve::scaled(&cut, -2, 3, csgrs::GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .unwrap();
+    let moved = curve::translated(&scaled, 5, -4, csgrs::GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .unwrap();
+    let rotated = curve::rotated(&moved, 90, csgrs::GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .unwrap();
     for region in [scaled, moved, rotated] {
         assert_eq!(region.filled_area().unwrap(), Some(18.into()));
         let mesh = curve::try_extrude(&region, 2.into(), GeometryContext::STRICT).unwrap();
@@ -326,16 +355,12 @@ fn strict_transforms_keep_holes_area_and_extrusion_volume() {
 }
 
 #[test]
-/// Requires ordinary/contextual singular scaling through the raw adapter to retain exact-curve modeling sources.
+/// Requires singular scaling under both policies through the raw adapter to retain exact-curve modeling sources.
 fn scalar_adapter_preserves_native_transform_errors() {
     use csgrs::adapter::{AdapterError, RawCurveRegion};
     let square = RawCurveRegion::square(1.into()).unwrap();
-    for result in [
-        square.scale(0.into(), 1.into(), 1.into()),
-        square
-            .scale_with_context(0.into(), 1.into(), 1.into(), GeometryContext::STRICT)
-            .map(|outcome| outcome.value),
-    ] {
+    for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+        let result = square.scale(0.into(), 1.into(), 1.into(), context);
         let error = result.unwrap_err();
         assert!(matches!(
             error,
@@ -356,46 +381,51 @@ fn scalar_adapter_preserves_native_transform_errors() {
 /// Checks error presence only, not a specific scalar category.
 fn scalar_adapter_does_not_ignore_nonfinite_third_components() {
     let square = csgrs::adapter::CurveRegionF64::square(1.0).unwrap();
-    assert!(square.translate(0.0, 0.0, f64::NAN).is_err());
-    assert!(square.scale(1.0, 1.0, f64::INFINITY).is_err());
+    assert!(
+        square
+            .translate(0.0, 0.0, f64::NAN, GeometryContext::STRICT)
+            .is_err()
+    );
+    assert!(
+        square
+            .scale(1.0, 1.0, f64::INFINITY, GeometryContext::STRICT)
+            .is_err()
+    );
 }
 
 #[test]
-/// Requires Z translation and an X quarter-turn to retain unsupported-transform errors through both adapter paths.
+/// Requires Z translation and an X quarter-turn to retain unsupported-transform errors under both policies.
 fn scalar_adapter_rejects_out_of_plane_translation_and_rotation() {
     use csgrs::adapter::{AdapterError, RawCurveRegion};
     let square = RawCurveRegion::square(1.into()).unwrap();
-    for result in [
-        square.translate(0.into(), 0.into(), 1.into()),
-        square.rotate(90.into(), 0.into(), 0.into()),
-        square
-            .translate_with_context(0.into(), 0.into(), 1.into(), GeometryContext::STRICT)
-            .map(|outcome| outcome.value),
-        square
-            .rotate_with_context(90.into(), 0.into(), 0.into(), GeometryContext::STRICT)
-            .map(|outcome| outcome.value),
-    ] {
-        let error = result.expect_err("out-of-plane argument was ignored");
-        let AdapterError::Construction(error) = error else {
-            panic!("adapter discarded the native diagnostic");
-        };
-        assert_eq!(error.kind(), csgrs::errors::ValidationErrorKind::Unsupported);
+    for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+        for result in [
+            square.translate(0.into(), 0.into(), 1.into(), context),
+            square.rotate(90.into(), 0.into(), 0.into(), context),
+        ] {
+            let error = result.expect_err("out-of-plane argument was ignored");
+            let AdapterError::Construction(error) = error else {
+                panic!("adapter discarded the native diagnostic");
+            };
+            assert_eq!(error.kind(), csgrs::errors::ValidationErrorKind::Unsupported);
+        }
     }
 }
 
 #[test]
-/// Checks ordinary/contextual X half-turns reflect the square's Y bounds while remaining in the XY plane.
+/// Checks X half-turns under both policies reflect the square's Y bounds while remaining in the XY plane.
 fn scalar_adapter_keeps_plane_preserving_half_turns() {
     let square = csgrs::adapter::CurveRegionF64::square(1.0).unwrap();
     // X half-turn maps (x,y,0) to (x,-y,0), not the identity.
-    for rotated in [
-        square.rotate(180.0, 0.0, 0.0).unwrap(),
-        square
-            .rotate_with_context(180.0, 0.0, 0.0, GeometryContext::STRICT)
+    for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+        let bounds = square
+            .rotate(180.0, 0.0, 0.0, context)
             .unwrap()
-            .value,
-    ] {
-        let bounds = rotated.bounding_box().unwrap().unwrap();
+            .and_then(|rotated| rotated.bounding_box(context))
+            .unwrap()
+            .require_certified()
+            .unwrap()
+            .unwrap();
         assert_eq!(bounds.mins, [0.0, -1.0, 0.0]);
         assert_eq!(bounds.maxs, [1.0, 0.0, 0.0]);
     }
@@ -407,12 +437,14 @@ fn scalar_adapter_keeps_plane_preserving_half_turns() {
 fn changed_matrix_constraints_are_rechecked_and_recovery_succeeds() {
     let square = curve::square(1).unwrap();
     let mut matrix = Matrix4::identity();
-    curve::transformed(&square, &matrix).unwrap();
+    curve::transformed(&square, &matrix, csgrs::GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .unwrap();
     // A nonzero exact offset remains nonzero under either policy.
     matrix.0[2][3] = (Real::one() / Real::from(1_000_000_000_000_u64)).unwrap();
     for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
         assert_eq!(
-            curve::transformed_with_context(&square, &matrix, context)
+            curve::transformed(&square, &matrix, context)
                 .unwrap_err()
                 .kind(),
             csgrs::errors::ValidationErrorKind::Unsupported
@@ -420,7 +452,8 @@ fn changed_matrix_constraints_are_rechecked_and_recovery_succeeds() {
     }
     matrix.0[2][3] = 0.into();
     assert_eq!(
-        curve::transformed(&square, &matrix)
+        curve::transformed(&square, &matrix, csgrs::GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
             .unwrap()
             .filled_area()
             .unwrap(),
@@ -434,19 +467,31 @@ fn changed_matrix_constraints_are_rechecked_and_recovery_succeeds() {
 /// equivalence check is separate from the independently derived area expectation.
 fn affine_transform_commutes_with_a_regularized_cut() {
     let square = curve::square(2).unwrap();
-    let hole = curve::translated(&curve::square(1).unwrap(), half(), half()).unwrap();
+    let hole = curve::translated(
+        &curve::square(1).unwrap(),
+        half(),
+        half(),
+        csgrs::GeometryContext::STRICT,
+    )
+    .and_then(csgrs::GeometryOutcome::require_certified)
+    .unwrap();
     let matrix = Matrix4::from_row_major(
         [2, 1, 0, 3, 0, -3, 0, -2, 0, 0, 1, 0, 0, 0, 0, 1].map(Real::from),
     );
     let transformed_cut = curve::transformed(
         &square.boolean_region(&hole, BooleanOp::Difference).unwrap(),
         &matrix,
+        csgrs::GeometryContext::STRICT,
     )
+    .and_then(csgrs::GeometryOutcome::require_certified)
     .unwrap();
-    let cut_transformed = curve::transformed(&square, &matrix)
+    let cut_transformed = curve::transformed(&square, &matrix, csgrs::GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
         .unwrap()
         .boolean_region(
-            &curve::transformed(&hole, &matrix).unwrap(),
+            &curve::transformed(&hole, &matrix, csgrs::GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
+                .unwrap(),
             BooleanOp::Difference,
         )
         .unwrap();

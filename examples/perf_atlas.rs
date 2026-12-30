@@ -92,7 +92,9 @@ fn memo<V: Clone>(cache: &mut HashMap<u64, V>, key: f64, build: impl FnOnce() ->
 
 /// Translate one unit along X to provide a fresh region while preserving the loop layout.
 fn fresh_region(region: &CurveRegion2) -> CurveRegion2 {
-    curve::translated(region, 1, 0).expect("finite translation")
+    curve::translated(region, 1, 0, csgrs::GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .expect("finite translation")
 }
 
 /// Take independent maxima over explicit XYZ coordinate graphs, with 4,096 nodes per walk.
@@ -169,7 +171,9 @@ fn plate_region(holes: usize, segments: usize) -> (CurveRegion2, Vec<CurveRegion
             let x = pitch * ((i % side) as f64 + 0.5);
             let y = pitch * ((i / side) as f64 + 0.5);
             let circle = curve::circle(f(3.0), segments).expect("valid hole");
-            curve::translated(&circle, f(x), f(y)).expect("valid hole")
+            curve::translated(&circle, f(x), f(y), csgrs::GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
+                .expect("valid hole")
         })
         .collect();
     (plate, holes)
@@ -231,7 +235,9 @@ fn sketching(atlas: &mut Atlas) {
                 &curve::circle(f(0.8), b as usize).expect("valid circle"),
                 f(0.7),
                 f(0.3),
+                csgrs::GeometryContext::STRICT,
             )
+            .and_then(csgrs::GeometryOutcome::require_certified)
             .expect("valid translation");
             (left, right)
         },
@@ -430,7 +436,9 @@ fn construction(atlas: &mut Atlas) {
         &curve::circle(ratio(1, 2), 16).expect("valid circle"),
         r(2),
         r(0),
+        csgrs::GeometryContext::STRICT,
     )
+    .and_then(csgrs::GeometryOutcome::require_certified)
     .expect("valid profile");
     for (kind, degrees) in [("360 degrees", 360), ("90 degrees", 90)] {
         atlas.sweep(

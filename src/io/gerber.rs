@@ -1661,7 +1661,7 @@ impl ImportState<'_> {
                     // The template angle affects only the exterior. The
                     // later load rotation also turns the polygonal hole.
                     let rotated = decisions.consume_geometry(
-                        curve::rotated_with_context(&polygon, angle, context)
+                        curve::rotated(&polygon, angle, context)
                             .map_err(gerber_construction)?,
                     );
                     subtract_flash_hole(
@@ -1687,7 +1687,7 @@ impl ImportState<'_> {
         if normalize {
             let unit = required_real(f64::MIN_POSITIVE, "flash scale")?;
             curve = decisions.consume_geometry(
-                curve::scaled_with_context(&curve, unit.clone(), unit, context)
+                curve::scaled(&curve, unit.clone(), unit, context)
                     .map_err(gerber_construction)?,
             );
         }
@@ -1695,7 +1695,7 @@ impl ImportState<'_> {
         if let Some(end) = stroke_end {
             return straight_sweep(&curve, &self.pen.native, end, decisions);
         }
-        curve::translated_with_context(
+        curve::translated(
             &curve,
             self.pen.native[0].clone(),
             self.pen.native[1].clone(),
@@ -1767,7 +1767,7 @@ fn aperture_rect_curve(
     }
     .map(|outcome| decisions.consume_geometry(outcome))
     .map_err(gerber_construction)?;
-    let centered = curve::translated_with_context(
+    let centered = curve::translated(
         &outer,
         -aperture_half(&width.native)?,
         -aperture_half(&height.native)?,
@@ -2205,7 +2205,7 @@ fn append_copies(
         let dx = Real::from(x) * &step_repeat.distance_x;
         for y in 0..step_repeat.repeat_y {
             let dy = Real::from(y) * &step_repeat.distance_y;
-            let copy = curve::translated_with_context(
+            let copy = curve::translated(
                 &curve,
                 dx.clone(),
                 dy,
@@ -2235,10 +2235,10 @@ fn apply_aperture_transform(
         Mirroring::XY => (-1, -1),
     };
     let scaled = decisions.consume_geometry(
-        curve::scaled_with_context(&curve, Real::from(sx), Real::from(sy), context)
+        curve::scaled(&curve, Real::from(sx), Real::from(sy), context)
             .map_err(gerber_construction)?,
     );
-    curve::rotated_with_context(&scaled, rotation, context)
+    curve::rotated(&scaled, rotation, context)
         .map(|outcome| decisions.consume_geometry(outcome))
         .map_err(gerber_construction)
 }

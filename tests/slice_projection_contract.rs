@@ -49,7 +49,14 @@ fn volume_six(mesh: &TriangleMesh) -> Real {
 /// edge pairing before returning the fixture.
 fn hollow_prism() -> TriangleMesh {
     let outer = curve::square(4).unwrap();
-    let hole = curve::translated(&curve::square(2).unwrap(), 1, 1).unwrap();
+    let hole = curve::translated(
+        &curve::square(2).unwrap(),
+        1,
+        1,
+        csgrs::GeometryContext::STRICT,
+    )
+    .and_then(csgrs::GeometryOutcome::require_certified)
+    .unwrap();
     let profile = outer.boolean_region(&hole, BooleanOp::Difference).unwrap();
     assert_eq!(profile.filled_area().unwrap(), Some(12.into()));
     let mesh = curve::try_extrude(&profile, 2.into(), GeometryContext::STRICT).unwrap();

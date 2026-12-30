@@ -262,7 +262,7 @@ fn binding_vectors_use_owned_js_value_arrays() {
     check::<context_js::GeometryMatrixResultJs>();
     check::<context_js::GeometryPlaneResultJs>();
     check::<curve_js::CurveRegionJs>();
-    check::<curve_js::CurveBooleanResultJs>();
+    check::<curve_js::CurveRegionResultJs>();
     check::<curve_js::GeometryMeshResultJs>();
     check::<matrix_js::Matrix4Js>();
     check::<mesh_js::MeshJs>();

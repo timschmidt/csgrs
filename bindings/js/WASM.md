@@ -56,7 +56,36 @@ sampling and buffer-change flags. Missing history is not certified by a false
 `approximate512Consumed` flag. The evidence getter returns another owned wrapper
 to free; its summary is not a replayable proof or an analytic fidelity bound.
 
-`boundingBoxWithContext` returns a receipt with `isEmpty` and optional `min` and
+For `CurveRegionJs`, pass a final policy flag to `transform(matrix, flag)`,
+`translate(x, y, flag)`, `scale(x, y, flag)`, and `rotate(degrees, flag)`.
+Use `false` for strict decisions or `true` to allow the 512-bit terminal.
+Each returns a `CurveRegionResultJs`. Read its certainty before calling
+`intoRegion()`, which consumes the result. Free an unused result directly.
+Retain earlier receipts alongside the native region.
+
+```ts
+const square = CurveRegionJs.square(2);
+try {
+  const scaled = square.scale(-2, 3, false);
+  const transformReceipt = scaled.certainty;
+  const reflected = scaled.intoRegion();
+  try {
+    const box = reflected.boundingBox(false);
+    try {
+      console.log(transformReceipt, box.certainty, box.isEmpty);
+    } finally {
+      box.free();
+    }
+  } finally {
+    reflected.free();
+  }
+} finally {
+  square.free();
+}
+```
+
+`CurveRegionJs.boundingBox(flag)` and `MeshJs.boundingBoxWithContext(flag)`
+return a receipt with `isEmpty` and optional `min` and
 `max` points. Empty geometry has `isEmpty === true` and `undefined` endpoints;
 its query still carries certainty. A point at the origin has nonempty, zero-size
 bounds. `MeshJs.boundingBox()` returns `undefined` for empty geometry. Bounds

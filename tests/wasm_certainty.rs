@@ -157,7 +157,9 @@ fn curve_uncertainty_survives_a_warm_approximate_boundary_query() {
         &curve::square(Real::one()).expect("valid planar fixture"),
         unresolved_zero(),
         Real::zero(),
+        csgrs::GeometryContext::STRICT,
     )
+    .and_then(csgrs::GeometryOutcome::require_certified)
     .unwrap();
     let square = CurveRegionJs::from(square);
     for approximate in [false, true, false] {

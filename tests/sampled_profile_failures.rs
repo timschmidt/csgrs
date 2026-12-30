@@ -399,8 +399,14 @@ fn approximate_shoulder_equality_stays_qualified_across_cache_hits() {
 /// OBJ interchange; this does not establish exact replay for general OBJ geometry.
 fn profile_hole_extrusion_and_dyadic_interchange_keep_exact_volume() {
     let arrow = curve::arrow(2, 1, 1, 1).unwrap();
-    let cutter =
-        curve::translated(&curve::square(q(1, 2)).unwrap(), q(1, 2), q(-1, 4)).unwrap();
+    let cutter = curve::translated(
+        &curve::square(q(1, 2)).unwrap(),
+        q(1, 2),
+        q(-1, 4),
+        csgrs::GeometryContext::STRICT,
+    )
+    .and_then(csgrs::GeometryOutcome::require_certified)
+    .unwrap();
     let cut = arrow
         .boolean_region(&cutter, hypercurve::BooleanOp::Difference)
         .unwrap();

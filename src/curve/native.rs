@@ -2587,9 +2587,7 @@ pub fn hilbert_paths_with_context(
     {
         return Err(ValidationError::InvalidArguments);
     }
-    let Some(bounds) =
-        decisions.consume_geometry(bounding_box_with_context(boundary, context)?)
-    else {
+    let Some(bounds) = decisions.consume_geometry(bounding_box(boundary, context)?) else {
         return Ok(decisions.finish(Vec::new()));
     };
     let width =
@@ -4375,33 +4373,24 @@ pub fn hershey_strings_with_context(
 /// The image must remain in the XY plane and have a constant nonzero
 /// homogeneous weight. That weight is divided out, including negative weights.
 /// Perspective and out-of-plane maps return typed unsupported errors. A zero
-/// constant weight with a nonzero coordinate image returns an unbounded error;
-/// an all-zero homogeneous image is invalid. Hypercurve validates the planar
+/// constant weight with a nonzero coordinate image returns an unbounded error.
+/// An all-zero homogeneous image is invalid. Hypercurve validates the planar
 /// map's nonsingularity and topology, including for empty inputs.
 ///
 /// For `(x, y, 0, 1)`, the image is
 /// `((m00*x + m01*y + m03)/m33, (m10*x + m11*y + m13)/m33)`.
-/// The third column has no effect; invertibility of the full 4×4 matrix is not
-/// required when its planar restriction is nonsingular. Native retained-curve
+/// The third column has no effect. The full 4×4 matrix can be singular
+/// when its planar restriction is nonsingular. Native retained-curve
 /// transforms own representation support and can return typed blockers.
-/// Uses strict policy and returns geometry without a separate operation receipt.
-pub fn transformed(
-    input: &CurveRegion2,
-    matrix: &Matrix4,
-) -> Result<CurveRegion2, ValidationError> {
-    transformed_with_context(input, matrix, GeometryContext::STRICT)
-        .map(GeometryOutcome::into_value)
-}
-
-/// Applies the same planar matrix contract with aggregate predicate certainty.
+/// The receipt combines matrix admission with native topology decisions.
 ///
-/// Checks constant weight first, XY-plane preservation second, then the constant
-/// weight's sign. At zero weight, visits all six planar numerator coefficients
-/// before selecting invalid or unbounded output; an undecided coefficient can
-/// therefore propagate even after another was nonzero. These are conditions on
-/// the whole XY-plane map, not only the input region's occupied points. Only
-/// after normalization does Hypercurve own the determinant and topology checks.
-pub fn transformed_with_context(
+/// Check weight constancy first, XY-plane preservation second, then the sign
+/// of the constant weight. At zero weight, all six planar numerator coefficients
+/// must be decided before selecting invalid or unbounded output. An undecided
+/// coefficient can therefore propagate even after another was nonzero.
+/// These conditions apply to the entire XY plane. Hypercurve checks the
+/// determinant and topology after normalization.
+pub fn transformed(
     input: &CurveRegion2,
     matrix: &Matrix4,
     context: GeometryContext,
@@ -4462,28 +4451,17 @@ pub fn transformed_with_context(
     Ok(decisions.finish(region))
 }
 
-/// Applies an exact planar translation to a filled native region.
-/// Converts X then Y exactly and delegates to the strict native affine path;
-/// retained curves and holes are transformed without constructing display chords.
+/// Translate the native region by `(x, y)` without sampling its boundary.
+/// Convert X then Y. Nonfinite floats fail even for empty geometry. The
+/// receipt includes any inherited qualification needed to transport topology.
 pub fn translated(
     input: &CurveRegion2,
     x: impl IntoReal,
     y: impl IntoReal,
-) -> Result<CurveRegion2, ValidationError> {
-    let x = x.into_real()?;
-    let y = y.into_real()?;
-    translated_with_context(input, x, y, GeometryContext::STRICT)
-        .map(GeometryOutcome::into_value)
-}
-
-/// Translates by `(x, y)` through native affine transformation under the selected policy.
-/// The outcome retains aggregate certainty from native topology/evidence admission.
-pub fn translated_with_context(
-    input: &CurveRegion2,
-    x: Real,
-    y: Real,
     context: GeometryContext,
 ) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
+    let x = x.into_real()?;
+    let y = y.into_real()?;
     let decisions = GeometryDecisions::new(context);
     let region = decisions.exact_curve(|| {
         input.transform_affine(
@@ -4498,26 +4476,16 @@ pub fn translated_with_context(
     Ok(decisions.finish(region))
 }
 
-/// Rotates a filled native region counterclockwise about the origin in degrees.
-/// Converts the angle exactly, forms its symbolic sine/cosine and uses strict
-/// native affine transformation. No degree rounding or polygonal rotation is used.
+/// Rotate counterclockwise about the origin by a finite angle in degrees.
+/// Form the symbolic sine and cosine of `z_degrees * pi / 180`. The native
+/// affine path keeps exact coefficients and reports the decisions it uses.
+/// Unsupported retained carriers and undecided predicates remain errors.
 pub fn rotated(
     input: &CurveRegion2,
     z_degrees: impl IntoReal,
-) -> Result<CurveRegion2, ValidationError> {
-    let z_degrees = z_degrees.into_real()?;
-    rotated_with_context(input, z_degrees, GeometryContext::STRICT)
-        .map(GeometryOutcome::into_value)
-}
-
-/// Rotates by `z_degrees * pi / 180` under the selected native curve policy.
-/// Uses the matrix `[cos, -sin; sin, cos]` and retains transformation certainty;
-/// native retained-carrier or predicate failures are propagated without sampling.
-pub fn rotated_with_context(
-    input: &CurveRegion2,
-    z_degrees: Real,
     context: GeometryContext,
 ) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
+    let z_degrees = z_degrees.into_real()?;
     let decisions = GeometryDecisions::new(context);
     let radians = (z_degrees * Real::pi() / Real::from(180_u16)).expect("180 is nonzero");
     let cosine = radians.clone().cos();
@@ -4535,33 +4503,20 @@ pub fn rotated_with_context(
     Ok(decisions.finish(region))
 }
 
-/// Scales a filled native region independently along the planar axes.
-///
-/// A zero factor is a singular transform, not a zero-size feature: it returns
-/// a typed invalid-input error, for empty input too, rather than an empty
-/// region.
-/// Negative factors are allowed reflections. Native affine transformation owns
-/// determinant decisions and any loop reversal needed to preserve filled-side
-/// semantics. This wrapper converts X then Y and uses strict policy.
+/// Scale the native region about the origin by independent XY factors.
+/// Convert X then Y, retaining the exact binary values of finite floats.
+/// A zero factor makes the map singular even on an empty region. Negative
+/// factors are allowed. Hypercurve checks inherited topology and the
+/// determinant, reversing regularized loops when orientation changes.
+/// The receipt covers the topology and orientation decisions consumed.
 pub fn scaled(
     input: &CurveRegion2,
     x: impl IntoReal,
     y: impl IntoReal,
-) -> Result<CurveRegion2, ValidationError> {
-    let x = x.into_real()?;
-    let y = y.into_real()?;
-    scaled_with_context(input, x, y, GeometryContext::STRICT).map(GeometryOutcome::into_value)
-}
-
-/// Applies diagonal scale `(x, y)` through native affine transformation and retains certainty.
-/// Uses [`scaled`]'s noncollapse/reflection contract; native topology is validated
-/// before determinant handling, and representation or decision blockers propagate.
-pub fn scaled_with_context(
-    input: &CurveRegion2,
-    x: Real,
-    y: Real,
     context: GeometryContext,
 ) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
+    let x = x.into_real()?;
+    let y = y.into_real()?;
     let decisions = GeometryDecisions::new(context);
     let region = decisions.exact_curve(|| {
         input.transform_affine(
@@ -4609,7 +4564,7 @@ pub fn classify_xy(
     Ok(decisions.finish(location))
 }
 
-/// Returns a strict native boundary envelope with exact coordinates in the XY plane.
+/// Returns a native boundary envelope with exact coordinates in the XY plane.
 ///
 /// Line and arc boundaries and native curve extrema give the region's exact
 /// bounds. A boundary fragment cut at an algebraic parameter contributes the
@@ -4617,16 +4572,10 @@ pub fn classify_xy(
 /// which encloses the region but can be looser; see [`CurveRegion2::bounds`].
 /// `None` denotes an empty region after native topology validation; missing
 /// interior-bound evidence remains a typed blocker. Both returned Z bounds are
-/// exactly zero. This wrapper returns no separate operation receipt.
-pub fn bounding_box(input: &CurveRegion2) -> Result<Option<Aabb>, ValidationError> {
-    bounding_box_with_context(input, GeometryContext::STRICT).map(GeometryOutcome::into_value)
-}
-
-/// Computes curve bounds with the selected policy and aggregate certainty.
-/// Uses [`bounding_box`]'s envelope semantics; the receipt does not assert that
-/// a retained algebraic fragment's enclosing parameter interval is tight.
-/// Native topology and bound-order decisions remain in the curve layer.
-pub fn bounding_box_with_context(
+/// exactly zero. The receipt includes any qualification needed to use
+/// the region's topology, even for empty geometry. It does not certify
+/// tightness or a later projection to floating point.
+pub fn bounding_box(
     input: &CurveRegion2,
     context: GeometryContext,
 ) -> Result<GeometryOutcome<Option<Aabb>>, ValidationError> {
@@ -4683,7 +4632,14 @@ mod tests {
         assert_eq!(REGION_RING_CACHE.with_borrow(Vec::len), 1);
         let warm = square_with_context(Real::one(), GeometryContext::APPROXIMATE_512).unwrap();
         assert_eq!(warm.certainty, crate::GeometryCertainty::Certified);
-        let scaled = scaled(&warm.value, Real::from(2), Real::one()).unwrap();
+        let scaled = scaled(
+            &warm.value,
+            Real::from(2),
+            Real::one(),
+            GeometryContext::STRICT,
+        )
+        .and_then(GeometryOutcome::require_certified)
+        .unwrap();
         assert_eq!(scaled.filled_area().unwrap(), Some(Real::from(2)));
         assert_eq!(unit.filled_area().unwrap(), Some(Real::one()));
         for width in 2..=66 {
@@ -5251,7 +5207,9 @@ mod tests {
         let egg_bounds = bounding_box(
             &egg(Real::from(3_u8), Real::from(5_u8), 24)
                 .expect("valid sampled profile fixture"),
+            GeometryContext::STRICT,
         )
+        .and_then(GeometryOutcome::require_certified)
         .unwrap()
         .unwrap();
         assert_eq!(
@@ -5266,7 +5224,9 @@ mod tests {
         let heart_bounds = bounding_box(
             &heart(Real::from(4_u8), Real::from(6_u8), 32)
                 .expect("valid sampled profile fixture"),
+            GeometryContext::STRICT,
         )
+        .and_then(GeometryOutcome::require_certified)
         .unwrap()
         .unwrap();
         assert_eq!(
@@ -5579,7 +5539,8 @@ mod tests {
                     .value,
             ),
         ] {
-            let bounds = bounding_box(&rack)
+            let bounds = bounding_box(&rack, GeometryContext::STRICT)
+                .and_then(GeometryOutcome::require_certified)
                 .unwrap_or_else(|error| panic!("{name} bounds failed: {error}"))
                 .expect("nonempty rack bounds");
             assert!(

@@ -1419,7 +1419,9 @@ fn thermal_restore_respects_board_cutouts() {
             &csgrs::curve::square(Real::from(2)).unwrap(),
             Real::from(11),
             Real::from(4),
+            csgrs::GeometryContext::STRICT,
         )
+        .and_then(csgrs::GeometryOutcome::require_certified)
         .unwrap();
         for context in [
             hypercircuit::MaterializationContext::STRICT,

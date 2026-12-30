@@ -77,7 +77,14 @@ fn retained_policy_mismatch_remains_retryable_at_the_adapter_boundary() {
 /// Successful union/intersection evidence here is exact area, not full set reconstruction.
 fn boolean_failures<A: ScalarAdapter>() {
     let square = curve::square(Real::from(2)).unwrap();
-    let shifted = curve::translated(&square, unresolved_zero(), Real::zero()).unwrap();
+    let shifted = curve::translated(
+        &square,
+        unresolved_zero(),
+        Real::zero(),
+        csgrs::GeometryContext::STRICT,
+    )
+    .and_then(csgrs::GeometryOutcome::require_certified)
+    .unwrap();
     let a = ScalarCurve::<A>::from_native(square.clone());
     let b = ScalarCurve::<A>::from_native(shifted);
     for operation in OPERATIONS {
@@ -90,7 +97,15 @@ fn boolean_failures<A: ScalarAdapter>() {
     // The inverse rotations mathematically recover the square. Check exact
     // area for union/intersection and emptiness for difference/XOR; this block
     // does not independently inspect every resulting boundary segment.
-    let rotated = curve::rotated(&curve::rotated(&square, 13).unwrap(), -13).unwrap();
+    let rotated = curve::rotated(
+        &curve::rotated(&square, 13, csgrs::GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .unwrap(),
+        -13,
+        csgrs::GeometryContext::STRICT,
+    )
+    .and_then(csgrs::GeometryOutcome::require_certified)
+    .unwrap();
     let r = ScalarCurve::<A>::from_native(rotated);
     let square_area = Some(Real::from(4));
     for operation in OPERATIONS {
@@ -199,7 +214,11 @@ fn assert_set(region: &CurveRegion2, operation: BooleanOp, area: i32) {
 /// Checks area/cell expectations before and after continuation, then canonical empty identities.
 fn composition<A: ScalarAdapter>() {
     let a = ScalarCurve::<A>::from_native(curve::square(2).unwrap());
-    let b = ScalarCurve::<A>::from_native(curve::translated(a.native(), 1, 1).unwrap());
+    let b = ScalarCurve::<A>::from_native(
+        curve::translated(a.native(), 1, 1, csgrs::GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .unwrap(),
+    );
     let empty = ScalarCurve::<A>::empty();
     for (operation, area) in OPERATIONS.into_iter().zip([7, 3, 1, 6]) {
         let result = boolean(&a, &b, operation).unwrap();
@@ -233,7 +252,14 @@ fn successful_curve_booleans_and_empty_results_remain_composable() {
 /// axis-crossing rectangle revolution under both policies, then zero-angle error transport.
 /// Volume is the asserted geometric invariant, not an exhaustive boundary oracle.
 fn regularized_revolution_adapter<A: ScalarAdapter>() {
-    let source = curve::translated(&curve::rectangle(5, 2).unwrap(), -2, 0).unwrap();
+    let source = curve::translated(
+        &curve::rectangle(5, 2).unwrap(),
+        -2,
+        0,
+        csgrs::GeometryContext::STRICT,
+    )
+    .and_then(csgrs::GeometryOutcome::require_certified)
+    .unwrap();
     let wrapped = ScalarCurve::<A>::from_native(source.clone());
     for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
         let angle = A::from_real(&Real::from(270)).unwrap();

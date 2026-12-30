@@ -36,7 +36,9 @@ fn main() {
     );
     // Translate the sampled circle away from the Y axis so this full turn
     // produces a mesh of a torus.
-    let profile = curve::translated(&circle, 1.5, 0.0).expect("valid planar transform");
+    let profile = curve::translated(&circle, 1.5, 0.0, csgrs::GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .expect("valid planar transform");
     let revolved = curve::revolve(&profile, r(360.0), 48, GeometryContext::STRICT)
         .unwrap()
         .into_value();

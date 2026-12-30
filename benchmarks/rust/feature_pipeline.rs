@@ -275,7 +275,9 @@ fn main() {
     let curve_right = curve::transformed(
         &curve::square(Real::from(12)).expect("valid planar fixture"),
         &Matrix4::affine_translation([Real::from(4), Real::zero(), Real::zero()]),
+        csgrs::GeometryContext::STRICT,
     )
+    .and_then(csgrs::GeometryOutcome::require_certified)
     .expect("valid planar transform fixture");
     config.run("feature", "profile_boolean", "all_operations", 2, || {
         let results = [
@@ -325,7 +327,9 @@ fn main() {
             curve::transformed(
                 &source,
                 &Matrix4::affine_translation([Real::from(3), Real::from(-2), Real::zero()]),
+                csgrs::GeometryContext::STRICT,
             )
+            .and_then(csgrs::GeometryOutcome::require_certified)
             .expect("valid planar transform fixture"),
             source
                 .transform_affine(
@@ -350,7 +354,9 @@ fn main() {
             curve::transformed(
                 &source,
                 &Matrix4::affine_translation([Real::from(7), Real::from(-4), Real::zero()]),
+                csgrs::GeometryContext::STRICT,
             )
+            .and_then(csgrs::GeometryOutcome::require_certified)
             .expect("valid planar transform fixture"),
         ];
         let contours = outputs.iter().map(CurveRegion2::len).sum::<usize>();
@@ -374,7 +380,9 @@ fn main() {
                             Real::from((index / 4) as u64) * Real::from(3),
                             Real::zero(),
                         ]),
+                        csgrs::GeometryContext::STRICT,
                     )
+                    .and_then(csgrs::GeometryOutcome::require_certified)
                     .expect("valid planar transform fixture"),
                 );
             }
@@ -395,7 +403,9 @@ fn main() {
             let radial = curve::transformed(
                 &curve::rectangle(Real::from(3), Real::from(8)).expect("valid planar fixture"),
                 &Matrix4::affine_translation([Real::from(5), Real::zero(), Real::zero()]),
+                csgrs::GeometryContext::STRICT,
             )
+            .and_then(csgrs::GeometryOutcome::require_certified)
             .expect("valid planar transform fixture");
             let revolution =
                 curve::revolve(&radial, Real::from(360), 32, GeometryContext::STRICT)

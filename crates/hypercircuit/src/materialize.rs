@@ -158,13 +158,8 @@ impl MaterializationDecisions {
         x: Real,
         y: Real,
     ) -> Result<CurveRegion2, GeometryMaterializationError> {
-        self.consume_geometry(curve::translated_with_context(
-            input,
-            x,
-            y,
-            self.geometry_context(),
-        ))
-        .map_err(GeometryMaterializationError::Construction)
+        self.consume_geometry(curve::translated(input, x, y, self.geometry_context()))
+            .map_err(GeometryMaterializationError::Construction)
     }
 
     /// Apply signed axis factors, including rear-side reflection, with the selected policy.
@@ -174,13 +169,8 @@ impl MaterializationDecisions {
         x: Real,
         y: Real,
     ) -> Result<CurveRegion2, GeometryMaterializationError> {
-        self.consume_geometry(curve::scaled_with_context(
-            input,
-            x,
-            y,
-            self.geometry_context(),
-        ))
-        .map_err(GeometryMaterializationError::Construction)
+        self.consume_geometry(curve::scaled(input, x, y, self.geometry_context()))
+            .map_err(GeometryMaterializationError::Construction)
     }
 
     /// Rotate around the local origin in degrees and retain the consumed decision receipt.
@@ -189,12 +179,8 @@ impl MaterializationDecisions {
         input: &CurveRegion2,
         z_degrees: Real,
     ) -> Result<CurveRegion2, GeometryMaterializationError> {
-        self.consume_geometry(curve::rotated_with_context(
-            input,
-            z_degrees,
-            self.geometry_context(),
-        ))
-        .map_err(GeometryMaterializationError::Construction)
+        self.consume_geometry(curve::rotated(input, z_degrees, self.geometry_context()))
+            .map_err(GeometryMaterializationError::Construction)
     }
 
     /// Record a consumed terminal and return the selected order, or None for an undecided comparison.
@@ -4636,7 +4622,9 @@ pub(crate) mod tests {
                 &curve::rectangle(Real::from(6), Real::from(12)).unwrap(),
                 Real::from(-3),
                 Real::from(-6),
+                csgrs::GeometryContext::STRICT,
             )
+            .and_then(csgrs::GeometryOutcome::require_certified)
             .unwrap();
             let difference = decisions
                 .exact_curve(|| profile.boolean_region(&reference, hypercurve::BooleanOp::Xor))
@@ -4664,7 +4652,14 @@ pub(crate) mod tests {
             &decisions,
         )
         .unwrap();
-        let second = curve::translated(&second_local, Real::one(), Real::zero()).unwrap();
+        let second = curve::translated(
+            &second_local,
+            Real::one(),
+            Real::zero(),
+            csgrs::GeometryContext::STRICT,
+        )
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .unwrap();
         let paths = decisions.exact_curve(|| first.boundary_paths()).unwrap();
         assert!(paths.iter().flat_map(|path| path.curves()).any(|curve| {
             matches!(
@@ -4768,7 +4763,14 @@ pub(crate) mod tests {
             &decisions,
         )
         .unwrap();
-        let second = curve::translated(&second, Real::from(4), Real::zero()).unwrap();
+        let second = curve::translated(
+            &second,
+            Real::from(4),
+            Real::zero(),
+            csgrs::GeometryContext::STRICT,
+        )
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .unwrap();
 
         let difference = exact_compound_composition(
             std::slice::from_ref(&first),
@@ -4845,13 +4847,17 @@ pub(crate) mod tests {
             &exact_circle_profile(&Real::from(3), "disjoint-circle", &decisions).unwrap(),
             Real::from(15),
             Real::from(3),
+            csgrs::GeometryContext::STRICT,
         )
+        .and_then(csgrs::GeometryOutcome::require_certified)
         .unwrap();
         let rectangle = curve::translated(
             &curve::rectangle(Real::from(26), Real::from(6)).expect("valid planar fixture"),
             Real::from(15),
             Real::from(15),
+            csgrs::GeometryContext::STRICT,
         )
+        .and_then(csgrs::GeometryOutcome::require_certified)
         .unwrap();
         let union = exact_compound_composition(&[circle, rectangle], &[], &decisions).unwrap();
         let profiles = curve::try_finite_profiles(&union, decisions.geometry_context())
@@ -4870,14 +4876,18 @@ pub(crate) mod tests {
             &curve::rectangle(Real::from(20), Real::one()).expect("valid planar fixture"),
             Real::from(15),
             Real::from(3),
+            csgrs::GeometryContext::STRICT,
         )
+        .and_then(csgrs::GeometryOutcome::require_certified)
         .unwrap();
         let radius = (Real::from(3) / Real::from(2)).unwrap();
         let via_land = curve::translated(
             &exact_circle_profile(&radius, "via-land", &decisions).unwrap(),
             Real::from(15),
             Real::from(3),
+            csgrs::GeometryContext::STRICT,
         )
+        .and_then(csgrs::GeometryOutcome::require_certified)
         .unwrap();
 
         let union = exact_compound_composition(&[trace, via_land], &[], &decisions).unwrap();
@@ -4915,7 +4925,9 @@ pub(crate) mod tests {
                         .expect("valid planar fixture"),
                     Real::from(-half),
                     Real::from(-half),
+                    csgrs::GeometryContext::STRICT,
                 )
+                .and_then(csgrs::GeometryOutcome::require_certified)
                 .unwrap()
             };
             let exterior = square(6);
@@ -4928,7 +4940,9 @@ pub(crate) mod tests {
                 &curve::rectangle(Real::from(2), Real::from(4)).expect("valid planar fixture"),
                 Real::from(3),
                 Real::from(-2),
+                csgrs::GeometryContext::STRICT,
             )
+            .and_then(csgrs::GeometryOutcome::require_certified)
             .unwrap();
             let operands = [ring.clone(), island, bridge, ring, CurveRegion2::empty()];
             let aggregate = exact_compound_composition(&operands, &[], &decisions).unwrap();
@@ -5058,7 +5072,9 @@ pub(crate) mod tests {
                 &curve::rectangle(Real::from(8), Real::from(2)).unwrap(),
                 Real::zero(),
                 Real::one(),
+                csgrs::GeometryContext::STRICT,
             )
+            .and_then(csgrs::GeometryOutcome::require_certified)
             .unwrap();
             let fill = super::hatch_zone(
                 "stripe",
@@ -5087,7 +5103,9 @@ pub(crate) mod tests {
                 &curve::rectangle(Real::from(w), Real::from(h)).unwrap(),
                 Real::from(x),
                 Real::from(y),
+                csgrs::GeometryContext::STRICT,
             )
+            .and_then(csgrs::GeometryOutcome::require_certified)
             .unwrap()
         };
         let clearance = rectangle(2, 4, 6, 6);
@@ -5210,7 +5228,9 @@ pub(crate) mod tests {
             &curve::square(Real::from(10)).unwrap(),
             Real::from(-5),
             Real::from(-5),
+            csgrs::GeometryContext::STRICT,
         )
+        .and_then(csgrs::GeometryOutcome::require_certified)
         .unwrap();
         let mask =
             thermal_spoke_mask(&Point2::origin(), &Real::one(), 3, &clearance, &decisions).unwrap();

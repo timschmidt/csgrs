@@ -248,38 +248,23 @@ pub use native::truetype_text_with_context;
 // Planar transforms and queries
 /// Completed point classifications, including the region boundary.
 pub use hypercurve::RegionPointLocation;
-/// Enclose native curves and return `None` for a validated empty region.
-///
-pub use native::bounding_box;
 /// Report bounds and certainty even when an algebraic trim has a loose enclosure.
 ///
-pub use native::bounding_box_with_context;
+pub use native::bounding_box;
 /// Locate a point on the native region and retain the decision receipt.
 pub use native::classify_xy;
-/// Apply a symbolic planar rotation with the angle supplied in degrees.
-///
-pub use native::rotated;
 /// Keep the native rotation receipt without replacing curves with chords.
 ///
-pub use native::rotated_with_context;
-/// Allow reflections but reject a zero scale even for an empty region.
-///
-pub use native::scaled;
+pub use native::rotated;
 /// Validate the region and scale determinant under the chosen predicate policy.
 ///
-pub use native::scaled_with_context;
-/// Restrict a homogeneous transform to a nonsingular affine map of the XY plane.
-///
-pub use native::transformed;
+pub use native::scaled;
 /// Validate planar weight and topology under the chosen transformation policy.
 ///
-pub use native::transformed_with_context;
-/// Move the entire region, including holes, by an exact XY displacement.
-///
-pub use native::translated;
+pub use native::transformed;
 /// Retain the certainty of native region admission after translation.
 ///
-pub use native::translated_with_context;
+pub use native::translated;
 
 #[cfg(feature = "hershey-text")]
 /// Build single-stroke text from compiled font data as native curve strings.

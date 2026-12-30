@@ -1713,8 +1713,14 @@ fn scale_profile(
     profile: &CurveRegion2,
     factor: &Real,
 ) -> Result<CurveRegion2, FabricationPackageError> {
-    curve::scaled(profile, factor.clone(), factor.clone())
-        .map_err(FabricationPackageError::Construction)
+    curve::scaled(
+        profile,
+        factor.clone(),
+        factor.clone(),
+        csgrs::GeometryContext::STRICT,
+    )
+    .and_then(csgrs::GeometryOutcome::require_certified)
+    .map_err(FabricationPackageError::Construction)
 }
 
 /// Map side and operation to a filename suffix, X2 function and image polarity.

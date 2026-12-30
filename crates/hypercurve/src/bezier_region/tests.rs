@@ -17343,15 +17343,7 @@ fn curve_region_mutations_report_selected_terminal_policy() {
     else {
         panic!("the transformed quadratic boundary must remain materialized");
     };
-    let expected_control = affine_region_point(
-        &p(1, 0),
-        &scale,
-        &Real::zero(),
-        &Real::zero(),
-        &Real::one(),
-        &Real::zero(),
-        &Real::zero(),
-    );
+    let expected_control = Point2::new(scale.clone(), Real::zero());
     assert_eq!(
         first.control(),
         &expected_control,
@@ -19503,5 +19495,115 @@ fn polynomial_region_similarity_preserves_undecided_shear() {
         });
         check(z.clone(), UncertaintyReason::RealSign);
         check(Real::one(), UncertaintyReason::Unsupported);
+    }
+}
+
+/// Refuse each transport row on a certified square. A reflection must
+/// reverse both traversal and source order, keeping material on the left.
+#[test]
+fn affine_region_rows_retry_with_their_source_order() {
+    use crate::storage::refuse_workspace_for;
+    use crate::test_support::{assert_storage_blocker, certified};
+    let square = single_quadratic_loop_region(false);
+    let sources = (0..4)
+        .map(|i| CurveRegionFragmentSource2::new(7 + i, i, 0))
+        .collect::<Vec<_>>();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let boundary = CurveRegionBoundaryLoop2::try_new_from_certified_arrangement_chain(
+            square.boundary_loops()[0].fragments().to_vec(),
+            sources.clone(),
+            &policy,
+        )
+        .unwrap();
+        let region = CurveRegion2::new(vec![boundary])
+            .unwrap()
+            .with_regularized_filled_left_topology(&policy)
+            .unwrap();
+        for sx in [2, -2] {
+            let map = || {
+                region.transform_affine_with_policy(
+                    &Real::from(sx),
+                    &r!(0),
+                    &r!(0),
+                    &r!(3),
+                    &r!(1),
+                    &r!(2),
+                    &policy,
+                )
+            };
+            for blocked in [
+                refuse_workspace_for::<CurveRegionBoundaryLoop2, _>(1, map),
+                refuse_workspace_for::<BezierSplitFragment2, _>(4, map),
+                refuse_workspace_for::<CurveRegionFragmentSource2, _>(4, map),
+            ] {
+                assert_storage_blocker(blocked, CurveOperation2::Transformation);
+            }
+            let moved = certified(map().unwrap());
+            assert!(moved.has_regularized_filled_left_topology(&policy));
+            let mut expected = sources.clone();
+            if sx < 0 {
+                expected.reverse();
+            }
+            assert_eq!(
+                moved.boundary_loops()[0].arrangement_sources(),
+                Some(expected.as_slice())
+            );
+            assert_eq!(
+                region.boundary_loops()[0].arrangement_sources(),
+                Some(sources.as_slice())
+            );
+            assert_eq!(moved.boundary_loops()[0].signed_area(), Ok(Some(r!(24))));
+            assert_eq!(
+                moved.classify_point(&p(1 + sx, 5).into()).unwrap(),
+                crate::RegionPointLocation::Inside
+            );
+        }
+    }
+}
+
+/// Each mapped control owns a point. Refusal at any position must keep
+/// the original support family and allow the same nonsimilarity again.
+#[test]
+fn affine_region_controls_retry_without_changing_family() {
+    let cubic = BezierSubcurve2::Cubic(CubicBezier2::new(p(0, 0), p(1, 2), p(2, 1), p(3, 0)));
+    let conic = BezierSubcurve2::RationalQuadratic(
+        RationalQuadraticBezier2::try_new(p(0, 0), p(1, 2), p(3, 0), r!(1), r!(2), r!(1)).unwrap(),
+    );
+    for (source, count, family) in [
+        (&cubic, 4, CurveFamily2::CubicBezier),
+        (&conic, 3, CurveFamily2::RationalQuadraticBezier),
+    ] {
+        let map = || {
+            transform_region_subcurve(
+                source,
+                &r!(2),
+                &r!(0),
+                &r!(0),
+                &r!(3),
+                &r!(1),
+                &r!(-1),
+                None,
+            )
+        };
+        for skip in 0..count {
+            assert!(
+                matches!(Point2::refuse_storage(skip,map),Err(ExactCurveError::Blocked(b))
+                if b.operation()==CurveOperation2::Transformation && b.family()==Some(family)
+                    && b.reason()==UncertaintyReason::StorageUnavailable)
+            );
+            match map().unwrap() {
+                BezierSubcurve2::Cubic(image) => {
+                    assert_eq!(image.start(), &p(1, -1));
+                    assert_eq!(image.control1(), &p(3, 5));
+                    assert_eq!(image.control2(), &p(5, 2));
+                    assert_eq!(image.end(), &p(7, -1));
+                }
+                BezierSubcurve2::RationalQuadratic(image) => {
+                    assert_eq!(image.control_points(), [&p(1, -1), &p(3, 5), &p(7, -1)]);
+                    assert_eq!(image.control_weight(), &r!(2));
+                }
+                _ => panic!("unexpected transformed carrier"),
+            }
+        }
     }
 }

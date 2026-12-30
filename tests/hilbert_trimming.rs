@@ -375,8 +375,13 @@ fn unresolved_padding_keeps_its_policy_and_certainty_even_on_empty_regions() {
 #[test]
 /// Checks rational hole runs transport through scales two/three and translations by pi/e.
 fn symbolic_translation_and_nonuniform_scaling_preserve_exact_intervals() {
-    let scaled = curve::scaled(&holed(), r(2), r(3)).unwrap();
-    let boundary = curve::translated(&scaled, Real::pi(), Real::e()).unwrap();
+    let scaled = curve::scaled(&holed(), r(2), r(3), csgrs::GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .unwrap();
+    let boundary =
+        curve::translated(&scaled, Real::pi(), Real::e(), csgrs::GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .unwrap();
     let expected = hole_runs()
         .into_iter()
         .map(|run| {

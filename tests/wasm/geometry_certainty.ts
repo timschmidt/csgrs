@@ -2,13 +2,15 @@
 // Exercises declared query/status/receipt types and consuming ownership methods.
 // The runtime checks are selected fixture observations, not a complete geometry proof.
 import {
-  CurveRegionJs, GeometryBoolResultJs, GeometryCertaintyJs,
+  CurveRegionJs, CurveRegionResultJs, GeometryBoolResultJs, GeometryCertaintyJs,
   GeometryQueryStatusJs, Matrix4Js, MeshJs, Point3Js,
 } from "./csgrs";
 
 /** Former entry points must stay absent from generated declarations. */
 type MissingMethod<T extends never> = T;
-type RemovedQueries = MissingMethod<Extract<keyof CurveRegionJs, "containsXY" | "containsXYWithContext">>;
+type RemovedQueries = MissingMethod<Extract<keyof CurveRegionJs, "containsXY" | "containsXYWithContext" |
+  "transformWithContext" | "translateWithContext" | "scaleWithContext" |
+  "rotateWithContext" | "boundingBoxWithContext">>;
 
 /** Enforce exhaustive status handling at compile time and fail on an unexpected runtime value. */
 function assertNever(value: never): never {
@@ -55,7 +57,7 @@ for (const profile of [
 
 const planarSource = CurveRegionJs.square(1);
 const normalizedMatrix = new Matrix4Js(4, 0, 17, 2, 0, -6, 19, 4, 0, 0, 0, 0, 0, 0, 23, 2);
-const transformed = planarSource.transformWithContext(normalizedMatrix, false);
+const transformed: CurveRegionResultJs = planarSource.transform(normalizedMatrix, false);
 const transformReceipt: GeometryCertaintyJs = transformed.certainty;
 if (transformReceipt !== GeometryCertaintyJs.Certified) throw new Error("Uncertified transform");
 const planarImage = transformed.intoRegion();
@@ -96,7 +98,9 @@ cube.minkowskiHull(cube).free();
 cube.free();
 
 const solidRectangle = CurveRegionJs.rectangle(5, 2);
-const solidProfile = solidRectangle.translate(-2, 0);
+const translated = solidRectangle.translate(-2, 0, false);
+if (translated.certainty !== GeometryCertaintyJs.Certified) throw new Error("Uncertified translation");
+const solidProfile = translated.intoRegion();
 const solidResult = solidProfile.revolveSolid(270, 3, false);
 const solidReceipt: GeometryCertaintyJs = solidResult.certainty;
 if (solidReceipt !== GeometryCertaintyJs.Certified) throw new Error("Uncertified revolution");

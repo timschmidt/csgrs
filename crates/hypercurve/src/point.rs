@@ -192,6 +192,19 @@ impl Point2 {
         ]
     }
 
+    /// Evaluate the two affine rows on this point, preserving exact scalar
+    /// expressions. The caller checks map admissibility. A refused shared
+    /// coordinate owner returns [`crate::CurveError::StorageUnavailable`].
+    pub(crate) fn affine_image(
+        &self,
+        [m00, m01, m10, m11, tx, ty]: [&Real; 6],
+    ) -> crate::CurveResult<Self> {
+        Self::try_new(
+            m00 * self.x() + m01 * self.y() + tx,
+            m10 * self.x() + m11 * self.y() + ty,
+        )
+    }
+
     /// Translates the point by the given Real delta.
     pub fn translated(&self, dx: Real, dy: Real) -> Self {
         Self::new(self.x() + dx, self.y() + dy)

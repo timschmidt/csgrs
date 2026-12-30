@@ -534,7 +534,7 @@ fn composite_curve_constructors_preserve_nested_predicate_certainty() {
         csgrs::curve::circle_with_flat(Real::one(), 8, distance, APPROXIMATE).unwrap();
     assert_eq!(clipped.certainty, GeometryCertainty::Approximate512Consumed);
     assert!(!clipped.value.is_empty());
-    let bounds = csgrs::curve::bounding_box_with_context(&clipped.value, APPROXIMATE).unwrap();
+    let bounds = csgrs::curve::bounding_box(&clipped.value, APPROXIMATE).unwrap();
     assert_eq!(
         bounds.value.as_ref().unwrap().mins.y.to_f64_lossy().unwrap(),
         0.0

@@ -491,12 +491,7 @@ impl QuadraticBezier2 {
         tx: &Real,
         ty: &Real,
     ) -> CurveResult<Self> {
-        let point = |point: &Point2| {
-            Point2::try_new(
-                m00 * point.x() + m01 * point.y() + tx,
-                m10 * point.x() + m11 * point.y() + ty,
-            )
-        };
+        let point = |point: &Point2| point.affine_image([m00, m01, m10, m11, tx, ty]);
         let start = point(&self.start)?;
         let control = point(&self.control)?;
         let end = point(&self.end)?;

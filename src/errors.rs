@@ -108,6 +108,10 @@ pub enum ValidationError {
         /// Reason the homogeneous image cannot be represented as finite geometry.
         reason: &'static str,
     },
+    /// A certified-only consumer rejected a completed result whose receipt
+    /// records consumption of the 512-bit approximation terminal.
+    #[error("certified result required but the operation consumed the 512-bit approximation")]
+    ApproximateOutcome,
     /// A necessary predicate could not be decided under the selected policy.
     #[error("{predicate} is undecided under {policy:?}")]
     PredicateUndecided {
@@ -712,7 +716,9 @@ impl ValidationError {
             },
             Self::UnboundedTransform { .. } => ValidationErrorKind::Unbounded,
             Self::InvalidNumber(_) => ValidationErrorKind::InvalidInput,
-            Self::PredicateUndecided { .. } => ValidationErrorKind::Undecided,
+            Self::PredicateUndecided { .. } | Self::ApproximateOutcome => {
+                ValidationErrorKind::Undecided
+            },
             Self::CapacityOverflow => ValidationErrorKind::ResourceExhausted,
             Self::AllocationFailed { .. } | Self::PredicateStorageUnavailable { .. } => {
                 ValidationErrorKind::ResourceUnavailable

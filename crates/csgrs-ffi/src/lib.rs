@@ -2350,7 +2350,7 @@ macro_rules! export_family {
         /// Apply a row-major homogeneous transform with a nonsingular affine XY restriction.
         ///
         /// Strict planar admission rejects perspective/out-of-plane maps and diagnoses
-        /// invalid or unbounded weight cases. The separate outcome receipt is discarded.
+        /// invalid or unbounded weight cases. Publication requires a certified transform receipt.
         ///
         /// # Safety
         /// Follow the crate pointer/aliasing contract. Input geometry must be live and
@@ -2366,15 +2366,18 @@ macro_rules! export_family {
                 let region =
                     <$family as Family>::curve_region_ref(unsafe { ptr_ref(region) }?)?;
                 let matrix = <$family as Family>::matrix4_to_core(matrix)?;
-                let result = region.transform(&matrix)?;
+                let result = region
+                    .transform(&matrix, csgrs::GeometryContext::STRICT)?
+                    .require_certified()
+                    .map_err(AdapterError::from)?;
                 unsafe { out_handle(out, curve_region_handle::<$family>(result)) }
             })
         }
 
         /// Translate the planar region under strict predicates.
         ///
-        /// Nonzero Z displacement cannot remain in the XY carrier. The adapter discards
-        /// the separate local receipt.
+        /// Nonzero Z displacement cannot remain in the XY carrier. Publication requires
+        /// a certified transform receipt.
         ///
         /// # Safety
         /// Follow the crate pointer/aliasing contract. Input geometry must be live and
@@ -2391,11 +2394,15 @@ macro_rules! export_family {
             ffi_status(|| {
                 let region =
                     <$family as Family>::curve_region_ref(unsafe { ptr_ref(region) }?)?;
-                let result = region.translate(
-                    <$family as Family>::scalar_to_adapter(x)?,
-                    <$family as Family>::scalar_to_adapter(y)?,
-                    <$family as Family>::scalar_to_adapter(z)?,
-                )?;
+                let result = region
+                    .translate(
+                        <$family as Family>::scalar_to_adapter(x)?,
+                        <$family as Family>::scalar_to_adapter(y)?,
+                        <$family as Family>::scalar_to_adapter(z)?,
+                        csgrs::GeometryContext::STRICT,
+                    )?
+                    .require_certified()
+                    .map_err(AdapterError::from)?;
                 unsafe { out_handle(out, curve_region_handle::<$family>(result)) }
             })
         }
@@ -2403,7 +2410,7 @@ macro_rules! export_family {
         /// Scale the planar XY image under strict predicates.
         ///
         /// Z scale is imported but has no planar effect; a singular XY image is rejected.
-        /// The adapter discards the separate local receipt.
+        /// Publication requires a certified transform receipt.
         ///
         /// # Safety
         /// Follow the crate pointer/aliasing contract. Input geometry must be live and
@@ -2420,19 +2427,23 @@ macro_rules! export_family {
             ffi_status(|| {
                 let region =
                     <$family as Family>::curve_region_ref(unsafe { ptr_ref(region) }?)?;
-                let result = region.scale(
-                    <$family as Family>::scalar_to_adapter(sx)?,
-                    <$family as Family>::scalar_to_adapter(sy)?,
-                    <$family as Family>::scalar_to_adapter(sz)?,
-                )?;
+                let result = region
+                    .scale(
+                        <$family as Family>::scalar_to_adapter(sx)?,
+                        <$family as Family>::scalar_to_adapter(sy)?,
+                        <$family as Family>::scalar_to_adapter(sz)?,
+                        csgrs::GeometryContext::STRICT,
+                    )?
+                    .require_certified()
+                    .map_err(AdapterError::from)?;
                 unsafe { out_handle(out, curve_region_handle::<$family>(result)) }
             })
         }
 
         /// Apply X, then Y, then Z rotations in degrees when the image remains in XY.
         ///
-        /// Strict planar transform admission may reject the map; the adapter discards
-        /// the separate local receipt.
+        /// The map must preserve the XY plane. Publication requires a certified
+        /// transform receipt.
         ///
         /// # Safety
         /// Follow the crate pointer/aliasing contract. Input geometry must be live and
@@ -2449,16 +2460,20 @@ macro_rules! export_family {
             ffi_status(|| {
                 let region =
                     <$family as Family>::curve_region_ref(unsafe { ptr_ref(region) }?)?;
-                let result = region.rotate(
-                    <$family as Family>::scalar_to_adapter(x_degrees)?,
-                    <$family as Family>::scalar_to_adapter(y_degrees)?,
-                    <$family as Family>::scalar_to_adapter(z_degrees)?,
-                )?;
+                let result = region
+                    .rotate(
+                        <$family as Family>::scalar_to_adapter(x_degrees)?,
+                        <$family as Family>::scalar_to_adapter(y_degrees)?,
+                        <$family as Family>::scalar_to_adapter(z_degrees)?,
+                        csgrs::GeometryContext::STRICT,
+                    )?
+                    .require_certified()
+                    .map_err(AdapterError::from)?;
                 unsafe { out_handle(out, curve_region_handle::<$family>(result)) }
             })
         }
 
-        /// Query strict native region bounds and export the endpoints through this family.
+        /// Require a certified native region bounds query before exporting endpoints.
         ///
         /// Trimmed fragments may use a looser certified source envelope. Float endpoints
         /// are not an outward-enclosure certificate. `NoBounds` leaves a valid output
@@ -2478,7 +2493,11 @@ macro_rules! export_family {
                 let region =
                     <$family as Family>::curve_region_ref(unsafe { ptr_ref(region) }?)?;
                 let out = unsafe { out_ptr(out) }?;
-                let bounds = region.bounding_box()?.ok_or(FfiError::NoBounds)?;
+                let bounds = region
+                    .bounding_box(csgrs::GeometryContext::STRICT)?
+                    .require_certified()
+                    .map_err(AdapterError::from)?
+                    .ok_or(FfiError::NoBounds)?;
                 *out = <$family as Family>::aabb_from_adapter(bounds)?;
                 Ok(())
             })

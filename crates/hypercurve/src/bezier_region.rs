@@ -3075,7 +3075,9 @@ impl CurveRegion2 {
     /// decided nonzero determinant, transport each carrier and reverse reflected
     /// canonical loops to keep material on the left. A geometric decline
     /// when preparing a line view leaves the retained image usable. A
-    /// resource refusal blocks publication of the image.
+    /// resource refusal blocks publication of the image. Reserve loop,
+    /// fragment and source rows before filling them. A rejected row drops
+    /// the partial image and leaves the input available for retry.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn transform_affine_raw(
         &self,
@@ -3118,7 +3120,11 @@ impl CurveRegion2 {
             }
         };
 
-        let mut loops = Vec::with_capacity(self.data.boundary_loops.len());
+        let operation = CurveOperation2::Transformation;
+        let mut loops = ExactCurveError::decided(
+            operation,
+            storage::workspace(self.data.boundary_loops.len()),
+        )?;
         // A regularized face walk is canonically filled-left. Reflection
         // reverses both ambient orientation and every transformed fragment;
         // reverse each complete loop afterward so the same filled-left
@@ -3130,10 +3136,9 @@ impl CurveRegion2 {
         let mut semicircle_similarity_cache =
             BezierAlgebraicCuspSemicircleSimilarityCache2::default();
         for boundary in &self.data.boundary_loops {
-            let mut fragments = boundary
-                .fragments()
-                .iter()
-                .map(|fragment| {
+            let mut fragments = ExactCurveError::decided(
+                operation,
+                storage::collect_exact(boundary.fragments().iter().map(|fragment| {
                     transform_retained_region_fragment(
                         fragment,
                         m00,
@@ -3146,22 +3151,20 @@ impl CurveRegion2 {
                         &mut semicircle_similarity_cache,
                         policy,
                     )
-                })
-                .collect::<ExactCurveResult<Vec<_>>>()?;
+                }))?,
+            )?;
             if reverse_canonical_loops {
-                fragments = fragments
-                    .into_iter()
-                    .rev()
-                    .map(|fragment| fragment.reversed().map_err(affine_region_error))
-                    .collect::<ExactCurveResult<Vec<_>>>()?;
+                fragments.reverse();
+                for fragment in &mut fragments {
+                    *fragment = fragment.reversed().map_err(affine_region_error)?;
+                }
             }
             let boundary = match boundary.arrangement_sources() {
                 Some(sources) => {
-                    let sources = if reverse_canonical_loops {
-                        sources.iter().rev().cloned().collect()
-                    } else {
-                        sources.to_vec()
-                    };
+                    let mut sources = ExactCurveError::decided(operation, storage::copy(sources))?;
+                    if reverse_canonical_loops {
+                        sources.reverse();
+                    }
                     CurveRegionBoundaryLoop2::try_new_from_certified_arrangement_chain(
                         fragments, sources, policy,
                     )
@@ -7210,49 +7213,54 @@ fn transform_region_subcurve(
     ty: &Real,
     similarity: Option<&crate::Similarity2>,
 ) -> ExactCurveResult<BezierSubcurve2> {
-    let point = |point: &Point2| affine_region_point(point, m00, m01, m10, m11, tx, ty);
+    let failure = |cause| {
+        ExactCurveError::invalid(
+            CurveOperation2::Transformation,
+            crate::curve_support::subcurve_family(curve),
+            cause,
+        )
+    };
+    let point = |point: &Point2| {
+        point
+            .affine_image([m00, m01, m10, m11, tx, ty])
+            .map_err(failure)
+    };
     match curve {
         BezierSubcurve2::Quadratic(curve) => {
             if let Some(similarity) = similarity {
                 return curve
                     .transform_similarity_with_retained_provenance(similarity)
                     .map(BezierSubcurve2::Quadratic)
-                    .map_err(affine_region_error);
+                    .map_err(failure);
             }
             curve
                 .transform_affine(m00, m01, m10, m11, tx, ty)
                 .map(BezierSubcurve2::Quadratic)
-                .map_err(|cause| {
-                    ExactCurveError::invalid(
-                        CurveOperation2::Transformation,
-                        CurveFamily2::QuadraticBezier,
-                        cause,
-                    )
-                })
+                .map_err(failure)
         }
         BezierSubcurve2::Cubic(curve) => Ok(BezierSubcurve2::Cubic(CubicBezier2::new(
-            point(curve.start()),
-            point(curve.control1()),
-            point(curve.control2()),
-            point(curve.end()),
+            point(curve.start())?,
+            point(curve.control1())?,
+            point(curve.control2())?,
+            point(curve.end())?,
         ))),
         BezierSubcurve2::RationalQuadratic(curve) => {
             if let Some(similarity) = similarity {
                 return curve
                     .transform_similarity_with_retained_provenance(similarity)
                     .map(BezierSubcurve2::RationalQuadratic)
-                    .map_err(affine_region_error);
+                    .map_err(failure);
             }
             Ok(BezierSubcurve2::RationalQuadratic(
                 RationalQuadraticBezier2::try_new(
-                    point(curve.start()),
-                    point(curve.control()),
-                    point(curve.end()),
+                    point(curve.start())?,
+                    point(curve.control())?,
+                    point(curve.end())?,
                     curve.start_weight().clone(),
                     curve.control_weight().clone(),
                     curve.end_weight().clone(),
                 )
-                .map_err(affine_region_error)?,
+                .map_err(failure)?,
             ))
         }
         BezierSubcurve2::Rational(curve) => Ok(BezierSubcurve2::Rational(
@@ -7261,27 +7269,9 @@ fn transform_region_subcurve(
             } else {
                 curve.transformed_affine([m00, m01, m10, m11, tx, ty])
             }
-            .map_err(affine_region_error)?,
+            .map_err(failure)?,
         )),
     }
-}
-
-/// Evaluate both rows of the affine map on exact coordinates. The caller is responsible
-/// for deciding whether the map is admissible.
-#[allow(clippy::too_many_arguments)]
-fn affine_region_point(
-    point: &Point2,
-    m00: &Real,
-    m01: &Real,
-    m10: &Real,
-    m11: &Real,
-    tx: &Real,
-    ty: &Real,
-) -> Point2 {
-    Point2::new(
-        m00 * point.x() + m01 * point.y() + tx,
-        m10 * point.x() + m11 * point.y() + ty,
-    )
 }
 
 /// Positive material loops and negative hole loops put material on

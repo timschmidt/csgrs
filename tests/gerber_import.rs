@@ -491,8 +491,7 @@ fn gerber_scaled_flash_keeps_hole_ownership_under_both_policies() {
     for context in POLICIES {
         let region = image(data, context);
         let scale = Real::try_from(f64::from_bits(1)).unwrap();
-        let scaled =
-            csgrs::curve::scaled_with_context(&region, scale.clone(), scale, context).unwrap();
+        let scaled = csgrs::curve::scaled(&region, scale.clone(), scale, context).unwrap();
         assert_eq!(scaled.certainty, GeometryCertainty::Certified);
         let region = scaled.value;
         hypercurve::evaluate_under(context.predicate_policy(), || {

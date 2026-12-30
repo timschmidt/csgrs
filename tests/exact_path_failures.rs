@@ -203,7 +203,9 @@ fn closed_cubic_preserves_exact_area_membership_and_composition() {
             .boolean_region(&curve::empty(), BooleanOp::Union)
             .unwrap();
         assert_eq!(restored.signed_area().unwrap(), Some(q(27, 20)));
-        let scaled = curve::scaled(&restored, r(2), r(3)).unwrap();
+        let scaled = curve::scaled(&restored, r(2), r(3), csgrs::GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .unwrap();
         assert_eq!(scaled.signed_area().unwrap(), Some(q(81, 10)));
         assert_eq!(
             curve::classify_xy(&scaled, r(1), q(3, 2), csgrs::GeometryContext::STRICT)
@@ -234,7 +236,12 @@ fn certified_retraced_boundary_is_empty_and_remains_composable() {
         let empty = curve::bezier_region(&controls, context).unwrap();
         assert_eq!(empty.certainty, GeometryCertainty::Certified);
         assert!(empty.value.is_empty());
-        assert!(curve::scaled(&empty.value, r(2), r(3)).unwrap().is_empty());
+        assert!(
+            curve::scaled(&empty.value, r(2), r(3), csgrs::GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
+                .unwrap()
+                .is_empty()
+        );
         let square = curve::square(r(2)).unwrap();
         let restored = empty.value.boolean_region(&square, BooleanOp::Union).unwrap();
         assert_eq!(restored.signed_area().unwrap(), Some(r(4)));

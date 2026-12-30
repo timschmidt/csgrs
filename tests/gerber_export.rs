@@ -121,7 +121,9 @@ fn gerber_post_rounding_range() {
                     &curve::square(1).unwrap(),
                     Real::try_from(x).unwrap(),
                     Real::try_from(y).unwrap(),
+                    csgrs::GeometryContext::STRICT,
                 )
+                .and_then(csgrs::GeometryOutcome::require_certified)
                 .unwrap();
                 let result = export_gerber_with_options_and_context(
                     &region,
@@ -149,7 +151,9 @@ fn gerber_rejects_collapsed_or_reversed_rings() {
     let cut = curve::square(4)
         .unwrap()
         .boolean_region(
-            &curve::translated(&thin, 1, 1).unwrap(),
+            &curve::translated(&thin, 1, 1, csgrs::GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
+                .unwrap(),
             BooleanOp::Difference,
         )
         .unwrap();

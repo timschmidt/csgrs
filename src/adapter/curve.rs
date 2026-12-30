@@ -157,72 +157,29 @@ where
             .map_err(AdapterError::from)
     }
 
-    /// Apply a strict homogeneous transform whose XY restriction is affine.
-    ///
-    /// Requires a constant nonzero homogeneous weight and a nonsingular planar
-    /// image. Perspective and out-of-plane maps are unsupported; zero weight
-    /// can be unbounded or invalid. See [`curve::transformed`]. The separate
-    /// operation receipt is discarded.
-    pub fn transform(&self, matrix: &Matrix4) -> AdapterResult<Self> {
-        self.transform_with_context(matrix, GeometryContext::STRICT)
-            .map(GeometryOutcome::into_value)
-    }
-
-    /// Translates the region; nonzero Z translation cannot remain planar.
-    pub fn translate(&self, x: A::Scalar, y: A::Scalar, z: A::Scalar) -> AdapterResult<Self> {
-        self.translate_with_context(x, y, z, GeometryContext::STRICT)
-            .map(GeometryOutcome::into_value)
-    }
-
-    /// Scales the XY region. Z scale is validated at ingress and has no planar effect.
-    pub fn scale(&self, sx: A::Scalar, sy: A::Scalar, sz: A::Scalar) -> AdapterResult<Self> {
-        self.scale_with_context(sx, sy, sz, GeometryContext::STRICT)
-            .map(GeometryOutcome::into_value)
-    }
-
-    /// Applies X, then Y, then Z rotations when their image remains in the XY plane.
-    pub fn rotate(
-        &self,
-        x_degrees: A::Scalar,
-        y_degrees: A::Scalar,
-        z_degrees: A::Scalar,
-    ) -> AdapterResult<Self> {
-        self.rotate_with_context(x_degrees, y_degrees, z_degrees, GeometryContext::STRICT)
-            .map(GeometryOutcome::into_value)
-    }
-
-    /// Compute native bounds under strict predicates, then export their coordinates.
-    ///
-    /// Algebraically trimmed fragments may use a looser certified source envelope;
-    /// see [`curve::bounding_box`]. Returns `None` for an empty region.
-    /// Scalar export may fail or be lossy;
-    /// [`Aabb3`] is not an outward-enclosure certificate for rounded coordinates.
-    pub fn bounding_box(&self) -> AdapterResult<Option<Aabb3<A::Scalar>>> {
-        curve::bounding_box(&self.inner)?
-            .map(super::convert_bounds::<A>)
-            .transpose()
-    }
-
-    /// Applies the same planar matrix admission with the selected policy and certainty.
-    pub fn transform_with_context(
+    /// Apply [`curve::transformed`] to the XY plane and keep its receipt.
+    /// The planar restriction must be nonsingular and preserve the plane
+    /// with constant nonzero homogeneous weight. A zero weight can give an
+    /// invalid or unbounded image. Perspective maps are unsupported.
+    pub fn transform(
         &self,
         matrix: &Matrix4,
         context: GeometryContext,
     ) -> AdapterResult<GeometryOutcome<Self>> {
-        curve::transformed_with_context(&self.inner, matrix, context)
+        curve::transformed(&self.inner, matrix, context)
             .map(|outcome| outcome.map(Self::from_native))
             .map_err(AdapterError::from)
     }
 
     /// Translates with the selected policy, rejecting a nonzero Z image.
-    pub fn translate_with_context(
+    pub fn translate(
         &self,
         x: A::Scalar,
         y: A::Scalar,
         z: A::Scalar,
         context: GeometryContext,
     ) -> AdapterResult<GeometryOutcome<Self>> {
-        self.transform_with_context(
+        self.transform(
             &Matrix4::affine_translation([
                 A::into_real(x)?,
                 A::into_real(y)?,
@@ -233,14 +190,14 @@ where
     }
 
     /// Scales with the selected policy after validating all three scalar inputs.
-    pub fn scale_with_context(
+    pub fn scale(
         &self,
         x: A::Scalar,
         y: A::Scalar,
         z: A::Scalar,
         context: GeometryContext,
     ) -> AdapterResult<GeometryOutcome<Self>> {
-        self.transform_with_context(
+        self.transform(
             &Matrix4::affine_nonuniform_scale([
                 A::into_real(x)?,
                 A::into_real(y)?,
@@ -251,7 +208,7 @@ where
     }
 
     /// Apply X, then Y, then Z rotations in degrees through planar matrix admission.
-    pub fn rotate_with_context(
+    pub fn rotate(
         &self,
         x: A::Scalar,
         y: A::Scalar,
@@ -261,20 +218,20 @@ where
         let x = Matrix4::rotation_x(A::into_real(x)?.to_radians());
         let y = Matrix4::rotation_y(A::into_real(y)?.to_radians());
         let z = Matrix4::rotation_z(A::into_real(z)?.to_radians());
-        self.transform_with_context(&(z * y * x), context)
+        self.transform(&(z * y * x), context)
     }
 
     /// Compute native bounds with the selected policy, then convert their scalars.
     ///
     /// Native bounds follow [`curve::bounding_box`], including potentially loose
     /// envelopes for algebraic trims. The receipt covers native decisions, not
-    /// conversion fidelity. `None`
-    /// denotes an empty region; rounded bounds need not enclose the source.
-    pub fn bounding_box_with_context(
+    /// conversion fidelity. Empty regions yield `None`. Rounded bounds can
+    /// fail to enclose the exact source. Scalar export errors propagate.
+    pub fn bounding_box(
         &self,
         context: GeometryContext,
     ) -> AdapterResult<GeometryOutcome<Option<Aabb3<A::Scalar>>>> {
-        curve::bounding_box_with_context(&self.inner, context)?
+        curve::bounding_box(&self.inner, context)?
             .try_map(|bounds| bounds.map(super::convert_bounds::<A>).transpose())
     }
 

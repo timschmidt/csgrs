@@ -9,6 +9,7 @@
 //! of source fidelity. Profile conversion, scalar ingress and modeling
 //! failures throw host-owned `GeometryError` objects.
 
+use crate::context::GeometryDecisions;
 use crate::curve;
 use crate::errors::{ValidationError, ValidationErrorKind};
 use crate::wasm::{
@@ -23,9 +24,8 @@ use crate::wasm::{
     matrix_js::Matrix4Js, mesh_js::MeshJs, point_js::Point3Js, real_from_js, real_to_js,
 };
 use crate::{GeometryCertainty, GeometryOutcome, TriangleMesh};
-use hypercurve::{Contour2, CurveCertainty, CurveRegion2};
+use hypercurve::{Contour2, CurveRegion2};
 use hyperlattice::Real;
-use hyperlimit::PredicatePolicy;
 use js_sys::{Array, Object};
 use serde::Deserialize;
 use serde_wasm_bindgen::{from_value, to_value};
@@ -148,14 +148,16 @@ pub struct CurveRegionJs {
     pub(crate) inner: CurveRegion2,
 }
 
-/// JavaScript-facing curve Boolean value and aggregate predicate certainty.
+/// Completed native region and operation certainty from construction,
+/// Boolean selection or a planar transform. Inspect the receipt before
+/// consuming the wrapper with `intoRegion()`.
 #[cfg_attr(doc, csgrs_wasm_docs::export)]
 #[wasm_bindgen]
-pub struct CurveBooleanResultJs {
+pub struct CurveRegionResultJs {
     /// Completed native region, including successful empty geometry.
     region: CurveRegion2,
     /// Consumed operation certainty, separate from fidelity to an authored source.
-    certainty: CurveCertainty,
+    certainty: GeometryCertainty,
 }
 
 /// JavaScript-facing mesh value and aggregate predicate certainty.
@@ -175,17 +177,12 @@ impl From<CurveRegion2> for CurveRegionJs {
     }
 }
 
-impl From<GeometryOutcome<CurveRegion2>> for CurveBooleanResultJs {
+impl From<GeometryOutcome<CurveRegion2>> for CurveRegionResultJs {
     /// Moves region and local receipt together, mapping both certainty variants without upgrading them.
     fn from(outcome: GeometryOutcome<CurveRegion2>) -> Self {
         Self {
             region: outcome.value,
-            certainty: match outcome.certainty {
-                GeometryCertainty::Certified => CurveCertainty::Certified,
-                GeometryCertainty::Approximate512Consumed => {
-                    CurveCertainty::Approximate512Consumed
-                },
-            },
+            certainty: outcome.certainty,
         }
     }
 }
@@ -201,7 +198,7 @@ impl From<GeometryOutcome<TriangleMesh>> for GeometryMeshResultJs {
 }
 
 #[wasm_bindgen]
-impl CurveBooleanResultJs {
+impl CurveRegionResultJs {
     /// Returns the retained operation certainty.
     #[wasm_bindgen(getter)]
     pub fn certainty(&self) -> GeometryCertaintyJs {
@@ -211,7 +208,7 @@ impl CurveBooleanResultJs {
     /// Reports actual terminal consumption, not merely selection of the approximate policy.
     #[wasm_bindgen(getter, js_name = approximate512Consumed)]
     pub fn approximate_512_consumed(&self) -> bool {
-        self.certainty == CurveCertainty::Approximate512Consumed
+        self.certainty == GeometryCertainty::Approximate512Consumed
     }
 
     /// Consumes this outcome handle and returns the native region without the separate receipt.
@@ -250,18 +247,10 @@ impl GeometryMeshResultJs {
 fn region_result(
     approximate_512: bool,
     operation: impl FnOnce() -> hypercurve::ExactCurveResult<CurveRegion2>,
-) -> Result<CurveBooleanResultJs, JsValue> {
-    let policy = if approximate_512 {
-        PredicatePolicy::APPROXIMATE_512
-    } else {
-        PredicatePolicy::STRICT
-    };
-    let provisional = hypercurve::evaluate_under(policy, operation);
-    let certainty = provisional.certainty();
-    let region = provisional.into_unverified();
-    region
-        .map(|region| CurveBooleanResultJs { region, certainty })
-        .map_err(geometry_error)
+) -> Result<CurveRegionResultJs, JsValue> {
+    let decisions = GeometryDecisions::new(geometry_context(approximate_512));
+    let region = decisions.exact_curve(operation).map_err(geometry_error)?;
+    Ok(decisions.finish(region).into())
 }
 
 #[wasm_bindgen]
@@ -283,7 +272,7 @@ impl CurveRegionJs {
     pub fn from_region_profiles(
         value: JsValue,
         approximate_512: bool,
-    ) -> Result<CurveBooleanResultJs, JsValue> {
+    ) -> Result<CurveRegionResultJs, JsValue> {
         let profiles: Vec<RegionProfileJs> = from_value(value).map_err(|error| {
             geometry_exception(&error.to_string(), ValidationErrorKind::InvalidInput)
         })?;
@@ -388,7 +377,7 @@ impl CurveRegionJs {
         &self,
         other: &Self,
         approximate_512: bool,
-    ) -> Result<CurveBooleanResultJs, JsValue> {
+    ) -> Result<CurveRegionResultJs, JsValue> {
         region_result(approximate_512, || {
             self.inner
                 .boolean_region(&other.inner, hypercurve::BooleanOp::Union)
@@ -401,7 +390,7 @@ impl CurveRegionJs {
         &self,
         other: &Self,
         approximate_512: bool,
-    ) -> Result<CurveBooleanResultJs, JsValue> {
+    ) -> Result<CurveRegionResultJs, JsValue> {
         region_result(approximate_512, || {
             self.inner
                 .boolean_region(&other.inner, hypercurve::BooleanOp::Difference)
@@ -414,7 +403,7 @@ impl CurveRegionJs {
         &self,
         other: &Self,
         approximate_512: bool,
-    ) -> Result<CurveBooleanResultJs, JsValue> {
+    ) -> Result<CurveRegionResultJs, JsValue> {
         region_result(approximate_512, || {
             self.inner
                 .boolean_region(&other.inner, hypercurve::BooleanOp::Intersection)
@@ -427,77 +416,35 @@ impl CurveRegionJs {
         &self,
         other: &Self,
         approximate_512: bool,
-    ) -> Result<CurveBooleanResultJs, JsValue> {
+    ) -> Result<CurveRegionResultJs, JsValue> {
         region_result(approximate_512, || {
             self.inner
                 .boolean_region(&other.inner, hypercurve::BooleanOp::Xor)
         })
     }
 
-    /// Applies [`curve::transformed`]'s nonsingular planar restriction of a homogeneous matrix strictly.
-    /// Constant nonzero weight is divided out; perspective/out-of-plane maps fail,
-    /// including for empty input. Returns no separate operation receipt.
-    pub fn transform(&self, matrix: &Matrix4Js) -> Result<Self, JsValue> {
-        curve::transformed(&self.inner, &matrix.inner)
-            .map(Into::into)
-            .map_err(geometry_error)
-    }
-
-    /// Translates by exactly promoted finite XY offsets under strict native decisions, without a separate receipt.
-    pub fn translate(&self, x: f64, y: f64) -> Result<Self, JsValue> {
-        curve::translated(
-            &self.inner,
-            geometry_scalar(x, "x")?,
-            geometry_scalar(y, "y")?,
-        )
-        .map(Into::into)
-        .map_err(geometry_error)
-    }
-
-    /// Rotates counterclockwise about the origin by finite degrees with native trig and strict decisions.
-    /// Returns geometry without a separate receipt; it does not rotate display chords in binary64.
-    pub fn rotate(&self, degrees: f64) -> Result<Self, JsValue> {
-        curve::rotated(&self.inner, geometry_scalar(degrees, "degrees")?)
-            .map(Into::into)
-            .map_err(geometry_error)
-    }
-
-    /// Scales about the origin strictly; finite factors must be nonzero even for empty input.
-    /// Negative factors reflect the region with native filled-side handling; no separate receipt is returned.
-    pub fn scale(&self, x: f64, y: f64) -> Result<Self, JsValue> {
-        curve::scaled(
-            &self.inner,
-            geometry_scalar(x, "x")?,
-            geometry_scalar(y, "y")?,
-        )
-        .map(Into::into)
-        .map_err(geometry_error)
-    }
-
-    /// Applies [`curve::transformed_with_context`]'s planar matrix contract and retains operation certainty.
+    /// Applies [`curve::transformed`]'s planar matrix contract and retains operation certainty.
     /// The full 4-by-4 matrix need not be invertible if its XY-plane restriction is nonsingular.
-    #[wasm_bindgen(js_name = transformWithContext)]
-    pub fn transform_with_context(
+    pub fn transform(
         &self,
         matrix: &Matrix4Js,
         approximate_512: bool,
-    ) -> Result<CurveBooleanResultJs, JsValue> {
+    ) -> Result<CurveRegionResultJs, JsValue> {
         let context = geometry_context(approximate_512);
-        curve::transformed_with_context(&self.inner, &matrix.inner, context)
+        curve::transformed(&self.inner, &matrix.inner, context)
             .map(Into::into)
             .map_err(geometry_error)
     }
 
     /// Translates by finite XY offsets under the chosen native policy and returns the consumed certainty.
-    #[wasm_bindgen(js_name = translateWithContext)]
-    pub fn translate_with_context(
+    pub fn translate(
         &self,
         x: f64,
         y: f64,
         approximate_512: bool,
-    ) -> Result<CurveBooleanResultJs, JsValue> {
+    ) -> Result<CurveRegionResultJs, JsValue> {
         let context = geometry_context(approximate_512);
-        curve::translated_with_context(
+        curve::translated(
             &self.inner,
             geometry_scalar(x, "x")?,
             geometry_scalar(y, "y")?,
@@ -508,29 +455,27 @@ impl CurveRegionJs {
     }
 
     /// Rotates by finite counterclockwise degrees about the origin and retains selected-policy certainty.
-    #[wasm_bindgen(js_name = rotateWithContext)]
-    pub fn rotate_with_context(
+    pub fn rotate(
         &self,
         degrees: f64,
         approximate_512: bool,
-    ) -> Result<CurveBooleanResultJs, JsValue> {
+    ) -> Result<CurveRegionResultJs, JsValue> {
         let context = geometry_context(approximate_512);
-        curve::rotated_with_context(&self.inner, geometry_scalar(degrees, "degrees")?, context)
+        curve::rotated(&self.inner, geometry_scalar(degrees, "degrees")?, context)
             .map(Into::into)
             .map_err(geometry_error)
     }
 
     /// Applies finite nonzero axis factors, including reflections, and retains native decision certainty.
     /// A zero factor fails even for an empty region.
-    #[wasm_bindgen(js_name = scaleWithContext)]
-    pub fn scale_with_context(
+    pub fn scale(
         &self,
         x: f64,
         y: f64,
         approximate_512: bool,
-    ) -> Result<CurveBooleanResultJs, JsValue> {
+    ) -> Result<CurveRegionResultJs, JsValue> {
         let context = geometry_context(approximate_512);
-        curve::scaled_with_context(
+        curve::scaled(
             &self.inner,
             geometry_scalar(x, "x")?,
             geometry_scalar(y, "y")?,
@@ -563,12 +508,12 @@ impl CurveRegionJs {
 
     /// Returns native bounds and local certainty; successful empty geometry has no corner values.
     /// Numeric getters on the returned native corners are separate lossy views.
-    #[wasm_bindgen(js_name = boundingBoxWithContext)]
-    pub fn bounding_box_with_context(
+    #[wasm_bindgen(js_name = boundingBox)]
+    pub fn bounding_box(
         &self,
         approximate_512: bool,
     ) -> Result<GeometryBoundsResultJs, JsValue> {
-        curve::bounding_box_with_context(&self.inner, geometry_context(approximate_512))
+        curve::bounding_box(&self.inner, geometry_context(approximate_512))
             .map(Into::into)
             .map_err(geometry_error)
     }
@@ -804,7 +749,7 @@ counted_bindings! { CurveRegionJs;
         thickness: f64,
         segments: usize,
         approximate_512: bool,
-    ) -> Result<CurveBooleanResultJs, JsValue> {
+    ) -> Result<CurveRegionResultJs, JsValue> {
         curve::ring(
             geometry_scalar(inner_diameter, "innerDiameter")?,
             geometry_scalar(thickness, "thickness")?,
@@ -839,7 +784,7 @@ counted_bindings! { CurveRegionJs;
         offset: f64,
         segments: usize,
         approximate_512: bool,
-    ) -> Result<CurveBooleanResultJs, JsValue> {
+    ) -> Result<CurveRegionResultJs, JsValue> {
         curve::crescent(
             geometry_scalar(outer_radius, "outerRadius")?,
             geometry_scalar(inner_radius, "innerRadius")?,

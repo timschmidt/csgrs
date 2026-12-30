@@ -825,7 +825,9 @@ pub fn extruded_profile_cuts(steps: usize) -> (Chain, Vec<BoxSet>) {
                 &square,
                 Real::new(cell.min[0].clone()),
                 Real::new(cell.min[1].clone()),
-            )?;
+                csgrs::GeometryContext::STRICT,
+            )
+            .and_then(csgrs::GeometryOutcome::require_certified)?;
             let tool = curve::try_extrude(&square, r(5), STRICT)?.value.translated(
                 r(0),
                 r(0),
@@ -845,8 +847,14 @@ pub fn revolved_ring_cuts(steps: usize) -> Chain {
         name: "revolved ring, adjacent axis cuts",
         steps,
         initial: Box::new(|| {
-            let profile =
-                curve::translated(&curve::rectangle(r(1), r(2)).unwrap(), r(2), r(0)).unwrap();
+            let profile = curve::translated(
+                &curve::rectangle(r(1), r(2)).unwrap(),
+                r(2),
+                r(0),
+                csgrs::GeometryContext::STRICT,
+            )
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .unwrap();
             curve::revolve(&profile, r(360), 16, STRICT).unwrap().value
         }),
         step: Box::new(|k, body| {

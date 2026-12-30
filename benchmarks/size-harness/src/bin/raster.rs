@@ -27,7 +27,9 @@ fn workload(side: u32) -> Result<bool, Box<dyn std::error::Error>> {
         }
     }
     let region = curve::from_image(black_box(&raster), 128)?;
-    Ok(curve::bounding_box(&region)?.is_some())
+    Ok(curve::bounding_box(&region, csgrs::GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)?
+        .is_some())
 }
 
 /// Parses side/repetitions, warms once, then repeatedly constructs and traces a raster.

@@ -127,7 +127,12 @@ mod tests {
     fn raw_real_profile_stays_exact_at_boundary() {
         let width = Real::from(3_i128);
         let profile = ScalarCurve::<RawReal>::square(width.clone()).unwrap();
-        let bounds = profile.bounding_box().unwrap().unwrap();
+        let bounds = profile
+            .bounding_box(crate::GeometryContext::STRICT)
+            .unwrap()
+            .require_certified()
+            .unwrap()
+            .unwrap();
 
         assert_eq!(bounds.mins, [Real::zero(), Real::zero(), Real::zero()]);
         assert_eq!(bounds.maxs, [width.clone(), width.clone(), Real::zero()]);
