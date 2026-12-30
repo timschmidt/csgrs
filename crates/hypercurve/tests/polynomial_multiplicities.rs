@@ -519,3 +519,79 @@ fn repeated_branch_chamfer_retains_circle_setback_and_source() {
     assert!(result.start().coincides_with(&path.start()).unwrap());
     assert!(result.end().coincides_with(&path.end()).unwrap());
 }
+
+/// On the repeated diagonal (y−x)² = 0, the rational image
+/// (t⁵,t⁶)/(t−2) has four vanishing derivatives at the origin.
+/// Its first nonzero derivative points left. Rebuild that evidence
+/// from the guarded map and the original defining multiplicity.
+#[cfg(feature = "svg")]
+#[test]
+fn stationary_rational_image_replays_with_oriented_crossing() {
+    use hypercurve::{Axis2, RationalMap2, SvgGeometry2, export_svg_document, import_svg_document};
+    use hyperreal::RealSign;
+
+    let support = power(&polynomial(&[&[0, 1], &[-1]]), 2);
+    let weight = polynomial(&[&[-2], &[1]]);
+    svg_replay::in_fresh_process(
+        "stationary_rational_image_replays_with_oriented_crossing",
+        || {
+            let graph = curves(&support);
+            let image = graph.curves()[0]
+                .rational_image(&RationalMap2::new(
+                    [
+                        polynomial(&[&[], &[], &[], &[], &[], &[1]]),
+                        polynomial(&[&[], &[], &[], &[], &[], &[], &[1]]),
+                    ],
+                    weight.clone(),
+                ))
+                .unwrap();
+            let path = CurvePath2::try_new(vec![image]).unwrap();
+            export_svg_document(&SvgGeometry2::new(
+                CurveRegion2::empty(),
+                vec![],
+                vec![path],
+            ))
+            .unwrap()
+        },
+        |text| {
+            let document = import_svg_document(text).unwrap();
+            let image = &document.paths()[0].curves()[0];
+            has_source(image, &support, 2);
+            let branch = image.polynomial_branch().unwrap();
+            assert_eq!(branch.rational_maps()[0].denominator(), &weight);
+            let zero = Real::zero().into();
+            let jet = image.derivatives_at(&zero, 5).unwrap();
+            assert_eq!(jet.len(), 5);
+            for (index, v) in jet.iter().enumerate() {
+                let x = if index == 4 { -60 } else { 0 };
+                assert!(
+                    v.coordinate_image()
+                        .unwrap()
+                        .coincides_with(&Point2::new(x.into(), 0.into()).into())
+                        .unwrap()
+                );
+            }
+            let v = branch.tangent_direction_at(&zero).unwrap();
+            assert_eq!(v.coordinate_sign(Axis2::X).unwrap(), RealSign::Negative);
+            assert_eq!(v.coordinate_sign(Axis2::Y).unwrap(), RealSign::Zero);
+            let vertical = line(0.into(), (-1).into(), 0.into(), 1.into());
+            let relation = image.intersect_curve(&vertical).unwrap();
+            assert!(relation.is_complete() && relation.overlaps().is_empty());
+            let [hit] = relation.contacts() else {
+                panic!("one isolated crossing");
+            };
+            assert!(hit.is_certified_transverse());
+            assert_eq!(hit.tangent_cross_sign(), Some(RealSign::Negative));
+            assert_eq!(
+                hit.first().parameter().unwrap().compare(&zero).unwrap(),
+                std::cmp::Ordering::Equal
+            );
+            assert!(
+                hit.point()
+                    .coincides_with(&Point2::new(0.into(), 0.into()).into())
+                    .unwrap()
+            );
+            assert_eq!(export_svg_document(&document).unwrap(), text);
+        },
+    );
+}

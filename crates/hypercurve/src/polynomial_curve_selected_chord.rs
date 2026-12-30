@@ -205,12 +205,16 @@ impl PolynomialCurveBranch2 {
         Ok(true)
     }
 
-    /// Section the selected branch in its source plane by the line through the
-    /// chord. A proved common component returns `None` for overlap resolution.
+    /// Pull the chord back through a certified similarity, including the
+    /// identity. A general rational image needs [`Self::mapped_selected_chord_sections`].
+    /// A proved common component returns `None` for overlap resolution.
     /// Discrete roots of the substituted equation are isolated on the closed
     /// chord. When the equation vanishes on another component, collinear
     /// branch endpoints are candidates. The caller clips to the active chord.
-    /// A tangent-cross sign is optional at a singular or undecided contact.
+    /// Where Fy is nonzero, the graph direction has first component one.
+    /// A similarity preserves its nonzero length up to scale, so a zero
+    /// determinant certifies tangency. Reflection flips a nonzero sign.
+    /// A singular or undecided contact can lack this evidence.
     /// Refused coefficient, derivative or contact storage blocks the whole
     /// section, including an optional separation or tangent proof.
     pub(crate) fn selected_chord_sections(

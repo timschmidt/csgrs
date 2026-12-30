@@ -107,7 +107,10 @@ impl PolynomialCurveSource2 {
 /// and root isolation complete. Other continuous sections and unresolved shared
 /// components remain explicit blockers.
 /// Regular derivatives and smooth-event tangent directions retain that joint
-/// source. Source branches and their retained rational or algebraic similarities
+/// source. At a smooth source point with stationary image,
+/// [`Self::tangent_direction_at`] uses the first nonzero image derivative
+/// when it determines a consistent traversal direction.
+/// Source branches and their retained rational or algebraic similarities
 /// intersect authored native lines, including exact algebraic coordinates and selected
 /// restrictions, through [`Curve2::intersect_curve`] and
 /// [`Curve2::intersection_topology`]. Scalar and selected-field decisions must
@@ -143,7 +146,7 @@ impl PolynomialCurveSource2 {
 /// Common components retain monotone abscissa correspondences in the original
 /// local span charts. Poles, selected parameters and strict predicates retain
 /// their existing guards and limits. General constant-abscissa/collapsed traces,
-/// other image maps, singular differential limits and rational Bézier promotion
+/// other image maps, unresolved singular limits and rational Bézier promotion
 /// of the polynomial branch retain typed blockers.
 /// Closed graph boundaries also enter [`crate::CurveRegion2`]'s shared
 /// arrangement, retaining these same supports through classification,
@@ -855,7 +858,8 @@ impl PolynomialCurveBranch2 {
         self.transform.is_none() && self.maps.is_none()
     }
 
-    /// Intersect the image with a finite line segment in the source chart.
+    /// Section the image by the segment's supporting line. The caller clips
+    /// the result to the finite segment.
     /// Invert a certified affine view when available, or pull the line equation
     /// back through the retained rational maps. Branch parameters are source
     /// abscissas. Contact points and oriented tangent signs refer to the image.
@@ -911,6 +915,8 @@ impl PolynomialCurveBranch2 {
     /// increasing abscissa is `D (t x d)` at a contact, so the tangent sign is
     /// `sign(D) sign(F_y) sign(G_x F_y - G_y F_x)` at the source point; a
     /// vertical source tangent or an undecided sign leaves it unclassified.
+    /// A zero determinant needs a separate nonzero image direction. A
+    /// stationary map alone cannot certify tangency.
     /// A common component, an incomplete relation or an undecomposable
     /// pullback stays typed.
     fn pullback_line_sections(
@@ -931,7 +937,9 @@ impl PolynomialCurveBranch2 {
         let source_branch = self.source_branch(policy)?;
         let source_curve =
             Curve2::from_polynomial_branch(source_branch.clone(), CurveOperation2::Evaluation)?;
-        let cross_at = |point: &CurvePoint2| -> ExactCurveResult<Option<RealSign>> {
+        let cross_at = |point: &CurvePoint2,
+                        parameter: &CurveParameter2|
+         -> ExactCurveResult<Option<RealSign>> {
             let sign = |polynomial: &hypersolve::BivariatePolynomial| {
                 optional_cross_sign(
                     crate::bezier_offset::point_rational_form_sign(point, polynomial, &one, policy)
@@ -965,7 +973,14 @@ impl PolynomialCurveBranch2 {
                     sign
                 }
             };
-            Ok(sign(&tangent)?.map(|sign| flip(flip(sign, fy_sign), weight)))
+            match sign(&tangent)? {
+                Some(RealSign::Zero) => crate::error::optional_exact_proof(
+                    self.tangent_at_source(point, parameter, policy)
+                        .and_then(|v| v.compare_linear_form(&dy, &-dx.clone(), &Real::zero()))
+                        .map(curve_vector::order_sign),
+                ),
+                other => Ok(other.map(|sign| flip(flip(sign, fy_sign), weight))),
+            }
         };
         // A pullback in the source abscissa alone fixes the branch parameter:
         // its roots on the active range are the section abscissas of this
@@ -1001,7 +1016,7 @@ impl PolynomialCurveBranch2 {
                 let source = source_curve
                     .point_at_with_policy(&parameter, policy)?
                     .into_value();
-                let cross = cross_at(&source)?;
+                let cross = cross_at(&source, &parameter)?;
                 let point = if low.is_eq() {
                     self.endpoints[0].clone()
                 } else if high.is_eq() {
@@ -1074,9 +1089,9 @@ impl PolynomialCurveBranch2 {
                 decided(storage::push(
                     &mut sections,
                     PolynomialLineSection2 {
+                        cross: cross_at(contact.point(), &parameter)?,
                         parameter,
                         point,
-                        cross: cross_at(contact.point())?,
                     },
                 ))?;
             }
@@ -1093,9 +1108,9 @@ impl PolynomialCurveBranch2 {
             decided(storage::push(
                 &mut sections,
                 PolynomialLineSection2 {
-                    parameter,
                     point: self.map_point(source.clone(), policy)?,
-                    cross: cross_at(source)?,
+                    cross: cross_at(source, &parameter)?,
+                    parameter,
                 },
             ))?;
         }
@@ -1343,7 +1358,10 @@ impl PolynomialCurveBranch2 {
     /// candidate abscissas are all real roots of `F(x, y0 + (x - x0) dy/dx)`
     /// in the source rectangle, which include crossings of every branch; a
     /// root is kept only when this branch's own fiber point satisfies the
-    /// line exactly. A root of even multiplicity is a tangency and is kept.
+    /// line exactly. Keep even-multiplicity roots as candidates. At a node,
+    /// distinct branches can contribute to one repeated root without
+    /// sharing a tangent. The gradient test below supplies the sign
+    /// when the source chart is regular.
     /// An identically zero substitution identifies a line component; its
     /// selected branch retains an overlap correspondence, while the exact
     /// quotient supplies the other branches' finite contacts.

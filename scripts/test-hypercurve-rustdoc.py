@@ -200,6 +200,10 @@ def check_reviewed_sources(report):
         "nurbs.rs",
         "nurbs/api_tests.rs",
         "polynomial_curve.rs",
+        "polynomial_curve_differential.rs",
+        "polynomial_curve_mapped_chord.rs",
+        "polynomial_curve_mapped_chord_tests.rs",
+        "polynomial_curve_selected_chord.rs",
         "polynomial_spline.rs",
         "polynomial_spline/api_tests.rs",
         "rational_map.rs",
@@ -246,6 +250,7 @@ def check_registered_tests(expanded):
         "curve_region_boolean/pair_kernels.rs", "curve_subdivision/tests.rs",
         "curve_support_intersection.rs",
         "native_region_tests.rs", "nurbs/api_tests.rs", "polynomial_curve.rs",
+        "polynomial_curve_mapped_chord_tests.rs", "polynomial_curve_selected_chord.rs",
         "polynomial_spline/api_tests.rs", "rational_map/tests.rs", "spline_periodic.rs",
     }
     seen = set()

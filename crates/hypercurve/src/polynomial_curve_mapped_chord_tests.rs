@@ -328,3 +328,157 @@ fn mapped_perturbation_copies() {
         );
     }
 }
+
+/// Retain the chart t in [−1,1] when both mapped coordinates are
+/// monomials. The zero parameter is stationary if both powers exceed one.
+fn monomial_image(x: usize, y: usize) -> Curve2 {
+    let power = |degree| {
+        let mut rows = vec![Vec::new(); degree];
+        rows.push(vec![Real::one()]);
+        hypersolve::BivariatePolynomial::new(rows)
+    };
+    polynomial_diagonal()
+        .rational_image(&RationalMap2::new([power(x), power(y)], p(&[&[1]])))
+        .unwrap()
+}
+
+/// A vertical line cuts (t³,t⁴) transversely. Swapping the powers
+/// gives a vertical tangent. At the interior turn (t²,t³), increasing
+/// t induces opposite one-sided directions, so there is no signed tangent.
+#[test]
+fn stationary_line_contacts() {
+    let line: Curve2 = crate::LineSeg2::try_new(point(0, -1), point(0, 1))
+        .unwrap()
+        .try_into()
+        .unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for (x, y, expected) in [
+            (3, 4, Some(RealSign::Positive)),
+            (4, 3, Some(RealSign::Zero)),
+            (2, 3, None),
+            (2, 1, Some(RealSign::Zero)),
+        ] {
+            let image = monomial_image(x, y);
+            for (curve, sign) in [
+                (image.clone(), expected),
+                (image.reversed().unwrap(), expected.map(negate)),
+            ] {
+                for (a, b, cross) in [(&curve, &line, sign), (&line, &curve, sign.map(negate))] {
+                    let result = crate::test_support::certified(
+                        a.intersect_curve_with_policy(b, &policy).unwrap(),
+                    );
+                    assert!(result.is_complete() && result.overlaps().is_empty());
+                    let [hit] = result.contacts() else {
+                        panic!("one isolated origin");
+                    };
+                    assert_eq!(hit.tangent_cross_sign(), cross, "powers {x}, {y}");
+                    assert_eq!(
+                        hit.is_certified_transverse(),
+                        cross.is_some_and(|s| s != RealSign::Zero)
+                    );
+                    let origin = point(0, 0).into();
+                    assert_same_point(hit.point(), &origin, &policy);
+                    for (operand, at) in [(a, hit.first()), (b, hit.second())] {
+                        let replay = operand.point_at(&at.parameter().unwrap()).unwrap();
+                        assert_same_point(&replay, &origin, &policy);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Exercise the selected-field pullback directly, independently of
+/// whether the caller can also recover a scalar supporting line.
+#[test]
+fn stationary_selected_chord_contacts() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let chord = decided_ok(BezierAlgebraicChord2::try_new(
+            point(0, -1).into(),
+            point(0, 1).into(),
+            &policy,
+        ));
+        for (x, y, expected) in [
+            (3, 4, Some(RealSign::Positive)),
+            (4, 3, Some(RealSign::Zero)),
+            (2, 3, None),
+        ] {
+            let image = monomial_image(x, y);
+            let cuts = image
+                .polynomial_branch()
+                .unwrap()
+                .mapped_selected_chord_sections(&chord, &policy)
+                .unwrap()
+                .unwrap();
+            assert_eq!(cuts.len(), 1);
+            assert_eq!(cuts[0].cross, expected, "powers {x}, {y}");
+            contact(&cuts[0], Real::zero(), &point(0, 0).into(), &policy);
+        }
+    }
+}
+
+/// Restricting the fold (t²,t³) to either side selects a unique
+/// one-sided direction. Its sign depends on which endpoint was retained.
+#[test]
+fn stationary_endpoint_directions() {
+    let fold = monomial_image(2, 3);
+    for (a, b, expected) in [(-1, 0, RealSign::Negative), (0, 1, RealSign::Positive)] {
+        let half = fold
+            .restrict_source(
+                CurveParameterRange2::try_new(Real::from(a).into(), Real::from(b).into()).unwrap(),
+            )
+            .unwrap();
+        let direction = half
+            .polynomial_branch()
+            .unwrap()
+            .tangent_direction_at(&Real::zero().into())
+            .unwrap();
+        assert_eq!(direction.coordinate_sign(Axis2::X).unwrap(), expected);
+        assert_eq!(direction.coordinate_sign(Axis2::Y).unwrap(), RealSign::Zero);
+    }
+}
+
+/// The velocity of (t⁷,t⁸) vanishes through five further derivatives.
+/// Refuse intermediate coefficient storage, then cancel at the same
+/// reservation. Neither attempt may publish a direction or poison retry.
+#[test]
+fn stationary_direction_retry() {
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+
+    let image = monomial_image(7, 8);
+    let branch = image.polynomial_branch().unwrap();
+    let zero = Real::zero().into();
+    let direction = || branch.tangent_direction_at(&zero);
+    // Each order retains eight x rows, copied into the vector and its
+    // point image. Stop at the fourth order after three complete pairs.
+    let interrupt = |token| interrupt_workspace_for::<Vec<Real>, _>(8, 6, token, direction);
+    blocked_at(interrupt(None), Evaluation);
+    let token = CancellationToken::new();
+    let attempt = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        let error = interrupt(Some(token.clone())).unwrap_err();
+        assert!(
+            matches!(error, ExactCurveError::Blocked(b) if b.reason() == UncertaintyReason::BudgetExhausted)
+        );
+    });
+    assert_eq!(attempt.result.unwrap_err().kind(), WorkKind::Cancellation);
+    let v = direction().unwrap();
+    assert_eq!(v.coordinate_sign(Axis2::X).unwrap(), RealSign::Positive);
+    assert_eq!(v.coordinate_sign(Axis2::Y).unwrap(), RealSign::Zero);
+}
+
+/// Neither a constant rational image nor a two-sided reversal has a
+/// unique oriented tangent. The defining point still exists in both cases.
+#[test]
+fn stationary_direction_requires_an_oriented_germ() {
+    let zero = Real::zero().into();
+    for image in [monomial_image(0, 0), monomial_image(2, 3)] {
+        let branch = image.polynomial_branch().unwrap();
+        assert!(
+            matches!(branch.tangent_direction_at(&zero), Err(ExactCurveError::Blocked(b))
+                if b.reason() == UncertaintyReason::Unsupported)
+        );
+        image.point_at(&zero).unwrap();
+    }
+}

@@ -156,8 +156,10 @@ impl PolynomialCurveBranch2 {
     /// Section the image by the supporting line of a selected chord. Return
     /// isolated contacts or `None` when the entire selected graph maps to the
     /// line. The caller must clip both domains and prove parameter transport.
-    /// The local elimination budget counts coefficient
-    /// calls and matrix entries; it is not a total arithmetic or memory bound.
+    /// Each elimination attempt limits charged field operations and nominal
+    /// Sylvester entries. Storage-only copies, tangent proofs and candidate
+    /// validation have separate costs. A zero first derivative requires an
+    /// oriented direction limit before reporting a signed contact.
     pub(crate) fn mapped_selected_chord_sections(
         &self,
         chord: &BezierAlgebraicChord2,
@@ -442,11 +444,19 @@ impl PolynomialCurveBranch2 {
                 let b = evaluate(&point, [&gy[0], &gy[1], &gy[2]], &coefficients)?
                     .multiply(&copied_form(&point, &fx)?)?;
                 let order = a.subtract(&b)?.compare_to_real(&Real::zero())?;
-                let sign = match order {
-                    Ordering::Less => RealSign::Negative,
-                    Ordering::Equal => RealSign::Zero,
-                    Ordering::Greater => RealSign::Positive,
-                };
+                if order == Ordering::Equal {
+                    // A stationary image also kills the determinant. Test the
+                    // oriented limit in world coordinates, with no further
+                    // weight correction. Axis-only requests returned above.
+                    let tangent = self.tangent_at_source(&point, &parameter, policy)?;
+                    let [tx, ty] = coordinates(&tangent.direction_image()?)?;
+                    let order = coefficients[0]
+                        .multiply(&tx)?
+                        .add(&coefficients[1].multiply(&ty)?)?
+                        .compare_to_real(&Real::zero())?;
+                    return Ok(Some(curve_vector::order_sign(order)));
+                }
+                let sign = curve_vector::order_sign(order);
                 Ok(Some(if weight == Ordering::Less {
                     negate(sign)
                 } else {

@@ -14,6 +14,33 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Stationary graph contacts (30 December 2026)
+
+Keep the [direction check](rustdoc-audit.part-6.md#stationary-graph-contacts-30-december-2026).
+The old zero determinant could turn a crossing into a certified tangency.
+The new proof costs work even at a regular tangency. Revisit whether the
+section can reuse a certified nonzero velocity component before constructing
+a full tangent. Keep the stationary, endpoint and refusal tests.
+
+Sixteen alternating pairs compared native vertical sections at zero on
+the graph `y = x` mapped to `(t^a, t^b)`. Each development process warmed
+each case once, then completed 20 intersections including contact publication.
+These are batch medians at optimization level 1 on one pinned CPU.
+
+| Powers | Cross sign, parent → current | Time in ms | Allocation and resize calls |
+| --- | --- | --- | --- |
+| 1, 2 | positive → positive | 3.946 → 4.052 | 11,040 → 11,040 |
+| 2, 1 | zero → zero | 4.546 → 6.246 | 11,280 → 19,880 |
+| 3, 4 | zero → positive | 4.780 → 8.229 | 11,940 → 30,560 |
+| 2, 3 | zero → unknown | 4.619 → 6.582 | 11,561 → 22,301 |
+| 5, 6 | zero → positive | 4.950 → 11.023 | 12,700 → 47,240 |
+
+Only the first two rows returned the same signs. Live allocation deltas
+matched, one extra block of 176 bytes on the turn and zero elsewhere.
+GNU `size` on the development probe showed +27,944 bytes of text and
++28,664 bytes across text, data and BSS. These samples establish neither
+peak memory nor shipped size, release throughput or a stress envelope.
+
 ### Editor plot coordinates (30 December 2026)
 
 Keep [shared plot coordinates](rustdoc-audit.md#editor-plot-coordinates-30-december-2026)

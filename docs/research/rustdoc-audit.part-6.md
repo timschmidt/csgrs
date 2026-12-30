@@ -8103,3 +8103,95 @@ finding or upstream rerun. Repository-wide semantic review remains open.
 Local evidence branch `rustdoc-review-scope-20261230` at
 `724caeab6fea251bbeb7466d35796a72536edaaa` retains `docs/evidence/2026-12-30-review-scope`
 (55 files, 766,491 bytes, digest `7b784627ca5ea5549245b761f565869a88b6c0b2c8abb5eabea7ad0a08b6abe0`).
+
+## Stationary graph contacts (30 December 2026)
+
+On `b22447da9` the existing ten mapped and selected chord tests passed.
+Three new witnesses failed. The image `(t³, t⁴)` of the diagonal crosses
+an upward vertical line at zero with positive sign. Both the native
+line and selected chord paths certified tangency. A trim of `(t², t³)`
+ending at zero also lost its one-sided direction.
+
+### Direction and incidence
+
+Hypercurve owns the selected source, retained maps and traversal
+(P6, P14–P20). A zero determinant at a stationary parameter cannot
+distinguish these examples from a true vertical tangent. For a smooth
+source equation F, let δ differentiate along `(Fy, −Fx)`. For each
+coordinate N/W, its velocity numerator is `A = W δN − N δW`. At a point
+where every lower velocity term vanishes, the next derivative is
+`δ^r A / W²`. The product rule cancels the remaining terms there.
+Use the original nonzero weights and selected point.
+
+On the smooth local component, a numerator that does not vanish
+identically has order at most `deg(F) deg(A)` by Bézout. Components
+away from this point do not affect the local order. The larger of
+the two bounds suffices to detect a constant germ. The first nonzero
+image order is `r + 1`. An odd order follows the direction of increasing
+source abscissa. An even order changes direction, so the active endpoint
+has to select a side. An interior turn, a constant germ or a singular
+source gradient leaves the direct direction request unsupported.
+
+Both mapped section paths retain the nonzero determinant decision.
+At zero on a regular graph chart they query that direction in image
+coordinates. A missing direction can leave incidence complete with
+unknown sign. Storage refusal and cancellation still block publication.
+A smooth vertical event can use the open slab orientation in the
+direction API. The mapped section paths can still lack signs where
+Fy vanishes. This leaves singular limits, other rational span
+consumers and general retracing open. Polling between orders and
+checking grid reservations do not bound total work or coefficient growth.
+
+### Review extent
+
+Read the branch carrier and its selection, restrictions, source
+recovery, map guards and section paths. Followed the differential
+recurrence, similarity and general chord substitutions, overlap and
+contact publication, refusal hooks, multiplicity and replay fixtures.
+Rechecked four changed historical records and added three new versions.
+
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_curve.rs` `2948e81dd99be12c905abca97962896f1ada0114405ecc5b91a7e1e88bdc6e59`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_curve_selected_chord.rs` `058273b7b4cffd7f84b3d88de2ded2abdaf92b9be1aaef569d90e1f334ad612f`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_curve_mapped_chord.rs` `5641e7e439f527c3052efb5fb1f6b8d2ba023e8ff4a25b730a38876c30471534`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_curve_mapped_chord_tests.rs` `a60fff5c0e626d9a465e775c9c8a86c80a2bda6153392dfd11ad470c8b1da89b`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_curve_differential.rs` `7b21db47bff3a7371237023d7ebc16833af84ad36666a7ff82e7cbfbadff2f34`
+- Whole-file SHA-256 `crates/hypercurve/tests/polynomial_multiplicities.rs` `91e3b834a7a9d6a0978bbeae30c6a2a9a5e2733dcaf65416722a23f2ef25487d`
+- Whole-file SHA-256 `crates/hypercurve/src/test_support.rs` `1ad390dea2cd2a478a695eab1de936381eefe8748536359de6d186db6739438f`
+
+The line-component regression and root export received focused checks.
+The source-line documentation now distinguishes even root multiplicity
+from tangency. On `y² − x² = 0` all four graph halves retain the
+horizontal section's node with unknown sign. The export paragraph check
+also caught merged prose at `finite_display_scalar`. A paragraph break
+restores separate summary and definition text.
+
+### Evidence and limits
+
+* 90 filtered Hypercurve unit tests and 54 tests in six integration
+  targets passed. Coverage includes both policies, operand order,
+  reversal, genuine tangency, trimmed turns, constant images, interrupted
+  seventh-order direction recovery and successful retry.
+* Fresh-process replay of `(t⁵,t⁶)/(t−2)` on the repeated diagonal
+  preserved multiplicity and denominator. The first four derivatives
+  vanish, the fifth is `(−60,0)`, the upward cut has negative sign
+  and exact re-export matches the input.
+* Nightly default and all-feature public/private builds passed with
+  warnings denied. Link checks covered 494/3,818 and 603/4,172 pages.
+  Checked 3,317 and 3,451 fields, 638/2,264 and 671/2,314 generated
+  method appearances, both export summaries and all six rendered branch
+  pages. Expanded tests had documentation on 3,786/3,786 library tests
+  and 10/10 and 6/6 in the two changed integration targets.
+* Formatting, targeted Clippy with warnings denied and the all-feature
+  test build passed. The source scan counted 1,284/1,284 block locals
+  and 103,302/105,144 literal declarations. The rest resolved to 1,839
+  inner module docs and three README inclusions. All 115 registered
+  digests matched after recording the [development measurements](feature-tradeoffs.md#stationary-graph-contacts-30-december-2026).
+  The additional direction proof increased ordinary tangency cost.
+* The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+  matched its archived 40 failures and four controls. No new CORE
+  issue or upstream rerun. Full workflows were waived. Semantic review
+  of the repository remains open.
+
+Local evidence branch `rustdoc-chord-sections-20261230` at
+`2da51d67e3b50c75cb0f7af0abc2fcf07369b7b5` retains `docs/evidence/2026-12-30-chord-sections`
+(99 files, 250,546 bytes, digest `c96058720fde638cac385f2c3c04f54fa43af1095890842532f03a06df28e7ce`).

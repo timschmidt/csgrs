@@ -731,6 +731,7 @@ pub use finite_projection::FiniteProjectionOptions;
 ///
 pub use finite_projection::FiniteRegionProfile2;
 /// Project a scalar for display with distinct interruption and range failures.
+///
 pub use finite_projection::finite_display_scalar;
 /// Average projected vertices, omitting one closing copy and rejecting
 /// nonfinite coordinates and sums.

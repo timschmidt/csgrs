@@ -397,6 +397,32 @@ fn component_line_keeps_transverse_contacts_with_other_branches() {
     }
 }
 
+/// The horizontal section of `y² − x²` has one double root. Both diagonals
+/// cross the line. Each incident half retains the node, where the implicit
+/// gradient vanishes and supplies no certificate of either tangent sign.
+#[test]
+fn repeated_section_root_at_a_node_does_not_certify_tangency() {
+    let source = set(&[(0, 2, 1), (2, 0, -1)]);
+    let cut = line((-1).into(), 0.into(), 1.into(), 0.into());
+    assert_eq!(source.curves().len(), 4);
+    for branch in source.curves() {
+        let result = branch.intersect_curve(&cut).unwrap();
+        assert!(result.is_complete());
+        assert!(result.overlaps().is_empty());
+        let [contact] = result.contacts() else {
+            panic!("expected one contact at the node");
+        };
+        assert!(
+            contact
+                .point()
+                .coincides_with(&Point2::new(0.into(), 0.into()).into())
+                .unwrap()
+        );
+        assert_eq!(contact.tangent_cross_sign(), None);
+        assert!(!contact.is_certified_transverse());
+    }
+}
+
 /// Distinguish both halves of the horizontal component of `y(y − x²)` from
 /// the two parabola halves that touch the same line only at the origin.
 #[test]

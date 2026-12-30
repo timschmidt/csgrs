@@ -8,8 +8,8 @@ use hypersolve::bivariate_arithmetic::bivariate_scale as scale;
 type GridResult<T> = Result<T, std::collections::TryReserveError>;
 
 /// Constant denominator for evaluating a polynomial at the retained source point.
-fn one() -> Polynomial {
-    Polynomial::new(vec![vec![Real::one()]])
+fn one() -> ExactCurveResult<Polynomial> {
+    decided(storage::first_variable(&[Real::one()]))
 }
 
 /// Gradient of the topology's graph equation F(x,y) in its original chart.
@@ -187,7 +187,7 @@ impl PolynomialCurveBranch2 {
         }
         let d = GraphDifferential::new(self.topology().graph_equation()).map_err(row_failure)?;
         if point
-            .rational_form(decided(storage::copy_bivariate(&d.fy))?, one())?
+            .rational_form(decided(storage::copy_bivariate(&d.fy))?, one()?)?
             .compare_to_real(&Real::zero())?
             .is_eq()
         {
@@ -220,21 +220,41 @@ impl PolynomialCurveBranch2 {
     /// derivative is unavailable. The sign of Fy on the certified open slab
     /// fixes the one-sided orientation. Reversal retains this parameter chart,
     /// so it does not negate the returned direction. No unit length is promised.
-    /// Gradient-zero events and images with zero first differential need a
-    /// separate branch-limit proof and return a typed unsupported blocker.
-    /// Failure to reserve a checked derivative row blocks the entire
-    /// direction. Scalar and selected-point allocations remain separate.
+    ///
+    /// On a smooth source, a stationary rational image uses the first
+    /// nonzero derivative in a regular local parameter. Odd orders give
+    /// one direction through the point. Even orders give opposite directions
+    /// on either side, so only a retained endpoint selects one. An interior
+    /// turn, a constant image or a singular source gradient returns
+    /// [`UncertaintyReason::Unsupported`]. A direction limit can exist
+    /// even where [`Curve2::derivatives_at`] returns a zero first derivative.
+    ///
+    /// Checked row or dimension failures block the query. The search polls
+    /// shared work between orders. Its degree bound does not limit total
+    /// arithmetic, coefficient growth or the storage of intermediate grids.
     pub fn tangent_direction_at(&self, value: &CurveParameter2) -> ExactCurveResult<CurveVector2> {
         let policy = crate::policy::principal_context();
         let point = self.differential_source_point(value, &policy)?;
-        let d = GraphDifferential::new(self.topology().graph_equation()).map_err(row_failure)?;
+        self.tangent_at_source(&point, value, &policy)
+    }
+
+    /// Use the selected source point already validated for this parameter.
+    /// Both line section paths have this witness before mapping the contact.
+    pub(super) fn tangent_at_source(
+        &self,
+        point: &CurvePoint2,
+        value: &CurveParameter2,
+        policy: &CurveContext,
+    ) -> ExactCurveResult<CurveVector2> {
+        let equation = self.topology().graph_equation();
+        let d = GraphDifferential::new(equation).map_err(row_failure)?;
         let zero = Real::zero();
         let fy_order = point
-            .rational_form(decided(storage::copy_bivariate(&d.fy))?, one())?
+            .rational_form(decided(storage::copy_bivariate(&d.fy))?, one()?)?
             .compare_to_real(&zero)?;
         if fy_order.is_eq()
             && point
-                .rational_form(decided(storage::copy_bivariate(&d.fx))?, one())?
+                .rational_form(decided(storage::copy_bivariate(&d.fx))?, one()?)?
                 .compare_to_real(&zero)?
                 .is_eq()
         {
@@ -243,7 +263,7 @@ impl PolynomialCurveBranch2 {
         let orientation = if fy_order.is_eq() {
             let sample = self.checked_slab_sample()?;
             let order = sample
-                .rational_form(decided(storage::copy_bivariate(&d.fy))?, one())?
+                .rational_form(decided(storage::copy_bivariate(&d.fy))?, one()?)?
                 .compare_to_real(&zero)?;
             if order.is_eq() {
                 return Err(blocked(UncertaintyReason::Predicate));
@@ -257,12 +277,70 @@ impl PolynomialCurveBranch2 {
         let (ny, wy) = decided(self.coordinate_form(1))?;
         let (nx, wx) = d.direction(&nx, &wx).map_err(row_failure)?;
         let (ny, wy) = d.direction(&ny, &wy).map_err(row_failure)?;
-        let vector = vector(&point, (&scale(nx, &sign), &wx), (&scale(ny, &sign), &wy))?;
-        if vector.coordinate_sign(crate::Axis2::X)? == RealSign::Zero
-            && vector.coordinate_sign(crate::Axis2::Y)? == RealSign::Zero
-        {
-            return Err(blocked(UncertaintyReason::Unsupported));
+        let mut nx = scale(nx, &sign);
+        let mut ny = scale(ny, &sign);
+        let direction = |x: &Polynomial, y: &Polynomial| {
+            let result = vector(point, (x, &wx), (y, &wy))?;
+            decided(crate::policy::decided_after_work(result))
+        };
+        let nonzero = |v: &CurveVector2| -> ExactCurveResult<bool> {
+            let component = |axis| {
+                ExactCurveError::decided(
+                    CurveOperation2::Classification,
+                    v.coordinate_sign_with_policy(axis, policy)?,
+                )
+            };
+            Ok(component(crate::Axis2::X)? != RealSign::Zero
+                || component(crate::Axis2::Y)? != RealSign::Zero)
+        };
+        let first = direction(&nx, &ny)?;
+        if nonzero(&first)? {
+            return Ok(first);
         }
-        Ok(vector)
+
+        drop(first);
+
+        // In the local parameter with velocity δ = (Fy, −Fx), the image
+        // velocity is A/W². While all lower terms vanish, its r-th derivative
+        // is δ^r(A)/W² at the point. Keep both original squared weights.
+        // A nonzero restriction of A to the smooth local component has
+        // vanishing order at most deg(F) deg(A) by Bézout. Other components
+        // shared by F and A do not enter that local intersection number.
+        let degree = |p| {
+            hypersolve::bivariate_arithmetic::bivariate_active_total_degree(p)
+                .ok_or_else(|| blocked(UncertaintyReason::StorageUnavailable))
+        };
+        let limit = degree(equation)?
+            .checked_mul(degree(&nx)?.max(degree(&ny)?))
+            .ok_or_else(|| blocked(UncertaintyReason::StorageUnavailable))?;
+        for r in 1..=limit {
+            decided(crate::policy::poll_work())?;
+            nx = d.delta(&nx).map_err(row_failure)?;
+            ny = d.delta(&ny).map_err(row_failure)?;
+            let candidate = direction(&nx, &ny)?;
+            if !nonzero(&candidate)? {
+                continue;
+            }
+            // The numerators still include sign(Fy) from the first step.
+            // For odd image order r+1 this already orients the limit.
+            // For even order remove that sign and approach from inside:
+            // positive at the lower endpoint, negative at the upper one.
+            if !r.is_multiple_of(2) {
+                let at = |boundary| {
+                    decided(value.cmp_by_refinement(boundary, policy).map_err(invalid)?)
+                        .map(Ordering::is_eq)
+                };
+                let upper = at(self.range.end())?;
+                if !upper && !at(self.range.start())? {
+                    return Err(blocked(UncertaintyReason::Unsupported));
+                }
+                if upper != orientation.is_lt() {
+                    let minus = Real::from(-1);
+                    return direction(&scale(nx, &minus), &scale(ny, &minus));
+                }
+            }
+            return Ok(candidate);
+        }
+        Err(blocked(UncertaintyReason::Unsupported))
     }
 }
