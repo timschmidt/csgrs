@@ -155,8 +155,8 @@
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "7d5d55fad2b48c0ff7114f39e1fb65b4befe946e16774e74d3f612157d22245e",
       "review_base_revision": "8c1c924a7",
-      "reviewed_sha256": "b573e7f7af2717811dea2e4e6224992835a3c4cdfbc38ea43ce8b03999b2fe75",
-      "generated_scope": "Reviewed the entire range harness. Nightly counted 7/7 documented items with test configuration. All 13 native tests ran, including fresh-process mathematical replay, both dispatch policies, denominator exclusions, exact split domains and resource failure. Follow-up corrected the explanation of the two declined wide links on the protected parameter. Verified empty box publication at zero entries, cancellation, work exhaustion and retry, and the nonempty four-endpoint limit. Ran the native range suite and exercised the corrected cases on WASI. Checked the fallible reversal call and reran algebraic subdivision, source reconstruction and the signed derivative chain rule in debug and release."
+      "reviewed_sha256": "4dcd92a80675625f50b1605ff93d8c8a9ea1e9ca1491d1153fca6980db43ae85",
+      "generated_scope": "Reviewed the entire range harness. Nightly counted 7/7 documented items with test configuration. All 13 native tests ran, including fresh-process mathematical replay, both dispatch policies, denominator exclusions, exact split domains and resource failure. Follow-up corrected the explanation of the two declined wide links on the protected parameter. Verified empty box publication at zero entries, cancellation, work exhaustion and retry, and the nonempty four-endpoint limit. Ran the native range suite and exercised the corrected cases on WASI. Checked the fallible reversal call and reran algebraic subdivision, source reconstruction and the signed derivative chain rule in debug and release. Rechecked the degree-257 midpoint and the two policy traces after sharing the complement of one half. Require one proof or completion line from each serial worker."
     },
     {
       "path": "crates/hypercurve/src/straight_skeleton.rs",

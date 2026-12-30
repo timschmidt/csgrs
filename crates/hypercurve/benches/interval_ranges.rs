@@ -76,6 +76,8 @@ fn complete(
 }
 /// Compare independent and shared preparation on three sources. Discard two warmup pairs,
 /// alternate which mode runs first and time report creation, comparison and destruction.
+/// Both environment overrides must parse as positive u32 counts. Reject zero
+/// before warmup so no empty workload can produce a timing row.
 fn main() {
     let iterations: u32 = std::env::var("CURVE_RANGE_ITERATIONS")
         .map(|s| s.parse().unwrap())
@@ -83,6 +85,8 @@ fn main() {
     let samples: u32 = std::env::var("CURVE_RANGE_SAMPLES")
         .map(|s| s.parse().unwrap())
         .unwrap_or(30);
+    assert!(iterations > 0, "CURVE_RANGE_ITERATIONS must be positive");
+    assert!(samples > 0, "CURVE_RANGE_SAMPLES must be positive");
     for (case, name) in ["polynomial", "rational", "degree8"]
         .into_iter()
         .enumerate()
@@ -100,6 +104,8 @@ fn main() {
             &mut ExpressionBudget::new(1_000_000, 100_000_000),
             &mut DyadicBudget::new(16384, 1_000_000_000_000),
         );
+        assert_eq!(expected.len(), 16);
+        assert_eq!(check.len(), expected.len());
         for (a, b) in expected.iter().zip(check.iter()) {
             assert_eq!(
                 a.evidence().program().program().definition(),
@@ -122,6 +128,7 @@ fn main() {
                         &mut ExpressionBudget::new(1_000_000, 100_000_000),
                         &mut DyadicBudget::new(16384, 1_000_000_000_000),
                     );
+                    assert_eq!(reports.len(), expected.len());
                     for (r, e) in reports.iter().zip(&expected) {
                         assert_eq!(r.evidence().values(), e.evidence().values());
                     }

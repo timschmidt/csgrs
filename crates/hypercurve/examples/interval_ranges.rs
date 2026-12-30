@@ -7,7 +7,7 @@ use hypersolve::expression_program::ExpressionBudget;
 /// Prepare (2t, t²) once, enclose each quarter of its unit chart and use the
 /// resulting boxes to exclude a distant square. All four cells share the same
 /// graph and arithmetic budgets. Propagate construction or enclosure failures.
-pub fn run() -> Result<(), Box<dyn std::error::Error>> {
+pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     // P(t) = (2t, t^2). Controls and every query endpoint stay exact.
     let curve = RationalBezier2::try_new(
         vec![
@@ -48,9 +48,4 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     Ok(())
-}
-/// Print the four certified reports or return the underlying error to the shell.
-#[allow(dead_code)]
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    run()
 }

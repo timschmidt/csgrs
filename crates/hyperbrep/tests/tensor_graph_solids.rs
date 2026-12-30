@@ -5,6 +5,11 @@
 //! above the profile interior. A graph can meet the base along its
 //! rim. Point classification uses the exact height at the projected point.
 
+#[path = "support/model_replay.rs"]
+mod model_replay;
+#[path = "support/native_model.rs"]
+mod native_model;
+
 use hyperbrep::*;
 use hypercurve::{Curve2, LineSeg2, Point2 as Uv, RationalBezier2};
 
@@ -1611,19 +1616,28 @@ fn nonlinear_tensor_cap_sections_replay_exactly() {
             SolidPointLocation::Boundary,
         ),
     ];
-    if let Some(path) = std::env::var_os("HYPERBREP_NONLINEAR_CAP_REPLAY") {
-        let json = std::fs::read_to_string(path).unwrap();
-        let model = RawModel::from_json(&json, &ArchiveLimits::default())
-            .unwrap()
-            .validate()
-            .unwrap();
-        assert_eq!(model.to_json().unwrap(), json);
+    let verify = |model: &Model| {
+        assert_eq!(model.faces().count(), 7);
         let solid = model.solids().next().unwrap();
         for (point, expected) in &cases {
-            assert_eq!(&solid.classify_point(point).unwrap(), expected);
+            assert_eq!(&solid.classify_point(point).unwrap(), expected, "{point:?}");
         }
-        return;
-    }
+    };
+    model_replay::in_both(
+        "nonlinear_tensor_cap_sections_replay_exactly",
+        "HYPERBREP_NONLINEAR_CAP_REPLAY",
+        || {
+            let capped = nonlinear_cap();
+            verify(capped.model());
+            capped.model().to_json().unwrap()
+        },
+        |json| verify(&native_model::decode(json)),
+    );
+}
+
+/// Intersect the nonuniform graph with z ≤ 1/2 after checking the
+/// uncut volume and the completeness of the face intersection graph.
+fn nonlinear_cap() -> BodySet {
     let model = graph_fixture_over(
         [Real::from(-1), q(1, 2), Real::one()],
         [[2, 0, 2], [0, -2, 0], [2, 0, 2]],
@@ -1638,43 +1652,11 @@ fn nonlinear_tensor_cap_sections_replay_exactly() {
     assert_eq!(graph.unsupported_pairs(), 0);
     let capped = boolean::intersection(&body, &slab).unwrap();
     assert_eq!(capped.len(), 1);
-    assert_eq!(capped.model().faces().count(), 7);
-
-    let json = capped.model().to_json().unwrap();
-    let cold = RawModel::from_json(&json, &ArchiveLimits::default())
-        .unwrap()
-        .validate()
-        .unwrap();
-    assert_eq!(cold.to_json().unwrap(), json);
-    for model in [capped.model(), &cold] {
-        let solid = model.solids().next().unwrap();
-        for (point, expected) in &cases {
-            assert_eq!(&solid.classify_point(point).unwrap(), expected, "{point:?}");
-        }
-    }
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path = std::env::temp_dir().join(format!(
-        "hyperbrep-nonlinear-cap-{}-{nonce}.json",
-        std::process::id()
-    ));
-    std::fs::write(&path, &json).unwrap();
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "nonlinear_tensor_cap_sections_replay_exactly"])
-        .env("HYPERBREP_NONLINEAR_CAP_REPLAY", &path)
-        .output()
-        .unwrap();
-    std::fs::remove_file(path).unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    capped
 }
 
-/// Full next-operation target retained alongside the admitted cap/replay case.
+/// Cut the capped graph at x = 0. After fresh replay, cut again at
+/// z = −1/2 and prove equality to the expected lower box in both directions.
 #[test]
 fn nonlinear_tensor_caps_support_transverse_recuts() {
     /// Check the selected vertices, paired incidence and both sides of the capped roof.
@@ -1745,83 +1727,60 @@ fn nonlinear_tensor_caps_support_transverse_recuts() {
         assert!(empty.is_empty());
         assert_eq!(boolean::union(&empty, &lower).unwrap().len(), 1);
     }
-    /// Environment key passing the capped body archive to a fresh reader.
-    const INPUT: &str = "HYPERBREP_NONLINEAR_RECUT_REPLAY";
-    if let Some(path) = std::env::var_os(INPUT) {
-        let text = std::fs::read_to_string(path).unwrap();
-        let model = RawModel::from_json(&text, &ArchiveLimits::default())
-            .unwrap()
-            .validate()
+    model_replay::in_child(
+        "nonlinear_tensor_caps_support_transverse_recuts",
+        "HYPERBREP_NONLINEAR_RECUT_REPLAY",
+        || {
+            let model = graph_fixture_over(
+                [Real::from(-1), q(1, 2), Real::one()],
+                [[2, 0, 2], [0, -2, 0], [2, 0, 2]],
+            );
+            let body = BodySet::from_solid(model.solids().next().unwrap());
+            let slab =
+                builder::cuboid(pi(-2, -2, -2), Point3::new(2.into(), 2.into(), q(1, 2))).unwrap();
+            let capped = boolean::intersection(&body, &slab).unwrap();
+            let half = builder::cuboid(pi(-2, -2, -2), pi(0, 2, 3)).unwrap();
+            let graph = boolean::intersection_graph(
+                capped.bodies().next().unwrap(),
+                half.bodies().next().unwrap(),
+            )
             .unwrap();
-        assert_eq!(model.to_json().unwrap(), text);
-        let cut = BodySet::from_solid(model.solids().next().unwrap());
-        verify(&cut);
-        continue_after_replay(&cut);
-        return;
-    }
-    let model = graph_fixture_over(
-        [Real::from(-1), q(1, 2), Real::one()],
-        [[2, 0, 2], [0, -2, 0], [2, 0, 2]],
-    );
-    let body = BodySet::from_solid(model.solids().next().unwrap());
-    let slab = builder::cuboid(pi(-2, -2, -2), Point3::new(2.into(), 2.into(), q(1, 2))).unwrap();
-    let capped = boolean::intersection(&body, &slab).unwrap();
-    let half = builder::cuboid(pi(-2, -2, -2), pi(0, 2, 3)).unwrap();
-    let graph = boolean::intersection_graph(
-        capped.bodies().next().unwrap(),
-        half.bodies().next().unwrap(),
-    )
-    .unwrap();
-    assert_eq!(graph.unresolved_trim_pairs(), 0);
-    assert_eq!(graph.unsupported_pairs(), 0);
-    for pair in graph.intersections() {
-        let detail = match pair.relation() {
-            boolean::FacePairRelation::Exact(SurfaceSurfaceIntersection::Curve(curve)) => format!(
-                "{:?}, pcurves available: {}/{}",
-                curve.curve().kind(),
-                curve.first_pcurve().materialize().is_ok(),
-                curve.second_pcurve().materialize().is_ok()
-            ),
-            relation => format!("{relation:?}"),
-        };
-        assert!(
-            !matches!(pair.trim(), boolean::FacePairTrim::NotAvailable),
-            "missing trim: faces {}/{}; {detail}",
-            pair.first_face().index(),
-            pair.second_face().index()
-        );
-    }
-    let cut = boolean::intersection(&capped, &half).unwrap();
-    assert_eq!(cut.len(), 1);
-    verify(&cut);
-    let text = cut.model().to_json().unwrap();
-    let model = RawModel::from_json(&text, &ArchiveLimits::default())
-        .unwrap()
-        .validate()
-        .unwrap();
-    assert_eq!(model.to_json().unwrap(), text);
-    let cold = BodySet::from_solid(model.solids().next().unwrap());
-    verify(&cold);
-    let path = std::env::temp_dir().join(format!(
-        "hyperbrep-nonlinear-recut-{}.json",
-        std::process::id()
-    ));
-    std::fs::write(&path, &text).unwrap();
-    let child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "nonlinear_tensor_caps_support_transverse_recuts",
-            "--nocapture",
-        ])
-        .env(INPUT, &path)
-        .output()
-        .unwrap();
-    std::fs::remove_file(path).unwrap();
-    assert!(
-        child.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
+            assert_eq!(graph.unresolved_trim_pairs(), 0);
+            assert_eq!(graph.unsupported_pairs(), 0);
+            for pair in graph.intersections() {
+                let detail = match pair.relation() {
+                    boolean::FacePairRelation::Exact(SurfaceSurfaceIntersection::Curve(curve)) => {
+                        format!(
+                            "{:?}, pcurves available: {}/{}",
+                            curve.curve().kind(),
+                            curve.first_pcurve().materialize().is_ok(),
+                            curve.second_pcurve().materialize().is_ok()
+                        )
+                    }
+                    relation => format!("{relation:?}"),
+                };
+                assert!(
+                    !matches!(pair.trim(), boolean::FacePairTrim::NotAvailable),
+                    "missing trim: faces {}/{}; {detail}",
+                    pair.first_face().index(),
+                    pair.second_face().index()
+                );
+            }
+            let cut = boolean::intersection(&capped, &half).unwrap();
+            assert_eq!(cut.len(), 1);
+            verify(&cut);
+            let text = cut.model().to_json().unwrap();
+            let model = native_model::decode(&text);
+            let cold = BodySet::from_solid(model.solids().next().unwrap());
+            verify(&cold);
+            text
+        },
+        |text| {
+            let model = native_model::decode(text);
+            let cut = BodySet::from_solid(model.solids().next().unwrap());
+            verify(&cut);
+            continue_after_replay(&cut);
+        },
     );
 }
 
@@ -1986,7 +1945,7 @@ fn nonlinear_cap_line_trims_keep_selected_endpoints_and_replay() {
             regions
                 .push(CurveRegion2::try_from_boundary_paths(&[path], FillRule::NonZero).unwrap());
         }
-        // On the cap, |y|=3/4 lies outside the removed disk for every x.
+        // At |y|=3/4 the graph height exceeds 1/2 for every x.
         // The two partitions cover opposite x sides, share x=0 only on the
         // material intervals, and both exclude the original central hole.
         let classify = |x: Real, y: Real| {
@@ -2047,28 +2006,24 @@ fn nonlinear_cap_line_trims_keep_selected_endpoints_and_replay() {
                 .collect::<Vec<_>>(),
         );
     }
-    if let Some(path) = std::env::var_os(PARTITION_INPUT) {
-        let text = std::fs::read_to_string(path).unwrap();
-        let model = RawModel::from_json(&text, &ArchiveLimits::default())
-            .unwrap()
-            .validate()
-            .unwrap();
+    /// The same test consumes two distinct archives in separate processes.
+    const CASE: &str = "nonlinear_cap_line_trims_keep_selected_endpoints_and_replay";
+    if model_replay::receive(PARTITION_INPUT, |text| {
+        let model = native_model::decode(text);
         verify_partition(&model);
         assert_eq!(model.to_json().unwrap(), text);
+    }) {
         return;
     }
-    if let Some(path) = std::env::var_os(INPUT) {
-        let text = std::fs::read_to_string(path).unwrap();
-        let model = RawModel::from_json(&text, &ArchiveLimits::default())
-            .unwrap()
-            .validate()
-            .unwrap();
+    if model_replay::receive(INPUT, |text| {
+        let model = native_model::decode(text);
         let curves = model
             .curves()
             .map(|curve| curve.geometry())
             .collect::<Vec<_>>();
         verify(&curves);
         assert_eq!(model.to_json().unwrap(), text);
+    }) {
         return;
     }
     let source = graph_fixture_over(
@@ -2116,53 +2071,18 @@ fn nonlinear_cap_line_trims_keep_selected_endpoints_and_replay() {
         .unwrap();
     assert_eq!(partition.details().faces().len(), 2);
     verify_partition(partition.model());
-    let partition_path = std::env::temp_dir().join(format!(
-        "hyperbrep-selected-cap-partition-{}.json",
-        std::process::id()
-    ));
-    std::fs::write(&partition_path, partition.model().to_json().unwrap()).unwrap();
-    let replay = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "nonlinear_cap_line_trims_keep_selected_endpoints_and_replay",
-            "--nocapture",
-        ])
-        .env(PARTITION_INPUT, &partition_path)
-        .output()
-        .unwrap();
-    std::fs::remove_file(partition_path).unwrap();
-    assert!(
-        replay.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&replay.stdout),
-        String::from_utf8_lossy(&replay.stderr)
+    model_replay::send(
+        CASE,
+        PARTITION_INPUT,
+        "",
+        &partition.model().to_json().unwrap(),
     );
     let mut builder = ModelBuilder::new();
     for trace in traces {
         builder.curve(trace.curve().clone()).unwrap();
     }
     let text = builder.finish().unwrap().to_json().unwrap();
-    let path = std::env::temp_dir().join(format!(
-        "hyperbrep-selected-cap-line-{}.json",
-        std::process::id()
-    ));
-    std::fs::write(&path, text).unwrap();
-    let result = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "nonlinear_cap_line_trims_keep_selected_endpoints_and_replay",
-            "--nocapture",
-        ])
-        .env(INPUT, &path)
-        .output()
-        .unwrap();
-    std::fs::remove_file(path).unwrap();
-    assert!(
-        result.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&result.stdout),
-        String::from_utf8_lossy(&result.stderr)
-    );
+    model_replay::send(CASE, INPUT, "", &text);
 }
 
 /// Recover the selected section on x = 0 and reuse both charts across native replay.

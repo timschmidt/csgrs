@@ -6,7 +6,11 @@ retains the immutable native `Surface` and prepares one shared coordinate and
 Jacobian program. Each `enclose` call consumes a `BoxN<DyadicInterval, 2>`, an
 explicit precision, an `ExpressionBudget` and a `DyadicBudget`. The runnable
 [surface example](../examples/surface_ranges.rs) evaluates sixteen adjoining
-UV cells and consumes their evidence through native spatial exclusion.
+UV cells on the patch `S(u,v) = (u, 2v, uv)`. Each coordinate reaches
+its extrema at the lower and upper corners. The example checks these
+ranges and both partial vectors `(1, 0, v)` and `(0, 2, u)` before using
+each cell's spatial box to exclude a distant cube. These tight ranges
+depend on this patch and grid. Other inputs can yield wider enclosures.
 
 ## Domain and authority
 
@@ -93,9 +97,15 @@ and does not poison a larger-budget retry.
 
 Native caches and shared source identity are checked independently of scalar
 cache warming. Complete trace snapshots cover cold/warm native caches, success,
-post-conversion exhaustion and pre-cancellation under both policies. Preparation
-changes one scalar first-observation count in the maintained cold lifecycle;
-no claim of invisible scalar-cache warming is made. Cold allocation observations
+post-conversion exhaustion and pre-cancellation under both policies. On the
+bilinear midpoint fixture, the complement of one half reuses the same rational
+value. Each evaluation accounts for nine sums, two differences and six
+products across word arithmetic and retained results. The first policy
+observes one fewer first use after preparation or post-conversion exhaustion
+than after baseline or pre-cancellation, for both cold and warm native caches.
+Scalar caches can therefore change even when the native cache stays cold.
+
+Cold allocation observations
 retain storage after output/source destruction, and repeated fresh-source
 queries reach a plateau in the maintained corpus; see the
 [measured resource record](../PERFORMANCE.md#native-surface-interval-ranges).

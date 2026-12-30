@@ -66677,11 +66677,21 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Selected sections and vertical products](rustdoc-audit.part-6.md#selected-sections-and-vertical-products-30-december-2026)
 
+## Confirmed native replay and range traces (30 December 2026)
+
+[Confirmed native replay and range traces](rustdoc-audit.part-6.md#confirmed-native-replay-and-range-traces-30-december-2026)
+
 ## Next work
 
-At this checkpoint 498 Rust files match explicit versions and 3,111
+At this checkpoint 514 Rust files match explicit versions and 3,097
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
+Check fallible storage for the uncached control columns and graph
+definition in Hypercurve's `src/interval_ranges.rs`. Test allocation
+refusal and retry. Review Hypercurve's temporary file and suffix
+match in `tests/polynomial_boundary_components.rs` and single-receiver
+evidence in `tests/support/svg_replay.rs`. Exercise absent, wrong
+and duplicate confirmations and a failure after confirmation.
 Check the fallback for private scalar owners, boxed fractions and
 multiword limbs separately from the [folded cubic](rustdoc-audit.part-6.md#rational-shifts-and-square-factors-30-december-2026).
 Review Bareiss and coefficient adapters. Check staged bridge and
@@ -66691,10 +66701,7 @@ Check retained carrier lifetimes for large tensor nets and high
 fragment counts. In `topology/validation/tensor_graph.rs`, check
 reservations for tensor and plane IDs, cap records, base and cap
 hole paths, profile references, selected witness vertices, overlaps
-and intervals. Test refusal and retry. Move the four nonlinear
-tensor replay receivers in `tests/tensor_graph_solids.rs` to the
-shared `tests/support/model_replay.rs` harness. Require confirmation
-that each receiver ran and use standard input for the archive.
+and intervals. Test refusal and retry.
 Investigate the variable represented cylinder arithmetic counts.
 Review the solid builder, the remaining wire and contour proofs
 and the test support modules for body sets and analytic

@@ -229,3 +229,36 @@ fn cold_replay_rejects_ambiguous_receipts() {
         );
     }
 }
+
+/// A single confirmation for a different archive and a matching
+/// confirmation followed by a worker failure both invalidate replay.
+#[test]
+fn cold_replay_requires_matching_completion() {
+    /// Select a faulty receiver without changing the parent's environment.
+    const KEY: &str = "HYPERBREP_SECTION_RECEIVER_CHECK";
+    if let Ok(mode) = std::env::var(KEY) {
+        if mode == "wrong" {
+            model_replay::confirm("HYPERBREP_OTHER_SECTION");
+            return;
+        }
+        model_replay::confirm(KEY);
+        panic!("failure after confirmation");
+    }
+    for (mode, expected) in [
+        (
+            "wrong",
+            "missing verified selected model HYPERBREP_SECTION_RECEIVER_CHECK",
+        ),
+        ("late", "failure after confirmation"),
+    ] {
+        let error = std::panic::catch_unwind(|| {
+            model_replay::send("cold_replay_requires_matching_completion", KEY, mode, "");
+        })
+        .expect_err("accepted an invalid completion");
+        assert!(
+            error
+                .downcast_ref::<String>()
+                .is_some_and(|message| message.contains(expected))
+        );
+    }
+}

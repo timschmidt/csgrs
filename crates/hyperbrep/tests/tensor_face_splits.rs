@@ -5,6 +5,11 @@
 //! rational and radical section endpoints as well as retained algebraic edge
 //! parameters without scalar coordinates.
 
+#[path = "support/model_replay.rs"]
+mod model_replay;
+#[path = "support/native_model.rs"]
+mod native_model;
+
 use hyperbrep::*;
 use hypercurve::{Curve2, LineSeg2, Point2 as Uv};
 
@@ -84,7 +89,7 @@ fn tensor_face(controls: Vec<Vec<Point3>>, weights: Vec<Vec<Real>>) -> (Model, S
     (builder.finish().unwrap(), patch)
 }
 
-/// z = x^2 + y^2 over [-1, 1]^2 with x = 2v - 1, y = 2u - 1.
+/// z = x² + y² over `[-1, 1]²` with x = 2v − 1 and y = 2u − 1.
 fn paraboloid_face() -> (Model, Surface) {
     let a = [1, -1, 1];
     let xs = [-1, 0, 1];
@@ -117,13 +122,7 @@ fn sections(patch: &Surface) -> Vec<SurfaceIntersectionCurve> {
 
 /// Validate a native JSON round trip and require deterministic re-encoding.
 fn reload(model: &Model) -> Model {
-    let json = model.to_json().unwrap();
-    let cold = RawModel::from_json(&json, &ArchiveLimits::default())
-        .unwrap()
-        .validate()
-        .unwrap();
-    assert_eq!(cold.to_json().unwrap(), json);
-    cold
+    native_model::decode(&model.to_json().unwrap())
 }
 
 /// Check each section endpoint against its defining cylinder and patch, then split and reload one face.
@@ -209,7 +208,7 @@ fn both_sections_split_the_face_into_three_and_replay_transformed() {
     assert_eq!(mapped.faces().count(), 3);
 }
 
-/// A face on the rational patch of y^2 + z^2 = 2 swept along x in [-2, 2],
+/// A face on the rational patch of y^2 + z^2 = 2 swept along x in `[-2, 2]`,
 /// and the two branches of its section by x^2 + y^2 = 1.
 fn cylinder_patch_section() -> (Model, Vec<SurfaceIntersectionCurve>) {
     let arc = [
@@ -618,9 +617,9 @@ fn nested_radical_section_endpoints_split_tensor_faces() {
     );
 }
 
-/// The plane x = 0 folds under its own projection of the paraboloid patch,
-/// so its section is published as a tensor image (the tensor is certified
-/// injective through its xy projection). On the ring left by the loop split
+/// Projecting the paraboloid onto x = 0 identifies opposite x values.
+/// Its xy projection is injective, so the section retains the tensor
+/// image. On the ring left by the loop split
 /// it runs from (0, -1, 1) through the hole's events (0, ±1/2, 1/4) to
 /// (0, 1, 1); its two pieces from the outer boundary to the hole form a
 /// bridge cycle that cuts the ring into two halves.
@@ -855,8 +854,6 @@ fn surface_curve_partitions_split_closed_trace_chains_as_loops() {
 /// Invert a selected quintic point on a native spline edge, split it and continue in a fresh process.
 #[test]
 fn native_spline_query_roots_split_tensor_edges_and_replay() {
-    /// Child process input containing the native archive with its selected edge parameter.
-    const INPUT: &str = "HYPERBREP_NATIVE_SPLINE_QUERY_REPLAY";
     /// Recover the retained parameter, check its point, then split the first subedge again.
     fn verify(model: &Model) {
         let vertex = model
@@ -903,21 +900,19 @@ fn native_spline_query_roots_split_tensor_edges_and_replay() {
             .affine_image(&q(1, 2), &Real::zero())
             .unwrap();
         let edit = selected.split(halfway).unwrap();
-        RawModel::from_json(&edit.model().to_json().unwrap(), &ArchiveLimits::default())
-            .unwrap()
-            .validate()
-            .unwrap();
+        reload(edit.model());
     }
-    if let Some(path) = std::env::var_os(INPUT) {
-        let text = std::fs::read_to_string(path).unwrap();
-        let model = RawModel::from_json(&text, &ArchiveLimits::default())
-            .unwrap()
-            .validate()
-            .unwrap();
-        assert_eq!(model.to_json().unwrap(), text);
-        verify(&model);
-        return;
-    }
+    model_replay::in_both(
+        "native_spline_query_roots_split_tensor_edges_and_replay",
+        "HYPERBREP_NATIVE_SPLINE_QUERY_REPLAY",
+        native_spline_split_archive,
+        |text| verify(&native_model::decode(text)),
+    );
+}
+
+/// Evaluate (t⁴, t⁶, t²) at the selected quintic root and locate the
+/// resulting point on the edge (u², u³, u) before subdividing it.
+fn native_spline_split_archive() -> String {
     let controls = (0..2)
         .map(|v| {
             (0..=3)
@@ -955,6 +950,7 @@ fn native_spline_query_roots_split_tensor_edges_and_replay() {
         }
         (0..k).fold(1, |v, i| v * (n - i) as i64 / (i + 1) as i64)
     }
+    assert_eq!(alpha.len(), 1);
     let source = Curve3::rational_bezier(
         (0..=6)
             .map(|i| {
@@ -977,34 +973,15 @@ fn native_spline_query_roots_split_tensor_edges_and_replay() {
     };
     assert_eq!(parameters.len(), 1);
     assert!(parameters[0].try_real().is_none());
-    let edit = edge.split(parameters[0].clone()).unwrap();
-    let text = edit.model().to_json().unwrap();
-    let cold = RawModel::from_json(&text, &ArchiveLimits::default())
-        .unwrap()
-        .validate()
-        .unwrap();
-    verify(&cold);
-    let path = std::env::temp_dir().join(format!(
-        "hyperbrep-native-spline-query-{}.json",
-        std::process::id()
-    ));
-    std::fs::write(&path, &text).unwrap();
-    let child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "native_spline_query_roots_split_tensor_edges_and_replay",
-            "--nocapture",
-        ])
-        .env(INPUT, &path)
-        .output()
-        .unwrap();
-    std::fs::remove_file(path).unwrap();
     assert!(
-        child.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
+        edge.curve()
+            .point_at(&parameters[0])
+            .unwrap()
+            .coincides_with(&query)
+            .unwrap()
     );
+    let edit = edge.split(parameters[0].clone()).unwrap();
+    edit.model().to_json().unwrap()
 }
 
 /// The cutting rectangle has a side at x = 1. Translating it just above the

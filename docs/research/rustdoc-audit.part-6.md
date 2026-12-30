@@ -12970,3 +12970,138 @@ Local evidence branch `rustdoc-query-20261230` at
 `8429fd619b1a5f14ea6390eaf17878a5f6e5aae4` retains
 `docs/evidence/2026-12-30-query` (144 files, 648,465 bytes,
 digest `3eccecd2a8505e1038ccf04ba6d672a088d232998aad1f4ec3b728cd222ff5b3`).
+
+## Confirmed native replay and range traces (30 December 2026)
+
+Reviewed Hyperbrep's replay workers, native tensor range adapter and
+consumers, and Hypercurve's rational Bézier range adapter and consumers
+against P4–P6, P8–P10, P15, P17–P20, P26–P27, P30 and P35–P38 on
+`8bbd26d078cb668568e65c0fc80f9aae1df53129`. Changes affect test
+authority, examples, benchmarks and documentation. The library
+algorithms and arithmetic dispatch order are unchanged.
+
+### Cold receivers
+
+On the parent, seven deliberately unmatched exact test filters in
+four integration targets left all six parent tests green. The Linux
+address space test also passed with no worker. Require a successful
+exit and exactly one matching confirmation after validation. Identify
+archives separately even when they use the same test. All eight
+omissions now fail. Tests also cover wrong and duplicate confirmations
+and a failing worker that already printed the expected line.
+
+Use standard input for produced models. Check replay and canonical
+serialization separately from the mathematical witnesses. These include
+the selected quintic parameter mapped by (t⁴, t⁶, t²) to the edge
+parameter t², both face uses of an inverse split, a further affine
+split, and the mixed parameter set [0, 1/3] ∪ {1} with reversal.
+For nonlinear caps, check the selected quartic 4y⁴ + 68y² − 31 = 0,
+material at |y| = 3/4 and a transverse recut recovering the unit-volume
+lower box. Both differences must be empty. Union the empty self-difference
+with the recovered box. The Linux chordal test checks typed
+refusal under its 256 MiB limit and an eight-triangle retry.
+
+### Arithmetic witnesses
+
+Rebuilt the original surface fixtures at `e5c4e01f9` and reproduced
+them at `0583a4302`. The next commit `e4e202d3a` shares the owner
+of one half for 1 − 1/2. It reproduces the parent's four complete
+snapshots and fails the old pin. For each revision and build in the
+archive, compare six fresh processes per cold or warm history and
+per baseline, preparation, post-conversion exhaustion or cancellation.
+Each worker exercises both policies. Serial libtest also hid the first
+policy behind its progress prefix. Print a separate line and run the
+worker serially. Require both complete rows.
+
+The certified point and partials are (1/2, 1, 1/4), (1, 0, 1/2)
+and (0, 2, 1/2). Across word operations and retained results the
+fixture uses nine sums, two differences and six products. Eight exact
+rational comparisons remain. Temporary counts in strict and approximate
+policy order went from 103/100 to 95/90 cold and 94/93 to 85/83 warm.
+The first policy observes one fewer first use after preparation or
+late exhaustion. The four exact snapshots retain this distinction.
+The final capture matches the parent byte for byte.
+
+On the same adjacent revisions, the degree-257 curve at t = 1/2
+used 2,569 then 2,568 temporaries under both policies. Retained
+products went from four to five, word products from two to one and
+cached small dyadic results from three to two. All other trace fields
+matched. Pin those paths, 256 reductions and 751 GCDs. Require the
+certified point (1/2, 2⁻²⁵⁷) and identical complete traces before
+and after preparation. Serial replay now requires a unique proof
+line from each process.
+
+### Range consumers
+
+The examples and their integration tests share each binary's entry
+point. Verify all coordinates and partials on the sixteen surface
+cells. Check projection refusal at zero through nine work units
+and exact consumption at ten. The curve example checks four cells.
+The curve benchmark printed six timings at zero iterations and
+accepted zero samples. Reject both before warmup and check the full
+sixteen reports before comparing pairs. The regression script
+exercises both failures and a six-row positive control.
+
+Hypercurve checks a structural limit of 15n + 3 entries for n
+homogeneous controls. The check reserves no vector capacity. The
+uncached input columns and graph definition still use infallible
+vector operations. There is no total heap bound or general typed
+allocation guarantee here.
+
+- Whole-file SHA-256 `crates/hyperbrep/tests/tensor_graph_solids.rs` `812f94b988c5d389bfa5a61a29291f0d05df3b1024bc05e28aeed3957950222e`
+- Whole-file SHA-256 `crates/hyperbrep/tests/tensor_image_selected_locations.rs` `6acc1cafe69c56a35c6b8dddd0e1358b05b565667dc116499379d7d458bd4ed7`
+- Whole-file SHA-256 `crates/hyperbrep/tests/tensor_face_splits.rs` `1d125e3b2b20b1131d2690da038e5fa6af53c05e9d82c20a035fe66f5c4785b9`
+- Whole-file SHA-256 `crates/hyperbrep/tests/spatial_parameter_components.rs` `0a8b7d772a70307569b57bf3758273fd349289d99cdb056c86ec537c0e66f942`
+- Whole-file SHA-256 `crates/hyperbrep/tests/ownership.rs` `4e1ceed3db2e5d110612c40bcacdf2d4a24788c03931c2fefa88e7cc0c56808c`
+- Whole-file SHA-256 `crates/hyperbrep/tests/plane_tensor_sections.rs` `f0ae8f4e55722e0026280deafd91daffffcf8b5be82019caa8bd55034a94fbb3`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/model_replay.rs` `7f43530a4a12f1fe6f784e33a3986e6634b124a489f836bbfb416faf60a9d80b`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/child_receipt.rs` `c5ee2b465bdb4da9bab0ff5a3516a788bfb0ba5d2093aeb0da63ccaf55b1ea01`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/native_model.rs` `743ebdde9fbf3ecdfd04c58268e1241bb0d1ec5217b3cb4034888f4a6a93dfff`
+- Whole-file SHA-256 `crates/hyperbrep/tests/empty_plane_sections.rs` `8bba2ecf7c79d75f73502bb02196ffac49147323c4b0169d693a26fee8252391`
+- Whole-file SHA-256 `crates/hyperbrep/src/geometry/interval_ranges.rs` `f35aa4baca9b87e105253357ee1f7849245f8216d26afc54fa47ab806c27a9ef`
+- Whole-file SHA-256 `crates/hyperbrep/src/geometry/interval_ranges/tests.rs` `41dc60401b3909eb9f758a5db7ce928e7a0d5d5e06c4291c56e6e3d6794832a0`
+- Whole-file SHA-256 `crates/hyperbrep/tests/interval_ranges.rs` `98cdc671064ffebe53df7c44c5f4c54fb0503999ffc6cf4f6820f2806dc26b39`
+- Whole-file SHA-256 `crates/hyperbrep/examples/surface_ranges.rs` `071fc87315c30638cef4547df6fd06a0cccb099f0c551af96fc318fd9ccab819`
+- Whole-file SHA-256 `crates/hyperbrep/tests/surface_ranges_example.rs` `9de0790d52afc83c5fd1248ce8813e36434fdb6f13f3ec0da0d976dacbc6e44c`
+- Whole-file SHA-256 `crates/hyperbrep/benches/support/surface_ranges.rs` `8c1cab3f47826c386741f88206983a075ac5a618312b0374ce9da469f25d673d`
+- Whole-file SHA-256 `crates/hyperbrep/benches/surface_ranges.rs` `52deb195360e3de95e64c9206251e7ca4a00af227e07f297289fff5acbc4f1d8`
+- Whole-file SHA-256 `crates/hypercurve/src/interval_ranges.rs` `58f3729fef70e345da478b4851914bbbd164654e5fa28f0b44c7ec3f6f536e2f`
+- Whole-file SHA-256 `crates/hypercurve/src/interval_ranges/tests.rs` `4dcd92a80675625f50b1605ff93d8c8a9ea1e9ca1491d1153fca6980db43ae85`
+- Whole-file SHA-256 `crates/hypercurve/examples/interval_ranges.rs` `a77e4b78126cc030b3c26e8576e5b922561d99ff84fb5ab15aba88e0b24f1f99`
+- Whole-file SHA-256 `crates/hypercurve/tests/interval_ranges_example.rs` `49dcd72a9f1344a68c49992287c2ef4801a9e0d8ad289ffc15f78f2114e08709`
+- Whole-file SHA-256 `crates/hypercurve/benches/interval_ranges.rs` `05f15f76b294b90137bbdda703c660031c3b91bf8f8a0bb423aa9423de4aee4f`
+
+### Checks and limits
+
+On x86-64 Linux, Hyperbrep passed 220 stable all-feature checks
+and three separate nonlinear tests, 77 default checks and 85 nightly
+integration checks. The final trace runs each passed eight checks.
+The surface range and example integrations passed 13 checks on each
+native toolchain. Hypercurve passed all 13 range tests and its
+example on both. Repeated the downstream range checks. WASI Preview 1
+under Node passed twelve surface checks and the curve example.
+The threaded surface case ran natively. Counts overlap. Ran both
+benchmarks in the test profile, including the six cold surface
+variants. No timing or memory improvement claimed.
+
+Both crates passed all-target all-feature Clippy and warnings-denied
+public and private all-feature Rustdoc. Also checked Hyperbrep default
+docs. Checked links in the libraries, examples, benchmarks and selected
+integrations. Nightly expansion matched 827 Hyperbrep library tests
+and 125 integration tests. Hypercurve matched
+3,913 library tests and one integration test.
+Formatting, review digests for 115 files and patch replay passed.
+Of 105,675 parsed declarations, 103,775 had literal docs, 1,897
+used inner module docs and three included READMEs. All 1,299
+block-local declarations had docs. The 22 whole-file records above
+include six revisits. Full CI was waived.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 20 serial issue IDs, 40 failing checks, four
+controls and the R7 split of three failures and five passes. No new
+CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-tensor-replay-20261230` at
+`9e8401607016c0d5a059f74a4243d5efe86ede77` retains
+`docs/evidence/2026-12-30-tensor-replay` (197 files, 815,967 bytes,
+digest `11373ba1838ea11ec8a8903faab760d299a592a95e92597972d1c309de758b30`).

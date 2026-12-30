@@ -209,7 +209,9 @@ fn fresh_process_native_archive_replay_rebuilds_surface_and_range_authority() {
     model_replay::confirm(KEY);
 }
 
-/// Compare all native dispatch counters, certified values and certainty for cold and warm sources across four preparation histories.
+/// Compare complete dispatch snapshots and the nine certified midpoint
+/// values under both policies for each cache state and preparation history.
+/// Also pin the total sums, differences and products across cache paths.
 #[cfg(feature = "dispatch-trace")]
 #[test]
 fn native_dispatch_and_certainty_survive_preparation_in_fresh_processes() {
@@ -219,9 +221,16 @@ fn native_dispatch_and_certainty_survive_preparation_in_fresh_processes() {
     let Ok(mode) = std::env::var(KEY) else {
         for lifecycle in ["cold", "warm"] {
             for action in ["baseline", "prepare", "fail", "cancel"] {
-                let output=std::process::Command::new(std::env::current_exe().unwrap())
-                    .args(["--exact","geometry::interval_ranges::tests::native_dispatch_and_certainty_survive_preparation_in_fresh_processes","--nocapture"])
-                    .env(KEY,format!("{lifecycle}-{action}")).output().unwrap();
+                let output = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args([
+                        "--exact",
+                        "geometry::interval_ranges::tests::native_dispatch_and_certainty_survive_preparation_in_fresh_processes",
+                        "--nocapture",
+                        "--test-threads=1",
+                    ])
+                    .env(KEY, format!("{lifecycle}-{action}"))
+                    .output()
+                    .unwrap();
                 assert!(
                     output.status.success(),
                     "{}\n{}",
@@ -324,7 +333,24 @@ fn native_dispatch_and_certainty_survive_preparation_in_fresh_processes() {
                 half
             ]
         );
-        println!("NATIVE_TRACE {policy:?} {certainty:?} {values:?} {snapshot:?}");
+        // Reusing a rational result replaces one word operation. Keep
+        // the workload fixed independently of the per-path snapshots.
+        let count = |operation, path| snapshot.path_count("rational", operation, path);
+        assert_eq!(
+            count("add", "word-sized") + count("linear", "retained-sum"),
+            9
+        );
+        assert_eq!(
+            count("sub", "word-sized") + count("linear", "retained-difference"),
+            2
+        );
+        assert_eq!(
+            count("mul", "word-sized") + count("mul", "retained-product"),
+            6
+        );
+
+        // In serial mode libtest writes the test name without a newline.
+        println!("\nNATIVE_TRACE {policy:?} {certainty:?} {values:?} {snapshot:?}");
         drop(prepared);
     }
 }

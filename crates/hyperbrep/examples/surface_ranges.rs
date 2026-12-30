@@ -5,9 +5,10 @@ use hyperlattice::BoxN;
 use hyperlimit::{Certainty, PredicateOutcome, PredicatePolicy, ordered_aabb3s_intersect};
 use hypersolve::expression_program::ExpressionBudget;
 
-/// Check the UV box, two constant partials and strict spatial exclusion on all sixteen cells of (u,2v,uv).
-/// Propagate preparation and enclosure diagnostics to the caller.
-pub fn run() -> Result<(), Box<dyn std::error::Error>> {
+/// Check coordinates and both partial vectors of (u, 2v, uv) on sixteen
+/// quarter-by-quarter cells. Each box must exclude the distant cube.
+/// Share both budgets across cells and propagate any evaluation error.
+pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     // S(u,v)=(u,2v,uv); native rows are v, columns are u.
     let source = Surface::rational_bezier(
         vec![
@@ -33,13 +34,18 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             ])?;
             let report = prepared.enclose(&parameters, -32, &mut graph, &mut arithmetic)?;
             assert_eq!(report.parameters(), &parameters);
+            let [u_range, v_range] = parameters.lanes().expect("nonempty cell");
+            // All three coordinates increase weakly along each axis.
+            // The lower and upper corners therefore attain their extrema.
+            let y = DyadicInterval::new(v.into(), (v + 1).into(), -1)?;
+            let z = DyadicInterval::new((u * v).into(), ((u + 1) * (v + 1)).into(), -4)?;
+            assert_eq!(report.coordinates(), [u_range, &y, &z]);
+            let zero = DyadicInterval::point(0.into(), 0)?;
+            let one = DyadicInterval::point(1.into(), 0)?;
+            let two = DyadicInterval::point(2.into(), 0)?;
             assert_eq!(
-                report.partials()[0][0],
-                &DyadicInterval::point(1.into(), 0)?
-            );
-            assert_eq!(
-                report.partials()[1][1],
-                &DyadicInterval::point(2.into(), 0)?
+                report.partials(),
+                [[&one, &zero, v_range], [&zero, &two, u_range]]
             );
             let projected = report.native_bounds(&mut graph, &mut arithmetic)?;
             assert!(std::ptr::eq(projected.evidence(), &report));
@@ -66,9 +72,4 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     Ok(())
-}
-/// Print each successful cell report and propagate failures to the shell.
-#[allow(dead_code)]
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    run()
 }

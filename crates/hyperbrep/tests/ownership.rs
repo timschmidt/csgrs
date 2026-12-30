@@ -737,6 +737,14 @@ fn trimmed_face_mesh_rejects_unaddressable_storage() {
     }));
 }
 
+#[cfg(all(
+    feature = "tessellation",
+    target_os = "linux",
+    target_pointer_width = "64"
+))]
+#[path = "support/child_receipt.rs"]
+mod child_receipt;
+
 /// Under a 256 MiB Linux address-space limit, a valid output layout can still
 /// be refused by the allocator. Run in a child so a regression that aborts on
 /// allocation failure cannot terminate the rest of the test suite.
@@ -753,7 +761,7 @@ fn chordal_allocation_refusal_is_typed_and_retryable() {
     /// Select the worker invocation after the parent has set the address-space limit.
     const CHILD: &str = "HYPERBREP_TEST_LIMITED_CHORDAL_ALLOCATION";
     if std::env::var_os(CHILD).is_none() {
-        let status = std::process::Command::new("bash")
+        let output = std::process::Command::new("bash")
             .args([
                 "-c",
                 "ulimit -c 0 && ulimit -v 262144 && exec \"$@\"",
@@ -763,11 +771,12 @@ fn chordal_allocation_refusal_is_typed_and_retryable() {
             .args([
                 "--exact",
                 "chordal_allocation_refusal_is_typed_and_retryable",
+                "--nocapture",
             ])
             .env(CHILD, "1")
-            .status()
+            .output()
             .unwrap();
-        assert!(status.success(), "{status}");
+        child_receipt::require(output, CHILD);
         return;
     }
 
@@ -802,6 +811,7 @@ fn chordal_allocation_refusal_is_typed_and_retryable() {
     .unwrap();
     assert_eq!(retry.source_face(), face);
     assert_eq!(retry.triangles().len(), 8);
+    child_receipt::confirm(CHILD);
 }
 
 /// Pin strict comparisons for a line, crossing, bridge and four rays

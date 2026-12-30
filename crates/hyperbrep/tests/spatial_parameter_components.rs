@@ -1,8 +1,13 @@
 //! Source-germ transport and fresh-process replay of exact spatial preimages.
 
+#[path = "support/model_replay.rs"]
+mod model_replay;
+#[path = "support/native_model.rs"]
+mod native_model;
+
 use hyperbrep::{
-    ArchiveLimits, Curve3, CurveParameterLocation, GeometricPoint3, Matrix4, ModelBuilder, Point3,
-    RawModel, Real, Surface, Vector3,
+    Curve3, CurveParameterLocation, GeometricPoint3, Matrix4, ModelBuilder, Point3, Real, Surface,
+    Vector3,
 };
 use hypercurve::{Curve2, NurbsCurve2, Point2 as Uv};
 
@@ -257,65 +262,18 @@ fn planar_images_reuse_complete_source_components_and_reject_other_planes() {
 /// Validate serialized bytes and reevaluate the reconstructed source in a fresh native test process.
 #[test]
 fn mixed_components_recompute_after_cold_native_geometry_replay() {
-    if let Some(path) = std::env::var_os("HYPERBREP_COMPONENT_REPLAY") {
-        let text = std::fs::read_to_string(path).unwrap();
-        let replay = RawModel::from_json(&text, &ArchiveLimits::default())
-            .unwrap()
-            .validate()
-            .unwrap();
-        assert_eq!(text, replay.to_json().unwrap());
-        check_replayed_geometry(&replay);
-        return;
-    }
-    let (curve, query) = fixture();
-    let mut builder = ModelBuilder::new();
-    builder.curve(curve).unwrap();
-    builder.vertex(query).unwrap();
-    let model = builder.finish().unwrap();
-    let text = model.to_json().unwrap();
-    let replay = RawModel::from_json(&text, &ArchiveLimits::default())
-        .unwrap()
-        .validate()
-        .unwrap();
-    assert_eq!(text, replay.to_json().unwrap());
-    check_replayed_geometry(&replay);
-    let path = std::env::temp_dir().join(format!(
-        "csgrs-component-replay-{}-{}.json",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    /// Best-effort cleanup for the exclusive archive file passed to the child.
-    struct Remove(
-        /// Owned path allocated by the parent test.
-        std::path::PathBuf,
+    model_replay::in_both(
+        "mixed_components_recompute_after_cold_native_geometry_replay",
+        "HYPERBREP_COMPONENT_REPLAY",
+        || {
+            let (curve, query) = fixture();
+            let mut builder = ModelBuilder::new();
+            builder.curve(curve).unwrap();
+            builder.vertex(query).unwrap();
+            builder.finish().unwrap().to_json().unwrap()
+        },
+        |text| check_replayed_geometry(&native_model::decode(text)),
     );
-    impl Drop for Remove {
-        /// Unlink the fixture on return or unwind.
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
-        }
-    }
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .unwrap();
-    let cleanup = Remove(path);
-    use std::io::Write;
-    file.write_all(text.as_bytes()).unwrap();
-    let status = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "mixed_components_recompute_after_cold_native_geometry_replay",
-            "--nocapture",
-        ])
-        .env("HYPERBREP_COMPONENT_REPLAY", &cleanup.0)
-        .status()
-        .unwrap();
-    assert!(status.success(), "fresh-process exact component replay");
 }
 
 /// Retain both source germs when a folded surface identifies the opposite sides of a discontinuous UV knot.

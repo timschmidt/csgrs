@@ -341,6 +341,7 @@ fn empty_invalid_domains_and_resource_failures_stay_distinct_and_retryable() {
     assert_eq!(retry.evidence().values(), full.evidence().values());
 }
 /// Rebuild the parabola from homogeneous triples in fresh processes and compare the evidence.
+/// Require one complete proof line per serial worker, separate from the test prefix.
 #[test]
 fn fresh_process_reconstructs_native_controls_and_replays_range_proof() {
     /// Serialized integer homogeneous controls passed from the parent.
@@ -361,7 +362,7 @@ fn fresh_process_reconstructs_native_controls_and_replays_range_proof() {
         let report = enclose(&source, &d(1, 3, -2));
         assert_eq!(report.coordinates(), [&d(1, 3, -1), &d(1, 9, -4)]);
         assert_eq!(report.tangents(), [&d(2, 2, 0), &d(1, 3, -1)]);
-        println!("PROOF={:?}", report.evidence());
+        println!("\nPROOF={:?}", report.evidence());
         return;
     }
     let mut previous = None;
@@ -371,6 +372,7 @@ fn fresh_process_reconstructs_native_controls_and_replays_range_proof() {
                 "--exact",
                 "interval_ranges::tests::fresh_process_reconstructs_native_controls_and_replays_range_proof",
                 "--nocapture",
+                "--test-threads=1",
             ])
             .env(KEY, "0,0,1,1,0,1,2,1,1")
             .output()
@@ -381,11 +383,9 @@ fn fresh_process_reconstructs_native_controls_and_replays_range_proof() {
             String::from_utf8_lossy(&output.stderr)
         );
         let text = String::from_utf8(output.stdout).unwrap();
-        let proof = text
-            .lines()
-            .find(|l| l.starts_with("PROOF="))
-            .unwrap()
-            .to_owned();
+        let mut proofs = text.lines().filter(|line| line.starts_with("PROOF="));
+        let proof = proofs.next().expect("missing range proof").to_owned();
+        assert!(proofs.next().is_none(), "duplicate range proof");
         if let Some(old) = previous.as_ref() {
             assert_eq!(&proof, old);
         }
@@ -584,6 +584,7 @@ fn high_degree_native_point_dispatch_is_unchanged_by_range_preparation() {
                 "--exact",
                 "interval_ranges::tests::high_degree_native_point_dispatch_is_unchanged_by_range_preparation",
                 "--nocapture",
+                "--test-threads=1",
             ])
             .env(CHILD, "1")
             .output()
@@ -592,7 +593,9 @@ fn high_degree_native_point_dispatch_is_unchanged_by_range_preparation() {
             output.status.success()
                 && String::from_utf8_lossy(&output.stdout)
                     .lines()
-                    .any(|line| line == "DISPATCH_CHECKED"),
+                    .filter(|&line| line == "DISPATCH_CHECKED")
+                    .count()
+                    == 1,
             "{}\n{}",
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
@@ -628,17 +631,31 @@ fn high_degree_native_point_dispatch_is_unchanged_by_range_preparation() {
         let expected = dispatch_trace::with_recording(evaluate);
         let baseline = dispatch_trace::take_trace();
         assert_eq!(expected, warm);
-        // 2567 before 27 November: two warm hits came from multi-word results
-        // cached across calls on the interned parameter 1/2. The protected
-        // owner now declines those wide results, so both products are recomputed.
-        assert_eq!(baseline.rational.temporary_rationals, 2569);
+        // The protected half declines two wide products (2567 -> 2569).
+        // Reusing the exact half in 1 - 1/2 saves one temporary on this path.
+        assert_eq!(baseline.rational.temporary_rationals, 2568);
         assert_eq!(baseline.rational.gcds, 751);
+        assert_eq!(baseline.rational.reductions, 256);
+        assert_eq!(
+            baseline.path_count("rational", "mul", "retained-product"),
+            5
+        );
+        assert_eq!(baseline.path_count("rational", "mul", "word-sized"), 1);
+        assert_eq!(
+            baseline.path_count("rational", "word-result", "cached-small-dyadic"),
+            2
+        );
         let _prepared = prepare_rational_bezier_ranges(&source, &mut graph()).unwrap();
         assert!(source.cached_homogeneous_power_basis().is_none());
         dispatch_trace::reset();
         let actual = dispatch_trace::with_recording(evaluate);
         assert_eq!(actual, expected);
         assert_eq!(dispatch_trace::take_trace(), baseline);
+        // Bernstein reproduction of t and the last basis function t^257.
+        assert_eq!(
+            actual,
+            Point2::new(r!(1 / 2), Real::from(2).powi_i64(-257).unwrap())
+        );
     }
-    println!("DISPATCH_CHECKED");
+    println!("\nDISPATCH_CHECKED");
 }

@@ -127,8 +127,10 @@ impl CurveRangeBox<'_> {
 /// doing so would change later high-degree native point-evaluation dispatch.
 /// The graph budget reserves `6*n*n + 6*n` structural conversion units, where n
 /// is the number of homogeneous controls, even if the native basis is cached.
-/// It also charges emitted nodes, validation and differentiation. Entry checks
-/// precede conversion and allocation. Scalar arithmetic, coefficient growth,
+/// It also charges emitted nodes, validation and differentiation. The initial
+/// `15*n + 3` entry check bounds the stage size. It reserves no storage.
+/// Collecting uncached control columns and growing the graph definition use
+/// infallible vector operations. Scalar arithmetic, coefficient growth,
 /// payload cloning/destruction and total heap bytes remain outside this budget.
 /// Cancellation cannot interrupt native scalar work or basis conversion; it is
 /// checked before and after conversion and before publishing the prepared result.
@@ -193,7 +195,7 @@ pub fn prepare_rational_bezier_ranges(
 
 /// Append a Horner chain for nonempty ascending power coefficients, using
 /// node zero as the parameter. Return the final node index or the graph work
-/// error. The caller reserves entry capacity for all three polynomials.
+/// error. The caller checks the combined entry limit for all three polynomials.
 fn append_polynomial(
     coefficients: &[Real],
     nodes: &mut Vec<ExpressionNode>,

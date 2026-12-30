@@ -698,13 +698,23 @@ fn spatial_exclusion_preserves_touching_candidates_and_tiny_distinct_gaps() {
             ExpressionError::SizeExhausted
         ))
     ));
+    for work in 0..10 {
+        assert!(matches!(
+            report.native_bounds(&mut ExpressionBudget::new(6, work), &mut arithmetic()),
+            Err(SurfaceRangeError::Expression(
+                ExpressionError::WorkExhausted
+            ))
+        ));
+    }
+    let mut exact = ExpressionBudget::new(6, 10);
     assert_eq!(
         report
-            .native_bounds(&mut ExpressionBudget::new(6, 10), &mut arithmetic())
+            .native_bounds(&mut exact, &mut arithmetic())
             .unwrap()
             .bounds(),
         projected.bounds()
     );
+    assert_eq!(exact.remaining_work(), 0);
     let bounds = projected.bounds().unwrap();
     let tiny = Real::from(2).powi((-80).into()).unwrap();
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {

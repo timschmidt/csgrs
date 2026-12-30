@@ -1,6 +1,12 @@
 //! Inverse queries on retained tensor images. A selected quintic parameter
 //! supplies an independent spatial point through a native curve. Check every
 //! returned visit through restrictions, reversal, transforms and model replay.
+
+#[path = "support/model_replay.rs"]
+mod model_replay;
+#[path = "support/native_model.rs"]
+mod native_model;
+
 use hyperbrep::*;
 use hypercurve::{Curve2, LineSeg2, NurbsCurve2, Point2 as Uv};
 use std::cmp::Ordering;
@@ -98,13 +104,7 @@ fn params(curve: &Curve3, point: &GeometricPoint3) -> Vec<Parameter> {
 /// Decode a new model, validate its native relations and require deterministic JSON.
 #[track_caller]
 fn reload(model: &Model) -> Model {
-    let json = model.to_json().unwrap();
-    let cold = RawModel::from_json(&json, &ArchiveLimits::default())
-        .unwrap()
-        .validate()
-        .unwrap();
-    assert_eq!(cold.to_json().unwrap(), json);
-    cold
+    native_model::decode(&model.to_json().unwrap())
 }
 
 /// Apply an x shear, y reflection, z dilation and translation to the model and query.
@@ -246,8 +246,9 @@ fn paraboloid_face() -> (Model, Surface) {
     (builder.finish().unwrap(), patch)
 }
 
-/// Recover the selected end of a shared edge, split it again and reload both the
-/// edit and an affine transform. The transformed query has one visit on the retained support.
+/// Recover the selected end of a shared edge and split it again.
+/// Reload the new edit and an affine image of the first split. The
+/// transformed query has one visit on the retained support.
 fn continue_replayed_model(model: &Model) {
     let a = alpha();
     let query = native_parabola().point_at(&a).unwrap();
@@ -274,11 +275,9 @@ fn continue_replayed_model(model: &Model) {
     let edit = edge
         .split(found[0].affine_image(&q(1, 2), &0.into()).unwrap())
         .unwrap();
-    eprintln!("cold second selected split");
     let cold = reload(edit.model());
     assert_eq!(cold.faces().count(), 2);
     let moved = model.transformed(&transform()).unwrap();
-    eprintln!("cold affine transformed split");
     let moved = reload(&moved);
     let edge = moved
         .edges()
@@ -297,20 +296,22 @@ fn continue_replayed_model(model: &Model) {
 /// parameter. Repeat the dependent edits after reload in a fresh native process.
 #[test]
 fn tensor_inverse_splits_both_face_uses_replays_fresh_and_splits_again() {
-    /// Archive path supplied to the fresh child that continues the selected split.
-    const INPUT: &str = "HYPERBREP_TENSOR_INVERSE_REPLAY";
-    if let Some(path) = std::env::var_os(INPUT) {
-        let json = std::fs::read_to_string(path).unwrap();
-        let model = RawModel::from_json(&json, &ArchiveLimits::default())
-            .unwrap()
-            .validate()
-            .unwrap();
-        assert_eq!(model.to_json().unwrap(), json);
-        continue_replayed_model(&model);
-        return;
-    }
+    model_replay::in_both(
+        "tensor_inverse_splits_both_face_uses_replays_fresh_and_splits_again",
+        "HYPERBREP_TENSOR_INVERSE_REPLAY",
+        selected_split_archive,
+        |text| {
+            let model = native_model::decode(text);
+            continue_replayed_model(&model);
+            assert_eq!(model.to_json().unwrap(), text);
+        },
+    );
+}
+
+/// Reload the face and its partition before splitting the shared
+/// tensor edge at the inverse of an independently selected point.
+fn selected_split_archive() -> String {
     let (model, patch) = paraboloid_face();
-    eprintln!("cold source");
     let model = reload(&model);
     let cut = section(&patch);
     let split = model
@@ -320,7 +321,6 @@ fn tensor_inverse_splits_both_face_uses_replays_fresh_and_splits_again() {
         .split_by_surface_curve(&cut, SurfaceIntersectionOperand::First)
         .unwrap();
     assert_eq!(split.model().faces().count(), 2);
-    eprintln!("cold face partition");
     let partition = reload(split.model());
     let edge = partition
         .edges()
@@ -331,30 +331,7 @@ fn tensor_inverse_splits_both_face_uses_replays_fresh_and_splits_again() {
     let found = params(&edge.curve(), &query);
     assert_eq!(found.len(), 1);
     let edit = edge.split(found[0].clone()).unwrap();
-    eprintln!("cold first selected split");
-    let model = reload(edit.model());
-    continue_replayed_model(&model);
-    let path = std::env::temp_dir().join(format!(
-        "hyperbrep-tensor-inverse-{}.json",
-        std::process::id()
-    ));
-    std::fs::write(&path, model.to_json().unwrap()).unwrap();
-    let child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "tensor_inverse_splits_both_face_uses_replays_fresh_and_splits_again",
-            "--nocapture",
-        ])
-        .env(INPUT, &path)
-        .output()
-        .unwrap();
-    std::fs::remove_file(path).unwrap();
-    assert!(
-        child.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
-    );
+    edit.model().to_json().unwrap()
 }
 
 /// Offset just z on a cubic query to rule out a spurious projected contact. On
@@ -558,8 +535,8 @@ fn tensor_inverse_resource_refusal_preserves_a_larger_retry() {
 #[test]
 fn mixed_projection_components_recover_all_finite_spatial_visits() {
     // S(u,v)=(u(u-v),v(v-u),uv); the two UV axes and diagonal map
-    // to three distinct spatial axes. Every planar projection collapses
-    // one pair of source spans, although the spatial inverse is finite.
+    // to three distinct spatial axes. Each coordinate-plane projection
+    // collapses one pair of spans, yet the spatial inverse is finite.
     let patch = Surface::rational_bezier(
         (0..3)
             .map(|j| {

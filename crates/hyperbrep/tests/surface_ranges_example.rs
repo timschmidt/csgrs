@@ -6,5 +6,5 @@ mod consumer;
 /// Run all sixteen cells with the example’s shared structural and arithmetic budgets.
 #[test]
 fn actual_native_surface_range_consumer() {
-    consumer::run().unwrap();
+    consumer::main().unwrap();
 }

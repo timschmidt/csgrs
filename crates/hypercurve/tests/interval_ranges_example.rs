@@ -6,5 +6,5 @@ mod consumer;
 /// Run the same four-cell query used by the example binary.
 #[test]
 fn actual_native_curve_consumer() {
-    consumer::run().unwrap();
+    consumer::main().unwrap();
 }
