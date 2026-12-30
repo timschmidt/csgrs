@@ -30,7 +30,9 @@ fn stationary_straight_images_continue_through_cuts_replay_and_reunion() {
     acceptance::stationary_straight_images_continue_through_cuts_replay_and_reunion();
 }
 
-/// Reject paths that reverse progress or leave the line through their ends.
+/// Reject backtracking, zero net progress and a lateral path with
+/// zero initial height speed. The same lateral excursion with strictly
+/// positive height speed sweeps a translated square at every level.
 #[test]
 fn stationary_straight_images_reject_backtracking_and_lateral_stops() {
     acceptance::stationary_straight_images_reject_backtracking_and_lateral_stops();

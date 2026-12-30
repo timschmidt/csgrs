@@ -1561,7 +1561,11 @@ axial gap or squared distance greater than `(R+r)²` permits separate
 components. Equality at external contact suffices for unchanged
 regularized difference. Shared caps and tangent walls can still block
 union. A certified vertical disk product survives intermediate wall
-seams. Use the actual upper cap as the footprint. The [Boolean tests](../../../docs/research/rustdoc-audit.md#hyperbrep-boolean-products-16-december-2026)
+seams. With represented vertices use the upper cap as the footprint.
+After a [selected axial split](../../../docs/research/rustdoc-audit.part-6.md#selected-sections-and-vertical-products-30-december-2026)
+the intact cylinder certificate can supply the full disk and signed cap
+heights directly. This needs an exactly vertical axis and excludes
+spherical cuts and separate cavities. The [Boolean tests](../../../docs/research/rustdoc-audit.md#hyperbrep-boolean-products-16-december-2026)
 include opposed frames, replay and offsets of 10⁻¹² from contact.
 
 Coincident truncated cones with the same apex, axis, and semi-angle regularize

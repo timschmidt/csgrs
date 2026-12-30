@@ -1,4 +1,5 @@
-//! Follow typed v15 graph references when inspecting or tampering with a fixture.
+//! Resolve planar point and chord references in the native selection graph so
+//! archive checks and corruption tests reach the stored definitions.
 use serde_json::Value;
 
 /// Follow planar-point and chord references to their definitions. The parameter

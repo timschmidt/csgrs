@@ -324,6 +324,60 @@ fn selected_spline_trims_keep_their_authored_parameter_charts() {
     }
 }
 
+/// Cut a radius-two disk product after a selected axial subdivision.
+/// Both halves must keep the correct side and height through native
+/// replay, including a reversed axis translated away from z = 0.
+#[test]
+fn selected_cylinder_axial_boolean() {
+    use hyperbrep::{BodySet, boolean};
+    let source = builder::cylinder(2.into(), 3.into()).unwrap();
+    let tool = builder::cuboid(point(0, -4, -1), point(4, 4, 4)).unwrap();
+    let edge = source
+        .model()
+        .edges()
+        .find(|e| e.curve().kind() == Curve3Kind::Line)
+        .unwrap();
+    let split = edge.split(root()).unwrap();
+    let cold = reload(split.model());
+    let reflection =
+        Matrix4::from_row_major([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 9, 0, 0, 0, 1].map(Real::from));
+    let mirrored = reload(&cold.transformed(&reflection).unwrap());
+    let high_tool = tool.transformed(&reflection).unwrap();
+    for (model, tool, z) in [
+        (source.model(), &tool, 1),
+        (split.model(), &tool, 1),
+        (&cold, &tool, 1),
+        (&mirrored, &high_tool, 8),
+    ] {
+        let body = BodySet::from_solid(model.solids().next().unwrap());
+        for (cut, side) in [
+            (boolean::intersection(&body, tool), 1),
+            (boolean::difference(&body, tool), -1),
+        ] {
+            let set = cut.unwrap();
+            let result = reload(set.model());
+            assert_eq!(result.counts().solids, 1);
+            let solid = result.solids().next().unwrap();
+            assert_eq!(
+                hyperlimit::compare_reals(
+                    &solid.volume().unwrap(),
+                    &(Real::from(6) * Real::pi()),
+                    hyperbrep::STRICT_PREDICATES
+                )
+                .value(),
+                Some(Ordering::Equal)
+            );
+            for (x, location) in [
+                (side, SolidPointLocation::Inside),
+                (0, SolidPointLocation::Boundary),
+                (-side, SolidPointLocation::Outside),
+            ] {
+                assert_eq!(solid.classify_point(&point(x, 0, z)).unwrap(), location);
+            }
+        }
+    }
+}
+
 #[test]
 /// Split the cylinder along a straight axial edge and recheck the chart
 /// correspondences, interior, exterior and exact volume.

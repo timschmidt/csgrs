@@ -14,6 +14,20 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Selected sections and vertical products (30 December 2026)
+
+[Query measurements](rustdoc-audit.part-6.md#selected-sections-and-vertical-products-30-december-2026)
+on x86-64 Linux cover 12 selected sweep classifications and 12
+tensor graph classifications. Borrowing the path controls saved
+one 576-byte request per selected cubic query. Keeping the first
+height order and disagreement flags saved one eight-byte request
+per tensor query. The two instrumented development tests grew by
+39,328 and 21,784 bytes respectively, including new regression tests.
+The selected cylinder intersection now completes. Exclude the old
+failure from cost comparisons. Recheck larger nets and cap tables
+when changing projection or admission. These measurements establish
+neither peak memory nor elapsed time or shipped size.
+
 ### Selected boundary attachments (30 December 2026)
 
 [Open cuts](rustdoc-audit.part-6.md#selected-boundary-attachments-30-december-2026)

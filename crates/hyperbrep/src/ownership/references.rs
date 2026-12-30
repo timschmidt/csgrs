@@ -423,7 +423,10 @@ impl<'a> SolidRef<'a> {
     /// tests the trims before counting crossings. It retries rays through
     /// edges or vertices with a finite sequence sized to the shell. A failed
     /// predicate, unresolved crossing or refused boundary buffer returns
-    /// an error. A later call can retry after a storage failure.
+    /// an error. A monotone sweep keeps the selected section root while
+    /// projecting the path into the profile frame. Refused control or
+    /// weight storage also stops the query. A later call can retry after
+    /// a storage failure.
     pub fn classify_point(self, point: &Point3) -> Result<SolidPointLocation, QueryError> {
         self.model.inner.classify_point(self.id, point)
     }

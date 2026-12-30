@@ -66673,18 +66673,29 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Selected boundary attachments](rustdoc-audit.part-6.md#selected-boundary-attachments-30-december-2026)
 
+## Selected sections and vertical products (30 December 2026)
+
+[Selected sections and vertical products](rustdoc-audit.part-6.md#selected-sections-and-vertical-products-30-december-2026)
+
 ## Next work
 
-At this checkpoint 482 Rust files match explicit versions and 3,127
+At this checkpoint 498 Rust files match explicit versions and 3,111
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Check the fallback for private scalar owners, boxed fractions and
 multiword limbs separately from the [folded cubic](rustdoc-audit.part-6.md#rational-shifts-and-square-factors-30-december-2026).
 Review Bareiss and coefficient adapters. Check staged bridge and
 multi-piece loop edits, validation reports and single-solid
-publication in Hyperbrep. Review the rest of `query.rs`,
-`geometry.rs` and `boolean_kernel.rs`. Check retained carrier
-lifetimes for large tensor nets and high fragment counts.
+publication in Hyperbrep. Review `geometry.rs` and `boolean_kernel.rs`.
+Check retained carrier lifetimes for large tensor nets and high
+fragment counts. In `topology/validation/tensor_graph.rs`, check
+reservations for tensor and plane IDs, cap records, base and cap
+hole paths, profile references, selected witness vertices, overlaps
+and intervals. Test refusal and retry. Move the four nonlinear
+tensor replay receivers in `tests/tensor_graph_solids.rs` to the
+shared `tests/support/model_replay.rs` harness. Require confirmation
+that each receiver ran and use standard input for the archive.
+Investigate the variable represented cylinder arithmetic counts.
 Review the solid builder, the remaining wire and contour proofs
 and the test support modules for body sets and analytic
 similarities. Check boxed results and retained capacity when many

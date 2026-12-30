@@ -1486,9 +1486,9 @@ fn capped_rings_chain_profile_certified_tensor_graphs() {
 }
 
 /// The slab z <= 1 cuts the ramp z = x² + y + 1 along the parabola
-/// y = -x², a polynomial graph rather than a conic: the tensor keeps the
-/// part below it and a planar cap covers the part above. Polynomial-graph
-/// trims integrate exactly, giving the rational volume 112/15.
+/// y = -x². The trimmed top follows the tensor for y ≤ -x² and the
+/// planar cap for y ≥ -x². Integrating the height above z = -1 on
+/// these two polynomial domains gives the rational volume 112/15.
 #[test]
 fn slab_cuts_along_polynomial_graph_trims_measure_exactly() {
     let body = BodySet::from_solid(ramp().solids().next().unwrap());
@@ -2692,6 +2692,63 @@ fn tensor_integral_dispatch() {
                 ],
                 counts,
                 "{policy:?}"
+            );
+        }
+    }
+}
+
+/// Compare the same union at a tensor point, under its planar cap and
+/// on the joining wall. Require the exact comparison count and material
+/// location for each candidate set after native replay.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn graph_height_dispatch() {
+    use hyperreal::dispatch_trace;
+    let body = BodySet::from_solid(bump().solids().next().unwrap());
+    let block = builder::cuboid(
+        Point3::new(q(-1, 2), q(-1, 2), q(-1, 2)),
+        Point3::new(q(1, 2), q(1, 2), 1.into()),
+    )
+    .unwrap();
+    let union = boolean::union(&body, &block).unwrap();
+    let text = union.model().to_json().unwrap();
+    let model = RawModel::from_json(&text, &ArchiveLimits::default())
+        .unwrap()
+        .validate()
+        .unwrap();
+    assert_eq!(model.to_json().unwrap(), text);
+    let solid = model.solids().next().unwrap();
+    for (probe, expected, count) in [
+        (
+            Point3::new(q(3, 5), 0.into(), q(9, 25)),
+            SolidPointLocation::Boundary,
+            201,
+        ),
+        (pi(0, 0, 0), SolidPointLocation::Inside, 2),
+        (
+            Point3::new(q(1, 2), 0.into(), q(4, 5)),
+            SolidPointLocation::Boundary,
+            168,
+        ),
+    ] {
+        for policy in [
+            hypercurve::PredicatePolicy::STRICT,
+            hypercurve::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            dispatch_trace::reset();
+            let location = hypercurve::evaluate_under(policy, || {
+                dispatch_trace::with_recording(|| solid.classify_point(&probe).unwrap())
+            })
+            .certified()
+            .unwrap();
+            assert_eq!(location, expected);
+            assert_eq!(
+                dispatch_trace::take_trace().path_count(
+                    "hyperlimit",
+                    "compare_reals",
+                    "exact-rational"
+                ),
+                count
             );
         }
     }

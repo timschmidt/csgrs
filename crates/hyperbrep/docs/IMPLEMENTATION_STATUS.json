@@ -7279,6 +7279,41 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.part-6.md#selected-boundary-attachments-30-december-2026",
       "limits": "Requires a unique attachable visit and a supported inverse, chart and trim comparison. Selected angular evaluation and arbitrary parameter components remain separate limitations. Staging checks cover topology tables and paths, excluding nested carrier allocations and final shared ownership."
+    },
+    {
+      "id": "selected-sections-and-vertical-products",
+      "source_base_revision": "595b577f6",
+      "properties": [
+        "P4",
+        "P5",
+        "P6",
+        "P8",
+        "P9",
+        "P10",
+        "P15",
+        "P17",
+        "P18",
+        "P19",
+        "P20",
+        "P26",
+        "P27",
+        "P30",
+        "P35",
+        "P36",
+        "P37"
+      ],
+      "change": "Recover the exact vertical disk product after a selected axial split. Check projected controls and weights for monotone sweep queries. Compare tensor and cap heights in constant auxiliary space.",
+      "source": "../src/topology/query.rs",
+      "regressions": [
+        "selected_cylinder_axial_boolean",
+        "vertical_disk_storage_retry",
+        "selected_sweep_projection_retry",
+        "selected_progress_roots_classify_sections",
+        "graph_height_dispatch",
+        "slab_cuts_through_tensor_tops_leave_capped_graph_solids"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.part-6.md#selected-sections-and-vertical-products-30-december-2026",
+      "limits": "The disk proof requires an intact vertical cylinder. The sweep needs fixed-frame monotone progress and a unique section. Tensor queries still require graph admission. Nested polynomial, incidence and scalar allocations remain separate."
     }
   ],
   "work_packages": [

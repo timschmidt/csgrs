@@ -12837,3 +12837,136 @@ Local evidence branch `rustdoc-attachment-20261230` at
 `5f427ec19288aa15ac1d73def3b7f6d0a02b7cc7` retains
 `docs/evidence/2026-12-30-attachment` (118 files, 312,753 bytes,
 digest `69d1c43d2494b62732f1197d47e9de5194a5ac83fe98cf907e868e0c5fccfe94`).
+
+## Selected sections and vertical products (30 December 2026)
+
+Hyperbrep's topology query layer owns the cross sections used for
+point location and the vertical product proof consumed by solid
+Booleans. Reviewed P4–P6, P8–P10, P15, P17–P20, P26–P27, P30 and
+P35–P37 on `595b577f68c17d8270b9f9481db7bbdcdf45afda`.
+
+### Cylinder proof after subdivision
+
+Split a radius-two, height-three cylinder's axial edge at the
+unique root of 32t⁵ − 2t − 1 in [0, 1]. Intersect with a box
+covering its positive x half. The parent failed with
+`FallbackFailed`, reporting `UnsupportedOperand` on the optimized
+path and `Geometry(UnsupportedParameterLocation)` on the graph
+path. A selected vertex required a prism proof despite the intact
+cylinder certificate. See `red.patch`.
+
+When the prism proof is absent at a selected vertex, consult the
+intact cylinder certificate. Require zero horizontal axis components
+and distinct world heights. Order the two values of origin.z + axis.z v
+and retain one exact circular turn as the disk boundary. Propagate
+failed decisions and allocation errors. This does not recover
+tilted products or extend the proof to cylinders with voids.
+
+- `selected_cylinder_axial_boolean` checks intersection and difference
+  before and after subdivision, after reload and after reflection
+  z ↦ 9 − z followed by reload. Reload each result and check one
+  solid of volume 6π, the cut plane and the retained and removed sides.
+- `vertical_disk_storage_retry` excludes a horizontal axis and refuses
+  each disk array in turn. Retry at origin (3, 4, 8) with a downward
+  axis and v in [1, 5]. Check [3, 7] and three footprint locations.
+
+### Sweep and graph queries
+
+The sweep x = 3t², z = 3(t + t³) reaches z = 3 at a selected
+parameter with 1 < x < 2. The first reservation test exercised
+earlier plane intersection buffers. Tracing those reservations
+and refusing the second point row exposed unchecked projection
+on the parent. See `trace.patch` and `refusal.patch`. Borrow the
+spatial net and check both projected controls and copied weights.
+`selected_sweep_projection_retry` checks five exhaustion paths,
+the inside and outside probes and 56 rational comparisons on retry.
+
+For a tensor graph keep the first cap order and track multiplicity
+and disagreement. Finish applicable comparisons in their original
+order, including the tensor unless strictly capped. Only a single
+cap disagreeing with the tensor over the footprint interior gives
+the intervening wall. Conflicting caps or a missing height remain
+unsupported. `graph_height_dispatch` pins 201, 2 and 168 rational
+comparisons on the tensor, plane and wall of a reloaded union.
+
+### Review scope
+
+Read or reconciled 20 whole files (11,919 lines). Followed sweep
+progress, borrowed references, checked storage, graph validation,
+publication, selected profiles, archive readers and benchmark
+controls. Corrected the stationary sweep explanation and paired
+the stopped path x = 2t(1 − t), z = t² with an admitted path
+z = (t + t²)/2 having the same lateral excursion. Check its
+section at z = 3/8. Removed the stale archive version in the
+fixture description and verified supporting line rejection and
+record limits. Corrected the description of the polynomial graph
+y = −x², a parabola, and checked the trimmed volume 112/15.
+
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/query.rs` `a53921d416e9ad496ecb651f6f3440584f2c853695d3a3473f937a2041e8a872`
+- Whole-file SHA-256 `crates/hyperbrep/tests/selected_topology.rs` `e7a9c16b0582d01067c64edcab1d28c05b25f873474c238d605269dfa0aaae8a`
+- Whole-file SHA-256 `crates/hyperbrep/tests/monotone_sweeps.rs` `aa315ce830e464dfd6765840d3cf4c58825d1738680f394d807b262888b1acfb`
+- Whole-file SHA-256 `crates/hyperbrep/src/ownership/references.rs` `15fee33462b67e8933b6928ef290cac664fe0402c559a6fbbd485e7b45ddd279`
+- Whole-file SHA-256 `crates/hyperbrep/src/geometry/sweep_progress.rs` `bda917d1363f469c7dc39663d37aa16e347acdb9ee832ffd5a4042357b9b150f`
+- Whole-file SHA-256 `crates/hyperbrep/src/reservation.rs` `a3063a81f9e73e962240d846b38526b2118722a836b0d115d1e29ae4ae359b1e`
+- Whole-file SHA-256 `crates/hyperbrep/src/reservation/buffer.rs` `d224410372edc713bf79a69682467a9d9694d5120333ffe04c568ce317f74fb0`
+- Whole-file SHA-256 `crates/hyperbrep/src/construction/tests/publication/sweep.rs` `904a1a6ae3234912fa8ea3337bbb42407867f9fba53a6d27b6ab54cf5e3d688a`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/validation/tensor_graph.rs` `8b08f73ecd00fed45baa1269f79da1696cb89209afaf6d83f7be6399797a4252`
+- Whole-file SHA-256 `crates/hyperbrep/benches/selected_topology.rs` `bf4affb39f5971cbfe60f483995d664708d9972b1d7910d10121630d4f510ff7`
+- Whole-file SHA-256 `crates/hyperbrep/benches/closed_edges.rs` `281157694eac87dce8d3159a275ebc1d75cb8a2299a2c9da9c67bf03af2fe572`
+- Whole-file SHA-256 `crates/hyperbrep/benches/seam_cuts.rs` `bc075a4e32629d199d7519a0469260544ea6d689f846885fb5ee2bdc39ac33f1`
+- Whole-file SHA-256 `crates/hyperbrep/tests/selected_procedural_profiles.rs` `d2021add14abd700edd1f20c84fc3255a929a0f86ac557a21d1d4b4d1130119d`
+- Whole-file SHA-256 `crates/hyperbrep/tests/stationary_straight_sweeps.rs` `9b998f637771ec53d6861430913e4ed7a2561ecb3ae4eaf4f782aab2512652ca`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/stationary_straight_sweeps.rs` `bfb2cc8e69d83a517071a4c3e65e8ff28bf179297d19bbfcb26fa8112e82cd58`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/selected_procedural_profiles.rs` `8158fc4a6146f694b58734b5193a5fda8c13da35c9e5b429deb4860f16221318`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/archive_graph.rs` `00caf175dc6b2730ee5d0cab4314c3a67f4ce8ba0bd4881a44854b0598e1ce6f`
+- Whole-file SHA-256 `crates/hyperbrep/tests/supporting_line_archive.rs` `530c1eac114e35057c6a7b320987d9e2b932896b74c51ab33190a38ad5e5aca3`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/supporting_line_archive.rs` `0f5ce0b1d79815540a828a27ba43f0c70ad28823582fff44eb34a8fd932ea80a`
+- Whole-file SHA-256 `crates/hyperbrep/tests/tensor_graph_solids.rs` `a2fcfd52b9f5fc15fb2b47be57c65e9160b89f65c2ed4d2b67d229465db315a2`
+
+### Checks and limits
+
+On x86-64 Linux, repeat each strict query twice under each of
+STRICT and APPROXIMATE_512. The 12 sweep classifications matched
+in location, dispatch and recorded work, saving 6,912 requested
+bytes across 12 calls eliminated. Four cap controls matched.
+The 12 graph queries also matched in native bytes and saved 96
+requested bytes in 12 calls. See the [tradeoff record](feature-tradeoffs.md#selected-sections-and-vertical-products-30-december-2026)
+for instrumented test sizes. No peak, timing or shipped size claim.
+
+Four selected cylinder failures became completions with identical
+output, 16,915 requests for 3,613,992 bytes in total and no
+refinements or promotions. Exclude failures from cost comparisons.
+On the represented cylinder control the native output and volume
+matched. Each run made 487 certified comparisons and either 1,581
+(first) or 1,249 (subsequent) rational comparisons. In two fresh
+processes even the parent recorded 86 and 71 retained differences
+for the same second query. Full dispatch and cost equivalence for
+this control remain unverified.
+
+The primary stable runs passed 335 default and 369 all-feature
+checks, including nine doctests each and 23 downstream IO tests
+in the latter. Nightly passed 337 checks. Additional runs covered
+stationary paths, supporting lines and polynomial trims. WASI
+Preview 1 under Node passed 25 checks plus seven stationary checks.
+Counts overlap. Ran three benchmark targets in the test profile.
+Formatting and Hyperbrep all-target all-feature Clippy passed.
+Full CI was waived.
+
+Public and private Rustdoc passed with warnings denied for default
+and all features. Checked links, fields, derived methods and twelve
+rendered pages. Nightly expansion matched 827 library and 159
+integration tests. Of 105,662 parsed declarations, 103,772 had
+literal docs, 1,887 used inner module docs and three included READMEs.
+All 1,303 block-local declarations and 115 integration review digests
+matched. Verified the capability increment and reapplied the eleven
+candidate files against the parent.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 20 serial issue IDs, 40 failing checks, four
+controls and the R7 split of three failures and five passes. No new
+CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-query-20261230` at
+`8429fd619b1a5f14ea6390eaf17878a5f6e5aae4` retains
+`docs/evidence/2026-12-30-query` (144 files, 648,465 bytes,
+digest `3eccecd2a8505e1038ccf04ba6d672a088d232998aad1f4ec3b728cd222ff5b3`).

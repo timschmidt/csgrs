@@ -237,7 +237,8 @@ impl ArenaModel {
     /// Resolve the base footprint and its holes, then compare height with
     /// the base, graph and applicable planar caps. At an interior cap edge
     /// a disagreement between that cap and the graph identifies the joining
-    /// wall. Unsupported combinations of top heights remain explicit errors.
+    /// wall. Retain one order and flags as caps accumulate. Disagreement
+    /// across multiple caps or a missing top remains an explicit error.
     pub(in crate::topology) fn classify_point_against_tensor_graph(
         graph: &CertifiedTensorGraphShell,
         point: &Point3,
@@ -288,9 +289,13 @@ impl ArenaModel {
         // region the cap is the top, outside every cap the tensor is. On a
         // cap boundary every adjacent top is a candidate, and only a
         // comparison that agrees with all of them is decided.
-        let mut orders = Vec::new();
+        // Keep the first order and any disagreement in constant space.
+        // Finish all applicable predicates even after a disagreement so
+        // a later undecided comparison or resource failure propagates.
+        let mut height = None;
+        let mut multiple_caps = false;
+        let mut disagreement = false;
         let mut strictly_capped = false;
-        let mut tensor_candidate = false;
         for cap in &graph.caps {
             let projected = graph.origin.clone()
                 + graph.u.clone() * &a
@@ -329,36 +334,37 @@ impl ArenaModel {
                 continue;
             }
             strictly_capped |= location == ContourPointLocation::Inside;
-            orders.push(decided_model_order(compare_reals(
-                &c,
-                &cap.height,
-                crate::STRICT_PREDICATES,
-            ))?);
-        }
-        if !strictly_capped {
-            match graph.top.tensor_graph_height_order(frame, &a, &b, &c)? {
-                Some(order) => {
-                    tensor_candidate = true;
-                    orders.push(order);
-                }
-                // The certified graph projects onto the whole base region.
-                None if orders.is_empty() => {
-                    return Err(GeometryError::UnsupportedIntersection.into());
-                }
-                None => {}
+            let order =
+                decided_model_order(compare_reals(&c, &cap.height, crate::STRICT_PREDICATES))?;
+            if let Some(first) = height {
+                multiple_caps = true;
+                disagreement |= order != first;
+            } else {
+                height = Some(order);
             }
         }
-        let height = orders[0];
-        if orders.iter().any(|order| *order != height) {
-            // Inside the profile, a point on exactly one cap's boundary has
-            // the tensor on the other side, joined to the cap by a wall
-            // parallel to `direction`: between the two tops it lies on that
-            // wall. Every other disagreement stays undecided.
-            if base == ContourPointLocation::Inside && orders.len() == 2 && tensor_candidate {
+        let tensor = if strictly_capped {
+            None
+        } else {
+            graph.top.tensor_graph_height_order(frame, &a, &b, &c)?
+        };
+        if disagreement {
+            return Err(GeometryError::UnsupportedIntersection.into());
+        }
+        if let (Some(cap), Some(top)) = (height, tensor)
+            && cap != top
+        {
+            // A single cap edge inside the footprint meets the tensor
+            // at a wall parallel to the height direction. A probe between
+            // their heights belongs to that wall.
+            if base == ContourPointLocation::Inside && !multiple_caps {
                 return Ok(SolidPointLocation::Boundary);
             }
             return Err(GeometryError::UnsupportedIntersection.into());
         }
+        let height = height
+            .or(tensor)
+            .ok_or(GeometryError::UnsupportedIntersection)?;
         Ok(match (height, base) {
             (std::cmp::Ordering::Greater, _) => SolidPointLocation::Outside,
             (std::cmp::Ordering::Equal, _) | (_, ContourPointLocation::Boundary) => {
@@ -1604,6 +1610,8 @@ impl ArenaModel {
     /// then union the projected top faces, retaining holes and partitions.
     /// A certified vertical cylinder can have intermediate vertices on
     /// its wall. Its complete disk product is independent of that tiling.
+    /// For selected vertices use the intact cylinder proof directly. The
+    /// cap heights follow the signed axis even after reflection.
     /// Return `None` for an ineligible operand and propagate proof failures.
     /// A refused vertex set, boundary buffer or loop table stops recovery.
     /// During projection only an unsupported segment prompts a retry from
@@ -1722,6 +1730,11 @@ impl ArenaModel {
                             .iter()
                             .any(|point| point.try_coordinates().is_none())
                         {
+                            if prism.is_none()
+                                && let Some(cylinder) = self.certified_cylinder_profile(solid_id)
+                            {
+                                return cylinder.vertical_product();
+                            }
                             // The complete admitted prism, its horizontal frame
                             // and vertical extrusion prove R x [z0,z1]. Selected
                             // cap subdivisions need no independent vertex scalars.
@@ -2056,6 +2069,41 @@ impl ArenaModel {
     }
 }
 
+impl CertifiedCylinderProfile {
+    /// Recover the closed disk and ordered world heights of an intact
+    /// vertical cylinder. Its unit axis can point either way. A tilted
+    /// cylinder has no such product. Keep the full circle as one exact
+    /// turn and propagate undecided axis tests and storage failures.
+    fn vertical_product(&self) -> Result<Option<CertifiedZPrismProfile>, GeometryError> {
+        use crate::reservation::geometry_vec;
+
+        for component in [&self.axis[0], &self.axis[1]] {
+            if !real_values_equal(component, &Real::zero()).map_err(build_error_geometry)? {
+                return Ok(None);
+            }
+        }
+        let height = |v: &Real| &self.origin.z + &self.axis[2] * v;
+        let lower = height(&self.v_min);
+        let upper = height(&self.v_max);
+        let (z_min, z_max) =
+            match decided_model_order(compare_reals(&lower, &upper, crate::STRICT_PREDICATES))? {
+                std::cmp::Ordering::Less => (lower, upper),
+                std::cmp::Ordering::Greater => (upper, lower),
+                std::cmp::Ordering::Equal => return Ok(None),
+            };
+        let center = CurvePoint2::new(self.origin.x.clone(), self.origin.y.clone());
+        let rim = CurvePoint2::new(&self.origin.x + &self.radius, self.origin.y.clone());
+        let arc = CircularArc2::try_from_center(rim.clone(), rim, center, false)?;
+        let disk = Contour2::try_new(geometry_vec([Segment2::Arc(arc)])?)?;
+        let region = CurveRegion2::try_from_native_material_contours(geometry_vec([disk])?)?;
+        Ok(Some(CertifiedZPrismProfile {
+            region,
+            z_min,
+            z_max,
+        }))
+    }
+}
+
 impl CertifiedCurveSweepShell {
     /// Rebuild only the data needed for a second strict classification.
     /// Native replay can expand shared expressions in subdivided paths,
@@ -2136,6 +2184,8 @@ type SweepSection = (
 /// slab. A represented contact keeps the scalar profile projection. A
 /// selected contact keeps its root: the profile point is the same root's image
 /// on the path's exact control projection into the fixed profile frame.
+/// Borrow the spatial controls. Refusal of the projected row or its
+/// weight copy aborts the query before evaluating a partial image.
 fn monotone_sweep_section(
     sweep: &CertifiedCurveSweepShell,
     point: &Point3,
@@ -2183,18 +2233,16 @@ fn monotone_sweep_section(
         match contact.point.try_coordinates() {
             Some(coordinates) => coordinates.clone(),
             None => {
-                let Curve3ExactData::RationalBezier {
-                    control_points,
-                    weights,
-                } = sweep.path.exact_data()
-                else {
+                let Some(net) = sweep.path.rational_bezier_geometry() else {
                     return Err(GeometryError::UnsupportedSelectedEvaluation.into());
                 };
-                let projected = control_points
-                    .iter()
-                    .map(|control| project_point_to_plane_frame(point, control, u, v))
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(build_error_geometry)?;
+                let projected = crate::reservation::collect_geometry(
+                    net.control_points.iter().map(|control| {
+                        project_point_to_plane_frame(point, control, u, v)
+                            .map_err(build_error_geometry)
+                    }),
+                )?;
+                let weights = crate::reservation::copy_slice(net.weights)?;
                 let image = Curve2::try_from(
                     RationalBezier2::try_new(projected, weights).map_err(GeometryError::from)?,
                 )
@@ -2271,4 +2319,104 @@ fn transform_storage_reduced_section() {
         section.path.end().unwrap(),
         Point3::new(0.into(), 0.into(), 4.into())
     );
+}
+
+/// The section z = 3 selects the root of t³ + t − 1. Its left wall
+/// x = 3t² lies strictly between 1 and 2. Refusing the profile image
+/// must stop classification without losing the next exact query.
+#[cfg(test)]
+#[test]
+fn selected_sweep_projection_retry() {
+    use crate::reservation::with_refused_layout;
+    let path = Curve3::rational_bezier(
+        [(0, 0), (0, 1), (1, 2), (3, 6)]
+            .map(|(x, z)| Point3::new(x.into(), 0.into(), z.into()))
+            .to_vec(),
+        vec![Real::one(); 4],
+    )
+    .unwrap();
+    let square = [(0, 0), (2, 0), (2, 2), (0, 2)].map(|(x, y)| Point2::new(x.into(), y.into()));
+    let (model, solid) =
+        crate::construction::sweep_curve(&square, Vector3::x(), Vector3::y(), path).unwrap();
+    let classify = |x: i32| model.classify_point(solid, &Point3::new(x.into(), 1.into(), 3.into()));
+    let retry = || classify(2);
+    let exhausted = QueryError::Geometry(GeometryError::Numeric(hyperreal::Problem::Exhausted));
+    // Plane intersection reserves one point row and two scalar rows
+    // before the selected section projects its own controls and weights.
+    for skip in 0..2 {
+        assert_eq!(
+            with_refused_layout::<CurvePoint2, _>(Some(4), skip, retry).unwrap_err(),
+            exhausted
+        );
+    }
+    for skip in 0..3 {
+        assert_eq!(
+            with_refused_layout::<Real, _>(Some(4), skip, retry).unwrap_err(),
+            exhausted
+        );
+    }
+    assert_eq!(retry().unwrap(), SolidPointLocation::Inside);
+    assert_eq!(classify(1).unwrap(), SolidPointLocation::Outside);
+    #[cfg(feature = "dispatch-trace")]
+    for policy in [
+        hypercurve::PredicatePolicy::STRICT,
+        hypercurve::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        use hyperreal::dispatch_trace;
+        hypercurve::evaluate_under(policy, || {
+            dispatch_trace::reset();
+            assert_eq!(
+                dispatch_trace::with_recording(retry).unwrap(),
+                SolidPointLocation::Inside
+            );
+            assert_eq!(
+                dispatch_trace::take_trace().path_count(
+                    "hyperlimit",
+                    "compare_reals",
+                    "exact-rational"
+                ),
+                56
+            );
+        })
+        .certified()
+        .unwrap();
+    }
+}
+
+/// A tilted cylinder has no vertical product. On a downward unit axis,
+/// z = 8 − v reverses the parameter interval. Refuse both disk arrays
+/// before checking the recovered footprint and its translated heights.
+#[cfg(test)]
+#[test]
+fn vertical_disk_storage_retry() {
+    use crate::reservation::with_refused_layout;
+    let mut cylinder = CertifiedCylinderProfile {
+        origin: Point3::new(3.into(), 4.into(), 8.into()),
+        radius: 2.into(),
+        axis: Vector3::x(),
+        v_min: 1.into(),
+        v_max: 5.into(),
+    };
+    assert!(cylinder.vertical_product().unwrap().is_none());
+    cylinder.axis = -Vector3::z();
+    let recover = || cylinder.vertical_product();
+    for attempt in [
+        with_refused_layout::<Segment2, _>(Some(1), 0, recover),
+        with_refused_layout::<Contour2, _>(Some(1), 0, recover),
+    ] {
+        assert!(matches!(
+            attempt,
+            Err(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+        ));
+    }
+    let disk = recover().unwrap().unwrap();
+    assert_eq!((disk.z_min, disk.z_max), (3.into(), 7.into()));
+    for (x, expected) in [
+        (3, RegionPointLocation::Inside),
+        (1, RegionPointLocation::Boundary),
+        (6, RegionPointLocation::Outside),
+    ] {
+        let point = CurvePoint2::from_values(x, 4).into();
+        assert_eq!(disk.region.classify_point(&point).unwrap(), expected);
+    }
 }

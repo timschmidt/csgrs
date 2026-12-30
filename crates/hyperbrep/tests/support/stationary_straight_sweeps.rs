@@ -252,8 +252,32 @@ pub fn stationary_straight_images_continue_through_cuts_replay_and_reunion() {
     );
 }
 
-/// Reject paths that reverse progress or leave the line through their ends.
+/// Reject backtracking, zero net progress and a lateral path with
+/// zero initial height speed. The same lateral excursion with strictly
+/// positive height speed sweeps a translated square at every level.
 pub fn stationary_straight_images_reject_backtracking_and_lateral_stops() {
+    // x = 2t(1−t) in both cases. At t = 1/2, z = (t + t²)/2
+    // places the left wall at (1/2, y, 3/8). The rejected path below
+    // instead has z = t² and zero height speed at the start.
+    let path = Curve3::rational_bezier(
+        vec![
+            Point3::origin(),
+            Point3::new(1.into(), 0.into(), q(1, 4)),
+            Point3::new(0.into(), 0.into(), 1.into()),
+        ],
+        vec![Real::one(); 3],
+    )
+    .unwrap();
+    let sweep = builder::sweep_curve(&square(), Vector3::x(), Vector3::y(), path).unwrap();
+    let solid = sweep.bodies().next().unwrap();
+    for (x, expected) in [
+        (q(1, 4), SolidPointLocation::Outside),
+        (q(1, 2), SolidPointLocation::Boundary),
+        (q(3, 4), SolidPointLocation::Inside),
+    ] {
+        let probe = Point3::new(x, q(1, 2), q(3, 8));
+        assert_eq!(solid.classify_point(&probe).unwrap(), expected);
+    }
     for path in [
         vertical(vec![0.into(), 1.into(), q(1, 2)]),
         vertical(vec![0.into(), q(6, 25), -q(1, 50), q(11, 50)]),
