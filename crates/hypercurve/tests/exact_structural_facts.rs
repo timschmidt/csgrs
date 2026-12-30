@@ -185,17 +185,19 @@ fn native_segment_facts_evidence_kind_specific_shape() {
     let line_facts = line.structural_facts();
     assert_eq!(line_facts.kind, SegmentKind::Line);
     assert!(line_facts.axis_aligned_line);
+    assert!(!line_facts.radius_squared_exact_rational);
 
     let arc = Segment2::from_bulge(p(-1, 0), p(1, 0), r(1)).unwrap();
     let arc_facts = arc.structural_facts();
     assert_eq!(arc_facts.kind, SegmentKind::Arc);
-    assert!(arc_facts.exact_rational_arc_radius);
+    assert!(arc_facts.radius_squared_exact_rational);
 }
 
 /// Opposite signed π bulges select opposite traversals while preserving symbolic data.
 #[test]
 fn symbolic_bulge_sign_selects_arc_orientation_exactly() {
     let positive = Segment2::from_bulge(p(-1, 0), p(1, 0), Real::pi()).unwrap();
+    assert!(!positive.structural_facts().radius_squared_exact_rational);
     let Segment2::Arc(positive) = positive else {
         panic!("nonzero symbolic bulge should produce an arc");
     };
@@ -478,7 +480,7 @@ fn arc_snapshot_counts_squared_radius_and_optional_bulge() {
     assert!(
         Segment2::Arc(arc)
             .structural_facts()
-            .exact_rational_arc_radius
+            .radius_squared_exact_rational
     );
     let semicircle = Segment2::from_bulge(p(0, 0), p(2, 0), r(1)).unwrap();
     assert_eq!(semicircle.structural_facts().scalar_exact.len, 8);

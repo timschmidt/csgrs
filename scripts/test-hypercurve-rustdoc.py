@@ -161,6 +161,7 @@ def check_reviewed_sources(report):
     sources = set()
     items = report["index"].values()
     for suffix in (
+        "facts.rs", "region.rs",
         "bezier_offset/cusp_semicircle/differentials.rs",
         "bezier_offset/cusp_semicircle/incident_point.rs",
         "bezier_offset/algebraic_chord/selected_points.rs",
@@ -262,6 +263,7 @@ def check_registered_tests(expanded):
         "polynomial_point/selected_root.rs",
         "polynomial_point/storage_tests.rs",
         "selected_field.rs",
+        "facts.rs",
         "lib.rs", "bezier_fit/tests.rs", "bezier_region.rs", "bezier_region/tests.rs",
         "bezier_split.rs",
         "bezier_offset/conversion_tests.rs",

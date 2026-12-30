@@ -5,6 +5,14 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Use the squared radius in Hypercurve segment facts (2026-12-30)
+
+Replace `Segment2Facts::exact_rational_arc_radius` with
+`Segment2Facts::radius_squared_exact_rational`. This matches
+`CircularArc2Facts`. A stored square of 2 qualifies even though the
+radius is √2. A line has no radius and always reports `false`.
+For an arc, a clear flag leaves rationality undecided.
+
 ## Share display coordinates across Hypercurve plot layers (2026-12-30)
 
 Inside the demo, collect wires, shapes and intersection markers

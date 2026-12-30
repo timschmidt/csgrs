@@ -16,13 +16,13 @@ pub enum RegionPointLocation {
     Inside,
 }
 
-/// An owned planar region with explicit material and hole contour bins.
+/// Native line and arc contours grouped by the roles assigned during
+/// construction or lowering from [`crate::CurveRegion2`].
 ///
-/// The bins are signed by role, not by trusting contour orientation. A point's
-/// depth is the number of containing material contours minus the number of
-/// containing hole contours. Positive depth is inside; zero or negative depth
-/// is outside. This intentionally supports nested islands by putting the inner
-/// island contour back in the material bin.
+/// Each contour uses its own fill rule. Away from boundaries the depth
+/// counts containing material contours minus containing holes. Positive
+/// depth is inside. An island inside a hole contributes another material
+/// contour. The caller establishes these roles before a query.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct LineArcRegion2 {
     /// Each containing material contour contributes one to the query depth.
@@ -54,12 +54,12 @@ impl LineArcRegion2 {
         (self.material_contours, self.hole_contours)
     }
 
-    /// Returns material contours.
+    /// Borrow the positive contributions in their supplied order.
     pub fn material_contours(&self) -> &[Contour2] {
         &self.material_contours
     }
 
-    /// Returns hole contours.
+    /// Borrow the negative contributions in their supplied order.
     pub fn hole_contours(&self) -> &[Contour2] {
         &self.hole_contours
     }
@@ -70,8 +70,9 @@ impl LineArcRegion2 {
         self.material_contours.iter().chain(&self.hole_contours)
     }
 
-    /// Return Boundary for a boundary hit, Inside for positive depth, or Outside otherwise.
-    /// Propagate an earlier undecided contour predicate.
+    /// Scan material before holes. A boundary hit decides the result even
+    /// at positive depth. An earlier undecided predicate stops the scan.
+    /// Without a hit, only positive final depth counts as inside.
     pub fn classify_point(
         &self,
         point: &Point2,

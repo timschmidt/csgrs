@@ -66495,14 +66495,23 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Stationary graph contacts](rustdoc-audit.part-6.md#stationary-graph-contacts-30-december-2026)
 
+## Selected point replay (30 December 2026)
+
+[Selected point replay](rustdoc-audit.part-6.md#selected-point-replay-30-december-2026)
+
+[Squared radius and region facts](rustdoc-audit.part-6.md#squared-radius-and-region-facts-30-december-2026)
+
 ## Next work
 
-Revisit the remaining 16 changed files in the [first digest comparison](rustdoc-audit.part-6.md#historical-whole-file-versions),
-starting with selected fibers, selected roots and their storage tests.
-Trace other rational section consumers for stationary images, vertical
-events and retracing. Continue checking earlier batches against their
-source revisions. The [scope report](#reproducible-file-scope) separates
-explicit versions from other references.
+Revisit the remaining five changed files from the [first digest comparison](rustdoc-audit.part-6.md#historical-whole-file-versions).
+Start with Hypercurve's rational forms and grid tests, then Hypersolve's
+trivariate arithmetic and surface polynomial maps.
+Follow the ownership of the incident radial pair, angular parameter,
+chord endpoint translations and tangent images through refusal and retry.
+Trace stationary images, vertical events and retracing through other
+rational section consumers. Continue checking earlier batches against
+their source revisions. The [scope report](#reproducible-file-scope)
+separates explicit versions from other references.
 
 Apply the [pre-release caller migration](#exact-control-net-inputs-29-december-2026)
 throughout the stack. Check remaining modeling operations

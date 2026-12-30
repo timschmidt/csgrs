@@ -8195,3 +8195,170 @@ restores separate summary and definition text.
 Local evidence branch `rustdoc-chord-sections-20261230` at
 `2da51d67e3b50c75cb0f7af0abc2fcf07369b7b5` retains `docs/evidence/2026-12-30-chord-sections`
 (99 files, 250,546 bytes, digest `c96058720fde638cac385f2c3c04f54fa43af1095890842532f03a06df28e7ce`).
+
+## Selected point replay (30 December 2026)
+
+On `7a23caf75`, all 17 existing polynomial point tests passed. A new
+refusal test missed the final coordinate allocation in rational replay.
+Another missed the owner of a deferred point. Checking the latter alone
+still left each projection report unchecked, and a separate refusal
+caught that gap. Hypercurve owns these allocations and the decision to
+publish a point, cache it or retain an exact expression (P6, P14–P20,
+P35–P37).
+
+### Selector and source identity
+
+A polynomial point keeps the fiber or the two field elements with their
+joint recipe. Mapped views share the preceding rational maps. The live
+storage key identifies a reusable view during export. Equality of values
+still requires exact predicates. For a known ordinate the rank check
+removes its repeated factor only in the temporary counting polynomial.
+The source equation and guards survive, including the inputs to a
+coefficient whose value vanishes.
+
+For `y(y−1)` at `x = 2`, both a native parameter and a retained query
+reject `(−1,1)` because the upper bound is a root. Both reject `(−1,2)`
+because it contains two distinct roots. On `(−1,1/2)` a declared count
+of two fails the native precondition. The query recomputes the count.
+The checked singleton gives `(2,0)` and exports count one in both paths.
+The new test consumes that export again. An exact selector requires
+equal bounds at a root of a nonzero specialization. Coefficient queries
+join their fields before selection and also recompute the count. Updated
+the public and private descriptions of these existing rules.
+
+### Replay and refusal
+
+* For `(2t²,4t²)/1`, scalar `t = 1/2` gives `(1/2,1)`. The positive
+  root of `2t² − 1` keeps one expression for `(1,2)`. The scalar path
+  checks coordinate storage. Completed projections, joint formulas
+  and deferred sources share one fallible point constructor. Production
+  callers propagate failure directly and fixtures unwrap expected success.
+  Neither a refused projection nor a cancelled resolution fills the
+  corresponding point cache.
+* Under both policies the comparison and product counts for these
+  replays are `(0,7)` and `(2,0)`. Deferred construction uses `(2,0)`.
+  Resolving a fresh point uses `(18,10)`. After refusal and cancellation
+  the point cell remains empty but lower-level work is reusable. The
+  successful retry uses `(18,4)`. A subsequent lookup shares its result.
+* An axis transform of `N/D` keeps `D` and replaces the numerator by
+  `scale N + offset D`. Check both rows and the affine record. A solver
+  storage or budget refusal used to look like a missing projection.
+  Propagate it even if a candidate remains. An ordinary projection
+  decline still permits the joint expression over the source parameter.
+  The tests distinguish these outcomes, preserve the source at `(1,2)`
+  after obtaining `(5,−5)` and retain the original pole guard through
+  successive affine maps.
+* For the semicircle at scalar chart argument zero, four early refusals
+  could pass while missing the unchecked argument. Before the fix the
+  third checked allocation belonged to the image and had no family.
+  The chart now checks `(value,0)` as circular arc evaluation. The
+  regression covers both chart points, the argument, its image and
+  two derivative images. Retrying yields `(6,8)/5` and `(28,4)/5`.
+  Cancelling the center algebraically preserves inherited qualification.
+  Scalar internals, incident radial storage and other constructions
+  remain separate resource questions.
+
+### Review scope
+
+Read all 6,618 lines of the following 16 files. Nine replace changed
+versions, four confirm earlier identical versions and three add first
+explicit digests. This includes the storage and retry fixtures, endpoint
+images, selected chord normalization, cusp contact order, oblique tangent
+signs and ray replay. Reviewed the affected constructors and consumers in
+the larger image, offset and conversion modules and traced the relevant
+Hypersolve selection and refinement paths. Those partial reads carry no
+whole-file claim.
+
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_point.rs` `67f2f9fedf8709474d2c6470facd7b2f206ecdc04d1eb01590f33ce12e2d2ba9`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_point/selected_fiber.rs` `792aefd1ea9972b14e3d30306ed43e5a3b826d7e860dc4578e9d2efd811ce5cd`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_point/selected_root.rs` `c84e57798ec75c213dcc3da70c8090018faf91d3bb6fa39ed55ab87a9cedcbcb`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_point/storage_tests.rs` `d9290be191a1abeb4303478788dbd62ad510bb4625a18458b2242842df13aa6a`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_point/known_fiber.rs` `f30a257c24e5f88c6eaab0435ad9834f50e46e98a7f9be9106e0825d4d1cfae4`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_point/joint.rs` `c528c376567133496d2e187479600964ee63570f4f5cc95e38f77e56efdbe228`
+- Whole-file SHA-256 `crates/hypercurve/src/selected_field.rs` `5b7c13801ea43d65805113d8642127f31637490dac185d37848fac8b47954dbc`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_point/definition.rs` `26fa2df095f4db0e5581b124d0fbf917a165e07af6e0ed8bb092ae0f091b2366`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_algebraic_image/quotient_tests.rs` `d17c19109b4dcc6b4824676d73b53a2509a1f74c7f137d4d8f5b716373c9a372`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/chord_tangents.rs` `a6decbe2d2df914b84f74acfe3c00203f310dff8cdea3279ab1b00af5b14e619`
+- Whole-file SHA-256 `crates/hypercurve/src/endpoint_image_tests.rs` `d8b1164da45ce7f461f19506ec44440df9ce11b033d5a4a7bc4d484dd343992c`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/algebraic_chord/selected_points.rs` `42b07372750016ef7d6769bf9dab0fdd51ee124105986702976bb83c3b786d62`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/arc_ray_replay.rs` `aa72b3f29b5dc90dcbe73e12233d9e6f5bc346de382c0ba4c1164b7ba99a5d2f`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/cusp_contact.rs` `b1bbd16b90b5b108b42f2b73ba5ddc778fa777fbbbf6801376494a74a148169f`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/cusp_semicircle/differentials.rs` `34e42e30188e5a47d6ce5ef6edc1ea307ffdaa03bbaefd499cd3b2bc3cc940db`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/cusp_semicircle/incident_point.rs` `1a2f3f47bed1dcf1b928bc755f7516e22ae3b69f6f3fc3082a7e885780d727f8`
+
+### Checks and limits
+
+* The final focused run passed 100 tests. Four derivative storage tests
+  and seven circle integration tests also passed. These counts overlap.
+  The default feature run also passed the eight replay, projection and
+  selector cases. Both caller runs passed 124 tests with two release
+  diagnostics ignored. The first used the point fix and the optimized
+  run also included projection changes.
+  All 199 tests across 15 integration targets passed at development
+  optimization level 1 with the circle fix. These included fresh-process
+  native SVG replay, shared sources, reversals and subsequent operations.
+  Both earlier unoptimized integration runs passed the same 199 tests.
+* The K06 release comparison is tracked separately from this
+  caller check. The [prior comparison](rustdoc-audit.md#hypercurve-k06-contact-benchmark-16-december-2026)
+  left four ellipse cases incomplete. No K06 closure claim.
+* Nightly public and private documentation passed with warnings denied.
+  Default and all-feature link checks covered 494/3,818 and 603/4,172
+  pages. Checked 3,317 and 3,451 fields, 638/2,264 and 671/2,314 derived
+  method appearances, both public export summaries and all six rendered
+  point definition pages. The all-feature test build passed. The expanded
+  library had 3,792/3,792 documented tests, with 8/8 coefficient root,
+  14/14 query fiber and 16/16 SVG point replay tests in separate targets.
+* Formatting and targeted Clippy with warnings denied passed. The source
+  scan counted 1,284/1,284 locals and 103,310/105,152 literal declarations.
+  The remainder resolved to 1,839 inner module comments and three README
+  inclusions. All 115 registered hashes matched. The [paired probes](feature-tradeoffs.md#selected-point-replay-30-december-2026)
+  measured eight fewer retained bytes per selected point and 24,584
+  additional bytes in the linked development probe.
+* The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md) matched
+  its archived reproducer, 40 failed checks and four controls. No new
+  upstream finding or rerun. Full workflow checks were waived. Repository
+  semantic coverage remains open.
+
+## Squared radius and region facts (30 December 2026)
+
+Hypercurve owns the interpretation of the primitive facts exposed to
+schedulers (P3, P12–P14). The old segment field named the radius even
+though its value came from the stored squared radius. Updating callers
+first produced four missing-field errors. The [new field](../MIGRATIONS.md#use-the-squared-radius-in-hypercurve-segment-facts-2026-12-30)
+is `radius_squared_exact_rational` on both the segment and the arc.
+The line case still supplies false and the arc copies the same cached
+bit as before. No alias, new predicate, square root or format change.
+Debug output for a segment snapshot uses the new field name.
+
+* A circle about the origin through `(1,1)` has squared radius 2.
+  Both snapshots set the flag. A line and the arc with bulge π clear
+  it. A clear bit cannot establish irrationality. A segment scan counts
+  repeated endpoints twice, includes a stored bulge with its traversal
+  sign and excludes line supports. Bernstein edge and determinant masks
+  describe controls, so a constant ordinate can coexist with retracing.
+* The native region query scans material before holes. It can exclude
+  a contour with a proved box miss. Otherwise the contour's fill rule
+  determines membership and its role supplies the sign. A boundary hit
+  stops the scan. A previous unresolved predicate also stops it. The
+  region summary requires native lowering and preserves work refusal
+  even when a bound would exclude the point.
+* Read the following 1,517 lines in full. Checked the callers in
+  `segment.rs`, `prepared.rs` and `bezier_region.rs` at the relevant
+  entry points. This closes two more changed versions and adds one
+  first explicit digest.
+
+- Whole-file SHA-256 `crates/hypercurve/src/facts.rs` `c673b5c767a900208a78d5959f2e97d226077d3b5b2930d579a85c4522b489da`
+- Whole-file SHA-256 `crates/hypercurve/src/region.rs` `595185831bfd219d45fb3126292e5f889fb513b6d73c0b013bc32d312ff1a1fd`
+- Whole-file SHA-256 `crates/hypercurve/tests/exact_structural_facts.rs` `7fc73c50b5c8831c858d6df4f8f544bbbc97ae6fd9ca7b53fca48094848b4ef4`
+
+The 21 structural facts tests passed with default features and with
+`dispatch-trace,svg`. Eight focused library tests passed, including
+hole and island roles, depth and retained storage. The expanded test
+target had 21/21 documented tests and two documented fields. Repeated
+the Rustdoc, source, integration digest, formatting and Clippy checks
+above. The rendered field checks covered 12 public and private pages
+across both feature configurations. No Rust caller uses the old field.
+
+Local evidence branch `rustdoc-fiber-identity-20261230` at
+`98f1b39564fdf153d53f80753fc1f7e771ef26a5` retains `docs/evidence/2026-12-30-fiber-identity`
+(178 files, 582,801 bytes, digest `dacf0b285a29e577ebe9419c1fef4b6d5be6596a79a20b4a7808c4f5e5a12bcb`).

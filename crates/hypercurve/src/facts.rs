@@ -98,7 +98,8 @@ pub struct CircularArc2Facts {
     pub symbolic_dependencies: SymbolicDependencyMask,
     /// Whether the stored representation includes a bulge scalar, regardless of its sign evidence.
     pub has_source_bulge: bool,
-    /// Whether the stored radius-squared scalar is exact rational.
+    /// Whether the stored squared radius is represented as an exact
+    /// rational. A radius of √2 qualifies when its square is stored as 2.
     pub radius_squared_exact_rational: bool,
 }
 
@@ -248,9 +249,11 @@ pub struct Segment2Facts {
     pub symbolic_dependencies: SymbolicDependencyMask,
     /// Whether the line endpoints have one proved zero and one proved nonzero displacement component.
     pub axis_aligned_line: bool,
-    /// Whether an arc stores a rational **squared** radius. For example,
-    /// radius √2 qualifies. A line always reports `false`.
-    pub exact_rational_arc_radius: bool,
+    /// For an arc, copy [the squared-radius flag](CircularArc2Facts::radius_squared_exact_rational).
+    /// A radius of √2 qualifies when its square is stored as 2.
+    /// Lines always report `false`. On an arc, `false` gives no proof
+    /// of irrationality.
+    pub radius_squared_exact_rational: bool,
 }
 
 /// Counts of native segment families in a query object.
@@ -460,7 +463,9 @@ pub fn rational_quadratic_bezier_facts(
     }
 }
 
-/// Collect structural facts for a native segment.
+/// Scan line endpoints directly or reuse the arc’s cached scalar facts.
+/// A line contributes only endpoint coordinates. An arc also contributes
+/// its center, squared radius and any stored bulge.
 pub fn segment_facts(segment: &Segment2) -> Segment2Facts {
     match segment {
         Segment2::Line(line) => {
@@ -470,7 +475,7 @@ pub fn segment_facts(segment: &Segment2) -> Segment2Facts {
                 scalar_exact: facts.coordinate_exact,
                 symbolic_dependencies: facts.symbolic_dependencies,
                 axis_aligned_line: facts.is_axis_aligned(),
-                exact_rational_arc_radius: false,
+                radius_squared_exact_rational: false,
             }
         }
         Segment2::Arc(arc) => {
@@ -480,7 +485,7 @@ pub fn segment_facts(segment: &Segment2) -> Segment2Facts {
                 scalar_exact: facts.scalar_exact,
                 symbolic_dependencies: facts.symbolic_dependencies,
                 axis_aligned_line: false,
-                exact_rational_arc_radius: facts.radius_squared_exact_rational,
+                radius_squared_exact_rational: facts.radius_squared_exact_rational,
             }
         }
     }
