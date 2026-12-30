@@ -3627,19 +3627,19 @@ impl RationalBezier2 {
     /// Map homogeneous controls and endpoints with the six affine entries.
     /// Preserve weights and any noncollapsed line image. Start a fresh
     /// unit chart without transferring circular or implicit conic evidence.
-    /// Propagate failed line transport and storage refusal for either
+    /// Propagate failed line transport and storage refusal for an endpoint, support,
     /// control row, the lineage or the completed span.
     /// Use [`Self::transform_similarity`] to transport certified circle contacts.
     pub(crate) fn transformed_affine(&self, entries: [&Real; 6]) -> CurveResult<Self> {
         crate::policy::curve_result_with_work(|| {
             let [a, b, d, e, xoff, yoff] = entries;
             let point = |point: &Point2| {
-                Point2::new(
+                Point2::try_new(
                     a * point.x() + b * point.y() + xoff,
                     d * point.x() + e * point.y() + yoff,
                 )
             };
-            let endpoints = [point(self.start()), point(self.end())];
+            let endpoints = [point(self.start())?, point(self.end())?];
             let exact_line_image = if let Some(line) = &self.data.exact_line_image {
                 match line.map_points_between(endpoints[0].clone(), endpoints[1].clone(), point) {
                     Ok(mapped) => Some(mapped),
@@ -3666,9 +3666,9 @@ impl RationalBezier2 {
                 exact_line_image,
             );
             if let Some(points) = self.data.affine_control_points.get() {
-                let mut mapped =
-                    crate::storage::require_slots(crate::storage::workspace(points.len()))?;
-                mapped.extend(points.iter().map(point));
+                let mapped = crate::storage::require_slots(crate::storage::collect_exact(
+                    points.iter().map(point),
+                )?)?;
                 let _ = data.affine_control_points.set(mapped);
             }
             data.share()

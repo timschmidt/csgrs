@@ -622,3 +622,112 @@ fn native_similarity_owner_retry() {
         assert_eq!(source.start().coordinates(), Some(&p(0, 1)));
     }
 }
+
+/// Edits share the verified root. Refuse each new step, including the
+/// second child of a split, and recover the same chart on retry.
+#[test]
+fn parallel_fidelity_edit_storage_retry() {
+    use crate::storage::{interrupt_growth, interrupt_owner};
+    use crate::{BezierParallelVerificationOptions, CurveParallelFidelityTransform2};
+    let source = Curve2::try_from(LineSeg2::try_new(p(0, 0), p(4, 0)).unwrap()).unwrap();
+    let path = CurvePath2::try_new(vec![source.clone()]).unwrap();
+    let options = BezierParallelVerificationOptions::try_new(ratio(1, 20), 8).unwrap();
+    let shift = |x: i32| {
+        Similarity2::try_from_real_affine(
+            1.into(),
+            0.into(),
+            0.into(),
+            1.into(),
+            Real::from(x),
+            0.into(),
+        )
+        .unwrap()
+    };
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let offset = decided_ok(path.approximate_parallel_blend2d_certified_with_policy(
+            Real::one(),
+            &options,
+            &policy,
+        ));
+        let curve = &offset.path().curves()[0];
+        let reverse = || curve.reversed_with_policy(&policy);
+        assert_eq!(
+            interrupt_owner::<ParallelFidelityStep2, _>(0, None, reverse).unwrap_err(),
+            refused(curve, CurveOperation2::Reversal)
+        );
+        let reversed = certified(reverse().unwrap());
+        assert_eq!(reversed.start().coordinates(), Some(&p(4, 1)));
+        let restored = certified(reversed.reversed_with_policy(&policy).unwrap());
+        assert!(
+            restored
+                .data
+                .lineage
+                .as_ref()
+                .unwrap()
+                .fidelity_replay
+                .is_none()
+        );
+        assert_eq!(
+            restored.parallel_fidelity().unwrap().source_curve(),
+            &source
+        );
+
+        let split = || curve.split_at_with_policy(ratio(1, 2).into(), &policy);
+        for skip in 0..2 {
+            assert_eq!(
+                interrupt_owner::<ParallelFidelityStep2, _>(skip, None, split).unwrap_err(),
+                refused(curve, CurveOperation2::Subdivision)
+            );
+        }
+        let (left, right) = certified(split().unwrap());
+        assert_eq!(left.end().coordinates(), Some(&p(2, 1)));
+        assert_eq!(left.end(), right.start());
+        for half in [&left, &right] {
+            let proof = half.parallel_fidelity().unwrap();
+            assert_eq!(proof.source_curve(), &source);
+            assert!(proof.image_transforms().unwrap().is_empty());
+        }
+        let decompose = || curve.native_bezier_fragments_with_policy(&policy);
+        assert_eq!(
+            interrupt_owner::<ParallelFidelityStep2, _>(0, None, decompose).unwrap_err(),
+            refused(curve, CurveOperation2::NativeTopology)
+        );
+        let spans = certified(decompose().unwrap());
+        let span = spans[0].clone().into_curve().unwrap();
+        assert_eq!(span.parallel_fidelity().unwrap().source_curve(), &source);
+        assert_eq!(span.end().coordinates(), Some(&p(4, 1)));
+
+        let translate = || left.transform_similarity_with_policy(&shift(3), &policy);
+        assert_eq!(
+            interrupt_owner::<ParallelFidelityStep2, _>(0, None, translate).unwrap_err(),
+            refused(&left, CurveOperation2::Transformation)
+        );
+        let first = certified(translate().unwrap());
+        let back = certified(first.reversed_with_policy(&policy).unwrap());
+        let image = certified(
+            back.transform_similarity_with_policy(&shift(5), &policy)
+                .unwrap(),
+        );
+        let proof = image.parallel_fidelity().unwrap();
+        assert_eq!(
+            interrupt_growth::<CurveParallelFidelityTransform2<'_>, _>(0, None, || proof
+                .image_transforms())
+            .unwrap_err(),
+            refused(&image, CurveOperation2::Evaluation)
+        );
+        let maps = proof.image_transforms().unwrap();
+        let [
+            CurveParallelFidelityTransform2::Similarity(a),
+            CurveParallelFidelityTransform2::Similarity(b),
+        ] = maps.as_slice()
+        else {
+            panic!("reversal separates the translations")
+        };
+        assert_eq!(a.affine_components().4, &Real::from(3));
+        assert_eq!(b.affine_components().4, &Real::from(5));
+        assert_eq!(image.start().coordinates(), Some(&p(10, 1)));
+        assert_eq!(image.end().coordinates(), Some(&p(8, 1)));
+        assert_eq!(proof.source_curve(), &source);
+        assert_eq!(proof.error_bound(), Real::zero());
+    }
+}

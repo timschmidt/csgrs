@@ -20,7 +20,7 @@ pub enum CurveParallelFidelityMetric2 {
 }
 
 /// Construction inputs and qualification shared by all output spans of a path.
-pub(crate) struct ParallelFidelityConstructionData2 {
+pub(crate) struct ParallelFidelityConstruction2 {
     /// Operand path in its original coordinate frame, including any earlier receipts.
     pub(crate) path: CurvePath2,
     /// Signed left-normal distance applied to the operand.
@@ -31,61 +31,21 @@ pub(crate) struct ParallelFidelityConstructionData2 {
     pub(crate) qualified: OnceLock<bool>,
 }
 
-/// Borrow the concrete definition through one shared allocation. The trait
-/// bounds check thread and unwind safety without requiring every public
-/// consumer to expand the recursive path and provenance types.
-trait SharedFidelityConstruction2:
-    Send + Sync + std::panic::UnwindSafe + std::panic::RefUnwindSafe
-{
-    /// Borrow the construction that owns the source path and its qualification.
-    fn definition(&self) -> &ParallelFidelityConstructionData2;
-}
-
-impl SharedFidelityConstruction2 for ParallelFidelityConstructionData2 {
-    /// Expose this allocation directly.
-    fn definition(&self) -> &ParallelFidelityConstructionData2 {
-        self
-    }
-}
-
-/// Shared handle to the parallel construction used by its span receipts.
-#[derive(Clone)]
-pub(crate) struct ParallelFidelityConstruction2(
-    /// One type-erased allocation retaining the concrete path and construction inputs.
-    Arc<dyn SharedFidelityConstruction2>,
-);
-
-impl ParallelFidelityConstruction2 {
-    /// Place a construction in a shared allocation before attaching its output spans.
-    pub(crate) fn new(definition: ParallelFidelityConstructionData2) -> Self {
-        Self(Arc::new(definition))
-    }
-
-    #[cfg(feature = "svg")]
-    /// Identify sharing during one native graph traversal while the handle is live.
-    pub(crate) fn allocation_key(&self) -> *const () {
-        Arc::as_ptr(&self.0).cast()
-    }
-}
-
-impl std::ops::Deref for ParallelFidelityConstruction2 {
-    /// Concrete path, distance, depth request and qualification of the construction.
-    type Target = ParallelFidelityConstructionData2;
-
-    /// Borrow the definition behind this handle.
-    fn deref(&self) -> &Self::Target {
-        self.0.definition()
-    }
-}
-
 /// Select the immediate operand curve within a shared path construction.
 #[derive(Debug)]
 pub(crate) struct ParallelFidelitySource2 {
     /// Path and construction inputs common to its generated pieces.
-    pub(crate) construction: ParallelFidelityConstruction2,
+    pub(crate) construction: Shared<ParallelFidelityConstruction2>,
     /// Zero-based index in that path, checked when a native graph is read.
     pub(crate) index: usize,
 }
+
+// A native span can reach the whole operand path through this selection.
+// Check both fields here so downstream unwind checks stop at the selection.
+carrier_traits!(ParallelFidelitySource2 {
+    construction,
+    index,
+});
 
 /// Exact edit of a span after verification, retained for transport and native replay.
 #[derive(Clone, Debug)]
@@ -142,7 +102,7 @@ pub enum CurveParallelFidelityTransform2<'a> {
 /// One retained edit, linked backwards from the current curve.
 pub(crate) struct ParallelFidelityStep2 {
     /// Preceding edit, absent at the original verified span.
-    pub(crate) parent: Option<Arc<ParallelFidelityStep2>>,
+    pub(crate) parent: Option<Shared<ParallelFidelityStep2>>,
     /// Action applied after the parent.
     pub(crate) edit: ParallelFidelityEdit2,
 }
@@ -150,7 +110,7 @@ pub(crate) struct ParallelFidelityStep2 {
 /// Original per-span evidence shared across exact edits of that output.
 pub(crate) struct ParallelFidelityReceipt2 {
     /// Operand path and index of its generating curve.
-    pub(crate) source: Arc<ParallelFidelitySource2>,
+    pub(crate) source: Shared<ParallelFidelitySource2>,
     /// Inclusive construction interval. A whole point-ordered chord uses `[0,1]`.
     pub(crate) source_range: ParamRange,
     /// Kind of geometric correspondence established at construction.
@@ -257,24 +217,37 @@ impl CurveParallelFidelity2<'_> {
     /// Adjacent maps can coalesce into a single edit. The variant records how
     /// the bound is transported, even when different edits yield identical points.
     /// Reversal and restriction change the parameter correspondence instead.
-    pub fn image_transforms(&self) -> Vec<CurveParallelFidelityTransform2<'_>> {
+    ///
+    /// Returns an evaluation blocker with the current curve family and
+    /// [`crate::UncertaintyReason::StorageUnavailable`] if the ordered list
+    /// cannot grow. A history without image maps needs no allocation.
+    pub fn image_transforms(&self) -> ExactCurveResult<Vec<CurveParallelFidelityTransform2<'_>>> {
         let mut maps = Vec::new();
         let mut step = self.lineage.fidelity_replay.as_deref();
         while let Some(current) = step {
-            match &current.edit {
+            step = current.parent.as_deref();
+            let map = match &current.edit {
                 ParallelFidelityEdit2::Similarity(map) => {
-                    maps.push(CurveParallelFidelityTransform2::Similarity(map))
+                    CurveParallelFidelityTransform2::Similarity(map)
                 }
                 #[cfg(feature = "svg")]
                 ParallelFidelityEdit2::Affine(coefficients) => {
-                    maps.push(CurveParallelFidelityTransform2::Affine(coefficients))
+                    CurveParallelFidelityTransform2::Affine(coefficients)
                 }
-                _ => {}
-            }
-            step = current.parent.as_deref();
+                _ => continue,
+            };
+            crate::storage::require_slots(crate::storage::push(&mut maps, map)).map_err(
+                |cause| {
+                    ExactCurveError::invalid(
+                        CurveOperation2::Evaluation,
+                        self.curve.family(),
+                        cause,
+                    )
+                },
+            )?;
         }
         maps.reverse();
-        maps
+        Ok(maps)
     }
     /// Verifier leaves for the original span; restriction does not rerun it.
     pub fn verification_leaf_count(&self) -> usize {
@@ -355,7 +328,11 @@ impl Curve2 {
     /// Bind the receipt to the unique native lineage of a newly constructed
     /// primitive before publication. Both the curve and its lineage root
     /// must be uniquely owned. SVG builds also retain the candidate geometry.
-    pub(crate) fn with_parallel_fidelity(mut self, receipt: ParallelFidelityReceipt2) -> Self {
+    /// Refusal drops this unpublished span without detaching the receipt.
+    pub(crate) fn with_parallel_fidelity(
+        mut self,
+        receipt: ParallelFidelityReceipt2,
+    ) -> crate::CurveResult<Self> {
         #[cfg(feature = "svg")]
         let receipt = {
             let mut receipt = receipt;
@@ -374,8 +351,8 @@ impl Curve2 {
             .expect("primitive parallel output has a native chart");
         let root =
             Shared::get_mut(&mut lineage.root).expect("new construction owns its parameter root");
-        root.parallel_fidelity = Some(Arc::new(receipt));
-        self
+        root.parallel_fidelity = Some(crate::storage::share(receipt)?);
+        Ok(self)
     }
 }
 
@@ -383,24 +360,27 @@ impl CurveParameterLineage2 {
     /// Extend a verified lineage, cancelling adjacent reversals, composing
     /// compatible chart restrictions and image maps, and eliding recognized
     /// identities. A lineage without a receipt leaves the edit closure unevaluated.
+    /// Refusing a new step preserves the original chain for retry.
     pub(super) fn record_fidelity_edit(
         &self,
         edit: impl FnOnce() -> ParallelFidelityEdit2,
-    ) -> Option<Arc<ParallelFidelityStep2>> {
-        self.root.parallel_fidelity.as_ref()?;
+    ) -> crate::CurveResult<Option<Shared<ParallelFidelityStep2>>> {
+        if self.root.parallel_fidelity.is_none() {
+            return Ok(None);
+        }
         let mut edit = edit();
         let mut parent = self.fidelity_replay.clone();
         if matches!(edit, ParallelFidelityEdit2::Reversal)
             && let Some(prior) = &parent
             && matches!(prior.edit, ParallelFidelityEdit2::Reversal)
         {
-            return prior.parent.clone();
+            return Ok(prior.parent.clone());
         }
         if let ParallelFidelityEdit2::Restriction(start, end, affine) = &mut edit {
             if start.exact_rational_ref().is_some_and(|v| v.is_zero())
                 && end.exact_rational_ref().is_some_and(|v| v.is_one())
             {
-                return parent;
+                return Ok(parent);
             }
             if *affine
                 && let Some(prior) = &parent
@@ -444,9 +424,9 @@ impl CurveParameterLineage2 {
             _ => false,
         };
         if identity {
-            return parent;
+            return Ok(parent);
         }
-        Some(Arc::new(ParallelFidelityStep2 { parent, edit }))
+        crate::storage::share(ParallelFidelityStep2 { parent, edit }).map(Some)
     }
 }
 
@@ -456,8 +436,8 @@ impl Curve2 {
     pub(crate) fn parallel_fidelity_replay(
         &self,
     ) -> Option<(
-        &Arc<ParallelFidelityReceipt2>,
-        Option<&Arc<ParallelFidelityStep2>>,
+        &Shared<ParallelFidelityReceipt2>,
+        Option<&Shared<ParallelFidelityStep2>>,
     )> {
         let lineage = self.data.lineage.as_ref()?;
         Some((
@@ -472,20 +452,20 @@ impl Curve2 {
     #[cfg(feature = "svg")]
     pub(crate) fn retain_parallel_affine_image(
         &self,
-        mut result: Self,
+        result: &mut Self,
         coefficients: [Real; 6],
-    ) -> Self {
+    ) -> crate::CurveResult<()> {
         let source = self.data.lineage.as_ref().expect("native affine source");
+        let replay = source.record_fidelity_edit(|| ParallelFidelityEdit2::Affine(coefficients))?;
         let data = Shared::get_mut(&mut result.data).expect("fresh affine result");
         let lineage = data.lineage.as_mut().expect("native affine result");
         let root = Shared::get_mut(&mut lineage.root).expect("fresh affine lineage");
         root.domain = source.root.domain.clone();
         root.parallel_fidelity = source.root.parallel_fidelity.clone();
         lineage.range = source.range.clone();
-        lineage.fidelity_replay =
-            source.record_fidelity_edit(|| ParallelFidelityEdit2::Affine(coefficients));
+        lineage.fidelity_replay = replay;
         lineage.image_transform = None;
-        result
+        Ok(())
     }
 }
 

@@ -5211,3 +5211,110 @@ the named configurations and targets.
 Local evidence branch `rustdoc-native-owners-20261229` at
 `42e55843f4a5858be441a7fa17cd9465e49dba10` retains `docs/evidence/2026-12-29-native-owners`
 (195 files, 1,810,444 bytes, digest `84aac88e219426ce80946c2b2614aa8ffa2ee34f93b06d39a90900d13aa0fb4c`).
+
+## Parallel fidelity and mapped line owners (29 December 2026)
+
+**Reproduction.** On `363fec4dd` generated the left parallel at
+distance 1 of the directed line (0,0)–(4,0), then exercised reversal,
+midpoint subdivision, translation and the ordered image query. One
+refused allocation per fresh Linux process stopped 13 of 38 trials
+with an abort. The sweep includes one success beyond the last
+allocation of each of the five operations. The revised sweep had
+12 fewer aborts. Each repaired site returned a storage blocker
+with the operation and the source family when available.
+
+**Review.** Hypercurve owns the path definition, selection,
+per-span evidence, edit history and native replay. For P14–P20,
+P30 and P35–P37, followed the checked owners from exact and fitted
+parallel construction into both children of a native split, reversal,
+image transport, fragment publication and graph decoding. A refusal
+before source selection belongs to the path. Later failures name the
+affected family. Tested refusal on the last fitted span after a line,
+then checked the complete partition, leaf count and source parameters
+on retry. A failed replay leaves the encoded data available to retry.
+The [caller migration](../MIGRATIONS.md#reading-parallel-image-maps-can-fail-2026-12-29)
+keeps map order, coalescing and the distinction between no maps and
+a refused list. No compatibility entry point or wire change.
+
+The first concrete shared source caused nightly to overflow its
+default trait recursion limit on `NativeBezierFragment2`. Applied
+the existing exhaustive field check to the construction handle and
+index in `ParallelFidelitySource2`. Checked its expansion and the
+consumer with warnings denied, including both public fidelity views.
+The four point failures traced to translated and transformed line
+endpoints. Checked those owners and carried fallible point mapping
+through trimmed supports, curve strings, quadratic controls and
+rational affine rows. No change to sign order, singular-map rules,
+scalar precision or the stored bound.
+
+Reviewed the changed declarations, surrounding contracts, callers
+and regressions in these files. The list identifies the scope of
+the changes, without claiming a fresh full-file read of every entry.
+
+- `crates/hypercurve/src/bezier.rs`
+- `crates/hypercurve/src/bezier_offset/parallel_construction.rs`
+- `crates/hypercurve/src/bezier_offset/parallel_construction/tests.rs`
+- `crates/hypercurve/src/curve.rs`
+- `crates/hypercurve/src/curve_fidelity.rs`
+- `crates/hypercurve/src/curve_subdivision.rs`
+- `crates/hypercurve/src/native_storage_tests.rs`
+- `crates/hypercurve/src/offset.rs`
+- `crates/hypercurve/src/rational_bezier_general.rs`
+- `crates/hypercurve/src/segment.rs`
+- `crates/hypercurve/src/svg.rs`
+- `crates/hypercurve/src/svg/exact/graph.rs`
+- `crates/hypercurve/src/svg/exact/graph/fidelity.rs`
+- `crates/hypercurve/src/svg/exact/graph/fidelity/tests.rs`
+- `crates/hypercurve/src/svg/exact/native_fidelity.rs`
+- `crates/hypercurve/src/transform.rs`
+- `crates/hypercurve/tests/curve_carrier_traits.rs`
+- `crates/hypercurve/tests/parallel_fidelity.rs`
+- `tests/storage_failures.rs`
+
+**Verification.** The checks below overlap. They include strict
+and approximate predicates, exact recovery of the selected source,
+replay in a fresh process and cancellation followed by retry.
+
+- The final focused all-feature run passed 76 Hypercurve unit tests,
+  six consumer tests, twelve parallel fidelity tests and six trait
+  doctests. Default selections passed 58 unit and twelve integration
+  tests. The broader runs included 203 Hypercurve and eleven Hyperbrep
+  unit tests plus 113 Hypercurve integration tests.
+  All 50 selected Hyperbrep archive, extrusion and image tests passed.
+  The root selection passed 102 tests, including real allocator
+  refusal and dispatch assertions. WASI passed 19 tests.
+- Formatting, diff checks, selected Clippy with warnings denied and
+  the workspace all-feature all-target check passed. Cargo repeated
+  the two unused documentation dependency warnings on the workspace
+  check. Full CI was waived.
+- Across 3,564 tracked Rust files, 103,054 of 104,885 parsed items
+  had literal docs. Resolved the rest to 1,828 inner module docs and
+  three included READMEs. All 1,278 block-local declarations had
+  literal docs. Rechecked 115 integration digests. The interval
+  inventory adds the private root-chart range helper and preserves
+  existing review records.
+- Default and all-feature Hypercurve Rustdoc passed public and private
+  builds, field, derived-method and local-link checks. Test JSON and
+  expanded source covered the Hypercurve and root libraries, carrier
+  traits, parallel fidelity and storage tests. Compared all-feature
+  Hypercurve registration and the selected 75-test root storage
+  binary with their respective expansions. The all-feature storage
+  expansion includes one additional test. These inventories are
+  separate from semantic review.
+- [Timing and memory](feature-tradeoffs.md#parallel-fidelity-and-mapped-line-owners-29-december-2026)
+  include the paired slowdown on a short edited chain, smaller live
+  allocations and four six-cut comparisons. Both policy snapshots
+  matched their parent byte for byte.
+- The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+  still matches the archived reproducer, 40 serial failures, four
+  controls and separate quotient checks. No new upstream failure
+  was identified. The remaining abort is local. Refusing request
+  four (zero-based) of a fresh split still terminates in
+  `Rational::negation_after_miss` while `LineSeg2::try_new` checks
+  the length of the first trimmed chord. All ten requests in the
+  warmed split sweep returned typed refusals. The warm path does
+  not establish cold allocation safety.
+
+Local evidence branch `rustdoc-fidelity-owners-20261229` at
+`3c0312c75df688f8ce1b51d4f4a51c0abc50f1fd` retains `docs/evidence/2026-12-29-fidelity-owners`
+(147 files, 732,178 bytes, digest `6ab50313905a637d5daa553927e6f6c5aed7c590af1a1d8273499b80020b31b5`).

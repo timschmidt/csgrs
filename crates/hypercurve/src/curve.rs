@@ -28,8 +28,8 @@ pub use curve_fidelity::CurveParallelFidelityMetric2;
 /// Nonuniform scaling can change the distance to the source.
 pub use curve_fidelity::CurveParallelFidelityTransform2;
 pub(crate) use curve_fidelity::{
-    ParallelFidelityConstruction2, ParallelFidelityConstructionData2, ParallelFidelityEdit2,
-    ParallelFidelityReceipt2, ParallelFidelitySource2, ParallelFidelityStep2,
+    ParallelFidelityConstruction2, ParallelFidelityEdit2, ParallelFidelityReceipt2,
+    ParallelFidelitySource2, ParallelFidelityStep2,
 };
 #[path = "curve_vector.rs"]
 mod curve_vector;
@@ -604,7 +604,7 @@ struct CurveParameterLineage2 {
     /// certify coincidence after transporting its geometry.
     image_transform: Option<Shared<Similarity2>>,
     /// Latest retained edit for replay of an inherited normal-parallel fidelity receipt.
-    fidelity_replay: Option<Arc<ParallelFidelityStep2>>,
+    fidelity_replay: Option<Shared<ParallelFidelityStep2>>,
 }
 
 /// Root of a shared native chart through span publication and further curve operations.
@@ -615,7 +615,7 @@ struct CurveParameterLineageRoot2 {
     /// Positive injectivity certificate for the full root interval, when proved.
     image_is_injective: OnceLock<bool>,
     /// Optional source-fidelity receipt retained by a native image of a parallel.
-    parallel_fidelity: Option<Arc<ParallelFidelityReceipt2>>,
+    parallel_fidelity: Option<Shared<ParallelFidelityReceipt2>>,
 }
 
 impl CurveParameterLineageRoot2 {
@@ -641,13 +641,13 @@ impl CurveParameterLineage2 {
     }
 
     /// Swap root endpoints and append a reversal when the source carries a fidelity receipt.
-    fn reversed(&self) -> Self {
-        Self {
+    fn reversed(&self) -> crate::CurveResult<Self> {
+        Ok(Self {
             root: Shared::clone(&self.root),
             range: ParamRange::new(self.range.end().clone(), self.range.start().clone()),
             image_transform: self.image_transform.clone(),
-            fidelity_replay: self.record_fidelity_edit(|| ParallelFidelityEdit2::Reversal),
-        }
+            fidelity_replay: self.record_fidelity_edit(|| ParallelFidelityEdit2::Reversal)?,
+        })
     }
 
     /// Compose the image similarity while retaining the same root parameter interval.
@@ -658,7 +658,7 @@ impl CurveParameterLineage2 {
             root: Shared::clone(&self.root),
             range: self.range.clone(),
             fidelity_replay: self
-                .record_fidelity_edit(|| ParallelFidelityEdit2::Similarity(transform.clone())),
+                .record_fidelity_edit(|| ParallelFidelityEdit2::Similarity(transform.clone()))?,
             image_transform: Some(crate::storage::share(
                 self.image_transform
                     .as_ref()
@@ -1377,7 +1377,9 @@ impl Curve2 {
     /// Returns the same exact curve image with traversal direction reversed.
     /// A polynomial branch shares its chart and map history. If the new
     /// branch box or curve owner cannot be allocated, reversal is blocked.
-    /// A native reversal needs a fresh curve owner. Retained curves
+    /// A native reversal needs a fresh curve owner. A parallel receipt
+    /// also needs a replay step unless two consecutive reversals cancel.
+    /// Retained curves
     /// reserve their fragment and lazy projection slots
     /// before publication. Refusing this storage blocks reversal and leaves
     /// the original curve usable.
@@ -1487,7 +1489,10 @@ impl Curve2 {
                 .lineage
                 .as_ref()
                 .expect("native lineage")
-                .reversed(),
+                .reversed()
+                .map_err(|cause| {
+                    ExactCurveError::invalid(CurveOperation2::Reversal, self.family(), cause)
+                })?,
         )
         .map_err(|cause| ExactCurveError::invalid(CurveOperation2::Reversal, self.family(), cause))
     }
@@ -1500,9 +1505,10 @@ impl Curve2 {
     /// A selected graph shares its existing rational maps and requires
     /// fresh storage for both endpoint images, the transformed branch
     /// and its curve owner. A native image needs storage for the composed
-    /// similarity and a new curve owner. Refusal of either reservation
-    /// blocks the transform with [`crate::UncertaintyReason::StorageUnavailable`].
-    /// Scalar arithmetic and fidelity records have separate allocation limits.
+    /// similarity, the curve and any nonidentity fidelity edit. Refusing
+    /// these reservations blocks the transform with
+    /// [`crate::UncertaintyReason::StorageUnavailable`]. Scalar arithmetic
+    /// and individual geometry families can allocate separately.
     pub fn transform_similarity(&self, transform: &Similarity2) -> crate::ExactCurveResult<Self> {
         self.transform_similarity_with_policy(transform, &crate::policy::principal_context())
             .map(crate::CurveOutcome::into_value)
@@ -1621,7 +1627,8 @@ impl Curve2 {
     /// result's [`Self::parameter_domain`] before evaluating it.
     ///
     /// At a discontinuous spline knot, each piece keeps its own one-sided
-    /// endpoint. Refusing either native curve owner blocks both pieces.
+    /// endpoint. Refusing either native curve owner or its parallel replay
+    /// step blocks both pieces. Retry the split on the original curve.
     #[inline(always)]
     pub fn split_at(&self, parameter: CurveParameter2) -> crate::ExactCurveResult<(Self, Self)> {
         self.split_at_with_policy(parameter, &crate::policy::principal_context())
@@ -1877,45 +1884,46 @@ impl Curve2 {
         .map(|data| Self { data })
     }
 
-    /// Transport two native parameters into the root chart and retain the restriction for fidelity replay.
+    /// Transport the endpoints to the root chart. Keep the parent's edit history
+    /// until the caller selects a restriction or a native span for replay.
+    fn lineage_range(&self, start: &Real, end: &Real) -> ExactCurveResult<CurveParameterLineage2> {
+        let source = self.data.lineage.as_ref().expect("native lineage");
+        Ok(CurveParameterLineage2 {
+            root: Shared::clone(&source.root),
+            range: ParamRange::new(
+                self.lineage_parameter_at(start)?,
+                self.lineage_parameter_at(end)?,
+            ),
+            image_transform: source.image_transform.clone(),
+            fidelity_replay: source.fidelity_replay.clone(),
+        })
+    }
+
+    /// Record the native restriction only after both endpoints map to the source.
+    /// A refused edit blocks subdivision before the child can escape.
     fn lineage_subrange(
         &self,
         start: &Real,
         end: &Real,
     ) -> ExactCurveResult<CurveParameterLineage2> {
-        Ok(CurveParameterLineage2 {
-            root: Shared::clone(&self.data.lineage.as_ref().expect("native lineage").root),
-            range: ParamRange::new(
-                self.lineage_parameter_at(start)?,
-                self.lineage_parameter_at(end)?,
-            ),
-            image_transform: self
-                .data
-                .lineage
-                .as_ref()
-                .expect("native lineage")
-                .image_transform
-                .clone(),
-            fidelity_replay: self
-                .data
-                .lineage
-                .as_ref()
-                .expect("native lineage")
-                .record_fidelity_edit(|| {
-                    ParallelFidelityEdit2::Restriction(
-                        start.clone(),
-                        end.clone(),
-                        !matches!(
-                            self.geometry(),
-                            Some(
-                                CurveGeometry2::CircularArc(_)
-                                    | CurveGeometry2::PolynomialBSpline(_)
-                                    | CurveGeometry2::Nurbs(_)
-                            )
-                        ),
-                    )
-                }),
-        })
+        let mut lineage = self.lineage_range(start, end)?;
+        lineage.fidelity_replay = lineage
+            .record_fidelity_edit(|| {
+                ParallelFidelityEdit2::Restriction(
+                    start.clone(),
+                    end.clone(),
+                    !matches!(
+                        self.geometry(),
+                        Some(
+                            CurveGeometry2::CircularArc(_)
+                                | CurveGeometry2::PolynomialBSpline(_)
+                                | CurveGeometry2::Nurbs(_)
+                        )
+                    ),
+                )
+            })
+            .map_err(|cause| self.subdivision_error(cause))?;
+        Ok(lineage)
     }
 
     /// Map a native parameter into its root chart. Structurally identical charts
@@ -2748,8 +2756,8 @@ impl Curve2 {
     /// A decided promotion is cached for reuse under compatible policies.
     /// Arc and spline spans retain their source order and exact parameter
     /// intervals. A carrier without directly stored native geometry can return
-    /// an unsupported native-topology error. If the fragment list cannot be
-    /// reserved, the operation reports [`StorageUnavailable`](crate::UncertaintyReason::StorageUnavailable)
+    /// an unsupported native-topology error. Refusing the fragment list or
+    /// a native-span replay step reports [`StorageUnavailable`](crate::UncertaintyReason::StorageUnavailable)
     /// and leaves the cache open for retry. For an authored restriction,
     /// [`Self::source_restriction`] exposes the native source and its exact trim.
     #[inline(always)]
@@ -4474,10 +4482,9 @@ fn promote_native_bezier_fragments(
         let index = native_index.get();
         native_index.set(index + 1);
         let mut lineage = curve
-            .lineage_subrange(&parameter_start, &parameter_end)
+            .lineage_range(&parameter_start, &parameter_end)
             .map_err(|error| error.with_operation(CurveOperation2::NativeTopology))?;
-        let source_lineage = curve.data.lineage.as_ref().expect("native lineage");
-        lineage.fidelity_replay = if matches!(
+        if !matches!(
             curve.geometry(),
             Some(
                 CurveGeometry2::QuadraticBezier(_)
@@ -4486,10 +4493,12 @@ fn promote_native_bezier_fragments(
                     | CurveGeometry2::RationalBezier(_)
             )
         ) {
-            source_lineage.fidelity_replay.clone()
-        } else {
-            source_lineage.record_fidelity_edit(|| ParallelFidelityEdit2::NativeSpan(index))
-        };
+            lineage.fidelity_replay = lineage
+                .record_fidelity_edit(|| ParallelFidelityEdit2::NativeSpan(index))
+                .map_err(|cause| {
+                    ExactCurveError::invalid(CurveOperation2::NativeTopology, curve.family(), cause)
+                })?;
+        }
         Ok(NativeBezierFragment2 {
             lineage,
             curve: native_curve,

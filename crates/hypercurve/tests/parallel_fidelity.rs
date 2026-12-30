@@ -145,7 +145,12 @@ fn restriction_reversal_and_scale_preserve_the_pointwise_source_map() {
                 &q(1, 10)
             );
             assert_eq!(
-                image.parallel_fidelity().unwrap().image_transforms().len(),
+                image
+                    .parallel_fidelity()
+                    .unwrap()
+                    .image_transforms()
+                    .unwrap()
+                    .len(),
                 1
             );
             assert!(
@@ -369,7 +374,7 @@ fn composed_affine_replay_preserves_the_bound_when_the_product_is_a_similarity()
             let receipt = image.parallel_fidelity().unwrap();
             assert_eq!(receipt.error_bound(), q(1, 5));
             assert!(matches!(
-                receipt.image_transforms().as_slice(),
+                receipt.image_transforms().unwrap().as_slice(),
                 [CurveParallelFidelityTransform2::Affine(rows)]
                     if **rows == [2, 0, 0, 2, 0, 0].map(Real::from)
             ));
@@ -382,7 +387,7 @@ fn composed_affine_replay_preserves_the_bound_when_the_product_is_a_similarity()
         let receipt = direct[0].parallel_fidelity().unwrap();
         assert_eq!(receipt.error_bound(), q(1, 10));
         assert!(matches!(
-            receipt.image_transforms().as_slice(),
+            receipt.image_transforms().unwrap().as_slice(),
             [CurveParallelFidelityTransform2::Similarity(_)]
         ));
         let parameter = CurveParameter2::from(q(1, 4));
@@ -424,7 +429,7 @@ fn shear_transports_the_reference_image_and_uses_a_proved_operator_bound() {
                 source.parallel_fidelity().unwrap().error_bound() * Real::from(4)
             );
             assert!(matches!(
-                receipt.image_transforms().as_slice(),
+                receipt.image_transforms().unwrap().as_slice(),
                 [CurveParallelFidelityTransform2::Affine(_)]
             ));
             let p = source.point_at(&CurveParameter2::from(q(1, 2)))?;
@@ -446,7 +451,7 @@ fn shear_transports_the_reference_image_and_uses_a_proved_operator_bound() {
         assert_eq!(restored.len(), path.curves().len());
         for (original, current) in path.curves().iter().zip(&restored) {
             let receipt = current.parallel_fidelity().unwrap();
-            let maps = receipt.image_transforms();
+            let maps = receipt.image_transforms().unwrap();
             let [CurveParallelFidelityTransform2::Affine(coefficients)] = maps.as_slice() else {
                 panic!("consecutive affine edits retain one composed reference map");
             };
@@ -836,6 +841,7 @@ fn repeated_exact_edits_keep_a_compact_replay_and_the_pointwise_bound() {
                 .parallel_fidelity()
                 .unwrap()
                 .image_transforms()
+                .unwrap()
                 .is_empty()
         );
         assert_eq!(

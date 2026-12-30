@@ -940,7 +940,12 @@ impl CurveSourceRange2 {
             if self.reversed {
                 if matches!(span.fragment, BezierSplitFragment2::Materialized { .. }) {
                     std::mem::swap(&mut span.source_chart.start, &mut span.source_chart.end);
-                    span.native_lineage = span.native_lineage.map(|lineage| lineage.reversed());
+                    span.native_lineage = span
+                        .native_lineage
+                        .as_ref()
+                        .map(CurveParameterLineage2::reversed)
+                        .transpose()
+                        .map_err(|cause| subdivision_error(family, cause))?;
                 }
                 span.fragment = span
                     .fragment

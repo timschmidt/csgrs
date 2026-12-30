@@ -1,14 +1,15 @@
 //! Replay fidelity from source definitions and checked edits, never flags.
 use super::*;
 use crate::curve::{
-    ParallelFidelityConstruction2, ParallelFidelityConstructionData2, ParallelFidelityEdit2,
-    ParallelFidelityReceipt2, ParallelFidelitySource2, ParallelFidelityStep2,
+    ParallelFidelityConstruction2, ParallelFidelityEdit2, ParallelFidelityReceipt2,
+    ParallelFidelitySource2, ParallelFidelityStep2,
 };
 use crate::{
     BezierParallelApproximationCurve2, BezierParallelVerificationOptions,
     CurveParallelFidelityMetric2, ParamRange,
 };
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
+use triomphe::Arc as Shared;
 
 /// Graph tag for an ordered source path, its signed distance, verifier depth, and historical qualification.
 pub(in crate::svg::exact) const CONSTRUCTION: u8 = 33;
@@ -50,7 +51,7 @@ impl GraphWriter {
     /// Share a receipt’s root across descendants. Write the construction and candidate before referencing them.
     fn fidelity_curve_inner(&mut self, curve: &Curve2) -> SvgResult<u32> {
         let (receipt, step) = curve.parallel_fidelity_replay().expect("fidelity lineage");
-        let key = Arc::as_ptr(receipt);
+        let key = Shared::as_ptr(receipt);
         let root = if let Some(index) = self.fidelity_roots.get(&key) {
             *index
         } else {
@@ -80,9 +81,9 @@ impl GraphWriter {
     /// Write a shared construction once. Recompute its graph depth from the referenced source curves.
     fn fidelity_construction(
         &mut self,
-        construction: &ParallelFidelityConstruction2,
+        construction: &Shared<ParallelFidelityConstruction2>,
     ) -> SvgResult<u32> {
-        let key = construction.allocation_key();
+        let key = Shared::as_ptr(construction);
         if let Some(index) = self.fidelity_constructions.get(&key) {
             return Ok(*index);
         }
@@ -116,7 +117,7 @@ impl GraphWriter {
     fn fidelity_step(
         &mut self,
         root: u32,
-        step: Option<&Arc<ParallelFidelityStep2>>,
+        step: Option<&Shared<ParallelFidelityStep2>>,
     ) -> SvgResult<u32> {
         let Some(step) = step else {
             return Ok(root);
@@ -128,9 +129,9 @@ impl GraphWriter {
     fn fidelity_step_inner(
         &mut self,
         root: u32,
-        step: &Arc<ParallelFidelityStep2>,
+        step: &Shared<ParallelFidelityStep2>,
     ) -> SvgResult<u32> {
-        let key = Arc::as_ptr(step);
+        let key = Shared::as_ptr(step);
         if let Some(index) = self.fidelity_steps.get(&key) {
             return Ok(*index);
         }
@@ -214,14 +215,15 @@ pub(super) fn read_definition(
             .set(reader.read_bool()?)
             .expect("new construction");
         return Ok((
-            Definition::FidelityConstruction(ParallelFidelityConstruction2::new(
-                ParallelFidelityConstructionData2 {
+            Definition::FidelityConstruction(
+                crate::storage::share(ParallelFidelityConstruction2 {
                     path,
                     distance,
                     max_verification_depth,
                     qualified,
-                },
-            )),
+                })
+                .map_err(construction_error)?,
+            ),
             depth,
         ));
     }
@@ -440,10 +442,11 @@ fn read_root(
     let curve = Curve2::try_from(geometry)
         .map_err(|cause| super::super::native_error(family, cause))?
         .with_parallel_fidelity(ParallelFidelityReceipt2 {
-            source: Arc::new(ParallelFidelitySource2 {
+            source: crate::storage::share(ParallelFidelitySource2 {
                 construction,
                 index,
-            }),
+            })
+            .map_err(|cause| super::super::native_error(family, cause))?,
             source_range: ParamRange::new(start, end),
             metric: if pointwise {
                 CurveParallelFidelityMetric2::SameParameterEuclidean
@@ -453,7 +456,8 @@ fn read_root(
             error_bound,
             verification_leaf_count,
             candidate: None,
-        });
+        })
+        .map_err(|cause| super::super::native_error(family, cause))?;
     Ok((Definition::Curve(curve), depth))
 }
 

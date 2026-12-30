@@ -442,9 +442,12 @@ impl QuadraticBezier2 {
         &self,
         transform: &Similarity2,
     ) -> CurveResult<Self> {
-        let points = self
-            .control_points()
-            .map(|point| transform.transform_point(point));
+        let image = |point: &Point2| Point2::try_from(transform.transform_point_coordinates(point));
+        let points = [
+            image(&self.start)?,
+            image(&self.control)?,
+            image(&self.end)?,
+        ];
         let Some(evidence) = self.exact_line_image.as_deref() else {
             return Ok(Self::new(
                 points[0].clone(),
@@ -462,12 +465,9 @@ impl QuadraticBezier2 {
         )?)?;
         // Map the retained line itself. Reconstructing it from the trimmed
         // endpoints discards the source support and its exact direction.
-        let line =
-            evidence
-                .line
-                .map_points_between(points[0].clone(), points[2].clone(), |point| {
-                    transform.transform_point(point)
-                })?;
+        let line = evidence
+            .line
+            .map_points_between(points[0].clone(), points[2].clone(), image)?;
         Ok(Self {
             start: points[0].clone(),
             control: points[1].clone(),
@@ -478,7 +478,7 @@ impl QuadraticBezier2 {
 
     /// Apply the supplied two matrix rows and translation to all controls.
     /// A singular map can collapse the image to a point. Keep any promoted
-    /// line unless it provably collapses. A refused mapped support or
+    /// line unless it provably collapses. A refused point, mapped support or
     /// line-image owner returns [`crate::CurveError::StorageUnavailable`]. Drop parallel
     /// tangency records because a general affine map changes normal distances.
     #[allow(clippy::too_many_arguments)]
@@ -492,14 +492,14 @@ impl QuadraticBezier2 {
         ty: &Real,
     ) -> CurveResult<Self> {
         let point = |point: &Point2| {
-            Point2::new(
+            Point2::try_new(
                 m00 * point.x() + m01 * point.y() + tx,
                 m10 * point.x() + m11 * point.y() + ty,
             )
         };
-        let start = point(&self.start);
-        let control = point(&self.control);
-        let end = point(&self.end);
+        let start = point(&self.start)?;
+        let control = point(&self.control)?;
+        let end = point(&self.end)?;
         let exact_line_image = if let Some(evidence) = &self.exact_line_image {
             match evidence
                 .line
@@ -1065,6 +1065,25 @@ mod reversal_tests {
         let curve = QuadraticBezier2::from_line_segment(cut).unwrap();
         let [zero, one, two] = [0, 1, 2].map(Real::from);
         let run = || curve.transform_affine(&two, &one, &zero, &one, &zero, &one);
+        let shift = crate::Similarity2::try_from_real_affine(
+            1.into(),
+            0.into(),
+            0.into(),
+            1.into(),
+            0.into(),
+            1.into(),
+        )
+        .unwrap();
+        let translate = || curve.transform_similarity_with_retained_provenance(&shift);
+        for skip in 0..5 {
+            for denied in [
+                Point2::refuse_storage(skip, run),
+                Point2::refuse_storage(skip, translate),
+            ] {
+                assert!(matches!(denied, Err(crate::CurveError::StorageUnavailable)));
+            }
+        }
+        assert_eq!(translate().unwrap().start(), &p(2, 1));
         for result in [
             storage::interrupt_owner::<crate::segment::LineSupport2, _>(0, None, run),
             storage::interrupt_owner::<ExactQuadraticLineImage2, _>(0, None, run),
@@ -1169,11 +1188,15 @@ mod reversal_tests {
                     &crate::BezierSubcurve2::Quadratic(curve.clone()),
                 )
                 .unwrap();
-                let mut rational_images = vec![
-                    rational
-                        .transformed_affine([&a, &b, &c, &d, &x, &y])
-                        .unwrap(),
-                ];
+                let map = || rational.transformed_affine([&a, &b, &c, &d, &x, &y]);
+                let count = rational.affine_control_points().unwrap().unwrap().len();
+                for skip in 0..4 + count {
+                    assert!(matches!(
+                        Point2::refuse_storage(skip, map),
+                        Err(crate::CurveError::StorageUnavailable)
+                    ));
+                }
+                let mut rational_images = vec![map().unwrap()];
                 if let Ok(transform) = Similarity2::try_from_real_affine(
                     a.clone(),
                     b.clone(),

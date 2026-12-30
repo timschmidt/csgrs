@@ -353,9 +353,10 @@ impl Segment2 {
 }
 
 impl LineSeg2 {
-    /// Applies a certified planar similarity transform.
+    /// Map the segment and its retained support by the same similarity.
+    /// Refusing any point or support owner returns [`CurveError::StorageUnavailable`].
     pub fn transform_similarity(&self, transform: &Similarity2) -> CurveResult<Self> {
-        self.map_points(|point| transform.transform_point(point))
+        self.map_points(|point| Point2::try_from(transform.transform_point_coordinates(point)))
     }
 }
 
@@ -416,12 +417,13 @@ impl CircularArc2 {
 impl CurveString2 {
     /// Verify the source junctions before sharing transformed endpoints.
     /// Empty, disconnected or undecidable strings retain their diagnostics.
-    /// A refused output segment buffer returns [`CurveError::StorageUnavailable`]
+    /// A refused endpoint, line support or segment buffer returns [`CurveError::StorageUnavailable`]
     /// before any transformed segment can be published.
     pub fn transform_similarity(&self, transform: &Similarity2) -> CurveResult<Self> {
         let source_start = self.start().ok_or(CurveError::EmptyCurveString)?;
         crate::curve_string::validate_segment_connections(self.segments())?;
-        let transformed_start = transform.transform_point(source_start);
+        let image = |point: &Point2| Point2::try_from(transform.transform_point_coordinates(point));
+        let transformed_start = image(source_start)?;
         let mut transformed_segment_start = transformed_start.clone();
         let mut segments =
             crate::storage::require_slots(crate::storage::workspace(self.segments().len()))?;
@@ -429,15 +431,11 @@ impl CurveString2 {
             let transformed_end = if segment.end() == source_start {
                 transformed_start.clone()
             } else {
-                transform.transform_point(segment.end())
+                image(segment.end())?
             };
             let transformed = match segment {
                 Segment2::Line(line) => line
-                    .map_points_between(
-                        transformed_segment_start,
-                        transformed_end.clone(),
-                        |point| transform.transform_point(point),
-                    )
+                    .map_points_between(transformed_segment_start, transformed_end.clone(), image)
                     .map(Segment2::Line)?,
                 Segment2::Arc(arc) => arc
                     .transform_between(
@@ -729,6 +727,12 @@ mod tests {
             assert_eq!(native.material_contours().len(), 1);
             assert_eq!(native.hole_contours().len(), 1);
             let contour = &native.material_contours()[0];
+            for skip in 0..3 {
+                assert_eq!(
+                    Point2::refuse_storage(skip, || contour.transform_similarity(&map)),
+                    Err(CurveError::StorageUnavailable)
+                );
+            }
             assert_eq!(
                 refuse_workspace_for::<Segment2, _>(3, || contour.transform_similarity(&map)),
                 Err(CurveError::StorageUnavailable)

@@ -6,11 +6,11 @@ mod tests;
 
 use super::*;
 use crate::curve::{
-    ParallelFidelityConstruction2, ParallelFidelityConstructionData2, ParallelFidelityReceipt2,
-    ParallelFidelitySource2,
+    ParallelFidelityConstruction2, ParallelFidelityReceipt2, ParallelFidelitySource2,
 };
 use crate::policy::{decided_after_work, optional_predicate};
 use crate::storage::reserve_for_append;
+use triomphe::Arc as Shared;
 
 /// Exact rational parallel certified from a homogeneous Pythagorean hodograph.
 #[derive(Clone, Debug, PartialEq)]
@@ -719,9 +719,10 @@ impl CurvePath2 {
     /// A proved gap returns `Unsupported`. This method adds no corner joins.
     /// Denied work, unavailable output slots or an unrepresentable verifier
     /// count prevent publication of the complete path. Retry the construction
-    /// on the original path after restoring resources. Checked reservations
-    /// cover the output vectors. Shared receipt objects and their scalar
-    /// data can require additional allocations.
+    /// on the original path after restoring resources. A refused shared
+    /// construction blocks the path as a whole. Refusing a source selection
+    /// or a span receipt reports [`crate::UncertaintyReason::StorageUnavailable`]
+    /// for that source family. Scalar arithmetic can allocate separately.
     pub fn approximate_parallel_blend2d_certified(
         &self,
         distance: Real,
@@ -765,23 +766,24 @@ impl CurvePath2 {
             ));
         }
 
-        let fidelity_construction =
-            ParallelFidelityConstruction2::new(ParallelFidelityConstructionData2 {
-                path: self.clone(),
-                distance: distance.clone(),
-                max_verification_depth: options.max_depth(),
-                qualified: std::sync::OnceLock::new(),
-            });
+        let fidelity_construction = crate::storage::share(ParallelFidelityConstruction2 {
+            path: self.clone(),
+            distance: distance.clone(),
+            max_verification_depth: options.max_depth(),
+            qualified: std::sync::OnceLock::new(),
+        })
+        .map_err(|cause| ExactCurveError::invalid_unattributed(CurveOperation2::Offset, cause))?;
         let mut output = Vec::new();
         let mut exact_source_curve_count = 0;
         let mut approximated_source_curve_count = 0;
         let mut verification_leaf_count = 0;
         for (index, source) in self.curves().iter().enumerate() {
             decided!(decided_after_work(()), Ok);
-            let fidelity_source = Arc::new(ParallelFidelitySource2 {
+            let fidelity_source = crate::storage::share(ParallelFidelitySource2 {
                 construction: fidelity_construction.clone(),
                 index,
-            });
+            })
+            .map_err(|cause| parallel_path_error(source, cause))?;
             // Use only the finite endpoints for the displacement. The
             // receipt still names the original curve in the shared path.
             let represented;
@@ -807,7 +809,8 @@ impl CurvePath2 {
                                 .and_then(Curve2::try_from)
                                 .map_err(|cause| parallel_path_error(source, cause))?,
                             &fidelity_source,
-                        ),
+                        )
+                        .map_err(|cause| parallel_path_error(source, cause))?,
                         Ok
                     );
                     exact_source_curve_count += 1;
@@ -824,7 +827,8 @@ impl CurvePath2 {
                             Curve2::try_from(offset)
                                 .map_err(|cause| parallel_path_error(source, cause))?,
                             &fidelity_source,
-                        ),
+                        )
+                        .map_err(|cause| parallel_path_error(source, cause))?,
                         Ok
                     );
                     exact_source_curve_count += 1;
@@ -965,20 +969,20 @@ impl CurvePath2 {
 fn append_exact_parallel(
     output: &mut Vec<Curve2>,
     curve: Curve2,
-    source: &Arc<ParallelFidelitySource2>,
-) -> Classification<()> {
-    decided!(decided_after_work(()));
-    decided!(reserve_for_append(output, 1));
+    source: &Shared<ParallelFidelitySource2>,
+) -> CurveResult<Classification<()>> {
+    decided!(decided_after_work(()), Ok);
+    decided!(reserve_for_append(output, 1), Ok);
     output.push(curve.with_parallel_fidelity(ParallelFidelityReceipt2 {
-        source: Arc::clone(source),
+        source: Shared::clone(source),
         source_range: crate::ParamRange::new(Real::zero(), Real::one()),
         metric: crate::CurveParallelFidelityMetric2::ExactImage,
         error_bound: Real::zero(),
         verification_leaf_count: 0,
         #[cfg(feature = "svg")]
         candidate: None,
-    }));
-    Classification::Decided(())
+    })?);
+    Ok(Classification::Decided(()))
 }
 
 /// Check the entire unit interval before trying the exact rational
@@ -989,7 +993,7 @@ fn append_exact_rational_parallel(
     parallel: BezierParallel2,
     policy: &CurveContext,
     output: &mut Vec<Curve2>,
-    fidelity_source: &Arc<ParallelFidelitySource2>,
+    fidelity_source: &Shared<ParallelFidelitySource2>,
 ) -> CurveResult<Classification<bool>> {
     let singularities = decided!(
         parallel.singularity_analysis_with_policy(&CurveParameterRange2::unit(), policy)?,
@@ -1008,7 +1012,7 @@ fn append_exact_rational_parallel(
         output,
         Curve2::try_from(exact.curve().clone())?,
         fidelity_source,
-    )
+    )?
     .map(|()| true))
 }
 
@@ -1022,7 +1026,7 @@ pub(super) fn append_polynomial_parallel<F>(
     policy: &CurveContext,
     output: &mut Vec<Curve2>,
     verification_leaf_count: &mut usize,
-    fidelity_source: &Arc<ParallelFidelitySource2>,
+    fidelity_source: &Shared<ParallelFidelitySource2>,
 ) -> CurveResult<Classification<bool>>
 where
     F: FnOnce() -> CurveResult<Classification<CertifiedBezierParallelPath2>>,
@@ -1045,7 +1049,7 @@ where
             BezierParallelApproximationCurve2::Cubic(curve) => Curve2::try_from(curve.clone())?,
         };
         output.push(curve.with_parallel_fidelity(ParallelFidelityReceipt2 {
-            source: Arc::clone(fidelity_source),
+            source: Shared::clone(fidelity_source),
             source_range: crate::ParamRange::new(
                 span.source_start().clone(),
                 span.source_end().clone(),
@@ -1055,7 +1059,7 @@ where
             verification_leaf_count: span.approximation().leaf_count(),
             #[cfg(feature = "svg")]
             candidate: None,
-        }));
+        })?);
     }
     *verification_leaf_count = total;
     Ok(Classification::Decided(false))

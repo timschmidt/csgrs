@@ -139,7 +139,7 @@ struct GraphWriter {
         ),
     >,
     /// Indices of the source path and offset options used by fidelity roots.
-    fidelity_constructions: HashMap<*const (), u32>,
+    fidelity_constructions: HashMap<*const crate::curve::ParallelFidelityConstruction2, u32>,
     /// Indices of verified candidate roots reused by descendant edits.
     fidelity_roots: HashMap<*const crate::curve::ParallelFidelityReceipt2, u32>,
     /// Indices of shared edit nodes in retained fidelity histories.
@@ -415,7 +415,7 @@ enum Definition {
     /// Shared inputs for candidate verification.
     FidelityConstruction(
         /// Retained path, distance and verification settings.
-        crate::curve::ParallelFidelityConstruction2,
+        triomphe::Arc<crate::curve::ParallelFidelityConstruction2>,
     ),
     /// Source of one or more selected polynomial branches.
     PolynomialSource(

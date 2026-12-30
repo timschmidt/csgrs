@@ -5,6 +5,24 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Reading parallel image maps can fail (2026-12-29)
+
+Change `let maps = receipt.image_transforms();` to
+`let maps = receipt.image_transforms()?;` in functions that return
+`ExactCurveResult`. Keep the receipt alive while borrowing the maps.
+They still run from the construction frame to the current frame.
+A successful empty list means the history needs no image maps.
+A refused list returns an `Evaluation` blocker with the current family
+and `StorageUnavailable`. Retry on the same receipt.
+
+The shared path definition, source selections, per-span receipts and
+retained edits now report storage refusal through their enclosing
+operations. A failed split yields neither child. A failed native
+replay can be retried with the same bytes. The wire format is unchanged.
+Line offsets and mapped line endpoints and supports also propagate
+point allocation failures. Scalar arithmetic can still allocate
+infallibly, including when validating the length of a trimmed line.
+
 ## Native curves retain their chart fallibly (2026-12-29)
 
 Replace `Curve2::new(geometry)`, `Curve2::from(span)` and implicit

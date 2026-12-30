@@ -356,6 +356,10 @@ exact signatures.
   or curve returns `CurveError::StorageUnavailable`.
   Publish a prepared native span with `span.into_curve()?`. This keeps
   its source chart and can fail to allocate a fresh curve owner.
+  For a generated parallel, `curve.parallel_fidelity()` borrows the
+  receipt when present. Use `receipt.image_transforms()?` to read image
+  maps in construction order. An empty list needs no storage. A refused
+  list leaves the receipt available for retry.
   `bounds` is a cached conservative enclosure, the control hull for polynomial
   Bézier spans; `box_containment` decides whether the curve itself lies in a
   closed box, from that enclosure and the exact coordinate extrema, and

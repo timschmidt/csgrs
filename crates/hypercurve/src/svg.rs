@@ -1228,32 +1228,32 @@ fn transform_native_fidelity_affine(
     curve: &Curve2,
     transform: &ExactAffine2,
 ) -> SvgResult<Vec<Curve2>> {
+    let failed = |cause| {
+        SvgError::Exact(ExactCurveError::invalid(
+            CurveOperation2::Transformation,
+            curve.family(),
+            cause,
+        ))
+    };
     let bare = Curve2::try_from(curve.geometry().expect("native fidelity source").clone())
-        .map_err(|cause| {
-            SvgError::Exact(ExactCurveError::invalid(
-                CurveOperation2::Transformation,
-                curve.family(),
-                cause,
-            ))
-        })?;
-    transform_curve(&bare, transform).map(|curves| {
-        curves
-            .into_iter()
-            .map(|result| {
-                curve.retain_parallel_affine_image(
-                    result,
-                    [
-                        transform.m00.clone(),
-                        transform.m01.clone(),
-                        transform.m10.clone(),
-                        transform.m11.clone(),
-                        transform.tx.clone(),
-                        transform.ty.clone(),
-                    ],
-                )
-            })
-            .collect()
-    })
+        .map_err(failed)?;
+    let mut curves = transform_curve(&bare, transform)?;
+    for result in &mut curves {
+        curve
+            .retain_parallel_affine_image(
+                result,
+                [
+                    transform.m00.clone(),
+                    transform.m01.clone(),
+                    transform.m10.clone(),
+                    transform.m11.clone(),
+                    transform.tx.clone(),
+                    transform.ty.clone(),
+                ],
+            )
+            .map_err(failed)?;
+    }
+    Ok(curves)
 }
 
 /// Transport native controls and admissible retained definitions under an exact affine map.

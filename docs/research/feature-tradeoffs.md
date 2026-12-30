@@ -14,6 +14,39 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Parallel fidelity and mapped line owners (29 December 2026)
+
+**Keep for explicit failure.** Against `363fec4dd`, the shared
+construction, selected source, per-span receipt and each edit
+can report refused storage. The selected source uses one concrete
+construction handle. Field checks at that boundary keep the public
+carriers usable at the compiler's default recursion limit. Refusal
+of line endpoints and retained support points now propagates through
+the same geometry operations. The ordered map query is fallible.
+
+On x86-64 Linux, generate the unit left parallel of (0,0)–(4,0),
+reverse, evaluate and split at 1/2, reflect one half, check the
+second reversal and read the reference maps. Both policies retained
+the exact endpoints, certification, rational statistics and all 58
+dispatch rows across the two runs. Warm allocation calls stayed at
+47 per chain. Requested bytes fell from 9,224 to 9,160 and peak
+live growth from 8,536 to 8,472 bytes. Neither revision retained
+additional bytes after a warm chain. In four alternating batches
+of 40 pairs of 20 chains, median paired time increased by 1.28–1.98%
+under strict predicates and 1.23–1.72% under the
+512-bit approximate policy. Revisit the cost of retaining a
+parent edit during subdivision when addressing the cold scalar
+allocation in line validation.
+
+The six successive solid cuts kept identical snapshots on both
+policies. Each chain requested 3,254,219 bytes over 15,431 calls.
+In four batches of 120 pairs, the median paired time fell by
+0.475–0.556%. The development benchmark's text grew 1,708 bytes
+and its text, data and BSS total fell four bytes. These local
+samples establish neither a general speedup nor a shipped size
+bound. See the [audit](rustdoc-audit.part-6.md#parallel-fidelity-and-mapped-line-owners-29-december-2026)
+for coverage and the outstanding cold allocation.
+
 ### Native curve owners and similarity maps (29 December 2026)
 
 **Keep for explicit failure.** Relative to `7827a3a67`, native

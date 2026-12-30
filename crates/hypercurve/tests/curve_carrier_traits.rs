@@ -39,6 +39,8 @@ fn individual_sources_and_fragments_keep_standard_consumer_traits() {
     standard_traits::<RationalBezier2>();
     standard_traits::<BezierParallel2>();
     standard_traits::<NativeBezierFragment2>();
+    standard_traits::<hypercurve::CurveParallelFidelity2<'static>>();
+    standard_traits::<hypercurve::CurveParallelFidelityTransform2<'static>>();
     standard_traits::<PolynomialCurveBranch2>();
 }
 

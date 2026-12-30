@@ -228,15 +228,17 @@ fn fitted_run_storage() {
         );
         let count = fitted.spans().len();
         assert!(count >= 2);
-        let source = Arc::new(ParallelFidelitySource2 {
-            construction: ParallelFidelityConstruction2::new(ParallelFidelityConstructionData2 {
+        let source = crate::storage::share(ParallelFidelitySource2 {
+            construction: crate::storage::share(ParallelFidelityConstruction2 {
                 path: path.clone(),
                 distance: r!(1 / 4),
                 max_verification_depth: options.max_depth(),
                 qualified: std::sync::OnceLock::new(),
-            }),
+            })
+            .unwrap(),
             index: 1,
-        });
+        })
+        .unwrap();
         let first = Curve2::try_from(line.offset_left(r!(1 / 4)).unwrap()).unwrap();
         let mut output = vec![first.clone()];
         let mut leaves = 0;
@@ -271,9 +273,47 @@ fn fitted_run_storage() {
         assert!(!decided_ok(append(&mut output, &mut leaves)));
         assert_eq!(output.len(), count + 1);
         assert_eq!(leaves, fitted.verification_leaf_count());
-        let retry = path
-            .approximate_parallel_blend2d_certified_with_policy(r!(1 / 4), &options, &policy)
-            .unwrap();
+        // A failed construction has no source yet. A refusal after the
+        // line, including on the final fit, must name the quadratic.
+        use crate::storage::interrupt_owner;
+        let build = || {
+            path.approximate_parallel_blend2d_certified_with_policy(r!(1 / 4), &options, &policy)
+        };
+        assert_eq!(
+            interrupt_owner::<ParallelFidelityConstruction2, _>(0, None, build).unwrap_err(),
+            ExactCurveError::blocked_unattributed(
+                CurveOperation2::Offset,
+                UncertaintyReason::StorageUnavailable
+            )
+        );
+        for (index, denied) in [
+            (
+                0,
+                interrupt_owner::<ParallelFidelitySource2, _>(0, None, build),
+            ),
+            (
+                0,
+                interrupt_owner::<ParallelFidelityReceipt2, _>(0, None, build),
+            ),
+            (
+                1,
+                interrupt_owner::<ParallelFidelitySource2, _>(1, None, build),
+            ),
+            (
+                1,
+                interrupt_owner::<ParallelFidelityReceipt2, _>(count, None, build),
+            ),
+        ] {
+            assert_eq!(
+                denied.unwrap_err(),
+                ExactCurveError::blocked(
+                    CurveOperation2::Offset,
+                    path.curves()[index].family(),
+                    UncertaintyReason::StorageUnavailable
+                )
+            );
+        }
+        let retry = build().unwrap();
         let retry = crate::test_support::decided(retry);
         assert_eq!(retry.source_curve_count(), 2);
         assert_eq!(retry.output_curve_count(), count + 1);

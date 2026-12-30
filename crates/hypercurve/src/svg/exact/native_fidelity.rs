@@ -53,10 +53,11 @@ impl Curve2 {
     /// survives a successful proof. The reader supplies the verification
     /// depth independently of the stored construction request.
     ///
-    /// A refused graph buffer returns a construction blocker with
-    /// `StorageUnavailable`. Retry from the original text after restoring
-    /// capacity. The byte and depth limits do not bound scalar arithmetic,
-    /// shared receipt allocations or total memory.
+    /// A refused graph buffer, construction, source selection or receipt
+    /// returns a construction blocker with `StorageUnavailable`. Replayed
+    /// edits can also fail when a new step cannot be stored. Retry from
+    /// the original text. The byte and depth limits do not bound scalar
+    /// arithmetic or total memory.
     pub fn from_native_parallel_fidelity_definition(
         encoded: &str,
         options: crate::SvgOptions,

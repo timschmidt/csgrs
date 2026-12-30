@@ -109,12 +109,13 @@ fn recipe(
         let flag = OnceLock::new();
         flag.set(qualified.unwrap_or(*old.qualified.get().unwrap()))
             .unwrap();
-        ParallelFidelityConstruction2::new(ParallelFidelityConstructionData2 {
+        crate::storage::share(ParallelFidelityConstruction2 {
             path: old.path.clone(),
             distance: old.distance.clone(),
             max_verification_depth: depth_request.unwrap_or(old.max_verification_depth),
             qualified: flag,
         })
+        .unwrap()
     } else {
         receipt.source.construction.clone()
     };
@@ -462,4 +463,78 @@ fn fidelity_replay_lists() {
         ExactReader::new(short, 4).read_reals(),
         Err(SvgError::SizeOverflow { .. })
     ));
+}
+
+/// A verified fit needs the decoded path, its selected source and a
+/// fresh receipt before publication. Retry the identical bytes after each refusal.
+#[test]
+fn fidelity_replay_owner_retry() {
+    use crate::storage::interrupt_owner;
+    let original = fixture();
+    let bytes = original.to_native_parallel_fidelity_definition().unwrap();
+    let read = || Curve2::from_native_parallel_fidelity_definition(&bytes, Default::default());
+    refused(interrupt_owner::<ParallelFidelityConstruction2, _>(
+        0, None, read,
+    ));
+    refused(interrupt_owner::<ParallelFidelitySource2, _>(0, None, read));
+    refused(interrupt_owner::<ParallelFidelityReceipt2, _>(
+        0, None, read,
+    ));
+    let restored = read().unwrap();
+    let receipt = restored.parallel_fidelity().unwrap();
+    assert_eq!(
+        receipt.metric(),
+        CurveParallelFidelityMetric2::SameParameterEuclidean
+    );
+    assert_eq!(receipt.source_curve_index(), 0);
+    assert_eq!(receipt.error_bound(), r!(1 / 20));
+    assert_eq!(
+        restored.to_native_parallel_fidelity_definition().unwrap(),
+        bytes
+    );
+}
+
+/// The affine image is private until its replay step has storage. A second
+/// attempt transports the original reference and records the same shear.
+#[test]
+fn fidelity_affine_owner_retry() {
+    use crate::svg::{ExactAffine2, transform_curve};
+    use crate::{CurveParallelFidelityTransform2, Point2};
+    let curve = exact_lines();
+    let shear = ExactAffine2 {
+        m01: r!(1),
+        ..ExactAffine2::identity()
+    };
+    let transform = || transform_curve(&curve, &shear);
+    assert_eq!(
+        storage::interrupt_owner::<ParallelFidelityStep2, _>(0, None, transform).unwrap_err(),
+        SvgError::Exact(ExactCurveError::blocked(
+            CurveOperation2::Transformation,
+            curve.family(),
+            crate::UncertaintyReason::StorageUnavailable
+        ))
+    );
+    let images = transform().unwrap();
+    let [image] = images.as_slice() else {
+        panic!("one sheared line")
+    };
+    assert_eq!(image.start().coordinates(), Some(&pt!(3, 2)));
+    assert_eq!(image.end().coordinates(), Some(&pt!(5, 2)));
+    let receipt = image.parallel_fidelity().unwrap();
+    assert_eq!(receipt.source_curve_index(), 1);
+    assert!(
+        matches!(receipt.image_transforms().unwrap().as_slice(),[CurveParallelFidelityTransform2::Affine(rows)] if **rows == [1,1,0,1,0,0].map(Real::from))
+    );
+    let bytes = image.to_native_parallel_fidelity_definition().unwrap();
+    let read = || Curve2::from_native_parallel_fidelity_definition(&bytes, Default::default());
+    assert!(
+        matches!(storage::interrupt_owner::<ParallelFidelityStep2,_>(0,None,read), Err(SvgError::Exact(ExactCurveError::Blocked(b))) if b.reason()==crate::UncertaintyReason::StorageUnavailable)
+    );
+    assert_eq!(
+        read()
+            .unwrap()
+            .to_native_parallel_fidelity_definition()
+            .unwrap(),
+        bytes
+    );
 }

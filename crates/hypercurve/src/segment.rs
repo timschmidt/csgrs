@@ -470,13 +470,14 @@ impl LineSeg2 {
     }
 
     /// Apply a line-preserving point map to the endpoints and inherited support. A
-    /// provably collapsed chord fails.
+    /// provably collapsed chord fails. Propagate the first point error without
+    /// publishing a partial segment or dropping its inherited support.
     pub(crate) fn map_points<F>(&self, mut map: F) -> CurveResult<Self>
     where
-        F: FnMut(&Point2) -> Point2,
+        F: FnMut(&Point2) -> CurveResult<Point2>,
     {
-        let start = map(&self.start);
-        let end = map(&self.end);
+        let start = map(&self.start)?;
+        let end = map(&self.end)?;
         self.map_points_between(start, end, map)
     }
 
@@ -490,7 +491,7 @@ impl LineSeg2 {
         mut map: F,
     ) -> CurveResult<Self>
     where
-        F: FnMut(&Point2) -> Point2,
+        F: FnMut(&Point2) -> CurveResult<Point2>,
     {
         if start == end {
             return Err(CurveError::ZeroLengthLine);
@@ -506,8 +507,8 @@ impl LineSeg2 {
             .flatten()
             .map(|support| {
                 storage::share(LineSupport2 {
-                    start: map(&support.start),
-                    end: map(&support.end),
+                    start: map(&support.start)?,
+                    end: map(&support.end)?,
                 })
             })
             .transpose()?;
@@ -2532,7 +2533,28 @@ mod policy_cache_tests {
             Err(CurveError::StorageUnavailable)
         ));
         assert_eq!(step().unwrap().start(), &point(6, -3));
-        let transform = || cut.map_points(|p| p.translated(Real::zero(), Real::one()));
+        for skip in 0..2 {
+            assert_eq!(
+                Point2::refuse_storage(skip, step),
+                Err(CurveError::StorageUnavailable)
+            );
+        }
+        let translation = crate::Similarity2::try_from_real_affine(
+            1.into(),
+            0.into(),
+            0.into(),
+            1.into(),
+            0.into(),
+            1.into(),
+        )
+        .unwrap();
+        let transform = || cut.transform_similarity(&translation);
+        for skip in 0..4 {
+            assert_eq!(
+                Point2::refuse_storage(skip, transform),
+                Err(CurveError::StorageUnavailable)
+            );
+        }
         assert!(matches!(
             storage::interrupt_owner::<LineSupport2, _>(0, None, transform),
             Err(CurveError::StorageUnavailable)
@@ -2953,7 +2975,7 @@ mod policy_cache_tests {
             source.fragment_support().unwrap(),
         );
         let map = |p: &Point2| {
-            Point2::new(
+            Point2::try_new(
                 Real::from(3) * p.x() - Real::from(4) * p.y() + Real::from(7),
                 Real::from(4) * p.x() + Real::from(3) * p.y() - Real::from(2),
             )
@@ -2972,15 +2994,15 @@ mod policy_cache_tests {
         }
         let separation = (Real::one() / Real::from(1_000_000_000_000_i64)).unwrap();
         let shifted = cut_image
-            .map_points(|p| p.translated(Real::zero(), separation.clone()))
+            .map_points(|p| Ok(p.translated(Real::zero(), separation.clone())))
             .unwrap();
         assert!(!image.shares_support_line(&shifted));
         let uncertain = cut_image
             .map_points(|p| {
-                p.translated(
+                Ok(p.translated(
                     Real::zero(),
                     crate::test_support::terminally_unresolved_zero(),
-                )
+                ))
             })
             .unwrap();
         assert!(!image.shares_support_line(&uncertain));

@@ -59,7 +59,7 @@ impl LineSeg2 {
     ///
     /// The offset direction is the normalized left normal `(-dy, dx) / length`.
     /// A negative distance translates right. The result retains directed offset
-    /// provenance for subsequent parallel operations. Refused chord or
+    /// provenance for subsequent parallel operations. Refused endpoint, chord or
     /// history storage returns [`CurveError::StorageUnavailable`]. Normalization and segment
     /// construction can fail. A proved zero distance preserves the source
     /// endpoints and trim support once endpoint distinctness is known.
@@ -89,8 +89,11 @@ impl LineSeg2 {
         let offset_y = &normal_y * &distance;
 
         self.offset_between(
-            self.start().translated(offset_x.clone(), offset_y.clone()),
-            self.end().translated(offset_x, offset_y),
+            Point2::try_new(
+                self.start().x() + offset_x.clone(),
+                self.start().y() + offset_y.clone(),
+            )?,
+            Point2::try_new(self.end().x() + offset_x, self.end().y() + offset_y)?,
             distance,
         )
     }

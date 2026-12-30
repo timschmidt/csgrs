@@ -3882,3 +3882,151 @@ fn native_curve_owner_refusal_retries_the_same_chart() {
         );
     }
 }
+
+/// Refuse the path definition, source selection and two translated points
+/// of a unit parallel. Reuse the measured reversal layout to target an edit
+/// on either child, independently of unrelated scalar and point allocations.
+#[test]
+fn parallel_fidelity_storage_retries_the_original_path() {
+    use hypercurve::{
+        BezierParallelVerificationOptions, Curve2, CurveFamily2, CurveOperation2, CurvePath2,
+        ExactCurveError, LineSeg2, Point2, Real, Similarity2,
+    };
+    let p = Point2::from_values;
+    let line = Curve2::try_from(LineSeg2::try_new(p(0, 0), p(4, 0)).unwrap()).unwrap();
+    let path = CurvePath2::try_new(vec![line.clone()]).unwrap();
+    let options =
+        BezierParallelVerificationOptions::try_new((Real::one() / Real::from(20)).unwrap(), 8)
+            .unwrap();
+    let build = || path.approximate_parallel_blend2d_certified(Real::one(), &options);
+    let blocked = |error: ExactCurveError, operation, family| {
+        let ExactCurveError::Blocked(b) = error else {
+            panic!("expected storage refusal")
+        };
+        assert_eq!(b.operation(), operation);
+        assert_eq!(b.family(), family);
+        assert_eq!(b.reason(), UncertaintyReason::StorageUnavailable);
+    };
+    let family = Some(CurveFamily2::Line);
+    for _ in 0..2 {
+        for skip in 0..4 {
+            blocked(
+                refuse(None, skip, build).unwrap_err(),
+                CurveOperation2::Offset,
+                (skip != 0).then_some(CurveFamily2::Line),
+            );
+        }
+        let built = build().unwrap();
+        let curve = &built.path().curves()[0];
+        assert_eq!(curve.start().coordinates(), Some(&p(0, 1)));
+        assert_eq!(curve.parallel_fidelity().unwrap().source_curve(), &line);
+        let (denied, layout) = test_allocation::try_refuse(None, 0, || curve.reversed());
+        blocked(denied.unwrap_err(), CurveOperation2::Reversal, family);
+        let edit = layout.expect("one reversal record");
+        let half = (Real::one() / Real::from(2)).unwrap();
+        let split = || curve.split_at(half.clone().into());
+        for skip in 0..2 {
+            blocked(
+                refuse(Some(edit), skip, split).unwrap_err(),
+                CurveOperation2::Subdivision,
+                family,
+            );
+        }
+        let (left, right) = split().unwrap();
+        assert_eq!(left.end().coordinates(), Some(&p(2, 1)));
+        assert_eq!(left.end(), right.start());
+        let tx = Similarity2::try_from_real_affine(
+            1.into(),
+            0.into(),
+            0.into(),
+            1.into(),
+            3.into(),
+            4.into(),
+        )
+        .unwrap();
+        let shift = || right.transform_similarity(&tx);
+        for error in [
+            refuse(None, 0, shift),
+            refuse(None, 1, shift),
+            refuse(Some(edit), 0, shift),
+        ] {
+            blocked(error.unwrap_err(), CurveOperation2::Transformation, family);
+        }
+        let image = shift().unwrap().reversed().unwrap();
+        assert_eq!(image.start().coordinates(), Some(&p(7, 5)));
+        assert_eq!(image.end().coordinates(), Some(&p(5, 5)));
+        let proof = image.parallel_fidelity().unwrap();
+        blocked(
+            refuse(None, 0, || proof.image_transforms()).unwrap_err(),
+            CurveOperation2::Evaluation,
+            family,
+        );
+        assert_eq!(proof.image_transforms().unwrap().len(), 1);
+        assert_eq!(proof.source_curve(), &line);
+        assert_eq!(proof.error_bound(), Real::zero());
+    }
+}
+
+/// Pin the completed line parallel and its edited reference under each policy.
+/// These counts cover the exact midpoint queries and the second reversal too.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn parallel_fidelity_composition_dispatch() {
+    use hypercurve::{
+        BezierParallelVerificationOptions, Curve2, CurvePath2, LineSeg2, Point2,
+        PredicatePolicy, Real, Similarity2,
+    };
+    use hyperreal::dispatch_trace as trace;
+    let r = Real::from;
+    let p = Point2::from_values;
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        trace::reset();
+        let run = trace::with_recording(|| {
+            hypercurve::evaluate_under(policy, || {
+                let line =
+                    Curve2::try_from(LineSeg2::try_new(p(0, 0), p(4, 0)).unwrap()).unwrap();
+                let path = CurvePath2::try_new(vec![line.clone()]).unwrap();
+                let options =
+                    BezierParallelVerificationOptions::try_new((r(1) / r(20)).unwrap(), 8)
+                        .unwrap();
+                let offset = path
+                    .approximate_parallel_blend2d_certified(r(1), &options)
+                    .unwrap();
+                let orig = &offset.path().curves()[0];
+                assert_eq!(orig.start().coordinates(), Some(&p(0, 1)));
+                let half = (r(1) / r(2)).unwrap().into();
+                let rev = orig.reversed().unwrap();
+                assert_eq!(rev.point_at(&half).unwrap().coordinates(), Some(&p(2, 1)));
+                let (left, right) = rev.split_at(half).unwrap();
+                assert_eq!(left.end().coordinates(), Some(&p(2, 1)));
+                assert_eq!(right.start().coordinates(), Some(&p(2, 1)));
+                let flip =
+                    Similarity2::try_from_real_affine(r(-1), r(0), r(0), r(1), r(0), r(0))
+                        .unwrap();
+                let flipped = left.transform_similarity(&flip).unwrap();
+                assert_eq!(flipped.end().coordinates(), Some(&p(-2, 1)));
+                assert_eq!(orig, &rev.reversed().unwrap());
+                let receipt = flipped.parallel_fidelity().unwrap();
+                assert_eq!(receipt.image_transforms().unwrap().len(), 1);
+                assert_eq!(receipt.error_bound(), r(0));
+                assert_eq!(receipt.source_curve(), &line);
+                assert_eq!(
+                    receipt.construction_certainty(),
+                    hypercurve::CurveCertainty::Certified
+                );
+            })
+        });
+        assert!(run.is_certified());
+        let counts = trace::take_trace();
+        for (operation, path, expected) in [
+            ("mul", "exact-rational", 32),
+            ("add", "same-symbolic-basis", 19),
+            ("sub", "same-symbolic-basis", 29),
+            ("sqrt", "rational-perfect-square", 1),
+            ("product_sum", "exact-rational-known-shared-denom", 15),
+        ] {
+            assert_eq!(counts.path_count("real", operation, path), expected, "{path}");
+        }
+        assert_eq!(counts.correlation_summary().approximation_events, 0);
+    }
+}
