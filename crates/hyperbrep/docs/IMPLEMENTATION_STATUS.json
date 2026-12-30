@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_on": "2026-12-26",
+  "updated_on": "2026-12-30",
   "plan": "DEVELOPMENT_PLAN.md",
   "research": "ALGORITHM_RESEARCH.md",
   "property_ledger": "../../../docs/properties-status.json",
@@ -6929,6 +6929,65 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#spatial-parameter-ownership-and-directed-endpoints-26-december-2026",
       "limits": "Conversion does not prove membership, incidence or chart compatibility. Replay and evaluation still require valid selectors and supported consumers. Archive timing and I/O code size remain under review."
+    },
+    {
+      "id": "single-span-nurbs-plane-sections",
+      "source_base_revision": "36a2342fd",
+      "properties": [
+        "P4",
+        "P5",
+        "P6",
+        "P8",
+        "P9",
+        "P10",
+        "P20",
+        "P24",
+        "P26",
+        "P30",
+        "P35",
+        "P36",
+        "P37"
+      ],
+      "change": "Use the homogeneous plane pullback on a single clamped span after a native capability decline. Preserve the knot chart, handle zero residuals and reserve the branch table before publication.",
+      "source": "../src/geometry/plane_tensor.rs",
+      "regressions": [
+        "single_span_section_topology",
+        "single_span_section_retry",
+        "single_span_section_replay"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.part-6.md#single-span-nurbs-plane-sections-30-december-2026",
+      "limits": "Beyond the hull proofs, this route requires an injective plane projection and completed polynomial decomposition. It does not solve arbitrary multi-span sections."
+    },
+    {
+      "id": "translated-profile-sections",
+      "source_base_revision": "1421d1a3b",
+      "properties": [
+        "P4",
+        "P5",
+        "P6",
+        "P8",
+        "P9",
+        "P10",
+        "P20",
+        "P24",
+        "P26",
+        "P30",
+        "P35",
+        "P36",
+        "P37"
+      ],
+      "change": "Return an empty section when the transverse ruling graph misses the closed rectangle and has no isolated contacts. Check graph, clipping and validation storage and observe stopped work before publication.",
+      "source": "../src/geometry.rs",
+      "regressions": [
+        "translated_clearance_and_contact",
+        "translated_clearance_replay",
+        "translated_graph_storage",
+        "translated_clip_storage",
+        "translated_validation_storage",
+        "translated_clip_retry"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.part-6.md#translated-profile-sections-30-december-2026",
+      "limits": "Requires a recognized translation, decided predicates and representable cuts. Checked tables do not bound all scalar, box or downstream allocations."
     }
   ],
   "work_packages": [

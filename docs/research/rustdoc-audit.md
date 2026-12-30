@@ -66637,16 +66637,20 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Single-span NURBS plane sections](rustdoc-audit.part-6.md#single-span-nurbs-plane-sections-30-december-2026)
 
+## Translated profile sections (30 December 2026)
+
+[Translated profile sections](rustdoc-audit.part-6.md#translated-profile-sections-30-december-2026)
+
 ## Next work
 
-At this checkpoint 394 Rust files match explicit versions and 3,213
+At this checkpoint 406 Rust files match explicit versions and 3,202
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Check the fallback for private scalar owners, boxed fractions and
 multiword limbs separately from the [folded cubic](rustdoc-audit.part-6.md#rational-shifts-and-square-factors-30-december-2026).
-Review Bareiss and coefficient adapters. Follow native translated
-NURBS sections and seam handling through `hyperbrep/src/geometry.rs`
-and the remaining cases in `tests/support/plane_tensor_sections.rs`.
+Review Bareiss and coefficient adapters. Trace parameter domains and
+box allocations through the remaining Hyperbrep pcurve consumers,
+including restriction, reversal and face validation.
 Check the other parameter-pair selectors and cache paths in
 `bezier_offset/bivariate_replay.rs` and the remaining resultant
 routines outside the axis proofs.

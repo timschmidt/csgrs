@@ -75,8 +75,7 @@ fn check_archive(archive: &str) {
 }
 
 /// Prove disjointness in the authored frame and serialize both original operands.
-fn graph_archive(heights: [Real; 3]) -> String {
-    let surface = graph(heights);
+fn disjoint_archive(surface: Surface) -> String {
     let plane = Surface::plane(Point3::origin(), Vector3::x(), Vector3::y()).unwrap();
     assert!(matches!(
         plane.intersect_surface(&surface).unwrap(),
@@ -110,7 +109,12 @@ fn empty_axis_sections_replay_in_a_fresh_process_and_intersect_again() {
         [(-3).into(), half(-5), (-2).into()],
         [4.into(), 2.into(), 1.into()],
     ] {
-        model_replay::in_both(CASE, CHILD, || graph_archive(heights), check_archive);
+        model_replay::in_both(
+            CASE,
+            CHILD,
+            || disjoint_archive(graph(heights)),
+            check_archive,
+        );
         if receiving {
             return;
         }
@@ -126,7 +130,7 @@ fn empty_section_archive_path() {
         "hyperbrep-empty-section-{}.json",
         std::process::id()
     ));
-    let archive = graph_archive([1.into(), 1.into(), 2.into()]);
+    let archive = disjoint_archive(graph([1.into(), 1.into(), 2.into()]));
     let file = std::fs::File::create_new(&path).unwrap();
     let replay = std::panic::catch_unwind(|| {
         let mut output = file;
@@ -138,4 +142,95 @@ fn empty_section_archive_path() {
     if let Err(error) = replay {
         std::panic::resume_unwind(error);
     }
+}
+
+/// A translated quadratic spline on two unequal spans. In the first local
+/// chart the height above the nearer ruling limit is
+/// `gap + (2t−1)²/(1+2t(1−t))`. The second span stays at `gap+1`.
+/// Reflect the ruling or exchange knot axes without changing that minimum.
+fn translated_patch(transpose: bool, upper: bool, gap: &Real) -> Surface {
+    let axis = [-2, -2, 7, 7].map(Real::from).to_vec();
+    let knots = [2, 2, 2, 4, 4, 7, 7, 7].map(Real::from).to_vec();
+    let (cols, rows) = if transpose { (5, 2) } else { (2, 5) };
+    let mut points = Vec::new();
+    let mut weights = Vec::new();
+    for row in 0..rows {
+        let mut positions = Vec::new();
+        let mut row_weights = Vec::new();
+        for col in 0..cols {
+            let (x, i) = if transpose { (row, col) } else { (col, row) };
+            let distance = if upper { 1 - x } else { x };
+            let height = if i == 1 { half(-1) } else { Real::one() };
+            positions.push(Point3::new(
+                x.into(),
+                i.into(),
+                height + gap + Real::from(distance),
+            ));
+            row_weights.push(if i == 1 { 2.into() } else { Real::one() });
+        }
+        points.push(positions);
+        weights.push(row_weights);
+    }
+    if transpose {
+        Surface::nurbs(2, 1, points, weights, knots, axis)
+    } else {
+        Surface::nurbs(1, 2, points, weights, axis, knots)
+    }
+    .unwrap()
+}
+
+/// Control heights straddle the cutting plane in both cases. A positive
+/// gap leaves an empty section while zero leaves exactly the tangent point.
+#[test]
+fn translated_clearance_and_contact() {
+    let gap = (Real::one() / Real::from(1_000_000_000_000_i64)).unwrap();
+    let plane = Surface::plane(Point3::origin(), Vector3::x(), Vector3::y()).unwrap();
+    for transpose in [false, true] {
+        for upper in [false, true] {
+            let clear = translated_patch(transpose, upper, &gap);
+            let tangent = translated_patch(transpose, upper, &Real::zero());
+            let expected = Point3::new(i32::from(upper).into(), 1.into(), 0.into()).into();
+            for policy in [
+                hypercurve::PredicatePolicy::STRICT,
+                hypercurve::PredicatePolicy::APPROXIMATE_512,
+            ] {
+                hypercurve::evaluate_under(policy, || {
+                    for (a, b) in [(&plane, &tangent), (&tangent, &plane)] {
+                        let SurfaceSurfaceIntersection::Point(hit) =
+                            a.intersect_surface(b).unwrap()
+                        else {
+                            panic!("one tangent point")
+                        };
+                        assert!(hit.coincides_with(&expected).unwrap());
+                    }
+                    for (a, b) in [(&plane, &clear), (&clear, &plane)] {
+                        assert!(matches!(
+                            a.intersect_surface(b).unwrap(),
+                            SurfaceSurfaceIntersection::None
+                        ));
+                    }
+                })
+                .certified()
+                .unwrap();
+            }
+        }
+    }
+}
+
+/// Preserve disjointness when the chart is rebuilt in a new process,
+/// transformed and decoded a second time.
+#[test]
+fn translated_clearance_replay() {
+    model_replay::in_both(
+        "translated_clearance_replay",
+        "HYPERBREP_TRANSLATED_CLEARANCE_CHILD",
+        || {
+            disjoint_archive(translated_patch(
+                true,
+                true,
+                &(half(1) / Real::from(2)).unwrap(),
+            ))
+        },
+        check_archive,
+    );
 }

@@ -204,7 +204,8 @@ fn model_and_replay(sections: &[SurfaceIntersectionCurve], surface: &Surface, ta
     restored
 }
 
-/// Check the four cardinal points of an interior circle and require the plane intersection to succeed.
+/// Check all four cardinal points on the patch and on the two returned
+/// half-circles, including their common endpoints and both UV images.
 pub fn original_full_interior_loop() {
     // z=(u-1/2)^2+(v-1/2)^2-1/16. Its zero set is a complete
     // radius-1/4 circle strictly inside [0,1]^2, with no boundary seed.
@@ -248,6 +249,15 @@ pub fn original_full_interior_loop() {
         section.is_ok(),
         "an interior-loop section needs a complete surface intersection result"
     );
+    let halves = branches(section.unwrap());
+    assert_eq!(halves.len(), 2);
+    for (arc, middle) in halves.iter().zip([q(1, 4), q(3, 4)]) {
+        assert_eq!(arc.polynomial_contact_exponent(), Some(1));
+        check_correspondence(arc, &plane, &surface);
+        for (x, y) in [(q(1, 4), q(1, 2)), (q(1, 2), middle), (q(3, 4), q(1, 2))] {
+            check_height_section(arc, &plane, &surface, x.clone(), x, y);
+        }
+    }
 }
 
 /// Require both circle branches and verify both surface images after reversal, restriction and archive replay.

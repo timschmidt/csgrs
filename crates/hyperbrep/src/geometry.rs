@@ -5442,6 +5442,9 @@ impl Surface {
     /// On a translated profile, a transverse cut can also have isolated
     /// contacts on either limit of the ruling. These survive alongside
     /// the clipped graphs unless their spatial images are already covered.
+    /// An empty graph trim proves separation only after excluding these
+    /// contacts, including visits at interior knots. A refused graph,
+    /// interval or contact table reports numeric exhaustion.
     /// On translated multi-span splines a plane parallel to the rulings can
     /// recover isolated contacts using the profile root’s enclosing knot cell.
     /// Both native knot axes and the original factor order survive this recovery.
@@ -6836,7 +6839,8 @@ fn lift_plane_curve(
 /// then map that fraction into the native ruling interval. A line gives one
 /// segment and a rational profile gives one graph per Bézier span. Preserve
 /// the map to each profile interval. Unsupported families return `None`.
-/// Scalar, subdivision and graph construction failures propagate.
+/// Reserve one carrier per native span. Scalar, subdivision, storage
+/// and graph construction failures discard the entire table.
 fn linear_section_pcurve_carriers(
     profile: &Curve3,
     plane_origin: &Point3,
@@ -6846,6 +6850,7 @@ fn linear_section_pcurve_carriers(
     coefficient_scale: &Real,
     coefficient_offset: &Real,
 ) -> GeometryResult<Option<Vec<MaterializedSurfacePcurve>>> {
+    use crate::reservation::geometry_vec;
     let coefficient = |point: &Point3| {
         let normalized = (plane_normal.dot(&(plane_origin - point)) / denominator)
             .map_err(GeometryError::Numeric)?;
@@ -6853,7 +6858,7 @@ fn linear_section_pcurve_carriers(
     };
     let span = profile.domain().represented_end()? - profile.domain().represented_start()?;
     match &profile.data.geometry {
-        CurveGeometry3::Line(line) => Ok(Some(vec![MaterializedSurfacePcurve {
+        CurveGeometry3::Line(line) => Ok(Some(geometry_vec([MaterializedSurfacePcurve {
             curve: Curve2::try_from(LineSeg2::try_new(
                 section_parameter_point(
                     profile.domain().represented_start()?.clone(),
@@ -6870,17 +6875,20 @@ fn linear_section_pcurve_carriers(
                 scale: span,
                 offset: profile.domain().represented_start()?.clone(),
             },
-        }])),
-        CurveGeometry3::RationalBezier(curve) => Ok(Some(vec![rational_linear_section_carrier(
-            curve,
-            profile.domain().represented_start()?,
-            &span,
-            &coefficient,
-            profile_axis,
-        )?])),
+        }])?)),
+        CurveGeometry3::RationalBezier(curve) => {
+            Ok(Some(geometry_vec([rational_linear_section_carrier(
+                curve,
+                profile.domain().represented_start()?,
+                &span,
+                &coefficient,
+                profile_axis,
+            )?])?))
+        }
         CurveGeometry3::Nurbs(nurbs) => {
-            let mut carriers = Vec::new();
-            for (segment, domain) in decompose_nurbs_into_bezier_segments(nurbs)? {
+            let segments = decompose_nurbs_into_bezier_segments(nurbs)?;
+            let mut carriers = reserved_geometry_buffer(segments.len())?;
+            for (segment, domain) in segments {
                 let CurveGeometry3::RationalBezier(curve) = &segment.data.geometry else {
                     unreachable!("NURBS decomposition produces rational Bézier segments");
                 };
@@ -7001,15 +7009,12 @@ pub(crate) fn materialize_nurbs_parameter_graph(
     if coefficients.len() != weights.len() {
         return Err(GeometryError::WeightCountMismatch);
     }
-    let synthetic = Curve3::nurbs(
-        degree,
+    let controls = crate::reservation::geometry_table(
         coefficients
             .iter()
-            .map(|coefficient| Point3::new(coefficient.clone(), Real::zero(), Real::zero()))
-            .collect(),
-        weights.to_vec(),
-        knots.to_vec(),
+            .map(|coefficient| Point3::new(coefficient.clone(), Real::zero(), Real::zero())),
     )?;
+    let synthetic = Curve3::nurbs(degree, controls, copy_slice(weights)?, copy_slice(knots)?)?;
     let CurveGeometry3::Nurbs(nurbs) = &synthetic.data.geometry else {
         unreachable!("synthetic NURBS graph source retains NURBS geometry");
     };
@@ -7017,9 +7022,10 @@ pub(crate) fn materialize_nurbs_parameter_graph(
         SurfaceIsoAxis::U => TensorAxis::U,
         SurfaceIsoAxis::V => TensorAxis::V,
     };
-    let mut curves = Vec::new();
-    let mut boundaries = Vec::new();
-    for (segment, domain) in decompose_nurbs_into_bezier_segments(nurbs)? {
+    let segments = decompose_nurbs_into_bezier_segments(nurbs)?;
+    let mut curves = reserved_geometry_buffer(segments.len())?;
+    let mut boundaries = reserved_geometry_buffer(segments.len().saturating_add(1))?;
+    for (segment, domain) in segments {
         let CurveGeometry3::RationalBezier(curve) = &segment.data.geometry else {
             unreachable!("NURBS decomposition produces rational Bézier segments");
         };
@@ -7060,7 +7066,8 @@ fn section_parameter_point(
 /// For a degree n profile with denominator W, the affine parameter times W
 /// has degree at most n+1. Elevate W and the weighted ruling numerator to
 /// that same degree. The coefficient callback must be affine on the controls.
-/// Return the unit-to-profile map and propagate degree or division failures.
+/// Return the unit-to-profile map. Degree, division or storage failures
+/// leave no partially elevated control net.
 fn rational_linear_section_carrier(
     curve: &RationalBezier3,
     parameter_start: &Real,
@@ -7071,14 +7078,16 @@ fn rational_linear_section_carrier(
     let degree_plus_one = curve.weights.len();
     let denominator_degree =
         Real::from(i64::try_from(degree_plus_one).map_err(|_| GeometryError::InvalidDegree)?);
-    let section_homogeneous = curve
-        .control_points
-        .iter()
-        .zip(&curve.weights)
-        .map(|(point, weight)| Ok::<_, GeometryError>(weight * coefficient(point)?))
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut elevated_weights = Vec::with_capacity(degree_plus_one + 1);
-    let mut elevated_points = Vec::with_capacity(degree_plus_one + 1);
+    let section_homogeneous = crate::reservation::collect_geometry(
+        curve
+            .control_points
+            .iter()
+            .zip(&curve.weights)
+            .map(|(point, weight)| Ok::<_, GeometryError>(weight * coefficient(point)?)),
+    )?;
+    let count = degree_plus_one.saturating_add(1);
+    let mut elevated_weights = reserved_geometry_buffer(count)?;
+    let mut elevated_points = reserved_geometry_buffer(count)?;
     for index in 0..=degree_plus_one {
         let alpha = (Real::from(i64::try_from(index).map_err(|_| GeometryError::InvalidDegree)?)
             / &denominator_degree)
@@ -8079,7 +8088,8 @@ fn curve_is_strictly_on_one_plane_side(
 /// Clip the materialized graph in the native parameter rectangle. The
 /// planar trim keeps only positive-length intervals, so check for isolated
 /// boundary visits separately before publishing the spatial section.
-/// Missing scalar cuts still block interval restriction.
+/// Missing scalar cuts still block interval restriction. Storage failures
+/// discard all intervals, restricted traces and isolated points.
 fn clip_linear_tensor_section(
     section: &SurfaceIntersectionCurve,
     plane: &PlaneSurface,
@@ -8109,7 +8119,7 @@ fn clip_linear_tensor_section(
     let trimmed = materialized
         .curve()
         .trim_inside_region_with_parameters(&region)?;
-    let mut intervals: Vec<(Real, Real)> = Vec::with_capacity(trimmed.len());
+    let mut intervals: Vec<(Real, Real)> = reserved_geometry_buffer(trimmed.len())?;
     for fragment in trimmed {
         let Some((pcurve_start, pcurve_end)) = fragment.represented_parameter_range() else {
             return Err(GeometryError::UnrepresentableParameter);
@@ -8136,10 +8146,11 @@ fn clip_linear_tensor_section(
             intervals.push((spatial_start, spatial_end));
         }
     }
-    let fragments = intervals
-        .iter()
-        .map(|(start, end)| section.subcurve(start, end))
-        .collect::<GeometryResult<Vec<_>>>()?;
+    let fragments = crate::reservation::collect_geometry(
+        intervals
+            .iter()
+            .map(|(start, end)| section.subcurve(start, end)),
+    )?;
 
     let mut points = Vec::new();
     for upper in [false, true] {
@@ -8187,12 +8198,15 @@ fn clip_linear_tensor_section(
                     continue 'contact;
                 }
             }
-            points.push(point);
+            crate::reservation::push_geometry(&mut points, point)?;
         }
     }
-    if fragments.is_empty() && points.is_empty() {
-        // Preserve the general pullback fallback for an empty trim.
-        return Err(GeometryError::UnsupportedIntersection);
+    // One UV coordinate is the profile parameter, so the graph cannot
+    // collapse on a span. The closed trim includes every positive-length
+    // boundary overlap. By continuity any remaining isolated visit must
+    // meet a ruling limit, including at a shared knot. Both were checked.
+    if let Some(receipt) = hypersolve::work_budget::exhaustion() {
+        return Err(GeometryError::WorkBudget(receipt));
     }
     Ok(SurfaceSurfaceIntersection::from_points_and_traces(
         points, fragments,
@@ -8226,7 +8240,8 @@ fn may_have_isolated_ruling_contact(orders: &[(Ordering, Ordering)], upper: bool
 }
 
 /// Construct the closed material rectangle in UV order for the input
-/// profile and ruling intervals. Degenerate or invalid contours fail.
+/// profile and ruling intervals. Reject invalid contours and propagate
+/// refusal of the four edges or the single material contour.
 fn tensor_parameter_region(
     profile_axis: TensorAxis,
     profile_start: &Real,
@@ -8248,20 +8263,18 @@ fn tensor_parameter_region(
             CurvePoint2::new(coefficient_start.clone(), profile_end.clone()),
         ],
     };
-    let contour = Contour2::try_new(
-        (0..points.len())
-            .map(|index| {
-                LineSeg2::try_new(
-                    points[index].clone(),
-                    points[(index + 1) % points.len()].clone(),
-                )
-                .map(Segment2::Line)
-            })
-            .collect::<Result<Vec<_>, _>>()?,
-    )?;
-    Ok(CurveRegion2::try_from_native_material_contours(vec![
-        contour,
-    ])?)
+    let edges = crate::reservation::collect_geometry((0..points.len()).map(|index| {
+        LineSeg2::try_new(
+            points[index].clone(),
+            points[(index + 1) % points.len()].clone(),
+        )
+        .map(Segment2::Line)
+        .map_err(GeometryError::from)
+    }))?;
+    let contour = Contour2::try_new(edges)?;
+    Ok(CurveRegion2::try_from_native_material_contours(
+        crate::reservation::geometry_vec([contour])?,
+    )?)
 }
 
 /// Apply the affine projection along the supplied ruling using its

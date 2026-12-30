@@ -14,6 +14,24 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Translated profile sections (30 December 2026)
+
+Keep the [complete transverse clip and checked graph storage](rustdoc-audit.part-6.md#translated-profile-sections-30-december-2026).
+A two-span profile can stay clear of the cutting plane even when
+its control heights change sign. The clip now returns an empty
+section after excluding isolated contacts. All 24 probe traces
+and solver counts matched, as did the 20 previously successful
+results. Across those 20 calls, serialized geometry and pcurves
+matched byte for byte. Both runs made 21,729 allocation requests.
+Requested bytes fell from 3,556,584 to 3,550,184, counting each
+reallocation at its new size. Three allocation refusals during
+graph materialization now return exhaustion. Retrying the same
+mapping succeeds.
+
+The common x86-64 Linux development executable decreased from
+102,425,872 to 102,404,992 bytes. No shipped size, elapsed time
+or peak memory result is inferred from this comparison.
+
 ### Single-span NURBS plane sections (30 December 2026)
 
 Keep the [single-span plane solver after a native decline](rustdoc-audit.part-6.md#single-span-nurbs-plane-sections-30-december-2026).

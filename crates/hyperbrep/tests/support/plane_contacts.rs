@@ -323,7 +323,7 @@ pub fn nonunit_nurbs_contacts_use_original_curve_parameters() {
     );
 }
 
-/// Build a linear spline with two on-plane spans and an isolated crossing at knot parameter six.
+/// Build a linear spline with two on-plane spans and an isolated crossing halfway between knots five and seven.
 fn mixed_nurbs() -> Curve3 {
     Curve3::nurbs(
         1,

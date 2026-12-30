@@ -11746,3 +11746,123 @@ Local evidence branch `rustdoc-tensor-sections-20261230` at
 `194fdd74b14a74d4f29b352ee066a6d000fcade5` retains
 `docs/evidence/2026-12-30-tensor-sections` (126 files, 385,440 bytes,
 digest `661e9c34361d3b3c552bd2b5370c4d77079b6d6a318332ab4fa0a63aeaa55b46`).
+
+## Translated profile sections (30 December 2026)
+
+Hyperbrep owns the native ruling graph, its chart, the section
+and the pcurves on both surfaces. Hypercurve supplies the closed
+region trim. The affected properties are P4–P6, P8–P10, P20,
+P24, P26, P30 and P35–P37.
+
+On `1421d1a3b48811cdbe8c3f2e4942be9e738c77bc` both new
+public regressions failed with `UnsupportedIntersection`.
+Four private regressions also failed. Independent refusal of
+224 bytes for the carriers, 16 for the joined graph pieces
+or 32 for the elevated controls aborted the parent in three
+separate processes. Each now reports numeric exhaustion and
+the same materialization succeeds on retry.
+
+### Scope of the empty result
+
+For a translated profile `P(t) + r D`, a plane with normal
+`n` through `A` determines `r = n · (A − P(t)) / (n · D)`
+when the denominator is nonzero. The graph retains the profile
+coordinate and cannot collapse in UV. Positive weights and the
+admitted interior knot multiplicities give continuity across
+spans. A visit strictly between ruling limits therefore contains
+a parameter interval, even at a knot or a domain endpoint.
+The closed trim includes boundary overlaps of positive length.
+Every remaining isolated visit must meet a ruling limit.
+
+After checking both limits and excluding images already covered
+by traces or other points, empty tables now certify a miss.
+The clip checks stopped solver work before publishing the result.
+The graph, validation, rectangle, interval, fragment and isolated
+point tables use checked reservations. Scalar storage, boxes and
+downstream allocations remain outside this local guarantee.
+The argument requires the recognized transverse translation
+and decided predicates. It adds no general multi-span decomposition.
+
+### Acceptance witnesses
+
+On the first span [2,4] in local parameter t the nearer boundary
+height is `gap + (2t−1)² / (1+2t(1−t))`. The second span [4,7]
+stays at `gap+1`. The ruling chart is [−2,7]. With zero gap
+the unique contact has y = 1 and z = 0, with x = 0 or 1 according
+to the reflection. At a gap of 10⁻¹² the control hull still
+straddles the plane but the entire patch misses it. Both operand
+orders, axis orders and reflections passed under both outer
+policies. A quarter-unit gap survived fresh-process replay and
+affine transport.
+
+The private cases cover joined spans, separate isolated endpoints
+beside a trace, independent graph validation, refused buffers,
+cancellation, zero work and retry. The empty case locks dispatch
+counts and checks for zero approximation events. The interior
+circle regression now checks both simple branches, their endpoints,
+midpoints and correspondence on both surfaces.
+
+### Review boundary
+
+Read 7,147 lines across thirteen files, including the revised
+empty-section suite. Reviewed plane contacts, weighted spans,
+native tensor charts, pcurve materialization, cache publication,
+iso-curve storage, differential tests and section consumers.
+The large geometry dispatcher received focused review only.
+
+- Whole-file SHA-256 `crates/hyperbrep/src/geometry/curve_plane.rs` `2c184378ce9fffc6e3a85bab6289c4c5a0f9f808a04270bb4d17c5e9ecc160c2`
+- Whole-file SHA-256 `crates/hyperbrep/src/geometry/pcurve.rs` `f8d24b8b040f6eef03ea17e6dbc0f900568f481aab995f448d9283341bf0cba6`
+- Whole-file SHA-256 `crates/hyperbrep/src/geometry/pcurve/tests.rs` `9bff6590ca1a94ebdb567b5c83ea540dfa393b088384e00f827c3085e361bbee`
+- Whole-file SHA-256 `crates/hyperbrep/src/geometry/tensor.rs` `9d826078adb102f4839d9097521f9cca91fca7366b007aaf3ebcfdc022df953e`
+- Whole-file SHA-256 `crates/hyperbrep/src/geometry/rational_span.rs` `7e6374e68204805300ac926c0fbf7aca0512dc38f8d472484b8c6e539e7e53e5`
+- Whole-file SHA-256 `crates/hyperbrep/src/cache.rs` `afb6ef157e16f4652f209235dae0a7d2cc9401833ecd950877898f1c21a0e62a`
+- Whole-file SHA-256 `crates/hyperbrep/src/geometry/tests/iso_storage.rs` `fcd7ebb135577f059db5f1a9b5e8f724987c0b898815277d6f77f9c3f887256c`
+- Whole-file SHA-256 `crates/hyperbrep/tests/empty_plane_sections.rs` `8bba2ecf7c79d75f73502bb02196ffac49147323c4b0169d693a26fee8252391`
+- Whole-file SHA-256 `crates/hyperbrep/tests/plane_contacts.rs` `c3598698b064037c9e6be04154cf8cabd738f175d568a710d27b6db396c03218`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/plane_contacts.rs` `1629d705279a457de00b4501f3cfe0527d62adb9f6915320e07dbc7a6074d8de`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/plane_tensor_sections.rs` `eb52067134e167c0ea6935700c3b2462c788cec266c71c51107150f3fa04842b`
+- Whole-file SHA-256 `crates/hyperbrep/tests/surface_differentials.rs` `09e9bfba3a343a94075bc081adce39a67b85410b1ebcd4baecd48886ef944b1e`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/surface_differentials.rs` `45c1dfdf419dc88b2677ea343cbcd25fbd31d902f5561f53bb6ed871ad4ffd8e`
+
+### Checks and limits
+
+Across six cases repeated under each outer policy, all 24 work
+and dispatch records matched. Four unsupported results became
+empty sections. Only the tangent needed a refinement. No case
+used a promotion. A separate probe of the 20 previous successes
+serialized identical models including both materialized pcurves
+where present. The calling thread made 21,729 requests on each
+revision. Total requested bytes fell from 3,556,584 to 3,550,184
+counting each reallocation at its new size. The common development
+executable shrank by 20,880 bytes on x86-64 Linux. No timing,
+peak memory or shipped size conclusion.
+
+The broader default and all-feature Hyperbrep selections passed
+274 and 284 tests during development. Final selections passed
+159 and 171 library tests plus nine doctests each, 22 focused
+public tests and 28 tensor and face-split tests. Hyperbrep IO
+passed 23 unit and exchange tests. WASI Preview 1 passed 24
+in-process tests on Node's experimental runner. Counts overlap.
+Formatting and all-target all-feature Hyperbrep Clippy passed.
+Full workflows were waived.
+
+Public and private Hyperbrep Rustdoc passed with warnings denied
+at default and all features. Checked fields, derived methods,
+links and 24 rendered pages. Nightly expansion matched 808
+library tests and 59 integration registrations. Final nightly
+selections passed 171 library and 13 integration tests.
+Of 105,525 parsed declarations, 103,636 had literal docs,
+1,886 used inner module docs and three included READMEs.
+All 1,303 block-local declarations and 115 integration digests
+matched. The staged patch replayed against ten candidate files.
+Verified the two new capability records and their test references.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 20 serial issue IDs, 40 failing checks, four
+controls and the R7 split of three failures and five passes. No new
+CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-ruling-seams-20261230` at
+`e4d5dd25ede3d9021608969e55ee7a817a32ae6a` retains
+`docs/evidence/2026-12-30-ruling-seams` (117 files, 333,580 bytes,
+digest `104a7b1b8093055f3f1e2c09c9f7ac0310189aff1ab898b6a89a7fb0af57d606`).

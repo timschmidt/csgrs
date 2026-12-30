@@ -297,7 +297,10 @@ impl SurfaceIntersectionPcurve {
     /// The returned correspondence maps native pcurve parameters to spatial
     /// parameters, including angular sweep correspondence for circular arcs.
     /// A mapping that cannot be represented by one Hypercurve carrier remains
-    /// explicitly unsupported. A trace with no operand chart returns
+    /// explicitly unsupported. For a translated profile, restricted spans
+    /// keep their spatial endpoints as knot boundaries when joined.
+    /// A refused span, control or boundary table returns numeric exhaustion
+    /// without consuming the original mapping. A trace with no operand chart returns
     /// [`GeometryError::UnsupportedIntersection`] even when a domain endpoint is selected.
     pub fn materialize(&self) -> GeometryResult<MaterializedSurfacePcurve> {
         crate::context::strict(|| {
@@ -432,8 +435,9 @@ impl SurfaceIntersectionPcurve {
                     if carriers.len() == 1 {
                         return Ok(carriers.remove(0));
                     }
-                    let mut curves = Vec::with_capacity(carriers.len());
-                    let mut boundaries = Vec::with_capacity(carriers.len() + 1);
+                    let mut curves = reserved_geometry_buffer(carriers.len())?;
+                    let mut boundaries =
+                        reserved_geometry_buffer(carriers.len().saturating_add(1))?;
                     for carrier in carriers {
                         let domain = carrier.curve.parameter_domain();
                         let (start, end) = domain
@@ -607,7 +611,7 @@ impl SurfaceIntersectionPcurve {
         } = &self.mapping
         else {
             return match self.materialize() {
-                Ok(carrier) => Ok(Some(vec![carrier])),
+                Ok(carrier) => Ok(Some(crate::reservation::geometry_vec([carrier])?)),
                 Err(GeometryError::UnsupportedIntersection) => Ok(None),
                 Err(error) => Err(error),
             };
@@ -640,7 +644,7 @@ impl SurfaceIntersectionPcurve {
         } else {
             (source_start, source_end)
         };
-        let mut result = Vec::with_capacity(carriers.len());
+        let mut result = reserved_geometry_buffer(carriers.len())?;
         for carrier in carriers {
             let (scale, offset) = carrier
                 .correspondence
@@ -776,3 +780,6 @@ impl MaterializedSurfacePcurve {
         })
     }
 }
+
+#[cfg(test)]
+mod tests;

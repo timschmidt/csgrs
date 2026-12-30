@@ -939,6 +939,7 @@ preserves the underlying Hypercurve blocker in `GeometryError::PlanarCurve`.
 | Plane / positive-weight `2×2` rational Bézier tensor | Empty, isolated corner points, boundary or factorized iso-lines, bounded rational-quartic branches separated at poles, a branch plus an isolated corner, or complete containment |
 | Plane / positive-weight degree-one `2×2` NURBS tensor | The same bilinear outcomes, with every retained line or rational pcurve mapped exactly into the authored active knot domains |
 | Plane / general positive-weight rational Bézier tensor | Complete UV decomposition of the plane pullback, including vertical components. Vertical chords u = r are published as the tensor's exact iso-curves with native iso-segment tensor pcurves and plane pcurves projected from their weighted controls. Branches of a polynomial in v alone (exactly certified constant) whose plane projection folds keep the branch (and its repeated-factor multiplicity) as tensor pcurve and tensor-image spatial curve, with the exact projected iso-curve as plane pcurve. For other branches, when the plane's own projection is certified injective on the unit square, sections are planar images with both exact pcurves; when it folds the tensor but a coordinate-plane projection certifies the tensor injective, sections are tensor images with the tensor pcurve retained and the plane pcurve unavailable (not fitted). Otherwise typed |
+| Plane / single clamped positive-weight NURBS span after a native solver declines | Strictly one-sided control heights certify a miss. All-zero heights certify containment. Further decomposition requires a certified injective projection into the plane chart across the active rectangle and completion within the solver limits. Isolated points and branches retain their exact images. See the [single-span regressions](../../../docs/research/rustdoc-audit.part-6.md#single-span-nurbs-plane-sections-30-december-2026) |
 
 The [bilinear regression cases](../../../docs/research/rustdoc-audit.md#hyperbrep-bilinear-plane-sections-16-december-2026)
 include an isolated corner alongside a rational section on either patch
@@ -962,7 +963,13 @@ comparison proof indexes up to 512 distinct arithmetic recipes. Indexing
 and projection share 8,192 work charges. Larger or different expressions
 can still leave a predicate undecided.
 
-Clipping a translated profile checks both ruling boundaries for
+For a [translated profile](../../../docs/research/rustdoc-audit.part-6.md#translated-profile-sections-30-december-2026)
+cut transversely to the rulings, the plane determines one ruling
+fraction at each profile parameter. Clip its graph to the closed
+knot rectangle. A miss requires both an empty interval list and
+the absence of isolated contacts. Mixed signs among the control
+heights alone cannot distinguish a near miss from tangency.
+Clipping checks both ruling boundaries for
 isolated points, including repeated roots and contacts at spline knots.
 For `S(u,v) = (u,v,u + v − 2v²)` on the unit square the plane `z = 0`
 selects the origin and the graph `u = 2v² − v` for `1/2 ≤ v ≤ 1`.
