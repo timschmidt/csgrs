@@ -12094,3 +12094,129 @@ Local evidence branch `rustdoc-face-partitions-20261230` at
 `a2c2d541e6bdb5968b94506fc3b80ca21dfd0912` retains
 `docs/evidence/2026-12-30-face-partitions` (72 files, 305,532 bytes,
 digest `5282007913c62d34f52a94bb0b2307132479f9332d3c8f63b61b617e73040110`).
+
+## Edit revisions (30 December 2026)
+
+Hyperbrep owns revision identity, staged incidence and proof lifetime.
+The affected properties are P4–P6, P8–P10, P15, P17–P20, P26–P27,
+P30 and P35–P37. These changes preserve the accepted model domain.
+
+On `eaca3611b7256c9953ea87ce2da8073a463e20f7`, six isolated
+processes aborted on allocator refusal. The four ordered lists
+requested 16, 8, 56 and 8 bytes for directed uses, inner wires, faces
+and cavity shells respectively. The contour tables for a translated
+wire edit and a face split requested 448 and 480 bytes. Four new
+library regressions also failed against the parent.
+
+### Staging, invalidation and retry
+
+Check each borrowed entity against the source revision, including the
+last member of a list. A foreign reference takes precedence over a
+pending reservation failure. Once ownership is established, a refused
+ID buffer returns `EditError::Geometry` with numeric exhaustion. The
+earlier translation survives. The cap test rotates a traversal, swaps
+two hole slots and rotates the shell's faces. Reflection then reverses
+the edited traversal. The replay retains that order, volume 920 and
+the tested material and void locations. Reordering two internal
+cavities leaves material below them and volume 952.
+
+All eleven fixed-slot replacements clear bounds and contour entries
+in place after invalidating construction proofs. The test warms every
+slot of a box and checks both invalidation and the table address.
+Splits that change the face count check the new table before using
+the descendants. Refusal returns `TopologyEditError::Geometry` with
+numeric exhaustion. Retrying the diagonal of an eight-unit square
+gives two uses of one shared edge and two areas of 32. The six
+allocator probes now finish normally. The fixed-size reset makes
+no second request and the other five retry after typed failure.
+
+A trace already on a boundary is a valid coverage witness but cannot
+split the face by itself. Its diagnostic previously blamed vertex
+adjacency even for the curve API. The regression checks the shared
+degeneracy variant and its more general message. For chart transport,
+the reflection constant is twice the axis coordinate. After reversing
+traversal the same directed unit segment becomes −1 to 0 on the plane
+and 0 to 1 on the rational Bézier patch. The test checks both images.
+
+### Review boundary
+
+Reviewed 21 file versions totaling 12,926 lines, including the
+changes against previously reviewed partition, loop and test files.
+Traced builder keys and generated references through model publication,
+proof invalidation, chart owner refresh, reflection and transported
+solid certificates. Checked hole assignment, cap and whole-sphere
+assembly, validation causes and the tests for replay, derived lifetime,
+graph operations and split lineage. The planar validation investigation
+covered the shared vertex search only. Copies of the shared arena,
+path assembly, record growth, validation reports and nested geometry
+still have separate allocation paths.
+
+- Whole-file SHA-256 `crates/hyperbrep/src/ownership/edits.rs` `c75d19c99fb549755a470b0d748c4e8b78ccce64b8e3fd251a67b6b0119e6385`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/edit/transaction.rs` `2caeeeacaa7c6223710d62b30f6d447501d3edf04629d361a15f85eff17b4667`
+- Whole-file SHA-256 `crates/hyperbrep/src/ownership/mod.rs` `14e23655af3f3b1188e1529836316b6a056e048415c22b7a0c60f055b7a1a243`
+- Whole-file SHA-256 `crates/hyperbrep/src/ownership/references.rs` `f89dfd98a9ffbaa41655a6cd9a50a7b75baf0232ecdb02c84a27fed98054d9da`
+- Whole-file SHA-256 `crates/hyperbrep/tests/ownership.rs` `4ce2fd9798673a80b3a8b77822f369a8b269084fd51aff1161a19986e46177ef`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/transform.rs` `e432be5f2a50e4532be61e1ff4a94ed2e08a47fcbfde382d8c1732e2fd4bcee0`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/transform/affine_prisms.rs` `76123bf4eee5db7472171c0107bf3a3a3d60013f8a01e60fb9d7f896421a6742`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/transform/tests.rs` `51a82dbbe6bfc4181ad5c7a89ab049d4d28f4f4c1fdec5271eb8c0f66362c8d0`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/transform/proofs.rs` `a827f7312362351b7a6e5e5d8223148b4d3910e897d19442b3a5f2c413362597`
+- Whole-file SHA-256 `crates/hyperbrep/tests/reflected_charts.rs` `4431ea84f10cd1910bd62cdf911df7df034efd4a0c7f75a752d22b4eca34037a`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/ids.rs` `5f7c219bfe884163f2820c7330731b2a46216bfde7461ba964f8b7950657e50b`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/model.rs` `9713beaf89e009b2f1c04235e68f8386877c5629744ce5cb41414bf9fb444670`
+- Whole-file SHA-256 `crates/hyperbrep/src/ownership/staging.rs` `82260548e404ee3c9b503b37fe1d1e26ef7701587e0b0e9797181fe17f3fddc6`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/error.rs` `12dfd52b8549438680186d16164329d5002962089010ab06443f24b0fd245d04`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/edit/boundary/tests.rs` `5c867f3592601c369508e46820cd4aba05c43bb9bdcfc76ede71225e6dad2ab5`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/edit/partition.rs` `47fc1ab326a17c62bbbfbd887e54f1fdbea7861bb065f9b4fecb9dcae7fc1c0d`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/edit/surface_loop.rs` `d0d3d817034988e3addc45bacd4a6bbba1a7dd5ff3b08436a5f78b96367f5723`
+- Whole-file SHA-256 `crates/hyperbrep/src/geometry/transform.rs` `748759f5e2b5e0feb86193a4ed2c0e589a3c8ce9fd2b5cf197f4c993e0313653`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/edit/face.rs` `8d72bb58c6b0930ebf74db6fa6472cb7770597a679fc3675dfd1d32925125042`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/edit/surface.rs` `778719a5526ca3bb2aacbbe67e0063fbe47f6886f897dacbb566462e3e7ff5c9`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/mod.rs` `926d01443921cb9181ca467b0a1b8eb0ede354ef0991829afe08a59cc2676cfb`
+
+### Checks and limits
+
+Compared 20 paired runs across the two ambient policies, two repeats
+per policy for each list and one split fixture. Internal predicates
+remain strict. All runs certified, serialized identically across
+revisions and replayed with zero recorded refinements or promotions.
+All 16 replacement traces matched. For the through-hole split the
+exact rational comparison counts were 10,305, 10,283, 10,275 and
+10,296 on the parent and 10,300, 10,300, 10,286 and 10,268 after
+the change. All other counters matched. In eight separately instrumented
+splits per revision, the shared vertex search iterated a hash-set
+intersection until a witness succeeded. It accounted for 599 to 627
+comparisons. Exactly 9,686 comparisons remained in each run. The
+production search and predicate order are unchanged.
+
+Allocation requests fell from 747,263 to 747,243 and requested
+bytes from 122,789,136 to 122,779,536, counting reallocations at
+the new size. The instrumented x86-64 Linux development test binary
+grew by 149,352 bytes including new tests. No timing, peak memory
+or shipped size claim.
+
+Default and all-feature runs passed 101 and 102 filtered library
+tests, nine doctests each and 63 and 74 integration tests respectively.
+Hyperbrep IO passed 23 unit and exchange tests. Nightly passed 102
+library and 41 integration tests. Both all-feature ownership runs also
+passed a nested Linux address-limit test. WASI Preview 1 passed 25
+tests with Node's experimental runner. Counts overlap. Formatting
+and all-target all-feature Hyperbrep Clippy passed. Full CI was waived.
+
+Public and private Hyperbrep Rustdoc passed with warnings denied for
+default and all features. Checked fields, derived methods, links and
+38 rendered pages. Nightly expansion matched all 818 library and
+41 selected integration registrations. Of 105,553 parsed declarations,
+103,664 had literal docs, 1,886 used inner module docs and three
+included READMEs. All 1,303 block-local declarations and 115 integration
+review digests matched. Validated the capability increment and replayed
+the patch against all eighteen candidate files.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 20 serial issue IDs, 40 failing checks, four
+controls and the R7 split of three failures and five passes. No new
+CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-edit-revisions-20261230` at
+`299fc153a4ce26808db919738c4fdb971840a3cf` retains
+`docs/evidence/2026-12-30-edit-revisions` (101 files, 692,280 bytes,
+digest `c3a424b34436f1f6d83c835b228800b2de2ab3a2ebe651cacf9c2e22c82fce42`).

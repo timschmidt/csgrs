@@ -1,7 +1,8 @@
 //! Orientation-reversing transforms of models that share one pcurve between
-//! surface charts whose first coordinates reflect about different pivots.
+//! surface charts with different reflection axes.
 //!
-//! A plane chart reflects `u` about 0 and a rational Bézier chart about 1.
+//! The plane maps `u` to `−u`. The rational Bézier chart maps it to
+//! `1 − u`, reflecting about `u = 1/2`. Both reverse the trim traversal.
 //! The expected sets are those of the same models built without sharing,
 //! and transforms must commute with Booleans: `T(A op B) = T(A) op T(B)`.
 
@@ -162,6 +163,47 @@ fn reversing_transforms() -> Vec<Matrix4> {
             Real::one(),
         ]),
     ]
+}
+
+/// Check both directed images of the same unit segment in chart coordinates.
+#[test]
+fn shared_segment_reflects_about_zero_and_one_half() {
+    let source = shared_pcurve_sweep(&unit_square_sweep());
+    let moved = source.transformed(&reversing_transforms()[0]).unwrap();
+    let shared = source
+        .edge_uses()
+        .find(|usage| {
+            let face = usage.wire().face();
+            face.surface().geometry().kind() == SurfaceKind::Plane
+                && face.orientation() == Orientation::Forward
+                && is_unit_segment(usage.pcurve())
+        })
+        .unwrap()
+        .pcurve();
+    let mut images = Vec::new();
+    for (before, after) in source.edge_uses().zip(moved.edge_uses()) {
+        if before.pcurve().index() != shared.index() {
+            continue;
+        }
+        let (start, end) = match after.wire().face().surface().geometry().kind() {
+            SurfaceKind::Plane => (-1, 0),
+            SurfaceKind::RationalBezier => (0, 1),
+            kind => panic!("unexpected shared chart {kind:?}"),
+        };
+        let curve = after.pcurve().geometry();
+        for (parameter, u) in [
+            (curve.start_parameter(), start),
+            (curve.end_parameter(), end),
+        ] {
+            assert_eq!(
+                curve.point_at(&parameter).unwrap().coordinates(),
+                Some(&hypercurve::Point2::new(u.into(), 0.into()))
+            );
+        }
+        images.push(start);
+    }
+    images.sort_unstable();
+    assert_eq!(images, [-1, 0]);
 }
 
 #[test]

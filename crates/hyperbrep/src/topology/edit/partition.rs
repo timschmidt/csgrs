@@ -1034,7 +1034,7 @@ impl ArenaModel {
         data.shells[shell.index()]
             .faces
             .insert(source_position + 1, second_face);
-        reset_model_caches(data);
+        reset_model_caches(data)?;
 
         let remaining_inner = inner_wires
             .iter()
@@ -1106,7 +1106,7 @@ impl ArenaModel {
             .expect("the source outer wire survives bridge-cycle compaction");
         let second_wire = wire_remap[target_inner.index()]
             .expect("the selected second wire survives bridge-cycle compaction");
-        reset_model_caches(data);
+        reset_model_caches(data)?;
         let staged = staged.revalidate_edited_wires(&[first_wire, second_wire])?;
 
         let mut edge_uses = reserved_geometry_buffer(bridge_edges.len())?;

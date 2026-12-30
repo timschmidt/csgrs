@@ -394,10 +394,16 @@ fn complete_boundary_coverage_retains_subdivision_direction_and_holes() {
                 assert_eq!(actual, expected);
             }
         }
-        assert!(matches!(
-            model.split_face_by_surface_curve(face, &trace, SurfaceIntersectionOperand::First),
-            Err(TopologyEditError::DegenerateFaceSplit)
-        ));
+        // An existing boundary can join nonadjacent vertices. The
+        // diagnostic must also cover traces with no vertex arguments.
+        let error = model
+            .split_face_by_surface_curve(face, &trace, SurfaceIntersectionOperand::First)
+            .unwrap_err();
+        assert_eq!(error, TopologyEditError::DegenerateFaceSplit);
+        assert_eq!(
+            error.to_string(),
+            "inputs do not define the requested face split"
+        );
     }
 }
 
@@ -1771,4 +1777,33 @@ fn planar_network_rejects_lifted_and_overlapping_inputs() {
         })
     ));
     assert_eq!(model.to_json().unwrap(), original);
+}
+
+/// The chord joins existing vertices, so the first two-slot contour
+/// table belongs to the split itself, before the validation replay.
+#[test]
+fn split_cache_growth_retry() {
+    let (model, face) = crate::construction::planar_face(
+        &path(&[(0, 0), (8, 0), (8, 8), (0, 8)]),
+        &[],
+        p(0, 0, 0),
+        Vector3::x(),
+        Vector3::y(),
+    )
+    .unwrap();
+    let before = model.to_json().unwrap();
+    let chord = Curve3::line(p(0, 0, 0), p(8, 8, 0)).unwrap();
+    let run = || model.split_face_by_curve(face, &chord);
+    let failure =
+        crate::reservation::with_refused_layout::<OnceLock<Vec<Contour2>>, _>(Some(2), 0, run);
+    assert_eq!(
+        failure.unwrap_err(),
+        TopologyEditError::Geometry(GeometryError::Numeric(hyperreal::Problem::Exhausted))
+    );
+    assert_eq!(model.to_json().unwrap(), before);
+    let (cut, split) = run().unwrap();
+    assert_eq!(cut.uses_of_edge(split.face.edge).unwrap().len(), 2);
+    for id in [split.face.first_face, split.face.second_face] {
+        assert_eq!(cut.face_area(id).unwrap(), Real::from(32));
+    }
 }

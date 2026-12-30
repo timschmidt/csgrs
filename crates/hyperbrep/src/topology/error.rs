@@ -116,7 +116,8 @@ pub enum EditError {
         /// Scope mismatch from the rejected key or reference.
         GeometryReferenceError,
     ),
-    /// Exact geometry transformation failed.
+    /// A transform, chart refresh or reservation of replacement IDs
+    /// failed. The transaction still contains earlier successful edits.
     Geometry(
         /// Original geometry failure, including any unresolved predicate.
         GeometryError,
@@ -377,7 +378,7 @@ impl fmt::Display for TopologyEditError {
                 )
             }
             Self::DegenerateFaceSplit => {
-                formatter.write_str("face split vertices must be distinct and nonadjacent")
+                formatter.write_str("inputs do not define the requested face split")
             }
             Self::Geometry(error) => error.fmt(formatter),
             Self::Build(error) => error.fmt(formatter),

@@ -333,7 +333,7 @@ impl ArenaModel {
         data.shells[shell.index()]
             .faces
             .insert(source_position + 1, second_face);
-        reset_model_caches(data);
+        reset_model_caches(data)?;
         let validated = staged
             .revalidated()
             .map_err(TopologyEditError::Validation)?;
@@ -604,7 +604,7 @@ impl ArenaModel {
         data.shells[shell.index()]
             .faces
             .insert(source_position + 1, second_face);
-        reset_model_caches(data);
+        reset_model_caches(data)?;
         let validated = staged
             .revalidated()
             .map_err(TopologyEditError::Validation)?;
@@ -888,7 +888,7 @@ impl ArenaModel {
         data.shells[shell.index()]
             .faces
             .insert(source_position + 1, second_face);
-        reset_model_caches(data);
+        reset_model_caches(data)?;
         // The first descendant has a new hole even though its outer wire
         // kept the same edges. Both descendants need a fresh nesting proof.
         let validated =

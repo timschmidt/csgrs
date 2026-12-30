@@ -14,6 +14,18 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Edit revisions (30 December 2026)
+
+Keep [checked replacement lists and contour slot reuse](rustdoc-audit.part-6.md#edit-revisions-30-december-2026).
+On x86-64 Linux each of 20 measured edits saved one allocation request.
+The wire, face and shell replacements each saved 448 requested bytes,
+the solid replacement 576 and the split 480. Serialized models and
+solver work matched throughout. All replacement dispatch counts matched.
+Split comparisons varied on both revisions with shared vertex search.
+The instrumented development executable grew from 102,738,944 to
+102,888,296 bytes including new tests. Recheck on changes to the arena
+or cache layout. No timing, peak memory or shipped size claim.
+
 ### Shared face partition records (30 December 2026)
 
 Keep [checked chain, loop and bridge ownership](rustdoc-audit.part-6.md#shared-face-partition-records-30-december-2026).

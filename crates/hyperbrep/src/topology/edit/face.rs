@@ -654,7 +654,7 @@ impl ArenaModel {
             },
         });
 
-        reset_model_caches(data);
+        reset_model_caches(data)?;
         let mut first_inner = Vec::new();
         let mut second_inner = Vec::new();
         if !inner.is_empty() {
@@ -715,7 +715,7 @@ impl ArenaModel {
         data.shells[shell.index()]
             .faces
             .insert(source_position + 1, second_face);
-        reset_model_caches(data);
+        reset_model_caches(data)?;
         // Attaching the endpoints establishes incidence. The cutting path can
         // still cross an outer wire or a hole between those endpoints.
         let validated = staged.revalidate_edited_wires(&[outer, second_wire])?;

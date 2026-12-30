@@ -167,7 +167,10 @@ impl Pcurve {
 }
 
 impl Surface {
-    /// The u chart reverses about this endpoint sum under orientation reversal.
+    /// Return the constant `s` in the chart reversal `u ↦ s − u`.
+    /// The reflection axis is `u = s/2`. A rational Bézier patch uses
+    /// `s = 1`, a NURBS patch sums its end knots and an extrusion follows
+    /// its profile. The other charts negate `u`.
     /// Borrow native data so nested profiles are not cloned for every edge use.
     pub(crate) fn reflection_sum(&self) -> Real {
         match &self.data.geometry {

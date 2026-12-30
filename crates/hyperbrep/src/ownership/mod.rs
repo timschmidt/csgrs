@@ -114,7 +114,9 @@ impl Model {
         self.inner.transformed(transform).map(Self::from_arena)
     }
 
-    /// Begins a transaction whose targets must belong to this revision.
+    /// Begin a transaction against this revision. Cloned models share
+    /// its references. Replacements keep the source slots even after
+    /// a staged transform. The first write can copy the backing arena.
     pub fn edit(&self) -> Edit {
         Edit {
             source: self.clone(),

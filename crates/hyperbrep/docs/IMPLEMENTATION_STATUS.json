@@ -7062,6 +7062,41 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.part-6.md#shared-face-partition-records-30-december-2026",
       "limits": "Applies to these records and planning buffers. Arena growth, copy-on-write, cache rebuilding and nested geometry allocations remain separate. No expansion of admitted cuts or general resource guarantee."
+    },
+    {
+      "id": "edit-revisions",
+      "source_base_revision": "eaca3611b",
+      "properties": [
+        "P4",
+        "P5",
+        "P6",
+        "P8",
+        "P9",
+        "P10",
+        "P15",
+        "P17",
+        "P18",
+        "P19",
+        "P20",
+        "P26",
+        "P27",
+        "P30",
+        "P35",
+        "P36",
+        "P37"
+      ],
+      "change": "Check replacement ID lists after owner validation. Clear existing contour slots on fixed-size edits and check storage before a split publishes a larger table. Describe degenerate cuts without assuming a vertex chord. Specify and test chart reflection about half the endpoint sum.",
+      "source": "../src/ownership/edits.rs",
+      "regressions": [
+        "edit_trim_lists_retry",
+        "edit_cavity_list_retry",
+        "edit_cache_slots_reused",
+        "split_cache_growth_retry",
+        "complete_boundary_coverage_retains_subdivision_direction_and_holes",
+        "shared_segment_reflects_about_zero_and_one_half"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.part-6.md#edit-revisions-30-december-2026",
+      "limits": "Covers replacement lists and cache reset. Arena copying, split assembly, validation reports and nested allocations remain separate. The admitted geometric domain is unchanged."
     }
   ],
   "work_packages": [

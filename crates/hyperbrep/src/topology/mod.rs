@@ -1189,10 +1189,19 @@ fn single_validation_error(error: BuildError) -> ValidationReport {
     }
 }
 
-/// Discard stale bounds and allocate one empty contour slot per current face.
-fn reset_model_caches(data: &mut ModelData) {
+/// Clear the bounds and every planar contour after an edit. Fixed-slot
+/// replacements reuse the table, including after chart transport. A split
+/// that changes the face count must reserve its new table before any
+/// descendant can be queried. Discard the staged split on refusal.
+fn reset_model_caches(data: &mut ModelData) -> Result<(), GeometryError> {
+    if data.face_contours.len() == data.faces.len() {
+        data.face_contours.fill_with(OnceLock::new);
+    } else {
+        data.face_contours =
+            crate::reservation::geometry_table((0..data.faces.len()).map(|_| OnceLock::new()))?;
+    }
     data.bounds = OnceLock::new();
-    data.face_contours = (0..data.faces.len()).map(|_| OnceLock::new()).collect();
+    Ok(())
 }
 
 /// Clear all reusable geometry and solid proofs before replaying edits

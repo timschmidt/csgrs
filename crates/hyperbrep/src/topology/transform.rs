@@ -104,12 +104,11 @@ impl ArenaModel {
         Ok((pcurves, uses))
     }
 
-    /// Orientation reversal reflects every chart's first coordinate about
-    /// its surface's pivot. A pcurve shared by charts with different pivots
-    /// gets one transported record per pivot: the first keeps its arena
-    /// position and later ones are appended. Records are shared only on a
-    /// certified pivot equality; an undecided comparison costs one more
-    /// record, which is equally exact.
+    /// Map each chart's first coordinate to `pivot − u` and reverse the
+    /// trim traversal. The pivot is twice the coordinate of the reflection
+    /// axis. The first image keeps the original pcurve slot. Append another
+    /// image whenever no prior pivot for that pcurve is certified equal,
+    /// including when a comparison is undecided.
     fn reflected_charts(
         &self,
         surfaces: &[Surface],

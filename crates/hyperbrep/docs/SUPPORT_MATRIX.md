@@ -1442,6 +1442,14 @@ intervals keep their existing rebasing. Chain matching and contact attachment
 can retain geometric points when an independent coordinate view is unavailable;
 remaining scalar-only topology consumers stay explicit blockers.
 
+[Transactional edits](../../../docs/research/rustdoc-audit.part-6.md#edit-revisions-30-december-2026) check all source
+references before reserving a list of edge uses, holes, faces or cavity
+shells. A foreign reference or a failed reservation leaves prior edits
+available for retry. Replacements clear the existing contour slots.
+A face split that needs more slots reports numeric exhaustion on
+refusal and publishes no descendant. Copying and growing the arena can
+allocate separately.
+
 Each open chain, enclosed loop or bridge cycle has one
 [shared edit record](../../../docs/research/rustdoc-audit.part-6.md#shared-face-partition-records-30-december-2026).
 A member keeps its source index and the revisions on either side of the

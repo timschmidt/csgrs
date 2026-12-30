@@ -397,7 +397,8 @@ impl<'a> SolidRef<'a> {
             id: self.record().outer(),
         }
     }
-    /// Iterates over inward cavity shells.
+    /// Iterate over inward cavity shells in the order stored by the
+    /// builder or the last committed solid replacement.
     pub fn voids(self) -> impl ExactSizeIterator<Item = ShellRef<'a>> {
         self.record().voids().iter().map(move |&id| ShellRef {
             model: self.model,

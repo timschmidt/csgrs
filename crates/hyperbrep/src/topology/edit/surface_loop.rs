@@ -238,7 +238,7 @@ impl ArenaModel {
             data.shells[shell.index()]
                 .faces
                 .insert(source_position + 1, second_face);
-            reset_model_caches(data);
+            reset_model_caches(data)?;
             let validated = staged.revalidate_edited_wires(&[*outer, first_wire, second_wire])?;
             Ok((
                 validated,

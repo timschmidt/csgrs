@@ -90,7 +90,7 @@ impl ArenaEdit {
             };
             vertex.point = point;
             invalidate_model_certificates(data);
-            reset_model_caches(data);
+            reset_model_caches(data)?;
             Ok(self)
         })
     }
@@ -107,7 +107,7 @@ impl ArenaEdit {
             };
             *slot = curve;
             invalidate_model_certificates(data);
-            reset_model_caches(data);
+            reset_model_caches(data)?;
             Ok(self)
         })
     }
@@ -124,7 +124,7 @@ impl ArenaEdit {
             };
             *slot = pcurve;
             invalidate_model_certificates(data);
-            reset_model_caches(data);
+            reset_model_caches(data)?;
             Ok(self)
         })
     }
@@ -145,7 +145,7 @@ impl ArenaEdit {
             };
             *slot = surface;
             invalidate_model_certificates(data);
-            reset_model_caches(data);
+            reset_model_caches(data)?;
             Ok(self)
         })
     }
@@ -175,7 +175,7 @@ impl ArenaEdit {
                 endpoint_certificate: false,
             };
             invalidate_model_certificates(data);
-            reset_model_caches(data);
+            reset_model_caches(data)?;
             Ok(self)
         })
     }
@@ -205,7 +205,7 @@ impl ArenaEdit {
                 image_certificate: false,
             };
             invalidate_model_certificates(data);
-            reset_model_caches(data);
+            reset_model_caches(data)?;
             Ok(self)
         })
     }
@@ -230,7 +230,7 @@ impl ArenaEdit {
                 simplicity_certificate: false,
             };
             invalidate_model_certificates(data);
-            reset_model_caches(data);
+            reset_model_caches(data)?;
             Ok(self)
         })
     }
@@ -259,7 +259,7 @@ impl ArenaEdit {
                 boundary: FaceBoundary::Trimmed { outer, inner },
             };
             invalidate_model_certificates(data);
-            reset_model_caches(data);
+            reset_model_caches(data)?;
             Ok(self)
         })
     }
@@ -286,7 +286,7 @@ impl ArenaEdit {
                 boundary: FaceBoundary::WholeSurface,
             };
             invalidate_model_certificates(data);
-            reset_model_caches(data);
+            reset_model_caches(data)?;
             Ok(self)
         })
     }
@@ -307,7 +307,7 @@ impl ArenaEdit {
             };
             *slot = Shell { faces };
             invalidate_model_certificates(data);
-            reset_model_caches(data);
+            reset_model_caches(data)?;
             Ok(self)
         })
     }
@@ -329,7 +329,7 @@ impl ArenaEdit {
             };
             *slot = Solid { outer, voids };
             invalidate_model_certificates(data);
-            reset_model_caches(data);
+            reset_model_caches(data)?;
             Ok(self)
         })
     }
@@ -339,4 +339,41 @@ impl ArenaEdit {
     pub fn commit(self) -> Result<ArenaModel, EditError> {
         crate::context::strict(|| self.staged.revalidated().map_err(EditError::Validation))
     }
+}
+
+/// Warm the bounds and planar contours of an independently staged
+/// box. A replacement keeps the table but must clear every cached fact.
+#[cfg(test)]
+#[test]
+fn edit_cache_slots_reused() {
+    let (model, _) =
+        crate::construction::cuboid(Point3::origin(), Point3::new(2.into(), 2.into(), 2.into()))
+            .unwrap();
+    let mut edit = model.edit();
+    edit.transform(&Matrix4::identity()).unwrap();
+    let staged = &edit.staged;
+    staged.bounds().unwrap();
+    for (face, _) in staged.faces() {
+        staged.face_contours(face).unwrap();
+    }
+    assert!(staged.data.bounds.get().is_some());
+    assert!(
+        staged
+            .data
+            .face_contours
+            .iter()
+            .all(|slot| slot.get().is_some())
+    );
+    let table = staged.data.face_contours.as_ptr();
+    let (id, vertex) = model.vertices().next().unwrap();
+    edit.replace_vertex(id, vertex.point().clone()).unwrap();
+    let data = &edit.staged.data;
+    assert_eq!(data.face_contours.as_ptr(), table);
+    assert_eq!(data.face_contours.len(), data.faces.len());
+    assert!(data.face_contours.iter().all(|slot| slot.get().is_none()));
+    assert!(data.bounds.get().is_none());
+    assert_eq!(
+        edit.commit().unwrap().to_json().unwrap(),
+        model.to_json().unwrap()
+    );
 }

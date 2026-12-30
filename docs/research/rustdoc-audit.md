@@ -66649,21 +66649,26 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Shared face partition records](rustdoc-audit.part-6.md#shared-face-partition-records-30-december-2026)
 
+## Edit revisions (30 December 2026)
+
+[Edit revisions](rustdoc-audit.part-6.md#edit-revisions-30-december-2026)
+
 ## Next work
 
-At this checkpoint 433 Rust files match explicit versions and 3,175
+At this checkpoint 449 Rust files match explicit versions and 3,159
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Check the fallback for private scalar owners, boxed fractions and
 multiword limbs separately from the [folded cubic](rustdoc-audit.part-6.md#rational-shifts-and-square-factors-30-december-2026).
-Review Bareiss and coefficient adapters. Check the four list
-conversions in Hyperbrep's `ownership/edits.rs` and follow chart
-owner refresh into reflection and axial scaling. Check model copying,
-arena growth and cache reset in chain and bridge staging. Follow
-selected parameters into `topology/edit/edge.rs`, `face.rs` and
-`surface.rs`. Check how incomplete chart comparisons in
-`unique_surface_traces` propagate resource failures. Check boxed
-results and retained capacity when many endpoint contacts coalesce.
+Review Bareiss and coefficient adapters. Check arena copies, staged
+path and edge arrays, validation reports and single-solid publication
+in Hyperbrep. Follow selected parameters into `topology/edit/edge.rs`.
+Reproduce a third latitude inside an existing spherical band. The
+cap splitter currently rejects any inner wire before inspecting
+the new latitude. Check whether it reports a false material exclusion.
+Check how incomplete chart comparisons in `unique_surface_traces`
+propagate resource failures. Check boxed results and retained capacity
+when many endpoint contacts coalesce.
 Check the other parameter-pair selectors and cache paths in
 `bezier_offset/bivariate_replay.rs` and the remaining resultant
 routines outside the axis proofs.
