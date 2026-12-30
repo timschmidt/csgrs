@@ -763,7 +763,7 @@ impl BezierParallel2 {
                     Some(_) => {}
                     None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
                 }
-                let speed = parallel_speed_squared_polynomial(parallel.differential()?);
+                let speed = parallel_speed_squared_polynomial(parallel.differential()?)?;
                 match polynomial_is_nonzero_on_parameter_range(&speed, domain.finite, policy)? {
                     Classification::Decided(true) => {}
                     Classification::Decided(false) => {
@@ -1410,7 +1410,7 @@ impl BezierParallel2 {
         }
         let mut frames = [None, None];
         if regular_sources {
-            let speed = parallel_speed_squared_polynomial(self.differential()?);
+            let speed = parallel_speed_squared_polynomial(self.differential()?)?;
             for (axis, domain) in domains.into_iter().enumerate() {
                 match polynomial_is_nonzero_on_parameter_range(&speed, domain.finite, policy)? {
                     Classification::Decided(true) => {}

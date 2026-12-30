@@ -4894,7 +4894,8 @@ fn cubic_moment_power_refusal() {
 }
 
 /// The left offset of (t,t²) at distance √2 has its sole cusp at 1/2.
-/// Refuse the seven coefficients of (1+4t²)³ before cusp isolation.
+/// Refuse the seven coefficients of (1+4t²)³ and then the equally
+/// wide difference K²−S³ before cusp isolation.
 #[test]
 fn cusp_power_refusal() {
     use hypercurve::{
@@ -4911,8 +4912,14 @@ fn cusp_power_refusal() {
     let range = CurveParameterRange2::unit();
     let query = || parallel.singularity_analysis(&range);
     let layout = std::alloc::Layout::array::<Real>(7).unwrap();
-    assert!(matches!(refuse(Some(layout), 0, query),
-        Err(ExactCurveError::Blocked(b)) if b.operation()==CurveOperation2::Classification && b.reason()==UncertaintyReason::StorageUnavailable));
+    for skip in 0..2 {
+        assert!(matches!(
+            refuse(Some(layout), skip, query),
+            Err(ExactCurveError::Blocked(b))
+                if b.operation() == CurveOperation2::Classification
+                    && b.reason() == UncertaintyReason::StorageUnavailable
+        ));
+    }
     let analysis = query().unwrap();
     assert!(analysis.source_is_regular());
     assert_eq!(analysis.parallel_cusps(), &[BezierParameter2::Exact(half)]);

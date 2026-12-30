@@ -8008,7 +8008,7 @@ pub(super) fn parallel_fixed_distance_system(
     {
         return Ok(Classification::Uncertain(reason));
     }
-    let candidate_speed = parallel_speed_squared_polynomial(candidate_differential);
+    let candidate_speed = parallel_speed_squared_polynomial(candidate_differential)?;
     for coefficients in candidate_source
         .weight
         .into_iter()
@@ -8039,7 +8039,7 @@ pub(super) fn parallel_fixed_distance_system(
         candidate_weight,
     )?;
     let center_speed_squared = bivariate_outer_product(
-        &parallel_speed_squared_polynomial(center_differential),
+        &parallel_speed_squared_polynomial(center_differential)?,
         &unit,
     )?;
     let candidate_speed_squared = bivariate_outer_product(&unit, &candidate_speed)?;

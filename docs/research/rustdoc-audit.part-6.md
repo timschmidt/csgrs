@@ -10380,3 +10380,106 @@ Local evidence branch `rustdoc-single-polynomial-power-20261230` at
 `441cf17df87a94b2773d84c090dbe6caeaca6a5d` retains
 `docs/evidence/2026-12-30-single-polynomial-power` (81 files, 242,620 bytes,
 digest `d85ad56855c41afaf3faca639aa3b24b808ebdcf1ea4594b2d48b49a73ceb307`).
+
+## Parallel cusp equations (30 December 2026)
+
+On `87fb3e16ab0cba9294a4e2e0de21655e5c50b3c7`, Hypercurve owns
+the offset equations, source selection, caches and failure channels
+(P1, P4, P6, P8–P10, P17–P20, P30, P35–P37). The
+[power check](#single-polynomial-powers-30-december-2026) handled
+the first seven-slot row for the left parallel of (t,t²) at distance
+√2. Refusing the next 336-byte allocation aborted the process while
+subtracting S³ from K². The public storage test now denies each
+allocation in turn. Both return a classification blocker for storage.
+The same carrier then isolates just t = 1/2 on the unit range.
+
+### Equations and selection
+
+With H the tangent numerator over W², form S = Hₓ² + Hᵧ² and
+K = d W² (H′ₓ Hᵧ − H′ᵧ Hₓ). On a regular source the squared
+equation requires K < 0 to select the cusp sheet. Retain the source
+pole guard, ordered event roots and one-sided scale tests. A
+positive curvature term can exclude a cusp even when the squared
+equation vanishes identically. A quadratic shortcut with constant
+negative K and an empty speed row has no solution because its target
+speed squared is positive. The bounded derivative proof can decline
+an equality while preserving the exact expression. A resource
+refusal blocks the derivative. An angle-addition zero forces this
+path in the test. A simpler radical was resolved before allocation.
+
+The shared power rows preserve high zeros, coefficient order and
+asymmetric padding. The recursive caller removes structural zeros
+before substitution. For the supplied degree n, clearing Dⁿ P(N/D)
+retains each denominator factor. With N = 1+2t and D = t−1 the
+padded cubic for u²−1 has an extra zero at t = 1. The cleared equation
+cannot admit that pole. Squared frame equations still require the
+positive radical and a selected source root. The tests reject each
+row of a five-by-three frame equation and the two-column parameter
+map, then check the coefficients or the selected value.
+
+Source speed and distance-specific PH offsets now use separate
+fallible shared owners. Refusing the former leaves both caches empty.
+Refusing the latter preserves a completed speed proof for retry.
+For (3t−t³,3t²) the four six-slot product and numerator reservations
+can each fail before publishing an offset. Retry verifies speed
+3+3t², both displaced endpoints and degree five. The retained-run
+regression exposed an early error escaping the classification channel.
+It now also refuses partition and output tables by element type in
+both directions, preserving the earlier assertions.
+
+The [measured tradeoff](feature-tradeoffs.md#parallel-cusp-equations-30-december-2026)
+differs by axis. On (t,t²) at unit distance both policies and axes
+retained S = [1,0,4], K = [−2,0], residual [3,0,−12,0,−48,0,−64],
+45 exact rational multiplications, 41 zero constructions and no
+approximation event. The warm first axis requested 96 more bytes
+and the second requested 192 fewer. This probe cannot establish
+throughput, peak memory or a universal resource bound.
+
+Reviewed parallel construction and its tests, the cusp equations,
+power rows, PH recognition and materialization, and quotient products
+through the Leibniz recurrence. Reconciled the [moment review](#single-polynomial-powers-30-december-2026)
+with the moved helpers. The other caller edits were reviewed locally.
+The remaining algebraic cusp frame products and owners, unrelated
+translation paths and exact scalar allocations still need separate
+checks.
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_moment.rs` `3c27a6624d102e17580ea4e1eda9369c04dca952e0bcb536969527809fc9ac9b`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/parallel_construction.rs` `e9f19a8689924bc830a03cfae34f44a90edc38b58d18646b3d61276e404508ba`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/parallel_construction/tests.rs` `87fb6638153ddc388ceba8a645b7351f601a9cf64ee6e49a69f484f8598a9bfa`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_power.rs` `47ad39510f133984f7802d5576df930ff4a874e3614d2af44733cbc6416090a2`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/parallel_construction/cusp.rs` `72e7e9f39bef64b1dd7d5c6fc0897687d914382a80abd37e370055c5cf7ec1e1`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/parallel/pythagorean_hodograph.rs` `b76eac92d67e72eb4caeda6c30a8486ad7727a85b680b2f3990059f1cbfa3cbe`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_algebraic_image/quotient.rs` `e26607af17022871e1411602ad5ba627ce5137a6a232eac236c07a599c96cadd`
+
+### Checks and limits
+
+Default and all-feature Hypercurve public and private Rustdoc passed
+with warnings denied. Checked 12,583 and 13,218 declarations, fields,
+derived members, links and exports. Nightly checked 3,904 unit and 90
+public storage registrations. Negative controls removed three test
+sources and six module descriptions in memory. Across the repository
+103,484 of 105,350 parsed declarations had literal documentation,
+1,863 used inner module docs and three included READMEs. All 1,284
+block-local declarations and 115 integration digests matched.
+
+Linux passed 128 default units, 129 traced units, 29 related
+predicate and projection cases, 22 doctests and 90 public storage
+tests. Nightly repeated 129 units and three public regressions.
+Node WASI preview 1 passed 129 units with its experimental runtime
+warning. Release passed 54 fit and offset tests, four parabola
+identities, two repeated-offset identities, three cusp-region cases
+and 13 SVG replay cases including fresh-process use. Counts overlap.
+Formatting, Hypercurve all-feature all-target Clippy and public
+storage Clippy passed. Replayed six patches against the parent and
+verified the 19 tested source and script digests. Full workflows
+were waived.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 20 serial issue IDs, 40 failing checks, four
+controls and the R7 split of three failures and five passes. No new
+CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-cusp-equations-20261230` at
+`89e95750360ea972a87c297ae4668af2311a2482` retains
+`docs/evidence/2026-12-30-cusp-equations` (98 files, 412,773 bytes,
+digest `a3835007b57ef0255a977ac612447a77aec9999e3a044faf930ff7c6e087882a`).

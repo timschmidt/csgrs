@@ -556,3 +556,263 @@ fn verifier_leaf_width() {
     assert_eq!(trace.leaf_count, usize::MAX);
     assert!(!trace.depth_limit_reached);
 }
+
+/// For H=(1,2t), a unit left offset has K=−2 and S=1+4t².
+/// Retain the high zero in K and all seven coefficients of K²−S³
+/// on either parameter axis. Retry the same carrier after table refusal.
+#[test]
+fn cusp_storage_on_both_axes() {
+    use crate::storage::refuse_workspace_for;
+    let source = QuadraticBezier2::new(
+        Point2::from_values(0, 0),
+        Point2::new(r!(1 / 2), r!(0)),
+        Point2::from_values(1, 1),
+    );
+    let parallel = source.parallel_left(r!(1)).unwrap();
+    let differential = parallel.differential().unwrap();
+    let weighted =
+        || parallel_signed_curvature_polynomial(differential, Some(&[r!(1), r!(1)]), &r!(1));
+    for width in [3, 4] {
+        assert_eq!(
+            refuse_workspace_for::<Real, _>(width, weighted),
+            Err(CurveError::StorageUnavailable)
+        );
+    }
+    assert_eq!(weighted().unwrap(), [-2, -4, -2, 0].map(Real::from));
+    let residual = || parallel_cusp_residual(&[r!(-2), r!(0)], &[r!(1), r!(0), r!(4)]);
+    for width in [3, 7] {
+        assert_eq!(
+            refuse_workspace_for::<Real, _>(width, residual),
+            Err(CurveError::StorageUnavailable)
+        );
+    }
+    for axis in [
+        CurveResultantParameter::First,
+        CurveResultantParameter::Second,
+    ] {
+        let query = || parallel.derivative_scale_polynomials(axis, RealSign::Negative, None);
+        let height = if axis == CurveResultantParameter::First {
+            7
+        } else {
+            1
+        };
+        assert!(matches!(
+            refuse_workspace_for::<Vec<Real>, _>(height, query),
+            Err(CurveError::StorageUnavailable)
+        ));
+        #[cfg(feature = "dispatch-trace")]
+        let result = {
+            use hyperreal::dispatch_trace as trace;
+            trace::reset();
+            let value = trace::with_recording(query).unwrap();
+            let record = trace::take_trace();
+            assert_eq!(record.path_count("real", "mul", "exact-rational"), 45);
+            assert_eq!(record.path_count("real", "constructor", "zero"), 41);
+            assert_eq!(record.correlation_summary().approximation_events, 0);
+            value
+        };
+        #[cfg(not(feature = "dispatch-trace"))]
+        let result = query().unwrap();
+        let lift = |values: &[i32]| match axis {
+            CurveResultantParameter::First => values
+                .iter()
+                .map(|x| vec![Real::from(*x)])
+                .collect::<Vec<_>>(),
+            CurveResultantParameter::Second => {
+                vec![values.iter().copied().map(Real::from).collect()]
+            }
+        };
+        assert_eq!(result.speed_squared.coefficients, lift(&[1, 0, 4]));
+        assert_eq!(result.signed_curvature.coefficients, lift(&[-2, 0]));
+        assert_eq!(
+            result.cusp_norm.coefficients,
+            lift(&[3, 0, -12, 0, -48, 0, -64])
+        );
+    }
+}
+
+/// Solve S=1 for K=−1 before restricting the source interval.
+/// The positive sheet contributes no candidates. Refusing the last
+/// root allocation cannot turn a pair into a singleton.
+#[test]
+fn quadratic_cusp_storage() {
+    use crate::storage::interrupt_workspace_for;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for (s, roots) in [
+            (&[r!(0), r!(1)][..], vec![r!(1)]),
+            (&[r!(1), r!(0), r!(1)], vec![r!(0)]),
+            (&[r!(0), r!(0), r!(1)], vec![r!(-1), r!(1)]),
+        ] {
+            let query = || exact_quadratic_parallel_cusp_candidates(s, &[r!(-1)], &policy);
+            let skip = usize::from(roots.len() == 1);
+            assert_eq!(
+                interrupt_workspace_for::<Real, _>(roots.len(), skip, None, query),
+                Err(CurveError::StorageUnavailable)
+            );
+            assert_eq!(query(), Ok(Some(roots)));
+            assert_eq!(
+                exact_quadratic_parallel_cusp_candidates(s, &[r!(1)], &policy),
+                Ok(Some(vec![]))
+            );
+        }
+        assert_eq!(
+            exact_quadratic_parallel_cusp_candidates(&[], &[r!(-1)], &policy),
+            Ok(Some(vec![]))
+        );
+    }
+}
+
+/// The cleared equation is ((1+t)−2z)²(1+t²)−36. Check each
+/// row across the z axis, including zeros above the degree of 4S.
+#[test]
+fn frame_equation_storage() {
+    use crate::storage::{interrupt_workspace_for, refuse_workspace_for};
+    let query = || {
+        polynomial_unit_frame_coordinate_relation(
+            &[r!(1), r!(1)],
+            &[r!(2)],
+            &[r!(3)],
+            &[r!(1), r!(0), r!(1)],
+        )
+    };
+    assert!(matches!(
+        refuse_workspace_for::<Vec<Real>, _>(5, query),
+        Err(CurveError::StorageUnavailable)
+    ));
+    // The translated square and W²S each reserve three coefficients
+    // before the grid is constructed.
+    let expected = [[-35, -4, 4], [2, -4, 0], [2, -4, 4], [2, -4, 0], [1, 0, 0]];
+    for slot in 0..5 {
+        assert!(matches!(
+            interrupt_workspace_for::<Real, _>(3, slot + 2, None, query),
+            Err(CurveError::StorageUnavailable)
+        ));
+    }
+    let result = query().unwrap();
+    assert_eq!(result.coefficients.len(), expected.len());
+    for (actual, row) in result.coefficients.iter().zip(expected) {
+        assert_eq!(*actual, row.map(Real::from));
+    }
+}
+
+/// At t=1/2 a distance of √2 gives a cusp. Add an exact
+/// angle-addition zero to force the bounded predicate to request
+/// the quadratic proof. Its refusal must block the derivative.
+#[test]
+fn cusp_derivative_storage() {
+    let source = QuadraticBezier2::new(pt!(0, 0), Point2::new(r!(1 / 2), r!(0)), pt!(1, 1));
+    let distance = r!(2).sqrt().unwrap() + crate::test_support::terminally_unresolved_zero();
+    let parallel = source.parallel_left(distance.clone()).unwrap();
+    parallel.differential().unwrap();
+    let expected = r!(1) + ((&distance * r!(-2)) / (r!(2) * r!(2).sqrt().unwrap())).unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let query = || parallel.derivative_at_with_policy(&r!(1 / 2), &policy);
+        assert!(matches!(
+            crate::storage::refuse_workspace_for::<Real, _>(3, query),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::StorageUnavailable
+            ))
+        ));
+        let derivative = decided_ok(query());
+        assert_eq!(derivative.dx(), &expected);
+        assert_eq!(derivative.dy(), &expected);
+    }
+}
+
+/// Both control rows and every yD−N row must survive before an
+/// algebraic parameter can be mapped back to the unit chart.
+#[test]
+fn power_and_incidence_storage() {
+    use crate::storage::{interrupt_workspace_for, refuse_workspace_for};
+    let source = QuadraticBezier2::new(pt!(0, 0), pt!(1, 0), pt!(2, 1));
+    let controls = || polynomial_control_power_basis(&source.control_points());
+    for skip in 0..2 {
+        assert_eq!(
+            interrupt_workspace_for::<Real, _>(3, skip, None, controls),
+            Err(CurveError::StorageUnavailable)
+        );
+    }
+    let (x, y) = controls().unwrap();
+    assert_eq!(x, [r!(0), r!(2), r!(0)]);
+    assert_eq!(y, [r!(0), r!(0), r!(1)]);
+    let root = BezierParameter2::Algebraic(crate::test_support::strict_parameter(
+        vec![r!(-1), r!(0), r!(2)],
+        r!(0),
+        r!(1),
+    ));
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let query = || selected_rational_parameter_image(&y, &[r!(1)], &root, &policy);
+        assert!(matches!(
+            refuse_workspace_for::<Vec<Real>, _>(3, query),
+            Err(CurveError::StorageUnavailable)
+        ));
+        for skip in 0..3 {
+            assert!(matches!(
+                interrupt_workspace_for::<Real, _>(2, skip, None, query),
+                Err(CurveError::StorageUnavailable)
+            ));
+        }
+        let image = crate::test_support::decided(query().unwrap().unwrap()).unwrap();
+        assert_eq!(
+            decided_ok(
+                image.cmp_by_refinement_with_policy(&BezierParameter2::Exact(r!(1 / 2)), &policy)
+            ),
+            std::cmp::Ordering::Equal
+        );
+    }
+}
+
+/// A refused speed certificate leaves both caches vacant. The
+/// distance-specific owner can fail after the source proof succeeds.
+#[test]
+fn ph_certificate_storage() {
+    use crate::storage::interrupt_owner;
+    let line = LineSeg2::try_new(pt!(0, 0), pt!(2, 0)).unwrap();
+    let source = QuadraticBezier2::from_line_segment(line).unwrap();
+    let parallel = source.parallel_left(r!(1)).unwrap();
+    let query = || parallel.exact_pythagorean_hodograph_offset();
+    refused(interrupt_owner::<BezierParameterPolynomial, _>(
+        0, None, query,
+    ));
+    assert!(parallel.data.source.unit_ph_speed.get().is_none());
+    assert!(parallel.data.certified_ph_offset.get().is_none());
+    refused(interrupt_owner::<CertifiedPythagoreanHodographOffset2, _>(
+        0, None, query,
+    ));
+    assert!(matches!(
+        parallel.data.source.unit_ph_speed.get(),
+        Some(Some(_))
+    ));
+    assert!(parallel.data.certified_ph_offset.get().is_none());
+    let result = query().unwrap().unwrap();
+    assert_eq!(result.speed_polynomial(), &[r!(2)]);
+    assert_eq!(result.curve().start(), &pt!(0, 1));
+    assert_eq!(result.curve().end(), &pt!(2, 1));
+    assert_eq!(query().unwrap(), Some(result));
+}
+
+/// The cubic (3t−t³,3t²) has speed 3+3t². Each coordinate
+/// needs six coefficients for its product with the speed and
+/// again after adding the normal term. Only the speed may be cached
+/// if any one of these rows is refused.
+#[test]
+fn ph_numerator_storage() {
+    let source = CubicBezier2::new(pt!(0, 0), pt!(1, 0), pt!(2, 1), pt!(2, 3));
+    let parallel = source.parallel_left(r!(1)).unwrap();
+    let query = || parallel.exact_pythagorean_hodograph_offset();
+    for skip in 0..4 {
+        refused(crate::storage::interrupt_workspace_for::<Real, _>(
+            6, skip, None, query,
+        ));
+        assert!(matches!(
+            parallel.data.source.unit_ph_speed.get(),
+            Some(Some(_))
+        ));
+        assert!(parallel.data.certified_ph_offset.get().is_none());
+    }
+    let result = query().unwrap().unwrap();
+    assert_eq!(result.speed_polynomial(), &[r!(3), r!(0), r!(3)]);
+    assert_eq!(result.curve().start(), &pt!(0, 1));
+    assert_eq!(result.curve().end(), &pt!(1, 3));
+    assert_eq!(result.rational_degree(), 5);
+}

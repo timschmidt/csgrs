@@ -570,7 +570,7 @@ impl BezierAlgebraicCuspSemicircle2 {
         let roots = decided!(crate::storage::singleton(root), Ok);
         // Certification above proves positive speed, so the speed row
         // is nonempty and its axis is valid.
-        let Some(speed) = dense(&parallel_speed_squared_polynomial(differential)) else {
+        let Some(speed) = dense(&parallel_speed_squared_polynomial(differential)?) else {
             return Ok(Classification::Uncertain(
                 UncertaintyReason::StorageUnavailable,
             ));

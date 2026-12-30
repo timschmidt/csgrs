@@ -97,6 +97,8 @@ impl BezierParallel2 {
     /// A refused reservation for the translated line or the homogeneous
     /// control net blocks the attempt. Retrying can reuse a completed speed
     /// proof. A failed materialization leaves the offset cache unfilled.
+    /// Refusing the shared speed or offset record blocks publication
+    /// of that record. Scalar arithmetic can allocate separately.
     pub fn exact_pythagorean_hodograph_offset(
         &self,
     ) -> crate::ExactCurveResult<Option<CertifiedPythagoreanHodographOffset2>> {
@@ -138,23 +140,28 @@ impl BezierParallel2 {
         let decision = crate::policy::classify_resource_errors(
             self.compute_pythagorean_hodograph_offset(&policy.strict_counterpart()),
         )?;
-        Ok(crate::policy::classification_after_work(decision)
-            .map(|offset| self.retain_certified_ph_offset(offset)))
+        let offset = decided!(crate::policy::classification_after_work(decision), Ok);
+        crate::policy::classify_resource_errors(self.retain_certified_ph_offset(offset))
     }
 
     /// Publish the first completed PH decision for this distance and unit chart.
     /// Repeated calls reuse either its rational curve or its recorded decline.
+    /// Denial before publication leaves the cache available for retry.
     fn retain_certified_ph_offset(
         &self,
         offset: Option<CertifiedPythagoreanHodographOffset2>,
-    ) -> Option<CertifiedPythagoreanHodographOffset2> {
-        let _ = self.data.certified_ph_offset.set(offset.map(Arc::new));
-        self.data
-            .certified_ph_offset
-            .get()
-            .expect("a certified PH result was retained")
-            .as_deref()
-            .cloned()
+    ) -> CurveResult<Classification<Option<CertifiedPythagoreanHodographOffset2>>> {
+        let shared = offset.map(crate::storage::share).transpose()?;
+        decided!(crate::policy::decided_after_work(()), Ok);
+        let _ = self.data.certified_ph_offset.set(shared);
+        Ok(Classification::Decided(
+            self.data
+                .certified_ph_offset
+                .get()
+                .expect("a certified PH result was retained")
+                .as_deref()
+                .cloned(),
+        ))
     }
 
     /// Retains the complete source hodograph's unit speed proof independently
@@ -165,7 +172,7 @@ impl BezierParallel2 {
         tangent_x: &[Real],
         tangent_y: &[Real],
         policy: &CurveContext,
-    ) -> CurveResult<Classification<Option<Arc<BezierParameterPolynomial>>>> {
+    ) -> CurveResult<Classification<Option<triomphe::Arc<BezierParameterPolynomial>>>> {
         if let Some(speed) = self.data.source.unit_ph_speed.get() {
             return Ok(Classification::Decided(speed.clone()));
         }
@@ -262,6 +269,8 @@ impl BezierParallel2 {
     /// The retained speed certificate selects the polynomial sheet and proves
     /// root exclusion on `range`. Callers prove that the field orientation agrees
     /// with the source before entering this constructor.
+    /// Form the homogeneous numerators Xσ−dWHᵧ and Yσ+dWHₓ over Wσ.
+    /// A refused row or control net withholds the whole chart.
     #[cold]
     pub(super) fn compute_pythagorean_hodograph_offset_from_tangent_field(
         &self,
@@ -272,6 +281,9 @@ impl BezierParallel2 {
         allow_circular_specialization: bool,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<RationalBezier2>>> {
+        use crate::bezier_algebraic_image::quotient;
+        use crate::bezier_power::{polynomial_difference, polynomial_scaled, polynomial_sum};
+        use crate::storage::{copy, require_slots};
         let speed = speed_polynomial.coefficients();
         // Preserve a constant tangent field as a direct affine translation.
         // The general homogeneous formula is algebraically equivalent, but it
@@ -308,14 +320,15 @@ impl BezierParallel2 {
             _ => unreachable!("parallel source has exactly one power basis"),
         };
         let weight = if let Some(source) = rational_power_basis {
-            let weight = polynomial_trim_structural_zeros(source.weight.clone());
-            let weight_polynomial = match polynomial_from_coefficients(weight.clone(), policy)? {
-                Classification::Decided(Some(polynomial)) => polynomial,
-                Classification::Decided(None) => return Ok(Classification::Decided(None)),
-                Classification::Uncertain(reason) => {
-                    return Ok(Classification::Uncertain(reason));
-                }
-            };
+            let weight = polynomial_trim_structural_zeros(require_slots(copy(&source.weight))?);
+            let weight_polynomial =
+                match polynomial_from_coefficients(require_slots(copy(&weight))?, policy)? {
+                    Classification::Decided(Some(polynomial)) => polynomial,
+                    Classification::Decided(None) => return Ok(Classification::Decided(None)),
+                    Classification::Uncertain(reason) => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
+                };
             match CurveParameterDomain2::new(range, None)
                 .finite_roots(&weight_polynomial, policy)?
             {
@@ -340,23 +353,25 @@ impl BezierParallel2 {
             return Ok(Classification::Decided(Some(curve)));
         }
 
-        let (normal_x_term, normal_y_term, denominator) = if let Some(weight) = &weight {
-            let weighted_distance = polynomial_scale(weight, self.distance());
+        let multiply =
+            |left: &[Real], right: &[Real]| require_slots(quotient::product(left, right));
+        let (normal_x_term, normal_y_term, denominator) = if let Some(weight) = weight {
+            let weighted_distance =
+                polynomial_scaled(require_slots(copy(&weight))?, self.distance());
             (
-                polynomial_multiply(&weighted_distance, tangent_y),
-                polynomial_multiply(&weighted_distance, tangent_x),
-                polynomial_multiply(weight, speed),
+                multiply(&weighted_distance, tangent_y)?,
+                multiply(&weighted_distance, tangent_x)?,
+                multiply(&weight, speed)?,
             )
         } else {
             (
-                polynomial_scale(tangent_y, self.distance()),
-                polynomial_scale(tangent_x, self.distance()),
-                speed.to_vec(),
+                polynomial_scaled(require_slots(copy(tangent_y))?, self.distance()),
+                polynomial_scaled(require_slots(copy(tangent_x))?, self.distance()),
+                require_slots(copy(speed))?,
             )
         };
-        let numerator_x =
-            polynomial_subtract(&polynomial_multiply(source_x, speed), &normal_x_term);
-        let numerator_y = polynomial_add(&polynomial_multiply(source_y, speed), &normal_y_term);
+        let numerator_x = polynomial_difference(&multiply(source_x, speed)?, &normal_x_term)?;
+        let numerator_y = polynomial_sum(&multiply(source_y, speed)?, &normal_y_term)?;
         let base_degree = numerator_x
             .len()
             .max(numerator_y.len())

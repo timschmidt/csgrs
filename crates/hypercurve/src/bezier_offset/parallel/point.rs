@@ -2408,6 +2408,8 @@ impl BezierAnalyticParallelPoint2 {
     /// selects exact standalone coordinate roots under STRICT and the caller
     /// can build one complete mixed-carrier incidence tensor.  No represented
     /// coordinate is used to select a persistent geometry representation.
+    /// A refused speed row or squared frame equation stops projection
+    /// before either coordinate can be used as a complete point.
     pub(in crate::bezier_offset) fn represented_coordinates(
         &self,
         policy: &CurveContext,
@@ -2495,14 +2497,15 @@ impl BezierAnalyticParallelPoint2 {
                     let y = decided!(optional_specialization(image(y_numerator)?), Ok);
                     Ok(Classification::Decided(x.zip(y).map(|(x, y)| [x, y])))
                 };
-                let translated_x = polynomial_add(
-                    source.x_numerator,
-                    &polynomial_scale(weight, &self.data.translation_x),
-                );
-                let translated_y = polynomial_add(
-                    source.y_numerator,
-                    &polynomial_scale(weight, &self.data.translation_y),
-                );
+                use crate::bezier_algebraic_image::quotient;
+                use crate::bezier_power::{
+                    polynomial_difference, polynomial_scaled, polynomial_sum, squared_norm,
+                };
+                use hypersolve::bivariate_arithmetic::polynomial_add_scaled;
+                let translated_x =
+                    polynomial_add_scaled(source.x_numerator, weight, &self.data.translation_x)?;
+                let translated_y =
+                    polynomial_add_scaled(source.y_numerator, weight, &self.data.translation_y)?;
                 if zero_frame {
                     if let Some(coordinates) =
                         decided!(represented_pair(&translated_x, &translated_y, weight)?, Ok)
@@ -2511,10 +2514,7 @@ impl BezierAnalyticParallelPoint2 {
                     }
                 } else {
                     let (frame_tangent_x, frame_tangent_y) = self.frame_tangent_power_basis()?;
-                    let speed_squared = polynomial_add(
-                        &polynomial_multiply(frame_tangent_x, frame_tangent_x),
-                        &polynomial_multiply(frame_tangent_y, frame_tangent_y),
-                    );
+                    let speed_squared = squared_norm(frame_tangent_x, frame_tangent_y)?;
                     let speed_positive = match policy.strict_predicate_pass(|| {
                         parameter.predicate_sign(
                             &bivariate_outer_product(&[Real::one()], &speed_squared)?,
@@ -2536,14 +2536,20 @@ impl BezierAnalyticParallelPoint2 {
                         Classification::Uncertain(_) => false,
                     };
                     if speed_positive {
-                        let frame_x = polynomial_subtract(
-                            &polynomial_scale(frame_tangent_x, &self.data.tangent_distance),
-                            &polynomial_scale(frame_tangent_y, self.data.parallel.distance()),
-                        );
-                        let frame_y = polynomial_add(
-                            &polynomial_scale(frame_tangent_x, self.data.parallel.distance()),
-                            &polynomial_scale(frame_tangent_y, &self.data.tangent_distance),
-                        );
+                        let scale = |row: &[Real], factor: &Real| -> CurveResult<Vec<Real>> {
+                            Ok(polynomial_scaled(
+                                require_slots(storage::copy(row))?,
+                                factor,
+                            ))
+                        };
+                        let frame_x = polynomial_difference(
+                            &scale(frame_tangent_x, &self.data.tangent_distance)?,
+                            &scale(frame_tangent_y, self.data.parallel.distance())?,
+                        )?;
+                        let frame_y = polynomial_sum(
+                            &scale(frame_tangent_x, self.data.parallel.distance())?,
+                            &scale(frame_tangent_y, &self.data.tangent_distance)?,
+                        )?;
                         let speed = policy.strict_predicate_pass(|| {
                             polynomial_square_root(&speed_squared, policy)
                         })?;
@@ -2554,7 +2560,7 @@ impl BezierAnalyticParallelPoint2 {
                             })? {
                                 Classification::Decided(RealSign::Positive) => Some(speed),
                                 Classification::Decided(RealSign::Negative) => {
-                                    Some(polynomial_scale(&speed, &Real::from(-1_i8)))
+                                    Some(polynomial_scaled(speed, &Real::from(-1_i8)))
                                 }
                                 Classification::Decided(RealSign::Zero) => {
                                     return Ok(Classification::Uncertain(
@@ -2569,15 +2575,15 @@ impl BezierAnalyticParallelPoint2 {
                                 Classification::Uncertain(_) => None,
                             };
                             if let Some(speed) = speed {
-                                let denominator = polynomial_multiply(weight, &speed);
-                                let numerator_x = polynomial_add(
-                                    &polynomial_multiply(&translated_x, &speed),
-                                    &polynomial_multiply(weight, &frame_x),
-                                );
-                                let numerator_y = polynomial_add(
-                                    &polynomial_multiply(&translated_y, &speed),
-                                    &polynomial_multiply(weight, &frame_y),
-                                );
+                                let denominator = require_slots(quotient::product(weight, &speed))?;
+                                let numerator = |translated: &[Real], frame: &[Real]| {
+                                    polynomial_sum(
+                                        &require_slots(quotient::product(translated, &speed))?,
+                                        &require_slots(quotient::product(weight, frame))?,
+                                    )
+                                };
+                                let numerator_x = numerator(&translated_x, &frame_x)?;
+                                let numerator_y = numerator(&translated_y, &frame_y)?;
                                 if let Some(coordinates) = decided!(
                                     represented_pair(&numerator_x, &numerator_y, &denominator)?,
                                     Ok
@@ -2592,13 +2598,13 @@ impl BezierAnalyticParallelPoint2 {
                             weight,
                             &frame_x,
                             &speed_squared,
-                        );
+                        )?;
                         let y_relation = polynomial_unit_frame_coordinate_relation(
                             &translated_y,
                             weight,
                             &frame_y,
                             &speed_squared,
-                        );
+                        )?;
                         let x_image = decided!(
                             parameter
                                 .represented_polynomial_image_eliminant(&x_relation, policy)?,

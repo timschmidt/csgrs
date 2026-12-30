@@ -5,6 +5,7 @@ use crate::bezier_parameter::deflate_at_root;
 use crate::policy::{
     classification_after_work, decided_after_work, optional_predicate, optional_specialization,
 };
+use crate::storage::{self, require_slots};
 use hypersolve::bivariate_arithmetic::polynomial_product_difference;
 use hypersolve::exact_factor::polynomial_restrict_to_interval;
 
@@ -759,7 +760,7 @@ impl BezierParallel2 {
         parameter: &CurveParameter2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<bool>> {
-        let speed = parallel_speed_squared_polynomial(self.differential()?);
+        let speed = parallel_speed_squared_polynomial(self.differential()?)?;
         Ok(
             match parameter.polynomial_sign(&speed, &policy.strict_counterpart())? {
                 Classification::Decided(RealSign::Positive) => Classification::Decided(true),
@@ -974,7 +975,7 @@ impl BezierParallel2 {
         if self.source() != other.source() || parameter != other_parameter {
             return Ok(None);
         }
-        let speed_squared = parallel_speed_squared_polynomial(self.differential()?);
+        let speed_squared = parallel_speed_squared_polynomial(self.differential()?)?;
         signed_coefficients_at_parameter(&speed_squared, parameter, policy).map(Some)
     }
 
@@ -1853,7 +1854,7 @@ impl BezierParallel2 {
     ) -> CurveResult<Classification<Option<BezierParameter2>>> {
         let source = self.source_power_basis()?;
         let differential = self.differential()?;
-        let speed_squared = parallel_speed_squared_polynomial(differential);
+        let speed_squared = parallel_speed_squared_polynomial(differential)?;
         regular_incident_ray_barrier_from_polynomials(
             source.weight,
             &speed_squared,
@@ -1886,7 +1887,7 @@ impl BezierParallel2 {
             }
             let source = self.source_power_basis()?;
             let differential = self.differential()?;
-            let speed_squared = parallel_speed_squared_polynomial(differential);
+            let speed_squared = parallel_speed_squared_polynomial(differential)?;
             let anchor = if let Some(BezierParameter2::Algebraic(endpoint)) =
                 endpoint.as_bezier_parameter()
             {
@@ -2891,7 +2892,7 @@ impl BezierParallel2 {
         let Some(speed_degree) = tangent_degree.checked_mul(2) else {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
-        let speed_squared = parallel_speed_squared_polynomial(differential);
+        let speed_squared = parallel_speed_squared_polynomial(differential)?;
         let speed_squared = decided!(
             Classification::from(center.homogeneous_polynomial_value(&speed_squared, speed_degree)),
             Ok
@@ -2960,7 +2961,7 @@ impl BezierParallel2 {
         let source = self.source_power_basis()?;
         let unit = [Real::one()];
         let source_weight = source.weight.unwrap_or(&unit);
-        let candidate_speed_squared = parallel_speed_squared_polynomial(self.differential()?);
+        let candidate_speed_squared = parallel_speed_squared_polynomial(self.differential()?)?;
         let source_weight = decided!(
             recursive_quadratic_real_polynomial(&field, source_weight.iter().cloned()),
             Ok
@@ -3256,7 +3257,7 @@ impl BezierParallel2 {
                 &unit
             }
         };
-        let speed_squared = parallel_speed_squared_polynomial(differential);
+        let speed_squared = parallel_speed_squared_polynomial(differential)?;
 
         let delta_x = polynomial_subtract(
             source.x_numerator,
@@ -3457,7 +3458,7 @@ impl BezierParallel2 {
             Some(differential) => differential,
             None => self.differential()?,
         };
-        let speed_squared = parallel_speed_squared_polynomial(differential);
+        let speed_squared = parallel_speed_squared_polynomial(differential)?;
         for coefficients in source
             .weight
             .into_iter()
@@ -4373,7 +4374,7 @@ impl BezierParallel2 {
 
         let source = self.source_power_basis()?;
         let differential = self.differential()?;
-        let speed_squared = parallel_speed_squared_polynomial(differential);
+        let speed_squared = parallel_speed_squared_polynomial(differential)?;
 
         let weighted_start = |coordinate: &Real| match source.weight {
             Some(weight) => polynomial_scale(weight, coordinate),
@@ -4590,7 +4591,7 @@ impl BezierParallel2 {
             polynomial_subtract(
                 &polynomial_multiply(
                     &polynomial_multiply(&line_numerator, &line_numerator),
-                    &parallel_speed_squared_polynomial(differential),
+                    &parallel_speed_squared_polynomial(differential)?,
                 ),
                 &polynomial_multiply(&signed_normal_term, &signed_normal_term),
             )
@@ -4920,7 +4921,7 @@ impl BezierParallel2 {
                 )),
             };
         }
-        let speed_squared = parallel_speed_squared_polynomial(differential);
+        let speed_squared = parallel_speed_squared_polynomial(differential)?;
         match polynomial_is_nonzero_on_parameter_range(&speed_squared, range, policy)? {
             Classification::Decided(true) => {}
             Classification::Decided(false) => {
@@ -5951,13 +5952,10 @@ impl BezierParallel2 {
         let source = self.source_power_basis()?;
         let differential = self.differential()?;
         let curvature =
-            parallel_signed_curvature_polynomial(differential, source.weight, self.distance());
+            parallel_signed_curvature_polynomial(differential, source.weight, self.distance())?;
         parallel_derivative_scale_from_curvature_sign(side_sign(&curvature)?, || {
-            let speed = parallel_speed_squared_polynomial(differential);
-            side_sign(&polynomial_subtract(
-                &polynomial_multiply(&curvature, &curvature),
-                &polynomial_power(&speed, 3)?,
-            ))
+            let speed = parallel_speed_squared_polynomial(differential)?;
+            side_sign(&parallel_cusp_residual(&curvature, &speed)?)
         })
     }
 
@@ -6091,7 +6089,7 @@ impl BezierParallel2 {
                     return Ok(true);
                 }
             }
-            let speed_squared = parallel_speed_squared_polynomial(differential);
+            let speed_squared = parallel_speed_squared_polynomial(differential)?;
             let speed_squared = if native {
                 speed_squared
             } else {
@@ -6159,9 +6157,9 @@ impl BezierParallel2 {
         }
         let source = self.source_power_basis()?;
         let differential = self.differential()?;
-        let speed_squared = parallel_speed_squared_polynomial(differential);
+        let speed_squared = parallel_speed_squared_polynomial(differential)?;
         let signed_curvature =
-            parallel_signed_curvature_polynomial(differential, source.weight, self.distance());
+            parallel_signed_curvature_polynomial(differential, source.weight, self.distance())?;
         let speed = decided!(parameter.polynomial_sign(&speed_squared, policy)?, Ok);
         if speed == RealSign::Negative {
             return Err(CurveError::Topology(
@@ -6179,10 +6177,7 @@ impl BezierParallel2 {
         parallel_derivative_scale_from_curvature_sign(
             parameter.polynomial_sign(&signed_curvature, policy)?,
             || {
-                let squared_difference = polynomial_subtract(
-                    &polynomial_multiply(&signed_curvature, &signed_curvature),
-                    &polynomial_power(&speed_squared, 3)?,
-                );
+                let squared_difference = parallel_cusp_residual(&signed_curvature, &speed_squared)?;
                 parameter.polynomial_sign(&squared_difference, policy)
             },
         )
@@ -6208,6 +6203,7 @@ impl BezierParallel2 {
 
     /// Embed the source denominator and orientation predicates on the selected pair axis.
     /// A structurally zero distance uses constant identity predicates without differentiation.
+    /// A refused coefficient row or axis table withholds the entire constraint.
     pub(super) fn derivative_scale_polynomials(
         &self,
         axis: CurveResultantParameter,
@@ -6221,9 +6217,9 @@ impl BezierParallel2 {
             return Ok(BezierParallelDerivativePolynomials2 {
                 offset_distance: self.distance().clone(),
                 source_weight: None,
-                speed_squared: BivariatePolynomial::new(vec![vec![Real::one()]]),
-                signed_curvature: BivariatePolynomial::new(vec![vec![Real::zero()]]),
-                cusp_norm: BivariatePolynomial::new(vec![vec![-Real::one()]]),
+                speed_squared: require_slots(storage::first_variable(&[Real::one()]))?,
+                signed_curvature: require_slots(storage::first_variable(&[Real::zero()]))?,
+                cusp_norm: require_slots(storage::first_variable(&[-Real::one()]))?,
                 expected,
                 axis,
                 side,
@@ -6231,28 +6227,25 @@ impl BezierParallel2 {
         }
         let source = self.source_power_basis()?;
         let differential = self.differential()?;
-        let speed = parallel_speed_squared_polynomial(differential);
+        let speed = parallel_speed_squared_polynomial(differential)?;
         let curvature =
-            parallel_signed_curvature_polynomial(differential, source.weight, self.distance());
-        let norm = polynomial_subtract(
-            &polynomial_multiply(&curvature, &curvature),
-            &polynomial_power(&speed, 3)?,
-        );
+            parallel_signed_curvature_polynomial(differential, source.weight, self.distance())?;
+        let norm = parallel_cusp_residual(&curvature, &speed)?;
         let lift = |coefficients: Vec<Real>| match axis {
-            CurveResultantParameter::First => BivariatePolynomial::new(
-                coefficients
-                    .into_iter()
-                    .map(|coefficient| vec![coefficient])
-                    .collect(),
-            ),
-            CurveResultantParameter::Second => BivariatePolynomial::new(vec![coefficients]),
+            CurveResultantParameter::First => require_slots(storage::first_variable(&coefficients)),
+            CurveResultantParameter::Second => {
+                require_slots(storage::singleton(coefficients)).map(BivariatePolynomial::new)
+            }
         };
         Ok(BezierParallelDerivativePolynomials2 {
             offset_distance: self.distance().clone(),
-            source_weight: source.weight.map(|weight| lift(weight.to_vec())),
-            speed_squared: lift(speed),
-            signed_curvature: lift(curvature),
-            cusp_norm: lift(norm),
+            source_weight: source
+                .weight
+                .map(|weight| lift(require_slots(storage::copy(weight))?))
+                .transpose()?,
+            speed_squared: lift(speed)?,
+            signed_curvature: lift(curvature)?,
+            cusp_norm: lift(norm)?,
             axis,
             expected,
             side,
@@ -6272,7 +6265,7 @@ impl BezierParallel2 {
         let retained_parameter = BezierParameter2::Algebraic(parameter.clone());
         let source = self.source_power_basis()?;
         let differential = self.differential()?;
-        let speed_squared = parallel_speed_squared_polynomial(differential);
+        let speed_squared = parallel_speed_squared_polynomial(differential)?;
         match signed_coefficients_at_parameter(&speed_squared, &retained_parameter, policy)? {
             Classification::Decided(RealSign::Positive) => {}
             Classification::Decided(RealSign::Zero) => {
@@ -6289,7 +6282,7 @@ impl BezierParallel2 {
         }
 
         let signed_curvature =
-            parallel_signed_curvature_polynomial(differential, source.weight, self.distance());
+            parallel_signed_curvature_polynomial(differential, source.weight, self.distance())?;
         match signed_coefficients_at_parameter(&signed_curvature, &retained_parameter, policy)? {
             Classification::Decided(RealSign::Negative) => {}
             Classification::Decided(RealSign::Positive | RealSign::Zero) => {
@@ -6300,10 +6293,7 @@ impl BezierParallel2 {
             }
         }
 
-        let cusp_residual = polynomial_subtract(
-            &polynomial_multiply(&signed_curvature, &signed_curvature),
-            &polynomial_power(&speed_squared, 3)?,
-        );
+        let cusp_residual = parallel_cusp_residual(&signed_curvature, &speed_squared)?;
         match signed_coefficients_at_parameter(&cusp_residual, &retained_parameter, policy)? {
             Classification::Decided(RealSign::Zero) => {}
             Classification::Decided(RealSign::Positive | RealSign::Negative) => {
@@ -6626,7 +6616,7 @@ impl BezierParallel2 {
                 Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
             }
         }
-        let speed_squared = parallel_speed_squared_polynomial(self.differential()?);
+        let speed_squared = parallel_speed_squared_polynomial(self.differential()?)?;
         Ok(
             match policy
                 .strict_predicate_pass(|| parameter.polynomial_sign(&speed_squared, policy))?
@@ -7053,6 +7043,8 @@ impl BezierParallel2 {
     /// pole is excluded. Zero distance returns the source derivative even at a
     /// stationary point. Nonzero distance requires a defined source normal.
     /// A cusp of the parallel on a regular source has an exact zero derivative.
+    /// An inconclusive cusp identity leaves the exact scale expression intact.
+    /// A refused proof allocation blocks evaluation.
     /// Denied work blocks evaluation even for a translated line.
     pub fn derivative_at(&self, parameter: &Real) -> crate::ExactCurveResult<CurveDerivative2> {
         self.derivative_at_with_policy(parameter, &crate::policy::principal_context())
@@ -7137,58 +7129,60 @@ impl BezierParallel2 {
             let source_scale = (Real::one() / &weight_squared)?;
             let normal_curvature = self.distance() * curvature;
             let mut scale = &source_scale + (&normal_curvature / speed_cubed)?;
-            if scale.zero_status() != ZeroKnowledge::Zero
-                && scale.exact_rational_ref().is_none()
-                && let Ok(Some(certified_scale)) =
-                    policy.bounded_exact_predicate_pass(|| -> CurveResult<Option<Real>> {
-                        let Some(sign @ (RealSign::Positive | RealSign::Negative)) =
-                            real_sign(&normal_curvature, policy)
-                        else {
-                            return Ok(None);
-                        };
-                        // K²=S³ determines the magnitude without a nested square
-                        // root. Its sign distinguishes a cusp from the opposite
-                        // normal sheet, where the derivative is twice P'.
-                        let signed_curvature = &normal_curvature * &weight_squared;
-                        let squared_difference = &signed_curvature * &signed_curvature
-                            - &speed_squared * &speed_squared * &speed_squared;
-                        let selected_scale = if sign == RealSign::Negative {
-                            Real::zero()
-                        } else {
-                            Real::from(2_i8) * &source_scale
-                        };
-                        match crate::classify::is_zero(&squared_difference, policy) {
-                            Some(true) => return Ok(Some(selected_scale)),
-                            Some(false) => return Ok(None),
-                            None => {}
+            if scale.zero_status() != ZeroKnowledge::Zero && scale.exact_rational_ref().is_none() {
+                let proof = policy.bounded_exact_predicate_pass(|| -> CurveResult<Option<Real>> {
+                    let Some(sign @ (RealSign::Positive | RealSign::Negative)) =
+                        real_sign(&normal_curvature, policy)
+                    else {
+                        return Ok(None);
+                    };
+                    // K²=S³ determines the magnitude without a nested square
+                    // root. Its sign distinguishes a cusp from the opposite
+                    // normal sheet, where the derivative is twice P'.
+                    let signed_curvature = &normal_curvature * &weight_squared;
+                    let squared_difference = &signed_curvature * &signed_curvature
+                        - &speed_squared * &speed_squared * &speed_squared;
+                    let selected_scale = if sign == RealSign::Negative {
+                        Real::zero()
+                    } else {
+                        Real::from(2_i8) * &source_scale
+                    };
+                    match crate::classify::is_zero(&squared_difference, policy) {
+                        Some(true) => return Ok(Some(selected_scale)),
+                        Some(false) => return Ok(None),
+                        None => {}
+                    }
+                    if matches!(self.source(), BezierParallelSource2::Quadratic(_)) {
+                        let speed_squared = parallel_speed_squared_polynomial(differential)?;
+                        let mut curvature = parallel_signed_curvature_polynomial(
+                            differential,
+                            None,
+                            self.distance(),
+                        )?;
+                        if sign == RealSign::Positive {
+                            curvature =
+                                crate::bezier_power::polynomial_scaled(curvature, &-Real::one());
                         }
-                        if matches!(self.source(), BezierParallelSource2::Quadratic(_)) {
-                            let speed_squared = parallel_speed_squared_polynomial(differential);
-                            let mut curvature = parallel_signed_curvature_polynomial(
-                                differential,
-                                None,
-                                self.distance(),
-                            );
-                            if sign == RealSign::Positive {
-                                curvature = polynomial_scale(&curvature, &-Real::one());
-                            }
-                            if exact_quadratic_parallel_cusp_candidates(
-                                &speed_squared,
-                                &curvature,
-                                policy,
-                            )?
-                            .is_some_and(|candidates| {
-                                candidates.iter().any(|cusp| cusp == parameter)
-                            }) {
-                                return Ok(Some(selected_scale));
-                            }
+                        if exact_quadratic_parallel_cusp_candidates(
+                            &speed_squared,
+                            &curvature,
+                            policy,
+                        )?
+                        .is_some_and(|candidates| candidates.iter().any(|cusp| cusp == parameter))
+                        {
+                            return Ok(Some(selected_scale));
                         }
-                        Ok(None)
-                    })
-            {
-                // Reuse pointwise or represented selected-branch evidence without
-                // discovering a global root set or consuming approximation.
-                scale = certified_scale;
+                    }
+                    Ok(None)
+                });
+                // An unavailable equality proof leaves the exact expression
+                // intact. A denied proof cannot publish a derivative.
+                let witness = proof
+                    .map(Classification::Decided)
+                    .unwrap_or_else(crate::policy::projection_failure);
+                if let Some(certified_scale) = decided!(optional_specialization(witness), Ok) {
+                    scale = certified_scale;
+                }
             }
             Ok(Classification::Decided(CurveDerivative2::new(
                 tangent_x * &scale,
@@ -7209,9 +7203,9 @@ impl BezierParallel2 {
     ///
     /// Zero distance retains source singularities without adding cusp events.
     /// A pole or a whole interval of stationary parallel points blocks this
-    /// isolated-event query. Refusing a coefficient row while cubing the
-    /// squared speed, refusing a cusp slot or denying work blocks the complete
-    /// inventory. Retry on the same carrier with resources available.
+    /// isolated-event query. A refused speed, curvature, cusp equation
+    /// or root slot blocks the entire inventory, as does denied work.
+    /// Retry on the same carrier with resources available.
     pub fn singularity_analysis(
         &self,
         range: &CurveParameterRange2,
@@ -7275,7 +7269,19 @@ impl BezierParallel2 {
     }
 
     /// [`Self::singularity_analysis`] under an explicit predicate policy.
+    /// Nested resource refusals reach partition and offset consumers as
+    /// terminal uncertainty, even when a coefficient builder returns an error.
     pub(crate) fn singularity_analysis_with_policy(
+        &self,
+        range: &CurveParameterRange2,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<BezierParallelSingularityAnalysis2>> {
+        crate::policy::classify_resource_errors(self.isolate_singularities(range, policy))
+    }
+
+    /// Exclude poles before isolating speed and cusp roots. Keep only
+    /// negative-curvature candidates on the squared cusp equation.
+    fn isolate_singularities(
         &self,
         range: &CurveParameterRange2,
         policy: &CurveContext,
@@ -7288,16 +7294,19 @@ impl BezierParallel2 {
         };
         let differential = self.differential()?;
         let weight = if let Some(source) = source {
-            let weight = polynomial_trim_structural_zeros(source.weight.clone());
-            let weight_polynomial = match polynomial_from_coefficients(weight.clone(), policy)? {
-                Classification::Decided(Some(polynomial)) => polynomial,
-                Classification::Decided(None) => {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
-                }
-                Classification::Uncertain(reason) => {
-                    return Ok(Classification::Uncertain(reason));
-                }
-            };
+            let weight =
+                polynomial_trim_structural_zeros(require_slots(storage::copy(&source.weight))?);
+            let weight_polynomial =
+                match polynomial_from_coefficients(require_slots(storage::copy(&weight))?, policy)?
+                {
+                    Classification::Decided(Some(polynomial)) => polynomial,
+                    Classification::Decided(None) => {
+                        return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
+                    }
+                    Classification::Uncertain(reason) => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
+                };
             match domain.finite_roots(&weight_polynomial, policy)? {
                 Classification::Decided(roots) if roots.is_empty() => {}
                 Classification::Decided(_) => {
@@ -7311,11 +7320,11 @@ impl BezierParallel2 {
         } else {
             None
         };
-        let speed_squared = polynomial_add(
-            &polynomial_multiply(&differential.tangent_x, &differential.tangent_x),
-            &polynomial_multiply(&differential.tangent_y, &differential.tangent_y),
-        );
-        let speed_polynomial = match polynomial_from_coefficients(speed_squared.clone(), policy)? {
+        let speed_squared = parallel_speed_squared_polynomial(differential)?;
+        let speed_polynomial = match polynomial_from_coefficients(
+            require_slots(storage::copy(&speed_squared))?,
+            policy,
+        )? {
             Classification::Decided(Some(polynomial)) => polynomial,
             Classification::Decided(None) => {
                 return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
@@ -7334,11 +7343,9 @@ impl BezierParallel2 {
         }
 
         let signed_curvature_term =
-            parallel_signed_curvature_polynomial(differential, weight.as_deref(), self.distance());
-        let squared_cusp_polynomial = polynomial_subtract(
-            &polynomial_multiply(&signed_curvature_term, &signed_curvature_term),
-            &polynomial_power(&speed_squared, 3)?,
-        );
+            parallel_signed_curvature_polynomial(differential, weight.as_deref(), self.distance())?;
+        let squared_cusp_polynomial =
+            parallel_cusp_residual(&signed_curvature_term, &speed_squared)?;
         let cusp_polynomial = match polynomial_from_coefficients(squared_cusp_polynomial, policy)? {
             Classification::Decided(Some(polynomial)) => polynomial,
             Classification::Decided(None) => {
@@ -7407,14 +7414,11 @@ impl BezierParallel2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<()>> {
         let differential = self.differential()?;
-        let speed_squared = parallel_speed_squared_polynomial(differential);
+        let speed_squared = parallel_speed_squared_polynomial(differential)?;
         let source = self.source_power_basis()?;
         let curvature =
-            parallel_signed_curvature_polynomial(differential, source.weight, self.distance());
-        let cusp = polynomial_subtract(
-            &polynomial_multiply(&curvature, &curvature),
-            &polynomial_power(&speed_squared, 3)?,
-        );
+            parallel_signed_curvature_polynomial(differential, source.weight, self.distance())?;
+        let cusp = parallel_cusp_residual(&curvature, &speed_squared)?;
         Ok(
             match polynomial_coefficients_are_identically_zero(&cusp, policy) {
                 Classification::Decided(false) => Classification::Decided(()),

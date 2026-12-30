@@ -466,7 +466,7 @@ struct BezierParallelSourceData2 {
     /// Decision from the polynomial-square and root-exclusion tests on the whole unit
     /// interval. Only a decided result is stored. Local regular charts can have different
     /// speed sheets.
-    unit_ph_speed: OnceLock<Option<Arc<BezierParameterPolynomial>>>,
+    unit_ph_speed: OnceLock<Option<triomphe::Arc<BezierParameterPolynomial>>>,
 }
 
 /// One signed offset of a shared source, with distance-specific rational materialization
@@ -483,7 +483,7 @@ struct BezierParallelData2 {
     equation_key: once_cell::sync::OnceCell<triomphe::Arc<()>>,
     /// Cached result of the strict whole-unit Pythagorean-hodograph construction. A stored
     /// None declines this construction, while an unresolved attempt leaves the slot empty.
-    certified_ph_offset: OnceLock<Option<Arc<CertifiedPythagoreanHodographOffset2>>>,
+    certified_ph_offset: OnceLock<Option<triomphe::Arc<CertifiedPythagoreanHodographOffset2>>>,
 }
 
 /// Power-basis differential data. For homogeneous coordinates (X,Y,W), the source derivative
@@ -5028,7 +5028,7 @@ fn mapped_point_regular_source_range(
 ) -> CurveResult<Classification<CurveParameterRange2>> {
     policy.strict_predicate_pass(|| {
         let source = parallel.source_power_basis()?;
-        let speed = parallel_speed_squared_polynomial(parallel.differential()?);
+        let speed = parallel_speed_squared_polynomial(parallel.differential()?)?;
         for polynomial in source.weight.into_iter().chain(std::iter::once(&speed[..])) {
             match parameter.polynomial_sign(polynomial, policy)? {
                 Classification::Decided(RealSign::Positive | RealSign::Negative) => {}

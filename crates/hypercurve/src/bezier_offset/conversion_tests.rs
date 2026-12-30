@@ -481,7 +481,7 @@ fn retained_incident_bridge_reports_denied_refinement_at_a_stationary_bound() {
                 )
                 .unwrap()
         };
-        let speed = parallel_speed_squared_polynomial(parallel.differential().unwrap());
+        let speed = parallel_speed_squared_polynomial(parallel.differential().unwrap()).unwrap();
         let prefix = with_budget(WorkBudget::UNLIMITED, || {
             for coefficients in [&[Real::one()][..], speed.as_slice()] {
                 assert_eq!(

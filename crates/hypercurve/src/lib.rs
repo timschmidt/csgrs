@@ -86,6 +86,7 @@ mod bezier_metric;
 mod bezier_moment;
 mod bezier_offset;
 mod bezier_parameter;
+mod bezier_power;
 mod bezier_region;
 mod bezier_retained_measure;
 mod bezier_split;

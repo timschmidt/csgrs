@@ -66581,16 +66581,21 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Single polynomial powers](rustdoc-audit.part-6.md#single-polynomial-powers-30-december-2026)
 
+## Parallel cusp equations (30 December 2026)
+
+[Parallel cusp equations](rustdoc-audit.part-6.md#parallel-cusp-equations-30-december-2026)
+
 ## Next work
 
-At this checkpoint 290 Rust files match explicit versions and 3,302
+At this checkpoint 296 Rust files match explicit versions and 3,298
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Check the fallback for private scalar owners, boxed fractions and
 multiword limbs separately from the [folded cubic](rustdoc-audit.part-6.md#rational-shifts-and-square-factors-30-december-2026).
-Follow coefficient storage around the checked powers, especially
-curvature squares, polynomial differences and projective substitution
-in `bezier_offset`. Trace unchecked grid sums, products and derivatives
+Trace the remaining products and shared owners in the algebraic cusp
+frame in `bezier_offset/parallel.rs`, the other speed constructions
+in `parallel/point.rs` and the retained projective field reductions.
+Trace unchecked grid sums, products and derivatives
 to the existing checked methods and their callers. Review scalar
 division errors that become unavailable reductions. Check remaining
 raw translations and infallible point construction. Review benchmark

@@ -2063,6 +2063,19 @@ fn retained_run_cusp_storage() {
                     ))
                 ));
             }
+            // Distinguish the partition and output tables from earlier
+            // three-coefficient rows in the speed calculation.
+            for outcome in [
+                crate::storage::refuse_workspace_for::<CurveParameterRange2, _>(3, query),
+                crate::storage::refuse_workspace_for::<ExactOffsetSpan2, _>(3, query),
+            ] {
+                assert!(matches!(
+                    outcome,
+                    Ok(Classification::Uncertain(
+                        UncertaintyReason::StorageUnavailable
+                    ))
+                ));
+            }
             let (spans, consumed) = decided_ok(query());
             assert_eq!((spans.len(), consumed), (3, 1));
             for (index, span) in spans.iter().enumerate() {

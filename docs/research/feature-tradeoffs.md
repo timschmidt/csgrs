@@ -14,6 +14,22 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Parallel cusp equations (30 December 2026)
+
+Keep the [checked cusp equations](rustdoc-audit.part-6.md#parallel-cusp-equations-30-december-2026).
+A refused residual row now blocks classification and allows retry.
+Revisit the table of single-coefficient rows if first-axis lifts
+dominate completed workloads.
+
+For the unit left parallel of (t,t²), warm x86-64 Linux development
+requests for the first-axis derivative constraint rose from 26 for
+2,744 bytes at `87fb3e16a` to 27 for 2,840 bytes. The second axis
+fell from 17 for 2,240 bytes to 15 for 2,048 bytes. Both policies
+kept the same coefficients, 45 rational multiplications and 41 zero
+constructions per constraint. The probe counts temporary allocation
+requests and resizes. Peak memory, latency and linked size remain
+unmeasured.
+
 ### Rational moment storage (30 December 2026)
 
 Keep the [checked rows and pivot reuse](rustdoc-audit.part-6.md#rational-moment-storage-30-december-2026).

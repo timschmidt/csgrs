@@ -26,6 +26,7 @@ use std::borrow::Borrow;
 
 use crate::bezier_algebraic_image::quotient;
 use crate::bezier_metric::prefix_controls_at;
+use crate::bezier_power::{coefficient, polynomial_difference, polynomial_scaled};
 use crate::policy::{
     classify_result_with_work, curve_result_with_work, optional_predicate, optional_specialization,
     require_projection,
@@ -2117,25 +2118,6 @@ fn integrate_laurent_polynomial(
     Ok(Some(total))
 }
 
-/// Scale each coefficient in place in ascending order, preserving the full stored
-/// length even for a zero scale.
-fn polynomial_scaled(mut coefficients: Vec<Real>, scale: &Real) -> Vec<Real> {
-    for entry in &mut coefficients {
-        *entry = &*entry * scale;
-    }
-    coefficients
-}
-
-/// Subtract ascending powers with implicit zero padding to the longer input length.
-/// Reserve the entire result and keep trailing zeros for coefficient matching.
-fn polynomial_difference(first: &[Real], second: &[Real]) -> CurveResult<Vec<Real>> {
-    let len = first.len().max(second.len());
-    let mut difference = require_slots(storage::workspace(len))?;
-    difference
-        .extend((0..len).map(|degree| coefficient(first, degree) - coefficient(second, degree)));
-    Ok(difference)
-}
-
 /// Return ascending quotient and remainder by long division. The divisor must have a
 /// nonzero last coefficient. Empty or zero-leading divisors are invalid. An unresolved
 /// leading sign or failed division gives `None`.
@@ -2277,11 +2259,6 @@ fn rational_linear_over_quadratic_at(
     let numerator = u * t + v;
     let denominator = a * t * t + b * t + c;
     (numerator / denominator).map_err(CurveError::from)
-}
-
-/// Read a power coefficient, supplying zero beyond the stored degree for basis matching.
-fn coefficient(coefficients: &[Real], degree: usize) -> Real {
-    coefficients.get(degree).cloned().unwrap_or_else(Real::zero)
 }
 
 /// Integrate the difference of two ascending power polynomials over `[0,1]` directly,

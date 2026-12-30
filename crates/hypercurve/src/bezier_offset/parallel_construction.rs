@@ -5,11 +5,15 @@
 mod tests;
 
 use super::*;
+use crate::bezier_algebraic_image::quotient;
+use crate::bezier_power::{coefficient, polynomial_difference, polynomial_scaled, squared_norm};
 use crate::curve::{
     ParallelFidelityConstruction2, ParallelFidelityReceipt2, ParallelFidelitySource2,
 };
 use crate::policy::{decided_after_work, optional_predicate};
-use crate::storage::reserve_for_append;
+use crate::storage::{self, require_slots, reserve_for_append};
+mod cusp;
+pub(super) use cusp::*;
 use triomphe::Arc as Shared;
 
 /// Exact rational parallel certified from a homogeneous Pythagorean hodograph.
@@ -18,7 +22,7 @@ pub struct CertifiedPythagoreanHodographOffset2 {
     /// Homogeneous Bézier net materialized for the signed offset on the unit source chart.
     pub(in crate::bezier_offset) curve: RationalBezier2,
     /// Root-free polynomial square root of H·H, oriented positively on the original unit chart.
-    pub(in crate::bezier_offset) speed_polynomial: Arc<BezierParameterPolynomial>,
+    pub(in crate::bezier_offset) speed_polynomial: Shared<BezierParameterPolynomial>,
     /// Degree of the original Bernstein net before materializing the parallel.
     pub(in crate::bezier_offset) source_degree: usize,
     /// Signed displacement along the unit left normal of the source.
@@ -210,75 +214,6 @@ impl BezierParallelSingularityAnalysis2 {
     }
 }
 
-/// Solves polynomial-quadratic parallel cusps in the canonical scalar tower.
-///
-/// A quadratic source has affine tangent, quadratic speed squared `S(t)`, and
-/// constant signed curvature term `K=d(P'' x P')`.  On a regular source the
-/// selected cusp equation is `K + S(t)^(3/2)=0`.  It has no solution for
-/// nonnegative `K`; for negative `K` it reduces exactly to the quadratic
-/// `S(t)-cuberoot(K^2)=0`.  Solving that equation directly avoids retaining the
-/// degree-six polynomial introduced by squaring.  The linear/quadratic formula
-/// is itself the exact construction certificate; it does not ask a generic
-/// scalar equality predicate to rediscover cancellation in nested radicals.
-/// An unresolved coefficient or discriminant sign declines this shortcut.
-/// The caller admits candidate parameters to its selected range.
-pub(super) fn exact_quadratic_parallel_cusp_candidates(
-    speed_squared: &[Real],
-    signed_curvature_term: &[Real],
-    policy: &CurveContext,
-) -> CurveResult<Option<Vec<Real>>> {
-    let curvature = polynomial_trim_structural_zeros(signed_curvature_term.to_vec());
-    let [curvature] = curvature.as_slice() else {
-        return Ok(None);
-    };
-    match real_sign(curvature, policy) {
-        Some(RealSign::Positive | RealSign::Zero) => return Ok(Some(Vec::new())),
-        Some(RealSign::Negative) => {}
-        None => return Ok(None),
-    }
-    let target_speed_squared = (curvature * curvature).root_n(3)?;
-    let mut equation = speed_squared.to_vec();
-    equation[0] = &equation[0] - target_speed_squared;
-    let equation = polynomial_trim_structural_zeros(equation);
-    let candidates = match equation.as_slice() {
-        [constant] => match real_sign(constant, policy) {
-            Some(RealSign::Positive | RealSign::Negative) => Vec::new(),
-            Some(RealSign::Zero) | None => return Ok(None),
-        },
-        [constant, linear] => match real_sign(linear, policy) {
-            Some(RealSign::Positive | RealSign::Negative) => {
-                vec![((-constant.clone()) / linear)?]
-            }
-            Some(RealSign::Zero) | None => return Ok(None),
-        },
-        [constant, linear, quadratic] => {
-            match real_sign(quadratic, policy) {
-                Some(RealSign::Positive | RealSign::Negative) => {}
-                Some(RealSign::Zero) | None => return Ok(None),
-            }
-            let discriminant = linear * linear - Real::from(4_i8) * quadratic * constant;
-            match real_sign(&discriminant, policy) {
-                Some(RealSign::Negative) => Vec::new(),
-                Some(RealSign::Zero) => {
-                    vec![((-linear.clone()) / (Real::from(2_i8) * quadratic))?]
-                }
-                Some(RealSign::Positive) => {
-                    let denominator = Real::from(2_i8) * quadratic;
-                    let vertex = ((-linear.clone()) / &denominator)?;
-                    let delta = (discriminant / (&denominator * &denominator))?.sqrt()?;
-                    vec![&vertex - &delta, vertex + delta]
-                }
-                None => return Ok(None),
-            }
-        }
-        _ => return Ok(None),
-    };
-    // These represented values carry the selected unsquared cusp identity.
-    // The consuming range owns admission; pointwise derivative replay needs
-    // the identity without discovering roots on an unrelated interval.
-    Ok(Some(candidates))
-}
-
 impl QuadraticBezier2 {
     /// Retains this quadratic's exact analytic left parallel.
     /// Refusal of either shared parallel record returns a storage error.
@@ -422,7 +357,8 @@ impl QuadraticBezier2 {
         }))
     }
 
-    /// Builds the deterministic Blend2D quadratic right-parallel candidate.
+    /// Negate the distance for [`Self::blend2d_offset_left_candidate`].
+    /// The radial bound and endpoint normal requirements are unchanged.
     pub fn blend2d_offset_right_candidate(
         &self,
         distance: Real,
@@ -550,7 +486,10 @@ impl CubicBezier2 {
         self.parallel_left(-distance)
     }
 
-    /// Reduces this cubic to two joined quadratics using the Blend2D construction.
+    /// Join two quadratics at the midpoint of the reduced controls.
+    /// The third difference norm divided by 54 bounds displacement at
+    /// corresponding parameters on the two halves of the cubic.
+    /// Propagate failures of the exact norm and division operations.
     pub fn blend2d_two_quadratic_reduction(&self) -> CurveResult<Blend2dCubicQuadraticReduction2> {
         let one_quarter = (Real::one() / Real::from(4_i8))?;
         let three_quarters = &one_quarter * Real::from(3_i8);
@@ -1106,14 +1045,17 @@ pub(super) fn parallel_path_error(source: &Curve2, cause: CurveError) -> ExactCu
 }
 
 /// Convert each coordinate of the Bernstein controls to ascending monomial coefficients,
-/// preserving the common parameter. Propagate conversion errors.
+/// preserving the common parameter. Empty input is invalid. Reserve
+/// each control row before cloning. A refusal drops both coordinates.
 pub(super) fn polynomial_control_power_basis(
     controls: &[&Point2],
 ) -> CurveResult<(Vec<Real>, Vec<Real>)> {
-    Ok((
-        bernstein_to_power_coefficients(controls.iter().map(|point| point.x().clone()).collect())?,
-        bernstein_to_power_coefficients(controls.iter().map(|point| point.y().clone()).collect())?,
-    ))
+    let powers = |coordinate: fn(&Point2) -> &Real| {
+        let mut row = require_slots(storage::workspace(controls.len()))?;
+        row.extend(controls.iter().map(|point| coordinate(point).clone()));
+        bernstein_to_power_coefficients(row)
+    };
+    Ok((powers(Point2::x)?, powers(Point2::y)?))
 }
 
 /// Admit an interior split. A proved exterior parameter is invalid, either endpoint
@@ -1211,35 +1153,6 @@ pub(super) fn parallel_derivative_scale_from_curvature_sign(
     }
 }
 
-/// Form Hₓ² + Hᵧ² from the polynomial tangent numerator. For rational sources this is squared
-/// speed multiplied by W⁴.
-pub(super) fn parallel_speed_squared_polynomial(
-    differential: &BezierParallelDifferential2,
-) -> Vec<Real> {
-    polynomial_add(
-        &polynomial_multiply(&differential.tangent_x, &differential.tangent_x),
-        &polynomial_multiply(&differential.tangent_y, &differential.tangent_y),
-    )
-}
-
-/// Form d W² (H′ₓ Hᵧ − H′ᵧ Hₓ), taking W = 1 for polynomial sources. Its sign selects the
-/// normal sheet of the squared cusp equation.
-pub(super) fn parallel_signed_curvature_polynomial(
-    differential: &BezierParallelDifferential2,
-    weight: Option<&[Real]>,
-    distance: &Real,
-) -> Vec<Real> {
-    let curvature_cross = polynomial_subtract(
-        &polynomial_multiply(&differential.tangent_derivative_x, &differential.tangent_y),
-        &polynomial_multiply(&differential.tangent_derivative_y, &differential.tangent_x),
-    );
-    let curvature_cross = match weight {
-        Some(weight) => polynomial_multiply(&polynomial_multiply(weight, weight), &curvature_cross),
-        None => curvature_cross,
-    };
-    polynomial_scale(&curvature_cross, distance)
-}
-
 /// Differentiate (X/W,Y/W) in that order, sharing W′. Return the
 /// two numerators over W². A zero of W still needs separate domain
 /// admission. Refused derivative or product storage drops both rows.
@@ -1281,7 +1194,8 @@ pub(super) fn reduce_exact_rational_parameter_map(
 
 /// For an algebraic source parameter, select unit-range roots of yD − N in that fiber. The
 /// outer None declines scalar parameters. A decided inner None excludes any unit-range image. A
-/// degenerate fiber or ambiguous multiplicity gives uncertainty.
+/// degenerate fiber or ambiguous multiplicity gives uncertainty. A refused
+/// incidence table or row stops the query before selecting any image.
 pub(super) fn selected_rational_parameter_image(
     numerator: &[Real],
     denominator: &[Real],
@@ -1292,16 +1206,16 @@ pub(super) fn selected_rational_parameter_image(
         return Ok(None);
     };
     let degree = numerator.len().max(denominator.len());
-    let incidence = BivariatePolynomial::new(
-        (0..degree)
-            .map(|index| {
-                vec![
-                    -numerator.get(index).cloned().unwrap_or_else(Real::zero),
-                    denominator.get(index).cloned().unwrap_or_else(Real::zero),
-                ]
-            })
-            .collect(),
-    );
+    let mut rows = require_slots(storage::workspace(degree))?;
+    for index in 0..degree {
+        let mut row = require_slots(storage::workspace(2))?;
+        row.extend([
+            -coefficient(numerator, index),
+            coefficient(denominator, index),
+        ]);
+        rows.push(row);
+    }
+    let incidence = BivariatePolynomial::new(rows);
     Ok(Some(
         match selected_fiber_parameters(
             &incidence,
@@ -1573,56 +1487,57 @@ pub(super) fn construct_cubic_reduced_half(
 ///
 /// The positive radical sheet is deliberately not encoded by squaring; the
 /// caller selects it later with exact convergent bounds from the retained
-/// analytic point.
+/// analytic point. Keep the full three columns. A refused product,
+/// difference, table or row discards the entire relation.
 pub(super) fn polynomial_unit_frame_coordinate_relation(
     translated: &[Real],
     weight: &[Real],
     frame: &[Real],
     speed_squared: &[Real],
-) -> BivariatePolynomial {
-    let weight_squared = polynomial_multiply(weight, weight);
-    let constant = polynomial_subtract(
-        &polynomial_multiply(&polynomial_multiply(translated, translated), speed_squared),
-        &polynomial_multiply(&weight_squared, &polynomial_multiply(frame, frame)),
-    );
-    let linear = polynomial_scale(
-        &polynomial_multiply(&polynomial_multiply(weight, translated), speed_squared),
+) -> CurveResult<BivariatePolynomial> {
+    let weight_squared = require_slots(quotient::product(weight, weight))?;
+    let constant = polynomial_difference(
+        &require_slots(quotient::product(
+            &require_slots(quotient::product(translated, translated))?,
+            speed_squared,
+        ))?,
+        &require_slots(quotient::product(
+            &weight_squared,
+            &require_slots(quotient::product(frame, frame))?,
+        ))?,
+    )?;
+    let linear = polynomial_scaled(
+        require_slots(quotient::product(
+            &require_slots(quotient::product(weight, translated))?,
+            speed_squared,
+        ))?,
         &Real::from(-2_i8),
     );
-    let quadratic = polynomial_multiply(&weight_squared, speed_squared);
+    let quadratic = require_slots(quotient::product(&weight_squared, speed_squared))?;
     let coefficients = [constant, linear, quadratic];
     let source_count = coefficients.iter().map(Vec::len).max().unwrap_or(1);
-    BivariatePolynomial::new(
-        (0..source_count)
-            .map(|source_power| {
-                coefficients
-                    .iter()
-                    .map(|coefficient| {
-                        coefficient
-                            .get(source_power)
-                            .cloned()
-                            .unwrap_or_else(Real::zero)
-                    })
-                    .collect()
-            })
-            .collect(),
-    )
+    let mut grid = require_slots(storage::workspace(source_count))?;
+    for power in 0..source_count {
+        let mut row = require_slots(storage::workspace(coefficients.len()))?;
+        row.extend(coefficients.iter().map(|values| coefficient(values, power)));
+        grid.push(row);
+    }
+    Ok(BivariatePolynomial::new(grid))
 }
 
 /// Certifies an oriented PH speed on the requested finite domain. Complete
 /// source fields retain their unit certificate across distances; primitive
-/// regular fields carry their own range proof. Uncertainty is not absence.
+/// regular fields carry their own range proof. Require a nonzero sign
+/// at the orientation parameter and exclude speed roots across the range.
+/// A refused squared speed row or shared polynomial blocks the proof.
 pub(super) fn certify_ph_speed_on_range(
     tangent_x: &[Real],
     tangent_y: &[Real],
     orientation_parameter: &Real,
     range: &CurveParameterRange2,
     policy: &CurveContext,
-) -> CurveResult<Classification<Option<Arc<BezierParameterPolynomial>>>> {
-    let speed_squared = polynomial_add(
-        &polynomial_multiply(tangent_x, tangent_x),
-        &polynomial_multiply(tangent_y, tangent_y),
-    );
+) -> CurveResult<Classification<Option<Shared<BezierParameterPolynomial>>>> {
+    let speed_squared = squared_norm(tangent_x, tangent_y)?;
     let mut speed = match polynomial_square_root(&speed_squared, policy)? {
         Classification::Decided(Some(speed)) => speed,
         Classification::Decided(None) => return Ok(Classification::Decided(None)),
@@ -1632,7 +1547,7 @@ pub(super) fn certify_ph_speed_on_range(
     match real_sign(&speed_at_orientation, policy) {
         Some(RealSign::Positive) => {}
         Some(RealSign::Negative) => {
-            speed = polynomial_scale(&speed, &Real::from(-1_i8));
+            speed = polynomial_scaled(speed, &Real::from(-1_i8));
         }
         Some(RealSign::Zero) => return Ok(Classification::Decided(None)),
         None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
@@ -1649,7 +1564,9 @@ pub(super) fn certify_ph_speed_on_range(
     if !speed_roots.is_empty() {
         return Ok(Classification::Decided(None));
     }
-    Ok(Classification::Decided(Some(Arc::new(speed_polynomial))))
+    Ok(Classification::Decided(Some(storage::share(
+        speed_polynomial,
+    )?)))
 }
 
 /// Normalize ascending coefficients under the supplied policy. Represent the invalid zero

@@ -929,23 +929,11 @@ impl BezierRecursiveMonotoneParameter2 {
                 return Ok(crate::policy::decided_after_work(None));
             }
         }
-        // Q(t) = d(t)^n P(n(t)/d(t)) for the projective map n/d.
-        let numerator = [self.map_numerator[0].clone(), self.map_numerator[1].clone()];
-        let denominator = [
-            self.map_denominator[0].clone(),
-            self.map_denominator[1].clone(),
-        ];
-        let mut composed = vec![Real::zero()];
-        for (power, coefficient) in coefficients.iter().enumerate() {
-            let term = polynomial_scale(
-                &polynomial_multiply(
-                    &polynomial_power(&numerator, power)?,
-                    &polynomial_power(&denominator, degree - power)?,
-                ),
-                coefficient,
-            );
-            composed = polynomial_add(&composed, &term);
-        }
+        let composed = crate::bezier_power::projective_pullback(
+            coefficients,
+            &self.map_numerator,
+            &self.map_denominator,
+        )?;
         let query = decided!(
             recursive_quadratic_real_polynomial(&self.system.field, composed),
             Ok

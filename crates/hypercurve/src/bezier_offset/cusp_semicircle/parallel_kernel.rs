@@ -2028,7 +2028,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             {
                 return Ok(Classification::Decided(None));
             }
-            let speed_squared = parallel_speed_squared_polynomial(other.differential()?);
+            let speed_squared = parallel_speed_squared_polynomial(other.differential()?)?;
             if decided!(
                 optional_predicate(signed_coefficients_at_parameter(
                     &speed_squared,
@@ -3353,7 +3353,11 @@ impl BezierAlgebraicCuspSemicircle2 {
                 || self.data.frame.rational().is_none()
                 || real_sign(other.distance(), policy) != Some(RealSign::Zero);
             let speed = needs_normal
-                .then(|| other.differential().map(parallel_speed_squared_polynomial))
+                .then(|| {
+                    other
+                        .differential()
+                        .and_then(parallel_speed_squared_polynomial)
+                })
                 .transpose()?;
             for coefficients in source.weight.into_iter().chain(speed.as_deref()) {
                 match polynomial_is_nonzero_on_parameter_range(coefficients, range, policy)? {
