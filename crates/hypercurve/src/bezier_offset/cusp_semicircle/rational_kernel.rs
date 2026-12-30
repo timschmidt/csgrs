@@ -3764,7 +3764,8 @@ impl BezierAlgebraicCuspSemicircle2 {
                         Classification::Uncertain(_) => return Ok(Classification::Decided(None)),
                     };
                 let other_parameter = if let Some(transform) = similarity.as_ref() {
-                    retained_parameter.transported_recursive_line_identity(line.clone(), transform)
+                    retained_parameter
+                        .transported_recursive_line_identity(line.clone(), transform)?
                 } else {
                     retained_parameter
                 };

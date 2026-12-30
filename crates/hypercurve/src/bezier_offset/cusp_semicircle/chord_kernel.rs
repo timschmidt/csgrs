@@ -866,7 +866,7 @@ impl BezierAlgebraicCuspSemicircle2 {
     pub(in crate::bezier_offset) fn recursive_line_parameter_identity(
         &self,
         line: &LineSeg2,
-    ) -> Option<Arc<BezierRecursiveLineParameterIdentity2>> {
+    ) -> Option<BezierRecursiveLineParameterIdentity2> {
         let BezierSelectedCircleFrame2::SelectedRadial(frame) = &self.data.frame else {
             return None;
         };
@@ -893,13 +893,13 @@ impl BezierAlgebraicCuspSemicircle2 {
                     None,
                 )
             };
-        Some(Arc::new(BezierRecursiveLineParameterIdentity2 {
+        Some(BezierRecursiveLineParameterIdentity2 {
             source_frame,
             source_radial_distance,
             source_clockwise,
             line: line.clone(),
             transform,
-        }))
+        })
     }
 
     /// Imports an authored circle-pair center directly into the recursive
@@ -1670,7 +1670,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 }
             };
             let parameter = match line_identity.as_ref() {
-                Some(identity) => parameter.with_line_identity(identity.clone(), branch),
+                Some(identity) => parameter.with_line_identity(identity.clone(), branch)?,
                 None => parameter,
             };
             retained_contacts.push(BezierRecursiveQuadraticLineContactSystem2 {

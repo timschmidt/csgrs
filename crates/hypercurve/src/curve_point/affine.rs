@@ -9,10 +9,9 @@ use crate::{
 
 /// The exact query `a*x + b*y + c` of one retained planar point.
 ///
-/// This is a source-bound query view, not a coefficient scalar or independent
-/// coordinate reconstruction. Comparisons reuse the original point's roots and
-/// normal-sheet evidence. Unavailable proofs remain typed; an enclosure does
-/// not replace the exact value. The view owns a clone of its immutable source.
+/// The view owns a clone of the immutable source. Comparisons reuse the
+/// original point's selected roots and normal-sheet evidence. Bounds
+/// enclose the value without reconstructing independent coordinates.
 #[derive(Clone, Debug)]
 pub struct CurvePointAffineForm2 {
     /// Retained input whose coordinate dependencies and construction guards govern this query.
@@ -41,6 +40,8 @@ impl CurvePointAffineForm2 {
     /// for replay. Unsupported fields fail explicitly.
     /// A retained supporting-line intersection preserves both source lines
     /// even when their endpoints also admit scalar coordinate expressions.
+    /// Storage refusal or interrupted work while reducing the source recipe
+    /// blocks evaluation before a different projection can be attempted.
     pub fn parameter(&self) -> ExactCurveResult<crate::CurveParameter2> {
         resolve(CurveOperation2::Evaluation, || {
             crate::policy::resolve_certified_operation(

@@ -9029,3 +9029,96 @@ Local evidence branch `rustdoc-chord-endpoints-20261230` at
 `ca86b5eb69fb06094f7f01f36ea3efd27ee0c63d` retains
 `docs/evidence/2026-12-30-chord-endpoints` (67 files, 255,632 bytes,
 digest `3939b46c4b1f9b5e6b0ac4776313304a8eed9e8140cad6b3751de8c029e82de8`).
+
+## Recursive parameter identities (30 December 2026)
+
+Hypercurve owns exact affine queries, recursive selections and the
+evidence needed to reuse them (P6, P8–P9, P17–P20, P30, P35–P37).
+At `412485358` a refused power basis left a lifted expression in
+place. A refused recursive projection could still yield a decided
+parameter via the selected chord path. Two more parent tests missed
+the intended reservations for the midpoint and chart. Later tests
+caught unchecked scalar storage and cancellation during construction
+of the final view, insertion of equality evidence and publication of
+a crossing list.
+
+- Affine reduction now propagates failures. It keeps the input when
+  the reduction is inapplicable. For `t = x/2` at `(1,2)`, lift to
+  `(2t,t²)` at zero offset. Refuse each of three cold rows. Retry
+  recovers the original point and coefficients. The chord from
+  `(1/2,∛(1/2))` to `(2,2)` meets the horizontal at `y = 3/2`.
+  Both the internal query and public parameter call stop on refused
+  projective storage. Retry returns exactly that height.
+- Recursive parameters use checked shared storage for the view,
+  chart, polynomial, projection, refinement state and construction
+  identity. A shared view detaches before its recipe changes. A
+  fresh view can keep its allocation. The original selection retains
+  its evidence. Applying `1−t` twice to the positive root of `2t² = 1`
+  recovers the same polynomial selection. The [allocation probe](feature-tradeoffs.md#recursive-parameter-identities-30-december-2026)
+  records the separate `2−3t` example and trace counts.
+- Cancellation after reserving proof storage can leave spare capacity.
+  The larger positive root of `8t⁴−8t²+1` has no cached native equality
+  after a refused or cancelled insertion. Retry proves and retains it.
+  Check scalar and parameter lists for `2t−1`, `t²−t`, `(2t−1)²` and
+  `−3+16t−16t²`. The unit roots in order are `[1/2]`, `[0,1]`,
+  `[1/2]` and `[1/4,3/4]`. A cancelled crossing must be retried.
+
+Read the first twelve files below in full (3,137 lines). Checked the
+last against the previous whole-file digest and reviewed its changes
+in context. The other ten changed Rust files received partial review.
+The public tests cover selected cubic coordinates, tiny perturbations,
+signed parallel distance and repeated visits to a node. The fiber
+image uses `x² = 2`, `y³ = x` and `z = x+y` with positive selections,
+checking the relation `z⁶−6z⁴−18 = 0`, inverse chart and definition.
+Displacement and SVG tests distinguish a nonzero `2⁻¹¹⁰⁰` component
+from zero, require child-process evidence of replay and exercise
+reflection, cusp cuts, poles, changed references and subsequent
+region operations.
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/affine_recipes.rs` `031b1ad2ccaaa1268b8f3e77ea725ca790b0882980e6e778300d7b0b1d582a95`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/recursive_identity.rs` `4fac96312197f3c7a5a65a4c13614b2429167d45a3696b7cb5f30137536a7655`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/parallel_point.rs` `bfd038dca114dc423b7f06619f82a0f3e60dcc635fdb64d298a69c902676cdb3`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/displacement_replay.rs` `92a44345781f221c71d3b5fa0002785645fa746c1e3e198e33ca92dd2f5cb02d`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_point/affine.rs` `2f4d4f7f84da009f95745b2758b53855953236891f033f433a8624a8af330d3f`
+- Whole-file SHA-256 `crates/hypercurve/tests/point_affine_forms.rs` `fc9491ef8421fe5dd9cbfd57c82df29acff7c5c357a4b068e0d239a86fcfee15`
+- Whole-file SHA-256 `crates/hypercurve/tests/support/point_affine_forms.rs` `d70069bb4424aa40f9de19316a5fe9e9f8031c1065926d9ee256b472fb35cf90`
+- Whole-file SHA-256 `crates/hypercurve/tests/selected_fiber_images.rs` `2eeeba3e70133c69a8b5c29377d073677275b08d3a6d51c04faaf72d99437b43`
+- Whole-file SHA-256 `crates/hypercurve/tests/support/selected_fiber_images.rs` `9b66017a73f48db0b40ccf117a95c54b86f8f5a6a6291d68d7533f73e0048015`
+- Whole-file SHA-256 `crates/hypercurve/tests/zero_chord_displacements.rs` `412ee04ddff1333d18248b4e3c50625a4ad5165cd07388e9af1359ccb91a928e`
+- Whole-file SHA-256 `crates/hypercurve/tests/support/svg_replay.rs` `0f76b924790f073931df1bf68d0e5fdf380f1c4e8f3deb32f205c6ea64ac1392`
+- Whole-file SHA-256 `crates/hypercurve/tests/svg_parallel_replay.rs` `a4f5ab05b83430087e3ba7a728b0b1c8dbafe29eec9de1b9984b707a03a39ac1`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/affine_form.rs` `eaa24316556cf7bc7a84d417f442ecd40fea45e2513b95f7c75e568fbb7539b3`
+
+### Checks and limits
+
+Default and all-feature public and private Hypercurve documentation
+passed with warnings denied. Library inventories checked 3,317 and
+3,451 fields. The all-feature test inventory checked 3,821
+registrations and 3,474 fields. Four integration inventories checked
+23 registrations. Derived pages, links, public exports and private
+helpers passed. The negative checks rejected three missing source
+paths and five undocumented modules. Of 105,210 parsed declarations,
+103,359 had literal prose, 1,848 led to inner module documentation and
+three included READMEs. All 1,284 block locals and 115 integration
+digests passed.
+
+Linux passed 167 default, 168 traced SVG and 168 all-feature unit
+tests, 275 tests across 24 integration targets, ten all-feature
+integration tests and 15 downstream Hyperbrep tests. Node's
+experimental WASI runner passed 42 focused tests. Selections overlap.
+All eight reproduced failures now pass on host and guest. Formatting
+and traced SVG Clippy for the library and tests passed. Full workflows
+were waived. The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived cases and controls including R7. No new CORE
+finding or upstream rerun.
+
+The optional strict line proof still drops a basis error in
+`strict_retained_affine_line_coefficients`. Deferred cusp and
+parallel translations and the weak angular inverse need separate
+owner review. This pass does not establish total resource bounds
+or full semantic coverage.
+
+Local evidence branch `rustdoc-affine-recipes-20261230` at
+`77f0668ada1d6dd1cad5fea019aa117570f13015` retains
+`docs/evidence/2026-12-30-affine-recipes` (102 files, 491,865 bytes,
+digest `2869e0ae80c86449955c081e9274c372cefa59240110d5d3083b1a867d60cb75`).

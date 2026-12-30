@@ -1254,7 +1254,10 @@ fn selected_fiber_projective_column_storage() {
             retry.order_to_real(&Real::zero(), &policy).unwrap(),
             Classification::Decided(std::cmp::Ordering::Greater)
         );
-        assert!(Arc::ptr_eq(&retry.data, &project().unwrap().unwrap().data));
+        assert!(triomphe::Arc::ptr_eq(
+            &retry.data,
+            &project().unwrap().unwrap().data
+        ));
     }
 }
 

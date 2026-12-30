@@ -1313,7 +1313,7 @@ impl BezierRecursiveMonotoneParameter2 {
             source_lower_sign: self.source_lower_sign,
             source_upper_sign: self.source_upper_sign,
             source_refinement_steps: self.source_refinement_steps,
-            refinement_cache: Arc::clone(&self.refinement_cache),
+            refinement_cache: self.refinement_cache.clone(),
             map_numerator: compose(numerator),
             map_denominator: compose(denominator),
         };
@@ -1753,8 +1753,8 @@ impl BezierRecursivePolynomialParameterAuthority2 {
             [lower_sign, upper_sign]
         };
         Ok(Classification::Decided(
-            BezierRecursiveProjectiveParameter2 {
-                data: Arc::new(BezierRecursiveProjectiveParameterData2 {
+            BezierRecursiveProjectiveParameter2::from_data(
+                BezierRecursiveProjectiveParameterData2 {
                     projection: parameter.data.projection.clone(),
                     authority: BezierRecursiveProjectiveParameterAuthority2::Polynomial {
                         authority: parameter
@@ -1769,8 +1769,8 @@ impl BezierRecursivePolynomialParameterAuthority2 {
                     identity: parameter.data.identity.clone(),
                     line_branch: parameter.data.line_branch,
                     policy: parameter.data.policy,
-                }),
-            },
+                },
+            )?,
         ))
     }
 
@@ -3666,33 +3666,6 @@ impl BezierRecursiveProjectiveChordRationalSystem2 {
 }
 
 impl BezierRecursiveProjectiveParameter2 {
-    /// Borrow the retained affine point expression when it identifies this selected scalar.
-    pub(crate) fn affine_form_source(&self) -> Option<&crate::CurvePointAffineForm2> {
-        match self.data.identity.as_deref() {
-            Some(BezierRecursiveProjectiveParameterIdentity2::AffineForm(form)) => Some(form),
-            _ => None,
-        }
-    }
-
-    /// Attach a canonical source expression while sharing the existing authority
-    /// and projection cache and retaining the current isolator, branch and policy.
-    pub(super) fn with_affine_form_identity(self, form: crate::CurvePointAffineForm2) -> Self {
-        let form = super::affine_form::canonical_affine_form_definition(form);
-        Self {
-            data: Arc::new(BezierRecursiveProjectiveParameterData2 {
-                authority: self.data.authority.clone(),
-                projection: self.data.projection.clone(),
-                lower: self.data.lower.clone(),
-                upper: self.data.upper.clone(),
-                refinement_steps: self.data.refinement_steps,
-                identity: Some(Arc::new(
-                    BezierRecursiveProjectiveParameterIdentity2::AffineForm(form),
-                )),
-                line_branch: self.data.line_branch,
-                policy: self.data.policy,
-            }),
-        }
-    }
     /// Borrow a stored field numerator and denominator when the selected value uses that representation.
     pub(super) fn projective_scalar(&self) -> Option<&RecursiveQuadraticProjectiveScalar> {
         match &self.data.authority {
@@ -3714,7 +3687,7 @@ impl BezierRecursiveProjectiveParameter2 {
     /// Borrow the shared defining polynomial for a root selected by a local isolator.
     pub(super) fn polynomial_authority(
         &self,
-    ) -> Option<&Arc<BezierRecursivePolynomialParameterAuthority2>> {
+    ) -> Option<&triomphe::Arc<BezierRecursivePolynomialParameterAuthority2>> {
         match &self.data.authority {
             BezierRecursiveProjectiveParameterAuthority2::Polynomial { authority, .. } => {
                 Some(authority)
@@ -3759,7 +3732,7 @@ impl BezierRecursiveProjectiveParameter2 {
         else {
             return false;
         };
-        if !Arc::ptr_eq(first, second) {
+        if !triomphe::Arc::ptr_eq(first, second) {
             return false;
         }
         let contains = |outer: &Self, inner: &Self| {
@@ -3797,15 +3770,16 @@ impl BezierRecursiveProjectiveParameter2 {
         {
             return Err(CurveError::InvalidBezierRange);
         }
-        let refinement_cache = Arc::new(Mutex::new(BezierRecursiveMonotoneRefinementCache2 {
-            source_lower: source_lower.clone(),
-            source_upper: source_upper.clone(),
-            source_lower_sign,
-            source_upper_sign,
-            steps: 0,
-            interval_system: None,
-            interval_system_attempted: false,
-        }));
+        let refinement_cache =
+            crate::storage::share(Mutex::new(BezierRecursiveMonotoneRefinementCache2 {
+                source_lower: source_lower.clone(),
+                source_upper: source_upper.clone(),
+                source_lower_sign,
+                source_upper_sign,
+                steps: 0,
+                interval_system: None,
+                interval_system_attempted: false,
+            }))?;
         let authority = BezierRecursiveMonotoneParameter2 {
             system,
             side_chord,
@@ -3819,9 +3793,9 @@ impl BezierRecursiveProjectiveParameter2 {
             map_numerator: [Real::zero(), Real::one()],
             map_denominator: [Real::one(), Real::zero()],
         };
-        Ok(Classification::Decided(Self {
-            data: Arc::new(BezierRecursiveProjectiveParameterData2 {
-                projection: Arc::default(),
+        Ok(Classification::Decided(Self::from_data(
+            BezierRecursiveProjectiveParameterData2 {
+                projection: crate::storage::share(BezierRecursiveParameterProjection2::default())?,
                 authority: BezierRecursiveProjectiveParameterAuthority2::Monotone(authority),
                 lower: source_lower,
                 upper: source_upper,
@@ -3829,8 +3803,8 @@ impl BezierRecursiveProjectiveParameter2 {
                 identity: None,
                 line_branch: 0,
                 policy: policy.retained_object_policy(),
-            }),
-        }))
+            },
+        )?))
     }
 
     /// Enclose the mapped monotone root using its current source refinement.
@@ -3843,9 +3817,9 @@ impl BezierRecursiveProjectiveParameter2 {
             return Ok(Classification::Uncertain(UncertaintyReason::RealSign));
         };
         let refinement_steps = authority.source_refinement_steps;
-        Ok(Classification::Decided(Self {
-            data: Arc::new(BezierRecursiveProjectiveParameterData2 {
-                projection: Arc::default(),
+        Ok(Classification::Decided(Self::from_data(
+            BezierRecursiveProjectiveParameterData2 {
+                projection: crate::storage::share(BezierRecursiveParameterProjection2::default())?,
                 authority: BezierRecursiveProjectiveParameterAuthority2::Monotone(authority),
                 lower,
                 upper,
@@ -3853,8 +3827,8 @@ impl BezierRecursiveProjectiveParameter2 {
                 identity: None,
                 line_branch: 0,
                 policy: policy.retained_object_policy(),
-            }),
-        }))
+            },
+        )?))
     }
 
     /// Retain a projective scalar with a freshly computed enclosing interval.
@@ -3881,9 +3855,11 @@ impl BezierRecursiveProjectiveParameter2 {
                 "recursive-projective-parameter",
                 "certified-unit-bounds",
             );
-            return Ok(Classification::Decided(Self {
-                data: Arc::new(BezierRecursiveProjectiveParameterData2 {
-                    projection: Arc::default(),
+            return Ok(Classification::Decided(Self::from_data(
+                BezierRecursiveProjectiveParameterData2 {
+                    projection: crate::storage::share(
+                        BezierRecursiveParameterProjection2::default(),
+                    )?,
                     authority: BezierRecursiveProjectiveParameterAuthority2::Projective(scalar),
                     lower,
                     upper,
@@ -3891,17 +3867,19 @@ impl BezierRecursiveProjectiveParameter2 {
                     identity: None,
                     line_branch: 0,
                     policy: policy.retained_object_policy(),
-                }),
-            }));
+                },
+            )?));
         }
         let mut refinement_steps = 0_usize;
         loop {
             if let Some(interval) =
                 decided!(optional_enclosure(scalar.interval(refinement_steps)), Ok)
             {
-                return Ok(Classification::Decided(Self {
-                    data: Arc::new(BezierRecursiveProjectiveParameterData2 {
-                        projection: Arc::default(),
+                return Ok(Classification::Decided(Self::from_data(
+                    BezierRecursiveProjectiveParameterData2 {
+                        projection: crate::storage::share(
+                            BezierRecursiveParameterProjection2::default(),
+                        )?,
                         authority: BezierRecursiveProjectiveParameterAuthority2::Projective(scalar),
                         lower: interval.lower,
                         upper: interval.upper,
@@ -3909,8 +3887,8 @@ impl BezierRecursiveProjectiveParameter2 {
                         identity: None,
                         line_branch: 0,
                         policy: policy.retained_object_policy(),
-                    }),
-                }));
+                    },
+                )?));
             }
             refinement_steps = refinement_steps
                 .checked_mul(2)
@@ -3927,63 +3905,6 @@ impl BezierRecursiveProjectiveParameter2 {
     /// Consumers of qualified evidence also need to record that dependency.
     pub(super) fn validate_policy(&self, policy: &CurveContext) -> CurveResult<()> {
         policy.validate_retained_policy(self.data.policy)
-    }
-
-    /// Attach the caller's line-parameter identity and signed branch to this selection.
-    /// Preserve the isolator, projection, authority and policy receipt. The constructing
-    /// contact kernel establishes the line and branch correspondence.
-    pub(super) fn with_line_identity(
-        self,
-        line_identity: Arc<BezierRecursiveLineParameterIdentity2>,
-        line_branch: i8,
-    ) -> Self {
-        Self {
-            data: Arc::new(BezierRecursiveProjectiveParameterData2 {
-                projection: self.data.projection.clone(),
-                authority: self.data.authority.clone(),
-                lower: self.data.lower.clone(),
-                upper: self.data.upper.clone(),
-                refinement_steps: self.data.refinement_steps,
-                identity: Some(Arc::new(BezierRecursiveProjectiveParameterIdentity2::Line(
-                    (*line_identity).clone(),
-                ))),
-                line_branch,
-                policy: self.data.policy,
-            }),
-        }
-    }
-
-    /// Record the chord, rational curve, tangent-cross sign and location established by the
-    /// contact kernel. Replace the previous identity and clear the line branch while
-    /// retaining the parameter authority and its projection.
-    pub(crate) fn with_chord_rational_tangent_identity(
-        self,
-        chord: BezierAlgebraicChord2,
-        source: RationalBezier2,
-        tangent_cross_sign: RealSign,
-        chord_location: BezierRecursiveChordContactLocation2,
-    ) -> Self {
-        Self {
-            data: Arc::new(BezierRecursiveProjectiveParameterData2 {
-                projection: self.data.projection.clone(),
-                authority: self.data.authority.clone(),
-                lower: self.data.lower.clone(),
-                upper: self.data.upper.clone(),
-                refinement_steps: self.data.refinement_steps,
-                identity: Some(Arc::new(
-                    BezierRecursiveProjectiveParameterIdentity2::ChordRationalTangent(
-                        BezierRecursiveChordRationalTangentIdentity2 {
-                            chord,
-                            source,
-                            tangent_cross_sign,
-                            chord_location,
-                        },
-                    ),
-                )),
-                line_branch: 0,
-                policy: self.data.policy,
-            }),
-        }
     }
 
     /// Replays the tangent orientation certified by the chord/rational
@@ -4044,45 +3965,6 @@ impl BezierRecursiveProjectiveParameter2 {
             }
         }
         Some(Ok(Classification::Decided(sign)))
-    }
-
-    /// Carry a line contact's identity to its supplied image line by composing similarities
-    /// in traversal order. Preserve the source frame, radial distance and branch. Other
-    /// identity kinds reuse the original parameter handle.
-    pub(crate) fn transported_line_identity(
-        &self,
-        line: LineSeg2,
-        transform: &Similarity2,
-    ) -> Self {
-        let Some(BezierRecursiveProjectiveParameterIdentity2::Line(identity)) =
-            self.data.identity.as_deref()
-        else {
-            return self.clone();
-        };
-        let transform = identity
-            .transform
-            .as_ref()
-            .map_or_else(|| transform.clone(), |source| source.then(transform));
-        Self {
-            data: Arc::new(BezierRecursiveProjectiveParameterData2 {
-                projection: self.data.projection.clone(),
-                authority: self.data.authority.clone(),
-                lower: self.data.lower.clone(),
-                upper: self.data.upper.clone(),
-                refinement_steps: self.data.refinement_steps,
-                identity: Some(Arc::new(BezierRecursiveProjectiveParameterIdentity2::Line(
-                    BezierRecursiveLineParameterIdentity2 {
-                        source_frame: identity.source_frame.clone(),
-                        source_radial_distance: identity.source_radial_distance.clone(),
-                        source_clockwise: identity.source_clockwise,
-                        line,
-                        transform: Some(transform),
-                    },
-                ))),
-                line_branch: self.data.line_branch,
-                policy: self.data.policy,
-            }),
-        }
     }
 
     /// Borrow the closed lower and upper bounds retained for this selection. Reading them
@@ -4322,33 +4204,31 @@ impl BezierRecursiveProjectiveParameter2 {
                              defining: Vec<RecursiveQuadraticValue>,
                              query: Vec<RecursiveQuadraticValue>|
          -> CurveResult<Classification<RealSign>> {
-            let authority = Arc::new(decided!(
+            let authority = crate::storage::share(decided!(
                 BezierRecursivePolynomialParameterAuthority2::new(field, defining,),
                 Ok
-            ));
-            let parameter = Self {
-                data: Arc::new(BezierRecursiveProjectiveParameterData2 {
-                    projection: self.data.projection.clone(),
-                    authority: BezierRecursiveProjectiveParameterAuthority2::Polynomial {
-                        authority: authority.clone(),
-                        // Exact field embedding and positive normalization
-                        // preserve signs at these unchanged endpoints.
-                        endpoint_signs: match &self.data.authority {
-                            BezierRecursiveProjectiveParameterAuthority2::Polynomial {
-                                endpoint_signs,
-                                ..
-                            } => endpoint_signs.clone(),
-                            _ => unreachable!("field replay retains a local polynomial root"),
-                        },
+            ))?;
+            let parameter = Self::from_data(BezierRecursiveProjectiveParameterData2 {
+                projection: self.data.projection.clone(),
+                authority: BezierRecursiveProjectiveParameterAuthority2::Polynomial {
+                    authority: authority.clone(),
+                    // Exact field embedding and positive normalization
+                    // preserve signs at these unchanged endpoints.
+                    endpoint_signs: match &self.data.authority {
+                        BezierRecursiveProjectiveParameterAuthority2::Polynomial {
+                            endpoint_signs,
+                            ..
+                        } => endpoint_signs.clone(),
+                        _ => unreachable!("field replay retains a local polynomial root"),
                     },
-                    lower: self.data.lower.clone(),
-                    upper: self.data.upper.clone(),
-                    refinement_steps: self.data.refinement_steps,
-                    identity: self.data.identity.clone(),
-                    line_branch: self.data.line_branch,
-                    policy: self.data.policy,
-                }),
-            };
+                },
+                lower: self.data.lower.clone(),
+                upper: self.data.upper.clone(),
+                refinement_steps: self.data.refinement_steps,
+                identity: self.data.identity.clone(),
+                line_branch: self.data.line_branch,
+                policy: self.data.policy,
+            })?;
             authority.polynomial_sign_at_parameter(&parameter, &query, policy)
         };
 
@@ -4500,8 +4380,8 @@ impl BezierRecursiveProjectiveParameter2 {
                 return Ok(Classification::Uncertain(UncertaintyReason::RealSign));
             };
             let refinement_steps = authority.source_refinement_steps;
-            return Ok(Classification::Decided(Self {
-                data: Arc::new(BezierRecursiveProjectiveParameterData2 {
+            return Ok(Classification::Decided(Self::from_data(
+                BezierRecursiveProjectiveParameterData2 {
                     projection: self.data.projection.clone(),
                     authority: BezierRecursiveProjectiveParameterAuthority2::Monotone(authority),
                     lower,
@@ -4510,8 +4390,8 @@ impl BezierRecursiveProjectiveParameter2 {
                     identity: self.data.identity.clone(),
                     line_branch: self.data.line_branch,
                     policy: self.data.policy,
-                }),
-            }));
+                },
+            )?));
         }
         if let Some(authority) = self.polynomial_authority() {
             return authority.refined_parameter(self, refinement_steps, policy);
@@ -4542,8 +4422,8 @@ impl BezierRecursiveProjectiveParameter2 {
         } else {
             self.data.upper.clone()
         };
-        Ok(Classification::Decided(Self {
-            data: Arc::new(BezierRecursiveProjectiveParameterData2 {
+        Ok(Classification::Decided(Self::from_data(
+            BezierRecursiveProjectiveParameterData2 {
                 projection: self.data.projection.clone(),
                 authority: self.data.authority.clone(),
                 lower,
@@ -4552,8 +4432,8 @@ impl BezierRecursiveProjectiveParameter2 {
                 identity: self.data.identity.clone(),
                 line_branch: self.data.line_branch,
                 policy: self.data.policy,
-            }),
-        }))
+            },
+        )?))
     }
 
     /// Compare the selected parameter with a scalar. Disjoint bounds suffice.
@@ -5388,7 +5268,7 @@ impl BezierRecursiveProjectiveParameter2 {
                     "recursive-parameter-comparison",
                     "native-root-replay",
                 );
-                self.data.projection.retain_equal(selection);
+                decided!(self.data.projection.retain_equal(selection), Ok);
                 return Ok(Classification::Decided(std::cmp::Ordering::Equal));
             }
             if policy.has_bounded_exact_predicate_budget() && refinement_steps >= 8 {
@@ -5422,7 +5302,7 @@ impl BezierRecursiveProjectiveParameter2 {
                 }
                 if let Classification::Decided(order) = exact {
                     if order == std::cmp::Ordering::Equal {
-                        self.data.projection.retain_equal(selection);
+                        decided!(self.data.projection.retain_equal(selection), Ok);
                     }
                     return Ok(exact);
                 }
@@ -5572,26 +5452,27 @@ impl BezierRecursiveProjectiveParameter2 {
             })),
             Ok
         );
-        Self::new(
-            RecursiveQuadraticProjectiveScalar {
-                numerator,
-                denominator: scalar.denominator.clone(),
-            },
-            policy,
-        )
-        .map(|result| {
-            result.map(|parameter| match self.affine_form_source() {
-                Some(form) => {
-                    let [a, b, c] = form.coefficients();
-                    parameter.with_affine_form_identity(form.source().affine_form(
-                        scale * a,
-                        scale * b,
-                        scale * c + offset,
-                    ))
-                }
-                None => parameter,
-            })
-        })
+        let parameter = decided!(
+            Self::new(
+                RecursiveQuadraticProjectiveScalar {
+                    numerator,
+                    denominator: scalar.denominator.clone(),
+                },
+                policy,
+            )?,
+            Ok
+        );
+        let Some(form) = self.affine_form_source() else {
+            return Ok(Classification::Decided(parameter));
+        };
+        let [a, b, c] = form.coefficients();
+        parameter
+            .with_affine_form_identity(form.source().affine_form(
+                scale * a,
+                scale * b,
+                scale * c + offset,
+            ))
+            .map(Classification::Decided)
     }
 
     /// Apply (n₀ + n₁t)/(d₀ + d₁t) without clipping to the unit range. Reject a singular
@@ -5696,8 +5577,8 @@ impl BezierRecursiveProjectiveParameter2 {
                 // Refinement performed between inverse maps still belongs
                 // to this root. Keep its tighter certified bracket, while
                 // reusing the original relation and projection authority.
-                return Ok(Classification::Decided(Self {
-                    data: Arc::new(BezierRecursiveProjectiveParameterData2 {
+                return Ok(Classification::Decided(Self::from_data(
+                    BezierRecursiveProjectiveParameterData2 {
                         projection: source.data.projection.clone(),
                         authority: BezierRecursiveProjectiveParameterAuthority2::Polynomial {
                             authority: source
@@ -5719,8 +5600,8 @@ impl BezierRecursiveProjectiveParameter2 {
                         identity: source.data.identity.clone(),
                         line_branch: source.data.line_branch,
                         policy: source.data.policy,
-                    }),
-                }));
+                    },
+                )?));
             }
             let source_authority = source
                 .polynomial_authority()
@@ -5730,15 +5611,15 @@ impl BezierRecursiveProjectiveParameter2 {
                 Ok
             );
             let field = source_authority.field.clone();
-            let projection = Arc::new(BezierRecursiveParameterProjection2 {
+            let projection = crate::storage::share(BezierRecursiveParameterProjection2 {
                 parameter: OnceLock::new(),
                 equal_natives: Mutex::default(),
-                chart: Some(Arc::new(BezierRecursiveParameterChart2 {
+                chart: Some(crate::storage::share(BezierRecursiveParameterChart2 {
                     source,
                     numerator,
                     denominator,
-                })),
-            });
+                })?),
+            })?;
             // The transformed polynomial can have a different orientation.
             // Only an exact point bracket preserves its zero endpoint signs.
             let endpoint_signs = if lower == upper {
@@ -5746,14 +5627,14 @@ impl BezierRecursiveProjectiveParameter2 {
             } else {
                 std::array::from_fn(|_| OnceLock::new())
             };
-            return Ok(Classification::Decided(Self {
-                data: Arc::new(BezierRecursiveProjectiveParameterData2 {
+            return Ok(Classification::Decided(Self::from_data(
+                BezierRecursiveProjectiveParameterData2 {
                     projection,
                     authority: BezierRecursiveProjectiveParameterAuthority2::Polynomial {
-                        authority: Arc::new(decided!(
+                        authority: crate::storage::share(decided!(
                             BezierRecursivePolynomialParameterAuthority2::new(field, coefficients,),
                             Ok
-                        )),
+                        ))?,
                         endpoint_signs,
                     },
                     lower,
@@ -5762,8 +5643,8 @@ impl BezierRecursiveProjectiveParameter2 {
                     identity: None,
                     line_branch: 0,
                     policy: policy.retained_object_policy(),
-                }),
-            }));
+                },
+            )?));
         }
         let scalar = self
             .projective_scalar()

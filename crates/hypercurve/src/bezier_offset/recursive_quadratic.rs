@@ -1808,6 +1808,8 @@ pub(super) fn recursive_quadratic_polynomial_strict_unit_crossing(
 /// degree or a required strict sign cannot be certified. Denied work and
 /// storage stop the query before projection. Every returned denominator is
 /// strictly positive and the roots are ordered by their authored real value.
+/// A double root contributes one entry. Reserve the entire result before
+/// publishing any branch, even at a known pair of endpoints.
 pub(super) fn recursive_quadratic_polynomial_projective_roots(
     field: &RecursiveQuadraticField,
     coefficients: &[RecursiveQuadraticValue],
@@ -1815,6 +1817,7 @@ pub(super) fn recursive_quadratic_polynomial_projective_roots(
     policy: &CurveContext,
 ) -> CurveResult<Option<Vec<RecursiveQuadraticProjectiveScalar>>> {
     use crate::policy::{optional_predicate, require_projection};
+    use crate::storage::{require_slots, singleton, workspace};
     let strict = policy.strict_counterpart();
     match coefficients {
         [constant, linear] => {
@@ -1837,10 +1840,12 @@ pub(super) fn recursive_quadratic_polynomial_projective_roots(
                     }
                 };
 
-            Ok(Some(vec![RecursiveQuadraticProjectiveScalar {
+            let roots = require_slots(singleton(RecursiveQuadraticProjectiveScalar {
                 numerator,
                 denominator,
-            }]))
+            }))?;
+            crate::policy::check_curve_work()?;
+            Ok(Some(roots))
         }
         [constant, linear, quadratic] => {
             let quadratic_sign = if let Some(crossing) = strict_unit_crossing {
@@ -1882,7 +1887,8 @@ pub(super) fn recursive_quadratic_polynomial_projective_roots(
                 // A nonzero quadratic vanishing at both native endpoints is
                 // a*x*(x-1). Keep those exact scalars instead of adjoining
                 // sqrt(a²) and later reconstructing 0 and 1 from that field.
-                return Ok(Some(vec![
+                let mut roots = require_slots(workspace(2))?;
+                roots.extend([
                     RecursiveQuadraticProjectiveScalar {
                         numerator: zero,
                         denominator: one.clone(),
@@ -1891,7 +1897,9 @@ pub(super) fn recursive_quadratic_polynomial_projective_roots(
                         numerator: one.clone(),
                         denominator: one,
                     },
-                ]));
+                ]);
+                crate::policy::check_curve_work()?;
+                return Ok(Some(roots));
             }
             let discriminant = linear
                 .square()
@@ -1978,7 +1986,7 @@ pub(super) fn recursive_quadratic_polynomial_projective_roots(
             } else {
                 &[-1, 1]
             };
-            let mut roots = Vec::with_capacity(branches.len());
+            let mut roots = require_slots(workspace(branches.len()))?;
             for branch in branches {
                 let mut numerator = lifted_linear
                     .scale(&Real::from(-1_i8))
@@ -2001,6 +2009,7 @@ pub(super) fn recursive_quadratic_polynomial_projective_roots(
             if roots.len() == 2 && denominator_negative {
                 roots.swap(0, 1);
             }
+            crate::policy::check_curve_work()?;
             Ok(Some(roots))
         }
         _ => Ok(None),
@@ -2060,13 +2069,13 @@ pub(super) fn recursive_quadratic_polynomial_local_parameters(
         field: field.clone(),
         policy: *policy,
     };
-    let authority = Arc::new(decided!(
+    let authority = crate::storage::share(decided!(
         BezierRecursivePolynomialParameterAuthority2::new(
             field.clone(),
             decided!(crate::storage::copy(coefficients), Ok),
         ),
         Ok
-    ));
+    ))?;
     let report = match isolate_ordered_field_polynomial_roots(
         decided!(crate::storage::copy(&authority.coefficients), Ok),
         bounds[0],
@@ -2111,16 +2120,17 @@ pub(super) fn recursive_quadratic_polynomial_local_parameters(
             return Err(CurveError::InvalidBezierRange);
         }
     }
-    let retained = report
-        .intervals
-        .into_iter()
-        .map(|root| {
-            if let Some(value) = root.exact_root {
-                CurveParameter2::from(BezierParameter2::Exact(value))
-            } else {
-                CurveParameter2::from_recursive_projective(BezierRecursiveProjectiveParameter2 {
-                    data: Arc::new(BezierRecursiveProjectiveParameterData2 {
-                        projection: Arc::default(),
+    let mut retained = decided!(crate::storage::workspace(report.intervals.len()), Ok);
+    for root in report.intervals {
+        retained.push(if let Some(value) = root.exact_root {
+            CurveParameter2::from(BezierParameter2::Exact(value))
+        } else {
+            CurveParameter2::from_recursive_projective(
+                BezierRecursiveProjectiveParameter2::from_data(
+                    BezierRecursiveProjectiveParameterData2 {
+                        projection: crate::storage::share(
+                            BezierRecursiveParameterProjection2::default(),
+                        )?,
                         authority: BezierRecursiveProjectiveParameterAuthority2::Polynomial {
                             authority: authority.clone(),
                             endpoint_signs: std::array::from_fn(|_| OnceLock::new()),
@@ -2131,11 +2141,11 @@ pub(super) fn recursive_quadratic_polynomial_local_parameters(
                         identity: None,
                         line_branch: 0,
                         policy: policy.retained_object_policy(),
-                    }),
-                })
-            }
-        })
-        .collect();
+                    },
+                )?,
+            )
+        });
+    }
     #[cfg(feature = "dispatch-trace")]
     hyperreal::dispatch_trace::record(
         "hypercurve",
@@ -2153,6 +2163,8 @@ pub(super) fn recursive_quadratic_polynomial_local_parameters(
 /// finite-interval isolation can retain a polynomial root directly. Global
 /// projection enumerates the remaining candidates for replay on the authored
 /// recursive sheet. An identically zero polynomial has no discrete root list.
+/// Reserve the output for all candidates before filtering. Refusal or
+/// cancellation discards the list, including any roots already selected.
 pub(super) fn recursive_projective_polynomial_parameters_with_crossing(
     field: &RecursiveQuadraticField,
     mut coefficients: Vec<RecursiveQuadraticValue>,
@@ -2215,13 +2227,13 @@ pub(super) fn recursive_projective_polynomial_parameters_with_crossing(
     if let Some(crossing) = strict_unit_crossing.as_ref()
         && crossing.leading_sign.is_none()
     {
-        let authority = Arc::new(decided!(
+        let authority = crate::storage::share(decided!(
             BezierRecursivePolynomialParameterAuthority2::new(field.clone(), coefficients,),
             Ok
-        ));
-        let parameter = BezierRecursiveProjectiveParameter2 {
-            data: Arc::new(BezierRecursiveProjectiveParameterData2 {
-                projection: Arc::default(),
+        ))?;
+        let parameter = BezierRecursiveProjectiveParameter2::from_data(
+            BezierRecursiveProjectiveParameterData2 {
+                projection: crate::storage::share(BezierRecursiveParameterProjection2::default())?,
                 authority: BezierRecursiveProjectiveParameterAuthority2::Polynomial {
                     authority,
                     endpoint_signs: if crossing.lower == crossing.upper {
@@ -2237,17 +2249,17 @@ pub(super) fn recursive_projective_polynomial_parameters_with_crossing(
                 identity: None,
                 line_branch: 0,
                 policy: policy.retained_object_policy(),
-            }),
-        };
+            },
+        )?;
         #[cfg(feature = "dispatch-trace")]
         hyperreal::dispatch_trace::record(
             "hypercurve",
             "recursive-polynomial-roots",
             "opposite-sign-bracket",
         );
-        return Ok(Classification::Decided(vec![
-            CurveParameter2::from_recursive_projective(parameter),
-        ]));
+        return Ok(crate::policy::classification_after_work(
+            crate::storage::singleton(CurveParameter2::from_recursive_projective(parameter)),
+        ));
     }
 
     if let Some(scalars) = recursive_quadratic_polynomial_projective_roots(
@@ -2256,7 +2268,7 @@ pub(super) fn recursive_projective_polynomial_parameters_with_crossing(
         strict_unit_crossing.as_ref(),
         policy,
     )? {
-        let scalars = match (strict_unit_crossing, scalars.as_slice()) {
+        let (skip, count, mut bounds) = match (strict_unit_crossing, scalars.as_slice()) {
             (Some(crossing), [_, _]) => {
                 // For `a*t^2+b*t+c`, the sign strictly between the two
                 // ordered roots is `-sign(a)`. If zero starts between the
@@ -2270,15 +2282,14 @@ pub(super) fn recursive_projective_polynomial_parameters_with_crossing(
                     RealSign::Negative,
                 );
                 let selected = usize::from(crossing.start_sign == between_sign);
-                vec![(
-                    scalars[selected].clone(),
-                    Some((crossing.lower, crossing.upper)),
-                )]
+                (selected, 1, Some((crossing.lower, crossing.upper)))
             }
-            _ => scalars.into_iter().map(|scalar| (scalar, None)).collect(),
+            _ => (0, scalars.len(), None),
         };
-        let mut retained = Vec::with_capacity(scalars.len());
-        for (scalar, certified_bounds) in scalars {
+        let mut retained = decided!(crate::storage::workspace(count), Ok);
+        for scalar in scalars.into_iter().skip(skip).take(count) {
+            // Only the single selected crossing has an independent bracket.
+            let certified_bounds = bounds.take();
             let has_certified_bounds = certified_bounds.is_some();
             let parameter = decided!(
                 BezierRecursiveProjectiveParameter2::new_with_certified_bounds(
@@ -2319,7 +2330,7 @@ pub(super) fn recursive_projective_polynomial_parameters_with_crossing(
             "recursive-polynomial-roots",
             "direct-projective",
         );
-        return Ok(Classification::Decided(retained));
+        return Ok(crate::policy::decided_after_work(retained));
     }
 
     if let SelectedThirdAxisDomain2::Finite(range) = domain {
@@ -2334,7 +2345,7 @@ pub(super) fn recursive_projective_polynomial_parameters_with_crossing(
             if unit_domain {
                 return Ok(Classification::Decided(candidates));
             }
-            let mut retained = Vec::with_capacity(candidates.len());
+            let mut retained = decided!(crate::storage::workspace(candidates.len()), Ok);
             for candidate in candidates {
                 match domain.contains_parameter(&candidate, policy)? {
                     Classification::Decided(true) => retained.push(candidate),
@@ -2344,7 +2355,7 @@ pub(super) fn recursive_projective_polynomial_parameters_with_crossing(
                     }
                 }
             }
-            return Ok(Classification::Decided(retained));
+            return Ok(crate::policy::decided_after_work(retained));
         }
     }
 
@@ -2375,7 +2386,7 @@ pub(super) fn recursive_projective_polynomial_parameters_with_crossing(
                 return Ok(Classification::Uncertain(reason));
             }
         };
-    let mut retained = Vec::with_capacity(candidates.len());
+    let mut retained = decided!(crate::storage::workspace(candidates.len()), Ok);
     for candidate in candidates {
         let candidate = CurveParameter2::from(candidate);
         match recursive_projective_polynomial_sign_at_parameter(
@@ -2397,7 +2408,7 @@ pub(super) fn recursive_projective_polynomial_parameters_with_crossing(
         "recursive-polynomial-roots",
         "projected-replay",
     );
-    Ok(Classification::Decided(retained))
+    Ok(crate::policy::decided_after_work(retained))
 }
 
 /// Isolate on the supplied chart, first looking for a certified single

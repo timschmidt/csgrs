@@ -308,7 +308,7 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         form: crate::CurvePointAffineForm2,
     ) -> CurveResult<Self> {
         let form =
-            crate::storage::share(super::affine_form::canonical_affine_form_definition(form))?;
+            crate::storage::share(super::affine_form::canonical_affine_form_definition(form)?)?;
         if !self.data.is_unique() {
             self.data = crate::storage::share((*self.data).clone())?;
         }

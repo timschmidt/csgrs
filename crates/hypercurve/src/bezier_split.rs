@@ -208,42 +208,44 @@ impl CurveParameter2 {
 
     /// Compose a recursive line contact’s stored similarity with the map
     /// to the supplied image line. Other identities and charts pass through.
+    /// Failure to retain the new evidence stops the construction.
     pub(crate) fn transported_recursive_line_identity(
         self,
         line: LineSeg2,
         transform: &Similarity2,
-    ) -> Self {
-        match self.data {
+    ) -> CurveResult<Self> {
+        Ok(match self.data {
             CurveParameterData2::Scalar(SelectedScalar2::RecursiveProjective(parameter)) => {
                 Self::from_recursive_projective(
-                    parameter.transported_line_identity(line, transform),
+                    parameter.transported_line_identity(line, transform)?,
                 )
             }
             data => Self { data },
-        }
+        })
     }
 
     /// For a recursive parameter, replace the contact identity with the
     /// certified chord location and tangent determinant sign. Preserve the
     /// selected value and leave other parameter kinds unchanged.
+    /// Failure to retain the new evidence stops the construction.
     pub(crate) fn with_chord_rational_tangent_identity(
         self,
         chord: BezierAlgebraicChord2,
         source: RationalBezier2,
         tangent_cross_sign: RealSign,
         chord_location: BezierRecursiveChordContactLocation2,
-    ) -> Self {
-        match self.data {
+    ) -> CurveResult<Self> {
+        Ok(match self.data {
             CurveParameterData2::Scalar(SelectedScalar2::RecursiveProjective(parameter)) => {
                 Self::from_recursive_projective(parameter.with_chord_rational_tangent_identity(
                     chord,
                     source,
                     tangent_cross_sign,
                     chord_location,
-                ))
+                )?)
             }
             data => Self { data },
-        }
+        })
     }
 
     /// Keep the selected point together with the oriented chord used to order cuts.

@@ -14,6 +14,24 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Recursive parameter identities (30 December 2026)
+
+Keep the [checked parameter owners](rustdoc-audit.part-6.md#recursive-parameter-identities-30-december-2026).
+An affine image can attach evidence to its own fresh record. An input
+shared with another handle first detaches the record and retains the
+original projection cache. Recheck if these records gain weak owners
+or a new cache key.
+
+A Linux x86-64 development probe attached `t = x/2` at `(1,2)` to a
+shared projective midpoint, then formed `2−3t`. Both policies recovered
+`2−3x/2` and certified `1/2`. Relative to `412485358`, the first measured
+call fell from 22 requests for 4,064 bytes to 21 for 3,544. Each of the
+next five calls fell from 21 for 3,888 to 20 for 3,368. The figures
+count allocations and resizes, including temporary storage. Separate
+traces recorded seven exact rational multiplications, zero exact
+rational comparisons and no approximation per image on both builds.
+No timing, peak memory or shipped size conclusion follows.
+
 ### Checked tangent storage (30 December 2026)
 
 Keep the [checked derivative owners and rows](rustdoc-audit.part-6.md#tangent-storage-and-evaluation-guards-30-december-2026).

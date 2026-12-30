@@ -966,7 +966,7 @@ impl BezierAlgebraicChord2 {
                 source.clone(),
                 tangent_cross_sign,
                 chord_location,
-            );
+            )?;
             let point_evidence = match rational_point_evidence_at_region_parameter(
                 source,
                 &other_parameter,
@@ -1414,7 +1414,7 @@ impl BezierAlgebraicChord2 {
                             source.clone(),
                             contact.tangent_cross_sign,
                             location,
-                        ),
+                        )?,
                     )
                 } else {
                     parameter

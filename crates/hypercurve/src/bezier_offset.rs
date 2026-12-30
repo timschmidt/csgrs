@@ -35,6 +35,7 @@ mod polynomial_field;
 mod rational_form;
 pub(crate) use polynomial_field::*;
 mod recursive_field;
+mod recursive_identity;
 use recursive_field::foreign_embedding_projective_point;
 #[cfg(test)]
 use recursive_field::recursive_field_retained_parameter_value;
@@ -3594,7 +3595,7 @@ struct BezierRecursiveMonotoneParameter2 {
     /// Refinement depth satisfied by the stored source bracket.
     source_refinement_steps: usize,
     /// Later refinements and mapped views can reuse the same source proof.
-    refinement_cache: Arc<Mutex<BezierRecursiveMonotoneRefinementCache2>>,
+    refinement_cache: triomphe::Arc<Mutex<BezierRecursiveMonotoneRefinementCache2>>,
     /// Constant and linear coefficients of the chart numerator.
     map_numerator: [Real; 2],
     /// Constant and linear coefficients of the chart denominator.
@@ -3637,7 +3638,7 @@ enum BezierRecursiveProjectiveParameterAuthority2 {
     /// A polynomial over the retained field with one selected root in this parameter's bracket.
     Polynomial {
         /// Coefficient field and defining relation shared across refinements.
-        authority: Arc<BezierRecursivePolynomialParameterAuthority2>,
+        authority: triomphe::Arc<BezierRecursivePolynomialParameterAuthority2>,
         /// Signs at this bracket's lower and upper endpoints, cached independently.
         endpoint_signs: [OnceLock<RealSign>; 2],
     },
@@ -3664,18 +3665,18 @@ struct BezierRecursivePolynomialParameterAuthority2 {
 #[derive(Clone, Debug)]
 pub(crate) struct BezierRecursiveProjectiveParameter2 {
     /// Shares the selected construction, its chart and its replay evidence.
-    data: Arc<BezierRecursiveProjectiveParameterData2>,
+    data: triomphe::Arc<BezierRecursiveProjectiveParameterData2>,
 }
 
 /// One parameter view with immutable bounds and the policy needed to replay it.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct BezierRecursiveProjectiveParameterData2 {
     /// Construction that gives meaning to the selected scalar.
     authority: BezierRecursiveProjectiveParameterAuthority2,
     /// Successful strict projection belongs to this selected root, including
     /// its refinements and exact field embeddings. Distinct roots and changed
     /// parameter charts own separate cells; uncertainty is never retained.
-    projection: Arc<BezierRecursiveParameterProjection2>,
+    projection: triomphe::Arc<BezierRecursiveParameterProjection2>,
     /// Lower bound in the exposed chart.
     lower: Real,
     /// Upper bound in the exposed chart.
@@ -3683,7 +3684,7 @@ struct BezierRecursiveProjectiveParameterData2 {
     /// Refinement depth represented by this view.
     refinement_steps: usize,
     /// Optional geometric construction relation reused by later contact and comparison queries.
-    identity: Option<Arc<BezierRecursiveProjectiveParameterIdentity2>>,
+    identity: Option<triomphe::Arc<BezierRecursiveProjectiveParameterIdentity2>>,
     /// Selected quadratic branch when the retained identity comes from a line–circle contact.
     line_branch: i8,
     /// Retained policy checked before consuming the parameter.
@@ -3703,7 +3704,7 @@ struct BezierRecursiveParameterProjection2 {
     /// One composed chart back to an unmapped selected root. Refinements
     /// share this identity; a later projection replays the map rather than
     /// eliminating an independently reconstructed image polynomial.
-    chart: Option<Arc<BezierRecursiveParameterChart2>>,
+    chart: Option<triomphe::Arc<BezierRecursiveParameterChart2>>,
 }
 
 /// Native roots one recursive root retains as proved equal to it.
@@ -3719,16 +3720,21 @@ impl BezierRecursiveParameterProjection2 {
         })
     }
 
-    /// Retains an exact proof that this root equals `native`.
-    fn retain_equal(&self, native: &BezierAlgebraicParameter2) {
+    /// Remember a proved native equality while there is space. Duplicates,
+    /// a full cache and a poisoned lock skip insertion. A refused growth
+    /// request stops the comparison before returning the new proof.
+    fn retain_equal(&self, native: &BezierAlgebraicParameter2) -> Classification<()> {
         if let Ok(mut natives) = self.equal_natives.lock()
             && natives.len() < RECURSIVE_EQUAL_NATIVE_LIMIT
             && !natives
                 .iter()
                 .any(|known| known.shares_root_identity(native))
         {
+            decided!(crate::storage::reserve_for_append(&mut natives, 1));
+            decided!(crate::policy::decided_after_work(()));
             natives.push(native.clone());
         }
+        crate::policy::decided_after_work(())
     }
 }
 
@@ -3815,7 +3821,7 @@ impl PartialEq for BezierRecursiveProjectiveParameter2 {
     /// Test shared parameter storage. Separate selections, including refinements
     /// of one root, can still be equal under an exact comparison.
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.data, &other.data)
+        triomphe::Arc::ptr_eq(&self.data, &other.data)
     }
 }
 
@@ -10805,25 +10811,28 @@ fn recursive_line_parameter_at_incident_point(
         numerator = reversed_numerator;
         denominator = reversed_denominator;
     }
-    Ok(BezierRecursiveProjectiveParameter2::new(
-        RecursiveQuadraticProjectiveScalar {
-            numerator,
-            denominator,
-        },
-        policy,
-    )?
-    .map(|parameter| {
-        let scale = (Real::one() / &delta)
-            .expect("the selected affine coordinate has certified nonzero direction");
-        let offset = -start * &scale;
-        let (a, b) = match axis {
-            Axis2::X => (scale, Real::zero()),
-            Axis2::Y => (Real::zero(), scale),
-        };
+    let parameter = decided!(
+        BezierRecursiveProjectiveParameter2::new(
+            RecursiveQuadraticProjectiveScalar {
+                numerator,
+                denominator,
+            },
+            policy,
+        )?,
+        Ok
+    );
+    let scale = (Real::one() / &delta)
+        .expect("the selected affine coordinate has certified nonzero direction");
+    let offset = -start * &scale;
+    let (a, b) = match axis {
+        Axis2::X => (scale, Real::zero()),
+        Axis2::Y => (Real::zero(), scale),
+    };
+    Ok(Classification::Decided(
         CurveParameter2::from_recursive_projective(
-            parameter.with_affine_form_identity(original_point.affine_form(a, b, offset)),
-        )
-    }))
+            parameter.with_affine_form_identity(original_point.affine_form(a, b, offset))?,
+        ),
+    ))
 }
 
 /// Select a monotone component for two distinct endpoints. Rounded

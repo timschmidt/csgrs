@@ -337,6 +337,22 @@ fn coordinate_fallback_checks_work_after_each_bound() {
     }
 }
 
+/// Retain the certified singleton 1/2 as the quotient of two field
+/// constants. Keep storage failures visible to the calling fixture.
+pub(super) fn projective_midpoint(
+    field: &RecursiveQuadraticField,
+    policy: &CurveContext,
+) -> CurveResult<Classification<BezierRecursiveProjectiveParameter2>> {
+    BezierRecursiveProjectiveParameter2::new_with_certified_bounds(
+        RecursiveQuadraticProjectiveScalar {
+            numerator: field.constant(r!(1)).unwrap(),
+            denominator: field.constant(r!(2)).unwrap(),
+        },
+        Some((r!(1 / 2), r!(1 / 2))),
+        policy,
+    )
+}
+
 /// Use y=x and the exact scalar 1/2 in a projective field so the
 /// chord consumer must validate the source image at a known parameter.
 pub(super) fn diagonal_and_midpoint(
@@ -348,16 +364,7 @@ pub(super) fn diagonal_and_midpoint(
         CurvePoint2::from(pt!(2, 2)),
         policy,
     ));
-    let parameter = decided_ok(
-        BezierRecursiveProjectiveParameter2::new_with_certified_bounds(
-            RecursiveQuadraticProjectiveScalar {
-                numerator: field.constant(r!(1)).unwrap(),
-                denominator: field.constant(r!(2)).unwrap(),
-            },
-            Some((r!(1 / 2), r!(1 / 2))),
-            policy,
-        ),
-    );
+    let parameter = decided_ok(projective_midpoint(&field, policy));
     let parameter = CurveParameter2::from_recursive_projective(parameter);
 
     (chord, parameter)

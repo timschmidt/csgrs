@@ -2381,7 +2381,7 @@ fn selected_fiber_points_reuse_projective_roots_without_global_promotion() {
                     .recursive_projective_parameter(&policy)
                     .unwrap()
                     .expect("refinement must preserve the cached representation");
-                assert!(Arc::ptr_eq(&first.data, &second.data));
+                assert!(triomphe::Arc::ptr_eq(&first.data, &second.data));
                 assert!(triomphe::Arc::ptr_eq(
                     &selected.data.representations,
                     &refined.data.representations,
@@ -27382,7 +27382,7 @@ fn recursive_polynomial_refinement_reuses_certified_bounds_and_identity() {
                 else {
                     panic!("an already available exact refinement must remain reusable")
                 };
-                assert!(Arc::ptr_eq(&reused.data, &refined.data));
+                assert!(triomphe::Arc::ptr_eq(&reused.data, &refined.data));
             }
             current = refined;
         }
@@ -27664,10 +27664,10 @@ fn local_polynomial_root(
     policy: &CurveContext,
 ) -> BezierRecursiveProjectiveParameter2 {
     BezierRecursiveProjectiveParameter2 {
-        data: Arc::new(BezierRecursiveProjectiveParameterData2 {
-            projection: Arc::default(),
+        data: triomphe::Arc::new(BezierRecursiveProjectiveParameterData2 {
+            projection: triomphe::Arc::default(),
             authority: BezierRecursiveProjectiveParameterAuthority2::Polynomial {
-                authority: Arc::new(crate::test_support::decided(
+                authority: triomphe::Arc::new(crate::test_support::decided(
                     BezierRecursivePolynomialParameterAuthority2::new(field.clone(), coefficients),
                 )),
                 endpoint_signs: signs.map(OnceLock::from),
@@ -51976,7 +51976,7 @@ fn recursive_parameter_projection_preserves_roots_through_refinement_and_charts(
                     restored = mapped;
                 }
                 assert!(
-                    Arc::ptr_eq(&restored.data, &root.data),
+                    triomphe::Arc::ptr_eq(&restored.data, &root.data),
                     "composed inverse charts must recover the original root authority"
                 );
             }
@@ -52153,12 +52153,12 @@ fn retained_parallel_contact_keeps_local_root_through_angular_and_point_queries(
         else {
             panic!("the inverse scalar chart must construct")
         };
-        assert!(Arc::ptr_eq(
+        assert!(triomphe::Arc::ptr_eq(
             &selected.data,
             &restored.as_recursive_projective().unwrap().data,
         ));
         let retained_frame_parameter = local_frame.selected_frame_parameter().unwrap();
-        assert!(Arc::ptr_eq(
+        assert!(triomphe::Arc::ptr_eq(
             &selected.data,
             &retained_frame_parameter
                 .as_recursive_projective()
@@ -52238,7 +52238,7 @@ fn retained_parallel_contact_keeps_local_root_through_angular_and_point_queries(
             else {
                 panic!("the original contact authority must survive")
             };
-            assert!(Arc::ptr_eq(
+            assert!(triomphe::Arc::ptr_eq(
                 &selected.data,
                 &retained.as_recursive_projective().unwrap().data
             ));
@@ -63400,7 +63400,10 @@ fn recursive_native_equality_cache_saturates_and_separates_changed_charts() {
             else {
                 panic!("a nonzero root admits reciprocal and negative charts")
             };
-            assert!(!Arc::ptr_eq(&root.data.projection, &mapped.data.projection));
+            assert!(!triomphe::Arc::ptr_eq(
+                &root.data.projection,
+                &mapped.data.projection
+            ));
             assert!(
                 mapped
                     .data
@@ -64261,6 +64264,8 @@ mod overlap_replay;
 mod independent_sources;
 
 mod parallel_point;
+
+mod affine_recipes;
 
 /// Direct replay of isolated circle pairs under new proof and work scopes.
 mod pair_contact_replay;

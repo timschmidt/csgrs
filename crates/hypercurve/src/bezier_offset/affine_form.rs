@@ -4,16 +4,18 @@ use super::*;
 
 /// Simplify an affine recipe at construction and cold replay. Stop at
 /// the current form if a pullback lacks a strict policy, a suitable
-/// zero-distance rational chart, a power basis or a usable weight.
+/// zero-distance rational chart or an affine image. A failed basis
+/// conversion, invalid weight or work refusal aborts the entire recipe.
 /// A similarity can be pulled into an affine query without replacing either
 /// selected coordinate or introducing an independent root projection.
 pub(super) fn canonical_affine_form_definition(
     mut form: crate::CurvePointAffineForm2,
-) -> crate::CurvePointAffineForm2 {
+) -> CurveResult<crate::CurvePointAffineForm2> {
     loop {
+        crate::policy::check_curve_work()?;
         if let CurvePointData2::Similarity(image) = &form.source().0 {
             if !CurveContext::STRICT.accepts_retained_policy(image.data.policy) {
-                return form;
+                return Ok(form);
             }
             let [a, b, c] = form.coefficients();
             let (m00, m01, m10, m11, tx, ty) = image.data.transform.affine_components();
@@ -28,33 +30,32 @@ pub(super) fn canonical_affine_form_definition(
         // another line chart consumes it. Flatten that exact recipe at both
         // construction and replay; otherwise loading alone changes archives.
         let CurvePointData2::AnalyticParallel(point) = &form.source().0 else {
-            return form;
+            return Ok(form);
         };
         let Some((parallel, parameter)) = point.native_parallel_evaluation() else {
-            return form;
+            return Ok(form);
         };
         let Some(source) = parameter
             .as_selected_fiber()
             .and_then(|value| value.affine_form_source())
         else {
-            return form;
+            return Ok(form);
         };
         if parallel.distance().zero_status() != ZeroKnowledge::Zero {
-            return form;
+            return Ok(form);
         }
         let BezierParallelSource2::Rational(curve) = parallel.source() else {
-            return form;
+            return Ok(form);
         };
-        let Ok(basis) = curve.homogeneous_power_basis() else {
-            return form;
-        };
-        let Ok(Some((scale, offset))) = affine_image_coefficients(
+        let basis = curve.homogeneous_power_basis()?;
+        let Some((scale, offset)) = affine_image_coefficients(
             &basis.x_numerator,
             &basis.y_numerator,
             &basis.weight,
             form.coefficients(),
-        ) else {
-            return form;
+        )?
+        else {
+            return Ok(form);
         };
         let [a, b, c] = source.coefficients();
         form = source
@@ -215,7 +216,7 @@ pub(crate) fn point_affine_form_parameter(
         _ => {}
     }
     let recursive = recursive_affine_form_parameter(source, coefficients, policy)?;
-    if matches!(recursive, Classification::Uncertain(reason) if reason != UncertaintyReason::BudgetExhausted)
+    if matches!(recursive, Classification::Uncertain(reason) if !reason.is_resource_failure())
         && matches!(&source.0, CurvePointData2::AlgebraicChordPair(point) if point.uses_selected_field())
     {
         let selected = point_rational_form_parameter(
@@ -280,22 +281,20 @@ fn recursive_affine_form_parameter(
     {
         return Ok(Classification::Decided((numerator / denominator)?.into()));
     }
-    Ok(BezierRecursiveProjectiveParameter2::new(
-        RecursiveQuadraticProjectiveScalar {
-            numerator,
-            denominator: point.denominator,
-        },
-        policy,
-    )?
-    .map(|parameter| {
-        CurveParameter2::from_recursive_projective(
-            parameter.with_affine_form_identity(source.affine_form(
-                a.clone(),
-                b.clone(),
-                c.clone(),
-            )),
-        )
-    }))
+    let parameter = decided!(
+        BezierRecursiveProjectiveParameter2::new(
+            RecursiveQuadraticProjectiveScalar {
+                numerator,
+                denominator: point.denominator,
+            },
+            policy,
+        )?,
+        Ok
+    );
+    let form = source.affine_form(a.clone(), b.clone(), c.clone());
+    Ok(Classification::Decided(
+        CurveParameter2::from_recursive_projective(parameter.with_affine_form_identity(form)?),
+    ))
 }
 
 /// Compare `a*x + b*y` with the scalar after validating the point.

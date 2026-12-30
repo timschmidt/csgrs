@@ -253,7 +253,8 @@ fn displacement_keeps_trimmed_origin() {
                 target.clone(),
                 RealSign::Positive,
                 BezierRecursiveChordContactLocation2::Interior,
-            );
+            )
+            .unwrap();
         let point = BezierAnalyticParallelPoint2::new_with_region_parameter_and_tangent_distance(
             target.parallel_left(Real::zero()).unwrap(),
             &CurveParameter2::from_recursive_projective(cut),

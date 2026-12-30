@@ -66533,14 +66533,19 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Chord endpoints and affine forms](rustdoc-audit.part-6.md#chord-endpoints-and-affine-forms-30-december-2026)
 
+## Recursive parameter identities (30 December 2026)
+
+[Recursive parameter identities](rustdoc-audit.part-6.md#recursive-parameter-identities-30-december-2026)
+
 ## Next work
 
-At this checkpoint 159 Rust files match explicit versions and 3,419
+At this checkpoint 171 Rust files match explicit versions and 3,409
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
-Check the optional strict support proof and affine recipe reduction,
-deferred cusp and parallel translations, the outer angular parameter
-owner with its weak inverse, scalar payloads and remaining vector paths.
+Trace failures in the optional strict line proof. Review deferred
+cusp and parallel translations, the outer angular parameter with
+its weak inverse, scalar payloads, recursive coefficient temporaries
+and remaining vector paths.
 Trace stationary images, vertical events and retracing through other
 rational section consumers. Continue checking earlier batches against
 their source revisions. The [scope report](#reproducible-file-scope)
