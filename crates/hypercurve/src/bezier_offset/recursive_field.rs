@@ -4286,8 +4286,8 @@ impl BezierRecursiveProjectiveParameter2 {
                     use crate::selected_field as field;
                     let (defining, query) = decided!(
                         field::finish(|| {
-                            let root = field::Field::from_recursive(authority.field.clone());
-                            let foreign = field::Field::from_recursive(coefficient_field);
+                            let root = field::Field::from_recursive(authority.field.clone())?;
+                            let foreign = field::Field::from_recursive(coefficient_field)?;
                             let join = field::decided(root.joined_with(&foreign, policy)?)?;
                             let embed = |row: &[RecursiveQuadraticValue]| {
                                 field::decided(crate::storage::collect_exact(

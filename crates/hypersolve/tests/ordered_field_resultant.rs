@@ -4,38 +4,18 @@
 #[allow(dead_code)]
 mod support;
 use hyperreal::{Real, RealSign};
-use hypersolve::classification::Classification;
-use hypersolve::recursive_quadratic_field::RecursiveQuadraticField;
 use hypersolve::selected_polynomial_field::{SelectedPolynomialContext, SelectedPolynomialField};
 use hypersolve::{
     CurveResultantParameter, OrderedFieldRootIsolationStatus,
     isolate_ordered_field_polynomial_roots_complete, ordered_field_resultant_bivariate,
 };
-use support::{TestContext, constant_tensor};
+use support::{TestContext, decided, selected_base};
 
-/// Require a decided result from an explicitly selected field computation.
-fn decided<T: std::fmt::Debug>(value: Classification<T>) -> T {
-    match value {
-        Classification::Decided(value) => value,
-        other => panic!("exact result: {other:?}"),
-    }
-}
-/// Construct the constant field with no selected generators.
-fn base() -> SelectedPolynomialField {
-    SelectedPolynomialField::from_recursive(
-        support::decided(RecursiveQuadraticField::base(
-            vec![],
-            constant_tensor(0, Real::one()),
-            constant_tensor(0, Real::one()),
-        ))
-        .unwrap(),
-    )
-}
 /// Eliminate over a quintic extension, isolate both output roots and replay the positive square root in its extension.
 #[test]
 fn selected_quintic_coefficients_feed_elimination_and_another_selection() {
     for policy in [TestContext::strict(), TestContext::approximate()] {
-        let q = base();
+        let q = selected_base();
         let field = decided(
             q.select(
                 [5, 5, 0, 0, 0, 1]
@@ -139,7 +119,7 @@ fn power(value: &Value, n: usize) -> Value {
 }
 /// Select the root of x⁵ + 5x + 5 between −1 and zero and return its field and generator.
 fn selected(policy: &TestContext) -> (SelectedPolynomialField, Value) {
-    let q = base();
+    let q = selected_base();
     let field = decided(
         q.select(
             [5, 5, 0, 0, 0, 1]
@@ -407,7 +387,7 @@ impl OrderedFieldPolynomialContext<Value> for CancellingContext<'_> {
 #[test]
 fn cancellation_during_the_last_zero_construction_does_not_publish_success() {
     let policy = TestContext::strict();
-    let field = base();
+    let field = selected_base();
     let token = CancellationToken::new();
     let mut context = CancellingContext {
         inner: SelectedPolynomialContext {
@@ -517,7 +497,7 @@ fn an_empty_operand_does_not_hide_an_invalid_coefficient_field() {
     let policy = TestContext::strict();
     let (_, a) = selected(&policy);
     let mut context = SelectedPolynomialContext {
-        field: base(),
+        field: selected_base(),
         policy: &policy,
     };
     let result = ordered_field_resultant_bivariate(
@@ -667,7 +647,7 @@ fn eliminated_coefficients_replay_cold_and_reselect_their_dependent_root() {
 #[test]
 fn repeated_selected_definitions_trim_zero_leading_coefficients_by_value() {
     let policy = TestContext::strict();
-    let q = base();
+    let q = selected_base();
     // -3(a^5+5a+5)^2 has one selected distinct root in (-1,0).
     // Its degree-5 factor is zero in value, without assuming structural zero.
     let field = decided(
@@ -715,7 +695,7 @@ fn repeated_selected_definitions_trim_zero_leading_coefficients_by_value() {
 #[test]
 fn zero_resultants_do_not_assert_real_components_or_finite_root_sets() {
     let policy = TestContext::strict();
-    let field = base();
+    let field = selected_base();
     let c = |n: i32| field.constant(n.into()).unwrap();
     // This common complex support has no real point: s^2+t^2+1>0.
     let first = vec![vec![c(1), c(0), c(1)], vec![], vec![c(1)]];
@@ -750,7 +730,7 @@ fn zero_resultants_do_not_assert_real_components_or_finite_root_sets() {
 #[test]
 fn independent_coefficient_fields_join_without_coordinate_materialization() {
     let policy = TestContext::strict();
-    let q = base();
+    let q = selected_base();
     let k = decided(
         q.select(
             [-2, 0, 0, 0, 0, 1]
@@ -995,7 +975,7 @@ fn native_and_selected_coefficient_bezout_schedules_keep_factored_magnitudes() {
         BivariatePolynomial, CurveIntersectionResultantConfig, CurveIntersectionResultantStatus,
     };
     let policy = TestContext::strict();
-    let field = base();
+    let field = selected_base();
     let c = |n: i32| field.constant(n.into()).unwrap();
     for n in [2, 3, 4, 5] {
         let roots = (0..n).map(|i| vec![c(i + 1), c(1)]).collect::<Vec<_>>();

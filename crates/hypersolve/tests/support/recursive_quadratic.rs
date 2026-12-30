@@ -15,6 +15,7 @@ use hyperreal::{Problem, Rational, Real, RealSign};
 use hypersolve::classification::{Classification, UncertaintyReason};
 use hypersolve::radical_expression::TwoSquareRootExpression;
 use hypersolve::recursive_quadratic_field::*;
+use hypersolve::selected_polynomial_field::SelectedPolynomialField;
 use hypersolve::{
     AlgebraicRootRepresentation, AlgebraicRootValidationStatus, ApproximationPolicy,
     DenseTensorPolynomial, FieldInvariantError, IsolatedRootInterval, RealInterval,
@@ -532,6 +533,13 @@ pub fn quadratic_base(first: i64, second: i64) -> RecursiveQuadraticField {
         constant_tensor(0, real(second)),
     ))
     .expect("rank-zero speeds match the empty tuple")
+}
+
+/// Wrap a fresh native field over the empty source tuple with unit
+/// speed squares. Every call gives independent authority for rational
+/// coefficients, so joins cannot assume a common allocation.
+pub fn selected_base() -> SelectedPolynomialField {
+    SelectedPolynomialField::from_recursive(quadratic_base(1, 1)).unwrap()
 }
 
 /// `a + b*sqrt(A) + c*sqrt(B) + d*sqrt(A*B)` in a rank-zero base.

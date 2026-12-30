@@ -19,14 +19,6 @@ use hypersolve::selected_polynomial_field::{
 use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
 use support::*;
 
-/// Require a completed exact classification before consuming the value in a fixture.
-fn decided<T: std::fmt::Debug>(result: Classification<T>) -> T {
-    match result {
-        Classification::Decided(value) => value,
-        other => panic!("expected exact completion: {other:?}"),
-    }
-}
-
 /// Export all outputs together so shared field and value references remain observable.
 fn definition(values: &[SelectedPolynomialValue]) -> SelectedPolynomialDefinition {
     SelectedPolynomialDefinition::from_values(values, 10000).unwrap()
@@ -61,13 +53,13 @@ fn native_and_repeated_polynomial_relations_survive_replay() {
     let radicand = a.add(&native.constant(real(1)).unwrap()).unwrap();
     let native = native.extension(radicand).unwrap();
     let n = generator(&native);
-    let field = SelectedPolynomialField::from_recursive(native);
+    let field = SelectedPolynomialField::from_recursive(native).unwrap();
     let speeds = field.import_recursive(&speeds).unwrap();
     let a = field.import_recursive(&a).unwrap();
     let n = field.import_recursive(&n).unwrap();
     let quotient = decided(a.divide(&n, &TestContext::strict()).unwrap());
     let b = root(&n, 3);
-    let q = base();
+    let q = selected_base();
     // -3(t^3-2)^2 retains its repeated, nonmonic defining relation.
     let coefficients = [-12, 0, 0, 12, 0, 0, -3]
         .into_iter()
@@ -148,7 +140,7 @@ fn native_and_repeated_polynomial_relations_survive_replay() {
 /// Recover the positive gap of 2⁻¹⁶⁰ between independent roots after replay and field joining.
 #[test]
 fn replayed_nearby_selections_remain_distinct_and_joinable() {
-    let q = base();
+    let q = selected_base();
     let small = fraction(1, 1_u64 << 40);
     let small = &small * &small;
     let small = &small * &small;
@@ -197,7 +189,7 @@ fn replayed_nearby_selections_remain_distinct_and_joinable() {
 /// Reject invalid references, unused invalid selections, foreign coordinates and zero denominators.
 #[test]
 fn graph_replay_rejects_invalid_references_selectors_and_denominators() {
-    let q = base();
+    let q = selected_base();
     let a = root(&q.constant(real(2)).unwrap(), 3);
     let graph = definition(&[a]);
     let mut bad = graph.clone();
@@ -240,7 +232,7 @@ fn graph_replay_rejects_invalid_references_selectors_and_denominators() {
         unused.replay(10000, &TestContext::strict()),
         Err(ReplayError::Field(SelectedPolynomialError::NoRoot))
     ));
-    let other = base().constant(real(1)).unwrap();
+    let other = selected_base().constant(real(1)).unwrap();
     let a = root(&q.constant(real(2)).unwrap(), 3);
     let mut mismatched = definition(&[other, a]);
     let foreign = mismatched.roots[0];
@@ -304,7 +296,7 @@ fn native_replay_rechecks_root_ownership_and_radical_preconditions() {
     ))
     .unwrap();
     let a = decided(native.retained_root_value(&source)).unwrap();
-    let q = SelectedPolynomialField::from_recursive(native);
+    let q = SelectedPolynomialField::from_recursive(native).unwrap();
     let graph = definition(&[q.import_recursive(&a).unwrap()]);
     let mut owned = graph.clone();
     if let Node::NativeBase { sources, .. } = &mut owned.nodes[0] {
@@ -366,7 +358,7 @@ fn native_replay_rechecks_root_ownership_and_radical_preconditions() {
     let native = quadratic_base(2, 3);
     let native = native.extension(native.constant(real(2)).unwrap()).unwrap();
     let n = generator(&native);
-    let field = SelectedPolynomialField::from_recursive(native);
+    let field = SelectedPolynomialField::from_recursive(native).unwrap();
     let graph = definition(&[field.import_recursive(&n).unwrap()]);
     let radicand = graph
         .nodes
@@ -397,7 +389,7 @@ fn native_replay_rechecks_root_ownership_and_radical_preconditions() {
 /// Separate node limits from promotion exhaustion and check shared aliases after an exact retry.
 #[test]
 fn graph_limits_refuse_atomically_and_retry_without_approximation() {
-    let q = base();
+    let q = selected_base();
     let a = root(&q.constant(real(2)).unwrap(), 3);
     let roots = [a.clone(), a.clone(), a];
     let graph = definition(&roots);
@@ -452,7 +444,7 @@ fn graph_limits_refuse_atomically_and_retry_without_approximation() {
 /// Preserve a thousand output aliases without duplicating nodes and replay three dependent roots in a new process.
 #[test]
 fn graph_encoding_shares_repeated_outputs_and_replays_in_a_fresh_process() {
-    let q = base();
+    let q = selected_base();
     let a = root(&q.constant(real(2)).unwrap(), 3);
     let b = root(&a, 3);
     let c = root(&b, 5);
@@ -544,18 +536,6 @@ fn replay_in_fresh_process_child() {
     println!("\n{REPLAY_RECEIPT}");
 }
 
-/// Build the root-free recursive base with unit speed squares and expose it as a selected field.
-fn base() -> SelectedPolynomialField {
-    SelectedPolynomialField::from_recursive(
-        support::decided(RecursiveQuadraticField::base(
-            Vec::new(),
-            constant_tensor(0, real(1)),
-            constant_tensor(0, real(1)),
-        ))
-        .unwrap(),
-    )
-}
-
 /// Select the root of tᵈ = value between one and two in an extension of the value’s field.
 fn root(value: &SelectedPolynomialValue, degree: usize) -> SelectedPolynomialValue {
     let field = value.field();
@@ -589,7 +569,7 @@ fn zero(value: &SelectedPolynomialValue) {
 /// Preserve the original field tower, quotient relation, further root selection and refined enclosure.
 #[test]
 fn dependent_polynomial_graph_replay_retains_joint_authority() {
-    let q = base();
+    let q = selected_base();
     let a = root(&q.constant(real(2)).unwrap(), 3);
     let b = root(&a, 3);
     let c = root(&b, 5);
@@ -672,7 +652,7 @@ fn elliptic_contact_graph_replays_original_curve_distance_and_side() {
         vec![real(-1)],
     ]);
     let contact = compose_bivariate_homogeneous_polynomial(&source, &x, &y, &w, 3).unwrap();
-    let parent = SelectedPolynomialField::from_recursive(native);
+    let parent = SelectedPolynomialField::from_recursive(native).unwrap();
     let equation = contact
         .iter()
         .map(|v| parent.import_recursive(v).unwrap())

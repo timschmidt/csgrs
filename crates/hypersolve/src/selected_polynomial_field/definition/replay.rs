@@ -295,7 +295,7 @@ impl Reader<'_> {
                 )
             }
             Node::NativeField { native } => Admitted::Field(
-                SelectedPolynomialField::from_recursive(self.native_field(*native)?),
+                SelectedPolynomialField::from_recursive(self.native_field(*native)?)?,
             ),
             Node::PolynomialField {
                 parent,
@@ -390,7 +390,8 @@ impl SelectedPolynomialDefinition {
     /// Re-establishes every selection and denominator, including unused records.
     /// No root is exposed until all records and root references pass.
     /// A refused record table, native equation or tensor copy, selected
-    /// coefficient row or output list gives [`UncertaintyReason::StorageUnavailable`].
+    /// coefficient row, shared field or value owner, or output list gives
+    /// [`UncertaintyReason::StorageUnavailable`].
     /// The original definition remains available for a fresh attempt.
     ///
     /// The caller's record limit is separate from the shared promotion counter:

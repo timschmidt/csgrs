@@ -121,7 +121,7 @@ impl RecursiveQuadraticValue {
                 },
             };
             let result = RecursiveQuadraticValue {
-                data: owners::share(data)?,
+                data: share_coefficient(data)?,
             };
             memo.try_reserve(1)?;
             memo.insert(identity, result.clone());

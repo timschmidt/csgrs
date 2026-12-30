@@ -17,14 +17,7 @@ fn value<T>(v: Classification<T>) -> T {
 }
 /// Independently select the real cube root of the integer in (1, 2).
 fn root(n: i64) -> SelectedPolynomialField {
-    let field = SelectedPolynomialField::from_recursive(
-        support::decided(RecursiveQuadraticField::base(
-            vec![],
-            constant_tensor(0, real(1)),
-            constant_tensor(0, real(1)),
-        ))
-        .unwrap(),
-    );
+    let field = selected_base();
     let coeff = [(-n), 0, 0, 1]
         .into_iter()
         .map(|x| field.constant(real(x)).unwrap())
@@ -85,8 +78,8 @@ fn a_contained_native_axis_retains_its_original_polynomial_tower() {
     };
     let first_native = native(vec![cube_root_two(), cube_root_three()]);
     let second_native = native(vec![cube_root_two()]);
-    let first = SelectedPolynomialField::from_recursive(first_native.clone());
-    let second = SelectedPolynomialField::from_recursive(second_native.clone());
+    let first = SelectedPolynomialField::from_recursive(first_native.clone()).unwrap();
+    let second = SelectedPolynomialField::from_recursive(second_native.clone()).unwrap();
     let a = first
         .import_recursive(
             &recursive_quadratic_rational_value(
@@ -549,7 +542,7 @@ fn foreign_join_graph() -> SelectedPolynomialDefinition {
     ))
     .unwrap();
     let a_native = value(first_native.retained_root_value(&cube_root_two())).unwrap();
-    let first = SelectedPolynomialField::from_recursive(first_native);
+    let first = SelectedPolynomialField::from_recursive(first_native).unwrap();
     let a = first.import_recursive(&a_native).unwrap();
     let root_over = |value: &SelectedPolynomialValue| {
         let parent = value.field();
@@ -575,7 +568,7 @@ fn foreign_join_graph() -> SelectedPolynomialDefinition {
     let radicand = s.add(&second_base.constant(real(1)).unwrap()).unwrap();
     let second_native = second_base.extension(radicand.clone()).unwrap();
     let radical = decided(second_native.retained_positive_square_root(&radicand)).unwrap();
-    let second = SelectedPolynomialField::from_recursive(second_native);
+    let second = SelectedPolynomialField::from_recursive(second_native).unwrap();
     let radical = second.import_recursive(&radical).unwrap();
     let second_root = root_over(&radical);
     let joined = value(first_root.joined_with(&second_root, &context).unwrap());

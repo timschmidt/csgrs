@@ -10,34 +10,12 @@ mod support;
 mod codec;
 
 use hyperreal::{Real, RealSign};
-use hypersolve::classification::Classification;
 use hypersolve::ordered_field_roots::OrderedFieldPolynomialContext;
-use hypersolve::recursive_quadratic_field::RecursiveQuadraticField;
 use hypersolve::selected_polynomial_field::{
     SelectedPolynomialContext, SelectedPolynomialDefinition, SelectedPolynomialError,
     SelectedPolynomialField, SelectedPolynomialValue,
 };
 use support::*;
-
-/// Build the source-free recursive field with unit radicands for rational coefficients.
-fn base() -> SelectedPolynomialField {
-    SelectedPolynomialField::from_recursive(
-        support::decided(RecursiveQuadraticField::base(
-            Vec::new(),
-            constant_tensor(0, real(1)),
-            constant_tensor(0, real(1)),
-        ))
-        .unwrap(),
-    )
-}
-
-/// Require completion of a strict field operation and print the blocker on failure.
-fn decided<T: std::fmt::Debug>(result: Classification<T>) -> T {
-    match result {
-        Classification::Decided(value) => value,
-        other => panic!("expected certified result: {other:?}"),
-    }
-}
 
 /// Embed ascending integer coefficients into one selected field.
 fn coefficients(field: &SelectedPolynomialField, values: &[i32]) -> Vec<SelectedPolynomialValue> {
@@ -123,7 +101,7 @@ fn check(field: &SelectedPolynomialField, original: Vec<SelectedPolynomialValue>
 /// Scaling must preserve both zero coefficient positions, including the trailing one.
 #[test]
 fn rational_denominators_preserve_two_roots_and_zero_coefficients() {
-    let field = base();
+    let field = selected_base();
     check(
         &field,
         [(-1, 6), (0, 1), (1, 24), (0, 7)]
@@ -137,7 +115,7 @@ fn rational_denominators_preserve_two_roots_and_zero_coefficients() {
 /// the common orientation and the distinct roots a and −1 of the scaled cubic.
 #[test]
 fn dependent_local_denominators_preserve_repeated_roots_and_signs() {
-    let q = base();
+    let q = selected_base();
     let policy = TestContext::strict();
     // (a^3-2)(a-3), selecting the cubic root, retains the other component.
     let first = decided(
@@ -194,7 +172,7 @@ fn selected_zero_coefficients_keep_nearby_signs_and_selector_validation() {
     use hypersolve::{IsolatedRootInterval, ordered_field_sign_at_selected_root};
     use std::cmp::Ordering;
 
-    let q = base();
+    let q = selected_base();
     let strict = TestContext::strict();
     // Retain (a^3-2)(a-3), selecting a=cuberoot(2). The polynomial
     // a^3-2 is zero on that selection, without being the stored relation.

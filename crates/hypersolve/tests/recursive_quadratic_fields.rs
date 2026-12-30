@@ -1994,8 +1994,8 @@ fn source_union_preserves_a_late_point_beyond_the_compaction_search() {
     }
 
     use hypersolve::selected_polynomial_field::SelectedPolynomialField;
-    let first = SelectedPolynomialField::from_recursive(original.clone());
-    let second = SelectedPolynomialField::from_recursive(known);
+    let first = SelectedPolynomialField::from_recursive(original.clone()).unwrap();
+    let second = SelectedPolynomialField::from_recursive(known).unwrap();
     for policy in [TestContext::strict(), TestContext::approximate()] {
         for (left, right) in [(&first, &second), (&second, &first)] {
             let joined = decided(left.joined_with(right, &policy).unwrap());

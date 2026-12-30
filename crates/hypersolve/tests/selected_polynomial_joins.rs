@@ -11,17 +11,6 @@ use hypersolve::selected_polynomial_field::{SelectedPolynomialField, SelectedPol
 use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
 use support::*;
 
-/// Create an independent native coefficient field with unit squared speeds and no selected axes.
-fn base() -> SelectedPolynomialField {
-    SelectedPolynomialField::from_recursive(
-        support::decided(RecursiveQuadraticField::base(
-            Vec::new(),
-            constant_tensor(0, real(1)),
-            constant_tensor(0, real(1)),
-        ))
-        .unwrap(),
-    )
-}
 /// Embed ascending integer coefficients into the field used to select the next generator.
 fn coefficients(field: &SelectedPolynomialField, values: &[i32]) -> Vec<SelectedPolynomialValue> {
     values
@@ -75,7 +64,7 @@ fn is_zero(value: &SelectedPolynomialValue) {
 /// Embed both divergent roots and a guarded quotient, then select a square root of their sum.
 #[test]
 fn divergent_generators_embed_quotients_and_feed_a_further_selection() {
-    let q = base();
+    let q = selected_base();
     let a_field = select(&q, coefficients(&q, &[-2, 0, 0, 1]), 1, 2);
     let a = a_field.generator().unwrap();
     let b_field = root(&a_field, &a, 3);
@@ -132,7 +121,7 @@ fn divergent_generators_embed_quotients_and_feed_a_further_selection() {
 /// quadratic roots.
 #[test]
 fn independently_selected_equal_values_and_opposite_roots_are_distinguished() {
-    let q = base();
+    let q = selected_base();
     let first = select(&q, coefficients(&q, &[-2, 0, 0, 1]), 1, 2);
     let second = select(&q, coefficients(&q, &[-12, 0, 0, 12, 0, 0, -3]), 1, 2);
     assert!(!first.shares_authority(&second));
@@ -174,7 +163,7 @@ fn foreign_native_roots_and_radicals_keep_their_relations() {
     ))
     .unwrap();
     let a_native = decided(first_native.retained_root_value(&cube_root_two())).unwrap();
-    let first = SelectedPolynomialField::from_recursive(first_native);
+    let first = SelectedPolynomialField::from_recursive(first_native).unwrap();
     let retained = decided(first.joined_with(&first, &TestContext::strict()).unwrap());
     assert!(
         retained
@@ -197,7 +186,7 @@ fn foreign_native_roots_and_radicals_keep_their_relations() {
         .unwrap();
     let second_native = second_base.extension(radicand.clone()).unwrap();
     let r_native = decided(second_native.retained_positive_square_root(&radicand)).unwrap();
-    let second = SelectedPolynomialField::from_recursive(second_native);
+    let second = SelectedPolynomialField::from_recursive(second_native).unwrap();
     let r = second.import_recursive(&r_native).unwrap();
     let s = second.import_recursive(&s_native).unwrap();
     let c = root(&second, &r, 3);
@@ -264,7 +253,7 @@ fn foreign_native_roots_and_radicals_keep_their_relations() {
 /// Prove the joined difference equals the positive rational gap of 2⁻¹⁶⁰.
 #[test]
 fn joining_preserves_nearby_distinct_selected_roots() {
-    let q = base();
+    let q = selected_base();
     let epsilon = power(&q.constant(fraction(1, 1_u64 << 40)).unwrap(), 4);
     let one = q.constant(real(1)).unwrap();
     let next = one.add(&epsilon).unwrap();
@@ -310,7 +299,7 @@ fn joining_preserves_nearby_distinct_selected_roots() {
 /// Refuse a new promotion at zero budget, retry once, and reuse an ancestor with zero promotions.
 #[test]
 fn join_budget_refusal_retries_and_ancestor_join_reuses_authority() {
-    let q = base();
+    let q = selected_base();
     let first = select(&q, coefficients(&q, &[-2, 0, 0, 1]), 1, 2);
     let second = select(&q, coefficients(&q, &[-3, 0, 0, 1]), 1, 2);
     let policy = TestContext::approximate();
@@ -358,7 +347,7 @@ fn equal_join_generators_retain_original_relations_with_linear_coordinates() {
     use hypersolve::selected_polynomial_field::{
         SelectedPolynomialDefinition, SelectedPolynomialDefinitionNode as Node,
     };
-    let q = base();
+    let q = selected_base();
     let first = select(&q, coefficients(&q, &[-2, 0, 0, 1]), 1, 2);
     // A different allocation and a scaled repeated defining equation select
     // the same real value. The original multiplicity must remain replayable.

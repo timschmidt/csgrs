@@ -1298,7 +1298,7 @@ fn generator_joins_preserve_a_refused_radicand_sign() {
 fn selected_quotient_preserves_a_refused_coefficient_inverse() {
     use hypersolve::selected_polynomial_field::SelectedPolynomialField;
     let (native, leading) = reducible_cubic_root_coefficient();
-    let parent = SelectedPolynomialField::from_recursive(native);
+    let parent = SelectedPolynomialField::from_recursive(native).unwrap();
     let relation = [-2, 0, 0, 1].map(|i| parent.constant(int(i)).unwrap());
     let Classification::Decided(extension) = parent
         .select(relation.to_vec(), int(1), int(2), &Context::strict())

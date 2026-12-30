@@ -4,6 +4,7 @@
 //! decided; an undecided step keeps the reason it could not be decided.
 
 use std::cmp::Ordering;
+use triomphe::Arc;
 
 use hyperlimit::{PredicateOutcome, PredicateRefinement};
 
@@ -78,6 +79,23 @@ pub enum Classification<T> {
         /// Typed reason the operation could not supply a value.
         UncertaintyReason,
     ),
+}
+
+/// Poll the active solver scope, including cancellation, without charging a
+/// new promotion. Shortcuts must respect the same stop as field products.
+#[inline]
+pub(crate) fn check_arithmetic_work() -> Result<(), UncertaintyReason> {
+    crate::work_budget::check_work().map_err(|_| UncertaintyReason::BudgetExhausted)
+}
+
+/// Reserve a single shared node. Observe cancellation again after
+/// allocation so that an interrupted construction releases the node
+/// and its child handles before the caller can cache or return it.
+pub(crate) fn share_coefficient<T>(data: T) -> Result<Arc<T>, UncertaintyReason> {
+    check_arithmetic_work()?;
+    let owner = Arc::try_new(data).map_err(|_| UncertaintyReason::StorageUnavailable)?;
+    check_arithmetic_work()?;
+    Ok(owner)
 }
 
 /// Preserve a refused solver table or coefficient row on the same

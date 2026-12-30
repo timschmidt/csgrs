@@ -10755,3 +10755,118 @@ Local evidence branch `rustdoc-field-owners-20261230` at
 `e03944b60466857b13d2873f058b06ca5419221f` retains
 `docs/evidence/2026-12-30-field-owners` (99 files, 551,415 bytes,
 digest `6795e7b713097b26814b4b19e959547cf6269f3b93be6bb2b4de5fa2ea7337df`).
+
+## Selected polynomial owners (30 December 2026)
+
+At `f6e3f145157f92f3ac73ebf51bb5431b6b8ee1d7` Hypersolve owns
+field selection, projective values and ordered coefficient contexts
+(P1, P4, P6, P8–P10, P30, P35–P37). Start with an empty source tuple
+and two unit speeds. Wrap the field, embed two, select x³ = 2 in
+(1, 2), construct the generator and normalize (6, −12) in the
+native and cubic fields. Refusing the final shared allocation at
+each stage aborted six processes on x86-64 Linux. The initial cubic
+probe missed because the first selection made one more request.
+Counting only matches for the measured final layout reproduced all six.
+
+### Construction and failure
+
+The [migration](../MIGRATIONS.md#import-a-native-field-into-a-selected-polynomial-field-2026-12-30)
+makes native import fallible. Both field layers share checked
+allocation and work polls. Selection retains the lifted equation
+and singleton proof even when it can use a lower-degree relation.
+Quotient coordinates still require a positive denominator at the
+selection. Normalization multiplies by the product of the other
+denominators and rescales the entire parent row together. It binds
+the reduced coordinates directly to their field. Independently
+normalizing each replacement could lose the common scale.
+
+Tests reject allocations during construction, join, normalization
+and replay. Exporting the original and failed tuples together
+checks that both entries still name their original nodes. Subsequent
+operations verify the positive cubic root and zero residual, embedded
+equality and normalized values 1 and −2. The first measurement
+harness mistakenly expected normalized entries immediately after
+a refusal. The corrected probe checks a successful retry.
+[Allocation counts and requested bytes](feature-tradeoffs.md#selected-polynomial-owners-30-december-2026)
+cover three runs of each operation per policy. They exclude
+assertions and give no bound on scalar internals or total work.
+
+After denial of one root refinement in a zero budget, the parent
+still returned successful same-field lift, zero addition, unit
+multiplication, retained join embedding and structural zero separation.
+Both ordered contexts also copied a coefficient. The native separated
+sign already stopped. Polling before the lift shortcut and both
+copies now propagates the recorded denial on all these paths.
+A fresh zero budget permits the same uncharged operations.
+
+### Review boundaries
+
+Reviewed selected field representation, strict sign dispatch,
+arithmetic, local reduction, root validation, ordered-field adaptation,
+joins, interval filters and the new owner regressions. The filter
+uses the positive denominator proof for the final numerator only.
+Parent coefficients require full quotients. Memo keys refer to live
+nodes in one graph and refined keys include the step count. A join
+can use the parent generator only after correspondence or selector
+and equation checks.
+
+Reviewed definition storage tests and the independent normalization
+oracles, including a negative local denominator, repeated roots and
+perturbations by 2⁻¹⁰⁰. Reconciled twelve previously reviewed files
+with their deltas. Ten source-free unit-speed fixtures now share
+one fresh constructor and six local classification checks use the
+existing test helper. Other touched files received local review.
+No new CORE behavior was inferred from solver failures.
+
+- Whole-file SHA-256 `crates/hypersolve/src/classification.rs` `0267d273d60d5785d9d2b04322afc940cdb4bb3c5bd268da7270377c091cc873`
+- Whole-file SHA-256 `crates/hypersolve/src/recursive_quadratic_field/owners.rs` `4c578e0a1d7b918e2b23fe4a2c42a1ace5e74b8eb8a8a0ec991e52d064429533`
+- Whole-file SHA-256 `crates/hypersolve/src/recursive_quadratic_field/normalize.rs` `73a5ae8fb6909014170ef18766c9e4b06787cab92797a63cd28b50e4153324d2`
+- Whole-file SHA-256 `crates/hypersolve/src/selected_polynomial_field.rs` `4a8b924bd95554bfc39e823cf63df7bdda5c2523c4e148d664c5a7566407f727`
+- Whole-file SHA-256 `crates/hypersolve/src/selected_polynomial_field/join.rs` `272481b192cd9a98f6e378c4f212fb6220f9ea9da945db15c93a858114a96154`
+- Whole-file SHA-256 `crates/hypersolve/src/selected_polynomial_field/normalize.rs` `cef0e467733c38dd3febfdcbc86192d833ac876b4f6fe4ffc6ab2f407de8c3dc`
+- Whole-file SHA-256 `crates/hypersolve/src/selected_polynomial_field/definition/replay.rs` `ea4b0b780c292c7c8fdd73eeae17825ce062ddb0333a9a58cd3af41423c0df8a`
+- Whole-file SHA-256 `crates/hypersolve/src/selected_polynomial_field/definition/encode.rs` `f521ec2165d81b9bcc8f92b4db710eef3c8c1c7dec5d9ab9bd871e616560392e`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/polynomial_field.rs` `16ac6bcc8fd96de4d4968ccbc263a0485ef5bce4246e983735a3d794b321c1bc`
+- Whole-file SHA-256 `crates/hypersolve/tests/support/recursive_quadratic.rs` `44cc3995fdf5f775af4113270304e35d8f9a1eff93216c29dff14dcbf536031f`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/field_owners.rs` `c1d628e4067c80165e60becf096b3a576d396ff394cc36f95b7e59c773573f16`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/native_base.rs` `ec13f593857558b4b0ea1c576212c32920d7c20fb0148be4f83de587c1d2940b`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/selected_rows.rs` `f22db796af93bc46a02d5af41577a11b1a4b2cff8cbee1a963969437e684ec62`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/source_union.rs` `4589457f597a4d6c5bc9f29d1f1c1d91480b0fb627970b4b7f052e06c6af756c`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/definitions.rs` `f7fdaf91f10393e2582a2524184be2f223e9f0bf81d477ac6cf4cdd6155d2499`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/selected_owners.rs` `16fde7f8c96633eeb831cff6c5888b9b073c3257e5e8f9529baa587d7e2efcda`
+- Whole-file SHA-256 `crates/hypersolve/tests/selected_polynomial_normalization.rs` `3fb89597189f8cff1ad0b813107bdf1781f5121f7ece7191107fcf0a5f71789d`
+- Whole-file SHA-256 `crates/hypersolve/src/selected_polynomial_field/filter.rs` `98b3da6bded33655aa5133dadef0f081461fe809b0b5a6e245c729cb3896845d`
+
+### Checks and limits
+
+Default and all-feature public and private Rustdoc passed with
+warnings denied. Checked 6,449 and 7,117 Hypersolve declarations,
+12,587 and 13,222 Hypercurve declarations, fields, derived members,
+exports and links. All four views show the full import result and
+error type. The first inspection expected an alias in private pages.
+Nightly matched 594 solver and 3,909 curve test registrations.
+Removing the independent-source registration or module documentation
+in memory failed the guards. Across the repository 103,508 of 105,382
+parsed declarations had literal docs, 1,871 used inner module docs
+and three included READMEs. All 1,284 block-local declarations and
+115 integration digests matched.
+
+Linux passed 581 default and 605 all-feature Hypersolve integration
+tests, 87 traced Hypercurve units and 39 solver and 22 curve doctests.
+Nightly repeated 594 solver and 87 curve tests. Node WASI preview 1
+passed 81 solver and 87 curve tests with its experimental runtime
+warning. Release passed 13 analytic region, 34 stationary fillet,
+11 circle and 13 parallel SVG replay tests including fresh-process
+reuse. Counts overlap. Formatting and all-feature all-target Clippy
+passed for both crates. Four patches replayed on the parent and 33
+tested file digests matched. Full workflows were waived.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 20 serial issue IDs, 40 failing checks, four
+controls and the R7 split of three failures and five passes. No new
+CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-selected-owners-20261230` at
+`92870b7ebceec1815457d688bd75e15dc5e133d0` retains
+`docs/evidence/2026-12-30-selected-owners` (136 files, 822,227 bytes,
+digest `94d9b5a84e8bd12d5cea17d12ef3e032a468e0eb5094645df3ef916c4518b16f`).

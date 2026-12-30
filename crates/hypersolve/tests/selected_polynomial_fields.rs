@@ -16,26 +16,6 @@ use hypersolve::selected_polynomial_field::{
 use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
 use support::*;
 
-/// Create a fresh native coefficient field with no selected sources and both squared speeds equal to one.
-fn base() -> SelectedPolynomialField {
-    SelectedPolynomialField::from_recursive(
-        support::decided(RecursiveQuadraticField::base(
-            Vec::new(),
-            constant_tensor(0, real(1)),
-            constant_tensor(0, real(1)),
-        ))
-        .unwrap(),
-    )
-}
-
-/// Extract an exact result, failing the witness if the predicate remains uncertain.
-fn decided<T: std::fmt::Debug>(value: Classification<T>) -> T {
-    match value {
-        Classification::Decided(value) => value,
-        other => panic!("expected exact completion, got {other:?}"),
-    }
-}
-
 /// Lift integer coefficients in ascending power order into the supplied field.
 fn coefficients(field: &SelectedPolynomialField, values: &[i32]) -> Vec<SelectedPolynomialValue> {
     values
@@ -123,7 +103,7 @@ fn exact_selected_sign_completes_beyond_the_requested_approximate_terminal() {
     let difference =
         recursive_quadratic_rational_value(&base_arc(&native), first.add(&second).unwrap())
             .unwrap();
-    let field = SelectedPolynomialField::from_recursive(native);
+    let field = SelectedPolynomialField::from_recursive(native).unwrap();
     let zero = field.import_recursive(&difference).unwrap();
     for policy in [TestContext::strict(), TestContext::approximate()] {
         use hypersolve::SelectedAlgebraContext;
@@ -154,7 +134,7 @@ fn exact_selected_sign_completes_beyond_the_requested_approximate_terminal() {
 /// Follow the three parent selections through a degree-45 identity and a division in the deepest field.
 #[test]
 fn dependent_nonradical_generators_preserve_joint_relations() {
-    let q = base();
+    let q = selected_base();
     let a_field = select(&q, coefficients(&q, &[-2, 0, 0, 1]), 1, 2);
     let a = a_field.generator().unwrap();
     let b_field = select(
@@ -204,7 +184,7 @@ fn dependent_nonradical_generators_preserve_joint_relations() {
 /// Select the positive cube root from a repeated nonmonic equation and reselect it from the retained coefficients.
 #[test]
 fn repeated_nonmonic_relation_selects_one_distinct_root() {
-    let q = base();
+    let q = selected_base();
     // -3(t^3-2)^2 has one distinct root in (1,2), of multiplicity two.
     let selected = select(&q, coefficients(&q, &[-12, 0, 0, 12, 0, 0, -3]), 1, 2);
     let a = selected.generator().unwrap();
@@ -231,7 +211,7 @@ fn repeated_nonmonic_relation_selects_one_distinct_root() {
 /// Divide on the selected component of a reducible equation and reject a divisor that vanishes there.
 #[test]
 fn local_denominator_guards_do_not_require_global_invertibility() {
-    let q = base();
+    let q = selected_base();
     // (t^2-2)(t-3), selecting sqrt(2). t-3 vanishes on another component.
     let selected = select(&q, coefficients(&q, &[6, -2, -3, 1]), 1, 2);
     let a = selected.generator().unwrap();
@@ -265,7 +245,7 @@ fn local_denominator_guards_do_not_require_global_invertibility() {
 /// Distinguish an empty or ambiguous root set from a zero equation, reversed interval, or endpoint root.
 #[test]
 fn selectors_distinguish_no_root_ambiguity_and_invalid_evidence() {
-    let q = base();
+    let q = selected_base();
     let policy = TestContext::strict();
     let run = |p: &[i32], lo: i32, hi: i32| {
         q.select(coefficients(&q, p), Real::from(lo), Real::from(hi), &policy)
@@ -295,7 +275,7 @@ fn selectors_distinguish_no_root_ambiguity_and_invalid_evidence() {
 /// Refuse the initial promotion at zero budget, then certify the same cube root with one promotion.
 #[test]
 fn selection_budget_refusal_does_not_poison_retry_or_permit_approximation() {
-    let q = base();
+    let q = selected_base();
     let policy = TestContext::approximate();
     let run = || q.select(coefficients(&q, &[-2, 0, 0, 1]), real(1), real(2), &policy);
     let refused = with_budget(WorkBudget::ZERO, run);
@@ -396,7 +376,7 @@ fn elliptic_corner_contact_keeps_original_curve_distance_and_selected_side() {
         vec![real(-1)],
     ]);
     let contact = compose_bivariate_homogeneous_polynomial(&source, &x, &y, &w, 3).unwrap();
-    let parent = SelectedPolynomialField::from_recursive(native);
+    let parent = SelectedPolynomialField::from_recursive(native).unwrap();
     let equation = contact
         .iter()
         .map(|v| parent.import_recursive(v).unwrap())
@@ -456,7 +436,7 @@ fn elliptic_corner_contact_keeps_original_curve_distance_and_selected_side() {
 /// Recover both rational roots separated by 2⁻¹⁶⁰ from their disjoint exact selectors.
 #[test]
 fn nearby_exact_selectors_remain_distinct() {
-    let q = base();
+    let q = selected_base();
     let small = fraction(1, 1_u64 << 40);
     let small = &small * &small;
     let small = &small * &small;
@@ -492,7 +472,7 @@ fn nearby_exact_selectors_remain_distinct() {
 /// Combine ancestor units and zeros with a descendant generator, checking field, value and division guards.
 #[test]
 fn selected_field_unit_arithmetic_retains_ancestor_authority_and_guards() {
-    let base = base();
+    let base = selected_base();
     let first = select(&base, coefficients(&base, &[-2, 0, 0, 1]), 1, 2);
     let a = first.generator().unwrap();
     let second = select(
@@ -544,7 +524,7 @@ fn selected_field_unit_arithmetic_retains_ancestor_authority_and_guards() {
 /// Distinguish a repeated-root residual from its signed perturbations and retry after budget exhaustion.
 #[test]
 fn selector_enclosures_preserve_exact_zero_nearby_signs_and_budget_retry() {
-    let q = base();
+    let q = selected_base();
     let first = select(&q, coefficients(&q, &[-2, 0, 0, 1]), 1, 2);
     let a = first.generator().unwrap();
     // A repeated defining factor keeps y^2-a nonzero as a stored polynomial,
@@ -605,7 +585,7 @@ mod inverse_codec;
 #[test]
 fn polynomial_inverse_over_selected_coefficients_keeps_replay() {
     use hypersolve::selected_polynomial_field::SelectedPolynomialDefinition;
-    let q = base();
+    let q = selected_base();
     let parent = select(&q, coefficients(&q, &[-2, 0, 0, 1]), 1, 2);
     let a = parent.generator().unwrap();
     for repeated in [false, true] {
@@ -765,7 +745,7 @@ fn selected_polynomial_inverse_replay_child() {
 /// Check eight iterated reciprocals against their Fibonacci numerator and denominator in the original field.
 #[test]
 fn polynomial_reciprocal_composition_retains_its_original_field() {
-    let q = base();
+    let q = selected_base();
     let parent = select(&q, coefficients(&q, &[-2, 0, 0, 1]), 1, 2);
     let a = parent.generator().unwrap();
     let mut equation = coefficients(&parent, &[0, 0, 0, 1]);
@@ -810,7 +790,7 @@ mod replay_binary;
 /// Preserve authored trailing zeros while reporting only stored coefficient count in diagnostics.
 #[test]
 fn retained_coefficient_count_includes_trailing_zeros() {
-    let q = base();
+    let q = selected_base();
     let field = select(&q, coefficients(&q, &[-2, 0, 0, 1, 0, 0]), 1, 2);
     let retained = field.defining_polynomial().unwrap();
     assert_eq!(retained.len(), 6);

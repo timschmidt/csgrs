@@ -17,7 +17,10 @@
 //! [`SelectedPolynomialArithmeticError::Uncertain`] carries a refused buffer,
 //! stopped work scope or undecided native reduction through field arithmetic.
 //! Predicates and replay preserve the original [`UncertaintyReason`].
-//! Shared node allocation and scalar arithmetic can still allocate infallibly.
+//! Refused shared field and value allocations give
+//! [`UncertaintyReason::StorageUnavailable`]. Interrupted construction
+//! gives [`UncertaintyReason::BudgetExhausted`]. Scalar arithmetic can
+//! allocate separately.
 
 mod definition;
 /// Carries shared scalar definitions for replay without geometric incidence history.
@@ -53,11 +56,14 @@ mod join;
 ///
 pub use join::SelectedPolynomialJoin;
 
-use std::{cmp::Ordering, sync::Arc};
+use std::cmp::Ordering;
+use triomphe::Arc;
 
 use hyperreal::{Real, RealSign};
 
-use crate::classification::{Classification, UncertaintyReason};
+use crate::classification::{
+    Classification, UncertaintyReason, check_arithmetic_work, share_coefficient,
+};
 use crate::integer_interpolation::{array_row, reserved_row};
 use crate::ordered_field_roots::OrderedFieldPolynomialContext;
 use crate::recursive_quadratic_field::{
@@ -344,11 +350,21 @@ fn require_native<T, E>(value: Classification<Option<T>>) -> Result<T, SelectedP
 impl SelectedPolynomialField {
     /// Retains an existing admitted native coefficient field without projection.
     /// Its existing selected-root and positive-radical preconditions still apply.
-    pub fn from_recursive(field: RecursiveQuadraticField) -> Self {
-        Self(Arc::new(FieldData::Recursive(field)))
+    /// A refused owner or work interruption gives
+    /// [`SelectedPolynomialArithmeticError::Uncertain`] with the original reason.
+    pub fn from_recursive(field: RecursiveQuadraticField) -> ArithmeticResult<Self> {
+        Self::from_data(FieldData::Recursive(field))
     }
 
-    /// Tests shared construction authority, not equality of algebraic fields.
+    /// Share a native authority or a selection whose singleton proof is
+    /// complete. Release the entire recipe on a refusal or work stop.
+    fn from_data(data: FieldData) -> ArithmeticResult<Self> {
+        Ok(Self(share_coefficient(data)?))
+    }
+
+    /// Test shared construction authority. Two wrappers around the same
+    /// native handle share authority. Independently selected polynomial
+    /// extensions need an embedding even when their roots are equal.
     pub fn shares_authority(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
             || match (self.0.as_ref(), other.0.as_ref()) {
@@ -383,7 +399,8 @@ impl SelectedPolynomialField {
         }
     }
 
-    /// Embeds one exact represented scalar.
+    /// Embed a scalar at every level with denominator one. Propagate
+    /// refused rows and shared values or a stop in the active work scope.
     pub fn constant(&self, value: Real) -> ArithmeticResult<SelectedPolynomialValue> {
         match self.0.as_ref() {
             FieldData::Recursive(field) => {
@@ -412,11 +429,14 @@ impl SelectedPolynomialField {
         }
     }
 
-    /// Lifts a value through certified ancestor inclusions, retaining selections.
+    /// Lift through certified ancestor inclusions, retaining selections.
+    /// An unrelated authority needs an explicit join. Even when both
+    /// authorities coincide, a stopped work scope blocks publication.
     pub fn lift(
         &self,
         value: &SelectedPolynomialValue,
     ) -> ArithmeticResult<SelectedPolynomialValue> {
+        check_arithmetic_work()?;
         if self.shares_authority(value.field()) {
             return Ok(value.clone());
         }
@@ -439,7 +459,7 @@ impl SelectedPolynomialField {
     }
 
     /// Return the selected root and its full original relation. A native
-    /// field has no polynomial generator. A refused coordinate row returns
+    /// field has no polynomial generator. A refused coordinate row or owner returns
     /// [`SelectedPolynomialArithmeticError::Uncertain`] with [`UncertaintyReason::StorageUnavailable`].
     pub fn generator(&self) -> ArithmeticResult<SelectedPolynomialValue> {
         let Some(parent) = self.parent() else {
@@ -476,7 +496,8 @@ impl SelectedPolynomialField {
     /// represented linear or quadratic root replays in the parent field,
     /// arithmetic can use a linear relation. [`Self::defining_polynomial`]
     /// still returns the original lifted coefficients. Refused storage
-    /// for the defining or monic row gives [`UncertaintyReason::StorageUnavailable`].
+    /// for a defining row, monic row or shared owner gives
+    /// [`UncertaintyReason::StorageUnavailable`].
     pub fn select<C: SelectedAlgebraContext>(
         &self,
         coefficients: Vec<SelectedPolynomialValue>,
@@ -573,7 +594,7 @@ impl SelectedPolynomialField {
             monic.push(image.scale(&Real::from(-1))?);
             monic.push(self.constant(Real::one())?);
         }
-        Ok(Self(Arc::new(FieldData::Extension {
+        Ok(Self::from_data(FieldData::Extension {
             parent: self.clone(),
             defining,
             monic,
@@ -584,7 +605,17 @@ impl SelectedPolynomialField {
                 exact_root: None,
                 distinct_root_count: 1,
             },
-        })))
+        })?)
+    }
+
+    /// Bind reduced coordinates to this field after the caller has
+    /// proved denominator positivity. Tuple normalization also uses
+    /// this path so it can preserve a single scale across all entries.
+    fn value(&self, coordinates: Coordinates) -> ArithmeticResult<SelectedPolynomialValue> {
+        Ok(SelectedPolynomialValue(share_coefficient(ValueData {
+            field: self.clone(),
+            coordinates,
+        })?))
     }
 
     /// Construct a native quotient from a denominator the caller has proved positive.
@@ -604,10 +635,7 @@ impl SelectedPolynomialField {
             denominator,
         };
         let scalar = scalar.normalized_rational_quotient()?.unwrap_or(scalar);
-        Ok(SelectedPolynomialValue(Arc::new(ValueData {
-            field: self.clone(),
-            coordinates: Coordinates::Recursive(scalar),
-        })))
+        self.value(Coordinates::Recursive(scalar))
     }
 
     /// Reduce numerator and denominator independently. Callers supply a proof of positivity at this root.
@@ -616,13 +644,10 @@ impl SelectedPolynomialField {
         numerator: Vec<SelectedPolynomialValue>,
         denominator: Vec<SelectedPolynomialValue>,
     ) -> ArithmeticResult<SelectedPolynomialValue> {
-        Ok(SelectedPolynomialValue(Arc::new(ValueData {
-            field: self.clone(),
-            coordinates: Coordinates::Extension {
-                numerator: self.reduce(numerator)?,
-                denominator: self.reduce(denominator)?,
-            },
-        })))
+        self.value(Coordinates::Extension {
+            numerator: self.reduce(numerator)?,
+            denominator: self.reduce(denominator)?,
+        })
     }
 
     /// Eliminate high powers with the stored monic relation, trim known zero terms, and retain a constant for zero.
@@ -997,11 +1022,13 @@ impl<C: SelectedAlgebraContext> OrderedFieldPolynomialContext<SelectedPolynomial
     fn storage_error(_: std::collections::TryReserveError) -> Self::Error {
         Self::Error::Uncertain(UncertaintyReason::StorageUnavailable)
     }
-    /// Retain the shared value and its defining field without copying coordinates.
+    /// Share the value without copying coordinates or charging work.
+    /// An interrupted scope cannot supply a coefficient to the next step.
     fn copy_coefficient(
         &mut self,
         value: &SelectedPolynomialValue,
     ) -> Result<SelectedPolynomialValue, Self::Error> {
+        check_arithmetic_work().map_err(Self::Error::Uncertain)?;
         Ok(value.clone())
     }
     /// Embed a scalar into the current ordered coefficient field.

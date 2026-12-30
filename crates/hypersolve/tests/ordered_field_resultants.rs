@@ -13,8 +13,7 @@ use hypersolve::ordered_field_resultant::{
     resultant_bivariate_ordered_field as resultant,
     resultant_bivariate_perturbation_ordered_field as perturbation,
 };
-use hypersolve::recursive_quadratic_field::RecursiveQuadraticField;
-use hypersolve::selected_polynomial_field::{SelectedPolynomialContext, SelectedPolynomialField};
+use hypersolve::selected_polynomial_field::SelectedPolynomialContext;
 use std::cmp::Ordering;
 use support::*;
 
@@ -216,14 +215,7 @@ fn perturbation_counts_inner_field_work_and_retries_after_exhaustion() {
 #[test]
 fn perturbation_retains_an_independently_selected_irreducible_quintic_field() {
     for policy in [TestContext::strict(), TestContext::approximate()] {
-        let base = SelectedPolynomialField::from_recursive(
-            support::decided(RecursiveQuadraticField::base(
-                Vec::new(),
-                constant_tensor(0, real(1)),
-                constant_tensor(0, real(1)),
-            ))
-            .unwrap(),
-        );
+        let base = selected_base();
         // The reciprocal polynomial is Eisenstein at 2, so the selected
         // coefficient has field degree five, beyond a quadratic-tower shortcut.
         let coefficients = [-1, 2, 2, 2, 2, 2]
@@ -565,14 +557,7 @@ fn resource_and_coefficient_failures_never_become_partial_polynomials() {
 /// Verify the coefficients of x² − a in the field of the selected quintic root.
 #[test]
 fn selected_quintic_coefficients_remain_in_their_original_field() {
-    let base = SelectedPolynomialField::from_recursive(
-        support::decided(RecursiveQuadraticField::base(
-            Vec::new(),
-            constant_tensor(0, real(1)),
-            constant_tensor(0, real(1)),
-        ))
-        .unwrap(),
-    );
+    let base = selected_base();
     let policy = TestContext::strict();
     let values = [-1, 1, 0, 0, 0, 1]
         .map(|n| base.constant(n.into()).unwrap())

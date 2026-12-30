@@ -96,6 +96,7 @@ fn explicit_axes(range: std::ops::Range<i32>) -> SelectedPolynomialField {
     SelectedPolynomialField::from_recursive(
         support::decided(RecursiveQuadraticField::base(sources, unit.clone(), unit)).unwrap(),
     )
+    .unwrap()
 }
 
 /// Refuse the validation and publication tables separately. Replay the same

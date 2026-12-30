@@ -114,7 +114,7 @@ impl SelectedPolynomialField {
     /// inclusion or a previously validated polynomial correspondence needs no
     /// new polynomial promotion. The counter bounds neither total work nor memory.
     /// Uncertain predicates and reached budgets propagate through the classification.
-    /// Refused source tuples, axis maps and checked join buffers give
+    /// Refused source tuples, axis maps, join buffers or shared owners give
     /// [`UncertaintyReason::StorageUnavailable`] without publishing a partial join.
     /// Missing native constructions or incompatible arithmetic can return errors.
     pub fn joined_with<C: SelectedAlgebraContext>(
@@ -135,7 +135,7 @@ impl SelectedPolynomialField {
             let field = if native.same_field(first_native) {
                 self.clone()
             } else {
-                Self::from_recursive(native)
+                Self::from_recursive(native)?
             };
             let mut joined = SelectedPolynomialJoin {
                 field,
@@ -477,13 +477,13 @@ impl SelectedPolynomialJoin {
                 })?;
             monic.push(image.scale(&Real::from(-1))?);
             monic.push(self.field.constant(Real::one())?);
-            SelectedPolynomialField(Arc::new(FieldData::Extension {
+            SelectedPolynomialField::from_data(FieldData::Extension {
                 parent: self.field.clone(),
                 defining: coefficients,
                 monic,
                 interval: interval.clone(),
                 origin: Some(GeneratorOrigin(source.clone())),
-            }))
+            })?
         } else {
             self.field.select_strict_with_origin(
                 coefficients,
@@ -529,7 +529,7 @@ fn join_native<C: SelectedAlgebraContext>(
 ) -> Result<(RecursiveQuadraticField, Vec<NativeEmbedding>), SelectedPolynomialError<C::Error>> {
     let first_base = first.retained_base();
     let second_base = second.retained_base();
-    if triomphe::Arc::ptr_eq(first_base, second_base) {
+    if Arc::ptr_eq(first_base, second_base) {
         let (joined, extensions) = require_native(
             first
                 .joined_with(second, policy)

@@ -4,7 +4,6 @@
 mod support;
 use hyperreal::{Real, RealSign};
 use hypersolve::classification::{Classification, UncertaintyReason};
-use hypersolve::recursive_quadratic_field::RecursiveQuadraticField;
 use hypersolve::selected_polynomial_field::{
     SelectedPolynomialEnclosure, SelectedPolynomialError, SelectedPolynomialField,
     SelectedPolynomialValue,
@@ -13,13 +12,6 @@ use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
 use hypersolve::{RealInterval, SelectedAlgebraContext};
 use support::*;
 
-/// Extract an exact completion and fail the fixture on uncertainty.
-fn decided<T: std::fmt::Debug>(value: Classification<T>) -> T {
-    match value {
-        Classification::Decided(value) => value,
-        other => panic!("expected certified completion: {other:?}"),
-    }
-}
 /// Select the unique positive root of t^degree = value in the interval from one to two.
 fn root(
     parent: &SelectedPolynomialField,
@@ -39,14 +31,7 @@ fn root(
 }
 /// Construct the positive cube root of two over the empty rational source tuple.
 fn cube_root() -> SelectedPolynomialValue {
-    let q = SelectedPolynomialField::from_recursive(
-        support::decided(RecursiveQuadraticField::base(
-            Vec::new(),
-            constant_tensor(0, real(1)),
-            constant_tensor(0, real(1)),
-        ))
-        .unwrap(),
-    );
+    let q = selected_base();
     root(&q, &q.constant(real(2)).unwrap(), 3)
 }
 /// Multiply in the original field so powers keep their source relations.
@@ -317,7 +302,7 @@ fn midpoint_singleton_reuses_its_field_and_certificate() {
 #[test]
 fn structural_zero_enclosure_respects_work_and_retry() {
     for policy in [TestContext::strict(), TestContext::approximate()] {
-        let field = SelectedPolynomialField::from_recursive(Tower::new().second);
+        let field = SelectedPolynomialField::from_recursive(Tower::new().second).unwrap();
         let zero = field.constant(denested_zero()).unwrap();
         let exact = || {
             let result = with_budget(WorkBudget::ZERO, || zero.enclosed(&policy).unwrap());

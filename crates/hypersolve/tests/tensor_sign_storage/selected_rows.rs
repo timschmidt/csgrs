@@ -15,8 +15,8 @@ pub(super) fn native() -> RecursiveQuadraticField {
 }
 
 /// Select the unique root of the supplied ascending equation in the open interval (1, 2).
-fn selected(coefficients: &[i64]) -> SelectedPolynomialField {
-    let base = SelectedPolynomialField::from_recursive(native());
+pub(super) fn selected(coefficients: &[i64]) -> SelectedPolynomialField {
+    let base = SelectedPolynomialField::from_recursive(native()).unwrap();
     let row = ints(coefficients)
         .into_iter()
         .map(|n| base.constant(n).unwrap())
@@ -28,7 +28,7 @@ fn selected(coefficients: &[i64]) -> SelectedPolynomialField {
 }
 
 /// Check the exact signed difference in the retained field.
-fn check(value: &SelectedPolynomialValue, expected: i64, policy: &Context) {
+pub(super) fn check(value: &SelectedPolynomialValue, expected: i64, policy: &Context) {
     let constant = value.field().constant(expected.into()).unwrap();
     let residual = value.subtract(&constant).unwrap();
     assert_eq!(
@@ -549,7 +549,7 @@ fn recursive_embedding_preserves_refusals() {
 #[test]
 fn recursive_replay_negative_denominator_storage() {
     use hypersolve::selected_polynomial_field::SelectedPolynomialDefinitionNode as Node;
-    let field = SelectedPolynomialField::from_recursive(native());
+    let field = SelectedPolynomialField::from_recursive(native()).unwrap();
     let values = [
         field.constant((-2).into()).unwrap(),
         field.constant(3.into()).unwrap(),

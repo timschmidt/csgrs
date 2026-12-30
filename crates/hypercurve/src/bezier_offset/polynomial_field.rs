@@ -7,7 +7,8 @@ use crate::selected_scalar::SelectedScalar2;
 /// Embed an exact value as a constant or import the axis of a certified native
 /// base root. The latter keeps the polynomial and its root selection together.
 /// Failure to transfer the selected equation reaches the field caller as
-/// a curve context error before any new field is constructed.
+/// a curve context error before any new field is constructed. A refused
+/// field or value owner and interrupted work propagate as uncertainty.
 pub(crate) fn selected_field_bezier(
     parameter: &BezierParameter2,
     policy: &CurveContext,
@@ -21,7 +22,7 @@ pub(crate) fn selected_field_bezier(
     let native = field::available(field::decided(recursive_rational_base(sources))?)?;
     match parameter {
         BezierParameter2::Exact(value) => {
-            Ok(Field::from_recursive(native).constant(value.clone())?)
+            Ok(Field::from_recursive(native)?.constant(value.clone())?)
         }
         BezierParameter2::Algebraic(_) => import_native_root(native),
     }
@@ -31,7 +32,7 @@ pub(crate) fn selected_field_bezier(
 /// has rank one and two powers, so only a storage refusal can prevent
 /// constructing its tensor. Propagate any subsequent reduction failure.
 fn import_native_root(native: RecursiveQuadraticField) -> field::Result<Value> {
-    let field = Field::from_recursive(native.clone());
+    let field = Field::from_recursive(native.clone())?;
     let RecursiveQuadraticField::Base(base) = native else {
         unreachable!("native base")
     };
@@ -124,7 +125,7 @@ pub(crate) fn selected_field_scalar(
                 .validate_policy(policy)
                 .map_err(field::FieldError::Context)?;
             if let Some(value) = value.projective_scalar() {
-                let field = Field::from_recursive(value.numerator.field());
+                let field = Field::from_recursive(value.numerator.field())?;
                 let numerator = field.import_recursive(&value.numerator)?;
                 let denominator = field.import_recursive(&value.denominator)?;
                 field::decided(numerator.divide(&denominator, policy)?)
@@ -199,7 +200,7 @@ fn recursive_field_query(pulled: &PointFormSource2, policy: &CurveContext) -> fi
             policy,
         ),
     )?)?;
-    let field = Field::from_recursive(value.numerator.field());
+    let field = Field::from_recursive(value.numerator.field())?;
     field::decided(
         field
             .import_recursive(&value.numerator)?

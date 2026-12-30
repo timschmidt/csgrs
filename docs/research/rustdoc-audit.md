@@ -66597,18 +66597,21 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Recursive quadratic owners](rustdoc-audit.part-6.md#recursive-quadratic-owners-30-december-2026)
 
+## Selected polynomial owners (30 December 2026)
+
+[Selected polynomial owners](rustdoc-audit.part-6.md#selected-polynomial-owners-30-december-2026)
+
 ## Next work
 
-At this checkpoint 309 Rust files match explicit versions and 3,292
+At this checkpoint 315 Rust files match explicit versions and 3,287
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Check the fallback for private scalar owners, boxed fractions and
 multiword limbs separately from the [folded cubic](rustdoc-audit.part-6.md#rational-shifts-and-square-factors-30-december-2026).
-Review the separate selected polynomial field and value allocations
-in construction, normalization and joins. Check that a refusal never
-exposes a partially normalized tuple, including through native replay.
-Check the other speed constructions in `parallel/point.rs` and the
-retained projective field reductions.
+Continue through selected polynomial inverses, witnesses and enclosures.
+Trace stopped work and coefficient storage through optional reductions
+and late publication. Check the other speed constructions in
+`parallel/point.rs` and the retained projective field reductions.
 Trace unchecked grid sums, products and derivatives
 to the existing checked methods and their callers. Review scalar
 division errors that become unavailable reductions. Check remaining

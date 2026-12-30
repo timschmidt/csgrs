@@ -14,6 +14,32 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Selected polynomial owners (30 December 2026)
+
+Keep [checked selected fields and coordinates](rustdoc-audit.part-6.md#selected-polynomial-owners-30-december-2026).
+The allocation count stayed constant on these x86-64 Linux development
+probes. Requests for the field owner fell from 232 to 224 bytes and
+for the value owner from 72 to 64. Each probe ran three times under
+each policy. The table gives totals for one completed call.
+
+| Operation | Requests | Original bytes | Checked bytes |
+| --- | ---: | ---: | ---: |
+| Wrap a native field with empty source tuple and unit speeds | 1 | 232 | 224 |
+| Embed the scalar 2 | 16 | 1,492 | 1,484 |
+| Select x³ = 2 in (1, 2), first call | 542 | 49,832 | 49,424 |
+| Repeat the selection, each of five calls | 541 | 49,656 | 49,248 |
+| Construct the selected generator | 51 | 4,572 | 4,540 |
+| Normalize (6, −12) over the native field | 30 | 2,408 | 2,392 |
+| Normalize the same pair over the cubic | 69 | 4,396 | 4,356 |
+
+The selection includes cloning the coefficient row. Each scale
+measurement resets the input handles. Outside the measurements the
+probes check positivity, the cubic residual, both normalized entries
+and zero approximate decisions. These totals measure requested bytes.
+They do not establish peak memory, time or costs for arbitrary fields.
+Revisit polling overhead if profiles implicate same-field lifts or
+coefficient copies in completed elimination workloads.
+
 ### Recursive quadratic owners (30 December 2026)
 
 Keep [checked shared construction](rustdoc-audit.part-6.md#recursive-quadratic-owners-30-december-2026).

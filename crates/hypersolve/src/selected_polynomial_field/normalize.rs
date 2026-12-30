@@ -4,11 +4,13 @@ use super::*;
 
 /// Lift the tuple to one selected field and clear its positive denominators together.
 /// Normalize parent coefficients under a single common scale before rebuilding each numerator.
-/// Incompatible fields, refused rows and failed arithmetic leave the caller's tuple intact.
+/// Build replacements in a private row. A refused row or owner, interrupted
+/// work, incompatible field or failed product leaves the input intact.
 pub(super) fn positive_scale(
     field: &SelectedPolynomialField,
     coefficients: &[SelectedPolynomialValue],
 ) -> ArithmeticResult<Vec<SelectedPolynomialValue>> {
+    check_arithmetic_work()?;
     let mut values = reserved_row(coefficients.len())?;
     for coefficient in coefficients {
         values.push(field.lift(coefficient)?);
@@ -29,13 +31,11 @@ pub(super) fn positive_scale(
             })?;
             RecursiveQuadraticValue::normalize_positive_scale(&mut numerators)?;
             for (value, numerator) in values.iter_mut().zip(numerators) {
-                *value = SelectedPolynomialValue(Arc::new(ValueData {
-                    field: field.clone(),
-                    coordinates: Coordinates::Recursive(RecursiveQuadraticProjectiveScalar {
+                *value =
+                    field.value(Coordinates::Recursive(RecursiveQuadraticProjectiveScalar {
                         numerator,
                         denominator: one.clone(),
-                    }),
-                }));
+                    }))?;
             }
         }
         FieldData::Extension { parent, .. } => {
@@ -77,16 +77,14 @@ pub(super) fn positive_scale(
                 let end = offset + numerator.len();
                 numerator.clone_from_slice(&normalized[offset..end]);
                 offset = end;
-                *value = SelectedPolynomialValue(Arc::new(ValueData {
-                    field: field.clone(),
-                    coordinates: Coordinates::Extension {
-                        numerator,
-                        denominator: copy_row(&one)?,
-                    },
-                }));
+                *value = field.value(Coordinates::Extension {
+                    numerator,
+                    denominator: copy_row(&one)?,
+                })?;
             }
         }
     }
+    check_arithmetic_work()?;
     Ok(values)
 }
 

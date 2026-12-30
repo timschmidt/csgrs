@@ -14,7 +14,9 @@ use triomphe::Arc;
 use hyperreal::{Rational as HyperRational, Real, RealSign, ZeroKnowledge};
 
 use crate::bivariate_arithmetic::*;
-use crate::classification::{Classification, UncertaintyReason, product_sign};
+use crate::classification::{
+    Classification, UncertaintyReason, check_arithmetic_work, product_sign, share_coefficient,
+};
 use crate::radical_expression::TwoSquareRootExpression;
 use crate::real_interval::{RealInterval, strict_real_sign};
 use crate::represented_root::*;
@@ -2445,11 +2447,13 @@ impl<C: SelectedAlgebraContext> OrderedFieldPolynomialContext<RecursiveQuadratic
     fn storage_error(_: std::collections::TryReserveError) -> Self::Error {
         Self::Error::Uncertain(UncertaintyReason::StorageUnavailable)
     }
-    /// Retain the shared value and its defining field without copying coordinates.
+    /// Share the value without copying coordinates or charging work.
+    /// An interrupted scope cannot supply a coefficient to the next step.
     fn copy_coefficient(
         &mut self,
         value: &RecursiveQuadraticValue,
     ) -> Result<RecursiveQuadraticValue, Self::Error> {
+        check_arithmetic_work().map_err(Self::Error::Uncertain)?;
         Ok(value.clone())
     }
 
@@ -3071,13 +3075,6 @@ pub fn dense_exact_positive_scale(
         return Uncertain(BudgetExhausted);
     }
     Decided(Some(scale))
-}
-
-/// Poll the active solver scope, including cancellation, without charging a
-/// new promotion. Shortcuts must respect the same stop as field products.
-#[inline]
-fn check_arithmetic_work() -> Result<(), UncertaintyReason> {
-    crate::work_budget::check_work().map_err(|_| UncertaintyReason::BudgetExhausted)
 }
 
 /// Reserve the constant tensor's shape and singleton coefficient

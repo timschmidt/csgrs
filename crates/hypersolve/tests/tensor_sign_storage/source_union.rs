@@ -20,7 +20,10 @@ fn source_union_join_refusal() {
         .unwrap();
         let root = support::decided(field.retained_root_value(&field.retained_base().sources()[0]))
             .unwrap();
-        (SelectedPolynomialField::from_recursive(field), root)
+        (
+            SelectedPolynomialField::from_recursive(field).unwrap(),
+            root,
+        )
     };
     let (first, cube) = native(support::cbrt2());
     let (second, square) = native(sqrt2());
@@ -185,7 +188,8 @@ fn source_union_replays_interrupted_selection_and_join() {
             unit,
         ))
         .unwrap(),
-    );
+    )
+    .unwrap();
     let relation = |n: i32| {
         let mut row = vec![base.constant(Real::zero()).unwrap(); 11];
         row[0] = base.constant(Real::from(-n)).unwrap();
@@ -620,7 +624,8 @@ fn source_union_speed_remainders_retry() {
             unit.clone(),
         ))
         .unwrap(),
-    );
+    )
+    .unwrap();
     let mut coefficients = vec![Real::zero(); 13];
     coefficients[0] = Real::from(-1);
     coefficients[2] = Real::one();
@@ -634,7 +639,7 @@ fn source_union_speed_remainders_retry() {
         ))
         .unwrap();
         let root = support::decided(base.retained_root_value(&x)).unwrap();
-        let field = SelectedPolynomialField::from_recursive(base);
+        let field = SelectedPolynomialField::from_recursive(base).unwrap();
         for mode in [support::Mode::Strict, support::Mode::Approximate] {
             let policy = Context::new(mode, support::Authority::Defer, false);
             let join = || field.joined_with(&other, &policy).unwrap();
@@ -731,8 +736,8 @@ fn folded_axis_coefficients_retry() {
     let value = recursive_quadratic_rational_value(source.retained_base(), polynomial).unwrap();
     let (rebased, map) =
         support::decided(source.rebase(target.retained_base().clone(), vec![0, 0])).unwrap();
-    let first = SelectedPolynomialField::from_recursive(source.clone());
-    let second = SelectedPolynomialField::from_recursive(target.clone());
+    let first = SelectedPolynomialField::from_recursive(source.clone()).unwrap();
+    let second = SelectedPolynomialField::from_recursive(target.clone()).unwrap();
     for mode in [support::Mode::Strict, support::Mode::Approximate] {
         let policy = Context::new(mode, support::Authority::Defer, false);
         let (joined, foreign) = support::decided(

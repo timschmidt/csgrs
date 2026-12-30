@@ -20,12 +20,13 @@ fn native_value() -> SelectedPolynomialValue {
     .unwrap();
     let x = support::decided(field.retained_root_value(&source)).unwrap();
     SelectedPolynomialField::from_recursive(field)
+        .unwrap()
         .import_recursive(&x)
         .unwrap()
 }
 
 /// Verify the sheet and defining equation independently of the replayed node indices.
-fn check_cube_root(x: &SelectedPolynomialValue, policy: &Context) {
+pub(super) fn check_cube_root(x: &SelectedPolynomialValue, policy: &Context) {
     let cube = x.multiply(x).unwrap().multiply(x).unwrap();
     let residual = cube
         .subtract(&x.field().constant(2.into()).unwrap())

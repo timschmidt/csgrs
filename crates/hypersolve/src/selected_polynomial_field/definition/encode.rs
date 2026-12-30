@@ -9,7 +9,8 @@ use crate::recursive_quadratic_field::{
 };
 use crate::root_isolation::copy_row;
 use SelectedPolynomialExportError as Error;
-use std::{collections::HashMap, sync::Arc};
+use std::collections::HashMap;
+use triomphe::Arc;
 
 /// One owned handle kept alive while assigning graph record indices.
 #[derive(Clone)]
@@ -45,13 +46,11 @@ impl Input {
         match self {
             Self::Field(v) => (0, Arc::as_ptr(&v.0) as usize),
             Self::Value(v) => (1, Arc::as_ptr(&v.0) as usize),
-            Self::NativeField(RecursiveQuadraticField::Base(v)) => {
-                (2, triomphe::Arc::as_ptr(v) as usize)
-            }
+            Self::NativeField(RecursiveQuadraticField::Base(v)) => (2, Arc::as_ptr(v) as usize),
             Self::NativeField(RecursiveQuadraticField::Extension(v)) => {
-                (3, triomphe::Arc::as_ptr(v) as usize)
+                (3, Arc::as_ptr(v) as usize)
             }
-            Self::NativeValue(v) => (4, triomphe::Arc::as_ptr(&v.data) as usize),
+            Self::NativeValue(v) => (4, Arc::as_ptr(&v.data) as usize),
         }
     }
 

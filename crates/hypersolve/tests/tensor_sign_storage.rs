@@ -16,8 +16,8 @@ use hypersolve::{dense_polynomial_tuple_sign, dense_polynomial_tuple_sign_owned}
 use support::{Context, ints, on_axis, sqrt2};
 
 thread_local! {
-    /// Record the actual layout of a single shared node on this target.
-    /// Only armed around constructors whose inputs are already allocated.
+    /// Record the last plain allocation on this thread. Tests use it
+    /// to observe a private shared payload after building its inputs.
     static OBSERVED_NODE: Cell<Option<Layout>> = const { Cell::new(None) };
     /// Reject a matching row after a fixed number of identical layouts.
     /// Unrelated scalar allocations do not advance the counter.
@@ -904,7 +904,8 @@ fn selected_polynomial_convolution_refusal_is_retryable() {
     let one = tensor(&[], vec![Real::one()]);
     let base = SelectedPolynomialField::from_recursive(
         support::decided(RecursiveQuadraticField::base(Vec::new(), one.clone(), one)).unwrap(),
-    );
+    )
+    .unwrap();
     for mode in [Mode::Strict, Mode::StrictPassOfApproximate] {
         let policy = Context::new(mode, Authority::Defer, false);
         let coefficients = ints(&[-2, 0, 0, 1])
@@ -1101,7 +1102,8 @@ fn ordered_field_isolation_storage() {
     let one = tensor(&[], vec![Real::one()]);
     let base = SelectedPolynomialField::from_recursive(
         decided(RecursiveQuadraticField::base(Vec::new(), one.clone(), one)).unwrap(),
-    );
+    )
+    .unwrap();
     let embed = |row: [i32; 5]| row.map(|n| base.constant(Real::from(n)).unwrap());
     let row = embed([9, -96, 352, -512, 256]);
     let points = embed([1, -12, 52, -96, 64]);
@@ -5993,14 +5995,20 @@ fn refuse_final_row<T, R>(length: usize, run: impl Fn() -> R) -> R {
 /// Count matching requests on a successful run, then refuse a row with
 /// exactly `later` further requests of this layout in that baseline.
 fn refuse_row_from_end<T, R>(length: usize, later: usize, run: impl Fn() -> R) -> R {
-    let layout = Layout::array::<T>(length).unwrap();
+    refuse_layout_from_end(Layout::array::<T>(length).unwrap(), later, run)
+}
+
+/// Locate a private allocation by layout and distance from the last match.
+/// Count a successful attempt first so unrelated startup work cannot shift
+/// the measured request. A mutable closure may restore its own inputs.
+fn refuse_layout_from_end<R>(layout: Layout, later: usize, mut run: impl FnMut() -> R) -> R {
     ROW.set(Some((layout, usize::MAX)));
     let baseline = run();
     let (_, remaining) = ROW.take().unwrap();
     drop(baseline);
     let count = usize::MAX - remaining;
     assert!(count > later);
-    refuse_matching_row::<T, _>(length, count - 1 - later, run)
+    refuse_layout(layout, count - 1 - later, run)
 }
 
 /// Reject the retained fiber grid for u⁵=x at x³=2. Neither the
@@ -6538,7 +6546,7 @@ fn inverse_row_recursive() {
     ))
     .unwrap();
     let x = support::decided(native.retained_root_value(&root)).unwrap();
-    let field = SelectedPolynomialField::from_recursive(native);
+    let field = SelectedPolynomialField::from_recursive(native).unwrap();
     let one = field.constant(Real::one()).unwrap();
     let divisor = field.import_recursive(&x).unwrap().subtract(&one).unwrap();
     for mode in [support::Mode::Strict, support::Mode::Approximate] {
@@ -8774,7 +8782,7 @@ fn refinement_selected_refusal() {
         );
     }
     support::assert_encloses(&scalar.interval(8).unwrap(), &Real::one());
-    let base = SelectedPolynomialField::from_recursive(field);
+    let base = SelectedPolynomialField::from_recursive(field).unwrap();
     for mode in [support::Mode::Strict, support::Mode::Approximate] {
         let policy = Context::new(mode, support::Authority::Defer, false);
         let row = ints(&[-2, 0, 1])
@@ -8808,6 +8816,9 @@ mod definitions;
 /// Exercise native witness admission through construction, joins and replay.
 #[path = "tensor_sign_storage/native_base.rs"]
 mod native_base;
+
+#[path = "tensor_sign_storage/selected_owners.rs"]
+mod selected_owners;
 
 #[path = "tensor_sign_storage/field_owners.rs"]
 mod field_owners;

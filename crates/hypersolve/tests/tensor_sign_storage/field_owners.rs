@@ -11,7 +11,7 @@ use hypersolve::work_budget::{CancellationToken, WorkBudget, WorkKind, with_canc
 
 /// Measure a single allocation without assuming a pointer width, reference
 /// count header or payload layout. The ordinal counter excludes extra work.
-fn measure<T>(build: impl FnOnce() -> T) -> (T, Layout) {
+pub(super) fn measure<T>(build: impl FnOnce() -> T) -> (T, Layout) {
     OBSERVED_NODE.set(Some(Layout::new::<()>()));
     REFUSAL.set(Some((0, usize::MAX)));
     let result = build();
@@ -22,7 +22,7 @@ fn measure<T>(build: impl FnOnce() -> T) -> (T, Layout) {
 
 /// Cancel during the only allocation. The new owner must be dropped before
 /// a result becomes visible, even when there is no subsequent arithmetic.
-fn cancel(layout: Layout, build: impl FnOnce() -> UncertaintyReason) {
+pub(super) fn cancel(layout: Layout, build: impl FnOnce() -> UncertaintyReason) {
     let token = CancellationToken::new();
     let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
         WATCH.set(Some(layout));

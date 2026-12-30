@@ -11,26 +11,6 @@ use hypersolve::selected_polynomial_field::{SelectedPolynomialField, SelectedPol
 use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
 use support::*;
 
-/// Builds a selected field over rational constants without adjoining any roots.
-fn base() -> SelectedPolynomialField {
-    SelectedPolynomialField::from_recursive(
-        support::decided(RecursiveQuadraticField::base(
-            Vec::new(),
-            constant_tensor(0, real(1)),
-            constant_tensor(0, real(1)),
-        ))
-        .unwrap(),
-    )
-}
-
-/// Requires a certified test result and reports the full classification on failure.
-fn decided<T: std::fmt::Debug>(value: Classification<T>) -> T {
-    match value {
-        Classification::Decided(value) => value,
-        other => panic!("expected exact completion, got {other:?}"),
-    }
-}
-
 /// Embeds ascending integer coefficients in the supplied field.
 fn coefficients(field: &SelectedPolynomialField, values: &[i32]) -> Vec<SelectedPolynomialValue> {
     values
@@ -90,7 +70,7 @@ fn selected_field_simple_root_discovery_control() {
         OrderedFieldRootIsolationStatus,
         isolate_ordered_field_polynomial_roots_complete as isolate_ordered_field_polynomial_roots,
     };
-    let q = base();
+    let q = selected_base();
     let parent = select(&q, coefficients(&q, &[-2, 0, 0, 1]), 1, 2);
     let a = parent.generator().unwrap();
     let polynomial = vec![
@@ -153,7 +133,7 @@ fn selected_field_repeated_root_discovery_frontier() {
         OrderedFieldRootIsolationStatus,
         isolate_ordered_field_polynomial_roots_complete as isolate_ordered_field_polynomial_roots,
     };
-    let q = base();
+    let q = selected_base();
     let parent = select(&q, coefficients(&q, &[-2, 0, 0, 1]), 1, 2);
     let a = parent.generator().unwrap();
     let mut polynomial = coefficients(&parent, &[0, 0, 0, 0, 0, 0, 1]);
@@ -266,7 +246,7 @@ fn selected_field_elliptic_contact_discovery_frontier() {
         vec![real(-1)],
     ]);
     let contact = compose_bivariate_homogeneous_polynomial(&source, &x, &y, &w, 3).unwrap();
-    let parent = SelectedPolynomialField::from_recursive(native);
+    let parent = SelectedPolynomialField::from_recursive(native).unwrap();
     let equation: Vec<_> = contact
         .iter()
         .map(|v| parent.import_recursive(v).unwrap())
@@ -405,7 +385,7 @@ fn product(
 #[test]
 fn complete_discovery_keeps_original_multiplicities_and_excludes_exact_roots() {
     use hypersolve::OrderedFieldRootIsolationStatus as Status;
-    let q = base();
+    let q = selected_base();
     // -3(t+2)(t-2)^2 t(t^2-2): endpoints, midpoint and two irrational roots.
     let mut polynomial = coefficients(&q, &[-3]);
     for factor in [&[2, 1][..], &[-2, 1], &[-2, 1], &[0, 1], &[-2, 0, 1]] {
@@ -466,7 +446,7 @@ fn complete_discovery_keeps_original_multiplicities_and_excludes_exact_roots() {
 #[test]
 fn complete_discovery_resolves_field_degree_drop_and_independent_roots() {
     use hypersolve::OrderedFieldRootIsolationStatus as Status;
-    let q = base();
+    let q = selected_base();
     let parent = select(&q, coefficients(&q, &[-2, 0, 0, 1]), 1, 2);
     let a = parent.generator().unwrap();
     let zero = power(&a, 3)
@@ -529,7 +509,7 @@ fn complete_discovery_resolves_field_degree_drop_and_independent_roots() {
 #[test]
 fn complete_discovery_separates_near_roots_and_refuses_without_partial_success() {
     use hypersolve::OrderedFieldRootIsolationStatus as Status;
-    let q = base();
+    let q = selected_base();
     let small = fraction(1, 1_u64 << 40);
     let small = &small * &small;
     let small = &small * &small;
@@ -601,7 +581,7 @@ fn complete_discovery_separates_near_roots_and_refuses_without_partial_success()
 #[test]
 fn complete_discovery_keeps_zero_rootless_and_invalid_outcomes_distinct() {
     use hypersolve::OrderedFieldRootIsolationStatus as Status;
-    let q = base();
+    let q = selected_base();
     let policy = TestContext::strict();
     for (p, status) in [
         (vec![], Status::IdenticallyZero),
@@ -686,7 +666,7 @@ fn discovered_root(value: &SelectedPolynomialValue, degree: usize) -> SelectedPo
 #[test]
 fn discovered_roots_replay_in_a_fresh_process_and_feed_further_discovery() {
     use hypersolve::selected_polynomial_field::SelectedPolynomialDefinition;
-    let q = base();
+    let q = selected_base();
     let a = discovered_root(&q.constant(real(2)).unwrap(), 3);
     let b = discovered_root(&a, 7);
     is_zero(
@@ -811,7 +791,7 @@ impl<C, F: hypersolve::OrderedFieldPolynomialContext<C>>
 /// Checks that a refused remainder sequence spends no refinement units and can be retried.
 #[test]
 fn complete_discovery_retains_context_fallback_without_inventing_exhaustion() {
-    let q = base();
+    let q = selected_base();
     let policy = TestContext::strict();
     let mut context = LimitedRemainder(
         hypersolve::selected_polynomial_field::SelectedPolynomialContext {
@@ -857,7 +837,7 @@ fn complete_discovery_retains_context_fallback_without_inventing_exhaustion() {
 /// Verifies the selected seventeenth root through its retained cubic parent and the degree-51 consequence.
 #[test]
 fn complete_discovery_admits_degree_seventeen_over_an_algebraic_field() {
-    let q = base();
+    let q = selected_base();
     let a = discovered_root(&q.constant(real(2)).unwrap(), 3);
     let value = discovered_root(&a, 17);
     is_zero(
@@ -877,7 +857,7 @@ fn complete_discovery_admits_degree_seventeen_over_an_algebraic_field() {
 #[test]
 fn complete_discovery_enforces_local_depth_without_partial_roots_or_poisoning_retry() {
     use hypersolve::{OrderedFieldRootIsolationConfig, OrderedFieldRootIsolationStatus as Status};
-    let field = base();
+    let field = selected_base();
     let policy = TestContext::strict();
     let run = |values: &[i32], lower, upper, depth, refinements| {
         let mut context = hypersolve::selected_polynomial_field::SelectedPolynomialContext {
@@ -960,7 +940,7 @@ fn selected_value_endpoints_count_distinct_roots_without_projection() {
         ordered_field_count_roots_between_values as count,
         ordered_field_polynomial_sign_at_value as sign_at,
     };
-    let q = base();
+    let q = selected_base();
     let field = select(&q, coefficients(&q, &[-2, 0, 0, 1]), 1, 2);
     let a = field.generator().unwrap();
     let one = field.constant(real(1)).unwrap();

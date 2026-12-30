@@ -4,16 +4,6 @@
 
 use super::*;
 
-/// Reserve a single shared node. Observe cancellation again after
-/// allocation so that an interrupted construction releases the node
-/// and its child handles before the caller can cache or return it.
-pub(super) fn share<T>(data: T) -> Result<Arc<T>, UncertaintyReason> {
-    check_arithmetic_work()?;
-    let owner = Arc::try_new(data).map_err(|_| UncertaintyReason::StorageUnavailable)?;
-    check_arithmetic_work()?;
-    Ok(owner)
-}
-
 impl RecursiveQuadraticField {
     /// Build the two-radical base of an upstream-isolated root tuple.
     /// Each squared speed needs one axis per source, in source order.
@@ -25,8 +15,8 @@ impl RecursiveQuadraticField {
     /// each remaining source. An absent witness leaves the original root and
     /// its isolator authoritative. A refused base owner, witness table or
     /// compact equation copy returns [`UncertaintyReason::StorageUnavailable`].
-    /// An unresolved
-    /// source equation gives [`UncertaintyReason::Predicate`]. A stopped work
+    /// An unresolved source equation gives [`UncertaintyReason::Predicate`].
+    /// A stopped work
     /// scope gives [`UncertaintyReason::BudgetExhausted`]. No partial field
     /// escapes. Scalar arithmetic can allocate separately.
     pub fn base(
@@ -74,7 +64,7 @@ impl RecursiveQuadraticField {
             return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
         }
         Classification::from(
-            share(RecursiveQuadraticBaseField {
+            share_coefficient(RecursiveQuadraticBaseField {
                 sources,
                 source_real_witnesses,
                 source_refinement: OnceLock::new(),
@@ -94,7 +84,7 @@ impl RecursiveQuadraticField {
         if !self.same_field(&radicand.field()) {
             return Err(UncertaintyReason::Unsupported);
         }
-        share(RecursiveQuadraticExtension {
+        share_coefficient(RecursiveQuadraticExtension {
             parent: self.clone(),
             radicand,
         })
@@ -117,7 +107,7 @@ impl RecursiveQuadraticField {
                 // dense tuple reduction can dominate an otherwise linear
                 // recursive predicate without changing its normal form.
                 Ok(RecursiveQuadraticValue {
-                    data: share(RecursiveQuadraticValueData::Base {
+                    data: share_coefficient(RecursiveQuadraticValueData::Base {
                         field: field.clone(),
                         expression: TwoSquareRootExpression::from_rational(polynomial)?,
                         real_witness: std::sync::OnceLock::new(),
@@ -180,7 +170,7 @@ impl RecursiveQuadraticValue {
         }
         let expression = expression.reduced_at_source_tuple(&field.sources)?;
         Ok(Self {
-            data: share(RecursiveQuadraticValueData::Base {
+            data: share_coefficient(RecursiveQuadraticValueData::Base {
                 field,
                 expression,
                 real_witness: std::sync::OnceLock::new(),
@@ -203,7 +193,7 @@ impl RecursiveQuadraticValue {
             return Err(UncertaintyReason::Unsupported);
         }
         Ok(Self {
-            data: share(RecursiveQuadraticValueData::Extension {
+            data: share_coefficient(RecursiveQuadraticValueData::Extension {
                 field,
                 retained,
                 radical,

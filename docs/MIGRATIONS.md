@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Import a native field into a selected polynomial field (2026-12-30)
+
+`SelectedPolynomialField::from_recursive` now returns
+`Result<SelectedPolynomialField, SelectedPolynomialArithmeticError>`.
+Use `let field = SelectedPolynomialField::from_recursive(native)?;`
+in arithmetic, selection and replay. The original native authority
+and its selected roots remain shared. No new root selection is needed.
+
+If the shared owner cannot be allocated, arithmetic reports
+`Uncertain(StorageUnavailable)`. A stopped work scope gives
+`Uncertain(BudgetExhausted)`, including when a lift can reuse a value
+directly. Field predicates and definition replay carry the same reasons
+through their classification channel. Retry in a fresh scope after
+a work stop. The definition format and record limits are unchanged.
+
 ## Propagate recursive quadratic construction failures (2026-12-30)
 
 In Hypersolve use `let child = parent.extension(radicand)?;` and
