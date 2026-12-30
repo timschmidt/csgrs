@@ -64,7 +64,7 @@ pub(super) fn recursive_quadratic_pair_base(
 /// the branch sign. Report each refused row and let the base enforce
 /// the source rank and reduce both coefficients at the selected roots.
 pub(super) fn recursive_quadratic_pair_value(
-    base: &Arc<RecursiveQuadraticBaseField>,
+    base: &triomphe::Arc<RecursiveQuadraticBaseField>,
     rational: DenseTensorPolynomial,
     radical: DenseTensorPolynomial,
     branch: i8,
@@ -362,7 +362,7 @@ pub(super) fn recursive_quadratic_polynomial_scale_real(
 /// generator image gives decided absence. Resource refusals stop the lift.
 pub(super) fn recursive_quadratic_target_embedding(
     field: &RecursiveQuadraticField,
-    base: &Arc<RecursiveQuadraticBaseField>,
+    base: &triomphe::Arc<RecursiveQuadraticBaseField>,
     target: &AlgebraicRootRepresentation,
 ) -> Classification<Option<BezierRecursiveQuadraticTargetEmbedding2>> {
     let (sources, source_axes, target_axes) = decided!(recursive_quadratic_source_union(
@@ -403,7 +403,7 @@ pub(super) fn recursive_quadratic_target_embedding(
 /// field image can decline. A failed reduction stops candidate selection.
 pub(super) fn recursive_target_polynomial(
     field: &RecursiveQuadraticField,
-    base: &Arc<RecursiveQuadraticBaseField>,
+    base: &triomphe::Arc<RecursiveQuadraticBaseField>,
     target: &AlgebraicRootRepresentation,
     coefficients: &[RecursiveQuadraticValue],
 ) -> Classification<Option<RecursiveQuadraticValue>> {
@@ -442,7 +442,7 @@ pub(super) fn recursive_quadratic_polynomial_is_identically_zero(
 /// A refused generator row stops evaluation before another root can be adjoined.
 pub(super) fn recursive_quadratic_parallel_candidate_evaluation(
     field: &RecursiveQuadraticField,
-    base: &Arc<RecursiveQuadraticBaseField>,
+    base: &triomphe::Arc<RecursiveQuadraticBaseField>,
     weight: &[RecursiveQuadraticValue],
     speed_squared: &[RecursiveQuadraticValue],
     unit_target_speed: bool,
@@ -526,7 +526,10 @@ pub(super) fn recursive_quadratic_parallel_candidate_evaluation(
             },
         )));
     }
-    let speed_field = parent.extension(speed_squared).ok_or_else(|| {
+    let speed_field = crate::policy::require_projection(optional_recursive_image(
+        parent.extension(speed_squared),
+    ))?
+    .ok_or_else(|| {
         CurveError::Topology("a recursive parallel speed could not extend its target field".into())
     })?;
     let speed = decided!(speed_field.extension_generator(), Ok).ok_or_else(|| {
@@ -1332,7 +1335,7 @@ pub(super) fn recursive_projective_evidence_points(
         let active_base = field.retained_base();
         let point_field = point.denominator.field();
         let point_base = point_field.retained_base();
-        if !Arc::ptr_eq(active_base, point_base)
+        if !triomphe::Arc::ptr_eq(active_base, point_base)
             && recursive_quadratic_bases_equivalent(active_base, point_base)
         {
             let Some(rebased) = decided!(
@@ -1397,7 +1400,7 @@ pub(super) fn recursive_projective_evidence_points(
                     shared_sources,
                     active_depth,
                     incoming_depth,
-                    Arc::ptr_eq(active_base, incoming_base),
+                    triomphe::Arc::ptr_eq(active_base, incoming_base),
                     recursive_quadratic_bases_equivalent(active_base, incoming_base),
                 );
             }
@@ -1934,7 +1937,9 @@ pub(super) fn recursive_quadratic_polynomial_projective_roots(
                 return Ok(Some(Vec::new()));
             }
             let root_field = if discriminant_sign == RealSign::Positive {
-                field.extension(discriminant)
+                crate::policy::require_projection(optional_recursive_image(
+                    field.extension(discriminant),
+                ))?
             } else {
                 Some(field.clone())
             }
@@ -1957,14 +1962,16 @@ pub(super) fn recursive_quadratic_polynomial_projective_roots(
                     .map_err(crate::storage::proof_error)?;
             }
             let radical = if discriminant_sign == RealSign::Positive {
-                root_field.element(
-                    field
-                        .constant(Real::zero())
-                        .map_err(crate::storage::proof_error)?,
-                    field
-                        .constant(Real::one())
-                        .map_err(crate::storage::proof_error)?,
-                )
+                crate::policy::require_projection(optional_recursive_image(
+                    root_field.element(
+                        field
+                            .constant(Real::zero())
+                            .map_err(crate::storage::proof_error)?,
+                        field
+                            .constant(Real::one())
+                            .map_err(crate::storage::proof_error)?,
+                    ),
+                ))?
             } else {
                 Some(
                     root_field

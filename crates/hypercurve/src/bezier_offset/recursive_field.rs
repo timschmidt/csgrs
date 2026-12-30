@@ -113,9 +113,10 @@ impl BezierRecursiveCircleTargetSystem2 {
         coefficients: &[RecursiveQuadraticValue],
     ) -> Result<DenseTensorPolynomial, UncertaintyReason> {
         let (base, projection) = recursive_quadratic_polynomial_projection(coefficients)?;
-        (Arc::ptr_eq(&base, &self.base) || recursive_quadratic_bases_equivalent(&base, &self.base))
-            .then_some(projection)
-            .ok_or(UncertaintyReason::Unsupported)
+        (triomphe::Arc::ptr_eq(&base, &self.base)
+            || recursive_quadratic_bases_equivalent(&base, &self.base))
+        .then_some(projection)
+        .ok_or(UncertaintyReason::Unsupported)
     }
 
     /// Form the speed-eliminated polynomial and project its coefficient tower. An incompatible
@@ -1564,7 +1565,7 @@ impl BezierRecursivePolynomialParameterAuthority2 {
         // rational gauge. The scale is positive, preserving endpoint signs
         // as well as roots; arbitrary exact coefficients remain unchanged
         // when rational-content normalization is unavailable.
-        decided!(hypersolve::classification::coefficient_storage(
+        decided!(Classification::from(
             RecursiveQuadraticValue::normalize_positive_scale(&mut coefficients)
         ));
         Classification::Decided(Self {
@@ -1826,9 +1827,9 @@ impl BezierRecursivePolynomialParameterAuthority2 {
         let normalized = if coefficients.len() >= self.coefficients.len() {
             let mut normalized = decided!(crate::storage::copy(coefficients), Ok);
             decided!(
-                hypersolve::classification::coefficient_storage(
-                    RecursiveQuadraticValue::normalize_positive_scale(&mut normalized)
-                ),
+                Classification::from(RecursiveQuadraticValue::normalize_positive_scale(
+                    &mut normalized
+                )),
                 Ok
             );
             Some(normalized)
@@ -6126,7 +6127,7 @@ impl BezierRecursiveQuadraticProjectivePoint2 {
     /// rebuilt field. Propagate the first failed component transport.
     pub(super) fn rebased_to_equivalent_base(
         &self,
-        target_base: Arc<RecursiveQuadraticBaseField>,
+        target_base: triomphe::Arc<RecursiveQuadraticBaseField>,
     ) -> Result<Self, UncertaintyReason> {
         let source_field = self.denominator.field();
         let (target_field, embeddings) =

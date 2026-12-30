@@ -8,7 +8,7 @@
 use std::cell::Cell;
 use std::cmp::Ordering;
 use std::rc::Rc;
-use std::sync::Arc;
+use triomphe::Arc;
 
 use hyperlimit::{Certainty, PredicateOutcome, PredicatePolicy, Sign};
 use hyperreal::{Problem, Rational, Real, RealSign};

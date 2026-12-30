@@ -14,6 +14,24 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Recursive quadratic owners (30 December 2026)
+
+Keep [checked shared construction](rustdoc-audit.part-6.md#recursive-quadratic-owners-30-december-2026).
+Refusing a native base, extension or coefficient now returns a typed
+failure. A work poll on each side of allocation also covers cancellation
+during construction. Revisit the polling cost if completed workloads
+show a regression in repeated coefficient operations.
+
+On x86-64 Linux, six development runs per operation covered both
+policies over an empty source tuple with unit speeds. The base,
+extension by √2 and coefficient 0 + 1√2 each required one allocation.
+Requested bytes fell from 200 to 192, 40 to 32 and 272 to 264
+respectively. Squaring that coefficient used six allocations in both
+builds, requesting 736 and 720 bytes in total. Each run checked the
+positive sign and the zero residual against the lifted two. These
+counts exclude fixture construction and assertions. They measure
+neither peak memory nor throughput.
+
 ### Quadratic field paths (30 December 2026)
 
 Keep the [separate field queries](rustdoc-audit.part-6.md#quadratic-field-paths-30-december-2026).

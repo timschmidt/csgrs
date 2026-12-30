@@ -6,7 +6,7 @@ use hypersolve::recursive_quadratic_field::{
     RecursiveQuadraticExtension, RecursiveQuadraticField, recursive_embed_foreign_field,
 };
 use hypersolve::work_budget::{CancellationToken, WorkBudget, WorkKind, with_cancellable_budget};
-use std::sync::Arc;
+use triomphe::Arc;
 
 /// A path retains one shared handle per generator, with no copy of its radicand.
 type Handle = Arc<RecursiveQuadraticExtension>;

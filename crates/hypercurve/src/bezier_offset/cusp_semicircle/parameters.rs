@@ -734,7 +734,10 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             };
             let candidate = match discriminant.sign(&CurveContext::STRICT)? {
                 Classification::Decided(RealSign::Positive) if contact.branch != 0 => {
-                    base_field.extension(discriminant).ok_or_else(|| {
+                    crate::policy::require_projection(optional_recursive_image(
+                        base_field.extension(discriminant),
+                    ))?
+                    .ok_or_else(|| {
                         CurveError::Topology(
                             "a retained-offset contact could not extend its speed field".into(),
                         )
@@ -780,12 +783,10 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             if contact.branch == 0 {
                 return Ok(retained);
             }
-            field
-                .element(
-                    retained,
-                    speed_value(&expression.candidate)?.scale(&Real::from(contact.branch))?,
-                )
-                .ok_or(UncertaintyReason::Unsupported)
+            field.element(
+                retained,
+                speed_value(&expression.candidate)?.scale(&Real::from(contact.branch))?,
+            )
         };
         // Both values are in this tower's own base. Lifting them
         // can only fail while constructing the zero coefficients.
@@ -876,7 +877,10 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             };
             let candidate = match discriminant.sign(&CurveContext::STRICT)? {
                 Classification::Decided(RealSign::Positive) if contact.branch != 0 => {
-                    base_field.extension(discriminant).ok_or_else(|| {
+                    crate::policy::require_projection(optional_recursive_image(
+                        base_field.extension(discriminant),
+                    ))?
+                    .ok_or_else(|| {
                         CurveError::Topology(
                             "a selected-radial chord contact could not extend its pair field"
                                 .into(),
@@ -923,12 +927,10 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             if contact.branch == 0 {
                 return Ok(retained);
             }
-            field
-                .element(
-                    retained,
-                    pair_value(&expression.candidate)?.scale(&Real::from(contact.branch))?,
-                )
-                .ok_or(UncertaintyReason::Unsupported)
+            field.element(
+                retained,
+                pair_value(&expression.candidate)?.scale(&Real::from(contact.branch))?,
+            )
         };
         // Both values are in this tower's own base. Lifting them
         // can only fail while constructing the zero coefficients.
@@ -7643,15 +7645,20 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
             };
             (parent.clone(), zero)
         } else {
-            let Some(field) = parent.extension(discriminant) else {
+            let Some(field) =
+                decided!(optional_recursive_image(parent.extension(discriminant)), Ok)
+            else {
                 return Ok(Classification::Decided(None));
             };
-            let Some(root) = field.element(
-                decided!(Classification::from(parent.constant(Real::zero())), Ok),
-                decided!(
-                    Classification::from(parent.constant(Real::from(contact.branch))),
-                    Ok
-                ),
+            let Some(root) = decided!(
+                optional_recursive_image(field.element(
+                    decided!(Classification::from(parent.constant(Real::zero())), Ok),
+                    decided!(
+                        Classification::from(parent.constant(Real::from(contact.branch))),
+                        Ok
+                    ),
+                )),
+                Ok
             ) else {
                 return Ok(Classification::Decided(None));
             };

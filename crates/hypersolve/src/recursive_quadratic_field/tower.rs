@@ -104,9 +104,7 @@ impl RecursiveQuadraticField {
             let radicand = source
                 .radicand
                 .rebased_to_equivalent_base(target_base.clone(), &embeddings)?;
-            let target_field = target
-                .extension(radicand)
-                .ok_or(UncertaintyReason::Unsupported)?;
+            let target_field = target.extension(radicand)?;
             let Self::Extension(target_extension) = &target_field else {
                 unreachable!("replaying a quadratic generator creates an extension")
             };
@@ -232,8 +230,7 @@ impl RecursiveQuadraticField {
             .clone();
         let retained = target.parent.embed_value(retained, embeddings)?;
         let radical = target.parent.embed_value(radical, embeddings)?;
-        let mapped = RecursiveQuadraticValue::from_extension(target.clone(), retained, radical)
-            .ok_or(UncertaintyReason::Unsupported)?;
+        let mapped = RecursiveQuadraticValue::from_extension(target.clone(), retained, radical)?;
         self.lift(&mapped)
     }
 
@@ -245,7 +242,8 @@ impl RecursiveQuadraticField {
     /// A different base handle or unavailable exact transport gives
     /// decided absence. Failed path reservations, work stops and unresolved
     /// generator comparisons propagate without publishing a partial join.
-    /// Shared field nodes and scalar arithmetic have separate storage costs.
+    /// A refused field or value owner also stops the join. Scalar arithmetic
+    /// can allocate separately.
     #[track_caller]
     #[allow(clippy::type_complexity)]
     pub fn joined_with<C: SelectedAlgebraContext>(
@@ -339,7 +337,9 @@ impl RecursiveQuadraticField {
             ) else {
                 return Ok(Classification::Decided(None));
             };
-            let Some(target_field) = joined.extension(radicand) else {
+            let Some(target_field) =
+                decided!(optional_recursive_image(joined.extension(radicand)), Ok)
+            else {
                 return Ok(Classification::Decided(None));
             };
             let Self::Extension(target) = &target_field else {

@@ -5,6 +5,26 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Propagate recursive quadratic construction failures (2026-12-30)
+
+In Hypersolve use `let child = parent.extension(radicand)?;` and
+`let value = child.element(retained, radical)?;` in functions
+returning `Result<_, UncertaintyReason>`. Both methods and
+`RecursiveQuadraticValue::from_extension` now return that result
+type. The caller still proves strict positivity of the radicand.
+A wrong parent or an element requested on a base gives `Unsupported`.
+Only that reason allows a search for a different field through
+`optional_recursive_image`. Propagate `StorageUnavailable` and
+`BudgetExhausted` to the caller.
+
+`RecursiveQuadraticValue::normalize_positive_scale` now reports
+`UncertaintyReason` directly. Failed replacement leaves the tuple
+and its sharing intact. The base constructor retains its classification
+and optional admission result. Failure to allocate its owner gives
+uncertainty. For explicit native base and extension handles use
+`triomphe::Arc`, including identity comparisons. The native replay
+format is unchanged.
+
 ## Inspect or replay a recursive quadratic field (2026-12-30)
 
 Hypersolve removed `RecursiveQuadraticField::base_and_extension_path`.

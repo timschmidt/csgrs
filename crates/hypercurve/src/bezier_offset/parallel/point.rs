@@ -994,7 +994,7 @@ impl BezierAnalyticParallelPoint2 {
                     tangent_depth,
                     line_base.sources().len(),
                     line_depth,
-                    Arc::ptr_eq(tangent_base, line_base),
+                    triomphe::Arc::ptr_eq(tangent_base, line_base),
                     line.lifted_to(&tangent.denominator.field()).is_ok(),
                     tangent.lifted_to(&line.denominator.field()).is_ok(),
                 );
@@ -1078,7 +1078,7 @@ impl BezierAnalyticParallelPoint2 {
                 authority_depth,
                 line_base.sources().len(),
                 line_depth,
-                Arc::ptr_eq(authority_base, line_base),
+                triomphe::Arc::ptr_eq(authority_base, line_base),
                 coefficients
                     .iter()
                     .all(|coefficient| authority.field.lift(coefficient).is_ok()),
@@ -1646,7 +1646,9 @@ impl BezierAnalyticParallelPoint2 {
                         return Ok(Classification::Uncertain(reason));
                     }
                 }
-                let Some(extension) = field.extension(speed_squared) else {
+                let Some(extension) =
+                    decided!(optional_recursive_image(field.extension(speed_squared)), Ok)
+                else {
                     return Ok(Classification::Decided(None));
                 };
                 let Some(speed) = decided!(extension.extension_generator(), Ok) else {
@@ -1930,12 +1932,17 @@ impl BezierAnalyticParallelPoint2 {
                 return Ok(Classification::Decided(None));
             };
             let field = speed_squared.field();
-            let Some(extension) = field.extension(speed_squared) else {
+            let Some(extension) =
+                decided!(optional_recursive_image(field.extension(speed_squared)), Ok)
+            else {
                 return Ok(Classification::Decided(None));
             };
-            let Some(speed) = extension.element(
-                decided!(Classification::from(field.constant(Real::zero())), Ok),
-                decided!(Classification::from(field.constant(Real::one())), Ok),
+            let Some(speed) = decided!(
+                optional_recursive_image(extension.element(
+                    decided!(Classification::from(field.constant(Real::zero())), Ok),
+                    decided!(Classification::from(field.constant(Real::one())), Ok),
+                )),
+                Ok
             ) else {
                 return Ok(Classification::Decided(None));
             };

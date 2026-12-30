@@ -10664,3 +10664,94 @@ Local evidence branch `rustdoc-field-paths-20261230` at
 `f80b12e03c2903e68deef81e92dda830072980d5` retains
 `docs/evidence/2026-12-30-field-paths` (97 files, 495,601 bytes,
 digest `f3435ea022ad3dca4cbd96a8c87962ce5062ce94307888f4e79cec7f4281d6fa`).
+
+## Recursive quadratic owners (30 December 2026)
+
+Hypersolve owns the selected base, positive radical extensions
+and coefficient coordinates (P1, P4, P6, P8–P10, P30, P35–P37).
+At `3b52ed445c57c766edc23198e105303e67f47a8c`, build an empty
+source tuple with two unit speeds, extend by √2 and form 0 + 1√2.
+With all inputs built, refusing the single allocation at each stage
+aborted three separate processes on x86-64 Linux. The requests were
+200, 40 and 272 bytes. The initial probe accidentally required a
+source axis. The corrected probe uses rank-zero singleton tensors.
+
+### Construction and failure
+
+The [migration](../MIGRATIONS.md#propagate-recursive-quadratic-construction-failures-2026-12-30)
+changes native shared handles and returns typed errors from extension
+and element construction and scale normalization. Each owner is built
+with a checked allocation between work polls. A stop after allocation
+drops the unpublished handle. A base still verifies local evidence
+against the input order. The caller proves positivity before extending.
+Both coordinates of a + b√r must belong to the same immediate parent.
+Only an unsupported image can decline in an optional field search.
+Hypercurve preserves topology errors for required but incompatible
+extensions and propagates resource failures through its existing proof
+channels.
+
+Normalization traverses retained then radical coefficients once per
+shared value, rebuilds in the same order and replaces the tuple only
+after success. Denying either rebuilt value leaves every original
+handle in place. Other tests cancel inside each owner allocation,
+deny generator and lift coefficients, and stop join and rebase before
+publication. Retrying under both policies proves a positive generator
+with square two without calling the deferring authority.
+[Allocation measurements](feature-tradeoffs.md#recursive-quadratic-owners-30-december-2026)
+exclude scalar setup and checks. Selected polynomial wrappers still
+allocate separately with `Arc::new`. Scalar internals, recursive stack
+space and total work remain outside these allocation guarantees.
+
+### Review boundaries
+
+Reviewed the extracted constructors and scale normalization, refusal
+fixtures and selected definition export. Export tags distinguish
+field, scalar and native allocation identities within one traversal.
+Parent-first dependencies use earlier record indices. Replay checks
+parent identity and the positive sheet before building an extension.
+Reconciled the five previously reviewed files below with changes to
+tower operations, replay, fixtures, handle identity and the exact
+normalization error. Other edits received local review only.
+
+- Whole-file SHA-256 `crates/hypersolve/src/recursive_quadratic_field/owners.rs` `e28f500ae0fb26a977ed295513339285b69ce781dffac41fd6ff886845cfbfff`
+- Whole-file SHA-256 `crates/hypersolve/src/recursive_quadratic_field/normalize.rs` `c078a7b372c738548f006fe468e4c9da85468616e708d09185d8eddf43261568`
+- Whole-file SHA-256 `crates/hypersolve/src/recursive_quadratic_field/tower.rs` `1848e92c3917bb43c183f990737f1dfd1857be54151337a162f9103b5fe04419`
+- Whole-file SHA-256 `crates/hypersolve/src/selected_polynomial_field/definition/encode.rs` `378ada51a9b0eeaba9a4cfc08efd67073f0951f5b97b4dd7ff8148c41df0ab20`
+- Whole-file SHA-256 `crates/hypersolve/src/selected_polynomial_field/definition/replay.rs` `0ed04bcc86c6b7e5a0f0553d53c8d11b2a838db537999233ba1539abe45c50d6`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/field_owners.rs` `fb06b583b64721d44064920bcebf66e4245912ee6b0407a72a8abb849776d209`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/tower_paths.rs` `8f3a17875ca1f1c90d5e9f6a262dc61d5ee82d030d3cc130ef4cdfd4961e6b10`
+- Whole-file SHA-256 `crates/hypersolve/tests/support/recursive_quadratic.rs` `8351f325ee0e59cb872da5b6fc5dc4718fc69094cafe837de96d4207103bfa0f`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/selected_rows.rs` `1340ddd18068c1e00bf6e4435c6b91c28d70bba6a75eaaec1166cd6adfe89bfc`
+
+### Checks and limits
+
+Default and all-feature public and private Rustdoc passed with
+warnings denied. Checked 6,447 and 7,115 Hypersolve declarations,
+12,587 and 13,222 Hypercurve declarations, fields, derived members,
+exports and links. Verified the seven construction and normalization
+methods in each view. Nightly matched 496 solver and 3,909 curve
+test registrations. Removing the independent-source registration or
+its module documentation in memory failed the guards. Across the
+repository 103,510 of 105,383 parsed declarations had literal docs,
+1,870 used inner module docs and three included READMEs. All 1,284
+block-local declarations and 115 integration digests matched.
+
+Linux passed 542 default and 566 all-feature Hypersolve integration
+tests, 78 traced Hypercurve units and 39 solver and 22 curve doctests.
+Nightly repeated 496 solver and 78 curve tests. Node WASI preview 1
+passed 72 solver and 78 curve tests with its experimental runtime
+warning. Release passed 13 analytic region, 34 stationary fillet,
+11 circle and 13 parallel SVG replay tests including fresh-process
+reuse. Counts overlap. Formatting and all-feature all-target Clippy
+passed for both crates. Both patches replayed on the parent and 26
+tested file digests matched. Full workflows were waived.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 20 serial issue IDs, 40 failing checks, four
+controls and the R7 split of three failures and five passes. No new
+CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-field-owners-20261230` at
+`e03944b60466857b13d2873f058b06ca5419221f` retains
+`docs/evidence/2026-12-30-field-owners` (99 files, 551,415 bytes,
+digest `6795e7b713097b26814b4b19e959547cf6269f3b93be6bb2b4de5fa2ea7337df`).

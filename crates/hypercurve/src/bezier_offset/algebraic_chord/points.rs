@@ -3006,9 +3006,7 @@ impl BezierAlgebraicChordParallelPoint2 {
             );
             (parent.clone(), speed)
         } else {
-            let Some(field) = parent.extension(speed_squared) else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
+            let field = decided!(Classification::from(parent.extension(speed_squared)), Ok);
             let Some(speed) = decided!(field.extension_generator(), Ok) else {
                 return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
             };
@@ -3460,12 +3458,16 @@ impl BezierAlgebraicChordParallelPoint2 {
             }
         }
         let base = u_x.field();
-        let Some(u_field) = base.extension(u_squared) else {
+        let Some(u_field) = decided!(optional_recursive_image(base.extension(u_squared)), Ok)
+        else {
             return Ok(Classification::Decided(None));
         };
-        let Some(u_speed) = u_field.element(
-            decided!(Classification::from(base.constant(Real::zero())), Ok),
-            decided!(Classification::from(base.constant(Real::one())), Ok),
+        let Some(u_speed) = decided!(
+            optional_recursive_image(u_field.element(
+                decided!(Classification::from(base.constant(Real::zero())), Ok),
+                decided!(Classification::from(base.constant(Real::one())), Ok),
+            )),
+            Ok
         ) else {
             return Ok(Classification::Decided(None));
         };
@@ -3473,12 +3475,16 @@ impl BezierAlgebraicChordParallelPoint2 {
         else {
             return Ok(Classification::Decided(None));
         };
-        let Some(field) = u_field.extension(v_squared) else {
+        let Some(field) = decided!(optional_recursive_image(u_field.extension(v_squared)), Ok)
+        else {
             return Ok(Classification::Decided(None));
         };
-        let Some(v_speed) = field.element(
-            decided!(Classification::from(u_field.constant(Real::zero())), Ok),
-            decided!(Classification::from(u_field.constant(Real::one())), Ok),
+        let Some(v_speed) = decided!(
+            optional_recursive_image(field.element(
+                decided!(Classification::from(u_field.constant(Real::zero())), Ok),
+                decided!(Classification::from(u_field.constant(Real::one())), Ok),
+            )),
+            Ok
         ) else {
             return Ok(Classification::Decided(None));
         };
@@ -3976,7 +3982,7 @@ impl BezierAlgebraicChordParallelPoint2 {
                 line_depth,
                 point_base.sources().len(),
                 point_depth,
-                Arc::ptr_eq(line_base, point_base),
+                triomphe::Arc::ptr_eq(line_base, point_base),
                 origin.denominator.field().lift(&line_a).is_ok(),
                 origin.lifted_to(&line_a.field()).is_ok(),
             );

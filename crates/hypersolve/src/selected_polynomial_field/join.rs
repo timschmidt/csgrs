@@ -529,7 +529,7 @@ fn join_native<C: SelectedAlgebraContext>(
 ) -> Result<(RecursiveQuadraticField, Vec<NativeEmbedding>), SelectedPolynomialError<C::Error>> {
     let first_base = first.retained_base();
     let second_base = second.retained_base();
-    if Arc::ptr_eq(first_base, second_base) {
+    if triomphe::Arc::ptr_eq(first_base, second_base) {
         let (joined, extensions) = require_native(
             first
                 .joined_with(second, policy)

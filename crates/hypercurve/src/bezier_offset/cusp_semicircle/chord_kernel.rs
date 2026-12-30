@@ -1391,14 +1391,14 @@ impl BezierAlgebraicCuspSemicircle2 {
         let line_identity = self.recursive_line_parameter_identity(line);
         let extension = if discriminant_sign == RealSign::Positive {
             Some(
-                parent_field
-                    .extension(discriminant.clone())
-                    .ok_or_else(|| {
-                        CurveError::Topology(
-                            "a recursive line discriminant could not extend its parent field"
-                                .into(),
-                        )
-                    })?,
+                crate::policy::require_projection(optional_recursive_image(
+                    parent_field.extension(discriminant.clone()),
+                ))?
+                .ok_or_else(|| {
+                    CurveError::Topology(
+                        "a recursive line discriminant could not extend its parent field".into(),
+                    )
+                })?,
             )
         } else {
             None
@@ -1478,9 +1478,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                     if let Some(extension) = extension.as_ref() {
                         let radical = parent_field.constant(Real::from(quadratic_branch))?;
                         Ok((
-                            extension
-                                .element(retained, radical)
-                                .ok_or(UncertaintyReason::Unsupported)?,
+                            extension.element(retained, radical)?,
                             extension.lift(&denominator)?,
                         ))
                     } else {
@@ -2224,13 +2222,14 @@ impl BezierAlgebraicCuspSemicircle2 {
             };
             let extension = if discriminant_sign == RealSign::Positive {
                 Some(
-                    parent_field
-                        .extension(discriminant.clone())
-                        .ok_or_else(|| {
-                            CurveError::Topology(
-                                "a circle discriminant could not extend its field".into(),
-                            )
-                        })?,
+                    crate::policy::require_projection(optional_recursive_image(
+                        parent_field.extension(discriminant.clone()),
+                    ))?
+                    .ok_or_else(|| {
+                        CurveError::Topology(
+                            "a circle discriminant could not extend its field".into(),
+                        )
+                    })?,
                 )
             } else {
                 None
@@ -2243,9 +2242,10 @@ impl BezierAlgebraicCuspSemicircle2 {
                         let denominator = a.scale(&Real::from(2_i8))?;
                         if let Some(extension) = extension.as_ref() {
                             Ok((
-                                extension
-                                    .element(retained, parent_field.constant(Real::from(branch))?)
-                                    .ok_or(UncertaintyReason::Unsupported)?,
+                                extension.element(
+                                    retained,
+                                    parent_field.constant(Real::from(branch))?,
+                                )?,
                                 extension.lift(&denominator)?,
                             ))
                         } else {
@@ -2681,7 +2681,10 @@ impl BezierAlgebraicCuspSemicircle2 {
             }
         }
         let speed_parent = authority.field.clone();
-        let speed_field = speed_parent.extension(speed_squared).ok_or_else(|| {
+        let speed_field = crate::policy::require_projection(optional_recursive_image(
+            speed_parent.extension(speed_squared),
+        ))?
+        .ok_or_else(|| {
             CurveError::Topology(
                 "a retained recursive offset speed could not extend its source field".into(),
             )
@@ -2698,12 +2701,10 @@ impl BezierAlgebraicCuspSemicircle2 {
                 let end = end.lifted_to(&speed_field)?;
                 let delta_x = speed_field.lift(&delta_x)?;
                 let delta_y = speed_field.lift(&delta_y)?;
-                let speed = speed_field
-                    .element(
-                        speed_parent.constant(Real::zero())?,
-                        speed_parent.constant(Real::one())?,
-                    )
-                    .ok_or(UncertaintyReason::Unsupported)?;
+                let speed = speed_field.element(
+                    speed_parent.constant(Real::zero())?,
+                    speed_parent.constant(Real::one())?,
+                )?;
                 Ok((start, end, delta_x, delta_y, speed))
             })()),
             Ok
@@ -6742,11 +6743,16 @@ impl BezierAlgebraicCuspSemicircle2 {
             )));
         }
         let extension = if discriminant_sign == RealSign::Positive {
-            Some(field.extension(discriminant).ok_or_else(|| {
-                CurveError::Topology(
-                    "a dense line discriminant could not extend its retained field".into(),
-                )
-            })?)
+            Some(
+                crate::policy::require_projection(optional_recursive_image(
+                    field.extension(discriminant),
+                ))?
+                .ok_or_else(|| {
+                    CurveError::Topology(
+                        "a dense line discriminant could not extend its retained field".into(),
+                    )
+                })?,
+            )
         } else {
             None
         };
@@ -6839,8 +6845,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                     if let Some(extension) = extension.as_ref() {
                         Ok((
                             extension
-                                .element(retained, field.constant(Real::from(quadratic_branch))?)
-                                .ok_or(UncertaintyReason::Unsupported)?,
+                                .element(retained, field.constant(Real::from(quadratic_branch))?)?,
                             extension.lift(&denominator)?,
                         ))
                     } else {

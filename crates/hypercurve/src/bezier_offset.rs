@@ -3337,7 +3337,7 @@ struct BezierRecursiveCircleTargetSystem2 {
     /// Coefficient field shared by the circle center and radial witness.
     field: RecursiveQuadraticField,
     /// Dense base whose selected source axes interpret the last-axis projection.
-    base: Arc<RecursiveQuadraticBaseField>,
+    base: triomphe::Arc<RecursiveQuadraticBaseField>,
     /// Specialized projection and replay data when the radial comes from a supported pair.
     direct_pair_fast_path: Option<Arc<BezierDirectPairRadialParallelFastPath2>>,
     /// Rational-curve incidence is the zero-distance specialization with an
@@ -3427,7 +3427,7 @@ struct BezierRecursiveProjectiveChordParallelSystem2 {
     /// Shared endpoint field for the chord direction and target coefficients.
     field: RecursiveQuadraticField,
     /// Selected base axes for projection and interval refinement.
-    base: Arc<RecursiveQuadraticBaseField>,
+    base: triomphe::Arc<RecursiveQuadraticBaseField>,
     /// Global elimination is a demand-driven fallback. Local roots retain
     /// their selected coefficient field and leave this cache empty.
     projection: OnceLock<DenseTensorPolynomial>,
@@ -3484,7 +3484,7 @@ struct BezierRecursiveFixedDistanceSystem2 {
     /// Coefficient tower retaining the selected center parameter and its dependencies.
     field: RecursiveQuadraticField,
     /// Selected dense axes shared with the projected distance equation.
-    base: Arc<RecursiveQuadraticBaseField>,
+    base: triomphe::Arc<RecursiveQuadraticBaseField>,
     /// Eliminated distance relation used to enumerate candidate parameters.
     projection: DenseTensorPolynomial,
     /// Original distance equation with its selected speed branch for rejecting conjugate roots.
@@ -9279,7 +9279,7 @@ fn dense_expression_last_axis_degree(
 fn recursive_quadratic_base_expression_coefficient(
     expression: &TwoSquareRootExpression<DenseTensorPolynomial>,
     power: usize,
-    base: &Arc<RecursiveQuadraticBaseField>,
+    base: &triomphe::Arc<RecursiveQuadraticBaseField>,
 ) -> Result<RecursiveQuadraticValue, UncertaintyReason> {
     let unsupported = UncertaintyReason::Unsupported;
     let coefficient = |polynomial: &DenseTensorPolynomial| {
@@ -9317,7 +9317,7 @@ fn recursive_quadratic_base_expression_coefficient(
 /// Preserve the first coefficient, lift or Horner arithmetic failure.
 fn recursive_quadratic_expression_projective_numerator(
     expression: &TwoSquareRootExpression<DenseTensorPolynomial>,
-    base: &Arc<RecursiveQuadraticBaseField>,
+    base: &triomphe::Arc<RecursiveQuadraticBaseField>,
     field: &RecursiveQuadraticField,
     numerator: &RecursiveQuadraticValue,
     denominator: &RecursiveQuadraticValue,
@@ -12476,9 +12476,7 @@ fn construct_chord_unit_direction(
             {
                 (parent, speed)
             } else {
-                let Some(field) = parent.extension(speed_squared) else {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                };
+                let field = decided!(Classification::from(parent.extension(speed_squared)), Ok);
                 let Some(speed) = decided!(field.extension_generator(), Ok) else {
                     return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
                 };
@@ -12890,25 +12888,24 @@ impl BezierRepresentedChordNormalLineAngularSystem2 {
         let field = if branch == 0 {
             self.field.clone()
         } else {
-            self.field
-                .extension(self.discriminant.clone())
-                .ok_or_else(|| {
-                    CurveError::Topology(
-                        "a represented chord-normal contact could not extend its base field".into(),
-                    )
-                })?
+            crate::policy::require_projection(optional_recursive_image(
+                self.field.extension(self.discriminant.clone()),
+            ))?
+            .ok_or_else(|| {
+                CurveError::Topology(
+                    "a represented chord-normal contact could not extend its base field".into(),
+                )
+            })?
         };
         let radial = if branch == 0 {
             self.radial_retained.clone()
         } else {
             let coefficient = Real::from(branch);
             let radial = |axis: usize| {
-                field
-                    .element(
-                        self.radial_retained[axis].clone(),
-                        self.target_direction[axis].scale(&coefficient)?,
-                    )
-                    .ok_or(UncertaintyReason::Unsupported)
+                field.element(
+                    self.radial_retained[axis].clone(),
+                    self.target_direction[axis].scale(&coefficient)?,
+                )
             };
             [
                 decided!(Classification::from(radial(0)), Ok),

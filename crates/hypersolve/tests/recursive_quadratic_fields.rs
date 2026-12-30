@@ -12,7 +12,7 @@
 #[allow(dead_code)]
 mod support;
 
-use std::sync::Arc;
+use triomphe::Arc;
 
 use hyperreal::{Real, RealSign};
 use hypersolve::classification::{Classification, UncertaintyReason};
@@ -189,14 +189,19 @@ fn same_field_is_identity_not_structure() {
 fn extension_requires_a_radicand_from_the_parent_field() {
     let base = quadratic_base(2, 3);
     let foreign = quadratic_base(2, 3);
-    assert!(base.extension(int_value(&foreign, [1, 1, 0, 0])).is_none());
+    assert_eq!(
+        base.extension(int_value(&foreign, [1, 1, 0, 0]))
+            .unwrap_err(),
+        UncertaintyReason::Unsupported
+    );
     let tower = Tower::over(base.clone());
     // A base radicand does not belong to the extension itself.
-    assert!(
+    assert_eq!(
         tower
             .first
             .extension(int_value(&base, [2, 0, 0, 0]))
-            .is_none()
+            .unwrap_err(),
+        UncertaintyReason::Unsupported
     );
 }
 
@@ -381,7 +386,10 @@ fn shared_zero_visits_each_sibling_pair_once() {
 fn element_requires_an_extension_and_parent_coefficients() {
     let tower = Tower::new();
     let one = tower.base.constant(Real::one()).expect("one");
-    assert!(tower.base.element(one.clone(), one.clone()).is_none());
+    assert_eq!(
+        tower.base.element(one.clone(), one.clone()).unwrap_err(),
+        UncertaintyReason::Unsupported
+    );
     let value = tower
         .first
         .element(
@@ -392,15 +400,25 @@ fn element_requires_an_extension_and_parent_coefficients() {
     // 3 + sqrt3 * sqrt(1 + sqrt2).
     assert_value(&value, &(real(3) + root_of(3) * Tower::first_closed_form()));
     let foreign = quadratic_base(2, 3).constant(Real::one()).expect("one");
-    assert!(tower.first.element(foreign.clone(), one.clone()).is_none());
-    assert!(tower.first.element(one, foreign.clone()).is_none());
-    assert!(
+    assert_eq!(
+        tower
+            .first
+            .element(foreign.clone(), one.clone())
+            .unwrap_err(),
+        UncertaintyReason::Unsupported
+    );
+    assert_eq!(
+        tower.first.element(one, foreign.clone()).unwrap_err(),
+        UncertaintyReason::Unsupported
+    );
+    assert_eq!(
         RecursiveQuadraticValue::from_extension(
             extension_arc(&tower.first),
             foreign.clone(),
             foreign
         )
-        .is_none()
+        .unwrap_err(),
+        UncertaintyReason::Unsupported
     );
 }
 

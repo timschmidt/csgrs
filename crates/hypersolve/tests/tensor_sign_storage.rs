@@ -16,6 +16,9 @@ use hypersolve::{dense_polynomial_tuple_sign, dense_polynomial_tuple_sign_owned}
 use support::{Context, ints, on_axis, sqrt2};
 
 thread_local! {
+    /// Record the actual layout of a single shared node on this target.
+    /// Only armed around constructors whose inputs are already allocated.
+    static OBSERVED_NODE: Cell<Option<Layout>> = const { Cell::new(None) };
     /// Reject a matching row after a fixed number of identical layouts.
     /// Unrelated scalar allocations do not advance the counter.
     static ROW: Cell<Option<(Layout,usize)>> = const { Cell::new(None) };
@@ -47,6 +50,11 @@ static ALLOCATOR: TensorAllocator = TensorAllocator;
 unsafe impl GlobalAlloc for TensorAllocator {
     /// Apply this thread’s ordinal and size limits before delegating the original layout.
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let _ = OBSERVED_NODE.try_with(|slot| {
+            if slot.get().is_some() {
+                slot.set(Some(layout));
+            }
+        });
         let _ = WATCH.try_with(|watch| {
             if watch.get() == Some(layout) {
                 watch.set(None);
@@ -1060,7 +1068,13 @@ fn refuse_row<T, R>(length: usize, prove: impl FnOnce() -> R) -> R {
 /// Count only matching buffers so a second proof stage can be refused
 /// independently of the first, including on targets with smaller pointers.
 fn refuse_matching_row<T, R>(length: usize, skip: usize, prove: impl FnOnce() -> R) -> R {
-    ROW.set(Some((Layout::array::<T>(length).unwrap(), skip)));
+    refuse_layout(Layout::array::<T>(length).unwrap(), skip, prove)
+}
+
+/// Deny one request with the measured size and alignment after skipping
+/// earlier matches, including nodes whose payload has a private type.
+fn refuse_layout<R>(layout: Layout, skip: usize, prove: impl FnOnce() -> R) -> R {
+    ROW.set(Some((layout, skip)));
     let result = prove();
     assert_eq!(ROW.take(), None, "proof did not request the expected row");
     result
@@ -8794,6 +8808,9 @@ mod definitions;
 /// Exercise native witness admission through construction, joins and replay.
 #[path = "tensor_sign_storage/native_base.rs"]
 mod native_base;
+
+#[path = "tensor_sign_storage/field_owners.rs"]
+mod field_owners;
 
 #[path = "tensor_sign_storage/tower_paths.rs"]
 mod tower_paths;

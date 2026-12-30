@@ -15,7 +15,7 @@ mod support;
 mod represented_roots;
 
 use std::cmp::Ordering;
-use std::sync::Arc;
+use triomphe::Arc;
 
 use hyperreal::{Real, RealSign};
 use hypersolve::classification::{Classification, UncertaintyReason};

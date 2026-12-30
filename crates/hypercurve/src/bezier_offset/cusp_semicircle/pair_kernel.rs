@@ -2084,7 +2084,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             }
             let normalize = |point: &BezierRecursiveQuadraticProjectivePoint2| {
                 let mut coordinates = [point.x.clone(), point.y.clone(), point.denominator.clone()];
-                decided!(hypersolve::classification::coefficient_storage(
+                decided!(Classification::from(
                     RecursiveQuadraticValue::normalize_positive_scale(&mut coordinates)
                 ));
                 let [x, y, denominator] = coordinates;
@@ -2417,7 +2417,10 @@ impl BezierAlgebraicCuspSemicircle2 {
                 return Ok(Classification::Decided(None));
             };
             let field = if discriminant_sign == RealSign::Positive {
-                let Some(field) = parent.extension(discriminant.clone()) else {
+                let Some(field) = decided!(
+                    optional_recursive_image(parent.extension(discriminant.clone())),
+                    Ok
+                ) else {
                     return Ok(Classification::Decided(None));
                 };
                 field
@@ -2528,13 +2531,18 @@ impl BezierAlgebraicCuspSemicircle2 {
                     };
                     zero
                 } else {
-                    let Some(root) = field.element(
-                        parent
-                            .constant(Real::zero())
-                            .map_err(crate::storage::proof_error)?,
-                        parent
-                            .constant(Real::from(branch))
-                            .map_err(crate::storage::proof_error)?,
+                    let Some(root) = decided!(
+                        optional_recursive_image(
+                            field.element(
+                                parent
+                                    .constant(Real::zero())
+                                    .map_err(crate::storage::proof_error)?,
+                                parent
+                                    .constant(Real::from(branch))
+                                    .map_err(crate::storage::proof_error)?,
+                            )
+                        ),
+                        Ok
                     ) else {
                         return Ok(Classification::Decided(None));
                     };

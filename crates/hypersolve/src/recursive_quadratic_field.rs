@@ -8,7 +8,8 @@
 //! Signs, orders and enclosures use certified STRICT predicates unless the
 //! evaluation context permits and records an approximate terminal.
 
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock};
+use triomphe::Arc;
 
 use hyperreal::{Rational as HyperRational, Real, RealSign, ZeroKnowledge};
 
@@ -20,6 +21,8 @@ use crate::represented_root::*;
 use crate::tensor_support::*;
 use crate::*;
 
+mod normalize;
+mod owners;
 /// Homogeneous polynomial substitution with coefficients in a shared tower.
 mod polynomial;
 /// Projective ratios over retained tower values and their denominator predicates.
@@ -96,7 +99,7 @@ pub enum RecursiveQuadraticField {
 /// ```compile_fail,E0616
 /// use hypersolve::recursive_quadratic_field::RecursiveQuadraticBaseField;
 /// use hypersolve::AlgebraicRootRepresentation;
-/// use std::sync::Arc;
+/// use triomphe::Arc;
 ///
 /// fn replace_axis(base: &mut Arc<RecursiveQuadraticBaseField>, root: AlgebraicRootRepresentation) {
 ///     let _ = base.source_box(8).unwrap();
@@ -166,13 +169,12 @@ pub struct RecursiveQuadraticExtension {
 impl RecursiveQuadraticExtension {
     /// Build the positive basis element at its defining level. Both
     /// coefficients come from this exact parent, so their fields agree.
-    fn generator(self: &Arc<Self>) -> Result<RecursiveQuadraticValue, UncertaintyReason> {
+    fn generator(extension: &Arc<Self>) -> Result<RecursiveQuadraticValue, UncertaintyReason> {
         RecursiveQuadraticValue::from_extension(
-            self.clone(),
-            self.parent.constant(Real::zero())?,
-            self.parent.constant(Real::one())?,
+            extension.clone(),
+            extension.parent.constant(Real::zero())?,
+            extension.parent.constant(Real::one())?,
         )
-        .ok_or(UncertaintyReason::Unsupported)
     }
 
     /// Borrow the shared parent that owns the defining coefficients.
@@ -254,7 +256,7 @@ impl RecursiveQuadraticExtensionEmbedding {
 /// use hypersolve::recursive_quadratic_field::RecursiveQuadraticValue;
 ///
 /// fn edit_coordinates(value: &mut RecursiveQuadraticValue) {
-///     let _ = std::sync::Arc::get_mut(&mut value.data).unwrap();
+///     let _ = triomphe::Arc::get_mut(&mut value.data).unwrap();
 /// }
 /// ```
 #[derive(Clone, Debug)]
@@ -337,83 +339,6 @@ pub struct RecursiveQuadraticForeignBaseEmbedding {
 }
 
 impl RecursiveQuadraticField {
-    /// Build the two-radical base of an upstream-isolated root tuple.
-    /// Each squared speed needs one axis per source, in source order.
-    /// The caller supplies nonnegative squared speeds and establishes
-    /// isolation for interval-only selections. This constructor checks local
-    /// evidence and returns `Decided(None)` on a rank or evidence mismatch.
-    ///
-    /// Reuse an explicit point or seek a proved compact scalar witness for
-    /// each remaining source. An absent witness leaves the original root and
-    /// its isolator authoritative. A refused witness table or compact equation
-    /// copy returns [`UncertaintyReason::StorageUnavailable`]. An unresolved
-    /// source equation gives [`UncertaintyReason::Predicate`]. A stopped work
-    /// scope gives [`UncertaintyReason::BudgetExhausted`]. No partial field
-    /// escapes. These checks do not bound scalar arithmetic or shared allocation.
-    pub fn base(
-        sources: Vec<AlgebraicRootRepresentation>,
-        first_speed_squared: DenseTensorPolynomial,
-        second_speed_squared: DenseTensorPolynomial,
-    ) -> Classification<Option<Self>> {
-        use crate::classification::coefficient_storage;
-        use crate::integer_interpolation::reserved_row;
-        if crate::work_budget::exhaustion().is_some() {
-            return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
-        }
-        let rank = sources.len();
-        let replay = if first_speed_squared.dimensions().len() == rank
-            && second_speed_squared.dimensions().len() == rank
-        {
-            replay_tensor_sources(&sources)
-        } else {
-            Err(UncertaintyReason::Unsupported)
-        };
-        if crate::work_budget::exhaustion().is_some() {
-            return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
-        }
-        match replay {
-            Ok(()) => {}
-            Err(UncertaintyReason::Unsupported) => return Classification::Decided(None),
-            Err(reason) => return Classification::Uncertain(reason),
-        }
-        let mut source_real_witnesses = decided!(coefficient_storage(reserved_row(rank)));
-        for source in &sources {
-            if crate::work_budget::exhaustion().is_some() {
-                return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
-            }
-            let witness = if let Some(point) = source.exact_point_witness() {
-                Some(point.clone())
-            } else {
-                decided!(coefficient_storage(
-                    crate::algebraic_tensor_image::selected_root_compaction(source).transpose()
-                ))
-                .and_then(|root| root.exact_point_witness().cloned())
-            };
-            source_real_witnesses.push(witness);
-        }
-        if crate::work_budget::exhaustion().is_some() {
-            return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
-        }
-        Classification::Decided(Some(Self::Base(Arc::new(RecursiveQuadraticBaseField {
-            sources,
-            source_real_witnesses,
-            source_refinement: OnceLock::new(),
-            first_speed_squared,
-            second_speed_squared,
-        }))))
-    }
-
-    /// Adjoins the positive square root of a caller-proved positive radicand.
-    /// Returns `None` for a different field handle. This constructor checks ownership only.
-    pub fn extension(&self, radicand: RecursiveQuadraticValue) -> Option<Self> {
-        self.same_field(&radicand.field()).then(|| {
-            Self::Extension(Arc::new(RecursiveQuadraticExtension {
-                parent: self.clone(),
-                radicand,
-            }))
-        })
-    }
-
     /// Return the newest positive generator as `0 + 1 √r` in this field.
     /// A two-speed base has no extension generator. Use
     /// [`recursive_quadratic_base_generator`] for its two distinguished roots.
@@ -424,7 +349,7 @@ impl RecursiveQuadraticField {
             let Self::Extension(extension) = self else {
                 return Ok(None);
             };
-            extension.generator().map(Some)
+            RecursiveQuadraticExtension::generator(extension).map(Some)
         })
     }
 
@@ -454,47 +379,9 @@ impl RecursiveQuadraticField {
             let Some(extension) = query.matching_generator(self)? else {
                 return Ok(None);
             };
-            let generator = extension.generator()?;
+            let generator = RecursiveQuadraticExtension::generator(extension)?;
             self.lift(&generator).map(Some)
         })
-    }
-
-    /// Embed the scalar with zero radical coefficients at every level.
-    /// A stored rational zero shares one parent value between the two
-    /// coefficients at each extension. Other scalars keep a separate
-    /// zero radical coefficient. Propagate refused rows and stopped work.
-    pub fn constant(&self, value: Real) -> Result<RecursiveQuadraticValue, UncertaintyReason> {
-        check_arithmetic_work()?;
-        match self {
-            Self::Base(field) => {
-                let polynomial = constant_coefficient(field.sources.len(), value)
-                    .ok_or(UncertaintyReason::StorageUnavailable)?;
-                // A constant has no selected-axis factor to reduce. Sending
-                // every zero coefficient introduced by a tower lift through
-                // dense tuple reduction can dominate an otherwise linear
-                // recursive predicate without changing its normal form.
-                Ok(RecursiveQuadraticValue {
-                    data: Arc::new(RecursiveQuadraticValueData::Base {
-                        field: field.clone(),
-                        expression: TwoSquareRootExpression::from_rational(polynomial)?,
-                        real_witness: std::sync::OnceLock::new(),
-                    }),
-                })
-            }
-            Self::Extension(field) => {
-                let is_zero = value
-                    .exact_rational_ref()
-                    .is_some_and(|value| value.is_zero());
-                let retained = field.parent.constant(value)?;
-                let radical = if is_zero {
-                    retained.clone()
-                } else {
-                    field.parent.constant(Real::zero())?
-                };
-                RecursiveQuadraticValue::from_extension(field.clone(), retained, radical)
-                    .ok_or(UncertaintyReason::Unsupported)
-            }
-        }
     }
 
     /// Includes a value from this field or a shared ancestor with zero coefficients
@@ -514,7 +401,6 @@ impl RecursiveQuadraticField {
         let retained = field.parent.lift(value)?;
         let radical = field.parent.constant(Real::zero())?;
         RecursiveQuadraticValue::from_extension(field.clone(), retained, radical)
-            .ok_or(UncertaintyReason::Unsupported)
     }
 
     /// Import the first matching base axis, keeping all repeated axes
@@ -557,19 +443,6 @@ impl RecursiveQuadraticField {
         }
         Classification::Decided(Some(value))
     }
-
-    /// Forms a retained term plus a multiple of the extension generator. Both
-    /// coefficients must belong to its immediate parent. A base or mismatched coefficient gives `None`.
-    pub fn element(
-        &self,
-        retained: RecursiveQuadraticValue,
-        radical: RecursiveQuadraticValue,
-    ) -> Option<RecursiveQuadraticValue> {
-        let Self::Extension(field) = self else {
-            return None;
-        };
-        RecursiveQuadraticValue::from_extension(field.clone(), retained, radical)
-    }
 }
 
 impl RecursiveQuadraticValue {
@@ -594,213 +467,6 @@ impl RecursiveQuadraticValue {
             .lift(&extension.radicand)
             .and_then(|square| square.subtract(self))?;
         Ok(difference.is_structurally_zero().then_some(extension))
-    }
-
-    /// Removes a positive common rational coefficient scale from a tuple
-    /// used projectively or for signs. Selected fields and radical generators
-    /// remain identical; existing scalar witnesses receive the same scale.
-    /// If normalization is unavailable, every value stays unchanged,
-    /// including its shared identity and cached scalar witness.
-    /// A refused reservation for coefficient rows, sharing tables or the
-    /// replacement tuple returns an error before any input is replaced.
-    /// Scalar arithmetic and shared node allocation remain infallible APIs.
-    pub fn normalize_positive_scale(
-        values: &mut [Self],
-    ) -> Result<(), std::collections::TryReserveError> {
-        use crate::integer_interpolation::reserved_row;
-        use crate::root_isolation::copy_row;
-        use std::collections::TryReserveError;
-
-        /// Collect exact rational coefficients once per shared value node in traversal order.
-        fn collect<'a>(
-            value: &'a RecursiveQuadraticValue,
-            coefficients: &mut Vec<&'a HyperRational>,
-            visited: &mut std::collections::HashSet<usize>,
-        ) -> Result<bool, TryReserveError> {
-            let identity = Arc::as_ptr(&value.data) as usize;
-            if visited.contains(&identity) {
-                return Ok(true);
-            }
-            visited.try_reserve(1)?;
-            visited.insert(identity);
-            match value.data.as_ref() {
-                RecursiveQuadraticValueData::Base { expression, .. } => {
-                    for polynomial in [
-                        &expression.rational,
-                        &expression.first,
-                        &expression.second,
-                        &expression.product,
-                    ] {
-                        for coefficient in polynomial.coefficients() {
-                            let Some(rational) = coefficient.exact_rational_ref() else {
-                                return Ok(false);
-                            };
-                            coefficients.try_reserve(1)?;
-                            coefficients.push(rational);
-                        }
-                    }
-                }
-                RecursiveQuadraticValueData::Extension {
-                    retained, radical, ..
-                } => {
-                    if collect(retained, coefficients, visited)? {
-                        return collect(radical, coefficients, visited);
-                    }
-                    return Ok(false);
-                }
-            }
-            Ok(true)
-        }
-
-        /// Rebuild each shared node once from normalized integer coefficients, rescaling any cached witness.
-        fn rebuild(
-            value: &RecursiveQuadraticValue,
-            coefficients: &mut impl Iterator<Item = num::BigInt>,
-            scale: &Real,
-            memo: &mut std::collections::HashMap<usize, RecursiveQuadraticValue>,
-        ) -> Result<RecursiveQuadraticValue, TryReserveError> {
-            let identity = Arc::as_ptr(&value.data) as usize;
-            if let Some(value) = memo.get(&identity) {
-                return Ok(value.clone());
-            }
-            // Reuse only an already known scalar projection. Its positive
-            // rescaling preserves selected-root identity and refinements;
-            // absent witnesses remain demand-driven.
-            let real_witness = value
-                .cached_real_witness()
-                .map(|witness| witness * scale)
-                .map_or_else(OnceLock::new, OnceLock::from);
-            let data = match value.data.as_ref() {
-                RecursiveQuadraticValueData::Base {
-                    field, expression, ..
-                } => {
-                    let mut polynomial =
-                        |source: &DenseTensorPolynomial| -> Result<_, TryReserveError> {
-                            let dimensions = copy_row(source.dimensions())?;
-                            let count = source.coefficients().len();
-                            let mut row = reserved_row(count)?;
-                            row.extend(
-                                coefficients
-                                    .take(count)
-                                    .map(HyperRational::from_bigint)
-                                    .map(Real::new),
-                            );
-                            Ok(DenseTensorPolynomial::try_new(dimensions, row)
-                            .expect("one primitive integer per coefficient preserves the validated tensor shape"))
-                        };
-                    // A scalar multiple preserves every existing source-
-                    // quotient reduction; no new polynomial replay is needed.
-                    RecursiveQuadraticValueData::Base {
-                        field: field.clone(),
-                        expression: TwoSquareRootExpression {
-                            rational: polynomial(&expression.rational)?,
-                            first: polynomial(&expression.first)?,
-                            second: polynomial(&expression.second)?,
-                            product: polynomial(&expression.product)?,
-                        },
-                        real_witness,
-                    }
-                }
-                RecursiveQuadraticValueData::Extension {
-                    field,
-                    retained,
-                    radical,
-                    ..
-                } => RecursiveQuadraticValueData::Extension {
-                    field: field.clone(),
-                    retained: rebuild(retained, coefficients, scale, memo)?,
-                    radical: rebuild(radical, coefficients, scale, memo)?,
-                    real_witness,
-                },
-            };
-            let result = RecursiveQuadraticValue {
-                data: Arc::new(data),
-            };
-            memo.try_reserve(1)?;
-            memo.insert(identity, result.clone());
-            Ok(result)
-        }
-
-        let mut coefficients = Vec::new();
-        let mut visited = std::collections::HashSet::new();
-        for value in values.iter() {
-            if !collect(value, &mut coefficients, &mut visited)? {
-                return Ok(());
-            }
-        }
-        let mut normalized = Vec::new();
-        HyperRational::write_primitive_bigint_ratio(&coefficients, &mut normalized)?;
-        // A nonzero coefficient identifies the common scale. An unchanged
-        // tuple keeps every shared value and its retained scalar witness.
-        let Some((source, target)) = coefficients
-            .iter()
-            .zip(&normalized)
-            .find(|(source, _)| !source.is_zero())
-        else {
-            return Ok(());
-        };
-        let target = HyperRational::from_bigint(target.clone());
-        if **source == target {
-            return Ok(());
-        }
-        let scale = Real::new(target / *source);
-        let mut normalized = normalized.into_iter();
-        let mut memo = std::collections::HashMap::new();
-        let mut result = reserved_row(values.len())?;
-        for value in values.iter() {
-            result.push(rebuild(value, &mut normalized, &scale, &mut memo)?);
-        }
-        debug_assert!(normalized.next().is_none());
-        values.clone_from_slice(&result);
-        Ok(())
-    }
-
-    /// Embed four owned coefficient tensors in this selected base, reusing
-    /// rows already reduced on every axis. Check all ranks before computing
-    /// the first remainder. Incompatible ranks give [`UncertaintyReason::Unsupported`].
-    /// A failed reduction preserves its original cause, including work or
-    /// storage refusal. No partial value enters the field.
-    pub fn from_base(
-        field: Arc<RecursiveQuadraticBaseField>,
-        expression: TwoSquareRootExpression<DenseTensorPolynomial>,
-    ) -> Result<Self, UncertaintyReason> {
-        let rank = field.sources.len();
-        if ![
-            &expression.rational,
-            &expression.first,
-            &expression.second,
-            &expression.product,
-        ]
-        .iter()
-        .all(|polynomial| polynomial.dimensions().len() == rank)
-        {
-            return Err(UncertaintyReason::Unsupported);
-        }
-        let expression = expression.reduced_at_source_tuple(&field.sources)?;
-        Ok(Self {
-            data: Arc::new(RecursiveQuadraticValueData::Base {
-                field,
-                expression,
-                real_witness: std::sync::OnceLock::new(),
-            }),
-        })
-    }
-
-    /// Attach both coefficients to this generator only if they belong to its immediate parent.
-    pub fn from_extension(
-        field: Arc<RecursiveQuadraticExtension>,
-        retained: Self,
-        radical: Self,
-    ) -> Option<Self> {
-        (field.parent.same_field(&retained.field()) && field.parent.same_field(&radical.field()))
-            .then(|| Self {
-                data: Arc::new(RecursiveQuadraticValueData::Extension {
-                    field,
-                    retained,
-                    radical,
-                    real_witness: std::sync::OnceLock::new(),
-                }),
-            })
     }
 
     /// Clone the defining field handle, preserving identity for arithmetic and lifting.
@@ -953,7 +619,6 @@ impl RecursiveQuadraticValue {
                     retained.rebased_to_equivalent_base(target_base.clone(), embeddings)?,
                     radical.rebased_to_equivalent_base(target_base, embeddings)?,
                 )
-                .ok_or(UncertaintyReason::Unsupported)
             }
         }
     }
@@ -1015,8 +680,7 @@ impl RecursiveQuadraticValue {
                 field.clone(),
                 retained.add(other_retained)?,
                 radical.add(other_radical)?,
-            )
-            .ok_or(UncertaintyReason::Unsupported),
+            ),
             _ => Err(UncertaintyReason::Unsupported),
         }
     }
@@ -1059,8 +723,7 @@ impl RecursiveQuadraticValue {
                 retained,
                 radical,
                 ..
-            } => Self::from_extension(field.clone(), retained.scale(scale)?, radical.scale(scale)?)
-                .ok_or(UncertaintyReason::Unsupported),
+            } => Self::from_extension(field.clone(), retained.scale(scale)?, radical.scale(scale)?),
         }
     }
 
@@ -1124,7 +787,6 @@ impl RecursiveQuadraticValue {
                 let retained = retained_product.add(&radical_product)?;
                 let radical = self.extension_cross_term(other)?;
                 Self::from_extension(field.clone(), retained, radical)
-                    .ok_or(UncertaintyReason::Unsupported)
             }
             _ => Err(UncertaintyReason::Unsupported),
         }
@@ -1186,8 +848,7 @@ impl RecursiveQuadraticValue {
                     .square()?
                     .add(&radical.square()?.multiply(&field.radicand)?)?,
                 retained.multiply(radical)?.scale(&Real::from(2_i8))?,
-            )
-            .ok_or(UncertaintyReason::Unsupported),
+            ),
         }
     }
 
@@ -2715,8 +2376,7 @@ impl RecursiveQuadraticForeignBaseEmbedding {
                 let parent = &target.parent;
                 let retained = self.value(retained, parent)?;
                 let radical = self.value(radical, parent)?;
-                let value = RecursiveQuadraticValue::from_extension(target, retained, radical)
-                    .ok_or(UncertaintyReason::Unsupported)?;
+                let value = RecursiveQuadraticValue::from_extension(target, retained, radical)?;
                 target_field.lift(&value)
             }
             RecursiveQuadraticValueData::Base { .. } => Err(UncertaintyReason::Unsupported),
@@ -2850,9 +2510,8 @@ impl<C: SelectedAlgebraContext> OrderedFieldPolynomialContext<RecursiveQuadratic
         &mut self,
         coefficients: &mut [RecursiveQuadraticValue],
     ) -> Result<(), Self::Error> {
-        RecursiveQuadraticValue::normalize_positive_scale(coefficients).map_err(|_| {
-            RecursiveQuadraticOrderedFieldError::Uncertain(UncertaintyReason::StorageUnavailable)
-        })
+        RecursiveQuadraticValue::normalize_positive_scale(coefficients)
+            .map_err(RecursiveQuadraticOrderedFieldError::Uncertain)
     }
 
     /// Translate a strict tower sign into an ordering, reporting uncertainty as an ordered-field error.
@@ -3041,7 +2700,8 @@ pub fn recursive_embed_foreign_field<C: SelectedAlgebraContext>(
                 continue 'source_extensions;
             }
         }
-        let Some(target_field) = field.extension(radicand) else {
+        let Some(target_field) = decided!(optional_recursive_image(field.extension(radicand)), Ok)
+        else {
             return Ok(Classification::Decided(None));
         };
         let RecursiveQuadraticField::Extension(target) = &target_field else {
@@ -3286,7 +2946,8 @@ fn select_speed_root<C: SelectedAlgebraContext>(
             if let Some(root) = decided!(field.retained_positive_square_root(&radicand), Ok) {
                 return Ok(Classification::Decided(Some((field.clone(), root))));
             }
-            let Some(extension) = field.extension(radicand) else {
+            let Some(extension) = decided!(optional_recursive_image(field.extension(radicand)), Ok)
+            else {
                 return Ok(Classification::Decided(None));
             };
             Ok(extension
@@ -3529,7 +3190,6 @@ impl RecursiveQuadraticRebase {
                     self.value(retained)?,
                     self.value(radical)?,
                 )
-                .ok_or(UncertaintyReason::Unsupported)
             }
             RecursiveQuadraticValueData::Base { .. } => Err(UncertaintyReason::Unsupported),
         }
@@ -3624,9 +3284,10 @@ impl RecursiveQuadraticField {
             )),
         };
         for source in path {
-            let Some(next) = decided!(optional_recursive_image(map.value(&source.radicand)))
-                .and_then(|r| target.extension(r))
-            else {
+            let Some(next) = decided!(optional_recursive_image(
+                map.value(&source.radicand)
+                    .and_then(|r| target.extension(r))
+            )) else {
                 return Classification::Decided(None);
             };
             let Self::Extension(extension) = &next else {

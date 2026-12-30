@@ -9,7 +9,7 @@ use hypersolve::selected_polynomial_field::{
 };
 
 /// Represent rational coefficients without introducing any source axes.
-fn native() -> RecursiveQuadraticField {
+pub(super) fn native() -> RecursiveQuadraticField {
     let unit = support::tensor(&[], vec![Real::one()]);
     support::decided(RecursiveQuadraticField::base(vec![], unit.clone(), unit)).unwrap()
 }
@@ -106,7 +106,7 @@ fn native_normalization_is_atomic() {
     let failure = refuse_row::<RecursiveQuadraticValue, _>(values.len(), || {
         RecursiveQuadraticValue::normalize_positive_scale(&mut values)
     });
-    assert!(failure.is_err());
+    assert_eq!(failure, Err(UncertaintyReason::StorageUnavailable));
     assert!(
         values
             .iter()

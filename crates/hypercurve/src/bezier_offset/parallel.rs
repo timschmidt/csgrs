@@ -2912,15 +2912,14 @@ impl BezierParallel2 {
             }
         }
         let parent = speed_squared.field();
-        let Some(field) = parent.extension(speed_squared) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
-        let Some(center_speed) = field.element(
-            decided!(Classification::from(parent.constant(Real::zero())), Ok),
-            decided!(Classification::from(parent.constant(Real::one())), Ok),
-        ) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let field = decided!(Classification::from(parent.extension(speed_squared)), Ok);
+        let center_speed = decided!(
+            Classification::from(field.element(
+                decided!(Classification::from(parent.constant(Real::zero())), Ok),
+                decided!(Classification::from(parent.constant(Real::one())), Ok),
+            )),
+            Ok
+        );
 
         // `product` and `center` multiply sqrt(S_center); `candidate` and
         // `rational` do not. Raise every first-axis evaluation to one common

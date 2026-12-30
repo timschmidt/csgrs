@@ -247,7 +247,11 @@ impl Reader<'_> {
                 if native_sign(&radicand, policy)? != RealSign::Positive {
                     return Err(Error::InvalidRadicand { node });
                 }
-                Admitted::NativeField(unavailable(parent.extension(radicand))?)
+                Admitted::NativeField(
+                    parent
+                        .extension(radicand)
+                        .map_err(SelectedPolynomialError::Uncertain)?,
+                )
             }
             Node::NativeBaseValue { field, expression } => {
                 let RecursiveQuadraticField::Base(field) = self.native_field(*field)? else {
@@ -285,9 +289,10 @@ impl Reader<'_> {
                     field.parent().same_field(&retained.field())
                         && field.parent().same_field(&radical.field()),
                 )?;
-                Admitted::NativeValue(unavailable(RecursiveQuadraticValue::from_extension(
-                    field, retained, radical,
-                ))?)
+                Admitted::NativeValue(
+                    RecursiveQuadraticValue::from_extension(field, retained, radical)
+                        .map_err(SelectedPolynomialError::Uncertain)?,
+                )
             }
             Node::NativeField { native } => Admitted::Field(
                 SelectedPolynomialField::from_recursive(self.native_field(*native)?),

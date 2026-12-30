@@ -66593,18 +66593,22 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Quadratic field paths](rustdoc-audit.part-6.md#quadratic-field-paths-30-december-2026)
 
+## Recursive quadratic owners (30 December 2026)
+
+[Recursive quadratic owners](rustdoc-audit.part-6.md#recursive-quadratic-owners-30-december-2026)
+
 ## Next work
 
-At this checkpoint 305 Rust files match explicit versions and 3,293
+At this checkpoint 309 Rust files match explicit versions and 3,292
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Check the fallback for private scalar owners, boxed fractions and
 multiword limbs separately from the [folded cubic](rustdoc-audit.part-6.md#rational-shifts-and-square-factors-30-december-2026).
-Review the remaining shared allocations in Hypersolve's recursive
-field bases, extension nodes and coefficient values. Verify typed
-storage failure through generator creation, lifts, joins, rebasing
-and their Hypercurve callers. Check the other speed constructions
-in `parallel/point.rs` and the retained projective field reductions.
+Review the separate selected polynomial field and value allocations
+in construction, normalization and joins. Check that a refusal never
+exposes a partially normalized tuple, including through native replay.
+Check the other speed constructions in `parallel/point.rs` and the
+retained projective field reductions.
 Trace unchecked grid sums, products and derivatives
 to the existing checked methods and their callers. Review scalar
 division errors that become unavailable reductions. Check remaining
