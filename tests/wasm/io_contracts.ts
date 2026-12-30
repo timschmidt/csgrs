@@ -2,7 +2,7 @@
 // Covers discriminated format-error fields, owned outcomes and selected native
 // STL continuation. The twelve-triangle count alone does not certify the intended set.
 import { CurveRegionJs, Point3Js, MeshJs, GeometryCertaintyJs, GeometryMeshResultJs } from "./csgrs";
-import type { RegionProfileInput, RegionProfilesResult, GeometryIoError, GeometryValidationError } from "./csgrs";
+import type { MeshDisplayArrays, RegionDisplayArrays, RegionProfileInput, RegionProfilesResult, GeometryIoError, GeometryValidationError } from "./csgrs";
 
 /** Require exhaustive discriminant handling at compile time and reject unexpected runtime variants. */
 function unreachable(value: never): never {
@@ -148,6 +148,20 @@ function checkProfiles(): void {
             }
           } finally { query.free(); }
         }
+        const planar: RegionDisplayArrays = restored.toArrays(policy);
+        ensure(planar.certainty === GeometryCertaintyJs.Certified && !planar.approximate512Consumed,
+          "planar triangulation receipt");
+        ensure(planar.indices.length === 24 && planar.positions.length === 24 &&
+          planar.positions.every((z, i) => i % 3 !== 2 || z === 0) &&
+          planar.normals.length === planar.positions.length &&
+          planar.normals.every((v, i) => v === (i % 3 === 2 ? 1 : 0)), "planar display rows");
+        const flat = MeshJs.fromArrays(planar.positions, planar.indices);
+        try {
+          const display: MeshDisplayArrays = flat.toArrays();
+          ensure(display.positions.every((v, i) => v === planar.positions[i]) &&
+            display.indices.every((v, i) => v === planar.indices[i]) &&
+            display.normals.every((v, i) => v === planar.normals[i]), "flat replay");
+        } finally { flat.free(); }
         const path = [new Point3Js(0, 0, 0), new Point3Js(0, 0, 2)];
         const swept = restored.sweep(path, policy);
         if (swept.certainty !== GeometryCertaintyJs.Certified) throw new Error("sweep");

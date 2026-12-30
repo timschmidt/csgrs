@@ -5,6 +5,26 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Triangulate profiles and exchange indexed arrays (2026-12-30)
+
+Replace `curve::try_triangulate` with `curve::triangulate`. Keep the
+outcome through subsequent operations or require certified decisions.
+A flat mesh need not bound a solid. Curved profiles can require sampling.
+
+Pass actual `Float64Array` and `Uint32Array` views to `MeshJs.fromArrays`.
+Validate before creating the views, especially if indices can be negative,
+fractional or too large. Implicit JavaScript conversion previously changed
+some inputs without reporting the loss. Rust callers of the binding now
+borrow those JS views. Native callers can use `TriangleMesh` directly.
+
+TypeScript now describes the two `toArrays` records with
+`MeshDisplayArrays` and `RegionDisplayArrays`. The Rust mesh export
+methods return `Result`. In JavaScript handle a thrown `GeometryError`
+for invalid indices, failed reservations or unresolved face directions.
+Previously the display path skipped every failed face normal. Proved
+degenerate faces still contribute no direction. See the
+[binding contract](../bindings/js/WASM.md#indexed-mesh-arrays).
+
 ## Project planar profiles and sweep point handles (2026-12-30)
 
 Replace `curve::try_finite_profiles` with `curve::finite_profiles` and

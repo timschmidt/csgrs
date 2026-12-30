@@ -335,12 +335,11 @@ fn main() {
         Measurement::new(128, contours as u64, contours as u64)
     });
     config.run("feature", "profile_triangulate", "circle_64", 8, || {
-        let triangles =
-            curve::try_triangulate(black_box(&curve_left), GeometryContext::STRICT)
-                .expect("triangulation")
-                .into_value()
-                .triangles
-                .len();
+        let triangles = curve::triangulate(black_box(&curve_left), GeometryContext::STRICT)
+            .and_then(csgrs::GeometryOutcome::require_certified)
+            .expect("certified triangulation")
+            .triangles
+            .len();
         Measurement::new(64, triangles as u64, triangles as u64)
     });
     config.run("feature", "profile_offset", "sharp_and_round", 2, || {

@@ -216,6 +216,60 @@ scoped("array length failures retain the invalid-input category", () => {
   }
 });
 
+scoped("typed mesh inputs reject coercion, detached storage and synthetic tags", () => {
+  const position = Float64Array.of(0, 0, 0);
+  const face = Uint32Array.of(0, 0, 0);
+  for (const indices of [
+    [2 ** 32, 0, 0], Float64Array.of(0.5, 0, 0), new Int32Array(3),
+    new Proxy(face, {}), { length: 3, [Symbol.toStringTag]: "Uint32Array" },
+  ]) {
+    geometryError(capture(() => MeshJs.fromArrays(position, indices)));
+  }
+  for (const positions of [["1", false, null], new Float32Array(3), new DataView(new ArrayBuffer(24))]) {
+    geometryError(capture(() => MeshJs.fromArrays(positions, face)));
+  }
+  for (const view of [new Float64Array(3), new Uint32Array(3)]) {
+    structuredClone(view.buffer, { transfer: [view.buffer] });
+    geometryError(capture(() => view instanceof Float64Array
+      ? MeshJs.fromArrays(view, new Uint32Array()) : MeshJs.fromArrays(position, view)));
+  }
+});
+
+scoped("import uses live view extents across realms and copies only the selected rows", ({ keep, release }) => {
+  const { runInNewContext } = require("node:vm");
+  const points = runInNewContext("Float64Array.of(NaN,0,0,0,2,0,0,0,1,0,NaN).subarray(1,10)");
+  const face = runInNewContext("Uint32Array.of(9,0,1,2,9).subarray(1,4)");
+  for (const view of [points, face]) {
+    Object.defineProperty(view, "length", { value: 0 });
+    Object.defineProperty(view, Symbol.toStringTag, { value: "Other" });
+    Object.defineProperty(view, "values", { get() { throw new Error("shadow"); } });
+  }
+  const mesh = keep(MeshJs.fromArrays(points, face));
+  points.fill(NaN);
+  face.fill(99);
+  const snapshot = mesh.toArrays();
+  const positions = mesh.positions(), indices = mesh.indices(), normals = mesh.normals();
+  snapshot.positions.fill(9);
+  snapshot.indices.fill(9);
+  snapshot.normals.fill(9);
+  const again = mesh.toArrays();
+  release(mesh);
+  assert.deepEqual(positions, Float64Array.of(0,0,0,2,0,0,0,1,0));
+  assert.deepEqual(indices, Uint32Array.of(0,1,2));
+  assert.deepEqual(normals, Float64Array.of(0,0,1,0,0,1,0,0,1));
+  assert.deepEqual(again, { positions, indices, normals });
+});
+
+scoped("display handles unused, collapsed and cancelling directions explicitly", ({ keep }) => {
+  const rows = Float64Array.of(0,0,0,1,0,0,0,1,0,2,2,2);
+  for (const faces of [[], [0,0,1], [0,1,2,2,1,0]]) {
+    const mesh = keep(MeshJs.fromArrays(rows, Uint32Array.from(faces)));
+    assert.deepEqual(mesh.normals(), new Float64Array(rows.length));
+    assert.deepEqual(mesh.toArrays().positions, rows);
+    assert.deepEqual(mesh.indices(), Uint32Array.from(faces));
+  }
+});
+
 scoped("array nonfinite failures retain the invalid-input category", () => {
   for (const value of [NaN, Infinity, -Infinity]) {
     geometryError(capture(() => MeshJs.fromArrays(Float64Array.from([value, 0, 0]), new Uint32Array())));

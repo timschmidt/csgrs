@@ -362,7 +362,7 @@ fn sketching(atlas: &mut Atlas) {
                     .expect("plate minus holes")
             }))
         },
-        |region| shaped_mesh(certified_value(curve::try_triangulate(region, STRICT))),
+        |region| shaped_mesh(certified_value(curve::triangulate(region, STRICT))),
     );
 }
 

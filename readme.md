@@ -349,7 +349,7 @@ Planar operations:
   all four selections from one arrangement.
 - `offset` with an explicit `OffsetCornerStyle2` (`Miter`, `Bevel`, or `Round`);
 - `transformed`, `translated`, `rotated`, and `scaled`;
-- `classify_xy`, `bounding_box`, `finite_profiles`, and `try_triangulate`.
+- `classify_xy`, `bounding_box`, `finite_profiles`, and `triangulate`.
 
 `finite_profiles` is an explicit display/interchange projection. It is not a
 replacement for the native curve topology.

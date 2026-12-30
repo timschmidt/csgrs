@@ -6,7 +6,22 @@ const path = require("node:path");
 // Never submit a large operation unless the engine enforces the 64 MiB cap.
 const memory = new WebAssembly.Memory({ initial: 1 });
 assert.throws(() => memory.grow(1024), RangeError);
-const { CurveRegionJs, GeometryCertaintyJs, Point3Js } = require(path.resolve(process.argv[2]));
+const { CurveRegionJs, GeometryCertaintyJs, MeshJs, Point3Js } = require(path.resolve(process.argv[2]));
+// The native point table alone exceeds the cap, while the index case
+// also exceeds it in encoded form. Neither may trap in the generated glue.
+for (const attempt of [
+  () => MeshJs.fromArrays(new Float64Array(3 * 2 ** 20), Uint32Array.of(0, 0, 0)),
+  () => MeshJs.fromArrays(Float64Array.of(0, 0, 0), new Uint32Array(3 * 2 ** 23)),
+]) {
+  assert.throws(attempt, error => error.name === "GeometryError" && error.code === "resource_unavailable");
+  const retry = MeshJs.fromArrays(Float64Array.of(0,0,0,1,0,0,0,1,0), Uint32Array.of(0,1,2));
+  try {
+    assert.deepEqual(retry.indices(), Uint32Array.of(0,1,2));
+    assert.deepEqual(retry.normals(), Float64Array.of(0,0,1,0,0,1,0,0,1));
+  } finally { retry.free(); }
+}
+console.log("WASM mesh row refusal and recovery passed");
+
 // The pairs of native scalars fit wasm32's addressable Vec size, but the
 // table alone exceeds this process's limit on WebAssembly linear memory.
 const samples = 2 ** 22;

@@ -14,6 +14,24 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Checked indexed mesh arrays (30 December 2026)
+
+Keep the [array changes](rustdoc-audit.md#indexed-mesh-arrays-and-planar-triangulation-30-december-2026).
+Borrowing typed views removes two generated input copies. Single-channel
+exports now materialize one table and smooth normals no longer need an
+incident-count table. Two oversized imports now report refused storage
+under a 64 MiB WASM limit. Final shared mesh storage can still trap
+on a smaller input. Compared with `74455a200` under the same wasm
+profile and wasm-bindgen 0.2.126 Node target, the linked module grew
+4,021 bytes to 14,541,817 bytes. JS grew 1,326 bytes and the main
+declarations grew 856 bytes. For 512 vertices and 510 faces the
+observed median import increased from 167 to 220 µs. Position-only
+export fell from 1,603 to 39 µs, index-only from 1,461 to 18 µs
+and all three channels from 1,460 to 1,307 µs. These are warm Node
+samples under concurrent builds, seven batches of six calls per
+operation. Revisit per-element host reads and the second allocation
+for shared native rows under isolated timing and memory measurement.
+
 ### Checked profile and sweep import (30 December 2026)
 
 Keep the [profile and sweep changes](rustdoc-audit.md#profile-storage-and-sweep-handles-30-december-2026).

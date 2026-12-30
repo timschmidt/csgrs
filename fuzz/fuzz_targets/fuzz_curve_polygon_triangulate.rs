@@ -41,8 +41,7 @@ fuzz_target!(|bytes: &[u8]| {
     else {
         return;
     };
-    let Ok(mesh) = csgrs::curve::try_triangulate(&region, csgrs::GeometryContext::STRICT)
-    else {
+    let Ok(mesh) = csgrs::curve::triangulate(&region, csgrs::GeometryContext::STRICT) else {
         return;
     };
     csgrs_fuzz::check_triangulation(mesh, csgrs::GeometryContext::STRICT);

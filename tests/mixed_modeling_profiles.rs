@@ -99,7 +99,7 @@ fn model(
     context: GeometryContext,
 ) -> Result<GeometryOutcome<TriangleMesh>, csgrs::errors::ValidationError> {
     match operation {
-        "triangulate" => curve::try_triangulate(profile, context),
+        "triangulate" => curve::triangulate(profile, context),
         "extrude" => curve::try_extrude(profile, r(2), context),
         "twist-zero" => curve::extrude_twisted(profile, r(2), r(0), [r(1), r(1)], 1, context),
         "sweep" => curve::sweep(

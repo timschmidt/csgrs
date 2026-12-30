@@ -286,7 +286,7 @@ fn exact_constructor_sets_survive_triangulation_and_extrusion() {
         ),
     ] {
         assert_eq!(region.filled_area().unwrap(), Some(area.clone()));
-        let flat = curve::try_triangulate(&region, GeometryContext::STRICT).unwrap();
+        let flat = curve::triangulate(&region, GeometryContext::STRICT).unwrap();
         let twice_area = flat
             .value
             .triangles

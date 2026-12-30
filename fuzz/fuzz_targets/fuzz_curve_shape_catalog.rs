@@ -174,7 +174,7 @@ fuzz_target!(|bytes: &[u8]| {
     let region = outcome.value;
 
     assert_curve_finite(&region, context);
-    if let Ok(flat) = curve::try_triangulate(&region, context) {
+    if let Ok(flat) = curve::triangulate(&region, context) {
         csgrs_fuzz::check_triangulation(flat, context);
     }
     if !region.is_empty()

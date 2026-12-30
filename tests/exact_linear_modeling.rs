@@ -39,7 +39,7 @@ fn validate(shift: Real) {
     let region = profile(&shift);
     assert_eq!(region.filled_area().unwrap(), Some(q(23, 3)));
     for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
-        let flat = curve::try_triangulate(&region, context).unwrap();
+        let flat = curve::triangulate(&region, context).unwrap();
         assert_eq!(flat.certainty, GeometryCertainty::Certified);
         let twice_area = flat.value.triangles.iter().fold(Real::zero(), |sum, t| {
             let [a, b, c] = t.indices().map(|i| &flat.value.positions[i]);

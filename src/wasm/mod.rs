@@ -11,7 +11,7 @@
 
 use crate::hyper_math::{hreal_from_f64, hreal_to_f64};
 use hyperlattice::{Point3, Real, Vector3};
-use js_sys::{Float64Array, Object, Reflect, Uint32Array};
+use js_sys::{Object, Reflect};
 use wasm_bindgen::{JsCast, JsValue};
 
 /// Keeps native integer signatures while checking JavaScript numbers before
@@ -82,6 +82,7 @@ macro_rules! counted_argument {
     };
 }
 
+mod arrays;
 /// Query statuses, construction qualifications and explicit operation receipts.
 pub mod context_js;
 /// Native filled-region modeling and curve/mesh outcome bindings.
@@ -128,13 +129,9 @@ fn property(target: &Object, name: &str, value: &JsValue) {
     Object::define_property(target, &name, &descriptor);
 }
 
-/// Copies already projected mesh buffers into owned JS typed arrays without validating them.
-fn display_arrays(positions: &[f64], normals: &[f64], indices: &[u32]) -> Object {
-    let object = Object::new();
-    property(&object, "positions", &Float64Array::from(positions));
-    property(&object, "normals", &Float64Array::from(normals));
-    property(&object, "indices", &Uint32Array::from(indices));
-    object
+/// Report a malformed JS value without invoking a user-supplied string conversion.
+fn invalid_input(message: &str) -> JsValue {
+    geometry_exception(message, crate::errors::ValidationErrorKind::InvalidInput)
 }
 
 /// Maps the JS policy flag to strict or terminal-authorizing context; selection is not consumption.

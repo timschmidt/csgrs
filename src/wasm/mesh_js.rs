@@ -10,29 +10,17 @@
 
 use crate::solid::{self, SolidExt};
 use crate::wasm::{
+    arrays,
     context_js::{GeometryBoolResultJs, GeometryBoundsResultJs, GeometryQueryStatusJs},
     curve_js::GeometryMeshResultJs,
-    display_arrays, geometry_context, geometry_count, geometry_error, geometry_exception,
-    geometry_scalar,
+    geometry_context, geometry_count, geometry_error, geometry_exception, geometry_scalar,
     io_error_js::io_error,
     property,
 };
-use crate::wasm::{
-    matrix_js::Matrix4Js, plane_js::PlaneJs, point_js::Point3Js, real_from_js, real_to_js,
-};
-use hyperlattice::Point3;
-use hypermesh::{Triangle, TriangleMesh};
-use js_sys::{Float64Array, Object, Reflect, Uint32Array};
+use crate::wasm::{matrix_js::Matrix4Js, plane_js::PlaneJs, point_js::Point3Js};
+use hypermesh::TriangleMesh;
+use js_sys::{Float64Array, Object, Uint32Array};
 use wasm_bindgen::prelude::*;
-
-/// Computes a checked native unit cross product for one oriented face.
-/// Degenerate, unknown-zero and scalar failures all become absence, causing display
-/// normal accumulation to skip that face; this is not a topology validation pass.
-fn face_normal(points: &[Point3; 3]) -> Option<hyperlattice::Vector3> {
-    (&points[1] - &points[0])
-        .unit_cross_checked(&(&points[2] - &points[0]))
-        .ok()
-}
 
 /// Native triangle geometry exposed to JavaScript.
 ///
@@ -83,60 +71,26 @@ impl MeshJs {
         solid::empty().into()
     }
 
-    /// Import finite coordinate triples and in-range index triples.
+    /// Adopt XYZ and index triples as a new mesh with untracked history.
     ///
-    /// Invalid buffers throw `GeometryError` with code `invalid_input` before
-    /// constructing a native mesh. Topology is validated by consuming operations.
-    /// Promotes each finite binary coordinate exactly; repeated/degenerate faces,
-    /// open surfaces and unused positions can be stored here. Raw arrays supply
-    /// no preceding construction history. Canonical emptiness requires both buffers empty.
+    /// Borrow a live Float64Array and Uint32Array for this call. Keep their
+    /// contents stable. The binding rejects other types before coercion.
+    /// Finite binary64 values enter exactly. Validate indices before creating
+    /// the unsigned view because conversion to that view may wrap or truncate.
+    /// Wrong types, incomplete triples, nonfinite coordinates and out-of-range
+    /// indices throw `invalid_input`. Open and degenerate faces and unused
+    /// positions are permitted. Only two empty views give canonical emptiness.
+    ///
+    /// Both native row tables reserve before conversion. Capacity overflow
+    /// throws `resource_exhausted` and reservation failure throws
+    /// `resource_unavailable`. Scalar storage and the final shared mesh
+    /// allocations remain outside these checks.
     #[wasm_bindgen(js_name = fromArrays)]
-    pub fn from_arrays(positions: Vec<f64>, indices: Vec<u32>) -> Result<Self, JsValue> {
-        if !positions.len().is_multiple_of(3) || !indices.len().is_multiple_of(3) {
-            return Err(geometry_exception(
-                "positions and indices must contain complete triples",
-                crate::errors::ValidationErrorKind::InvalidInput,
-            ));
-        }
-        let positions = positions
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .map(|row| {
-                Some(Point3::new(
-                    real_from_js(row[0])?,
-                    real_from_js(row[1])?,
-                    real_from_js(row[2])?,
-                ))
-            })
-            .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| {
-                geometry_exception(
-                    "positions must be finite",
-                    crate::errors::ValidationErrorKind::InvalidInput,
-                )
-            })?;
-        let triangles = indices
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .map(|row| {
-                let [a, b, c] = [
-                    usize::try_from(row[0]).ok()?,
-                    usize::try_from(row[1]).ok()?,
-                    usize::try_from(row[2]).ok()?,
-                ];
-                (a < positions.len() && b < positions.len() && c < positions.len())
-                    .then(|| Triangle::new(a, b, c))
-            })
-            .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| {
-                geometry_exception(
-                    "an index is outside the position array",
-                    crate::errors::ValidationErrorKind::InvalidInput,
-                )
-            })?;
-        Ok(TriangleMesh::new(positions, triangles).into())
+    pub fn from_arrays(
+        positions: &Float64Array,
+        indices: &Uint32Array,
+    ) -> Result<Self, JsValue> {
+        arrays::import(positions, indices).map(Into::into)
     }
 
     /// Reports whether there are no triangles, even if unused position rows remain.
@@ -158,81 +112,39 @@ impl MeshJs {
         u32::try_from(self.inner.positions.len()).unwrap_or(u32::MAX)
     }
 
-    /// Copies display positions/normals to Float64Array and triangle indices to Uint32Array.
-    /// Positions use lossy views, with NaN when a finite view is unavailable. Normals
-    /// are normalized sums of unit face normals, equally weighting incident faces;
-    /// failed face normalization is skipped and zero sums remain zero. Summation
-    /// and final normalization are binary64. Index casts are unchecked on a wider host.
-    /// No topology validation, post-projection collapse check or evidence receipt
-    /// is supplied. Invalid indices can panic. All three arrays are own data properties.
-    #[wasm_bindgen(js_name = toArrays)]
-    pub fn to_arrays(&self) -> Object {
-        let positions = self
-            .inner
-            .positions
-            .iter()
-            .flat_map(|point| [&point.x, &point.y, &point.z].map(real_to_js))
-            .collect::<Vec<_>>();
-        let indices = self
-            .inner
-            .triangles
-            .iter()
-            .flat_map(|triangle| triangle.indices().map(|index| index as u32))
-            .collect::<Vec<_>>();
-        let mut normals = vec![0.0; positions.len()];
-        let mut counts = vec![0_u32; self.inner.positions.len()];
-        for triangle in self.inner.triangles.iter() {
-            let [a, b, c] = triangle.indices();
-            let points = [
-                self.inner.positions[a].clone(),
-                self.inner.positions[b].clone(),
-                self.inner.positions[c].clone(),
-            ];
-            let Some(normal) = face_normal(&points) else {
-                continue;
-            };
-            for index in [a, b, c] {
-                normals[index * 3] += real_to_js(&normal.0[0]);
-                normals[index * 3 + 1] += real_to_js(&normal.0[1]);
-                normals[index * 3 + 2] += real_to_js(&normal.0[2]);
-                counts[index] += 1;
-            }
-        }
-        for (normal, count) in normals.as_chunks_mut::<3>().0.iter_mut().zip(counts) {
-            if count != 0 {
-                let length =
-                    (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2])
-                        .sqrt();
-                if length > 0.0 {
-                    normal.iter_mut().for_each(|component| *component /= length);
-                }
-            }
-        }
-        display_arrays(&positions, &normals, &indices)
+    /// Copy positions, smooth normals and indices into independent typed arrays.
+    /// See [`Self::positions`], [`Self::normals`] and [`Self::indices`] for each
+    /// channel. Failed native reservations, invalid indices or failed normal
+    /// decisions throw before publication. Host copies and scalar storage have
+    /// no total budget. No topology check or construction receipt is included.
+    #[wasm_bindgen(js_name = toArrays, unchecked_return_type = "MeshDisplayArrays")]
+    pub fn to_arrays(&self) -> Result<Object, JsValue> {
+        arrays::display(&self.inner, arrays::normals).map_err(geometry_error)
     }
 
-    /// Builds the complete display-array object and returns its copied position array.
-    /// Inherits [`Self::to_arrays`]'s projection, validation and panic limits.
-    pub fn positions(&self) -> Float64Array {
-        Reflect::get(&self.to_arrays(), &"positions".into())
-            .expect("positions exist")
-            .unchecked_into()
+    /// Copy only XYZ rows in storage order, including unused positions.
+    /// Coordinates can round, underflow or become NaN when no finite view
+    /// is available. Native reservation errors throw before the host copy.
+    pub fn positions(&self) -> Result<Float64Array, JsValue> {
+        let rows = arrays::positions(&self.inner).map_err(geometry_error)?;
+        Ok(Float64Array::from(rows.as_slice()))
     }
 
-    /// Builds the complete display-array object and returns its copied smooth-normal array.
-    /// Inherits [`Self::to_arrays`]'s skipped-face and finite-arithmetic behavior.
-    pub fn normals(&self) -> Float64Array {
-        Reflect::get(&self.to_arrays(), &"normals".into())
-            .expect("normals exist")
-            .unchecked_into()
+    /// Copy only smooth display normals. Weight incident unit face normals
+    /// equally, ignoring proved zero cross products. Unused vertices and
+    /// cancelling sums stay zero. Accumulation and normalization use binary64.
+    /// Invalid indices, failed storage and undecided or failed native direction
+    /// calculations throw. No inference about topology follows from a normal.
+    pub fn normals(&self) -> Result<Float64Array, JsValue> {
+        let rows = arrays::normals(&self.inner).map_err(geometry_error)?;
+        Ok(Float64Array::from(rows.as_slice()))
     }
 
-    /// Builds the complete display-array object and returns its copied index array.
-    /// Still computes positions/normals and inherits [`Self::to_arrays`]'s panic limits.
-    pub fn indices(&self) -> Uint32Array {
-        Reflect::get(&self.to_arrays(), &"indices".into())
-            .expect("indices exist")
-            .unchecked_into()
+    /// Copy only triangle indices in winding order. Reject missing vertices,
+    /// indices wider than u32 and failed native reservations before copying.
+    pub fn indices(&self) -> Result<Uint32Array, JsValue> {
+        let rows = arrays::indices(&self.inner).map_err(geometry_error)?;
+        Ok(Uint32Array::from(rows.as_slice()))
     }
 
     /// Strict interior of the regularized nonzero-winding solid. Internal

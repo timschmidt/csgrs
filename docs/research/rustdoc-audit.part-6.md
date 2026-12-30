@@ -6687,3 +6687,106 @@ CORE finding or upstream rerun.
 Local evidence branch `rustdoc-profile-storage-20261230` at
 `48e2b18660333845c52de6a5bcc4d6a953279fae` retains `docs/evidence/2026-12-30-profile-storage`
 (123 files, 545,952 bytes, digest `bab94dcf573b557650c9bc5df92dae845d74bd9e2f3e98df46f6af48b8932330`).
+
+## Indexed mesh arrays and planar triangulation (30 December 2026)
+
+**Parent witnesses.** On `74455a200` the generated JS binding
+silently admitted a fractional triangle index, a wrapped index
+of 2^32 and coerced coordinates. A shadowed length omitted a
+vertex and a detached buffer leaked a TypeError. At 64 MiB of
+WASM linear memory, 1,048,576 point rows, 8,388,608 triangle rows
+and 3,145,728 triangle rows each trapped in a fresh process.
+P5–P6, P8–P9, P19–P20 and P30 govern raw coordinate adoption,
+native triangulation, projection, certainty and failure.
+
+**Reviewed scope.** Reviewed the new array module throughout,
+and affected bodies, declarations, exports and consumers in
+the remaining paths. Other passages retain their prior scope.
+
+- `benchmarks/rust/feature_pipeline.rs`
+- `examples/basic2d_shapes_and_offsetting.rs`
+- `examples/perf_atlas.rs`
+- `fuzz/fuzz_targets/fuzz_curve_polygon_triangulate.rs`
+- `fuzz/fuzz_targets/fuzz_curve_shape_catalog.rs`
+- `fuzz/fuzz_targets/fuzz_gerber_import.rs`
+- `fuzz/fuzz_targets/fuzz_svg_import.rs`
+- `src/curve/mod.rs`
+- `src/curve/native.rs`
+- `src/wasm/arrays.rs`
+- `src/wasm/curve_js.rs`
+- `src/wasm/mesh_js.rs`
+- `src/wasm/mod.rs`
+- `tests/curve_constructor_failures.rs`
+- `tests/exact_linear_modeling.rs`
+- `tests/mixed_modeling_profiles.rs`
+
+- Migrated all current callers to `curve::triangulate`.
+  The flat surface retains operation certainty and mesh
+  construction history. Nonlinear profiles can require
+  sampling. Strict consumers in the pipeline and example
+  require certification. The example also uses strict
+  ring and keyhole Booleans. Its principal-policy offsets
+  and final STL files supply no independent history.
+- Import through intrinsic typed view checks, including
+  cross-realm subarrays. Inspect both table shapes and
+  reserve both native vectors before conversion. Promote
+  finite binary64 coordinates exactly. Reject indices
+  outside the current position count. The mesh starts with
+  untracked history. This permits open or degenerate faces.
+  See the [caller migration](../MIGRATIONS.md#triangulate-profiles-and-exchange-indexed-arrays-2026-12-30).
+- Check native triple counts, byte sizes, allocations and
+  index ranges before publishing the requested channels.
+  Single-channel readers no longer produce every array.
+  Spatial normals combine projected unit directions with
+  equal face weights. Proved zero directions contribute
+  nothing. Propagate scalar and index failures. Planar rows
+  use +Z. Native receipts precede projection. Coordinates
+  can round or become NaN. See [display semantics](../../bindings/js/WASM.md#indexed-mesh-arrays)
+  and [measured tradeoffs](feature-tradeoffs.md#checked-indexed-mesh-arrays-30-december-2026).
+  Checked ordered rows and unit normals independently before
+  comparing the three channel digests on a 512-vertex fan.
+  Import was slower on this fixture.
+
+**Remaining storage failure.** The two largest probes now
+throw `resource_unavailable` and permit retry. The 3,145,728-face
+probe still traps after the row buffers fit. In separate native
+processes refusing a second allocation for 31 positions
+(4,480 bytes) or 79 triangles (1,912 bytes) aborted the
+unchanged Hypermesh constructor. In an isolated prototype
+shared vectors adopted both allocations and passed 18
+fact-identity tests after slice and fixture corrections.
+The prototype is archived separately. It requires caller,
+retained-capacity, performance and lifetime checks before
+admission. Scalar internals, host allocations and final
+mesh ownership remain outside the checked reservations.
+
+**Checks.** Passed workspace all-feature all-target checking,
+targeted Clippy including wasm32 and four isolated fuzz
+drivers, formatting, 114 root unit tests, 34 integration
+tests, eight atlas tests and seven doctests. Ran the strict
+example to six binary STL outputs. Generated bindings passed
+55 Node tests plus standalone scripts and TypeScript checks.
+The parent and candidate report the same two unused
+documentation dependencies.
+
+- Checked 3,957 linked pages,
+  1,440 fields, 2,914 derived methods
+  and 592 associated types across
+  default, all-feature and wasm public and private host builds.
+  Checked 14 development inventories and expansions and
+  156 documented registrations across six executables.
+- Reconciled 103,109 literal declarations, 1,829 inner docs,
+  three README inclusions, 1,285 block locals and 115
+  integration digests. Passed 14 interval inventory tests.
+  Local candidates were unchanged. Two unavailable Alumina
+  siblings retain their earlier records.
+
+The owner waived the full workflow matrix. These counts
+cannot establish repository-wide semantic review. The
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches 40 archived failures and four controls. No new CORE
+finding or upstream rerun.
+
+Local evidence branch `rustdoc-mesh-arrays-20261230` at
+`a1b33d0536e011eda56d6ea7600ad38ba95d0feb` retains `docs/evidence/2026-12-30-mesh-arrays`
+(109 files, 396,812 bytes, digest `96d9d2b04c784994352126ca2fbde70bf5898adb9ef7694bdb18b8ec88b180c2`).

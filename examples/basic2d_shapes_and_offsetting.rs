@@ -1,9 +1,9 @@
 //! Basic 2D curves, including offset variants, exported as flat STL files.
 //! Requires `curve,stl-io`; `offset` enables two additional outputs. Circular
-//! profiles are sampled polygons. Ring/keyhole Booleans permit `APPROXIMATE_512`
-//! and immediately extract values, so their operation receipts are not reported.
-//! Subsequent strict triangulation is not a certification of earlier decisions
-//! or analytic-circle fidelity. Writes/replaces files beneath the working directory.
+//! profiles are sampled polygons. Require certified construction and triangulation
+//! decisions. The optional offsets use Hypercurve's principal policy and do
+//! not return separate receipts. Binary STL omits history and can round
+//! coordinates. Writes or replaces files beneath the working directory.
 
 use csgrs::{GeometryContext, curve, io::stl::to_stl_binary};
 use hypercurve::CurveRegion2;
@@ -25,12 +25,12 @@ fn main() {
     let circle = curve::circle(1.0, 64, GeometryContext::STRICT)
         .and_then(csgrs::GeometryOutcome::require_certified)
         .expect("valid planar fixture");
-    let ring = curve::ring(r(2.0), r(0.25), 64, GeometryContext::APPROXIMATE_512)
-        .expect("ring Boolean")
-        .into_value();
-    let keyhole = curve::keyhole(r(1.0), r(0.4), r(1.5), 32, GeometryContext::APPROXIMATE_512)
-        .expect("keyhole Boolean")
-        .into_value();
+    let ring = curve::ring(r(2.0), r(0.25), 64, GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .expect("certified ring Boolean");
+    let keyhole = curve::keyhole(r(1.0), r(0.4), r(1.5), 32, GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .expect("certified keyhole Boolean");
 
     write_curve(&square, "square");
     write_curve(&circle, "circle");
@@ -62,16 +62,16 @@ fn r(value: f64) -> Real {
     Real::try_from(value).expect("example values must be finite")
 }
 
-/// Strictly triangulates a planar region, extracts the outcome and writes binary STL.
-/// This is a flat triangle mesh rather than a closed solid. Triangulation/export/
-/// write errors panic; operation and export evidence are not reported or saved.
+/// Require certified triangulation decisions before projecting to binary STL.
+/// The flat surface need not enclose a solid. Triangulation, certification,
+/// export or write failures panic. The file omits construction evidence.
 fn write_curve(region: &CurveRegion2, name: &str) {
     fs::write(
         Path::new(PATH).join(name).with_extension("stl"),
         to_stl_binary(
-            &curve::try_triangulate(region, csgrs::GeometryContext::STRICT)
-                .unwrap()
-                .into_value(),
+            &curve::triangulate(region, csgrs::GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
+                .unwrap(),
             name,
         )
         .unwrap(),

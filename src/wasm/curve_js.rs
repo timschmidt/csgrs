@@ -13,16 +13,15 @@ use crate::context::GeometryDecisions;
 use crate::curve;
 use crate::errors::{ValidationError, ValidationErrorKind};
 use crate::wasm::{
+    arrays,
     context_js::{
         GeometryBoolResultJs, GeometryBoundsResultJs, GeometryCertaintyJs,
         GeometryQueryStatusJs,
     },
-    display_arrays, geometry_context, geometry_count, geometry_error, geometry_exception,
-    geometry_scalar, property,
+    geometry_context, geometry_count, geometry_error, geometry_scalar, invalid_input,
+    property,
 };
-use crate::wasm::{
-    matrix_js::Matrix4Js, mesh_js::MeshJs, point_js::Point3Js, real_from_js, real_to_js,
-};
+use crate::wasm::{matrix_js::Matrix4Js, mesh_js::MeshJs, point_js::Point3Js, real_from_js};
 use crate::{GeometryCertainty, GeometryOutcome, TriangleMesh};
 use hypercurve::{Contour2, CurveRegion2};
 use js_sys::{Array, Object, Reflect};
@@ -115,12 +114,6 @@ export interface RegionProfilesResult {
     approximate512Consumed: boolean;
 }
 "#;
-
-/// Use the modeling exception category for malformed records and throwing
-/// host accessors. Avoid invoking a user-defined string conversion on errors.
-fn invalid_input(message: &str) -> JsValue {
-    geometry_exception(message, ValidationErrorKind::InvalidInput)
-}
 
 /// Require a JS iterable and convert lookup and iterator-construction failures
 /// to input errors. Individual iterator steps can still fail.
@@ -402,32 +395,19 @@ impl CurveRegionJs {
         self.inner.is_empty()
     }
 
-    /// Triangulates the modeled XY region and copies display positions, normals and indices into JS arrays.
-    /// Returns Float64Array XYZ positions with Z zero, constant +Z normals,
-    /// Uint32Array indices and local certainty fields. Native triangulation follows
-    /// [`curve::try_triangulate`]'s mixed exact/sampled boundary contract.
-    /// Position views can round or become NaN; index casts are unchecked on a
-    /// wider host. Mesh construction history is not exported in this object, and
-    /// no post-projection topology check occurs. Arrays and receipt are own fields.
-    #[wasm_bindgen(js_name = toArrays)]
+    /// Triangulate the XY region under the selected policy and copy its display arrays.
+    /// Each XYZ triple has Z zero and a +Z normal. Uint32 indices follow native
+    /// winding. The receipt covers [`curve::triangulate`], including any sampling,
+    /// before binary64 projection. Rounding can collapse triangles and unavailable
+    /// coordinate views become NaN. No construction history or projected topology
+    /// check is included. Native geometry, index and table errors throw before
+    /// publication. Host copies have no WASM reservation guarantee.
+    #[wasm_bindgen(js_name = toArrays, unchecked_return_type = "RegionDisplayArrays")]
     pub fn to_arrays(&self, approximate_512: bool) -> Result<Object, JsValue> {
-        let outcome = curve::try_triangulate(&self.inner, geometry_context(approximate_512))
+        let outcome = curve::triangulate(&self.inner, geometry_context(approximate_512))
             .map_err(geometry_error)?;
-        let mesh = outcome.value;
-        let positions = mesh
-            .positions
-            .iter()
-            .flat_map(|point| [real_to_js(&point.x), real_to_js(&point.y), 0.0])
-            .collect::<Vec<_>>();
-        let normals = (0..mesh.positions.len())
-            .flat_map(|_| [0.0, 0.0, 1.0])
-            .collect::<Vec<_>>();
-        let indices = mesh
-            .triangles
-            .iter()
-            .flat_map(|triangle| triangle.indices().map(|index| index as u32))
-            .collect::<Vec<_>>();
-        let object = display_arrays(&positions, &normals, &indices);
+        let object =
+            arrays::display(&outcome.value, arrays::planar_normals).map_err(geometry_error)?;
         display_certainty(&object, outcome.certainty);
         Ok(object)
     }

@@ -156,15 +156,15 @@ pub use native::sweep;
 /// Move a triangle mesh in all three dimensions, including out of the XY plane.
 ///
 pub use native::translated_solid;
+/// Mesh planar material around its holes, recording any boundary sampling.
+///
+pub use native::triangulate;
 /// Build a capped mesh along Z, sampling nonlinear profile interiors as needed.
 ///
 pub use native::try_extrude;
 /// Use a full displacement with nonzero Z for a possibly oblique extrusion.
 ///
 pub use native::try_extrude_vector;
-/// Mesh planar material around its holes, recording any boundary sampling.
-///
-pub use native::try_triangulate;
 
 // Field, raster and text inputs
 #[cfg(feature = "image-io")]

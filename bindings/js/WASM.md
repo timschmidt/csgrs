@@ -63,6 +63,43 @@ example, `subdivide(0xffffffff)` preserves an empty mesh and reports
 For `fromArrays`, validate index values before constructing a `Uint32Array`.
 The binding sees only the integers already stored in the array.
 
+## Indexed mesh arrays
+
+`MeshJs.fromArrays(positions, indices)` borrows a live `Float64Array`
+of XYZ triples and a live `Uint32Array` of zero-based triangle triples.
+Subarrays are valid. Keep both views stable during the call. The importer
+uses their actual lengths, including for views from another realm. It
+rejects ordinary arrays, detached views, other element types, incomplete
+triples, nonfinite coordinates and missing vertices with `invalid_input`.
+It adopts the binary64 values exactly and starts a new model with
+untracked history. An open surface, a degenerate triangle or unused
+positions can be stored. Only two empty tables give the canonical
+empty mesh.
+
+`mesh.toArrays()` returns a `MeshDisplayArrays` snapshot. Each typed
+array is independently writable after the mesh is freed. You can also
+request one channel at a time.
+
+- `positions()` copies all XYZ rows, including unused positions. A
+  coordinate can round or underflow. NaN marks an unavailable finite view.
+- `indices()` copies the oriented triangle triples and checks every index.
+- `normals()` sums projected unit normals with equal weight per incident
+  face and normalizes the sum in binary64. A proved zero cross product
+  contributes nothing. Unused vertices and cancelling sums stay zero.
+  An undecided face direction or scalar failure throws.
+
+`region.toArrays(approximate_512)` returns `RegionDisplayArrays` with
+zero Z coordinates, positive unit Z normals and a local triangulation
+receipt. Check the receipt before using the result. Neither display
+format certifies topology after rounding. Keep the original geometry
+and construction receipts for subsequent modeling.
+
+Native staging tables report `resource_exhausted` for size overflow
+and `resource_unavailable` for refused reservations. Host arrays,
+scalar storage and final shared mesh allocations have separate costs.
+An input can fit the row tables and still exhaust linear memory while
+the native mesh is being constructed.
+
 ## Certainty and query status
 
 Completed receipt-bearing results expose `certainty` as `GeometryCertaintyJs`;

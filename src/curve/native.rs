@@ -2372,12 +2372,12 @@ pub fn hilbert_paths(
 /// qualifications. Validation checks valid, unique, nondegenerate triangle geometry;
 /// it does not require a closed solid or certify fidelity to the original curves.
 /// Output buffer growth can fail as described by [`try_extrude_vector`].
-pub fn try_triangulate(
+pub fn triangulate(
     input: &CurveRegion2,
     context: GeometryContext,
 ) -> Result<GeometryOutcome<TriangleMesh>, ValidationError> {
     let decisions = GeometryDecisions::new(context);
-    let mesh = try_triangulate_with(input, &decisions)?;
+    let mesh = triangulate_with(input, &decisions)?;
     Ok(decisions.finish_mesh(mesh))
 }
 
@@ -2387,7 +2387,7 @@ pub fn try_triangulate(
 /// positions through the shared emitter, and applies surface validation once to
 /// the completed mesh. Material/hole grouping remains the curve kernel's decision;
 /// Hypertri owns cap triangulation. Empty profile lists leave both buffers empty.
-fn try_triangulate_with(
+fn triangulate_with(
     input: &CurveRegion2,
     decisions: &GeometryDecisions,
 ) -> Result<TriangleMesh, ValidationError> {
@@ -2409,7 +2409,7 @@ fn try_triangulate_with(
 
 /// Chord-error request used to sample nonlinear interiors for modeling.
 ///
-/// [`try_triangulate`], [`try_extrude`], [`try_extrude_vector`], [`sweep`],
+/// [`triangulate`], [`try_extrude`], [`try_extrude_vector`], [`sweep`],
 /// [`extrude_twisted`] and [`revolve`] consume an exact line profile's own
 /// coordinates, even beside curved components or holes. Curved boundaries use
 /// [`hypercurve::CurveRegionProfile2::sample_to_linear_contours`], retaining
@@ -5307,14 +5307,14 @@ mod tests {
                 .is_empty()
         );
 
-        let mesh = try_triangulate(
+        let mesh = triangulate(
             &square(two, GeometryContext::STRICT)
                 .and_then(GeometryOutcome::require_certified)
                 .expect("valid planar fixture"),
             GeometryContext::STRICT,
         )
-        .expect("square triangulation")
-        .into_value();
+        .and_then(GeometryOutcome::require_certified)
+        .expect("certified square triangulation");
         assert_eq!(mesh.positions.len(), 4);
         assert_eq!(mesh.triangles.len(), 2);
         assert!(
