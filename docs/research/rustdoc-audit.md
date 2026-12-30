@@ -66407,13 +66407,19 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Shared mesh rows](rustdoc-audit.part-6.md#shared-mesh-rows-30-december-2026)
 
+## PCB profile storage (30 December 2026)
+
+[PCB profile storage](rustdoc-audit.part-6.md#pcb-profile-storage-30-december-2026)
+
 ## Next work
 
 Apply the [pre-release caller migration](#exact-control-net-inputs-29-december-2026)
 throughout the stack. Check remaining modeling operations
 that accept display-only arguments or lose certainty through
-paired entry points. Check Hypercircuit point tables and
-remaining ABI handle allocations. Follow [shared mesh rows](#shared-mesh-rows-30-december-2026)
+paired entry points and remaining ABI handle allocations.
+Follow [PCB profile storage](#pcb-profile-storage-30-december-2026)
+into receipt and omission tables, partial coverage and
+allocation while reporting failures. Follow [shared mesh rows](#shared-mesh-rows-30-december-2026)
 into unchecked header and fact allocations, vectors with
 spare capacity and copy-on-write costs. Follow [signed small fractions and cold negation](#signed-small-fractions-and-cold-negation-29-december-2026)
 into private storage for a cold 31/29, transient misses and the

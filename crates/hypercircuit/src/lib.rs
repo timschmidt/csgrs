@@ -582,3 +582,7 @@ pub use tscircuit_routing::{
 /// Collect release evidence for one resolved board and inspect every outstanding blocker.
 #[cfg(feature = "drc")]
 pub use workflow::{ReleaseBlocker, ReleaseError, ReleaseOptions, ReleaseReport};
+
+#[cfg(all(test, feature = "geometry"))]
+#[path = "../../hypermesh/src/test_allocation.rs"]
+mod test_allocation;

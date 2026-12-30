@@ -15,6 +15,39 @@ use hyperreal::Real;
 
 use super::GeometryMaterializationError as Error;
 
+/// Label an allocation error only on failure, retaining its typed cause.
+fn storage(field: impl Display, source: csgrs::errors::ValidationError) -> Error {
+    Error::ProjectionStorage {
+        field: field.to_string(),
+        source,
+    }
+}
+
+/// Reserve the exact number of projected rows before converting the first.
+pub(super) fn table<T>(count: usize, field: impl Display) -> Result<Vec<T>, Error> {
+    super::profile_table(count).map_err(|error| storage(field, error))
+}
+
+/// Make room for a whole segment or a subdivision step before writing
+/// any of it. Allow amortized growth of unknown-length paths. On refusal
+/// retain the requested total length, including previously accepted rows.
+pub(super) fn grow<T>(
+    rows: &mut Vec<T>,
+    additional: usize,
+    field: impl Display,
+) -> Result<(), Error> {
+    use csgrs::errors::ValidationError;
+    let Some(elements) = rows
+        .len()
+        .checked_add(additional)
+        .filter(|&n| std::alloc::Layout::array::<T>(n).is_ok())
+    else {
+        return Err(storage(field, ValidationError::CapacityOverflow));
+    };
+    rows.try_reserve(additional)
+        .map_err(|_| storage(field, ValidationError::AllocationFailed { elements }))
+}
+
 /// Round a source scalar independently of any cached display approximation.
 /// Materialize the field path only on error.
 pub(super) fn scalar(value: &Real, field: impl Display) -> Result<f64, Error> {
@@ -64,19 +97,14 @@ pub(crate) fn project_cubic_bezier(
             left[1] * 0.5 + right[1] * 0.5,
         ]
     };
-    let allocation_error = || {
-        Error::RouteOutline(format!(
-            "{source} cubic Bezier projection exceeds addressable memory"
-        ))
-    };
     let mut output = Vec::new();
     let mut pending = Vec::new();
-    pending.try_reserve(1).map_err(|_| allocation_error())?;
+    grow(&mut pending, 1, format_args!("{source} cubic subdivision"))?;
     pending.push(controls);
 
     while let Some(segment @ [start, control0, control1, end]) = pending.pop() {
         if within_chord_error(segment, chord_error, source)? {
-            output.try_reserve(1).map_err(|_| allocation_error())?;
+            grow(&mut output, 1, format_args!("{source} cubic endpoints"))?;
             output.push(if pending.is_empty() {
                 bezier.end().clone()
             } else {
@@ -98,7 +126,7 @@ pub(crate) fn project_cubic_bezier(
                 "{source} cubic Bezier projection stagnated before meeting its chord error"
             )));
         }
-        pending.try_reserve(2).map_err(|_| allocation_error())?;
+        grow(&mut pending, 2, format_args!("{source} cubic subdivision"))?;
         pending.push(right);
         pending.push(left);
     }

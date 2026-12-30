@@ -14,6 +14,8 @@
 //! destroys the information needed by `hyperdrc` or an interchange adapter.
 
 pub(crate) mod projection;
+#[cfg(test)]
+mod storage_tests;
 
 use std::cell::Cell;
 use std::cmp::Ordering;
@@ -1183,6 +1185,13 @@ pub enum GeometryMaterializationError {
         /// Original overflow, undecided rounding or resource failure.
         source: hyperreal::Problem,
     },
+    /// An ordered projection table could not be reserved. No prefix is published.
+    ProjectionStorage {
+        /// Route or board contour and the affected table.
+        field: String,
+        /// Addressability failure or refused reservation with the total row count.
+        source: csgrs::errors::ValidationError,
+    },
     /// The strict control-to-chord comparison was inconclusive.
     UndecidedFlatness {
         /// Cubic segment undergoing subdivision.
@@ -1282,6 +1291,9 @@ impl Display for GeometryMaterializationError {
             Self::Projection { field, source } => {
                 write!(formatter, "cannot project {field}: {source}")
             }
+            Self::ProjectionStorage { field, source } => {
+                write!(formatter, "cannot reserve {field}: {source}")
+            }
             Self::UndecidedFlatness {
                 field,
                 needed,
@@ -1350,7 +1362,7 @@ impl std::error::Error for GeometryMaterializationError {
             Self::Stitching(error) => Some(error),
             Self::BoardBoundary(source) => Some(source),
             Self::Bounds(source) => Some(source),
-            Self::Construction(source) => Some(source),
+            Self::Construction(source) | Self::ProjectionStorage { source, .. } => Some(source),
             _ => None,
         }
     }
@@ -3924,6 +3936,18 @@ fn transform_point(point: &Point2, placement: &PcbPlacement) -> Point2 {
     placement.transform_point(point)
 }
 
+/// Reserve one complete, empty profile table. Check the inline byte
+/// layout before asking the allocator. This covers neither nested scalar
+/// storage nor subsequent contour admission.
+pub(crate) fn profile_table<T>(count: usize) -> Result<Vec<T>, csgrs::errors::ValidationError> {
+    use csgrs::errors::ValidationError;
+    std::alloc::Layout::array::<T>(count).map_err(|_| ValidationError::CapacityOverflow)?;
+    let mut rows = Vec::new();
+    rows.try_reserve_exact(count)
+        .map_err(|_| ValidationError::AllocationFailed { elements: count })?;
+    Ok(rows)
+}
+
 /// Union round strokes for line-only routes. A mixed route projects every
 /// segment into one binary64 stroke, recording each curved family present.
 /// Round inputs to nearest with even ties. Sample an arc by the requested
@@ -3977,10 +4001,23 @@ fn route_profile(
         .segments
         .iter()
         .any(|segment| matches!(segment, crate::PcbRouteSegment::CubicBezier(_)));
-    let mut points = vec![route.segments[0].start().clone()];
+    // Every segment contributes at least its endpoint. A slice of route
+    // segments is necessarily short enough for one additional row count.
+    let mut points = projection::table(
+        route.segments.len() + 1,
+        format_args!("{source} centerline"),
+    )?;
+    points.push(route.segments[0].start().clone());
     for (index, segment) in route.segments.iter().enumerate() {
         match segment {
-            crate::PcbRouteSegment::Line(segment) => points.push(segment.end().clone()),
+            crate::PcbRouteSegment::Line(segment) => {
+                projection::grow(
+                    &mut points,
+                    1,
+                    format_args!("{source}[{index}] line endpoint"),
+                )?;
+                points.push(segment.end().clone());
+            }
             crate::PcbRouteSegment::CircularArc(arc) => {
                 let field = format!("{source}[{index}]");
                 let [cx, cy] = projection::point(arc.center(), format_args!("{field}.center"))?;
@@ -4026,11 +4063,7 @@ fn route_profile(
                     )));
                 }
                 let steps = (sweep / maximum_step).ceil().max(1.0) as usize;
-                points.try_reserve(steps).map_err(|_| {
-                    GeometryMaterializationError::RouteOutline(format!(
-                        "{field} arc projection exceeds addressable memory"
-                    ))
-                })?;
+                projection::grow(&mut points, steps, format_args!("{field} arc endpoints"))?;
                 for step in 1..steps {
                     let fraction = step as f64 / steps as f64;
                     let angle = if arc.direction() == hyperpath::ArcDirection::Ccw {
@@ -4048,11 +4081,18 @@ fn route_profile(
                 points.push(arc.end().clone());
             }
             crate::PcbRouteSegment::CubicBezier(bezier) => {
-                points.extend(projection::project_cubic_bezier(
+                let field = format!("{source}[{index}]");
+                let leaves = projection::project_cubic_bezier(
                     bezier,
                     options.route_bezier_chord_error,
-                    &format!("{source}[{index}]"),
-                )?);
+                    &field,
+                )?;
+                projection::grow(
+                    &mut points,
+                    leaves.len(),
+                    format_args!("{field} centerline"),
+                )?;
+                points.extend(leaves);
             }
         }
     }
@@ -4089,13 +4129,15 @@ fn finite_stroked_polyline_profile(
     source: &str,
     decisions: &MaterializationDecisions,
 ) -> Result<CurveRegion2, GeometryMaterializationError> {
-    let points = points
-        .iter()
-        .enumerate()
-        .map(|(index, point)| {
-            projection::point(point, format_args!("{source}.centerline[{index}]"))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut projected =
+        projection::table(points.len(), format_args!("{source} projected centerline"))?;
+    for (index, point) in points.iter().enumerate() {
+        projected.push(projection::point(
+            point,
+            format_args!("{source}.centerline[{index}]"),
+        )?);
+    }
+    let points = projected;
     if points.len() < 2 {
         return Err(GeometryMaterializationError::InvalidRoute(
             source.to_owned(),
@@ -4118,7 +4160,7 @@ fn finite_stroked_polyline_profile(
         }
         Ok([dx / length, dy / length])
     };
-    let mut directions = Vec::with_capacity(points.len() - 1);
+    let mut directions = projection::table(points.len() - 1, format_args!("{source} directions"))?;
     for pair in points.windows(2) {
         directions.push(direction(pair[0], pair[1])?);
     }
@@ -4153,15 +4195,6 @@ fn finite_stroked_polyline_profile(
     };
     /// Each semicircle omits both contacts supplied by the sides.
     const CAP_STEPS: i32 = 12;
-    let mut outline = Vec::new();
-    outline
-        .try_reserve_exact(2 * (points.len() + CAP_STEPS as usize - 1))
-        .map_err(|_| {
-            GeometryMaterializationError::RouteOutline(format!(
-                "{source} projected outline storage unavailable"
-            ))
-        })?;
-    outline.extend((0..points.len()).map(|index| offset(index, 1.0)));
     let cap = |center: [f64; 2], [tx, ty]: [f64; 2]| {
         (1..CAP_STEPS).map(move |step| {
             let angle =
@@ -4173,18 +4206,25 @@ fn finite_stroked_polyline_profile(
             ]
         })
     };
-    outline.extend(cap(
-        points[points.len() - 1],
-        directions[directions.len() - 1],
-    ));
-    outline.extend((0..points.len()).rev().map(|index| offset(index, -1.0)));
     let [tx, ty] = directions[0];
-    outline.extend(cap(points[0], [-tx, -ty]));
-    let outline = outline
-        .into_iter()
-        .map(finite_profile_point)
-        .collect::<Result<Vec<_>, GeometryMaterializationError>>()?;
-    match admit_polygon(&outline, decisions) {
+    // The existing [f64; 2] slice bounds the count arithmetic. Check
+    // the larger inline Real rows before promoting any output coordinate.
+    let count = 2 * (points.len() + CAP_STEPS as usize - 1);
+    let mut outline = projection::table(count, format_args!("{source} outline"))?;
+    for pair in (0..points.len())
+        .map(|index| offset(index, 1.0))
+        .chain(cap(
+            points[points.len() - 1],
+            directions[directions.len() - 1],
+        ))
+        .chain((0..points.len()).rev().map(|index| offset(index, -1.0)))
+        .chain(cap(points[0], [-tx, -ty]))
+    {
+        let point = finite_profile_point(pair)?;
+        outline.push([point.x, point.y]);
+    }
+    debug_assert_eq!(outline.len(), count);
+    match admit_coordinates(&outline, decisions) {
         Err(CurveOperationError::Native(hypercurve::CurveError::ZeroLengthLine)) => {
             finite_swept_polyline_profile(&points, half_width, source, decisions)
         }
@@ -4204,7 +4244,7 @@ fn finite_swept_polyline_profile(
     decisions: &MaterializationDecisions,
 ) -> Result<CurveRegion2, GeometryMaterializationError> {
     let mut swept = None::<CurveRegion2>;
-    let mut add_profile = |vertices: &[Point2],
+    let mut add_profile = |vertices: &[[Real; 2]],
                            part: &str,
                            index: usize|
      -> Result<(), GeometryMaterializationError> {
@@ -4212,7 +4252,7 @@ fn finite_swept_polyline_profile(
             feature: format!("{source} swept-polyline {part} {index}"),
             source: error,
         };
-        let profile = admit_polygon(vertices, decisions).map_err(failure)?;
+        let profile = admit_coordinates(vertices, decisions).map_err(failure)?;
         swept = Some(match swept.take() {
             Some(existing) => decisions
                 .exact_curve(|| existing.boolean_region(&profile, hypercurve::BooleanOp::Union))
@@ -4222,6 +4262,8 @@ fn finite_swept_polyline_profile(
         Ok(())
     };
 
+    // A single joint-sized table also holds every four-corner rectangle.
+    let mut vertices = projection::table(16, format_args!("{source} swept vertices"))?;
     for (index, pair) in points.windows(2).enumerate() {
         let dx = pair[1][0] - pair[0][0];
         let dy = pair[1][1] - pair[0][1];
@@ -4232,16 +4274,17 @@ fn finite_swept_polyline_profile(
             ));
         }
         let normal = [-dy / length * half_width, dx / length * half_width];
-        let rectangle = [
+        vertices.clear();
+        for pair in [
             [pair[0][0] + normal[0], pair[0][1] + normal[1]],
             [pair[1][0] + normal[0], pair[1][1] + normal[1]],
             [pair[1][0] - normal[0], pair[1][1] - normal[1]],
             [pair[0][0] - normal[0], pair[0][1] - normal[1]],
-        ]
-        .into_iter()
-        .map(finite_profile_point)
-        .collect::<Result<Vec<_>, GeometryMaterializationError>>()?;
-        add_profile(&rectangle, "segment", index)?;
+        ] {
+            let point = finite_profile_point(pair)?;
+            vertices.push([point.x, point.y]);
+        }
+        add_profile(&vertices, "segment", index)?;
     }
 
     let quadrant: [[f64; 2]; 4] = std::array::from_fn(|step| {
@@ -4249,16 +4292,17 @@ fn finite_swept_polyline_profile(
         [x * half_width, y * half_width]
     });
     for (index, point) in points.iter().enumerate() {
-        let mut joint = Vec::with_capacity(16);
+        vertices.clear();
         let mut offsets = quadrant;
         for _ in 0..4 {
             for offset in &mut offsets {
                 let [x, y] = *offset;
-                joint.push(finite_profile_point([point[0] + x, point[1] + y])?);
+                let vertex = finite_profile_point([point[0] + x, point[1] + y])?;
+                vertices.push([vertex.x, vertex.y]);
                 *offset = [-y, x];
             }
         }
-        add_profile(&joint, "joint", index)?;
+        add_profile(&vertices, "joint", index)?;
     }
 
     swept.ok_or_else(|| GeometryMaterializationError::InvalidRoute(source.to_owned()))
@@ -4312,9 +4356,24 @@ fn admit_polygon(
             .iter()
             .map(|point| [point.x.clone(), point.y.clone()]),
     );
-    let contour = Contour2::from_real_ring(&coordinates)?;
+    admit_coordinates(&coordinates, decisions)
+}
+
+/// Admit one complete ordered polygon without another point table.
+/// The caller decides whether a zero-length edge permits a stroke retry.
+/// Preserve storage and predicate failures separately from that case.
+fn admit_coordinates(
+    coordinates: &[[Real; 2]],
+    decisions: &MaterializationDecisions,
+) -> Result<CurveRegion2, CurveOperationError> {
+    let contour = Contour2::from_real_ring(coordinates)?;
+    let mut contours = Vec::new();
+    contours
+        .try_reserve_exact(1)
+        .map_err(hypercurve::CurveError::from)?;
+    contours.push(contour);
     decisions
-        .exact_curve(|| CurveRegion2::try_from_native_material_contours(vec![contour]))
+        .exact_curve(|| CurveRegion2::try_from_native_material_contours(contours))
         .map_err(CurveOperationError::Exact)
 }
 

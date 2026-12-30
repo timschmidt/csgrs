@@ -11,7 +11,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use csgrs::curve;
-use hypercurve::{CurveRegion2, Point2 as CurvePoint2};
+use hypercurve::CurveRegion2;
 use hyperdrc::authoring_intent::{
     AuthoredComponentEnvelope, AuthoredComponentEnvelopeKind, AuthoredComponentSide,
     AuthoredFunctionalRole, AuthoredFunctionalRoleKind, AuthoredKeepout, AuthoredKeepoutScope,
@@ -211,16 +211,16 @@ pub enum DrcHandoffOmission {
         /// Nonpolygonal primitive excluded from envelope construction.
         graphic: String,
     },
-    /// Courtyard/body polygons could not become one certified placement envelope.
+    /// A courtyard or body polygon produced an empty placement envelope.
     InvalidComponentEnvelope(
-        /// Qualified envelope label, with a Boolean diagnostic when available.
+        /// Qualified label of the empty polygon.
         String,
     ),
     /// A keepout or placement envelope failed construction with a retained cause.
     ProfileConstruction {
         /// Qualified keepout, courtyard or component body name.
         source: String,
-        /// Original polygon constructor error, including undecided predicates.
+        /// Original table, polygon or courtyard union error, including undecided predicates.
         error: csgrs::errors::ValidationError,
     },
     /// A placed component has neither a usable courtyard nor a body envelope.
@@ -769,16 +769,9 @@ impl HyperDrcHandoff {
             .keepouts
             .iter()
             .filter_map(|keepout| {
-                let profile = match curve::polygon_points(
-                    &keepout
-                        .boundary
-                        .iter()
-                        .map(|point| CurvePoint2::new(point.x.clone(), point.y.clone()))
-                        .collect::<Vec<_>>(),
-                    csgrs::GeometryContext::STRICT,
-                )
-                .and_then(csgrs::GeometryOutcome::require_certified)
-                {
+                let profile = match strict_polygon(&keepout.boundary, |point| {
+                    [point.x.clone(), point.y.clone()]
+                }) {
                     Ok(profile) => profile,
                     Err(error) => {
                         omissions.push(DrcHandoffOmission::ProfileConstruction {
@@ -1820,63 +1813,19 @@ fn component_envelope(
         ));
         return None;
     };
-    let courtyard_graphics = pattern
-        .graphics
-        .iter()
-        .filter(|graphic| graphic.layer == LayerRole::Courtyard)
-        .collect::<Vec<_>>();
-    let mut courtyard_complete = true;
-    let mut courtyard_profiles = Vec::new();
-    for graphic in &courtyard_graphics {
-        let LandPatternGraphicPrimitive::Polygon { vertices, .. } = &graphic.primitive else {
-            courtyard_complete = false;
-            omissions.push(DrcHandoffOmission::UnsupportedCourtyardGraphic {
-                instance: placement.instance.as_str().to_owned(),
-                graphic: graphic.id.as_str().to_owned(),
-            });
-            continue;
-        };
-        let profile = match placed_polygon(vertices, placement) {
-            Ok(profile) => profile,
-            Err(error) => {
-                courtyard_complete = false;
-                omissions.push(DrcHandoffOmission::ProfileConstruction {
-                    source: format!(
-                        "courtyard:{}:{}",
-                        placement.instance.as_str(),
-                        graphic.id.as_str()
-                    ),
-                    error,
-                });
-                continue;
-            }
-        };
-        if profile.is_empty() {
-            courtyard_complete = false;
-            omissions.push(DrcHandoffOmission::InvalidComponentEnvelope(format!(
-                "courtyard:{}:{}",
-                placement.instance.as_str(),
-                graphic.id.as_str()
-            )));
-        } else {
-            courtyard_profiles.push(profile);
+    match courtyard_profile(pattern, placement, omissions) {
+        Ok(Some(profile)) => {
+            return Some(authored_component(
+                placement,
+                profile,
+                AuthoredComponentEnvelopeKind::Courtyard,
+            ));
         }
-    }
-    if !courtyard_graphics.is_empty() && courtyard_complete {
-        match union_component_profiles(courtyard_profiles) {
-            Ok(Some(profile)) => {
-                return Some(authored_component(
-                    placement,
-                    profile,
-                    AuthoredComponentEnvelopeKind::Courtyard,
-                ));
-            }
-            Ok(None) => {}
-            Err(error) => omissions.push(DrcHandoffOmission::InvalidComponentEnvelope(format!(
-                "courtyard:{}:{error}",
-                placement.instance.as_str()
-            ))),
-        }
+        Ok(None) => {}
+        Err(error) => omissions.push(DrcHandoffOmission::ProfileConstruction {
+            source: format!("courtyard:{}", placement.instance.as_str()),
+            error,
+        }),
     }
     if let Some(body) = &pattern.body {
         match placed_polygon(&body.outline, placement) {
@@ -1891,12 +1840,11 @@ fn component_envelope(
                 source: format!("body:{}", placement.instance.as_str()),
                 error,
             }),
-            _ => {}
+            Ok(_) => omissions.push(DrcHandoffOmission::InvalidComponentEnvelope(format!(
+                "body:{}",
+                placement.instance.as_str()
+            ))),
         }
-        omissions.push(DrcHandoffOmission::InvalidComponentEnvelope(format!(
-            "body:{}",
-            placement.instance.as_str()
-        )));
     }
     omissions.push(DrcHandoffOmission::MissingComponentEnvelope(
         placement.instance.as_str().to_owned(),
@@ -1904,36 +1852,100 @@ fn component_envelope(
     None
 }
 
-/// Apply the placement to every local vertex before constructing the exact envelope. Propagate
-/// polygon validation failures intact.
+/// Check each authored courtyard graphic before combining the profiles.
+/// Keep individual omissions, but never use a subset as the envelope.
+/// A table or union error belongs to the courtyard as a whole.
+fn courtyard_profile(
+    pattern: &crate::LandPattern,
+    placement: &crate::PcbPlacement,
+    omissions: &mut Vec<DrcHandoffOmission>,
+) -> Result<Option<CurveRegion2>, csgrs::errors::ValidationError> {
+    let graphics = pattern
+        .graphics
+        .iter()
+        .filter(|graphic| graphic.layer == LayerRole::Courtyard);
+    let count = graphics.clone().count();
+    let mut profiles = crate::materialize::profile_table(count)?;
+    for graphic in graphics {
+        let LandPatternGraphicPrimitive::Polygon { vertices, .. } = &graphic.primitive else {
+            omissions.push(DrcHandoffOmission::UnsupportedCourtyardGraphic {
+                instance: placement.instance.as_str().to_owned(),
+                graphic: graphic.id.as_str().to_owned(),
+            });
+            continue;
+        };
+        let profile = match placed_polygon(vertices, placement) {
+            Ok(profile) => profile,
+            Err(error) => {
+                omissions.push(DrcHandoffOmission::ProfileConstruction {
+                    source: format!(
+                        "courtyard:{}:{}",
+                        placement.instance.as_str(),
+                        graphic.id.as_str()
+                    ),
+                    error,
+                });
+                continue;
+            }
+        };
+        if profile.is_empty() {
+            omissions.push(DrcHandoffOmission::InvalidComponentEnvelope(format!(
+                "courtyard:{}:{}",
+                placement.instance.as_str(),
+                graphic.id.as_str()
+            )));
+        } else {
+            profiles.push(profile);
+        }
+    }
+    if profiles.len() != count {
+        return Ok(None);
+    }
+    union_component_profiles(profiles)
+}
+
+/// Reserve the ordered coordinate pairs before cloning or placing any
+/// vertex. Admission uses strict nonzero fill and can reject an invalid
+/// ring or withhold a result when a predicate cannot be certified.
+fn strict_polygon(
+    vertices: &[hyperlattice::Point2],
+    coordinates: impl Fn(&hyperlattice::Point2) -> [Real; 2],
+) -> Result<CurveRegion2, csgrs::errors::ValidationError> {
+    let mut rows = crate::materialize::profile_table(vertices.len())?;
+    rows.extend(vertices.iter().map(coordinates));
+    curve::polygon(&rows, csgrs::GeometryContext::STRICT)?.require_certified()
+}
+
+/// Place each local vertex in board coordinates before polygon admission.
+/// A rejected table or ring yields no partial component envelope.
 fn placed_polygon(
     vertices: &[hyperlattice::Point2],
     placement: &crate::PcbPlacement,
 ) -> Result<CurveRegion2, csgrs::errors::ValidationError> {
-    curve::polygon_points(
-        &vertices
-            .iter()
-            .map(|point| {
-                let point = placement.transform_point(point);
-                CurvePoint2::new(point.x, point.y)
-            })
-            .collect::<Vec<_>>(),
-        csgrs::GeometryContext::STRICT,
-    )
-    .and_then(csgrs::GeometryOutcome::require_certified)
+    strict_polygon(vertices, |point| {
+        let point = placement.transform_point(point);
+        [point.x, point.y]
+    })
 }
 
-/// Combine courtyard pieces in order. No inputs give no profile, and a refused Boolean returns
-/// its diagnostic text.
-fn union_component_profiles(profiles: Vec<CurveRegion2>) -> Result<Option<CurveRegion2>, String> {
+/// Combine courtyard pieces in order under strict decisions. No pieces
+/// give no envelope. Preserve the first Boolean failure and discard the
+/// incomplete union, even in an enclosing provisional evaluation.
+fn union_component_profiles(
+    profiles: Vec<CurveRegion2>,
+) -> Result<Option<CurveRegion2>, csgrs::errors::ValidationError> {
     let mut profiles = profiles.into_iter();
     let Some(mut combined) = profiles.next() else {
         return Ok(None);
     };
     for profile in profiles {
-        combined = combined
-            .boolean_region(&profile, hypercurve::BooleanOp::Union)
-            .map_err(|error| format!("{error:?}"))?;
+        combined = curve::boolean(
+            &combined,
+            &profile,
+            hypercurve::BooleanOp::Union,
+            csgrs::GeometryContext::STRICT,
+        )?
+        .require_certified()?;
     }
     Ok(Some(combined))
 }
@@ -2322,17 +2334,159 @@ mod tests {
         (Real::from(numerator) / Real::from(denominator)).expect("nonzero denominator")
     }
 
-    /// An empty polygon must retain its insufficient-vertices error and invalid-input
-    /// classification. Check that a subsequent unit polygon still has unit area.
-    #[test]
-    fn placed_polygon_retains_constructor_failure_instead_of_an_empty_envelope() {
-        let placement = crate::PcbPlacement {
+    /// Place the test footprint on the front face without translation or rotation.
+    fn test_placement() -> crate::PcbPlacement {
+        crate::PcbPlacement {
             instance: crate::CircuitInstanceId::new("U1").unwrap(),
             land_pattern: crate::LandPatternId::new("test").unwrap(),
             position: Point2::origin(),
             rotation_degrees: Real::zero(),
             side: crate::BoardSide::Front,
+        }
+    }
+
+    /// The former per-vertex handle table could abort before polygon admission.
+    /// Refuse the replacement coordinate table and require a feature-qualified
+    /// omission, then retry the same layout without losing the polygon.
+    #[test]
+    fn keepout_storage_failure_preserves_identity_and_retry() {
+        let (_, mut layout, report) = handoff_fixture();
+        let boundary = (0..31)
+            .map(|x| Point2::new(x.into(), (x * x).into()))
+            .collect();
+        layout.keepouts.push(crate::PcbKeepout {
+            id: crate::KeepoutId::new("curved-edge").unwrap(),
+            boundary,
+            scope: crate::KeepoutScope::All,
+        });
+        let run = || HyperDrcHandoff::from_materialization(&layout, &report);
+        let rows = std::alloc::Layout::array::<[Real; 2]>(31).unwrap();
+        let failed = crate::test_allocation::refuse(Some(rows), 0, run);
+        assert!(failed.authored_keepouts.is_empty());
+        assert!(failed.omissions.iter().any(|omission| matches!(omission,
+            DrcHandoffOmission::ProfileConstruction {
+                source, error: csgrs::errors::ValidationError::AllocationFailed { elements: 31 },
+            } if source == "keepout:curved-edge"
+        )));
+        assert!(
+            !failed
+                .omissions
+                .iter()
+                .any(|o| matches!(o, DrcHandoffOmission::InvalidKeepoutGeometry(_)))
+        );
+        let recovered = run();
+        assert_eq!(recovered.authored_keepouts.len(), 1);
+        assert!(
+            !recovered
+                .omissions
+                .iter()
+                .any(|o| matches!(o, DrcHandoffOmission::ProfileConstruction { .. }))
+        );
+    }
+
+    /// A refused placed polygon is missing coverage, not evidence that
+    /// the package is malformed. A courtyard table failure must remain
+    /// visible when the body can independently supply the envelope.
+    #[test]
+    fn component_storage_preserves_blockers_across_body_fallback() {
+        let mut layout = controlled_layout(None);
+        let placement = test_placement();
+        let outline: Vec<_> = (0..31)
+            .map(|x| Point2::new(x.into(), (x * x).into()))
+            .collect();
+        let mut pattern = crate::LandPattern {
+            id: placement.land_pattern.clone(),
+            pads: vec![],
+            pin_map: vec![],
+            models: vec![],
+            graphics: vec![],
+            body: Some(crate::LandPatternBody {
+                outline: outline.clone(),
+                height: Real::one(),
+                standoff: Real::zero(),
+            }),
         };
+        layout.land_patterns.push(pattern.clone());
+        let mut omissions = Vec::new();
+        let rows = std::alloc::Layout::array::<[Real; 2]>(31).unwrap();
+        let failed = crate::test_allocation::refuse(Some(rows), 0, || {
+            component_envelope(&layout, &placement, &mut omissions)
+        });
+        assert!(failed.is_none());
+        assert!(matches!(&omissions[..],[
+            DrcHandoffOmission::ProfileConstruction {source, error: csgrs::errors::ValidationError::AllocationFailed{elements:31}},
+            DrcHandoffOmission::MissingComponentEnvelope(instance),
+        ] if source=="body:U1" && instance=="U1"));
+        pattern.graphics.push(crate::LandPatternGraphic {
+            id: crate::LandPatternGraphicId::new("court").unwrap(),
+            layer: LayerRole::Courtyard,
+            stroke_width: None,
+            primitive: LandPatternGraphicPrimitive::Polygon {
+                vertices: outline,
+                filled: true,
+            },
+        });
+        *layout.land_patterns.last_mut().unwrap() = pattern;
+        omissions.clear();
+        let profiles = std::alloc::Layout::array::<CurveRegion2>(1).unwrap();
+        let fallback = crate::test_allocation::refuse(Some(profiles), 0, || {
+            component_envelope(&layout, &placement, &mut omissions)
+        })
+        .unwrap();
+        assert_eq!(fallback.kind, AuthoredComponentEnvelopeKind::Body);
+        assert!(
+            matches!(&omissions[..],[DrcHandoffOmission::ProfileConstruction {source, error: csgrs::errors::ValidationError::AllocationFailed{elements:1}}] if source=="courtyard:U1")
+        );
+        omissions.clear();
+        let retry = component_envelope(&layout, &placement, &mut omissions).unwrap();
+        assert_eq!(retry.kind, AuthoredComponentEnvelopeKind::Courtyard);
+        assert!(omissions.is_empty());
+    }
+
+    /// A cancelled two-piece courtyard union must retain its Boolean
+    /// blocker. A fresh call on the same pieces fills the overlap once.
+    #[test]
+    fn courtyard_union_cancellation_and_retry() {
+        use hypercurve::{
+            CancellationToken, ExactCurveError, UncertaintyReason, WorkBudget, WorkKind,
+        };
+        let square = |x: i32| {
+            strict_polygon(
+                &[(x, 0), (x + 2, 0), (x + 2, 2), (x, 2)]
+                    .map(|(x, y)| Point2::new(x.into(), y.into())),
+                |p| [p.x.clone(), p.y.clone()],
+            )
+            .unwrap()
+        };
+        let profiles = vec![square(0), square(1)];
+        let token = CancellationToken::new();
+        token.cancel();
+        let mut failure = None;
+        let result = hypercurve::evaluate_with_cancellable_budget(
+            hyperlimit::PredicatePolicy::STRICT,
+            WorkBudget::UNLIMITED,
+            &token,
+            || {
+                failure = Some(union_component_profiles(profiles.clone()).unwrap_err());
+            },
+        );
+        assert_eq!(result.result.unwrap_err().kind(), WorkKind::Cancellation);
+        let Some(csgrs::errors::ValidationError::ExactCurve(ExactCurveError::Blocked(blocker))) =
+            failure
+        else {
+            panic!("missing union blocker")
+        };
+        assert_eq!(blocker.reason(), UncertaintyReason::BudgetExhausted);
+        let union = union_component_profiles(profiles).unwrap().unwrap();
+        assert_eq!(union.filled_area().unwrap(), Some(Real::from(6)));
+        assert_eq!(union.boundary_paths().unwrap().len(), 1);
+    }
+
+    /// An empty polygon must retain its insufficient-vertices error and invalid-input
+    /// classification. Check that a subsequent unit polygon still has unit area.
+    #[test]
+    fn placed_polygon_retains_constructor_failure_instead_of_an_empty_envelope() {
+        let placement = test_placement();
         let error = placed_polygon(&[], &placement).unwrap_err();
         assert!(matches!(
             error,

@@ -2450,6 +2450,44 @@ mod tests {
         result.map(|()| output)
     }
 
+    /// A refused subdivision stack must reach the Gerber caller with
+    /// the cutout index and reservation cause. The same straight cubic
+    /// must encode as one exact grid chord on retry.
+    #[test]
+    fn cubic_storage_failure_survives_gerber_export() {
+        use std::error::Error;
+        let edge = crate::BoardContourSegment::from(hyperpath::CubicBezier::new(
+            metric("0", "0"),
+            metric("1e-6", "0"),
+            metric("2e-6", "0"),
+            metric("3e-6", "0"),
+        ));
+        let stack = std::alloc::Layout::array::<[[f64; 2]; 4]>(4).unwrap();
+        let error = crate::test_allocation::refuse(Some(stack), 0, || encode_edge(edge.clone()))
+            .unwrap_err();
+        assert!(matches!(
+            &error,
+            super::FabricationPackageError::ContourProjection(_)
+        ));
+        let projection = error.source().unwrap();
+        assert!(
+            matches!(projection.downcast_ref::<crate::GeometryMaterializationError>(),
+            Some(crate::GeometryMaterializationError::ProjectionStorage {field, ..})
+            if field == "board.cutout[1][0] cubic subdivision")
+        );
+        assert_eq!(
+            projection
+                .source()
+                .unwrap()
+                .downcast_ref::<csgrs::errors::ValidationError>(),
+            Some(&csgrs::errors::ValidationError::AllocationFailed { elements: 1 })
+        );
+        assert_eq!(
+            encode_edge(edge).unwrap(),
+            "X0000000000Y0000000000D02*\nG01*X0000000003Y0000000000D01*\n"
+        );
+    }
+
     /// The midpoint rounds to (1,0) in grid units, just like the end.
     /// Checking the original endpoints alone would miss this collapsed leaf.
     #[test]

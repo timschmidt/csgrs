@@ -6889,3 +6889,71 @@ finding or upstream rerun.
 Local evidence branch `rustdoc-mesh-ownership-20261230` at
 `acc295f892cef30c237fc03795e890cf9d0809d8` retains `docs/evidence/2026-12-30-mesh-ownership`
 (184 files, 788,472 bytes, digest `c39949d18dcc735c505bf49ea8fbd9db5db524b1f6a321fce8c1bd384015119f`).
+
+## PCB profile storage (30 December 2026)
+
+**Parent witnesses.** On `d89433ce4`, isolated refusals of the
+centerline, direction, promoted vertex, swept joint and placed polygon
+buffers aborted five processes. The binary64 outline reservation
+returned text. A failed courtyard union also lost its typed cause,
+and a rejected body could be reported as an empty envelope. P5–P6,
+P8–P10, P19–P20, P30 and P35–P36 apply to this Hypercircuit adapter
+and its Gerber and DRC consumers.
+
+Keepouts and placed polygons now prepare exact coordinate pairs once
+and require certified polygon admission. Check all courtyard profiles
+before a strict union. A partial set cannot become the envelope. A
+usable body leaves the failed courtyard visible. See the
+[handoff guidance](../../crates/hypercircuit/docs/manufacturing-release.md#readiness-evidence).
+
+Projected routes check the centerline, subdivision stack, endpoints,
+directions and promoted outline. One fallback table serves the rectangles
+and sixteen-sided joints. A storage failure cannot select a geometric
+retry. The typed error retains the table and its reservation cause.
+Scalar storage, diagnostic strings, receipt and report tables still have
+unchecked costs. The projection describes adopted binary64 geometry
+and gives no global bound relative to the source.
+
+**Review scope.** Reviewed the new storage fixtures throughout and the
+changed declarations, tests, allocation paths and error consumers in
+the other files. Unchanged passages retain their earlier review scope.
+
+- `crates/hypercircuit/src/drc.rs`
+- `crates/hypercircuit/src/fabrication.rs`
+- `crates/hypercircuit/src/lib.rs`
+- `crates/hypercircuit/src/materialize.rs`
+- `crates/hypercircuit/src/materialize/projection.rs`
+- `crates/hypercircuit/src/materialize/storage_tests.rs`
+
+**Evidence.** Refusal, overflow, cancellation and retry fixtures cover
+both policies for the projected stroke and quarter turn. A 38-row
+outline merges into 26 edges with both axial tips. The former binary64
+layout now reaches a separate native region reservation. Denial there
+retains the construction blocker. The Gerber fixture issues no success
+receipt on failure and emits one exact grid chord on retry. The curved
+fabrication example passed its CAM round trip with three files and two
+cubic projections. Paired builds matched ordered exact straight-edge
+boundary starts, certification and recorded dispatch on every probe.
+See [allocation and timing measurements](feature-tradeoffs.md#pcb-profile-storage-30-december-2026).
+
+Passed 175 unit tests, 53 integration tests and one doctest. Matched
+all 228 registrations against expanded documentation. Six storage tests
+also passed with geometry alone. Checked Clippy for all targets with all
+features and for library and tests with geometry alone. Eight default,
+geometry, DRC and all-feature public and private views checked
+7,860 linked pages, 14,264 fields and 17,386 derived methods.
+Checked five development inventories and expansions. The source scan
+found 103,141 of 104,976 literal declarations. The remaining entries
+resolve to 1,832 inner module docs and three README inclusions. All
+1,285 locals, 115 integration digests, 14 interval tests and formatting
+passed. Preserved the two unavailable external Alumina inventories.
+
+The owner waived the full workflow matrix. These counts
+cannot establish repository-wide semantic review. The
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches 40 archived failures and four controls. No new CORE
+finding or upstream rerun.
+
+Local evidence branch `rustdoc-circuit-points-20261230` at
+`a3e94885bf61cc5f9a36e22f3dcd6cc9a9968086` retains `docs/evidence/2026-12-30-circuit-points`
+(115 files, 404,313 bytes, digest `c3e9c054c6302aef79bf81c0d31374f3837fa9fbc19c75515cb83918a8d17957`).

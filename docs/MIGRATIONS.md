@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Inspect PCB projection and envelope failures (2026-12-30)
+
+Handle `GeometryMaterializationError::ProjectionStorage { field, source }`
+when sampling routes or projecting cubic board contours. Use the source
+to distinguish `ValidationError::CapacityOverflow` from
+`AllocationFailed { elements }`. The count includes rows already in
+the table. Remove any checks for allocation wording in `RouteOutline`.
+
+In `HyperDrcHandoff::omissions`, inspect `ProfileConstruction` for
+courtyard table and union failures as well as rejected polygons.
+`InvalidComponentEnvelope` identifies an empty component polygon.
+A placement can retain a courtyard failure and still supply a body
+envelope. See the [handoff guidance](../crates/hypercircuit/docs/manufacturing-release.md#readiness-evidence).
+
 ## Share indexed mesh rows (2026-12-30)
 
 `TriangleMesh` positions and triangles and `BooleanMeshBatch` vertices

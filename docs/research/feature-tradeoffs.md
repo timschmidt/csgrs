@@ -14,6 +14,22 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### PCB profile storage (30 December 2026)
+
+Keep the [checked projection and placement tables](rustdoc-audit.md#pcb-profile-storage-30-december-2026).
+Five refused allocations previously aborted. The new path reports
+storage failures and preserves a courtyard union blocker through DRC.
+
+Six alternating process pairs each measured 20 warm operations on one
+CPU. For a strict 31-vertex placement, requested bytes per call fell
+from 12,896 to 9,424 and calls from 95 to 63. Median time fell from
+29.70 to 26.35 µs. On both policies an eight-point stroke saved 12,576
+bytes per call and the collapsed-miter retry saved 15,440. Stroke and
+retry medians moved in both directions within 0.5%. Peak requested
+growth fell by 6,144 and 400 bytes respectively. The development probe
+shrank by 24,304 bytes. No shipped size or general timing claim. Recheck
+on mixed routes, larger boards and colder caches at phase close.
+
 ### Shared mesh rows (30 December 2026)
 
 Keep the [row owner](rustdoc-audit.md#shared-mesh-rows-30-december-2026).

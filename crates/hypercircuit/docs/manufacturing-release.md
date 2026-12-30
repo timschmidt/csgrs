@@ -44,6 +44,21 @@ Each record must carry the release profile digest. Use
 `run_readiness_selected` for diagnosis. Its clean result applies only to
 the chosen checks.
 
+Before interpreting a clean check, inspect the layout handoff's
+`omissions`. A failed keepout cannot exclude any copper. A partial set
+of courtyard polygons cannot define a placement envelope. If a body
+supplies the envelope instead, the handoff retains the courtyard
+failure alongside that choice. For example, a blocked union appears
+as `ProfileConstruction` with source `courtyard:U1` and the original
+typed cause. A single failed courtyard graphic also includes its ID.
+
+A route or cubic board contour can fail while reserving points.
+`GeometryMaterializationError::ProjectionStorage` identifies the
+table and distinguishes a capacity overflow from a refused reservation.
+For a cubic board export, inspect `FabricationPackageError::ContourProjection`.
+Retry from the source geometry. No partial stroke or contour is available.
+These checks do not bound work, scalar storage or report allocations.
+
 Both the live release report and bundle verifier use each check's finding
 count to partition the findings in emission order. Passed, inapplicable
 and skipped checks emit none. A failed check emits at least one, possibly
