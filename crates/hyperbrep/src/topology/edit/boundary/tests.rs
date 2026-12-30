@@ -1807,3 +1807,79 @@ fn split_cache_growth_retry() {
         assert_eq!(cut.face_area(id).unwrap(), Real::from(32));
     }
 }
+
+/// A single closed trace separates two existing holes. Stage the
+/// first hole inside and the second outside the loop in both traversals.
+/// The original exterior must be checked again with its new inner wire.
+#[test]
+fn closed_cut_separates_existing_holes() {
+    let (model, face) = crate::construction::planar_face(
+        &path(&[(-10, -10), (10, -10), (10, 10), (-10, 10)]),
+        &[
+            path(&[(-1, -1), (-1, 1), (1, 1), (1, -1)]),
+            path(&[(7, 7), (7, 9), (9, 9), (9, 7)]),
+        ],
+        p(0, 0, 0),
+        Vector3::x(),
+        Vector3::y(),
+    )
+    .unwrap();
+    let source = model.face(face).unwrap();
+    let surface = model.surface(source.surface()).unwrap();
+    let curve = Curve3::rational_bezier(
+        vec![
+            p(0, -4, 0),
+            p(6, -4, 0),
+            p(6, 4, 0),
+            p(0, 4, 0),
+            p(-6, 4, 0),
+            p(-6, -4, 0),
+            p(0, -4, 0),
+        ],
+        vec![Real::one(); 7],
+    )
+    .unwrap();
+    let trace = SurfaceIntersectionCurve::on_plane(curve, surface).unwrap();
+    let original = model.to_json().unwrap();
+    for section in [&trace, &trace.reversed().unwrap()] {
+        let run =
+            || model.split_face_by_surface_curve(face, section, SurfaceIntersectionOperand::First);
+        for skip in 0..2 {
+            assert!(matches!(
+                crate::reservation::with_refused_reservation::<WireId, _>(skip, run),
+                Err(TopologyEditError::Geometry(GeometryError::Numeric(
+                    hyperreal::Problem::Exhausted
+                )))
+            ));
+            assert_eq!(model.to_json().unwrap(), original);
+        }
+        let (cut, split) = run().unwrap();
+        let details = split.closed().unwrap();
+        assert_eq!(
+            cut.face(face).unwrap().inner(),
+            &[source.inner()[1], details.first_wire]
+        );
+        assert_eq!(
+            cut.face(details.second_face).unwrap().inner(),
+            &[source.inner()[0]]
+        );
+        assert_eq!(
+            cut.face(details.second_face).unwrap().outer(),
+            Some(details.second_wire)
+        );
+        let text = cut.to_json().unwrap();
+        let cold =
+            crate::persistence::ImportedModel::from_json(&text, &crate::ArchiveLimits::default())
+                .unwrap()
+                .validate()
+                .unwrap();
+        assert_eq!(cold.to_json().unwrap(), text);
+        assert!(
+            real_values_equal(
+                &(cold.face_area(face).unwrap() + cold.face_area(details.second_face).unwrap()),
+                &Real::from(392)
+            )
+            .unwrap()
+        );
+    }
+}

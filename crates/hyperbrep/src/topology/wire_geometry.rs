@@ -62,7 +62,10 @@ pub(super) fn reassembled_contour(curves: Vec<Curve2>) -> Result<Contour2, Geome
 }
 
 /// Join compatible consecutive restrictions in traversal order, including
-/// across the last-to-first seam. The returned sequence is for validation or
+/// across the last-to-first seam. A seam join moves the start of the cycle.
+/// Keep pieces separate when the sources or directions differ or the
+/// required injectivity proof is absent. A failed exact comparison propagates.
+/// The returned sequence is for validation or
 /// measurement. The model keeps its original edge uses and their identities.
 /// Paths with restrictions or parallels require a second buffer of up to
 /// one curve per input. Reservation failure propagates before any joins.

@@ -1129,7 +1129,10 @@ impl FaceRef<'_> {
     /// A different carrier requires a fresh spatial image proof, even
     /// when the chart coordinates appear identical.
     /// An exterior latitude returns [`TopologyEditError::ClosedFaceSplitNotInMaterial`].
-    /// Undecided comparisons and validation failures publish no revision.
+    /// For a closed cut, failed reservations for the staged topology
+    /// tables return a geometry error. Replay failures retain the
+    /// validation report. Neither publishes a revision. The original
+    /// face remains available for retry after an undecided comparison.
     pub fn split_by_surface_curve(
         self,
         curve: &SurfaceIntersectionCurve,

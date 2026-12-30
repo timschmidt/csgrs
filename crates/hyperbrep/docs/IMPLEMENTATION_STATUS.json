@@ -7207,6 +7207,41 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.part-6.md#surface-proof-ownership-and-rim-coverage-30-december-2026",
       "limits": "Periodic boundary lifting covers line pcurves on validated spherical latitude circuits. The fallback uses sine only within the closed latitude chart. Other carriers still require a supported image proof."
+    },
+    {
+      "id": "closed-cut-storage",
+      "source_base_revision": "3438e024f",
+      "properties": [
+        "P4",
+        "P5",
+        "P6",
+        "P8",
+        "P9",
+        "P10",
+        "P15",
+        "P17",
+        "P18",
+        "P19",
+        "P20",
+        "P26",
+        "P27",
+        "P30",
+        "P35",
+        "P36",
+        "P37"
+      ],
+      "change": "Stage both halves of a closed surface cut with checked topology buffers. Preserve directed uses and hole assignment through subdivision replay.",
+      "source": "../src/topology/edit/surface.rs",
+      "regressions": [
+        "closed_cut_storage_retry",
+        "closed_cut_separates_existing_holes",
+        "selected_edge_repeated_subdivision",
+        "shifted_cap_after_edge_subdivision",
+        "closed_cut_dispatch",
+        "subdivided_poles_dispatch"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.part-6.md#checked-closed-cuts-30-december-2026",
+      "limits": "Covers whole spheres, supported latitudes and single interior loops. Carrier clones, scalar storage and arena publication remain separate allocation sites."
     }
   ],
   "work_packages": [

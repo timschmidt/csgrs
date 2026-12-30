@@ -1486,3 +1486,151 @@ fn retained_rim_on_foreign_sphere() {
     }
     assert_eq!(source.to_json().unwrap(), before);
 }
+
+/// Reload an independently rephased cap with a split rim. A second
+/// cut creates an equatorial band, whose lower or upper edge can be
+/// split again without changing either face's exact image.
+#[test]
+fn shifted_cap_after_edge_subdivision() {
+    use SurfaceIntersectionOperand::*;
+    let source = partitioned_ball(false);
+    let cap = large_cap(&source);
+    let input = source.to_json().unwrap();
+    for reverse in [false, true] {
+        let mut raw: Value = serde_json::from_str(&input).unwrap();
+        change_poles(&mut raw, cap.index(), reverse);
+        let changed = replay_chart(&raw).unwrap();
+        let rim = large_cap(&changed)
+            .outer()
+            .unwrap()
+            .edge_uses()
+            .next()
+            .unwrap()
+            .edge();
+        let third = |edge: EdgeRef<'_>| {
+            let lo = edge.domain().start().try_real().unwrap();
+            let hi = edge.domain().end().try_real().unwrap();
+            let t = lo + ((hi - lo) / Real::from(3)).unwrap();
+            let split = edge.split(t.clone().into()).unwrap();
+            let point = edge.curve().geometry().point_at(&t.into()).unwrap();
+            assert!(
+                point
+                    .coincides_with(split.details().vertex().point())
+                    .unwrap()
+            );
+            assert_eq!(split.details().edge_uses().len(), 2);
+            let archive = split.model().to_json().unwrap();
+            let cold = RawModel::from_json(&archive, &ArchiveLimits::default())
+                .unwrap()
+                .validate()
+                .unwrap();
+            assert_eq!(cold.to_json().unwrap(), archive);
+            check_ball(&cold);
+            cold
+        };
+        let cold = third(rim);
+        let cut = latitude_cut(large_cap(&cold), 0, Second).unwrap();
+        let divided =
+            replay_chart(&serde_json::from_str(&cut.model().to_json().unwrap()).unwrap()).unwrap();
+        let belt = band_face(&divided);
+        equal_measure(&belt.area().unwrap(), &(Real::from(30) * Real::pi()));
+        let equator = [belt.outer().unwrap(), belt.inner().next().unwrap()]
+            .into_iter()
+            .find(|wire| wire.edge_uses().len() == 2)
+            .unwrap();
+        let split = third(equator.edge_uses().next().unwrap().edge());
+        let band = band_face(&split);
+        assert_eq!(band.outer().unwrap().edge_uses().len(), 3);
+        assert_eq!(band.inner().next().unwrap().edge_uses().len(), 3);
+        let trace = latitude_trace(band.surface().geometry(), 3, First);
+        let result = band.split_by_surface_curves(&[trace], First).unwrap();
+        assert_eq!(result.model().to_json().unwrap(), split.to_json().unwrap());
+        let next = latitude_cut(band, 1, First).unwrap();
+        check_ball(next.model());
+        check_ball(
+            &replay_chart(&serde_json::from_str(&next.model().to_json().unwrap()).unwrap())
+                .unwrap(),
+        );
+    }
+    assert_eq!(input, source.to_json().unwrap());
+}
+
+/// Pin the comparison paths through a first equator and an interior planar
+/// circle, including native replay and exact volume on the reconstructed solid.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn closed_cut_dispatch() {
+    use hyperreal::dispatch_trace;
+    let (ball, _) = polar_operands();
+    let block = builder::cuboid(
+        Point3::new((-8).into(), (-8).into(), (-4).into()),
+        Point3::new(8.into(), 8.into(), 0.into()),
+    )
+    .unwrap();
+    for (source, planar, orderings, rationals, expected) in [
+        (
+            ball.model(),
+            false,
+            233,
+            152,
+            (Real::from(500) * Real::pi() / Real::from(3)).unwrap(),
+        ),
+        (block.model(), true, 185, 1151, Real::from(1024)),
+    ] {
+        for policy in [
+            hypercurve::PredicatePolicy::STRICT,
+            hypercurve::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let result = hypercurve::evaluate_under(policy, || {
+                dispatch_trace::reset();
+                let volume = dispatch_trace::with_recording(|| {
+                    let cut = if planar {
+                        let face = source
+                            .faces()
+                            .find(|f| {
+                                f.surface().geometry().plane_origin().unwrap().z == Real::zero()
+                            })
+                            .unwrap();
+                        let sphere = Surface::sphere(
+                            Point3::origin(),
+                            Vector3::x(),
+                            Vector3::y(),
+                            Vector3::z(),
+                            5.into(),
+                        )
+                        .unwrap();
+                        let SurfaceSurfaceIntersection::Curve(section) = face
+                            .surface()
+                            .geometry()
+                            .intersect_surface(&sphere)
+                            .unwrap()
+                        else {
+                            panic!("expected a circular section")
+                        };
+                        face.split_by_surface_curve(&section, SurfaceIntersectionOperand::First)
+                    } else {
+                        latitude_cut(
+                            source.faces().next().unwrap(),
+                            0,
+                            SurfaceIntersectionOperand::First,
+                        )
+                    }
+                    .unwrap();
+                    let text = cut.model().to_json().unwrap();
+                    let cold = RawModel::from_json(&text, &ArchiveLimits::default())
+                        .unwrap()
+                        .validate()
+                        .unwrap();
+                    assert_eq!(cold.to_json().unwrap(), text);
+                    cold.solids().next().unwrap().volume().unwrap()
+                });
+                let trace = dispatch_trace::take_trace();
+                let count = |path| trace.path_count("hyperlimit", "compare_reals", path);
+                assert_eq!(count("certified-real-ordering"), orderings);
+                assert_eq!(count("exact-rational"), rationals);
+                volume
+            });
+            equal_measure(&result.certified().unwrap(), &expected);
+        }
+    }
+}

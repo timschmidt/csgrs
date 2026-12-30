@@ -43,7 +43,9 @@ pub enum ParameterCorrespondence {
 impl ParameterCorrespondence {
     /// Relate an edge parameter to a scaled chart coordinate on an iso pcurve.
     /// Reject a proved zero scale and propagate an unresolved strict comparison.
-    /// The builder checks agreement with the spatial image on the directed trim.
+    /// The builder must still prove the other coordinate is constant and the
+    /// complete directed image agrees with the edge. A planar rational Bézier
+    /// can have nonlinear progress even when its image is a straight line.
     pub fn coordinate(
         axis: hypercurve::Axis2,
         scale: Real,
@@ -56,7 +58,10 @@ impl ParameterCorrespondence {
             offset,
         })
     }
-    /// Constructs `edge_parameter = scale * pcurve_parameter + offset`.
+    /// Construct `edge_parameter = scale * pcurve_parameter + offset`.
+    /// Either sign is valid. A proved zero gives a degenerate correspondence
+    /// error. An undecided strict sign preserves the predicate failure.
+    /// This constructor has no trims to check for endpoint agreement.
     pub fn affine(scale: Real, offset: Real) -> Result<Self, BuildError> {
         crate::context::strict(|| {
             match compare_reals(&scale, &Real::zero(), crate::STRICT_PREDICATES) {
@@ -163,10 +168,12 @@ impl ParameterCorrespondence {
         Ok(Parameter::from(start + &((end - start) * fraction)))
     }
 
-    /// Invert the relation on the edge trim. For a coordinate relation,
-    /// recover the point on the constant-coordinate line and require a unique
-    /// pcurve location. Angular sweeps invert a directed fraction on the native
-    /// arc. Unsupported selected evaluation or undecided incidence can fail.
+    /// Invert a validated relation at a parameter supplied on the edge trim.
+    /// Affine inversion does no range check. Coordinate inversion needs a
+    /// scalar for at least one chart coordinate to construct the point, then
+    /// requires exactly one pcurve location. Angular sweeps map the directed
+    /// endpoints directly and invert interior fractions on the native arc.
+    /// Unsupported selected evaluation or undecided incidence can fail.
     pub(in crate::topology) fn pcurve_parameter(
         &self,
         pcurve: &Pcurve,

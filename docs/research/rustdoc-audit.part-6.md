@@ -12578,3 +12578,121 @@ Local evidence branch `rustdoc-rim-proof-20261230` at
 `2fc82a2a256ffeb9934da9a6c742fcb6582e4e8d` retains
 `docs/evidence/2026-12-30-rim-proof` (115 files, 676,188 bytes,
 digest `730b98e514345920a722b9302b673b284c0951099bc0fac72f4b8b1cdfdabbe8`).
+
+## Checked closed cuts (30 December 2026)
+
+Hyperbrep's topology edit layer owns the two directed cycles created
+by a closed cut. The builder owns validation before publication.
+Reviewed P4–P6, P8–P10, P15, P17–P20, P26–P27, P30 and P35–P37.
+
+### Reproduction and repair
+
+On `3438e024f4a028bd8c99c5a7abf4a43509e63148` a sphere's first
+equatorial cut missed the checked reservation for two spatial
+curves. Refusing that layout found no reservation. Refusing space
+for four directed uses reached only the later validating builder.
+See `early.patch` and `red.patch`. These are deterministic refusal
+tests. Neither requires the system allocator to run out of memory.
+
+Whole spheres, additional latitudes and interior loops now share a
+subdivision path. Restrict the two charts with their directed
+parameter maps. Reserve the affected tables and nested lists,
+borrow the unchanged supports and solids and replay through the
+builder. Edge subdivision uses the same replay with sparse wire
+replacements. This avoids cloning a complete mutable arena and
+then reconstructing its reverse links and caches a second time.
+An interior loop invalidates the outer nesting proof. Validate
+that outer loop and both new cycles before retaining their proofs.
+The first ordinary wire bounds the new hole. Latitude slots keep
+forward then reverse order even when the lower region needs the
+reverse wire.
+
+- `closed_cut_storage_retry` distinguishes 13 staging refusals from
+  a separate builder refusal, checks unchanged source bytes and
+  compares exact volume after retry and native replay.
+- `closed_cut_separates_existing_holes` checks both traversals of
+  a degree-six rational Bézier loop in a square with two holes.
+  It checks refusal of wire storage, the actual hole IDs on both
+  descendants and combined area 392 after replay.
+- Two missing composition witnesses already passed on the parent.
+  For the root α of t⁵ + t − 1 in (0,1),
+  `selected_edge_repeated_subdivision` cuts at α, α/2 and (1+α)/2
+  with native replay between edits, checks both use maps on the
+  descendants and retains volume 24. `shifted_cap_after_edge_subdivision`
+  changes a cap chart and tests both pole directions. Split a rim
+  edge at one third, replay, cut at the equator, replay and split
+  another edge there. The band must recognize its z = 3 boundary
+  before another cut at z = 1. Check volume 500π/3, area 100π,
+  selected point locations and stable archives.
+- The wider run exposed a stale expectation on the parent.
+  `staging_original_chart_dispatch` expected seven rational and
+  two zero constructors. Hypercurve has proved distinct rational
+  endpoints directly since `2266ecd73`. The test now requires
+  three such proofs and exactly zero rational, zero and one
+  constructor calls under each policy. Applying only
+  `admission.patch` to the parent passes. The collapsed line
+  regressions still require rejection before claiming any use.
+
+### Review scope
+
+Read the correspondence, edge split, wire geometry and planar
+test modules and two integration entry points. Checked inverse
+coordinate selection, directions and shared pcurve slots, seam
+coalescing, injectivity and the planar witness and retry cases.
+Traced the associated consumers and reconciled the other five
+files with their previous whole-file reviews. The integration
+entry points do not confer credit on separate support modules.
+
+- Whole-file SHA-256 `crates/hyperbrep/tests/spherical_wall_frames.rs` `dc2e30108a5580de330e63ee7678a6f1bf26a654795108cb69efa9b2ba85910d`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/edit/edge.rs` `c5f27ca53b5ffa282d1b178b0acebcdd851e0f17a7489e9980d92929ea1a2eb5`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/correspondence.rs` `0f600530468e589fe77d897d9bca17d9f54c7b7a7322c8d12c2f56d8c577f00c`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/edit/surface.rs` `90ff77dc51cdcfba88ddb3e27a49573fcbf0c4721a74eda943b6c2b74586f56a`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/transfer.rs` `690dd6b0e406fc542bb8a5f8f5eb047c657d672305ea81c565851e8b36282b73`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/wire_geometry.rs` `a89e4959ff98f3938624d85abb6a7f734a9709f5eb01f7650a747c59626dc6fb`
+- Whole-file SHA-256 `crates/hyperbrep/tests/body_sets.rs` `03d5cbe0228f9d9ff7ca5f7ba827f2b3878bf0c641a5da3af4a505ca498b2728`
+- Whole-file SHA-256 `crates/hyperbrep/tests/analytic_similarity.rs` `54a2c0c72d6e52526840a4abf8b15a964b3fbe5897b01bb94a1dd229b3ba0ac4`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/edit/boundary/tests.rs` `8cbf225d2a360c5e1eef96eb32aa7afe23cd43f512c7f1c9142c636dc2af8351`
+- Whole-file SHA-256 `crates/hyperbrep/src/ownership/changes.rs` `510d31f37eb0eacfcb23b0a10cbef80798a8ded0562798cc22a62a58cdc03634`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/tests/planar.rs` `7b94b5c8ae2d7d72d6026ea8616045866a9713d8ac99adb89c8bb0de991cdc54`
+
+### Checks and limits
+
+All 44 x86-64 Linux runs matched the parent in native JSON, volume,
+recorded work and dispatch. Each of 11 cases ran twice under each
+ambient policy with strict operations. No refinements or promotions
+were recorded. `closed_cut_dispatch` pins 233 certified and 152
+rational comparisons for the equator and 185 and 1,151 for the
+plane. The 28 cuts requested 479,488 fewer bytes in 1,328 fewer
+calls. The 16 unedited controls were unchanged. The instrumented
+test grew 47,232 bytes. See the [tradeoff record](feature-tradeoffs.md#checked-closed-cuts-30-december-2026).
+Carrier and scalar clones and final arena ownership still have
+separate allocation costs. No global allocation bound, peak memory,
+timing or shipped size claim.
+
+Stable default and all features passed 166 and 172 selected library
+tests, nine doctests each and 96 and 111 integration checks. Hyperbrep
+IO passed 23 downstream tests. Nightly passed 172 library and 111
+integration checks. All-feature totals include the nested Linux
+address-limit process. The separate planar runs passed 19 default
+and 20 all-feature tests. WASI Preview 1 passed 31 checks under
+Node's experimental runner. Counts overlap. Formatting and all-target
+all-feature Hyperbrep Clippy passed. Full CI was waived.
+
+Public and private Rustdoc passed with warnings denied for default
+and all features. Checked links, fields, derived methods and 16
+rendered pages. Nightly expansion matched 824 library and 110
+integration tests. Of 105,626 parsed declarations, 103,737 had
+literal docs, 1,886 used inner module docs and three included READMEs.
+All 1,303 block-local declarations and 115 integration review digests
+matched. Verified the capability increment and reapplied the thirteen
+candidate files against the parent.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 20 serial issue IDs, 40 failing checks, four
+controls and the R7 split of three failures and five passes. No new
+CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-subdivision-20261230` at
+`a72d7a1cc3da5b7d6b1f9393e198f7a21a8e7218` retains
+`docs/evidence/2026-12-30-subdivision` (113 files, 675,589 bytes,
+digest `e512ad2f7fb1919d7a012dc661962c804b6ef123347bc7cdd54ca67e463fff2a`).

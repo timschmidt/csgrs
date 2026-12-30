@@ -14,6 +14,19 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Checked closed cuts (30 December 2026)
+
+[Stage the subdivision](rustdoc-audit.part-6.md#checked-closed-cuts-30-december-2026)
+in checked record buffers and borrow the unchanged surfaces and
+solids for replay. On x86-64 Linux, 28 cuts with native replay and
+volume requested 21,406,920 bytes in 115,083 calls, down 479,488
+bytes and 1,328 calls. The 16 unedited controls stayed at 11,696,128
+bytes in 59,041 calls. The instrumented development test grew from
+81,097,696 to 81,144,928 bytes including new tests. Large shells
+still need copies of the face lists and staged records live through
+validation. Recheck peak memory for large models. These totals do
+not measure peak retention, elapsed time or shipped binary size.
+
 ### Surface proof ownership and rim coverage (30 December 2026)
 
 Keep [the two carrier references](rustdoc-audit.part-6.md#surface-proof-ownership-and-rim-coverage-30-december-2026)

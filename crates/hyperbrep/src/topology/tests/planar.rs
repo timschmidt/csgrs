@@ -755,9 +755,14 @@ fn staging_original_chart_dispatch() {
             });
             let trace = dispatch_trace::take_trace();
             assert_eq!(restored.unwrap(), wire);
-            // The two axis-aligned length checks each use one zero.
-            assert_eq!(trace.path_count("real", "constructor", "rational"), 7);
-            assert_eq!(trace.path_count("real", "constructor", "zero"), 2);
+            // Each side must prove distinct rational endpoints even when
+            // the caller supplies simplicity. No squared lengths are needed.
+            assert_eq!(
+                trace.path_count("hypercurve", "line-endpoint-admission", "distinct-rational"),
+                3
+            );
+            assert_eq!(trace.path_count("real", "constructor", "rational"), 0);
+            assert_eq!(trace.path_count("real", "constructor", "zero"), 0);
             assert_eq!(trace.path_count("real", "constructor", "one"), 0);
         })
         .certified()

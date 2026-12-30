@@ -1658,6 +1658,14 @@ when polar axes reverse. This covers whole spheres, a strip between
 disks, a coaxial bore or two outward cylinder walls, and a polar region
 closed by a disk or one finite coaxial wall and disk.
 
+[Closed cuts](../../../docs/research/rustdoc-audit.part-6.md#checked-closed-cuts-30-december-2026) split a whole sphere, a supported
+spherical cap or band, or a trimmed face with a single interior loop.
+The two new edges have opposite uses on the descendant faces.
+An ordinary interior loop transfers enclosed holes to the new face.
+A refused topology buffer aborts the edit before publication. A
+failure during validation returns the builder report. The unchanged
+source can be retried. Scalar and carrier allocations remain separate.
+
 [Retained latitude traces](../../../docs/research/rustdoc-audit.part-6.md#surface-proof-ownership-and-rim-coverage-30-december-2026) can coincide with a rim
 even when their longitude seams differ. A partition preserves the
 directed overlap intervals, including both pieces of an edge split by

@@ -8,7 +8,10 @@ use crate::topology::*;
 /// Copy a record family once with space for the known additions.
 /// Reject count or layout overflow before allocation. A refused outer
 /// buffer is exhaustion. Individual record clones can also allocate.
-fn copy_for_extension<T: Clone>(source: &[T], additional: usize) -> Result<Vec<T>, GeometryError> {
+pub(super) fn copy_for_extension<T: Clone>(
+    source: &[T],
+    additional: usize,
+) -> Result<Vec<T>, GeometryError> {
     let len = source
         .len()
         .checked_add(additional)
@@ -22,10 +25,15 @@ impl ArenaModel {
     /// Splits one canonical edge and every incident edge use at an exact
     /// interior edge parameter.
     ///
-    /// The source edge ID is retained for its first canonical half. A vertex,
-    /// second edge, split pcurves, and continuation edge uses are appended.
-    /// Every owning wire is updated in traversal order, then the entire
-    /// arena is replayed through [`ArenaModelBuilder`] before publication.
+    /// Both endpoints are excluded. The first canonical half keeps the edge
+    /// ID. Each incident use keeps its ID on the first half in wire traversal
+    /// order, which is the second canonical half for a reversed use. A shared
+    /// pcurve stays intact. Only an unshared slot can hold the first trim.
+    ///
+    /// An invalid ID, failed strict comparison, unsupported chart split or
+    /// refused staging buffer aborts the edit. [`ArenaModelBuilder`] validates
+    /// the proposed arena before publication. A failed replay returns its
+    /// validation report and leaves the original arena available for retry.
     pub fn split_edge(
         &self,
         edge_id: EdgeId,
@@ -278,12 +286,13 @@ impl ArenaModel {
             wire.edge_uses.insert(position + 1, continuation);
         }
         let validated = self
-            .replay_subdivision(transfer::EdgeRecords {
+            .replay_subdivision(transfer::Subdivision {
                 vertices: &vertices,
                 pcurves: &pcurves,
                 edges: &edges,
                 edge_uses: &edge_uses,
                 replacements: &replacements,
+                ..self.subdivision()
             })
             .map_err(TopologyEditError::Validation)?;
         Ok((
@@ -304,15 +313,8 @@ mod retained_contact_tests {
 
     use super::*;
 
-    /// Split both incident uses at the isolated root of t⁵ + t − 1, then
-    /// validate the same point and deterministic archive after reload.
-    #[test]
-    fn selected_boundary_contact_splits_all_incident_uses_and_replays() {
-        let (model, _) = crate::construction::cuboid(
-            Point3::origin(),
-            Point3::new(2.into(), 3.into(), 4.into()),
-        )
-        .unwrap();
+    /// Select the unique interior zero of t⁵ + t − 1 without a stored scalar.
+    fn selected_cut() -> Parameter {
         let selected = hypercurve::BezierAlgebraicParameter2::try_isolate(
             hypercurve::BezierParameterPolynomial::try_new_power_basis(vec![
                 (-1).into(),
@@ -328,6 +330,19 @@ mod retained_contact_tests {
         .unwrap();
         let parameter = Parameter::from(hypercurve::BezierParameter2::Algebraic(selected));
         assert!(parameter.try_real().is_none());
+        parameter
+    }
+
+    /// Split both incident uses at the isolated root of t⁵ + t − 1, then
+    /// validate the same point and deterministic archive after reload.
+    #[test]
+    fn selected_boundary_contact_splits_all_incident_uses_and_replays() {
+        let (model, _) = crate::construction::cuboid(
+            Point3::origin(),
+            Point3::new(2.into(), 3.into(), 4.into()),
+        )
+        .unwrap();
+        let parameter = selected_cut();
         let edge_id = EdgeId::from_index(0).unwrap();
         let edge = model.edge(edge_id).unwrap();
         let use_id = model.uses_of_edge(edge_id).unwrap()[0];
@@ -385,6 +400,57 @@ mod retained_contact_tests {
                 .unwrap()
         );
         assert_eq!(replay.to_json().unwrap(), text);
+    }
+    /// A second split inside a selected restriction must preserve its
+    /// original parameter law in both directions after cold admission.
+    #[test]
+    fn selected_edge_repeated_subdivision() {
+        let cube =
+            crate::builder::cuboid(Point3::origin(), Point3::new(2.into(), 3.into(), 4.into()))
+                .unwrap();
+        let root = selected_cut();
+        let half = (Real::one() / Real::from(2)).unwrap();
+        let smaller = root.affine_image(&half, &Real::zero()).unwrap();
+        let larger = root.affine_image(&half, &half).unwrap();
+        let edge = cube.model().edges().next().unwrap();
+        let reload = |model: &crate::Model| {
+            let text = model.to_json().unwrap();
+            let result = crate::RawModel::from_json(&text, &crate::ArchiveLimits::default())
+                .unwrap()
+                .validate()
+                .unwrap();
+            assert_eq!(result.to_json().unwrap(), text);
+            assert_eq!(
+                result.solids().next().unwrap().volume().unwrap(),
+                Real::from(24)
+            );
+            result
+        };
+        let first = edge.split(root.clone()).unwrap();
+        let mut current = reload(first.model());
+        for (index, value) in [
+            (first.details().first().index(), smaller),
+            (first.details().second().index(), larger),
+        ] {
+            let original = current.edges().nth(index).unwrap();
+            for usage in original.uses() {
+                let local = usage.pcurve_parameter_at(&value).unwrap();
+                let restored = usage.edge_parameter_at(&local).unwrap();
+                assert_eq!(restored.compare(&value).unwrap(), std::cmp::Ordering::Equal);
+            }
+            let change = original.split(value.clone()).unwrap();
+            let point = edge.curve().geometry().point_at(&value).unwrap();
+            assert!(
+                change
+                    .details()
+                    .vertex()
+                    .point()
+                    .coincides_with(&point)
+                    .unwrap()
+            );
+            assert_eq!(change.details().edge_uses().len(), 2);
+            current = reload(change.model());
+        }
     }
 }
 

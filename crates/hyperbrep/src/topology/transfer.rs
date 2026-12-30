@@ -6,23 +6,32 @@ use std::ops::Index;
 
 mod proofs;
 
-/// Record families that an exact edge subdivision can change. All
-/// other records and solid certificates come from the source revision.
-/// The four slices include original slots and any appended records.
-pub(super) struct EdgeRecords<'a> {
+/// Complete record families after subdivision of an edge or face.
+/// Borrow unchanged tables directly. Preserve original IDs and append
+/// new slots in construction order. Support surfaces, solid records and
+/// proofs of the unchanged material come from the source revision.
+pub(super) struct Subdivision<'a> {
     /// Vertex positions including any newly selected split point.
     pub(super) vertices: &'a [Vertex],
+    /// Spatial curves including any new dividing arcs.
+    pub(super) curves: &'a [Curve3],
     /// Face-local restrictions, retaining shared source slots.
     pub(super) pcurves: &'a [Pcurve],
     /// Canonical edges in stable slot order.
     pub(super) edges: &'a [Edge],
     /// Directed uses with their current parameter correspondences.
     pub(super) edge_uses: &'a [EdgeUse],
-    /// At most one replacement per changed wire. Other cycles are borrowed.
+    /// Original cycles and any new face boundaries.
+    pub(super) wires: &'a [Wire],
+    /// Oriented regions in stable face order.
+    pub(super) faces: &'a [Face],
+    /// Shells with any newly inserted descendant face.
+    pub(super) shells: &'a [Shell],
+    /// Sparse cycle replacements for edge splits sharing the original wire table.
     pub(super) replacements: &'a [(WireId, Wire)],
 }
 
-impl EdgeRecords<'_> {
+impl Subdivision<'_> {
     /// Reserve the complete subdivision tables and their reverse links
     /// for a full replay. Existing buffers can contain earlier components
     /// or capacity from a previous attempt. Leave those buffers in place.
@@ -47,9 +56,13 @@ impl EdgeRecords<'_> {
 }
 
 impl ArenaModel {
-    /// Borrow the original incidence for ordinary transfers.
-    fn edge_records(&self) -> EdgeRecords<'_> {
-        EdgeRecords {
+    /// Borrow the original tables as the starting point for subdivision or transfer.
+    pub(super) fn subdivision(&self) -> Subdivision<'_> {
+        Subdivision {
+            curves: &self.data.curves,
+            wires: &self.data.wires,
+            faces: &self.data.faces,
+            shells: &self.data.shells,
             vertices: &self.data.vertices,
             pcurves: &self.data.pcurves,
             edges: &self.data.edges,
@@ -58,14 +71,14 @@ impl ArenaModel {
         }
     }
 
-    /// Replay all records with exact subdivisions of existing directed
-    /// uses. The caller must preserve oriented boundary images and all
-    /// original slots so the source solid proofs still apply. Rebuild
+    /// Replay exact subdivisions of edges and faces. The caller must
+    /// preserve the oriented shell image and original slots so the
+    /// source solid proofs still apply. Rebuild
     /// reverse incidence and caches in the new arena. Discard the builder
     /// on a failed transfer or validation.
     pub(super) fn replay_subdivision(
         &self,
-        records: EdgeRecords<'_>,
+        records: Subdivision<'_>,
     ) -> Result<Self, ValidationReport> {
         let mut builder = ArenaModelBuilder::new();
         self.append_records(&mut builder, None, records)
@@ -80,7 +93,7 @@ impl ArenaModel {
         &self,
         builder: &mut ArenaModelBuilder,
     ) -> Result<Vec<SolidId>, BuildError> {
-        let mapped = self.append_records(builder, None, self.edge_records())?;
+        let mapped = self.append_records(builder, None, self.subdivision())?;
         collect_geometry((0..self.data.solids.len()).map(|i| Ok(mapped[i])))
     }
 
@@ -96,12 +109,12 @@ impl ArenaModel {
         if solids.is_empty() {
             return Ok(Vec::new());
         }
-        let mapped = self.append_records(builder, Some(solids), self.edge_records())?;
+        let mapped = self.append_records(builder, Some(solids), self.subdivision())?;
         collect_geometry(solids.iter().map(|id| Ok(mapped[id.index()])))
     }
 
     /// Relocate dependencies before their consumers. A subdivision always
-    /// transfers the full arena with only the affected wire cycles replaced.
+    /// transfers the full arena with the supplied tables and cycle changes.
     /// Selection and relocation share one checked slot per source record.
     /// An impossible layout reports numeric range failure and a refused
     /// reservation reports exhaustion through BuildError::Geometry.
@@ -109,7 +122,7 @@ impl ArenaModel {
         &self,
         builder: &mut ArenaModelBuilder,
         solids: Option<&[SolidId]>,
-        records: EdgeRecords<'_>,
+        records: Subdivision<'_>,
     ) -> Result<Mapped<SolidId>, BuildError> {
         let mut map = Relocation::new(self, &records, solids)?;
         if solids.is_none() {
@@ -119,7 +132,7 @@ impl ArenaModel {
             builder.vertex(vertex.point.clone())
         })?;
         map.curves
-            .copy(&self.data.curves, |_, curve| builder.curve(curve.clone()))?;
+            .copy(records.curves, |_, curve| builder.curve(curve.clone()))?;
         map.pcurves
             .copy(records.pcurves, |_, pcurve| builder.pcurve(pcurve.clone()))?;
         map.surfaces.copy(&self.data.surfaces, |_, surface| {
@@ -143,7 +156,7 @@ impl ArenaModel {
                 edge_use.image_certificate,
             )
         })?;
-        map.wires.copy(&self.data.wires, |index, original| {
+        map.wires.copy(records.wires, |index, original| {
             let wire = records
                 .replacements
                 .iter()
@@ -159,7 +172,7 @@ impl ArenaModel {
             )
         })?;
         map.faces
-            .copy(&self.data.faces, |_, face| match &face.boundary {
+            .copy(records.faces, |_, face| match &face.boundary {
                 FaceBoundary::WholeSurface => {
                     builder.whole_face(map.surfaces[face.surface.index()], face.orientation)
                 }
@@ -172,7 +185,7 @@ impl ArenaModel {
                     )?,
                 ),
             })?;
-        map.shells.copy(&self.data.shells, |_, shell| {
+        map.shells.copy(records.shells, |_, shell| {
             builder.shell(collect_geometry::<_, BuildError>(
                 shell.faces.iter().map(|face| Ok(map.faces[face.index()])),
             )?)
@@ -295,20 +308,20 @@ impl Relocation {
     /// fails before copying starts.
     fn new(
         model: &ArenaModel,
-        records: &EdgeRecords<'_>,
+        records: &Subdivision<'_>,
         solids: Option<&[SolidId]>,
     ) -> Result<Self, BuildError> {
         let all = solids.is_none();
         let mut selected = Self {
             vertices: Mapped::new(records.vertices.len(), all)?,
-            curves: Mapped::new(model.data.curves.len(), all)?,
+            curves: Mapped::new(records.curves.len(), all)?,
             pcurves: Mapped::new(records.pcurves.len(), all)?,
             surfaces: Mapped::new(model.data.surfaces.len(), all)?,
             edges: Mapped::new(records.edges.len(), all)?,
             edge_uses: Mapped::new(records.edge_uses.len(), all)?,
-            wires: Mapped::new(model.data.wires.len(), all)?,
-            faces: Mapped::new(model.data.faces.len(), all)?,
-            shells: Mapped::new(model.data.shells.len(), all)?,
+            wires: Mapped::new(records.wires.len(), all)?,
+            faces: Mapped::new(records.faces.len(), all)?,
+            shells: Mapped::new(records.shells.len(), all)?,
             solids: Mapped::new(model.data.solids.len(), all)?,
         };
         let Some(solids) = solids else {
@@ -324,13 +337,13 @@ impl Relocation {
             }
             for shell in std::iter::once(solid.outer).chain(solid.voids.iter().copied()) {
                 selected.shells.select(shell.index());
-                for &face in &model.data.shells[shell.index()].faces {
+                for &face in &records.shells[shell.index()].faces {
                     selected.faces.select(face.index());
-                    let face = &model.data.faces[face.index()];
+                    let face = &records.faces[face.index()];
                     selected.surfaces.select(face.surface.index());
                     for wire in face.outer().into_iter().chain(face.inner().iter().copied()) {
                         selected.wires.select(wire.index());
-                        for &edge_use in &model.data.wires[wire.index()].edge_uses {
+                        for &edge_use in &records.wires[wire.index()].edge_uses {
                             selected.edge_uses.select(edge_use.index());
                             let edge_use = &model.data.edge_uses[edge_use.index()];
                             selected.pcurves.select(edge_use.pcurve.index());
