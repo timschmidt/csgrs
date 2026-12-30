@@ -29,7 +29,8 @@ fn coefficient_values(
 }
 
 /// Select a zero of a nonempty, aligned coefficient vector. An interval requires
-/// one distinct interior root. A supplied exact scalar must equal both bounds
+/// increasing nonroot bounds and one distinct interior root. A supplied
+/// exact scalar must equal both bounds
 /// and satisfy the nonzero polynomial in the common field.
 fn selected_root(
     coefficients: Cow<'_, [Value]>,

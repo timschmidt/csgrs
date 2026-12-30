@@ -329,6 +329,7 @@ fn selected_radial_image(scale: &Real) -> CurvePoint2 {
         vec![r!(1)],
         "radial image of the tangent at the parabola vertex",
     )
+    .unwrap()
     .into()
 }
 
@@ -739,7 +740,8 @@ fn algebraic_ray_queries_keep_exterior_roots_and_denominator_orientation() {
                             vec![q(-44, 5)],
                             vec![Real::one()],
                             "exact constant query in a selected field",
-                        );
+                        )
+                        .unwrap();
                         let predicate = decided_ok(point.predicate_evaluator(&policy));
                         assert_eq!(
                             algebraic_point_rational_curve_ray_winding(

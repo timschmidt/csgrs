@@ -1981,7 +1981,7 @@ impl BezierAlgebraicChord2 {
                 y_numerator,
                 start_weight,
                 "retained an exact axis representative on an algebraic chord support",
-            );
+            )?;
             return match point.predicate_evaluator(policy)? {
                 Classification::Decided(_) => Ok(Classification::Decided(CurvePoint2::from(point))),
                 Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
@@ -2059,7 +2059,7 @@ impl BezierAlgebraicChord2 {
             y_numerator,
             denominator,
             "retained an exact representative on an algebraic chord support",
-        );
+        )?;
         match decided!(optional_predicate(point.predicate_evaluator(policy)?), Ok) {
             Some(_) => Ok(Classification::Decided(CurvePoint2::from(point))),
             None => support.representative_point_at_transverse_coordinate(&coordinate, policy),
@@ -3435,7 +3435,7 @@ impl BezierAlgebraicChord2 {
                     polynomial_add(&y, &polynomial_scale(&denominator, delta_y)),
                     denominator,
                     "retained an exact translated algebraic chord endpoint",
-                );
+                )?;
                 Ok(Classification::Decided(CurvePoint2::from(translated)))
             }
             CurvePoint2(CurvePointData2::AlgebraicChordPair(point)) => Ok(point
@@ -3500,7 +3500,7 @@ impl BezierAlgebraicChord2 {
                         scale_coordinate(y, origin.y()),
                         denominator,
                         "retained an exact radial image of an algebraic endpoint",
-                    ),
+                    )?,
                 )))
             }
             endpoint @ (CurvePoint2(CurvePointData2::AlgebraicChordPair(_))
@@ -3563,7 +3563,7 @@ impl BezierAlgebraicChord2 {
                     |value: &Real| value.zero_status() == hyperreal::ZeroKnowledge::Zero;
                 if structurally_zero(m01)
                     && structurally_zero(m10)
-                    && let Some(image) = point.axis_affine_image(m00, tx, m11, ty)
+                    && let Some(image) = decided!(point.axis_affine_image(m00, tx, m11, ty), Ok)
                 {
                     return Ok(Classification::Decided(CurvePoint2::from(image)));
                 }
@@ -3594,7 +3594,7 @@ impl BezierAlgebraicChord2 {
                         coordinate(m10, m11, ty),
                         denominator,
                         "retained an exact affine-transformed algebraic chord endpoint",
-                    ),
+                    )?,
                 )))
             }
             CurvePoint2(CurvePointData2::AlgebraicChordPair(point)) => Ok(point

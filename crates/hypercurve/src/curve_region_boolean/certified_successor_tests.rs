@@ -1174,7 +1174,8 @@ fn isolated_circle_endpoint_contacts_retain_transverse_signs() {
                 vec![Real::zero()],
                 vec![Real::one()],
                 "endpoint-only radial contact center",
-            ),
+            )
+            .unwrap(),
         );
         for clockwise in [false, true] {
             let semicircle = decided(
@@ -1243,7 +1244,8 @@ fn cusp_chord_pair_retains_an_interior_axis_contact() {
                     y,
                     vec![Real::one()],
                     "test region cusp/chord point",
-                ),
+                )
+                .unwrap(),
             )
         };
         let center = point(vec![Real::zero(), Real::one()], vec![Real::zero()]);
@@ -1360,7 +1362,8 @@ fn cusp_chord_pair_retains_an_interior_exact_oblique_contact() {
                 vec![Real::zero()],
                 vec![Real::one()],
                 "test region oblique cusp/chord center",
-            ),
+            )
+            .unwrap(),
         );
         let semicircle = decided(
             BezierAlgebraicCuspSemicircle2::from_retained_axis_aligned_center(
@@ -1482,7 +1485,8 @@ fn cusp_chord_pair_retains_an_independent_field_oblique_contact() {
                 vec![Real::zero()],
                 vec![Real::one()],
                 "test region independent-field oblique circle center",
-            ),
+            )
+            .unwrap(),
         );
         let semicircle = decided(
             BezierAlgebraicCuspSemicircle2::from_retained_axis_aligned_center(
@@ -1604,7 +1608,8 @@ fn shared_chord_splits_contacts_from_independent_selected_circles_in_order() {
                     vec![Real::zero()],
                     vec![Real::one()],
                     label,
-                ),
+                )
+                .unwrap(),
             )
         };
         let circle = |parameter: &BezierAlgebraicParameter2, label| {
@@ -4887,7 +4892,8 @@ fn algebraic_chord_analytic_parallel_pair_replays_contacts_and_overlap() {
                     vec![q, Real::one()],
                     vec![Real::one()],
                     label,
-                ),
+                )
+                .unwrap(),
             )
         };
         let opaque_chord = decided(
@@ -5886,7 +5892,8 @@ fn regularization_orders_all_branches_at_a_pinched_algebraic_corner() {
             vec![q(1, 2), -Real::one(), q(1, 2)],
             vec![Real::one()],
             "exact midpoint of the return chord",
-        );
+        )
+        .unwrap();
         let cut = BezierParameter2::Algebraic(cut_root);
         let source = BezierSubcurve2::Quadratic(QuadraticBezier2::new(
             pt!(-1, 1),
@@ -7113,7 +7120,8 @@ fn affine_region_classifies_a_general_algebraic_cusp_point_in_its_source_field()
             vec![Real::zero(), Real::from(-1_i8)],
             vec![Real::from(-1_i8)],
             "test a correlated point with negative projective weight",
-        );
+        )
+        .unwrap();
         assert_eq!(
             square_region(0, 0, 2, 2)
                 .classify_algebraic_point_raw(&negative_denominator, &policy)

@@ -675,7 +675,8 @@ fn descending_secant(policy: &CurveContext) -> (BezierAlgebraicChord2, [CurvePoi
         vec![r!(21 / 10), Real::from(2)],
         vec![Real::one()],
         "descending secant",
-    );
+    )
+    .unwrap();
     let base = BezierAlgebraicChord2::from_certified_monotone_axis_endpoints(
         start.into(),
         Point2::new(Real::from(2), -r!(19 / 10)).into(),

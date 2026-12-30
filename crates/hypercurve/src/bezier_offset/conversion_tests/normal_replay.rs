@@ -32,6 +32,7 @@ pub(super) fn normal_cut(
             vec![Real::one()],
             "normal cut",
         )
+        .unwrap()
     };
     let center = CurvePoint2::from(image(vec![Real::one()], vec![Real::from(2)]));
     let point = image(

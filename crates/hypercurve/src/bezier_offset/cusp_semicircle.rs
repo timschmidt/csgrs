@@ -8363,16 +8363,21 @@ impl BezierParallelAlgebraicCuspFrame2 {
         let normal_x_numerator = polynomial_trim_structural_zeros(normal_x_numerator);
         let normal_y_numerator = polynomial_trim_structural_zeros(normal_y_numerator);
         let denominator = polynomial_scale(&self.data.denominator, transform.scale());
-        let direct_center = self.data.direct_center.as_ref().map(|center| {
-            RationalBezierAlgebraicPointImage2::from_retained_expression(
-                self.data.parameter.clone(),
-                center.parameter().clone(),
-                source_x_numerator.clone(),
-                source_y_numerator.clone(),
-                denominator.clone(),
-                "retained an exact transformed algebraic circle center",
-            )
-        });
+        let direct_center = self
+            .data
+            .direct_center
+            .as_ref()
+            .map(|center| {
+                RationalBezierAlgebraicPointImage2::from_retained_expression(
+                    self.data.parameter.clone(),
+                    center.parameter().clone(),
+                    source_x_numerator.clone(),
+                    source_y_numerator.clone(),
+                    denominator.clone(),
+                    "retained an exact transformed algebraic circle center",
+                )
+            })
+            .transpose()?;
         Ok(Self {
             data: Arc::new(BezierParallelAlgebraicCuspFrameData2 {
                 parallel: self
@@ -8578,7 +8583,7 @@ impl BezierParallelAlgebraicCuspFrame2 {
                     y_numerator,
                     denominator,
                     "retained a certified algebraic cusp-frame point expression",
-                )
+                )?
             }
         })
     }

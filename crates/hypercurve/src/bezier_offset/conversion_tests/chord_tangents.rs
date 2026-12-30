@@ -35,6 +35,7 @@ fn cuts(
             vec![Real::one()],
             "horizontal circle cut",
         )
+        .unwrap()
         .into()
     };
     let chord = decided_ok(BezierAlgebraicChord2::try_new(

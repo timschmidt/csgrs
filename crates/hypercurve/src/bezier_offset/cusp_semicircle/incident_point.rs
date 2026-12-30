@@ -654,6 +654,22 @@ mod tests {
             // t=(3,4)/5. Its first two derivatives are 2t and 4(t−n).
             // Each vector needs its own image carrying the frame policy.
             let query = || strict.derivatives_at_with_policy(&at, 2, &policy);
+            // Two points for the chart, then its scalar argument, its
+            // guarded image and both derivative images. The argument
+            // itself belongs to the circular arc evaluation.
+            for skip in 0..6 {
+                let attempt = Point2::refuse_storage(skip, query);
+                if skip == 2 {
+                    assert_eq!(
+                        attempt.as_ref().unwrap_err().family(),
+                        Some(crate::CurveFamily2::CircularArc)
+                    );
+                }
+                crate::test_support::assert_storage_blocker(
+                    attempt,
+                    crate::CurveOperation2::Evaluation,
+                );
+            }
             for skip in 0..2 {
                 crate::test_support::assert_storage_blocker(
                     crate::storage::interrupt_owner::<

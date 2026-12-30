@@ -25,7 +25,8 @@ pub(super) fn gauged_point(x_offset: i8, y: i8, gauge: i8) -> CurvePoint2 {
         vec![Real::zero(), &g * Real::from(y)],
         vec![Real::zero(), g],
         "projective gauge predicate regression",
-    );
+    )
+    .unwrap();
     CurvePoint2(CurvePointData2::Algebraic(image))
 }
 

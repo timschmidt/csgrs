@@ -146,7 +146,8 @@ fn sqrt_center(policy: &CurveContext) -> BezierAlgebraicCuspSemicircle2 {
             vec![Real::zero()],
             vec![Real::one()],
             "K06 sqrt(1/2) center",
-        ),
+        )
+        .unwrap(),
     );
     decided(
         BezierAlgebraicCuspSemicircle2::from_retained_axis_aligned_center(

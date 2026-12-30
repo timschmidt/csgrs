@@ -7261,7 +7261,7 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
                 y_numerator,
                 denominator.to_vec(),
                 "retained mapped contact affine image",
-            ),
+            )?,
         ))
     }
 

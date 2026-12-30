@@ -14,6 +14,32 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Selected point replay (30 December 2026)
+
+Keep the [checked point and projection owners](rustdoc-audit.part-6.md#selected-point-replay-30-december-2026).
+An interrupted projection must reach the caller even when a joint
+expression could describe the same point. Revisit the cost of the affine
+rows when measuring a whole chain of transformed chords.
+
+Twenty alternating pairs of fresh processes on one pinned CPU replayed
+`(2t², 4t²)/1`. Each process warmed each case once, then cloned and
+replayed 256 definitions into a preallocated vector. Every result matched
+the expected point by exact coincidence after timing. The columns compare
+`7a23caf75` with this change at development optimization level 1.
+
+| Parameter | Median batch time in µs | Allocation and resize calls | Live requested bytes at return |
+| --- | --- | --- | --- |
+| 1/2 | 377.52 → 331.35 | 1,024 → 1,024 | 26,624 → 26,624 |
+| Positive root of 2t² − 1 | 499.81 → 503.03 | 1,536 → 1,536 | 210,944 → 208,896 |
+
+The shared expression retained eight fewer bytes per point. After the
+checks and dropping the points, both builds had zero net bytes in the
+first case and 384 bytes in three blocks in the second. GNU size reported
+15,332,497 → 15,353,689 text bytes and 15,720,689 → 15,745,273 total
+bytes for the linked probe. The extra 24,584 bytes cover the entire
+change in that development binary. These measurements establish neither
+peak memory nor shipped size or a general speed improvement.
+
 ### Stationary graph contacts (30 December 2026)
 
 Keep the [direction check](rustdoc-audit.part-6.md#stationary-graph-contacts-30-december-2026).

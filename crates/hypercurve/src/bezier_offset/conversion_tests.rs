@@ -11848,7 +11848,8 @@ fn retained_rational_image_coordinate_order_uses_the_shared_root_field() {
                 vec![Real::zero()],
                 vec![scale],
                 "test retained local-field coordinate",
-            );
+            )
+            .unwrap();
             assert_eq!(
                 image
                     .coordinate_order_to_real(true, &half, &policy)
@@ -12107,7 +12108,8 @@ fn direct_algebraic_circle_similarities_retain_center_and_cardinal_evidence() {
                 vec![Real::from(2_i8)],
                 vec![Real::one()],
                 "test direct selected algebraic circle center",
-            ),
+            )
+            .unwrap(),
         );
         let Classification::Decided(Some(circle)) =
             BezierAlgebraicCuspSemicircle2::from_retained_axis_aligned_center(
@@ -12264,7 +12266,8 @@ fn selected_chord_normal_contact_accepts_complementary_radial_sign() {
                 vec![Real::zero()],
                 vec![Real::one()],
                 "test complementary chord-normal contact center",
-            ),
+            )
+            .unwrap(),
         );
         let Classification::Decided(Some(circle)) =
             BezierAlgebraicCuspSemicircle2::from_retained_center_and_certified_unit_normal(
@@ -12377,7 +12380,8 @@ fn direct_algebraic_circle_left_offsets_cover_collapse_crossing_and_reversal() {
                 vec![Real::zero()],
                 vec![Real::one()],
                 "test direct selected algebraic circle offset center",
-            ),
+            )
+            .unwrap(),
         );
         let circle = |radial_distance: Real, clockwise| {
             let Classification::Decided(Some(circle)) =
@@ -12480,7 +12484,8 @@ fn direct_algebraic_circle_cardinal_offsets_translate_cached_endpoint_fields() {
                 vec![Real::zero()],
                 vec![Real::one()],
                 "test cardinal endpoint translation center",
-            ),
+            )
+            .unwrap(),
         );
         for (normal, radius, clockwise, distance) in [
             ((1, 0), Real::from(2_i8), false, half.clone()),
@@ -12691,7 +12696,8 @@ fn algebraic_cusp_semicircle_intersects_finite_axis_chords_exactly() {
                     y,
                     vec![Real::one()],
                     "test selected axis circle/chord point",
-                ),
+                )
+                .unwrap(),
             )
         };
         let center = point(vec![Real::zero(), Real::one()], vec![Real::zero()]);
@@ -13365,7 +13371,8 @@ fn algebraic_cusp_semicircle_intersects_exact_oblique_chords_exactly() {
                 vec![Real::zero()],
                 vec![Real::one()],
                 "test selected oblique circle/chord center",
-            ),
+            )
+            .unwrap(),
         );
         let Classification::Decided(Some(semicircle)) =
             BezierAlgebraicCuspSemicircle2::from_retained_axis_aligned_center(
@@ -13474,7 +13481,8 @@ fn algebraic_cusp_semicircle_intersects_independent_field_oblique_chords_exactly
                     y,
                     vec![Real::one()],
                     label,
-                ),
+                )
+                .unwrap(),
             )
         };
         let center = point(
@@ -13767,7 +13775,8 @@ fn independent_cusp_chord_contacts_order_on_the_shared_axis() {
                     y,
                     vec![Real::one()],
                     label,
-                ),
+                )
+                .unwrap(),
             )
         };
         let chord = BezierAlgebraicChord2::from_certified_axis_aligned_endpoints(
@@ -24566,6 +24575,7 @@ fn independent_field_collinear_chord_side(
                 vec![Real::one()],
                 "test independent-field collinear point",
             )
+            .unwrap()
         })
         .collect::<Vec<_>>();
     let predicates = points
@@ -25645,7 +25655,8 @@ fn analytic_point_equality_replays_algebraic_source_and_normal_sheet() {
                         y,
                         weight,
                         "independent parabolic parallel point",
-                    ),
+                    )
+                    .unwrap(),
                 );
                 for (first, second) in [(&point, &image), (&image, &point)] {
                     let result = first.coincides_with_with_policy(second, &policy);
@@ -28586,7 +28597,8 @@ fn dense_chord_normal_point(
             y,
             vec![Real::one()],
             label,
-        ),
+        )
+        .unwrap(),
     )
 }
 
@@ -29664,7 +29676,8 @@ fn algebraic_image_incidence_retains_a_collapsed_parallel_domain() {
                 vec![Real::zero()],
                 vec![Real::one()],
                 "independent algebraic image at a collapsed parallel",
-            ),
+            )
+            .unwrap(),
         );
         assert!(point.coordinates().is_none());
         let same = point.coincides_with_with_policy(&CurvePoint2::from(pt!(1, 0)), &policy);
@@ -29826,7 +29839,8 @@ fn recursive_incidence_preserves_selected_point_fields() {
                             vec![y],
                             vec![Real::one()],
                             "independent recursive point incidence",
-                        ),
+                        )
+                        .unwrap(),
                     )
                 };
                 let start = image(Real::from(4) * &fifth, -Real::from(8) * &fifth);
@@ -30104,6 +30118,7 @@ fn retained_point_membership_preserves_domains_and_regular_barriers() {
             vec![Real::one(), Real::from(2)],
             "exterior rational point membership",
         )
+        .unwrap()
         .into();
         let selected = CurveParameter2::from_selected_fiber(
             BezierAlgebraicSelectedFiberAuthority2::new(
@@ -30205,6 +30220,7 @@ fn retained_point_incidence_visits_all_preimages_and_can_stop_at_one() {
                 vec![Real::one()],
                 "complete retained point incidence",
             )
+            .unwrap()
             .into();
             for reversed in [false, true] {
                 let range = if reversed {
@@ -30487,6 +30503,7 @@ fn zero_distance_retained_point_membership_keeps_stationary_sources() {
                 vec![Real::one()],
                 "stationary source point membership",
             )
+            .unwrap()
             .into();
             let range =
                 CurveParameterRange2::new_validated(Real::one().into(), Real::from(3).into());
@@ -37872,7 +37889,8 @@ fn pair_radial_circle_intersects_independent_field_chord_exactly() {
                     y,
                     vec![Real::one()],
                     label,
-                ),
+                )
+                .unwrap(),
             )
         };
         let Classification::Decided(chord) = BezierAlgebraicChord2::try_new(
@@ -38175,7 +38193,8 @@ fn pair_radial_circle_retains_independent_field_chord_tangency() {
                     y,
                     vec![Real::one()],
                     label,
-                ),
+                )
+                .unwrap(),
             )
         };
         let Classification::Decided(chord) = BezierAlgebraicChord2::try_new(
@@ -38279,7 +38298,8 @@ fn pair_radial_circle_rejects_disjoint_and_finitely_clipped_four_field_chords() 
                     y,
                     vec![Real::one()],
                     label,
-                ),
+                )
+                .unwrap(),
             )
         };
         let chord = |start_x, start_y, end_x, end_y, start_label, end_label| {
@@ -41423,7 +41443,8 @@ fn opaque_retracing_line_uses_constant_direction_rank_component() {
                     vec![q, Real::one()],
                     vec![Real::one()],
                     label,
-                ),
+                )
+                .unwrap(),
             )
         };
         let chord = match BezierAlgebraicChord2::try_new(
@@ -42582,7 +42603,8 @@ fn general_algebraic_cusp_points_are_exact_rational_images() {
                 .weight
                 .map_or_else(|| vec![Real::one()], ToOwned::to_owned),
             "retained the exact source point for cusp construction verification",
-        );
+        )
+        .unwrap();
         let construct = |distance: &Real| {
             let Classification::Decided(Some(image)) = parallel
                 .algebraic_parallel_cusp_point_image(cusp, distance, &policy)
@@ -46553,7 +46575,8 @@ fn chord_normal_recursive_frame_retains_center_and_oriented_unit_normal() {
                     vec![gauge.clone(), gauge.clone()],
                     vec![gauge],
                     "independent recursive circle center",
-                ),
+                )
+                .unwrap(),
             );
             assert!(center.coordinates().is_none());
             let Classification::Decided(Some(circle)) =

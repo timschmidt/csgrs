@@ -4834,7 +4834,7 @@ impl BezierParallel2 {
                     y_numerator,
                     denominator,
                     "retained an exact analytic-parallel supporting-line contact",
-                )
+                )?
             }
         };
         Ok(classification_after_work(Classification::Decided((

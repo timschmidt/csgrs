@@ -7507,15 +7507,13 @@ fn algebraic_constant_point_image(
     parameter: &BezierAlgebraicParameter2,
     policy: &CurveContext,
 ) -> CurveResult<RationalBezierAlgebraicPointImage2> {
-    Ok(
-        RationalBezierAlgebraicPointImage2::from_retained_expression(
-            parameter.clone(),
-            parameter_representation(parameter, policy)?,
-            vec![point.x().clone()],
-            vec![point.y().clone()],
-            vec![Real::one()],
-            "embedded an exact cusp endpoint in a retained local field",
-        ),
+    RationalBezierAlgebraicPointImage2::from_retained_expression(
+        parameter.clone(),
+        parameter_representation(parameter, policy)?,
+        vec![point.x().clone()],
+        vec![point.y().clone()],
+        vec![Real::one()],
+        "embedded an exact cusp endpoint in a retained local field",
     )
 }
 

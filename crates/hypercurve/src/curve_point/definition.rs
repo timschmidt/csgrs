@@ -19,7 +19,12 @@ pub enum CurvePointDefinition2 {
     /// first parameter and the exact second-coordinate isolator together.
     /// The parameter may retain a rational query over selected point fields;
     /// its source relations and denominator guards remain authoritative.
-    /// Replay checks the equation and singleton; root-count flags are untrusted.
+    /// For an interval selector, both ends must be nonroots and exactly
+    /// one distinct root must lie between them. An exact witness must
+    /// satisfy the nonzero specialization and equal both bounds.
+    /// A native Bézier base requires a declared count of one and verifies
+    /// the selection independently. A retained query base recomputes the
+    /// count and records one on success.
     PolynomialFiber {
         /// Bivariate equation in ascending powers of the base parameter and the ordinate.
         equation: hypersolve::BivariatePolynomial,
@@ -32,9 +37,10 @@ pub enum CurvePointDefinition2 {
     /// supplied as retained rational point queries. Independent coefficient
     /// fields are joined without projecting coordinates. Every original source
     /// and denominator remains authoritative, including zero coefficients.
-    /// A nonexact selector must contain exactly one distinct root in its open
-    /// interval; an exact root must equal both bounds and satisfy a nonzero
-    /// equation. Replay ignores the supplied root-count flag.
+    /// An interval selector requires two nonroot bounds in increasing order
+    /// and exactly one distinct interior root. An exact root must equal both
+    /// bounds and satisfy a nonzero equation. Replay ignores the supplied
+    /// root count and records one on success.
     SelectedPolynomialRoot {
         /// Ascending coefficients, each retaining the point on which its value depends.
         coefficients: Vec<crate::CurvePointRationalForm2>,
@@ -66,6 +72,9 @@ pub enum CurvePointDefinition2 {
         parameter: CurveParameter2,
     },
     /// Correlated rational coordinates in one retained selected parameter.
+    /// A scalar parameter yields [coordinates](Self::Coordinates). An
+    /// isolated parameter keeps both numerators and their common weight
+    /// together for later predicates and replay.
     /// Replay rejects empty coefficient lists as invalid parameters. A denominator
     /// proved zero gives [`crate::CurveError::ZeroRationalPointDenominator`],
     /// including when both numerators have the same vanishing factor.
@@ -320,6 +329,9 @@ impl CurvePointDefinition2 {
     /// original denominator and root selectors, requires a regular tangent
     /// for a nonzero normal displacement, and tests uniqueness for a line
     /// intersection. Stored root counts cannot supply those proofs.
+    /// A refused coordinate pair or shared algebraic point image during
+    /// [rational expression](Self::RationalExpression) evaluation blocks
+    /// the operation with [`UncertaintyReason::StorageUnavailable`].
     /// Refusing a source table, isolated parameter equation, selected
     /// coefficient row, polynomial point owner, joint recipe owner,
     /// similarity image, supporting-line intersection record,
@@ -456,11 +468,11 @@ impl CurvePointDefinition2 {
                                 .fold(crate::Real::zero(), |sum, c| sum * &t + c)
                         };
                         let w = evaluate(&denominator);
-                        Ok(Point2::new(
-                            (evaluate(&x_numerator) / &w).map_err(|e| invalid(e.into()))?,
-                            (evaluate(&y_numerator) / &w).map_err(|e| invalid(e.into()))?,
-                        )
-                        .into())
+                        let x = (evaluate(&x_numerator) / &w).map_err(|e| invalid(e.into()))?;
+                        let y = (evaluate(&y_numerator) / &w).map_err(|e| invalid(e.into()))?;
+                        crate::policy::curve_result_with_work(|| Point2::try_new(x, y))
+                            .map(CurvePoint2::from)
+                            .map_err(invalid)
                     }
                     BezierParameter2::Algebraic(parameter) => Ok(
                         RationalBezierAlgebraicPointImage2::from_retained_expression(
@@ -474,6 +486,7 @@ impl CurvePointDefinition2 {
                             denominator,
                             "replayed a non-pole correlated rational point definition",
                         )
+                        .map_err(invalid)?
                         .into(),
                     ),
                 }

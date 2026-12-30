@@ -82,10 +82,12 @@ impl PolynomialPoint2 {
     }
 
     /// Reconstructs each requested fiber point with its original equation and base parameter.
-    /// Bézier parameters use native fiber construction. Over a selected query, exact ordinates
+    /// Native Bézier parameters require a count of one before the refiner
+    /// checks each selector. Over a selected query, exact ordinates
     /// must equal both bounds and satisfy the specialized nonzero equation. Other selectors
-    /// must isolate one distinct root, which is adjoined to the abscissa field. The supplied
-    /// count flag does not certify either case. Any failure aborts the entire list,
+    /// must have increasing nonroot bounds around one distinct root,
+    /// which is adjoined to the abscissa field. A query ignores the supplied
+    /// count. Any failure aborts the entire list,
     /// including a refused output row, selector polynomial or retained equation.
     pub(crate) fn from_parameter_fiber(
         equation: BivariatePolynomial,
@@ -255,6 +257,69 @@ mod tests {
                     ..
                 })
             ));
+        }
+    }
+
+    /// For y(y−1) at x = 2 the interval (−1, 1) isolates zero in
+    /// its interior but has a root at its upper bound. Neither base
+    /// admits it. On (−1, 1/2) only the native selector requires its
+    /// supplied count to agree with the independently checked singleton.
+    #[test]
+    fn fiber_selector_counts_and_boundary_roots() {
+        use crate::CurvePointDefinition2::PolynomialFiber;
+        let base: CurvePoint2 = point(2, 3).into();
+        let query = base
+            .rational_form(p(&[&[], &[1]]), p(&[&[1]]))
+            .unwrap()
+            .parameter()
+            .unwrap();
+        assert!(query.as_polynomial_query().is_some());
+        for parameter in [CurveParameter2::from(Real::from(2)), query] {
+            let native = parameter.as_bezier_parameter().is_some();
+            let replay = |upper, count| {
+                PolynomialFiber {
+                    equation: p(&[&[0, -1, 1]]),
+                    parameter: parameter.clone(),
+                    root: IsolatedRootInterval {
+                        lower: (-1).into(),
+                        upper,
+                        exact_root: None,
+                        distinct_root_count: count,
+                    },
+                }
+                .into_point()
+            };
+            let invalid = |result| {
+                assert!(matches!(
+                    result,
+                    Err(ExactCurveError::Invalid {
+                        operation: CurveOperation2::Construction,
+                        cause: CurveError::InvalidBezierAlgebraicParameter,
+                        ..
+                    })
+                ))
+            };
+            invalid(replay(Real::one(), 1));
+            invalid(replay(Real::from(2), 1));
+            let wrong = replay(ratio(1, 2), 2);
+            let point_on_fiber = if native {
+                invalid(wrong);
+                replay(ratio(1, 2), 1).unwrap()
+            } else {
+                wrong.unwrap()
+            };
+            let expected = point(2, 0).into();
+            assert_same_point(&point_on_fiber, &expected, &CurveContext::STRICT);
+            let definition = point_on_fiber.definition().unwrap();
+            let PolynomialFiber { root, .. } = &definition else {
+                panic!("fiber recipe lost")
+            };
+            assert_eq!(root.distinct_root_count, 1);
+            assert_same_point(
+                &definition.into_point().unwrap(),
+                &expected,
+                &CurveContext::STRICT,
+            );
         }
     }
 

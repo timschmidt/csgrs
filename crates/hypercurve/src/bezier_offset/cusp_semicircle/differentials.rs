@@ -39,8 +39,10 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
     /// normal and the cut must be a scalar chart value or admit a guarded joint-field
     /// inverse. Differentiation holds the center fixed. Its inherited qualification
     /// remains attached to every vector, including after center cancellation.
-    /// A refused control, angular or derivative grid blocks the entire
-    /// vector sequence. Scalar payloads can still allocate separately.
+    /// A scalar cut enters the guarded map as the point `(value, 0)`.
+    /// Refusal of its coordinate storage or of a control, angular or
+    /// derivative grid blocks the entire sequence. Scalar payloads can
+    /// still allocate separately.
     pub(crate) fn derivatives_at_parameter(
         &self,
         parameter: &CurveParameter2,
@@ -78,7 +80,11 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         )?;
         let angular = match local {
             BezierAlgebraicCuspSemicircleParameter2::Exact(value) => PointFormSource2::new(
-                Point2::new(value.clone(), Real::zero()).into(),
+                crate::policy::curve_result_with_work(|| {
+                    Point2::try_new(value.clone(), Real::zero())
+                })
+                .map_err(invalid)?
+                .into(),
                 decided(crate::storage::coordinate_grid(Axis2::X))?,
                 decided(first_variable(&[Real::one()]))?,
             ),

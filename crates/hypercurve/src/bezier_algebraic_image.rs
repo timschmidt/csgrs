@@ -51,7 +51,7 @@ pub(crate) enum BezierAlgebraicImageStatus {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BezierAlgebraicRationalCoordinateImage {
     /// Original rational map, its domain evaluation and its selected coordinate.
-    projection: Arc<AlgebraicRootRationalImageReport>,
+    projection: triomphe::Arc<AlgebraicRootRationalImageReport>,
     /// Current numerator and root after an accepted affine map of this coordinate.
     affine: Option<Box<AffineCoordinateImage>>,
 }
@@ -67,15 +67,18 @@ struct AffineCoordinateImage {
 
 impl BezierAlgebraicRationalCoordinateImage {
     /// Keep a completed projection together with the exact coefficients used to build it.
-    fn from_projection(projection: AlgebraicRootRationalImageReport) -> Self {
+    /// Refusing either coordinate owner blocks the whole image pair.
+    fn from_projection(projection: AlgebraicRootRationalImageReport) -> CurveResult<Self> {
         debug_assert_eq!(
             projection.status,
             AlgebraicRootRationalImageStatus::Transformed
         );
-        Self {
-            projection: Arc::new(projection),
+        Ok(Self {
+            projection: crate::policy::curve_result_with_work(|| {
+                crate::storage::share(projection)
+            })?,
             affine: None,
-        }
+        })
     }
 
     /// Returns numerator coefficients in ascending powers of the source
@@ -93,42 +96,64 @@ impl BezierAlgebraicRationalCoordinateImage {
         &self.projection.denominator_coefficients
     }
 
-    /// Returns the exact image `scale * value + offset` with its map and
-    /// represented root transformed together. A rejected projection leaves the
-    /// caller free to retain the transformed map over the source parameter.
-    fn affine_image(&self, scale: &Real, offset: &Real) -> Option<Self> {
-        let representation = self.representation()?;
+    /// Take a completed affine selection. Only a geometric decline permits
+    /// fallback to the original joint expression. Preserve solver refusals
+    /// even if the report carries a candidate or no budget scope is active.
+    fn affine_selection(
+        report: hypersolve::AlgebraicRootAffineTransformReport,
+    ) -> Classification<Option<AlgebraicRootRepresentation>> {
+        use hypersolve::AlgebraicRootAffineTransformStatus as Status;
+        match report.status {
+            Status::Transformed => Classification::Decided(report.representation),
+            Status::BudgetExhausted => {
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            }
+            Status::StorageUnavailable => {
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            }
+            Status::ZeroScale
+            | Status::InvalidEvidence
+            | Status::InvalidTransformedEvidence
+            | Status::Undecided => Classification::Decided(None),
+        }
+    }
+
+    /// Transform the selected root and replace N/D by (scale N + offset D)/D.
+    /// Keep the original report and denominator. A missing selection permits
+    /// the caller to keep a joint expression. A refused row or box blocks it.
+    fn affine_image(&self, scale: &Real, offset: &Real) -> Classification<Option<Self>> {
+        let Some(representation) = self.representation() else {
+            return Classification::Decided(None);
+        };
         let report = hypersolve::transform_algebraic_root_affine(
             representation,
             scale.clone(),
             offset.clone(),
             hypersolve::PredicatePolicy::STRICT,
         );
-        if report.status != hypersolve::AlgebraicRootAffineTransformStatus::Transformed {
-            return None;
-        }
-        let transformed = report.representation?;
-        let scale_by = |coefficients: &[Real], factor: &Real| {
-            coefficients
-                .iter()
-                .map(|value| value * factor)
-                .collect::<Vec<_>>()
+        let Some(transformed) = decided!(Self::affine_selection(report)) else {
+            return Classification::Decided(None);
         };
-        let mut numerator = scale_by(self.numerator_coefficients(), scale);
-        let shifted = scale_by(self.denominator_coefficients(), offset);
+        let n = self.numerator_coefficients();
+        let d = self.denominator_coefficients();
+        let mut numerator = decided!(crate::storage::workspace(n.len().max(d.len())));
+        numerator.extend(n.iter().map(|value| value * scale));
+        let mut shifted = decided!(crate::storage::workspace(d.len()));
+        shifted.extend(d.iter().map(|value| value * offset));
         if numerator.len() < shifted.len() {
             numerator.resize(shifted.len(), Real::zero());
         }
         for (target, value) in numerator.iter_mut().zip(shifted) {
             *target = &*target + value;
         }
-        Some(Self {
-            projection: Arc::clone(&self.projection),
-            affine: Some(Box::new(AffineCoordinateImage {
-                numerator_coefficients: numerator,
-                representation: transformed,
-            })),
-        })
+        let affine = decided!(crate::storage::boxed(AffineCoordinateImage {
+            numerator_coefficients: numerator,
+            representation: transformed,
+        }));
+        crate::policy::decided_after_work(Some(Self {
+            projection: self.projection.clone(),
+            affine: Some(affine),
+        }))
     }
 
     /// Borrow the selected root of the current map, including any accepted affine transform.
@@ -212,7 +237,8 @@ mod policy_tests {
                     hypersolve::AlgebraicRootRationalImageStatus::Transformed
                 );
                 let identity =
-                    super::BezierAlgebraicRationalCoordinateImage::from_projection(evidence);
+                    super::BezierAlgebraicRationalCoordinateImage::from_projection(evidence)
+                        .unwrap();
                 for (value, expected) in [(&zero, order_at_zero), (&two, order_at_two)] {
                     let outcome = crate::policy::resolve_certified_value(&policy, |context| {
                         [
@@ -242,13 +268,23 @@ mod policy_tests {
             hypersolve::PredicatePolicy::STRICT,
         );
         assert_eq!(evidence.evaluation.exact_value.as_ref(), Some(&value));
-        let original = super::BezierAlgebraicRationalCoordinateImage::from_projection(evidence);
-        let reflected = original
-            .affine_image(&Real::from(-2), &Real::from(3))
-            .unwrap();
-        let shifted = reflected
-            .affine_image(&Real::one(), &Real::from(4))
-            .unwrap();
+        let original =
+            super::BezierAlgebraicRationalCoordinateImage::from_projection(evidence).unwrap();
+        let reflect = || original.affine_image(&Real::from(-2), &Real::from(3));
+        for result in [
+            crate::storage::refuse_workspace_for::<Real, _>(3, reflect),
+            crate::storage::refuse_workspace_for::<Real, _>(2, reflect),
+            crate::storage::refuse_box_for::<super::AffineCoordinateImage, _>(reflect),
+        ] {
+            assert_eq!(
+                result,
+                Classification::Uncertain(crate::UncertaintyReason::StorageUnavailable)
+            );
+        }
+        let reflected = crate::test_support::decided(reflect()).unwrap();
+        let shifted =
+            crate::test_support::decided(reflected.affine_image(&Real::one(), &Real::from(4)))
+                .unwrap();
         for (image, coefficients, result) in [
             (&original, [0, -1, 1], 2),
             (&reflected, [-3, 5, -2], -1),
@@ -283,7 +319,8 @@ mod policy_tests {
             &denominator,
             hypersolve::PredicatePolicy::STRICT,
         );
-        let mut image = super::BezierAlgebraicRationalCoordinateImage::from_projection(evidence);
+        let mut image =
+            super::BezierAlgebraicRationalCoordinateImage::from_projection(evidence).unwrap();
         let mut stale_point = root.clone();
         stale_point.interval.exact_root = Some(Real::zero());
         let mut stale_interval = root;
@@ -291,7 +328,9 @@ mod policy_tests {
         stale_interval.interval.exact_root = None;
         stale_interval.interval.distinct_root_count = 2;
         for (selection, query) in [(stale_point, Real::zero()), (stale_interval, two)] {
-            std::sync::Arc::make_mut(&mut image.projection).representation = Some(selection);
+            triomphe::Arc::get_mut(&mut image.projection)
+                .unwrap()
+                .representation = Some(selection);
             for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
                 let outcome = crate::policy::resolve_certified_value(&policy, |context| {
                     image.compare_to_real(&query, context)
@@ -624,6 +663,7 @@ mod policy_tests {
                 weight,
                 "selected parameter with a constant coordinate",
             )
+            .unwrap()
         };
         for policy in [strict, CurveContext::APPROXIMATE_512] {
             for constant in [Real::zero(), Real::pi(), Real::from(2).sqrt().unwrap()] {
@@ -830,7 +870,7 @@ pub(crate) fn algebraic_arithmetic_succeeded(status: &AlgebraicRootArithmeticSta
 #[derive(Clone, Debug)]
 pub(crate) struct RationalBezierAlgebraicPointImage2 {
     /// Shared source and image definition retained by clones of this point.
-    data: Arc<RationalBezierAlgebraicPointImageData>,
+    data: triomphe::Arc<RationalBezierAlgebraicPointImageData>,
 }
 
 /// Bind the algebraic parameter to one exact construction of the two coordinates.
@@ -922,7 +962,7 @@ impl PartialEq for RetainedRationalPointParametricSource {
 impl PartialEq for RationalBezierAlgebraicPointImage2 {
     /// Compare shared storage first, then the parameter and active point definition structurally.
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.data, &other.data) || self.data == other.data
+        self.shares_storage(other) || self.data == other.data
     }
 }
 
@@ -933,29 +973,43 @@ impl RationalBezierAlgebraicPointImage2 {
     /// constant-time positive certificate.  It is particularly useful when a
     /// topology carrier deliberately reuses an authored endpoint image.
     pub(crate) fn shares_storage(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.data, &other.data)
+        triomphe::Arc::ptr_eq(&self.data, &other.data)
     }
     /// Key the live image allocation for replay graph deduplication during its lifetime.
     pub(crate) fn replay_storage_key(&self) -> *const () {
-        Arc::as_ptr(&self.data).cast()
+        triomphe::Arc::as_ptr(&self.data).cast()
     }
 
-    /// Associate two completed coordinate projections with their common source root.
+    /// Share one complete point image. A refused owner drops both coordinates.
+    /// Poll before and after allocation so a cancellation observed here
+    /// stops the caller before it can cache this image.
+    fn from_definition(
+        parameter: AlgebraicRootRepresentation,
+        definition: RationalPointDefinition,
+    ) -> CurveResult<Self> {
+        crate::policy::curve_result_with_work(|| {
+            crate::storage::share(RationalBezierAlgebraicPointImageData {
+                parameter,
+                definition,
+            })
+        })
+        .map(|data| Self { data })
+    }
+
+    /// Associate both completed coordinate projections with their common
+    /// root. Discard both projections on storage refusal or interruption.
     fn from_coordinates(
         parameter: AlgebraicRootRepresentation,
         x: BezierAlgebraicRationalCoordinateImage,
         y: BezierAlgebraicRationalCoordinateImage,
-    ) -> Self {
-        Self {
-            data: Arc::new(RationalBezierAlgebraicPointImageData {
-                parameter,
-                definition: RationalPointDefinition::Coordinates { x, y },
-            }),
-        }
+    ) -> CurveResult<Self> {
+        Self::from_definition(parameter, RationalPointDefinition::Coordinates { x, y })
     }
 
     /// The owning geometry supplies the non-pole certificate for this exact
     /// expression when independent coordinate projection cannot finish.
+    /// Keep both numerators and their common guard together or return the
+    /// work or storage failure before publishing any coordinate.
     pub(crate) fn from_retained_expression(
         parameter: BezierAlgebraicParameter2,
         parameter_root: AlgebraicRootRepresentation,
@@ -963,44 +1017,38 @@ impl RationalBezierAlgebraicPointImage2 {
         y_numerator: Vec<Real>,
         denominator: Vec<Real>,
         message: &'static str,
-    ) -> Self {
-        Self {
-            data: Arc::new(RationalBezierAlgebraicPointImageData {
-                parameter: parameter_root,
-                definition: RationalPointDefinition::Expression {
-                    expression: RetainedRationalPointExpression {
-                        parameter,
-                        x_numerator,
-                        y_numerator,
-                        denominator,
-                    },
-                    message,
+    ) -> CurveResult<Self> {
+        Self::from_definition(
+            parameter_root,
+            RationalPointDefinition::Expression {
+                expression: RetainedRationalPointExpression {
+                    parameter,
+                    x_numerator,
+                    y_numerator,
+                    denominator,
                 },
-            }),
-        }
+                message,
+            },
+        )
     }
 
     /// The caller owns the source's finite-domain proof at this parameter.
     /// Retain that source without forcing its Cartesian coordinate images.
-    /// A refused equation or interrupted witness lookup stops construction
-    /// before the unresolved coordinate cache can be shared.
+    /// Refusing equation or image storage stops construction before
+    /// sharing the empty cache. Interruption also blocks publication.
     pub(crate) fn from_parametric_source(
         curve: RationalBezier2,
         parameter: BezierAlgebraicParameter2,
         policy: &CurveContext,
     ) -> CurveResult<Self> {
-        Ok(Self {
-            data: Arc::new(RationalBezierAlgebraicPointImageData {
-                parameter: parameter_representation(&parameter, policy)?,
-                definition: RationalPointDefinition::Parametric(
-                    RetainedRationalPointParametricSource {
-                        curve,
-                        parameter,
-                        resolved: OnceLock::new(),
-                    },
-                ),
+        Self::from_definition(
+            parameter_representation(&parameter, policy)?,
+            RationalPointDefinition::Parametric(RetainedRationalPointParametricSource {
+                curve,
+                parameter,
+                resolved: OnceLock::new(),
             }),
-        })
+        )
     }
 
     /// Borrow the joint coordinate expression when it is the stored definition.
@@ -1134,19 +1182,28 @@ impl RationalBezierAlgebraicPointImage2 {
     /// coordinate stays a rational map of the unchanged source root, so later
     /// queries can use the transformed roots. If either projection declines,
     /// the caller can use the joint rational map to retain the exact point.
+    /// Work or storage refusal during either projection or final point
+    /// construction blocks the whole map and prevents fallback.
     pub(crate) fn axis_affine_image(
         &self,
         x_scale: &Real,
         x_offset: &Real,
         y_scale: &Real,
         y_offset: &Real,
-    ) -> Option<Self> {
+    ) -> Classification<Option<Self>> {
         let RationalPointDefinition::Coordinates { x, y } = &self.data.definition else {
-            return None;
+            return Classification::Decided(None);
         };
-        let x = x.affine_image(x_scale, x_offset)?;
-        let y = y.affine_image(y_scale, y_offset)?;
-        Some(Self::from_coordinates(self.data.parameter.clone(), x, y))
+        let Some(x) = decided!(x.affine_image(x_scale, x_offset)) else {
+            return Classification::Decided(None);
+        };
+        let Some(y) = decided!(y.affine_image(y_scale, y_offset)) else {
+            return Classification::Decided(None);
+        };
+        Self::from_coordinates(self.data.parameter.clone(), x, y)
+            .map_or_else(crate::policy::projection_failure, |image| {
+                Classification::Decided(Some(image))
+            })
     }
 
     /// Prove equality on identical curve selections or inequality on disjoint selections of a curve
@@ -1553,7 +1610,7 @@ impl RationalBezierAlgebraicPointImage2 {
             }
 
             if let Some(resolved) = decided!(self.resolved(policy), Ok)
-                && !Arc::ptr_eq(&self.data, &resolved.data)
+                && !self.shares_storage(resolved)
             {
                 return resolved.coordinate_order_to_real(use_x, value, policy);
             }
@@ -2715,7 +2772,7 @@ fn rational_point_image_with_parameter_representation(
             first: x,
             second: y,
         } => Ok(Classification::Decided(
-            RationalBezierAlgebraicPointImage2::from_coordinates(parameter_root, x, y),
+            RationalBezierAlgebraicPointImage2::from_coordinates(parameter_root, x, y)?,
         )),
         RationalCoordinateImagePair::Retained {
             first_numerator: x_numerator,
@@ -2729,7 +2786,7 @@ fn rational_point_image_with_parameter_representation(
                 y_numerator,
                 denominator,
                 "retained an exact non-pole Real-coefficient rational point expression",
-            ),
+            )?,
         )),
         RationalCoordinateImagePair::Failed(reason) => Ok(Classification::Uncertain(reason)),
     }
@@ -2971,8 +3028,8 @@ fn rational_coordinate_image_pair(
             && second_evidence.status == AlgebraicRootRationalImageStatus::Transformed
         {
             return Ok(RationalCoordinateImagePair::Transformed {
-                first: BezierAlgebraicRationalCoordinateImage::from_projection(first_evidence),
-                second: BezierAlgebraicRationalCoordinateImage::from_projection(second_evidence),
+                first: BezierAlgebraicRationalCoordinateImage::from_projection(first_evidence)?,
+                second: BezierAlgebraicRationalCoordinateImage::from_projection(second_evidence)?,
             });
         }
     }

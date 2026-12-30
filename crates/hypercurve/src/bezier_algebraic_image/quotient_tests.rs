@@ -449,3 +449,198 @@ fn conic_power_rows_retry() {
         Some((r!(4), r!(8)))
     );
 }
+
+/// Evaluate the same guarded formula (2t², 4t²)/1 as coordinates
+/// for t = 1/2 and as a shared expression for t = √(1/2).
+/// A refused final owner must not replace either result by a fallback.
+#[test]
+fn rational_replay_point_owners() {
+    use crate::test_support::{assert_same_point, check_rational_dispatch};
+    use crate::{CurveFamily2, CurveOperation2, CurvePointDefinition2, ExactCurveError};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for (parameter, expected) in [
+            (BezierParameter2::Exact(r!(1 / 2)), pt!(r!(1 / 2), 1)),
+            (
+                BezierParameter2::Algebraic(sqrt_half_parameter()),
+                pt!(1, 2),
+            ),
+        ] {
+            let exact = matches!(parameter, BezierParameter2::Exact(_));
+            let definition = CurvePointDefinition2::RationalExpression {
+                parameter,
+                x_numerator: vec![r!(0), r!(0), r!(2)],
+                y_numerator: vec![r!(0), r!(0), r!(4)],
+                denominator: vec![r!(1)],
+            };
+            let replay = || definition.clone().into_point();
+            let denied = if exact {
+                Point2::refuse_storage(0, replay)
+            } else {
+                crate::storage::interrupt_owner::<RationalBezierAlgebraicPointImageData, _>(
+                    0, None, replay,
+                )
+            };
+            assert!(matches!(denied, Err(ExactCurveError::Blocked(b))
+                if b.reason() == StorageUnavailable
+                    && b.operation() == CurveOperation2::Evaluation
+                    && b.family() == Some(CurveFamily2::RationalBezier)));
+            let value = check_rational_dispatch(if exact { (0, 7) } else { (2, 0) }, || {
+                crate::evaluate_under(policy.predicate_policy(), replay)
+            })
+            .certified()
+            .unwrap()
+            .unwrap();
+            let expected = expected.into();
+            assert_same_point(&value, &expected, &policy);
+            let next = value.definition().unwrap();
+            assert_eq!(matches!(next, CurvePointDefinition2::Coordinates(_)), exact);
+            assert_same_point(&next.into_point().unwrap(), &expected, &policy);
+        }
+    }
+}
+
+/// Refuse both the deferred point and its later coordinate image.
+/// Cancellation at the image owner must also leave the lazy cell empty.
+#[test]
+fn deferred_point_owners() {
+    use hypersolve::work_budget::{CancellationToken, with_cancellable_budget};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        // Use a separate parameter to measure a cold success. After a
+        // refusal the point is absent but lower-level work can be reused.
+        let cold = RationalBezierAlgebraicPointImage2::from_parametric_source(
+            RationalBezier2::try_from(&quadratic()).unwrap(),
+            sqrt_half_parameter(),
+            &policy,
+        )
+        .unwrap();
+        let first = decided(crate::test_support::check_rational_dispatch(
+            (18, 10),
+            || cold.resolved(&policy),
+        ))
+        .unwrap();
+        assert_eq!(first.exact_point(&policy), Some(pt!(1, 2)));
+        let curve = RationalBezier2::try_from(&quadratic()).unwrap();
+        let parameter = sqrt_half_parameter();
+        let construct = || {
+            RationalBezierAlgebraicPointImage2::from_parametric_source(
+                curve.clone(),
+                parameter.clone(),
+                &policy,
+            )
+        };
+        assert!(matches!(
+            crate::storage::interrupt_owner::<RationalBezierAlgebraicPointImageData, _>(
+                0, None, construct,
+            ),
+            Err(CurveError::StorageUnavailable)
+        ));
+        let source = crate::test_support::check_rational_dispatch((2, 0), construct).unwrap();
+        let resolve = || source.resolved(&policy);
+        let interrupt = |token| {
+            crate::storage::interrupt_owner::<RationalBezierAlgebraicPointImageData, _>(
+                0, token, resolve,
+            )
+        };
+        assert_eq!(
+            interrupt(None),
+            Classification::Uncertain(StorageUnavailable)
+        );
+        let cell = &source.parametric_source().unwrap().resolved;
+        assert!(cell.get().is_none());
+        let token = CancellationToken::new();
+        let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            assert_eq!(
+                interrupt(Some(token.clone())),
+                Classification::Uncertain(BudgetExhausted)
+            );
+        });
+        assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+        assert!(cell.get().is_none());
+        let result = decided(crate::test_support::check_rational_dispatch(
+            (18, 4),
+            resolve,
+        ))
+        .unwrap();
+        assert_eq!(result.exact_point(&policy), Some(pt!(1, 2)));
+        assert!(result.shares_storage(decided(resolve()).unwrap()));
+    }
+}
+
+/// Both projected coordinates must be shared before the point itself.
+/// Refusing either report leaves the parameter cache reusable.
+#[test]
+fn projected_coordinate_owners() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let conic = quadratic();
+        let root = sqrt_half_parameter();
+        let point = || conic.point_at_algebraic_parameter(&root, &policy);
+        for skip in 0..2 {
+            let result = crate::storage::interrupt_owner::<AlgebraicRootRationalImageReport, _>(
+                skip, None, point,
+            );
+            assert_eq!(
+                crate::policy::classify_resource_errors(result).unwrap(),
+                Classification::Uncertain(StorageUnavailable)
+            );
+            assert!(root.cached_rational_quadratic_point_image(&conic).is_none());
+        }
+        let image = decided_ok(point());
+        assert_eq!(image.exact_point(&policy), Some(pt!(1, 2)));
+        assert!(image.shares_storage(&decided_ok(point())));
+    }
+}
+
+/// A failed solver may retain a candidate. Neither that value nor an
+/// available joint expression can discharge a work or storage refusal.
+#[test]
+fn affine_selection_failures() {
+    use hypersolve::AlgebraicRootAffineTransformStatus as Status;
+    for (status, expected) in [
+        (
+            Status::StorageUnavailable,
+            Classification::Uncertain(StorageUnavailable),
+        ),
+        (
+            Status::BudgetExhausted,
+            Classification::Uncertain(BudgetExhausted),
+        ),
+        (Status::Undecided, Classification::Decided(None)),
+        (Status::ZeroScale, Classification::Decided(None)),
+    ] {
+        let report = hypersolve::AlgebraicRootAffineTransformReport {
+            scale: if status == Status::ZeroScale {
+                r!(0)
+            } else {
+                r!(1)
+            },
+            status,
+            offset: r!(0),
+            representation: Some(AlgebraicRootRepresentation::from_exact_value(&r!(0)).unwrap()),
+            message: None,
+        };
+        assert_eq!(
+            BezierAlgebraicRationalCoordinateImage::affine_selection(report),
+            expected
+        );
+    }
+}
+
+/// Transform (1,2) to (5,−5) with nonzero axis scales. A refused
+/// point owner after both projections prevents a geometric fallback.
+#[test]
+fn affine_point_owner() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let point =
+            decided_ok(quadratic().point_at_algebraic_parameter(&sqrt_half_parameter(), &policy));
+        let transform = || point.axis_affine_image(&r!(2), &r!(3), &r!(-3), &r!(1));
+        assert_eq!(
+            crate::storage::interrupt_owner::<RationalBezierAlgebraicPointImageData, _>(
+                0, None, transform,
+            ),
+            Classification::Uncertain(StorageUnavailable)
+        );
+        let result = decided(transform()).unwrap();
+        assert_eq!(result.exact_point(&policy), Some(pt!(5, -5)));
+        assert_eq!(point.exact_point(&policy), Some(pt!(1, 2)));
+    }
+}

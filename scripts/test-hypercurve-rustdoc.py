@@ -161,6 +161,22 @@ def check_reviewed_sources(report):
     sources = set()
     items = report["index"].values()
     for suffix in (
+        "bezier_offset/cusp_semicircle/differentials.rs",
+        "bezier_offset/cusp_semicircle/incident_point.rs",
+        "bezier_offset/algebraic_chord/selected_points.rs",
+        "bezier_offset/conversion_tests/arc_ray_replay.rs",
+        "bezier_offset/conversion_tests/cusp_contact.rs",
+        "endpoint_image_tests.rs",
+        "bezier_algebraic_image.rs",
+        "bezier_algebraic_image/quotient_tests.rs",
+        "curve_point/definition.rs",
+        "polynomial_point.rs",
+        "polynomial_point/joint.rs",
+        "polynomial_point/known_fiber.rs",
+        "polynomial_point/selected_fiber.rs",
+        "polynomial_point/selected_root.rs",
+        "polynomial_point/storage_tests.rs",
+        "selected_field.rs",
         "bezier_fit.rs",
         "bezier_fit/tests.rs",
         "bezier_region.rs",
@@ -232,6 +248,20 @@ def check_registered_tests(expanded):
     incomplete expansion cannot silently pass for those modules.
     """
     sources = {
+        "bezier_offset/algebraic_chord/selected_points.rs",
+        "bezier_offset/conversion_tests/arc_ray_replay.rs",
+        "bezier_offset/conversion_tests/cusp_contact.rs",
+        "endpoint_image_tests.rs",
+        "bezier_algebraic_image.rs",
+        "bezier_algebraic_image/quotient_tests.rs",
+        "curve_point/definition.rs",
+        "polynomial_point.rs",
+        "polynomial_point/joint.rs",
+        "polynomial_point/known_fiber.rs",
+        "polynomial_point/selected_fiber.rs",
+        "polynomial_point/selected_root.rs",
+        "polynomial_point/storage_tests.rs",
+        "selected_field.rs",
         "lib.rs", "bezier_fit/tests.rs", "bezier_region.rs", "bezier_region/tests.rs",
         "bezier_split.rs",
         "bezier_offset/conversion_tests.rs",
