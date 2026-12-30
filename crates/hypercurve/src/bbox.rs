@@ -95,7 +95,7 @@ impl Aabb2 {
 
     /// Allocate a candidate extremum or stored corner without losing the
     /// reason for a refused point owner.
-    fn bound_point(x: Real, y: Real) -> Classification<Point2> {
+    pub(crate) fn bound_point(x: Real, y: Real) -> Classification<Point2> {
         let allocate = || Point2::try_new(x, y);
         #[cfg(test)]
         let allocate = || tests::allocate_bound_point(allocate);

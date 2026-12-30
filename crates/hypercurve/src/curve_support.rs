@@ -517,7 +517,9 @@ impl CurveSupport2 {
 
     /// Bounds the active finite image. Native hulls only certify their unit
     /// chart. Exterior ranges use a pole-free represented enclosure.
-    /// Work and storage failures block even a cached or optional proof.
+    /// A selected circle requires its range qualification even when
+    /// the box encloses its entire support. Work and storage failures
+    /// block even a cached or optional proof.
     pub(crate) fn certified_outer_bounds(
         &self,
         range: &CurveParameterRange2,
@@ -559,10 +561,13 @@ impl CurveSupport2 {
             Self::Line(chord) => chord
                 .conservative_bounds_refined(refinement_steps, policy)
                 .unwrap_or_else(crate::policy::projection_failure),
-            Self::Circle(fragment) => fragment
-                .semicircle()
-                .conservative_bounds_refined(refinement_steps, policy)
-                .unwrap_or_else(crate::policy::projection_failure),
+            Self::Circle(fragment) => {
+                decided!(fragment.consume_policy(policy));
+                fragment
+                    .semicircle()
+                    .conservative_bounds_refined(refinement_steps, policy)
+                    .unwrap_or_else(crate::policy::projection_failure)
+            }
         })
     }
 

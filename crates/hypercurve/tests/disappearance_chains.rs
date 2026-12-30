@@ -36,9 +36,9 @@ fn arc(start: &Point2, end: &Point2, center: &Point2, clockwise: bool) -> Curve2
 }
 
 /// A full circle as two half arcs, counterclockwise unless `clockwise`.
-fn circle(cx: i64, cy: i64, radius: impl Into<Real>, clockwise: bool) -> CurvePath2 {
+fn circle(cx: impl Into<Real>, cy: i64, radius: impl Into<Real>, clockwise: bool) -> CurvePath2 {
     let radius = radius.into();
-    let center = p(cx, cy);
+    let center = Point2::new(cx.into(), cy.into());
     let east = Point2::new(center.x() + &radius, center.y().clone());
     let west = Point2::new(center.x() - &radius, center.y().clone());
     CurvePath2::try_new(vec![
@@ -274,6 +274,7 @@ fn dumbbell_hole_channel_closes_while_its_lobes_survive() {
         (-2, 2),
         (-6, 2),
     ]));
+    let cavity = region(&[reversed(&dumbbell)]);
     let framed = region(&[square(10), dumbbell]);
     let dilated = offset(&framed, fraction(3, 2));
 
@@ -311,8 +312,21 @@ fn dumbbell_hole_channel_closes_while_its_lobes_survive() {
     ]);
     assert_same_set("dumbbell", &dilated, &expected);
     assert_eq!(dilated.boundary_loops().len(), 3);
-    // At distance 2 each lobe collapses exactly to its center and vanishes.
+    // At distance 2 the top and bottom walls force y = 0. Clearance
+    // from the mouth corners and the end wall leaves 2 + √3 ≤ |x| ≤ 4.
+    // Both segments disappear under regularization. A radius-two disk
+    // still fits at |x| = 15/4, away from the center of either lobe.
     let closed = offset(&framed, Real::from(2));
+    for sign in [-1, 1] {
+        let x = fraction(sign * 15, 4);
+        let disk = region(&[circle(x.clone(), 0, 2, false)]);
+        assert!(boolean(&disk, &cavity, BooleanOp::Difference).is_empty());
+        let point = Point2::new(x, Real::zero()).into();
+        assert_eq!(
+            closed.classify_point(&point).unwrap(),
+            hypercurve::RegionPointLocation::Inside
+        );
+    }
     assert_same_set(
         "closed dumbbell",
         &closed,
@@ -361,10 +375,10 @@ fn convex_hole_edge_vanishes_before_the_hole_closes() {
 /// square frame. Its inward parallels are nonrational. Dilating the region by
 /// at least the minor semi-axis closes the hole: at distance 1 the eroded
 /// ellipse is its center point. Smaller dilations keep a hole, which must be
-/// exactly the ellipse eroded by the same distance: the two are disjoint and
-/// together fill the dilated frame. At distance 1/2, the smallest radius of
-/// curvature, the inner parallel has cusps exactly at the half-arc ends
-/// `(+-2, 0)`; distance 3/4 exceeds it, so the raw parallels have swallowtails.
+/// exactly the ellipse eroded by the same distance. Their interiors are
+/// disjoint and together they fill the dilated frame. At the minimum
+/// curvature radius 1/2, the inward offset is singular at the images
+/// `(±3/2, 0)` of the vertices `(±2, 0)`. At 3/4 the raw offset develops loops.
 #[test]
 fn elliptical_hole_closes_at_its_minor_semi_axis() {
     let unit_disk = region(&[circle(0, 0, 1, false)]);
@@ -392,6 +406,17 @@ fn elliptical_hole_closes_at_its_minor_semi_axis() {
         let dilated = offset(&framed, distance.clone());
         let hole = offset(&ellipse, -distance.clone());
         assert!(!hole.is_empty());
+        if distance == fraction(1, 2) {
+            for sign in [-1, 1] {
+                let vertex = p(2 * sign, 0).into();
+                let image = Point2::new(fraction(3 * sign, 2), Real::zero()).into();
+                use hypercurve::RegionPointLocation::{Boundary, Outside};
+                assert_eq!(ellipse.classify_point(&vertex).unwrap(), Boundary);
+                assert_eq!(hole.classify_point(&vertex).unwrap(), Outside);
+                assert_eq!(hole.classify_point(&image).unwrap(), Boundary);
+                assert_eq!(dilated.classify_point(&image).unwrap(), Boundary);
+            }
+        }
         assert_eq!(dilated.boundary_loops().len(), 2);
         assert!(boolean(&dilated, &hole, BooleanOp::Intersection).is_empty());
         assert_same_set(

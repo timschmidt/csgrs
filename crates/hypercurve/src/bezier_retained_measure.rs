@@ -88,6 +88,7 @@ impl CurveRegion2 {
     /// A terminal comparison may treat distinct values as equal. When it
     /// contributes to a decision, construct the extremum from the sum and
     /// absolute difference instead of selecting a possibly interior corner.
+    /// Both final corners must fit before the box is published.
     fn boundary_curve_bounds_ordered_by(&self, policy: &CurveContext) -> Classification<Aabb2> {
         let mut corners: Option<[Real; 4]> = None;
         for boundary_loop in self.boundary_loops() {
@@ -157,10 +158,7 @@ impl CurveRegion2 {
             return Classification::Uncertain(UncertaintyReason::Unsupported);
         };
         // Each curve box is ordered, so the merged extremes are too.
-        crate::policy::decided_after_work(Aabb2::new_unchecked(
-            Point2::new(min_x, min_y),
-            Point2::new(max_x, max_y),
-        ))
+        Aabb2::from_ordered_extrema(min_x, min_y, max_x, max_y)
     }
 }
 
@@ -351,7 +349,7 @@ impl CurveEnvelopeAccumulator {
                 .conservative_bounds(policy)
                 .unwrap_or_else(crate::policy::projection_failure),
             BezierSplitFragment2::AlgebraicCuspSemicircle(fragment) => fragment
-                .conservative_bounds()
+                .conservative_bounds(policy)
                 .unwrap_or_else(crate::policy::projection_failure),
             BezierSplitFragment2::AnalyticParallel(_)
             | BezierSplitFragment2::SelectedFiber(_)
@@ -664,10 +662,11 @@ fn retained_curve_bounds(curve: &BezierSubcurve2) -> Classification<Aabb2> {
 
 impl EndpointEnvelopeAccumulator {
     /// Merge opposite interval corners and reserve their shared source tag
-    /// before committing the candidate to the box and counts.
+    /// before committing the candidate to the box and counts. A refused
+    /// point or tag leaves every earlier contribution intact.
     fn include_endpoint(&mut self, endpoint: EndpointInterval) -> Classification<()> {
-        let min = Point2::new(endpoint.x.lower, endpoint.y.lower);
-        let max = Point2::new(endpoint.x.upper, endpoint.y.upper);
+        let min = decided!(Aabb2::bound_point(endpoint.x.lower, endpoint.y.lower));
+        let max = decided!(Aabb2::bound_point(endpoint.x.upper, endpoint.y.upper));
         let endpoint_envelope = decided!(Aabb2::from_points([&min, &max]));
         let merged = match &self.envelope {
             Some(envelope) => decided!(envelope.union(&endpoint_envelope)),
@@ -990,6 +989,18 @@ mod tests {
         }
         let count = scan.native_endpoint_count;
         let next = native_endpoint_interval(&pt!(2, 4));
+        // Two interval points, two ordered corners and two updates
+        // of both union corners precede the source tag.
+        for skip in 0..8 {
+            assert_eq!(
+                Point2::refuse_storage(skip, || scan.include_endpoint(next.clone())),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable),
+                "point {skip}"
+            );
+            assert_eq!(scan.envelope.as_ref().unwrap().max(), &pt!(0, 0));
+            assert_eq!(scan.native_endpoint_count, count);
+            assert_eq!(scan.endpoint_source_kinds.len(), count);
+        }
         let mut include = |token| {
             crate::storage::interrupt_growth::<BezierRetainedEnvelopeSourceKind, _>(
                 0,
@@ -1178,14 +1189,51 @@ mod tests {
         });
         assert!(!result.is_certified());
         let bounds = crate::test_support::decided(result.into_unverified());
-        let [lower, _] = bounds.max_y().certified_rational_interval(-700).unwrap();
-        assert!(Real::new(lower) > r!(2) + r!(2).powi_i64(-641).unwrap());
-        let [_, upper] = bounds.min_y().certified_rational_interval(-700).unwrap();
-        assert!(
-            Real::new(upper) < -r!(2).powi_i64(-641).unwrap(),
-            "minimum {:?}",
-            bounds.min_y()
-        );
+        // Independent evaluations need not share the same symbolic
+        // extrema. Check the two rational abscissas and isolate each
+        // ordinate around its expected value on every successful scan.
+        let check = |bounds: &Aabb2| {
+            assert_eq!(bounds.min_x(), &r!(0));
+            assert_eq!(bounds.max_x(), &r!(6));
+            let [lower, upper] = bounds
+                .max_y()
+                .certified_rational_interval(-700)
+                .unwrap()
+                .map(Real::new);
+            assert!(lower > r!(2) + r!(2).powi_i64(-641).unwrap());
+            assert!(lower <= r!(2) + &gap && upper >= r!(2) + &gap);
+            let [lower, upper] = bounds
+                .min_y()
+                .certified_rational_interval(-700)
+                .unwrap()
+                .map(Real::new);
+            assert!(
+                upper < -r!(2).powi_i64(-641).unwrap(),
+                "minimum {:?}",
+                bounds.min_y()
+            );
+            assert!(lower <= -&gap && upper >= -&gap);
+        };
+        check(&bounds);
+        // The first scan warmed every curve box. Only the final pair of
+        // corners remains to be stored on each subsequent scan.
+        for skip in 0..2 {
+            let denied = Point2::refuse_storage(skip, || {
+                crate::provisional(|| {
+                    region.boundary_curve_bounds_ordered_by(&CurveContext::APPROXIMATE_512)
+                })
+            });
+            assert!(!denied.is_certified());
+            assert_eq!(
+                denied.into_unverified(),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            let retry = crate::provisional(|| {
+                region.boundary_curve_bounds_ordered_by(&CurveContext::APPROXIMATE_512)
+            });
+            assert!(!retry.is_certified());
+            check(&crate::test_support::decided(retry.into_unverified()));
+        }
     }
 
     /// At the selected root 2t² = 1, the quadratic (2t²−1, 4t²+1)

@@ -66553,14 +66553,20 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Rational image owners and enclosures](rustdoc-audit.part-6.md#rational-image-owners-and-enclosures-30-december-2026)
 
+## Selected circles and region bounds (30 December 2026)
+
+[Selected circles and region bounds](rustdoc-audit.part-6.md#selected-circles-and-region-bounds-30-december-2026)
+
 ## Next work
 
-At this checkpoint 240 Rust files match explicit versions and 3,343
+At this checkpoint 252 Rust files match explicit versions and 3,331
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
-Check which resource failures can reach the conversion of
-`endpoint.validate_image(policy)` errors to predicate uncertainty
-in `crates/hypercurve/src/bezier_offset.rs`.
+Check storage for pair witnesses in `centers.rs::exact_center`,
+recursive point projections with retained witnesses, quadratic and
+cubic evaluation in `source_curve_point_at` and the axis extrema in
+`bezier_topology`. Trace retained line and circle policy consumption
+through point, derivative and injectivity decisions in `curve_support`.
 Follow guard and endpoint validation errors through strict retry and
 comparison. Review deferred cusp and analytic parallel translations,
 the outer angular parameter with its weak inverse, scalar payloads,

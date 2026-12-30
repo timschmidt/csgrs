@@ -7236,37 +7236,36 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// Bounds the complete supporting circle even when ordering a trimmed
     /// semicircle parameter interval is unavailable. A selected center box
     /// expanded by the exact absolute radius contains every support point.
+    /// Retry a geometric decline only. A refused center or corner
+    /// takes precedence over the initial geometric uncertainty.
     pub(in crate::bezier_offset) fn conservative_circle_cover_bounds(
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Aabb2>> {
         let circle_reason = match self.conservative_bounds(policy)? {
             Classification::Decided(bounds) => return Ok(Classification::Decided(bounds)),
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Ok(Classification::Uncertain(reason));
+            }
             Classification::Uncertain(reason) => reason,
         };
-        let center = match self.center_point_evidence(policy)? {
-            Classification::Decided(center) => center,
-            Classification::Uncertain(_) => {
-                return Ok(Classification::Uncertain(circle_reason));
-            }
+        let Some(center) = decided!(
+            crate::policy::optional_predicate(self.center_point_evidence(policy)?),
+            Ok
+        ) else {
+            return Ok(Classification::Uncertain(circle_reason));
         };
         for refinement_steps in [0, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
-            let Classification::Decided(center_bounds) =
-                algebraic_chord_endpoint_bounds_refined(&center, refinement_steps, policy)
-            else {
-                continue;
-            };
-            let radius = self.radial_distance().abs();
-            return Ok(Classification::Decided(Aabb2::new_unchecked(
-                Point2::new(
-                    center_bounds.min().x() - &radius,
-                    center_bounds.min().y() - &radius,
-                ),
-                Point2::new(
-                    center_bounds.max().x() + &radius,
-                    center_bounds.max().y() + radius,
-                ),
-            )));
+            if let Some(bounds) = decided!(
+                crate::policy::optional_predicate(algebraic_chord_endpoint_bounds_refined(
+                    &center,
+                    refinement_steps,
+                    policy
+                )),
+                Ok
+            ) {
+                return Ok(bounds.expanded_by(&self.radial_distance().abs()));
+            }
         }
         Ok(Classification::Uncertain(circle_reason))
     }
@@ -7834,15 +7833,22 @@ impl BezierAlgebraicCuspSemicircle2 {
                 &[0]
             };
             for &refinement_steps in broad_phase_refinements {
-                let circle_bounds = self.conservative_bounds_refined(refinement_steps, policy)?;
-                let chord_bounds = chord.conservative_bounds_refined(refinement_steps, policy)?;
-                if let (
-                    Classification::Decided(circle_bounds),
-                    Classification::Decided(chord_bounds),
-                ) = (circle_bounds, chord_bounds)
-                    && circle_bounds.overlaps_with_policy(&chord_bounds, &CurveContext::STRICT)
-                        == Classification::Decided(false)
-                {
+                let circle_bounds = decided!(
+                    crate::policy::optional_predicate(
+                        self.conservative_bounds_refined(refinement_steps, policy)?
+                    ),
+                    Ok
+                );
+                let chord_bounds = decided!(
+                    crate::policy::optional_predicate(
+                        chord.conservative_bounds_refined(refinement_steps, policy)?
+                    ),
+                    Ok
+                );
+                if decided!(
+                    Aabb2::prove_separation(circle_bounds, chord_bounds, &CurveContext::STRICT),
+                    Ok
+                ) {
                     return Ok(Classification::Decided(Vec::new()));
                 }
             }

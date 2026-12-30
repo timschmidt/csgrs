@@ -501,7 +501,7 @@ fn selected_major_arc_fillets_keep_the_complete_authored_sweep() {
 
 /// Search both path traversals for a radius-1/2 candidate retaining the
 /// expected chart midpoints after closing. For the counterclockwise arc also
-/// require the parabola contact at parameter 6/5. Midpoint incidence alone
+/// check both fillet ends, including the parabola at 6/5. Midpoint incidence alone
 /// cannot establish equality of the full sweep.
 fn check_major_arc_fillet(clockwise: bool) {
     let corner = pt!(1, 1);
@@ -582,11 +582,15 @@ fn check_major_arc_fillet(clockwise: bool) {
                 );
                 candidates
             };
-            // The counterclockwise support is tangent at the parabola's
-            // exact extension parameter 6/5. The opposite source orientation
-            // selects different fillets; retaining that contact would reverse
-            // the tangent at the arc join.
+            // For the counterclockwise source the fillet touches the
+            // extended parabola at t = 6/5. Adding half the unit normal
+            // (−12/13, 5/13) gives the fillet center F = (48/65, 1061/650).
+            // For source center O and radius R, |F−O| = R−1/2, so the
+            // other contact is O + R(F−O)/(R−1/2). Reversing just the
+            // authored circle would reverse its tangent at that join.
             let exact_contact = CurvePoint2::from(Point2::new(r!(6 / 5), r!(36 / 25)));
+            let arc_contact =
+                CurvePoint2::from(Point2::new(r!(15229 / 45370), r!(303089 / 226850)));
             let (start, end) = if reversed {
                 (arc_end.clone(), pt!(0, 0))
             } else {
@@ -601,12 +605,19 @@ fn check_major_arc_fillet(clockwise: bool) {
                 .filter(|candidate| {
                     clockwise
                         || candidate.curves().iter().any(|curve| {
-                            let endpoint = if reversed { curve.start() } else { curve.end() };
-                            crate::support::under_outcome_classification(&policy, || {
-                                endpoint.coincides_with(&exact_contact)
-                            })
-                            .into_certified()
-                                == Classification::Decided(true)
+                            let (first, second) = if reversed {
+                                (curve.end(), curve.start())
+                            } else {
+                                (curve.start(), curve.end())
+                            };
+                            let meets = |point: CurvePoint2, expected: &CurvePoint2| {
+                                crate::support::under_outcome_classification(&policy, || {
+                                    point.coincides_with(expected)
+                                })
+                                .into_certified()
+                                    == Classification::Decided(true)
+                            };
+                            meets(first, &exact_contact) && meets(second, &arc_contact)
                         })
                 })
                 .find_map(|candidate| {
@@ -690,17 +701,24 @@ fn homogeneous_boundary_closes_through_boolean_corners_and_offset() {
             panic!("the homogeneous semicircle must construct");
         };
         assert!(curve.affine_control_points().unwrap().is_none());
-        // Independently authored elevated controls must recover their small
-        // exact source even though that source has no affine control net.
+        // In degree 12 the coefficients of t and t² are i/12 and
+        // i(i−1)/(12·11). Form X = 1−2t, Y = 2t(1−t), W = 1−Y
+        // directly and check every elevated control before rebuilding
+        // without the elevation cache or source lineage.
+        let controls = (0..=12)
+            .map(|i| {
+                let x = (Real::from(6 - i) / Real::from(6)).unwrap();
+                let y = (Real::from(i * (12 - i)) / Real::from(66)).unwrap();
+                HomogeneousControl2::new(x, y.clone(), Real::one() - y)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            curve.elevated_to_degree(12).unwrap().homogeneous_controls(),
+            controls
+        );
         let Classification::Decided(elevated) =
             crate::support::under_outcome_classified(&policy, || {
-                RationalBezier2::from_homogeneous_controls(
-                    curve
-                        .elevated_to_degree(12)
-                        .unwrap()
-                        .homogeneous_controls()
-                        .to_vec(),
-                )
+                RationalBezier2::from_homogeneous_controls(controls)
             })
             .unwrap()
             .into_certified()

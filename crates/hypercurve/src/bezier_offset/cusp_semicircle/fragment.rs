@@ -3109,10 +3109,15 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         Ok(decided_after_work([start.into(), end.into()]))
     }
 
-    /// Enclose the entire supporting semicircle under the retained policy. The box
-    /// also covers this trim and can extend beyond its endpoints and extrema.
-    pub(crate) fn conservative_bounds(&self) -> CurveResult<Classification<Aabb2>> {
-        self.data.semicircle.conservative_bounds(&self.data.policy)
+    /// Admit the selected range under the caller's policy, then enclose
+    /// its supporting semicircle. The box can extend past both endpoints.
+    /// Even a strict source can carry a qualified trim.
+    pub(crate) fn conservative_bounds(
+        &self,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<Aabb2>> {
+        decided!(self.consume_policy(policy), Ok);
+        self.data.semicircle.conservative_bounds(policy)
     }
 
     /// Recover a source parallel and its parameter at an original chart end or

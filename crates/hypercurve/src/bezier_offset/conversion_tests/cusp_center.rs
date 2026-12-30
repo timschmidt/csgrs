@@ -435,3 +435,283 @@ fn circle_chart_qualification() {
         );
     }
 }
+
+/// Place the center at (1,−2) on the left parallel at distance −2
+/// from (2t,0). A negative unit radius reverses the reference normal.
+fn parallel_circle(policy: &CurveContext) -> BezierAlgebraicCuspSemicircle2 {
+    let source = QuadraticBezier2::new(pt!(0, 0), pt!(1, 0), pt!(2, 0));
+    decided_ok(
+        BezierAlgebraicCuspSemicircle2::from_selected_parallel_normal(
+            source.parallel_left(r!(-2)).unwrap(),
+            r!(1 / 2).into(),
+            r!(-1),
+            false,
+            policy,
+        ),
+    )
+    .unwrap()
+}
+
+/// The source box and the expanded circle box each own two corners.
+/// A denied source corner cannot cause a switch to the tighter center box.
+#[test]
+fn circle_cover_source_storage() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let circle = parallel_circle(&policy);
+        let query = || circle.conservative_bounds(&policy).unwrap();
+        for skip in 0..4 {
+            assert_eq!(
+                Point2::refuse_storage(skip, query),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable),
+                "corner {skip}"
+            );
+            let bounds = decided_ok(circle.conservative_bounds(&policy));
+            assert_eq!(bounds.min(), &pt!(-3, -3));
+            assert_eq!(bounds.max(), &pt!(5, 3));
+        }
+    }
+}
+
+/// A cheap source enclosure depends on the selected frame just as the
+/// tighter center enclosure does. Neither may upgrade its qualification.
+#[test]
+fn circle_cover_source_qualification() {
+    let policy = CurveContext::APPROXIMATE_512;
+    let circle = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
+        policy.observe_approximate_512();
+        parallel_circle(&policy)
+    })
+    .into_unverified();
+    for refined in [false, true] {
+        let bounds = |context: &CurveContext| {
+            if refined {
+                circle.conservative_bounds_refined(0, context)
+            } else {
+                circle.conservative_bounds(context)
+            }
+        };
+        let observed = evaluate_under(PredicatePolicy::APPROXIMATE_512, || bounds(&policy));
+        assert_eq!(observed.certainty(), CurveCertainty::Approximate512Consumed);
+        decided_ok(observed.into_unverified());
+        assert!(matches!(
+            bounds(&CurveContext::STRICT),
+            Err(CurveError::IncompatiblePredicatePolicy)
+        ));
+        assert!(matches!(
+            policy.strict_predicate_pass(|| bounds(&policy)),
+            Ok(Classification::Uncertain(UncertaintyReason::Unsupported))
+        ));
+    }
+}
+
+/// The center (3,−2) is already scalar. Only the two expanded corners
+/// need point storage. A failed cover must not retry the same center.
+#[test]
+fn circle_cover_center_storage() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let circle = scalar_circle(&policy);
+        for cover in [false, true] {
+            let query = || {
+                if cover {
+                    circle.conservative_circle_cover_bounds(&policy)
+                } else {
+                    circle.conservative_bounds_refined(0, &policy)
+                }
+            };
+            for skip in 0..2 {
+                assert_eq!(
+                    Point2::refuse_storage(skip, query).unwrap(),
+                    Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+                );
+                let bounds = decided_ok(query());
+                assert_eq!(bounds.min(), &pt!(2, -3));
+                assert_eq!(bounds.max(), &pt!(4, -1));
+            }
+        }
+    }
+}
+
+/// The circle's top is at y = −1. Reject the chord at y = 8 only
+/// after storing the circle corners, both endpoint envelopes and
+/// their union. Check the successful broad phase under both policies.
+#[test]
+fn circle_cover_chord_storage() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let circle = scalar_circle(&policy);
+        let chord = BezierAlgebraicChord2::from_certified_axis_aligned_endpoints(
+            pt!(0, 8).into(),
+            pt!(2, 8).into(),
+            BezierAlgebraicChordAxisDirection2::PositiveX,
+            &policy,
+        )
+        .unwrap();
+        let query = || circle.chord_intersections_in_domain(&chord, true, &policy);
+        let parallel = parallel_circle(&policy);
+        crate::test_support::check_rational_dispatch((0, 2), || {
+            evaluate_under(policy.predicate_policy(), || {
+                let broad = decided_ok(parallel.conservative_bounds(&policy));
+                let cover = decided_ok(circle.conservative_circle_cover_bounds(&policy));
+                assert!(decided_ok(query()).is_empty());
+                (broad, cover)
+            })
+            .certified()
+            .unwrap()
+        });
+        for skip in 0..10 {
+            let result = Point2::refuse_storage(skip, query).unwrap().map(|_| ());
+            assert_eq!(
+                result,
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable),
+                "corner {skip}"
+            );
+            assert!(decided_ok(query()).is_empty());
+        }
+    }
+}
+
+/// Warm the control cache so each query starts by storing the rational
+/// hull, followed by the circle corners. The horizontal line misses the
+/// entire supporting circle, including both ends of its selected half.
+#[test]
+fn circle_cover_rational_storage() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let circle = scalar_circle(&policy);
+        let rational =
+            RationalBezier2::try_new(vec![pt!(0, 8), pt!(2, 8)], vec![r!(1), r!(1)]).unwrap();
+        let range = CurveParameterRange2::unit();
+        let query = || circle.rational_intersections(&rational, &range, &policy);
+        let check = || {
+            assert!(matches!(decided_ok(query()),
+            BezierAlgebraicCuspSemicircleRationalIntersections2::Mapped { contacts, overlaps }
+            if contacts.is_empty() && overlaps.is_empty()))
+        };
+        check();
+        for skip in 0..4 {
+            let result = Point2::refuse_storage(skip, query).unwrap().map(|_| ());
+            assert_eq!(
+                result,
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable),
+                "corner {skip}"
+            );
+            check();
+        }
+    }
+}
+
+/// For (0,8) + t(1,0) and [2,4] × [−3,−1], the sum of absolute
+/// coordinate gaps is 26. Two units of padding put the endpoint at x = 28.
+#[test]
+fn circle_cover_ray_storage() {
+    use crate::storage::refuse_workspace_for;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let circle = scalar_circle(&policy);
+        let origin = pt!(0, 8);
+        let query =
+            || circle.forward_ray_rational_contacts(&origin, &r!(1), &r!(0), false, &policy);
+        let check = || {
+            let (ray, hits, map) = decided_ok(query());
+            assert_eq!(ray.start(), &origin);
+            assert_eq!(ray.end(), &pt!(28, 8));
+            assert!(map.is_none());
+            assert!(
+                matches!(hits, BezierAlgebraicCuspSemicircleRationalIntersections2::Mapped { contacts, overlaps }
+                if contacts.is_empty() && overlaps.is_empty())
+            );
+        };
+        check();
+        let token = crate::CancellationToken::new();
+        let cancelled = crate::evaluate_with_cancellable_budget(
+            policy.predicate_policy(),
+            WorkBudget::UNLIMITED,
+            &token,
+            || {
+                let attempt = crate::storage::interrupt_workspace_for::<Real, _>(
+                    2,
+                    0,
+                    Some(token.clone()),
+                    query,
+                );
+                assert_eq!(
+                    attempt.unwrap().map(|_| ()),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                );
+            },
+        );
+        assert_eq!(cancelled.result.unwrap_err().kind(), WorkKind::Cancellation);
+        check();
+        for result in [
+            Point2::refuse_storage(2, query),
+            refuse_workspace_for::<Point2, _>(2, query),
+            refuse_workspace_for::<Real, _>(2, query),
+        ] {
+            assert_eq!(
+                result.unwrap().map(|_| ()),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            check();
+        }
+    }
+}
+
+/// Qualify the selection independently of the strict scalar frame.
+/// The two complementary angular ranges together bound the unit disk
+/// centered at (3,−2). Their source circle alone carries no qualification.
+#[test]
+fn circle_cover_range_qualification() {
+    let policy = CurveContext::APPROXIMATE_512;
+    let circle = scalar_circle(&CurveContext::STRICT);
+    let halves = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
+        policy.observe_approximate_512();
+        [circle.clone(), circle.complementary_half()]
+            .map(|half| BezierAlgebraicCuspSemicircleFragment2::full(half, &policy))
+    })
+    .into_unverified();
+    let fragments = halves.map(crate::BezierSplitFragment2::AlgebraicCuspSemicircle);
+    let support = crate::curve_support::CurveSupport2::from_fragment(&fragments[0]);
+    let range = fragments[0].curve_region_parameter_range();
+    let region = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
+        let boundary = crate::CurveRegionBoundaryLoop2::new(Vec::from(fragments), &policy).unwrap();
+        crate::CurveRegion2::new(vec![boundary]).unwrap()
+    })
+    .into_unverified();
+    let public = evaluate_under(PredicatePolicy::APPROXIMATE_512, || region.bounds());
+    assert_eq!(public.certainty(), CurveCertainty::Approximate512Consumed);
+    let bounds = public.into_unverified().unwrap().unwrap();
+    assert_eq!(bounds.min(), &pt!(2, -3));
+    assert_eq!(bounds.max(), &pt!(4, -1));
+    assert!(
+        matches!(region.bounds(), Err(crate::ExactCurveError::Blocked(b))
+        if b.reason() == UncertaintyReason::Unsupported)
+    );
+    for whole in [false, true] {
+        let query = |context: &CurveContext| {
+            if whole {
+                crate::bezier_retained_measure::BezierRetainedCurveEnvelope2::from_region(
+                    &region, context,
+                )
+                .map(|scan| scan.envelope().clone())
+            } else {
+                support.certified_outer_bounds(&range, 0, context)
+            }
+        };
+        let observed = evaluate_under(PredicatePolicy::APPROXIMATE_512, || query(&policy));
+        assert_eq!(
+            observed.certainty(),
+            CurveCertainty::Approximate512Consumed,
+            "region {whole}"
+        );
+        let Classification::Decided(bounds) = observed.into_unverified() else {
+            panic!("known center")
+        };
+        assert_eq!(bounds.min(), &pt!(2, -3));
+        assert_eq!(bounds.max(), &pt!(4, -1));
+        assert_eq!(
+            query(&CurveContext::STRICT),
+            Classification::Uncertain(UncertaintyReason::Unsupported)
+        );
+        assert_eq!(
+            policy.strict_predicate_pass(|| query(&policy)),
+            Classification::Uncertain(UncertaintyReason::Unsupported)
+        );
+    }
+}

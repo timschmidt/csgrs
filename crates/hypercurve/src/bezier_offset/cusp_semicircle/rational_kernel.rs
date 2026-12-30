@@ -3948,7 +3948,8 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// roots against the selected half and retain coincidence as an overlap.
     /// The consuming pair owns final clipping to the original endpoints.
     /// A refused coefficient division ends diagonal removal before
-    /// the selected-field alternative can run.
+    /// the selected-field alternative can run. Failed storage or work
+    /// during box separation also stops discovery before refinement.
     fn admitted_rational_intersections(
         &self,
         other: &RationalBezier2,
@@ -3970,18 +3971,30 @@ impl BezierAlgebraicCuspSemicircle2 {
         let range = &discovery_range;
         let unit = CurveParameterRange2::unit();
         if (self.uses_selected_chord_normal_frame() || self.uses_selected_radial_frame())
-            && matches!(
-                CurveParameterDomain2::new(&unit, None)
-                    .contains_finite_range(range, &policy.strict_counterpart()),
-                Ok(Classification::Decided(true))
+            && decided!(
+                crate::policy::optional_coordinate_proof(
+                    CurveParameterDomain2::new(&unit, None)
+                        .contains_finite_range(range, &policy.strict_counterpart())
+                ),
+                Ok
+            ) == Some(true)
+            && let Some(other_bounds) = decided!(
+                crate::policy::optional_predicate(other.certified_bounds_classified()),
+                Ok
             )
-            && let Classification::Decided(other_bounds) = other.certified_bounds_classified()
         {
             for refinement_steps in [0, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
-                if let Classification::Decided(circle_bounds) =
-                    self.conservative_bounds_refined(refinement_steps, policy)?
-                    && circle_bounds.overlaps_with_policy(&other_bounds, &CurveContext::STRICT)
-                        == Classification::Decided(false)
+                if let Some(circle_bounds) = decided!(
+                    crate::policy::optional_predicate(
+                        self.conservative_bounds_refined(refinement_steps, policy)?
+                    ),
+                    Ok
+                ) && decided!(
+                    crate::policy::optional_predicate(
+                        circle_bounds.overlaps_with_policy(&other_bounds, &CurveContext::STRICT)
+                    ),
+                    Ok
+                ) == Some(false)
                 {
                     return Ok(Classification::Decided((
                         BezierAlgebraicCuspSemicircleRationalIntersections2::Mapped {

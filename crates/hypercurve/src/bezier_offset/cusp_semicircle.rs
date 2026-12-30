@@ -1897,7 +1897,8 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// A center certified in the source's unit domain can reuse its box,
     /// expanded by `|parallel distance| + |radius|`. Extended fillets may
     /// retain a center outside that domain; those use the selected center's
-    /// own enclosure instead.
+    /// own enclosure instead. Both paths require the frame's policy.
+    /// Refused storage or work ends the query before a tighter box is tried.
     pub(crate) fn conservative_bounds(
         &self,
         policy: &CurveContext,
@@ -1907,13 +1908,15 @@ impl BezierAlgebraicCuspSemicircle2 {
             && let Some((lower, upper)) = parameter.finite_envelope_bounds()
             && in_closed_unit_interval(lower, &CurveContext::STRICT) == Some(true)
             && in_closed_unit_interval(upper, &CurveContext::STRICT) == Some(true)
-            && let Classification::Decided(source) = parallel.source().certified_bounds()
         {
-            let expansion = parallel.distance().abs() + self.data.radial_distance.abs();
-            return Ok(Classification::Decided(Aabb2::new_unchecked(
-                Point2::new(source.min_x() - &expansion, source.min_y() - &expansion),
-                Point2::new(source.max_x() + &expansion, source.max_y() + expansion),
-            )));
+            decided!(self.consume_frame_policy(policy)?, Ok);
+            if let Some(source) = decided!(
+                crate::policy::optional_predicate(parallel.source().certified_bounds()),
+                Ok
+            ) {
+                let expansion = parallel.distance().abs() + self.data.radial_distance.abs();
+                return Ok(source.expanded_by(&expansion));
+            }
         }
         self.conservative_bounds_refined(0, policy)
     }
@@ -1925,7 +1928,7 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// refine the one selected center field and expand only that point by the
     /// exact radius.  Every returned box remains conservative; refinement is
     /// therefore useful for proving separation but never manufactures a
-    /// contact or equality decision.
+    /// contact or equality decision. Refusal of either corner blocks the box.
     pub(crate) fn conservative_bounds_refined(
         &self,
         refinement_steps: usize,
@@ -1936,11 +1939,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             algebraic_chord_endpoint_bounds_refined(&center, refinement_steps, policy),
             Ok
         );
-        let radius = self.data.radial_distance.abs();
-        Ok(Classification::Decided(Aabb2::new_unchecked(
-            Point2::new(center.min_x() - &radius, center.min_y() - &radius),
-            Point2::new(center.max_x() + &radius, center.max_y() + radius),
-        )))
+        Ok(center.expanded_by(&self.data.radial_distance.abs()))
     }
 
     /// Signs one retained point's squared-distance residual against this
@@ -2588,6 +2587,7 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// Bound the forward ray with a segment extending strictly past the
     /// circle cover. Reject a zero direction and solve on the unit segment
     /// chart, retaining the requested map for subsequent angular queries.
+    /// A refused cover, endpoint or control buffer stops the ray query.
     pub(super) fn forward_ray_rational_contacts(
         &self,
         origin: &Point2,
@@ -2626,14 +2626,18 @@ impl BezierAlgebraicCuspSemicircle2 {
             + Real::one();
         let direction_l1 = direction_x.abs() + direction_y.abs();
         let scale = Real::one() + (reach * direction_l1 / direction_squared)?;
-        let endpoint = Point2::new(
-            origin.x() + &scale * direction_x,
-            origin.y() + &scale * direction_y,
+        let endpoint = decided!(
+            Point2::try_new(
+                origin.x() + &scale * direction_x,
+                origin.y() + &scale * direction_y,
+            )
+            .map_or_else(crate::policy::projection_failure, Classification::Decided),
+            Ok
         );
-        let ray = RationalBezier2::try_new(
-            vec![origin.clone(), endpoint],
-            vec![Real::one(), Real::one()],
-        )?;
+        let mut controls = decided!(crate::storage::workspace(2), Ok);
+        controls.extend([origin.clone(), endpoint]);
+        let weights = decided!(crate::storage::copy(&[Real::one(), Real::one()]), Ok);
+        let ray = RationalBezier2::try_new(controls, weights)?;
         let (intersections, parameter_map) = decided!(
             self.rational_intersections_internal(
                 &ray,

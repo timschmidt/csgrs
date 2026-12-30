@@ -21825,8 +21825,8 @@ fn algebraic_cusp_semicircle_pair_maps_full_partial_and_endpoint_only_overlap() 
             Classification::Decided(std::cmp::Ordering::Equal),
         );
         assert_eq!(
-            reversed_fragment.conservative_bounds().unwrap(),
-            fragment.conservative_bounds().unwrap(),
+            reversed_fragment.conservative_bounds(&policy).unwrap(),
+            fragment.conservative_bounds(&policy).unwrap(),
         );
         let point = |x, y| Point2::new(Real::from(x), Real::from(y));
         let direction = |x, y| (Real::from(x), Real::from(y));

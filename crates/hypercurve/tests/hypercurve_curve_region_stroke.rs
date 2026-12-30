@@ -143,7 +143,8 @@ fn exact_path_stroke_regularizes_a_parallel_reversal_corner() {
     );
 }
 
-/// A fitted segment with two internal reversals has round turns at x=10/9 and 8/9.
+/// The collinear Bézier has x(t) = 8t − 18t² + 12t³. Its derivative
+/// changes sign at 1/3 and 2/3, giving round turns at x = 10/9 and 8/9.
 /// At half-width two the turns extend beyond both butt ends of the authored curve.
 #[test]
 fn round_turns_on_a_retraced_bezier_extend_beyond_its_butt_caps() {
@@ -152,6 +153,10 @@ fn round_turns_on_a_retraced_bezier_extend_beyond_its_butt_caps() {
         vec![Real::one(); 5],
     )
     .unwrap();
+    for (t, x) in [(q(1, 3), q(10, 9)), (q(2, 3), q(8, 9))] {
+        assert_eq!(source.point_at(&t).unwrap(), Point2::new(x, s(0)));
+        assert_eq!(source.derivative_at(&t).unwrap().dx(), &s(0));
+    }
     let path = CurvePath2::try_new(vec![source.try_into().unwrap()]).unwrap();
     let stroke = crate::support::under(&PredicatePolicy::STRICT, || {
         CurveRegion2::stroke_path(&path, s(2), &OffsetCornerStyle2::Round, OffsetCap::Butt)
@@ -568,15 +573,12 @@ fn exact_path_stroke_preserves_an_even_multiplicity_stationary_source() {
     }
 }
 
-#[test]
-#[ignore = "long exact rational-cusp end-to-end regression; run explicitly in release mode"]
-/// Reparameterize the semicubical cusp by u/(2−u), moving its stationary parameter to 2/3 while retaining the same geometric branches.
-fn exact_path_stroke_splits_a_nonuniform_rational_source_cusp() {
-    // These controls and weights are the projective reparameterization
-    // t=u/(2-u) of P(t)=((2t-1)^2,(2t-1)^3). The geometric cusp is unchanged,
-    // but its source parameter moves from t=1/2 to u=2/3 and its homogeneous
-    // hodograph is genuinely rational.
-    let curve = RationalBezier2::try_new(
+/// Compose the semicubical cusp with t = u / (2 − u). Write v = 2t − 1.
+/// The Cartesian point is (v², v³) and its derivative is (2v, 3v²)
+/// times 4 / (2 − u)². Multiplying by the squared weight (2 − u)⁶
+/// gives the polynomial homogeneous hodograph.
+fn rational_cusp() -> RationalBezier2 {
+    RationalBezier2::try_new(
         vec![
             p(1, -1),
             Point2::new(q(-1, 3), s(1)),
@@ -585,7 +587,36 @@ fn exact_path_stroke_splits_a_nonuniform_rational_source_cusp() {
         ],
         vec![s(8), s(4), s(2), s(1)],
     )
-    .unwrap();
+    .unwrap()
+}
+
+/// The rational chart is regular at the polynomial chart's cusp
+/// parameter 1/2. Both derivatives vanish at u = 2/3.
+#[test]
+fn rational_cusp_keeps_the_image_and_moves_the_stationary_parameter() {
+    let curve = rational_cusp();
+    let regular = q(1, 2);
+    assert_eq!(
+        curve.point_at(&regular).unwrap(),
+        Point2::new(q(1, 9), q(-1, 27))
+    );
+    let derivative = curve.derivative_at(&regular).unwrap();
+    assert_eq!(derivative.dx(), &q(-32, 27));
+    assert_eq!(derivative.dy(), &q(16, 27));
+
+    let cusp = q(2, 3);
+    assert_eq!(curve.point_at(&cusp).unwrap(), p(0, 0));
+    let derivative = curve.derivative_at(&cusp).unwrap();
+    assert_eq!(derivative.dx(), &s(0));
+    assert_eq!(derivative.dy(), &s(0));
+}
+
+#[test]
+#[ignore = "long exact rational-cusp end-to-end regression; run explicitly in release mode"]
+/// Both policies must certify a stroke containing the image of
+/// the rational cusp in its interior after regularization.
+fn exact_path_stroke_splits_a_nonuniform_rational_source_cusp() {
+    let curve = rational_cusp();
     let path = CurvePath2::try_new(vec![Curve2::try_from(curve).unwrap()]).unwrap();
 
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {

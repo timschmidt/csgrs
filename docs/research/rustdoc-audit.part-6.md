@@ -9548,3 +9548,143 @@ Local evidence branch `rustdoc-rational-boxes-20261230` at
 `8629da577ba1dd9b24ac82d69af9ded0881700e3` retains
 `docs/evidence/2026-12-30-rational-boxes` (90 files, 295,348 bytes,
 digest `ecc9b9e8802d1f39f249d91b2f0ff7c3de435dd6771e90114bff06db5aa7bab6`).
+
+## Selected circles and region bounds (30 December 2026)
+
+Hypercurve owns the selected frame, the angular restriction and
+the conservative enclosures consumed by intersections and regions
+(P6, P8–P10, P17–P20, P30, P36). A reader must accept the qualifications
+on both the frame and the restriction. An optional box can be too
+coarse to establish disjointness. A refused allocation or cancelled
+query must stop before reporting an empty intersection.
+
+### Reproduction and repair
+
+On the parent, bounding a parallel source could return a certified
+box despite an inherited 512-bit decision. With an exact unit circle
+centered at `(3,−2)` and two qualified complementary half ranges,
+a support scan, a retained region scan and public `bounds()` each
+reported fresh certification. The source shortcut now consumes the
+frame policy and fragment callers supply the reader's context.
+Tests require the box from `(2,−3)` to `(4,−1)` with inherited
+qualification and refusal under strict reading. Both direct test
+callers of the changed fragment method now provide the context.
+
+Refusing the first source corner on the parent produced a tighter
+successful box. The scalar cover and ray missed reservations. Both
+the chord and rational contact queries could publish empty results
+after refusal. Reused checked box expansion, guarded optional
+separation and checked ray endpoint, controls and weights. The
+tests cover a negative signed radius on a parallel of `(2t,0)`,
+a disjoint chord at y = 8, a forward ray reaching x = 28, cancellation
+during weight allocation and retries under both policies. Three warm
+samples per policy before and after on x86-64 each measured 20
+requests, 2,080 bytes, two exact rational products, zero exact rational
+comparisons and zero approximation events for the two covers and
+the disjoint chord together. This only characterizes that query.
+
+The ordered regional extrema and endpoint interval corners also
+missed reservations. The accumulator now constructs both checked
+corners and reserves the tag before changing its counts or bounds.
+Refusals at eight point requests preserve the prefix. A new retry
+check first compared symbolic extrema structurally. Independent
+evaluations need not share that representation. Each successful
+scan now checks x = 0 and 6 and certified ordinate intervals at
+precision −700 containing −2⁻⁶⁴⁰ and 2 + 2⁻⁶⁴⁰, separated from
+the corresponding half-gap thresholds.
+
+Followed the previous question about `endpoint.validate_image`
+through selected fibers, endpoints, parallels and similarities to
+the rational map guard. The resource refusals traced there already
+return classified uncertainty before the generic error conversion.
+The broader projection and allocation review remains open.
+
+### Source review
+
+Checked the prior whole-file record for `bbox.rs` and reviewed the
+change in visibility of the checked point constructor. Read 12 more
+files (8,593 lines). Traced center projection and radial residuals,
+pole-free trimmed domains, chart reversal, affine derivatives of
+`(t²−1,t³−t)`, mixed control nets, extrema and tag provenance.
+Checked capsule hole area terms, SVG replay with a seventh-root
+circle, secant and displaced witnesses, stale references and byte
+limits. Checked stationary fillets against one-sided tangents,
+the independent unit arc ending at `(−3/5,−1/5)`, reversal,
+irrational similarities, reconstruction and subsequent offsets.
+
+Corrected two disappearance descriptions and added exact checks.
+At clearance two, the dumbbell leaves two segments on the axis with
+`2 + √3 ≤ |x| ≤ 4` before regularization. Disks at `|x| = 15/4`
+fit the original cavity and the dilated material contains both
+centers. The ellipse's inward offset at distance 1/2 reaches
+`(±3/2,0)`. Checked those boundary points and excluded the original
+vertices from the eroded region. For strokes, checked both reversals
+of a collinear Bézier. Corrected the distinction between the polynomial
+homogeneous hodograph and rational Cartesian derivative. A fast
+test checks both coordinates and derivatives at 1/2 and 2/3 after
+the chart change `t = u / (2 − u)`.
+
+For path closure checked spline knot jumps, quarter-span values,
+both major-arc chamfer contacts, repeated finite chord setbacks and
+a rational chart whose pole lies outside its retained interval.
+The elevated semicircle fixture previously reused the elevation
+routine's output. It now derives all 13 controls from the degree-12
+Bernstein coefficients of `1−2t`, `2t(1−t)` and `1−2t(1−t)`,
+compares every control and rebuilds independently. The extended
+parabola at `(6/5,36/25)` touches the fillet. Its other contact
+with the counterclockwise arc is `(15229/45370,303089/226850)`.
+Checked both ends on the same piece in each path traversal. The
+additional midpoint probes alone cannot certify a complete sweep.
+
+- Whole-file SHA-256 `crates/hypercurve/src/bbox.rs` `cf3750ac4ecaa61e68648d47e9ea1cd718f300fd4836cc620ccb2abfddfa58a2`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/cusp_center.rs` `df463d1c82f350d390d5a12e6961306c9c38153faa9f7e895f1d3a0a12e32251`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/circle_residual.rs` `4b749b8ff488d1c78e2306bb45f6789fe5c333e250e9b7f15b079fd2c3686224`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/cusp_semicircle/centers.rs` `208e15c9ae9d7fde8bcc9ac55499d89f9fa954844fe352189e587411826baa9a`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_support.rs` `5e2018f99348c2e65150893936b8c2f30e2b99408a67d523cb7b12f190a0df45`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_support/bounds_tests.rs` `ee805edae11f46fc9e97d83233431ce4a590569f4641a346f0fa72b0cecc4299`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_retained_measure.rs` `1d82c5e40d4d6aa2cd71dbb93aa58f40de034807c4f21a01e5e492e3aa232d11`
+- Whole-file SHA-256 `crates/hypercurve/tests/contour_area_normal_form.rs` `93a70bd5d1556b001cc0d8c173c6a96f36103a4a965e1473c0321ce94746e7d5`
+- Whole-file SHA-256 `crates/hypercurve/tests/svg_circle_replay.rs` `535c759e7eafbcbad03c34cb6e1e523aec20c14f09a1a5fab46d0bd566dcc49b`
+- Whole-file SHA-256 `crates/hypercurve/tests/disappearance_chains.rs` `5fb198468d1a94efb493e9595bcf92089c780624514f4fd1acd1a15f7c8d6593`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_curve_region_stroke.rs` `14063953507c60d8bea067fa30b038e13eeb791395affa4b3da9a729fca752a1`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_stationary_fillets.rs` `178142cf68c3bacaac60f3995797c4d1d7ce03fee6fa2f2c4cff94f41365fec8`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_path_closure.rs` `849be2b4f3c1df8e99fcf2a807f994fa8acb5b4a9cf53e529898d7ce1738326d`
+
+### Checks and limits
+
+Hypercurve default and all-feature public and private Rustdoc
+passed with warnings denied, including links, derived methods,
+exports, 12,567 and 13,202 declarations and 3,317 and 3,451 fields.
+Checked 3,474 unit fields, 3,855 unit registrations and 100 tests
+across eight integration inventories. Removing four test paths
+and eight module descriptions in memory triggered the expected
+failures. The repository scan found literal docs on 103,406 of
+105,260 parsed declarations and all 1,284 block locals. Inner docs
+accounted for 1,851 module declarations and included READMEs for
+three. All 115 tracked integration digests matched.
+
+Linux passed 149 default, 150 traced SVG and 150 all-feature
+unit cases. An intermediate optimized run passed 179 cases with
+three ignored. Release passed 172 cases across twelve targets
+including the long strokes. Repeated the edited targets with 11
+disappearance, 20 stroke and 13 path closure passes. Hyperbrep passed 15 cases
+across four downstream targets. Node WASI preview 1 passed 148
+unit and 37 integration cases, with three strokes ignored and
+three filtered in the integration selection. Formatting and
+traced SVG Clippy for the library and tests passed. Selections
+overlap. Full workflows were waived.
+
+The larger traced SVG release selection passed all 261 cases.
+Stopped two supplemental debug runs to limit duplicate work.
+Native had reported 207 passes in 900 seconds and WASI 136 in
+787 seconds. Both logs end in SIGTERM. Neither is a completed
+selection. The second command in the native script did not run.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 20 serial issue IDs, 40 failing checks, four
+controls and R7 split. No new CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-circle-boxes-20261230` at
+`afec589709fa6942c57bc49997727d650573e65d` retains
+`docs/evidence/2026-12-30-circle-boxes` (146 files, 542,146 bytes,
+digest `ff21c1879e7e6859dc42e0610996ded428f56f9c5d429e1499be66dcd6ea81b3`).
