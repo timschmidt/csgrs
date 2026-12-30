@@ -2163,6 +2163,124 @@ pub fn finite_display_scalar(value: &Real) -> CurveResult<f64> {
     })
 }
 
+impl crate::RationalQuadraticBezier2 {
+    /// Project all three Bernstein weights for a finite Cartesian editor.
+    ///
+    /// The source denominator must stay nonzero throughout `[0, 1]`. Return
+    /// weights in start, control, end order with their original signs. Use
+    /// direct binary64 projections when possible. If the common scale causes
+    /// overflow, underflow or inexact subnormals, try one positive rescaling
+    /// of the entire triple. This leaves numerator and denominator in the
+    /// same ratio before rounding. Check the rounded denominator exactly too.
+    ///
+    /// This lossy view preserves neither the precise locus nor contacts with
+    /// other curves. Keep the original chart for subsequent geometry. A
+    /// source denominator zero gives [`CurveError::RationalQuadraticDenominatorZero`].
+    /// [`CurveError::InvalidDisplayWeights`] means the attempted projection
+    /// failed, without ruling out every possible scale. Unresolved signs,
+    /// stopped symbolic inputs, arithmetic failures and denied work propagate.
+    /// A retry requires clearing the stop. Normalization can allocate large
+    /// scalars and refine without a total work or memory bound.
+    pub fn finite_display_weights(&self) -> crate::ExactCurveResult<[f64; 3]> {
+        use crate::rational_bezier::pole_free_quadratic_weight_signs;
+        use hyperreal::RealSign;
+
+        let weights = self.weights();
+        let project = || {
+            let (endpoint, control) = match self.common_nonzero_weight_sign(&CurveContext::STRICT) {
+                Some(sign) => (sign, sign),
+                None => require_projection(pole_free_quadratic_weight_signs(
+                    weights,
+                    &CurveContext::STRICT,
+                ))?
+                .ok_or(CurveError::RationalQuadraticDenominatorZero)?,
+            };
+            if control == RealSign::Zero {
+                return Err(CurveError::ZeroRationalBezierWeight);
+            }
+            let values = project_weight_triple(weights)?;
+            for (value, sign) in values.into_iter().zip([endpoint, control, endpoint]) {
+                if value == 0.0 || value.is_sign_negative() != (sign == RealSign::Negative) {
+                    return Err(CurveError::InvalidDisplayWeights);
+                }
+            }
+            // A common sign already proves the rounded chart finite by
+            // convexity. Mixed signs require the actual dyadic discriminant.
+            if endpoint != control {
+                let [a, b, c] = values.map(Real::try_from);
+                if require_projection(pole_free_quadratic_weight_signs(
+                    [&a?, &b?, &c?],
+                    &CurveContext::STRICT,
+                ))?
+                .is_none()
+                {
+                    return Err(CurveError::InvalidDisplayWeights);
+                }
+            }
+            Ok(values)
+        };
+        curve_result_with_work(|| {
+            let check_stop = || {
+                if weights
+                    .iter()
+                    .any(|w| w.is_aborted() && w.exact_rational_ref().is_none())
+                {
+                    return Err(CurveError::Scalar(hyperreal::Problem::Cancelled));
+                }
+                Ok(())
+            };
+            check_stop()?;
+            let result = project();
+            check_stop()?;
+            result
+        })
+        .map_err(|cause| {
+            crate::ExactCurveError::invalid(
+                crate::CurveOperation2::Evaluation,
+                crate::CurveFamily2::RationalQuadraticBezier,
+                cause,
+            )
+        })
+    }
+}
+
+/// Keep ordinary weights and exact subnormals unchanged. For a range
+/// failure, use a large magnitude as a common divisor. An unresolved
+/// comparison can choose a smaller pivot, which is harmless provided the
+/// resulting triple passes all range, sign and denominator checks. If a
+/// unit pivot still leaves tiny weights, use the top of the binary64 range
+/// and round again from exact ratios, avoiding a second rounding of zero.
+fn project_weight_triple(weights: [&Real; 3]) -> CurveResult<[f64; 3]> {
+    let mut values = [0.0; 3];
+    let mut rescale = false;
+    for (value, weight) in values.iter_mut().zip(weights) {
+        match finite_display_scalar(weight) {
+            Ok(w) if w.is_normal() || (w != 0.0 && weight.to_f64_exact_dyadic().is_some()) => {
+                *value = w
+            }
+            Ok(_) | Err(CurveError::NonFiniteProjectionPoint) => rescale = true,
+            Err(error) => return Err(error),
+        }
+    }
+    if !rescale {
+        return Ok(values);
+    }
+    let [a, b, c] = weights.map(Real::abs);
+    let pivot = a.max(&b).max(&c);
+    let [a, b, c] = weights.map(|w| w / pivot);
+    let ratios = [a?, b?, c?];
+    for (value, ratio) in values.iter_mut().zip(&ratios) {
+        *value = finite_display_scalar(ratio)?;
+    }
+    if values.iter().any(|w| !w.is_normal()) {
+        let scale = Real::try_from(f64::MAX)?;
+        for (value, ratio) in values.iter_mut().zip(&ratios) {
+            *value = finite_display_scalar(&(ratio * &scale))?;
+        }
+    }
+    Ok(values)
+}
+
 /// Estimate a nonzero bulge magnitude after strict sweep selection.
 /// Require lossless binary64 coordinates, a normal chord and finite
 /// normal division. For radius vectors u and v, the norms of u−v and
@@ -2348,6 +2466,155 @@ mod tests {
     //! Path and region fixtures for policy replay, provenance and finite sampling limits.
 
     use super::*;
+
+    /// Give the weight checks fixed noncollinear, exactly representable controls.
+    fn display_conic([a, b, c]: [Real; 3]) -> crate::RationalQuadraticBezier2 {
+        crate::RationalQuadraticBezier2::try_new(
+            Point2::from_values(0, 0),
+            Point2::from_values(1, 1),
+            Point2::from_values(2, 0),
+            a,
+            b,
+            c,
+        )
+        .unwrap()
+    }
+
+    /// Keep exact subnormals, rescue wide ratios and avoid rounding the
+    /// inexact subnormal 3·2⁻¹⁰⁷⁵ to twice the endpoint weight.
+    #[test]
+    fn display_weights_preserve_scales_and_signed_charts() {
+        let unit = Real::from(2).powi_i64(-1074).unwrap();
+        let tiny = f64::from_bits(1);
+        let subnormal = display_conic([unit.clone(), Real::one(), unit.clone()]);
+        let scaled = display_conic([
+            unit.clone(),
+            (&unit * Real::from(3) / Real::from(2)).unwrap(),
+            unit,
+        ]);
+        let wide = display_conic([
+            Real::from(2).powi_i64(1500).unwrap(),
+            Real::one(),
+            Real::one(),
+        ]);
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            crate::evaluate_under(policy.predicate_policy(), || {
+                assert_eq!(subnormal.finite_display_weights(), Ok([tiny, 1.0, tiny]));
+                assert_eq!(
+                    scaled.finite_display_weights(),
+                    Ok([2.0 / 3.0, 1.0, 2.0 / 3.0])
+                );
+                let [a, b, c] = wide.finite_display_weights().unwrap();
+                assert_eq!(a, f64::MAX);
+                assert!(b.is_normal() && b == c);
+                assert_eq!(
+                    Real::try_from(b).unwrap() * wide.start_weight(),
+                    Real::try_from(a).unwrap()
+                );
+                for sign in [-1, 1] {
+                    let scale = Real::from(2).powi_i64(-1200).unwrap() * Real::from(sign);
+                    let mixed = display_conic([&scale * Real::from(2), -scale.clone(), scale]);
+                    let s = f64::from(sign);
+                    assert_eq!(mixed.finite_display_weights(), Ok([s, -0.5 * s, 0.5 * s]));
+                }
+            })
+            .certified()
+            .unwrap();
+        }
+    }
+
+    /// The rounded and source denominators can disagree in either
+    /// direction. Only a zero of the original chart indicts the source.
+    #[test]
+    fn display_weights_separate_poles_from_rounding_failures() {
+        let delta = Real::from(2).powi_i64(-53).unwrap();
+        for (weights, cause) in [
+            (
+                [Real::one(), -Real::one(), Real::one()],
+                CurveError::RationalQuadraticDenominatorZero,
+            ),
+            (
+                [Real::one(), Real::one(), -Real::one()],
+                CurveError::RationalQuadraticDenominatorZero,
+            ),
+            (
+                [
+                    Real::one(),
+                    -(Real::one() + &delta),
+                    Real::one() + &delta + &delta,
+                ],
+                CurveError::RationalQuadraticDenominatorZero,
+            ),
+            (
+                [
+                    Real::one(),
+                    Real::from(2).powi_i64(-60).unwrap() - Real::one(),
+                    Real::one(),
+                ],
+                CurveError::InvalidDisplayWeights,
+            ),
+            (
+                [
+                    Real::one(),
+                    Real::from(2).powi_i64(-2400).unwrap(),
+                    Real::one(),
+                ],
+                CurveError::InvalidDisplayWeights,
+            ),
+        ] {
+            let curve = display_conic(weights);
+            for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+                assert_eq!(
+                    crate::evaluate_under(policy.predicate_policy(), || curve
+                        .finite_display_weights())
+                    .certified()
+                    .unwrap(),
+                    Err(crate::ExactCurveError::Invalid {
+                        operation: crate::CurveOperation2::Evaluation,
+                        family: Some(crate::CurveFamily2::RationalQuadraticBezier),
+                        cause: cause.clone(),
+                    })
+                );
+            }
+        }
+    }
+
+    /// Cancellation of a symbolic weight or denial of shared work must
+    /// survive a warm sign cache. Neither failure poisons a later retry.
+    #[test]
+    fn display_weights_honor_interruption_and_retry() {
+        use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        let flag = Arc::new(AtomicBool::new(false));
+        let mut weight = Real::pi();
+        weight.abort(flag.clone());
+        let curve = display_conic([Real::one(), weight, Real::one()]);
+        let expected = Ok([1.0, std::f64::consts::PI, 1.0]);
+        assert_eq!(curve.finite_display_weights(), expected);
+        flag.store(true, Ordering::Relaxed);
+        assert_eq!(
+            curve.finite_display_weights(),
+            Err(crate::ExactCurveError::Invalid {
+                operation: crate::CurveOperation2::Evaluation,
+                family: Some(crate::CurveFamily2::RationalQuadraticBezier),
+                cause: CurveError::Scalar(hyperreal::Problem::Cancelled),
+            })
+        );
+        flag.store(false, Ordering::Relaxed);
+        let denied = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            assert!(matches!(curve.finite_display_weights(),
+                Err(crate::ExactCurveError::Blocked(b))
+                if b.operation()==crate::CurveOperation2::Evaluation
+                    && b.family()==Some(crate::CurveFamily2::RationalQuadraticBezier)
+                    && b.reason()==crate::UncertaintyReason::BudgetExhausted));
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        assert_eq!(curve.finite_display_weights(), expected);
+    }
 
     /// The same quarter turn in opposite sweep classes has reciprocal
     /// bulge magnitudes. A translated non-dyadic center forces algebraic

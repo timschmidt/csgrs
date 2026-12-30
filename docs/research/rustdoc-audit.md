@@ -66439,6 +66439,10 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Circular display controls](rustdoc-audit.part-6.md#circular-display-controls-30-december-2026)
 
+## Editor weights (30 December 2026)
+
+[Editor weights](rustdoc-audit.part-6.md#editor-weights-30-december-2026)
+
 ## Next work
 
 Apply the [pre-release caller migration](#exact-control-net-inputs-29-december-2026)
@@ -66449,7 +66453,10 @@ into remaining direct lossy projections and signal propagation.
 Follow [scalar projection](#scalar-projection-and-rounding-stops-30-december-2026)
 through native formatting markers. Follow
 [explicit binary projections](#explicit-binary-projections-30-december-2026)
-through display conversion of weights and symbolic endpoints.
+through display conversion of symbolic endpoints.
+Follow [editor weights](#editor-weights-30-december-2026)
+into mixed-weight proof reuse, authoring validation and chart
+restrictions on paths with poles outside the selected interval.
 Follow [circular display controls](#circular-display-controls-30-december-2026)
 into non-dyadic recovery costs, allocation of additional control
 spans and arcs whose midpoint also collapses on screen.

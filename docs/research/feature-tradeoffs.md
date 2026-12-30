@@ -14,6 +14,24 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Editor weights (30 December 2026)
+
+Keep [joint rational weight projection](rustdoc-audit.md#editor-weights-30-december-2026).
+In twelve alternating release pairs the warmed display conversion
+of `(1, 2, 1)` took a median 52 ns against 31 ns for independent
+scalar conversion. For `(1, −1/4, 1)` the two chart checks brought
+the time to 962 ns against 31 ns. Neither case allocated.
+With common scales of 2⁻¹²⁰⁰ and 2¹²⁰⁰ the new path produced
+`(0.5, 1, 0.5)` in 1.66 and 1.61 µs. Each required ten allocations
+requesting 1,328 bytes with 768 additional live bytes at peak and
+none retained. The parent produced all zeros or failed on overflow.
+
+The baseline applies the previous scalar calls in the same release
+probe. It omits chart checks. These figures exclude path construction,
+sampling, the renderer and shipped images. At phase close revisit
+reuse of the source denominator proof for exactly representable
+mixed weights, including the cost of proving lossless conversion.
+
 ### Circular display controls (30 December 2026)
 
 Keep [source-based arc projection](rustdoc-audit.md#circular-display-controls-30-december-2026).

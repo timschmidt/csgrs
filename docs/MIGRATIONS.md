@@ -5,6 +5,30 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Project rational quadratic weights together (2026-12-30)
+
+Use `RationalQuadraticBezier2::finite_display_weights()?` to obtain
+the start, middle and end weights for a finite editor. Multiplying
+all three by the same nonzero factor leaves the curve unchanged.
+Independent binary64 conversions can erase that relation. The
+display triple may have a different common scale from `weights()`.
+
+Handle `CurveError::RationalQuadraticDenominatorZero` as a zero of
+the source denominator on the unit interval. A finite restriction
+can still be meaningful. `CurveError::InvalidDisplayWeights` means
+the projected triple would lose a weight sign or introduce a zero
+of the denominator. Keep the source for exact operations in both
+cases and propagate undecided predicates and stopped work.
+
+The Hypercurve editor requires explicit `start_weight`, `control_weight`
+and `end_weight` for every rational quadratic. Include both
+`curve_data` and `vertex_data` on each wire, using an empty array
+for unused controls, and set `is_closed` and `is_hole`. Shared scenes
+also require `fillet_radius`, `chamfer_setback`, the `torture` request
+and the `segmented` switch on both Boolean scenes and the stress
+scene. Regenerate incomplete links or records from their authored
+inputs. The editor no longer infers those values on import.
+
 ## Project circular controls from the source arc (2026-12-30)
 
 Use `CircularArc2::finite_display_bulge` for a signed display coefficient.

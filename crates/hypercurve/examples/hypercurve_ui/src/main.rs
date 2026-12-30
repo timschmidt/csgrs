@@ -16,6 +16,7 @@ mod plotting;
 /// Scene selection, controls and persisted scene state.
 mod scenes;
 /// Encode and recover shareable scene state.
+#[cfg(any(target_arch = "wasm32", test))]
 #[path = "../../../../demo-support/share.rs"]
 mod share;
 /// Colors for operands, results and diagnostics.

@@ -57,6 +57,19 @@ Editing a control or moving a loop between roles invalidates the affected
 snapshot. JSON and shared URLs store editor records. Loading them authors
 geometry from the stored coordinates.
 
+A rational quadratic stores all three signed weights. They may share
+a new scale when the source weights overflow or underflow binary64.
+For example, scaling `(1, 2, 1)` by 2⁻¹²⁰⁰ still gives an editable
+curve with weights `(0.5, 1, 0.5)`. Projection checks the denominator
+on the whole unit interval before and after rounding. A pole in either
+chart prevents export of that path. The rounded geometry can still
+move relative to neighboring curves.
+
+JSON wires include both control lists, the closure flag and the hole
+flag. Shared URLs include both corner amounts, the stress workload
+and all three segmentation settings. Missing required fields fail
+decoding. An invalid URL opens the built-in scenes.
+
 A circular arc uses its directed bulge or one computed from its exact
 radii and chord. A full turn uses two editable semicircles. If distinct
 endpoints round to one position, a visible sweep midpoint can still

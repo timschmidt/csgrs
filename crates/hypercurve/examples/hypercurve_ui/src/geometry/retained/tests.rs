@@ -959,3 +959,68 @@ fn arc_display_retains_the_smallest_binary64_bulge() {
     );
     assert_eq!(samples[1][1], -2.0_f64.powi(-52));
 }
+
+/// Author the same three Cartesian controls for all projective scale and
+/// denominator tests. The midpoint is (1, 2/3) for weights proportional to (1, 2, 1).
+fn weighted_path([a, b, c]: [Real; 3]) -> CurvePath2 {
+    let span = RationalQuadraticBezier2::try_new(
+        Point2::from_values(0, 0),
+        Point2::from_values(1, 1),
+        Point2::from_values(2, 0),
+        a,
+        b,
+        c,
+    )
+    .unwrap();
+    CurvePath2::try_new(vec![span.try_into().unwrap()]).unwrap()
+}
+
+/// A common scale cancels before Cartesian evaluation. Both the retained
+/// source and a freshly decoded wire must support the next operation.
+#[test]
+fn weight_projection_preserves_common_scales_through_sharing() {
+    for exponent in [-1200, 1200] {
+        for sign in [-1, 1] {
+            let a = Real::from(2).powi_i64(exponent).unwrap() * Real::from(sign);
+            let path = weighted_path([a.clone(), &a * Real::from(2), a]);
+            let display = Polyline::from_curve_path(&path, false).unwrap();
+            assert_eq!(display.to_curve_path().unwrap(), path);
+            let shared: Polyline =
+                serde_json::from_str(&serde_json::to_string(&display).unwrap()).unwrap();
+            for wire in [display, shared] {
+                let samples = wire.plot_samples(0.1).unwrap();
+                assert_eq!(samples.len(), 25);
+                assert_eq!(samples[12], [1.0, 2.0 / 3.0]);
+                let rebuilt = wire.to_curve_path().unwrap();
+                let round_trip = Polyline::from_curve_path(&rebuilt, false).unwrap();
+                assert_eq!(round_trip.curve_data, wire.curve_data);
+            }
+        }
+    }
+}
+
+/// Rounding can create a zero of W at 1/2 or hide two roots by rounding
+/// 1 + 2⁻⁵³ down to one. Neither chart may be published as usable controls.
+#[test]
+fn weight_projection_cannot_create_or_erase_denominator_zeros() {
+    let half_ulp = fraction(1, 1_i64 << 53);
+    for weights in [
+        [
+            Real::one(),
+            fraction(1, 1_i64 << 60) - Real::one(),
+            Real::one(),
+        ],
+        [
+            Real::one(),
+            -(&half_ulp + Real::one()),
+            Real::one() + &half_ulp + half_ulp,
+        ],
+        [
+            Real::one(),
+            Real::from(2).powi_i64(-2400).unwrap(),
+            Real::one(),
+        ],
+    ] {
+        assert!(Polyline::from_curve_path(&weighted_path(weights), false).is_err());
+    }
+}

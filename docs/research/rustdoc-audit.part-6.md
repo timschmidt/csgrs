@@ -7552,3 +7552,82 @@ finding or upstream rerun.
 Local evidence branch `rustdoc-arc-projection-20261230` at
 `0cb54fa6d8cad22dd8407e977d427256e0ccbdc9` retains `docs/evidence/2026-12-30-arc-projection`
 (128 files, 397,021 bytes, digest `bbafbb6985778d8320f4cacfb5284c694177adeea109e8452c2110d8b9719846`).
+
+## Editor weights (30 December 2026)
+
+**Parent witnesses.** On `1cecb3388` the editor projected the weights
+of a rational quadratic independently. Multiplying `(1, 2, 1)` by
+2⁻¹²⁰⁰ left the exact path usable in memory but stored three zeros.
+Plotting then failed on the first zero weight. Multiplying by 2¹²⁰⁰
+overflowed. Rounding the middle weight of `(1, −1 + 2⁻⁶⁰, 1)`
+introduced a zero at the midpoint. Conversely, the triple
+`(1, −1 − 2⁻⁵³, 1 + 2⁻⁵²)` rounds to a finite chart despite
+two interior denominator zeros.
+
+**Review boundary.** Read the changed declarations, controls,
+construction and restore paths and their consumers under P6,
+P14–15, P29–30 and P35–36. The touched Rust paths are
+
+- `crates/hypercurve/examples/hypercurve_ui/src/corner_scenes.rs`
+- `crates/hypercurve/examples/hypercurve_ui/src/geometry.rs`
+- `crates/hypercurve/examples/hypercurve_ui/src/geometry/retained/tests.rs`
+- `crates/hypercurve/examples/hypercurve_ui/src/main.rs`
+- `crates/hypercurve/examples/hypercurve_ui/src/scenes.rs`
+- `crates/hypercurve/examples/hypercurve_ui/src/torture_scene.rs`
+- `crates/hypercurve/src/error.rs`
+- `crates/hypercurve/src/finite_projection.rs`
+
+**Projection.** `RationalQuadraticBezier2::finite_display_weights`
+reuses the common-sign certificate or checks the unit denominator.
+Opposite endpoint signs imply a root. When only the middle sign
+differs, a finite chart needs `w₀w₂ > w₁²`. Recheck this after exact
+dyadic import of the projected mixed triple. Range recovery divides
+by one positive magnitude and can use the top binary64 exponent for
+wide ratios. This preserves the projective definition before rounding.
+A failed scale is no impossibility proof. Keep denominator zeros in
+the original distinct from a lost weight sign or zero introduced by
+rounding. Propagate blocked signs, observed stops and work refusal.
+
+The editor keeps the native path for unchanged handles. The serialized
+controls reauthor a lossy curve. A finite denominator supplies no
+topology or pointwise error guarantee. Both wire lists, the closure
+and hole flags, all weights and the nonoptional scene controls must be
+present. Removed the unused layout decoder and confined URL restore
+to browser and test builds. The complete compressed fixture agrees
+field by field with the original layout after making its controls
+explicit, including nine rational quadratics. See the
+[migration](../MIGRATIONS.md#project-rational-quadratic-weights-together-2026-12-30)
+and [measured costs](feature-tradeoffs.md#editor-weights-30-december-2026).
+
+**Evidence.** The independent signed-quadratic minimum check found
+3,732 finite charts and 6,636 denominator zeros across six scales.
+Twelve symbolic cases used π, √2 and sin(1) with both signs and
+exponents ±1200. The regressions cover both policies, denial and
+retry, signed mixed triples, subnormals, midpoint samples, exact
+path reuse, JSON reload and missing fields. Hypercurve passed
+46 focused default and 49 all-feature tests, plus 22 doctests.
+All 101 editor tests passed. All-target all-feature workspace
+checking, focused Hypercurve Clippy, native and wasm32 editor Clippy,
+both formatting checks and the wasm32 debug build passed. Cargo
+repeated two existing documentation dependency warnings. No Trunk
+bundle or interactive browser session.
+
+Hypercurve public and private builds under default and all features
+and private builds of the native and browser editor checked
+9,474 pages without local link errors. Repeated checks covered
+10,432 fields including test views and 5,887 derived methods.
+Both harnesses matched all 3,882 test registrations to documentation.
+The source inventory found 103,247 literal docs in 105,088
+declarations, 1,838 inner module docs and three README inclusions.
+All 1,284 block locals, 115 integration digests and 14 interval tests
+passed. Three interval rows moved without a change to the candidates.
+
+The owner waived the full workflow matrix. These counts
+do not establish repository-wide semantic review. The
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches 40 archived failures and four controls. No new CORE
+finding or upstream rerun.
+
+Local evidence branch `rustdoc-editor-weights-20261230` at
+`33d150d25328f4b4ab4a32ec40aa7782aa1ecdf0` retains `docs/evidence/2026-12-30-editor-weights`
+(95 files, 333,162 bytes, digest `6833431c8af15875d5e3a6ace4a6e7a27fee47edf0acf6e6e8b030ebce2b66f2`).

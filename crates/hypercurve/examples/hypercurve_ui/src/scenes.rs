@@ -14,10 +14,9 @@ use crate::geometry::{
 };
 use crate::plotting::{draw_points, draw_polyline, draw_shape, find_near_vertex};
 use crate::theme::Theme;
-use crate::torture_scene::{TortureScene, TortureSceneState};
-
-/// Compressed historical URL payload used by the baked-layout decoder.
-const DEFAULT_SHARE_STATE: &str = "_Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4DpvBzZdAD2IisaUU5CGpmN9JTsoyCLgCC9eAQQ27Q7WqXNVd1y0-wb6C1ZgWGQnHCWS18V4qXLh9BwxxVau-JTy2x52gCslzqlWcvTnvroRR15N7jOzVVKyl9y2jv_M52lTtD-auC6XkxvB1uahKO3gEPYUyEv6Gz_MtxPx9VmO4SWWxTvjiLar2l_sqU_RXR2jG_u8ckoi6XsMR4Ypa1_H3UgTxdY1Mw1vVzb03gcFA6p644S5WfbZk6vYaSrOPWgCqmTmvytc3SFWzLb4J14ulU_EaDmga_jUJm7IFOQYHd4BlE7dqpJdM6LeRDGuffyga2fw9t6Ia75wfsjHtwv-nX2EkT4ynH5ftPgW5rXpy5_QFZJ6bXF1csuEPDJOXku8sXjrfiYaLiruWVnSJF2223Y1kml1-fQlOM9ffefyN6IDMvqviF_AiqNkiWIcbISOkWt4bMcU1ukFUpAKq1rJH9UHHZMVfKbNgufEQOHAgpjD2jyFo2QgML-rfFOE_Z2heRMVwNs3TgWO4b4gJqivtckylIX4FKlBdk6vWzNa9mWmWMmNJJRi7Ua2gAAihbBdUjwe9Qg1pYls0TdAX6wl77uxtNfsUE9jsWVykb-A4FK2xtgia3Qftm5ZyOq6Ne-qrvNig0GDmfvD39trEh8IrmXS5HamvtQ-ykAxhEhdRlAa5Z00o7qnOriQ1LVwLjUMfCeVV_qnDfffktSxpcXizohgii-18Ya0KcjSBtuGXkZJspigsiclxxq1BN7_QvzrRXu2fyvGC4lg9aBIDfqVdbjIqec1EPCNBmYdZLENv2Gl__XzrpJZSMq9Br7RtiJDuFeBH0FpE7N4ZXE9uxgYPQ_YmvFoltQBxixjYzsD4xkqrBgwdroopPH3VRhtvhsEHRRtzvpDcW9akf-p1P9XCEKVIqx5tWpILNz3FceiWZ1yXd_aU5csv2HORALO9DzITMTJVtS9XWKsaAnKaKiAgkmygfOJccAOaY34nPhKuoEyQ5N5goJaCCQc1r-EyzsHx2W5JAAvQWxrohY7mPjqS4YNwQJfwVecQ2IpRrlYiJZhx4GGdkyspvtqpNpT60MN3tejmUwo7Vf5ORdM7bdMSUFF1AYcJmp9Qe69FP8srOe-t56Ko343cIaj6wsBwpuMC9TjznzorbaxKNrgrV5uERkmmY9WhEVml5aU5wNfynTUyrLWQnFLIu7TMoUbI1DEizED2yGHVDK1nuULgS5IgXF78UvoLLPPOevuwVAH92wBDhU-VOGNNjh5XOGUtOJWqbAB9YsfYOUQOmUUZCgrqk4ddDuEslYuq0IxEqvHCL_lkpGfMDsjMSDZwPwD18h51w63uWLvrcxDeDK0__IQDUWLbFcpH4up_vSjz-o6ZH42uCS1BJJvaSUCH7pq1BLXPXfpC3N8PdCDD-uzsd0JTWUmOxzVRRKFdzI-CVY0t7-IaQ3IoqOxAqhzRf0aRJiqs6Fngh_Q1UfGVg5M7V2t2GlZhV7egkTiebB35_Q9lwx6hd5sj_FYMkErLxlDb8VDqN8e50BlIO6gbJVyOQZPkIZ61NSLM1K0f-WKisquSNQDWHlM1_bT19tskwgtv7NcNTacTU9krJeELOs0HuZ7QpRKUW7C6EXeUlLLRP7I8phHC2ohj0kL7FkcBSn5yYzz-vyJK0Nng4nsmuqsTXXea8mzrasJv_rzFbyjDS-TYtI-Rb_4gJD77Ky0l6Md3Lc2H9Ybpg8xXwQYKcdK5ZfATErySZwI2cUXriPIQ3oo5kNA-c6g8LW-ubiEPX9bZbstnq399FVV2-d1QerKnoRk-OaNSt-6lYZUAr_DUQwjWBZTIHdjZlV729bgItkLp3E15HLdfYBuzaPt0nTc5V3_MYrbjPP1GqBe0gsIJanMnkImcivePNoZkP3U9vSwPns7TdP0S8fY7oiI8qHYa6ccEnaYkNeSsMva35J_adLKl1nsEEfAISNkpxUu9j0pvwLhQun7FtDStB08iwlgGQwqbt0_dWnYhSNz4DWhnslYJ5iR5QGmfwp-Cjn4FbvmHU0Kg8bfvi0H8iGdcO-wi1y62cXAMXT29ttcq4JhAQjDBiAIln-b1OcUz2gDepJ_cVM2Pw2804zM-PzfDOqVLEGKtWvn8A9o6hUxvfthzJ22G2BU0i-NtwVUlPGoFEOtuDynRckWPik1IUEvHCD13CdFv5-oDMkkPOMPCIItHsFfhQoYoe1XNrHTAynvp8i9UJFPsQT6rpXkyQDIL9uuNPnwiV6OaM4YPIJ_rhuP7Io3TE2SZDbQZY4GQHnEi_UAKfY6RdCCWGSdDaZu1k79aOFpGlGOcKFewbI4eQivTPTSYLl_FETVMzahSO-EfEUiGfREAKMEx51zQMsWOFZGhsRDnjZ7O56rEZO_eNTTKewzw3CSD2z5E7rJQQ9vrsLLEoPDelZs7uH5VNb24eETW5l05USIdpa461PKssUAAAClYjLYKsxz0gAB0g7wdAAAswEN9rHEZ_sCAAAAAARZWg";
+use crate::torture_scene::TortureScene;
+#[cfg(any(target_arch = "wasm32", test))]
+use crate::torture_scene::TortureSceneState;
 
 /// Live controllers for the seven demo tabs, retained while the user switches scenes.
 pub struct DemoScenes {
@@ -45,33 +44,6 @@ pub struct DemoScenes {
 impl Default for DemoScenes {
     /// Open the built-in scenes with the polyline Boolean tab selected.
     fn default() -> Self {
-        Self::fallback_default()
-    }
-}
-
-impl DemoScenes {
-    /// Decode the historical shared layout and reset the two corner amounts. Invalid data uses the built-in scenes.
-    #[allow(dead_code)]
-    fn shared_url_default() -> Self {
-        match crate::share::decode_state::<DemoScenesState>(DEFAULT_SHARE_STATE) {
-            Ok(mut state) => {
-                state.fillet_radius = default_fillet_radius();
-                state.chamfer_setback = default_chamfer_setback();
-                match Self::from_state(state) {
-                    Ok(scenes) => return scenes,
-                    Err(error) => {
-                        log::warn!("falling back after invalid baked hypercurve state: {error}")
-                    }
-                }
-            }
-            Err(error) => log::warn!("falling back after invalid baked hypercurve state: {error}"),
-        }
-
-        Self::fallback_default()
-    }
-
-    /// Construct all seven built-in controllers and select the first tab.
-    fn fallback_default() -> Self {
         Self {
             active: 0,
             pline_boolean: PlineBooleanScene::default(),
@@ -85,7 +57,9 @@ impl DemoScenes {
             share_status: None,
         }
     }
+}
 
+impl DemoScenes {
     /// On the browser, try the shared state in the current URL. Invalid or absent state opens the
     /// built-in scenes.
     pub fn new() -> Self {
@@ -165,12 +139,15 @@ impl DemoScenes {
 
     /// Validate a version-one payload into fresh controllers and clamp the tab index to six.
     /// Propagate a rejected scene before publishing the collection.
+    #[cfg(any(target_arch = "wasm32", test))]
     fn from_state(state: DemoScenesState) -> Result<Self, String> {
         if state.version != 1 {
             return Err(format!("unsupported state version {}", state.version));
         }
-        let mut scenes = Self::fallback_default();
-        scenes.active = state.active.min(6);
+        let mut scenes = Self {
+            active: state.active.min(6),
+            ..Self::default()
+        };
         scenes.pline_boolean.apply_state(state.pline_boolean)?;
         scenes.pline_offset.apply_state(state.pline_offset)?;
         scenes.multi_boolean.apply_state(state.multi_boolean)?;
@@ -199,6 +176,7 @@ impl DemoScenes {
 }
 
 /// Versioned share payload containing editor records and scene controls.
+#[cfg(any(target_arch = "wasm32", test))]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct DemoScenesState {
     /// Share format version. The decoder currently accepts one.
@@ -214,27 +192,25 @@ struct DemoScenesState {
     /// Multi-loop buffer inputs and repetition controls.
     multi_offset: MultiPlineOffsetSceneState,
     /// Circular radius restored by the fillet tab.
-    #[serde(default = "default_fillet_radius")]
     fillet_radius: f64,
     /// Chord setback restored by the chamfer tab.
-    #[serde(default = "default_chamfer_setback")]
     chamfer_setback: f64,
     /// Workload selection and parameters for the stress scene.
-    #[serde(default)]
     torture: TortureSceneState,
 }
 
-/// Initial fillet radius, also supplied for older share records missing this field.
+/// Initial fillet radius.
 const fn default_fillet_radius() -> f64 {
     5.0
 }
 
-/// Initial chord setback, also supplied for older share records missing this field.
+/// Initial chord setback.
 const fn default_chamfer_setback() -> f64 {
     4.0
 }
 
 /// Serializable operands and display choices for the two-polyline Boolean scene.
+#[cfg(any(target_arch = "wasm32", test))]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct PlineBooleanSceneState {
     /// Stored wires in operand order. The Boolean display uses the first two.
@@ -246,7 +222,6 @@ struct PlineBooleanSceneState {
     /// Display the editable control handles on the plotted shapes.
     show_vertices: bool,
     /// Sample the Boolean result into display chords when enabled.
-    #[serde(default)]
     segmented: bool,
 }
 
@@ -353,6 +328,7 @@ impl PlineBooleanScene {
 
     /// Require two or more finite closed wires before restoring controls and resetting the draft
     /// and pointer state.
+    #[cfg(any(target_arch = "wasm32", test))]
     fn apply_state(&mut self, state: PlineBooleanSceneState) -> Result<(), String> {
         validate_polylines(&state.polylines, 2, "polyline boolean")?;
         validate_closed_polylines(&state.polylines, "polyline boolean")?;
@@ -534,6 +510,7 @@ impl OffsetMode {
 }
 
 /// Serializable source records, offset construction and repetition controls.
+#[cfg(any(target_arch = "wasm32", test))]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct PlineOffsetSceneState {
     /// Editor wires in source order. The offset and outline views use the first.
@@ -611,6 +588,7 @@ impl PlineOffsetScene {
 
     /// Require at least one finite wire and finite distance. Clamp repetitions to fifty and
     /// distance to the slider range before refreshing the editor.
+    #[cfg(any(target_arch = "wasm32", test))]
     fn apply_state(&mut self, state: PlineOffsetSceneState) -> Result<(), String> {
         validate_polylines(&state.polylines, 1, "polyline offset")?;
         validate_finite_state(state.offset, "polyline offset distance")?;
@@ -733,6 +711,7 @@ impl PlineOffsetScene {
 }
 
 /// Shareable pair of shapes including material and hole assignments.
+#[cfg(any(target_arch = "wasm32", test))]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct MultiPlineBooleanSceneState {
     /// First operand, including the minuend for difference.
@@ -742,7 +721,6 @@ struct MultiPlineBooleanSceneState {
     /// Selected regularized operation. An absent selection displays the operands.
     op: Option<BooleanMode>,
     /// Sample the Boolean result into display chords when enabled.
-    #[serde(default)]
     segmented: bool,
 }
 
@@ -791,6 +769,7 @@ impl MultiPlineBooleanScene {
 
     /// Validate both closed shape operands before publishing the restored operation and clearing
     /// transient state.
+    #[cfg(any(target_arch = "wasm32", test))]
     fn apply_state(&mut self, state: MultiPlineBooleanSceneState) -> Result<(), String> {
         validate_shape(&state.first, "first multi-polyline boolean shape")?;
         validate_shape(&state.second, "second multi-polyline boolean shape")?;
@@ -901,6 +880,7 @@ enum MultiOffsetMode {
 }
 
 /// Stored editor loops and controls for the compound Geo buffer preview.
+#[cfg(any(target_arch = "wasm32", test))]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct MultiPlineOffsetSceneState {
     /// Ordered source loops grouped for the sampled compound buffer.
@@ -963,6 +943,7 @@ impl MultiPlineOffsetScene {
 
     /// Validate closed wires and a finite distance, bound the sliders and reset pointer and editor
     /// state.
+    #[cfg(any(target_arch = "wasm32", test))]
     fn apply_state(&mut self, state: MultiPlineOffsetSceneState) -> Result<(), String> {
         validate_polylines(&state.polylines, 1, "multi-polyline offset")?;
         validate_closed_polylines(&state.polylines, "multi-polyline offset")?;
@@ -1109,12 +1090,15 @@ enum ShapeContourRole {
 }
 
 /// Maximum loops in one validated shared list or compound operand.
+#[cfg(any(target_arch = "wasm32", test))]
 const MAX_SHARED_POLYLINES: usize = 256;
 /// Maximum flattened handles across one validated shared list or compound operand.
+#[cfg(any(target_arch = "wasm32", test))]
 const MAX_SHARED_VERTICES: usize = 16_384;
 
 /// Check the scene’s minimum input count, shared count and total handle limits, and finite records
 /// with at least two handles per wire.
+#[cfg(any(target_arch = "wasm32", test))]
 fn validate_polylines(polylines: &[Polyline], min_count: usize, label: &str) -> Result<(), String> {
     if polylines.len() < min_count {
         return Err(format!("{label} needs at least {min_count} polyline(s)"));
@@ -1147,6 +1131,7 @@ fn validate_polylines(polylines: &[Polyline], min_count: usize, label: &str) -> 
 }
 
 /// Identify the first record whose closure flag is unset in a closed-loop scene.
+#[cfg(any(target_arch = "wasm32", test))]
 fn validate_closed_polylines(polylines: &[Polyline], label: &str) -> Result<(), String> {
     for (index, polyline) in polylines.iter().enumerate() {
         if !polyline.is_closed() {
@@ -1158,6 +1143,7 @@ fn validate_closed_polylines(polylines: &[Polyline], label: &str) -> Result<(), 
 
 /// Check the combined material and hole lists against share limits and closure requirements. Both
 /// lists may be empty.
+#[cfg(any(target_arch = "wasm32", test))]
 fn validate_shape(shape: &Shape, label: &str) -> Result<(), String> {
     let polylines = shape
         .materials
@@ -1170,6 +1156,7 @@ fn validate_shape(shape: &Shape, label: &str) -> Result<(), String> {
 }
 
 /// Reject a nonfinite stored scalar before clamping it to the slider range.
+#[cfg(any(target_arch = "wasm32", test))]
 fn validate_finite_state(value: f64, label: &str) -> Result<(), String> {
     if value.is_finite() {
         Ok(())
@@ -1706,11 +1693,58 @@ mod tests {
         );
     }
 
-    /// Import the original compressed version-one fixture. Its absent corner and
-    /// segmentation fields take their serde defaults before the controllers open.
+    /// Original shared geometry with both endpoint weights and all scene
+    /// controls explicit. Keep this compressed fixture out of the shipped demo.
+    const COMPLETE_SHARE_STATE: &str = "_Td6WFoAAATm1rRGAgAhARwAAAAQz1jM4Dx6B6FdAD2IisaUU5CGpmN9JTsoyCLgCC9eAQQ27Q7WqXNVd1y0-wb6C1ZgWGQnHCWS18V4qXLh9BwxxVau-JTy2x52gCslzqlWcvTnvroRR15N7jOzVVKyl9y2jv_M52lTtD-auC6XkxvB1uahKO3gEPYUyEv6Gz_MtxPx9VmO4SWWxTvjiLar2l_sqU_RXR2jG_u8ckoi6XsMR4Ypa1_H3UgTxdY1Mw1vVzb03gcFA6p644S5WfbZk6vYaSrOPWgCqmTmvytc3SFWzLb4J14ulU_EaDmga_jUJm7IFOQYHd4BlE7dqpJdM6LeRDGuffyga2fw9t6Ia75wfsjHtwv-nX2EkT4ynH5ftPgW5rXpy5_QFZJ6bXF1csuEPDJOXku8sXibG5Sb6KGhlLKx_51DOgm_eYHrjw2Jia9Z74OA9UQulepkwuPi1qvyMe5ASA8xSID3Pbe0RQU_yim8w_pRaI5_Cw-dF6t1NGQZBFoDPXS6RzejKS58RxcWcXMZq7P_9G9UaipRbZZyzf51M3ypK1HpaGTmXsQcK66fKYDNvdtsvUHHe6p6rN0YG8eOh67u62WFn-CB9jfMUoncK0GUKqyJMszKPNxBgPK94CJNRgINPO9JUv6Y_gRXEUwRxy0gxlM7hy-RiA3Fec0SsgR5iVfw9dj-eW1zyMJUGUMUbzf4seGGozHMDBYVHPvPAZEgSGMXRZK07JzZANzoMrABCwhTWgtceTjNriYbDiqlEJa9-Ng2Fvy3M7h30bMfavWt59XehRek3Q1AwlaAXHhHvSsNfQxHNwxztzV0SQ0bObRaENnMPr_YPXn_2wt_gTPv2Gu0G2WVoYQvIPRRKC4rTE_K-jHRBb26yrX5W-byvDtNFPJsJdENs3u47INAMA3YHyxm0lscxHuinpZKKCADt_yL36FwXG3VW9RbYDMlo6RPo_ab8sNap0JvpLpeNeG0qgnYd7lxvm1oAJ2iJCvpmGNxTJPXOeSppq3Esd5diI4SNmbrSDbV_LDT3VoIG_-5SywyDUZNiNZTWBssDzVz2E4jhYbPRGUGXFgL3VIeQjCfiX72gGlSkwwR-oUZefNx6VEGXp0etWatjRyavEIPLPBixGTr3-6hmtn173G_eGml8Pg9G2uwlFmUlUK0gtSSOERSKgpCy598rdFKPVILxnY-HEDdw03f5Ok806H1T6e5jq75mZoj6LeLp9ytiK2XGjzADlyebiGhiYXFidEQ_sWUDIc8PODxPnZp69u2Ak4WcQCkAN0ZMN-sk-was6wpV7Hw_r74AYZmiGbKZeZptph1XoNCUrOOkfkbcaaHyj9JGqH1Q_4r1WUoMDCu97-VGV9QI-JkAmvpyTTre3APTUk7F-M-M19JBvuFqt6S9DMTJNaOcG5cxnNiQurUgIded9eA_pvIxf9nFyVyf7xmOFSVGyCCRlJw0a8KlGo1o-_GPZ1Plg80CI_lWVwK5WbibjUfZZfNDq98d14WTxtCNkOM4sRiYl_leS4f_ozMdZsRUqA0sDGbAoiGKNmkRgWsGf1hPLKg5TrAXxCB3FOtu15_gLWOVOl1PED6J4p_8FC0QgWX9h7bS41BErrDr_NBamoD3wmWypX-k2t1YcMMQVFdwqCUAPWmEYdBZumCSLLYNe2xMfl-Fji3Q0XKEC9WN-kKHASq08hTO54aV9IsTM99nS4BK4h8JtQMeqNcGz1aWZIZ6DAWKJDlmhsYfhPrbgnbOvrD_iqc83itf6ZEGnugcUFo76vZdfO_4nP3dMPS3bJ1GgaeDwxaGXaty4nBHxXPGIO63i17KJ-FqQplMcp2VcBPpQ1viX4ypoaNf_4aL2vz3ZLGGtUz4d0-2qJ6mgvVEq-4yi1UiKGH8HXecne84Uu68jlc2PaVQkC5ffBvWDd5nl19xuPdrcfWCe0Ceqbaedk3hAPFmQvVN_uEDUWWinDJLL20Qz00h2pigKfejW9lz8iZ2UYpqi0qUpYIbdRqUU_1XTQT15D8StYjeR9VBhtEHxvS060xy9K3ORBQiKVXF4JCAzPCZlx2oxkSckSOHKkODOck1j1OAZWcVyOgRAv-laf4S5YdnhmpjwGadonto8SE4bSo1pSXYwLYsv-lis2_PmJ4Vdv_PW1iR2FXs7CBu3buTkfpp_fuxPxgLQ4mUfOtw9kg8zt3efGrJuLGWZyvoycN-jtSp9a1HhefmEBpLi175ZhJFhTtllZQWM40cagjxGkSX5FfwmZoqmWmFYi_GXi1gx4Xo7Ko_L_zhpTdAkn2ngQSeTf9d9k_z1LaaiXg3U6KzjX-2VNgyXdF9S5rzOQFTOqRsgbnq6WyQQvq0DNwx55KOLG15JBRHVkSsV1pPz3BWwSw1fbk7NjXB7e2oEIxcx0MUZRFf3jBkBfYztVpG6mPm0dwmbsYI-XU5hborxpmubQwUswpki0mHAF4hR7LVL_PghXvUep1JQ5ks7qk8ta4P5UFk10bQklMEw3ut0J8GQ-wMO78vnSsff068kFG2AFgYh-CwNynwMpG6Q7EwE6SXl2lnGHrLTmLHCTaZh7M7lViH296p64By374EPy6RRncaskhbm7OuDjojQ5GDSITS0LxZeIkxGfBIAAAAABY33aVHUFh_gABvQ_7eAAA6evU7LHEZ_sCAAAAAARZWg";
+
+    /// Each required field must survive transmission. Check omissions on
+    /// actual records, including the three independent segmentation switches.
     #[test]
-    fn original_share_payload_restores_missing_scene_controls() {
-        let state: DemoScenesState = crate::share::decode_state(DEFAULT_SHARE_STATE).unwrap();
+    fn share_requires_complete_editor_records() {
+        let state: serde_json::Value = crate::share::decode_state(COMPLETE_SHARE_STATE).unwrap();
+        for (pointer, keys) in [
+            ("", &["fillet_radius", "chamfer_setback", "torture"][..]),
+            ("/pline_boolean", &["segmented"]),
+            ("/multi_boolean", &["segmented"]),
+            ("/torture", &["segmented"]),
+            (
+                "/pline_boolean/polylines/0",
+                &["curve_data", "vertex_data", "is_closed", "is_hole"],
+            ),
+            (
+                "/pline_boolean/polylines/0/curve_data/4",
+                &["start_weight", "control_weight", "end_weight"],
+            ),
+        ] {
+            for key in keys {
+                let mut incomplete = state.clone();
+                incomplete
+                    .pointer_mut(pointer)
+                    .unwrap()
+                    .as_object_mut()
+                    .unwrap()
+                    .remove(*key)
+                    .unwrap();
+                let error = serde_json::from_value::<DemoScenesState>(incomplete).unwrap_err();
+                assert!(error.to_string().contains(key), "{pointer}/{key}: {error}");
+            }
+        }
+    }
+
+    /// Reopen the complete compressed fixture with its original operands,
+    /// corner amounts and independent segmentation settings.
+    #[test]
+    fn complete_share_payload_restores_scene_controls() {
+        let state: DemoScenesState = crate::share::decode_state(COMPLETE_SHARE_STATE).unwrap();
+        assert_eq!(state.torture, TortureSceneState::default());
+        assert!(matches!(
+            state.pline_boolean.polylines[0].curve_data[4],
+            CurvePrimitive::RationalQuadratic {
+                start_weight: 1.0,
+                end_weight: 1.0,
+                ..
+            }
+        ));
         let scenes = DemoScenes::from_state(state).unwrap();
         assert_eq!(scenes.active, 0);
         assert_eq!(scenes.fillet.amount(), 5.0);

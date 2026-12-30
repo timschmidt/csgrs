@@ -117,20 +117,13 @@ pub enum CurvePrimitive {
         control: Vertex,
         /// Endpoint at parameter one.
         end: Vertex,
-        #[serde(default = "unit_weight")]
-        /// Weight of the start control. Defaults to one when absent from serialized input.
+        /// Weight of the start control.
         start_weight: f64,
         /// Weight of the middle control.
         control_weight: f64,
-        #[serde(default = "unit_weight")]
-        /// Weight of the end control. Defaults to one when absent from serialized input.
+        /// Weight of the end control.
         end_weight: f64,
     },
-}
-
-/// Default endpoint weight for rational quadratic editor records predating separate endpoint weights.
-const fn unit_weight() -> f64 {
-    1.0
 }
 
 impl CurvePrimitive {
@@ -442,7 +435,8 @@ impl CurvePrimitive {
     /// The containing wire retains the source chart. A failed native-image proof
     /// keeps its typed diagnostic so the caller can distinguish resource refusal.
     /// Display conversion errors identify the source family and retain the
-    /// interruption or range failure without retrying through another view.
+    /// interruption or range failure. Rational weights share a scale when
+    /// necessary and must preserve a finite chart on the whole unit interval.
     /// A full circle appends two semicircles with the exact antipode
     /// projected once. A caller discards the buffer on any failure.
     fn append_curve(out: &mut Vec<Self>, curve: &Curve2) -> hypercurve::ExactCurveResult<()> {
@@ -497,14 +491,17 @@ impl CurvePrimitive {
             }
             Some(CurveGeometry2::RationalQuadraticBezier(curve)) => {
                 let [start, control, end] = curve.control_points();
+                let start = vertex(start)?;
+                let control = vertex(control)?;
+                let end = vertex(end)?;
+                let [start_weight, control_weight, end_weight] = curve.finite_display_weights()?;
                 Ok(Self::RationalQuadratic {
-                    start: vertex(start)?,
-                    control: vertex(control)?,
-                    end: vertex(end)?,
-                    start_weight: finite_display_scalar(curve.start_weight()).map_err(invalid)?,
-                    control_weight: finite_display_scalar(curve.control_weight())
-                        .map_err(invalid)?,
-                    end_weight: finite_display_scalar(curve.end_weight()).map_err(invalid)?,
+                    start,
+                    control,
+                    end,
+                    start_weight,
+                    control_weight,
+                    end_weight,
                 })
             }
             _ => match curve.native_segment()?.segment() {
@@ -572,15 +569,12 @@ fn point_from_vertex(vertex: Vertex) -> Point2 {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Polyline {
     /// Explicit primitives in traversal order. A populated list takes precedence over legacy vertices.
-    #[serde(default)]
     pub curve_data: Vec<CurvePrimitive>,
     /// Legacy bulge vertices or sampled display points in traversal order.
-    #[serde(default)]
     pub vertex_data: Vec<Vertex>,
     /// Join the last bulge vertex to the first when authoring a closed contour.
     pub is_closed: bool,
     /// Hole marker used when grouping editor loops into a shape.
-    #[serde(default)]
     pub is_hole: bool,
     /// Snapshot linking this in-memory display to its exact path or its display-only marker.
     #[serde(skip)]

@@ -251,6 +251,7 @@ impl CornerScene {
     }
 
     /// Reject a nonfinite restored amount, otherwise clamp it and invalidate the cached attempt.
+    #[cfg(any(target_arch = "wasm32", test))]
     pub fn apply_amount(&mut self, amount: f64) -> Result<(), String> {
         if !amount.is_finite() {
             return Err(format!("{} must be finite", self.operation.amount_label()));

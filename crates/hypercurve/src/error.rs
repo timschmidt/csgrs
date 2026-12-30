@@ -405,6 +405,10 @@ pub enum CurveError {
     ZeroRadiusArc,
     /// A rational Bezier weight is structurally zero.
     ZeroRationalBezierWeight,
+    /// The source quadratic denominator vanishes somewhere on the closed unit interval.
+    RationalQuadraticDenominatorZero,
+    /// Projected weights lose a nonzero sign or a finite rational quadratic chart.
+    InvalidDisplayWeights,
     /// A general rational Bezier control/weight layout is invalid.
     InvalidRationalBezier,
     /// A requested degree elevation is lower than the source degree or overflows.
@@ -572,6 +576,13 @@ impl fmt::Display for CurveError {
             Self::ZeroLengthLine => write!(f, "line segment has zero length"),
             Self::ParallelLineSupports => write!(f, "line supports are parallel or coincident"),
             Self::ZeroRadiusArc => write!(f, "circular arc has zero radius"),
+            Self::RationalQuadraticDenominatorZero => {
+                write!(f, "rational quadratic denominator vanishes on [0, 1]")
+            }
+            Self::InvalidDisplayWeights => write!(
+                f,
+                "display weights lose a weight sign or introduce a denominator zero"
+            ),
             Self::ZeroRationalBezierWeight => {
                 write!(f, "rational Bezier weight is structurally zero")
             }

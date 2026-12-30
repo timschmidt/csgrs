@@ -43,7 +43,6 @@ pub struct TortureSceneState {
     /// Seed used to initialize the pseudo-random placement and outline generator.
     pub seed: u64,
     /// Select the sampled output loops when displaying Boolean results.
-    #[serde(default)]
     pub segmented: bool,
 }
 

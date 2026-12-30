@@ -273,6 +273,11 @@ exact signatures.
 - `RationalQuadraticBezier2` and `RationalBezier2` provide checked rational
   construction, evaluation, derivatives, splitting, reversal, transforms, and
   topology/intersection evidence.
+- `RationalQuadraticBezier2::finite_display_weights()?` projects the
+  three weights together. A common positive rescaling can recover an
+  otherwise unrepresentable display scale. Both the source and rounded
+  chart need nonvanishing denominators on the closed unit interval.
+  Keep `weights()` for the exact coefficients.
 - `RationalBezier2::from_homogeneous_controls` retains exact Bernstein
   `(X, Y, W)` coefficients, including zero-weight intermediate controls.
   `try_new` accepts affine authoring points and weights. Splitting and
