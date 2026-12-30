@@ -1508,7 +1508,7 @@ fn append_algebraic_cusp_semicircle_samples(
     };
     let retained_start = finite_endpoint(true)?;
     let retained_end = finite_endpoint(false)?;
-    let radius = finite_real(&fragment.semicircle().radial_distance().abs())?;
+    let radius = finite_display_scalar(&fragment.semicircle().radial_distance().abs())?;
     let mut last_error = None;
     for refinement_steps in [0, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
         let range_start =
@@ -1531,7 +1531,7 @@ fn append_algebraic_cusp_semicircle_samples(
         };
         let projected_endpoint = |range: &FiniteParameterProjection2| -> CurveResult<Option<_>> {
             let angle = |parameter: &Real| {
-                let parameter = finite_real(parameter)?;
+                let parameter = finite_display_scalar(parameter)?;
                 Ok::<_, CurveError>(
                     (2.0 * parameter * (1.0 - parameter)).atan2(1.0 - 2.0 * parameter),
                 )
@@ -1630,8 +1630,8 @@ fn append_cusp_parameter_samples(
         let tangent = 2.0 * parameter * (1.0 - parameter);
         tangent.atan2(radial)
     };
-    let angular_span = half_circle_angle(finite_real(bounds_upper)?)
-        - half_circle_angle(finite_real(bounds_lower)?);
+    let angular_span = half_circle_angle(finite_display_scalar(bounds_upper)?)
+        - half_circle_angle(finite_display_scalar(bounds_lower)?);
     let sagitta = radius * (1.0 - (angular_span * 0.5).cos());
     if sagitta <= chord_error * 0.75 {
         push_if_new(points, end_point)?;
@@ -2139,15 +2139,28 @@ fn display_ring_location(
 
 /// Convert both coordinates for display, propagating failure on either axis.
 fn finite_point(point: &Point2) -> CurveResult<[f64; 2]> {
-    Ok([finite_real(point.x())?, finite_real(point.y())?])
+    Ok([
+        finite_display_scalar(point.x())?,
+        finite_display_scalar(point.y())?,
+    ])
 }
 
-/// Round an exact scalar to binary64 and reject an unavailable or nonfinite representative.
-fn finite_real(value: &Real) -> CurveResult<f64> {
-    value
-        .to_f64_lossy()
-        .filter(|value| value.is_finite())
-        .ok_or(CurveError::NonFiniteProjectionPoint)
+/// Project one coordinate, weight or bulge to a finite binary64 display value.
+///
+/// This uses [`Real::to_f64_lossy`]. Underflow and an unresolved symbolic
+/// sign can display as zero. Keep the source for geometry decisions.
+/// Overflow gives [`CurveError::NonFiniteProjectionPoint`]. A stop observed
+/// on a symbolic input gives [`CurveError::Scalar`] with
+/// [`hyperreal::Problem::Cancelled`]. Keep the flag asserted through return
+/// and clear it before retry. Stored ratios round directly even on a stop.
+pub fn finite_display_scalar(value: &Real) -> CurveResult<f64> {
+    value.to_f64_lossy().ok_or_else(|| {
+        if value.is_aborted() && value.exact_rational_ref().is_none() {
+            CurveError::Scalar(hyperreal::Problem::Cancelled)
+        } else {
+            CurveError::NonFiniteProjectionPoint
+        }
+    })
 }
 
 /// Subdivide exact rational circle charts against their emitted binary64 chords.
@@ -2218,6 +2231,33 @@ mod tests {
     //! Path and region fixtures for policy replay, provenance and finite sampling limits.
 
     use super::*;
+
+    /// Refuse a stopped symbolic coordinate even after a cache hit.
+    /// Exact rational inputs still use their own rounding and range checks.
+    #[test]
+    fn finite_display_retains_interruption_and_range() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        let flag = Arc::new(AtomicBool::new(false));
+        let mut coord = Real::pi();
+        coord.abort(flag.clone());
+        assert_eq!(finite_display_scalar(&coord), Ok(std::f64::consts::PI));
+        flag.store(true, Ordering::Relaxed);
+        assert_eq!(
+            finite_display_scalar(&coord),
+            Err(CurveError::Scalar(hyperreal::Problem::Cancelled))
+        );
+        let mut wide = Real::from(2).powi_i64(1024).unwrap();
+        wide.abort(flag.clone());
+        assert_eq!(
+            finite_display_scalar(&wide),
+            Err(CurveError::NonFiniteProjectionPoint)
+        );
+        flag.store(false, Ordering::Relaxed);
+        assert_eq!(finite_display_scalar(&coord), Ok(std::f64::consts::PI));
+    }
 
     /// Refine a selected polynomial query for display, retaining its enclosing interval and
     /// its typed work refusal.

@@ -1,4 +1,4 @@
-//! Scientific and binary64 rounding tests with exact literals. Scientific
+//! Scientific and binary32 and binary64 rounding tests with exact literals. Scientific
 //! output also has independent MPFR brackets.
 //!
 //! The finite corpus separates rounding correctness, presentation case, unresolved
@@ -474,5 +474,128 @@ fn scaled_power_and_pi_products_keep_both_display_widths() {
             assert_eq!(value.to_f32_lossy(), Some(sign as f32 * narrow));
             assert_eq!(value.to_f64_rounded(-2048), Ok(sign * wide));
         }
+    }
+}
+
+/// An exact displacement beyond the former 64 guard bits distinguishes
+/// either side of the midpoint. Narrowing the rounded binary64 midpoint
+/// would also lose the displacement at binary32. Check both cache orders.
+#[test]
+fn binary_rounding_resolves_remote_bits_in_both_widths() {
+    let power = |n| Real::from(2).powi_i64(n).unwrap();
+    let step = power(-220);
+    for sign in [1, -1] {
+        for (offset, up) in [
+            (-step.clone(), false),
+            (Real::zero(), false),
+            (step.clone(), true),
+        ] {
+            let small = (Real::one() + power(-24) + &offset) * Real::from(sign);
+            let large = (Real::one() + power(-53) + offset) * Real::from(sign);
+            let narrow = f32::from_bits(1_f32.to_bits() + u32::from(up)) * sign as f32;
+            let wide = f64::from_bits(1_f64.to_bits() + u64::from(up)) * f64::from(sign);
+            assert_eq!(small.to_f64_lossy().unwrap() as f32, sign as f32);
+            assert_eq!(small.to_f32_rounded(0), Ok(narrow));
+            assert_eq!(small.to_f32_lossy(), Some(narrow));
+            assert_eq!(large.to_f32_lossy(), Some(sign as f32));
+            assert_eq!(large.to_f64_rounded(0), Ok(wide));
+            assert_eq!(large.to_f64_lossy(), Some(wide));
+        }
+    }
+}
+
+/// Exercise the signed underflow midpoint, carry to the least normal,
+/// and overflow at the exact midpoint beyond the largest finite binary32.
+#[test]
+fn checked_binary32_endpoints() {
+    let half = Real::from(2).powi_i64(-150).unwrap();
+    let limit = Real::try_from(f32::MAX).unwrap() + Real::from(2).powi_i64(103).unwrap();
+    for sign in [-1, 1] {
+        let signed = |x: &Real| x * Real::from(sign);
+        let s = sign as f32;
+        assert_eq!(
+            signed(&half).to_f32_rounded(0).unwrap().to_bits(),
+            (s * 0.0).to_bits()
+        );
+        assert_eq!(
+            (signed(&half) * Real::from(3)).to_f32_rounded(0),
+            Ok(s * f32::from_bits(2))
+        );
+        let edge = Real::try_from(f32::MIN_POSITIVE).unwrap() - &half;
+        assert_eq!(signed(&edge).to_f32_rounded(0), Ok(s * f32::MIN_POSITIVE));
+        assert_eq!(
+            signed(&(&limit - Real::one())).to_f32_rounded(0),
+            Ok(s * f32::MAX)
+        );
+        assert_eq!(signed(&limit).to_f32_rounded(0), Err(Problem::OutOfRange));
+    }
+}
+
+/// The numerical search distinguishes an unresolved sign, an undecided
+/// rounding transition and a stopped value. Warm caches certify none of them.
+#[test]
+fn checked_binary32_refinement_and_projection_stops() {
+    assert_eq!(
+        unresolved_zero().to_f32_rounded(-256),
+        Err(Problem::UnknownZero)
+    );
+    let close = unresolved_zero() + scalar("1.00000005960464477539062500000000000000001");
+    assert_eq!(close.to_f32_rounded(-64), Err(Problem::Exhausted));
+    assert_eq!(close.to_f32_rounded(-256), Ok(1_f32.next_up()));
+    let flag = Arc::new(AtomicBool::new(false));
+    for n in [-9, 9] {
+        let mut value = Real::from(n).sin();
+        value.abort(flag.clone());
+        let wide = value.to_f64_rounded(-256).unwrap();
+        let narrow = value.to_f32_rounded(-128).unwrap();
+        assert_ne!(wide, 0.0);
+        assert_ne!(narrow, 0.0);
+        assert_eq!(value.to_f64_lossy(), Some(wide));
+        assert_eq!(value.to_f32_lossy(), Some(narrow));
+        flag.store(true, Ordering::Relaxed);
+        assert_eq!(value.to_f32_rounded(1), Err(Problem::OutOfRange));
+        assert_eq!(value.to_f32_rounded(i32::MIN), Err(Problem::Exhausted));
+        assert_eq!(value.to_f32_rounded(-128), Err(Problem::Cancelled));
+        assert_eq!(value.to_f64_rounded(-256), Err(Problem::Cancelled));
+        assert_eq!(value.to_f64_lossy(), None);
+        assert_eq!(value.to_f32_lossy(), None);
+        flag.store(false, Ordering::Relaxed);
+        assert_eq!(value.to_f32_rounded(-128), Ok(narrow));
+        assert_eq!(value.to_f64_rounded(-256), Ok(wide));
+    }
+    let mut quarter = scalar("1/4");
+    quarter.abort(Arc::new(AtomicBool::new(true)));
+    assert_eq!(quarter.to_f32_rounded(0), Ok(0.25));
+}
+
+/// Quantile seed projection must preserve rational direct admission and
+/// the exact half shortcut. The upper half uses the retained complement.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn quantile_seed_routes_keep_their_dispatch_counts() {
+    use hyperreal::dispatch_trace::{reset, take_trace, with_recording};
+    for (input, half) in [("1/4", false), ("1/2", true), ("3/4", false)] {
+        let p = scalar(input);
+        reset();
+        let value = with_recording(|| p.qnorm().unwrap());
+        let trace = take_trace();
+        assert_eq!(
+            trace.path_count("real", "qnorm", "exact-half-zero"),
+            u64::from(half)
+        );
+        for path in [
+            "exact-rational-safe-subwindow",
+            "normal-quantile-computable",
+        ] {
+            assert_eq!(trace.path_count("real", "qnorm", path), u64::from(!half));
+        }
+        assert_eq!(
+            trace.operation_count("real", "qnorm"),
+            if half { 1 } else { 2 }
+        );
+        assert_eq!(
+            value.to_f64_rounded(-128).unwrap().is_sign_negative(),
+            input == "1/4"
+        );
     }
 }

@@ -138,7 +138,7 @@ impl Real {
                     nonzero_proved = true;
                     let lower_output = round(&lower)?;
                     let upper_output = round(&upper)?;
-                    // Each decimal notation has distinct spellings. Binary64
+                    // Each decimal notation has distinct spellings. Binary
                     // overflow is also contiguous on this single side of zero.
                     if lower_output == upper_output {
                         return Ok(lower_output);

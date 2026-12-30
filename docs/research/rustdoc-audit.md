@@ -66427,6 +66427,10 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Checked decimal storage](rustdoc-audit.part-6.md#checked-decimal-storage-30-december-2026)
 
+## Explicit binary projections (30 December 2026)
+
+[Explicit binary projections](rustdoc-audit.part-6.md#explicit-binary-projections-30-december-2026)
+
 ## Next work
 
 Apply the [pre-release caller migration](#exact-control-net-inputs-29-december-2026)
@@ -66435,7 +66439,10 @@ that accept display-only arguments or lose certainty through
 paired entry points. Follow [graphics cancellation](#graphics-cancellation-and-cache-ownership-30-december-2026)
 into remaining direct lossy projections and signal propagation.
 Follow [scalar projection](#scalar-projection-and-rounding-stops-30-december-2026)
-through owned primitive views and native formatting markers.
+through native formatting markers. Follow
+[explicit binary projections](#explicit-binary-projections-30-december-2026)
+into symbolic cache narrowing, unresolved display signs and
+finite angular estimates when projected points coincide.
 Follow [checked decimal storage](#checked-decimal-storage-30-december-2026)
 into canonical ratio reduction and big-integer allocation failures.
 Follow [ABI ownership](#abi-ownership-and-guarded-display-rounding-30-december-2026)

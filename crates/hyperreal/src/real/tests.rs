@@ -692,7 +692,7 @@ mod tests {
         let pi = Real::pi();
         let one: Real = 1.into();
         let plus_one = pi + one;
-        let float: f64 = plus_one.into();
+        let float = plus_one.to_f64_lossy().unwrap();
         assert_eq!(float, 4.141592653589793);
     }
 
@@ -1062,9 +1062,9 @@ mod tests {
         let even = Real::pi() * Real::from(1000_i32) + eps.clone();
         assert!(matches!(even.class, ConstOffset(_)));
 
-        let expected_sin: f64 = eps.clone().sin().into();
-        let expected_cos: f64 = eps.clone().cos().into();
-        let expected_tan: f64 = eps.clone().tan().unwrap().into();
+        let expected_sin = eps.clone().sin().to_f64_lossy().unwrap();
+        let expected_cos = eps.clone().cos().to_f64_lossy().unwrap();
+        let expected_tan = eps.clone().tan().unwrap().to_f64_lossy().unwrap();
 
         assert!(closest_f64(even.clone().sin(), expected_sin));
         assert!(closest_f64(even.clone().cos(), expected_cos));
@@ -1072,8 +1072,8 @@ mod tests {
 
         let odd = Real::pi() * Real::from(1001_i32) + eps.clone();
         assert!(matches!(odd.class, ConstOffset(_)));
-        let expected_odd_sin: f64 = (-eps.clone().sin()).into();
-        let expected_odd_cos: f64 = (-eps.clone().cos()).into();
+        let expected_odd_sin = (-eps.clone().sin()).to_f64_lossy().unwrap();
+        let expected_odd_cos = (-eps.clone().cos()).to_f64_lossy().unwrap();
 
         assert!(closest_f64(odd.clone().sin(), expected_odd_sin));
         assert!(closest_f64(odd.cos(), expected_odd_cos));
@@ -1084,7 +1084,7 @@ mod tests {
     fn tan_irrational_argument() {
         let sqrt_two = Real::new(Rational::new(2)).sqrt().unwrap();
         let answer = sqrt_two.tan().unwrap();
-        let actual: f64 = answer.into();
+        let actual = answer.to_f64_lossy().unwrap();
         assert!((actual - 6.3341191670421955).abs() < 1e-12, "{actual}");
     }
 
@@ -1490,7 +1490,7 @@ mod tests {
         let expected = Real::new(Rational::new(2)).ln().unwrap() + Real::new(Rational::one());
         let actual = scaled.ln().unwrap();
         assert!(matches!(actual.class, LnAffine(_)));
-        assert!(closest_f64(actual, expected.into()));
+        assert!(closest_f64(actual, expected.to_f64_rounded(-128).unwrap()));
     }
 
     /// Confirm positivity of π minus 2⁻⁶⁴ and π minus three at their respective coarse
@@ -2040,8 +2040,8 @@ mod tests {
 
         let pow = near_pi.clone().powi(num::BigInt::from(-1)).unwrap();
         let inverse = near_pi.inverse().unwrap();
-        let actual: f64 = pow.into();
-        let expected: f64 = inverse.into();
+        let actual = pow.to_f64_lossy().unwrap();
+        let expected = inverse.to_f64_lossy().unwrap();
         assert!(((actual - expected) / expected).abs() < 1e-8);
 
         let zero = Real::pi() - Real::pi();
@@ -2154,13 +2154,13 @@ mod tests {
         );
     }
 
-    /// Require the converted binary64 value to lie strictly between the reference’s
+    /// Require the certified binary64 rounding to lie strictly between the reference’s
     /// adjacent bit patterns. Fixtures use finite nonzero references with ordered neighbors
     /// and reverse the comparison for negative values.
     fn closest_f64(r: Real, f: f64) -> bool {
         let left = f64::from_bits(f.to_bits() - 1);
         let right = f64::from_bits(f.to_bits() + 1);
-        let f: f64 = r.into();
+        let f = r.to_f64_rounded(-256).unwrap();
         if right > left {
             left < f && right > f
         } else {
@@ -2356,7 +2356,7 @@ mod tests {
     fn ln_large_computable_positive_does_not_panic() {
         let value = Real::from(100_i32) + Real::from(2_i32).sqrt().unwrap();
         let ln = value.ln().unwrap();
-        let actual: f64 = ln.into();
+        let actual = ln.to_f64_lossy().unwrap();
         assert!((actual - 4.619213444287964).abs() < 1e-6);
     }
 
@@ -2812,8 +2812,12 @@ mod tests {
         let sqrt_half = Real::new(Rational::fraction(1, 2).unwrap())
             * Real::new(Rational::new(2)).sqrt().unwrap();
         let asinh_one = Real::one().asinh().unwrap();
-        let positive_diff: f64 = (sqrt_half.clone().atanh().unwrap() - asinh_one.clone()).into();
-        let negative_diff: f64 = ((-sqrt_half.clone()).atanh().unwrap() + asinh_one).into();
+        let positive_diff = (sqrt_half.clone().atanh().unwrap() - asinh_one.clone())
+            .to_f64_lossy()
+            .unwrap();
+        let negative_diff = ((-sqrt_half.clone()).atanh().unwrap() + asinh_one)
+            .to_f64_lossy()
+            .unwrap();
         assert!(positive_diff.abs() < 1e-14);
         assert!(negative_diff.abs() < 1e-14);
         assert!(closest_f64(sqrt_half.atanh().unwrap(), 0.881373587019543));
@@ -2832,7 +2836,7 @@ mod tests {
     fn asinh_large_positive_does_not_panic() {
         let y = Real::from(1_000_000_i32).asinh();
         assert!(y.is_ok());
-        let actual: f64 = y.unwrap().into();
+        let actual = y.unwrap().to_f64_lossy().unwrap();
         assert!((actual - 14.508657738524219).abs() < 1e-12);
     }
 
@@ -2841,11 +2845,11 @@ mod tests {
     #[test]
     fn asinh_large_negative_and_float_do_not_panic() {
         let negative = Real::from(-1_000_000_i32).asinh().unwrap();
-        let actual: f64 = negative.into();
+        let actual = negative.to_f64_lossy().unwrap();
         assert!((actual + 14.508657738524219).abs() < 1e-12);
 
         let from_float = Real::try_from(1.0e6_f64).unwrap().asinh().unwrap();
-        let actual: f64 = from_float.into();
+        let actual = from_float.to_f64_lossy().unwrap();
         assert!((actual - 14.508657738524219).abs() < 1e-12);
     }
 
@@ -2866,10 +2870,10 @@ mod tests {
     #[test]
     fn sinh_rational_matches_f64() {
         let one = Real::one();
-        let actual: f64 = one.sinh().unwrap().into();
+        let actual = one.sinh().unwrap().to_f64_lossy().unwrap();
         assert!((actual - 1.0_f64.sinh()).abs() < 1e-14);
 
-        let two: f64 = Real::from(2_i32).sinh().unwrap().into();
+        let two = Real::from(2_i32).sinh().unwrap().to_f64_lossy().unwrap();
         assert!((two - 2.0_f64.sinh()).abs() < 1e-13);
     }
 
@@ -2878,10 +2882,10 @@ mod tests {
     #[test]
     fn cosh_rational_matches_f64() {
         let one = Real::one();
-        let actual: f64 = one.cosh().unwrap().into();
+        let actual = one.cosh().unwrap().to_f64_lossy().unwrap();
         assert!((actual - 1.0_f64.cosh()).abs() < 1e-14);
 
-        let two: f64 = Real::from(2_i32).cosh().unwrap().into();
+        let two = Real::from(2_i32).cosh().unwrap().to_f64_lossy().unwrap();
         assert!((two - 2.0_f64.cosh()).abs() < 1e-13);
     }
 
@@ -2891,8 +2895,8 @@ mod tests {
         let x = Real::new(Rational::fraction(3, 4).unwrap());
         let lhs = x.clone().sinh().unwrap();
         let rhs = (-x).sinh().unwrap();
-        let lhs_f64: f64 = lhs.into();
-        let rhs_f64: f64 = rhs.into();
+        let lhs_f64 = lhs.to_f64_lossy().unwrap();
+        let rhs_f64 = rhs.to_f64_lossy().unwrap();
         assert!((lhs_f64 + rhs_f64).abs() < 1e-14);
     }
 
@@ -2900,8 +2904,8 @@ mod tests {
     #[test]
     fn cosh_is_even_symmetry() {
         let x = Real::new(Rational::fraction(3, 4).unwrap());
-        let lhs: f64 = x.clone().cosh().unwrap().into();
-        let rhs: f64 = (-x).cosh().unwrap().into();
+        let lhs = x.clone().cosh().unwrap().to_f64_lossy().unwrap();
+        let rhs = (-x).cosh().unwrap().to_f64_lossy().unwrap();
         assert!((lhs - rhs).abs() < 1e-14);
     }
 
@@ -2941,7 +2945,7 @@ mod tests {
         let s = x.clone().sinh().unwrap();
         let c = x.cosh().unwrap();
         let identity = c.clone() * c - s.clone() * s;
-        let actual: f64 = identity.into();
+        let actual = identity.to_f64_lossy().unwrap();
         assert!((actual - 1.0).abs() < 1e-12);
     }
 
@@ -2950,7 +2954,7 @@ mod tests {
     fn sinh_of_irrational_argument_matches_f64() {
         // sinh(sqrt(2)) — generic identity path with irrational argument.
         let sqrt_two = Real::from(2_i32).sqrt().unwrap();
-        let value: f64 = sqrt_two.sinh().unwrap().into();
+        let value = sqrt_two.sinh().unwrap().to_f64_lossy().unwrap();
         let expected = 2.0_f64.sqrt().sinh();
         assert!((value - expected).abs() < 1e-12);
     }
@@ -2959,7 +2963,7 @@ mod tests {
     #[test]
     fn cosh_of_irrational_argument_matches_f64() {
         let sqrt_two = Real::from(2_i32).sqrt().unwrap();
-        let value: f64 = sqrt_two.cosh().unwrap().into();
+        let value = sqrt_two.cosh().unwrap().to_f64_lossy().unwrap();
         let expected = 2.0_f64.sqrt().cosh();
         assert!((value - expected).abs() < 1e-12);
     }
@@ -2974,10 +2978,10 @@ mod tests {
     /// tolerances.
     #[test]
     fn tanh_rational_matches_f64() {
-        let value: f64 = Real::one().tanh().unwrap().into();
+        let value = Real::one().tanh().unwrap().to_f64_lossy().unwrap();
         assert!((value - 1.0_f64.tanh()).abs() < 1e-14);
 
-        let value: f64 = Real::from(2_i32).tanh().unwrap().into();
+        let value = Real::from(2_i32).tanh().unwrap().to_f64_lossy().unwrap();
         assert!((value - 2.0_f64.tanh()).abs() < 1e-13);
     }
 
@@ -2992,13 +2996,13 @@ mod tests {
             Rational::new(-20),
         ] {
             let input = Real::new(value);
-            let primitive = f64::from(input.clone());
+            let primitive = input.to_f64_rounded(0).unwrap();
             for (actual, expected) in [
                 (input.clone().sinh().unwrap(), primitive.sinh()),
                 (input.clone().cosh().unwrap(), primitive.cosh()),
                 (input.clone().tanh().unwrap(), primitive.tanh()),
             ] {
-                let actual: f64 = actual.into();
+                let actual = actual.to_f64_lossy().unwrap();
                 let scale = expected.abs().max(1.0);
                 assert!((actual - expected).abs() <= 1e-14 * scale);
             }
@@ -3009,8 +3013,8 @@ mod tests {
     #[test]
     fn tanh_is_odd_symmetry() {
         let x = Real::new(Rational::fraction(3, 4).unwrap());
-        let lhs: f64 = x.clone().tanh().unwrap().into();
-        let rhs: f64 = (-x).tanh().unwrap().into();
+        let lhs = x.clone().tanh().unwrap().to_f64_lossy().unwrap();
+        let rhs = (-x).tanh().unwrap().to_f64_lossy().unwrap();
         assert!((lhs + rhs).abs() < 1e-14);
     }
 
@@ -3032,10 +3036,11 @@ mod tests {
     #[test]
     fn tanh_matches_sinh_over_cosh() {
         let x = Real::new(Rational::fraction(7, 5).unwrap());
-        let direct: f64 = x.clone().tanh().unwrap().into();
+        let direct = x.clone().tanh().unwrap().to_f64_lossy().unwrap();
         let via_identity: f64 = (x.clone().sinh().unwrap() / x.cosh().unwrap())
             .unwrap()
-            .into();
+            .to_f64_lossy()
+            .unwrap();
         assert!((direct - via_identity).abs() < 1e-13);
     }
 
@@ -3043,7 +3048,7 @@ mod tests {
     #[test]
     fn tanh_of_irrational_argument_matches_f64() {
         let sqrt_two = Real::from(2_i32).sqrt().unwrap();
-        let value: f64 = sqrt_two.tanh().unwrap().into();
+        let value = sqrt_two.tanh().unwrap().to_f64_lossy().unwrap();
         let expected = 2.0_f64.sqrt().tanh();
         assert!((value - expected).abs() < 1e-12);
     }
@@ -3085,7 +3090,11 @@ mod tests {
     #[test]
     fn log2_of_rational_matches_f64() {
         for &n in &[3_i64, 5, 7, 9, 11, 13, 17] {
-            let value: f64 = Real::new(Rational::new(n)).log2().unwrap().into();
+            let value = Real::new(Rational::new(n))
+                .log2()
+                .unwrap()
+                .to_f64_lossy()
+                .unwrap();
             let expected = (n as f64).log2();
             assert!(
                 (value - expected).abs() < 1e-12,
@@ -3130,7 +3139,7 @@ mod tests {
         let x = Real::new(Rational::new(7));
         let direct = x.clone().log2().unwrap();
         let via_quotient = (x.ln().unwrap() / Real::new(Rational::new(2)).ln().unwrap()).unwrap();
-        let difference: f64 = (direct - via_quotient).into();
+        let difference = (direct - via_quotient).to_f64_lossy().unwrap();
         assert!(difference.abs() < 1e-14);
     }
 
@@ -3138,7 +3147,7 @@ mod tests {
     #[test]
     fn log2_of_sqrt_two_is_half() {
         let sqrt_two = Real::from(2_i32).sqrt().unwrap();
-        let value: f64 = sqrt_two.log2().unwrap().into();
+        let value = sqrt_two.log2().unwrap().to_f64_lossy().unwrap();
         assert!((value - 0.5).abs() < 1e-12);
     }
 
@@ -3146,7 +3155,7 @@ mod tests {
     #[test]
     fn log2_of_irrational_argument_matches_f64() {
         let value = Real::from(2_i32) + Real::from(3_i32).sqrt().unwrap();
-        let actual: f64 = value.log2().unwrap().into();
+        let actual = value.log2().unwrap().to_f64_lossy().unwrap();
         let expected = (2.0_f64 + 3.0_f64.sqrt()).log2();
         assert!((actual - expected).abs() < 1e-12);
     }
@@ -3264,7 +3273,7 @@ mod tests {
     /// Convert the result to binary64 and require that absolute error is at most the
     /// tolerance times the larger of one and the reference magnitude.
     fn assert_close(value: Real, expected: f64, tolerance: f64) {
-        let actual: f64 = value.into();
+        let actual = value.to_f64_lossy().unwrap();
         let scale = expected.abs().max(1.0);
         assert!(
             (actual - expected).abs() <= tolerance * scale,
@@ -3852,6 +3861,28 @@ mod tests {
         }
     }
 
+    /// A cached symbolic seed must not bypass a stop. Retrying the same
+    /// probability recovers the quantile. A probability outside binary64
+    /// range still fails the mathematical domain check first.
+    #[test]
+    fn normal_quantile_seed_observes_stops_and_domain() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        let flag = Arc::new(AtomicBool::new(false));
+        let mut p = (Real::pi() / Real::from(4)).unwrap();
+        p.abort(flag.clone());
+        assert!(p.to_f64_lossy().unwrap() > 0.5);
+        flag.store(true, Ordering::Relaxed);
+        assert_eq!(p.clone().qnorm().unwrap_err(), Problem::Cancelled);
+        flag.store(false, Ordering::Relaxed);
+        let value = p.clone().qnorm().unwrap().pnorm().unwrap();
+        assert_close(value, p.to_f64_rounded(-128).unwrap(), 1e-12);
+        let huge = Real::from(2).powi_i64(1024).unwrap() * Real::pi();
+        assert_eq!(huge.qnorm().unwrap_err(), Problem::NotANumber);
+    }
+
     /// Check normal quantile round trips, reflection symmetry and complementary tails
     /// numerically at three signed inputs.
     #[test]
@@ -3863,7 +3894,7 @@ mod tests {
         ] {
             let p = x.clone().pnorm().unwrap();
             let round_trip = p.qnorm().unwrap();
-            assert_close(round_trip, x.clone().into(), 1e-12);
+            assert_close(round_trip, x.to_f64_rounded(0).unwrap(), 1e-12);
 
             let symmetry = x.clone().pnorm().unwrap() + (-x.clone()).pnorm().unwrap();
             assert_close(symmetry, 1.0, 1e-12);
@@ -6140,7 +6171,7 @@ mod tests {
         for (y, x) in cases {
             let y_real = Real::from(y);
             let x_real = Real::from(x);
-            let got: f64 = y_real.atan2(x_real).into();
+            let got = y_real.atan2(x_real).to_f64_lossy().unwrap();
             let want = (y as f64).atan2(x as f64);
             assert!(
                 (got - want).abs() < 1e-12,
@@ -6176,8 +6207,8 @@ mod tests {
         let y = Real::from(1_i32);
         let x = Real::from(-3_i32);
         let scale = Real::from(11_i32);
-        let unscaled: f64 = y.clone().atan2(x.clone()).into();
-        let scaled: f64 = (y * scale.clone()).atan2(x * scale).into();
+        let unscaled = y.clone().atan2(x.clone()).to_f64_lossy().unwrap();
+        let scaled = (y * scale.clone()).atan2(x * scale).to_f64_lossy().unwrap();
         assert!((unscaled - scaled).abs() < 1e-12);
     }
 
@@ -6335,7 +6366,7 @@ mod tests {
         );
 
         let value = Real::irrational_from_computable(opaque_positive);
-        assert_eq!(f64::from(value.clone()), 0.0);
+        assert_eq!(value.to_f64_lossy(), Some(0.0));
         assert_eq!(value.certified_sign_until(-2000).sign(), None);
         assert_eq!(
             value.certified_sign_until(-2000),

@@ -42,9 +42,23 @@ exact integers, fractions, and finite IEEE-754 values
              decision or explicit uncertainty
 ```
 
-Primitive-float export is a named, lossy boundary. It is suitable for display,
-I/O, and third-party interoperability, not for equality, ordering, predicates,
-or topology.
+Choose a float projection explicitly. Use checked rounding for a specific
+binary format or request a lossy display approximation. Keep the original
+scalar for equality, ordering, predicates and topology. Both projections
+borrow the source, so a failed attempt can be retried.
+
+```rust
+use hyperreal::{Problem, Real};
+
+let x: Real = "1.00000005960464477539062500001".parse()?;
+assert_eq!(x.to_f32_rounded(0)?, 1.0_f32.next_up());
+assert_eq!(x.to_f64_rounded(0)? as f32, 1.0_f32);
+# Ok::<(), Problem>(())
+```
+
+Here the input is just above a binary32 midpoint. The binary64 projection
+rounds to the midpoint itself. Narrowing that intermediate value therefore
+selects the other neighbor.
 
 ## Primary types
 
@@ -286,7 +300,7 @@ assert_eq!(
 
 An enclosure search that cannot separate zero returns `Problem::UnknownZero`.
 Unresolved rounding and resource limits return `Problem::Exhausted`.
-For checked scientific, adaptive, fixed and binary64 rounding, an observed
+For checked scientific, adaptive, fixed and binary rounding, an observed
 stop returns `Problem::Cancelled` after request validation. Stored
 rationals use direct rounding even with the flag set. Keep a stop
 asserted until return and clear it before retry.
@@ -387,8 +401,9 @@ obligations](verification/README.md).
 - Scientific notation is parsed directly rather than through floating point.
   `Rational` returns `Problem::Exhausted` before a short exponent-only input can
   force excessive eager storage; `Real` retains such extreme powers lazily.
-- Use `Real::to_f64_rounded(min_precision)` for a checked binary64
-  projection. It rounds to nearest with ties to even and can return signed
+- Use `Real::to_f32_rounded(min_precision)` or `Real::to_f64_rounded(min_precision)`
+  for checked rounding directly to the target width. Both round to nearest
+  with ties to even and can return signed
   zero for nonzero inputs. Overflow, inconclusive refinement and cancellation
   return errors. The precision floor limits requests, leaving total work
   and storage uncapped. Use `to_f64_exact_dyadic` when a lossless view is

@@ -1859,7 +1859,10 @@ fn bench_real_linear_algebra_api(c: &mut Criterion) {
 /// Rows include constants, sums/means/sample deviation, affine/interpolated points,
 /// line intersections and conversions of 3/4. The rounded binary64 row
 /// constructs the midpoint above one exactly in both backends before
-/// timing the nearest-even conversion. The non-dyadic line-intersection
+/// timing the nearest-even conversion. The binary32 input sits 2⁻⁹⁰ above
+/// its midpoint. Both backends retain this displacement exactly. A binary64
+/// intermediate would discard it and select the lower neighbor.
+/// The non-dyadic line-intersection
 /// partner rounds its rational coordinates to MPFR before arithmetic, changing
 /// input fidelity. Even dyadic-input quotients/intersections need not have dyadic
 /// outputs; an exact rational result and a rounded point have different contracts.
@@ -2170,6 +2173,18 @@ fn bench_real_collection_and_conversion_api(c: &mut Criterion) {
 
     let value = real(0.75);
     let g_value = gmp(0.75);
+    let half_ulp32 = 2_f64.powi(-24);
+    let step = 2_f64.powi(-90);
+    let above = Real::one() + real(half_ulp32) + real(step);
+    let g_above = gmp(1.0) + gmp(half_ulp32) + gmp(step);
+    assert_eq!(above.to_f32_rounded(-128).unwrap(), 1_f32.next_up());
+    assert_eq!(g_above.to_f32(), 1_f32.next_up());
+    assert_eq!(g_above.to_f64() as f32, 1.0);
+    pair!(
+        "to_f32_rounded",
+        above.to_f32_rounded(-128).unwrap(),
+        g_above.to_f32()
+    );
     let half_ulp = f64::EPSILON / 2.0;
     let midpoint = Real::one() + real(half_ulp);
     let g_midpoint = gmp(1.0) + gmp(half_ulp);

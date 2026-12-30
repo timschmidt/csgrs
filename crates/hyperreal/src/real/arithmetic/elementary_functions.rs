@@ -63,11 +63,13 @@ impl Real {
     /// cap probes. Other inputs must separate below one and strictly between the
     /// CDF caps at ±10. A proved value above one returns NotANumber. A comparison
     /// overlapping one or failing to separate inside the caps returns Exhausted.
-    /// An interrupted numerical cap probe returns Cancelled. The seed is clamped
+    /// An interrupted numerical cap probe returns Cancelled. Check the domain
+    /// before reporting an unavailable finite seed as OutOfRange. A probability
+    /// outside the domain can itself overflow binary64. The seed is clamped
     /// to ±10 and rounded in units of 2⁻²⁴ for the native quantile recipe.
     fn normal_quantile_from_seeded_cdf(
         cdf: Self,
-        seed: f64,
+        seed: Option<f64>,
         trace_name: &'static str,
     ) -> Result<Self, Problem> {
         let _ = trace_name;
@@ -102,7 +104,7 @@ impl Real {
         }
 
         let limit = f64::from(Self::NORMAL_MAX_ABS);
-        let seed = seed.clamp(-limit, limit);
+        let seed = seed.ok_or(Problem::OutOfRange)?.clamp(-limit, limit);
         let seed_scale = 2_f64.powi(-Self::NORMAL_QUANTILE_SEED_PRECISION);
         let seed_int = BigInt::from((seed * seed_scale).round() as i64);
 
@@ -2520,7 +2522,10 @@ impl Real {
     /// One half gives exact zero. A binary64 estimate seeds the solver, while
     /// the retained CDF operand defines the result. An inconclusive initial sign
     /// or tail admission can return [`Problem::Exhausted`]. An interrupted
-    /// numerical domain comparison returns [`Problem::Cancelled`].
+    /// numerical domain comparison or symbolic seed projection returns
+    /// [`Problem::Cancelled`]. A missing finite seed after domain admission
+    /// gives [`Problem::OutOfRange`]. Above one half the seed uses the
+    /// separately projected complement to retain small upper tails.
     pub fn qnorm(self) -> Result<Real, Problem> {
         if self.operation_sign()? != Sign::Plus {
             crate::trace_dispatch!("real", "qnorm", "domain-not-positive");
@@ -2535,14 +2540,19 @@ impl Real {
             return Err(Problem::NotANumber);
         }
 
-        let p_f64: f64 = self.clone().into();
-        let seed = if p_f64 > 0.5 {
-            let upper_tail = Self::one() - self.clone();
-            let tail_f64: f64 = upper_tail.into();
-            -Self::qnorm_seed_approx(tail_f64.max(1e-300))
-        } else {
-            Self::qnorm_seed_approx(p_f64.max(1e-300))
-        };
+        // The seed affects convergence only. For the upper half, project
+        // the exact complement to retain a tail smaller than one binary64 ulp.
+        let seed = self.with_rounding_signal(|| {
+            Ok(self.to_f64_lossy().and_then(|p| {
+                if p > 0.5 {
+                    (Self::one() - self.clone())
+                        .to_f64_lossy()
+                        .map(|tail| -Self::qnorm_seed_approx(tail.max(1e-300)))
+                } else {
+                    Some(Self::qnorm_seed_approx(p.max(1e-300)))
+                }
+            }))
+        })?;
         Self::normal_quantile_from_seeded_cdf(self, seed, "qnorm")
     }
 

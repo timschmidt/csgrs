@@ -41,8 +41,8 @@ fn strict(
     }
 }
 
-/// Converts each exact triangle triple product to binary64, divides by six and sums signed volumes.
-/// Assumes valid indices; no closure validation, certified rounding bound or exact-volume claim is made.
+/// Rounds each exact triangle triple product to nearest binary64, divides by six and sums signed volumes.
+/// Requires valid indices and a certified finite result by precision −256. Sums can still round.
 fn signed_volume(mesh: &TriangleMesh) -> f64 {
     mesh.triangles
         .iter()
@@ -50,7 +50,7 @@ fn signed_volume(mesh: &TriangleMesh) -> f64 {
             let [a, b, c] = triangle
                 .indices()
                 .map(|index| mesh.positions[index].clone().to_vector());
-            f64::from(a.dot(&b.cross(&c))) / 6.0
+            a.dot(&b.cross(&c)).to_f64_rounded(-256).unwrap() / 6.0
         })
         .sum()
 }

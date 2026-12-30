@@ -2,19 +2,17 @@
 //!
 //! Integer and finite IEEE inputs keep their exact values; decimal-looking float
 //! literals retain their binary fractions, so 0.1_f64 is not the rational 1/10.
-//! Owned and borrowed generic float exports share guarded significand
-//! rounding. Owned conversions can return infinities. Borrowed lossy methods
-//! return finite views or None and can return zero for unresolved signs.
-//! [`Real::to_f64_rounded`] checks nearest-even rounding independently of
-//! those approximate views. No rounded result establishes an exact predicate.
+//! Lossy views use guarded rounding for generic expressions. An unresolved
+//! sign can yield zero. [Checked binary32](Real::to_f32_rounded) and
+//! [binary64](Real::to_f64_rounded) require certified nearest-even rounding.
+//! No rounded result establishes an exact predicate.
 //!
 //! Primitive caches are views of the retained Real, not replacements for it.
 //! Lossy binary64 caching is unconditional; feature gates primarily affect binary32
 //! caching/reuse here. Precision floors and guard-bit schedules do not bound
 //! total evaluation work or memory. Borrowed rational projections round
 //! directly even with an asserted stop flag. Borrowed symbolic views
-//! return None on an observed stop, including before cache reuse. Owned
-//! float conversions cannot report interruption. Checked rounding can
+//! return None on an observed stop, including before cache reuse. Checked rounding can
 //! distinguish cancellation from an exhausted refinement schedule.
 
 use crate::RealSign;
@@ -249,54 +247,41 @@ fn sig_exp_32_stable(c: &Computable, mut msd: Precision) -> (u32, u32) {
     }
 }
 
-/// Consume Real into a lossy binary32 value, including signed zero or infinity.
-/// Guarded rounding has an even fallback at an unresolved final transition.
-impl From<Real> for f32 {
-    /// Fold the exact expression, search magnitude down to -150, then determine
-    /// sign down to -2000. A missing magnitude gives signed zero when negativity
-    /// is established; unresolved sign elsewhere gives positive zero. Oversize
-    /// values saturate to signed infinity when sign is known. No failure/certainty
-    /// object accompanies the bits, and cancellation can invalidate the approximation.
-    fn from(r: Real) -> f32 {
-        /// Primitive IEEE sign-bit mask, separate from exponent and fraction fields.
-        const NEG_BITS: u32 = 0x8000_0000;
-        /// Primitive IEEE exponent-field mask; trailing zeros locate its packing shift.
-        const EXP_BITS: u32 = 0x7f80_0000;
-        /// Mask of stored fraction bits; the implicit normal leading bit is excluded.
-        const SIG_BITS: u32 = 0x007f_ffff;
-        debug_assert_eq!(NEG_BITS + EXP_BITS + SIG_BITS, u32::MAX);
-
-        let c = r.fold();
-        let Some(msd) = c.iter_msd_stop(-150) else {
-            // Below the f32 subnormal floor, round to signed zero.
-            return if matches!(c.sign_until(-2000), Some(RealSign::Negative)) {
-                -0.0
-            } else {
-                0.0
-            };
-        };
-        if msd > 127 {
-            // Above the finite f32 range, saturate to signed infinity.
-            return match c.sign_until(-2000) {
-                Some(RealSign::Negative) => f32::NEG_INFINITY,
-                Some(RealSign::Positive) => f32::INFINITY,
-                Some(RealSign::Zero) | None => 0.0,
-            };
-        }
-        let (sig_bits, exp) = sig_exp_32_stable(&c, msd);
-        let neg_bits = match c.sign_until(-2000) {
-            Some(RealSign::Negative) => NEG_BITS,
-            Some(RealSign::Positive) => 0,
-            Some(RealSign::Zero) | None => return 0.0,
-        };
-        let exp_bits: u32 = exp << EXP_BITS.trailing_zeros();
-        let bits = neg_bits | exp_bits | sig_bits;
-        f32::from_bits(bits)
-    }
-}
-
-/// Borrowed finite binary32 projections with optional primitive-view caching.
+/// Checked binary32 rounding and optionally cached display approximations.
 impl Real {
+    /// Round to finite binary32, nearest with ties to even, without
+    /// first rounding to binary64. A negative nonzero value can round to
+    /// negative zero. Stored ratios round directly even during a stop.
+    /// Otherwise require structural zero or agreement of both endpoints
+    /// of an enclosure excluding zero. Lossy cache entries supply no proof.
+    ///
+    /// The precision floor, stop polling and errors follow
+    /// [`Self::to_f64_rounded`]. Overflow begins at the midpoint above
+    /// `f32::MAX` in magnitude and gives [`Problem::OutOfRange`]. Failure
+    /// to exclude zero gives [`Problem::UnknownZero`]. Ambiguous nonzero
+    /// rounding at the floor gives [`Problem::Exhausted`]. A valid floor
+    /// from 0 through −1,000,000 bounds requests, leaving total evaluation
+    /// work and integer allocation uncapped.
+    ///
+    /// ```
+    /// use hyperreal::{Problem, Real};
+    /// assert_eq!(Real::pi().to_f32_rounded(-64)?, std::f32::consts::PI);
+    /// # Ok::<(), Problem>(())
+    /// ```
+    ///
+    /// An implicit conversion cannot report a failed projection.
+    ///
+    /// ```compile_fail,E0277
+    /// let _: f32 = hyperreal::Real::pi().into();
+    /// ```
+    pub fn to_f32_rounded(&self, min_precision: i32) -> Result<f32, Problem> {
+        self.certify_rounding(0, min_precision, |value| {
+            Ok(value.to_f32_correctly_rounded().map(f32::to_bits))
+        })?
+        .map(f32::from_bits)
+        .ok_or(Problem::OutOfRange)
+    }
+
     /// A stop blocks reuse and new work except for stored rationals,
     /// which round without consulting an interruptible approximation.
     #[inline]
@@ -484,51 +469,6 @@ fn sig_exp_64_stable(c: &Computable, mut msd: Precision) -> (u64, u64) {
     }
 }
 
-/// Consume Real into a lossy binary64 value through guarded computable rounding.
-impl From<Real> for f64 {
-    /// Search magnitude down to -1075 and sign down to -2000. Below the magnitude
-    /// floor, retain negative zero only with known negative sign; above range,
-    /// return signed infinity only with known sign. An unresolved sign maps to +0.
-    /// This bypasses borrowed symbolic shortcuts and primitive-view caches and
-    /// returns no typed cancellation, overflow or rounding-certainty information.
-    fn from(r: Real) -> f64 {
-        /// Primitive IEEE sign-bit mask, separate from exponent and fraction fields.
-        const NEG_BITS: u64 = 0x8000_0000_0000_0000;
-        /// Primitive IEEE exponent-field mask; trailing zeros locate its packing shift.
-        const EXP_BITS: u64 = 0x7ff0_0000_0000_0000;
-        /// Mask of stored fraction bits; the implicit normal leading bit is excluded.
-        const SIG_BITS: u64 = 0x000f_ffff_ffff_ffff;
-        debug_assert_eq!(NEG_BITS + EXP_BITS + SIG_BITS, u64::MAX);
-
-        let c = r.fold();
-        let Some(msd) = c.iter_msd_stop(-1075) else {
-            // Too small for f64, including subnormal precision.
-            return if matches!(c.sign_until(-2000), Some(RealSign::Negative)) {
-                -0.0
-            } else {
-                0.0
-            };
-        };
-        if msd > 1023 {
-            // Too large for finite f64.
-            return match c.sign_until(-2000) {
-                Some(RealSign::Negative) => f64::NEG_INFINITY,
-                Some(RealSign::Positive) => f64::INFINITY,
-                Some(RealSign::Zero) | None => 0.0,
-            };
-        }
-        let (sig_bits, exp) = sig_exp_64_stable(&c, msd);
-        let neg_bits = match c.sign_until(-2000) {
-            Some(RealSign::Negative) => NEG_BITS,
-            Some(RealSign::Positive) => 0,
-            Some(RealSign::Zero) | None => return 0.0,
-        };
-        let exp_bits: u64 = exp << EXP_BITS.trailing_zeros();
-        let bits = neg_bits | exp_bits | sig_bits;
-        f64::from_bits(bits)
-    }
-}
-
 /// Exact dyadic views, certified rounding and lossy binary64 projections.
 impl Real {
     /// Return an `f64` only when this value is an exact dyadic rational whose
@@ -566,6 +506,12 @@ impl Real {
     /// use hyperreal::{Problem, Real};
     /// assert_eq!(Real::pi().to_f64_rounded(-128)?, std::f64::consts::PI);
     /// # Ok::<(), Problem>(())
+    /// ```
+    ///
+    /// An implicit conversion cannot report a failed projection.
+    ///
+    /// ```compile_fail,E0277
+    /// let _: f64 = hyperreal::Real::pi().into();
     /// ```
     pub fn to_f64_rounded(&self, min_precision: i32) -> Result<f64, Problem> {
         // One endpoint can overflow while the value still rounds to MAX.
@@ -757,8 +703,6 @@ impl Real {
             return Some(0.0);
         };
         if msd > 1023 {
-            // Unlike `From<Real> for f64`, borrowed approximate conversion
-            // reports overflow as None so callers can distinguish saturation.
             return None;
         }
         let (sig_bits, exp) = sig_exp_64_stable(&c, msd);
@@ -831,11 +775,11 @@ mod tests {
     }
 
     #[test]
-    /// Require both owned exports to preserve exactly representable positive one-half.
+    /// Require both checked exports to preserve exactly representable positive one-half.
     fn half_to_float() {
         let half = Real::new(Rational::fraction(1, 2).unwrap());
-        let f: f32 = half.clone().into();
-        let d: f64 = half.into();
+        let f = half.to_f32_rounded(-128).unwrap();
+        let d = half.to_f64_rounded(-128).unwrap();
         assert_eq!(f, 0.5);
         assert_eq!(d, 0.5);
     }
@@ -854,11 +798,11 @@ mod tests {
     }
 
     #[test]
-    /// Require both owned exports to preserve the sign and value of negative one-half.
+    /// Require both checked exports to preserve the sign and value of negative one-half.
     fn negative_half() {
         let half = Real::new(Rational::fraction(-1, 2).unwrap());
-        let f: f32 = half.clone().into();
-        let d: f64 = half.into();
+        let f = half.to_f32_rounded(-128).unwrap();
+        let d = half.to_f64_rounded(-128).unwrap();
         assert_eq!(f, -0.5);
         assert_eq!(d, -0.5);
     }
@@ -876,15 +820,15 @@ mod tests {
     }
 
     #[test]
-    /// Divide each least-positive subnormal by three and require owned export to underflow to zero.
+    /// Divide each least-positive subnormal by three and require checked export to underflow to zero.
     fn too_small() {
         let r: Real = f32::from_bits(1).try_into().unwrap();
         let s = r * Real::new(Rational::fraction(1, 3).unwrap());
-        let f: f32 = s.into();
+        let f = s.to_f32_rounded(-128).unwrap();
         assert_eq!(f, 0.0_f32);
         let r: Real = f64::from_bits(1).try_into().unwrap();
         let s = r * Real::new(Rational::fraction(1, 3).unwrap());
-        let f: f64 = s.into();
+        let f = s.to_f64_rounded(-128).unwrap();
         assert_eq!(f, 0.0_f64);
     }
 
@@ -922,50 +866,74 @@ mod tests {
         let zero = 0.0_f32;
         let zero: Real = zero.try_into().unwrap();
         assert_eq!(zero, Real::zero());
-        let zero: f32 = zero.into();
+        let zero = zero.to_f32_rounded(-128).unwrap();
         assert_eq!(zero, 0.0);
         let zero = 0.0_f64;
         let zero: Real = zero.try_into().unwrap();
         assert_eq!(zero, Real::zero());
-        let zero: f64 = zero.into();
+        let zero = zero.to_f64_rounded(-128).unwrap();
         assert_eq!(zero, 0.0);
     }
 
-    /// Import through TryInto and export through owned From; panic if the selected input fails import.
-    fn roundtrip<T>(f: T) -> T
+    /// Import each finite float exactly and require direct checked
+    /// rounding back to its original width without any refinement.
+    fn roundtrip<T>(f: T, round: fn(&Real, i32) -> Result<T, Problem>) -> T
     where
-        T: TryInto<Real> + From<Real>,
+        T: TryInto<Real>,
         <T as TryInto<Real>>::Error: std::fmt::Debug,
     {
-        let mid: Real = f.try_into().unwrap();
-        mid.into()
+        round(&f.try_into().unwrap(), 0).unwrap()
     }
 
     #[test]
-    /// Require the largest positive and negative finite values of both widths to survive owned round trips.
+    /// Require the largest positive and negative finite values of both widths to survive checked round trips.
     fn big_roundtrip() {
-        assert_eq!(f32::MAX, roundtrip(f32::MAX));
-        assert_eq!(f64::MAX, roundtrip(f64::MAX));
-        assert_eq!(f32::MIN, roundtrip(f32::MIN));
-        assert_eq!(f64::MIN, roundtrip(f64::MIN));
+        assert_eq!(f32::MAX, roundtrip(f32::MAX, Real::to_f32_rounded));
+        assert_eq!(f64::MAX, roundtrip(f64::MAX, Real::to_f64_rounded));
+        assert_eq!(f32::MIN, roundtrip(f32::MIN, Real::to_f32_rounded));
+        assert_eq!(f64::MIN, roundtrip(f64::MIN, Real::to_f64_rounded));
     }
 
     #[test]
-    /// Require each minimum positive normal and its triple to survive owned round trips.
+    /// Require each minimum positive normal and its triple to survive checked round trips.
     fn small_roundtrip() {
-        assert_eq!(f32::MIN_POSITIVE * 3.0, roundtrip(f32::MIN_POSITIVE * 3.0));
-        assert_eq!(f64::MIN_POSITIVE * 3.0, roundtrip(f64::MIN_POSITIVE * 3.0));
-        assert_eq!(f32::MIN_POSITIVE, roundtrip(f32::MIN_POSITIVE));
-        assert_eq!(f64::MIN_POSITIVE, roundtrip(f64::MIN_POSITIVE));
+        assert_eq!(
+            f32::MIN_POSITIVE * 3.0,
+            roundtrip(f32::MIN_POSITIVE * 3.0, Real::to_f32_rounded)
+        );
+        assert_eq!(
+            f64::MIN_POSITIVE * 3.0,
+            roundtrip(f64::MIN_POSITIVE * 3.0, Real::to_f64_rounded)
+        );
+        assert_eq!(
+            f32::MIN_POSITIVE,
+            roundtrip(f32::MIN_POSITIVE, Real::to_f32_rounded)
+        );
+        assert_eq!(
+            f64::MIN_POSITIVE,
+            roundtrip(f64::MIN_POSITIVE, Real::to_f64_rounded)
+        );
     }
 
     #[test]
-    /// Check four selected decimal-looking/large finite literals through exact ingress and owned export.
+    /// Check four selected decimal-looking/large finite literals through exact ingress and checked export.
     fn arbitrary_roundtrip() {
-        assert_eq!(0.123_456_79_f32, roundtrip(0.123_456_79_f32));
-        assert_eq!(987654321_f32, roundtrip(987654321_f32));
-        assert_eq!(0.123456789_f64, roundtrip(0.123456789_f64));
-        assert_eq!(987654321_f64, roundtrip(987654321_f64));
+        assert_eq!(
+            0.123_456_79_f32,
+            roundtrip(0.123_456_79_f32, Real::to_f32_rounded)
+        );
+        assert_eq!(
+            987654321_f32,
+            roundtrip(987654321_f32, Real::to_f32_rounded)
+        );
+        assert_eq!(
+            0.123456789_f64,
+            roundtrip(0.123456789_f64, Real::to_f64_rounded)
+        );
+        assert_eq!(
+            987654321_f64,
+            roundtrip(987654321_f64, Real::to_f64_rounded)
+        );
     }
 
     #[test]
@@ -1037,38 +1005,38 @@ mod tests {
     }
 
     #[test]
-    /// Check formatting and owned round-trip equality for each greatest primitive value below two.
+    /// Check formatting and checked round-trip equality for each greatest primitive value below two.
     fn almost_two() {
         // Largest f32 which is smaller than two
         let h = f32::from_bits(0x3fff_ffff);
         assert_eq!(format!("{h:#.7}"), "1.9999999");
         let r: Real = h.try_into().unwrap();
         assert_eq!(format!("{r:#.7}"), "1.9999999");
-        let j: f32 = r.into();
+        let j = r.to_f32_rounded(-128).unwrap();
         assert_eq!(h, j);
         // Largest f64 which is smaller than two
         let h = f64::from_bits(0x3fff_ffff_ffff_ffff);
         assert_eq!(format!("{h:#.16}"), "1.9999999999999998");
         let r: Real = h.try_into().unwrap();
         assert_eq!(format!("{r:#.16}"), "1.9999999999999998");
-        let j: f64 = r.into();
+        let j = r.to_f64_rounded(-128).unwrap();
         assert_eq!(h, j);
     }
 
     #[test]
-    /// Require selected small and near-normal subnormals to retain all bits through owned conversion.
+    /// Require selected small and near-normal subnormals to retain all bits through checked conversion.
     fn subnormal_roundtrip() {
         let before = 1.234e-310_f64;
         assert_ne!(before, 0.0);
-        assert_eq!(before, roundtrip(before));
+        assert_eq!(before, roundtrip(before, Real::to_f64_rounded));
         let before = 1.234e-41_f32;
         assert_ne!(before, 0.0);
-        assert_eq!(before, roundtrip(before));
+        assert_eq!(before, roundtrip(before, Real::to_f32_rounded));
         // Large but still subnormal
         let sub = f32::from_bits(0x7c0000);
-        assert_eq!(sub, roundtrip(sub));
+        assert_eq!(sub, roundtrip(sub, Real::to_f32_rounded));
         let sub = f64::from_bits(0x000f_ffff_0000_0000);
-        assert_eq!(sub, roundtrip(sub));
+        assert_eq!(sub, roundtrip(sub, Real::to_f64_rounded));
     }
 
     /// The scale alone rounds to zero. Measured in units of 2^-1074,
@@ -1164,59 +1132,59 @@ mod tests {
     // Sometimes during conversion the approximation fits without shifting, that's fine
     // but none of our other tests for f32 catch that
     #[test]
-    /// Check a trigonometric binary32 result and warmed/cold owned bit agreement for it and negative atanh(1/2).
+    /// Check a trigonometric binary32 result and warmed/cold checked bit agreement for it and negative atanh(1/2).
     fn bit_conversion() {
         let value = || {
             let r = Real::new(Rational::fraction(2, 5).unwrap()) * Real::pi();
             r.sin()
         };
-        let f: f32 = value().into();
+        let f = value().to_f32_rounded(-128).unwrap();
         assert_eq!(f, 0.951_056_54);
 
         let warmed = value();
         let c = warmed.fold_ref();
         assert_eq!(c.sign_until(-2000), Some(RealSign::Positive));
-        assert_eq!(f32::from(warmed).to_bits(), f.to_bits());
+        assert_eq!(warmed.to_f32_rounded(-128).unwrap().to_bits(), f.to_bits());
 
         let negative_value = || {
             Real::new(Rational::fraction(-1, 2).unwrap())
                 .atanh()
                 .unwrap()
         };
-        let expected = f64::from(negative_value()).to_bits();
+        let expected = negative_value().to_f64_rounded(-128).unwrap().to_bits();
         let warmed = negative_value();
         assert_eq!(
             warmed.fold_ref().sign_until(-2000),
             Some(RealSign::Negative)
         );
-        assert_eq!(f64::from(warmed).to_bits(), expected);
+        assert_eq!(warmed.to_f64_rounded(-128).unwrap().to_bits(), expected);
     }
 
     // Our Pi isn't exactly equal to the IEEE approximations since it's more accurate
     #[test]
-    /// Require owned pi exports to lie within one ULP of the standard primitive constants; not exact equality.
+    /// Require checked pi exports to lie within one ULP of the standard primitive constants; not exact equality.
     fn pi() {
-        let f: f32 = Real::pi().into();
+        let f = Real::pi().to_f32_rounded(-128).unwrap();
         assert!(std::f32::consts::PI.to_bits().abs_diff(f.to_bits()) < 2);
-        let f: f64 = Real::pi().into();
+        let f = Real::pi().to_f64_rounded(-128).unwrap();
         assert!(std::f64::consts::PI.to_bits().abs_diff(f.to_bits()) < 2);
     }
 
     #[test]
-    /// Check owned binary32 export of exact u64::MAX against the primitive integer cast.
+    /// Check checked binary32 export of exact u64::MAX against the primitive integer cast.
     fn max_u64_f32() {
         let max_u64: Rational = u64::MAX.into();
         let r = Real::new(max_u64);
-        let f: f32 = r.into();
+        let f = r.to_f32_rounded(-128).unwrap();
         assert_eq!(f, u64::MAX as f32);
     }
 
     #[test]
-    /// Check owned binary64 export of exact u64::MAX against the primitive integer cast.
+    /// Check checked binary64 export of exact u64::MAX against the primitive integer cast.
     fn max_u64_f64() {
         let max_u64: Rational = u64::MAX.into();
         let r = Real::new(max_u64);
-        let d: f64 = r.into();
+        let d = r.to_f64_rounded(-128).unwrap();
         assert_eq!(d, u64::MAX as f64);
     }
 

@@ -2,7 +2,7 @@
 //!
 //! Fixed fixtures check values/structural facts and typed nonfinite failures;
 //! generated cases exercise finite IEEE bits and bounded numeric text. JSON and
-//! CBOR replay are separate checks from owned float export of the original Real.
+//! CBOR replay are separate checks from checked float export of the original Real.
 //! Signed-zero bit preservation, fresh-process replay, byte determinism and
 //! arbitrary symbolic certificate completeness are not established by this file.
 
@@ -170,7 +170,7 @@ proptest! {
 
     #[test]
     /// For generated finite binary32 values, require zero knowledge, rational storage and JSON/CBOR equality.
-    /// Owned export of the original Real must retain nonzero bits; zero is compared numerically, not by sign bits.
+    /// Checked export of the original Real must retain nonzero bits; zero is compared numerically, not by sign bits.
     fn finite_f32_values_roundtrip_through_exact_dyadic_real(bits in finite_f32_bits()) {
         let value = f32::from_bits(bits);
         let real = Real::try_from(value).unwrap();
@@ -180,7 +180,7 @@ proptest! {
         prop_assert_eq!(Real::from_json(&real.to_json()).unwrap(), real.clone());
         prop_assert_eq!(Real::from_bytes(&real.to_bytes()).unwrap(), real.clone());
 
-        let exported = f32::from(real.clone());
+        let exported = real.to_f32_rounded(0).unwrap();
         if value == 0.0 {
             prop_assert_eq!(exported, 0.0);
         } else {
@@ -200,7 +200,7 @@ proptest! {
         prop_assert_eq!(Real::from_json(&real.to_json()).unwrap(), real.clone());
         prop_assert_eq!(Real::from_bytes(&real.to_bytes()).unwrap(), real.clone());
 
-        let exported = f64::from(real.clone());
+        let exported = real.to_f64_rounded(0).unwrap();
         if value == 0.0 {
             prop_assert_eq!(exported, 0.0);
         } else {

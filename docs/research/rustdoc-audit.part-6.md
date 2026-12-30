@@ -7302,3 +7302,100 @@ finding or upstream rerun.
 Local evidence branch `rustdoc-checked-digits-20261230` at
 `9b195c4507e8f007e56f7d0d493c736bef6e2278` retains `docs/evidence/2026-12-30-checked-digits`
 (107 files, 511,397 bytes, digest `25950f85a54ccbad9f4ffc1c243eb887d1f9c3d96f8b149d399619035e651b2f`).
+
+## Explicit binary projections (30 December 2026)
+
+**Parent witnesses.** On `93b82e38f`, consuming a stopped `sin(9)`
+or `sin(-9)` with `From<Real>` returned zero at both widths.
+For each sign, binary32 conversion of the exact magnitude
+`1 + 2^-24 + 2^-220` returned the unit value. Binary64 did the
+same at `1 + 2^-53 + 2^-220`. Both are strictly above their
+respective midpoint. The guarded fallback selected the even
+neighbor after exhausting its guard bits. The editor retried
+declined projections through the consuming path, allowing zero
+or infinity to enter control data.
+
+**Scope.** Hyperreal owns rounding, signal checks and the normal
+quantile seed. Hypercurve owns projection errors and its editor
+owns displayed controls. Reviewed these changed files for P4–P6,
+P9–P10, P30 and P35–P36, including benchmark closures, the retained
+path consumer and the mesh volume oracle.
+
+- `crates/hypercurve/examples/hypercurve_ui/src/geometry.rs`
+- `crates/hypercurve/examples/hypercurve_ui/src/geometry/retained/tests.rs`
+- `crates/hypercurve/src/finite_projection.rs`
+- `crates/hypercurve/src/lib.rs`
+- `crates/hyperreal/benches/adversarial_library.rs`
+- `crates/hyperreal/benches/gmp_api.rs`
+- `crates/hyperreal/src/real/arithmetic/elementary_functions.rs`
+- `crates/hyperreal/src/real/arithmetic/scientific.rs`
+- `crates/hyperreal/src/real/convert.rs`
+- `crates/hyperreal/src/real/tests.rs`
+- `crates/hyperreal/src/simple.rs`
+- `crates/hyperreal/tests/checked_scientific.rs`
+- `crates/hyperreal/tests/numeric_roundtrip_formats.rs`
+- `crates/hyperreal/tests/numerical_cross_reference.rs`
+- `tests/mesh_boolean_context.rs`
+
+**Contract.** The [caller migration](../MIGRATIONS.md#choose-a-binary-projection-explicitly-2026-12-30)
+removes both implicit exports. Compile-fail examples guard their absence.
+Each checked method borrows the operand. Binary32 compares the bits
+from direct rational rounding on both sides of a certified enclosure.
+The quotient remainder decides ties on the target grid, including
+subnormals and the first overflowing midpoint. After zero exclusion,
+overflow on the same side is contiguous, so agreement on two overflow
+outcomes proves range failure. A single overflowing endpoint cannot.
+Checked projection retains signed underflow and reports uncertainty,
+exhaustion, cancellation and range failures. Precision floors bound
+requests only. Lossy display still permits unresolved signs to show zero.
+
+The quantile seed uses a finite lossy estimate and projects the exact
+complement for the upper half. Domain checks on the retained operand
+still decide admission. A stopped projection can no longer supply a
+numeric seed. Hypercurve distinguishes a stopped symbolic display
+from range failure. The editor propagates both through controls,
+weights, native segments and intersections. Three Bézier sampling
+paths share one parameter loop. The final sample can refuse the
+whole span, and a cleared flag permits retry. An estimated bulge
+from displayed angles still has finite-precision limitations.
+
+**Evidence.** Both displaced midpoints now select the farther neighbor
+for each sign. Stopped symbolic projections return cancellation or
+decline, even on warm inputs. Five quantile constructions retained
+their complete serialized graphs and eight quantile dispatch rows.
+The [release pairs](feature-tradeoffs.md#explicit-binary-projections-30-december-2026)
+record the stronger rounding contract and extra cost on symbolic inputs.
+The initial numeric API inventory refused an unbenchmarked binary32
+method. Adding paired Hyperreal and MPFR conversions 2⁻⁹⁰ above a
+binary32 midpoint restored coverage. Both widths passed their smoke
+checks. The adversarial collection ran with report writes disabled.
+
+Hyperreal passed 1,375 tests including four separately bounded cases,
+51 doctests and 140 cache repetitions. Hypercurve passed 33 finite
+projection tests and 22 doctests. All four mesh Boolean context
+tests passed. The editor passed all 89 original tests. After sharing
+the Bézier loop, 89 tests passed including the new late refusal.
+The earlier 512-case arc-only property was not repeated. Workspace
+all-feature all-target checking, scoped Clippy, native and wasm32 editor
+Clippy and both formatting checks passed. Cargo reported two existing
+unused documentation dependencies.
+
+Seven Hyperreal and two Hypercurve public/private pairs plus the private
+editor build yielded 15,315 pages with no local link errors.
+Repeated inventories checked 14,343 fields including development
+views and 9,678 derived methods. All 5,178 registrations in seven
+harnesses matched documented expansions. The source inventory resolved
+103,220 literal docs among 105,061 parsed declarations, 1,838 inner
+module docs and three README inclusions. All 1,284 block locals,
+115 integration digests and 14 interval inventory tests passed.
+The additional lexical candidate is the projection range test.
+
+The owner waived the full workflow matrix. These counts
+do not establish repository-wide semantic review. The
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches 40 archived failures and four controls. No new CORE
+finding or upstream rerun.
+
+Local evidence branch `rustdoc-binary-views-20261230` at
+`49d257b6bfd1939ff93e7458569147e166b1914a` retains `docs/evidence/2026-12-30-binary-views`
+(120 files, 486,666 bytes, digest `0deffec35c32fe4c4bf0910e971d82a32a6a9e69440b5d10c06477e83732b461`).

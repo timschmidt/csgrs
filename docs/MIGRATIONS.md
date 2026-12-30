@@ -5,6 +5,24 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Choose a binary projection explicitly (2026-12-30)
+
+Replace `f32::from(real)`, `f64::from(real)` and float-valued `real.into()`
+with one of the following borrowed calls. Remove clones made solely to
+export the number. Exact float ingress via `Real::try_from` is unchanged.
+
+| Need | Call | Failure handling |
+| --- | --- | --- |
+| Nearest binary32 or binary64, ties to even | `real.to_f32_rounded(floor)` or `real.to_f64_rounded(floor)` | Match `Problem`. A finer floor can resolve uncertainty. Clear an asserted stop before retrying. |
+| Finite display approximation | `real.to_f32_lossy()` or `real.to_f64_lossy()` | Handle `None` for overflow or interruption. An unresolved symbolic sign can display as zero. |
+| Curve editor control or sample | `hypercurve::finite_display_scalar(&real)` | Propagate the curve error. A stopped symbolic projection preserves the cancellation cause. |
+
+Round directly to the destination width. Narrowing an already rounded
+binary64 value can erase a displacement from a binary32 midpoint.
+The checked methods accept floors from 0 down to −1,000,000. Stored
+ratios need no refinement. Keep the source for exact decisions and
+never substitute zero or infinity for a failed export.
+
 ## Handle interrupted scalar rounding (2026-12-30)
 
 Match `Problem::Cancelled` when `Real::try_scientific`, `try_decimal`,

@@ -23,14 +23,16 @@ fn finite(value: &Real, context: &str) -> f64 {
         .unwrap_or_else(|| panic!("{context} must have a finite approximation"))
 }
 
-/// Check owned and borrowed binary64 exports against the reference within 2e−11 times max(1, |reference|).
+/// Check certified and lossy binary64 exports against the reference within 2e−11 times max(1, |reference|).
 fn assert_close(actual: Real, expected: f64, context: &str) {
     let borrowed = finite(&actual, context);
-    let owned: f64 = actual.into();
+    let rounded = actual
+        .to_f64_rounded(-256)
+        .unwrap_or_else(|error| panic!("{context}: {error:?}"));
     let tolerance = 2.0e-11 * expected.abs().max(1.0);
     assert!(
-        (owned - expected).abs() <= tolerance,
-        "{context} owned: actual={owned:.17e}, expected={expected:.17e}, tolerance={tolerance:.3e}"
+        (rounded - expected).abs() <= tolerance,
+        "{context} rounded: actual={rounded:.17e}, expected={expected:.17e}, tolerance={tolerance:.3e}"
     );
     assert!(
         (borrowed - expected).abs() <= tolerance,

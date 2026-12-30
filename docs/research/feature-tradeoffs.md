@@ -14,6 +14,26 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Explicit binary projections (30 December 2026)
+
+Keep [explicit float projection](rustdoc-audit.md#explicit-binary-projections-30-december-2026).
+In twelve alternating pairs of release probes the checked binary32
+conversion of `1/3` took a median 153 ns with no allocator calls. Cloning
+and consuming the value previously took 779 ns and two calls. For pi
+the checked binary32 call took 2.39 µs and six calls against 446 ns
+and none. Checked binary64 sine took 2.62 µs and twelve calls against
+310 ns and none. The new symbolic calls prove the rounding, a stronger
+requirement. Display callers can still use a warmed lossy binary64
+projection, which stayed allocation-free in all four samples.
+
+All five quantile constructions kept their serialized graphs and
+quantile dispatch rows. For `3/4`, median construction fell from
+3.76 to 1.29 µs and requested bytes from 488 to 200. For `pi/4`,
+median construction measured 19.65 and 18.57 µs with 40 and 38
+allocator calls. These measurements exclude evaluation of the resulting
+quantile. The development probe grew 16,144 bytes while the release
+rlib shrank 11,904 bytes. No shipped size comparison. Revisit the
+cost of enclosure agreement on repeated symbolic projections at phase close.
 ### Checked decimal storage (30 December 2026)
 
 Keep [checked digit storage](rustdoc-audit.md#checked-decimal-storage-30-december-2026).

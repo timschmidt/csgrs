@@ -15,7 +15,7 @@ use hypercurve::{
     ContourSplitMarkers, CubicBezier2, Curve2, CurveGeometry2, CurveIntersectionPairBlockerKind2,
     CurvePath2, CurvePreviewOptions, CurveRegion2, CurveRegionLoopRole, CurveString2, FillRule,
     LineSeg2, OffsetCap, OffsetCornerStyle2, Point2, QuadraticBezier2, RationalQuadraticBezier2,
-    Real, Segment2,
+    Real, Segment2, finite_display_scalar,
 };
 use i_overlay::core::{
     fill_rule::FillRule as GridFill,
@@ -283,7 +283,7 @@ impl CurvePrimitive {
                     point_from_vertex(control),
                     point_from_vertex(end),
                 );
-                for vertex in sample_quadratic_vertices(&curve, 18) {
+                for vertex in sample_bezier_vertices(18, |t| Ok(curve.point_at(t)))? {
                     push_sample_point(points, [vertex.x, vertex.y], tolerance)?;
                 }
             }
@@ -299,7 +299,7 @@ impl CurvePrimitive {
                     point_from_vertex(control2),
                     point_from_vertex(end),
                 );
-                for vertex in sample_cubic_vertices(&curve, 24) {
+                for vertex in sample_bezier_vertices(24, |t| Ok(curve.point_at(t)))? {
                     push_sample_point(points, [vertex.x, vertex.y], tolerance)?;
                 }
             }
@@ -323,7 +323,9 @@ impl CurvePrimitive {
                         "rational quadratic has no certified finite display bound on [0, 1]: {reason:?}"
                     ));
                 }
-                for vertex in sample_rational_quadratic_vertices(&curve, 24)? {
+                for vertex in sample_bezier_vertices(24, |t| {
+                    curve.point_at(t).map_err(|error| error.to_string())
+                })? {
                     push_sample_point(points, [vertex.x, vertex.y], tolerance)?;
                 }
             }
@@ -440,51 +442,64 @@ impl CurvePrimitive {
     /// Project authored controls or a proved native segment image for editing.
     /// The containing wire retains the source chart. A failed native-image proof
     /// keeps its typed diagnostic so the caller can distinguish resource refusal.
+    /// Display conversion errors identify the source family and retain the
+    /// interruption or range failure without retrying through another view.
     fn from_curve(curve: &Curve2) -> hypercurve::ExactCurveResult<Self> {
-        let line_controls = |line: &LineSeg2| Self::Line {
-            start: vertex_from_point(line.start().clone()),
-            end: vertex_from_point(line.end().clone()),
+        let invalid = |cause| hypercurve::ExactCurveError::Invalid {
+            operation: hypercurve::CurveOperation2::Evaluation,
+            family: Some(curve.family()),
+            cause,
         };
-        let arc_controls = |arc: &CircularArc2| Self::CircularArc {
-            start: vertex_from_point(arc.start().clone()),
-            end: vertex_from_point(arc.end().clone()),
-            bulge: bulge_for_arc(arc),
+        let vertex = |point: &Point2| vertex_from_point(point).map_err(invalid);
+        let line_controls = |line: &LineSeg2| {
+            Ok(Self::Line {
+                start: vertex(line.start())?,
+                end: vertex(line.end())?,
+            })
+        };
+        let arc_controls = |arc: &CircularArc2| {
+            Ok(Self::CircularArc {
+                start: vertex(arc.start())?,
+                end: vertex(arc.end())?,
+                bulge: bulge_for_arc(arc).map_err(invalid)?,
+            })
         };
         match curve.geometry() {
-            Some(CurveGeometry2::Line(line)) => Ok(line_controls(line)),
-            Some(CurveGeometry2::CircularArc(arc)) => Ok(arc_controls(arc)),
+            Some(CurveGeometry2::Line(line)) => line_controls(line),
+            Some(CurveGeometry2::CircularArc(arc)) => arc_controls(arc),
             Some(CurveGeometry2::QuadraticBezier(curve)) => {
                 let [start, control, end] = curve.control_points();
                 Ok(Self::QuadraticBezier {
-                    start: vertex_from_point(start.clone()),
-                    control: vertex_from_point(control.clone()),
-                    end: vertex_from_point(end.clone()),
+                    start: vertex(start)?,
+                    control: vertex(control)?,
+                    end: vertex(end)?,
                 })
             }
             Some(CurveGeometry2::CubicBezier(curve)) => {
                 let [start, control1, control2, end] = curve.control_points();
                 Ok(Self::CubicBezier {
-                    start: vertex_from_point(start.clone()),
-                    control1: vertex_from_point(control1.clone()),
-                    control2: vertex_from_point(control2.clone()),
-                    end: vertex_from_point(end.clone()),
+                    start: vertex(start)?,
+                    control1: vertex(control1)?,
+                    control2: vertex(control2)?,
+                    end: vertex(end)?,
                 })
             }
             Some(CurveGeometry2::RationalQuadraticBezier(curve)) => {
                 let [start, control, end] = curve.control_points();
                 Ok(Self::RationalQuadratic {
-                    start: vertex_from_point(start.clone()),
-                    control: vertex_from_point(control.clone()),
-                    end: vertex_from_point(end.clone()),
-                    start_weight: real_to_f64(curve.start_weight()),
-                    control_weight: real_to_f64(curve.control_weight()),
-                    end_weight: real_to_f64(curve.end_weight()),
+                    start: vertex(start)?,
+                    control: vertex(control)?,
+                    end: vertex(end)?,
+                    start_weight: finite_display_scalar(curve.start_weight()).map_err(invalid)?,
+                    control_weight: finite_display_scalar(curve.control_weight())
+                        .map_err(invalid)?,
+                    end_weight: finite_display_scalar(curve.end_weight()).map_err(invalid)?,
                 })
             }
-            _ => Ok(match curve.native_segment()?.segment() {
+            _ => match curve.native_segment()?.segment() {
                 Segment2::Line(line) => line_controls(line),
                 Segment2::Arc(arc) => arc_controls(arc),
-            }),
+            },
         }
     }
 }
@@ -950,15 +965,16 @@ impl Polyline {
 
     /// Projects native edges to editable bulge vertices and keeps their exact path
     /// for reuse. An empty or disconnected sequence fails path construction.
+    /// An unavailable coordinate or bulge aborts the whole display, including
+    /// a failed terminal vertex on an open path.
     pub fn from_segments(segments: &[HSegment], closed: bool) -> Result<Self, String> {
         let path = path_from_segments(segments)?;
         let mut vertices = Vec::new();
         for segment in segments {
-            vertices.push(vertex_for_segment_start(segment));
+            vertices.push(vertex_for_segment_start(segment).map_err(|error| error.to_string())?);
         }
         if !closed && let Some(last) = segments.last() {
-            let (x, y) = hpoint_xy(last.end());
-            vertices.push(Vertex::new(x, y, 0.0));
+            vertices.push(vertex_from_point(last.end()).map_err(|error| error.to_string())?);
         }
         let mut display = Self {
             curve_data: Vec::new(),
@@ -972,7 +988,9 @@ impl Polyline {
     }
 
     /// Project supported native controls and retain the original path for later operations.
-    /// The caller supplies the display closure flag.
+    /// The caller supplies the display closure flag. A failed image proof
+    /// or scalar projection returns the underlying error before binding
+    /// the path to any editable controls.
     pub fn from_curve_path(path: &CurvePath2, closed: bool) -> hypercurve::ExactCurveResult<Self> {
         let curve_data = path
             .curves()
@@ -1434,6 +1452,7 @@ pub fn contour_intersections(
 }
 
 /// Project point coordinates and retain exact overlap segments in scan order.
+/// Discard the entire overlay on an unresolved event or projection error.
 fn display_intersection_events(
     events: &ContourIntersectionSet,
 ) -> Result<(Vec<[f64; 2]>, Vec<Polyline>), String> {
@@ -1441,7 +1460,9 @@ fn display_intersection_events(
     let mut overlaps = Vec::new();
     for event in events.events() {
         match event {
-            ContourIntersection::Point(point) => points.push(hpoint_array(&point.point)),
+            ContourIntersection::Point(point) => {
+                points.push(hpoint_array(&point.point).map_err(|error| error.to_string())?)
+            }
             ContourIntersection::Overlap(overlap) => {
                 overlaps.push(Polyline::from_segments(
                     std::slice::from_ref(&overlap.segment),
@@ -1894,22 +1915,12 @@ fn validate_finite(value: f64, label: &str) -> Result<(), String> {
     }
 }
 
-/// Project an exact point to a pair of binary64 plot coordinates.
-fn hpoint_array(point: &HPoint) -> [f64; 2] {
-    let (x, y) = hpoint_xy(point);
-    [x, y]
-}
-
-/// Project the two scalar coordinates independently for the editor.
-fn hpoint_xy(point: &HPoint) -> (f64, f64) {
-    (real_to_f64(point.x()), real_to_f64(point.y()))
-}
-
-/// Request a lossy primitive display coordinate, falling back to the scalar conversion when necessary.
-fn real_to_f64(value: &HReal) -> f64 {
-    value
-        .to_f64_lossy()
-        .unwrap_or_else(|| f64::from(value.clone()))
+/// Project both coordinates. A declined axis stops the complete display.
+fn hpoint_array(point: &HPoint) -> hypercurve::CurveResult<[f64; 2]> {
+    Ok([
+        finite_display_scalar(point.x())?,
+        finite_display_scalar(point.y())?,
+    ])
 }
 
 /// Scale and translate a fixture coordinate while preserving its outgoing bulge.
@@ -2006,41 +2017,28 @@ fn circular_lens(origin_x: f64, origin_y: f64, scale: f64, ccw: bool) -> Polylin
     )
 }
 
-/// Evaluate both endpoints and evenly spaced binary64 parameter steps of a quadratic for display. Requires a positive step count.
-fn sample_quadratic_vertices(curve: &QuadraticBezier2, steps: usize) -> Vec<Vertex> {
-    (0..=steps)
-        .map(|index| curve.point_at(Real::try_from(index as f64 / steps as f64).unwrap()))
-        .map(vertex_from_point)
-        .collect()
-}
-
-/// Evaluate a cubic at both endpoints and uniform binary64 parameter steps. Requires a positive step count.
-fn sample_cubic_vertices(curve: &CubicBezier2, steps: usize) -> Vec<Vertex> {
-    (0..=steps)
-        .map(|index| curve.point_at(Real::try_from(index as f64 / steps as f64).unwrap()))
-        .map(vertex_from_point)
-        .collect()
-}
-
-/// Project every sample from a finite rational chart. An evaluation error aborts the span. Requires a positive step count.
-fn sample_rational_quadratic_vertices(
-    curve: &RationalQuadraticBezier2,
+/// Evaluate a Bézier span at both endpoints and at uniform binary64
+/// parameter steps. The caller chooses a positive step count. Each parameter
+/// enters the curve as its exact binary value. Withhold the entire span
+/// on a parameter, evaluation or display projection error.
+fn sample_bezier_vertices(
     steps: usize,
+    evaluate: impl Fn(Real) -> Result<Point2, String>,
 ) -> Result<Vec<Vertex>, String> {
     (0..=steps)
         .map(|index| {
-            curve
-                .point_at(Real::try_from(index as f64 / steps as f64).unwrap())
-                .map_err(|error| error.to_string())
-                .map(vertex_from_point)
+            let t = real_checked(index as f64 / steps as f64, "sample parameter")?;
+            let point = evaluate(t)?;
+            vertex_from_point(&point).map_err(|error| error.to_string())
         })
         .collect()
 }
 
-/// Round the two coordinates for the editor and set the outgoing bulge to zero.
-fn vertex_from_point(point: Point2) -> Vertex {
-    let (x, y) = hpoint_xy(&point);
-    Vertex::new(x, y, 0.0)
+/// Require finite display coordinates on both axes and set the outgoing
+/// bulge to zero. Propagate interruption and overflow without changing the point.
+fn vertex_from_point(point: &Point2) -> hypercurve::CurveResult<Vertex> {
+    let [x, y] = hpoint_array(point)?;
+    Ok(Vertex::new(x, y, 0.0))
 }
 
 /// Orient the built-in fixture by its sampled area. The finite fixture coordinates
@@ -2066,32 +2064,33 @@ fn reverse_curve_data(curve_data: Vec<CurvePrimitive>) -> Vec<CurvePrimitive> {
         .collect()
 }
 
-/// Project the start of a native edge, retaining its displayed outgoing bulge for circular arcs.
-fn vertex_for_segment_start(segment: &HSegment) -> Vertex {
-    match segment {
-        Segment2::Line(line) => {
-            let (x, y) = hpoint_xy(line.start());
-            Vertex::new(x, y, 0.0)
-        }
-        Segment2::Arc(arc) => {
-            let (x, y) = hpoint_xy(arc.start());
-            Vertex::new(x, y, bulge_for_arc(arc))
-        }
+/// Project the start of a native edge. A circular arc also requires its
+/// outgoing bulge to project successfully before publishing the vertex.
+fn vertex_for_segment_start(segment: &HSegment) -> hypercurve::CurveResult<Vertex> {
+    let mut vertex = vertex_from_point(segment.start())?;
+    if let Segment2::Arc(arc) = segment {
+        vertex.bulge = bulge_for_arc(arc)?;
     }
+    Ok(vertex)
 }
 
-/// Project the retained bulge when available. Otherwise estimate the signed quarter-sweep tangent from the displayed center and endpoints.
-fn bulge_for_arc(arc: &hypercurve::CircularArc2) -> f64 {
+/// Project a retained bulge with its traversal sign. Without one, estimate
+/// the signed quarter-sweep tangent from the displayed center and endpoints.
+/// Any declined scalar aborts the conversion. This angular estimate can
+/// lose detail when display coordinates coincide or differences overflow.
+fn bulge_for_arc(arc: &hypercurve::CircularArc2) -> hypercurve::CurveResult<f64> {
     if let Some(bulge) = arc.bulge() {
         return match bulge {
-            hypercurve::SignedRealRef::Direct(value) => real_to_f64(value),
-            hypercurve::SignedRealRef::Negated(value) => -real_to_f64(value),
+            hypercurve::SignedRealRef::Direct(value) => finite_display_scalar(value),
+            hypercurve::SignedRealRef::Negated(value) => {
+                finite_display_scalar(value).map(|value| -value)
+            }
         };
     }
 
-    let (sx, sy) = hpoint_xy(arc.start());
-    let (ex, ey) = hpoint_xy(arc.end());
-    let (cx, cy) = hpoint_xy(arc.center());
+    let [sx, sy] = hpoint_array(arc.start())?;
+    let [ex, ey] = hpoint_array(arc.end())?;
+    let [cx, cy] = hpoint_array(arc.center())?;
     let start_angle = (sy - cy).atan2(sx - cx);
     let end_angle = (ey - cy).atan2(ex - cx);
     let mut ccw = end_angle - start_angle;
@@ -2106,7 +2105,7 @@ fn bulge_for_arc(arc: &hypercurve::CircularArc2) -> f64 {
     } else {
         ccw
     };
-    (sweep / 4.0).tan()
+    Ok((sweep / 4.0).tan())
 }
 
 /// Append the end of a displayed line or sample a bulge arc using a bounded angular subdivision.

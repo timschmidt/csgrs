@@ -416,7 +416,7 @@ fn collect_computable_cases(out: &mut Vec<TimedCase<'static>>) {
 
 /// Append fixed Real observations, adjacent arithmetic and stable-function constructions.
 ///
-/// The 43-source loop times clone, facts, lossy f64 conversion, trig, sqrt(x^2)
+/// The 43-source loop times clone, facts, cached lossy f64 projection, trig, sqrt(x^2)
 /// and ln(x^2+1); adjacent pairs supply arithmetic. Additional cases cover tiny
 /// stable formulas, exact roots/trig endpoints, tails, distribution functions,
 /// geometry helpers and polynomial evaluation. Build labels do not imply zero
@@ -434,8 +434,8 @@ fn collect_real_cases(out: &mut Vec<TimedCase<'static>>) {
         out.push(time_case("real", "structural_facts", name.clone(), || {
             value.structural_facts()
         }));
-        out.push(time_case("real", "to_f64", name.clone(), || {
-            f64::from(value.clone())
+        out.push(time_case("real", "to_f64_lossy", name.clone(), || {
+            value.to_f64_lossy()
         }));
         out.push(time_case("real", "sin_build", name.clone(), || {
             value.clone().sin()

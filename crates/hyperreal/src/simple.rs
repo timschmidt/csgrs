@@ -2174,7 +2174,7 @@ mod tests {
         ] as [(&str, f64, f64); 16]
         {
             let xpr: Simple = case.parse().unwrap();
-            let actual: f64 = xpr.evaluate(&empty).unwrap().into();
+            let actual = xpr.evaluate(&empty).unwrap().to_f64_lossy().unwrap();
             let scale = expected.abs().max(1.0);
             assert!(
                 (actual - expected).abs() <= tolerance * scale,
@@ -2299,7 +2299,11 @@ mod tests {
         );
 
         let logsubexp_ln2: Simple = "(logsubexp (ln 2) 0)".parse().unwrap();
-        let logsubexp_ln2: f64 = logsubexp_ln2.evaluate(&empty).unwrap().into();
+        let logsubexp_ln2 = logsubexp_ln2
+            .evaluate(&empty)
+            .unwrap()
+            .to_f64_lossy()
+            .unwrap();
         assert!(logsubexp_ln2.abs() < 1e-14);
 
         let logit_half: Simple = "(logit 1/2)".parse().unwrap();

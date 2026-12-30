@@ -678,6 +678,79 @@ fn directed_bulge_reverses_in_the_editor() {
     )
     .unwrap();
     let reversed = arc.reversed().unwrap();
-    assert_eq!(bulge_for_arc(&arc), 7.0 / 11.0);
-    assert_eq!(bulge_for_arc(&reversed), -7.0 / 11.0);
+    assert_eq!(bulge_for_arc(&arc).unwrap(), 7.0 / 11.0);
+    assert_eq!(bulge_for_arc(&reversed).unwrap(), -7.0 / 11.0);
+}
+
+/// A failed control projection must leave the retained path untouched.
+/// Clearing the same signal permits a fresh projection of that path.
+#[test]
+fn stopped_editor_coordinate_cannot_become_zero() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let signal = Arc::new(AtomicBool::new(false));
+    let mut x = Real::from(9).sin();
+    x.abort(signal.clone());
+    let expected = x.to_f64_rounded(-128).unwrap();
+    let path = rectangle(x, Real::zero(), Real::from(3), Real::one());
+    signal.store(true, Ordering::Relaxed);
+    let error = Polyline::from_curve_path(&path, true).unwrap_err();
+    assert!(matches!(
+        error,
+        hypercurve::ExactCurveError::Invalid {
+            operation: hypercurve::CurveOperation2::Evaluation,
+            family: Some(_),
+            cause: hypercurve::CurveError::Scalar(_),
+        }
+    ));
+    assert!(error.to_string().contains("cancelled"));
+    signal.store(false, Ordering::Relaxed);
+    let display = Polyline::from_curve_path(&path, true).unwrap();
+    assert_eq!(display.curve_data[0].handles()[0].x, expected);
+    assert_eq!(display.to_curve_path().unwrap(), path);
+}
+
+/// Both native segment vertices and retained controls require a finite
+/// projection, even when the input is an exact integer.
+#[test]
+fn oversized_editor_coordinate_cannot_become_infinity() {
+    let endpoint = Point2::new(Real::from(2).powi_i64(1024).unwrap(), Real::zero());
+    let line = LineSeg2::try_new(Point2::new(Real::zero(), Real::zero()), endpoint).unwrap();
+    let path = CurvePath2::try_new(vec![line.clone().try_into().unwrap()]).unwrap();
+    assert!(matches!(
+        Polyline::from_curve_path(&path, false),
+        Err(hypercurve::ExactCurveError::Invalid {
+            cause: hypercurve::CurveError::NonFiniteProjectionPoint,
+            ..
+        })
+    ));
+    assert!(Polyline::from_segments(&[Segment2::Line(line)], false).is_err());
+}
+
+/// The final point can refuse projection after earlier samples succeeded.
+/// A fresh call still includes both endpoints and the interior parameter.
+#[test]
+fn bezier_samples_require_the_last_projection() {
+    let flag = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let mut endpoint = Real::pi();
+    endpoint.abort(flag.clone());
+    let sample = || {
+        sample_bezier_vertices(2, |t| {
+            let y = if t == Real::one() {
+                endpoint.clone()
+            } else {
+                Real::zero()
+            };
+            Ok(Point2::new(t, y))
+        })
+    };
+    assert!(sample().unwrap_err().contains("Cancelled"));
+    flag.store(false, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(
+        sample().unwrap(),
+        [
+            Vertex::new(0.0, 0.0, 0.0),
+            Vertex::new(0.5, 0.0, 0.0),
+            Vertex::new(1.0, PI, 0.0),
+        ]
+    );
 }
