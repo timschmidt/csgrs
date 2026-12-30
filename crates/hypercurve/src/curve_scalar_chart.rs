@@ -25,11 +25,8 @@ impl CurveParameter2 {
     ) -> ExactCurveResult<Option<crate::CurvePointRationalForm2>> {
         self.as_polynomial_query()
             .map(|query| {
-                ExactCurveError::decided(
-                    CurveOperation2::Construction,
-                    crate::policy::classify_with_work(|| query.checked_query()),
-                )
-                .map(crate::CurvePointRationalForm2::retained_query)
+                ExactCurveError::decided(CurveOperation2::Construction, query.checked_query())
+                    .map(crate::CurvePointRationalForm2::retained_query)
             })
             .transpose()
     }

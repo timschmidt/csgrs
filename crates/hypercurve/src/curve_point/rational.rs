@@ -27,6 +27,8 @@ mod arithmetic;
 /// [`crate::UncertaintyReason::StorageUnavailable`] before returning a form
 /// or scalar. This covers grid and row reservations, the two-operand
 /// history owner and the retained scalar recipe and enclosure owners.
+/// Interrupted work gives [`crate::UncertaintyReason::BudgetExhausted`],
+/// including cancellation while copying a grid or retaining both operands.
 /// Scalar arithmetic, the source point and explicit [`Clone`] operations
 /// have separate allocation requirements.
 #[derive(Clone)]
@@ -87,6 +89,8 @@ impl CurvePointRationalForm2 {
     /// while the original operand history stays shared. Use this when an
     /// operation must report a refused grid or row reservation as a
     /// [`crate::UncertaintyReason::StorageUnavailable`] construction blocker.
+    /// An exhausted or cancelled scope blocks the copy even if the last
+    /// row was successfully reserved. The original form remains usable.
     /// This does not bound allocations inside scalars or the source point.
     pub fn try_clone(&self) -> ExactCurveResult<Self> {
         ExactCurveError::decided(CurveOperation2::Construction, self.checked_copy())
@@ -95,9 +99,11 @@ impl CurvePointRationalForm2 {
     /// Duplicate both grids while sharing the immutable operand graph.
     /// The caller attributes a refusal to the operation retaining the query.
     fn checked_copy(&self) -> Classification<Self> {
-        self.recipe.checked_copy().map(|recipe| Self {
-            recipe,
-            operands: self.operands.clone(),
+        crate::policy::classify_with_work(|| {
+            self.recipe.checked_copy().map(|recipe| Self {
+                recipe,
+                operands: self.operands.clone(),
+            })
         })
     }
 
@@ -263,15 +269,18 @@ fn grid_error(_: std::collections::TryReserveError) -> crate::CurveError {
 }
 
 /// Runs a classified query in the principal context and attaches the operation
-/// to any kernel error or undecided predicate.
+/// to any kernel error or undecided predicate. Check work around the
+/// complete query, including grid arithmetic before the first sign test.
 fn resolve<T>(
     kind: CurveOperation2,
     operation: impl Fn(&CurveContext) -> CurveResult<Classification<T>>,
 ) -> ExactCurveResult<T> {
-    crate::policy::resolve_certified_operation(&crate::policy::principal_context(), operation)
-        .map(crate::CurveOutcome::into_value)
-        .map_err(|cause| ExactCurveError::invalid_unattributed(kind, cause))
-        .and_then(|value| ExactCurveError::decided(kind, value))
+    crate::policy::resolve_certified_operation(&crate::policy::principal_context(), |policy| {
+        crate::policy::classify_result_with_work(|| operation(policy))
+    })
+    .map(crate::CurveOutcome::into_value)
+    .map_err(|cause| ExactCurveError::invalid_unattributed(kind, cause))
+    .and_then(|value| ExactCurveError::decided(kind, value))
 }
 
 #[cfg(test)]
@@ -454,6 +463,74 @@ mod tests {
             retained.compare_to_real(&(-3).into()).unwrap(),
             Ordering::Equal
         );
+    }
+
+    /// Stop the last denominator row of a copy and the last owner of a sum.
+    /// Inspect the inner result before the budget wrapper discards it.
+    /// Retry must retain both operands and the original exclusion at y = 1.
+    #[test]
+    fn interrupted_form_publication() {
+        use crate::storage::{interrupt_owner, interrupt_workspace_for};
+        use crate::{CancellationToken, PredicatePolicy, WorkBudget, WorkKind};
+        let a = selected();
+        let blocked = |result: ExactCurveResult<CurvePointRationalForm2>| {
+            assert_eq!(
+                result.unwrap_err(),
+                ExactCurveError::blocked_unattributed(
+                    CurveOperation2::Construction,
+                    UncertaintyReason::BudgetExhausted,
+                )
+            );
+        };
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            crate::evaluate_under(policy, || {
+                crate::test_support::after_denial(|| {
+                    blocked(a.try_clone());
+                    blocked(a.scaled(&Real::zero()));
+                    blocked(a.add(&a));
+                });
+            })
+            .certified()
+            .unwrap();
+            for copy in [true, false] {
+                let token = CancellationToken::new();
+                let attempt = crate::evaluate_with_cancellable_budget(
+                    policy,
+                    WorkBudget::UNLIMITED,
+                    &token,
+                    || {
+                        let stop = Some(token.clone());
+                        blocked(if copy {
+                            interrupt_workspace_for::<Real, _>(5, 0, stop, || a.try_clone())
+                        } else {
+                            interrupt_owner::<[CurvePointRationalForm2; 2], _>(0, stop, || {
+                                a.add(&a)
+                            })
+                        });
+                    },
+                );
+                assert_eq!(attempt.result.unwrap_err().kind(), WorkKind::Cancellation);
+            }
+            crate::evaluate_under(policy, || {
+                let sum = a.try_clone().unwrap().add(&a).unwrap();
+                assert_eq!(sum.compare_to_real(&(-3).into()).unwrap(), Ordering::Equal);
+                let (left, right) = sum.operands().unwrap();
+                for form in [&sum, left, right] {
+                    assert_eq!(form.denominator(), a.denominator());
+                    assert_eq!(form.source(), a.source());
+                }
+                assert!(matches!(
+                    CurvePoint2::from(point(0, 1))
+                        .rational_form(sum.numerator().clone(), sum.denominator().clone()),
+                    Err(ExactCurveError::Invalid {
+                        cause: crate::CurveError::ZeroRationalPointDenominator,
+                        ..
+                    })
+                ));
+            })
+            .certified()
+            .unwrap();
+        }
     }
 
     /// Pin successful guard and residual dispatch for the same retained source under both policies.

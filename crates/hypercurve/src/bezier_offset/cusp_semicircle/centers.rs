@@ -282,10 +282,7 @@ impl BezierSelectedParallelNormalFrameData2 {
         let Some(query) = self.center_parameter.as_polynomial_query() else {
             return Ok(Classification::Decided(None));
         };
-        if let Some(parameter) = decided!(
-            optional_predicate(query.promoted_bezier_parameter_complete(policy)?),
-            Ok
-        ) {
+        if let Some(parameter) = decided!(optional_predicate(query.singleton_parameter()), Ok) {
             return Ok(Classification::Decided(Some(parameter.into())));
         }
         let recipe = decided!(query.checked_query(), Ok);

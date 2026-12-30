@@ -50,17 +50,18 @@ impl CurvePointRationalForm2 {
 
     /// Scales a query without changing its original source or pole guard.
     pub fn scaled(&self, factor: &Real) -> ExactCurveResult<Self> {
-        let copy =
-            ExactCurveError::decided(CurveOperation2::Construction, self.recipe.checked_copy())?;
-        let mut form = copy
-            .source
-            .rational_form(bivariate_scale(copy.numerator, factor), copy.denominator)?;
-        form.operands = self.operands.clone();
+        let Self { recipe, operands } = self.try_clone()?;
+        let mut form = recipe.source.rational_form(
+            bivariate_scale(recipe.numerator, factor),
+            recipe.denominator,
+        )?;
+        form.operands = operands;
         Ok(form)
     }
 
     /// Pulls both forms back, builds the requested quotient and validates its denominator
     /// before attaching the two original operands. Division requires a checked nonzero divisor.
+    /// Cancellation during the final shared allocation withholds the entire form.
     fn combine(&self, other: &Self, operation: Operation) -> ExactCurveResult<Self> {
         let (source, numerator, denominator) = resolve(CurveOperation2::Construction, |policy| {
             // Aligned inputs are already immutable views of the right field.
@@ -148,6 +149,9 @@ impl CurvePointRationalForm2 {
                 ExactCurveError::invalid_unattributed(CurveOperation2::Construction, cause)
             })?,
         );
-        Ok(result)
+        ExactCurveError::decided(
+            CurveOperation2::Construction,
+            crate::policy::decided_after_work(result),
+        )
     }
 }

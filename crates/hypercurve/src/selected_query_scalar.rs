@@ -1,6 +1,7 @@
 //! A scalar query retains its correlated point and checked field enclosure.
 
 use crate::bezier_offset::PointFormSource2;
+use crate::policy::{classify_with_work, decided_after_work, poll_work};
 use crate::selected_field::{self as field, Enclosure, Value};
 use crate::selected_scalar::SelectedScalar2;
 use crate::storage::copy_bivariate;
@@ -113,31 +114,36 @@ impl SelectedQueryScalar2 {
         (self.complement, Arc::as_ptr(&self.data.source).cast())
     }
 
-    /// Returns the selected field element in the current chart, subtracting it from one for a complement.
+    /// Share the original field element or subtract it from one for a
+    /// complement. Both paths observe a stopped scope, even on cache hits.
     pub(crate) fn value(&self) -> field::Result<Value> {
+        field::decided(poll_work())?;
         let value = self.data.enclosure.value();
-        Ok(if self.complement {
+        field::decided(decided_after_work(if self.complement {
             value.field().constant(Real::one())?.subtract(value)?
         } else {
             value.clone()
-        })
+        }))
     }
 
-    /// Retain this chart for a fallible consumer. A complement needs a
-    /// new numerator but never a copy of the numerator it replaces.
+    /// Copy N/D or form (D−N)/D without cancelling any original pole.
+    /// A refused grid or interrupted copy publishes neither polynomial.
     pub(crate) fn checked_query(&self) -> Classification<PointFormSource2> {
-        if !self.complement {
-            return self.data.source.checked_copy();
-        }
-        let denominator = decided!(copy_bivariate(&self.data.source.denominator));
-        let Ok(numerator) = denominator.difference(&self.data.source.numerator) else {
-            return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
-        };
-        Classification::Decided(PointFormSource2::new(
-            self.data.source.source.clone(),
-            numerator,
-            denominator,
-        ))
+        classify_with_work(|| {
+            if !self.complement {
+                return self.data.source.checked_copy();
+            }
+            let denominator = decided!(copy_bivariate(&self.data.source.denominator));
+            decided!(poll_work());
+            let Ok(numerator) = denominator.difference(&self.data.source.numerator) else {
+                return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+            };
+            Classification::Decided(PointFormSource2::new(
+                self.data.source.source.clone(),
+                numerator,
+                denominator,
+            ))
+        })
     }
 
     /// Evaluates an ascending-power polynomial at the selected value and asks its field for the sign.
@@ -275,16 +281,17 @@ impl SelectedQueryScalar2 {
         })
     }
 
-    /// Returns an exact Bézier scalar for a singleton enclosure. Wider bounds yield an unsupported classification.
-    pub(crate) fn promoted_bezier_parameter_complete(
-        &self,
-        _policy: &CurveContext,
-    ) -> CurveResult<Classification<crate::BezierParameter2>> {
-        let bounds = self.bounds();
-        Ok(if bounds.lower == bounds.upper {
-            Classification::Decided(crate::BezierParameter2::Exact(bounds.lower.clone()))
-        } else {
-            Classification::Uncertain(UncertaintyReason::Unsupported)
+    /// Reuse coincident certified endpoints without refining the field value.
+    /// Wider bounds decline this projection with `Unsupported`. A stopped
+    /// scope blocks both outcomes before a consumer can try another proof.
+    pub(crate) fn singleton_parameter(&self) -> Classification<crate::BezierParameter2> {
+        classify_with_work(|| {
+            let bounds = self.bounds();
+            if bounds.lower == bounds.upper {
+                Classification::Decided(crate::BezierParameter2::Exact(bounds.lower.clone()))
+            } else {
+                Classification::Uncertain(UncertaintyReason::Unsupported)
+            }
         })
     }
 
@@ -471,6 +478,94 @@ fn selected_recipe_owners() {
         exact.unit_complement().isolating_bounds(),
         (&quarter, &quarter)
     );
+}
+
+/// Neither a wide interval nor a cached singleton may hide stopped work.
+/// Retry the two orientations without a refinement allowance and verify
+/// their guards, field values and native projections independently.
+#[cfg(test)]
+#[test]
+fn stopped_query_reuse() {
+    use crate::test_support::{
+        after_denial, bivariate, check_rational_dispatch, decided, decided_ok, point, ratio,
+    };
+    use crate::{BezierParameter2, CancellationToken, CurveParameter2, WorkBudget, WorkKind};
+    let form = crate::CurvePoint2::from(point(0, 1))
+        .rational_form(bivariate(&[&[1]]), bivariate(&[&[4]]))
+        .unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let scalar = form.parameter().unwrap();
+        let original = scalar.as_polynomial_query().unwrap();
+        for (wide, n, products) in [(original.clone(), 1, 0), (original.unit_complement(), 3, 1)] {
+            let query = decided_ok(wide.refined(2, &policy));
+            let value = ratio(i64::from(n), 4);
+            let native = CurveParameter2::from(value.clone());
+            let selected = CurveParameter2::from_polynomial_query(query.clone());
+            let promote =
+                |p: &CurveParameter2| p.promoted_bezier_parameter_complete(&policy).unwrap();
+            let stopped = Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+            after_denial(|| {
+                assert!(matches!(
+                    query.value(),
+                    Err(field::FieldError::Uncertain(
+                        UncertaintyReason::BudgetExhausted
+                    ))
+                ));
+                assert_eq!(query.checked_query().map(drop), stopped);
+                assert_eq!(wide.singleton_parameter().map(drop), stopped);
+                assert_eq!(promote(&selected).map(drop), stopped);
+                assert_eq!(promote(&native).map(drop), stopped);
+                assert_eq!(query.refined(0, &policy).unwrap().map(drop), stopped);
+            });
+            // A publication check alone would populate both reflected
+            // intervals during the denied pass and shift work off retry.
+            assert!(wide.data.reflected.get().is_none());
+            assert!(query.data.reflected.get().is_none());
+            let token = CancellationToken::new();
+            let attempt = crate::evaluate_with_cancellable_budget(
+                policy.predicate_policy(),
+                WorkBudget::UNLIMITED,
+                &token,
+                || {
+                    let result = crate::storage::interrupt_workspace_for::<Real, _>(
+                        1,
+                        usize::from(!query.complement),
+                        Some(token.clone()),
+                        || query.checked_query(),
+                    );
+                    assert_eq!(result.map(drop), stopped);
+                },
+            );
+            assert_eq!(attempt.result.unwrap_err().kind(), WorkKind::Cancellation);
+            assert_eq!(
+                wide.singleton_parameter(),
+                Classification::Uncertain(UncertaintyReason::Unsupported)
+            );
+            assert_eq!(query.isolating_bounds(), (&value, &value));
+            let retry = hypersolve::work_budget::with_budget(WorkBudget::ZERO, || {
+                check_rational_dispatch((0, products), || {
+                    (
+                        query.value().unwrap(),
+                        decided(query.checked_query()),
+                        decided(promote(&selected)),
+                        decided_ok(query.refined(0, &policy)),
+                    )
+                })
+            });
+            let (field_value, recipe, exact, refined) = retry.result.unwrap();
+            assert_eq!(retry.usage.refinements, 0);
+            assert_eq!(exact, BezierParameter2::Exact(value.clone()));
+            assert_eq!(exact, decided(promote(&native)));
+            assert_eq!(recipe.numerator, bivariate(&[&[n]]));
+            assert_eq!(recipe.denominator, *form.denominator());
+            assert_eq!(refined.isolating_bounds(), (&value, &value));
+            let expected = field_value.field().constant(value).unwrap();
+            assert_eq!(
+                decided_ok(field_value.subtract(&expected).unwrap().sign(&policy)),
+                hyperreal::RealSign::Zero
+            );
+        }
+    }
 }
 
 /// A constant query selecting 1/4 still owns its original denominator.

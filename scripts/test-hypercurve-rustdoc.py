@@ -162,7 +162,8 @@ def check_reviewed_sources(report):
     items = report["index"].values()
     for suffix in (
         "facts.rs", "region.rs",
-        "selected_query_scalar.rs",
+        "selected_query_scalar.rs", "selected_scalar.rs",
+        "curve_point/rational.rs", "curve_point/rational/arithmetic.rs",
         "bezier_algebraic_image/budget_tests.rs",
         "polynomial_curve_tests.rs",
         "bezier_offset/cusp_semicircle/differentials.rs",
@@ -324,7 +325,7 @@ def check_registered_tests(expanded):
         "bezier_offset/algebraic_chord/support_tests/interior.rs",
         "offset.rs",
         "curve_point.rs",
-        "curve_point/rational_image.rs",
+        "curve_point/rational_image.rs", "curve_point/rational.rs",
         "bezier_offset/conversion_tests/lazy_endpoint.rs",
         "bezier_offset/conversion_tests/support_restriction.rs",
         "bezier_offset/conversion_tests/chord_pair_replay.rs",

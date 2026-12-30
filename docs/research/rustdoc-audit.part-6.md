@@ -10870,3 +10870,98 @@ Local evidence branch `rustdoc-selected-owners-20261230` at
 `92870b7ebceec1815457d688bd75e15dc5e133d0` retains
 `docs/evidence/2026-12-30-selected-owners` (136 files, 822,227 bytes,
 digest `94d9b5a84e8bd12d5cea17d12ef3e032a468e0eb5094645df3ef916c4518b16f`).
+
+## Retained query cancellation (30 December 2026)
+
+Hypercurve owns publication of rational point forms, their selected
+queries and ordinary Bézier projections. Hypersolve owns the closed
+enclosure and retained field value (P1, P4, P6, P8–P10, P30, P35–P37).
+At `026a7708d17cdec04840e8e2ce01c97f7643187d` evaluate 1/4 at
+(0,1), reverse the unit chart, then bisect twice. Deny a refinement
+before reading the wide and singleton queries. The original value,
+both guarded recipes and both singleton projections still succeeded.
+Native parameter reuse also succeeded. Wider bounds reported
+`Unsupported`, allowing a fallback. The complemented field calculation
+and enclosure refinement already reported exhaustion. Cancellation
+during a copy or while installing the two operands of a sum could
+still leave a successful inner result. The outer work scope reported
+cancellation in each case.
+
+The query now checks work before and after recipe construction.
+The chart delegates to that check. Both orientations observe stopped
+work when retrieving a field element. The internal singleton projection
+needs no policy argument or independent curve error. It returns
+`Unsupported` for wider bounds only while work permits a decision.
+The selected scalar dispatcher and parallel center consumer use it
+directly. Form copies and classified queries check work, scaling
+reuses the checked copy and a sum checks publication after retaining
+its operands. No support or public signature changed.
+
+`stopped_query_reuse` checks both policies, both orientations, empty
+reflection caches after denial, final row cancellation, zero-unit
+retry, direct field residuals and dispatch. `interrupted_form_publication`
+uses y³ = 1/2. The original quotient is −3/2 and its sum with itself
+is −3. Both operands retain the exclusion at y = 1. Tests inspect
+inner blockers and the outer cancellation receipt separately.
+[Allocation and dispatch measurements](feature-tradeoffs.md#retained-query-cancellation-30-december-2026)
+distinguish a fresh call from a retry following the premature work.
+
+Reviewed all 4,227 lines in the twelve versions below. Traced
+strict dyadic expansion, endpoint admission, midpoint bisection,
+the native and selected interval conventions, ordered references
+and graph limits. The replay fixtures check denominator rejection,
+unused invalid nodes, the 2⁻¹⁶⁰ gap and the clipped elliptic contact
+with displacement length 1/64 and both components negative. The
+test JSON adapter checks native scalars and tensor dimensions but
+can panic on malformed fixtures. Production replay validates the
+relations. Reviewed mixed comparisons, chart reversal, chord support
+selection, center projection, guarded arithmetic and retry.
+Rechecked the previously recorded inverse and witness paths without
+counting them again.
+
+- Whole-file SHA-256 `crates/hypersolve/src/selected_polynomial_field/bounds.rs` `fc4c4f664d680d488122f61411f960a372595a9a5b587b9a364ff299e7f33907`
+- Whole-file SHA-256 `crates/hypersolve/src/selected_polynomial_field/definition.rs` `eba2b9504b7e4b0c91b9e53790e688d8c754bfd3d58d5553cfca302a82c01c1d`
+- Whole-file SHA-256 `crates/hypersolve/tests/selected_polynomial_bounds.rs` `d4f01697dc9eb454a8aee267d4931daf71ffaa1244014aeb4b7823c4d20be549`
+- Whole-file SHA-256 `crates/hypercurve/src/selected_query_scalar.rs` `97385a8686f481defc3c6851ecd4d86b2bc4325b8c87e40ad1c0faee9ece1a38`
+- Whole-file SHA-256 `crates/hypercurve/src/selected_scalar.rs` `2f43e63a443dd7bd0d715ab7bf37eb6c771204db5c62fc47fa54f427fc2d3eb0`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_point/rational.rs` `a891cd70eb1273fe0054b2befc18b1dae5c09b121c022477b5f1861b37481066`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_point/rational/arithmetic.rs` `046432649eae07b845d2dc670bcae709c0181556de283033fc0d85a5276ae453`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_scalar_chart.rs` `55170e7b5ffd6405931fa29924a504a5c9cbcdafb64577ec709efee12faeb077`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/cusp_semicircle/centers.rs` `fe5111eefcfe8b5ac3a2a1ca4e31bc3f619e6f5a7227cf8f557e222ba9750247`
+- Whole-file SHA-256 `crates/hypersolve/tests/selected_polynomial_replay.rs` `09fe637970d068b92b73d4ef11610f3aef13d7c96c64bf70ccc932634fd19694`
+- Whole-file SHA-256 `crates/hypersolve/tests/support/selected_polynomial_replay.rs` `4ea39bd99b0ba979abb80d129b5a030cd1737ba097acedad50d1cb04d393ba3b`
+- Whole-file SHA-256 `crates/hypersolve/tests/support/replay_binary.rs` `1c129f6f497fecbcd1b51c7470077ae782b3037455d6db5e3412a3d2eef3c76a`
+
+### Checks and limits
+
+Default and all-feature public and private Rustdoc passed with
+warnings denied. Checked 6,449 and 7,117 Hypersolve declarations,
+12,587 and 13,222 Hypercurve declarations, fields, derived methods,
+exports and links. Nightly matched 594 solver and 3,911 curve test
+registrations. Removing the rational form tests or any of the three
+newly checked module descriptions in memory failed the guards.
+Across the repository 103,510 of 105,384 parsed declarations had
+literal docs, 1,871 used inner module docs and three included READMEs.
+All 1,284 block-local declarations and 115 integration digests matched.
+
+Linux passed 581 default and 605 all-feature Hypersolve integration
+tests, 17 default and 105 traced Hypercurve units, 39 solver and 22
+curve doctests. Nightly repeated 594 solver and 105 curve tests.
+Node WASI preview 1 passed 88 solver and 105 curve tests with its
+experimental runtime warning. A separate native parent sent a
+148-node graph to a WASI child which verified the 45th power and
+selected a further cube root. Release passed 13 analytic region,
+34 stationary fillet, 11 circle and 13 parallel SVG replay tests.
+Counts overlap. Formatting and all-feature all-target Clippy passed
+for both crates. Three patches replayed and nine candidate file
+digests matched. Full workflows were waived.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 20 serial issue IDs, 40 failing checks, four
+controls and the R7 split of three failures and five passes. No new
+CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-selected-bounds-20261230` at
+`c606dfdd43b903bf5911c35fcc71846cf0a05a92` retains
+`docs/evidence/2026-12-30-selected-bounds` (92 files, 499,082 bytes,
+digest `d61e0ecd0495e1ea617f0f2e59f164d0235bd3d4b55a5d99b551d31e67d96199`).

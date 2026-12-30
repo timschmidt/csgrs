@@ -66601,17 +66601,22 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Selected polynomial owners](rustdoc-audit.part-6.md#selected-polynomial-owners-30-december-2026)
 
+## Retained query cancellation (30 December 2026)
+
+[Retained query cancellation](rustdoc-audit.part-6.md#retained-query-cancellation-30-december-2026)
+
 ## Next work
 
-At this checkpoint 315 Rust files match explicit versions and 3,287
+At this checkpoint 323 Rust files match explicit versions and 3,279
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Check the fallback for private scalar owners, boxed fractions and
 multiword limbs separately from the [folded cubic](rustdoc-audit.part-6.md#rational-shifts-and-square-factors-30-december-2026).
-Continue through selected polynomial inverses, witnesses and enclosures.
-Trace stopped work and coefficient storage through optional reductions
-and late publication. Check the other speed constructions in
-`parallel/point.rs` and the retained projective field reductions.
+Continue through selected polynomial field and root discovery tests.
+Trace stopped work and coefficient storage through optional reductions,
+late publication and the remaining scalar separation paths. Check
+the other speed constructions in `parallel/point.rs` and the retained
+projective field reductions.
 Trace unchecked grid sums, products and derivatives
 to the existing checked methods and their callers. Review scalar
 division errors that become unavailable reductions. Check remaining

@@ -246,13 +246,17 @@ impl SelectedScalar2 {
     /// Bézier parameter. A rational query needs coincident bounds here.
     /// Non-singleton query bounds yield `Unsupported`, while fiber and
     /// recursive projections can require further isolation and work.
+    /// Reusing a native parameter or a singleton charges no refinement
+    /// units but still respects prior exhaustion and cancellation.
     pub(crate) fn promoted_bezier_parameter_complete(
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierParameter2>> {
         match self {
-            Self::Bezier(parameter) => Ok(Classification::Decided(parameter.clone())),
-            Self::Polynomial(parameter) => parameter.promoted_bezier_parameter_complete(policy),
+            Self::Bezier(parameter) => Ok(crate::policy::classify_with_work(|| {
+                Classification::Decided(parameter.clone())
+            })),
+            Self::Polynomial(parameter) => Ok(parameter.singleton_parameter()),
             Self::SelectedFiber(parameter) => parameter.promoted_bezier_parameter_complete(policy),
             Self::RecursiveProjective(parameter) => {
                 parameter.promoted_bezier_parameter_complete(policy)

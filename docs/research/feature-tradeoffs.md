@@ -14,6 +14,34 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Retained query cancellation (30 December 2026)
+
+Keep the [work checks for rational queries](rustdoc-audit.part-6.md#retained-query-cancellation-30-december-2026).
+An interrupted copy or promotion could expose a result to the caller
+and compute the reflected interval before the caller retried.
+
+On x86-64 Linux the development probe read the field value, copied
+the recipe, promoted a singleton and reused a zero-step enclosure.
+Four consecutive calls per orientation ran under each policy, strict
+first. Without a preceding denial the parent and candidate matched
+on all 16 allocation counts, byte totals and dispatch snapshots.
+With a denial the candidate reproduced those same measurements.
+
+| Query | Allocation requests | Bytes requested |
+| --- | ---: | ---: |
+| 1/4 each time | 5 | 368 |
+| 3/4 first strict call | 48 | 7,496 |
+| 3/4 second strict call | 45 | 4,188 |
+| 3/4 remaining calls | 44 | 4,012 |
+
+The parent computed reflected bounds during denied work. Its first
+strict retry used 47 requests for 5,656 bytes. The first retry in
+each policy skipped two complement operations. The corrected retry
+does that work in the permitted scope. These totals exclude setup
+and independent value checks. They do not measure time or peak
+memory. Revisit polling costs if profiles implicate repeated query
+copies or projections.
+
 ### Selected polynomial owners (30 December 2026)
 
 Keep [checked selected fields and coordinates](rustdoc-audit.part-6.md#selected-polynomial-owners-30-december-2026).
