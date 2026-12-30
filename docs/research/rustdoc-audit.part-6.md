@@ -9925,3 +9925,150 @@ Local evidence branch `rustdoc-source-evaluation-20261230` at
 `0abecad9956c6b614d2ef6da5c6f8455911ba445` retains
 `docs/evidence/2026-12-30-source-evaluation` (123 files, 516,733 bytes,
 digest `54b5c69879b3824379133837e91a1455438ce5bab40a9ced5bbe167cb54270de`).
+
+## Polynomial lengths and prefix sums (30 December 2026)
+
+Hypercurve owns the bounds on polynomial traversal length, inverse
+brackets and oriented Green integrals (P6, P8–P10, P17–P20, P30,
+P36). Denied work or storage must stop the measurement without
+publishing a prefix or turning a failed comparison into evidence.
+Open segments contribute signed integrals. Closing a path, assigning
+its material and dividing by total area require separate decisions.
+
+### Control storage and arithmetic
+
+The parent passed 114 selected tests and missed all five new point
+refusals. These covered bisection, prefix length, affine speed,
+signed area and first moments. Each de Casteljau step now overwrites
+one row of coordinate pairs from left to right, preserving each
+unread pair. Only points retained on the requested edges need owners.
+Three new quadratic or five new cubic controls suffice for both
+halves with one shared cut. A prefix takes two or three. Refused
+comparison storage blocks even the affine inverse shortcut.
+
+Checked depth-two refinement on x = 4t(1−t) and 6t(1−t), which
+turn at one half and have lengths two and three. Refused every
+control through both branches and verified exact retries under
+both policies. Reviewed the chord and polygon inequalities, power
+of two index bound, strict interval order, stationary and reversed
+traversals and the need for a right endpoint that actually proves
+reachability. Subdivision still takes exponential time in depth.
+The work polls do not bound scalar growth or charge root work
+for every leaf.
+
+For three calls per policy on x86-64, the following are request
+counts and bytes for one call after initialization. All six samples
+for each query are in the archive. The first strict sample included
+extra requests for the two whole lengths and the signed integral.
+
+| Query | Parent | Repaired | Exact rational products |
+| --- | --- | --- | --- |
+| Quadratic depth two | 41 / 2448 | 15 / 1560 | 0 |
+| Cubic depth two | 55 / 3800 | 23 / 2392 | 0 |
+| Cubic half prefix, depth one | 37 / 2688 | 15 / 1632 | 24 |
+| Quadratic inverse search | 15 / 728 | 3 / 312 | 16 |
+| Affine cubic inverse | 5 / 304 | 2 / 208 | 8 |
+| Cubic signed half prefix | 19 / 1336 | 7 / 728 | 26 |
+| Quadratic half prefix moments | 27 / 3240 | 18 / 2896 | 78 |
+
+The separate traces had zero exact rational comparisons and zero
+approximation events. Tests pin those counts and the products above.
+This measures allocation traffic for these calls only.
+
+The public allocator probe also exposed a separate unresolved
+Hyperreal issue. On the folded cubic with x controls (0,2,2,0),
+refusing the third 104-byte allocation at alignment eight reached
+`Rational::add_one` during midpoint addition. An infallible scalar
+allocation aborted the test process. The backtrace and original
+probe remain in the archive. The allocator matches layouts and
+cannot distinguish this payload from a point. Kept the folded
+source in typed point refusal tests. For real allocator refusal
+used (0,2,0,2), whose interior rows contain only ones. This checks
+the three and five actual point requests without intercepting
+scalar arithmetic. The point fix does not resolve scalar allocation
+failure.
+
+### Cumulative tables
+
+The parent missed initial and growth reservations and accepted an
+empty cubic table and a range query after work exhaustion. Both
+`from_contributions` constructors now return `CurveResult<Self>`.
+The segment constructors accumulate directly in the checked table.
+The length hint plus the initial zero must fit. Iterators of unknown
+length can grow fallibly. Tests cover overflow before iteration,
+refusal during growth, cancellation before fetching the next item,
+empty tables, invalid ranges and retry. On x = 1 the line from
+y = 0 to 2 contributes (1,1,0). Reversing its image with a different
+degree and speed cancels all three integrals. Checked the
+[migration](../MIGRATIONS.md) and both rendered signatures.
+
+### Independent comparisons and fixtures
+
+WASI put a later angular replay after a rational moment comparison
+on the same thread. The comparison used the approximate terminal
+without a local observation, so a subsequent exact object lost
+strict replay eligibility. Eight pairs reproduced this independently.
+The native parent also failed a minimized angle-addition zero test.
+The comparison now records a scoped receipt and explicitly accepts
+its unverified ordering for the fixture. An enclosing query still
+inherits the qualification. The regression checks the enclosing
+receipt and the policy before and after the comparison.
+
+The benchmark unwrapped a refused native edge owner during rectangle
+construction. The shared rectangular fixture now propagates errors,
+as do the other native curve conversions in this benchmark. Refused
+each of the four edges before retrying the original rectangle.
+Checked the lens integral, retained cuts, hole and shared edge
+examples, checksums, policy adapters and invocation modes. Integrated
+the cubic Green forms independently at t = 1 and t = 3/4 and
+checked the two polynomial half-prefix fixtures. A timing row or
+checksum alone cannot certify the geometry.
+
+Reviewed eight files (2,489 lines), including test macros, allocator
+selection and reset on unwind. Changes elsewhere, including the
+rational integration tests and the root failure suite, receive no
+whole-file credit here.
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_metric.rs` `bc2a9341fda2832b0717abdadb802839e612f2d42f0db32b3f1f5449434abab0`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_metric/storage_tests.rs` `8fc6c6741c68793b475d5dcfbfee9825915fbd015f4127fdb5d8a366c469d00a`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_moment/prefix.rs` `a2313a7d2f9a4de9bd9039bac927e3c9d5d78bdffb8cb2176fd78c938da31b6d`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_moment/prefix/tests.rs` `8ba7528385f0261bf5e08908a9441a7ef3050bbf2abf08bce140b2b5edcaf8d7`
+- Whole-file SHA-256 `crates/hypercurve/benches/bezier_region.rs` `79dd7587cba3f162fbad289a9b1453bc7be9ca044a9bc283f33d4a4c0a05516a`
+- Whole-file SHA-256 `crates/hypercurve/tests/support/rectangle_path.rs` `bee9725bc25bb4d323e02018a63f90a27853732015e6c214fab0a3b532bdeb6d`
+- Whole-file SHA-256 `crates/hypermesh/src/test_allocation.rs` `1dc75ae63d26827915c4fa6037c476219ef2b33cf8b064e32bb88f2824ea0a46`
+- Whole-file SHA-256 `crates/hypercurve/src/test_macros.rs` `e67abadc8e6a83bc0061bed2e7c8d1b9e86005a9612692689cf3f76a7bd8106a`
+
+### Checks and limits
+
+Default and all-feature Hypercurve Rustdoc passed with warnings
+denied for public and private HTML. Checked links, exports, derived
+methods, 12,573 and 13,208 declarations, 3,317 and 3,451 fields,
+3,474 unit fields, 3,883 unit registrations and 87 root storage
+registrations. Removing three registration sources and four module
+descriptions triggered all seven expected diagnostics. Standalone
+benchmark Rustdoc omitted its library dependency. Replaying the
+benchmark compiler arguments produced a private inventory of 47
+declarations and two fields. The repository scan found 103,447
+literal descriptions across 105,308 parsed declarations, 1,858
+inner module descriptions, three included READMEs and 1,284 of
+1,284 documented block locals. All 115 integration digests matched.
+
+Linux passed 123 default, 127 traced SVG and 127 all-feature
+units and 22 doctests. Three public allocation tests passed
+on both stable and nightly. Four release binaries passed 88 cases before
+the last test and benchmark edits. The final benchmark completed
+18 workloads. Node WASI preview 1 passed 127 units and all eight
+isolated pairs with its experimental runtime warning. Counts
+overlap. Formatting and all-feature all-target Hypercurve Clippy
+passed after correcting a missing test import and early iterator
+cloning. Verified nine patches against the parent and the final
+one against staged files. Full workflows were waived.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 20 serial issue IDs, 40 failing checks, four
+controls and R7 split. No new CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-metric-control-storage-20261230` at
+`7117c35d734670840025524da354978705b6c370` retains
+`docs/evidence/2026-12-30-metric-control-storage` (110 files, 577,321 bytes,
+digest `5b5ae09e7795ced0a50380f5e1878831d4205b2acc54e9662f5b9b946ca1a260`).

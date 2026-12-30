@@ -66565,15 +66565,21 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Polynomial evaluation and subdivision](rustdoc-audit.part-6.md#polynomial-evaluation-and-subdivision-30-december-2026)
 
+## Polynomial lengths and prefix sums (30 December 2026)
+
+[Polynomial lengths and prefix sums](rustdoc-audit.part-6.md#polynomial-lengths-and-prefix-sums-30-december-2026)
+
 ## Next work
 
-At this checkpoint 264 Rust files match explicit versions and 3,321
+At this checkpoint 272 Rust files match explicit versions and 3,317
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
-Follow the general control rows in `bezier_metric::subdivide_controls_at`,
-the weighted interpolation and midpoint helpers and remaining raw
-translations. Check storage failure in the scalar operations beneath
-the point owners and in other callers of infallible construction.
+Trace the scalar allocation in `Rational::add_one` on the folded
+cubic in the [metric review](rustdoc-audit.part-6.md#polynomial-lengths-and-prefix-sums-30-december-2026).
+Follow rational moment cache insertion, quadratic power growth and
+the partial fraction matrices in `bezier_moment.rs`. Check remaining
+raw translations and infallible point construction. Review benchmark
+fixture setup in `curve_region_boolean_batch.rs`.
 Check exact similarity images and the vector growth after proof
 collection in `recursive_quadratic.rs`. Trace temporary storage in
 Hypersolve's `exact_real_value_with_retained_witnesses`.

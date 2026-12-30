@@ -20,9 +20,8 @@
 //! an enclosing work refusal does not bound the cost of every integral.
 
 use std::borrow::Borrow;
-use std::ops::Range;
 
-use crate::bezier_metric::subdivide_controls_at;
+use crate::bezier_metric::prefix_controls_at;
 use crate::policy::{
     classify_result_with_work, curve_result_with_work, optional_predicate, optional_specialization,
     require_projection,
@@ -225,146 +224,9 @@ impl BezierAreaMoments2 {
     }
 }
 
-/// Exact prefix sums of Bezier signed-area boundary contributions.
-#[derive(Clone, Debug, PartialEq)]
-pub struct BezierAreaPrefixSums2 {
-    /// Entry `k` sums the first `k` segments. The initial zero makes an empty path and
-    /// empty subranges well-defined.
-    prefixes: Vec<Real>,
-}
-
-impl BezierAreaPrefixSums2 {
-    /// Builds prefix sums from exact per-segment signed-area contributions.
-    pub fn from_contributions(contributions: impl IntoIterator<Item = Real>) -> Self {
-        let mut prefixes = vec![Real::zero()];
-        for contribution in contributions {
-            let next = prefixes.last().expect("prefix list always contains zero") + &contribution;
-            prefixes.push(next);
-        }
-        Self { prefixes }
-    }
-
-    /// Builds prefix sums from polynomial quadratic Bezier segments.
-    pub fn from_quadratics<'a>(
-        curves: impl IntoIterator<Item = &'a QuadraticBezier2>,
-    ) -> CurveResult<Self> {
-        curves
-            .into_iter()
-            .map(QuadraticBezier2::signed_area_contribution)
-            .collect::<CurveResult<Vec<_>>>()
-            .map(Self::from_contributions)
-    }
-
-    /// Builds prefix sums from polynomial cubic Bezier segments.
-    pub fn from_cubics<'a>(
-        curves: impl IntoIterator<Item = &'a CubicBezier2>,
-    ) -> CurveResult<Self> {
-        curves
-            .into_iter()
-            .map(CubicBezier2::signed_area_contribution)
-            .collect::<CurveResult<Vec<_>>>()
-            .map(Self::from_contributions)
-    }
-
-    /// Returns the number of segment contributions represented by this table.
-    pub fn segment_count(&self) -> usize {
-        self.prefixes.len().saturating_sub(1)
-    }
-
-    /// Returns the total signed-area contribution of all stored segments.
-    pub fn total(&self) -> &Real {
-        self.prefixes
-            .last()
-            .expect("prefix list always contains zero")
-    }
-
-    /// Returns all exact prefix sums, including the initial zero.
-    pub fn prefixes(&self) -> &[Real] {
-        &self.prefixes
-    }
-
-    /// Subtract the two prefixes for the half-open segment range. Equal endpoints
-    /// give zero. A reversed range or an end beyond the segment count returns
-    /// `CurveError::InvalidBezierRange`.
-    pub fn range_contribution(&self, range: Range<usize>) -> CurveResult<Real> {
-        if range.start > range.end || range.end > self.segment_count() {
-            return Err(CurveError::InvalidBezierRange);
-        }
-        Ok(&self.prefixes[range.end] - &self.prefixes[range.start])
-    }
-}
-
-/// Exact prefix sums of Bezier area and first-moment boundary contributions.
-#[derive(Clone, Debug, PartialEq)]
-pub struct BezierAreaMomentPrefixSums2 {
-    /// Cumulative triples in traversal order, beginning with the zero triple even when
-    /// the input iterator is empty.
-    prefixes: Vec<BezierAreaMoments2>,
-}
-
-impl BezierAreaMomentPrefixSums2 {
-    /// Builds prefix sums from exact per-segment area/moment contributions.
-    pub fn from_contributions(contributions: impl IntoIterator<Item = BezierAreaMoments2>) -> Self {
-        let mut prefixes = vec![BezierAreaMoments2::zero()];
-        for contribution in contributions {
-            let next = prefixes
-                .last()
-                .expect("prefix list always contains zero")
-                .plus(&contribution);
-            prefixes.push(next);
-        }
-        Self { prefixes }
-    }
-
-    /// Builds area/moment prefix sums from polynomial quadratic Bezier segments.
-    pub fn from_quadratics<'a>(
-        curves: impl IntoIterator<Item = &'a QuadraticBezier2>,
-    ) -> CurveResult<Self> {
-        curves
-            .into_iter()
-            .map(QuadraticBezier2::area_moments_contribution)
-            .collect::<CurveResult<Vec<_>>>()
-            .map(Self::from_contributions)
-    }
-
-    /// Builds area/moment prefix sums from polynomial cubic Bezier segments.
-    pub fn from_cubics<'a>(
-        curves: impl IntoIterator<Item = &'a CubicBezier2>,
-    ) -> CurveResult<Self> {
-        curves
-            .into_iter()
-            .map(CubicBezier2::area_moments_contribution)
-            .collect::<CurveResult<Vec<_>>>()
-            .map(Self::from_contributions)
-    }
-
-    /// Returns the number of segment contributions represented by this table.
-    pub fn segment_count(&self) -> usize {
-        self.prefixes.len().saturating_sub(1)
-    }
-
-    /// Returns the total area/moment contribution of all stored segments.
-    pub fn total(&self) -> &BezierAreaMoments2 {
-        self.prefixes
-            .last()
-            .expect("prefix list always contains zero")
-    }
-
-    /// Returns all exact prefix sums, including the initial zero.
-    pub fn prefixes(&self) -> &[BezierAreaMoments2] {
-        &self.prefixes
-    }
-
-    /// Subtract the cumulative triples at the ends of a half-open segment range.
-    /// Equal endpoints give a zero triple. A reversed range or an end beyond the
-    /// segment count returns `CurveError::InvalidBezierRange`.
-    pub fn range_contribution(&self, range: Range<usize>) -> CurveResult<BezierAreaMoments2> {
-        if range.start > range.end || range.end > self.segment_count() {
-            return Err(CurveError::InvalidBezierRange);
-        }
-        Ok(self.prefixes[range.end].minus(&self.prefixes[range.start]))
-    }
-}
+mod prefix;
+/// Accumulate oriented Green integrals over complete segments.
+pub use prefix::{BezierAreaMomentPrefixSums2, BezierAreaPrefixSums2};
 
 impl QuadraticBezier2 {
     /// Returns this quadratic's exact signed area boundary contribution.
@@ -380,7 +242,7 @@ impl QuadraticBezier2 {
     }
 
     /// Integrate over `[0,t]` after checking t under the active predicate policy. An
-    /// exterior parameter is invalid. Unresolved ordering or denied work blocks
+    /// exterior parameter is invalid. Unresolved ordering, refused point storage or denied work blocks
     /// evaluation. Use [`crate::evaluate_under`] to observe any approximate decision.
     pub fn prefix_signed_area_contribution(&self, t: Real) -> crate::ExactCurveResult<Real> {
         self.prefix_signed_area_contribution_with_policy(t, &crate::policy::principal_context())
@@ -406,11 +268,7 @@ impl QuadraticBezier2 {
         t: Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Real>> {
-        prefix_signed_area_for_controls(
-            self.control_points().into_iter().cloned().collect(),
-            t,
-            policy,
-        )
+        prefix_signed_area_for_controls(&self.control_points().map(Clone::clone), t, policy)
     }
 
     /// Integrate the left de Casteljau subcurve on `[0,t]`, with the same parameter
@@ -442,11 +300,7 @@ impl QuadraticBezier2 {
         t: Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierAreaMoments2>> {
-        prefix_area_moments_for_controls(
-            self.control_points().into_iter().cloned().collect(),
-            t,
-            policy,
-        )
+        prefix_area_moments_for_controls(&self.control_points().map(Clone::clone), t, policy)
     }
 }
 
@@ -462,8 +316,8 @@ impl CubicBezier2 {
     }
 
     /// Integrate over `[0,t]` under the active predicate policy. An exterior t is
-    /// invalid. Unresolved ordering or denied work blocks evaluation. Use
-    /// [`crate::evaluate_under`] to observe any approximate decision.
+    /// invalid. Unresolved ordering, refused point storage or denied work blocks
+    /// evaluation. Use [`crate::evaluate_under`] to observe any approximate decision.
     pub fn prefix_signed_area_contribution(&self, t: Real) -> crate::ExactCurveResult<Real> {
         self.prefix_signed_area_contribution_with_policy(t, &crate::policy::principal_context())
             .map_err(|cause| {
@@ -488,11 +342,7 @@ impl CubicBezier2 {
         t: Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Real>> {
-        prefix_signed_area_for_controls(
-            self.control_points().into_iter().cloned().collect(),
-            t,
-            policy,
-        )
+        prefix_signed_area_for_controls(&self.control_points().map(Clone::clone), t, policy)
     }
 
     /// Integrate the left de Casteljau subcurve on `[0,t]`, with the same parameter
@@ -524,11 +374,7 @@ impl CubicBezier2 {
         t: Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierAreaMoments2>> {
-        prefix_area_moments_for_controls(
-            self.control_points().into_iter().cloned().collect(),
-            t,
-            policy,
-        )
+        prefix_area_moments_for_controls(&self.control_points().map(Clone::clone), t, policy)
     }
 }
 
@@ -799,8 +645,8 @@ fn rational_bezier_supported_weight_power_coordinates(
 
 /// Validate the unit parameter before subdivision and integrate the left control net. An
 /// exterior cut is invalid. Unresolved membership retains an ordering blocker.
-fn prefix_signed_area_for_controls(
-    controls: Vec<Point2>,
+fn prefix_signed_area_for_controls<const N: usize>(
+    controls: &[Point2; N],
     t: Real,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Real>> {
@@ -810,7 +656,7 @@ fn prefix_signed_area_for_controls(
             Some(false) => return Err(CurveError::InvalidBezierParameter),
             None => return Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
         }
-        let (prefix, _) = subdivide_controls_at(&controls, t)?;
+        let prefix = prefix_controls_at(controls, t)?;
         signed_area_for_controls(&prefix).map(Classification::Decided)
     })
 }
@@ -818,8 +664,8 @@ fn prefix_signed_area_for_controls(
 /// Integrate the three Green contributions on the left de Casteljau subcurve after
 /// checking the cut. Preserve invalid parameters, undecided ordering and work refusal
 /// separately.
-fn prefix_area_moments_for_controls(
-    controls: Vec<Point2>,
+fn prefix_area_moments_for_controls<const N: usize>(
+    controls: &[Point2; N],
     t: Real,
     policy: &CurveContext,
 ) -> CurveResult<Classification<BezierAreaMoments2>> {
@@ -829,7 +675,7 @@ fn prefix_area_moments_for_controls(
             Some(false) => return Err(CurveError::InvalidBezierParameter),
             None => return Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
         }
-        let (prefix, _) = subdivide_controls_at(&controls, t)?;
+        let prefix = prefix_controls_at(controls, t)?;
         area_moments_for_controls(&prefix).map(Classification::Decided)
     })
 }
@@ -2674,11 +2520,34 @@ mod tests {
 
     use crate::test_support::point;
 
+    /// Comparing two independently integrated forms may need the terminal.
+    /// That permission ends with this check. A later retained object on
+    /// the same thread must still be eligible for strict replay.
+    #[test]
+    fn moment_comparison_ends_its_observation() {
+        let policy = CurveContext::APPROXIMATE_512;
+        let zero = crate::test_support::terminally_unresolved_zero();
+        assert_eq!(policy.retained_object_policy(), CurveContext::STRICT);
+        assert_approximate_equality(&zero, &Real::zero());
+        assert_eq!(policy.retained_object_policy(), CurveContext::STRICT);
+        crate::test_support::qualified_observation(|| {
+            assert_approximate_equality(&zero, &Real::zero());
+            assert_eq!(policy.retained_object_policy(), policy);
+        });
+        assert_eq!(policy.retained_object_policy(), CurveContext::STRICT);
+    }
+
     /// Allow the approximate terminal when comparing independently reduced expressions.
-    /// Equality here carries no strict proof.
+    /// This fixture accepts an unverified comparison. Bound the observation
+    /// to the comparison so only an enclosing query inherits terminal use.
     fn assert_approximate_equality(actual: &Real, expected: &Real) {
-        let ordering = compare_reals(actual, expected, &CurveContext::APPROXIMATE_512);
-        assert_eq!(ordering, Some(std::cmp::Ordering::Equal));
+        let comparison = crate::evaluate_under(crate::PredicatePolicy::APPROXIMATE_512, || {
+            compare_reals(actual, expected, &CurveContext::APPROXIMATE_512)
+        });
+        assert_eq!(
+            comparison.into_unverified(),
+            Some(std::cmp::Ordering::Equal)
+        );
     }
 
     /// Require strict agreement with signed area and an exact midpoint split. Compare the
@@ -2948,7 +2817,7 @@ mod tests {
     #[test]
     fn moment_subdivision_rejects_empty_controls() {
         assert_eq!(
-            subdivide_controls_at(&[], Real::zero()),
+            prefix_controls_at(&[], Real::zero()),
             Err(CurveError::InvalidBezierRange)
         );
     }

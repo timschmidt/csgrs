@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Propagate Bézier prefix table failures (2026-12-30)
+
+In Hypercurve, `BezierAreaPrefixSums2::from_contributions` and
+`BezierAreaMomentPrefixSums2::from_contributions` now return
+`CurveResult<Self>`. Propagate the result before reading a range.
+For example, use `let table = BezierAreaPrefixSums2::from_contributions(areas)?;`.
+The quadratic and cubic constructors already return results.
+
+Refused table allocation or growth returns `CurveError::StorageUnavailable`.
+A stopped work scope blocks construction and range subtraction, including
+empty inputs. A failed constructor can consume contributions before it
+stops. Retry with a fresh iterator over the original data.
+
 ## Handle polynomial Bézier evaluation and subdivision failures (2026-12-30)
 
 In Hypercurve, `QuadraticBezier2::point_at` and `CubicBezier2::point_at`

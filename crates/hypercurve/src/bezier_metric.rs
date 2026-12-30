@@ -129,15 +129,13 @@ impl QuadraticBezier2 {
     ///
     /// The leaf count `2^max_depth` must fit `usize` or the scalar sum returns
     /// `CurveError::Scalar` with `OutOfRange`. Each node polls for denied work.
+    /// A refused point allocation returns [`CurveError::StorageUnavailable`].
     /// The tree grows exponentially. Neither this index check nor a root
     /// refinement budget bounds scalar expression growth, time or memory.
     pub fn refined_length_bounds(&self, max_depth: usize) -> CurveResult<BezierLengthBounds2> {
         check_metric_work()?;
         let leaves = metric_leaf_count(max_depth).ok_or(Problem::OutOfRange)?;
-        refined_length_bounds_for_controls(
-            self.control_points().into_iter().cloned().collect(),
-            leaves,
-        )
+        refined_length_bounds_for_controls(&self.control_points().map(Clone::clone), leaves)
     }
 
     /// Bound the prefix from zero through `t` without further bisections.
@@ -148,9 +146,9 @@ impl QuadraticBezier2 {
 
     /// Split at `t` in the closed unit interval and bound the left subcurve
     /// at [the requested depth](Self::refined_length_bounds). A proved exterior
-    /// value is invalid. Unresolved order, unindexable leaf counts and denied
-    /// work block evaluation. Keep the receipt from [`crate::evaluate_under`]
-    /// when allowing provisional comparisons.
+    /// value is invalid. Unresolved order, unindexable leaf counts, refused point
+    /// storage and denied work block evaluation. Keep the receipt from
+    /// [`crate::evaluate_under`] when allowing provisional comparisons.
     pub fn refined_prefix_length_bounds(
         &self,
         t: Real,
@@ -177,7 +175,8 @@ impl QuadraticBezier2 {
     /// A negative target or one proved too large is invalid. If the
     /// remaining right endpoint cannot prove reachability, `Ordering`
     /// blocks the query. Increasing `metric_depth` can resolve this gap.
-    /// Unindexable partitions and work denials block evaluation. Provisional
+    /// Unindexable partitions, refused point storage and denied work
+    /// block evaluation, including the constant-speed test. Provisional
     /// decisions require the surrounding [certainty receipt](crate::Provisional).
     pub fn inverse_length_parameter_region(
         &self,
@@ -187,7 +186,7 @@ impl QuadraticBezier2 {
     ) -> ExactCurveResult<BezierArcLengthParameterRegion2> {
         metric_query(CurveFamily2::QuadraticBezier, |policy| {
             inverse_length_parameter_region_for_controls(
-                self.control_points().into_iter().cloned().collect(),
+                &self.control_points().map(Clone::clone),
                 target_length,
                 search_depth,
                 metric_depth,
@@ -211,15 +210,13 @@ impl CubicBezier2 {
     ///
     /// The leaf count `2^max_depth` must fit `usize` or the scalar sum returns
     /// `CurveError::Scalar` with `OutOfRange`. Each node polls for denied work.
+    /// A refused point allocation returns [`CurveError::StorageUnavailable`].
     /// The tree grows exponentially. Neither this index check nor a root
     /// refinement budget bounds scalar expression growth, time or memory.
     pub fn refined_length_bounds(&self, max_depth: usize) -> CurveResult<BezierLengthBounds2> {
         check_metric_work()?;
         let leaves = metric_leaf_count(max_depth).ok_or(Problem::OutOfRange)?;
-        refined_length_bounds_for_controls(
-            self.control_points().into_iter().cloned().collect(),
-            leaves,
-        )
+        refined_length_bounds_for_controls(&self.control_points().map(Clone::clone), leaves)
     }
 
     /// Bound the prefix from zero through `t` without further bisections.
@@ -230,9 +227,9 @@ impl CubicBezier2 {
 
     /// Split at `t` in the closed unit interval and bound the left subcurve
     /// at [the requested depth](Self::refined_length_bounds). A proved exterior
-    /// value is invalid. Unresolved order, unindexable leaf counts and denied
-    /// work block evaluation. Keep the receipt from [`crate::evaluate_under`]
-    /// when allowing provisional comparisons.
+    /// value is invalid. Unresolved order, unindexable leaf counts, refused point
+    /// storage and denied work block evaluation. Keep the receipt from
+    /// [`crate::evaluate_under`] when allowing provisional comparisons.
     pub fn refined_prefix_length_bounds(
         &self,
         t: Real,
@@ -259,7 +256,8 @@ impl CubicBezier2 {
     /// A negative target or one proved too large is invalid. If the
     /// remaining right endpoint cannot prove reachability, `Ordering`
     /// blocks the query. Increasing `metric_depth` can resolve this gap.
-    /// Unindexable partitions and work denials block evaluation. Provisional
+    /// Unindexable partitions, refused point storage and denied work
+    /// block evaluation, including the constant-speed test. Provisional
     /// decisions require the surrounding [certainty receipt](crate::Provisional).
     pub fn inverse_length_parameter_region(
         &self,
@@ -269,7 +267,7 @@ impl CubicBezier2 {
     ) -> ExactCurveResult<BezierArcLengthParameterRegion2> {
         metric_query(CurveFamily2::CubicBezier, |policy| {
             inverse_length_parameter_region_for_controls(
-                self.control_points().into_iter().cloned().collect(),
+                &self.control_points().map(Clone::clone),
                 target_length,
                 search_depth,
                 metric_depth,
@@ -340,8 +338,8 @@ fn distance(first: &Point2, second: &Point2) -> CurveResult<Real> {
 
 /// Accumulate exactly the requested power-of-two leaf count in traversal
 /// order. A failed leaf discards both local sums.
-fn refined_length_bounds_for_controls(
-    controls: Vec<Point2>,
+fn refined_length_bounds_for_controls<const N: usize>(
+    controls: &[Point2; N],
     leaves: usize,
 ) -> CurveResult<BezierLengthBounds2> {
     let mut lower = Real::zero();
@@ -353,8 +351,8 @@ fn refined_length_bounds_for_controls(
 
 /// Validate the public parameter before splitting. An unindexable
 /// partition is a storage restriction, independent of predicate certainty.
-fn prefix_length_bounds_for_controls(
-    controls: &[Point2],
+fn prefix_length_bounds_for_controls<const N: usize>(
+    controls: &[Point2; N],
     t: Real,
     max_depth: usize,
     policy: &CurveContext,
@@ -369,15 +367,15 @@ fn prefix_length_bounds_for_controls(
             UncertaintyReason::StorageUnavailable,
         ));
     };
-    let (prefix, _) = subdivide_controls_at(controls, t)?;
-    refined_length_bounds_for_controls(prefix, leaves).map(Classification::Decided)
+    let prefix = prefix_controls_at(controls, t)?;
+    refined_length_bounds_for_controls(&prefix, leaves).map(Classification::Decided)
 }
 
 /// Maintain a left endpoint whose prefix is at most the target. Each
 /// successful move of the right endpoint proves its prefix is sufficient.
 /// If it never moves, the total lower bound must establish that inequality.
-fn inverse_length_parameter_region_for_controls(
-    controls: Vec<Point2>,
+fn inverse_length_parameter_region_for_controls<const N: usize>(
+    controls: &[Point2; N],
     target_length: Real,
     search_depth: usize,
     metric_depth: usize,
@@ -404,14 +402,14 @@ fn inverse_length_parameter_region_for_controls(
             UncertaintyReason::StorageUnavailable,
         ));
     };
-    let total_bounds = refined_length_bounds_for_controls(controls.clone(), leaves)?;
+    let total_bounds = refined_length_bounds_for_controls(controls, leaves)?;
     match compare_reals(&target_length, total_bounds.upper(), policy) {
         Some(Ordering::Greater) => return Err(CurveError::InvalidBezierArcLengthTarget),
         Some(Ordering::Less | Ordering::Equal) => {}
         None => return Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
     }
 
-    match exact_linear_parameter_inverse_length_region(&controls, target_length.clone(), policy)? {
+    match exact_linear_parameter_inverse_length_region(controls, target_length.clone(), policy)? {
         Classification::Decided(Some(region)) => return Ok(Classification::Decided(region)),
         Classification::Decided(None) => {}
         Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
@@ -425,7 +423,7 @@ fn inverse_length_parameter_region_for_controls(
         check_metric_work()?;
         let mid = ((&low + &high) / &two)?;
         let mid_bounds = decided!(
-            prefix_length_bounds_for_controls(&controls, mid.clone(), metric_depth, policy)?,
+            prefix_length_bounds_for_controls(controls, mid.clone(), metric_depth, policy)?,
             Ok
         );
         let lower_cmp = compare_reals(&target_length, mid_bounds.lower(), policy);
@@ -520,6 +518,7 @@ fn arc_length_span(start: Real, end: Real) -> Result<BezierParameterInterval, Un
 
 /// Compare each interior control with the matching affine fraction of
 /// the chord. A nonzero squared separation rules out constant velocity.
+/// A refused comparison point blocks the query before testing distance.
 fn controls_are_degree_elevated_linear_parameterization(
     controls: &[Point2],
     policy: &CurveContext,
@@ -552,7 +551,14 @@ fn controls_are_degree_elevated_linear_parameterization(
             Ok(parameter) => parameter,
             Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
         };
-        let expected = start.lerp(end, parameter);
+        let expected = decided!(
+            Point2::try_from(start.affine_coordinates(
+                end,
+                &(Real::one() - &parameter),
+                &parameter
+            ))
+            .map_or_else(crate::policy::projection_failure, Classification::Decided)
+        );
         match is_zero(&expected.distance_squared(control), policy) {
             Some(true) => {}
             Some(false) => return Classification::Decided(false),
@@ -564,14 +570,14 @@ fn controls_are_degree_elevated_linear_parameterization(
 
 /// Halve an admitted power-of-two leaf count at each internal node.
 /// Visit the left side first so the sums retain their scalar grouping.
-fn accumulate_refined_length_bounds(
-    controls: Vec<Point2>,
+fn accumulate_refined_length_bounds<const N: usize>(
+    controls: &[Point2; N],
     leaves: usize,
     lower: &mut Real,
     upper: &mut Real,
 ) -> CurveResult<()> {
     if leaves == 1 {
-        let refs = controls.iter().collect::<Vec<_>>();
+        let refs = controls.each_ref();
         let bounds = length_bounds_for_controls(&refs)?;
         *lower = &*lower + bounds.lower;
         *upper = &*upper + bounds.upper;
@@ -579,76 +585,71 @@ fn accumulate_refined_length_bounds(
     }
 
     check_metric_work()?;
-    let (left, right) = subdivide_controls_half(&controls)?;
-    accumulate_refined_length_bounds(left, leaves / 2, lower, upper)?;
-    accumulate_refined_length_bounds(right, leaves / 2, lower, upper)
+    let (left, right) = subdivide_controls_half(controls)?;
+    accumulate_refined_length_bounds(&left, leaves / 2, lower, upper)?;
+    accumulate_refined_length_bounds(&right, leaves / 2, lower, upper)
 }
 
-/// Read both oriented edges of the de Casteljau triangle at one half.
-/// Empty input is invalid and midpoint division can fail.
-fn subdivide_controls_half(controls: &[Point2]) -> CurveResult<(Vec<Point2>, Vec<Point2>)> {
-    if controls.is_empty() {
-        return Err(CurveError::InvalidBezierRange);
-    }
-
-    let mut levels = vec![controls.to_vec()];
-    while levels.last().map(|level| level.len()).unwrap_or(0) > 1 {
-        let Some(previous) = levels.last() else {
-            return Err(CurveError::InvalidBezierRange);
-        };
-        let next = previous
-            .windows(2)
-            .map(|pair| midpoint_point(&pair[0], &pair[1]))
-            .collect::<CurveResult<Vec<_>>>()?;
-        levels.push(next);
-    }
-
-    let left = levels
-        .iter()
-        .map(|level| level[0].clone())
-        .collect::<Vec<_>>();
-    let right = levels
-        .iter()
-        .rev()
-        .map(|level| level[level.len() - 1].clone())
-        .collect::<Vec<_>>();
+/// Bisect by addition and exact division, retaining both children in
+/// traversal order. The final point is shared across the cut.
+fn subdivide_controls_half<const N: usize>(
+    controls: &[Point2; N],
+) -> CurveResult<([Point2; N], [Point2; N])> {
+    let mut right = controls.clone();
+    let left = subdivision_prefix(controls, Some(&mut right), |a, b| {
+        let two = Real::from(2_i8);
+        Ok([((&a[0] + &b[0]) / &two)?, ((&a[1] + &b[1]) / two)?])
+    })?;
     Ok((left, right))
 }
 
-/// Return the control lists for `[0, t]` and `[t, 1]`, sharing the split
-/// point. Empty input is invalid. Callers in length, signed area and
-/// moment queries validate `t` before this unrestricted affine construction.
-pub(crate) fn subdivide_controls_at(
-    controls: &[Point2],
+/// Restrict to the chart from zero to `t`. Length and Green integral
+/// queries check membership in the unit interval before entering this
+/// affine construction. Only the prefix needs point storage.
+pub(crate) fn prefix_controls_at<const N: usize>(
+    controls: &[Point2; N],
     t: Real,
-) -> CurveResult<(Vec<Point2>, Vec<Point2>)> {
-    if controls.is_empty() {
+) -> CurveResult<[Point2; N]> {
+    let one_minus_t = Real::one() - &t;
+    subdivision_prefix(controls, None, |a, b| {
+        Ok(Point2::blend_coordinates(a, b, &one_minus_t, &t))
+    })
+}
+
+/// Read the two edges of the de Casteljau triangle from one shrinking
+/// row. Each forward update reads the still unmodified pair at i and
+/// i+1. The first entry of each new row extends the prefix. When the
+/// caller supplies a copy of the source for the suffix, the last entry
+/// fills that polygon backwards towards the cut.
+///
+/// The public sources have three or four controls. An empty net has no
+/// endpoints. Failed arithmetic or point allocation discards the partial
+/// construction in the caller before either child can escape.
+fn subdivision_prefix<const N: usize>(
+    controls: &[Point2; N],
+    mut suffix: Option<&mut [Point2; N]>,
+    blend: impl Fn(&[Real; 2], &[Real; 2]) -> CurveResult<[Real; 2]>,
+) -> CurveResult<[Point2; N]> {
+    if N == 0 {
         return Err(CurveError::InvalidBezierRange);
     }
-
-    let one_minus_t = Real::one() - &t;
-    let mut levels = vec![controls.to_vec()];
-    while levels.last().map(|level| level.len()).unwrap_or(0) > 1 {
-        let Some(previous) = levels.last() else {
-            return Err(CurveError::InvalidBezierRange);
-        };
-        let next = previous
-            .windows(2)
-            .map(|pair| pair[0].lerp_with_weights(&pair[1], &one_minus_t, &t))
-            .collect::<Vec<_>>();
-        levels.push(next);
+    let mut prefix = controls.clone();
+    let mut row = controls.each_ref().map(|p| [p.x().clone(), p.y().clone()]);
+    for (depth, slot) in prefix.iter_mut().enumerate().skip(1) {
+        let width = N - depth;
+        for i in 0..width {
+            row[i] = blend(&row[i], &row[i + 1])?;
+        }
+        *slot = Point2::try_from(row[0].clone())?;
+        if let Some(right) = suffix.as_deref_mut() {
+            right[width - 1] = if width == 1 {
+                slot.clone()
+            } else {
+                Point2::try_from(row[width - 1].clone())?
+            };
+        }
     }
-
-    let left = levels
-        .iter()
-        .map(|level| level[0].clone())
-        .collect::<Vec<_>>();
-    let right = levels
-        .iter()
-        .rev()
-        .map(|level| level[level.len() - 1].clone())
-        .collect::<Vec<_>>();
-    Ok((left, right))
+    Ok(prefix)
 }
 
 /// Convert a control index or degree exactly. Indices beyond `i32` are
@@ -657,15 +658,6 @@ fn positive_usize_as_real(value: usize) -> Result<Real, UncertaintyReason> {
     i32::try_from(value)
         .map(Real::from)
         .map_err(|_| UncertaintyReason::Unsupported)
-}
-
-/// Average each coordinate by exact scalar division for bisection.
-fn midpoint_point(first: &Point2, second: &Point2) -> CurveResult<Point2> {
-    let two = Real::from(2_i8);
-    Ok(Point2::new(
-        ((first.x() + second.x()) / &two)?,
-        ((first.y() + second.y()) / two)?,
-    ))
 }
 
 /// Check inverse witnesses, refinement limits and policy behavior.
@@ -732,7 +724,7 @@ mod tests {
             Err(CurveError::InvalidBezierRange)
         );
         assert_eq!(
-            subdivide_controls_at(&[], Real::zero()),
+            prefix_controls_at(&[], Real::zero()),
             Err(CurveError::InvalidBezierRange)
         );
     }
@@ -1034,3 +1026,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod storage_tests;

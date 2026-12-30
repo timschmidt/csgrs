@@ -4732,3 +4732,93 @@ fn polynomial_bezier_point_storage_is_retryable() {
         }
     }
 }
+
+/// Exercise actual point owners and both cumulative table allocations.
+/// The cubic x = 1 + (2t−1)³ has a stationary midpoint but no
+/// reversal. With controls alternating between zero and two, the
+/// midpoint rows contain only ones. Other scalar payloads can have
+/// the same allocation layout as a point on the host.
+#[test]
+fn bezier_measurement_storage_is_retryable() {
+    use hypercurve::{
+        BezierAreaMomentPrefixSums2, BezierAreaMoments2, BezierAreaPrefixSums2, CubicBezier2,
+        CurveFamily2, CurveOperation2, ExactCurveError, Point2, Real,
+    };
+    use std::alloc::Layout;
+
+    let p = Point2::from_values;
+    let c = CubicBezier2::new(p(0, 0), p(2, 0), p(0, 0), p(2, 0));
+    let half = (Real::one() / Real::from(2)).unwrap();
+    let (owner, layout) =
+        test_allocation::try_refuse(None, 0, || Point2::try_from([Real::zero(), Real::one()]));
+    assert_eq!(owner, Err(CurveError::StorageUnavailable));
+    assert!(layout.is_some());
+    let length = || c.refined_length_bounds(1);
+    for skip in 0..5 {
+        assert_eq!(
+            refuse(layout, skip, length),
+            Err(CurveError::StorageUnavailable)
+        );
+    }
+    let (result, extra) = test_allocation::try_refuse(layout, 5, length);
+    assert!(extra.is_none());
+    let bounds = result.unwrap();
+    assert_eq!(bounds.lower(), &Real::from(2));
+    assert_eq!(bounds.upper(), bounds.lower());
+
+    let prefix = || c.prefix_length_bounds(half.clone());
+    for skip in 0..3 {
+        let error = refuse(layout, skip, prefix).unwrap_err();
+        assert_eq!(error.family(), Some(CurveFamily2::CubicBezier));
+        assert!(
+            matches!(error,ExactCurveError::Blocked(b) if b.reason()==UncertaintyReason::StorageUnavailable && b.operation()==CurveOperation2::Evaluation)
+        );
+    }
+    let (result, extra) = test_allocation::try_refuse(layout, 3, prefix);
+    assert!(extra.is_none());
+    let bounds = result.unwrap();
+    assert_eq!(bounds.lower(), &(Real::from(2) * half));
+    assert_eq!(bounds.upper(), bounds.lower());
+
+    let table = || BezierAreaMomentPrefixSums2::from_cubics([&c]);
+    assert_eq!(
+        refuse(
+            Some(Layout::array::<BezierAreaMoments2>(2).unwrap()),
+            0,
+            table
+        ),
+        Err(CurveError::StorageUnavailable)
+    );
+    assert_eq!(table().unwrap().total(), &BezierAreaMoments2::zero());
+    let areas = || {
+        BezierAreaPrefixSums2::from_contributions([Real::one()].into_iter().filter(|_| true))
+    };
+    for skip in 0..2 {
+        assert_eq!(refuse(None, skip, areas), Err(CurveError::StorageUnavailable));
+    }
+    assert_eq!(areas().unwrap().prefixes(), &[Real::zero(), Real::one()]);
+}
+
+#[path = "../crates/hypercurve/tests/support/rectangle_path.rs"]
+mod rectangle_path;
+
+/// A failed edge conversion must leave the benchmark without a
+/// fixture. Exercise each of the four curve owners before retrying.
+#[test]
+fn rectangle_refusal() {
+    use hypercurve::{Curve2, LineSeg2, Point2};
+    let line =
+        LineSeg2::try_new(Point2::from_values(0, 0), Point2::from_values(4, 0)).unwrap();
+    let (outcome, layout) = test_allocation::try_refuse(None, 1, || Curve2::try_from(line));
+    assert_eq!(outcome, Err(CurveError::StorageUnavailable));
+    assert!(layout.is_some());
+    let build = || rectangle_path::rectangle_path(0, 0, 4, 4);
+    for skip in 0..4 {
+        let err = refuse(layout, skip, build).unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<CurveError>(),
+            Some(&CurveError::StorageUnavailable)
+        );
+    }
+    assert_eq!(build().unwrap().curves().len(), 4);
+}
