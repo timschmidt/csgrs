@@ -291,6 +291,153 @@ class ScopeInventory(unittest.TestCase):
         self.assertFalse(report["ledger_observation_unchanged"])
         self.assertEqual(report["ledger_volumes"], expected_hashes)
 
+    def test_malformed_index_cannot_alias_the_reviewed_path(self):
+        """Require complete Git records and distinct, consistent stages per path."""
+        entry = b"100644 abc 0\tfile\0"
+        self.assertEqual(rustdoc_scope.index_entries(b""), {})
+        for listing in [entry[:-1], entry + b"\0", entry * 2, entry + b"100644 def 2\tfile\0",
+                        b"100644 abc 0\t.\0", b"100644 abc 0\t./file\0",
+                        b"100644 abc 0\ta//file\0", b"100644 abc 0\tfile/\0"]:
+            with self.subTest(listing=listing), self.assertRaises(ValueError):
+                rustdoc_scope.index_entries(listing)
+
+    def test_index_change_invalidates_even_a_matching_record(self):
+        """Preserve locators but withhold version comparisons on a moving index."""
+        path = self.write("wire.rs", "one")
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        ledger = self.write("audit.md", f"- Whole-file SHA-256 `wire.rs` `{digest}`\n")
+        self.git("add", ".")
+        original = rustdoc_scope.file_record
+
+        def add_file(root, relative, entries):
+            """Change the index once between the two Git observations."""
+            if relative == path.name:
+                self.write("later.rs", "two")
+                self.git("add", "later.rs")
+            return original(root, relative, entries)
+
+        with patch.object(rustdoc_scope, "file_record", side_effect=add_file):
+            report = rustdoc_scope.scan(self.root, ledger)
+        self.assertFalse(report["git_observations_unchanged"])
+        self.assertFalse(report["metadata_scan_complete"])
+        self.assertEqual(report["summary"]["rust_whole_file_versions"], {"unavailable": 1})
+        self.assertEqual(report["files"][-1]["ledger_references"][0]["sha256"], digest)
+
+    def test_explicit_external_ledger_is_a_source_only(self):
+        """An absolute external source has no indexed siblings or file record."""
+        ledger = self.workspace / "outside.md"
+        digest = hashlib.sha256(b"one").hexdigest()
+        self.write("wire.rs", "one")
+        self.git("add", "wire.rs")
+        ledger.write_text(f"- Whole-file SHA-256 `wire.rs` `{digest}`\n")
+        report = rustdoc_scope.scan(self.root, ledger)
+        self.assertEqual(report["schema"], 2)
+        self.assertEqual(report["ledger"], os.fspath(ledger))
+        self.assertEqual(report["ledger_volumes"], {})
+        self.assertEqual(report["summary"]["tracked_paths"], 2)
+        self.assertEqual(report["summary"]["rust_whole_file_versions"], {"same_bytes": 1})
+
+    def test_primary_ledger_uses_the_same_regular_file_rule_as_volumes(self):
+        """The CLI cannot silently use a symlink as the reference source."""
+        alias = self.write("other.md", "unrelated text\n")
+        primary = self.root / "audit.md"
+        primary.unlink()
+        primary.symlink_to(alias)
+        with self.assertRaises(ValueError):
+            self.report()
+        self.git("add", "audit.md")
+        with self.assertRaises(ValueError):
+            self.report()
+        primary.unlink()
+        self.write("audit.md", "regular in the worktree\n")
+        with self.assertRaises(ValueError):
+            self.report()
+
+    def test_primary_ledger_redirected_directory_is_rejected(self):
+        """A directory alias must not substitute a different ledger."""
+        self.write("source/audit.md", "different source")
+        (self.root / "link").symlink_to("source", target_is_directory=True)
+        with self.assertRaises(ValueError):
+            rustdoc_scope.scan(self.root, Path("link/audit.md"))
+
+    def test_ledger_hash_must_match_the_observed_file_record(self):
+        """A restored reference source can still contradict its worktree observation."""
+        for name in ("audit.md", "audit.part-1.md"):
+            path = self.write(name, "old text\n")
+            self.git("add", name)
+            original = rustdoc_scope.file_record
+
+            def temporary_edit(root, relative, entries):
+                """Observe a complete alternate body only during the file pass."""
+                if relative != name:
+                    return original(root, relative, entries)
+                path.write_bytes(b"other text\n")
+                try:
+                    return original(root, relative, entries)
+                finally:
+                    path.write_bytes(b"old text\n")
+
+            with self.subTest(name=name), patch.object(
+                    rustdoc_scope, "file_record", side_effect=temporary_edit):
+                report = self.report()
+                self.assertFalse(report["ledger_observation_unchanged"])
+                self.assertFalse(report["metadata_scan_complete"])
+                self.assertTrue(all(row["whole_file_version"] == "unavailable"
+                                    for row in report["files"]))
+
+    def test_whole_file_records_are_content_bound_and_path_specific(self):
+        """Only an explicit review for these bytes and this path gives a match."""
+        path = self.write("wire path.rs", "one\n")
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        self.write("other.rs", "one\n")
+        self.write("plain.md", "one\n")
+        self.write("audit.md", f"Reviewed `other.rs` at `{digest}`\n"
+                               f"| `plain.md` | partial | `{digest}` |\n"
+                               f"- Whole-file SHA-256 `wire path.rs` `{'0' * 64}`\n")
+        line = f"- Whole-file SHA-256 `wire path.rs` `{digest}`\n"
+        self.write("audit.part-2.md", "# Full read\n" + line)
+        self.git("add", ".")
+        report = self.report()
+        records = {row["path"]: row for row in report["files"]}
+        self.assertEqual(report["summary"]["whole_file_versions"],
+                         {"same_bytes": 1, "unrecorded": 4})
+        self.assertEqual(records["wire path.rs"]["ledger_references"], [
+            {"line": 3, "kind": "whole_file", "sha256": "0" * 64},
+            {"ledger": "audit.part-2.md", "line": 2, "kind": "whole_file", "sha256": digest},
+        ])
+        self.assertEqual(records["wire path.rs"]["whole_file_version"], "same_bytes")
+        self.assertEqual(records["other.rs"]["whole_file_version"], "unrecorded")
+        self.assertEqual(records["plain.md"]["whole_file_version"], "unrecorded")
+        self.assertEqual(report["semantic_review_coverage"], "not inferred")
+        path.write_bytes(b"two\n")
+        report = self.report()
+        self.assertTrue(report["metadata_scan_complete"])
+        self.assertEqual(report["summary"]["rust_whole_file_versions"],
+                         {"different_bytes": 1, "unrecorded": 1})
+        path.unlink()
+        report = self.report()
+        self.assertEqual(report["summary"]["rust_whole_file_versions"]["unavailable"], 1)
+
+    def test_link_text_and_fenced_examples_do_not_match_whole_file_records(self):
+        """Link targets are not file bodies. Demonstrations are not review records."""
+        self.write("wire.rs", "one")
+        (self.root / "link.rs").symlink_to("one")
+        digest = hashlib.sha256(b"one").hexdigest()
+        self.write("audit.md", f"- Whole-file SHA-256 `link.rs` `{digest}`\n"
+                               f"````text\n```\n- Whole-file SHA-256 `wire.rs` `{digest}`\n````\n"
+                               f"~~~\n- Whole-file SHA-256 `wire.rs` `{digest}`\n~~~\n")
+        self.git("add", ".")
+        report = self.report()
+        self.assertEqual(report["summary"]["rust_whole_file_versions"],
+                         {"unavailable": 1, "unrecorded": 1})
+
+    def test_bad_whole_file_record_cannot_silently_disappear(self):
+        """Fail at the source line even for a record whose path has since retired."""
+        self.write("audit.part-1.md", "# Review\n- Whole-file SHA-256 `old.rs` `abc`\n")
+        self.git("add", ".")
+        with self.assertRaisesRegex(ValueError, "audit.part-1.md:2"):
+            self.report()
+
     def test_volume_must_remain_a_regular_file(self):
         """An indexed volume replaced by a link cannot provide audit text."""
         volume = self.write("audit.part-1.md", "original")

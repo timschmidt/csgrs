@@ -7843,3 +7843,263 @@ finding or upstream rerun.
 Local evidence branch `rustdoc-editor-plot-20261230` at
 `1589e6ae4116ff447578933b34789d9c846494eb` retains `docs/evidence/2026-12-30-editor-plot`
 (114 files, 318,945 bytes, digest `085ec26471769e654deb9dc35a3a227ab47753776506daea908c53bc333c71f1`).
+
+## Review versions and resultant admission (30 December 2026)
+
+Under P6 and P37, reviewed the scope scanner, its isolated Git
+fixtures, Hypersolve's ordered-field elimination and the coefficient
+storage tests throughout. Reviewed the Hypercurve mapped chord
+consumer and Hyperlimit checklist along the affected paths only.
+
+- Whole-file SHA-256 `scripts/rustdoc_scope.py` `95389f74ae261a97010c5ac67e39bfbb8eb8c48e3118779312ca36e9dbdca2ff`
+- Whole-file SHA-256 `scripts/test-rustdoc-scope.py` `e995612929a7f6f135c31019dbe651faff0a27014755ddd2fff42aea8f3d2164`
+- Whole-file SHA-256 `crates/hypersolve/src/ordered_field_resultant.rs` `82b34a8c626dbaeeef64271002216af338d2d4fe905cad203fba09ef1c58a590`
+- Whole-file SHA-256 `crates/hypersolve/src/ordered_field_resultant/bounded.rs` `46af8fc597df896a74d37ac120946795c0b4d6020af5fd0890c2ebccc4f68473`
+- Whole-file SHA-256 `crates/hypersolve/src/ordered_field_resultant/pencil.rs` `a9cd80d01ebfbbdf00398d7400e9e735d372579b7bcda8c97895e313f625f166`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/resultants.rs` `5ae312ee81e1cb1dc8ca856ed8ff05c79fae5a34fa18fe67f00fb4d746fd48f5`
+
+### Reference integrity
+
+At `37268aed0` the primary ledger could be a link or have a redirected
+parent. A ledger temporarily replaced during file hashing could produce
+a successful inventory with inconsistent hashes even after the original
+was restored. The same issue affected indexed supplements. All sources
+now use the same regular-file rule and tracked observations must agree.
+An explicitly named external ledger stays outside the tracked inventory.
+
+The shared Git reader now rejects truncated, empty and aliased records
+and duplicate or incompatible stages. Real conflicts keep distinct
+stages. The checklist still requires a regular stage-zero source and
+retains its separate nonignored untracked inputs. Nine new scope tests
+exercise these boundaries, version changes, exact paths, ordinary
+locators, fenced examples and moving observations.
+
+### Resultant admission
+
+The engine orients ascending ragged rows, validates supplied terms by
+unit scaling and trims by exact sign. The retained polynomial keeps
+its magnitude across the constant and linear identities, equal-degree
+Bézout determinant and unequal-degree Sylvester determinant. Field
+copy failures remain distinct from solver storage refusal. Embeddings,
+arithmetic and sign probes count toward the local limit. A storage-only
+copy may fail without using a slot. The shared work scope can still
+refuse an attempt. None of these counters measures complete heap use.
+
+The ordinary degree check skips matrix admission when either input is
+zero. Perturbing the second equation adds a formal constant in the
+eliminated variable. This can change admission even if the solver
+needs no matrix. For `F = 3(y−1)²(y−x)`, an ordinary zero second
+operand yields `[0]` with a zero matrix allowance. With the perturbation,
+`Res_y(F,z) = z³` needs nine nominal entries. With `P = 2(y−1)`,
+`Res_y(F,P+z) = 3z²(2x−2+z)` needs sixteen. Both policies rejected
+one fewer entry in each case and returned the exact first surviving
+term on retry. A zero first operand still gives no surviving term.
+Hypercurve uses these projections to select candidates, with separate
+domain, component and original-equation checks.
+
+### Historical whole-file versions
+
+Checked the complete archive manifest records for 22 earlier review
+batches and matched their `whole-files.txt` lists to the corresponding
+review notes. The 91 records below describe 69 paths. At `37268aed0`,
+45 paths still matched a recorded version, including 44 Rust files.
+The four Rust reads above leave 20 changed paths in this group. These
+historical entries retain the scope and limits of the linked reviews.
+They do not imply another read today. Other batches remain to reconcile.
+
+[Recursive coefficient transport (28 December 2026)](rustdoc-audit.md#recursive-coefficient-transport-28-december-2026)
+
+- Whole-file SHA-256 `crates/hypercurve/src/selected_field.rs` `5aae183987c95fcc6780549f36eb709abecf0f1d11f9e9ba82afda54d397a1c0`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/selected_rows.rs` `930449fb78378a72879a8dd2af3c674f533a7d80bdb9a4f55a3db3f6f912ee3b`
+- Whole-file SHA-256 `crates/hypersolve/src/selected_polynomial_field/inverse.rs` `1c229adfd646f6a0c1a42717c1dc21d2bf05084ba5c34b9613f36dd2faf1cd5e`
+- Whole-file SHA-256 `crates/hypersolve/src/selected_polynomial_field/normalize.rs` `f7a10233a45352134caf56b100c26355fa377cd30f6e77dd1921ba6455426537`
+- Whole-file SHA-256 `crates/hypersolve/src/selected_polynomial_field/witness.rs` `9069903766c3ad96e7059c4fd1f8610fc1707bd7975eb7b6bf0a73ee3a8b4a10`
+
+[Tuple remainders and trivariate grids (28 December 2026)](rustdoc-audit.md#tuple-remainders-and-trivariate-grids-28-december-2026)
+
+- Whole-file SHA-256 `crates/hypersolve/src/tensor_support.rs` `5986c6bb598337960e80048c85c6c2454a4a7d3e964a5808feebcf7b66ff38af`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/cusp_contact.rs` `31f4701991c7e85088b83336a88a304ccbcf764fde78b7a049390d5e6ee56805`
+- Whole-file SHA-256 `crates/hypersolve/src/trivariate_arithmetic.rs` `be416596f6e7bcc91caf37ef49a2097569e8441ee5d46f9f7ff7adc3e9cf8b0b`
+
+[Prepared semicircle rays (29 December 2026)](#prepared-semicircle-rays-29-december-2026)
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/cusp_semicircle/point_ray.rs` `9b5fff67d96e6f0d3deca344d6681ff64d50e8f1527ce89f03fc6eb5209c38f2`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/arc_ray_replay.rs` `97fe8613b4e7bc0ba3c84c8281af9cb198386ac49b8928d88aaa3ca8dcf68211`
+
+[Native summary refusals and contour borrowing (29 December 2026)](#native-summary-refusals-and-contour-borrowing-29-december-2026)
+
+- Whole-file SHA-256 `crates/hypercurve/src/region.rs` `f73defc6f8a3ffcdf9d5af097f34b49cda8b8504d125ec5973a4df3d393c0ef9`
+- Whole-file SHA-256 `crates/hypercurve/src/prepared/summary_tests.rs` `8e655c71cd34c98d4e8674bb2a9b3d60e2e287e1a7aa83ffb56cfa874e9943e9`
+
+[Cold quadratic endpoints and structural facts (29 December 2026)](#cold-quadratic-endpoints-and-structural-facts-29-december-2026)
+
+- Whole-file SHA-256 `crates/hypercurve/src/facts.rs` `9c698f73874c4171dfaa9743f75cf181df0a0bf99b12ecc38dfe5bedf4761738`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_arrangement/work_tests.rs` `a073e55aede258e2014a8ed086b0604f22368d24a97003eb0e7220d22c2e7af0`
+
+[Ordered-field coefficient ownership (29 December 2026)](#ordered-field-coefficient-ownership-29-december-2026)
+
+- Whole-file SHA-256 `crates/hypersolve/src/ordered_field_roots/complete.rs` `f7b8e9e575e5a454c12b309e9f9c54765491aa9b506f77ad80c420b7f1764f1f`
+- Whole-file SHA-256 `crates/hypersolve/src/root_sign/endpoints.rs` `5c6854e3a2c541092e0b981072019ff275be3b15084d1cb0fd4f6c57aa3b7f43`
+- Whole-file SHA-256 `crates/hypersolve/src/root_sign/prepared.rs` `8daef07cc7a8c600c610e2291d702b2b967ee3c1cbb3c9eab9bf8daca3bb83b1`
+
+[Selected-field certificates and residues (29 December 2026)](#selected-field-certificates-and-residues-29-december-2026)
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_tangent_order/work_tests.rs` `e2143eb99682c35ccd141ad3fca994fc94d3301636c25f0ca7d5560a66f8406b`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/field_residues.rs` `189ba1a03712ba92861c04565b1af3567245e4a2c675ead0c27f9ae2daa1dda7`
+
+[Shared field certificates (29 December 2026)](#shared-field-certificates-29-december-2026)
+
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/field_residues.rs` `fea2623db99d116ce6c397373f6ebc548e315c5dd3d3913bdaafeeae444f9f25`
+- Whole-file SHA-256 `crates/hypersolve/Cargo.toml` `6e17516c201ad55d8d8158551e394c09b18576a67e9ac9dfc7451c0bd314794c`
+
+[Joint polynomial point owners (29 December 2026)](#joint-polynomial-point-owners-29-december-2026)
+
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_point.rs` `67f2f9fedf8709474d2c6470facd7b2f206ecdc04d1eb01590f33ce12e2d2ba9`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_point/joint.rs` `c528c376567133496d2e187479600964ee63570f4f5cc95e38f77e56efdbe228`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_point/storage_tests.rs` `53a8ed2e81c8bb0602ba1bc57b2844f1078b935d6f01ce9468cae71a0f276000`
+- Whole-file SHA-256 `crates/hypercurve/src/storage.rs` `0662283de66c232a993fc8d61456e6fab22997534a5ce24430bc71c07141111c`
+- Whole-file SHA-256 `crates/hypercurve/src/rational_map.rs` `874d05903c9d727992014d4d858eb3f0c21b2b1cb7c32b53ebe49c642ef058b2`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_curve_selected_chord.rs` `ddadc9375c62216fad08c2c29a92950c2042ad1abde263c299560e32d51fe3f2`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_curve_selected_circle.rs` `8c9751ad2f153754fc2be31e4dddb5d5a137665588774bebd1f2b6fb6739ca85`
+
+[Mapped polynomial sections (29 December 2026)](#mapped-polynomial-sections-29-december-2026)
+
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_curve_mapped_chord.rs` `4d382589808e120bd4b04ac97ee9d86e875048aaccdc5ecd7a3e0f5517d3f623`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_curve_mapped_chord_tests.rs` `a25519d9fdd82cc82f9484bf8af58928416a70837388d3076fd0334a7d61029f`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_curve_selected_chord.rs` `88b3d0f94d707ff9a342485464d51c8811d095e666c9814dede8882c2b9dbd60`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_curve_chord.rs` `e01d8468cf4c0d71e01022759549fb7bcbd97d24eb545d47429ef8f0f63c1ce4`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_curve_mapped_components.rs` `e7ef5d432f5dd164e37a1be06c99b62ec4fb65acf3acb270f86a285f30bd0014`
+
+[Point batch results and refusals (29 December 2026)](#point-batch-results-and-refusals-29-december-2026)
+
+- Whole-file SHA-256 `crates/hypercurve/src/native_region_tests/batch_tests.rs` `29f632064a2e981ff4e7512557e828e69908690b24f44c678b7c5b557ccfa943`
+
+[Shared point projections (29 December 2026)](#shared-point-projections-29-december-2026)
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/rational_form/arithmetic.rs` `303ea22edec572a1e0bdaaf9d1604ff1ffcf5979c227970be0303e3dab6eed87`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/rational_form/grid_tests.rs` `e43c36e958ae8f7cbf3afb983eceac7d42ff84a9f9b5155ec6a0863b3f9ab069`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/cusp_semicircle/differentials.rs` `8437c96f00d795c11143ed98bbc304ddac9868d6e1f3335d321f5cf6015114be`
+
+[Shared point sources and degree scans (29 December 2026)](#shared-point-sources-and-degree-scans-29-december-2026)
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/rational_form.rs` `9b721d51494e581b7c27c27bdd858d269c7c478cf224936da950d551cdfe40e8`
+- Whole-file SHA-256 `crates/hypercurve/src/rational_map.rs` `71a427fb8b43b329971edced1bc0ae0a17ebbc1b52abbf01b3b54d77ccd78731`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/rational_form/grid_tests.rs` `7ff8a4d9c474fa9c2244f26480b11703493a4da9b99900089cd713ed715ca621`
+
+[Recursive quadratic projection (29 December 2026)](#recursive-quadratic-projection-29-december-2026)
+
+- Whole-file SHA-256 `crates/hypersolve/src/recursive_quadratic_field/polynomial.rs` `4c791a92449a5b50703e343a0f05f19cc5804d6d385faea836cf2c060049f4f9`
+- Whole-file SHA-256 `crates/hypersolve/src/recursive_quadratic_field/projective_scalar.rs` `6e123d45a90abd590837ef469bfe31b7f01a604b62e21ee57ba8f2917ee4ab2e`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/selected_rows.rs` `5fab85ceb0b71a6646fa43209ac167b0fda0d1639faf249c1217b55096ffaecc`
+- Whole-file SHA-256 `crates/hypersolve/src/selected_polynomial_field/definition/replay.rs` `d91b2a2d709d978a44a69af35fe9fcf09ff22533ba8b1459be14b8eb70168e23`
+- Whole-file SHA-256 `crates/hypersolve/src/classification.rs` `0bed8ea2bc2b866d3b3187814837fcfb606207b8dc398226544b72d5800719a2`
+- Whole-file SHA-256 `crates/hypersolve/src/selected_polynomial_field/normalize.rs` `520958f24c8daadcb6770509af9f9106760f4d2bd4ca7e5b2f470e56c8269148`
+- Whole-file SHA-256 `crates/hypercurve/src/storage.rs` `046a0f41c828644e6fe0115fc2d530c86939cec4cc2553e3de2ee5fe239c59f3`
+- Whole-file SHA-256 `crates/hypersolve/tests/surface_polynomial_maps.rs` `28a3e83cc340aa0ceb3d1c7c88fbf4e039c777e33791c673d415cdf4f19bc881`
+- Whole-file SHA-256 `crates/hypersolve/tests/recursive_polynomial_substitution.rs` `43b8ca0667c2c02296acca43899e8d89b21f4da9024430cf86174390e5a2d145`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/polynomial_field.rs` `69c7117b49bf745b650b0646ad5d013d5e5d359c871f045b568e86196ec1848e`
+
+[Ordered-field resultant storage (29 December 2026)](#ordered-field-resultant-storage-29-december-2026)
+
+- Whole-file SHA-256 `crates/hypersolve/src/ordered_field_resultant.rs` `b7127e13fd9642fd745e5a3396a76c5d3cdfc9844bf060a67df63f09153417b5`
+- Whole-file SHA-256 `crates/hypersolve/src/ordered_field_resultant/pencil.rs` `23227934ac9d914271066d7d32c03bc42ed42f65c2824ad27bf71c3a02e67166`
+- Whole-file SHA-256 `crates/hypersolve/src/ordered_field_resultant/bounded.rs` `9ee997229217c925a02c5c70d4a982ccea7eade1aeda4a36b8a115f4bf69ab95`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/resultants.rs` `25f74235191652171f01607275126a85418bb878d11bd631c08e1f78e787f3e5`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_curve_mapped_chord_tests.rs` `605e8e77472356d199714f75d1a0f1ef0b945a5a1f69daada58eb18b3fe51edd`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_curve_mapped_chord.rs` `d166f8254f3bc0b8135116799382b9a67691be37448bd2d6d6b4e862cd59fa96`
+
+[Polynomial chord and circle sections (29 December 2026)](#polynomial-chord-and-circle-sections-29-december-2026)
+
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_curve_selected_chord.rs` `996fb8fe7d626677f117aa129bf52dacfd468739fdbcd915ff125e90acfe72f7`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_curve_selected_circle.rs` `f0026ee0d7251989a6711cbec5b1925d4270b917235633cbc3bd34b69b0ecdf8`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_curve_mapped_chord.rs` `fdc8e04205eadc84bbedc2fa962559fad1271fc46a1ec601c6d26378e2fbce7a`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_curve_mapped_components.rs` `e7ef5d432f5dd164e37a1be06c99b62ec4fb65acf3acb270f86a285f30bd0014`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_curve_chord.rs` `bc776a457973c4df28f7838adcc95cde0ae6024ffae68ee9d3c610cd9b22b7a8`
+
+[Selected root and fiber rows (29 December 2026)](#selected-root-and-fiber-rows-29-december-2026)
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/algebraic_chord/selected_points.rs` `1026f5f0c5f67d730d40b83d03c5cd09322d691a9f4467186998b755a1688c46`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/polynomial_field.rs` `86e6f6526675ff663b9d0906284d8b5ed0041f506fd56ed3fdab33e99c0779f3`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_point/rational.rs` `60b44317de45027f9aa5548c331630cbf57cc165d101a390090b37df4b064d4b`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_point/joint.rs` `e1fa44a5e4992f0dd6d070399e799ffa61ce73521b5cb349dffbc3c367276b32`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_point/known_fiber.rs` `f30a257c24e5f88c6eaab0435ad9834f50e46e98a7f9be9106e0825d4d1cfae4`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_point/selected_fiber.rs` `011a32df6cb15ee194359ab84969b63718f3ba33255fad67b2a4c6684784ded0`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_point/selected_root.rs` `d27ee12a6690420e950c8d67f3163cffbb12c7ea9c9c92b8b11c6bbec3767e1e`
+- Whole-file SHA-256 `crates/hypercurve/src/selected_field.rs` `5b7c13801ea43d65805113d8642127f31637490dac185d37848fac8b47954dbc`
+- Whole-file SHA-256 `crates/hypercurve/src/test_support.rs` `1e5c9399916237790b6e455c7f6181965c8c2a62df010569fa6703b8a76be5e4`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_point/definition.rs` `24e004ae6868a2fa745e903b15295aa7a1689849c4ef7798c105b91de69d7811`
+
+[Retained tangent evidence (29 December 2026)](#retained-tangent-evidence-29-december-2026)
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_arrangement/work_tests.rs` `493c6ac16454b560442d0384a8e15fd924142c6c5a6546e2f78d52959063a60f`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_arrangement/contact_order.rs` `965194e8093cc9737f7dedf6bd97aa744038cdb3a7802a1f48268b2479076745`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_tangent_order/work_tests.rs` `ce991482d63d5bb723e129d004e439a7796c438ff2cbbab89ef5993acab7f290`
+
+[Tensor lifts and radical arithmetic (29 December 2026)](#tensor-lifts-and-radical-arithmetic-29-december-2026)
+
+- Whole-file SHA-256 `crates/hypersolve/src/classification.rs` `2240389508b530eb18660a33bfc163bb797f55bc9328806b2c8abaf739446720`
+- Whole-file SHA-256 `crates/hypersolve/src/radical_expression.rs` `b5be43501e798c0420b4b08f6075b3f4dc7916e6a6efdb7a12d5a684d346f115`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/chord_tangents.rs` `fcee0306466a679d728524481b52900cfb4290a807e2f298b8b8de7955217098`
+- Whole-file SHA-256 `crates/hypersolve/src/tensor_support.rs` `3256f8eb22b7426877f779e51d559cd3d4d2fb89b2f08634119aa61241b50d99`
+- Whole-file SHA-256 `crates/hypersolve/src/selected_polynomial_field/definition/replay.rs` `f5069da31e4f09f9609b475c06baeb0385a18a7001968879edec35bb8d954ff3`
+
+[Trivariate reductions and binary images (29 December 2026)](#trivariate-reductions-and-binary-images-29-december-2026)
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/multivariate_sign.rs` `11ed17801297524321e210da916c5b8f6862a4b8dd32a7752ba3d708366b8010`
+- Whole-file SHA-256 `crates/hypersolve/tests/trivariate_arithmetic.rs` `10fe802d5b1b805509ff1d5e71958d32dc8bb44b84ee1209c35de26cfbb8c781`
+- Whole-file SHA-256 `crates/hypersolve/tests/exact_factoring.rs` `5268e877322f2918388e06547d581c4c5a0d7df6e365a0c2695819ea65f871eb`
+
+[Winding cancellation and major arcs (29 December 2026)](#winding-cancellation-and-major-arcs-29-december-2026)
+
+- Whole-file SHA-256 `crates/hypercurve/src/prepared/winding_tests.rs` `140cd398d20e6fd5334b5f70c5b3fcbb20d8fc5c11e72a93f7f3cef3bc507170`
+- Whole-file SHA-256 `crates/hypercurve/src/contour/arc_winding_tests.rs` `7b58ae1d1849691518e6680e80a8b46800039992266eb2e3536e379469fbf872`
+- Whole-file SHA-256 `crates/hypercurve/src/prepared.rs` `f1f878214a411b5191fbccc5ed15fc36cc8fc9aa4f4e3611297009593fdcce21`
+
+[Editor plot coordinates (30 December 2026)](#editor-plot-coordinates-30-december-2026)
+
+- Whole-file SHA-256 `crates/hypercurve/examples/hypercurve_ui/src/plotting.rs` `7614f4abceafc42a4c4907d2cde6cd379bb3f1dea0b273f95e2a4faeb3343438`
+- Whole-file SHA-256 `crates/hypercurve/examples/hypercurve_ui/src/scenes/drag.rs` `5029082f1572f40edfc0a533070e11ddaaf33763ed413ed331ef0490b081a2f0`
+- Whole-file SHA-256 `crates/hypercurve/examples/hypercurve_ui/src/main.rs` `76967dedeb27af5090df8b8140726a58b43c90f9e5ad12974df63edf26f21741`
+- Whole-file SHA-256 `crates/hypercurve/examples/hypercurve_ui/src/theme.rs` `fa7de57994b5bf29caec570e639bbe0e418b8b973e11ade37967c413ffb17230`
+- Whole-file SHA-256 `crates/hypercurve/examples/hypercurve_ui/src/app.rs` `c8b7a015b4e2fe288bfb0c98a8b5952e5ad224853f360d2ca991a37defdd1ad1`
+- Whole-file SHA-256 `crates/demo-support/web.rs` `26082c84701e9c26bba480847215deac52c4d3abd9c07336c7181cba821ad39d`
+
+### Checks and remaining scope
+
+Verified 97 digest locators, all 22 historical links and all 3,653
+pending Rust and Cargo rows in the separate Hyperlimit checklist.
+The snapshot included 5,312 tracked paths, all present. Every one of
+the 3,575 Rust paths had a literal reference. Only 48 had matching
+digest bullets, 20 had older bytes only and 3,507 had no such bullet.
+The last group includes earlier reviews in other formats. No coverage
+percentage follows from these counts. The separate integration register
+matched all 115 digests.
+
+The parser found literal documentation on 103,293 of 105,135
+declarations. The other 1,842 resolved to 1,839 documented child
+modules and three README inclusions. All 1,284 block locals had
+literal documentation. Checked Hypersolve's rendered public re-exports,
+private definitions, generated members and local links under both
+library configurations. The two test views checked 15 fields each.
+
+| Hypersolve library | Public pages | Private pages | Fields | Public derived methods | Private derived methods |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Default | 1,011 | 2,264 | 2,053 | 1,229 | 1,430 |
+| All features | 1,098 | 2,424 | 2,306 | 1,358 | 1,664 |
+
+Both ordered-field integration suites (16 and 11) and the 312 storage
+tests passed with tracing. All four resultant storage cases passed
+under default features too. A filename filter selected zero Hypercurve
+tests. Rerunning with the six registered mapped chord names passed all
+six. Corrected a local test inventory wrapper and repeated both views.
+Workspace formatting, focused storage Clippy with warnings denied,
+repository budget, evidence, properties, field and all 26 scope tests
+passed. The owner waived the complete workflow matrix.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md) still
+matches the archived 40 failures and four controls. No new CORE
+finding or upstream rerun. Repository-wide semantic review remains open.
+
+Local evidence branch `rustdoc-review-scope-20261230` at
+`724caeab6fea251bbeb7466d35796a72536edaaa` retains `docs/evidence/2026-12-30-review-scope`
+(55 files, 766,491 bytes, digest `7b784627ca5ea5549245b761f565869a88b6c0b2c8abb5eabea7ad0a08b6abe0`).

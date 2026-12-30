@@ -234,3 +234,42 @@ fn perturbation_rows() {
         }
     }
 }
+
+/// A zero second input has no degree. Adding z gives it degree zero,
+/// so the same cubic needs nine nominal matrix entries before the shortcut.
+/// For F = 3(y−1)²(y−x), Res(F, 2(y−1)+z) = 3z²(2x−2+z).
+#[test]
+fn perturbation_admits_the_lifted_degrees_and_preserves_scale() {
+    let cubic = grid(&[&[0, 3, -6, 3], &[-3, 6, -3]]);
+    let zero = grid(&[&[0, 0, 0, 0, 0]]);
+    let linear = grid(&[&[-2, 2, 0]]);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let mut field = Field(policy);
+        let config = |max_matrix_entries| Config {
+            max_matrix_entries,
+            ..Config::default()
+        };
+        let ordinary = resultant(&cubic, &zero, config(0), &mut field).unwrap();
+        assert_eq!(ordinary.coefficients, [Term(Real::zero())]);
+        assert!(
+            perturbation(&zero, &cubic, config(0), &mut field)
+                .unwrap()
+                .is_none()
+        );
+        for (second, required, power, expected) in
+            [(&zero, 9, 3, &[1][..]), (&linear, 16, 2, &[-6, 6][..])]
+        {
+            let limit = required - 1;
+            assert!(matches!(
+                perturbation(&cubic, second, config(limit), &mut field),
+                Err(Error::MatrixLimit { required: need, limit: cap })
+                    if (need, cap) == (required, limit)
+            ));
+            let result = perturbation(&cubic, second, config(required), &mut field)
+                .unwrap()
+                .unwrap();
+            assert_eq!(result.first_nonzero_power, power);
+            assert_eq!(result.coefficients, grid(&[expected])[0]);
+        }
+    }
+}

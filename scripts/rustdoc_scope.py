@@ -5,6 +5,8 @@ This is a file-scope report, not a Rust parser or a coverage certificate. It doe
 not infer semantic review, documentation completeness, macro expansion, Cargo
 membership or enabled configurations. Run it in a quiescent worktree: file and
 Git observations are checked for changes but do not form an atomic snapshot.
+Schema 2 compares explicit whole-file digests with the observed bytes at each
+path. Ordinary mentions, table entries and examples have no version weight.
 
 JSON goes to stdout. Exit 1 means some tracked content was unavailable, changed
 during observation, conflicted, or an unexpanded gitlink. Exit 0 means only that
@@ -45,39 +47,71 @@ def index_entries(listing):
     shape fails explicitly rather than producing an incomplete apparent inventory.
     """
     entries = {}
-    for record in listing.split(b"\0"):
-        if not record:
-            continue
+    if not listing:
+        return entries
+    if not listing.endswith(b"\0"):
+        raise ValueError("unterminated Git index record")
+    for record in listing[:-1].split(b"\0"):
         header, path = record.split(b"\t", 1)
         mode, object_id, stage = header.decode("ascii").split()
         stage = int(stage)
         if stage not in range(4) or mode not in {"100644", "100755", "120000", "160000"}:
             raise ValueError("unexpected Git index mode or conflict stage")
         name = os.fsdecode(path)
-        if not name or Path(name).is_absolute() or ".." in Path(name).parts:
+        if Path(name).is_absolute() or any(part in {"", ".", ".."} for part in name.split("/")):
             raise ValueError("Git index path is not repository-relative")
-        entries.setdefault(name, []).append(
-            {"mode": mode, "object_id": object_id, "stage": stage}
-        )
+        rows = entries.setdefault(name, [])
+        if any(stage == 0 or row["stage"] in {0, stage} for row in rows):
+            raise ValueError(f"inconsistent Git index stages for {name}")
+        rows.append({"mode": mode, "object_id": object_id, "stage": stage})
     return entries
 
 
-def ledger_references(text, paths):
-    """Locate exact backtick paths and first-cell table paths, without review credit.
+def ledger_references(text, paths, source):
+    """Locate literal paths and explicit whole-file digests in one UTF-8 ledger.
 
-    Prose, partial reads and historical reviews can all mention a file. Grouped,
-    relative or unquoted paths are deliberately not guessed; a missing reference
-    therefore does not prove that nobody reviewed the file.
+    Only the reserved column-zero bullet outside top-level backtick or tilde
+    fences records a version. This is a line convention, not a Markdown parser.
+    Keep ordinary backtick references even in examples. Grouped, relative or
+    unquoted names are not guessed. Reject malformed records even for old paths.
     """
     references = {path: [] for path in paths}
+    fence = None
     for line_number, line in enumerate(text.splitlines(), 1):
+        whole = None
+        delimiter = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
+        if delimiter:
+            if fence is None:
+                fence = delimiter[1]
+            elif delimiter[1].startswith(fence) and not delimiter[2].strip():
+                fence = None
+        elif fence is None and line.startswith("- Whole-file SHA-256"):
+            whole = re.fullmatch(r"- Whole-file SHA-256 `([^`]+)` `([0-9a-f]{64})`", line)
+            if whole is None:
+                raise ValueError(f"{source}:{line_number}: invalid whole-file record")
         first_cell = re.match(r"^\|\s*`([^`]+)`", line)
         for name in sorted(set(re.findall(r"`([^`]+)`", line)) & paths):
-            references[name].append({
-                "line": line_number,
-                "kind": "table_entry" if first_cell and first_cell[1] == name else "mention",
-            })
+            if whole and whole[1] == name:
+                location = {"line": line_number, "kind": "whole_file", "sha256": whole[2]}
+            else:
+                kind = "table_entry" if first_cell and first_cell[1] == name else "mention"
+                location = {"line": line_number, "kind": kind}
+            references[name].append(location)
     return references
+
+
+def whole_file_version(record, stable):
+    """Compare a stable regular file with all recorded versions at this path.
+
+    A match says nothing about the quality of the read, callers or configurations.
+    Never compare link text, failed observations or records from a moving ledger.
+    """
+    if not stable or record["state"] != "present" or record["kind"] != "regular":
+        return "unavailable"
+    versions = {ref["sha256"] for ref in record["ledger_references"] if ref["kind"] == "whole_file"}
+    if not versions:
+        return "unrecorded"
+    return "same_bytes" if record["sha256"] in versions else "different_bytes"
 
 
 def file_content(path):
@@ -163,29 +197,29 @@ def file_record(root, relative, entries):
         return record | {"state": "unreadable", "error": str(error)}
 
 
-def read_ledger_volume(root, path):
-    """Read a supplemental ledger without accepting a redirected file or parent."""
-    source = root / path
-    if source.parent.resolve() != source.parent or not stat.S_ISREG(source.lstat().st_mode):
-        raise ValueError(f"expected a regular audit volume at {path}")
-    return source.read_bytes()
+def read_ledgers(root, ledger, entries):
+    """Read the chosen primary ledger and indexed sibling volumes in path order.
 
-
-def ledger_volumes(root, ledger, entries):
-    """Select indexed sibling volumes named like audit.part-1.md for audit.md."""
-    main = root / ledger
-    volumes = {}
+    A custom primary may be untracked. Require regular files and unredirected
+    parents for every source, including the primary when named by absolute path.
+    """
+    names = [ledger]
     for name in sorted(entries):
         path = Path(name)
-        if ((root / path).parent != main.parent
-                or not path.name.startswith(main.stem + ".part-")
-                or path.suffix != main.suffix):
-            continue
+        if (path.parent == ledger.parent and path.name.startswith(ledger.stem + ".part-")
+                and path.suffix == ledger.suffix):
+            names.append(path)
+    sources = {}
+    for path in names:
+        name = os.fspath(path)
         if any(row["stage"] != 0 or row["mode"] not in {"100644", "100755"}
-               for row in entries[name]):
+               for row in entries.get(name, ())):
             raise ValueError(f"expected one regular audit volume in the index at {name}")
-        volumes[name] = read_ledger_volume(root, path)
-    return volumes
+        source = root / path
+        if source.parent.resolve() != source.parent or not stat.S_ISREG(source.lstat().st_mode):
+            raise ValueError(f"expected a regular audit volume at {name}")
+        sources[name] = source.read_bytes()
+    return sources
 
 
 def scan(root, ledger):
@@ -194,11 +228,18 @@ def scan(root, ledger):
     head = git(root, "rev-parse", "--verify", "HEAD").decode("ascii").strip()
     listing = git(root, "ls-files", "--stage", "-z")
     entries = index_entries(listing)
-    ledger_bytes = (root / ledger).read_bytes()
-    references = ledger_references(ledger_bytes.decode("utf-8"), set(entries))
-    volumes = ledger_volumes(root, ledger, entries)
-    for name, data in volumes.items():
-        for path, locations in ledger_references(data.decode("utf-8"), set(entries)).items():
+    ledger = root / ledger
+    if ledger.is_relative_to(root):
+        ledger = ledger.relative_to(root)
+    primary = os.fspath(ledger)
+    sources = read_ledgers(root, ledger, entries)
+    hashes = {name: hashlib.sha256(data).hexdigest() for name, data in sources.items()}
+    paths = set(entries)
+    references = ledger_references(sources[primary].decode("utf-8"), paths, primary)
+    for name, data in sources.items():
+        if name == primary:
+            continue
+        for path, locations in ledger_references(data.decode("utf-8"), paths, name).items():
             references[path].extend(location | {"ledger": name} for location in locations)
     files = [file_record(root, path, entries[path]) | {"ledger_references": references[path]}
              for path in sorted(entries)]
@@ -207,15 +248,22 @@ def scan(root, ledger):
         and head == git(root, "rev-parse", "--verify", "HEAD").decode("ascii").strip()
     )
     states = Counter(record["state"] for record in files)
-    ledger_stable = (ledger_bytes == (root / ledger).read_bytes()
-                     and volumes == ledger_volumes(root, ledger, entries))
+    ledger_stable = sources == read_ledgers(root, ledger, entries) and all(
+        record["state"] == "present" and record["sha256"] == hashes[record["path"]]
+        for record in files if record["path"] in hashes
+    )
+    for record in files:
+        record["whole_file_version"] = whole_file_version(record, git_stable and ledger_stable)
+    versions = Counter(record["whole_file_version"] for record in files)
+    rust_versions = Counter(record["whole_file_version"] for record in files if record["rust_source"])
+    primary_hash = hashes.pop(primary)
     return {
-        "schema": 1,
+        "schema": 2,
         "head": head,
         "index_sha256": hashlib.sha256(listing).hexdigest(),
-        "ledger": os.fspath(ledger),
-        "ledger_sha256": hashlib.sha256(ledger_bytes).hexdigest(),
-        "ledger_volumes": {name: hashlib.sha256(data).hexdigest() for name, data in volumes.items()},
+        "ledger": primary,
+        "ledger_sha256": primary_hash,
+        "ledger_volumes": hashes,
         "ledger_observation_unchanged": ledger_stable,
         "metadata_scan_complete": git_stable and ledger_stable and all(
             record["state"] == "present" for record in files
@@ -228,6 +276,8 @@ def scan(root, ledger):
             "tracked_paths": len(files),
             "rust_paths": sum(record["rust_source"] for record in files),
             "paths_with_exact_ledger_reference": sum(bool(record["ledger_references"]) for record in files),
+            "whole_file_versions": dict(sorted(versions.items())),
+            "rust_whole_file_versions": dict(sorted(rust_versions.items())),
             "states": dict(sorted(states.items())),
         },
         "cargo_manifest_paths": [path for path in sorted(entries) if Path(path).name == "Cargo.toml"],

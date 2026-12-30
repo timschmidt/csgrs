@@ -19,7 +19,8 @@ pub struct OrderedFieldResultantPerturbation<C> {
     pub first_nonzero_power: usize,
     /// The nonzero coefficient, in ascending powers of the first variable.
     pub coefficients: Vec<C>,
-    /// Calls to the original coefficient field, including lifting and scans.
+    /// Charged base-field operations including embeddings during lifting and
+    /// the final scan. Copying stored terms does not consume the allowance.
     pub coefficient_operations: usize,
 }
 
@@ -110,12 +111,19 @@ fn nested_error<E>(error: Error<ArithmeticError<Error<E>>>) -> Error<E> {
     }
 }
 
-/// Retains finite-contact candidates when an ordinary resultant vanishes.
+/// Return the lowest nonzero term in `z` of `Res_y(F(x,y), P(x,y)+z)`.
+///
+/// If the ordinary resultant is nonzero it is the term of order zero.
+/// Otherwise the perturbation can retain finite-contact candidates alongside
+/// a common component.
 ///
 /// Inputs have ascending `[first_power][second_power]` coefficients. The
 /// original field and exact coefficient scales are preserved. `None` means
-/// the entire formal resultant is zero (in particular, a zero first input),
-/// rather than a completed empty intersection.
+/// the entire formal resultant is zero, as for a zero first input. This
+/// gives no empty-intersection certificate. For nonzero `F` of degree `d`
+/// in `y` and zero `P`, the resultant is `z^d` with coefficient one. The
+/// lifted second operand then has degree zero in `y`, so matrix admission
+/// requires `d²` entries even though the constant shortcut avoids the matrix.
 ///
 /// Over the generic first-variable fiber, split `F=C*Q`, where `C` contains
 /// every factor supported on `P`, with its multiplicity in `F`. For positive

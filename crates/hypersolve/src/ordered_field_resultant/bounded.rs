@@ -9,11 +9,16 @@ use std::cmp::Ordering;
 /// the cost of a single coefficient operation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct OrderedFieldResultantConfig {
-    /// Total arithmetic and sign calls. Storage-only copies consume no calls.
+    /// Limit on embeddings, sums, products, scalings and sign probes.
+    /// An inconclusive separated-sign probe also costs one operation.
+    /// Storage-only copies can fail without consuming this allowance.
     pub max_coefficient_operations: usize,
     /// Admission bound on the square Sylvester problem size `(m + n)^2`.
-    /// This bound applies even when a constant, linear or Bezout shortcut uses
-    /// less storage. It is not a measurement of allocated matrix entries.
+    /// The second-variable degrees use the field's exact signs. If either
+    /// polynomial is zero there is no degree pair and this check is skipped.
+    /// Otherwise it applies even to constant, linear and Bézout shortcuts.
+    /// A perturbation uses the degrees after adding the formal variable.
+    /// This limit does not measure allocated matrix entries.
     pub max_matrix_entries: usize,
 }
 
@@ -56,12 +61,13 @@ pub enum BoundedOrderedFieldResultantError<E> {
     BudgetExhausted,
 }
 
-/// A completed exact polynomial and the coefficient calls actually consumed.
+/// A completed exact polynomial and its charged coefficient operations.
 #[derive(Clone, Debug)]
 pub struct OrderedFieldResultant<C> {
     /// Ascending powers of the retained first variable.
     pub coefficients: Vec<C>,
-    /// Arithmetic and sign authority calls, including admission scans.
+    /// Operations charged against [`OrderedFieldResultantConfig::max_coefficient_operations`],
+    /// including admission scans and excluding storage-only copies.
     pub coefficient_operations: usize,
 }
 
@@ -157,6 +163,12 @@ impl<C, F: OrderedFieldPolynomialContext<C>> OrderedFieldPolynomialContext<C> fo
 /// `[first_power][second_power]` grids. The shared engine owns all resultant
 /// formulas, shortcuts and determinants; no independent elimination path,
 /// coordinate projection or normalization is introduced here.
+///
+/// Both grids are scanned for degree before matrix admission. With a zero
+/// operand the result is `[0]` even when the matrix allowance is zero, provided
+/// all required operations succeed. Two nonzero inputs independent of the
+/// eliminated variable give `[1]`. A zero polynomial alone cannot distinguish
+/// a shared real branch from an equation with no real roots.
 ///
 /// The call counter does not bound a field operation, coefficient growth,
 /// retained or temporary heap bytes, or cancellation latency inside the field.

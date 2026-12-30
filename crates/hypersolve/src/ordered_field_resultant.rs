@@ -89,7 +89,9 @@ fn trim<C, F: OrderedFieldPolynomialContext<C>>(
     Ok(())
 }
 
-/// Ascending eliminated powers, whose entries are retained-axis polynomials.
+/// Orient a ragged grid by eliminated power, padding missing interior
+/// coefficients with field zeros. Embed every supplied term by unit scaling
+/// before exact degree trimming, even when the other operand vanishes.
 fn oriented<C: Clone, F: OrderedFieldPolynomialContext<C>>(
     input: &[Vec<C>],
     retained: CurveResultantParameter,
@@ -428,7 +430,7 @@ mod bounded;
 /// Reports why elimination stopped before a complete polynomial was available.
 ///
 pub use bounded::BoundedOrderedFieldResultantError;
-/// Pairs the exact eliminant with the number of calls to the coefficient field.
+/// Pairs the exact eliminant with the count of charged coefficient operations.
 ///
 pub use bounded::OrderedFieldResultant;
 /// Caps coefficient calls and the nominal Sylvester matrix size independently.

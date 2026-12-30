@@ -56,6 +56,38 @@ Each additional locator names its source in `ledger` and gives a line number
 within that file. Locators without this field refer to the main ledger.
 `ledger_volumes` maps each supplemental path to its SHA-256 digest. The
 stability check covers the main file and every indexed volume.
+Each source must be a regular file with no redirected parent. The scan
+also compares the parsed bytes with each tracked source's file record.
+
+Schema 2 adds a version comparison. After reading a whole file and checking
+its consumers, record the exact bytes under the review notes. Use this
+column-zero bullet with a literal repository path and the 64 lowercase hex
+digits from SHA-256. For example, the empty file has this digest.
+
+```text
+- Whole-file SHA-256 `example.rs` `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`
+```
+
+The scanner reserves the prefix `- Whole-file SHA-256` outside top-level
+backtick and tilde fences. A malformed record stops the scan. Use ordinary
+prose for partial reads and paths containing backticks or line breaks.
+The scanner looks for these literal lines without interpreting Markdown
+nesting. Keep examples in top-level fences.
+
+For each indexed path, `whole_file_version` compares all its `whole_file`
+locators with the worktree hash. The summary groups these comparisons
+in `whole_file_versions` and `rust_whole_file_versions`.
+
+| Result | Interpretation |
+| --- | --- |
+| `same_bytes` | At least one explicit record matches the regular file at this path. |
+| `different_bytes` | Records exist at this path, all for other bytes. Recheck the changes and affected callers. |
+| `unrecorded` | No digest bullet at this path. Consult the earlier notes and the integration register separately. |
+| `unavailable` | File observation failed, the path is not a regular file, or the Git or ledger observations changed. |
+
+The comparison checks neither the review itself nor its configuration,
+dependencies or continued validity. It does not change the exit status
+for a stable file with different or unrecorded bytes.
 
 Run `python3 scripts/test-rustdoc-scope.py` after changing the inventory tool.
 Its isolated Git fixtures preserve regressions without changing this checkout's
@@ -66455,7 +66487,17 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Editor plot coordinates](rustdoc-audit.part-6.md#editor-plot-coordinates-30-december-2026)
 
+## Review versions and resultant admission (30 December 2026)
+
+[Review versions and resultant admission](rustdoc-audit.part-6.md#review-versions-and-resultant-admission-30-december-2026)
+
 ## Next work
+
+Revisit the 20 changed files in the [first digest comparison](rustdoc-audit.part-6.md#historical-whole-file-versions),
+starting with the mapped chord and selected chord consumers. Continue
+checking earlier review batches against their source revisions. The
+[scope report](#reproducible-file-scope) separates explicit versions
+from other references.
 
 Apply the [pre-release caller migration](#exact-control-net-inputs-29-december-2026)
 throughout the stack. Check remaining modeling operations
