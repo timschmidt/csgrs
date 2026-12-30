@@ -66435,6 +66435,10 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Symbolic binary32 narrowing](rustdoc-audit.part-6.md#symbolic-binary32-narrowing-30-december-2026)
 
+## Circular display controls (30 December 2026)
+
+[Circular display controls](rustdoc-audit.part-6.md#circular-display-controls-30-december-2026)
+
 ## Next work
 
 Apply the [pre-release caller migration](#exact-control-net-inputs-29-december-2026)
@@ -66445,7 +66449,10 @@ into remaining direct lossy projections and signal propagation.
 Follow [scalar projection](#scalar-projection-and-rounding-stops-30-december-2026)
 through native formatting markers. Follow
 [explicit binary projections](#explicit-binary-projections-30-december-2026)
-into finite angular estimates when projected points coincide.
+through display conversion of weights and symbolic endpoints.
+Follow [circular display controls](#circular-display-controls-30-december-2026)
+into non-dyadic recovery costs, allocation of additional control
+spans and arcs whose midpoint also collapses on screen.
 Follow [symbolic binary32 narrowing](#symbolic-binary32-narrowing-30-december-2026)
 into unresolved signs after large rescaling and mixed-width costs
 for radical and trigonometric coordinates.

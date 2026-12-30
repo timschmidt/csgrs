@@ -602,12 +602,40 @@ mod tests {
         assert!(ShapePlotItem::new("invalid hole", &shape).is_none());
     }
 
-    /// Finite arc controls can overflow the binary64 center and radius during sampling.
+    /// Squaring the radius used to overflow on this finite semicircle.
+    /// Check its direction, normalized radius and complete screen path.
     #[test]
-    fn overflowing_arc_samples_omit_the_plot_item() {
+    fn large_semicircle_reaches_the_screen_when_samples_fit() {
         let arc = Polyline::closed(&[(1e300, 0.0, 1.0), (-1e300, 0.0, 0.0)]);
         assert!(arc.validate_finite().is_ok());
+        let item = PolylinePlotItem::new("semicircle", &arc).unwrap();
+        let points = &item.polylines[0].points;
+        assert_eq!(points.first(), Some(&[1e300, 0.0]));
+        assert!(points.contains(&[-1e300, 0.0]));
+        assert!(points.iter().any(|p| p[1] > 0.99e300));
+        for &[x, y] in points {
+            assert!(y >= 0.0);
+            assert!(((x / 1e300).hypot(y / 1e300) - 1.0).abs() < 1e-14);
+        }
+        let transform = PlotTransform::new(
+            egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::splat(256.0)),
+            PlotBounds::from_min_max([-1e300; 2], [1e300; 2]),
+            [false, false],
+        );
+        assert!(polylines_path(&item.polylines, &transform).is_some());
+    }
+
+    /// With the same endpoints a bulge of 1e10 requires a sagitta
+    /// of 1e310. Neither a finite prefix nor the other loops may render.
+    #[test]
+    fn overflowing_arc_samples_omit_the_plot_item() {
+        let arc = Polyline::closed(&[(1e300, 0.0, 1e10), (-1e300, 0.0, 0.0)]);
+        assert!(arc.validate_finite().is_ok());
+        assert!(arc.plot_samples(SAMPLE_ANGLE_STEP).is_err());
         assert!(PolylinePlotItem::new("overflow", &arc).is_none());
+        let material = Polyline::closed(&[(0., 0., 0.), (1., 0., 0.), (0., 1., 0.)]);
+        let shape = Shape::from_marked_loops(vec![material, arc.marked_hole()]);
+        assert!(ShapePlotItem::new("overflow in hole", &shape).is_none());
     }
 
     /// A finite model-space point can overflow the screen coordinate type after zooming.

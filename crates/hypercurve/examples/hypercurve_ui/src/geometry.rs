@@ -1,7 +1,6 @@
 //! Finite editor controls, exact curve conversion and sampled plotting geometry.
 //! Retained paths and regions keep generated boundaries available to later kernel operations.
 
-use std::f64::consts::PI;
 use std::ops::{Index, IndexMut};
 use std::sync::Arc;
 
@@ -444,7 +443,9 @@ impl CurvePrimitive {
     /// keeps its typed diagnostic so the caller can distinguish resource refusal.
     /// Display conversion errors identify the source family and retain the
     /// interruption or range failure without retrying through another view.
-    fn from_curve(curve: &Curve2) -> hypercurve::ExactCurveResult<Self> {
+    /// A full circle appends two semicircles with the exact antipode
+    /// projected once. A caller discards the buffer on any failure.
+    fn append_curve(out: &mut Vec<Self>, curve: &Curve2) -> hypercurve::ExactCurveResult<()> {
         let invalid = |cause| hypercurve::ExactCurveError::Invalid {
             operation: hypercurve::CurveOperation2::Evaluation,
             family: Some(curve.family()),
@@ -457,14 +458,24 @@ impl CurvePrimitive {
                 end: vertex(line.end())?,
             })
         };
-        let arc_controls = |arc: &CircularArc2| {
+        let mut arc_controls = |arc: &CircularArc2| {
+            let start = vertex(arc.start())?;
+            let end = vertex(arc.end())?;
+            let (bulge, seam) = arc_bulge_and_seam(arc, start, end)?;
+            if let Some(seam) = seam {
+                out.push(Self::CircularArc {
+                    start,
+                    end: seam,
+                    bulge,
+                });
+            }
             Ok(Self::CircularArc {
-                start: vertex(arc.start())?,
-                end: vertex(arc.end())?,
-                bulge: bulge_for_arc(arc).map_err(invalid)?,
+                start: seam.unwrap_or(start),
+                end,
+                bulge,
             })
         };
-        match curve.geometry() {
+        let controls: hypercurve::ExactCurveResult<Self> = match curve.geometry() {
             Some(CurveGeometry2::Line(line)) => line_controls(line),
             Some(CurveGeometry2::CircularArc(arc)) => arc_controls(arc),
             Some(CurveGeometry2::QuadraticBezier(curve)) => {
@@ -500,7 +511,9 @@ impl CurvePrimitive {
                 Segment2::Line(line) => line_controls(line),
                 Segment2::Arc(arc) => arc_controls(arc),
             },
-        }
+        };
+        out.push(controls?);
+        Ok(())
     }
 }
 
@@ -971,7 +984,21 @@ impl Polyline {
         let path = path_from_segments(segments)?;
         let mut vertices = Vec::new();
         for segment in segments {
-            vertices.push(vertex_for_segment_start(segment).map_err(|error| error.to_string())?);
+            let mut start =
+                vertex_from_point(segment.start()).map_err(|error| error.to_string())?;
+            if let Segment2::Arc(arc) = segment {
+                let end = vertex_from_point(arc.end()).map_err(|error| error.to_string())?;
+                let (bulge, seam) =
+                    arc_bulge_and_seam(arc, start, end).map_err(|error| error.to_string())?;
+                start.bulge = bulge;
+                vertices.push(start);
+                if let Some(mut seam) = seam {
+                    seam.bulge = bulge;
+                    vertices.push(seam);
+                }
+            } else {
+                vertices.push(start);
+            }
         }
         if !closed && let Some(last) = segments.last() {
             vertices.push(vertex_from_point(last.end()).map_err(|error| error.to_string())?);
@@ -992,11 +1019,10 @@ impl Polyline {
     /// or scalar projection returns the underlying error before binding
     /// the path to any editable controls.
     pub fn from_curve_path(path: &CurvePath2, closed: bool) -> hypercurve::ExactCurveResult<Self> {
-        let curve_data = path
-            .curves()
-            .iter()
-            .map(CurvePrimitive::from_curve)
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut curve_data = Vec::with_capacity(path.curves().len());
+        for curve in path.curves() {
+            CurvePrimitive::append_curve(&mut curve_data, curve)?;
+        }
         let mut display = Self {
             curve_data,
             vertex_data: Vec::new(),
@@ -2064,92 +2090,98 @@ fn reverse_curve_data(curve_data: Vec<CurvePrimitive>) -> Vec<CurvePrimitive> {
         .collect()
 }
 
-/// Project the start of a native edge. A circular arc also requires its
-/// outgoing bulge to project successfully before publishing the vertex.
-fn vertex_for_segment_start(segment: &HSegment) -> hypercurve::CurveResult<Vertex> {
-    let mut vertex = vertex_from_point(segment.start())?;
-    if let Segment2::Arc(arc) = segment {
-        vertex.bulge = bulge_for_arc(arc)?;
-    }
-    Ok(vertex)
-}
-
-/// Project a retained bulge with its traversal sign. Without one, estimate
-/// the signed quarter-sweep tangent from the displayed center and endpoints.
-/// Any declined scalar aborts the conversion. This angular estimate can
-/// lose detail when display coordinates coincide or differences overflow.
-fn bulge_for_arc(arc: &hypercurve::CircularArc2) -> hypercurve::CurveResult<f64> {
-    if let Some(bulge) = arc.bulge() {
-        return match bulge {
-            hypercurve::SignedRealRef::Direct(value) => finite_display_scalar(value),
-            hypercurve::SignedRealRef::Negated(value) => {
-                finite_display_scalar(value).map(|value| -value)
-            }
-        };
-    }
-
-    let [sx, sy] = hpoint_array(arc.start())?;
-    let [ex, ey] = hpoint_array(arc.end())?;
-    let [cx, cy] = hpoint_array(arc.center())?;
-    let start_angle = (sy - cy).atan2(sx - cx);
-    let end_angle = (ey - cy).atan2(ex - cx);
-    let mut ccw = end_angle - start_angle;
-    while ccw <= 0.0 {
-        ccw += 2.0 * PI;
-    }
-    while ccw > 2.0 * PI {
-        ccw -= 2.0 * PI;
-    }
-    let sweep = if arc.is_clockwise() {
-        -(2.0 * PI - ccw)
-    } else {
-        ccw
+/// Return the coefficient for each displayed piece and an optional
+/// interior vertex. Split full circles at the antipode. When distinct
+/// endpoints share display coordinates, try the exact sweep midpoint.
+/// Its projected displacement can survive even if the chord disappears.
+/// These cuts affect only the controls, never the retained source path.
+fn arc_bulge_and_seam(
+    arc: &CircularArc2,
+    start: Vertex,
+    end: Vertex,
+) -> hypercurve::ExactCurveResult<(f64, Option<Vertex>)> {
+    let invalid = |cause| hypercurve::ExactCurveError::Invalid {
+        operation: hypercurve::CurveOperation2::Evaluation,
+        family: Some(hypercurve::CurveFamily2::CircularArc),
+        cause,
     };
-    Ok((sweep / 4.0).tan())
+    if let Some(bulge) = arc.finite_display_bulge()? {
+        if start == end {
+            let half = Real::try_from(0.5_f64).map_err(|e| invalid(e.into()))?;
+            let midpoint = arc.point_at_sweep_fraction(&half)?;
+            let seam = vertex_from_point(&midpoint).map_err(invalid)?;
+            if seam != start {
+                // tan(atan(b)/2), avoiding the square of a large b.
+                let split = bulge / (1.0 + bulge.hypot(1.0));
+                if split == 0.0 {
+                    return Err(invalid(hypercurve::CurveError::AmbiguousBulge));
+                }
+                return Ok((split, Some(seam)));
+            }
+        }
+        return Ok((bulge, None));
+    }
+    let antipode = |center: &Real, start: &Real| {
+        finite_display_scalar(&(center + (center - start))).map_err(invalid)
+    };
+    let seam = Vertex::new(
+        antipode(arc.center().x(), arc.start().x())?,
+        antipode(arc.center().y(), arc.start().y())?,
+        0.0,
+    );
+    Ok((if arc.is_clockwise() { -1.0 } else { 1.0 }, Some(seam)))
 }
 
-/// Append the end of a displayed line or sample a bulge arc using a bounded angular subdivision.
+/// Append a line endpoint or 4 to 96 angular samples of a displayed
+/// bulge arc. Compute offsets from the chord midpoint so a small but
+/// nonzero bulge can still give a large sagitta on a long chord.
+/// The caller checks the emitted coordinates before publishing the wire.
 fn append_segment_samples(
     points: &mut Vec<[f64; 2]>,
     start: Vertex,
     end: Vertex,
     max_angle_step: f64,
 ) {
-    if start.bulge.abs() < 1e-12 {
-        points.push([end.x, end.y]);
-        return;
-    }
-    let Some((center_x, center_y)) = arc_center_from_bulge(start, end) else {
-        points.push([end.x, end.y]);
-        return;
-    };
-    let sweep = 4.0 * start.bulge.atan();
-    let steps = ((sweep.abs() / max_angle_step.max(0.01)).ceil() as usize).clamp(4, 96);
-    let radius = ((start.x - center_x).powi(2) + (start.y - center_y).powi(2)).sqrt();
-    let start_angle = (start.y - center_y).atan2(start.x - center_x);
-    for step in 1..=steps {
-        let t = step as f64 / steps as f64;
-        let angle = start_angle + sweep * t;
-        points.push([
-            center_x + radius * angle.cos(),
-            center_y + radius * angle.sin(),
-        ]);
-    }
-}
-
-/// Estimate a circular center from the chord and bulge, treating sufficiently small displayed bulges as straight.
-fn arc_center_from_bulge(start: Vertex, end: Vertex) -> Option<(f64, f64)> {
     let b = start.bulge;
-    if b.abs() < 1e-12 {
-        return None;
+    if b != 0.0 {
+        let a = 2.0 * b.atan();
+        let steps = ((2.0 * a.abs() / max_angle_step.max(0.01)).ceil() as usize).clamp(4, 96);
+        let mx = start.x.midpoint(end.x);
+        let my = start.y.midpoint(end.y);
+        // Halve the chord only when the full difference overflows.
+        // Otherwise even the least subnormal chord can carry a large arc.
+        let (dx, dy) = (end.x - start.x, end.y - start.y);
+        let (dx, dy, scale) = if dx.is_finite() && dy.is_finite() {
+            (dx, dy, 0.5)
+        } else {
+            (end.x.midpoint(-start.x), end.y.midpoint(-start.y), 1.0)
+        };
+        for step in 1..steps {
+            let t = step as f64 / steps as f64;
+            // In half-chord units the coordinates are sin(z)/sin(a)
+            // and (cos(a)-cos(z))/sin(a), with z = (2t-1)a. Expand
+            // the cosine difference as a product and use 1/sin(a)
+            // = (b+1/b)/2 without squaring b or forming 1/b alone.
+            if b.abs() < f64::EPSILON {
+                // Relative corrections are O(b²). Scale the chord by
+                // b before halving to preserve subnormal coefficients.
+                let u = (2.0 * t - 1.0) * scale;
+                let v = -4.0 * t * (1.0 - t) * scale;
+                points.push([mx + (u * dx - v * (b * dy)), my + (u * dy + v * (b * dx))]);
+                continue;
+            }
+            let (along, normal) = if step * 2 == steps {
+                (0.0, -b)
+            } else {
+                let s = ((2.0 * t - 1.0) * a).sin();
+                let product = (t * a).sin() * ((1.0 - t) * a).sin();
+                ((s / b + s * b) * 0.5, -(product / b + product * b))
+            };
+            let (u, v) = (along * scale, normal * scale);
+            points.push([mx + (u * dx - v * dy), my + (u * dy + v * dx)]);
+        }
     }
-    let dx = end.x - start.x;
-    let dy = end.y - start.y;
-    let factor = (1.0 - b * b) / (4.0 * b);
-    Some((
-        (start.x + end.x) * 0.5 - dy * factor,
-        (start.y + end.y) * 0.5 + dx * factor,
-    ))
+    points.push([end.x, end.y]);
 }
 
 /// Permit another view when a geometric predicate declines. Preserve resource

@@ -2,6 +2,7 @@
 
 use super::super::*;
 use hypercurve::RegionPointLocation;
+use std::f64::consts::PI;
 
 /// Build an exact rational fixture coordinate with a nonzero denominator.
 fn fraction(numerator: i64, denominator: i64) -> Real {
@@ -678,8 +679,14 @@ fn directed_bulge_reverses_in_the_editor() {
     )
     .unwrap();
     let reversed = arc.reversed().unwrap();
-    assert_eq!(bulge_for_arc(&arc).unwrap(), 7.0 / 11.0);
-    assert_eq!(bulge_for_arc(&reversed).unwrap(), -7.0 / 11.0);
+    for (source, expected) in [(&arc, 7.0 / 11.0), (&reversed, -7.0 / 11.0)] {
+        let [curve, vertices] = arc_displays(source, false);
+        let CurvePrimitive::CircularArc { bulge, .. } = curve.curve_data[0] else {
+            panic!()
+        };
+        assert_eq!(bulge, expected);
+        assert_eq!(vertices[0].bulge, expected);
+    }
 }
 
 /// A failed control projection must leave the retained path untouched.
@@ -753,4 +760,202 @@ fn bezier_samples_require_the_last_projection() {
             Vertex::new(1.0, PI, 0.0),
         ]
     );
+}
+
+/// Exercise both import routes without deriving an angle from rounded radii.
+/// The exact path must survive with its original number of segments.
+fn arc_displays(arc: &CircularArc2, closed: bool) -> [Polyline; 2] {
+    let path = CurvePath2::try_new(vec![arc.clone().try_into().unwrap()]).unwrap();
+    let displays = [
+        Polyline::from_curve_path(&path, closed).unwrap(),
+        Polyline::from_segments(&[Segment2::Arc(arc.clone())], closed).unwrap(),
+    ];
+    for display in &displays {
+        assert_eq!(display.to_curve_path().unwrap(), path);
+    }
+    displays
+}
+
+/// The left radius vanishes if projected before translation. Clockwise
+/// traversal to the top still covers exactly one quarter turn.
+#[test]
+fn arc_display_recovers_a_radius_below_the_coordinate_spacing() {
+    let x = Real::from(1_i64 << 60);
+    let arc = CircularArc2::try_from_center(
+        Point2::new(&x - Real::one(), Real::zero()),
+        Point2::new(x.clone(), Real::one()),
+        Point2::new(x, Real::zero()),
+        true,
+    )
+    .unwrap();
+    for (arc, sign) in [(arc.clone(), -1.0), (arc.reversed().unwrap(), 1.0)] {
+        let [curve, vertices] = arc_displays(&arc, false);
+        let CurvePrimitive::CircularArc { bulge, .. } = curve.curve_data[0] else {
+            panic!()
+        };
+        let expected = sign * (2.0_f64.sqrt() - 1.0);
+        for b in [bulge, vertices[0].bulge] {
+            assert!((b - expected).abs() <= f64::EPSILON, "{b} vs {expected}");
+        }
+    }
+}
+
+/// A near-full turn rounds to tau in binary64. The exact chord
+/// still determines a large finite CAD bulge, including on reversal.
+#[test]
+fn arc_display_keeps_a_major_sweep_beyond_binary64_angle_resolution() {
+    let b = 1_i64 << 60;
+    let source = CircularArc2::from_bulge(
+        Point2::from_values(0, 0),
+        Point2::from_values(4, 0),
+        Real::from(b),
+    )
+    .unwrap();
+    let arc = CircularArc2::try_from_center(
+        source.start().clone(),
+        source.end().clone(),
+        source.center().clone(),
+        false,
+    )
+    .unwrap();
+    assert!(arc.bulge().is_none());
+    for (arc, expected) in [(arc.clone(), b), (arc.reversed().unwrap(), -b)] {
+        let [curve, vertices] = arc_displays(&arc, false);
+        let CurvePrimitive::CircularArc { bulge, .. } = curve.curve_data[0] else {
+            panic!()
+        };
+        assert_eq!(bulge, expected as f64);
+        assert_eq!(vertices[0].bulge, bulge);
+    }
+}
+
+/// A full traversal cannot be stored in one finite bulge. Emit two
+/// semicircles for editing and retain the one-edge kernel path.
+/// JSON reauthors the two controls on the same circle in this dyadic fixture.
+#[test]
+fn arc_display_splits_a_full_turn_at_the_antipode() {
+    for clockwise in [true, false] {
+        let arc = CircularArc2::try_from_center(
+            Point2::from_values(5, 4),
+            Point2::from_values(5, 4),
+            Point2::from_values(2, 4),
+            clockwise,
+        )
+        .unwrap();
+        let [curve, vertices] = arc_displays(&arc, true);
+        let b = if clockwise { -1.0 } else { 1.0 };
+        assert_eq!(curve.curve_data.len(), 2);
+        assert_eq!(
+            vertices.vertex_data,
+            [Vertex::new(5., 4., b), Vertex::new(-1., 4., b)]
+        );
+        for (i, piece) in curve.curve_data.iter().enumerate() {
+            let CurvePrimitive::CircularArc { start, end, bulge } = piece else {
+                panic!()
+            };
+            assert_eq!(
+                (*bulge, start.x, end.x),
+                (b, vertices[i].x, vertices[1 - i].x)
+            );
+        }
+        for display in [curve, vertices] {
+            assert!((display.signed_area_estimate().unwrap() - b * 9.0 * PI).abs() < 0.2);
+            let json = serde_json::to_string(&display).unwrap();
+            let replay: Polyline = serde_json::from_str(&json).unwrap();
+            assert!(replay.retained_path().unwrap().is_none());
+            let rebuilt = replay.to_curve_path().unwrap();
+            assert_eq!(rebuilt.curves().len(), 2);
+            for edge in rebuilt.curves() {
+                let Some(CurveGeometry2::CircularArc(half)) = edge.geometry() else {
+                    panic!()
+                };
+                assert_eq!(half.center(), arc.center());
+                assert_eq!(half.radius_squared_ref(), arc.radius_squared_ref());
+                assert_eq!(half.is_clockwise(), clockwise);
+            }
+        }
+    }
+}
+
+/// A short chord can carry a major sweep. A long chord can make a
+/// small coefficient visibly curved. The midpoint lies one signed
+/// sagitta below the chord, and the final sample is the supplied end.
+#[test]
+fn arc_display_samples_extreme_chord_and_bulge_scales() {
+    for (length, magnitude) in [
+        (2.0_f64.powi(-599), 2.0_f64.powi(600)),
+        (2.0_f64.powi(61), 2.0_f64.powi(-60)),
+    ] {
+        for sign in [1., -1.] {
+            let source = CircularArc2::from_bulge(
+                Point2::from_values(0, 0),
+                Point2::new(Real::try_from(length).unwrap(), Real::zero()),
+                Real::try_from(sign * magnitude).unwrap(),
+            )
+            .unwrap();
+            for display in arc_displays(&source, false) {
+                let points = display.plot_samples(PI).unwrap();
+                assert_eq!(points.first(), Some(&[0., 0.]));
+                assert_eq!(points.len(), 5);
+                assert_eq!(points[2], [length / 2., -sign]);
+                assert_eq!(points.last(), Some(&[length, 0.]));
+            }
+        }
+    }
+}
+
+/// Finite antipodes can differ by more than f64::MAX. Keep the
+/// center and half chord finite for a representable semicircle.
+#[test]
+fn arc_display_samples_an_overflowing_diameter() {
+    let r = Real::from(2).powi_i64(1023).unwrap();
+    let source = CircularArc2::try_from_center(
+        Point2::new(-&r, Real::zero()),
+        Point2::new(r, Real::zero()),
+        Point2::from_values(0, 0),
+        false,
+    )
+    .unwrap();
+    for display in arc_displays(&source, false) {
+        let points = display.plot_samples(PI).unwrap();
+        assert_eq!(points[2], [0., -2.0_f64.powi(1023)]);
+    }
+}
+
+/// A near-full arc spans a visible half unit in y even when both
+/// x coordinates round to one. Its exact endpoints remain distinct.
+#[test]
+fn arc_display_keeps_a_visible_sagitta_when_endpoints_round_together() {
+    let source = CircularArc2::from_bulge(
+        Point2::from_values(1, 0),
+        Point2::new(Real::one() + fraction(1, 1_i64 << 60), Real::zero()),
+        Real::from(1_i64 << 60),
+    )
+    .unwrap();
+    for arc in [source.clone(), source.reversed().unwrap()] {
+        let [curve, vertices] = arc_displays(&arc, false);
+        assert_eq!(curve.curve_data.len(), 2);
+        assert_eq!(vertices.vertex_data.len(), 3);
+        assert_eq!((vertices[1].x, vertices[1].y), (1., -0.5));
+        for display in [curve, vertices] {
+            let samples = display.plot_samples(0.2).unwrap();
+            assert!(samples.contains(&[1., -0.5]));
+            assert_eq!(samples.first(), Some(&[1., 0.]));
+            assert_eq!(samples.last(), Some(&[1., 0.]));
+        }
+    }
+}
+
+/// The least subnormal coefficient still produces a normal sagitta
+/// on this large chord. Do not halve the coefficient before scaling.
+#[test]
+fn arc_display_retains_the_smallest_binary64_bulge() {
+    let mut samples = Vec::new();
+    append_segment_samples(
+        &mut samples,
+        Vertex::new(0., 0., f64::from_bits(1)),
+        Vertex::new(2.0_f64.powi(1023), 0., 0.),
+        PI,
+    );
+    assert_eq!(samples[1][1], -2.0_f64.powi(-52));
 }

@@ -57,6 +57,13 @@ Editing a control or moving a loop between roles invalidates the affected
 snapshot. JSON and shared URLs store editor records. Loading them authors
 geometry from the stored coordinates.
 
+A circular arc uses its directed bulge or one computed from its exact
+radii and chord. A full turn uses two editable semicircles. If distinct
+endpoints round to one position, a visible sweep midpoint can still
+split the display into two arcs. Unchanged controls keep the original
+path and parameterization in memory. Individual display samples can
+still coincide. Nonfinite samples suppress the whole plot item.
+
 The display offset samples each complete wire before buffering it. A rational
 quadratic needs a finite chart across the full parameter interval. Invalid
 weights, unresolved chart bounds and nonfinite samples produce diagnostics.

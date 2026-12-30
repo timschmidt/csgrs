@@ -7470,3 +7470,85 @@ finding or upstream rerun.
 Local evidence branch `rustdoc-symbolic-narrowing-20261230` at
 `1328069d30c67e065945a6478fac266ed827ce84` retains `docs/evidence/2026-12-30-symbolic-narrowing`
 (118 files, 457,298 bytes, digest `c92a33c9387a0f7fd0b6b1e55bc136053dfb4a6135b5d580f6e4b711991ce6bf`).
+
+## Circular display controls (30 December 2026)
+
+**Parent witnesses.** On `38321df3b`, translating a unit circle by
+`2^60` made the displayed left radius vanish. A clockwise quarter
+turn to the top acquired bulge −2.414 instead of −0.414. Recovering
+a center-defined major arc with bulge `2^60` produced about
+`1.63e16` instead of `1.15e18`. A full circle received just one
+control span. Each regression failed through the editor fixture.
+Further tests exposed overflow of the diameter and squared bulge,
+premature halving of a subnormal coefficient and the loss of a
+visible half-unit sagitta between coincident display positions.
+
+**Scope.** Hypercurve owns support validation, sweep selection
+and the signed finite coefficient. Its editor owns display cuts,
+samples, serialization and plot suppression (P1, P6, P10, P14–P16,
+P19, P29, P30, P35–P37). Reviewed the changed items, retained and
+reversed bulges, both import routes, snapshot reuse, display sampling
+and screen conversion.
+
+- `crates/hypercurve/examples/hypercurve_ui/src/geometry.rs`
+- `crates/hypercurve/examples/hypercurve_ui/src/geometry/retained/tests.rs`
+- `crates/hypercurve/examples/hypercurve_ui/src/plotting.rs`
+- `crates/hypercurve/src/finite_projection.rs`
+
+**Contract.** A retained coefficient carries its traversal sign.
+Otherwise strict predicates validate the circle and select the sweep.
+For positive magnitude θ, the oriented radius cross product times
+two divided by squared chord gives `q = cot(θ/2)`. The positive
+solution of `b² + 2qb = 1` is the unsigned bulge. With lossless
+binary64 inputs and suitable range, the minor magnitude is the
+chord divided by the sum of diameter and twice the center-to-chord
+distance. The major magnitude is its reciprocal. The shortcut
+selects no branch. Both routes yield lossy controls. Zero, wrong
+sign, overflow, interruption and unresolved classification are
+failures. Only a full turn gives `Ok(None)`.
+
+The editor shows a full turn as two semicircles. If distinct
+endpoints round together, a visible exact sweep midpoint can still
+separate two spans. Tests check both directions, both control
+formats and retention of the original one-edge path. JSON replay
+of the dyadic circle authors two arcs with the original center,
+radius and direction. This does not prove fidelity after arbitrary
+display edits or serialization. See the [control and plot migration](../MIGRATIONS.md#project-circular-controls-from-the-source-arc-2026-12-30).
+
+Chord-relative sampling retains small signed sagittas and emits
+the given terminal point. The old plot test expected a radius of
+`1e300` to overflow when squared. That fixture now checks direction,
+normalized radius and a complete screen path. A true `1e310`
+sagitta on the same chord must suppress the whole item including
+a compound fill. Independent 180-digit bisection compared 4,268
+samples on 1,067 arcs at four steps. Sampling remains a bounded
+display preview with no general error or topology certificate.
+The [release probes](feature-tradeoffs.md#circular-display-controls-30-december-2026)
+record extra work for recovery without a stored bulge.
+
+**Checks.** Passed 58 all-feature Hypercurve tests, 46 default-feature
+tests, 22 doctests and 98 editor tests including randomized contour
+slices. Workspace all-target all-feature checking, focused Clippy,
+both formatting checks, native and wasm32 editor Clippy and the
+wasm32 debug build passed. Cargo reported two existing unused
+documentation dependencies. No Trunk bundle or browser session.
+
+Default and all-feature Hypercurve public/private builds plus native
+and wasm32 editor private builds checked 9,494 pages without local
+link errors. Repeated checks covered 10,432 fields including test views and
+5,887 derived methods. Both harnesses matched all 3,876 registrations
+to documentation. The source inventory found 103,238 literal docs in
+105,079 declarations, 1,838 inner module docs and three README
+inclusions. All 1,284 block locals, 115 integration digests and 14
+interval tests passed. The coefficient range test adds one lexical
+candidate.
+
+The owner waived the full workflow matrix. These counts
+do not establish repository-wide semantic review. The
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches 40 archived failures and four controls. No new CORE
+finding or upstream rerun.
+
+Local evidence branch `rustdoc-arc-projection-20261230` at
+`0cb54fa6d8cad22dd8407e977d427256e0ccbdc9` retains `docs/evidence/2026-12-30-arc-projection`
+(128 files, 397,021 bytes, digest `bbafbb6985778d8320f4cacfb5284c694177adeea109e8452c2110d8b9719846`).

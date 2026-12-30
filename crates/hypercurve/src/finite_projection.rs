@@ -2163,6 +2163,123 @@ pub fn finite_display_scalar(value: &Real) -> CurveResult<f64> {
     })
 }
 
+/// Estimate a nonzero bulge magnitude after strict sweep selection.
+/// Require lossless binary64 coordinates, a normal chord and finite
+/// normal division. For radius vectors u and v, the norms of u−v and
+/// u+v are the chord and twice the center-to-midpoint distance. Their
+/// hypotenuse is the diameter. The minor bulge is chord divided by
+/// diameter plus that distance term, and the major one its reciprocal.
+/// Subtract endpoints directly so forming radii cannot lose the chord.
+/// An extreme scale or unavailable coordinate declines this display
+/// shortcut. Rounded lengths are never used to classify the sweep.
+fn dyadic_bulge_magnitude(arc: &CircularArc2, major: bool) -> Option<f64> {
+    let x = arc.start().x().to_f64_exact_dyadic()?;
+    let y = arc.start().y().to_f64_exact_dyadic()?;
+    let u = arc.end().x().to_f64_exact_dyadic()?;
+    let v = arc.end().y().to_f64_exact_dyadic()?;
+    let cx = arc.center().x().to_f64_exact_dyadic()?;
+    let cy = arc.center().y().to_f64_exact_dyadic()?;
+    let chord = (u - x).hypot(v - y);
+    if !chord.is_normal() {
+        return None;
+    }
+    let sum = ((x - cx) + (u - cx)).hypot((y - cy) + (v - cy));
+    let denominator = chord.hypot(sum) + sum;
+    let value = if major {
+        denominator / chord
+    } else {
+        chord / denominator
+    };
+    value.is_normal().then_some(value)
+}
+
+impl CircularArc2 {
+    /// Project the signed CAD bulge for editing. A full circle returns
+    /// `Ok(None)` because no finite bulge can turn a zero chord into a
+    /// circle. Use two semicircles with bulges +1 or −1 in that case.
+    ///
+    /// Prefer the [retained coefficient](Self::bulge) with its traversal
+    /// sign. Otherwise check circle incidence and classify the sweep under
+    /// strict predicates. Losslessly representable coordinates can use
+    /// binary64 chord lengths. Otherwise form the quarter-angle tangent
+    /// algebraically before projecting, even when the center or both
+    /// endpoints would coincide on the display. Positive means counterclockwise.
+    ///
+    /// This lossy view certifies neither coordinates nor topology. A zero
+    /// or wrong-sign projection gives [`CurveError::AmbiguousBulge`].
+    /// Propagate invalid support, unresolved predicates, scalar failures,
+    /// nonfinite projections and denied shared work. Keep a stop asserted
+    /// through return. Scalar construction can allocate and refine without
+    /// a total work or memory bound.
+    pub fn finite_display_bulge(&self) -> crate::ExactCurveResult<Option<f64>> {
+        curve_result_with_work(|| {
+            let value = if let Some(bulge) = self.bulge() {
+                let value = finite_display_scalar(bulge.source())?;
+                match bulge {
+                    hyperreal::SignedRealRef::Direct(_) => value,
+                    hyperreal::SignedRealRef::Negated(_) => -value,
+                }
+            } else {
+                use crate::arc_bezier::ArcSweepKind;
+                let check_stop = || {
+                    for point in [self.start(), self.end(), self.center()] {
+                        for value in [point.x(), point.y()] {
+                            if value.is_aborted() && value.exact_rational_ref().is_none() {
+                                return Err(CurveError::Scalar(hyperreal::Problem::Cancelled));
+                            }
+                        }
+                    }
+                    Ok(())
+                };
+                check_stop()?;
+                self.validate_circle_support(
+                    crate::CurveOperation2::Evaluation,
+                    crate::CurveFamily2::CircularArc,
+                    &CurveContext::STRICT,
+                )
+                .map_err(projection_error)?;
+                let sweep = crate::arc_bezier::classify_sweep(self).map_err(projection_error)?;
+                check_stop()?;
+                let direction = if self.is_clockwise() { -1 } else { 1 };
+                let magnitude = match sweep {
+                    ArcSweepKind::FullCircle => return Ok(None),
+                    ArcSweepKind::Semicircle => 1.0,
+                    ArcSweepKind::Minor | ArcSweepKind::Major => {
+                        if let Some(magnitude) =
+                            dyadic_bulge_magnitude(self, sweep == ArcSweepKind::Major)
+                        {
+                            return Ok(Some(f64::from(direction) * magnitude));
+                        }
+                        // For positive traversal magnitude θ, q = cot(θ/2)
+                        // = 2 oriented_cross / chord². The positive root of
+                        // b² + 2qb − 1 = 0 is tan(θ/4) on both sweeps.
+                        let (x, y) = self.start().delta_from(self.center());
+                        let (u, v) = self.end().delta_from(self.center());
+                        let cross = Real::diff_of_products(&x, &v, &y, &u);
+                        let chord_squared = self.start().distance_squared(self.end());
+                        let q = ((Real::from(2 * direction) * cross) / chord_squared)?;
+                        let bulge = Real::hypot_minus(&q, &Real::one())?;
+                        check_stop()?;
+                        finite_display_scalar(&bulge)?
+                    }
+                };
+                f64::from(direction) * magnitude
+            };
+            if value == 0.0 || value.is_sign_negative() != self.is_clockwise() {
+                return Err(CurveError::AmbiguousBulge);
+            }
+            Ok(Some(value))
+        })
+        .map_err(|cause| {
+            crate::ExactCurveError::invalid(
+                crate::CurveOperation2::Evaluation,
+                crate::CurveFamily2::CircularArc,
+                cause,
+            )
+        })
+    }
+}
+
 /// Subdivide exact rational circle charts against their emitted binary64 chords.
 /// The final span of a contour uses the already emitted seam for its end cap.
 fn append_arc_samples(
@@ -2231,6 +2348,147 @@ mod tests {
     //! Path and region fixtures for policy replay, provenance and finite sampling limits.
 
     use super::*;
+
+    /// The same quarter turn in opposite sweep classes has reciprocal
+    /// bulge magnitudes. A translated non-dyadic center forces algebraic
+    /// evaluation. Both routes must preserve traversal and scale.
+    #[test]
+    fn display_bulge_agrees_across_exact_and_display_coordinates() {
+        for shift in [Real::zero(), (Real::one() / Real::from(3)).unwrap()] {
+            for clockwise in [false, true] {
+                let arc = CircularArc2::try_from_center(
+                    Point2::new(&shift + Real::one(), Real::zero()),
+                    Point2::new(shift.clone(), Real::one()),
+                    Point2::new(shift.clone(), Real::zero()),
+                    clockwise,
+                )
+                .unwrap();
+                let expected = if clockwise {
+                    -2.0_f64.sqrt() - 1.0
+                } else {
+                    2.0_f64.sqrt() - 1.0
+                };
+                let projected = arc.finite_display_bulge().unwrap().unwrap();
+                assert!((projected - expected).abs() <= 2.0 * f64::EPSILON);
+                assert_eq!(
+                    dyadic_bulge_magnitude(&arc, clockwise).is_some(),
+                    shift == Real::zero()
+                );
+                assert_eq!(
+                    arc.reversed().unwrap().finite_display_bulge(),
+                    Ok(Some(-projected))
+                );
+            }
+        }
+    }
+
+    /// Forget the source coefficient after building a circle with a known
+    /// bulge. Both constructions must retain the directed value, including
+    /// when the center lies outside the binary64 range.
+    #[test]
+    fn display_bulge_round_trips_exact_chords() {
+        for exponent in [-1024, -60, -1, 0, 1, 60, 1023] {
+            for sign in [-1, 1] {
+                let b = Real::from(sign) * Real::from(2).powi_i64(exponent).unwrap();
+                let target = b.to_f64_rounded(0).unwrap();
+                let native = CircularArc2::from_bulge(
+                    Point2::from_values(0, 0),
+                    Point2::from_values(4, 0),
+                    b,
+                )
+                .unwrap();
+                let recovered = CircularArc2::try_from_center(
+                    native.start().clone(),
+                    native.end().clone(),
+                    native.center().clone(),
+                    native.is_clockwise(),
+                )
+                .unwrap();
+                for arc in [native, recovered] {
+                    assert_eq!(arc.finite_display_bulge(), Ok(Some(target)));
+                    assert_eq!(
+                        arc.reversed().unwrap().finite_display_bulge(),
+                        Ok(Some(-target))
+                    );
+                }
+            }
+        }
+    }
+
+    /// Neither a vanishing nor an overflowing coefficient describes
+    /// a full circle. Preserve the distinct errors on both routes.
+    #[test]
+    fn display_bulge_rejects_out_of_range_coefficients() {
+        for (exponent, error) in [
+            (-1076, CurveError::AmbiguousBulge),
+            (1024, CurveError::NonFiniteProjectionPoint),
+        ] {
+            let arc = CircularArc2::from_bulge(
+                Point2::from_values(0, 0),
+                Point2::from_values(4, 0),
+                Real::from(2).powi_i64(exponent).unwrap(),
+            )
+            .unwrap();
+            let recovered = CircularArc2::try_from_center(
+                arc.start().clone(),
+                arc.end().clone(),
+                arc.center().clone(),
+                false,
+            )
+            .unwrap();
+            let expected = Err(crate::ExactCurveError::Invalid {
+                operation: crate::CurveOperation2::Evaluation,
+                family: Some(crate::CurveFamily2::CircularArc),
+                cause: error,
+            });
+            assert_eq!(arc.finite_display_bulge(), expected);
+            assert_eq!(recovered.finite_display_bulge(), expected);
+        }
+    }
+
+    /// Stops and denied work must reach a warm consumer even when the
+    /// recovered coefficient is the rational one. Retry on the same arc.
+    #[test]
+    fn display_bulge_preserves_stop_and_work_refusals() {
+        use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        let flag = Arc::new(AtomicBool::new(false));
+        let mut x = Real::pi();
+        x.abort(flag.clone());
+        let arc = CircularArc2::try_from_center(
+            Point2::new(x.clone(), Real::one()),
+            Point2::new(x.clone(), -Real::one()),
+            Point2::new(x, Real::zero()),
+            false,
+        )
+        .unwrap();
+        assert_eq!(arc.finite_display_bulge(), Ok(Some(1.0)));
+        flag.store(true, Ordering::Relaxed);
+        assert_eq!(
+            arc.finite_display_bulge(),
+            Err(crate::ExactCurveError::Invalid {
+                operation: crate::CurveOperation2::Evaluation,
+                family: Some(crate::CurveFamily2::CircularArc),
+                cause: CurveError::Scalar(hyperreal::Problem::Cancelled),
+            })
+        );
+        flag.store(false, Ordering::Relaxed);
+        let denied = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            assert!(matches!(
+                arc.finite_display_bulge(),
+                Err(crate::ExactCurveError::Blocked(b))
+                if b.operation() == crate::CurveOperation2::Evaluation
+                && b.family() == Some(crate::CurveFamily2::CircularArc)
+                && b.reason() == crate::UncertaintyReason::BudgetExhausted
+            ));
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        assert_eq!(arc.finite_display_bulge(), Ok(Some(1.0)));
+    }
 
     /// Refuse a stopped symbolic coordinate even after a cache hit.
     /// Exact rational inputs still use their own rounding and range checks.

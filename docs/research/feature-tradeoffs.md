@@ -14,6 +14,26 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Circular display controls (30 December 2026)
+
+Keep [source-based arc projection](rustdoc-audit.md#circular-display-controls-30-december-2026).
+In twelve alternating release pairs the old coordinate and angle
+estimate took 74 ns per warmed unit quarter turn, the new dyadic
+route 163 ns. Both made zero allocator calls. The intermediate
+algebraic implementation took 9.35 µs and 26 calls on that fixture.
+The final major sweep took 163 ns against 83 ns, the semicircle
+78 ns against 74 ns and the retained coefficient 24 ns against 12 ns.
+Recovery of `7/11` from a non-dyadic center cost 3.20 µs and six
+allocator calls requesting 624 bytes against 135 ns and no calls.
+The old estimator can select the wrong sweep on translated fixtures.
+
+Adding the dyadic route to the algebraic implementation grew the
+development probe by 2,472 bytes and the release rlib by 1,976 bytes.
+These measurements cover the display coefficient in isolation. They
+exclude cold support validation, further sampling, drawing and shipped
+images. Revisit non-dyadic recovery and repeated projection costs on
+generated offset paths at phase close.
+
 ### Symbolic binary32 narrowing (30 December 2026)
 
 Keep [source-based narrowing](rustdoc-audit.md#symbolic-binary32-narrowing-30-december-2026).

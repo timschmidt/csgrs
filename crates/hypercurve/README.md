@@ -244,7 +244,10 @@ exact signatures.
   constant coordinates. A refused result point returns a storage error.
 - `CircularArc2::{try_from_center, from_bulge, contains_point,
   contains_sweep_point, point_at_sweep_fraction, reversed, structural_facts}`
-  covers directed circular arcs.
+  covers directed circular arcs. For editable controls, use
+  `arc.finite_display_bulge()?`. A finite coefficient is signed by
+  traversal. A full turn returns `None` and needs multiple controls.
+  Keep the exact arc for predicates and later operations.
 - `Segment2::{from_bulge, kind, point_at, contains_point, reversed,
   structural_facts, distance_squared, point_distance_squared}` dispatches over
   lines and arcs. Minimum squared distances use exact endpoints and stationary

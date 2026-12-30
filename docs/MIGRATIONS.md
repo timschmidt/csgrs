@@ -5,6 +5,26 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Project circular controls from the source arc (2026-12-30)
+
+Use `CircularArc2::finite_display_bulge` for a signed display coefficient.
+The existing `bulge()` borrows an authored coefficient when retained.
+A center-defined arc can have a finite display bulge without one.
+Handle `Ok(None)` as a full circle and propagate a projection error.
+A vanishing coefficient cannot be substituted for a straight edge.
+
+One stored arc can now supply two editor spans. A full turn uses two
+semicircles. An arc with coincident display endpoints can use its
+interior sweep midpoint when visible. Keep the source path for exact
+queries. Editor JSON and share links reauthor the displayed spans,
+so control indices need not correspond to native edge indices.
+
+Plotting now tests the emitted samples for finite coordinates.
+A radius of `1e300` no longer suppresses a semicircle merely because
+squaring the radius overflows. On the same diameter a bulge of
+`1e10` requires a sagitta outside binary64 and the entire plot item
+is withheld. Screen conversion can still fail independently.
+
 ## Choose a binary projection explicitly (2026-12-30)
 
 Replace `f32::from(real)`, `f64::from(real)` and float-valued `real.into()`
