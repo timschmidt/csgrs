@@ -1,8 +1,8 @@
 //! Rational images of selected parameter points through native replay, exact queries and bounded work.
 
 #[cfg(feature = "svg")]
-#[path = "support/svg_replay.rs"]
-mod svg_replay;
+#[path = "support/replay.rs"]
+mod replay;
 
 use hypercurve::*;
 use hypersolve::BivariatePolynomial;
@@ -273,7 +273,7 @@ fn native_scalar_point_images_replay_in_a_fresh_process_before_exact_split() {
                 .unwrap()
         );
     };
-    svg_replay::in_fresh_process(
+    replay::in_fresh_process(
         "native_scalar_point_images_replay_in_a_fresh_process_before_exact_split",
         || {
             let (source, _) = source_and_independent_circle_point();

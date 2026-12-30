@@ -66681,17 +66681,20 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Confirmed native replay and range traces](rustdoc-audit.part-6.md#confirmed-native-replay-and-range-traces-30-december-2026)
 
+## Curve storage and replay (30 December 2026)
+
+[Curve storage and replay](rustdoc-audit.part-6.md#curve-storage-and-replay-30-december-2026)
+
 ## Next work
 
-At this checkpoint 514 Rust files match explicit versions and 3,097
+At this checkpoint 522 Rust files match explicit versions and 3,091
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
-Check fallible storage for the uncached control columns and graph
-definition in Hypercurve's `src/interval_ranges.rs`. Test allocation
-refusal and retry. Review Hypercurve's temporary file and suffix
-match in `tests/polynomial_boundary_components.rs` and single-receiver
-evidence in `tests/support/svg_replay.rs`. Exercise absent, wrong
-and duplicate confirmations and a failure after confirmation.
+Follow Hypercurve's range definition into Hypersolve's
+`src/expression_program.rs`. Check slot growth, ordered maps and
+shared ownership in `from_definition` and differentiation, including
+allocation failures, work limits and retry. Review the remaining
+`rational_bezier_general.rs` consumers and open path compositions.
 Check the fallback for private scalar owners, boxed fractions and
 multiword limbs separately from the [folded cubic](rustdoc-audit.part-6.md#rational-shifts-and-square-factors-30-december-2026).
 Review Bareiss and coefficient adapters. Check staged bridge and

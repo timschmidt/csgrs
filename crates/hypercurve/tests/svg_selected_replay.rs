@@ -2,8 +2,8 @@
 #![cfg(feature = "svg")]
 
 /// Runs this suite’s native document checks in a separate process.
-#[path = "support/svg_replay.rs"]
-mod svg_replay;
+#[path = "support/replay.rs"]
+mod replay;
 
 use hypercurve::{
     BezierAlgebraicParameter2, BezierParameter2, BezierParameterInterval,
@@ -144,7 +144,7 @@ fn verify_trimmed_pair(document: &str) {
 /// Requires the child process to finish the selected-domain and overlap checks.
 #[test]
 fn fresh_process_replays_selected_trim_before_further_operations() {
-    svg_replay::in_fresh_process(
+    replay::in_fresh_process(
         "fresh_process_replays_selected_trim_before_further_operations",
         || {
             let trimmed = restrict(&source(), Real::zero().into(), beta().into());

@@ -834,8 +834,8 @@ fn ordinary_constant_source_queries_keep_original_punctures() {
 }
 
 #[cfg(feature = "svg")]
-#[path = "support/svg_replay.rs"]
-mod svg_replay;
+#[path = "support/replay.rs"]
+mod replay;
 #[cfg(feature = "svg")]
 #[path = "support/translated_line.rs"]
 mod translated_line;

@@ -1,8 +1,8 @@
 //! Exact chord setbacks retain selected implicit supports and their point evidence.
 
 #[cfg(feature = "svg")]
-#[path = "support/svg_replay.rs"]
-mod svg_replay;
+#[path = "support/replay.rs"]
+mod replay;
 
 use hypercurve::{
     BezierAlgebraicParameter2, BezierParameter2, BezierParameterInterval,
@@ -273,7 +273,7 @@ fn polynomial_chamfer_replays_in_a_fresh_process_and_reuses_selected_cuts() {
         replay(&std::fs::read_to_string(path).unwrap());
         return;
     }
-    svg_replay::in_fresh_process(
+    replay::in_fresh_process(
         "polynomial_chamfer_replays_in_a_fresh_process_and_reuses_selected_cuts",
         || {
             let original = source(true);
@@ -515,7 +515,7 @@ fn polynomial_chamfer_cut_points_replay_in_a_fresh_process() {
         replay(&std::fs::read_to_string(path).unwrap());
         return;
     }
-    svg_replay::in_fresh_process(
+    replay::in_fresh_process(
         "polynomial_chamfer_cut_points_replay_in_a_fresh_process",
         || {
             let original = source(true);
@@ -663,7 +663,7 @@ fn trimmed_polynomial_svg_replays_without_an_untrimmed_viewport() {
         replay(&std::fs::read_to_string(path).unwrap());
         return;
     }
-    svg_replay::in_fresh_process(
+    replay::in_fresh_process(
         "trimmed_polynomial_svg_replays_without_an_untrimmed_viewport",
         || {
             let chamfer = unique(&source(true), q(1, 64), q(1, 64));

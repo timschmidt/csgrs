@@ -520,7 +520,7 @@ fn implicit_shared_sections_replay_cold_after_affine_mapping_trimming_and_revers
         verify(&std::fs::read_to_string(path).unwrap());
         return;
     }
-    svg_replay::in_fresh_process(
+    replay::in_fresh_process(
         "implicit_map_components::implicit_shared_sections_replay_cold_after_affine_mapping_trimming_and_reversal",
         || {
             let source = sqrt_branch_with_components(true)
@@ -906,7 +906,7 @@ fn implicit_punctured_loci_replay_cold_and_consume_retained_map_domains() {
         verify(&std::fs::read_to_string(path).unwrap());
         return;
     }
-    svg_replay::in_fresh_process(
+    replay::in_fresh_process(
         "implicit_map_components::implicit_punctured_loci_replay_cold_and_consume_retained_map_domains",
         || {
             // Identity with original nonzero guard 1+x, then a shear. The query guard

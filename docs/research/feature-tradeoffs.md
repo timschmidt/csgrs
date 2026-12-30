@@ -14,6 +14,19 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Curve storage and replay (30 December 2026)
+
+Keep fallible range and line staging for typed refusal and retry.
+[Range comparisons](rustdoc-audit.part-6.md#curve-storage-and-replay-30-december-2026)
+on x86-64 Linux saved 3–6 allocation requests and 64–2,416 peak
+live bytes per shared query. Allocation counters matched for 12
+line stroke and replay workloads. The development range benchmark
+grew by 4,100 bytes in combined text, data and BSS and shrank by
+2,368 bytes on disk. The stroke probe grew by 4,096 and 11,024
+bytes respectively. Debug range medians rose by 0.4–0.9% on a
+shared host. Recheck release timings and memory when extending
+fallible storage through solver validation and differentiation.
+
 ### Selected sections and vertical products (30 December 2026)
 
 [Query measurements](rustdoc-audit.part-6.md#selected-sections-and-vertical-products-30-december-2026)

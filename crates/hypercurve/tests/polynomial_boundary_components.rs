@@ -492,76 +492,22 @@ fn boundary_rational_similarity_views_retain_original_guards_and_contacts() {
     );
 }
 
+#[path = "support/replay.rs"]
+mod replay;
+
 /// Rebuild both horizontal graphs from source in a child process, then intersect and trim them.
 #[test]
 fn boundary_graph_replays_source_in_fresh_process() {
-    /// Environment key for the path containing the parent's exact equation and domain.
-    const REPLAY: &str = "HYPERCURVE_BOUNDARY_SOURCE_REPLAY";
-    /// Printed after the child intersects and trims both reconstructed curves.
-    const REPLAYED: &str = "replayed, intersected and trimmed both horizontal boundary curves";
-    if let Some(path) = std::env::var_os(REPLAY) {
-        // Diagnostic source replay, not a public native-curve archive format.
-        // There are no cached root selectors or trusted connectivity flags.
-        let record = std::fs::read_to_string(path).unwrap();
-        let values = |value: &str| -> Vec<Real> {
-            value
-                .split_whitespace()
-                .map(|v| v.parse().unwrap())
-                .collect()
-        };
-        let mut rows = record.lines();
-        let domain = BivariateCurveDomain {
-            first: values(rows.next().unwrap()).try_into().unwrap(),
-            second: values(rows.next().unwrap()).try_into().unwrap(),
-        };
-        let equation = BivariatePolynomial::new(rows.map(values).collect());
-        let set = set(equation, domain);
-        assert_eq!(set.curves().len(), 2);
-        for (index, y) in [-2, 2].into_iter().enumerate() {
-            let curve = &set.curves()[index];
-            let contact = curve
-                .intersect_curve(&line(0.into(), (-3).into(), 0.into(), 3.into()))
-                .unwrap();
-            assert_eq!(contact.contacts().len(), 1);
-            let expected = Point2::from_values(0, y).into();
-            assert!(
-                contact.contacts()[0]
-                    .point()
-                    .coincides_with(&expected)
-                    .unwrap()
-            );
-            located(curve, &expected, &Real::zero().into());
-            let trim = curve
-                .restrict_source(
-                    CurveParameterRange2::try_new(alpha(), Real::one().into()).unwrap(),
-                )
-                .unwrap();
-            let start = alpha();
-            assert_eq!(
-                trim.parameter_domain().start().compare(&start).unwrap(),
-                Ordering::Equal
-            );
-            assert_eq!(
-                trim.parameter_domain()
-                    .end()
-                    .compare(&Real::one().into())
-                    .unwrap(),
-                Ordering::Equal
-            );
-            assert!(
-                trim.start()
-                    .coincides_with(&curve.point_at(&start).unwrap())
-                    .unwrap()
-            );
-            assert!(
-                trim.end()
-                    .coincides_with(&Point2::from_values(1, y).into())
-                    .unwrap()
-            );
-        }
-        println!("{REPLAYED}");
-        return;
-    }
+    replay::in_fresh_process(
+        "boundary_graph_replays_source_in_fresh_process",
+        boundary_source,
+        verify_boundary,
+    );
+}
+
+/// Encode only the two domain intervals and the integer equation rows.
+/// The receiver must reconstruct all root choices and connectivity.
+fn boundary_source() -> String {
     let source = set(polynomial(&[&[-4, 0, 1]]), square());
     let strings = |values: &[Real]| {
         values
@@ -581,30 +527,67 @@ fn boundary_graph_replays_source_in_fresh_process() {
             .iter()
             .map(|row| strings(row).join(" ")),
     );
-    let record = rows.join("\n") + "\n";
-    let path = std::env::temp_dir().join(format!(
-        "hypercurve-boundary-replay-{}-{}.txt",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::write(&path, record).unwrap();
-    let child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "boundary_graph_replays_source_in_fresh_process",
-            "--exact",
-            "--nocapture",
-        ])
-        .env(REPLAY, &path)
-        .output()
-        .unwrap();
-    std::fs::remove_file(&path).unwrap();
-    let stdout = String::from_utf8_lossy(&child.stdout);
-    assert!(
-        child.status.success() && stdout.lines().any(|line| line.ends_with(REPLAYED)),
-        "missing successful boundary curve replay\n{stdout}\n{}",
-        String::from_utf8_lossy(&child.stderr)
-    );
+    rows.join("\n") + "\n"
+}
+
+/// Recompute the branches of y² = 4 in the transmitted square and check
+/// the intersection at x = 0 and both endpoints of each quintic trim.
+fn verify_boundary(record: &str) {
+    let values = |value: &str| -> Vec<Real> {
+        value
+            .split_whitespace()
+            .map(|v| v.parse().unwrap())
+            .collect()
+    };
+    let mut rows = record.lines();
+    let domain = BivariateCurveDomain {
+        first: values(rows.next().unwrap()).try_into().unwrap(),
+        second: values(rows.next().unwrap()).try_into().unwrap(),
+    };
+    let equation = BivariatePolynomial::new(rows.map(values).collect());
+    assert_eq!(domain, square());
+    assert_eq!(equation, polynomial(&[&[-4, 0, 1]]));
+    let set = set(equation, domain);
+    assert_eq!(set.curves().len(), 2);
+    for (index, y) in [-2, 2].into_iter().enumerate() {
+        let curve = &set.curves()[index];
+        let contact = curve
+            .intersect_curve(&line(0.into(), (-3).into(), 0.into(), 3.into()))
+            .unwrap();
+        assert!(contact.is_complete() && contact.overlaps().is_empty());
+        assert_eq!(contact.contacts().len(), 1);
+        let expected = Point2::from_values(0, y).into();
+        assert!(
+            contact.contacts()[0]
+                .point()
+                .coincides_with(&expected)
+                .unwrap()
+        );
+        located(curve, &expected, &Real::zero().into());
+        let trim = curve
+            .restrict_source(CurveParameterRange2::try_new(alpha(), Real::one().into()).unwrap())
+            .unwrap();
+        let start = alpha();
+        assert_eq!(
+            trim.parameter_domain().start().compare(&start).unwrap(),
+            Ordering::Equal
+        );
+        assert_eq!(
+            trim.parameter_domain()
+                .end()
+                .compare(&Real::one().into())
+                .unwrap(),
+            Ordering::Equal
+        );
+        assert!(
+            trim.start()
+                .coincides_with(&curve.point_at(&start).unwrap())
+                .unwrap()
+        );
+        assert!(
+            trim.end()
+                .coincides_with(&Point2::from_values(1, y).into())
+                .unwrap()
+        );
+    }
 }

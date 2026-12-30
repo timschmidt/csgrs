@@ -5,8 +5,8 @@ mod support;
 
 /// Transfer the stroke to a fresh native document reader.
 #[cfg(feature = "svg")]
-#[path = "support/svg_replay.rs"]
-mod svg_replay;
+#[path = "support/replay.rs"]
+mod replay;
 
 use hypercurve::{
     BezierParameterPolynomial, CurvePath2, CurveRegion2, ExactCurveError, FillRule, LineSeg2,
@@ -360,12 +360,12 @@ fn butt_stroke_has_a_direct_filled_left_certificate() {
 }
 
 /// Compare the imported diagonal with an independently constructed
-/// reversed stroke. The file crosses a process boundary before import.
+/// reversed stroke. A fresh receiver reads the native SVG from stdin.
 #[cfg(feature = "svg")]
 #[test]
 fn diagonal_butt_stroke_replays_before_boolean() {
     use hypercurve::{BooleanOp, SvgGeometry2, export_svg_document, import_svg_document};
-    svg_replay::in_fresh_process(
+    replay::in_fresh_process(
         "diagonal_butt_stroke_replays_before_boolean",
         || {
             let region = stroke(&path([1, 1]), OffsetCap::Butt);
@@ -375,6 +375,8 @@ fn diagonal_butt_stroke_replays_before_boolean() {
             for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
                 let outcome = evaluate_under(policy, || {
                     let received = import_svg_document(text).unwrap();
+                    assert!(received.wires().is_empty() && received.paths().is_empty());
+                    assert_eq!(export_svg_document(&received).unwrap(), text);
                     let region = received.region();
                     equal(
                         &region.filled_area().unwrap().unwrap(),

@@ -4,22 +4,22 @@ use std::{borrow::Cow, fmt};
 use hyperinterval::{DyadicBudget, DyadicInterval, IntervalError};
 use hyperreal::Real;
 use hypersolve::{
-    RationalParametricCurve2, SymbolId, SymbolRef,
+    SymbolId, SymbolRef,
     expression_program::{
         BinaryOperation, ExpressionBudget, ExpressionDefinition, ExpressionError, ExpressionNode,
         ExpressionProgram, JacobianProgram, RegularJacobianEnclosure,
     },
 };
 
-use crate::bezier_parameter::bernstein_to_power_coefficients;
+use crate::storage::{require_slots, singleton, workspace};
 use crate::{Aabb2, CurveError, Point2, RationalBezier2};
 
 /// Native source conversion, invalid local domain, or original resource diagnostic.
 #[derive(Debug)]
 pub enum CurveRangeError {
-    /// Native homogeneous source conversion failed.
+    /// The native adapter failed to convert controls or store the graph definition.
     Source(
-        /// Original homogeneous basis conversion failure.
+        /// Original native projection or storage error.
         CurveError,
     ),
     /// A nonempty query extends outside this source's local unit chart.
@@ -129,9 +129,12 @@ impl CurveRangeBox<'_> {
 /// is the number of homogeneous controls, even if the native basis is cached.
 /// It also charges emitted nodes, validation and differentiation. The initial
 /// `15*n + 3` entry check bounds the stage size. It reserves no storage.
-/// Collecting uncached control columns and growing the graph definition use
-/// infallible vector operations. Scalar arithmetic, coefficient growth,
-/// payload cloning/destruction and total heap bytes remain outside this budget.
+/// The native adapter reserves each uncached column and each definition
+/// vector fallibly. A refused column retains the projection reason and a
+/// refused definition returns [`CurveError::StorageUnavailable`], both via
+/// [`CurveRangeError::Source`]. This guarantee excludes scalar payloads
+/// and the solver's internal allocation during validation and differentiation.
+/// The budget does not bound coefficient growth or total heap bytes.
 /// Cancellation cannot interrupt native scalar work or basis conversion; it is
 /// checked before and after conversion and before publishing the prepared result.
 /// Scalar caches retain their existing semantics; failures never become cached
@@ -151,25 +154,26 @@ pub fn prepare_rational_bezier_ranges(
         .and_then(|v| v.checked_add(conversion_entries))
         .ok_or(ExpressionError::SizeExhausted)?;
     graph.charge(conversion_work)?;
-    let controls = source.homogeneous_controls();
     let basis = match source.cached_homogeneous_power_basis() {
         Some(basis) => Cow::Borrowed(basis),
-        None => Cow::Owned(RationalParametricCurve2::new(
-            bernstein_to_power_coefficients(controls.iter().map(|c| c.x().clone()).collect())
+        None => Cow::Owned(
+            source
+                .compute_homogeneous_power_basis()
                 .map_err(CurveRangeError::Source)?,
-            bernstein_to_power_coefficients(controls.iter().map(|c| c.y().clone()).collect())
-                .map_err(CurveRangeError::Source)?,
-            bernstein_to_power_coefficients(controls.iter().map(|c| c.weight().clone()).collect())
-                .map_err(CurveRangeError::Source)?,
-        )),
+        ),
     };
     graph.charge(1)?;
     let parameter = SymbolId(0);
+    // Each of three n-term Horner chains uses 3n - 2 nodes. Add one
+    // parameter and two divisions. Every native span has at least two controls.
     let mut definition = ExpressionDefinition {
-        variables: vec![parameter],
-        nodes: vec![ExpressionNode::Variable(SymbolRef::new(parameter, None))],
-        outputs: Vec::new(),
+        variables: require_slots(singleton(parameter)).map_err(CurveRangeError::Source)?,
+        nodes: require_slots(workspace(nodes - 3)).map_err(CurveRangeError::Source)?,
+        outputs: require_slots(workspace(2)).map_err(CurveRangeError::Source)?,
     };
+    definition
+        .nodes
+        .push(ExpressionNode::Variable(SymbolRef::new(parameter, None)));
     let x = append_polynomial(&basis.x_numerator, &mut definition.nodes, graph)?;
     let y = append_polynomial(&basis.y_numerator, &mut definition.nodes, graph)?;
     let weight = append_polynomial(&basis.weight, &mut definition.nodes, graph)?;
@@ -195,7 +199,7 @@ pub fn prepare_rational_bezier_ranges(
 
 /// Append a Horner chain for nonempty ascending power coefficients, using
 /// node zero as the parameter. Return the final node index or the graph work
-/// error. The caller checks the combined entry limit for all three polynomials.
+/// error. The caller reserves all three chains in the definition vector.
 fn append_polynomial(
     coefficients: &[Real],
     nodes: &mut Vec<ExpressionNode>,

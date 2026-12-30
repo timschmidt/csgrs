@@ -1,8 +1,8 @@
 //! Native consumption of the solver's whole vertical intervals.
 
 #[cfg(feature = "svg")]
-#[path = "support/svg_replay.rs"]
-mod svg_replay;
+#[path = "support/replay.rs"]
+mod replay;
 
 use hypercurve::{CurveParameter2, CurvePoint2, Point2, PolynomialCurveSet2, Real};
 use hypersolve::BivariatePolynomial;
@@ -453,7 +453,7 @@ fn exchanged_charts_replay_cold_and_compose() {
         consume(&std::fs::read_to_string(path).unwrap());
         return;
     }
-    svg_replay::in_fresh_process(
+    replay::in_fresh_process(
         "exchanged_charts_replay_cold_and_compose",
         || {
             let p = polynomial(&[&[5], &[5], &[], &[], &[], &[1]]);

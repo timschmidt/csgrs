@@ -1,8 +1,8 @@
 //! Field operations, restrictions and native replay on independently selected polynomial roots.
 
 #[cfg(feature = "svg")]
-#[path = "support/svg_replay.rs"]
-mod svg_replay;
+#[path = "support/replay.rs"]
+mod replay;
 
 #[path = "support/cube_point.rs"]
 mod cube_point;
@@ -421,7 +421,7 @@ fn joint_point_native_replay_in_fresh_process_then_further_queries() {
         verify_joint_line(&std::fs::read_to_string(path).unwrap());
         return;
     }
-    svg_replay::in_fresh_process(
+    replay::in_fresh_process(
         "joint_point_native_replay_in_fresh_process_then_further_queries",
         || {
             let text = joint_line_document(0);
@@ -581,7 +581,7 @@ fn selected_query_restriction_reconstruction_and_native_replay() {
         verify(&std::fs::read_to_string(path).unwrap(), &source, &end);
         return;
     }
-    svg_replay::in_fresh_process(
+    replay::in_fresh_process(
         "selected_query_restriction_reconstruction_and_native_replay",
         || {
             let range =

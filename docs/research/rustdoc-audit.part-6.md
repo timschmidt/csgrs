@@ -13105,3 +13105,158 @@ Local evidence branch `rustdoc-tensor-replay-20261230` at
 `9e8401607016c0d5a059f74a4243d5efe86ede77` retains
 `docs/evidence/2026-12-30-tensor-replay` (197 files, 815,967 bytes,
 digest `11373ba1838ea11ec8a8903faab760d299a592a95e92597972d1c309de758b30`).
+
+## Curve storage and replay (30 December 2026)
+
+### Range preparation and line strokes
+
+Hypercurve owns conversion, graph assembly and line boundary staging.
+Under P4, P6, P8–P10, P15, P17–P20, P26–P27, P30 and P35–P38,
+the regressions force a reservation failure before publication and
+retry on the same geometry. Two range tests and one line test missed
+the injected reservation on the previous implementations.
+
+- Range preparation borrows an existing native power basis. A cold
+  query uses the same fallible conversion without populating the
+  native cache. Refusal of an input column or power row retains the
+  projection's storage reason. A refused definition vector reports
+  `Source(CurveError::StorageUnavailable)`. Three Horner chains use
+  at most `3(3n - 2)` nodes for n controls. One parameter and two
+  divisions bring the reservation to `9n - 3` nodes, plus one symbol
+  and two output indices. The `15n + 3` entry preflight and graph
+  charges remain in force.
+- The quadratic reuses each input row. The cubic checks all six rows.
+  The graph cases cover warm and cold cache identity, output indices
+  and exact midpoint coordinates and tangents. Cancelling at the last
+  input or after graph reservations prevents publication. Retry
+  recovers the coordinate and derivative ranges on the unit interval.
+  This covers adapter vectors only. Scalar payloads, solver validation
+  and differentiation still need independent storage analysis.
+- For a positive-width line, four oriented edges and one contour
+  now use checked storage. Refusal identifies the line offset.
+  The right side runs forward and the left side backward. Only the
+  existing butt rectangle can take the direct topology proof.
+  Square caps follow the general path. Under STRICT and APPROXIMATE_512
+  both refusals retry on a length-five segment with unit half-width.
+  The single loop encloses area 10 with butt caps and 10 + π with
+  round caps. Native replay of the diagonal also checks an empty
+  path and wire inventory, stable bytes and the reversed operand.
+
+### Replay evidence
+
+The parent accepted a prefixed boundary confirmation and two copies
+of a native SVG confirmation. An inherited rotation index alone
+also restricted both policy runs to case 1. The shared test
+launcher now requires successful exit and exactly one complete
+`verified ` line matching the expected receiver. Real subprocesses
+exercise an unmatched filter, wrong name, suffix match, duplicate,
+conflict, failure after printing and success. Ordinary SVG ingress
+also checks libtest's one passing test. The receiver requires both
+document and index for a selected rotation. The unselected run
+confirmed cases 0 through 4 twice each.
+
+The boundary test sends the source on stdin. The receiver checks
+`y² = 4` on the square from −2 to 2 on each axis, both components,
+one complete transverse contact per component at x = 0 and the
+restriction from the unit root of `t⁵ + t² + 5t − 5` to 1.
+All 24 callers of the old SVG support module use the shared replay
+module directly. The change left the public signatures intact.
+
+### Cost on x86-64 Linux
+
+Across both policies, the 12 warmed range queries retained identical
+certification, remaining graph work and dispatch traces. The 192
+cell records matched for parameters, coordinates and tangents.
+These are savings per shared preparation and sixteen cells, measured
+with the Rust global allocator. Independent preparation saved sixteen
+times each entry. The residual after dropping reports was unchanged.
+
+| Source | Fewer requests | Fewer requested bytes | Lower peak live bytes | Fewer live bytes with reports |
+| --- | ---: | ---: | ---: | ---: |
+| (2t, t²) | 4 | 1,792 | 400 | 400 |
+| (t, 1)/(1 + t) | 3 | 688 | 64 | 64 |
+| (t, t⁸) | 6 | 8,416 | 2,416 | 2,416 |
+
+For 12 line workloads across three directions, two caps and both
+policies, area, native bytes, empty XOR after import, certification,
+traces and all five allocation counters matched. The measurements
+exclude setup, stack, allocator overhead and foreign allocations.
+Discarded the first timing comparison because both executables
+had the same digest. Separate build directories gave distinct
+executables. Across six workloads, debug median times rose by
+0.4–0.9% (12 samples per revision, four queries each, shared host).
+No speed or shipped-size conclusion follows. See the
+[development sizes](feature-tradeoffs.md#curve-storage-and-replay-30-december-2026).
+
+### Reviewed files
+
+The 20 versions below cover 8,888 lines. Eleven replace prior
+records at the same path, including eight reconciled against
+previously reviewed caller digests and the exact migration diff.
+The removed SVG helper loses one current match. Other caller edits
+and the power basis change in `rational_bezier_general.rs` receive
+only partial review.
+
+- Whole-file SHA-256 `crates/hypercurve/tests/rational_point_images.rs` `06fe9de4829fb54d953215564176ad3c3eeed11f2f44751c9a13bef9fb269e74`
+- Whole-file SHA-256 `crates/hypercurve/tests/svg_parallel_replay.rs` `3b37e9ad41a0ca5727b475ea7b96da94b490f7aab0bb98a22df12c7c8723db5f`
+- Whole-file SHA-256 `crates/hypercurve/tests/zero_chord_displacements.rs` `c643eb6bceea08d89f8843f6a0867b475498484d00a98cdd5fa620a30bf4b965`
+- Whole-file SHA-256 `crates/hypercurve/tests/selected_chord_displacements.rs` `9ac44321cdc0df4d0813a7b5a333600a829a34213b66add0d04f192a1469b650`
+- Whole-file SHA-256 `crates/hypercurve/tests/svg_chord_replay.rs` `4dbe7495d65f00ec9de3bbb50c7f92224bde27204374c90d79f2f0840547d59c`
+- Whole-file SHA-256 `crates/hypercurve/tests/rational_query_guards.rs` `5078b248550dff39bd7fcd5a8bfb4ff3fc2abd0f3be72b615f852857db2a6d03`
+- Whole-file SHA-256 `crates/hypercurve/tests/polynomial_multiplicities.rs` `1fe86ee457915eaf3f7265323b03c075c03589236f26cd3ef987ada5e96dff58`
+- Whole-file SHA-256 `crates/hypercurve/tests/svg_circle_replay.rs` `79c57f3de378c06ae20a5b797b78a87cad1f51a6204ba560b275a77965b55c21`
+- Whole-file SHA-256 `crates/hypercurve/tests/polynomial_boundary_components.rs` `9e3bdd7c12ab861363ddefd8b220997c10179da4fefed00ebcfccb3d62ed041a`
+- Whole-file SHA-256 `crates/hypercurve/tests/support/replay.rs` `fca2fd2914d24f11f0de2a841560bdc8ec7d6962748d876a5c70472f66f922f8`
+- Whole-file SHA-256 `crates/hypercurve/tests/support/child.rs` `02a6617ede2b90d2c5dc958899c94ea3e50a3d82df3008c06cd7590e2106b6f5`
+- Whole-file SHA-256 `crates/hypercurve/tests/replay_receipts.rs` `3866a1b133f529906261f4e877f20c435d1402b28bcc4f05df175242e44538ea`
+- Whole-file SHA-256 `crates/hypercurve/tests/support/svg_ingress.rs` `6bbdf16a6275d6d883b8e4a8bf0fc6a599b73731f5f09d5c6dd8349114812ca8`
+- Whole-file SHA-256 `crates/hypercurve/tests/svg_decimal_ingress.rs` `dfd97ea41132483537149a2eba78201da3a812eb87f9d6c1e7899586e443f187`
+- Whole-file SHA-256 `crates/hypercurve/tests/svg_paint_ingress.rs` `da661a40204587f1e5f78bd25859f786af5681547cacefecaec67df242a0c108`
+- Whole-file SHA-256 `crates/hypercurve/src/interval_ranges.rs` `2145db215727f394e97523710122ebc12b2aad1a45f2be448250e891f4ba5b03`
+- Whole-file SHA-256 `crates/hypercurve/src/interval_ranges/tests.rs` `11684713952dc5e046f917320b27abf3c00f9a25e71b96878787d99797691c2d`
+- Whole-file SHA-256 `crates/hypercurve/tests/native_linear_stroke.rs` `d7ce0c83b0ec2b8bfd3a19733ca3a563f8e000c419827bc651cf6d8dcd15cd72`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/linear_stroke.rs` `13ebc7ecf670d09c8c5a3ce187c0fd462992051fde8a633e43811e7a0a5418a6`
+- Whole-file SHA-256 `crates/hypercurve/tests/native_linear_stroke_contracts.rs` `ff16346c9e4beec291597406c323fc1e2edf3b960978ff4c0273d37aec4b00c9`
+
+### Checks and limits
+
+Hypercurve passed 34 focused stable all-feature checks, 22 default
+checks and 33 nightly checks. Hyperbrep passed 18 downstream checks.
+The five boundary, receipt and SVG integration targets passed 46
+checks on stable and nightly. The WASI Preview 1 runs passed 12 range,
+example and boundary checks, 16 storage and line checks and 38 SVG
+checks using Node's experimental runner. Fresh subprocesses require
+a native host. Selections overlap.
+
+The final release run passed all 46 selected receiver cases in 28
+targets, including generated NURBS trims and both fillet policies.
+The four release stroke, boundary and decimal suites passed 37
+checks and the parallel suite passed 13. Two earlier broad debug runs
+were stopped after edits. After the release passes, the superseded
+stable and nightly debug selections were stopped with three NURBS
+cases and the parallel family case still pending per toolchain.
+Those partial runs are excluded.
+
+All-feature Clippy for all Hypercurve targets, formatting and the
+range benchmark smoke test passed. The paired Rustdoc guard rejected
+a stale output directory. A fresh warnings-denied public and private
+build checked 3,451 fields, 671 public and 2,315 private derived
+methods, and links on 603 public and 4,194 private pages.
+Default and interval-ranges builds also passed public and private
+checks, including 3,317 and 3,326 fields respectively.
+Nightly expansion matched 3,917 library tests and 389 integration
+tests in 29 targets, counting the line target once.
+Of 105,691 parsed declarations, 103,787 had literal docs, 1,901
+used inner module docs and three included READMEs. All 1,297
+block-local declarations, 115 review digests and patch replay passed.
+Full CI was waived.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 20 serial issue IDs, 40 failing checks, four
+controls and the R7 split of three failures and five passes. No new
+CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-curve-storage-20261230` at
+`0d7a7746c90fbe9d41687e54e47f4f13939a6c55` retains
+`docs/evidence/2026-12-30-curve-storage` (137 files, 447,210 bytes,
+digest `2efdb440a2c204b5d2c14a55b34c9ed9c735e9580f6554ec6b40e169230b0c2f`).

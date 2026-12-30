@@ -1,8 +1,8 @@
 //! Polynomial fibers consume selected abscissas while preserving root identity, budgets and replay.
 
 #[cfg(feature = "svg")]
-#[path = "support/svg_replay.rs"]
-mod svg_replay;
+#[path = "support/replay.rs"]
+mod replay;
 #[cfg(feature = "svg")]
 #[path = "support/translated_line.rs"]
 mod translated_line;
@@ -440,7 +440,7 @@ fn selected_query_fibers_replay_in_a_fresh_process_and_remain_consumable() {
         verify(&std::fs::read_to_string(path).unwrap());
         return;
     }
-    svg_replay::in_fresh_process(
+    replay::in_fresh_process(
         "selected_query_fibers_replay_in_a_fresh_process_and_remain_consumable",
         || {
             let parameter = form(&source(), y()).parameter().unwrap();
@@ -678,7 +678,7 @@ fn integration_dependent_fiber_derivative_replays_cold_and_feeds_geometry() {
         verify(&std::fs::read_to_string(path).unwrap());
         return;
     }
-    svg_replay::in_fresh_process(
+    replay::in_fresh_process(
         "integration_dependent_fiber_derivative_replays_cold_and_feeds_geometry",
         || {
             let point = integration_dependent_fiber();

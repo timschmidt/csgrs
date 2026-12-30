@@ -2,8 +2,8 @@
 #![cfg(feature = "svg")]
 
 /// Runs this suite’s native document checks in a separate process.
-#[path = "support/svg_replay.rs"]
-mod svg_replay;
+#[path = "support/replay.rs"]
+mod replay;
 
 use hypercurve::{
     BezierAlgebraicParameter2, BezierParameter2, BezierParameterInterval,
@@ -133,7 +133,7 @@ fn verify_fillet_line(text: &str) {
 /// Fillet the translated right angle at radius 1/4 and archive its retained incoming edge.
 #[test]
 fn a_fillet_trimmed_line_replays_in_a_fresh_process_before_further_split() {
-    svg_replay::in_fresh_process(
+    replay::in_fresh_process(
         "a_fillet_trimmed_line_replays_in_a_fresh_process_before_further_split",
         || {
             let beta: CurveParameter2 = selected(7).into();

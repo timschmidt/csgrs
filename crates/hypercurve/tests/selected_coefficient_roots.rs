@@ -1,8 +1,8 @@
 //! Select real roots over retained coefficient fields and consume them as geometric parameters.
 
 #[cfg(feature = "svg")]
-#[path = "support/svg_replay.rs"]
-mod svg_replay;
+#[path = "support/replay.rs"]
+mod replay;
 
 use hypercurve::*;
 use hypersolve::bivariate_topology::{
@@ -497,7 +497,7 @@ fn selected_coefficient_roots_replay_in_a_fresh_process_and_feed_derivatives() {
         verify(&std::fs::read_to_string(path).unwrap());
         return;
     }
-    svg_replay::in_fresh_process(
+    replay::in_fresh_process(
         "selected_coefficient_roots_replay_in_a_fresh_process_and_feed_derivatives",
         || {
             let point = simple_root();

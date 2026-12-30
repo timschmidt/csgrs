@@ -2,8 +2,8 @@
 #![cfg(feature = "svg")]
 
 /// Runs this suite’s native document checks in a separate process.
-#[path = "support/svg_replay.rs"]
-mod svg_replay;
+#[path = "support/replay.rs"]
+mod replay;
 
 use hypercurve::{
     BezierParallel2, BezierParameter2, BezierParameterRange2, CubicBezier2, Curve2,
@@ -272,7 +272,7 @@ fn verify_cap(document: &str) {
 /// Requires a cold replay of the cap to pass region construction, Boolean and offset assertions.
 #[test]
 fn fresh_process_replays_a_parallel_boundary_before_boolean_and_offset() {
-    svg_replay::in_fresh_process(
+    replay::in_fresh_process(
         "fresh_process_replays_a_parallel_boundary_before_boolean_and_offset",
         || document(cap_path()),
         verify_cap,
@@ -777,7 +777,7 @@ fn native_projection_subdivides_a_large_finite_arch() {
 #[test]
 #[should_panic(expected = "missing child replay receipt")]
 fn unused_child_filter_cannot_pass_a_replay() {
-    svg_replay::in_fresh_process(
+    replay::in_fresh_process(
         "absent_parallel_replay_case",
         String::new,
         |_| unreachable!(),
@@ -797,7 +797,7 @@ fn unlinked_test_binary_can_still_launch_its_own_replay_case() {
     const TEST: &str = "unlinked_test_binary_can_still_launch_its_own_replay_case";
 
     if std::env::var_os(COPY).is_some() {
-        svg_replay::in_fresh_process(
+        replay::in_fresh_process(
             TEST,
             || {
                 let mut signal = [0];
@@ -832,9 +832,13 @@ fn unlinked_test_binary_can_still_launch_its_own_replay_case() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(
-        String::from_utf8_lossy(&output.stdout)
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        stdout
             .lines()
-            .any(|line| line == "unlinked replay completed")
+            .filter(|&line| line == "unlinked replay completed")
+            .count(),
+        1,
+        "{stdout}"
     );
 }

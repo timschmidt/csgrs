@@ -2,6 +2,10 @@
 
 use hypercurve::{Curve2, CurvePath2, CurveRegion2, FillRule, Point2, Real};
 
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "child.rs"]
+pub(super) mod child;
+
 /// Assemble the four directed line supports of an independently specified rectangle.
 pub(super) fn expected_rectangle([x0, y0, x1, y1]: [Real; 4]) -> CurveRegion2 {
     let points = [
@@ -34,29 +38,13 @@ pub(super) fn receipt(input: &str, index: Option<usize>) -> String {
 /// confirmation after both policy passes as well as one successful test result.
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn replay(test: &str, input: &str, document: &str, case: Option<(&str, usize)>) {
-    #[cfg(target_os = "linux")]
-    let executable = "/proc/self/exe";
-    #[cfg(not(target_os = "linux"))]
-    let executable = std::env::current_exe().unwrap();
-    let mut command = std::process::Command::new(executable);
-    command
-        .args(["--exact", test, "--nocapture"])
-        .env(input, document);
+    let mut command = child::command(test);
+    command.env(input, document);
     if let Some((key, index)) = case {
         command.env(key, index.to_string());
     }
-    let output = command.output().unwrap();
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    assert!(
-        output.status.success(),
-        "{stdout}\n{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
     let expected = receipt(input, case.map(|(_, index)| index));
-    assert!(
-        stdout.lines().any(|line| line == expected),
-        "missing {expected}: {stdout}"
-    );
+    let stdout = child::require(command.output().unwrap(), &expected);
     assert!(
         stdout
             .lines()

@@ -1,7 +1,7 @@
 //! Zero displacement retains the origin without requiring a normal enclosure.
 #[cfg(feature = "svg")]
-#[path = "support/svg_replay.rs"]
-mod svg_replay;
+#[path = "support/replay.rs"]
+mod replay;
 
 use hypercurve::{Curve2, CurvePoint2, CurvePointDefinition2, Point2, Real, Similarity2};
 use hypersolve::{BivariatePolynomial, IsolatedRootInterval};
@@ -141,7 +141,7 @@ fn zero_displacement_of_a_tiny_selected_chord_replays_in_a_fresh_process() {
         assert_eq!(export_svg_document(&geometry).unwrap(), text);
         left_normal
     }
-    svg_replay::in_fresh_process(
+    replay::in_fresh_process(
         CASE,
         || {
             export_svg_document(&geometry(source.clone())).unwrap();
@@ -161,7 +161,7 @@ fn zero_displacement_of_a_tiny_selected_chord_replays_in_a_fresh_process() {
                 assert_eq!(replay(&text, &source), normal);
                 text
             };
-            svg_replay::verify_in_child(CASE, &build(false));
+            replay::verify_in_child(CASE, &build(false));
             build(true)
         },
         |text| {

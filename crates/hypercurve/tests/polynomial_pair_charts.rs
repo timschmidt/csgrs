@@ -1,7 +1,7 @@
 //! Pair incidence preserves independent polynomial source charts.
 #[cfg(all(feature = "svg", not(target_arch = "wasm32")))]
-#[path = "support/svg_replay.rs"]
-mod svg_replay;
+#[path = "support/replay.rs"]
+mod replay;
 
 use hypercurve::{Point2, PolynomialCurveSet2, Real};
 use hypersolve::{
@@ -934,7 +934,7 @@ fn selected_chart_pair_cuts_replay_cold_and_feed_another_intersection() {
         verify(&std::fs::read_to_string(path).unwrap());
         return;
     }
-    svg_replay::in_fresh_process(
+    replay::in_fresh_process(
         "selected_chart_pair_cuts_replay_cold_and_feed_another_intersection",
         || {
             let horizontal = curves(&polynomial(&[&[5, 5, 0, 0, 0, 1]]));

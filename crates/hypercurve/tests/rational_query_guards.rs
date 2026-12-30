@@ -1,8 +1,8 @@
 //! Pole guards of composed rational queries through arithmetic, scalar charts and native replay.
 
 #[cfg(feature = "svg")]
-#[path = "support/svg_replay.rs"]
-mod svg_replay;
+#[path = "support/replay.rs"]
+mod replay;
 
 /// Provides exact rational literals for the replay fixture.
 #[macro_use]
@@ -287,7 +287,7 @@ fn rational_quotient_guards_survive_cold_native_replay_and_subdivision() {
                 .unwrap()
         );
     }
-    svg_replay::in_fresh_process(
+    replay::in_fresh_process(
         "rational_quotient_guards_survive_cold_native_replay_and_subdivision",
         || {
             let quotient = quotient();

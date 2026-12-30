@@ -2,8 +2,8 @@
 #![cfg(feature = "svg")]
 
 /// Runs this suite’s native document checks in a separate process.
-#[path = "support/svg_replay.rs"]
-mod svg_replay;
+#[path = "support/replay.rs"]
+mod replay;
 
 use hypercurve::{
     BezierAlgebraicParameter2, BezierParameter2, BezierParameterInterval,
@@ -122,7 +122,7 @@ fn verify_selected(document_text: &str) {
 /// Replay two halves and the reversed whole chord before asking for further incidence.
 #[test]
 fn selected_chord_split_replays_in_a_fresh_process_before_further_incidence() {
-    svg_replay::in_fresh_process(
+    replay::in_fresh_process(
         "selected_chord_split_replays_in_a_fresh_process_before_further_incidence",
         || {
             let beta = selected();
@@ -157,7 +157,7 @@ fn tightly_isolated_affine_chord_replays_before_inverse_translation() {
         )
         .unwrap()
     };
-    svg_replay::in_fresh_process(
+    replay::in_fresh_process(
         "tightly_isolated_affine_chord_replays_before_inverse_translation",
         || {
             let half = q(1, 2);

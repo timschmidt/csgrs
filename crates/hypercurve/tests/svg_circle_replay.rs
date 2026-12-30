@@ -3,8 +3,8 @@
 #![cfg(feature = "svg")]
 
 /// Runs this suite’s native document checks in a separate process.
-#[path = "support/svg_replay.rs"]
-mod svg_replay;
+#[path = "support/replay.rs"]
+mod replay;
 
 use hypercurve::{
     BezierAlgebraicParameter2, BezierParameter2, BezierParameterInterval,
@@ -175,7 +175,7 @@ fn verify(text: &str) {
 /// Sends the selected fillet to a fresh process and checks continuation there.
 #[test]
 fn selected_circular_fillet_replays_in_a_fresh_process_before_split_and_reversal() {
-    svg_replay::in_fresh_process(
+    replay::in_fresh_process(
         "selected_circular_fillet_replays_in_a_fresh_process_before_split_and_reversal",
         || {
             let text = encode(fillet());

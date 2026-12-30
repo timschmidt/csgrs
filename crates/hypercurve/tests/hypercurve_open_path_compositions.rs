@@ -15,8 +15,8 @@ mod cube_point;
 mod support;
 
 #[cfg(feature = "svg")]
-#[path = "support/svg_replay.rs"]
-mod svg_replay;
+#[path = "support/replay.rs"]
+mod replay;
 use hypercurve::{
     BooleanOp, CircularArc2, Classification, CubicBezier2, Curve2, CurveCornerMode2, CurveFillet2,
     CurvePath2, CurvePoint2, CurveRegion2, CurveRegionLoopRole, FillRule, LineSeg2, OffsetCap,
@@ -1873,7 +1873,7 @@ fn generated_nurbs_rational_trims_replay_before_exact_inverse_location() {
         verify(&std::fs::read_to_string(path).unwrap());
         return;
     }
-    svg_replay::in_fresh_process(
+    replay::in_fresh_process(
         "generated_nurbs_rational_trims_replay_before_exact_inverse_location",
         || {
             let (path, fillet) = nurbs_replay_paths(STRICT);
@@ -1974,7 +1974,7 @@ fn generated_nurbs_fillet_replay_under(
         verify(&std::fs::read_to_string(file).unwrap());
         return;
     }
-    svg_replay::in_fresh_process(
+    replay::in_fresh_process(
         replay_test,
         || {
             let (path, fillet) = nurbs_replay_paths(requested_policy);

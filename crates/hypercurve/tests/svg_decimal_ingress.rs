@@ -460,17 +460,49 @@ fn svg_nested_transforms_do_not_round_intermediate_composition() {
     }
 }
 
+/// Exported document for a single transform, paired with its endpoint selector.
+const ROTATION_DOCUMENT: &str = "HYPERCURVE_SVG_ROTATION_REPLAY";
+/// Select one independent endpoint pair only while checking a replayed document.
+const ROTATION_CASE: &str = "HYPERCURVE_SVG_ROTATION_CASE";
+
+/// An inherited selector alone must never skip authored cases. A document
+/// without its selector must fail before verification against any endpoints.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn rotation_replay_requires_both_document_and_selector() {
+    for (key, value) in [(ROTATION_CASE, "1"), (ROTATION_DOCUMENT, "<svg/>")] {
+        let output =
+            svg_ingress::child::command("svg_rotation_centers_and_skews_use_exact_trigonometry")
+                .env_remove(ROTATION_CASE)
+                .env_remove(ROTATION_DOCUMENT)
+                .env(key, value)
+                .output()
+                .unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            !output.status.success() && stderr.contains("incomplete transform replay"),
+            "{stderr}"
+        );
+        assert!(
+            !String::from_utf8(output.stdout)
+                .unwrap()
+                .contains("verified SVG input")
+        );
+    }
+}
+
 /// Check both ends of each rotated or skewed line before and after case-selected native replay.
 #[test]
 fn svg_rotation_centers_and_skews_use_exact_trigonometry() {
-    /// Input document passed to the named fresh receiver.
-    const REPLAY: &str = "HYPERCURVE_SVG_ROTATION_REPLAY";
-    /// Index selecting the independent endpoint pair used to check a supplied document.
-    const CASE: &str = "HYPERCURVE_SVG_ROTATION_CASE";
-    let replay_input = std::env::var(REPLAY).ok();
-    let replay_case = std::env::var(CASE)
-        .ok()
-        .map(|value| value.parse::<usize>().unwrap());
+    let replay_input =
+        std::env::var_os(ROTATION_DOCUMENT).map(|value| value.into_string().unwrap());
+    let replay_case = std::env::var_os(ROTATION_CASE)
+        .map(|value| value.into_string().unwrap().parse::<usize>().unwrap());
+    assert_eq!(
+        replay_input.is_some(),
+        replay_case.is_some(),
+        "incomplete transform replay"
+    );
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let half_root_two = ratio(1, 2) * Real::from(2).sqrt().unwrap();
         let mut executed = 0;
@@ -531,16 +563,16 @@ fn svg_rotation_centers_and_skews_use_exact_trigonometry() {
             if replay_input.is_none() {
                 svg_ingress::replay(
                     "svg_rotation_centers_and_skews_use_exact_trigonometry",
-                    REPLAY,
+                    ROTATION_DOCUMENT,
                     &encoded,
-                    Some((CASE, index)),
+                    Some((ROTATION_CASE, index)),
                 );
             }
         }
-        assert!(executed > 0, "a selected replay case must execute");
+        assert_eq!(executed, if replay_case.is_some() { 1 } else { 5 });
     }
     if replay_input.is_some() {
-        println!("\n{}", svg_ingress::receipt(REPLAY, replay_case));
+        println!("\n{}", svg_ingress::receipt(ROTATION_DOCUMENT, replay_case));
     }
 }
 

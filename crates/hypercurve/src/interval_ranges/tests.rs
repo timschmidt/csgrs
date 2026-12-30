@@ -659,3 +659,118 @@ fn high_degree_native_point_dispatch_is_unchanged_by_range_preparation() {
     }
     println!("\nDISPATCH_CHECKED");
 }
+
+/// Refuse each input column and each separate power row on a fresh source.
+/// The quadratic conversion reuses each input row. A cubic needs six rows.
+#[test]
+fn range_storage_refusal_during_conversion_preserves_the_cold_source() {
+    use crate::storage::interrupt_workspace_for;
+    for (n, rows) in [(3, 3), (4, 6)] {
+        let source = RationalBezier2::try_new(
+            (0..n)
+                .map(|i| Point2::from_values(i as i32, i32::from(i + 1 == n)))
+                .collect(),
+            vec![r!(1); n],
+        )
+        .unwrap();
+        for skip in 0..rows {
+            let refusal = interrupt_workspace_for::<Real, _>(n, skip, None, || {
+                prepare_rational_bezier_ranges(&source, &mut graph())
+            });
+            assert!(matches!(
+                refusal,
+                Err(CurveRangeError::Source(
+                    CurveError::UncertainFiniteCurveProjection {
+                        reason: crate::UncertaintyReason::StorageUnavailable
+                    }
+                ))
+            ));
+            assert!(source.cached_homogeneous_power_basis().is_none());
+            // The controls reproduce ((n-1)t, t^(n-1)).
+            let report = enclose(&source, &d(1, 1, -1));
+            let degree = (n - 1) as i64;
+            assert_eq!(
+                report.coordinates(),
+                [&d(degree, degree, -1), &d(1, 1, -(degree as i32))]
+            );
+            assert_eq!(
+                report.tangents(),
+                [&d(degree, degree, 0), &d(degree, degree, 1 - degree as i32)]
+            );
+            assert!(report.source().shares_retained_data(&source));
+            assert!(source.cached_homogeneous_power_basis().is_none());
+        }
+    }
+}
+
+/// Refuse the parameter, the complete Horner graph and the quotient outputs
+/// separately. Both cache histories must permit retry with the same source.
+#[test]
+fn range_storage_refusal_during_graph_assembly_preserves_native_cache_identity() {
+    use crate::storage::refuse_workspace_for;
+    let source = parabola();
+    for warm in [false, true] {
+        if warm {
+            source.homogeneous_power_basis().unwrap();
+        }
+        let cached = || {
+            source
+                .cached_homogeneous_power_basis()
+                .map(std::ptr::from_ref)
+        };
+        let original = cached();
+        assert_eq!(original.is_some(), warm);
+        let prepare = || prepare_rational_bezier_ranges(&source, &mut graph());
+        // One parameter, three seven-node quadratics and two quotients.
+        for refusal in [
+            refuse_workspace_for::<SymbolId, _>(1, prepare),
+            refuse_workspace_for::<ExpressionNode, _>(24, prepare),
+            refuse_workspace_for::<usize, _>(2, prepare),
+        ] {
+            assert!(matches!(
+                refusal,
+                Err(CurveRangeError::Source(CurveError::StorageUnavailable))
+            ));
+            assert_eq!(cached(), original);
+        }
+        let prepared = prepare().unwrap();
+        let definition = prepared.program().source().definition();
+        assert_eq!(definition.nodes.len(), 24);
+        assert_eq!(definition.outputs, [22, 23]);
+        let result = prepared
+            .enclose(&d(1, 1, -1), -64, &mut graph(), &mut arithmetic())
+            .unwrap();
+        assert_eq!(result.coordinates(), [&d(1, 1, 0), &d(1, 1, -2)]);
+        assert_eq!(result.tangents(), [&d(2, 2, 0), &d(1, 1, 0)]);
+        assert_eq!(cached(), original);
+    }
+}
+
+/// Cancel on the last uncached column or after the graph rows were
+/// reserved. The next graph charge must reject publication. A fresh
+/// budget on the same source still encloses the entire unit chart.
+#[test]
+fn range_storage_cancellation_drops_partial_definitions_before_retry() {
+    use crate::storage::interrupt_workspace_for;
+    for column in [true, false] {
+        let source = parabola();
+        let token = crate::CancellationToken::new();
+        let mut budget = graph();
+        budget.cancellation = Some(token.clone());
+        let prepare = || prepare_rational_bezier_ranges(&source, &mut budget);
+        let result = if column {
+            interrupt_workspace_for::<Real, _>(3, 2, Some(token), prepare)
+        } else {
+            interrupt_workspace_for::<usize, _>(2, 0, Some(token), prepare)
+        };
+        assert!(matches!(
+            result,
+            Err(CurveRangeError::Expression(ExpressionError::Cancelled))
+        ));
+        assert!(source.cached_homogeneous_power_basis().is_none());
+        let report = enclose(&source, &d(0, 1, 0));
+        assert_eq!(report.coordinates(), [&d(0, 2, 0), &d(0, 1, 0)]);
+        assert_eq!(report.tangents(), [&d(2, 2, 0), &d(0, 2, 0)]);
+        assert!(source.cached_homogeneous_power_basis().is_none());
+    }
+}

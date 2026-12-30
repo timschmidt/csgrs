@@ -1,8 +1,8 @@
 //! Repeated defining factors retain source evidence through geometric consumers.
 
 #[cfg(feature = "svg")]
-#[path = "support/svg_replay.rs"]
-mod svg_replay;
+#[path = "support/replay.rs"]
+mod replay;
 
 use hypercurve::{
     BooleanOp, Curve2, CurveParameter2, CurveParameterRange2, CurvePath2, CurveRegion2, FillRule,
@@ -336,7 +336,7 @@ fn repeated_source_replays_in_a_fresh_process_and_composes() {
         verify(&std::fs::read_to_string(path).unwrap());
         return;
     }
-    svg_replay::in_fresh_process(
+    replay::in_fresh_process(
         "repeated_source_replays_in_a_fresh_process_and_composes",
         || {
             let (region, original) = parabola_region(2);
@@ -532,7 +532,7 @@ fn stationary_rational_image_replays_with_oriented_crossing() {
 
     let support = power(&polynomial(&[&[0, 1], &[-1]]), 2);
     let weight = polynomial(&[&[-2], &[1]]);
-    svg_replay::in_fresh_process(
+    replay::in_fresh_process(
         "stationary_rational_image_replays_with_oriented_crossing",
         || {
             let graph = curves(&support);

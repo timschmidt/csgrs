@@ -3814,6 +3814,19 @@ impl RationalBezier2 {
         if let Some(power_basis) = self.data.homogeneous_power_basis.get() {
             return Ok(power_basis);
         }
+        let basis = self.compute_homogeneous_power_basis()?;
+        let _ = self.data.homogeneous_power_basis.set(basis);
+        Ok(self
+            .data
+            .homogeneous_power_basis
+            .get()
+            .expect("homogeneous power basis was initialized"))
+    }
+
+    /// Convert the three Bernstein columns without reading or warming
+    /// the native basis cache. Reserve each input before cloning it.
+    /// A refused projection drops earlier rows and returns its reason.
+    pub(crate) fn compute_homogeneous_power_basis(&self) -> CurveResult<RationalParametricCurve2> {
         let controls = self.homogeneous_controls();
         let convert = |coordinate: fn(&HomogeneousControl2) -> &Real| {
             let mut row =
@@ -3824,15 +3837,7 @@ impl RationalBezier2 {
         let x = convert(|p| &p.x)?;
         let y = convert(|p| &p.y)?;
         let weight = convert(|p| &p.weight)?;
-        let _ = self
-            .data
-            .homogeneous_power_basis
-            .set(RationalParametricCurve2::new(x, y, weight));
-        Ok(self
-            .data
-            .homogeneous_power_basis
-            .get()
-            .expect("homogeneous power basis was initialized"))
+        Ok(RationalParametricCurve2::new(x, y, weight))
     }
 
     /// Share only a complete numerator for the requested coordinate. Concurrent

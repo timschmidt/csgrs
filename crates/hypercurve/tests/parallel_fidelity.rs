@@ -1,8 +1,8 @@
 //! Source correspondence and fidelity receipts for generated parallels through editing, projection and native replay.
 
 #[cfg(feature = "svg")]
-#[path = "support/svg_replay.rs"]
-mod svg_replay;
+#[path = "support/replay.rs"]
+mod replay;
 
 /// Runs fallible fixture operations under the declared predicate policy.
 mod support;
@@ -899,7 +899,7 @@ fn repeated_exact_edits_keep_a_compact_replay_and_the_pointwise_bound() {
 /// Checks both metrics in a fresh receiver and replays each piece after restriction and reversal.
 #[test]
 fn cold_process_rechecks_fidelity_before_further_editing() {
-    svg_replay::in_fresh_process(
+    replay::in_fresh_process(
         "cold_process_rechecks_fidelity_before_further_editing",
         || {
             let (_, output) = mixed();

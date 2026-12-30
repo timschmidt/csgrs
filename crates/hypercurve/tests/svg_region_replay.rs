@@ -3,8 +3,8 @@
 #![cfg(feature = "svg")]
 
 /// Runs this suite’s native document checks in a separate process.
-#[path = "support/svg_replay.rs"]
-mod svg_replay;
+#[path = "support/replay.rs"]
+mod replay;
 
 use hypercurve::{
     BooleanOp, CircularArc2, Curve2, CurveCertainty, CurvePath2, CurveRegion2, FillRule,
@@ -564,7 +564,7 @@ fn verify_received_empty_document(text: &str) {
 /// Consumes canonical empty native bytes in a fresh process before set and offset operations.
 #[test]
 fn canonical_empty_document_replays_before_further_operations() {
-    svg_replay::in_fresh_process(
+    replay::in_fresh_process(
         "canonical_empty_document_replays_before_further_operations",
         || {
             let text = export_svg_document(&SvgGeometry2::empty()).unwrap();

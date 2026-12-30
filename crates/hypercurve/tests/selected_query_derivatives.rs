@@ -1,8 +1,8 @@
 //! Exact derivatives on selected scalar charts, including retained restrictions, spline knots and native replay.
 
 #[cfg(feature = "svg")]
-#[path = "support/svg_replay.rs"]
-mod svg_replay;
+#[path = "support/replay.rs"]
+mod replay;
 
 use hypercurve::*;
 use hypersolve::{BivariatePolynomial, IsolatedRootInterval};
@@ -571,7 +571,7 @@ fn selected_query_derivatives_replay_cold_and_feed_another_operation() {
         let again = import_svg_document(&text2).unwrap();
         verify_selected_query_parabola_derivatives(&again.paths()[0].curves()[0], &next_parameter);
     }
-    svg_replay::in_fresh_process(
+    replay::in_fresh_process(
         "selected_query_derivatives_replay_cold_and_feed_another_operation",
         || {
             let (curve, parameter) = selected_query_derivative_source();

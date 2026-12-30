@@ -3,8 +3,8 @@
 #![cfg(feature = "svg")]
 
 /// Runs native replay assertions in a fresh receiver and checks its completion receipt.
-#[path = "support/svg_replay.rs"]
-mod svg_replay;
+#[path = "support/replay.rs"]
+mod replay;
 
 use std::cmp::Ordering;
 
@@ -788,7 +788,7 @@ fn selected_circle_points_replay_in_a_fresh_process_before_another_split() {
         );
         assert_eq!(export_svg_document(&replay).unwrap(), text);
     };
-    svg_replay::in_fresh_process(
+    replay::in_fresh_process(
         "selected_circle_points_replay_in_a_fresh_process_before_another_split",
         || {
             let path = circle_path();
@@ -1214,7 +1214,7 @@ fn selected_circle_derivative_points_replay_before_another_exact_split() {
         );
         assert_eq!(export_svg_document(&replay).unwrap(), text);
     };
-    svg_replay::in_fresh_process(
+    replay::in_fresh_process(
         "selected_circle_derivative_points_replay_before_another_exact_split",
         || {
             let path = circle_path();
@@ -1728,7 +1728,7 @@ fn selected_circle_region_queries_preserve_policy_certainty() {
 #[test]
 fn selected_circle_region_replays_in_a_fresh_process_then_offsets() {
     use hypercurve::{BooleanOp, FillRule, OffsetCornerStyle2, RegionPointLocation};
-    svg_replay::in_fresh_process(
+    replay::in_fresh_process(
         "selected_circle_region_replays_in_a_fresh_process_then_offsets",
         || {
             let region = CurveRegion2::try_from_boundary_paths(
@@ -2793,7 +2793,7 @@ fn selected_circle_shared_center_contact_replays_before_further_intersection() {
         }
         assert_eq!(replay.paths()[0].curves().len(), 2);
     };
-    svg_replay::in_fresh_process(
+    replay::in_fresh_process(
         "selected_circle_shared_center_contact_replays_before_further_intersection",
         || {
             let first = circle_path().curves()[0].clone();

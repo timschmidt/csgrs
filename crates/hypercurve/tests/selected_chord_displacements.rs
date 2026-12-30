@@ -1,7 +1,7 @@
 //! Generated normalized points preserve selected fields, distance and traversal.
 #[cfg(feature = "svg")]
-#[path = "support/svg_replay.rs"]
-mod svg_replay;
+#[path = "support/replay.rs"]
+mod replay;
 
 use hypercurve::{
     Curve2, CurvePoint2, CurvePointDefinition2, CurvePointRationalForm2, ExactCurveError, Real,
@@ -196,7 +196,7 @@ fn selected_chord_displacements_replay_in_a_fresh_process() {
         let next = displaced(source, false, false, q(-1, 8));
         verify(source, &next, false, false, &q(-1, 8));
     }
-    svg_replay::in_fresh_process(
+    replay::in_fresh_process(
         "selected_chord_displacements_replay_in_a_fresh_process",
         || {
             let line = source();
@@ -407,7 +407,7 @@ fn reflected_translated_displacement_replays_then_chamfers_with_scaled_setbacks(
         }
         cut
     }
-    svg_replay::in_fresh_process(
+    replay::in_fresh_process(
         "reflected_translated_displacement_replays_then_chamfers_with_scaled_setbacks",
         || {
             let line = source();
@@ -527,7 +527,7 @@ fn swapped_reflection_of_explicit_origin_displacement_replays_then_chamfers() {
         }
         cut
     }
-    svg_replay::in_fresh_process(
+    replay::in_fresh_process(
         "swapped_reflection_of_explicit_origin_displacement_replays_then_chamfers",
         || {
             let line = source();

@@ -1,10 +1,18 @@
-//! Transfers a native SVG fixture to one fresh libtest process and verifies it ran the requested case.
+//! Transfers a text fixture to one fresh libtest process and verifies it ran the requested case.
 
 use std::io::{Read, Write};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
+
+#[path = "child.rs"]
+mod child;
 
 /// Names the one child test that should consume the document on standard input.
-const CASE: &str = "HYPERCURVE_SVG_REPLAY_CHILD";
+const CASE: &str = "HYPERCURVE_REPLAY_CHILD";
+
+/// Bind the reserved confirmation line to the full libtest case name.
+fn receipt(test: &str) -> String {
+    format!("verified replay {test}")
+}
 
 /// Builds the document in the parent and checks its geometry in the child.
 /// A missing test filter can yield a successful exit with zero tests. Require
@@ -14,12 +22,11 @@ pub(super) fn in_fresh_process(
     build: impl FnOnce() -> String,
     verify: impl FnOnce(&str),
 ) {
-    let receipt = format!("verified SVG replay {test}");
     if std::env::var(CASE).as_deref() == Ok(test) {
         let mut document = String::new();
         std::io::stdin().read_to_string(&mut document).unwrap();
         verify(&document);
-        println!("\n{receipt}");
+        println!("\n{}", receipt(test));
         return;
     }
 
@@ -29,14 +36,7 @@ pub(super) fn in_fresh_process(
 /// Sends one document to a new receiver for the named case. A fixture builder
 /// can call this for additional documents that each require an independent process.
 pub(super) fn verify_in_child(test: &str, document: &str) {
-    let receipt = format!("verified SVG replay {test}");
-    // Procfs names the running image even if a concurrent build replaces its directory entry.
-    #[cfg(target_os = "linux")]
-    let executable = "/proc/self/exe";
-    #[cfg(not(target_os = "linux"))]
-    let executable = std::env::current_exe().unwrap();
-    let mut child = Command::new(executable)
-        .args(["--exact", test, "--nocapture"])
+    let mut child = child::command(test)
         .env(CASE, test)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -44,16 +44,6 @@ pub(super) fn verify_in_child(test: &str, document: &str) {
         .spawn()
         .unwrap();
     let sent = child.stdin.take().unwrap().write_all(document.as_bytes());
-    let output = child.wait_with_output().unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success(),
-        "replay child failed: {stdout}{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(
-        stdout.lines().any(|line| line == receipt),
-        "missing child replay receipt for {test}: {stdout}"
-    );
+    child::require(child.wait_with_output().unwrap(), &receipt(test));
     sent.unwrap();
 }
