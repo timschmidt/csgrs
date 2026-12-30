@@ -5,6 +5,30 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Validate editor drafts and shared scenes before applying them (2026-12-30)
+
+In Hypercurve UI, correct a rejected draft in the same tab and apply it
+again. A failed submission preserves both drafts and the live wires.
+The single offset tab reads one wire object. The Boolean tab reads
+`polyline1` and `polyline2` in an object. The multi-offset tab reads
+a `polylines` array inside an object. Give each operand and each
+weight exactly once. Applying a fixed layout preserves any additional
+stored wires beyond its visible slots.
+
+Use at least two vertices for a bulge chain. For explicit primitives,
+match adjacent endpoints exactly at their stored binary64 coordinates.
+To close such a wire, include the edge or edges that return to the
+start. Setting `is_closed` alone cannot supply a missing edge.
+The single offset editor permits an open source. Both Boolean wires
+and each ring in the nonempty multi-offset list must be closed.
+An empty compound Boolean operand remains valid.
+
+The Share action checks the records that will be reauthored on
+load, including hole boundaries, before copying a URL. A pole
+between preview samples or a zero control weight now stops the
+submission. The general Hypercurve path constructor can still
+represent open paths and rational spans with denominator zeros.
+
 ## Project rational quadratic weights together (2026-12-30)
 
 Use `RationalQuadraticBezier2::finite_display_weights()?` to obtain

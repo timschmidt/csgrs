@@ -70,6 +70,27 @@ flag. Shared URLs include both corner amounts, the stress workload
 and all three segmentation settings. Missing required fields fail
 decoding. An invalid URL opens the built-in scenes.
 
+The table and JSON tabs check the full draft on Apply. A failure
+leaves the live scene and both drafts available for correction.
+Cancel in the table refreshes both drafts from the live scene.
+Applying unchanged table controls keeps any exact source. Applying
+JSON authors a new wire even when the text is unchanged.
+
+| Editor | JSON object | Wire requirements |
+| --- | --- | --- |
+| Single offset | One wire | Open or closed |
+| Polyline Boolean | `polyline1` and `polyline2` | Two closed wires |
+| Multi-offset | `polylines` array | One or more closed rings |
+
+Explicit spans must meet exactly at their stored endpoints,
+including the seam of a closed wire. A closed bulge chain uses the
+last vertex’s outgoing bulge to return to the first. Share and
+restore check the same records, including each compound shape’s
+material and hole rings. Each shared list or compound operand has
+a limit of 256 wires and 16,384 handles. Adjacent primitives count
+their common endpoint twice. Admission leaves winding, operation
+preconditions and finite screen projection to their consumers.
+
 A circular arc uses its directed bulge or one computed from its exact
 radii and chord. A full turn uses two editable semicircles. If distinct
 endpoints round to one position, a visible sweep midpoint can still

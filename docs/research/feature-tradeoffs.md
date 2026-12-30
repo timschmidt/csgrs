@@ -14,6 +14,28 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Editor admission (30 December 2026)
+
+Keep [transactional wire admission](rustdoc-audit.md#editor-admission-30-december-2026).
+Twelve paired native development runs compared the same default
+scenes and the same two-wire JSON. Direct decoding with exact wire
+checks took a median 508 µs against 260 µs. Peak additional live
+bytes fell from 59,594 to 16,824, and allocation calls from 453 to
+402. Preparing all tabs for sharing took 2.31 ms and 2,087 calls
+against 2.41 µs and 20 calls for unchecked cloning. These measurements
+exclude JSON compression, URL assembly and browser interaction.
+
+Opening the built-in scenes took 511 ms against 528 ms and restoring
+from JSON took 513 ms against 521 ms. Both include the expensive
+corner fixtures. Across pairs, additional live bytes at the restore
+peak ranged from 1,061,785 to 1,062,329 against 1,096,894 to
+1,097,630. The development probe grew by 99,024 bytes. All pairs
+reproduced the same scene JSON. The probes used optimized editor
+code with debug dependencies, and the parent omitted the new
+checks. No shipped size or general speedup claim follows. Revisit
+the cost of repeated exact validation on larger inputs at phase
+close, including whether a validated draft can safely reuse proofs.
+
 ### Editor weights (30 December 2026)
 
 Keep [joint rational weight projection](rustdoc-audit.md#editor-weights-30-december-2026).

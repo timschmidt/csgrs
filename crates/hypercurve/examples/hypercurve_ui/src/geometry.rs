@@ -687,6 +687,20 @@ impl Polyline {
         self.vertex_data.iter()
     }
 
+    /// Count exposed positions without allocating the flattened table.
+    /// A joint shared by adjacent primitives occupies two handle slots.
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub fn handle_count(&self) -> usize {
+        if self.curve_data.is_empty() {
+            self.vertex_data.len()
+        } else {
+            self.curve_data
+                .iter()
+                .map(CurvePrimitive::handle_count)
+                .sum()
+        }
+    }
+
     /// Copy legacy vertices or flatten each primitive’s handles, including repeated joints.
     pub fn handles(&self) -> Vec<Vertex> {
         if self.curve_data.is_empty() {
@@ -807,6 +821,11 @@ impl Polyline {
         if let Some(segments) = self.native_path_segments()? {
             return CurveString2::try_new(segments).map_err(|error| error.to_string());
         }
+        self.open_bulge_string()
+    }
+
+    /// Import consecutive bulge vertices without adding a closing edge.
+    fn open_bulge_string(&self) -> Result<CurveString2, String> {
         CurveString2::from_bulge_vertices(&self.hyper_vertices()?)
             .map_err(|error| error.to_string())
     }
@@ -820,6 +839,11 @@ impl Polyline {
         if let Some(segments) = self.native_path_segments()? {
             return Contour2::try_new(segments).map_err(|error| error.to_string());
         }
+        self.bulge_contour()
+    }
+
+    /// Import the cyclic chain, including the final outgoing bulge.
+    fn bulge_contour(&self) -> Result<HContour, String> {
         Contour2::from_bulge_vertices_with_fill_rule(&self.hyper_vertices()?, FillRule::NonZero)
             .map_err(|error| error.to_string())
     }
@@ -847,12 +871,58 @@ impl Polyline {
         if self.curve_data.is_empty() {
             return path_from_segments(self.to_curve_string()?.segments());
         }
+        self.primitive_path()
+    }
+
+    /// Import a nonempty list of finite primitives in order and check
+    /// each internal join. An open path is still a valid kernel path.
+    fn primitive_path(&self) -> Result<CurvePath2, String> {
         let curves = self
             .curve_data
             .iter()
-            .map(CurvePrimitive::to_curve)
+            .enumerate()
+            .map(|(index, primitive)| {
+                primitive
+                    .to_curve()
+                    .map_err(|error| format!("curve primitive {index}: {error}"))
+            })
             .collect::<Result<Vec<_>, _>>()?;
         CurvePath2::try_new(curves).map_err(|error| error.to_string())
+    }
+
+    /// Validate the controls that a fresh editor would receive, even
+    /// when an in-memory snapshot could answer exact queries. Check
+    /// joins, each claimed seam and the whole rational parameter chart.
+    /// This proves neither simplicity nor finite screen coordinates.
+    pub fn validate_editor_record(&self, require_closed: bool) -> Result<(), String> {
+        self.validate_finite()?;
+        if require_closed && !self.is_closed {
+            return Err("expected a closed wire".into());
+        }
+        if self.curve_data.is_empty() {
+            if self.is_closed {
+                self.bulge_contour()?;
+            } else {
+                self.open_bulge_string()?;
+            }
+            return Ok(());
+        }
+        let path = self.primitive_path()?;
+        if self.is_closed
+            && !path
+                .end()
+                .coincides_with(&path.start())
+                .map_err(|error| error.to_string())?
+        {
+            return Err("closed wire has distinct start and end points".into());
+        }
+        for (index, curve) in path.curves().iter().enumerate() {
+            if let Some(CurveGeometry2::RationalQuadraticBezier(span)) = curve.geometry() {
+                span.finite_display_weights()
+                    .map_err(|error| format!("curve primitive {index}: {error}"))?;
+            }
+        }
+        Ok(())
     }
 
     /// Return the first loop of the display offset, if any, for the rendering fixtures.

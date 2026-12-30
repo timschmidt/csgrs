@@ -6,6 +6,8 @@ use hypercurve::OffsetCap;
 use serde::{Deserialize, Serialize};
 
 use crate::corner_scenes::{CornerOperation, CornerScene};
+#[cfg(any(target_arch = "wasm32", test))]
+use crate::editor::EditorLayout;
 use crate::editor::PolylineEditor;
 use crate::geometry::{
     BooleanMode, Polyline, Shape, boolean_polylines, contour_intersections, contour_slices,
@@ -110,7 +112,10 @@ impl DemoScenes {
                         .on_hover_text("Copy a URL for this demo state")
                         .clicked()
                     {
-                        match crate::share::share_url(&self.state()) {
+                        match self
+                            .state()
+                            .and_then(|state| crate::share::share_url(&state))
+                        {
                             Ok(url) => {
                                 ctx.copy_text(url);
                                 self.share_status = Some("Copied share URL".to_owned());
@@ -141,27 +146,26 @@ impl DemoScenes {
     /// Propagate a rejected scene before publishing the collection.
     #[cfg(any(target_arch = "wasm32", test))]
     fn from_state(state: DemoScenesState) -> Result<Self, String> {
-        if state.version != 1 {
-            return Err(format!("unsupported state version {}", state.version));
-        }
+        state.validate()?;
         let mut scenes = Self {
             active: state.active.min(6),
             ..Self::default()
         };
-        scenes.pline_boolean.apply_state(state.pline_boolean)?;
-        scenes.pline_offset.apply_state(state.pline_offset)?;
-        scenes.multi_boolean.apply_state(state.multi_boolean)?;
-        scenes.multi_offset.apply_state(state.multi_offset)?;
+        scenes.pline_boolean.restore(state.pline_boolean);
+        scenes.pline_offset.restore(state.pline_offset);
+        scenes.multi_boolean.restore(state.multi_boolean);
+        scenes.multi_offset.restore(state.multi_offset);
         scenes.fillet.apply_amount(state.fillet_radius)?;
         scenes.chamfer.apply_amount(state.chamfer_setback)?;
         scenes.torture = TortureScene::from_state(state.torture);
         Ok(scenes)
     }
 
-    /// Collect version-one scene records, the active tab and both corner amounts for sharing.
+    /// Capture and validate the records before copying a URL. Dragging
+    /// can leave an invalid live wire even after a successful table edit.
     #[cfg(any(target_arch = "wasm32", test))]
-    fn state(&self) -> DemoScenesState {
-        DemoScenesState {
+    fn state(&self) -> Result<DemoScenesState, String> {
+        let state = DemoScenesState {
             version: 1,
             active: self.active,
             pline_boolean: self.pline_boolean.state(),
@@ -171,7 +175,9 @@ impl DemoScenes {
             fillet_radius: self.fillet.amount(),
             chamfer_setback: self.chamfer.amount(),
             torture: self.torture.state(),
-        }
+        };
+        state.validate()?;
+        Ok(state)
     }
 }
 
@@ -197,6 +203,61 @@ struct DemoScenesState {
     chamfer_setback: f64,
     /// Workload selection and parameters for the stress scene.
     torture: TortureSceneState,
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+impl DemoScenesState {
+    /// Use the same wire and size checks before sharing and after
+    /// decoding. Empty compound operands have no individual rings to
+    /// validate. Slider ranges and the active tab are clamped on restore.
+    fn validate(&self) -> Result<(), String> {
+        if self.version != 1 {
+            return Err(format!("unsupported state version {}", self.version));
+        }
+        for (label, layout, wires) in [
+            (
+                "polyline boolean",
+                EditorLayout::Dual,
+                &self.pline_boolean.polylines,
+            ),
+            (
+                "polyline offset",
+                EditorLayout::Single,
+                &self.pline_offset.polylines,
+            ),
+            (
+                "multi-polyline offset",
+                EditorLayout::Multi,
+                &self.multi_offset.polylines,
+            ),
+        ] {
+            validate_shared_size(wires.iter(), label)?;
+            layout
+                .validate(wires)
+                .map_err(|error| format!("{label}: {error}"))?;
+        }
+        for (label, shape) in [
+            (
+                "first multi-polyline boolean shape",
+                &self.multi_boolean.first,
+            ),
+            (
+                "second multi-polyline boolean shape",
+                &self.multi_boolean.second,
+            ),
+        ] {
+            let loops = shape.materials.iter().chain(&shape.holes);
+            validate_shared_size(loops.clone(), label)?;
+            for (index, wire) in loops.enumerate() {
+                wire.validate_editor_record(true)
+                    .map_err(|error| format!("{label} polyline {index}: {error}"))?;
+            }
+        }
+        validate_finite_state(self.pline_offset.offset, "polyline offset distance")?;
+        validate_finite_state(self.multi_offset.offset, "multi-polyline offset distance")?;
+        validate_finite_state(self.fillet_radius, "fillet radius")?;
+        validate_finite_state(self.chamfer_setback, "chamfer setback")
+    }
 }
 
 /// Initial fillet radius.
@@ -298,8 +359,7 @@ impl Default for PlineBooleanScene {
         let first = curve_showcase_contour(0.0, 0.0, 6.2);
         let second = curve_boolean_lower_clip_contour(0.0, 0.0, 6.2);
         let polylines = vec![first, second];
-        let mut editor = PolylineEditor::dual("Polyline Editor");
-        editor.initialize_with_polylines(polylines.clone());
+        let editor = PolylineEditor::dual("Polyline Editor");
         Self {
             polylines,
             mode: BooleanSceneMode::default(),
@@ -326,22 +386,14 @@ impl PlineBooleanScene {
         }
     }
 
-    /// Require two or more finite closed wires before restoring controls and resetting the draft
-    /// and pointer state.
+    /// Install the validated Boolean operands and drawing controls in a new scene.
     #[cfg(any(target_arch = "wasm32", test))]
-    fn apply_state(&mut self, state: PlineBooleanSceneState) -> Result<(), String> {
-        validate_polylines(&state.polylines, 2, "polyline boolean")?;
-        validate_closed_polylines(&state.polylines, "polyline boolean")?;
+    fn restore(&mut self, state: PlineBooleanSceneState) {
         self.polylines = state.polylines;
         self.mode = state.mode;
         self.fill = state.fill;
         self.show_vertices = state.show_vertices;
         self.segmented = state.segmented;
-        self.drag = DragState::default();
-        self.editor
-            .initialize_with_polylines(self.polylines.clone());
-        self.last_error = None;
-        Ok(())
     }
 
     /// Draw the editor and operands or selected Boolean result, intersection markers or slices.
@@ -560,8 +612,7 @@ impl Default for PlineOffsetScene {
     fn default() -> Self {
         let polyline = curve_showcase_contour(0.0, 0.0, 6.4);
         let polylines = vec![polyline];
-        let mut editor = PolylineEditor::single("Vertex Editor");
-        editor.initialize_with_polylines(polylines.clone());
+        let editor = PolylineEditor::single("Vertex Editor");
         Self {
             polylines,
             mode: OffsetMode::Offset,
@@ -586,21 +637,13 @@ impl PlineOffsetScene {
         }
     }
 
-    /// Require at least one finite wire and finite distance. Clamp repetitions to fifty and
-    /// distance to the slider range before refreshing the editor.
+    /// Install the validated wire in a new scene and clamp distance and repetitions.
     #[cfg(any(target_arch = "wasm32", test))]
-    fn apply_state(&mut self, state: PlineOffsetSceneState) -> Result<(), String> {
-        validate_polylines(&state.polylines, 1, "polyline offset")?;
-        validate_finite_state(state.offset, "polyline offset distance")?;
+    fn restore(&mut self, state: PlineOffsetSceneState) {
         self.polylines = state.polylines;
         self.mode = state.mode;
         self.offset = state.offset.clamp(-50.0, 50.0);
         self.max_offset_count = state.max_offset_count.min(50);
-        self.drag = DragState::default();
-        self.editor
-            .initialize_with_polylines(self.polylines.clone());
-        self.last_error = None;
-        Ok(())
     }
 
     /// Draw the source and selected offset results, retaining any generation error for the
@@ -767,19 +810,13 @@ impl MultiPlineBooleanScene {
         }
     }
 
-    /// Validate both closed shape operands before publishing the restored operation and clearing
-    /// transient state.
+    /// Install both validated compound operands and the selected operation.
     #[cfg(any(target_arch = "wasm32", test))]
-    fn apply_state(&mut self, state: MultiPlineBooleanSceneState) -> Result<(), String> {
-        validate_shape(&state.first, "first multi-polyline boolean shape")?;
-        validate_shape(&state.second, "second multi-polyline boolean shape")?;
+    fn restore(&mut self, state: MultiPlineBooleanSceneState) {
         self.first = state.first;
         self.second = state.second;
         self.op = state.op;
         self.segmented = state.segmented;
-        self.drag = ShapeDragState::default();
-        self.last_error = None;
-        Ok(())
     }
 
     /// Handle dragging across both role lists and display operands or the chosen Boolean boundary.
@@ -915,8 +952,7 @@ impl Default for MultiPlineOffsetScene {
     /// Stage the enlarged mixed-family loops for twelve buffer previews at distance two.
     fn default() -> Self {
         let polylines = default_multi_offset_plines();
-        let mut editor = PolylineEditor::multi("Multi-Polyline Editor");
-        editor.initialize_with_polylines(polylines.clone());
+        let editor = PolylineEditor::multi("Multi-Polyline Editor");
         Self {
             polylines,
             mode: MultiOffsetMode::Offset,
@@ -941,22 +977,13 @@ impl MultiPlineOffsetScene {
         }
     }
 
-    /// Validate closed wires and a finite distance, bound the sliders and reset pointer and editor
-    /// state.
+    /// Install the validated rings in a new scene and clamp distance and repetitions.
     #[cfg(any(target_arch = "wasm32", test))]
-    fn apply_state(&mut self, state: MultiPlineOffsetSceneState) -> Result<(), String> {
-        validate_polylines(&state.polylines, 1, "multi-polyline offset")?;
-        validate_closed_polylines(&state.polylines, "multi-polyline offset")?;
-        validate_finite_state(state.offset, "multi-polyline offset distance")?;
+    fn restore(&mut self, state: MultiPlineOffsetSceneState) {
         self.polylines = state.polylines;
         self.mode = state.mode;
         self.offset = state.offset.clamp(-50.0, 50.0);
         self.max_offset_count = state.max_offset_count.min(50);
-        self.drag = DragState::default();
-        self.editor
-            .initialize_with_polylines(self.polylines.clone());
-        self.last_error = None;
-        Ok(())
     }
 
     /// Group edited loops by display winding and draw the selected buffer layers. Sampling and
@@ -1096,63 +1123,29 @@ const MAX_SHARED_POLYLINES: usize = 256;
 #[cfg(any(target_arch = "wasm32", test))]
 const MAX_SHARED_VERTICES: usize = 16_384;
 
-/// Check the scene’s minimum input count, shared count and total handle limits, and finite records
-/// with at least two handles per wire.
+/// Enforce the per-list and combined compound-operand share limits
+/// before constructing any exact spans for this list. Counting shared
+/// joints twice matches the table. Neither limit bounds total kernel work.
 #[cfg(any(target_arch = "wasm32", test))]
-fn validate_polylines(polylines: &[Polyline], min_count: usize, label: &str) -> Result<(), String> {
-    if polylines.len() < min_count {
-        return Err(format!("{label} needs at least {min_count} polyline(s)"));
-    }
-    if polylines.len() > MAX_SHARED_POLYLINES {
-        return Err(format!(
-            "{label} has {} polylines; the shared-state limit is {MAX_SHARED_POLYLINES}",
-            polylines.len()
-        ));
-    }
-
-    let mut vertices = 0usize;
-    for (index, polyline) in polylines.iter().enumerate() {
-        if polyline.handles().len() < 2 {
+fn validate_shared_size<'a>(
+    wires: impl Iterator<Item = &'a Polyline>,
+    label: &str,
+) -> Result<(), String> {
+    let mut handles = 0usize;
+    for (index, wire) in wires.enumerate() {
+        if index >= MAX_SHARED_POLYLINES {
             return Err(format!(
-                "{label} polyline {index} needs at least two vertices"
+                "{label} exceeds the shared-state limit of {MAX_SHARED_POLYLINES} polylines"
             ));
         }
-        vertices = vertices.saturating_add(polyline.handles().len());
-        polyline
-            .validate_finite()
-            .map_err(|error| format!("{label} polyline {index}: {error}"))?;
-    }
-    if vertices > MAX_SHARED_VERTICES {
-        return Err(format!(
-            "{label} has {vertices} vertices; the shared-state limit is {MAX_SHARED_VERTICES}"
-        ));
-    }
-    Ok(())
-}
-
-/// Identify the first record whose closure flag is unset in a closed-loop scene.
-#[cfg(any(target_arch = "wasm32", test))]
-fn validate_closed_polylines(polylines: &[Polyline], label: &str) -> Result<(), String> {
-    for (index, polyline) in polylines.iter().enumerate() {
-        if !polyline.is_closed() {
-            return Err(format!("{label} polyline {index} must be closed"));
+        handles = handles.saturating_add(wire.handle_count());
+        if handles > MAX_SHARED_VERTICES {
+            return Err(format!(
+                "{label} exceeds the shared-state limit of {MAX_SHARED_VERTICES} handles"
+            ));
         }
     }
     Ok(())
-}
-
-/// Check the combined material and hole lists against share limits and closure requirements. Both
-/// lists may be empty.
-#[cfg(any(target_arch = "wasm32", test))]
-fn validate_shape(shape: &Shape, label: &str) -> Result<(), String> {
-    let polylines = shape
-        .materials
-        .iter()
-        .chain(shape.holes.iter())
-        .cloned()
-        .collect::<Vec<_>>();
-    validate_polylines(&polylines, 0, label)?;
-    validate_closed_polylines(&polylines, label)
 }
 
 /// Reject a nonfinite stored scalar before clamping it to the slider range.
@@ -1678,7 +1671,7 @@ mod tests {
     #[test]
     fn demo_state_round_trips_through_share_encoding() {
         let scenes = DemoScenes::default();
-        let encoded = crate::share::encode_state(&scenes.state()).unwrap();
+        let encoded = crate::share::encode_state(&scenes.state().unwrap()).unwrap();
         let decoded = crate::share::decode_state::<DemoScenesState>(&encoded).unwrap();
         let restored = DemoScenes::from_state(decoded).unwrap();
 
@@ -1757,7 +1750,7 @@ mod tests {
     /// layout.
     #[test]
     fn default_state_matches_requested_share_url_layout() {
-        let state = DemoScenes::default().state();
+        let state = DemoScenes::default().state().unwrap();
 
         assert_eq!(state.active, 0);
         assert_eq!(state.pline_boolean.polylines.len(), 2);
@@ -1785,10 +1778,9 @@ mod tests {
     /// Restore a canonical empty Boolean operand, then evaluate the union identity.
     #[test]
     fn shared_multi_boolean_accepts_an_empty_operand() {
-        let mut state = MultiPlineBooleanScene::default().state();
-        state.first = Shape::default();
-        let mut scene = MultiPlineBooleanScene::default();
-        scene.apply_state(state).unwrap();
+        let mut state = DemoScenes::default().state().unwrap();
+        state.multi_boolean.first = Shape::default();
+        let scene = DemoScenes::from_state(state).unwrap().multi_boolean;
         let result = scene
             .first
             .boolean(&scene.second, BooleanMode::Union)
@@ -1803,7 +1795,7 @@ mod tests {
     /// Reject a NaN distance during restore before slider clamping.
     #[test]
     fn demo_state_rejects_non_finite_offsets() {
-        let mut state = DemoScenes::default().state();
+        let mut state = DemoScenes::default().state().unwrap();
         state.pline_offset.offset = f64::NAN;
 
         assert!(DemoScenes::from_state(state).is_err());
@@ -1812,9 +1804,90 @@ mod tests {
     /// Reject a stored two-wire Boolean scene with just one operand.
     #[test]
     fn demo_state_rejects_incomplete_boolean_inputs() {
-        let mut state = DemoScenes::default().state();
+        let mut state = DemoScenes::default().state().unwrap();
         state.pline_boolean.polylines.pop();
 
         assert!(DemoScenes::from_state(state).is_err());
+    }
+
+    /// The closed bit must not invent a missing edge in a shared path.
+    #[test]
+    fn authoring_checks_the_last_seam_before_restoring_a_scene() {
+        let mut state = DemoScenes::default().state().unwrap();
+        let wire = &mut state.pline_boolean.polylines[1];
+        wire.curve_data.pop().unwrap();
+        assert!(wire.is_closed());
+        let path = wire.to_curve_path().unwrap();
+        assert!(!path.start().coincides_with(&path.end()).unwrap());
+        assert!(DemoScenes::from_state(state).is_err());
+    }
+
+    /// A compound operand cannot hide invalid hole geometry behind
+    /// valid materials or an empty opposite operand.
+    #[test]
+    fn authoring_checks_each_hole_before_restoring_a_scene() {
+        let mut state = DemoScenes::default().state().unwrap();
+        state.multi_boolean.second = Shape::default();
+        let hole = &mut state.multi_boolean.first.holes[0];
+        hole.curve_data.pop().unwrap();
+        assert!(hole.is_closed());
+        assert!(DemoScenes::from_state(state).is_err());
+    }
+
+    /// Reject invalid live controls on share as well as on import. The
+    /// first role can be empty and a failure in the second still counts.
+    #[test]
+    fn authoring_checks_live_records_before_export() {
+        let mut scenes = DemoScenes::default();
+        let valid = scenes.state().unwrap();
+        scenes.multi_boolean.first = Shape::default();
+        scenes.multi_boolean.second.materials[0].is_closed = false;
+        let error = scenes.state().unwrap_err();
+        assert!(
+            error.contains("second multi-polyline boolean shape"),
+            "{error}"
+        );
+        scenes.multi_boolean.second = valid.multi_boolean.second;
+        scenes.multi_offset.polylines[0].set_handle(0, f64::NAN, 0.0);
+        let error = scenes.state().unwrap_err();
+        assert!(
+            error.contains("multi-polyline offset") && error.contains("finite"),
+            "{error}"
+        );
+        scenes.multi_offset.polylines = valid.multi_offset.polylines;
+        let encoded = crate::share::encode_state(&scenes.state().unwrap()).unwrap();
+        let restored =
+            DemoScenes::from_state(crate::share::decode_state(&encoded).unwrap()).unwrap();
+        assert!(restored.multi_boolean.first.materials.is_empty());
+    }
+
+    /// Both budgets cover the two bins together. Check inclusive limits
+    /// without requiring a large arrangement or constructing a handle vector.
+    #[test]
+    fn authoring_share_limits_span_materials_and_holes() {
+        let mut state = DemoScenes::default().state().unwrap();
+        let shape = &mut state.multi_boolean.first;
+        let triangle = Polyline::closed(&[(0., 0., 0.), (0., 1., 0.), (1., 0., 0.)]);
+        shape.materials = vec![triangle.clone(); MAX_SHARED_POLYLINES - 1];
+        shape.holes = vec![triangle.clone()];
+        assert!(validate_shared_size(shape.materials.iter().chain(&shape.holes), "count").is_ok());
+        shape.holes.push(triangle.clone());
+        let error = state.validate().unwrap_err();
+        assert!(error.contains("256 polylines"), "{error}");
+
+        let shape = &mut state.multi_boolean.first;
+        let mut large = triangle.clone();
+        large.vertex_data.resize(
+            MAX_SHARED_VERTICES - 3,
+            crate::geometry::Vertex::new(0., 0., 0.),
+        );
+        shape.materials = vec![large];
+        shape.holes = vec![triangle.clone()];
+        assert!(validate_shared_size(shape.materials.iter().chain(&shape.holes), "count").is_ok());
+        shape.holes.push(triangle);
+        let error = state.validate().unwrap_err();
+        assert!(error.contains("16384 handles"), "{error}");
+        let mixed = &state.pline_boolean.polylines[0];
+        assert_eq!(mixed.handle_count(), mixed.handles().len());
     }
 }

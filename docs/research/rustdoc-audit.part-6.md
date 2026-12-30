@@ -7631,3 +7631,66 @@ finding or upstream rerun.
 Local evidence branch `rustdoc-editor-weights-20261230` at
 `33d150d25328f4b4ab4a32ec40aa7782aa1ecdf0` retains `docs/evidence/2026-12-30-editor-weights`
 (95 files, 333,162 bytes, digest `6833431c8af15875d5e3a6ace4a6e7a27fee47edf0acf6e6e8b030ebce2b66f2`).
+
+## Editor admission (30 December 2026)
+
+**Parent witnesses.** On `f462d3880` the Boolean and multi-offset
+editors parsed JSON through a generic map, discarding earlier
+values for repeated fields. A closed record with a missing edge
+passed shared scene restoration, including in a hole. The JSON
+editor accepted a rational cap with weights `(1, −4, 16)`.
+Its denominator `(1 − 5t)²` vanishes between preview samples.
+An infinite handle became JSON null without a draft error.
+
+**Review boundary.** Reviewed editor layouts, table and JSON
+publication, control lifting, retained paths, scene initialization,
+shared inputs, generated envelopes and their consumers for P6,
+P14–15, P19, P29–30 and P35–36 in the following paths.
+
+- `crates/hypercurve/examples/hypercurve_ui/src/editor.rs`
+- `crates/hypercurve/examples/hypercurve_ui/src/geometry.rs`
+- `crates/hypercurve/examples/hypercurve_ui/src/scenes.rs`
+
+**Admission.** Decode typed envelopes directly. A failed Apply keeps
+the current scene and both drafts. Check the internal joins of
+explicit primitives, compare the exact endpoints of every claimed
+closed path and use the kernel’s rational chart proof. Bulge vertices
+use the native open or cyclic importer. The single offset layout
+accepts open wires. Boolean and multi-offset editors require closed
+wires. Fixed layouts edit only the visible prefix. A compound
+operand may be empty. Validate both role lists and count their
+handles together before lifting that operand for URL exchange.
+
+Fresh validation uses the stored controls even when an in-memory
+path is available. An unchanged table can still retain an exact
+endpoint at 1 + 2⁻⁶⁰. JSON reauthors it at one. Interactive dragging
+can leave an invalid live draft. Share now checks it before copying a
+link. Wire checks do not establish simple region topology, operation
+completion or finite screen coordinates. The URL size and handle
+limits do not bound all work. See the [migration](../MIGRATIONS.md#validate-editor-drafts-and-shared-scenes-before-applying-them-2026-12-30)
+and [paired measurements](feature-tradeoffs.md#editor-admission-30-december-2026).
+
+**Evidence.** All 112 editor tests passed, including 11 new
+regressions and the arc-heavy slicing property. The 12 native
+development pairs reproduced identical scene JSON. Both formatting
+checks, native and wasm32 all-target editor Clippy and the debug
+wasm32 build passed. No Trunk deployment or browser interaction.
+Private Rustdoc builds checked 389 pages without local link errors.
+The test view checked 194 fields. Inspected the expanded duplicate
+field diagnostics and both serialization methods for each envelope
+in both rendered targets. All 112 test registrations matched docs.
+
+The repository inventory found 103,272 literal documentation sites
+in 105,113 declarations, 1,838 inner module docs and three README
+inclusions. All 1,284 block locals, 115 integration digests and 14
+interval tests passed.
+
+The owner waived the full workflow matrix. These counts
+do not establish repository-wide semantic review. The
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches 40 archived failures and four controls. No new CORE
+finding or upstream rerun.
+
+Local evidence branch `rustdoc-editor-admission-20261230` at
+`f3a6c5431dc750a0b02c4094b75fd751f50bce04` retains `docs/evidence/2026-12-30-editor-admission`
+(86 files, 382,949 bytes, digest `a11ef5347ae4ea5a7aa56ce7ded712becf322174a1452f60a08ee18f32501d70`).
