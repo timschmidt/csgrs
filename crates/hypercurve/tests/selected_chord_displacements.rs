@@ -485,9 +485,12 @@ fn swapped_reflection_of_explicit_origin_displacement_replays_then_chamfers() {
     let far_source = Point2::from_values(4, 3);
     // The image of `origin + (2, -3) + n / 8`, with `n` the source's unit left
     // normal, is `T(origin) + (-6, 4) + L(n) / 8`, where `L(v) = (2 v_y, 2 v_x)`.
-    // `L` preserves dot products up to 4 and negates cross products, so the
-    // image displacement has length 1/4 and lies on the image line's right.
-    /// Checks the transformed normal and both chamfer contacts against the squared setback.
+    // L multiplies dot products by 4 and cross products by −4. The
+    // transformed displacement points right relative to the line's
+    // direction. With these translated origins both endpoints lie left
+    // of the line through the transformed source endpoints.
+    /// Check the absolute side separately from the normal relative to
+    /// each translated origin, then check both squared chord setbacks.
     fn chamfer_and_check(
         image_line: &Curve2,
         image_shifted: &Curve2,
@@ -498,6 +501,8 @@ fn swapped_reflection_of_explicit_origin_displacement_replays_then_chamfers() {
             .into_iter()
             .zip(image_origins)
         {
+            let (absolute_side, _, _) = relation(image_line, &point, &image_line.start(), [0, 0]);
+            assert_eq!(absolute_side, Ordering::Greater);
             let (cross, dot, squared) =
                 relation(image_line, &point, &origin.clone().into(), [-6, 4]);
             assert_eq!(cross, Ordering::Less, "the reflected normal turns right");

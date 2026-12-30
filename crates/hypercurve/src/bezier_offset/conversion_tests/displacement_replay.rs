@@ -134,7 +134,7 @@ fn displacement_frame_replays_policy() {
             RecursiveQuadraticField::Base(_)
         ));
         assert_eq!(
-            p.exact_point_with_retained_witnesses(),
+            decided(p.exact_point_with_retained_witnesses()),
             Some(Point2::from_values(x, 2))
         );
         assert!(
@@ -337,7 +337,7 @@ fn displacement_keeps_trimmed_origin() {
                     );
                     assert!(!bounds.contains_point(&pt!(-1, 1)).unwrap());
                     assert_eq!(
-                        image.exact_point_with_retained_witnesses().unwrap(),
+                        decided(image.exact_point_with_retained_witnesses()).unwrap(),
                         expected
                     );
                 }
@@ -439,8 +439,31 @@ fn displacement_speed_replay_refusal() {
                     image.denominator.field(),
                     RecursiveQuadraticField::Base(_)
                 ));
-                assert_eq!(image.exact_point_with_retained_witnesses(), Some(expected));
+                assert_eq!(
+                    decided(image.exact_point_with_retained_witnesses()),
+                    Some(expected)
+                );
             }
+        }
+    }
+}
+
+/// Lifting a cardinal displacement first translates the endpoint and
+/// then stores both box corners. Refusal at any stage must reach the
+/// caller even when a coarser geometric enclosure was inconclusive.
+#[test]
+fn projected_cardinal_endpoint_storage() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let (start, _) = horizontal_offset(false);
+        let endpoint = CurvePoint2::from(start);
+        let query = || recursive_projective_endpoint_bounds_refined(&endpoint, 0, &policy);
+        for skip in 0..3 {
+            assert_eq!(
+                Point2::refuse_storage(skip, query),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable),
+                "point {skip}"
+            );
+            assert_eq!(decided(query()), Some(Aabb2::from_point(pt!(0, 2))));
         }
     }
 }

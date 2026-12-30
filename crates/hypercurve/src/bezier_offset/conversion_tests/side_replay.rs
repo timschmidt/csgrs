@@ -5,7 +5,7 @@ use super::chord_contact_replay::check_optional_contact;
 use super::chord_pair_replay::{crossing, qualified_horizontal};
 use super::*;
 use crate::classify::LineSide::{Left, On, Right};
-use crate::test_support::{after_denial, decided_ok};
+use crate::test_support::{after_denial, decided, decided_ok};
 
 /// At t²=1/2, t>0, the selected point has x=2t/(1+t) in (0,1).
 /// Multiplying both weights by −1 changes only the homogeneous scale.
@@ -322,7 +322,7 @@ fn endpoints() {
         qualified_replay(|| a.recursive_projective_endpoints(&CurveContext::APPROXIMATE_512))
             .unwrap();
     assert_eq!(
-        endpoints.map(|p| p.exact_point_with_retained_witnesses()),
+        endpoints.map(|p| decided(p.exact_point_with_retained_witnesses())),
         [Some(pt!(-3, 1)), Some(pt!(3, 1))]
     );
 }
@@ -337,7 +337,7 @@ fn direction_frame() {
     .unwrap();
     for points in [frame.displaced, frame.direction_endpoints] {
         assert_eq!(
-            points.map(|p| p.exact_point_with_retained_witnesses()),
+            points.map(|p| decided(p.exact_point_with_retained_witnesses())),
             [Some(pt!(-3, 1)), Some(pt!(3, 1))]
         );
     }
@@ -353,11 +353,11 @@ fn rational_system() {
     })
     .unwrap();
     assert_eq!(
-        system.start.unwrap().exact_point_with_retained_witnesses(),
+        decided(system.start.unwrap().exact_point_with_retained_witnesses()),
         Some(pt!(-3, 1))
     );
     assert_eq!(
-        system.end.unwrap().exact_point_with_retained_witnesses(),
+        decided(system.end.unwrap().exact_point_with_retained_witnesses()),
         Some(pt!(3, 1))
     );
 }
@@ -490,12 +490,29 @@ fn positive_frame() {
 /// Replaying a supplied candidate must check the original equation.
 #[test]
 fn candidate_replay() {
+    check_candidates();
+}
+
+/// Replay in a qualified outer operation, then start an independent
+/// clipping query on the same thread. The outer receipt must stay
+/// qualified while the exact arch keeps its certified dispatch.
+#[test]
+fn clipping_after_qualified_replay() {
+    qualified_observation(|| {
+        check_candidates();
+        check_clipping();
+    });
+}
+
+/// Supply both a spurious endpoint and the true vertical crossing.
+fn check_candidates() {
     let a = qualified_horizontal();
     let policy = CurveContext::APPROXIMATE_512;
     let source = vertical_source().parallel_left(Real::one()).unwrap();
-    let system =
-        decided_ok(a.recursive_projective_parallel_system_with_frame(&source, None, true, &policy))
-            .unwrap();
+    let system = decided_ok(qualified_observation(|| {
+        a.recursive_projective_parallel_system_with_frame(&source, None, true, &policy)
+    }))
+    .unwrap();
     let result = qualified_replay(|| {
         a.recursive_projective_parallel_contacts(
             &source,
@@ -623,7 +640,9 @@ fn center_frame() {
             || {
                 line.recursive_cusp_contact_frame_endpoints(&policy)
                     .map(|frame| {
-                        frame.map(|ends| ends.map(|p| p.exact_point_with_retained_witnesses()))
+                        frame.map(|ends| {
+                            ends.map(|p| decided(p.exact_point_with_retained_witnesses()))
+                        })
                     })
             },
             expected,
@@ -649,7 +668,7 @@ fn import_refusal() {
         let points = decided_ok(query()).unwrap();
         assert_eq!(points.len(), 1);
         assert_eq!(
-            points[0].exact_point_with_retained_witnesses(),
+            decided(points[0].exact_point_with_retained_witnesses()),
             Some(pt!(2, -1))
         );
     }
@@ -958,7 +977,13 @@ fn chord_parallel_replay_storage() {
             ),
             (horizontal(0, 3), None),
         ] {
-            let query = || chord.parallel_intersections(&parallel, &policy);
+            let query = || {
+                crate::evaluate_under(policy.predicate_policy(), || {
+                    chord.parallel_intersections(&parallel, &policy)
+                })
+                .certified()
+                .expect("rational clipping needs no terminal")
+            };
             let denied = crate::storage::refuse_workspace_for::<
                 BezierAlgebraicChordParallelContact2,
                 _,
@@ -1020,6 +1045,12 @@ fn chord_parallel_replay_storage() {
 /// point or oriented tangent evidence when closing the gap in the list.
 #[test]
 fn chord_parallel_clipping_retains_the_later_root() {
+    check_clipping();
+}
+
+/// Check both traversal directions in fresh operation scopes so
+/// unrelated terminal consumption cannot qualify the retained hit.
+fn check_clipping() {
     let arch = QuadraticBezier2::new(pt!(-2, -2), pt!(0, 6), pt!(2, -2))
         .parallel_left(Real::zero())
         .unwrap();
@@ -1029,7 +1060,13 @@ fn chord_parallel_clipping_retains_the_later_root() {
             (&chord, RealSign::Negative),
             (&chord.reversed().unwrap(), RealSign::Positive),
         ] {
-            let query = || chord.parallel_intersections(&arch, &policy);
+            let query = || {
+                crate::evaluate_under(policy.predicate_policy(), || {
+                    chord.parallel_intersections(&arch, &policy)
+                })
+                .certified()
+                .expect("rational clipping needs no terminal")
+            };
             #[cfg(feature = "dispatch-trace")]
             let result = {
                 use hyperreal::dispatch_trace as trace;

@@ -9688,3 +9688,114 @@ Local evidence branch `rustdoc-circle-boxes-20261230` at
 `afec589709fa6942c57bc49997727d650573e65d` retains
 `docs/evidence/2026-12-30-circle-boxes` (146 files, 542,146 bytes,
 digest `ff21c1879e7e6859dc42e0610996ded428f56f9c5d429e1499be66dcd6ea81b3`).
+
+## Recursive point witnesses and radial orientation (30 December 2026)
+
+Hypercurve owns projection and reuse of a selected point with a
+certified positive homogeneous denominator (P6, P8–P10, P17–P20,
+P30, P36). Missing scalar witnesses may require the original field
+and interval refinement. Denied work or storage must stop the query.
+
+### Reproduction and repair
+
+The parent missed reservations for a warm parallel point, scalar
+and selected-root box corners and a paired radial center. A cardinal
+displacement could return `Decided(None)` after refusal. Updated
+the recursive point method and its callers to distinguish a missing
+witness from a blocked projection. Both enclosure paths use checked
+ordered extrema. The scalar path divides the two numerators using
+one inverse and needs no intermediate point. The paired center also
+uses checked storage. Endpoint projection preserves the resource
+reason across the error and classification channels.
+
+Checking the corners alone still allowed an inward diameter to
+return `Left` after storage refusal. The refinement loop and its
+caller now stop on resource failure. For the radius 1/2 support
+centered at (1/2,−√3/2), the selected contact on y = −1 has x
+strictly between 0 and 1. Tested both sides by probing at those
+two abscissas. Denying any of the four contact and center corners
+must block the answer. Retrying must recover the expected side
+under either policy. Other checks cover a paired center at (0,−1),
+the translated endpoint at (0,2), denied work on warm witnesses
+and a cube root without scalar witnesses.
+
+For a warm projection and singleton enclosure at (1,1), three
+samples per policy on x86-64 went from four requests and 416 bytes
+to three and 312. Both runs had four exact rational products, zero
+exact rational comparisons, one scalar bounds dispatch and no
+approximation events. The regression pins the rational counts.
+This measurement covers only those two calls.
+
+### Source review
+
+Verified four prior file hashes and rechecked the edits. Read five
+more files (3,602 lines), including the extracted recursive bounds
+tests. Checked nested radical enclosures, positive weights hidden
+by cancellation, signed homogeneous scales, support root replay and
+finite clipping. On the arch with y = −2 + 16t(1−t), clipping at
+x ≥ 0 retains t = 3/4 and excludes t = 1/4 for either traversal.
+
+WASI exposed an order dependency on both the parent and the edited
+tree. Replaying a qualified candidate before the arch left the
+raw kernel's receipt active on the same thread. A native combined
+probe also reached a decided result via two recursive dispatches
+and missed the expected finite clipping path. The fixture now
+checks the system's qualification in its own observation. Each
+rational clipping query requires a fresh certified receipt.
+A same-thread regression nests both operations inside a qualified
+caller and checks the original dispatch count and geometry.
+
+For selected chords checked the cubic endpoint relation, orientation
+under reversal, the double root and the node, separation on the
+whole branch and signed radical displacements. Checked SVG source
+references, malformed selectors, poles, byte limits and subsequent
+edits. Corrected the explanation of the map (x,y) ↦ (2y+3,2x+1).
+Its linear part scales the dot product by four and the cross product
+by minus four. A transformed left normal points right relative to
+the translated origin. Both displaced endpoints lie left of the
+transformed source line. The replay test checks each sign separately
+before checking the chamfer setbacks.
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/cusp_semicircle/centers.rs` `6b6bb4287d4bf9a2cbee36746bdb44834c0c1fc86ebd6a94b1dd1d21b22f0f6f`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/chord_pair_replay.rs` `84a02fa07da827f24ff60ddfafdea0b187610cc85e747ec2c55dd4102bd5e197`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/parallel_point.rs` `f9f99e686435b56445ecc4089a503b3e7b9b427742c26fe5a979a2ebf2450108`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/displacement_replay.rs` `6b229446eb269b7699f056c866e355536e8a6196a4d7c7f55925ff5d8b5a75d4`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/recursive_bounds.rs` `2fb8f3ef418cf2b8b255e9124d6a08c710c37dcb0bfad8308587efd329ebd713`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/side_replay.rs` `e6bb5b321fc92bcf31f7c10bb43fce07e4e67e25a7b4000d948b453691b422e2`
+- Whole-file SHA-256 `crates/hypercurve/tests/selected_chord_displacements.rs` `a1357042646f950c1788efd338e27b73d640d4b51fab36896bba2a599724c652`
+- Whole-file SHA-256 `crates/hypercurve/tests/svg_chord_replay.rs` `58a0f0e5599318bc1d59f3d6e01d2462fc3492e36fb6f8b9c0d5dd6d298eb353`
+- Whole-file SHA-256 `crates/hypercurve/tests/polynomial_selected_chords.rs` `998bdcfffdb0782b495f7bbc84bc87d83e6d76d235167abb4303dfd8a2864af6`
+
+### Checks and limits
+
+Hypercurve public and private Rustdoc passed with warnings denied
+for default and all features. Checked links, derived methods, exports,
+12,568 and 13,203 declarations, 3,317 and 3,451 fields, 3,474 unit
+fields, 3,860 registered unit tests and 102 integration tests across
+eleven binaries. Removing one test source and three module descriptions
+in memory triggered all four expected failures. The repository scan
+found literal documentation on 103,414 of 105,269 parsed declarations
+and all 1,284 block locals. Inner docs accounted for 1,852 modules
+and included READMEs for three. All 115 tracked integration digests
+matched. These inventories do not establish semantic coverage.
+
+Linux passed 249 units each with default, traced SVG and all features,
+102 release integration cases and 15 downstream Hyperbrep cases.
+Repeated the seven selected displacement cases after extending the
+reflection checks. Node WASI preview 1 passed 143 unit cases and 23
+integration cases before the SVG suite required a child process.
+WASI rejected that launch as unsupported. Five displacement cases
+passed without SVG on WASI. Linux exercised fresh processes. Counts
+overlap. Formatting and traced SVG library and test Clippy passed.
+Full workflows were waived. The initial patch comparison assumed
+the wrong parent test setup. Replayed the recorded patch order and
+verified the resulting files against the staged changes.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 20 serial issue IDs, 40 failing checks, four
+controls and R7 split. No new CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-point-witnesses-20261230` at
+`3181956ecffcb275478536d7f8054887867344d9` retains
+`docs/evidence/2026-12-30-point-witnesses` (118 files, 453,636 bytes,
+digest `6c05ce7f99f03de46a8ae8389b2cd1ae0fe06e07a9a0473344e5123ff0dd54f1`).

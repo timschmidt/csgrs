@@ -5527,7 +5527,8 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
     /// The selected source and support-center fields therefore enter one
     /// smaller recursive predicate exactly once. Rotated or translated
     /// images deliberately decline this identity and retain the complete
-    /// represented fallback.
+    /// represented fallback. A work or storage refusal in the recursive
+    /// line system blocks the query before that fallback.
     pub(in crate::bezier_offset) fn common_untranslated_radial_line_oriented_side(
         &self,
         other: &Self,
@@ -5557,7 +5558,7 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
             && let Some(system) = map.recursive_quadratic_line_system()
         {
             let native = system.radial_oriented_side_to_exact_point(contact, point, policy)?;
-            if let Classification::Decided(side) = native {
+            if let Some(side) = crate::policy::optional_projection(native)? {
                 #[cfg(feature = "dispatch-trace")]
                 hyperreal::dispatch_trace::record(
                     "hypercurve",

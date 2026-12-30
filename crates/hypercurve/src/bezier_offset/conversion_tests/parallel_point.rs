@@ -140,7 +140,7 @@ fn projective_import_keeps_the_parallel_policy() {
     for _ in 0..2 {
         let witness = check_receipt(|| point.recursive_projective_point(&policy).unwrap()).unwrap();
         assert_eq!(
-            witness.exact_point_with_retained_witnesses(),
+            decided(witness.exact_point_with_retained_witnesses()),
             Some(pt!(1, 1))
         );
         assert_eq!(
@@ -419,6 +419,55 @@ fn recursive_chord_side_requires_a_regular_offset_frame() {
             });
             assert_eq!(result.value.unwrap(), expected);
             assert_eq!(result.certainty, CurveCertainty::Certified);
+        }
+    }
+}
+
+/// A cached field has a scalar witness, so refusal to materialize
+/// (1,1) cannot permit a second construction from the source curve.
+#[test]
+fn warm_witness_storage() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let point = unit_point(&policy);
+        let witness = decided_ok(point.recursive_projective_point(&policy)).unwrap();
+        assert!(point.data.recursive_projective_point.get().is_some());
+        after_denial(|| {
+            assert_eq!(
+                witness.exact_point_with_retained_witnesses(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+            assert_eq!(
+                witness.bounds_refined(0),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+        });
+        let query = || point.represented_point(&policy).unwrap();
+        assert_eq!(
+            Point2::refuse_storage(0, query),
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
+        let (p, bounds) = crate::test_support::check_rational_dispatch((0, 4), || {
+            (decided(query()), decided(witness.bounds_refined(0)))
+        });
+        assert_eq!(p, Some(pt!(1, 1)));
+        assert_eq!(bounds, Aabb2::from_point(pt!(1, 1)));
+    }
+}
+
+/// Both exact corners are required even for a singleton box.
+/// Refusal must stop before the selected-field fallback can run.
+#[test]
+fn scalar_witness_bounds_storage() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let point = unit_point(&policy);
+        let witness = decided_ok(point.recursive_projective_point(&policy)).unwrap();
+        let query = || witness.bounds_refined(0);
+        for skip in 0..2 {
+            assert_eq!(
+                Point2::refuse_storage(skip, query),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+            assert_eq!(decided(query()), Aabb2::from_point(pt!(1, 1)));
         }
     }
 }

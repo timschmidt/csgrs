@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::classify::LineSide::{Left, On, Right};
-use crate::test_support::{after_denial, decided_ok};
+use crate::test_support::{after_denial, decided, decided_ok};
 use crate::{PredicatePolicy, evaluate_under};
 use std::cmp::Ordering::{Equal, Greater, Less};
 
@@ -147,7 +147,10 @@ fn pair_recursive_point_replays_selection() {
     let pair = crossing(1, false, true);
     let p = qualified_replay(|| pair.recursive_projective_point(&CurveContext::APPROXIMATE_512))
         .unwrap();
-    assert_eq!(p.exact_point_with_retained_witnesses(), Some(pt!(0, 1)));
+    assert_eq!(
+        decided(p.exact_point_with_retained_witnesses()),
+        Some(pt!(0, 1))
+    );
 }
 
 /// A conservative enclosure uses strict signs for its interval
@@ -290,9 +293,11 @@ fn pair_cache_and_translation_refuse_denied_work() {
         ));
     });
     assert_eq!(
-        decided_ok(query())
-            .unwrap()
-            .exact_point_with_retained_witnesses(),
+        decided(
+            decided_ok(query())
+                .unwrap()
+                .exact_point_with_retained_witnesses()
+        ),
         Some(pt!(0, 1))
     );
 }

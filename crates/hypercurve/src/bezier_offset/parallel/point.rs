@@ -2814,6 +2814,7 @@ impl BezierAnalyticParallelPoint2 {
     /// evaluate a scalar source parameter directly. A zero displacement
     /// needs no unit frame. An unresolved nonzero shift at a stationary
     /// parameter reports a boundary. A missing scalar view returns `None`.
+    /// Refused storage for a cached witness blocks direct reevaluation.
     pub(crate) fn represented_point(
         &self,
         policy: &CurveContext,
@@ -2822,10 +2823,8 @@ impl BezierAnalyticParallelPoint2 {
             return Ok(Classification::Decided(None));
         }
         decided!(self.consume_policy(policy), Ok);
-        if let Some(point) =
-            self.data.recursive_projective_point.get().and_then(
-                BezierRecursiveQuadraticProjectivePoint2::exact_point_with_retained_witnesses,
-            )
+        if let Some(image) = self.data.recursive_projective_point.get()
+            && let Some(point) = decided!(image.exact_point_with_retained_witnesses(), Ok)
         {
             return Ok(Classification::Decided(Some(point)));
         }

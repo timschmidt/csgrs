@@ -13390,7 +13390,7 @@ fn recursive_projective_endpoint_bounds_refined(
     policy: &CurveContext,
 ) -> Classification<Option<Aabb2>> {
     let evidence = recursive_projective_evidence_points(&[endpoint], policy)
-        .unwrap_or(Classification::Decided(None));
+        .unwrap_or_else(crate::policy::projection_failure);
     let Some(points) = decided!(crate::policy::optional_specialization(evidence)) else {
         return Classification::Decided(None);
     };

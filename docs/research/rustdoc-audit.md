@@ -66557,15 +66557,22 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Selected circles and region bounds](rustdoc-audit.part-6.md#selected-circles-and-region-bounds-30-december-2026)
 
+## Recursive point witnesses and radial orientation (30 December 2026)
+
+[Recursive point witnesses and radial orientation](rustdoc-audit.part-6.md#recursive-point-witnesses-and-radial-orientation-30-december-2026)
+
 ## Next work
 
-At this checkpoint 252 Rust files match explicit versions and 3,331
+At this checkpoint 257 Rust files match explicit versions and 3,327
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
-Check storage for pair witnesses in `centers.rs::exact_center`,
-recursive point projections with retained witnesses, quadratic and
-cubic evaluation in `source_curve_point_at` and the axis extrema in
-`bezier_topology`. Trace retained line and circle policy consumption
+Check cold translation in `parallel/point.rs::represented_point`,
+quadratic and cubic evaluation in `source_point_at` and
+`source_curve_point_at`, and the axis extrema in `bezier_topology`.
+Check exact similarity images and the vector growth after proof
+collection in `recursive_quadratic.rs`. Trace temporary storage in
+Hypersolve's `exact_real_value_with_retained_witnesses`.
+Trace retained line and circle policy consumption
 through point, derivative and injectivity decisions in `curve_support`.
 Follow guard and endpoint validation errors through strict retry and
 comparison. Review deferred cusp and analytic parallel translations,

@@ -5765,7 +5765,9 @@ impl BezierRecursiveQuadraticLineParameterMapSystem2 {
     /// Signs an exact point against the support-center/contact radial in the
     /// contact map's existing quadratic tower. The contact and center were
     /// normalized together when the map was authored, so this must not route
-    /// through the general three-carrier field merge.
+    /// through the general three-carrier field merge. Only geometric
+    /// uncertainty permits another refinement. Refusing a contact or
+    /// center box stops the side test before any terminal decision.
     pub(super) fn radial_oriented_side_to_exact_point(
         &self,
         contact: &BezierAlgebraicCuspSemicircleChordContact2,
@@ -5786,9 +5788,17 @@ impl BezierRecursiveQuadraticLineParameterMapSystem2 {
         let zero = Real::zero();
         let mut terminal_refined = false;
         for refinement_steps in [0, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
-            let (Classification::Decided(contact_bounds), Classification::Decided(center_bounds)) = (
-                retained.point.bounds_refined(refinement_steps),
-                center.bounds_refined(refinement_steps),
+            let (Some(contact_bounds), Some(center_bounds)) = (
+                decided!(
+                    crate::policy::optional_predicate(
+                        retained.point.bounds_refined(refinement_steps)
+                    ),
+                    Ok
+                ),
+                decided!(
+                    crate::policy::optional_predicate(center.bounds_refined(refinement_steps)),
+                    Ok
+                ),
             ) else {
                 continue;
             };
@@ -6052,19 +6062,33 @@ impl BezierRecursiveQuadraticProjectivePoint2 {
         ])
     }
 
-    /// Reuses the selected generators' scalar witnesses without projecting
-    /// independent coordinate roots. The point already owns the nonzero
-    /// denominator certificate; its original field remains authoritative.
-    pub(super) fn exact_point_with_retained_witnesses(&self) -> Option<Point2> {
+    /// Divide both witnessed numerators by the shared, certified nonzero
+    /// weight. Missing scalar data permits interval refinement in the
+    /// original field. Enclosing the coordinates needs no point allocation.
+    fn retained_cartesian_coordinates(&self) -> Option<[Real; 2]> {
         let inverse = self
             .denominator
             .exact_real_value_with_retained_witnesses()?
             .inverse_ref_assuming_nonzero()
             .ok()?;
-        Some(Point2::new(
+        Some([
             self.x.exact_real_value_with_retained_witnesses()? * &inverse,
             self.y.exact_real_value_with_retained_witnesses()? * inverse,
-        ))
+        ])
+    }
+
+    /// Materialize a point only when the selected field supplies both
+    /// coordinates. Refusal to store them blocks the consumer even if
+    /// another representation could also evaluate this point.
+    pub(super) fn exact_point_with_retained_witnesses(&self) -> Classification<Option<Point2>> {
+        crate::policy::classify_with_work(|| {
+            let Some(coordinates) = self.retained_cartesian_coordinates() else {
+                return Classification::Decided(None);
+            };
+            Point2::try_from(coordinates)
+                .map(Some)
+                .map_or_else(crate::policy::projection_failure, Classification::Decided)
+        })
     }
 
     /// Publishes standalone exact coordinate roots only for consumers that
@@ -6582,26 +6606,18 @@ impl BezierRecursiveQuadraticProjectivePoint2 {
     /// precision of at least 64 fractional bits. Otherwise divide the refined numerator
     /// intervals by the shared denominator interval. Unavailable enclosures or an interval
     /// division that cannot exclude zero yield ordering uncertainty.
+    /// Refusal of either corner stops both paths without further refinement.
     pub(super) fn bounds_refined(&self, refinement_steps: usize) -> Classification<Aabb2> {
-        // This point already certifies its denominator strictly positive.
-        // Replay the correlated scalar coordinates before interval expansion.
+        decided!(crate::policy::decided_after_work(()));
         let scalar_bounds = || {
-            let point = self.exact_point_with_retained_witnesses()?;
+            let [x, y] = self.retained_cartesian_coordinates()?;
             let precision = -(refinement_steps.max(64).min(i32::MAX as usize) as i32);
-            let [x_lower, x_upper] = point
-                .x()
-                .certified_rational_interval(precision)?
-                .map(Real::new);
-            let [y_lower, y_upper] = point
-                .y()
-                .certified_rational_interval(precision)?
-                .map(Real::new);
-            Some(Aabb2::new_unchecked(
-                Point2::new(x_lower, y_lower),
-                Point2::new(x_upper, y_upper),
-            ))
+            let [x_lower, x_upper] = x.certified_rational_interval(precision)?.map(Real::new);
+            let [y_lower, y_upper] = y.certified_rational_interval(precision)?.map(Real::new);
+            Some([x_lower, y_lower, x_upper, y_upper])
         };
-        if let Some(bounds) = scalar_bounds() {
+        if let Some([min_x, min_y, max_x, max_y]) = scalar_bounds() {
+            let bounds = decided!(Aabb2::from_ordered_extrema(min_x, min_y, max_x, max_y));
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
                 "hypercurve",
@@ -6622,10 +6638,7 @@ impl BezierRecursiveQuadraticProjectivePoint2 {
         let (Some(x), Some(y)) = (x.divide(&denominator), y.divide(&denominator)) else {
             return Classification::Uncertain(UncertaintyReason::Ordering);
         };
-        Classification::Decided(Aabb2::new_unchecked(
-            Point2::new(x.lower, y.lower),
-            Point2::new(x.upper, y.upper),
-        ))
+        Aabb2::from_ordered_extrema(x.lower, y.lower, x.upper, y.upper)
     }
 }
 

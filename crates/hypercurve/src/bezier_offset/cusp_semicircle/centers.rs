@@ -113,10 +113,9 @@ impl BezierAlgebraicCuspSemicircle2 {
                 )
                 && let (Some(x), Some(y)) = (x.exact_point_witness(), y.exact_point_witness())
             {
-                return Ok(Classification::Decided(Some(Point2::new(
-                    x.clone(),
-                    y.clone(),
-                ))));
+                return Ok(Point2::try_new(x.clone(), y.clone())
+                    .map(Some)
+                    .map_or_else(crate::policy::projection_failure, Classification::Decided));
             }
             match decided!(self.admitted_center(policy)?, Ok) {
                 CurvePoint2(CurvePointData2::Exact(center)) => {
@@ -136,9 +135,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                     );
                     use BezierRecursiveProjectivePointSource2::{Algebraic, Exact, Recursive};
                     match source {
-                        Some(Recursive(point)) => Ok(Classification::Decided(
-                            point.exact_point_with_retained_witnesses(),
-                        )),
+                        Some(Recursive(point)) => Ok(point.exact_point_with_retained_witnesses()),
                         Some(Exact(point)) => Ok(Classification::Decided(Some(point))),
                         Some(Algebraic(point)) => point.scalar_point_witness(&CurveContext::STRICT),
                         None => Ok(Classification::Decided(None)),
