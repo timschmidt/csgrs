@@ -493,7 +493,8 @@ fn affine_component_has_one_owned_endpoint() {
                 pt!(2, 0),
             )),
             Real::zero(),
-        );
+        )
+        .unwrap();
         let range = CurveParameterRange2::unit();
         let component = decided_ok(
             parallel.exact_rational_parallel_component_on_regular_range(&range, &policy),
@@ -568,7 +569,8 @@ fn owned_chord_endpoint_keeps_residual_root() {
                 pt!(2, -2),
             )),
             Real::zero(),
-        );
+        )
+        .unwrap();
         let range = CurveParameterRange2::unit();
         let component = decided_ok(
             parallel.exact_rational_parallel_component_on_regular_range(&range, &policy),

@@ -4653,3 +4653,136 @@ from the successful cold spline fixture and from other warm edits.
 Local evidence branch `rustdoc-signed-unit-20261229` at
 `52c913b80a8d2431d455b08e56ef1ed8abbf872a` retains `docs/evidence/2026-12-29-signed-unit`
 (213 files, 1,151,073 bytes, digest `773b619ae4afdc96eb94fff3370280f15f2e18bdc7c6aeb08c2fd7171c1b651f`).
+
+## Analytic parallel owners (29 December 2026)
+
+At `b21339e09`, a cubic with controls (0,0), (1,2), (3,2),
+(4,0) and signed distance one aborted on reversal when a child
+process refused the first 288-byte request or the next 88-byte
+request. Warming the negative unit made no difference. The
+parent probe and the new allocator regression use the same
+geometry. The cause was allocation of the source proofs and
+signed parallel in Hypercurve.
+
+**Contract and review.** For P14–P20, P30 and P35–P37, reviewed
+the affected definitions, error paths and callers in the files
+below. The [migration](../MIGRATIONS.md#fallible-analytic-parallel-construction-2026-12-29)
+covers the changed `BezierParallel2::from_source` result. Callers
+consume that result directly.
+
+- Keep the polynomial or homogeneous rational source, signed
+  left-normal distance and one-word clone-shared handle. A new
+  distance shares source evidence and gets its own PH result.
+  Reversal negates distance. Reflection also changes its sign.
+  Both split children must be retained before returning either.
+  Regularity and finite point checks still belong to consumers.
+- Use the existing fallible storage layer for both records.
+  When a selected rational fiber needs an analytic carrier, lift
+  it at zero distance through the same helper for offsets, fillets,
+  chamfers and projection. Reading the signed distance alone
+  requires no lift. Distinguish missing endpoint correspondence
+  from refused storage. SVG and B-rep replay retain the failure.
+- Previously a circle's equation cache held a weak key for the
+  target allocation. The fallible shared owner has no weak count.
+  The target and cache now share a lazily allocated identity
+  token. Its lifetime prevents reuse while the key is cached.
+  Retaining it does not retain the parallel. A refused token
+  leaves the prior entry intact. Work, frame policy, effective
+  terminal permission and regularity checks remain independent.
+
+- `crates/hyperbrep/src/persistence/parallel.rs`
+- `crates/hyperbrep/src/persistence/planar_points.rs`
+- `crates/hyperbrep/src/persistence/tests.rs`
+- `crates/hyperbrep/tests/support/parallel_pcurve_archive.rs`
+- `crates/hypercurve/src/bezier_offset.rs`
+- `crates/hypercurve/src/bezier_offset/conversion_tests.rs`
+- `crates/hypercurve/src/bezier_offset/conversion_tests/normal_location.rs`
+- `crates/hypercurve/src/bezier_offset/conversion_tests/pair_radial_replay.rs`
+- `crates/hypercurve/src/bezier_offset/cusp_semicircle.rs`
+- `crates/hypercurve/src/bezier_offset/cusp_semicircle/centers.rs`
+- `crates/hypercurve/src/bezier_offset/cusp_semicircle/fragment.rs`
+- `crates/hypercurve/src/bezier_offset/cusp_semicircle/rational_kernel.rs`
+- `crates/hypercurve/src/bezier_offset/cusp_semicircle/replay.rs`
+- `crates/hypercurve/src/bezier_offset/parallel.rs`
+- `crates/hypercurve/src/bezier_offset/parallel/circular_incidence_tests.rs`
+- `crates/hypercurve/src/bezier_offset/parallel/rational_kernel.rs`
+- `crates/hypercurve/src/bezier_offset/parallel_construction.rs`
+- `crates/hypercurve/src/bezier_offset/regression_tests.rs`
+- `crates/hypercurve/src/bezier_region.rs`
+- `crates/hypercurve/src/bezier_region/offset_spans.rs`
+- `crates/hypercurve/src/bezier_region/tests.rs`
+- `crates/hypercurve/src/bezier_split.rs`
+- `crates/hypercurve/src/curve.rs`
+- `crates/hypercurve/src/curve_corner_chain.rs`
+- `crates/hypercurve/src/curve_corner_cuts.rs`
+- `crates/hypercurve/src/curve_evaluation.rs`
+- `crates/hypercurve/src/curve_fillet.rs`
+- `crates/hypercurve/src/curve_fillet_centers.rs`
+- `crates/hypercurve/src/curve_region_boolean/certified_successor_tests.rs`
+- `crates/hypercurve/src/curve_region_boolean/certified_successor_tests/chord_shortcuts.rs`
+- `crates/hypercurve/src/curve_subdivision/tests.rs`
+- `crates/hypercurve/src/curve_support.rs`
+- `crates/hypercurve/src/finite_projection.rs`
+- `crates/hypercurve/src/rational_bezier_general/circle_incidence_tests.rs`
+- `crates/hypercurve/src/svg/exact/graph.rs`
+- `crates/hypercurve/src/svg/exact/graph/circle_certificate_tests.rs`
+- `crates/hypercurve/src/svg/exact/graph/selected_rational.rs`
+- `crates/hypercurve/tests/hypercurve_bezier_fit_offset.rs`
+- `tests/storage_failures.rs`
+
+**Regressions.** Actual refusal of each owner during construction
+and reversal returns `StorageUnavailable`. Fresh release probes
+confirmed both layouts and successful retry before and after
+warming the negative unit. At the midpoint the source ordinate is
+3/2 and the normal is (0,1), so the displaced point is (2,5/2).
+Checked both endpoints, double reversal, both halves, restriction,
+reflection to (−2,5/2) and return to zero distance. Targeted
+faults cover each split child, a new distance, cache replacement
+and exact SVG import. Reimport after refusal kept the reversed
+signed support and allowed another reversal. Tests distinguish a
+clone from an independently allocated equal target and verify
+key release. The composition test pins seven arithmetic paths
+under both policies and requires certified completion.
+
+**Validation.** On x86-64 Linux the selected all-feature runs
+passed 89 Hypercurve and 19 Hyperbrep tests, including selected
+circle fillets, repeated offsets, contact replay and archive
+recovery. The default runs passed 12 and two respectively.
+Release integration passed 119 Hypercurve and eight Hyperbrep
+tests. Six root targets passed 99 tests in each profile. The
+WASI run passed 21 tests including all three new kernel tests.
+Formatting and targeted Clippy with warnings denied passed.
+
+Public and private docs built for both default and all-feature
+libraries. Field, derived-method and link checks passed.
+Hypercurve checked 3,315 and 3,449 fields and Hyperbrep 1,626
+and 1,655. Inspected rendered parallel definitions and failures,
+including private source reuse. The guide's four tests, 22
+Hypercurve doctests, nine Hyperbrep doctests and the new migration
+example passed. Across six test targets the JSON checks passed
+and all 4,703 registrations matched expanded documentation.
+The repository inventory found 1,278 documented local items and
+103,044 literal docs among 104,875 parsed declarations. The rest
+resolve to 1,828 inner module docs and three README inclusions.
+Verified all 115 integration digests and refreshed the changed
+interval locations. Inventory and line review remain separate.
+
+**Cost and open work.** The [tradeoff record](feature-tradeoffs.md#analytic-parallel-owners-29-december-2026)
+includes four paired timing series, slower composition paths,
+shared-distance storage and development text sizes. Compared
+with the parent, the cubic chain matched the ten source and
+distance records, both certified receipts, both rational
+summaries and 76 dispatch rows. Each six-cut policy snapshot
+matched byte for byte across 240 points, 480 triangles, six
+results and 720 dispatch rows. The allocation probes cover
+the stated paths only. Other scalar and proof allocations
+can still abort. `nativeframes.log` confirms initial line
+wrapping through `Curve2::new` still aborts when refusing
+the 120-byte lineage root or 552-byte curve owner. The
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived source, 40 serial failures, four controls
+and separate quotient checks. No new upstream defect emerged.
+
+Local evidence branch `rustdoc-parallel-owners-20261229` at
+`87848ceeaec6cdba3c9a0a9f8fb11648198a9329` retains `docs/evidence/2026-12-29-parallel-owners`
+(143 files, 750,156 bytes, digest `a4fb512e6d1b86d00dda10bfb591a328188eccad7144f1c234704a968d38fca5`).

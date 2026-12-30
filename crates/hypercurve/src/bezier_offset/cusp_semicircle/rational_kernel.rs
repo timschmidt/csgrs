@@ -2485,6 +2485,8 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// Cache formal target equations for this target allocation and
     /// predicate mode. Recheck work and frame evidence on a hit. The
     /// caller still has to prove regularity at each admitted parameter.
+    /// Publish only after obtaining the target's shared identity token.
+    /// A refused token leaves any previous entry intact and permits retry.
     pub(in crate::bezier_offset) fn recursive_circle_parallel_system(
         &self,
         other: &BezierParallel2,
@@ -2501,10 +2503,11 @@ impl BezierAlgebraicCuspSemicircle2 {
             .filter(|cached| {
                 cached.policy == *policy
                     && cached.permits_approximate_512 == policy.permits_approximate_512()
-                    && cached
-                        .target
-                        .upgrade()
-                        .is_some_and(|target| Arc::ptr_eq(&target, &other.data))
+                    && other
+                        .data
+                        .equation_key
+                        .get()
+                        .is_some_and(|key| triomphe::Arc::ptr_eq(&cached.target, key))
             })
             .map(|cached| Arc::clone(&cached.system));
         if let Some(cached) = cached {
@@ -2514,13 +2517,17 @@ impl BezierAlgebraicCuspSemicircle2 {
             self.recursive_circle_target_system(other, false, true, policy)?,
         );
         if let Classification::Decided(system) = &built {
+            let target = other
+                .data
+                .equation_key
+                .get_or_try_init(|| crate::storage::share(()))?;
             *self
                 .data
                 .parallel_system_cache
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) =
                 Some(BezierCircleParallelSystemCacheEntry2 {
-                    target: Arc::downgrade(&other.data),
+                    target: target.clone(),
                     policy: *policy,
                     permits_approximate_512: policy.permits_approximate_512(),
                     system: Arc::clone(system),
@@ -2548,7 +2555,7 @@ impl BezierAlgebraicCuspSemicircle2 {
         let target = BezierParallel2::from_source(
             BezierParallelSource2::Rational(other.clone()),
             Real::zero(),
-        );
+        )?;
         self.recursive_circle_target_system(&target, true, false, policy)
     }
 

@@ -2298,7 +2298,12 @@ fn fragment_endpoint_analytic_source(
             .into(),
         )),
         BezierSplitFragment2::SelectedFiber(fragment) => Some((
-            fragment.parallel_carrier(),
+            decided!(
+                fragment
+                    .parallel_carrier()
+                    .map(Classification::Decided)
+                    .unwrap_or_else(crate::policy::projection_failure)
+            ),
             if start_endpoint != fragment.is_reversed() {
                 fragment.range().start()
             } else {
@@ -2307,7 +2312,12 @@ fn fragment_endpoint_analytic_source(
             .clone(),
         )),
         BezierSplitFragment2::AlgebraicCuspSemicircle(fragment) => {
-            fragment.endpoint_analytic_source(start_endpoint)
+            decided!(
+                fragment
+                    .endpoint_analytic_source(start_endpoint)
+                    .map(Classification::Decided)
+                    .unwrap_or_else(crate::policy::projection_failure)
+            )
         }
         _ => None,
     };
@@ -2386,7 +2396,7 @@ fn fragment_certifies_nonnegative_turn(
             )
         }
         BezierSplitFragment2::SelectedFiber(fragment) => fragment
-            .parallel_carrier()
+            .parallel_carrier()?
             .certifies_nonnegative_turn(fragment.range(), fragment.is_reversed(), policy),
     }
 }

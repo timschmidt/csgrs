@@ -714,7 +714,8 @@ mod tests {
                 let chart = CurveSupport2::Parallel(chart.parallel_left(distance.clone()).unwrap());
                 assert_eq!(chart.family(), CurveFamily2::AnalyticParallel);
                 for source in &sources {
-                    let parallel = BezierParallel2::from_source(source.clone(), distance.clone());
+                    let parallel =
+                        BezierParallel2::from_source(source.clone(), distance.clone()).unwrap();
                     for reversed in [false, true] {
                         let support = CurveSupport2::Parallel(if reversed {
                             parallel.reversed().unwrap()

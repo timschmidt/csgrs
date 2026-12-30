@@ -10,16 +10,15 @@
 
 use crate::bezier_offset::algebraic_chord_endpoint_bounds_refined;
 use crate::bezier_parameter::BezierParameterRefinement2;
-use crate::bezier_split::BezierSelectedFiberSource2;
 use crate::policy::{
     check_curve_work, curve_result_with_work, optional_predicate, optional_specialization,
     require_projection,
 };
 use crate::{
-    BezierParallel2, BezierParallelSource2, BezierParameter2, BezierSplitFragment2,
-    BezierSubcurve2, CircularArc2, Classification, Contour2, Curve2, CurveContext, CurveError,
-    CurveOutcome, CurveParameter2, CurvePath2, CurvePoint2, CurveRegion2, CurveRegionBoundaryLoop2,
-    CurveRegionProfile2, CurveResult, CurveString2, Point2, Segment2,
+    BezierParallel2, BezierParameter2, BezierSplitFragment2, BezierSubcurve2, CircularArc2,
+    Classification, Contour2, Curve2, CurveContext, CurveError, CurveOutcome, CurveParameter2,
+    CurvePath2, CurvePoint2, CurveRegion2, CurveRegionBoundaryLoop2, CurveRegionProfile2,
+    CurveResult, CurveString2, Point2, Segment2,
 };
 use hyperreal::Real;
 
@@ -1700,13 +1699,7 @@ fn append_selected_fiber_samples(
     policy: &CurveContext,
     limit: usize,
 ) -> CurveResult<()> {
-    let parallel = match fragment.source() {
-        BezierSelectedFiberSource2::Rational(curve) => BezierParallel2::from_source(
-            BezierParallelSource2::Rational(curve.clone()),
-            Real::zero(),
-        ),
-        BezierSelectedFiberSource2::AnalyticParallel(parallel) => parallel.clone(),
-    };
+    let parallel = fragment.parallel_carrier()?;
     let start_point = finite_retained_point(fragment.start_point(), options.chord_error, policy)?;
     let end_point = finite_retained_point(fragment.end_point(), options.chord_error, policy)?;
     append_retained_parallel_range_samples(

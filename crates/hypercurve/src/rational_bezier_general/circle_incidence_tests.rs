@@ -314,7 +314,8 @@ fn similarity_transports_circle_tangent_relations_and_invalidates_affine_metric(
     let parallel = crate::BezierParallel2::from_source(
         crate::BezierParallelSource2::Quadratic(source),
         Real::one(),
-    );
+    )
+    .unwrap();
     assert_eq!(parallel.point_at(&q(1, 2)).unwrap(), point);
     let circle = triomphe::Arc::new(RationalQuadraticCircle2 {
         center: center.clone(),

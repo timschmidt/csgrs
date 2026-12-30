@@ -415,7 +415,7 @@ impl BezierAlgebraicCuspSemicircle2 {
         };
         // P=Q(b)+d*N_Q(b), C=P-s*N_Q(b). This is a definition on the
         // original source normal, not an offset-composition commutation rule.
-        let other_center = other.with_distance(other.distance() - &radial_distance);
+        let other_center = other.with_distance(other.distance() - &radial_distance)?;
         let first_range = decided!(
             frame
                 .center_support

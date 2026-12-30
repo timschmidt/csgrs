@@ -651,3 +651,34 @@ fn bounded_box_preserves_denial_and_decline() {
         );
     }
 }
+
+/// A refused cache key must leave a previously published pair usable.
+/// Equal geometry in a fresh owner has its own identity. Retaining the
+/// key must not retain the target or its source.
+#[test]
+fn parallel_equation_key_retry() {
+    let policy = CurveContext::STRICT;
+    let circle = independent_pair_radial_unit_circle(&policy);
+    let first = diagonal();
+    let query =
+        |parallel: &BezierParallel2| circle.recursive_circle_parallel_system(parallel, &policy);
+    let warm = decided_ok(query(&first));
+    let second = diagonal();
+    let owners = triomphe::Arc::strong_count(&second.data);
+    assert!(matches!(
+        crate::storage::interrupt_owner::<(), _>(0, None, || query(&second)),
+        Err(CurveError::StorageUnavailable)
+    ));
+    assert!(second.data.equation_key.get().is_none());
+    assert!(Arc::ptr_eq(&warm, &decided_ok(query(&first.clone()))));
+    let next = decided_ok(query(&second));
+    assert!(!Arc::ptr_eq(&warm, &next));
+    assert!(Arc::ptr_eq(&next, &decided_ok(query(&second))));
+    assert_eq!(triomphe::Arc::strong_count(&second.data), owners);
+    let key = second.data.equation_key.get().unwrap().clone();
+    drop(second);
+    assert_eq!(triomphe::Arc::strong_count(&key), 2);
+    let third = diagonal();
+    assert!(!Arc::ptr_eq(&next, &decided_ok(query(&third))));
+    assert_eq!(triomphe::Arc::strong_count(&key), 1);
+}

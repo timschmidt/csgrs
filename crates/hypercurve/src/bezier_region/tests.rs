@@ -348,7 +348,7 @@ fn selected_circle_tangents(
         clockwise,
     };
     let tangent = CurveTangent2::RetainedParallel {
-        parallel: parallel.with_distance(Real::one() - scale),
+        parallel: parallel.with_distance(Real::one() - scale).unwrap(),
         source_parallel: parallel,
         source_range: CurveParameterRange2::new_validated(r!(0).into(), r!(1 / 8).into()),
         parameter: BezierParameter2::Exact(r!(0)),
@@ -479,7 +479,7 @@ fn concentric_circle_contacts_keep_directions_without_false_incidence() {
         // Direction evidence is relative to the source tangent on either
         // side of a parallel's normal reversal (at q = 1/2 here).
         for query_distance in [q(1, 8), q(3, 4)] {
-            let query = parallel.with_distance(query_distance);
+            let query = parallel.with_distance(query_distance).unwrap();
             assert_ne!(
                 query
                     .point_at(&Real::zero())
@@ -490,7 +490,7 @@ fn concentric_circle_contacts_keep_directions_without_false_incidence() {
             assert!(decided(image.parallel_tangent_contacts_for(&query, policy)).is_empty());
             // The concentric image is incident to the shifted parallel at
             // q' = 1-s, including continuation across the circle center.
-            let incident = parallel.with_distance(Real::one() - &scale);
+            let incident = parallel.with_distance(Real::one() - &scale).unwrap();
             let contacts = decided(image.parallel_tangent_contacts_for(&incident, policy));
             let [contact] = contacts.as_slice() else {
                 panic!("one transported tangent incidence");
@@ -2067,7 +2067,7 @@ fn retained_run_cusp_storage() {
                 assert!(!span.fragments.is_empty());
                 for part in &span.fragments {
                     let view = RetainedParallelOffsetFragmentRef2::from_fragment(part).unwrap();
-                    assert_eq!(view.parallel().distance(), &expected);
+                    assert_eq!(view.parallel().unwrap().distance(), &expected);
                     assert_eq!(view.is_reversed(), reversed);
                 }
             }
@@ -2133,7 +2133,7 @@ fn retained_run_coalescing_and_new_cusp() {
                 assert!(!next[0].fragments.is_empty());
                 for fragment in &next[0].fragments {
                     let view = RetainedParallelOffsetFragmentRef2::from_fragment(fragment).unwrap();
-                    assert_eq!(view.parallel().distance(), &expected);
+                    assert_eq!(view.parallel().unwrap().distance(), &expected);
                     assert_eq!(view.is_reversed(), reversed);
                 }
             }
@@ -2324,7 +2324,7 @@ fn retained_run_zero_distance_frame() {
                 panic!("missing stationary endpoint evidence")
             };
             assert_eq!(image.is_reversed(), reversed);
-            assert_eq!(image.parallel_carrier().distance(), &r!(0));
+            assert_eq!(image.parallel_carrier().unwrap().distance(), &r!(0));
         }
     }
 }
@@ -2352,7 +2352,8 @@ fn stationary_branches_require_storage_and_preserve_reversals() {
             let parallel = BezierParallel2::from_source(
                 BezierParallelSource2::Rational(source.clone()),
                 distance.clone(),
-            );
+            )
+            .unwrap();
             let analysis = decided_ok(
                 parallel.singularity_analysis_with_policy(&CurveParameterRange2::unit(), &policy),
             );
@@ -3865,7 +3866,7 @@ fn one_fragment_selected_projective_extensions_keep_the_local_fiber() {
                     Classification::Uncertain(_)
                 ));
             }
-            assert!(replacement_fragment.parallel_carrier() == parallel);
+            assert!(replacement_fragment.parallel_carrier().unwrap() == parallel);
             for (retained, original) in [
                 (replacement_fragment.range().start(), &start_extension),
                 (replacement_fragment.range().end(), &end_extension),
@@ -5349,7 +5350,8 @@ fn one_fragment_nonzero_parallel_loop_extends_chamfer_cuts_on_one_finite_envelop
             let parallel = BezierParallel2::from_source(
                 BezierParallelSource2::Rational(source),
                 distance.clone(),
-            );
+            )
+            .unwrap();
             let range = BezierParameterRange2::from_exact(Real::zero(), Real::one());
             let Classification::Decided(fragment) =
                 crate::BezierParallelFragment2::try_new(parallel, range, &policy).unwrap()
@@ -13147,12 +13149,13 @@ fn nonlinear_algebraic_endpoint_fillet_uses_complete_incident_domain() {
                                     ),
                                     Real::zero(),
                                 )
+                                .unwrap()
                             }
                             BezierSplitFragment2::AnalyticParallel(fragment) => {
                                 fragment.parallel().clone()
                             }
                             BezierSplitFragment2::SelectedFiber(fragment) => {
-                                fragment.parallel_carrier()
+                                fragment.parallel_carrier().unwrap()
                             }
                             _ => return false,
                         };
@@ -15949,7 +15952,8 @@ fn retained_stationary_endpoint_composition_keeps_source_and_tangent_anchor() {
                 fragment = span.fragments[0].clone();
                 let carrier = RetainedParallelOffsetFragmentRef2::from_fragment(&fragment)
                     .unwrap()
-                    .parallel();
+                    .parallel()
+                    .unwrap();
                 assert_eq!(carrier.source_degree(), 5);
                 assert_eq!(
                     carrier.source(),
@@ -19301,6 +19305,7 @@ fn concentric_witness_storage() {
     let mapped = map().unwrap();
     let incident = parallel
         .with_distance(q(3, 2))
+        .unwrap()
         .transform_similarity(&transform)
         .unwrap();
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {

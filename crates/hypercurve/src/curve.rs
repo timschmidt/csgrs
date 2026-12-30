@@ -7183,8 +7183,8 @@ mod tests {
         .parallel_left(Real::zero())
         .unwrap();
         let original = [
-            source.with_distance(q(41, 64)),
-            source.with_distance(q(5, 8)),
+            source.with_distance(q(41, 64)).unwrap(),
+            source.with_distance(q(5, 8)).unwrap(),
         ];
         let radius = q(1, 128);
         let center_distance = q(81, 128);
@@ -7224,8 +7224,11 @@ mod tests {
                 );
             }
             assert_eq!(
-                point_at(&source.with_distance(center_distance.clone()), &parameter)
-                    .same_point(&CurvePoint2::from(center.clone()), &policy),
+                point_at(
+                    &source.with_distance(center_distance.clone()).unwrap(),
+                    &parameter
+                )
+                .same_point(&CurvePoint2::from(center.clone()), &policy),
                 Classification::Decided(true)
             );
             let selected = original.each_ref().map(|parallel| {
@@ -7629,7 +7632,7 @@ mod tests {
             ] {
                 let next = FilletOffsetCarrier2::Parallel {
                     source,
-                    support: parallel.with_distance(half.clone()),
+                    support: parallel.with_distance(half.clone()).unwrap(),
                 };
                 let centers = fillet_offset_centers(
                     &previous,
@@ -8595,8 +8598,8 @@ mod tests {
             };
             let (first_source, first_parallel) = source_fragment(0);
             let (second_source, second_parallel) = source_fragment(2);
-            let first_support = first_parallel.with_distance(Real::one());
-            let second_support = second_parallel.with_distance(Real::from(-1_i8));
+            let first_support = first_parallel.with_distance(Real::one()).unwrap();
+            let second_support = second_parallel.with_distance(Real::from(-1_i8)).unwrap();
             let previous = FilletOffsetCarrier2::Parallel {
                 source: FilletParallelSource2::Selected(&first_source),
                 support: first_support,

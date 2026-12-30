@@ -73,7 +73,7 @@ impl RawParallelPcurve {
         // The archive stores a definition, never the original regularity proof.
         // This rechecks the complete interval, including selected endpoints.
         Ok(Curve2::try_analytic_parallel(
-            BezierParallel2::from_source(source, self.distance),
+            BezierParallel2::from_source(source, self.distance).map_err(GeometryError::from)?,
             if self.reversed {
                 range.reversed()
             } else {

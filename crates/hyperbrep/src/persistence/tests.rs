@@ -164,7 +164,8 @@ fn reversed_parallel() -> Curve2 {
         BezierParallel2::from_source(
             BezierParallelSource2::Rational(semicircle()),
             (Real::one() / Real::from(4)).unwrap(),
-        ),
+        )
+        .unwrap(),
         BezierParameterRange2::try_new(
             BezierParameter2::Exact(Real::one()),
             BezierParameter2::Exact(Real::zero()),

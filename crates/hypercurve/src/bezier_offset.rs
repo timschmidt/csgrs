@@ -472,9 +472,13 @@ struct BezierParallelSourceData2 {
 #[derive(Debug)]
 struct BezierParallelData2 {
     /// Source and hodograph evidence reused by other signed offsets.
-    source: Arc<BezierParallelSourceData2>,
+    source: triomphe::Arc<BezierParallelSourceData2>,
     /// Signed Euclidean displacement along the unit left normal on regular source parameters.
     distance: Real,
+    /// Identity of this signed offset in a circle's equation cache. A cache
+    /// entry shares only this token, so the target can drop without leaving
+    /// a reusable address key. Other operations need no token allocation.
+    equation_key: once_cell::sync::OnceCell<triomphe::Arc<()>>,
     /// Cached result of the strict whole-unit Pythagorean-hodograph construction. A stored
     /// None declines this construction, while an unresolved attempt leaves the slot empty.
     certified_ph_offset: OnceLock<Option<Arc<CertifiedPythagoreanHodographOffset2>>>,
@@ -534,7 +538,7 @@ struct BezierParallelPowerBasisRef<'a> {
 #[derive(Clone)]
 pub struct BezierParallel2 {
     /// Shared definition and construction evidence for this signed offset.
-    data: Arc<BezierParallelData2>,
+    data: triomphe::Arc<BezierParallelData2>,
 }
 
 carrier_traits!(BezierParallel2 { data });
@@ -631,8 +635,8 @@ struct BezierSelectedRadialFrameData2 {
 /// Query range, denominator guards and regularity still require validation by the consumer.
 #[derive(Debug)]
 struct BezierCircleParallelSystemCacheEntry2 {
-    /// Weak identity of the immutable target parallel used to build the equations.
-    target: Weak<BezierParallelData2>,
+    /// Identity shared with the target, independent of the lifetime of its data.
+    target: triomphe::Arc<()>,
     /// Requested curve policy of the equation builder.
     policy: CurveContext,
     /// Effective terminal permission, which can change inside a strict predicate pass.
@@ -758,7 +762,7 @@ struct BezierAlgebraicCuspSemicircleData2 {
     /// Selects the clockwise half-turn when true, counterclockwise otherwise.
     clockwise: bool,
     /// A query reuses its circle/target field across incidence, parameter order
-    /// and tangent replay. The weak target key does not retain the curve.
+    /// and tangent replay. The shared identity token does not retain the curve.
     parallel_system_cache: Mutex<Option<BezierCircleParallelSystemCacheEntry2>>,
 }
 
@@ -17130,7 +17134,7 @@ impl PartialEq for BezierParallel2 {
     /// Match the structural source and signed distance, with shared allocation as a
     /// shortcut. Different parameterizations of one image can compare unequal.
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.data, &other.data)
+        triomphe::Arc::ptr_eq(&self.data, &other.data)
             || (self.source() == other.source() && self.data.distance == other.data.distance)
     }
 }

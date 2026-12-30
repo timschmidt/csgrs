@@ -3224,7 +3224,8 @@ fn quadratic_line_owner_storage() {
     let parallel = hypercurve::BezierParallel2::from_source(
         hypercurve::BezierParallelSource2::Quadratic(warm.clone()),
         Real::one(),
-    );
+    )
+    .unwrap();
     assert_eq!(
         refuse(layout, 0, || parallel.reversed()),
         Err(CurveError::StorageUnavailable)
@@ -3521,7 +3522,8 @@ fn rational_reversal_storage_is_retryable() {
     let parallel = hypercurve::BezierParallel2::from_source(
         hypercurve::BezierParallelSource2::Rational(source.clone()),
         Real::one(),
-    );
+    )
+    .unwrap();
     let [_, data] = rational_owner_layouts();
     let half = (Real::one() / Real::from(2)).unwrap();
     let expected = Point2::new(
@@ -3743,6 +3745,105 @@ fn reversal_and_line_dispatch() {
                 6
             );
             assert_eq!(counts.path_count("real", "add", "same-symbolic-basis"), 7);
+            assert_eq!(counts.correlation_summary().approximation_events, 0);
+        }
+    }
+}
+
+/// Select each actual owner request on a cubic with no line evidence.
+/// The unit normal at the midpoint is (0,1). A reversal changes the
+/// distance sign and preserves the displaced midpoint and both endpoints.
+#[test]
+fn analytic_parallel_owner_refusal_is_retryable() {
+    use hypercurve::{BezierParallel2, BezierParallelSource2, CubicBezier2, Point2, Real};
+    let p = Point2::from_values;
+    let cubic = CubicBezier2::new(p(0, 0), p(1, 2), p(3, 2), p(4, 0));
+    let build = || {
+        BezierParallel2::from_source(BezierParallelSource2::Cubic(cubic.clone()), Real::one())
+    };
+    let parallel = build().unwrap();
+    for skip in 0..2 {
+        assert_eq!(refuse(None, skip, build), Err(CurveError::StorageUnavailable));
+        assert_eq!(build().unwrap(), parallel);
+        assert_eq!(
+            refuse(None, skip, || parallel.reversed()),
+            Err(CurveError::StorageUnavailable)
+        );
+        let reversed = parallel.reversed().unwrap();
+        assert_eq!(reversed.distance(), &-Real::one());
+        let half = (Real::one() / Real::from(2)).unwrap();
+        let midpoint = Point2::new(Real::from(2), (Real::from(5) / Real::from(2)).unwrap());
+        assert_eq!(reversed.point_at(&half).unwrap(), midpoint);
+        assert_eq!(
+            reversed.point_at(&Real::zero()).unwrap(),
+            parallel.point_at(&Real::one()).unwrap()
+        );
+        assert_eq!(
+            reversed.point_at(&Real::one()).unwrap(),
+            parallel.point_at(&Real::zero()).unwrap()
+        );
+        assert_eq!(reversed.reversed().unwrap(), parallel);
+    }
+    let (reversed, extra) = test_allocation::try_refuse(None, 2, || parallel.reversed());
+    assert!(extra.is_none());
+    assert_eq!(
+        reversed.unwrap(),
+        cubic.parallel_left(Real::one()).unwrap().reversed().unwrap()
+    );
+}
+
+/// Pin the exact normal and polynomial evaluation paths through reversal,
+/// subdivision and reflection. The two split ends must meet at (2, 5/2).
+#[test]
+fn analytic_parallel_composition_dispatch() {
+    use hypercurve::{CubicBezier2, Point2, PredicatePolicy, Real, Similarity2};
+    #[cfg(feature = "dispatch-trace")]
+    use hyperreal::dispatch_trace as trace;
+    let p = Point2::from_values;
+    let r = Real::from;
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let run = || {
+            let cubic = CubicBezier2::new(p(0, 0), p(1, 2), p(3, 2), p(4, 0));
+            let half = (r(1) / r(2)).unwrap();
+            let parallel = cubic.parallel_left(Real::one()).unwrap();
+            let reverse = parallel.reversed().unwrap();
+            let expected = Point2::new(r(2), (r(5) / r(2)).unwrap());
+            assert_eq!(reverse.point_at(&half).unwrap(), expected);
+            let (left, right) = reverse.split_at_exact(&half).unwrap();
+            assert_eq!(left.point_at(&Real::one()).unwrap(), expected);
+            assert_eq!(right.point_at(&Real::zero()).unwrap(), expected);
+            let reflection =
+                Similarity2::try_from_real_affine(r(-1), r(0), r(0), r(1), r(0), r(0))
+                    .unwrap();
+            let reflected = left.transform_similarity(&reflection).unwrap();
+            assert_eq!(reflected.distance(), &Real::one());
+            assert_eq!(
+                reflected.point_at(&Real::one()).unwrap(),
+                Point2::new(r(-2), (r(5) / r(2)).unwrap())
+            );
+            assert_eq!(parallel, reverse.reversed().unwrap());
+        };
+        #[cfg(feature = "dispatch-trace")]
+        trace::reset();
+        #[cfg(feature = "dispatch-trace")]
+        let outcome = trace::with_recording(|| hypercurve::evaluate_under(policy, run));
+        #[cfg(not(feature = "dispatch-trace"))]
+        let outcome = hypercurve::evaluate_under(policy, run);
+        assert!(outcome.is_certified());
+        #[cfg(feature = "dispatch-trace")]
+        {
+            let counts = trace::take_trace();
+            for (operation, path, count) in [
+                ("mul", "exact-rational", 121),
+                ("add", "same-symbolic-basis", 55),
+                ("sub", "same-symbolic-basis", 55),
+                ("sqrt", "rational-perfect-square", 5),
+                ("polynomial", "eval-poly-exact-rational", 4),
+                ("polynomial", "eval-poly-unit-argument", 8),
+                ("polynomial", "eval-poly-zero-argument", 4),
+            ] {
+                assert_eq!(counts.path_count("real", operation, path), count, "{path}");
+            }
             assert_eq!(counts.correlation_summary().approximation_events, 0);
         }
     }

@@ -236,7 +236,8 @@ mod parallel_normal_source_angle_tests {
         ));
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             for distance in [0, 1] {
-                let parallel = BezierParallel2::from_source(source.clone(), Real::from(distance));
+                let parallel =
+                    BezierParallel2::from_source(source.clone(), Real::from(distance)).unwrap();
                 let selected = BezierParameter2::Exact(Real::zero());
                 assert_eq!(
                     decided(
@@ -376,7 +377,7 @@ mod regular_parallel_contact_tests {
         // that a later strict query can reuse.
         let mut previous_frames: Option<[Arc<BezierAnalyticParallelTangentField2>; 2]> = None;
         for policy in [CurveContext::APPROXIMATE_512, CurveContext::STRICT] {
-            let shifted = source.with_distance(q(7, 5));
+            let shifted = source.with_distance(q(7, 5)).unwrap();
             let frames = ranges.each_ref().map(|range| {
                 decided(
                     source
@@ -462,7 +463,7 @@ mod regular_parallel_contact_tests {
                 root(2_i32, q(1, 2), Real::one()),
             ];
             for distance in [Real::zero(), q(125, 96)] {
-                let parallel = source.with_distance(distance.clone());
+                let parallel = source.with_distance(distance.clone()).unwrap();
                 for cropped in [false, true] {
                     let endpoints = if cropped {
                         algebraic.clone()
@@ -1616,7 +1617,7 @@ mod regular_parallel_contact_tests {
             p(1, 1),
         );
         let anchor = source.parallel_left(Real::one()).unwrap();
-        let parallel = anchor.with_distance(Real::from(2));
+        let parallel = anchor.with_distance(Real::from(2)).unwrap();
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             for parameter in retained_frame_test_parameters(Real::zero(), &policy) {
                 for (range, normal) in [
@@ -1670,7 +1671,7 @@ mod regular_parallel_contact_tests {
             p(1, 1),
         );
         let anchor = source.parallel_left(Real::one()).unwrap();
-        let parallel = anchor.with_distance(Real::from(2));
+        let parallel = anchor.with_distance(Real::from(2)).unwrap();
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             let selected = degree_nine_selected_fiber_parameter_for_test(q(1, 2), 32768, &policy);
             assert!(selected.data.representations.bezier.get().is_none());
@@ -1711,7 +1712,7 @@ mod regular_parallel_contact_tests {
             // but have different anchors and opposite traversal. Their
             // relation must reuse the polynomial directions without a global
             // parameter image or separately reconstructed unit vectors.
-            let other_anchor = anchor.with_distance(q(3, 7));
+            let other_anchor = anchor.with_distance(q(3, 7)).unwrap();
             let (_, opposite) = decided(
                 other_anchor
                     .regular_source_point_and_tangent_support(

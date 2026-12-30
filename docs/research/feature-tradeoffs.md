@@ -14,6 +14,46 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Analytic parallel owners (29 December 2026)
+
+Keep [fallible parallel construction](rustdoc-audit.md#analytic-parallel-owners-29-december-2026).
+Refusing either shared record used to abort cubic reversal. On
+x86-64 Linux against `b21339e09`, a fresh source and signed offset
+still requested 376 bytes. The source fell from 288 to 280 bytes
+and the offset rose from 88 to 96. Each additional distance on
+that source therefore costs eight extra bytes. A circle equation
+cache lazily shares an identity token with its target. The token
+requires a separate allocation but lets a dead target's entire
+record be freed. Revisit this cost on models with many distances
+or many circle contacts.
+
+In 40 lifetime samples of cubic construction, reversal, evaluation,
+subdivision and reflection, requests, bytes, peaks and post-drop
+live bytes matched in every pair. Steady chains used 95 requests,
+13,272 requested bytes and 8,288 bytes of peak growth. This fixture
+does not populate the circle cache. Both policies produced
+certified results.
+
+Median paired time changes across four series of 40 alternating
+pairs on one core follow. The offset bench uses strict predicates
+and the PH loop includes repeated access to the same parallel.
+
+| Completed workload | A | B | C | D |
+| --- | ---: | ---: | ---: | ---: |
+| Cubic chain, strict | +2.61% | +2.04% | +2.40% | +2.44% |
+| Cubic chain, approximate policy | +1.45% | +1.24% | +1.57% | +1.37% |
+| Construction | −7.79% | −7.93% | −8.01% | −7.80% |
+| Evaluation | −1.56% | −2.68% | −1.89% | −2.12% |
+| PH offset | +3.12% | +2.01% | +0.62% | +2.84% |
+| Similarity | +1.91% | +1.97% | +1.84% | +1.42% |
+
+Six successive cuts matched allocation counts and bytes with
+paired time changes of −0.327%, −0.258%, −0.360% and −0.281%
+over four 120-pair series. Concurrent builds affected timing.
+Development text grew by 1,636 bytes for the offset bench,
+3,216 for the composition probe and 4,504 for successive cuts.
+Shipped sizes were not measured.
+
 ### Signed units and small rational owners (29 December 2026)
 
 Keep [static signed units and inline pool entries](rustdoc-audit.md#signed-units-and-small-rational-owners-29-december-2026).

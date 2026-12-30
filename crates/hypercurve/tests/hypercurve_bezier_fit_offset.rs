@@ -268,7 +268,8 @@ fn finite_parallel_singularity_ranges_preserve_charts_and_normal_sheets() {
             ] {
                 for distance in [-1, 0, 1] {
                     let parallel =
-                        hypercurve::BezierParallel2::from_source(family.clone(), q(distance, 2));
+                        hypercurve::BezierParallel2::from_source(family.clone(), q(distance, 2))
+                            .unwrap();
                     for (start, end, contains_cusp) in [
                         (q(1, scale), q(3, scale), true),
                         (q(1, scale), cusp.clone(), true),

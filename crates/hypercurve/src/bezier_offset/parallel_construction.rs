@@ -281,14 +281,13 @@ pub(super) fn exact_quadratic_parallel_cusp_candidates(
 
 impl QuadraticBezier2 {
     /// Retains this quadratic's exact analytic left parallel.
+    /// Refusal of either shared parallel record returns a storage error.
     pub fn parallel_left(&self, distance: Real) -> CurveResult<BezierParallel2> {
-        Ok(BezierParallel2::from_source(
-            BezierParallelSource2::Quadratic(self.clone()),
-            distance,
-        ))
+        BezierParallel2::from_source(BezierParallelSource2::Quadratic(self.clone()), distance)
     }
 
     /// Retains this quadratic's exact analytic right parallel.
+    /// Negates the distance and propagates storage errors from [`Self::parallel_left`].
     pub fn parallel_right(&self, distance: Real) -> CurveResult<BezierParallel2> {
         self.parallel_left(-distance)
     }
@@ -540,14 +539,13 @@ impl QuadraticBezier2 {
 
 impl CubicBezier2 {
     /// Retains this cubic's exact analytic left parallel.
+    /// Refusal of either shared parallel record returns a storage error.
     pub fn parallel_left(&self, distance: Real) -> CurveResult<BezierParallel2> {
-        Ok(BezierParallel2::from_source(
-            BezierParallelSource2::Cubic(self.clone()),
-            distance,
-        ))
+        BezierParallel2::from_source(BezierParallelSource2::Cubic(self.clone()), distance)
     }
 
     /// Retains this cubic's exact analytic right parallel.
+    /// Negates the distance and propagates storage errors from [`Self::parallel_left`].
     pub fn parallel_right(&self, distance: Real) -> CurveResult<BezierParallel2> {
         self.parallel_left(-distance)
     }
@@ -671,11 +669,12 @@ impl RationalQuadraticBezier2 {
     /// Preserve any implicit conic and circle evidence. Refusing space for
     /// controls or weights returns [`CurveError::StorageUnavailable`].
     /// Construction alone does not prove regularity on the whole span.
+    /// Refusal of either shared parallel record returns a storage error.
     pub fn parallel_left(&self, distance: Real) -> CurveResult<BezierParallel2> {
-        Ok(BezierParallel2::from_source(
+        BezierParallel2::from_source(
             BezierParallelSource2::Rational(RationalBezier2::try_from(self)?),
             distance,
-        ))
+        )
     }
 
     /// Negate the signed distance and use [`Self::parallel_left`], with
@@ -687,14 +686,13 @@ impl RationalQuadraticBezier2 {
 
 impl RationalBezier2 {
     /// Retains this arbitrary-degree rational Bezier's exact analytic left parallel.
+    /// Refusal of either shared parallel record returns a storage error.
     pub fn parallel_left(&self, distance: Real) -> CurveResult<BezierParallel2> {
-        Ok(BezierParallel2::from_source(
-            BezierParallelSource2::Rational(self.clone()),
-            distance,
-        ))
+        BezierParallel2::from_source(BezierParallelSource2::Rational(self.clone()), distance)
     }
 
     /// Retains this arbitrary-degree rational Bezier's exact analytic right parallel.
+    /// Negates the distance and propagates storage errors from [`Self::parallel_left`].
     pub fn parallel_right(&self, distance: Real) -> CurveResult<BezierParallel2> {
         self.parallel_left(-distance)
     }

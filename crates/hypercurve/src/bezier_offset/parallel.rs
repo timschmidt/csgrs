@@ -150,33 +150,37 @@ impl BezierParallel2 {
     ///
     /// [`Self::source`] and [`Self::distance`] provide the inverse structural
     /// view for exact serialization and diagnostics.
-    pub fn from_source(source: BezierParallelSource2, distance: Real) -> Self {
+    /// This retains a definition without testing the denominator or tangent.
+    /// Refusal of either the source record or signed offset returns
+    /// [`CurveError::StorageUnavailable`] and publishes neither record.
+    pub fn from_source(source: BezierParallelSource2, distance: Real) -> CurveResult<Self> {
         Self::from_shared_source(
-            Arc::new(BezierParallelSourceData2 {
+            crate::storage::share(BezierParallelSourceData2 {
                 source,
                 polynomial_power_basis: OnceLock::new(),
                 differential: OnceLock::new(),
                 primitive_tangent: OnceLock::new(),
                 unit_ph_speed: OnceLock::new(),
-            }),
+            })?,
             distance,
         )
     }
 
     /// Attach a signed left-normal distance to an existing source. Share all
     /// distance-independent data and start with no certified PH materialization for this
-    /// offset.
-    pub(super) fn from_shared_source(
-        source: Arc<BezierParallelSourceData2>,
+    /// offset. Refusal leaves the shared proof records untouched.
+    fn from_shared_source(
+        source: triomphe::Arc<BezierParallelSourceData2>,
         distance: Real,
-    ) -> Self {
-        Self {
-            data: Arc::new(BezierParallelData2 {
+    ) -> CurveResult<Self> {
+        Ok(Self {
+            data: crate::storage::share(BezierParallelData2 {
                 source,
                 distance,
+                equation_key: once_cell::sync::OnceCell::new(),
                 certified_ph_offset: OnceLock::new(),
-            }),
-        }
+            })?,
+        })
     }
 
     /// Returns the same exact source kernel at another signed normal distance.
@@ -184,8 +188,9 @@ impl BezierParallel2 {
     /// Source power-basis, differential, primitive tangent and unit PH speed proofs are
     /// distance-independent and remain clone-shared. PH materialization keeps its
     /// own cache in the new one-word carrier.
-    pub(crate) fn with_distance(&self, distance: Real) -> Self {
-        Self::from_shared_source(Arc::clone(&self.data.source), distance)
+    /// A refused signed offset returns [`CurveError::StorageUnavailable`].
+    pub(crate) fn with_distance(&self, distance: Real) -> CurveResult<Self> {
+        Self::from_shared_source(self.data.source.clone(), distance)
     }
 
     /// Returns the exact source representation retained by this parallel.
@@ -658,7 +663,10 @@ impl BezierParallel2 {
         tangent_direction: RealSign,
         policy: &CurveContext,
     ) -> CurveResult<Classification<(CurvePoint2, BezierAlgebraicChord2)>> {
-        debug_assert!(Arc::ptr_eq(&self.data.source, &tangent_anchor.data.source));
+        debug_assert!(triomphe::Arc::ptr_eq(
+            &self.data.source,
+            &tangent_anchor.data.source
+        ));
         if tangent_direction == RealSign::Zero {
             return Err(CurveError::Topology(
                 "regular source tangent direction was zero".into(),
@@ -1076,13 +1084,10 @@ impl BezierParallel2 {
     /// Reversal flips the source tangent and therefore its left normal. The
     /// signed distance is negated so this carrier still traces the original
     /// parallel image, now from end to start.
-    /// Refused source controls or proofs propagate as construction errors.
-    /// The parallel owners and distance arithmetic use infallible allocation.
+    /// Refused controls, proofs or parallel records return
+    /// [`CurveError::StorageUnavailable`]. Scalar negation can still allocate.
     pub fn reversed(&self) -> CurveResult<Self> {
-        Ok(Self::from_source(
-            self.source().reversed()?,
-            -self.distance().clone(),
-        ))
+        Self::from_source(self.source().reversed()?, -self.distance().clone())
     }
 
     /// Applies a certified planar similarity without materializing a finite
@@ -1091,15 +1096,13 @@ impl BezierParallel2 {
     /// Uniform scale multiplies the signed normal distance.  Reflection also
     /// reverses the transformed source's left normal, so it negates that
     /// distance.  The parameter and traversal direction remain unchanged.
+    /// Refusal of a transformed parallel record returns a storage error.
     pub fn transform_similarity(&self, transform: &Similarity2) -> CurveResult<Self> {
         let mut distance = self.distance() * transform.scale();
         if transform.reverses_orientation() {
             distance = -distance;
         }
-        Ok(Self::from_source(
-            self.source().transform_similarity(transform)?,
-            distance,
-        ))
+        Self::from_source(self.source().transform_similarity(transform)?, distance)
     }
 
     /// Splits this exact parallel at one represented interior parameter.
@@ -1108,6 +1111,7 @@ impl BezierParallel2 {
     /// same signed left distance. Endpoint splits are rejected as boundaries
     /// because they would create a zero-width span. A parameter proved outside
     /// the unit interval is invalid. An unresolved comparison blocks the split.
+    /// If either child record is refused, storage blocks the entire split.
     pub fn split_at_exact(&self, parameter: &Real) -> crate::ExactCurveResult<(Self, Self)> {
         self.split_at_exact_with_policy(parameter, &crate::policy::principal_context())
             .map_err(|cause| {
@@ -1138,15 +1142,11 @@ impl BezierParallel2 {
                 return Ok(Classification::Uncertain(reason));
             }
         }
-        Ok(self
-            .source()
-            .split_at_exact(parameter, policy)?
-            .map(|(left, right)| {
-                (
-                    Self::from_source(left, self.distance().clone()),
-                    Self::from_source(right, self.distance().clone()),
-                )
-            }))
+        let (left, right) = decided!(self.source().split_at_exact(parameter, policy)?, Ok);
+        Ok(Classification::Decided((
+            Self::from_source(left, self.distance().clone())?,
+            Self::from_source(right, self.distance().clone())?,
+        )))
     }
 
     /// Restricts this exact parallel to an ordered, nonempty represented range.
@@ -1154,7 +1154,8 @@ impl BezierParallel2 {
     /// The returned carrier is reparameterized to `[0, 1]` and retains the
     /// source orientation and signed left distance. A proved exterior endpoint or
     /// reversed range is invalid. Equal endpoints block on the boundary, and an
-    /// unresolved endpoint comparison blocks on ordering.
+    /// unresolved endpoint comparison blocks on ordering. Storage refusal
+    /// while constructing the restricted parallel blocks publication.
     pub fn subcurve_between_exact(
         &self,
         start: &Real,
@@ -1201,10 +1202,11 @@ impl BezierParallel2 {
                 return Ok(Classification::Uncertain(UncertaintyReason::Ordering));
             }
         }
-        Ok(self
-            .source()
-            .subcurve_between_exact(start, end, policy)?
-            .map(|source| Self::from_source(source, self.distance().clone())))
+        let source = decided!(
+            self.source().subcurve_between_exact(start, end, policy)?,
+            Ok
+        );
+        Self::from_source(source, self.distance().clone()).map(Classification::Decided)
     }
 
     /// Returns a conservative exact box for every defined point of this parallel.

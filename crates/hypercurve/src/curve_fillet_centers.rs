@@ -334,7 +334,12 @@ impl<'a> FilletParallelSource2<'a> {
                 source.is_reversed(),
             ),
             Self::Selected(source) => (
-                derivative_scale(&source.parallel_carrier(), true)?,
+                derivative_scale(
+                    &source.parallel_carrier().map_err(|cause| {
+                        ExactCurveError::invalid(CurveOperation2::Fillet, family, cause)
+                    })?,
+                    true,
+                )?,
                 source.is_reversed(),
             ),
         };
@@ -352,7 +357,9 @@ impl<'a> FilletParallelSource2<'a> {
         match self {
             Self::Direct(_) => Real::zero(),
             Self::Retained(source) => source.parallel().distance().clone(),
-            Self::Selected(source) => source.parallel_carrier().distance().clone(),
+            Self::Selected(source) => source
+                .analytic_parallel()
+                .map_or_else(Real::zero, |parallel| parallel.distance().clone()),
         }
     }
 }
@@ -636,7 +643,9 @@ impl<'a> PreparedFilletCarrier2<'a> {
             ),
             ExactCornerCarrier2::SelectedFiber(source) => Self::parallel(
                 FilletParallelSource2::Selected(source),
-                source.parallel_carrier(),
+                source.parallel_carrier().map_err(|cause| {
+                    ExactCurveError::invalid(CurveOperation2::Fillet, family, cause)
+                })?,
                 domain,
                 family,
                 policy,
@@ -1007,19 +1016,23 @@ impl<'a> PreparedFilletCarrier2<'a> {
                 parallel,
                 directions,
             } => {
-                return Ok(directions.map(|direction| {
-                    direction.map(|direction| {
+                let mut offsets = [None, None];
+                for (slot, direction) in offsets.iter_mut().zip(*directions) {
+                    if let Some(direction) = direction {
                         let distance = if direction == RealSign::Positive {
                             parallel.distance() + signed_distance
                         } else {
                             parallel.distance() - signed_distance
                         };
-                        FilletOffsetCarrier2::Parallel {
+                        *slot = Some(FilletOffsetCarrier2::Parallel {
                             source: *source,
-                            support: parallel.with_distance(distance),
-                        }
-                    })
-                }));
+                            support: parallel.with_distance(distance).map_err(|cause| {
+                                ExactCurveError::invalid(CurveOperation2::Fillet, family, cause)
+                            })?,
+                        });
+                    }
+                }
+                return Ok(offsets);
             }
         }?;
         Ok([Some(offset), None])
@@ -2704,9 +2717,13 @@ pub(super) fn fillet_offset_centers(
                 |cause| ExactCurveError::invalid(CurveOperation2::Fillet, parallel_family, cause);
             let blocked =
                 |reason| ExactCurveError::blocked(CurveOperation2::Fillet, parallel_family, reason);
-            let source_parallel = OnceLock::new();
+            let source_parallel = once_cell::unsync::OnceCell::new();
             let source_parallel = || {
-                source_parallel.get_or_init(|| support.with_distance(source.parallel_distance()))
+                source_parallel.get_or_try_init(|| {
+                    support
+                        .with_distance(source.parallel_distance())
+                        .map_err(invalid)
+                })
             };
             let finite_range = source.curve_parameter_range();
             // The open ray starts at a represented chart anchor. Include the
@@ -2739,7 +2756,7 @@ pub(super) fn fillet_offset_centers(
                 .map_err(invalid)?;
             let ranges =
                 if incidence == Classification::Uncertain(crate::UncertaintyReason::Boundary) {
-                    let analysis = match source_parallel()
+                    let analysis = match source_parallel()?
                         .singularity_analysis_with_policy(&finite_range, policy)
                         .map_err(invalid)?
                     {
@@ -2925,7 +2942,7 @@ pub(super) fn fillet_offset_centers(
                         Classification::Decided(parameter) => parameter,
                         Classification::Uncertain(reason) => return Err(blocked(reason)),
                     };
-                    let derivative_scale = match source_parallel()
+                    let derivative_scale = match source_parallel()?
                         .parallel_derivative_scale_sign(&interior.into(), policy)
                         .map_err(invalid)?
                     {
@@ -2966,7 +2983,7 @@ pub(super) fn fillet_offset_centers(
                         Some(CurveParameter2::from(parameter))
                     };
                 let retained_anchor_evidence = if let Some(range) = &regular_range {
-                    let (mut cross, mut dot) = match source_parallel()
+                    let (mut cross, mut dot) = match source_parallel()?
                         .vector_tangent_cross_and_dot_signs_on_regular_range(
                             &parameter.clone().into(),
                             line_unit_x,
@@ -5859,7 +5876,9 @@ pub(super) fn fillet_cut_from_center(
                 ),
                 FilletParallelSource2::Selected(source) => (
                     curve_region_parallel_point_evidence(
-                        &source.parallel_carrier(),
+                        &source.parallel_carrier().map_err(|cause| {
+                            ExactCurveError::invalid(CurveOperation2::Fillet, family, cause)
+                        })?,
                         &parameter,
                         false,
                         CurveOperation2::Fillet,

@@ -564,28 +564,27 @@ fn scalar_parameter_reference(
     }
 }
 
+/// Keep construction failures, including refused parallel owners, in the
+/// exact geometry channel while decoding the graph.
+fn construction_error(cause: crate::CurveError) -> SvgError {
+    SvgError::Exact(ExactCurveError::invalid_unattributed(
+        CurveOperation2::Construction,
+        cause,
+    ))
+}
+
 /// Publish a retained graph node only after its curve owners are reserved.
 /// Both the encoder and decoder propagate storage failure through the exact error.
 fn retained_curve<T>(fragment: T) -> SvgResult<Curve2>
 where
     Curve2: TryFrom<T, Error = crate::CurveError>,
 {
-    Curve2::try_from(fragment).map_err(|cause| {
-        SvgError::Exact(ExactCurveError::invalid_unattributed(
-            CurveOperation2::Construction,
-            cause,
-        ))
-    })
+    Curve2::try_from(fragment).map_err(construction_error)
 }
 
 /// Preserves construction errors and requires a decided classification before publishing the value.
 fn certified<T>(value: CurveResult<Classification<T>>) -> SvgResult<T> {
-    let value = value.map_err(|cause| {
-        SvgError::Exact(ExactCurveError::invalid_unattributed(
-            CurveOperation2::Construction,
-            cause,
-        ))
-    })?;
+    let value = value.map_err(construction_error)?;
     ExactCurveError::decided(CurveOperation2::Construction, value).map_err(SvgError::Exact)
 }
 
@@ -732,7 +731,7 @@ fn read_definitions(
                 let source = curve_reference(&definitions, source_index)?;
                 let distance = reader.read_real()?;
                 let parallel = if let Some(source) = parallel_sources.get(&source_index) {
-                    source.with_distance(distance)
+                    source.with_distance(distance).map_err(construction_error)?
                 } else {
                     let source = match source.geometry() {
                         Some(CurveGeometry2::QuadraticBezier(curve)) => {
@@ -750,7 +749,8 @@ fn read_definitions(
                             ));
                         }
                     };
-                    let parallel = BezierParallel2::from_source(source, distance);
+                    let parallel = BezierParallel2::from_source(source, distance)
+                        .map_err(construction_error)?;
                     remember(&mut parallel_sources, source_index, parallel.clone())?;
                     parallel
                 };

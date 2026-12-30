@@ -40,7 +40,7 @@ fn normal_witness() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let (circle, source) = normal_pair(&policy);
         for distance in [r!(1 / 4), -r!(1 / 4)] {
-            let target = source.with_distance(&distance + Real::one());
+            let target = source.with_distance(&distance + Real::one()).unwrap();
             retry(
                 || {
                     circle.retained_parallel_normal_contact(
@@ -77,7 +77,7 @@ fn normal_endpoint() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let (circle, source) = normal_pair(&policy);
         for (distance, expected) in [(r!(1 / 4), Start), (-r!(1 / 4), End)] {
-            let target = source.with_distance(&distance + Real::one());
+            let target = source.with_distance(&distance + Real::one()).unwrap();
             retry(
                 || {
                     circle.retained_parallel_normal_contact_location(

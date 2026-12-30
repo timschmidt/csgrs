@@ -1550,7 +1550,8 @@ fn circular_parallel_chart(weights: [Real; 3], source_scale: i32, distance: i32)
     let parallel = crate::BezierParallel2::from_source(
         crate::BezierParallelSource2::Rational(crate::RationalBezier2::try_from(&source).unwrap()),
         Real::from(distance),
-    );
+    )
+    .unwrap();
     Curve2::from_retained_fragment(BezierSplitFragment2::AnalyticParallel(
         crate::BezierParallelFragment2::from_certified_range(
             parallel,
@@ -1709,7 +1710,8 @@ fn exterior_circular_intervals_retain_complete_corner_contacts() {
                             crate::BezierParallel2::from_source(
                                 crate::BezierParallelSource2::Rational(source),
                                 Real::from(distance),
-                            ),
+                            )
+                            .unwrap(),
                         )
                     } else {
                         crate::bezier_split::BezierSelectedFiberSource2::Rational(source)

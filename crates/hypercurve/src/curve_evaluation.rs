@@ -974,7 +974,8 @@ mod tests {
             let parallel = BezierParallel2::from_source(
                 BezierParallelSource2::Rational(source.clone()),
                 quarter.clone(),
-            );
+            )
+            .unwrap();
             let fragment = BezierParallelFragment2::from_certified_range(
                 parallel,
                 BezierParameterRange2::new_validated(

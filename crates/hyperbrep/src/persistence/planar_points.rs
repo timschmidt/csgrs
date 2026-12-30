@@ -542,7 +542,8 @@ impl SelectionGraph {
                 distance,
                 parameter,
             } => CurvePointDefinition2::Parallel {
-                source: hypercurve::BezierParallel2::from_source(source.into_source()?, distance),
+                source: hypercurve::BezierParallel2::from_source(source.into_source()?, distance)
+                    .map_err(GeometryError::from)?,
                 parameter: self.curve_parameter(parameter)?,
             },
             RawPlanarPoint::Similarity {

@@ -66335,6 +66335,10 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Signed units and small rational owners](rustdoc-audit.part-6.md#signed-units-and-small-rational-owners-29-december-2026)
 
+## Analytic parallel owners (29 December 2026)
+
+[Analytic parallel owners](rustdoc-audit.part-6.md#analytic-parallel-owners-29-december-2026)
+
 ## Next work
 
 Apply the [pre-release caller migration](#exact-control-net-inputs-29-december-2026)
@@ -66342,8 +66346,10 @@ throughout the stack. Check remaining modeling operations
 that accept display-only arguments or lose certainty through
 paired entry points. Follow [spline assembly and weight iteration](#spline-assembly-and-weight-iteration-29-december-2026)
 into the ten rational payload failures during warm edits and
-evaluation. Follow [signed units and small rational owners](#signed-units-and-small-rational-owners-29-december-2026)
-through analytic parallel reversal and initial native wrapping.
+evaluation. Follow [analytic parallel owners](#analytic-parallel-owners-29-december-2026)
+into the two allocation failures during initial native wrapping.
+Check `Curve2::new`, the existing fallible `promote_native` path
+and all implicit native conversions together.
 Follow [oblique crossing replay](#transient-unit-differences-29-december-2026)
 into the four Hyperreal square root nodes and eleven cold
 rational allocations. Continue [retained curve owners](#retained-curve-owners-29-december-2026)

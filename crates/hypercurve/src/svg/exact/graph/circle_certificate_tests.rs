@@ -150,10 +150,10 @@ fn nested_sources_keep_the_checked_homogeneous_circle() {
     let mut graph = GraphWriter::new(1_048_576, 256);
     let point_source = graph.point_source(&source).unwrap();
     let parallel = graph
-        .parallel(&BezierParallel2::from_source(
-            BezierParallelSource2::Rational(source),
-            r!(1 / 4),
-        ))
+        .parallel(
+            &BezierParallel2::from_source(BezierParallelSource2::Rational(source), r!(1 / 4))
+                .unwrap(),
+        )
         .unwrap();
     let mut bytes = graph.count.to_be_bytes().to_vec();
     bytes.extend_from_slice(&graph.writer.bytes);

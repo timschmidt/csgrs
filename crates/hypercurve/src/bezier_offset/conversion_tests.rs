@@ -847,8 +847,8 @@ fn domain_component_normal_constraints_follow_swapped_operands() {
     .parallel_left(Real::zero())
     .unwrap();
     let originals = [
-        source.with_distance(q(41, 64)),
-        source.with_distance(q(5, 8)),
+        source.with_distance(q(41, 64)).unwrap(),
+        source.with_distance(q(5, 8)).unwrap(),
     ];
     let ranges = [q(5, 9), q(10, 9)].map(|middle| {
         CurveParameterRange2::new_validated(
@@ -958,16 +958,14 @@ fn original_parallel_normal_constraints_clip_finite_and_incident_components() {
         }
     }
     let constraints = [
-        source.with_distance(q(41, 64)).derivative_scale_constraint(
-            CurveResultantParameter::First,
-            RealSign::Negative,
-            None,
-        ),
-        source.with_distance(q(5, 8)).derivative_scale_constraint(
-            CurveResultantParameter::Second,
-            RealSign::Positive,
-            None,
-        ),
+        source
+            .with_distance(q(41, 64))
+            .unwrap()
+            .derivative_scale_constraint(CurveResultantParameter::First, RealSign::Negative, None),
+        source
+            .with_distance(q(5, 8))
+            .unwrap()
+            .derivative_scale_constraint(CurveResultantParameter::Second, RealSign::Positive, None),
     ];
     let diagonal =
         BivariatePolynomial::new(vec![vec![Real::zero(), Real::one()], vec![-Real::one()]]);
@@ -4874,7 +4872,8 @@ fn selected_zero_distance_source_axis_order_stays_in_its_correlated_field() {
         let parallel = BezierParallel2::from_source(
             BezierParallelSource2::Quadratic(source.clone()),
             Real::zero(),
-        );
+        )
+        .unwrap();
         let selected_point = CurvePoint2::from(BezierAnalyticParallelPoint2::new_selected_fiber(
             parallel.clone(),
             selected,
@@ -5268,7 +5267,8 @@ fn nonuniform_rational_cusp_parallel_intersects_round_join_quarter() {
     )
     .unwrap();
     let parallel =
-        BezierParallel2::from_source(BezierParallelSource2::Rational(source), quarter.clone());
+        BezierParallel2::from_source(BezierParallelSource2::Rational(source), quarter.clone())
+            .unwrap();
     let range = BezierParameterRange2::new_validated(
         BezierParameter2::Exact(two_thirds.clone()),
         BezierParameter2::Exact(Real::one()),
@@ -5335,7 +5335,8 @@ fn nonuniform_rational_cusp_parallel_intersects_round_join_quarter() {
         let rational_parallel = BezierParallel2::from_source(
             BezierParallelSource2::Rational(curve.clone()),
             Real::zero(),
-        );
+        )
+        .unwrap();
         let unit = BezierParameterRange2::from_exact(Real::zero(), Real::one());
         for swapped in [false, true] {
             let pair = if swapped {
@@ -5616,7 +5617,7 @@ fn rational_parallel_endpoint_uses_transverse_tangent_before_exterior_germs() {
     )
     .unwrap();
     let parallel =
-        BezierParallel2::from_source(BezierParallelSource2::Rational(source), r!(1 / 10));
+        BezierParallel2::from_source(BezierParallelSource2::Rational(source), r!(1 / 10)).unwrap();
     let endpoint = match parallel
         .point_at_with_policy(&Real::one(), &policy)
         .unwrap()
@@ -6372,7 +6373,10 @@ fn selected_fiber_rational_component_rejects_the_conjugate_circle() {
             for distance in [Real::one(), Real::from(2_i8)] {
                 let Classification::Decided(Some(circle)) =
                     BezierAlgebraicCuspSemicircle2::from_selected_parallel_normal(
-                        frame.center_support.with_distance(distance.clone()),
+                        frame
+                            .center_support
+                            .with_distance(distance.clone())
+                            .unwrap(),
                         frame.center_parameter.clone(),
                         Real::one(),
                         false,
@@ -14110,7 +14114,7 @@ fn algebraic_cusp_semicircle_intersects_a_general_analytic_parallel_exactly() {
 
         // Squared incidence also vanishes at t=0 on the opposite normal
         // branch, whose actual parallel lies outside the circle.
-        let opposite_branch = parallel.with_distance(quarter.clone());
+        let opposite_branch = parallel.with_distance(quarter.clone()).unwrap();
         assert_eq!(
             semicircle
                 .parallel_intersections(
@@ -17508,9 +17512,11 @@ fn mapped_point_inversion_maps_zero_image_parameter_components_directly() {
     let constant_parallel = BezierParallel2::from_source(
         BezierParallelSource2::Quadratic(constant_source),
         Real::zero(),
-    );
+    )
+    .unwrap();
     let line_parallel =
-        BezierParallel2::from_source(BezierParallelSource2::Quadratic(line_source), Real::zero());
+        BezierParallel2::from_source(BezierParallelSource2::Quadratic(line_source), Real::zero())
+            .unwrap();
     let constant_rational =
         RationalBezier2::try_new(vec![point.clone(), point], vec![Real::one(), Real::one()])
             .unwrap();
@@ -24027,9 +24033,11 @@ fn simple_general_algebraic_cusp_loop_regularizes_without_materializing_its_fiel
         let source_parameter = BezierParameter2::Algebraic(source_parameter);
         let start_parallel = semicircle
             .start_parallel()
+            .unwrap()
             .expect("an analytic cusp retains its starting parallel");
         let end_parallel = semicircle
             .end_parallel()
+            .unwrap()
             .expect("an analytic cusp retains its ending parallel");
         let local_start = r!(3 / 4);
         let regular_span = |parallel: &BezierParallel2| {
@@ -29590,6 +29598,7 @@ fn recursive_incidence_accepts_cusp_contact_and_derived_points() {
                 assert_eq!(
                     source
                         .with_distance(Real::from(distance))
+                        .unwrap()
                         .visit_point_incidence_evidence(
                             &point,
                             &CurveParameterRange2::unit(),
@@ -29653,7 +29662,7 @@ fn algebraic_image_incidence_retains_a_collapsed_parallel_domain() {
         assert_eq!(same.value, Classification::Decided(true));
         for (distance, expected) in [(1, 1), (-1, 0)] {
             let mut visits = 0;
-            let parallel = parallel.with_distance(Real::from(distance));
+            let parallel = parallel.with_distance(Real::from(distance)).unwrap();
             let range = CurveParameterRange2::unit();
             let mut visitor = |parameter: Option<&CurveParameter2>| {
                 assert!(
@@ -29735,7 +29744,7 @@ fn displaced_algebraic_point_incidence_reuses_its_retained_field() {
                 .parallel_left(Real::one())
                 .unwrap();
         for distance in [1, -1] {
-            let query = query.with_distance(Real::from(distance));
+            let query = query.with_distance(Real::from(distance)).unwrap();
             for regular_domain in [false, true] {
                 let mut contacts = Vec::new();
                 assert_eq!(
@@ -29963,6 +29972,7 @@ fn recursive_incidence_keeps_stationary_and_collapsed_semantics() {
         assert_eq!(
             parallel
                 .with_distance(Real::zero())
+                .unwrap()
                 .contains_point_evidence(&point, &CurveParameterRange2::unit(), None, &policy)
                 .unwrap(),
             Classification::Decided(true)
@@ -29973,6 +29983,7 @@ fn recursive_incidence_keeps_stationary_and_collapsed_semantics() {
             assert_eq!(
                 circle
                     .with_distance(Real::from(distance))
+                    .unwrap()
                     .visit_point_incidence_evidence(
                         &point,
                         &CurveParameterRange2::unit(),
@@ -30305,6 +30316,7 @@ fn point_incidence_checks_regular_frames_at_each_isolated_contact() {
         // Zero displacement is the original curve value and needs no normal.
         let Classification::Decided(BezierParallelIncidence2::Parameters(stationary)) = parallel
             .with_distance(Real::zero())
+            .unwrap()
             .point_incidence(&pt!(0, 0), &CurveParameterRange2::unit(), &policy)
             .unwrap()
         else {
@@ -39720,15 +39732,18 @@ fn exact_parallel_is_one_word_and_distances_share_lazy_source_kernel() {
     );
     let parallel = source.parallel_left(Real::one()).unwrap();
     let clone = parallel.clone();
-    let redistanced = parallel.with_distance(Real::from(2_i8));
+    let redistanced = parallel.with_distance(Real::from(2_i8)).unwrap();
 
     assert_eq!(
         std::mem::size_of::<BezierParallel2>(),
         std::mem::size_of::<usize>()
     );
-    assert!(Arc::ptr_eq(&parallel.data, &clone.data));
-    assert!(!Arc::ptr_eq(&parallel.data, &redistanced.data));
-    assert!(Arc::ptr_eq(&parallel.data.source, &redistanced.data.source));
+    assert!(triomphe::Arc::ptr_eq(&parallel.data, &clone.data));
+    assert!(!triomphe::Arc::ptr_eq(&parallel.data, &redistanced.data));
+    assert!(triomphe::Arc::ptr_eq(
+        &parallel.data.source,
+        &redistanced.data.source
+    ));
     assert!(parallel.data.source.differential.get().is_none());
     assert!(parallel.data.source.unit_ph_speed.get().is_none());
     let half = r!(1 / 2);
@@ -39916,7 +39931,7 @@ fn exact_parallel_distances_reuse_the_certified_source_speed() {
             ),
         ];
         for source in sources {
-            let parallel = BezierParallel2::from_source(source, half.clone());
+            let parallel = BezierParallel2::from_source(source, half.clone()).unwrap();
             let Classification::Decided(Some(first)) = parallel
                 .exact_pythagorean_hodograph_offset_with_policy(&policy)
                 .unwrap()
@@ -39924,7 +39939,7 @@ fn exact_parallel_distances_reuse_the_certified_source_speed() {
                 panic!("the source has an exact regular unit PH speed");
             };
             for distance in [Real::zero(), -&half, Real::from(2_i8), half.clone()] {
-                let redistanced = parallel.with_distance(distance);
+                let redistanced = parallel.with_distance(distance).unwrap();
                 let Classification::Decided(Some(offset)) = redistanced
                     .exact_pythagorean_hodograph_offset_with_policy(&policy)
                     .unwrap()
@@ -41181,6 +41196,7 @@ fn regularized_nonconstant_ph_quotient_materializes_exact_component() {
         assert!(matches!(
             parallel
                 .with_distance(Real::from(2_i8))
+                .unwrap()
                 .exact_pythagorean_hodograph_offset_with_policy(&policy)
                 .unwrap(),
             Classification::Decided(None)
@@ -42503,7 +42519,8 @@ fn represented_derivative_scale_fast_path_matches_polynomial_certificate() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         for source in &sources {
             for distance in &distances {
-                let parallel = BezierParallel2::from_source(source.clone(), distance.clone());
+                let parallel =
+                    BezierParallel2::from_source(source.clone(), distance.clone()).unwrap();
                 for numerator in 0..=4_u8 {
                     let parameter = (Real::from(numerator) / Real::from(4_u8)).unwrap();
                     let retained = BezierParameter2::Exact(parameter.clone());
@@ -45787,7 +45804,8 @@ fn irrational_circle_source_points_reuse_coordinate_and_branch_evidence() {
                 BezierParallel2::from_source(
                     BezierParallelSource2::Rational(source.clone()),
                     Real::zero(),
-                ),
+                )
+                .unwrap(),
                 parameter.clone(),
                 &policy,
             );
@@ -46314,7 +46332,7 @@ fn retained_parallel_normal_contacts_preserve_native_roots_and_sheets() {
         };
         for direction in [1_i8, -1_i8] {
             let distance = Real::from(direction) * &radius;
-            let parallel = original.with_distance(Real::one() + &distance);
+            let parallel = original.with_distance(Real::one() + &distance).unwrap();
             let Classification::Decided(Some(circle)) =
                 BezierAlgebraicCuspSemicircle2::from_retained_center_and_chord_normal(
                     center.clone(),
@@ -46413,7 +46431,7 @@ fn retained_normal_contact_requires_its_undisplaced_regular_source() {
             ),
             (q(3, 4), BezierAlgebraicCuspSemicircleContactLocation2::End),
         ] {
-            let target = source.with_distance(distance);
+            let target = source.with_distance(distance).unwrap();
             let (retained, delta) = decided_ok(
                 original_circle.retained_parallel_normal_contact(&target, &parameter, &policy),
             )
@@ -46425,7 +46443,7 @@ fn retained_normal_contact_requires_its_undisplaced_regular_source() {
                 Classification::Decided(Some(expected))
             );
         }
-        let target = source.with_distance(q(5, 4));
+        let target = source.with_distance(q(5, 4)).unwrap();
         let shifted = center
             .translated(&Real::one(), &Real::zero(), &policy)
             .unwrap();
@@ -46452,7 +46470,7 @@ fn retained_normal_contact_requires_its_undisplaced_regular_source() {
         );
         assert!(
             decided_ok(original_circle.retained_parallel_normal_contact(
-                &source.with_distance(q(3, 2)),
+                &source.with_distance(q(3, 2)).unwrap(),
                 &parameter,
                 &policy
             ))
@@ -46474,7 +46492,7 @@ fn retained_normal_contact_requires_its_undisplaced_regular_source() {
         assert!(
             decided_ok(
                 circle(CurvePoint2::from(singular_center)).retained_parallel_normal_contact(
-                    &stationary.with_distance(q(1, 4)),
+                    &stationary.with_distance(q(1, 4)).unwrap(),
                     &parameter,
                     &policy,
                 )
@@ -46630,7 +46648,8 @@ fn parallel_normal_recursive_frame_with_empty_derivative() {
     use crate::test_support::decided_ok;
     for (end, center, anchor) in [(pt!(2, 0), [1, 2], [1, 1]), (pt!(0, 2), [-2, 1], [-1, 1])] {
         let line = RationalBezier2::try_new(vec![pt!(0, 0), end], vec![Real::one(); 2]).unwrap();
-        let support = BezierParallel2::from_source(BezierParallelSource2::Rational(line), 2.into());
+        let support =
+            BezierParallel2::from_source(BezierParallelSource2::Rational(line), 2.into()).unwrap();
         let tangent = support.differential().unwrap();
         assert_ne!(tangent.tangent_x.is_empty(), tangent.tangent_y.is_empty());
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -46723,7 +46742,8 @@ fn parallel_normal_recursive_frame_preserves_source_parameter_and_positive_speed
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             for parameter in [selected.clone(), BezierParameter2::Exact(alpha.clone())] {
                 for distance in [-1, 0, 1].map(Real::from) {
-                    let support = BezierParallel2::from_source(source.clone(), distance.clone());
+                    let support =
+                        BezierParallel2::from_source(source.clone(), distance.clone()).unwrap();
                     let Classification::Decided(Some(circle)) =
                         BezierAlgebraicCuspSemicircle2::from_selected_parallel_normal(
                             support,
@@ -46954,7 +46974,7 @@ fn selected_parallel_normal_circle_retains_every_represented_point_exactly() {
 
         let expected = |normal_distance: Real, tangent_distance: Real| {
             CurvePoint2::from(BezierAnalyticParallelPoint2::new_with_tangent_distance(
-                center_support.with_distance(normal_distance),
+                center_support.with_distance(normal_distance).unwrap(),
                 center_parameter.clone(),
                 tangent_distance,
                 &policy,
@@ -51065,7 +51085,8 @@ fn check_selected_fiber_offset_coalescence() {
     let sources = [
         (
             crate::bezier_split::BezierSelectedFiberSource2::Rational(rational.clone()),
-            BezierParallel2::from_source(BezierParallelSource2::Rational(rational), Real::zero()),
+            BezierParallel2::from_source(BezierParallelSource2::Rational(rational), Real::zero())
+                .unwrap(),
         ),
         (
             crate::bezier_split::BezierSelectedFiberSource2::AnalyticParallel(analytic.clone()),
@@ -52822,7 +52843,7 @@ fn selected_center_line_contact_stays_in_recursive_quadratic_solver() {
             &policy,
         );
         let offset_point = BezierAnalyticParallelPoint2::new_with_tangent_distance_parameter(
-            incident_parallel.with_distance(Real::one()),
+            incident_parallel.with_distance(Real::one()).unwrap(),
             BezierAnalyticParallelPointParameter2::RecursiveProjective(parameter.clone()),
             Real::zero(),
             &policy,
@@ -56802,7 +56823,8 @@ fn exact_parallel_similarity_transports_points_derivatives_and_structure() {
     }
 
     let reconstructed =
-        BezierParallel2::from_source(transformed.source().clone(), transformed.distance().clone());
+        BezierParallel2::from_source(transformed.source().clone(), transformed.distance().clone())
+            .unwrap();
     assert_eq!(reconstructed, transformed);
 }
 
@@ -65506,4 +65528,109 @@ fn angular_projection_refusal() {
         let cut = decided_ok(locate());
         assert!(decided_ok(cut.same_value(&r!(1 / 2).into(), &policy)));
     }
+}
+
+/// A failure to retain either child is a failure of the whole split.
+/// Check the source and signed records independently, then reuse the
+/// same parent for restriction, reflection and further evaluation.
+#[test]
+fn parallel_child_storage_and_retry() {
+    use crate::{CurveFamily2, CurveOperation2, ExactCurveError, storage::interrupt_owner};
+    let cubic = CubicBezier2::new(pt!(0, 0), pt!(1, 2), pt!(3, 2), pt!(4, 0));
+    let parent = cubic.parallel_left(Real::one()).unwrap();
+    let half = r!(1 / 2);
+    let midpoint = Point2::new(Real::from(2), r!(5 / 2));
+    let blocked = |error| {
+        assert!(matches!(error, ExactCurveError::Blocked(b)
+            if b.operation() == CurveOperation2::Subdivision
+                && b.family() == Some(CurveFamily2::AnalyticParallel)
+                && b.reason() == UncertaintyReason::StorageUnavailable));
+    };
+    let split = || parent.split_at_exact(&half);
+    for skip in 0..2 {
+        blocked(interrupt_owner::<BezierParallelSourceData2, _>(skip, None, split).unwrap_err());
+        blocked(interrupt_owner::<BezierParallelData2, _>(skip, None, split).unwrap_err());
+        let (left, right) = split().unwrap();
+        assert_eq!(left.point_at(&Real::one()).unwrap(), midpoint);
+        assert_eq!(right.point_at(&Real::zero()).unwrap(), midpoint);
+    }
+    let restrict = || parent.subcurve_between_exact(&r!(1 / 4), &r!(3 / 4));
+    blocked(interrupt_owner::<BezierParallelData2, _>(0, None, restrict).unwrap_err());
+    let restricted = restrict().unwrap();
+    assert_eq!(restricted.point_at(&half).unwrap(), midpoint);
+    let reflection = Similarity2::try_from_real_affine(
+        (-1).into(),
+        0.into(),
+        0.into(),
+        1.into(),
+        0.into(),
+        0.into(),
+    )
+    .unwrap();
+    let transform = || restricted.transform_similarity(&reflection);
+    assert_eq!(
+        interrupt_owner::<BezierParallelSourceData2, _>(0, None, transform),
+        Err(CurveError::StorageUnavailable)
+    );
+    let reflected = transform().unwrap();
+    assert_eq!(reflected.distance(), &-Real::one());
+    assert_eq!(
+        reflected.point_at(&half).unwrap(),
+        Point2::new(Real::from(-2), r!(5 / 2))
+    );
+    assert_eq!(
+        interrupt_owner::<BezierParallelData2, _>(0, None, || parent.with_distance(Real::zero())),
+        Err(CurveError::StorageUnavailable)
+    );
+    let original = parent.with_distance(Real::zero()).unwrap();
+    assert_eq!(
+        original.point_at(&half).unwrap(),
+        Point2::new(Real::from(2), r!(3 / 2))
+    );
+}
+
+/// Replaying the exact path must stop on either refused parallel record.
+/// Importing its display polyline instead would lose the source and distance.
+#[cfg(feature = "svg")]
+#[test]
+fn parallel_svg_storage_and_retry() {
+    use crate::{
+        Curve2, CurveOperation2, CurvePath2, CurveRegion2, ExactCurveError, SvgError, SvgGeometry2,
+        storage::interrupt_owner,
+    };
+    let cubic = CubicBezier2::new(pt!(0, 0), pt!(1, 2), pt!(3, 2), pt!(4, 0));
+    let parallel = cubic.parallel_right(Real::one()).unwrap();
+    let range = BezierParameterRange2::try_new(
+        BezierParameter2::Exact(Real::one()),
+        BezierParameter2::Exact(Real::zero()),
+    )
+    .unwrap();
+    let curve = Curve2::try_analytic_parallel(parallel.clone(), range).unwrap();
+    let path = CurvePath2::try_new(vec![curve]).unwrap();
+    let document = SvgGeometry2::new(CurveRegion2::empty(), vec![], vec![path])
+        .to_svg()
+        .unwrap();
+    let import = || SvgGeometry2::from_svg(&document);
+    for failure in [
+        interrupt_owner::<BezierParallelSourceData2, _>(0, None, import),
+        interrupt_owner::<BezierParallelData2, _>(0, None, import),
+    ] {
+        assert!(
+            matches!(failure, Err(SvgError::Exact(ExactCurveError::Blocked(b)))
+            if b.operation() == CurveOperation2::Construction
+            && b.reason() == UncertaintyReason::StorageUnavailable)
+        );
+    }
+    let recovered = import().unwrap();
+    let [path] = recovered.paths() else {
+        panic!("expected one analytic path")
+    };
+    let [curve] = path.curves() else {
+        panic!("expected one retained span")
+    };
+    let view = curve.analytic_parallel().unwrap();
+    assert!(view.is_reversed());
+    assert_eq!(view.parallel(), &parallel);
+    let reversed = curve.reversed().unwrap();
+    assert!(!reversed.analytic_parallel().unwrap().is_reversed());
 }

@@ -3278,7 +3278,8 @@ fn extended_conic_retains_certified_tangency_in_its_interior() {
     )
     .unwrap();
     let parallel =
-        BezierParallel2::from_source(crate::BezierParallelSource2::Rational(source), Real::zero());
+        BezierParallel2::from_source(crate::BezierParallelSource2::Rational(source), Real::zero())
+            .unwrap();
     let half = r!(1 / 2);
     let point = pt!(0, -1);
     let center = pt!(0, 0);
@@ -3388,7 +3389,8 @@ fn authored_parallel_support_contact_classifies_perpendicular_and_tangent_joins(
         let parallel = BezierParallel2::from_source(
             crate::BezierParallelSource2::Quadratic(source),
             Real::zero(),
-        );
+        )
+        .unwrap();
         let analytic =
             BezierSplitFragment2::AnalyticParallel(BezierParallelFragment2::from_certified_range(
                 parallel.clone(),
@@ -3612,7 +3614,8 @@ fn adjacent_chord_parallel_preserves_refusal_and_retries_the_authored_vertex() {
                 pt!(2, 0),
             )),
             Real::zero(),
-        );
+        )
+        .unwrap();
         let chord = |start: crate::Point2, end: crate::Point2| {
             BezierSplitFragment2::AlgebraicChord(decided(
                 crate::BezierAlgebraicChord2::try_new(start.into(), end.into(), &policy).unwrap(),
@@ -3711,7 +3714,8 @@ fn chord_parallel_odd_crossing_preserves_the_horizontal_tangent() {
                     pt!(3, 1),
                 )),
                 distance.clone(),
-            );
+            )
+            .unwrap();
             let chord = decided(
                 crate::BezierAlgebraicChord2::try_new(
                     Point2::new(Real::zero(), distance.clone()).into(),
@@ -3832,7 +3836,8 @@ fn chord_parallel_support_refusal_is_terminal_for_pair_discovery() {
                 pt!(2, 0),
             )),
             Real::zero(),
-        );
+        )
+        .unwrap();
         let operands = [CurveRegion2::empty(), CurveRegion2::empty()];
         let context = chord_parallel_context(
             &operands,
@@ -3975,7 +3980,8 @@ fn cross_operand_chord_endpoint_preserves_refusal_and_retries() {
                 pt!(2, 0),
             )),
             Real::zero(),
-        );
+        )
+        .unwrap();
         let operands = [CurveRegion2::empty(), CurveRegion2::empty()];
         let context = chord_parallel_context(
             &operands,
@@ -4029,7 +4035,8 @@ fn chord_rational_component_preserves_work_refusal_before_fallback() {
                 pt!(2, 0),
             )),
             Real::zero(),
-        );
+        )
+        .unwrap();
         let range = CurveParameterRange2::unit();
         let component = decided(
             parallel
@@ -4460,7 +4467,8 @@ fn algebraic_chord_analytic_parallel_pair_replays_contacts_and_overlap() {
                 pt!(2, 0),
             )),
             Real::zero(),
-        );
+        )
+        .unwrap();
         let (crossings, _) = evaluate(
             crossing_chord,
             parabola,
@@ -4545,7 +4553,8 @@ fn algebraic_chord_analytic_parallel_pair_replays_contacts_and_overlap() {
                 .unwrap(),
             ),
             Real::zero(),
-        );
+        )
+        .unwrap();
         let (selected_contact, selected_evidence) = evaluate(
             selected_chord,
             selected_parallel,
@@ -4589,7 +4598,8 @@ fn algebraic_chord_analytic_parallel_pair_replays_contacts_and_overlap() {
                 .unwrap(),
             ),
             Real::zero(),
-        );
+        )
+        .unwrap();
         let (overlap, _) = evaluate(
             overlap_chord,
             line_parallel,
@@ -4641,7 +4651,8 @@ fn algebraic_chord_analytic_parallel_pair_replays_contacts_and_overlap() {
                 pt!(-1, 1),
             )),
             Real::one(),
-        );
+        )
+        .unwrap();
         assert!(matches!(
             retracing_parallel
                 .exact_rational_parallel_component(&CurveContext::STRICT)
@@ -6821,9 +6832,11 @@ fn boolean_topology_seeds_a_general_cusp_run_from_an_adjacent_carrier() {
         };
         let start_parallel = semicircle
             .start_parallel()
+            .unwrap()
             .expect("an analytic cusp retains its starting parallel");
         let end_parallel = semicircle
             .end_parallel()
+            .unwrap()
             .expect("an analytic cusp retains its ending parallel");
         let start_fragment = regular_span(&start_parallel);
         let end_fragment = regular_span(&end_parallel);
@@ -10692,7 +10705,7 @@ fn retained_parallel_tangent_refusal_and_retry() {
             (Real::one(), 0, pt!(4, 4)),
         ] {
             let image = RationalQuadraticCircle2::concentric_image(&original, &scale).unwrap();
-            let parallel = source.with_distance(Real::from(y + 1));
+            let parallel = source.with_distance(Real::from(y + 1)).unwrap();
             let point = Point2::new(Real::zero(), Real::from(y));
             let recover = || image.parallel_tangent_contacts_for(&parallel, &policy);
             after_denial(|| {

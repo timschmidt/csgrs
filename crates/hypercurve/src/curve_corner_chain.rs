@@ -3918,7 +3918,9 @@ impl<'a> CurveCornerChain2<'a> {
                 return Self::retained_parallel_fillet_fragments(
                     &frame,
                     fillet,
-                    &other_fragment.parallel_carrier(),
+                    &other_fragment
+                        .parallel_carrier()
+                        .map_err(|cause| curve_region_edit_error(CurveOperation2::Fillet, cause))?,
                     expected_parameter,
                     other_fragment.is_reversed(),
                     fillet_clockwise,

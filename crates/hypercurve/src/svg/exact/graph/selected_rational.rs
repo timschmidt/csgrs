@@ -109,7 +109,8 @@ pub(super) fn read_range(
     let parallel = BezierParallel2::from_source(
         BezierParallelSource2::Rational(source.clone()),
         Real::zero(),
-    );
+    )
+    .map_err(super::construction_error)?;
     for (parameter, point) in [(range.start(), lower), (range.end(), upper)] {
         let expected = if matches!(
             parameter.as_bezier_parameter(),

@@ -302,8 +302,11 @@ exact signatures.
 - `BezierParallel2::{from_source, source, distance, point_at, derivative_at,
   reversed, split_at_exact, subcurve_between_exact, conservative_bounds,
   transform_similarity}` is the compact exact procedural parallel carrier.
-  Reversal negates the signed distance and propagates failures to
-  reverse source controls or proofs.
+  Use `BezierParallel2::from_source(source, distance)?` to retain the
+  definition. The signed distance follows the left normal. Reversal negates
+  it and reverses the source. Both operations report storage refusal for
+  the source and signed records. Evaluation checks that the selected point
+  is finite and has a normal when the distance is nonzero.
   Incidence and intersection go through `Curve2::try_analytic_parallel`,
   `Curve2::point_locations`, and `Curve2::intersect_curve`. General parallel pairs use
   complete polynomial projections, exact common-component saturation,

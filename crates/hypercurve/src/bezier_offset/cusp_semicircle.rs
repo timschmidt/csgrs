@@ -577,16 +577,28 @@ impl BezierAlgebraicCuspSemicircle2 {
     }
 
     /// Add the signed radius to the center offset when a source parallel exists.
-    pub(crate) fn start_parallel(&self) -> Option<BezierParallel2> {
-        let parallel = self.data.frame.source_parallel()?;
-        Some(parallel.with_distance(parallel.distance() + &self.data.radial_distance))
+    /// Refused storage for the signed offset is a construction error.
+    pub(crate) fn start_parallel(&self) -> CurveResult<Option<BezierParallel2>> {
+        self.data
+            .frame
+            .source_parallel()
+            .map(|parallel| {
+                parallel.with_distance(parallel.distance() + &self.data.radial_distance)
+            })
+            .transpose()
     }
 
     /// Subtract the signed radius to reach the opposite diameter endpoint
     /// on the same source. Frames without a parallel return `None`.
-    pub(crate) fn end_parallel(&self) -> Option<BezierParallel2> {
-        let parallel = self.data.frame.source_parallel()?;
-        Some(parallel.with_distance(parallel.distance() - &self.data.radial_distance))
+    /// Refused storage for the signed offset is a construction error.
+    pub(crate) fn end_parallel(&self) -> CurveResult<Option<BezierParallel2>> {
+        self.data
+            .frame
+            .source_parallel()
+            .map(|parallel| {
+                parallel.with_distance(parallel.distance() - &self.data.radial_distance)
+            })
+            .transpose()
     }
 
     /// Borrow the center support for a parallel-normal or parallel-backed rational frame.
@@ -914,7 +926,9 @@ impl BezierAlgebraicCuspSemicircle2 {
             // point carrier stores displacement along the positive source tangent.
             let tangent_distance = -(&tangent_scale / denominator)?;
             if let Some(center_parameter) = frame.center_parameter.scalar() {
-                let parallel = frame.center_support.with_distance(normal_distance.clone());
+                let parallel = frame
+                    .center_support
+                    .with_distance(normal_distance.clone())?;
                 if let Some(point) = decided!(
                     crate::policy::optional_predicate(
                         parallel.point_at_with_policy(center_parameter, policy)?

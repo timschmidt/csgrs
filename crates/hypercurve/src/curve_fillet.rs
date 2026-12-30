@@ -301,9 +301,17 @@ impl FilletConstraintBinding2<'_> {
             }
             Some(CurveFilletContact2::Point(point)) => {
                 let support = match source {
-                    FilletParallelSource2::Direct(_) => center_support.with_distance(Real::zero()),
+                    FilletParallelSource2::Direct(_) => center_support
+                        .with_distance(Real::zero())
+                        .map_err(|cause| {
+                            ExactCurveError::invalid(CurveOperation2::Fillet, family, cause)
+                        })?,
                     FilletParallelSource2::Retained(source) => source.parallel().clone(),
-                    FilletParallelSource2::Selected(source) => source.parallel_carrier(),
+                    FilletParallelSource2::Selected(source) => {
+                        source.parallel_carrier().map_err(|cause| {
+                            ExactCurveError::invalid(CurveOperation2::Fillet, family, cause)
+                        })?
+                    }
                 };
                 let incident = (domain.mode() == CurveCornerMode2::TrimOrExtend)
                     .then(|| source.incident_domain(center_support, axis == 0, family, policy))
@@ -1172,7 +1180,7 @@ pub(super) fn constrained_fillet_centers(
     // A stationary source needs the existing regular-cell solver's owned
     // limiting normal. Ordinary point inversion is complete on regular source
     // ranges; an incident ray already ends at its first source-normal barrier.
-    for offset in offsets {
+    for (offset, family) in offsets.into_iter().zip(families) {
         if let FilletOffsetCarrier2::Parallel { source, support } = offset {
             // Affine pairs retain an inexpensive source correspondence. Its
             // parameter relation is stronger reconstruction evidence than
@@ -1180,10 +1188,11 @@ pub(super) fn constrained_fillet_centers(
             if support.has_exact_affine_line_parameterization() {
                 return Ok(None);
             }
+            let base = support.with_distance(Real::zero()).map_err(|cause| {
+                ExactCurveError::invalid(CurveOperation2::Fillet, family, cause)
+            })?;
             let regular = policy.bounded_exact_predicate_pass(|| {
-                support
-                    .with_distance(Real::zero())
-                    .singularity_analysis_with_policy(&source.curve_parameter_range(), policy)
+                base.singularity_analysis_with_policy(&source.curve_parameter_range(), policy)
                     .map(|analysis| analysis.map(|analysis| analysis.source_is_regular()))
             });
             if !matches!(regular, Ok(Classification::Decided(true))) {
@@ -1887,7 +1896,9 @@ pub(super) fn parallel_pair_centers(
             incidents[axis] = Some(incident);
         }
         let range = expanded[axis].as_ref().unwrap_or(&original_ranges[axis]);
-        let source = supports[axis].with_distance(sources[axis].parallel_distance());
+        let source = supports[axis]
+            .with_distance(sources[axis].parallel_distance())
+            .map_err(invalid)?;
         let analysis = match source
             .singularity_analysis_with_policy(range, policy)
             .map_err(invalid)?
@@ -2116,7 +2127,9 @@ fn regular_parallel_pair_center(
     let mut limiting_frames = [false; 2];
     let mut reversed = false;
     for axis in 0..2 {
-        let source = supports[axis].with_distance(sources[axis].parallel_distance());
+        let source = supports[axis]
+            .with_distance(sources[axis].parallel_distance())
+            .map_err(invalid)?;
         let pointwise_scale = source
             .parallel_derivative_scale_sign(parameters[axis], policy)
             .map_err(invalid)?;
@@ -2325,7 +2338,15 @@ impl FilletComponentReplay2<'_, '_> {
                     self.point_parameters(
                         component,
                         axis,
-                        &support.with_distance(source.parallel_distance()),
+                        &support
+                            .with_distance(source.parallel_distance())
+                            .map_err(|cause| {
+                                ExactCurveError::invalid(
+                                    CurveOperation2::Fillet,
+                                    data.families[axis],
+                                    cause,
+                                )
+                            })?,
                         point,
                         policy,
                     )?
@@ -3171,7 +3192,7 @@ mod tests {
         .parallel_left(Real::zero())
         .unwrap();
         let curves = [(q(41, 64), true), (q(5, 8), false)].map(|(distance, previous)| {
-            let parallel = source.with_distance(distance);
+            let parallel = source.with_distance(distance).unwrap();
             let point = |t: &CurveParameter2| {
                 analytic_parallel_point_evidence(
                     &parallel,
@@ -5951,7 +5972,7 @@ mod stationary_continuous_family_regression {
                 Curve2::try_from(
                     crate::bezier_split::BezierSelectedFiberFragment2::new(
                         crate::bezier_split::BezierSelectedFiberSource2::AnalyticParallel(
-                            base.with_distance(d),
+                            base.with_distance(d).unwrap(),
                         ),
                         CurveParameterRange2::unit(),
                         start,
@@ -6249,7 +6270,7 @@ mod stationary_family_composition_regression {
         .parallel_left(Real::zero())
         .unwrap();
         let curves = [(q(41, 64), true), (q(5, 8), false)].map(|(distance, previous)| {
-            let parallel = source.with_distance(distance);
+            let parallel = source.with_distance(distance).unwrap();
             let point = |t: &CurveParameter2| {
                 if matches!(t.as_bezier_parameter(), Some(BezierParameter2::Exact(value)) if value == &Real::zero()) {
                     return CurvePoint2::from(Point2::new(Real::zero(), parallel.distance().clone()));
@@ -6540,7 +6561,7 @@ mod stationary_retained_point_constraint_regression {
                 Curve2::try_from(
                     crate::bezier_split::BezierSelectedFiberFragment2::new(
                         crate::bezier_split::BezierSelectedFiberSource2::AnalyticParallel(
-                            base.with_distance(distance),
+                            base.with_distance(distance).unwrap(),
                         ),
                         CurveParameterRange2::unit(),
                         start,
@@ -6671,7 +6692,7 @@ mod stationary_recursive_point_constraint_regression {
                 Curve2::try_from(
                     crate::bezier_split::BezierSelectedFiberFragment2::new(
                         crate::bezier_split::BezierSelectedFiberSource2::AnalyticParallel(
-                            base.with_distance(distance),
+                            base.with_distance(distance).unwrap(),
                         ),
                         CurveParameterRange2::unit(),
                         start,

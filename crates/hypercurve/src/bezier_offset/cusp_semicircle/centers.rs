@@ -319,7 +319,7 @@ impl BezierSelectedParallelNormalFrameData2 {
             let parameter = projection.as_ref().unwrap_or(&self.center_parameter);
             let parallel = match normal_distance {
                 None => self.center_support.clone(),
-                Some(distance) => self.center_support.with_distance(distance),
+                Some(distance) => self.center_support.with_distance(distance)?,
             };
             Ok(
                 match BezierAnalyticParallelPoint2::new_with_region_parameter_and_tangent_distance(

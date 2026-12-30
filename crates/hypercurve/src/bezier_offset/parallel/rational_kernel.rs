@@ -1410,7 +1410,7 @@ impl BezierParallel2 {
                     RealSign::Negative => {
                         if opposite.is_none() {
                             opposite = match self
-                                .with_distance(-self.distance())
+                                .with_distance(-self.distance())?
                                 .exact_pythagorean_hodograph_offset_with_policy(policy)?
                             {
                                 Classification::Decided(Some(offset)) => Some(offset.curve),

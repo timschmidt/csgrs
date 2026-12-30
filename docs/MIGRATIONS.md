@@ -5,6 +5,36 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Fallible analytic parallel construction (2026-12-29)
+
+Use `BezierParallel2::from_source(source, distance)?` to retain a
+signed left-normal offset. The function now returns
+`CurveResult<BezierParallel2>`. If storage for either the shared
+source or signed offset is refused, the error is
+`CurveError::StorageUnavailable`. Clone a source you need to keep
+before passing it by value. Existing `parallel_left` and
+`parallel_right` methods propagate the same failure.
+
+```rust
+use hypercurve::{BezierParallel2, BezierParallelSource2, CubicBezier2, Point2, Real};
+
+let p = Point2::from_values;
+let cubic = CubicBezier2::new(p(0, 0), p(1, 2), p(3, 2), p(4, 0));
+let source = BezierParallelSource2::Cubic(cubic);
+let parallel = BezierParallel2::from_source(source.clone(), Real::one())?;
+assert_eq!(parallel.source(), &source);
+let reverse = parallel.reversed()?;
+assert_eq!(reverse.distance(), &-Real::one());
+let half = (Real::one() / Real::from(2))?;
+let y = (Real::from(5) / Real::from(2))?;
+assert_eq!(reverse.point_at(&half)?, Point2::new(Real::from(2), y));
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+Construction records the definition. Evaluation at any finite affine
+parameter checks the denominator and any required normal. Other scalar
+and proof allocations can still abort on refusal.
+
 ## Fallible reversal, line evaluation and native spans (2026-12-29)
 
 Propagate the result of these Hypercurve operations before using the
@@ -40,8 +70,9 @@ assert_eq!(span.point_at(&half.into())?.coordinates(), Some(&midpoint));
 ```
 
 These changes cover the indicated storage requests. Initial native
-wrapping with `Curve2::new`, shared analytic parallel owners and
-some scalar arithmetic still use infallible allocation.
+wrapping with `Curve2::new` and some scalar arithmetic still use
+infallible allocation. See [analytic parallel construction](#fallible-analytic-parallel-construction-2026-12-29)
+for the shared parallel records.
 
 ## Affine control points and Bernstein weights (2026-12-29)
 

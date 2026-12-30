@@ -197,7 +197,7 @@ impl CurveTangent2 {
                 fragment.is_reversed(),
             ),
             BezierSplitFragment2::SelectedFiber(fragment) => (
-                fragment.parallel_carrier(),
+                fragment.parallel_carrier()?,
                 fragment.range().clone(),
                 fragment.is_reversed(),
             ),
@@ -1026,7 +1026,7 @@ pub(super) fn exact_offset_spans_from_materialized_curve(
         }
         BezierSubcurve2::Rational(curve) => BezierParallelSource2::Rational(curve.clone()),
     };
-    let parallel = BezierParallel2::from_source(source, distance.clone());
+    let parallel = BezierParallel2::from_source(source, distance.clone())?;
     let analysis = decided!(
         parallel.singularity_analysis_with_policy(&CurveParameterRange2::unit(), policy)?,
         Ok
@@ -1495,16 +1495,11 @@ impl<'a> RetainedParallelOffsetFragmentRef2<'a> {
     }
 
     /// Return the supporting parallel. A selected rational source starts at displacement zero.
-    pub(super) fn parallel(self) -> BezierParallel2 {
+    /// Propagate refusal of the zero-distance carrier before consuming any range.
+    pub(super) fn parallel(self) -> CurveResult<BezierParallel2> {
         match self {
-            Self::Analytic(fragment) => fragment.parallel().clone(),
-            Self::Selected(fragment) => match fragment.source() {
-                BezierSelectedFiberSource2::Rational(curve) => BezierParallel2::from_source(
-                    BezierParallelSource2::Rational(curve.clone()),
-                    Real::zero(),
-                ),
-                BezierSelectedFiberSource2::AnalyticParallel(parallel) => parallel.clone(),
-            },
+            Self::Analytic(fragment) => Ok(fragment.parallel().clone()),
+            Self::Selected(fragment) => fragment.parallel_carrier(),
         }
     }
 
@@ -1959,7 +1954,9 @@ impl<'a> CornerCarrierPreparation2<'a> {
             }
             BezierSplitFragment2::SelectedFiber(fragment) => {
                 let promoted = exact_retained_parallel_fragment(
-                    RetainedParallelOffsetFragmentRef2::Selected(fragment).parallel(),
+                    fragment.parallel_carrier().map_err(|cause| {
+                        ExactCurveError::invalid(operation, self.family(), cause)
+                    })?,
                     fragment.range(),
                     fragment.is_reversed(),
                     policy,
@@ -2084,7 +2081,7 @@ pub(super) fn exact_offset_spans_from_retained_parallel_fragment(
     policy: &CurveContext,
 ) -> CurveResult<Classification<Vec<ExactOffsetSpan2>>> {
     decided!(crate::policy::decided_after_work(()), Ok);
-    let parallel = fragment.parallel();
+    let parallel = fragment.parallel()?;
     let range = fragment.range();
     let analysis = decided!(
         parallel.singularity_analysis_with_policy(&range, policy)?,
@@ -2146,7 +2143,7 @@ pub(super) fn exact_offset_span_from_regular_parallel_range(
     } else {
         parallel.distance() - distance
     };
-    let composed = parallel.with_distance(composed_distance);
+    let composed = parallel.with_distance(composed_distance)?;
     let composed_distance_sign = decided!(
         crate::classify::classified_real_sign(composed.distance(), policy),
         Ok
@@ -2359,7 +2356,7 @@ pub(super) fn coalesced_retained_parallel_offset_run(
     else {
         return Ok(Classification::Decided(None));
     };
-    let parallel = first.parallel();
+    let parallel = first.parallel()?;
     if retained_parallel_represented_parameter(&retained_parallel_traversal_start(first)).is_none()
     {
         return Ok(Classification::Decided(None));

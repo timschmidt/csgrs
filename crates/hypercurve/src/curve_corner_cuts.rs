@@ -187,7 +187,9 @@ pub(super) fn bezier_parallel_source_point_evidence(
     )
     .map_err(|error| error.with_operation(operation))?;
     Ok(CurvePoint2::from(crate::BezierAnalyticParallelPoint2::new(
-        parallel.with_distance(Real::zero()),
+        parallel
+            .with_distance(Real::zero())
+            .map_err(|cause| ExactCurveError::invalid(operation, family, cause))?,
         parameter.clone(),
         policy,
     )))
@@ -210,7 +212,9 @@ pub(super) fn curve_region_parallel_point_evidence(
             );
         }
         return analytic_parallel_point_evidence(
-            &parallel.with_distance(Real::zero()),
+            &parallel
+                .with_distance(Real::zero())
+                .map_err(|cause| ExactCurveError::invalid(operation, family, cause))?,
             parameter,
             operation,
             family,
@@ -762,7 +766,9 @@ pub(super) fn selected_fiber_chamfer_cuts(
             overflow: Vec::new(),
         });
     }
-    let parallel = fragment.parallel_carrier();
+    let parallel = fragment
+        .parallel_carrier()
+        .map_err(|cause| ExactCurveError::invalid(operation, family, cause))?;
     let direction = if previous != fragment.is_reversed() {
         crate::BezierParameterRayDirection2::Increasing
     } else {

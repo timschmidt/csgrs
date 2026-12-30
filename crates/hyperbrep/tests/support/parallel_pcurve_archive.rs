@@ -173,7 +173,7 @@ pub fn polynomial_and_rational_parallel_sources_replay() {
     ];
     for (source, distance) in sources {
         let original = span(
-            BezierParallel2::from_source(source, distance),
+            BezierParallel2::from_source(source, distance).unwrap(),
             0.into(),
             1.into(),
         );

@@ -444,6 +444,7 @@ fn circular_parallel_recognition_defers_extensions_collapse_and_overlap() {
         crate::test_support::decided_ok(
             parallel
                 .with_distance(Real::one())
+                .unwrap()
                 .retained_circular_source_incidence(
                     &pt!(1, 0),
                     &Real::one(),
@@ -752,7 +753,8 @@ fn derivative_storage_circle_chart() {
     use crate::storage::with_refused_workspace;
     let source = circular_source(&pt!(0, 0), 1);
     source.homogeneous_power_basis().unwrap();
-    let parallel = BezierParallel2::from_source(BezierParallelSource2::Rational(source), q(1, 4));
+    let parallel =
+        BezierParallel2::from_source(BezierParallelSource2::Rational(source), q(1, 4)).unwrap();
     for skip in 0..3 {
         assert!(matches!(
             with_refused_workspace(3, skip, || parallel.differential()),

@@ -1512,14 +1512,15 @@ impl BezierSelectedFiberFragment2 {
     /// Rational selected fibers are the zero-distance member of the same
     /// parallel family. Keeping that conversion here gives every downstream
     /// curve operation one carrier authority without globalizing either
-    /// selected range boundary.
-    pub(crate) fn parallel_carrier(&self) -> BezierParallel2 {
+    /// selected range boundary. Lifting a rational source can fail when either
+    /// parallel record is refused. Existing parallels only need a clone.
+    pub(crate) fn parallel_carrier(&self) -> CurveResult<BezierParallel2> {
         match &self.source {
             BezierSelectedFiberSource2::Rational(curve) => BezierParallel2::from_source(
                 crate::BezierParallelSource2::Rational(curve.clone()),
                 Real::zero(),
             ),
-            BezierSelectedFiberSource2::AnalyticParallel(parallel) => parallel.clone(),
+            BezierSelectedFiberSource2::AnalyticParallel(parallel) => Ok(parallel.clone()),
         }
     }
 

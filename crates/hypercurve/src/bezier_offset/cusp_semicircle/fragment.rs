@@ -542,7 +542,9 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
                 let normal_distance = (&support_normal_scale / &denominator)?;
                 let tangent_distance = -(&support_tangent_scale / denominator)?;
                 if let Some(center_parameter) = frame.center_parameter.scalar() {
-                    let parallel = frame.center_support.with_distance(normal_distance.clone());
+                    let parallel = frame
+                        .center_support
+                        .with_distance(normal_distance.clone())?;
                     let point =
                         decided!(parallel.point_at_with_policy(center_parameter, policy)?, Ok);
                     let tangent =
@@ -3116,46 +3118,52 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
     /// Recover a source parallel and its parameter at an original chart end or
     /// a mapped parallel contact with compatible carrier and policy evidence.
     /// Other cuts supply no such correspondence.
+    /// A refused parallel owner propagates separately from absent correspondence.
     pub(crate) fn endpoint_analytic_source(
         &self,
         start_endpoint: bool,
-    ) -> Option<(BezierParallel2, CurveParameter2)> {
+    ) -> CurveResult<Option<(BezierParallel2, CurveParameter2)>> {
         let source_start = start_endpoint != self.data.reversed;
         let parameter = if source_start {
             &self.data.start
         } else {
             &self.data.end
         };
-        match parameter {
+        Ok(match parameter {
             BezierAlgebraicCuspSemicircleParameter2::Exact(parameter) => {
-                let parallel = if parameter == &Real::zero() {
+                let Some(parallel) = (if parameter == &Real::zero() {
                     self.data.semicircle.start_parallel()?
                 } else if parameter == &Real::one() {
                     self.data.semicircle.end_parallel()?
                 } else {
-                    return None;
+                    return Ok(None);
+                }) else {
+                    return Ok(None);
                 };
-                Some((parallel, self.data.semicircle.selected_frame_parameter()?))
+                self.data
+                    .semicircle
+                    .selected_frame_parameter()
+                    .map(|parameter| (parallel, parameter))
             }
             BezierAlgebraicCuspSemicircleParameter2::Mapped(data) => {
                 if let BezierAlgebraicCuspSemicircleMappedParameterData2::SelectedParallelContact { parallel, parameter, policy, .. } = data.as_ref() {
-                    return (self.data.policy.accepts_retained_policy(*policy)
+                    return Ok((self.data.policy.accepts_retained_policy(*policy)
                         && data.semicircle_carrier() == &self.data.semicircle)
-                        .then(|| (parallel.clone(), parameter.clone()));
+                        .then(|| (parallel.clone(), parameter.clone())));
                 }
-                let BezierAlgebraicCuspSemicircleMappedTangentSource2::Parallel {
+                let Some(BezierAlgebraicCuspSemicircleMappedTangentSource2::Parallel {
                     parallel,
                     parameter,
                     policy,
-                } = data.coincident_tangent_source()?
+                }) = data.coincident_tangent_source()
                 else {
-                    return None;
+                    return Ok(None);
                 };
                 (self.data.policy.accepts_retained_policy(policy)
                     && data.semicircle_carrier() == &self.data.semicircle)
                     .then(|| (parallel.clone(), parameter.clone().into()))
             }
-        }
+        })
     }
 
     /// Look up the traversal endpoint in the single algebraic-field representation.
@@ -3955,7 +3963,7 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
             .or_else(|| chord.strict_provenance_support_line(policy));
         if let Some(chord_line) = decided!(decided_after_work(line), Ok) {
             for circle_start in [true, false] {
-                let Some((parallel, _)) = self.endpoint_analytic_source(circle_start) else {
+                let Some((parallel, _)) = self.endpoint_analytic_source(circle_start)? else {
                     continue;
                 };
                 let Some(component) = decided!(
@@ -4245,7 +4253,7 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         {
             return Ok(Some(point));
         }
-        let Some((parallel, parameter)) = self.endpoint_analytic_source(start_endpoint) else {
+        let Some((parallel, parameter)) = self.endpoint_analytic_source(start_endpoint)? else {
             return Ok(None);
         };
         let Some(BezierParameter2::Algebraic(parameter)) = parameter.as_bezier_parameter() else {
