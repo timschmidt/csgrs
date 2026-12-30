@@ -66617,15 +66617,20 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Ordered-field resultant cancellation](rustdoc-audit.part-6.md#ordered-field-resultant-cancellation-30-december-2026)
 
+## Native univariate elimination (30 December 2026)
+
+[Native univariate elimination](rustdoc-audit.part-6.md#native-univariate-elimination-30-december-2026)
+
 ## Next work
 
-At this checkpoint 351 Rust files match explicit versions and 3,252
+At this checkpoint 357 Rust files match explicit versions and 3,246
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Check the fallback for private scalar owners, boxed fractions and
 multiword limbs separately from the [folded cubic](rustdoc-audit.part-6.md#rational-shifts-and-square-factors-30-december-2026).
-Continue through native resultants, Bareiss and coefficient adapters.
-Trace stops and reservation failures during long reductions. Check
+Continue through Bareiss and coefficient adapters. Check the
+trivariate and fourth-axis grids for stopped work during zero
+fibers and final interpolation, including constraint copies. Check
 replay records in Hyperlimit, Hypersdf, Hyperbrep and Hypercurve
 against their own harnesses.
 Trace stopped work and coefficient storage through optional reductions,

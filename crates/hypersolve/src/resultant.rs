@@ -30,6 +30,11 @@ use crate::root_isolation::copy_row;
 pub enum UnivariateResultantError {
     /// A trimmed row, Sylvester matrix or determinant workspace could not be reserved.
     StorageUnavailable,
+    /// The enclosing work scope stopped this computation, including on a scalar path.
+    WorkDenied(
+        /// First denial recorded by the scope, including cancellation.
+        crate::work_budget::BudgetExceeded,
+    ),
     /// One of the input coefficient slices was empty.
     EmptyPolynomial,
     /// A coefficient needed for degree trimming remained unknown after the
@@ -60,11 +65,12 @@ impl UnivariateResultantError {
 }
 
 impl From<BareissError> for UnivariateResultantError {
-    /// Preserve the determinant cause, exposing storage refusal at the same
-    /// level as failure to allocate the original Sylvester matrix.
+    /// Report work and storage failures at the same level for every path.
+    /// Preserve the determinant cause for arithmetic and shape failures.
     fn from(error: BareissError) -> Self {
         match error {
             BareissError::StorageUnavailable => Self::StorageUnavailable,
+            BareissError::WorkDenied(denial) => Self::WorkDenied(denial),
             error => Self::Determinant(error),
         }
     }
@@ -82,6 +88,11 @@ impl From<TryReserveError> for UnivariateResultantError {
 pub enum UnivariateSubresultantChainError {
     /// A coefficient row or an entry of the signed remainder chain could not be reserved.
     StorageUnavailable,
+    /// The enclosing work scope stopped this computation, including on a scalar path.
+    WorkDenied(
+        /// First denial recorded by the scope, including cancellation.
+        crate::work_budget::BudgetExceeded,
+    ),
     /// One of the input coefficient slices was empty.
     EmptyPolynomial,
     /// Neither input supplies a last nonzero member of a pseudo-remainder chain.
@@ -348,7 +359,24 @@ impl UnivariateResultantScheduleReport {
 /// A refused coefficient row, matrix or pivot list returns
 /// [`UnivariateResultantError::StorageUnavailable`]. Scalar arithmetic
 /// and the digits of large coefficients can allocate independently.
+///
+/// An active work scope is checked before validation and before returning
+/// evidence. [`UnivariateResultantError::WorkDenied`] carries
+/// the first denial. These polls do not charge work units.
 pub fn resultant_univariate_polynomials(
+    left: &[Real],
+    right: &[Real],
+    min_precision: i32,
+) -> Result<UnivariateResultantReport, UnivariateResultantError> {
+    let poll = || crate::work_budget::check_work().map_err(UnivariateResultantError::WorkDenied);
+    poll()?;
+    let result = sylvester_resultant(left, right, min_precision);
+    poll()?;
+    result
+}
+
+/// Apply scalar rules or eliminate the trimmed pair with its full determinant evidence.
+fn sylvester_resultant(
     left: &[Real],
     right: &[Real],
     min_precision: i32,
@@ -363,12 +391,14 @@ pub fn resultant_univariate_polynomials(
             index,
         }
     })?;
+    crate::work_budget::check_work().map_err(UnivariateResultantError::WorkDenied)?;
     let right = trim_coefficients(right, min_precision, |index| {
         UnivariateResultantError::UndecidedCoefficient {
             side: ResultantInputSide::Right,
             index,
         }
     })?;
+    crate::work_budget::check_work().map_err(UnivariateResultantError::WorkDenied)?;
     let left_degree = left.len() - 1;
     let right_degree = right.len() - 1;
 
@@ -401,7 +431,24 @@ pub fn resultant_univariate_polynomials(
 /// inputs avoids cloning two coefficient vectors merely to drop them with that
 /// report. General callers should keep using [`resultant_univariate_polynomials`]
 /// so unresolved coefficients retain the full predicate cascade and evidence.
+///
+/// An active work scope is checked before validation and before returning
+/// evidence. [`UnivariateResultantError::WorkDenied`] carries
+/// the first denial. These polls do not charge work units.
 pub(crate) fn resultant_exact_rational_polynomials_value(
+    left: &[Real],
+    right: &[Real],
+    min_precision: i32,
+) -> Result<Real, UnivariateResultantError> {
+    let poll = || crate::work_budget::check_work().map_err(UnivariateResultantError::WorkDenied);
+    poll()?;
+    let result = rational_sample(left, right, min_precision);
+    poll()?;
+    result
+}
+
+/// Evaluate a rational sample, restoring both signed contents after integer elimination.
+fn rational_sample(
     left: &[Real],
     right: &[Real],
     min_precision: i32,
@@ -410,7 +457,9 @@ pub(crate) fn resultant_exact_rational_polynomials_value(
         return Err(UnivariateResultantError::EmptyPolynomial);
     }
     let left = trim_exact_rational_coefficients(left, ResultantInputSide::Left)?;
+    crate::work_budget::check_work().map_err(UnivariateResultantError::WorkDenied)?;
     let right = trim_exact_rational_coefficients(right, ResultantInputSide::Right)?;
+    crate::work_budget::check_work().map_err(UnivariateResultantError::WorkDenied)?;
     let left_degree = left.len() - 1;
     let right_degree = right.len() - 1;
 
@@ -450,11 +499,13 @@ pub(crate) fn resultant_exact_rational_polynomials_value(
         let mut sylvester = reserved_row(entries)?;
         sylvester.resize(entries, BigInt::zero());
         for row in 0..right_degree {
+            crate::work_budget::check_work().map_err(UnivariateResultantError::WorkDenied)?;
             for (degree, coefficient) in left_integers.iter().enumerate() {
                 sylvester[row * dimension + row + left_degree - degree] = coefficient.clone();
             }
         }
         for row in 0..left_degree {
+            crate::work_budget::check_work().map_err(UnivariateResultantError::WorkDenied)?;
             for (degree, coefficient) in right_integers.iter().enumerate() {
                 sylvester[(right_degree + row) * dimension + row + right_degree - degree] =
                     coefficient.clone();
@@ -471,6 +522,7 @@ pub(crate) fn resultant_exact_rational_polynomials_value(
         }
     }
 
+    crate::work_budget::check_work().map_err(UnivariateResultantError::WorkDenied)?;
     let sylvester = sylvester_matrix(left, right)?;
     determinant_bareiss(&sylvester, min_precision)
         .map(|report| report.determinant)
@@ -672,12 +724,15 @@ fn quotient_ring_fiber_resultant_polynomial_real(
 /// Compute a division-free determinant over real-coefficient polynomials. Each subset of
 /// columns indexes the signed partial determinant for that many rows. State count grows as
 /// two to the matrix dimension. A dimension too wide for a subset mask
-/// declines the algorithm. A refused state table or partial is an error.
+/// declines the algorithm. Stop between subsets on work denial, leaving
+/// the cause in the work receipt. A refused state table or partial is an error.
 fn determinant_polynomial_matrix_real(
     entries: &[Vec<Real>],
     dimension: usize,
 ) -> Result<Option<Vec<Real>>, TryReserveError> {
-    if dimension.checked_mul(dimension) != Some(entries.len()) || dimension >= usize::BITS as usize
+    if crate::work_budget::exhaustion().is_some()
+        || dimension.checked_mul(dimension) != Some(entries.len())
+        || dimension >= usize::BITS as usize
     {
         return Ok(None);
     }
@@ -688,6 +743,9 @@ fn determinant_polynomial_matrix_real(
     unit.push(Real::one());
     partials[0] = Some(unit);
     for mask in 0..state_count {
+        if crate::work_budget::exhaustion().is_some() {
+            return Ok(None);
+        }
         let row = mask.count_ones() as usize;
         if row == dimension {
             continue;
@@ -857,8 +915,10 @@ fn quotient_ring_resultant_samples(
 
 /// Overwrite a flat square integer matrix with fraction-free elimination. Correct the
 /// determinant sign for row swaps. A missing pivot gives zero and a nonexact quotient or
-/// invalid shape gives None.
+/// invalid shape gives None. A stopped work scope also gives None. Inspect its
+/// receipt before switching to scalar elimination.
 fn determinant_integer_bareiss_flat(matrix: &mut [BigInt], dimension: usize) -> Option<BigInt> {
+    crate::work_budget::check_work().ok()?;
     if matrix.len() != dimension.checked_mul(dimension)? {
         return None;
     }
@@ -881,6 +941,7 @@ fn determinant_integer_bareiss_flat(matrix: &mut [BigInt], dimension: usize) -> 
 
         let pivot_value = matrix[pivot * dimension + pivot].clone();
         for row in (pivot + 1)..dimension {
+            crate::work_budget::check_work().ok()?;
             let eliminand = matrix[row * dimension + pivot].clone();
             for column in (pivot + 1)..dimension {
                 let mut numerator = &pivot_value * &matrix[row * dimension + column];
@@ -938,7 +999,8 @@ fn pseudo_quotient_multiplication_matrices(
 
 /// For each source-basis power, pseudo-reduce its product with the relation into a matrix
 /// column. Use the common relation degree to scale constant and nonconstant relations
-/// consistently. Observe integer coefficient size when a work budget is active.
+/// consistently. Observe the maximum bit length per reduced column, once
+/// for a repeated diagonal. Work denial leaves no matrix and sets the scope receipt.
 fn pseudo_quotient_multiplication_matrix(
     source: &[BigInt],
     relation: &[BigInt],
@@ -948,7 +1010,9 @@ fn pseudo_quotient_multiplication_matrix(
         return Ok(None);
     };
     let degree = lower.len();
-    if relation.len().saturating_sub(1) > relation_degree {
+    if crate::work_budget::exhaustion().is_some()
+        || relation.len().saturating_sub(1) > relation_degree
+    {
         return Ok(None);
     }
     if leading.is_zero() {
@@ -961,12 +1025,20 @@ fn pseudo_quotient_multiplication_matrix(
     if relation.len() == 1 {
         let mut diagonal = relation[0].clone();
         for _ in 0..relation_degree {
+            if crate::work_budget::exhaustion().is_some() {
+                return Ok(None);
+            }
             diagonal *= leading;
+        }
+        // The same scaled coefficient occurs in every column. As on the
+        // dense path the limit applies to the finished column, once reduced.
+        if degree != 0 && crate::work_budget::observe_coefficient_bits(diagonal.bits()).is_err() {
+            return Ok(None);
         }
         for index in 0..degree {
             matrix[index * degree + index] = diagonal.clone();
         }
-        return Ok(Some(matrix));
+        return Ok(crate::work_budget::exhaustion().is_none().then_some(matrix));
     }
 
     let product_len = degree.saturating_add(relation_degree);
@@ -1023,7 +1095,9 @@ fn pseudo_quotient_multiplication_matrix_real(
         return Ok(None);
     };
     let degree = lower.len();
-    if relation.len().saturating_sub(1) > relation_degree {
+    if crate::work_budget::exhaustion().is_some()
+        || relation.len().saturating_sub(1) > relation_degree
+    {
         return Ok(None);
     }
     if leading.zero_status() == ZeroKnowledge::Zero {
@@ -1036,12 +1110,15 @@ fn pseudo_quotient_multiplication_matrix_real(
     if relation.len() == 1 {
         let mut diagonal = relation[0].clone();
         for _ in 0..relation_degree {
+            if crate::work_budget::exhaustion().is_some() {
+                return Ok(None);
+            }
             diagonal *= leading;
         }
         for index in 0..degree {
             matrix[index * degree + index] = diagonal.clone();
         }
-        return Ok(Some(matrix));
+        return Ok(crate::work_budget::exhaustion().is_none().then_some(matrix));
     }
 
     let product_len = degree.saturating_add(relation_degree);
@@ -1090,7 +1167,25 @@ fn pseudo_quotient_multiplication_matrix_real(
 /// even when successive degrees decrease. A refused row or step list
 /// returns [`UnivariateSubresultantChainError::StorageUnavailable`] without
 /// publishing a prefix.
+///
+/// An active work scope is checked before validation and before returning
+/// evidence. [`UnivariateSubresultantChainError::WorkDenied`] carries
+/// the first denial. These polls do not charge work units.
 pub fn subresultant_chain_univariate_polynomials(
+    left: &[Real],
+    right: &[Real],
+    min_precision: i32,
+) -> Result<UnivariateSubresultantChainReport, UnivariateSubresultantChainError> {
+    let poll =
+        || crate::work_budget::check_work().map_err(UnivariateSubresultantChainError::WorkDenied);
+    poll()?;
+    let result = signed_remainder_chain(left, right, min_precision);
+    poll()?;
+    result
+}
+
+/// Retain successive negated pseudo-remainders through the last nonzero divisor.
+fn signed_remainder_chain(
     left: &[Real],
     right: &[Real],
     min_precision: i32,
@@ -1105,6 +1200,7 @@ pub fn subresultant_chain_univariate_polynomials(
             index,
         }
     })?;
+    crate::work_budget::check_work().map_err(UnivariateSubresultantChainError::WorkDenied)?;
     let right = trim_coefficients(right, min_precision, |index| {
         UnivariateSubresultantChainError::UndecidedCoefficient {
             side: ResultantInputSide::Right,
@@ -1112,6 +1208,7 @@ pub fn subresultant_chain_univariate_polynomials(
         }
     })?;
 
+    crate::work_budget::check_work().map_err(UnivariateSubresultantChainError::WorkDenied)?;
     if both_trimmed_polynomials_zero(&left, &right) {
         return Err(UnivariateSubresultantChainError::BothPolynomialsZero);
     }
@@ -1127,8 +1224,10 @@ pub fn subresultant_chain_univariate_polynomials(
         .map_err(|index| UnivariateSubresultantChainError::UndecidedChainCoefficient { index })?
         && degree(&current) > 0
     {
+        crate::work_budget::check_work().map_err(UnivariateSubresultantChainError::WorkDenied)?;
         let divisor_leading_coefficient = current[current.len() - 1].clone();
         let remainder = pseudo_remainder(&previous, &current, min_precision)?;
+        crate::work_budget::check_work().map_err(UnivariateSubresultantChainError::WorkDenied)?;
         let zero_remainder = is_zero_polynomial(&remainder, min_precision).map_err(|index| {
             UnivariateSubresultantChainError::UndecidedChainCoefficient { index }
         })?;
@@ -1142,6 +1241,7 @@ pub fn subresultant_chain_univariate_polynomials(
             }
         }
         steps.try_reserve(1)?;
+        crate::work_budget::check_work().map_err(UnivariateSubresultantChainError::WorkDenied)?;
         let remainder_degree = degree(&signed_remainder);
         steps.push(UnivariateSubresultantChainStep {
             dividend_degree: degree(&previous),
@@ -1384,6 +1484,7 @@ fn pseudo_remainder(
             UnivariateSubresultantChainError::UndecidedChainCoefficient { index }
         })?
     {
+        crate::work_budget::check_work().map_err(UnivariateSubresultantChainError::WorkDenied)?;
         let remainder_degree = degree(&remainder);
         let shift = remainder_degree - divisor_degree;
         let remainder_leading = remainder[remainder_degree].clone();
@@ -1774,6 +1875,88 @@ mod tests {
                 BigInt::zero(),
                 BigInt::from(12),
             ])
+        );
+    }
+
+    /// Modulo 2x²−1, multiplication by 8 with relation degree one has
+    /// diagonal 16. Explicit trailing zeroes cannot change its five-bit cost.
+    #[test]
+    fn constant_column_obeys_the_same_bit_limit_as_a_padded_row() {
+        use crate::work_budget::{WorkKind, with_coefficient_bit_limit};
+        let source = [-1, 0, 2].map(BigInt::from);
+        let padded = [8, 0].map(BigInt::from);
+        for relation in [&padded[..1], &padded[..]] {
+            let run = || pseudo_quotient_multiplication_matrix(&source, relation, 1).unwrap();
+            let stopped = with_coefficient_bit_limit(4, || assert_eq!(run(), None));
+            let denial = stopped.result.unwrap_err();
+            assert_eq!(denial.kind(), WorkKind::CoefficientGrowth);
+            assert_eq!(
+                (denial.limit(), denial.used(), denial.requested()),
+                (4, 0, 5)
+            );
+            assert_eq!(
+                with_coefficient_bit_limit(5, run).result.unwrap().unwrap(),
+                [16, 0, 0, 16].map(BigInt::from)
+            );
+        }
+    }
+
+    /// Inspect internal results before the budget wrapper discards them.
+    /// Neither elimination nor a constant relation may publish after cancellation.
+    #[test]
+    fn cancelled_samples_and_norms_retain_no_value() {
+        use crate::work_budget::{
+            CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+        };
+        let source = [-1, 0, 2].map(Real::from);
+        let one = [Real::one()];
+        let token = CancellationToken::new();
+        let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            token.cancel();
+            for right in [&one[..], &source[..]] {
+                let Err(UnivariateResultantError::WorkDenied(denial)) =
+                    resultant_exact_rational_polynomials_value(&source, right, -64)
+                else {
+                    panic!("sample escaped cancellation")
+                };
+                assert_eq!(denial.kind(), WorkKind::Cancellation);
+                assert_eq!(
+                    UnivariateResultantError::from(BareissError::WorkDenied(denial)),
+                    UnivariateResultantError::WorkDenied(denial)
+                );
+            }
+            assert_eq!(
+                determinant_integer_bareiss_flat(&mut [BigInt::one()], 1),
+                None
+            );
+            assert_eq!(
+                pseudo_quotient_multiplication_matrix_real(&source, &one, 0).unwrap(),
+                None
+            );
+            assert_eq!(
+                pseudo_quotient_multiplication_matrix(
+                    &[BigInt::one(), BigInt::one()],
+                    &[BigInt::one()],
+                    0
+                )
+                .unwrap(),
+                None
+            );
+            assert_eq!(
+                determinant_polynomial_matrix_real(&[one.to_vec()], 1).unwrap(),
+                None
+            );
+        });
+        assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+        assert_eq!(
+            resultant_exact_rational_polynomials_value(&source, &one, -64).unwrap(),
+            Real::one()
+        );
+        assert_eq!(
+            determinant_polynomial_matrix_real(&[one.to_vec()], 1)
+                .unwrap()
+                .unwrap(),
+            one
         );
     }
 

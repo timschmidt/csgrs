@@ -11231,3 +11231,95 @@ Local evidence branch `rustdoc-elimination-20261230` at
 `c679ae8db7bcac45f69953a8c85aa8f99cf468e0` retains
 `docs/evidence/2026-12-30-elimination` (98 files, 462,868 bytes,
 digest `841a5f22189298ed1ff2536edad833a7002667f05f9335c9278501db5650f298`).
+
+## Native univariate elimination (30 December 2026)
+
+Hypersolve owns the signed determinant, pseudo-remainder chain
+and integer multiplication columns. Hypercurve owns the decision
+to try component extraction. The affected properties are P4–P6,
+P8–P10, P20 and P35–P37. At
+`6254b65d5c78ad16daf149947c03ad15850c3a67`, five of six
+cancelled direct calls returned values inside the scope. Only
+the matrix resultant rejected the request, with a nested
+determinant error. A wrapper discarding those values at scope
+exit could hide this behavior.
+
+Direct callers now receive the first work denial for scalar,
+power, matrix and signed remainder paths. The checks charge no
+units. The [migration](../MIGRATIONS.md#propagate-univariate-elimination-stops-2026-12-30)
+covers both enums. The rational sample checks the scope before
+switching from integer to scalar elimination. Curve grids report
+budget exhaustion and keep the sampled error. Tensor elimination
+uses its existing budget report. Image proofs still consult the
+enclosing receipt. A poll cannot interrupt one scalar operation.
+
+For the source 2x²−1 and relation 8 padded to degree one, both
+diagonal entries are 16. At four bits the parent accepted the
+compact relation and rejected the explicitly padded row. Both now
+request five bits, stop without a matrix and succeed at five.
+Only instrumented integer columns carry this check.
+
+The pair u+√2 and u+1 forces an exact chain after modular
+filtering. The parent returned a definite negative when the
+step list was refused and when work was cancelled. The probe
+now distinguishes storage and budget failures. A fresh retry
+still proves the sample coprime. Two zero fibers can still
+defer the decision to another sample. A negative sample alone
+does not exclude a component.
+
+### Review boundary
+
+Read 4,278 lines across seven files, including a refreshed zero-pair
+suite. Checked the signed scale of scalar and quotient-ring samples,
+degree trimming, unresolved powers, schedule summaries, dense and
+sparse pivot evidence, residual certainty, and retained equations
+with repeated poles. The fixtures hide a positive power of two
+with a trigonometric identity and check endpoint ownership with
+rational Sturm counts or quadratic root sums. Where the fixture
+supplies a minimal polynomial, its derivation remains an assumption.
+The additional tests and caller edits in larger files received
+focused review only.
+
+- Whole-file SHA-256 `crates/hypersolve/src/resultant.rs` `5d993ff9e869bd4800c31031ecf4fd99e3d40357e4f524710281f3b184bd4297`
+- Whole-file SHA-256 `crates/hypersolve/tests/resultant_zero_pair.rs` `c9cc5eddf130b93f218784df80b2d0a084eab12da9835a59ab1cee4cf4fb6899`
+- Whole-file SHA-256 `crates/hypersolve/tests/bareiss_singularity.rs` `9258820e065bb3ca11de092ae5f00183199119e6e41aa62e746b6b8b821325e2`
+- Whole-file SHA-256 `crates/hypersolve/tests/sparse_bareiss_evidence.rs` `3e189789c76945e1bf4788a86fde8440b038c98532c4c0ad0b8b1248dc268c9b`
+- Whole-file SHA-256 `crates/hypersolve/tests/retained_rational_images.rs` `83991733cc7842fdb0763183a8acff66af2fc3a05ac9ef7ba7993be41cf0a294`
+- Whole-file SHA-256 `crates/hypersolve/tests/support/represented_roots.rs` `6c0d415756a0d8746781f8d5f7c5237b1fdf1f6c02b65788bbeaee98fc1435d2`
+- Whole-file SHA-256 `crates/hypersolve/tests/support/hidden_positive.rs` `beb7606182c150840ea7f202577df55d974388b490d42cdbc40ecff69873d403`
+
+### Checks and limits
+
+The default and all-feature solver suites passed 1,149 and 1,181
+tests across the library, ten integrations and doctests. Separate
+represented-root runs passed 83 and 84. Hypercurve passed 152
+downstream checks. WASI Preview 1 passed 177 checks including
+cancellation during reservation. Counts overlap. Formatting and
+all-target all-feature Clippy passed for the affected crates.
+Eight pairs retained identical reports, work usage and arithmetic
+dispatch counts with a common probe. Its development executable
+grew by 7,872 bytes. Shipped size and runtime were unmeasured.
+
+Default and all-feature public and private Rustdoc passed with
+warnings denied for both crates. Checked derived methods, fields,
+links, both rendered error variants and the private diagonal and
+component pages. Nightly expansion matched documentation to all
+742 solver and 3,912 curve library tests and 438 registrations
+across six integration targets. Only 49 filtered curve library
+tests ran on nightly.
+
+Of 105,459 parsed declarations, 103,571 had literal docs, 1,885
+used inner module docs and three included READMEs. All 1,304
+block-local declarations and 115 integration digests matched.
+The staged patch replayed against all ten candidate files.
+Full workflows were waived.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 20 serial issue IDs, 40 failing checks, four
+controls and the R7 split of three failures and five passes. No new
+CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-native-resultants-20261230` at
+`119413641834f8a4c4ca066f5c56f621903358a4` retains
+`docs/evidence/2026-12-30-native-resultants` (82 files, 444,344 bytes,
+digest `c5dd90544b95c6ab6e257e8accc830ab1e5ab99fed3f49e5310a383d5bfb968d`).

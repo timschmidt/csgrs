@@ -62530,6 +62530,38 @@ fn modular_storage_sampled_component() {
     assert_eq!(run(), Classification::Decided(false));
 }
 
+/// The irrational constant forces the exact fallback. A missing step
+/// cannot be hidden by a later coprime sample. Cancellation also stops
+/// the modular shortcut for the corresponding rational pair.
+#[test]
+fn sampled_chain_stops_on_resource_failure() {
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    let second = BivariatePolynomial::new(vec![vec![Real::one(), Real::one()]]);
+    for constant in [Real::from(2).sqrt().unwrap(), Real::from(2)] {
+        let irrational = constant.exact_rational_ref().is_none();
+        let first = BivariatePolynomial::new(vec![vec![constant, Real::one()]]);
+        let run = || sampled_fibers_suggest_component([&first, &second]);
+        if irrational {
+            assert_eq!(
+                refuse_matching_row::<hypersolve::UnivariateSubresultantChainStep, _>(4, 0, run),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+        }
+        let token = CancellationToken::new();
+        let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            token.cancel();
+            assert_eq!(
+                run(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+        });
+        assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+        assert_eq!(run(), Classification::Decided(false));
+    }
+}
+
 /// At t=2 both equations vanish in u. The remaining samples share u, or give
 /// coprime u and u+1. A zero sample cannot decide between the two systems.
 #[test]

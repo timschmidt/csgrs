@@ -9903,6 +9903,53 @@ fn resultant_schedule_storage() {
     }
 }
 
+/// Cancel when the power path copies its input or the chain reserves its
+/// final step. Inspect the direct call before the scope drops its value.
+#[test]
+fn direct_resultant_and_chain_stop_before_publication() {
+    use hypersolve::{
+        UnivariateResultantError, UnivariateSubresultantChainError,
+        UnivariateSubresultantChainStep, resultant_univariate_polynomials,
+        subresultant_chain_univariate_polynomials,
+        work_budget::{CancellationToken, WorkBudget, WorkKind, with_cancellable_budget},
+    };
+    let left = ints(&[-1, 0, 0, 0, 1]);
+    let two = ints(&[2]);
+    let factor = ints(&[-1, 1]);
+    let power = || resultant_univariate_polynomials(&left, &two, -64);
+    let chain = || subresultant_chain_univariate_polynomials(&left, &factor, -64);
+    for (layout, scalar) in [
+        (Layout::array::<Real>(5).unwrap(), true),
+        (
+            Layout::array::<UnivariateSubresultantChainStep>(4).unwrap(),
+            false,
+        ),
+    ] {
+        let token = CancellationToken::new();
+        let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            WATCH.set(Some(layout));
+            CANCEL_ON_WATCH.set(Some(token.clone()));
+            let denial = if scalar {
+                let Err(UnivariateResultantError::WorkDenied(denial)) = power() else {
+                    panic!("cancelled power returned evidence")
+                };
+                denial
+            } else {
+                let Err(UnivariateSubresultantChainError::WorkDenied(denial)) = chain() else {
+                    panic!("cancelled chain returned evidence")
+                };
+                denial
+            };
+            assert!(WATCH.take().is_none());
+            assert!(CANCEL_ON_WATCH.take().is_none());
+            assert_eq!(denial.kind(), WorkKind::Cancellation);
+        });
+        assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+    }
+    assert_eq!(power().unwrap().resultant, Real::from(16));
+    assert_eq!(chain().unwrap().last_nonzero, factor);
+}
+
 /// Cancel during scalar elimination after the initial batch poll.
 /// Neither the last pair nor an earlier successful prefix may escape
 /// the schedule. Observe the error before the outer budget finishes.

@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Propagate univariate elimination stops (2026-12-30)
+
+Handle `UnivariateResultantError::WorkDenied(denial)` and
+`UnivariateSubresultantChainError::WorkDenied(denial)` in direct
+callers. A stop in Sylvester elimination now reaches the first
+variant directly. Remove matches on
+`Determinant(BareissError::WorkDenied(_))`. Other determinant
+errors retain their arithmetic cause.
+
+A stopped scope rejects even scalar inputs before validation.
+Keep the first denial and retry in a fresh scope. The batch API
+still reports a work denial for the entire schedule. An allocation
+refusal in the exact component probe also stops the attempt.
+
 ## Report ordered-field work denials (2026-12-30)
 
 Implement `OrderedFieldPolynomialContext::work_error` for every

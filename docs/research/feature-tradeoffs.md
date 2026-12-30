@@ -14,6 +14,25 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Native univariate elimination stops (30 December 2026)
+
+Keep the [work checks and diagonal observation](rustdoc-audit.part-6.md#native-univariate-elimination-30-december-2026).
+Five of six cancelled calls returned values and the sixth nested
+the denial in a determinant error. All six now expose the same
+first cancellation directly. One observation suffices for all
+copies of the scaled integer diagonal. With a four-bit limit,
+both encodings of the five-bit diagonal now stop.
+
+On x86-64 Linux the direct reports, work usage and arithmetic
+dispatch counts matched on eight input pairs. With a common
+probe the development test executable grew from 6,410,912
+to 6,418,784 bytes.
+
+Polling adds scope lookups on successful paths and avoids further
+elimination after a stop is observed. A single scalar operation
+can still allocate and run to completion. No elapsed-time, peak
+memory or shipped size measurement was made.
+
 ### Ordered-field resultant cancellation (30 December 2026)
 
 Keep the [polls between coefficient calls](rustdoc-audit.part-6.md#ordered-field-resultant-cancellation-30-december-2026).

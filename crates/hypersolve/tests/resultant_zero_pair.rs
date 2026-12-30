@@ -142,3 +142,54 @@ fn scalar_schedule_checks_the_enclosing_work_scope() {
         assert!(retry.all_classified());
     }
 }
+
+/// The scalar, power and determinant paths must expose the same first denial
+/// as the chain, even when the caller inspects them inside the stopped scope.
+#[test]
+fn direct_eliminations_retain_the_first_denial() {
+    use hypersolve::{
+        UnivariateResultantError::WorkDenied as ResultantStopped,
+        UnivariateSubresultantChainError::WorkDenied as ChainStopped,
+        work_budget::{
+            CancellationToken, WorkBudget, WorkKind, consume, with_budget, with_cancellable_budget,
+        },
+    };
+    let unit = [Real::one()];
+    let two = [Real::from(2)];
+    let square = [-1, 0, 1].map(Real::from);
+    let factor = [-1, 1].map(Real::from);
+    for (left, right, expected, common) in [
+        (&unit[..], &two[..], 1, false),
+        (&square[..], &two[..], 4, false),
+        (&two[..], &square[..], 4, false),
+        (&square[..], &factor[..], 0, true),
+    ] {
+        let resultant = || resultant_univariate_polynomials(left, right, -64);
+        let chain = || subresultant_chain_univariate_polynomials(left, right, -64);
+        let token = CancellationToken::new();
+        let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            token.cancel();
+            let Err(ResultantStopped(first)) = resultant() else {
+                panic!("missing direct cancellation receipt")
+            };
+            assert_eq!(first.kind(), WorkKind::Cancellation);
+            assert_eq!(chain(), Err(ChainStopped(first)));
+        });
+        assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+        let exhausted = with_budget(WorkBudget::ZERO, || {
+            let first = consume(WorkKind::AlgebraicPromotion, 1).unwrap_err();
+            assert_eq!(resultant(), Err(ResultantStopped(first)));
+            assert_eq!(chain(), Err(ChainStopped(first)));
+        });
+        assert_eq!(
+            exhausted.result.unwrap_err().kind(),
+            WorkKind::AlgebraicPromotion
+        );
+        with_budget(WorkBudget::ZERO, || {
+            assert_eq!(resultant().unwrap().resultant, Real::from(expected));
+            assert_eq!(chain().unwrap().has_nonconstant_common_factor, common);
+        })
+        .result
+        .unwrap();
+    }
+}

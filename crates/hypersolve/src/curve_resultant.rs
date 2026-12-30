@@ -1006,6 +1006,9 @@ pub fn resultant_trivariate_polynomial_univariate_constraint(
                                 UnivariateResultantError::StorageUnavailable => {
                                     TrivariateConstraintResultantStatus::StorageUnavailable
                                 }
+                                UnivariateResultantError::WorkDenied(_) => {
+                                    TrivariateConstraintResultantStatus::BudgetExhausted
+                                }
                                 _ => TrivariateConstraintResultantStatus::ResultantError,
                             },
                             degree_bounds,
@@ -1712,6 +1715,9 @@ pub fn resultant_quadrivariate_polynomial_fourth_axis_constraint(
                                 match error {
                                     UnivariateResultantError::StorageUnavailable => {
                                         TrivariateConstraintResultantStatus::StorageUnavailable
+                                    }
+                                    UnivariateResultantError::WorkDenied(_) => {
+                                        TrivariateConstraintResultantStatus::BudgetExhausted
                                     }
                                     _ => TrivariateConstraintResultantStatus::ResultantError,
                                 },
@@ -2427,6 +2433,9 @@ pub fn resultant_bivariate_polynomial_system(
                     match error {
                         UnivariateResultantError::StorageUnavailable => {
                             CurveIntersectionResultantStatus::StorageUnavailable
+                        }
+                        UnivariateResultantError::WorkDenied(_) => {
+                            CurveIntersectionResultantStatus::BudgetExhausted
                         }
                         _ => CurveIntersectionResultantStatus::ResultantError,
                     },

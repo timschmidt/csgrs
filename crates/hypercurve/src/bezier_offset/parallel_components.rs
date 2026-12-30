@@ -153,11 +153,14 @@ pub(super) fn project_parallel_intersection_system(
 /// Decide whether the three sample fibers justify trying component extraction early.
 /// A shared factor can specialize to a unit, so a negative answer cannot exclude
 /// an overlap. An inconclusive GCD or a pair of zero fibers keeps the search open.
-/// A refused specialization or modular proof stops before exact fallback or the next sample.
+/// Work denial and storage refusal stop the probe at any stage, including
+/// the exact fallback for coefficients outside the modular filter.
 pub(super) fn sampled_fibers_suggest_component(
     [first_equation, second_equation]: [&BivariatePolynomial; 2],
 ) -> Classification<bool> {
+    use hypersolve::UnivariateSubresultantChainError;
     for retained_value in [Real::from(2_i8), Real::from(3_i8), Real::from(5_i8)] {
+        decided!(crate::policy::poll_work());
         let first = decided!(coefficient_storage(bivariate_specialize_first(
             first_equation,
             &retained_value
@@ -172,25 +175,34 @@ pub(super) fn sampled_fibers_suggest_component(
         // coefficients can grow far past the inputs; callers certify any
         // component independently.
         match hypersolve::univariate_polynomials_modular_coprimality(&first, &second) {
-            hypersolve::ModularCoprimality::Coprime => return Classification::Decided(false),
+            hypersolve::ModularCoprimality::Coprime => {
+                return crate::policy::decided_after_work(false);
+            }
             hypersolve::ModularCoprimality::CommonFactorLikely => continue,
             hypersolve::ModularCoprimality::Inconclusive => {}
             hypersolve::ModularCoprimality::StorageUnavailable => {
                 return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
             }
         }
-        let Ok(report) = subresultant_chain_univariate_polynomials(
+        let report = match subresultant_chain_univariate_polynomials(
             &first,
             &second,
             PARALLEL_INTERSECTION_RESULTANT_PRECISION,
-        ) else {
-            continue;
+        ) {
+            Ok(report) => report,
+            Err(UnivariateSubresultantChainError::StorageUnavailable) => {
+                return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+            }
+            Err(UnivariateSubresultantChainError::WorkDenied(_)) => {
+                return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+            }
+            Err(_) => continue,
         };
         if !report.has_nonconstant_common_factor {
-            return Classification::Decided(false);
+            return crate::policy::decided_after_work(false);
         }
     }
-    Classification::Decided(true)
+    crate::policy::decided_after_work(true)
 }
 
 /// Collected component evidence and the equations left for isolated-intersection replay.

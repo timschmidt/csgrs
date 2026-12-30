@@ -1082,6 +1082,7 @@ pub fn resultant_tensor_polynomial_univariate_constraint(
             TensorGridError::Resultant(error) => {
                 let status = match error {
                     UnivariateResultantError::StorageUnavailable => Status::AllocationFailed,
+                    UnivariateResultantError::WorkDenied(denial) => return exhausted(denial),
                     _ => Status::ResultantError,
                 };
                 return report(
