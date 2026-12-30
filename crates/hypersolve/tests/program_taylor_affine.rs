@@ -87,7 +87,7 @@ fn shear_inverse_preserves_original_polynomial_correlation() {
     }
 }
 
-/// Model copies of 1/(1−x) at degree zero on [−1/4,1/4], retaining a nonzero remainder.
+/// Model copies of 1/(1−x) at degree zero on `[−1/4, 1/4]`, retaining a nonzero remainder.
 fn reciprocal(outputs: usize) -> Arc<hypersolve::expression_program::TaylorModel> {
     let x = Expr::anonymous_symbol(SymbolId(7));
     let expression = Expr::int(1) / (Expr::int(1) - x);
@@ -490,6 +490,8 @@ fn mixed_polynomial_coefficients_follow_independent_expansion() {
 /// Reconstruct each remainder form in fresh processes and compare evidence with the authored chain.
 #[test]
 fn fresh_process_replay_validates_source_and_composed_map() {
+    /// The exact libtest filter also identifies the only accepted harness prefix.
+    const CASE: &str = "fresh_process_replay_validates_source_and_composed_map";
     use hypersolve::expression_program::TaylorRemainder;
 
     /// Evidence shared by the author's map chain and a rebuild from its composed map.
@@ -576,11 +578,7 @@ fn fresh_process_replay_validates_source_and_composed_map() {
         let mut previous = None;
         for _ in 0..2 {
             let child = std::process::Command::new(replay_binary::path().unwrap())
-                .args([
-                    "--exact",
-                    "fresh_process_replay_validates_source_and_composed_map",
-                    "--nocapture",
-                ])
+                .args(["--exact", CASE, "--nocapture"])
                 .env(KEY, &data)
                 .output()
                 .unwrap();
@@ -591,10 +589,8 @@ fn fresh_process_replay_validates_source_and_composed_map() {
                 String::from_utf8_lossy(&child.stderr)
             );
             let text = String::from_utf8(child.stdout).unwrap();
-            let row = text
-                .lines()
-                .find(|s| s.starts_with("AFFINE "))
-                .unwrap()
+            let row = replay_record::unique(&text, CASE, "AFFINE ")
+                .expect("expected one AFFINE replay record")
                 .to_owned();
             let observed: serde_json::Value =
                 serde_json::from_str(row.strip_prefix("AFFINE ").unwrap()).unwrap();
@@ -698,3 +694,7 @@ fn query_accounts_for_its_domain_scan_and_shift_construction() {
 /// Locate the native or configured WASI executable for source replay.
 #[path = "support/replay_binary.rs"]
 mod replay_binary;
+
+#[cfg(feature = "serde")]
+#[path = "support/replay_record.rs"]
+mod replay_record;

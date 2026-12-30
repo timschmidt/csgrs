@@ -10,6 +10,7 @@ use hypersolve::selected_polynomial_field::{
 };
 use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
 use hypersolve::{RealInterval, SelectedAlgebraContext};
+use support::selected::power;
 use support::*;
 
 /// Select the unique positive root of t^degree = value in the interval from one to two.
@@ -33,12 +34,6 @@ fn root(
 fn cube_root() -> SelectedPolynomialValue {
     let q = selected_base();
     root(&q, &q.constant(real(2)).unwrap(), 3)
-}
-/// Multiply in the original field so powers keep their source relations.
-fn power(value: &SelectedPolynomialValue, n: usize) -> SelectedPolynomialValue {
-    (0..n).fold(value.field().constant(real(1)).unwrap(), |p, _| {
-        p.multiply(value).unwrap()
-    })
 }
 /// Compute endpoint powers independently using scalar multiplication.
 fn rational_power(value: &Real, n: usize) -> Real {

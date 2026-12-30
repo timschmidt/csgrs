@@ -15,15 +15,8 @@ use hypersolve::selected_polynomial_field::{
     SelectedPolynomialContext, SelectedPolynomialDefinition, SelectedPolynomialError,
     SelectedPolynomialField, SelectedPolynomialValue,
 };
+use support::selected::coefficients;
 use support::*;
-
-/// Embed ascending integer coefficients into one selected field.
-fn coefficients(field: &SelectedPolynomialField, values: &[i32]) -> Vec<SelectedPolynomialValue> {
-    values
-        .iter()
-        .map(|value| field.constant((*value).into()).unwrap())
-        .collect()
-}
 
 /// Check a common positive scale at every index, distinct roots between −3 and 3,
 /// original definition replay and rejection of division by zero. The fixture

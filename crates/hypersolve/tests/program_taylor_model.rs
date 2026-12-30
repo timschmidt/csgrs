@@ -477,25 +477,32 @@ fn correlated_polynomial_identity_and_empty_subdomain_are_preserved() {
 }
 
 #[cfg(feature = "serde")]
-/// Replay identical validated source and request data in two children and compare the models and remaining budgets.
+/// Rebuild the reciprocal model from the same source and request in the parent and
+/// two fresh children. Require identical coefficients, remainders and remaining budgets.
 #[test]
 fn fresh_process_replay_rebuilds_source_coefficients_and_remainder() {
+    /// The exact libtest filter also identifies the only accepted harness prefix.
+    const CASE: &str = "fresh_process_replay_rebuilds_source_coefficients_and_remainder";
     /// Carries the serialized source and request into a replay child.
     const KEY: &str = "HYPERSOLVE_TAYLOR_REPLAY";
-    if let Ok(encoded) = std::env::var(KEY) {
+    /// Rebuild from the wire input with fresh budgets in both the parent and the child.
+    fn evidence(encoded: &str) -> String {
         let (source, request): (
             hypersolve::expression_program::ExpressionDefinition,
             TaylorRequest,
-        ) = serde_json::from_str(&encoded).unwrap();
+        ) = serde_json::from_str(encoded).unwrap();
         let mut gb = graph();
         let mut sb = scalar();
         let program = ExpressionProgram::from_definition(source, &mut gb).unwrap();
         let model = program.taylor_model(request, &mut gb, &mut sb).unwrap();
-        println!(
+        format!(
             "MODEL {model:?} work {} {}",
             gb.remaining_work(),
             sb.remaining_work()
-        );
+        )
+    }
+    if let Ok(encoded) = std::env::var(KEY) {
+        println!("{}", evidence(&encoded));
         return;
     }
     let x = SymbolId(0);
@@ -512,34 +519,7 @@ fn fresh_process_replay_rebuilds_source_coefficients_and_remainder() {
         precision: -64,
     };
     let encoded = serde_json::to_string(&(source.definition(), &request)).unwrap();
-    let mut expected = None;
-    for _ in 0..2 {
-        let result = std::process::Command::new(replay_binary::path().unwrap())
-            .args([
-                "--exact",
-                "fresh_process_replay_rebuilds_source_coefficients_and_remainder",
-                "--nocapture",
-            ])
-            .env(KEY, &encoded)
-            .output()
-            .unwrap();
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-        let text = String::from_utf8(result.stdout).unwrap();
-        let result = text
-            .lines()
-            .find(|l| l.starts_with("MODEL "))
-            .unwrap()
-            .to_owned();
-        if let Some(expected) = &expected {
-            assert_eq!(&result, expected);
-        } else {
-            expected = Some(result);
-        }
-    }
+    replay_comparison::check(CASE, KEY, &encoded, "MODEL ", &evidence(&encoded));
     let mut invalid = source.definition().clone();
     invalid.outputs[0] = usize::MAX;
     assert!(ExpressionProgram::from_definition(invalid, &mut graph()).is_err());
@@ -548,3 +528,11 @@ fn fresh_process_replay_rebuilds_source_coefficients_and_remainder() {
 #[cfg(feature = "serde")]
 #[path = "support/replay_binary.rs"]
 mod replay_binary;
+
+#[cfg(feature = "serde")]
+#[path = "support/replay_record.rs"]
+mod replay_record;
+
+#[cfg(feature = "serde")]
+#[path = "support/replay_comparison.rs"]
+mod replay_comparison;

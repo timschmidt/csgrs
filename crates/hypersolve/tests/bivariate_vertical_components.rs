@@ -31,6 +31,8 @@ fn vertical_limits_invalid_inputs_and_budget_retry_remain_explicit() {
 #[test]
 #[cfg(any(not(target_arch = "wasm32"), target_os = "wasi"))]
 fn vertical_source_replays_and_restricts_in_a_fresh_process() {
+    /// The exact libtest filter also identifies the only accepted harness prefix.
+    const CASE: &str = "vertical_source_replays_and_restricts_in_a_fresh_process";
     use hyperreal::Real;
     use hypersolve::bivariate_topology::{BivariateCurveDomain, decompose_bivariate_curve};
     use hypersolve::{BivariatePolynomial, bivariate_arithmetic::bivariate_multiply};
@@ -103,19 +105,15 @@ fn vertical_source_replays_and_restricts_in_a_fresh_process() {
     )
     .unwrap();
     let child = std::process::Command::new(replay_binary::path().unwrap())
-        .args([
-            "--exact",
-            "vertical_source_replays_and_restricts_in_a_fresh_process",
-            "--nocapture",
-        ])
+        .args(["--exact", CASE, "--nocapture"])
         .env("CSGRS_R06_ARCHIVE_CHILD", &path)
-        .output()
-        .unwrap();
+        .output();
     std::fs::remove_file(path).unwrap();
+    let child = child.unwrap();
     let stdout = String::from_utf8_lossy(&child.stdout);
     assert!(
-        child.status.success() && stdout.lines().any(|line| line.ends_with(REPLAYED)),
-        "missing successful vertical source replay\n{stdout}\n{}",
+        child.status.success() && replay_record::unique(&stdout, CASE, REPLAYED) == Some(REPLAYED),
+        "expected one successful vertical source replay\n{stdout}\n{}",
         String::from_utf8_lossy(&child.stderr)
     );
 }
@@ -130,3 +128,7 @@ fn content_scalars_and_unsupported_algebraic_bounds_remain_explicit() {
 #[path = "support/replay_binary.rs"]
 /// Select the test child that receives the serialized source and parameter bounds.
 mod replay_binary;
+
+#[cfg(any(not(target_arch = "wasm32"), target_os = "wasi"))]
+#[path = "support/replay_record.rs"]
+mod replay_record;

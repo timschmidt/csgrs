@@ -142,7 +142,7 @@ fn subdomain_result_distinguishes_empty_from_unit_with_zero_outputs() {
     );
 }
 
-/// Build order-zero models of 1/(1−x) and 1/(1+x) on [−1/4, 1/4] with a shared source.
+/// Build order-zero models of 1/(1−x) and 1/(1+x) on `[−1/4, 1/4]` with a shared source.
 fn reciprocal_pair() -> Arc<hypersolve::expression_program::TaylorModel> {
     let x = Expr::anonymous_symbol(SymbolId(7));
     let p = ExpressionProgram::compile(
@@ -590,19 +590,23 @@ fn retained_evidence_access_preserves_zero_dispatch() {
     assert_eq!(trace.rational, Default::default());
 }
 
-/// Rebuild from the same source, request and two maps in two children. Compare model and work reports and reject corrupted inputs.
+/// Compare the parent and two children on the same reciprocal pair, product and
+/// quadratic map. Check the full model and remaining work, then reject corrupted inputs.
 #[cfg(feature = "serde")]
 #[test]
 fn fresh_process_replay_reconstructs_every_source_and_map() {
+    /// The exact libtest filter also identifies the only accepted harness prefix.
+    const CASE: &str = "fresh_process_replay_reconstructs_every_source_and_map";
     use hypersolve::expression_program::ExpressionDefinition;
     /// Carries the source definition, request and ordered maps to the child replay process.
     const KEY: &str = "HYPERSOLVE_POLYNOMIAL_MODEL_REPLAY";
-    if let Ok(encoded) = std::env::var(KEY) {
+    /// Rebuild from the wire input with fresh budgets in both the parent and the child.
+    fn evidence(encoded: &str) -> String {
         let (definition, request, maps): (
             ExpressionDefinition,
             TaylorRequest,
             Vec<ExpressionDefinition>,
-        ) = serde_json::from_str(&encoded).unwrap();
+        ) = serde_json::from_str(encoded).unwrap();
         let (mut graph, mut arithmetic) = (graph_budget(), arithmetic_budget());
         let p = ExpressionProgram::from_definition(definition, &mut graph).unwrap();
         let source = Arc::new(
@@ -622,11 +626,14 @@ fn fresh_process_replay_reconstructs_every_source_and_map() {
                 )
                 .unwrap();
         }
-        println!(
+        format!(
             "MODEL {model:?} work {} {}",
             graph.remaining_work(),
             arithmetic.remaining_work()
-        );
+        )
+    }
+    if let Ok(encoded) = std::env::var(KEY) {
+        println!("{}", evidence(&encoded));
         return;
     }
     let source = reciprocal_pair();
@@ -648,33 +655,7 @@ fn fresh_process_replay_reconstructs_every_source_and_map() {
         [first.definition(), second.definition()],
     ))
     .unwrap();
-    let mut previous = None;
-    for _ in 0..2 {
-        let output = std::process::Command::new(replay_binary::path().unwrap())
-            .args([
-                "--exact",
-                "fresh_process_replay_reconstructs_every_source_and_map",
-                "--nocapture",
-            ])
-            .env(KEY, &encoded)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let text = std::str::from_utf8(&output.stdout).unwrap();
-        let row = text
-            .lines()
-            .find(|l| l.starts_with("MODEL "))
-            .unwrap()
-            .to_owned();
-        if let Some(previous) = &previous {
-            assert_eq!(&row, previous);
-        }
-        previous = Some(row);
-    }
+    replay_comparison::check(CASE, KEY, &encoded, "MODEL ", &evidence(&encoded));
     let mut invalid = first.definition().clone();
     invalid.outputs[0] = usize::MAX;
     assert!(ExpressionProgram::from_definition(invalid, &mut graph_budget()).is_err());
@@ -741,3 +722,11 @@ fn algebraic_coefficients_remain_exact_through_multiplication_and_negation() {
 /// Locate the executable used to reconstruct the model in a fresh process.
 #[path = "support/replay_binary.rs"]
 mod replay_binary;
+
+#[cfg(feature = "serde")]
+#[path = "support/replay_record.rs"]
+mod replay_record;
+
+#[cfg(feature = "serde")]
+#[path = "support/replay_comparison.rs"]
+mod replay_comparison;

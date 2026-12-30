@@ -542,6 +542,76 @@ pub fn selected_base() -> SelectedPolynomialField {
     SelectedPolynomialField::from_recursive(quadratic_base(1, 1)).unwrap()
 }
 
+/// Exact polynomial extensions and residuals over the native test fields.
+pub mod selected {
+    use super::{Real, RealSign, SelectedPolynomialField, TestContext, assert_sign, decided, real};
+    use hypersolve::selected_polynomial_field::SelectedPolynomialValue;
+
+    /// Lift integer coefficients in ascending power order into the supplied field.
+    pub fn coefficients(
+        field: &SelectedPolynomialField,
+        values: &[i32],
+    ) -> Vec<SelectedPolynomialValue> {
+        values
+            .iter()
+            .map(|v| field.constant(Real::from(*v)).unwrap())
+            .collect()
+    }
+
+    /// Require a strict proof of one distinct root in the open interval.
+    /// Either bound being a root, an invalid equation or an undecided count fails the fixture.
+    pub fn select(
+        field: &SelectedPolynomialField,
+        values: Vec<SelectedPolynomialValue>,
+        lo: i32,
+        hi: i32,
+    ) -> SelectedPolynomialField {
+        decided(
+            field
+                .select(
+                    values,
+                    Real::from(lo),
+                    Real::from(hi),
+                    &TestContext::strict(),
+                )
+                .unwrap(),
+        )
+    }
+
+    /// Raise a retained value to a nonnegative integer power by squaring within its field.
+    pub fn power_by_squaring(
+        value: &SelectedPolynomialValue,
+        mut exponent: usize,
+    ) -> SelectedPolynomialValue {
+        let mut result = value.field().constant(real(1)).unwrap();
+        let mut factor = value.clone();
+        while exponent != 0 {
+            if exponent % 2 == 1 {
+                result = result.multiply(&factor).unwrap();
+            }
+            exponent /= 2;
+            if exponent != 0 {
+                factor = factor.multiply(&factor).unwrap();
+            }
+        }
+        result
+    }
+
+    /// Multiply from left to right starting at one. Keep the sequence of
+    /// intermediate products used by join, enclosure and replay fixtures.
+    pub fn power(value: &SelectedPolynomialValue, exponent: usize) -> SelectedPolynomialValue {
+        (0..exponent).fold(value.field().constant(real(1)).unwrap(), |result, _| {
+            result.multiply(value).unwrap()
+        })
+    }
+
+    /// Require a strict proof that the expression vanishes at its selected roots.
+    #[track_caller]
+    pub fn is_zero(value: &SelectedPolynomialValue) {
+        assert_sign(value.sign(&TestContext::strict()), RealSign::Zero);
+    }
+}
+
 /// `a + b*sqrt(A) + c*sqrt(B) + d*sqrt(A*B)` in a rank-zero base.
 pub fn base_value(field: &RecursiveQuadraticField, parts: [Real; 4]) -> RecursiveQuadraticValue {
     let [rational, first, second, product] = parts;

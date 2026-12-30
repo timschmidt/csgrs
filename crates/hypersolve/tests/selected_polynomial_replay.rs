@@ -17,6 +17,7 @@ use hypersolve::selected_polynomial_field::{
     SelectedPolynomialValue,
 };
 use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
+use support::selected::{is_zero as zero, power};
 use support::*;
 
 /// Export all outputs together so shared field and value references remain observable.
@@ -444,6 +445,8 @@ fn graph_limits_refuse_atomically_and_retry_without_approximation() {
 /// Preserve a thousand output aliases without duplicating nodes and replay three dependent roots in a new process.
 #[test]
 fn graph_encoding_shares_repeated_outputs_and_replays_in_a_fresh_process() {
+    /// The exact libtest filter also identifies the only accepted harness prefix.
+    const CASE: &str = "replay_in_fresh_process_child";
     let q = selected_base();
     let a = root(&q.constant(real(2)).unwrap(), 3);
     let b = root(&a, 3);
@@ -486,7 +489,7 @@ fn graph_encoding_shares_repeated_outputs_and_replays_in_a_fresh_process() {
     ));
     std::fs::write(&path, wire).unwrap();
     let child = std::process::Command::new(replay_binary::path().unwrap())
-        .args(["--exact", "replay_in_fresh_process_child", "--nocapture"])
+        .args(["--exact", CASE, "--nocapture"])
         .env("HYPERSOLVE_SELECTED_REPLAY_TEST_INPUT", &path)
         .output();
     std::fs::remove_file(path).unwrap();
@@ -498,8 +501,8 @@ fn graph_encoding_shares_repeated_outputs_and_replays_in_a_fresh_process() {
         String::from_utf8_lossy(&child.stderr)
     );
     assert!(
-        stdout.lines().any(|line| line == REPLAY_RECEIPT),
-        "missing replay receipt: {stdout}"
+        replay_record::unique(&stdout, CASE, REPLAY_RECEIPT) == Some(REPLAY_RECEIPT),
+        "expected one replay receipt: {stdout}"
     );
 }
 
@@ -533,7 +536,7 @@ fn replay_in_fresh_process_child() {
     assert!(c.field().parent().unwrap().shares_authority(b.field()));
     let next = root(c, 3);
     zero(&power(&next, 3).subtract(c).unwrap());
-    println!("\n{REPLAY_RECEIPT}");
+    println!("{REPLAY_RECEIPT}");
 }
 
 /// Select the root of tᵈ = value between one and two in an extension of the value’s field.
@@ -549,21 +552,6 @@ fn root(value: &SelectedPolynomialValue, degree: usize) -> SelectedPolynomialVal
     )
     .generator()
     .unwrap()
-}
-
-/// Compute a nonnegative integer power by multiplication in the selected field.
-fn power(value: &SelectedPolynomialValue, exponent: usize) -> SelectedPolynomialValue {
-    (0..exponent).fold(value.field().constant(real(1)).unwrap(), |v, _| {
-        v.multiply(value).unwrap()
-    })
-}
-
-/// Require a strict, decided zero sign for an exact residual.
-fn zero(value: &SelectedPolynomialValue) {
-    assert_eq!(
-        value.sign(&TestContext::strict()).unwrap(),
-        Classification::Decided(RealSign::Zero)
-    );
 }
 
 /// Preserve the original field tower, quotient relation, further root selection and refined enclosure.
@@ -739,3 +727,6 @@ fn elliptic_contact_graph_replays_original_curve_distance_and_side() {
 
 #[path = "support/replay_binary.rs"]
 mod replay_binary;
+
+#[path = "support/replay_record.rs"]
+mod replay_record;

@@ -408,6 +408,8 @@ fn interval_jacobian_has_independent_affine_entries_and_retained_guards() {
 /// Regenerate a Jacobian in a fresh process from its source and variables, then check that changing source outputs changes replay.
 #[test]
 fn fresh_process_replay_regenerates_partials_from_source_and_variables() {
+    /// The exact libtest filter also identifies the only accepted harness prefix.
+    const CASE: &str = "fresh_process_replay_regenerates_partials_from_source_and_variables";
     /// Carries the source definition and derivative variable order to the replay child.
     const KEY: &str = "HYPERSOLVE_JACOBIAN_REPLAY";
     if let Ok(encoded) = std::env::var(KEY) {
@@ -434,11 +436,7 @@ fn fresh_process_replay_regenerates_partials_from_source_and_variables() {
     let encoded =
         serde_json::to_string(&(jacobian.source().definition(), jacobian.variables())).unwrap();
     let child = std::process::Command::new(replay_binary::path().unwrap())
-        .args([
-            "--exact",
-            "fresh_process_replay_regenerates_partials_from_source_and_variables",
-            "--nocapture",
-        ])
+        .args(["--exact", CASE, "--nocapture"])
         .env(KEY, &encoded)
         .output()
         .unwrap();
@@ -448,10 +446,9 @@ fn fresh_process_replay_regenerates_partials_from_source_and_variables() {
         String::from_utf8_lossy(&child.stderr)
     );
     let text = String::from_utf8(child.stdout).unwrap();
-    let replay = text
-        .lines()
-        .find_map(|line| line.strip_prefix("JACOBIAN_REPLAY="))
-        .unwrap();
+    let replay = replay_record::unique(&text, CASE, "JACOBIAN_REPLAY=")
+        .and_then(|line| line.strip_prefix("JACOBIAN_REPLAY="))
+        .expect("expected one replayed Jacobian");
     let values = jacobian
         .program()
         .eval_real(&[Real::from(5)], &mut budget())
@@ -665,3 +662,7 @@ mod regularity {
 #[cfg(feature = "serde")]
 #[path = "support/replay_binary.rs"]
 mod replay_binary;
+
+#[cfg(feature = "serde")]
+#[path = "support/replay_record.rs"]
+mod replay_record;

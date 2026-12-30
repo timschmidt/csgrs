@@ -80,7 +80,7 @@ fn reciprocal_model_composes_without_redifferentiating_inner_source() {
     );
 }
 
-/// Check the discarded quadratic term and its remainder before composing a second reciprocal.
+/// Check the discarded quadratic term and its remainder before applying `1/(1+u)` to the squared image.
 #[test]
 fn higher_outer_degree_is_charged_and_generated_models_compose_again() {
     let x = Expr::anonymous_symbol(SymbolId(7));
@@ -448,21 +448,24 @@ fn apply_admits_the_outer_request_before_computing_midpoints() {
     }
 }
 
-/// Replay the two Lagrange models and the square map twice in fresh processes and compare the result and work.
+/// Compare two child replays of the Lagrange models and square map with the parent, including work.
 #[cfg(feature = "serde")]
 #[test]
 fn fresh_process_replay_rebuilds_both_certificates_and_generated_chain() {
+    /// The exact libtest filter also identifies the only accepted harness prefix.
+    const CASE: &str = "fresh_process_replay_rebuilds_both_certificates_and_generated_chain";
     use hypersolve::expression_program::ExpressionDefinition;
     /// Child-process input containing definitions and Taylor requests for this replay.
     const KEY: &str = "HYPERSOLVE_TAYLOR_COMPOSITION_REPLAY";
-    if let Ok(encoded) = std::env::var(KEY) {
+    /// Rebuild from the wire input with fresh budgets in both the parent and the child.
+    fn evidence(encoded: &str) -> String {
         let (inner, inner_request, outer, outer_request, map): (
             ExpressionDefinition,
             TaylorRequest,
             ExpressionDefinition,
             TaylorRequest,
             ExpressionDefinition,
-        ) = serde_json::from_str(&encoded).unwrap();
+        ) = serde_json::from_str(encoded).unwrap();
         let (mut graph, mut arithmetic) = (g(), a());
         let inner = Arc::new(
             ExpressionProgram::from_definition(inner, &mut graph)
@@ -491,11 +494,14 @@ fn fresh_process_replay_rebuilds_both_certificates_and_generated_chain() {
                 .bounds(),
             &[d(1, 1, 0)]
         );
-        println!(
+        format!(
             "MODEL {model:?} work {} {}",
             graph.remaining_work(),
             arithmetic.remaining_work()
-        );
+        )
+    }
+    if let Ok(encoded) = std::env::var(KEY) {
+        println!("{}", evidence(&encoded));
         return;
     }
     let x = Expr::anonymous_symbol(SymbolId(7));
@@ -512,33 +518,7 @@ fn fresh_process_replay_rebuilds_both_certificates_and_generated_chain() {
         square.definition(),
     ))
     .unwrap();
-    let mut previous = None;
-    for _ in 0..2 {
-        let output = std::process::Command::new(replay_binary::path().unwrap())
-            .args([
-                "--exact",
-                "fresh_process_replay_rebuilds_both_certificates_and_generated_chain",
-                "--nocapture",
-            ])
-            .env(KEY, &encoded)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let stdout = std::str::from_utf8(&output.stdout).unwrap();
-        let line = stdout
-            .lines()
-            .find(|x| x.starts_with("MODEL "))
-            .unwrap()
-            .to_owned();
-        if let Some(previous) = previous {
-            assert_eq!(previous, line);
-        }
-        previous = Some(line);
-    }
+    replay_comparison::check(CASE, KEY, &encoded, "MODEL ", &evidence(&encoded));
 }
 
 /// Verify that inspecting the retained graphs and product evidence performs zero recorded predicate dispatches.
@@ -721,3 +701,11 @@ fn outer_center_need_not_match_or_lie_inside_the_inner_image() {
 #[cfg(feature = "serde")]
 #[path = "support/replay_binary.rs"]
 mod replay_binary;
+
+#[cfg(feature = "serde")]
+#[path = "support/replay_record.rs"]
+mod replay_record;
+
+#[cfg(feature = "serde")]
+#[path = "support/replay_comparison.rs"]
+mod replay_comparison;

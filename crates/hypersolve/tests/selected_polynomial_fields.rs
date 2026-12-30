@@ -10,62 +10,10 @@ use hypersolve::classification::Classification;
 use hypersolve::recursive_quadratic_field::{
     RecursiveQuadraticField, RecursiveQuadraticOrderedFieldContext,
 };
-use hypersolve::selected_polynomial_field::{
-    SelectedPolynomialError, SelectedPolynomialField, SelectedPolynomialValue,
-};
+use hypersolve::selected_polynomial_field::{SelectedPolynomialError, SelectedPolynomialField};
 use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
+use support::selected::{coefficients, is_zero, power_by_squaring as power, select};
 use support::*;
-
-/// Lift integer coefficients in ascending power order into the supplied field.
-fn coefficients(field: &SelectedPolynomialField, values: &[i32]) -> Vec<SelectedPolynomialValue> {
-    values
-        .iter()
-        .map(|v| field.constant(Real::from(*v)).unwrap())
-        .collect()
-}
-
-/// Require exactly one distinct root between the two integer bounds under the strict policy.
-fn select(
-    field: &SelectedPolynomialField,
-    values: Vec<SelectedPolynomialValue>,
-    lo: i32,
-    hi: i32,
-) -> SelectedPolynomialField {
-    decided(
-        field
-            .select(
-                values,
-                Real::from(lo),
-                Real::from(hi),
-                &TestContext::strict(),
-            )
-            .unwrap(),
-    )
-}
-
-/// Raise a retained value to a nonnegative integer power by squaring within its field.
-fn power(value: &SelectedPolynomialValue, mut exponent: usize) -> SelectedPolynomialValue {
-    let mut result = value.field().constant(real(1)).unwrap();
-    let mut factor = value.clone();
-    while exponent != 0 {
-        if exponent % 2 == 1 {
-            result = result.multiply(&factor).unwrap();
-        }
-        exponent /= 2;
-        if exponent != 0 {
-            factor = factor.multiply(&factor).unwrap();
-        }
-    }
-    result
-}
-
-/// Require a strict proof that a retained expression vanishes at its selected roots.
-fn is_zero(value: &SelectedPolynomialValue) {
-    assert_eq!(
-        value.sign(&TestContext::strict()).unwrap(),
-        Classification::Decided(RealSign::Zero)
-    );
-}
 
 /// Check an independently selected quintic relation and its signed perturbations under both policies.
 #[test]
@@ -304,12 +252,7 @@ fn selection_budget_refusal_does_not_poison_retry_or_permit_approximation() {
 /// Count distinct roots of a factored quintic under rescaling and reject endpoint and zero-polynomial cases.
 #[test]
 fn exact_root_count_preserves_repeated_and_negative_factors() {
-    let field = support::decided(RecursiveQuadraticField::base(
-        Vec::new(),
-        constant_tensor(0, real(1)),
-        constant_tensor(0, real(1)),
-    ))
-    .unwrap();
+    let field = quadratic_base(1, 1);
     let mut context = RecursiveQuadraticOrderedFieldContext {
         field: field.clone(),
         policy: TestContext::strict(),

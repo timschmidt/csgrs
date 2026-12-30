@@ -8,16 +8,8 @@ mod codec;
 #[allow(dead_code)]
 mod support;
 use hyperreal::{Real, RealSign};
-use hypersolve::classification::Classification;
 use hypersolve::work_budget::{WorkBudget, with_budget};
-
-/// Extract a completed sign, bound or replay while retaining diagnostics on failure.
-fn decided<T: std::fmt::Debug>(value: Classification<T>) -> T {
-    match value {
-        Classification::Decided(value) => value,
-        other => panic!("expected exact completion: {other:?}"),
-    }
-}
+use support::decided;
 
 /// Replay the second chamfer in a fresh authority, exhaust its first enclosure and
 /// retry against independent dyadic bounds. The native parent checks a receipt

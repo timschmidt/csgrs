@@ -302,6 +302,8 @@ fn composition_construction_performs_no_scalar_dispatch_or_predicate_queries() {
 /// Validate both serialized definitions and the binding selection in a fresh process.
 #[test]
 fn replay_revalidates_both_original_sources_and_the_binding_selection() {
+    /// The exact libtest filter also identifies the only accepted harness prefix.
+    const CASE: &str = "replay_revalidates_both_original_sources_and_the_binding_selection";
     /// Emitted only after the child validates both damaged graphs and evaluates the valid composition.
     const RECEIPT: &str = "verified inner and outer definitions and composition bindings";
     if let Ok(data) = std::env::var("HYPERSOLVE_COMPOSITION_REPLAY") {
@@ -337,7 +339,7 @@ fn replay_revalidates_both_original_sources_and_the_binding_selection() {
                 .unwrap(),
             vec![Real::from(5), Real::from(1), Real::from(16)]
         );
-        println!("\n{RECEIPT}");
+        println!("{RECEIPT}");
         return;
     }
     let (outer, inner) = pair();
@@ -367,11 +369,7 @@ fn replay_revalidates_both_original_sources_and_the_binding_selection() {
         Err(ExpressionError::InvalidOutput { .. })
     ));
     let child = std::process::Command::new(replay_binary::path().unwrap())
-        .args([
-            "--exact",
-            "replay_revalidates_both_original_sources_and_the_binding_selection",
-            "--nocapture",
-        ])
+        .args(["--exact", CASE, "--nocapture"])
         .env(
             "HYPERSOLVE_COMPOSITION_REPLAY",
             std::str::from_utf8(&data).unwrap(),
@@ -385,8 +383,8 @@ fn replay_revalidates_both_original_sources_and_the_binding_selection() {
         String::from_utf8_lossy(&child.stderr)
     );
     assert!(
-        stdout.lines().any(|line| line == RECEIPT),
-        "missing composition replay confirmation: {stdout}"
+        replay_record::unique(&stdout, CASE, RECEIPT) == Some(RECEIPT),
+        "expected one composition replay confirmation: {stdout}"
     );
 }
 
@@ -539,3 +537,7 @@ fn nonlinear_taylor_projection_retains_correlation_and_all_source_guards() {
 /// Locate the native test executable or configured replay driver.
 #[path = "support/replay_binary.rs"]
 mod replay_binary;
+
+#[cfg(feature = "serde")]
+#[path = "support/replay_record.rs"]
+mod replay_record;

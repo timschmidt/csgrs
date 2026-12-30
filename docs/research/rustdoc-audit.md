@@ -66605,14 +66605,21 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Retained query cancellation](rustdoc-audit.part-6.md#retained-query-cancellation-30-december-2026)
 
+## Selected polynomial discovery and replay (30 December 2026)
+
+[Selected polynomial discovery and replay](rustdoc-audit.part-6.md#selected-polynomial-discovery-and-replay-30-december-2026)
+
 ## Next work
 
-At this checkpoint 323 Rust files match explicit versions and 3,279
+At this checkpoint 338 Rust files match explicit versions and 3,265
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Check the fallback for private scalar owners, boxed fractions and
 multiword limbs separately from the [folded cubic](rustdoc-audit.part-6.md#rational-shifts-and-square-factors-30-december-2026).
-Continue through selected polynomial field and root discovery tests.
+Continue through ordered field root isolation, Sturm reuse and sign
+queries. Check cancellation on constant and empty inputs where no
+coefficient callback runs. Check replay records in Hyperlimit,
+Hypersdf, Hyperbrep and Hypercurve against their own harnesses.
 Trace stopped work and coefficient storage through optional reductions,
 late publication and the remaining scalar separation paths. Check
 the other speed constructions in `parallel/point.rs` and the retained

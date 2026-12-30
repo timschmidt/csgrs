@@ -821,9 +821,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "59bb54160436646aa4736f1e723106d0ae9fcdecfac7e196111a52e07fc859fd",
-      "review_base_revision": "a2fb2288b",
-      "reviewed_sha256": "468c8f4ebeb2444e12df2f724928c4324afdb8aaf7547a99b7cc4e25b854aa52",
-      "generated_scope": "All nine expanded tests executed, including fresh-process replay. All four compiler-counted items in this file are documented. Exact sparse coefficient count, invalid centers, out-of-domain reuse and the square-root regularity diagnostic checked. Rechecked the geometric series interval, quoted it for Rustdoc and reran all nine tests."
+      "review_base_revision": "6e68239ad",
+      "reviewed_sha256": "9a8f55ac461e5ac51d78bbd925b587bee6c779441fb97f41744e09ef6445e0c3",
+      "generated_scope": "Checked all four compiler-counted items and nine expanded tests in this file, including sparse coefficients, invalid centers, subdomain restrictions and square-root regularity. The reciprocal replay now compares the complete model and remaining work in the parent and two children. Native and WASI checks include the shared tenth test for incomplete or altered records."
     },
     {
       "path": "crates/hypersolve/tests/program_taylor_ode.rs",

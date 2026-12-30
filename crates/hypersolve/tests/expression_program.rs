@@ -429,12 +429,31 @@ fn replay_evidence_requires_one_record_from_the_named_child() {
         "",
         "test other ... REPLAY=[5]",
         "REPLAY=[5]\ntest replay_child ... REPLAY=[9]",
+        "REPLAY=[5]\nREPLAY=[5]",
+        "test replay_child ... REPLAY=[5]\ntest replay_child ... REPLAY=[5]",
     ] {
         assert_eq!(
             replay_record::unique(stdout, "replay_child", "REPLAY="),
             None
         );
     }
+}
+
+/// A fixed confirmation must occupy the whole record. A negated message
+/// can have the same suffix, and an extra payload can have the same prefix.
+#[cfg(any(feature = "serde", feature = "dispatch-trace"))]
+#[test]
+fn replay_confirmation_requires_one_exact_line() {
+    let receipt = "replayed vertical source";
+    let confirmed =
+        |stdout: &str| replay_record::unique(stdout, "vertical", receipt) == Some(receipt);
+    assert!(confirmed(receipt));
+    assert!(confirmed("test vertical ... replayed vertical source\nok"));
+    assert!(!confirmed("not replayed vertical source"));
+    assert!(!confirmed("replayed vertical source incorrectly"));
+    assert!(!confirmed(
+        "replayed vertical source\nreplayed vertical source"
+    ));
 }
 
 /// Rebuild x + √2 from JSON in a fresh child, check its exact and enabled dyadic images at five, then corrupt a child edge.

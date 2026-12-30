@@ -10965,3 +10965,97 @@ Local evidence branch `rustdoc-selected-bounds-20261230` at
 `c606dfdd43b903bf5911c35fcc71846cf0a05a92` retains
 `docs/evidence/2026-12-30-selected-bounds` (92 files, 499,082 bytes,
 digest `d61e0ecd0495e1ea617f0f2e59f164d0235bd3d4b55a5d99b551d31e67d96199`).
+
+## Selected polynomial discovery and replay (30 December 2026)
+
+Hypersolve owns the root selectors and the evidence required by
+its fresh-process tests (P1, P4, P6, P8–P10, P30, P35–P37).
+At `6e68239ad750ac8642b8f3124835ddd971e18623`, a driver ran
+one real child per request and checked its libtest success before
+altering stdout. Ten parents accepted duplicate evidence. The vertical
+component suite also accepted a negated confirmation. Six program
+suites rejected the single-threaded harness prefix. The coordinate
+test and three Taylor tests accepted matching bare markers with no
+graph, model or work data.
+
+Use the same case for the exact filter and optional libtest prefix.
+Require one matching record and a successful exit. Compare fixed
+confirmations in full. For the four comparisons above, reconstruct
+the expected record locally and require both children to match it.
+A common test covers missing data, changed work and a different model.
+Another rejects negated and extended confirmations. These records
+check replay within a run. Debug formatting has no interchange
+contract and deterministic agreement alone cannot prove a model.
+
+Reviewed 20 current files (9,886 lines), carrying forward unchanged
+lines in five previously matched files after checking their diffs.
+The selected fixtures distinguish repeated factors from distinct
+roots, closed discovery bounds from open selection, and approximate
+policy from an approximate answer. They check a gap of 2⁻¹⁶⁰, the
+degree-51 and degree-63 consequences of dependent extensions, opposite
+roots, joins, denominators, enclosure retry and exact elliptic contact.
+Shared integer lifts and strict selection retain both original power
+schedules. Three fixtures now call the complete Sturm helper directly.
+
+Vertical tests check content times residual, boundary ownership,
+multiplicity and left and right incidence at nodes, cusps and isolated
+points. Program fixtures check binding order, singular operands,
+Jacobian columns, inverse evidence and graph cutoffs. The affine case
+distinguishes duplicate residuals from reflected reciprocals differing
+by 8/15 at 1/4. Polynomial and composition tests retain discarded
+squares, cross terms, source domains and the distinction between an
+empty box and the zero-dimensional unit.
+
+- Whole-file SHA-256 `crates/hypersolve/tests/selected_polynomial_root_discovery.rs` `3f9b069d9a0a53f6cf0754679d42580d37ea354d5a2fd64109a69fd05d4ff426`
+- Whole-file SHA-256 `crates/hypersolve/tests/selected_polynomial_replay.rs` `ae8640632003ffe9085533f3d81a93f50a292a358d8101967da215458d1b3553`
+- Whole-file SHA-256 `crates/hypersolve/tests/bivariate_vertical_components.rs` `cd245221f25837c36145d1b89d76f7d92ba0ed2349cd32bebcaf1524f094a6ab`
+- Whole-file SHA-256 `crates/hypersolve/tests/program_composition.rs` `3f84bf930948e4c6a70c3fcea3352b1677e5855f5ebda473f92300f74f48a1a2`
+- Whole-file SHA-256 `crates/hypersolve/tests/program_coordinates.rs` `9e03f24613d4d8b8276ed1b6c2f97a942d877626475f375ab2836db121b3cfe2`
+- Whole-file SHA-256 `crates/hypersolve/tests/program_jacobian.rs` `47f27d1815e16c84c19cf0a47151ed4d97375631bff49df740709104f2f6c606`
+- Whole-file SHA-256 `crates/hypersolve/tests/program_taylor_affine.rs` `58e068aa25c0e0a3640e3d0b7a1c4db38c852eb094c1cbad65c9118597724071`
+- Whole-file SHA-256 `crates/hypersolve/tests/program_taylor_composition.rs` `0ab29649dd9697d10ba797d0f17aa5d7cd197d05e61d7a99a82a817289b2449b`
+- Whole-file SHA-256 `crates/hypersolve/tests/program_taylor_model.rs` `9a8f55ac461e5ac51d78bbd925b587bee6c779441fb97f41744e09ef6445e0c3`
+- Whole-file SHA-256 `crates/hypersolve/tests/program_taylor_polynomial.rs` `dd692542abe92a88f2a7a8ba187cc837007cdaef62574b21634b9d368d95111e`
+- Whole-file SHA-256 `crates/hypersolve/tests/support/replay_record.rs` `de4277e295925a0c22a12eb253f2a50a96500e4b9447046cdf9a14c412b3d5ff`
+- Whole-file SHA-256 `crates/hypersolve/tests/support/recursive_quadratic.rs` `30bb8870da1048cdb86c861fefc2474d06ef55ea0d0fa0c8bac9501d7787ff81`
+- Whole-file SHA-256 `crates/hypersolve/tests/selected_polynomial_normalization.rs` `fb75d59cb2f38d1f6e0560840c6e500fe6cfc00259bc5dace36dc7c297ed0338`
+- Whole-file SHA-256 `crates/hypersolve/tests/selected_polynomial_fields.rs` `fb9d27459b7620076751437e0dd6305127dc8a7f3527b1e4d5e3ef4f21d948d8`
+- Whole-file SHA-256 `crates/hypersolve/tests/selected_polynomial_joins.rs` `bb29e01fa260100ce3008689ac56a04eaef94392ef9a72a0f9a88204b33c1350`
+- Whole-file SHA-256 `crates/hypersolve/tests/selected_polynomial_bounds.rs` `0bda088398c9748f9c10823fe9ebf89040e080a6b8a2446b89d99322ee0bc4a4`
+- Whole-file SHA-256 `crates/hypersolve/tests/selected_chamfer_enclosure.rs` `a2adf10aeaa150f4bb4288d61e1d4f620381effa308faa51291070582aa5c5f1`
+- Whole-file SHA-256 `crates/hypersolve/tests/expression_program.rs` `84e84945fe400946dc22f95f4faf979f9b780e11922c9f324a901d0bf52d9635`
+- Whole-file SHA-256 `crates/hypersolve/tests/support/bivariate_vertical_components.rs` `fe9cfdee35a9c69e985298abddfcecc942a8c443b48ffcceb98b445d0764c5ca`
+- Whole-file SHA-256 `crates/hypersolve/tests/support/replay_comparison.rs` `8807a7cf233a65f519ef122d943773c0aaadc12945234c091cf568767fc685d2`
+
+### Checks and limits
+
+The ten parents accepted 20 valid runs and rejected all 15 malformed
+cases after the fix. Eleven native parents checked 23 WASI children
+under Node preview 1, plus 13 direct guest tests. Nine isolated
+selected-polynomial fixtures had byte-identical dispatch snapshots.
+The 16 affected development test binaries totalled 157,580,752 bytes
+before and 157,658,144 after, with 141 and 146 passing registrations.
+No shipped code changed. No performance claim.
+
+Linux passed 1,375 default and 1,496 all-feature checks across the
+library, 28 integration targets and doctests. Nightly matched and ran
+717 documented integration registrations. Two temporary documentation
+deletions failed at the expected locations. Counts overlap. Formatting,
+Hypersolve all-target all-feature Clippy and both feature sets of
+public and private Rustdoc passed with warnings denied. Checked 6,449
+and 7,117 library declarations, derived methods, fields and links.
+Of 105,405 parsed repository declarations, 103,517 had literal docs,
+1,885 used inner module docs and three included READMEs. All 1,298
+block-local declarations and 115 integration digests matched after
+updating the Taylor model review. The patch replayed and all 20
+candidate digests matched. Full workflows were waived.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 20 serial issue IDs, 40 failing checks, four
+controls and the R7 split of three failures and five passes. No new
+CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-root-discovery-20261230` at
+`0cf198a915984ee2dfb9a3834b2f3ca91c4a8b4a` retains
+`docs/evidence/2026-12-30-root-discovery` (72 files, 300,809 bytes,
+digest `76113528d5cbb3dfe466837375bc8901997a665d843b2882c0f7902b73969b97`).

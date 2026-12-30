@@ -4,38 +4,14 @@
 /// Shared selected native roots and exact predicate policies.
 mod support;
 
-use hyperreal::{Real, RealSign};
+use hyperreal::RealSign;
 use hypersolve::classification::{Classification, UncertaintyReason};
 use hypersolve::recursive_quadratic_field::RecursiveQuadraticField;
 use hypersolve::selected_polynomial_field::{SelectedPolynomialField, SelectedPolynomialValue};
 use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
+use support::selected::{coefficients, is_zero, power, select};
 use support::*;
 
-/// Embed ascending integer coefficients into the field used to select the next generator.
-fn coefficients(field: &SelectedPolynomialField, values: &[i32]) -> Vec<SelectedPolynomialValue> {
-    values
-        .iter()
-        .map(|v| field.constant(Real::from(*v)).unwrap())
-        .collect()
-}
-/// Require a single distinct root in the open integer interval under the strict policy.
-fn select(
-    field: &SelectedPolynomialField,
-    values: Vec<SelectedPolynomialValue>,
-    lo: i32,
-    hi: i32,
-) -> SelectedPolynomialField {
-    decided(
-        field
-            .select(
-                values,
-                Real::from(lo),
-                Real::from(hi),
-                &TestContext::strict(),
-            )
-            .unwrap(),
-    )
-}
 /// Select the root of t raised to the given positive degree minus the retained radicand in (1, 2).
 fn root(
     parent: &SelectedPolynomialField,
@@ -47,20 +23,6 @@ fn root(
     p[degree] = parent.constant(real(1)).unwrap();
     select(parent, p, 1, 2)
 }
-/// Multiply within the retained field, using its unit for exponent zero.
-fn power(value: &SelectedPolynomialValue, exponent: usize) -> SelectedPolynomialValue {
-    (0..exponent).fold(value.field().constant(real(1)).unwrap(), |result, _| {
-        result.multiply(value).unwrap()
-    })
-}
-/// Require a strict zero sign on the selected roots.
-fn is_zero(value: &SelectedPolynomialValue) {
-    assert_eq!(
-        value.sign(&TestContext::strict()).unwrap(),
-        Classification::Decided(RealSign::Zero)
-    );
-}
-
 /// Embed both divergent roots and a guarded quotient, then select a square root of their sum.
 #[test]
 fn divergent_generators_embed_quotients_and_feed_a_further_selection() {

@@ -328,16 +328,19 @@ fn exact_work_cutoffs_cancellation_and_retry_preserve_original() {
         .unwrap();
 }
 #[cfg(feature = "serde")]
-/// Reconstruct the graph and inverse proof independently and check the transformed value.
+/// Check the transformed value and compare the graph, inverse proof and remaining work across three processes.
 #[test]
 fn fresh_process_replay_rebuilds_inverse_and_source_association() {
+    /// The exact libtest filter also identifies the only accepted harness prefix.
+    const CASE: &str = "fresh_process_replay_rebuilds_inverse_and_source_association";
     /// Environment key for the serialized source and chart passed to each child.
     const KEY: &str = "HYPERSOLVE_COORDINATE_REPLAY";
-    if let Ok(data) = std::env::var(KEY) {
+    /// Rebuild from the wire input with fresh budgets in both the parent and the child.
+    fn evidence(data: &str) -> String {
         let (definition, change): (
             hypersolve::expression_program::ExpressionDefinition,
             CoordinateChange,
-        ) = serde_json::from_str(&data).unwrap();
+        ) = serde_json::from_str(data).unwrap();
         let mut bad = definition.clone();
         bad.outputs[0] = usize::MAX;
         assert!(matches!(
@@ -369,12 +372,15 @@ fn fresh_process_replay_rebuilds_inverse_and_source_association() {
             .eval_real(&[3.into(), 4.into()], &mut work)
             .unwrap();
         assert_eq!(value, vec![Real::from(3), Real::from(4)]);
-        println!(
+        format!(
             "CHART {} {:?} {}",
             serde_json::to_string(chart.program().definition()).unwrap(),
             chart.inverse_evidence(),
             work.remaining_work()
-        );
+        )
+    }
+    if let Ok(data) = std::env::var(KEY) {
+        println!("{}", evidence(&data));
         return;
     }
     let source = linear_source(2);
@@ -382,34 +388,7 @@ fn fresh_process_replay_rebuilds_inverse_and_source_association() {
     change.to_source[0][1] = 2.into();
     change.from_source[0][1] = (-2).into();
     let data = serde_json::to_string(&(source.definition(), change)).unwrap();
-    let mut previous = None;
-    for _ in 0..2 {
-        let child = std::process::Command::new(replay_binary::path().unwrap())
-            .args([
-                "--exact",
-                "fresh_process_replay_rebuilds_inverse_and_source_association",
-                "--nocapture",
-            ])
-            .env(KEY, &data)
-            .output()
-            .unwrap();
-        assert!(
-            child.status.success(),
-            "{} {}",
-            String::from_utf8_lossy(&child.stdout),
-            String::from_utf8_lossy(&child.stderr)
-        );
-        let text = String::from_utf8(child.stdout).unwrap();
-        let line = text
-            .lines()
-            .find(|l| l.starts_with("CHART "))
-            .unwrap()
-            .to_owned();
-        if let Some(expected) = previous {
-            assert_eq!(line, expected);
-        }
-        previous = Some(line);
-    }
+    replay_comparison::check(CASE, KEY, &data, "CHART ", &evidence(&data));
 }
 
 /// Use Hadamard orthogonality to check all four outputs under permuted bindings.
@@ -458,3 +437,11 @@ fn dense_four_dimensional_rational_chart_preserves_binding_order() {
 #[cfg(feature = "serde")]
 #[path = "support/replay_binary.rs"]
 mod replay_binary;
+
+#[cfg(feature = "serde")]
+#[path = "support/replay_record.rs"]
+mod replay_record;
+
+#[cfg(feature = "serde")]
+#[path = "support/replay_comparison.rs"]
+mod replay_comparison;
