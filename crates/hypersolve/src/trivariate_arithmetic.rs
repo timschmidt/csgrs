@@ -1,4 +1,15 @@
 //! Exact arithmetic on dense trivariate parameter polynomials.
+//!
+//! Each stored scalar multiplies one monomial in ascending powers.
+//! Missing entries in a ragged plane are zero. The maximum stored
+//! extents can exceed the mathematical degrees plus one. In particular,
+//! the slice and box operations preserve explicit zero padding.
+//!
+//! Axis maps returning [`PolynomialProofError`] check shared work before
+//! inspecting the axes and before publishing a constructed grid.
+//! A declined map gives `Ok(None)`. A stopped operation keeps its work
+//! receipt and a refused coefficient buffer reports storage failure.
+//! These checks do not bound allocation inside individual scalars.
 
 use hyperreal::{Real, RealSign, ZeroKnowledge};
 
@@ -364,7 +375,9 @@ impl TrivariatePolynomial {
     /// Forms a signed sum of polynomial products in one result tensor.
     /// Exact convolution order within each product is unchanged; only the
     /// dense product and subsequent add/subtract temporaries are elided.
-    /// Empty terms or unusable extents give `Unsupported`. Overflow and
+    /// An empty batch or any factor without a stored scalar gives
+    /// `Unsupported`, even if another product fills all axes. Represent
+    /// a zero factor with at least one zero coefficient. Overflow and
     /// refused grids give `StorageUnavailable`. Check work between left
     /// planes and before publication. This does not bound scalar memory.
     pub fn sum_products(terms: &[(&Self, &Self, bool)]) -> Result<Self, UncertaintyReason> {
@@ -373,12 +386,15 @@ impl TrivariatePolynomial {
         for (left, right, _) in terms {
             let (x, y, z) = left.dimensions();
             let (u, v, w) = right.dimensions();
+            if z == 0 || w == 0 {
+                // A nonempty innermost row also witnesses both outer axes.
+                return Err(UncertaintyReason::Unsupported);
+            }
             for ((extent, a), b) in dimensions.iter_mut().zip([x, y, z]).zip([u, v, w]) {
                 let count = a
                     .checked_add(b)
                     .ok_or(UncertaintyReason::StorageUnavailable)?
-                    .checked_sub(1)
-                    .ok_or(UncertaintyReason::Unsupported)?;
+                    - 1;
                 *extent = (*extent).max(count);
             }
         }
@@ -417,9 +433,11 @@ impl TrivariatePolynomial {
     /// trailing zeros. A missing axis gives [`UncertaintyReason::Unsupported`].
     /// An unrepresentable grid or refused coefficient or shape row gives
     /// [`UncertaintyReason::StorageUnavailable`]. Scalar payloads can
-    /// allocate separately.
+    /// allocate separately. Stopped work gives
+    /// [`UncertaintyReason::BudgetExhausted`] before any result escapes.
     pub fn to_dense_polynomial(&self) -> Result<DenseTensorPolynomial, UncertaintyReason> {
-        use UncertaintyReason::{StorageUnavailable, Unsupported};
+        use UncertaintyReason::{BudgetExhausted, StorageUnavailable, Unsupported};
+        check_work().map_err(|_| BudgetExhausted)?;
         let dimensions = self.dimensions();
         let counts = [dimensions.0, dimensions.1, dimensions.2];
         if counts.contains(&0) {
@@ -431,6 +449,7 @@ impl TrivariatePolynomial {
             .ok_or(StorageUnavailable)?;
         let mut coefficients = reserved_row(coefficient_count).map_err(|_| StorageUnavailable)?;
         for first in 0..counts[0] {
+            check_work().map_err(|_| BudgetExhausted)?;
             for second in 0..counts[1] {
                 for third in 0..counts[2] {
                     coefficients.push(
@@ -443,6 +462,7 @@ impl TrivariatePolynomial {
         }
         let mut shape = reserved_row(counts.len()).map_err(|_| StorageUnavailable)?;
         shape.extend_from_slice(&counts);
+        check_work().map_err(|_| BudgetExhausted)?;
         Ok(DenseTensorPolynomial::try_new(shape, coefficients)
             .expect("the three positive extents cover every padded row"))
     }
@@ -788,7 +808,8 @@ pub fn trivariate_substitute_product_axis(
 
 /// Substitutes `substituted = scale * retained + offset`, returning a bivariate polynomial in the retained and remaining axes.
 /// Invalid or repeated axes and empty coefficient extents give `Ok(None)`.
-/// A refused power table or output grid returns an error before publication.
+/// A refused power table or output grid and stopped work are distinct
+/// [`PolynomialProofError`] outcomes, as for sum and product substitution.
 /// The resulting rows include the full stored degree of the affine expansion.
 pub fn trivariate_substitute_affine_axis(
     polynomial: &TrivariatePolynomial,
@@ -796,7 +817,8 @@ pub fn trivariate_substitute_affine_axis(
     substituted_axis: usize,
     scale: &Real,
     offset: &Real,
-) -> Result<Option<BivariatePolynomial>, std::collections::TryReserveError> {
+) -> Result<Option<BivariatePolynomial>, PolynomialProofError> {
+    check_work()?;
     if retained_axis >= 3 || substituted_axis >= 3 || retained_axis == substituted_axis {
         return Ok(None);
     }
@@ -814,6 +836,7 @@ pub fn trivariate_substitute_affine_axis(
     let affine_powers = polynomial_powers(&[offset.clone(), scale.clone()], substituted_count - 1)?;
     let mut reduced = independent_zero_grid(combined_count, remaining_count)?;
     for (first, rows) in polynomial.coefficients.iter().enumerate() {
+        check_work()?;
         for (second, row) in rows.iter().enumerate() {
             for (third, coefficient) in row.iter().enumerate() {
                 let exponents = [first, second, third];
@@ -827,6 +850,7 @@ pub fn trivariate_substitute_affine_axis(
             }
         }
     }
+    check_work()?;
     Ok(Some(BivariatePolynomial::new(reduced)))
 }
 
@@ -837,11 +861,12 @@ pub type TrivariateAxisSlices = (Vec<BivariatePolynomial>, [usize; 2]);
 /// Split ascending powers of `axis` into rectangular bivariate grids.
 /// Preserve stored extents, fill ragged gaps with zero and return the other
 /// axes in ascending order. An invalid axis or empty extent gives `Ok(None)`.
-/// A refused table or row returns an error without partial slices.
+/// A refused table or row and stopped work return distinct errors
+/// without partial slices.
 pub fn trivariate_axis_bivariate_coefficients(
     polynomial: &TrivariatePolynomial,
     axis: usize,
-) -> Result<Option<TrivariateAxisSlices>, TryReserveError> {
+) -> Result<Option<TrivariateAxisSlices>, PolynomialProofError> {
     trivariate_axis_slices_in_range(polynomial, axis, 1..=usize::MAX)
 }
 
@@ -851,7 +876,8 @@ fn trivariate_axis_slices_in_range(
     polynomial: &TrivariatePolynomial,
     axis: usize,
     admitted_counts: std::ops::RangeInclusive<usize>,
-) -> Result<Option<TrivariateAxisSlices>, TryReserveError> {
+) -> Result<Option<TrivariateAxisSlices>, PolynomialProofError> {
+    check_work()?;
     let Some(remaining) = other_tensor_axes(axis) else {
         return Ok(None);
     };
@@ -873,6 +899,7 @@ fn trivariate_axis_slices_in_range(
         )?));
     }
     for (first, rows) in polynomial.coefficients.iter().enumerate() {
+        check_work()?;
         for (second, row) in rows.iter().enumerate() {
             for (third, coefficient) in row.iter().enumerate() {
                 let exponents = [first, second, third];
@@ -881,42 +908,46 @@ fn trivariate_axis_slices_in_range(
             }
         }
     }
+    check_work()?;
     Ok(Some((coefficients, remaining)))
 }
 
 /// Evaluate ascending slices by Horner's rule, returning the other axes
 /// in ascending order. An invalid axis or empty extent gives `Ok(None)`.
-/// A refused slice or intermediate sum grid stops evaluation.
+/// A refused slice, a failed sum allocation or stopped work blocks evaluation.
 pub fn trivariate_specialize_axis_bivariate(
     polynomial: &TrivariatePolynomial,
     axis: usize,
     parameter: &Real,
-) -> Result<Option<(BivariatePolynomial, [usize; 2])>, TryReserveError> {
+) -> Result<Option<(BivariatePolynomial, [usize; 2])>, PolynomialProofError> {
     let Some((coefficients, remaining)) = trivariate_axis_bivariate_coefficients(polynomial, axis)?
     else {
         return Ok(None);
     };
     let mut value = BivariatePolynomial::new(zero_grid(1, 1)?);
     for coefficient in coefficients.into_iter().rev() {
+        check_work()?;
         value = bivariate_scale(value, parameter).sum(&coefficient)?;
     }
+    check_work()?;
     Ok(Some((value, remaining)))
 }
 
 /// Split exactly two stored powers into a constant and a possibly zero
 /// slope with the remaining axes in ascending order. Invalid axes, empty
 /// extents and other stored power counts give `Ok(None)` before allocation.
-/// A refused table or row returns an error.
+/// Refused storage or stopped work blocks both outputs.
 pub fn trivariate_linear_axis_coefficients(
     polynomial: &TrivariatePolynomial,
     axis: usize,
-) -> Result<Option<(BivariatePolynomial, BivariatePolynomial, [usize; 2])>, TryReserveError> {
+) -> Result<Option<(BivariatePolynomial, BivariatePolynomial, [usize; 2])>, PolynomialProofError> {
     let Some((coefficients, remaining)) = trivariate_axis_slices_in_range(polynomial, axis, 2..=2)?
     else {
         return Ok(None);
     };
     let [constant, linear]: [BivariatePolynomial; 2] =
         coefficients.try_into().expect("exactly two stored powers");
+    check_work()?;
     Ok(Some((constant, linear, remaining)))
 }
 
@@ -960,15 +991,16 @@ pub fn trivariate_from_bivariate_axes(
 
 /// Assemble ascending `axis` powers in the supplied axis permutation. Empty
 /// slices contribute zero if at least one slice has a stored scalar. An invalid
-/// permutation or no stored scalar gives `Ok(None)`. A refused tensor
-/// returns an error before any partial result can escape.
+/// permutation or no stored scalar gives `Ok(None)`. A refused tensor or
+/// stopped work returns an error before any partial result can escape.
 #[cold]
 #[inline(never)]
 pub fn trivariate_from_axis_bivariate_coefficients(
     coefficients: &[BivariatePolynomial],
     axis: usize,
     remaining: [usize; 2],
-) -> Result<Option<TrivariatePolynomial>, TryReserveError> {
+) -> Result<Option<TrivariatePolynomial>, PolynomialProofError> {
+    check_work()?;
     let mut axes = [axis, remaining[0], remaining[1]];
     axes.sort_unstable();
     if coefficients.is_empty() || axes != [0, 1, 2] {
@@ -994,6 +1026,7 @@ pub fn trivariate_from_axis_bivariate_coefficients(
     counts[remaining[1]] = second_count;
     let mut result = zero_trivariate_coefficients(counts)?;
     for (power, coefficient) in coefficients.iter().enumerate() {
+        check_work()?;
         for (first, row) in coefficient.coefficients.iter().enumerate() {
             for (second, value) in row.iter().enumerate() {
                 let mut exponents = [0; 3];
@@ -1004,6 +1037,7 @@ pub fn trivariate_from_axis_bivariate_coefficients(
             }
         }
     }
+    check_work()?;
     Ok(Some(TrivariatePolynomial {
         coefficients: result,
     }))
@@ -1076,9 +1110,7 @@ pub fn trivariate_divide_linear_axis_factor(
     if !exact {
         return Ok(None);
     }
-    Ok(trivariate_from_axis_bivariate_coefficients(
-        &quotient, axis, remaining,
-    )?)
+    trivariate_from_axis_bivariate_coefficients(&quotient, axis, remaining)
 }
 
 /// Substitute `lower + (upper - lower) * t` independently on each axis. Zero
@@ -1087,14 +1119,17 @@ pub fn trivariate_divide_linear_axis_factor(
 ///
 /// Preserve the maximum extents, even for a collapsed axis. Check the
 /// rectangular size, each table and row, and one reusable column before
-/// publishing a result. Scalar allocations are outside this guarantee.
+/// publishing a result. A stopped scope keeps its work receipt even
+/// for a constant map. Scalar allocations are outside this guarantee.
 pub fn trivariate_restrict_to_box_bounds(
     polynomial: &TrivariatePolynomial,
     bounds: [(&Real, &Real); 3],
-) -> Result<TrivariatePolynomial, TryReserveError> {
+) -> Result<TrivariatePolynomial, PolynomialProofError> {
+    check_work()?;
     let (planes, rows, columns) = polynomial.dimensions();
     let mut restricted = reserved_table(planes, &[rows, columns])?;
     for source in &polynomial.coefficients {
+        check_work()?;
         let mut plane = reserved_row(rows)?;
         for coefficients in source {
             let mut row = reserved_row(columns)?;
@@ -1116,6 +1151,7 @@ pub fn trivariate_restrict_to_box_bounds(
             restrict_power_row(row, bounds[2].0, bounds[2].1);
         }
         for plane in &mut restricted {
+            check_work()?;
             for c in 0..columns {
                 column.extend(plane.iter().map(|row| row[c].clone()));
                 restrict_power_row(&mut column, bounds[1].0, bounds[1].1);
@@ -1125,6 +1161,7 @@ pub fn trivariate_restrict_to_box_bounds(
             }
         }
         for b in 0..rows {
+            check_work()?;
             for c in 0..columns {
                 column.extend(restricted.iter().map(|plane| plane[b][c].clone()));
                 restrict_power_row(&mut column, bounds[0].0, bounds[0].1);
@@ -1134,6 +1171,7 @@ pub fn trivariate_restrict_to_box_bounds(
             }
         }
     }
+    check_work()?;
     Ok(TrivariatePolynomial {
         coefficients: restricted,
     })

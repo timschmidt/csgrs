@@ -66501,11 +66501,16 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Squared radius and region facts](rustdoc-audit.part-6.md#squared-radius-and-region-facts-30-december-2026)
 
+## Stopped sign and tensor queries (30 December 2026)
+
+[Sign memo publication, tensor maps and empty factors](rustdoc-audit.part-6.md#stopped-sign-and-tensor-queries-30-december-2026)
+
 ## Next work
 
-Revisit the remaining five changed files from the [first digest comparison](rustdoc-audit.part-6.md#historical-whole-file-versions).
-Start with Hypercurve's rational forms and grid tests, then Hypersolve's
-trivariate arithmetic and surface polynomial maps.
+All five remaining changed versions from the [first digest comparison](rustdoc-audit.part-6.md#historical-whole-file-versions)
+have been reread. At this checkpoint 75 Rust files match explicit whole-file
+digests and 3,500 lack one. Reconcile earlier references with source revisions
+and read each missing or changed version before crediting it.
 Follow the ownership of the incident radial pair, angular parameter,
 chord endpoint translations and tangent images through refusal and retry.
 Trace stationary images, vertical events and retracing through other

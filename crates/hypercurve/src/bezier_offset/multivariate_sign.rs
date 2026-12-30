@@ -386,7 +386,8 @@ pub(super) fn trivariate_binary_related_parameter_sign(
 /// remaining bivariate polynomial at its two selectors under the caller’s policy.
 /// Return no sign if every attempted relation or evaluation is inconclusive.
 /// A refused affine power, result grid or bivariate sign proof stops
-/// before the next relation.
+/// before the next relation. Denied substitution work remains a work
+/// failure even when another relation could be tried.
 pub(super) fn trivariate_affinely_related_parameter_sign(
     polynomial: &TrivariatePolynomial,
     first: &BezierParameter2,
@@ -410,8 +411,7 @@ pub(super) fn trivariate_affinely_related_parameter_sign(
             substituted_axis,
             &scale,
             &offset,
-        )
-        .map_err(|_| CurveError::StorageUnavailable)?
+        )?
         else {
             continue;
         };
@@ -1177,7 +1177,7 @@ pub(super) fn trivariate_parameter_triple_sign_by_refinement(
             continue;
         };
         let Some((specialized, remaining_axes)) = decided!(
-            coefficient_storage(trivariate_specialize_axis_bivariate(
+            polynomial_proof(trivariate_specialize_axis_bivariate(
                 polynomial, axis, parameter
             )),
             Ok

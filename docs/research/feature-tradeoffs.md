@@ -14,6 +14,31 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Stopped sign and tensor queries (30 December 2026)
+
+Keep the [interruption checks](rustdoc-audit.part-6.md#stopped-sign-and-tensor-queries-30-december-2026).
+They prevent a stopped query from publishing a cached sign or a mapped
+polynomial. The small tensor batch cost about 62 µs more at the median.
+Recheck that cost on larger axis slices before changing poll frequency.
+
+Twenty alternating pairs of fresh processes on one pinned CPU compared
+`49addb962` with this change at development optimization level 1. Each
+process warmed each case once, timed 64 queries into a preallocated vector,
+then checked every ordering or coefficient and dropped the results.
+
+| Batch | Median µs | Allocation and resize calls | Live requested bytes at return |
+| --- | --- | --- | --- |
+| Sign of x/(2+x) after four identity images | 26,219.43 → 26,140.07 | 112,064 → 112,064 | 0 → 0 |
+| Slice and reassemble 1+xyz, restrict, densify, substitute and specialize | 753.50 → 815.58 | 2,944 → 2,944 | 64,512 → 64,512 |
+
+The first query uses (x,x²) with x the positive root of 2x² = 1.
+The box reverses x and fixes y at 2. Separate substitutions use y = x+1
+and z = 2. Both builds returned to the original live byte and block
+counts after validation. GNU size reported 15,357,249 → 15,360,933 text
+bytes and 15,749,361 → 15,749,365 total bytes for the linked probe.
+These observations cover the development binary and these batches only.
+They do not measure peak memory or shipped size.
+
 ### Selected point replay (30 December 2026)
 
 Keep the [checked point and projection owners](rustdoc-audit.part-6.md#selected-point-replay-30-december-2026).

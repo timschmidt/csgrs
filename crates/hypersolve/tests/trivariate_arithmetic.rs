@@ -1588,3 +1588,76 @@ fn specialized_axis_searches_decline_before_coefficient_arithmetic() {
         assert_equal(&slices.last().unwrap().coefficients[0][0], &r(1));
     }
 }
+
+/// A missing extent is distinct from a stored zero. A second term
+/// or a partner with positive degree on every axis cannot fill it.
+#[test]
+fn products_require_a_scalar_in_each_factor() {
+    let p = tri(&[(r(2), [1; 3])]);
+    let unit = tri(&[(r(1), [0; 3])]);
+    for coefficients in [vec![], vec![vec![]], vec![vec![vec![]]]] {
+        let missing = TrivariatePolynomial { coefficients };
+        for partner in [&p, &unit] {
+            for (left, right) in [(&missing, partner), (partner, &missing)] {
+                assert_eq!(left.multiply(right), Err(UncertaintyReason::Unsupported));
+                assert_eq!(
+                    TrivariatePolynomial::sum_products(&[(&p, &unit, false), (left, right, true)]),
+                    Err(UncertaintyReason::Unsupported)
+                );
+            }
+        }
+    }
+    let zero = tri(&[]);
+    assert_eq!(zero.multiply(&p).unwrap(), zero);
+    assert_eq!(
+        TrivariatePolynomial::sum_products(&[(&p, &unit, false), (&zero, &p, true)]).unwrap(),
+        p
+    );
+}
+
+/// A stopped scope must reject a valid dense conversion even when
+/// the flat coefficient buffer would fit. A fresh retry retains strides.
+#[test]
+fn dense_conversion_checks_work() {
+    let p = sample_polynomial();
+    let denied = with_budget(WorkBudget::ZERO, || {
+        consume(WorkKind::RootRefinement, 1).unwrap_err();
+        assert_eq!(
+            p.to_dense_polynomial(),
+            Err(UncertaintyReason::BudgetExhausted)
+        );
+    });
+    assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+    assert_eq!(p.to_dense_polynomial().unwrap().dimensions(), &[3, 3, 2]);
+}
+
+/// No blocked affine substitution, slice, evaluation, reconstruction
+/// or box restriction can return an applicable result or a decline.
+#[test]
+fn axis_maps_check_work() {
+    let p = sample_polynomial();
+    let (slices, axes) = trivariate_axis_bivariate_coefficients(&p, 2)
+        .unwrap()
+        .unwrap();
+    let (a, b) = (r(0), r(1));
+    let denied = with_budget(WorkBudget::ZERO, || {
+        let receipt = consume(WorkKind::RootRefinement, 1).unwrap_err();
+        let blocked = [
+            trivariate_substitute_affine_axis(&p, 0, 1, &b, &a).unwrap_err(),
+            trivariate_axis_bivariate_coefficients(&p, 2).unwrap_err(),
+            trivariate_specialize_axis_bivariate(&p, 2, &a).unwrap_err(),
+            trivariate_linear_axis_coefficients(&p, 2).unwrap_err(),
+            trivariate_from_axis_bivariate_coefficients(&slices, 2, axes).unwrap_err(),
+            trivariate_restrict_to_box_bounds(&p, [(&a, &b); 3]).unwrap_err(),
+        ];
+        let expected = hypersolve::PolynomialProofError::BudgetExceeded(receipt);
+        assert_eq!(blocked, [expected; 6]);
+        // A declined axis is not available as a fallback after denial.
+        assert_eq!(trivariate_axis_bivariate_coefficients(&p, 3), Err(expected));
+    });
+    assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+    assert_eq!(
+        trivariate_from_axis_bivariate_coefficients(&slices, 2, axes).unwrap(),
+        Some(p)
+    );
+}

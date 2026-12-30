@@ -1648,7 +1648,7 @@ impl BezierAlgebraicChord2 {
         let support = decided!(self.independent_support_system(policy)?, Ok);
         let differential = parallel.differential()?;
         let Some(line_x) = decided!(
-            coefficient_storage(trivariate_from_axis_bivariate_coefficients(
+            polynomial_proof(trivariate_from_axis_bivariate_coefficients(
                 std::slice::from_ref(&support.line_x),
                 2,
                 [0, 1],
@@ -1658,7 +1658,7 @@ impl BezierAlgebraicChord2 {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
         let Some(line_y) = decided!(
-            coefficient_storage(trivariate_from_axis_bivariate_coefficients(
+            polynomial_proof(trivariate_from_axis_bivariate_coefficients(
                 std::slice::from_ref(&support.line_y),
                 2,
                 [0, 1],

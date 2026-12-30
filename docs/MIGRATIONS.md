@@ -5,6 +5,31 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Preserve stopped work in Hypersolve trivariate maps (2026-12-30)
+
+Handle `PolynomialProofError` in place of `TryReserveError` for these
+functions in `hypersolve::trivariate_arithmetic`.
+
+- `trivariate_substitute_affine_axis`
+- `trivariate_axis_bivariate_coefficients`
+- `trivariate_specialize_axis_bivariate`
+- `trivariate_linear_axis_coefficients`
+- `trivariate_from_axis_bivariate_coefficients`
+- `trivariate_restrict_to_box_bounds`
+
+Propagate the outer error with `?`. For a classification use
+`PolynomialProofError::reason` to distinguish `BudgetExhausted` from
+`StorageUnavailable`. Only `Ok(None)` permits another strategy when
+a map is optional. The box restriction always returns a tensor on
+success. `TrivariatePolynomial::to_dense_polynomial` keeps its error
+type and now also reports `UncertaintyReason::BudgetExhausted`.
+
+Supply at least one stored coefficient per factor to `multiply` and
+`sum_products`. Empty factors give `Unsupported` regardless of partner
+degree or other terms. For a zero factor, store one zero or lift the
+empty coefficient list with `from_axis_polynomial_or_zero`. Ragged
+omissions within a populated tensor still contribute zero.
+
 ## Use the squared radius in Hypercurve segment facts (2026-12-30)
 
 Replace `Segment2Facts::exact_rational_arc_radius` with

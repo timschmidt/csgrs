@@ -8394,7 +8394,7 @@ fn projected_selected_trivariate_candidate_has_subresultant_root_with_resultant_
     // field. Retaining their globally nonzero conjugate values would give the
     // symbolic subresultant the wrong specialized degree.
     let Some((mut target_coefficients, [0, 1])) = decided!(
-        coefficient_storage(trivariate_axis_bivariate_coefficients(
+        polynomial_proof(trivariate_axis_bivariate_coefficients(
             projected_incidence,
             2
         )),
@@ -8417,7 +8417,7 @@ fn projected_selected_trivariate_candidate_has_subresultant_root_with_resultant_
         }
     }
     let Some(projected_incidence) = decided!(
-        coefficient_storage(trivariate_from_axis_bivariate_coefficients(
+        polynomial_proof(trivariate_from_axis_bivariate_coefficients(
             &target_coefficients,
             2,
             [0, 1]
@@ -8565,7 +8565,7 @@ fn projected_selected_trivariate_candidate_has_subresultant_root_with_resultant_
             continue;
         }
         let Some(gcd) = decided!(
-            coefficient_storage(trivariate_from_axis_bivariate_coefficients(
+            polynomial_proof(trivariate_from_axis_bivariate_coefficients(
                 &report.coefficients,
                 2,
                 [0, 1]
@@ -8896,6 +8896,12 @@ impl BezierDirectPairRadialParallelFastPath2 {
         );
         self.expression_sign(&expression, target_parameter, policy)
     }
+}
+
+/// Preserve a stopped solver's work or storage reason at a sign query.
+/// A successful optional result may still decline a geometric shortcut.
+fn polynomial_proof<T>(proof: Result<T, hypersolve::PolynomialProofError>) -> Classification<T> {
+    Classification::from(proof.map_err(hypersolve::PolynomialProofError::reason))
 }
 
 /// A missing field enclosure permits another proof or a finer box.

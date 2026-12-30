@@ -24708,6 +24708,10 @@ fn trivariate_linear_sign_work_refusal() {
     let run = || trivariate_linear_axis_resultant_sign(&p, &x, &y, &x);
     let stopped = with_budget(WorkBudget::ZERO, || {
         assert!(consume(WorkKind::RootRefinement, 1).is_err());
+        assert_eq!(
+            polynomial_proof(trivariate_linear_axis_coefficients(&p, 0)),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        );
         assert!(matches!(
             run(),
             Err(CurveError::UncertainFiniteCurveProjection {

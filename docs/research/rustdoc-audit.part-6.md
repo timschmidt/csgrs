@@ -8362,3 +8362,124 @@ across both feature configurations. No Rust caller uses the old field.
 Local evidence branch `rustdoc-fiber-identity-20261230` at
 `98f1b39564fdf153d53f80753fc1f7e771ef26a5` retains `docs/evidence/2026-12-30-fiber-identity`
 (178 files, 582,801 bytes, digest `dacf0b285a29e577ebe9419c1fef4b6d5be6596a79a20b4a7808c4f5e5a12bcb`).
+
+## Stopped sign and tensor queries (30 December 2026)
+
+On `49addb962`, the initial inventory found five Rust files with a
+different digest. Read all five and reviewed the edits through the final
+5,114 lines below. The callers and storage tests were checked at the
+affected sites. P3, P6, P14, P20 and P35–P37 apply. The [migration](../MIGRATIONS.md#preserve-stopped-work-in-hypersolve-trivariate-maps-2026-12-30)
+and [measurements](feature-tradeoffs.md#stopped-sign-and-tensor-queries-30-december-2026)
+cover the public errors and cost.
+
+### When a sign can be reused
+
+A rational image must validate the weight before substituting its
+numerators. Structural identity can spare a join. Replacing an expression
+by a constant must still account for its guards. For example, storing
+`(2/x)/(3/y)` as `2y²/(3xy)` keeps both excluded axes. The grid test
+checks those axes and the opposite signs at (4,5) and (4,−5).
+Negative weights also matter when lifting an odd total degree. Checked
+the recursive image with values −148/3 and 458/9, the power tables,
+workspace refusals and fresh retries. For a second contact on a circle
+the displacement from A is `−2((A−C)·D)D/(D·D)` for nonzero D. The
+positive denominator preserves sign. A discriminant alone cannot
+choose a branch or establish membership on a trimmed arc.
+
+A sign entry belongs to one policy scope, shared point storage and an
+equal query polynomial. The two failing probes cancelled after dispatch
+while copying the key or growing the table. Both published a positive
+answer for x²+y²−1 at (1,2). The scope now reserves the slot and checks
+work before insertion. Under both policies the tests require the
+cancellation receipt, no entry, then a positive retry and reuse. The
+exact value is 4. The first dispatch count probe expected seven products.
+The packed evaluation used three. The regression pins zero comparisons
+and three products on retry, then zero of each on the hit.
+
+### Which axes carry coefficients
+
+An empty factor multiplied by 2xyz used to produce a zero tensor.
+The partner supplied enough extent for the shape calculation. Require
+a stored scalar in each factor before combining extents, even in a
+signed sum. A stored zero is valid. Missing rows inside a populated
+tensor still represent zero. Dense conversion pads the box with the
+last index varying fastest. Slices retain the order of the remaining
+axes. Restriction can reverse or collapse an interval.
+
+The dense conversion and all six axis maps accepted a stopped scope.
+They now check work during traversal and before returning a constructed
+answer. The six public maps expose `PolynomialProofError`. A declined
+optional map, failed allocation and stopped calculation remain distinct.
+The failed blanket conversion experiment made unrelated classification
+calls ambiguous. Hypercurve now projects the reason only at classification
+sites and propagates the error directly elsewhere. Tests distinguish
+storage refusals, denied work and cancellation during allocation,
+including the reusable restriction column. Fresh retries must succeed.
+
+Read the division and factor checks through complete reconstruction.
+A raw quotient alone gives no divisibility proof. Search limits on
+multi-affine candidates can leave a factor undiscovered. Checked the
+grid identities, six permutations, padded powers, repeated factors
+and the roots 1/2 and −3 of 2t²+5t−3. The unchanged surface tests
+also exercise degree 80, unequal knot spans, the squared similarity
+scale 25 and the homogeneous lift W²+3XY+2Y². Its values at (2,3,5)
+and (2,3,0) are 61 and 36. A requested lift to degree one fails.
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/rational_form.rs` `233be8d6a7fdcc32049e68f4a36fe4171fdcef513ca81ecb938e3a29bd363878`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/rational_form/grid_tests.rs` `9b11e0280dc34a7519f5538e6a2112a9d08d4a742bea60c2f92f7c664fa46303`
+- Whole-file SHA-256 `crates/hypersolve/src/trivariate_arithmetic.rs` `37cec1a8de714d2c6f138bc9dadcd639e0f5d2eb0b12a8df36191e951e9ef165`
+- Whole-file SHA-256 `crates/hypersolve/tests/trivariate_arithmetic.rs` `1759e96bc49c6df35059a2a7153f26c359900f1411141745d8816f5820749149`
+- Whole-file SHA-256 `crates/hypersolve/tests/surface_polynomial_maps.rs` `43d3b715ed2476691b33332d6f8a13d8b9330e45815c3912eae8facbb264f281`
+
+### Sign consumers after the migration
+
+The caller migration changed a sixth previously recorded version.
+Read all 1,521 lines of the multivariate sign module and followed its
+result through the chord denominator sign and the oblique cusp
+discriminant. The six-file total is 6,635 lines. The first five are
+listed in the archived whole-file table. Its patch also covers this
+sixth digest against the parent.
+
+Affine substitution now propagates the proof error. Specializing the
+first represented axis maps its reason into the sign classification.
+The remaining two selectors stay in axis order. For isolated selectors,
+a zero linear resultant needs opposite endpoint signs to select the
+right conjugate unless the slope vanishes and the constant decides.
+After eight bisections the symbolic path can replay the original
+cubic before reducing selected powers. It verifies a repeated candidate
+by dividing twice. A proved zero factor suffices even if the other
+sign is unavailable. The 24-split ceiling limits this search only.
+A completed but inconclusive refinement can use the qualified policy
+terminal. A denied substitution cannot.
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/multivariate_sign.rs` `96dd734adfcd09309e4fec94b7575118415266fa8dfafb34ac55aa44a5ed911e`
+
+### Evidence and limits
+
+* Passed 53 default-feature tests across both crates. With tracing,
+  Hypersolve passed 4 surface, 24 trivariate and 10 storage cases.
+  Hypercurve passed 13 sign and grid cases plus 26 tests across four
+  integration targets with tracing and SVG. The level-one optimized
+  caller selection passed 90. Selections overlap.
+* Both crates passed library and test Clippy with warnings denied
+  and the selected features. Workspace formatting passed. Nightly
+  public and private docs passed with warnings denied at defaults and
+  all features, including fields, links, exports, derived methods and
+  the rendered map signatures. All-feature test checking and expansion
+  found documentation on all 3,793 Hypercurve and 740 Hypersolve
+  library tests and on 24, 4 and 312 tests in the three Hypersolve
+  integration targets.
+* The source inventory found 1,284 documented local declarations.
+  Of 105,157 parsed declarations, 103,315 had literal docs, 1,839
+  had inner docs and three included READMEs. All 115 integration
+  digests matched. These inventories cannot establish semantic coverage.
+  Full workflows were waived. The separate K06 comparison targets the
+  earlier point ownership change.
+* Checked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+  against archived evidence, including 40 failures, four controls and
+  the R7 leak records. No new CORE case or upstream rerun.
+
+Local evidence branch `rustdoc-joint-form-review-20261230` at
+`29c89d8562ca670b80fd1b9e8abdaae790044895` retains
+`docs/evidence/2026-12-30-joint-form-review` (84 files, 285,951 bytes,
+digest `decdcce4dba70d1500805203a2212defbea77b65ed5a32e95c324d6b4a22053d`).

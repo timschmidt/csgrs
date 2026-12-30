@@ -2993,7 +2993,7 @@ pub(super) fn selected_trivariate_third_axis_parameters_bounded(
         ))
     } else {
         match decided!(
-            coefficient_storage(trivariate_linear_axis_coefficients(polynomial, 0)),
+            polynomial_proof(trivariate_linear_axis_coefficients(polynomial, 0)),
             Ok
         ) {
             Some((constant, linear, [1, 2])) => {

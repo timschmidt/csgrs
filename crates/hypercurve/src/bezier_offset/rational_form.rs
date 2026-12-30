@@ -893,7 +893,9 @@ impl<'a> PointSignScope<'a> {
     }
 
     /// Reuse a decided sign for the same storage and polynomial within this policy.
-    /// Check the work budget before lookup and again before recording a new decision.
+    /// Check work before lookup, after dispatch and after reserving both
+    /// the key and its slot. Cancellation during either allocation drops
+    /// the key without adding a decision to this scope.
     fn polynomial_sign(
         &mut self,
         source: &CurvePoint2,
@@ -925,10 +927,9 @@ impl<'a> PointSignScope<'a> {
             && let Classification::Decided(sign) = &result
         {
             let key = decided!(crate::storage::copy_bivariate(polynomial), Ok);
-            decided!(
-                crate::storage::push(&mut self.decided, (source.clone(), key, *sign)),
-                Ok
-            );
+            decided!(crate::storage::reserve_for_append(&mut self.decided, 1), Ok);
+            decided!(crate::policy::poll_work(), Ok);
+            self.decided.push((source.clone(), key, *sign));
         }
         Ok(result)
     }
@@ -1291,6 +1292,50 @@ mod tests {
                 );
                 assert_eq!(scope.decided.len(), 1);
                 assert_eq!(scope.decided[0].1, polynomial);
+            }
+        }
+    }
+
+    /// At (1,2), x² + y² − 1 is positive. Cancellation while copying
+    /// its key or growing the sign table must leave no reusable proof.
+    #[test]
+    fn cancelled_sign_memo() {
+        use crate::storage::{interrupt_growth, interrupt_workspace_for};
+        use hypersolve::work_budget::{
+            CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+        };
+
+        let source = CurvePoint2::from(point(1, 2));
+        let polynomial = bivariate(&[&[-1, 0, 1], &[], &[1]]);
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for growth in [true, false] {
+                let mut scope = PointSignScope::new(&policy);
+                scope.memoize = true;
+                let token = CancellationToken::new();
+                let attempt = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+                    let sign = || scope.polynomial_sign(&source, &polynomial);
+                    let cancel = Some(token.clone());
+                    let result = if growth {
+                        interrupt_growth::<(CurvePoint2, BivariatePolynomial, RealSign), _>(
+                            0, cancel, sign,
+                        )
+                    } else {
+                        interrupt_workspace_for::<Real, _>(3, 0, cancel, sign)
+                    };
+                    assert_eq!(
+                        result.unwrap(),
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    );
+                });
+                assert_eq!(attempt.result.unwrap_err().kind(), WorkKind::Cancellation);
+                assert!(scope.decided.is_empty());
+                for products in [3, 0] {
+                    let sign = crate::test_support::check_rational_dispatch((0, products), || {
+                        scope.polynomial_sign(&source, &polynomial)
+                    });
+                    assert_eq!(sign.unwrap(), Classification::Decided(RealSign::Positive));
+                    assert_eq!(scope.decided.len(), 1);
+                }
             }
         }
     }

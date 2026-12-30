@@ -118,6 +118,24 @@ fn division_keeps_both_weights() {
     let quotient = crate::test_support::decided(divide());
     assert_eq!(quotient.numerator, bivariate(&[&[0, 0, 2]]));
     assert_eq!(quotient.denominator, bivariate(&[&[0, 0], &[0, 3]]));
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let sign = |x, y| {
+            point_rational_form_sign(
+                &point(x, y).into(),
+                &quotient.numerator,
+                &quotient.denominator,
+                &policy,
+            )
+        };
+        for (x, y) in [(0, 5), (4, 0), (0, 0)] {
+            assert!(matches!(
+                sign(x, y),
+                Err(CurveError::ZeroRationalPointDenominator)
+            ));
+        }
+        assert_eq!(decided_ok(sign(4, 5)), RealSign::Positive);
+        assert_eq!(decided_ok(sign(4, -5)), RealSign::Negative);
+    }
 }
 
 /// Centers five units apart with radii three and two are externally

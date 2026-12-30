@@ -677,6 +677,20 @@ fn trivariate_tensor_reservation_retry() {
         missing.to_dense_polynomial(),
         Err(UncertaintyReason::Unsupported)
     );
+    // Cancelling on the shape row must also suppress the completed grid.
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    let token = CancellationToken::new();
+    let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        WATCH.set(Some(Layout::array::<usize>(3).unwrap()));
+        CANCEL_ON_WATCH.set(Some(token.clone()));
+        let result = dense();
+        assert!(WATCH.take().is_none());
+        assert!(CANCEL_ON_WATCH.take().is_none());
+        assert_eq!(result, Err(UncertaintyReason::BudgetExhausted));
+    });
+    assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
     let grid = dense().unwrap();
     assert_eq!(grid.dimensions(), &[2, 3, 2]);
     assert_eq!(
@@ -7111,8 +7125,14 @@ mod chart_storage {
         p.coefficients[0][0].push(1.into());
         let substitute =
             || trivariate_substitute_affine_axis(&p, 0, 1, &Real::one(), &Real::zero());
-        assert!(refuse_row::<Vec<Real>, _>(7, substitute).is_err());
-        assert!(refuse_row::<Vec<Real>, _>(17, substitute).is_err());
+        assert_eq!(
+            refuse_row::<Vec<Real>, _>(7, substitute),
+            Err(PolynomialProofError::StorageUnavailable)
+        );
+        assert_eq!(
+            refuse_row::<Vec<Real>, _>(17, substitute),
+            Err(PolynomialProofError::StorageUnavailable)
+        );
         let q = substitute().unwrap().unwrap();
         assert_eq!(
             bivariate_specialize_first(&q, &Real::one()).unwrap(),
@@ -7672,7 +7692,10 @@ fn axis_division_storage_discriminant_and_slices() {
         P::new(vec![ints(&[1])]),
     ];
     let build = || trivariate_from_axis_bivariate_coefficients(&slices, 2, [0, 1]);
-    assert!(refuse_row::<Vec<Real>, _>(13, build).is_err());
+    assert_eq!(
+        refuse_row::<Vec<Real>, _>(13, build),
+        Err(PolynomialProofError::StorageUnavailable)
+    );
     let source = build().unwrap().unwrap();
     let split = || trivariate_quadratic_axis_factorizations(&source, 2, Default::default());
     for skip in 0..4 {
@@ -7686,7 +7709,10 @@ fn axis_division_storage_discriminant_and_slices() {
     assert!(refuse_row::<Real, _>(13, root).is_err());
     assert_eq!(root().unwrap().unwrap().coefficients, vec![linear]);
     let specialize = || trivariate_specialize_axis_bivariate(&source, 2, &Real::one());
-    assert!(refuse_final_row::<Real, _>(13, specialize).is_err());
+    assert_eq!(
+        refuse_final_row::<Real, _>(13, specialize),
+        Err(PolynomialProofError::StorageUnavailable)
+    );
     assert_eq!(
         specialize().unwrap().unwrap().0.coefficients,
         vec![ints(&[3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2])]
@@ -9176,12 +9202,40 @@ fn affine_restriction_storage_and_retry() {
     let tensor = TrivariatePolynomial::new(vec![vec![ints(&[1])], vec![], vec![vec![], p]]);
     let end = -&a;
     let pull = || trivariate_restrict_to_box_bounds(&tensor, [(&c, &end), (&a, &a), (&a, &b)]);
-    assert!(refuse_row::<Vec<Vec<Real>>, _>(3, pull).is_err());
-    assert!(refuse_row::<Vec<Real>, _>(2, pull).is_err());
+    assert_eq!(
+        refuse_row::<Vec<Vec<Real>>, _>(3, pull),
+        Err(PolynomialProofError::StorageUnavailable)
+    );
+    assert_eq!(
+        refuse_row::<Vec<Real>, _>(2, pull),
+        Err(PolynomialProofError::StorageUnavailable)
+    );
     for skip in 0..6 {
-        assert!(refuse_matching_row::<Real, _>(7, skip, pull).is_err());
+        assert_eq!(
+            refuse_matching_row::<Real, _>(7, skip, pull),
+            Err(PolynomialProofError::StorageUnavailable)
+        );
     }
-    assert!(refuse_row::<Real, _>(3, pull).is_err());
+    assert_eq!(
+        refuse_row::<Real, _>(3, pull),
+        Err(PolynomialProofError::StorageUnavailable)
+    );
+    // The single column is the last table needed before substitution.
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    let token = CancellationToken::new();
+    let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        WATCH.set(Some(Layout::array::<Real>(3).unwrap()));
+        CANCEL_ON_WATCH.set(Some(token.clone()));
+        let result = pull();
+        assert!(WATCH.take().is_none());
+        assert!(CANCEL_ON_WATCH.take().is_none());
+        assert!(
+            matches!(result, Err(PolynomialProofError::BudgetExceeded(receipt)) if receipt.kind()==WorkKind::Cancellation)
+        );
+    });
+    assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
     let result = pull().unwrap();
     assert_eq!(result.dimensions(), (3, 2, 7));
     for (index, multiplier) in [4, -12, 9].into_iter().enumerate() {

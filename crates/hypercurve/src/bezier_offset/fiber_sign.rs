@@ -2780,7 +2780,7 @@ pub(super) fn algebraic_selected_fiber_pair_trivariate_root(
         }
 
         let restricted = decided!(
-            coefficient_storage(trivariate_restrict_to_box_bounds(
+            polynomial_proof(trivariate_restrict_to_box_bounds(
                 incidence,
                 [
                     (alpha.interval().start(), alpha.interval().end()),
@@ -2800,7 +2800,7 @@ pub(super) fn algebraic_selected_fiber_pair_trivariate_root(
             return Ok(Classification::Decided(false));
         }
         let Some((coefficients, [0, 1])) = decided!(
-            coefficient_storage(trivariate_axis_bivariate_coefficients(&restricted, 2)),
+            polynomial_proof(trivariate_axis_bivariate_coefficients(&restricted, 2)),
             Ok
         ) else {
             steps = next_steps(steps)?;
@@ -2897,7 +2897,7 @@ pub(super) fn algebraic_selected_fiber_pair_projected_root_via_subresultants_str
     let specialize_degree = |polynomial: &TrivariatePolynomial|
      -> CurveResult<Classification<Option<TrivariatePolynomial>>> {
         let Some((mut coefficients, [0, 1])) =
-            decided!(coefficient_storage(trivariate_axis_bivariate_coefficients(polynomial, 2)), Ok)
+            decided!(polynomial_proof(trivariate_axis_bivariate_coefficients(polynomial, 2)), Ok)
         else {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
@@ -2927,7 +2927,7 @@ pub(super) fn algebraic_selected_fiber_pair_projected_root_via_subresultants_str
                 Ok(Classification::Decided(None))
             }
             Classification::Decided(_) => Ok(Classification::Decided(
-                decided!(coefficient_storage(trivariate_from_axis_bivariate_coefficients(&coefficients, 2, [0, 1])), Ok),
+                decided!(polynomial_proof(trivariate_from_axis_bivariate_coefficients(&coefficients, 2, [0, 1])), Ok),
             )),
             Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
         }
@@ -2959,13 +2959,13 @@ pub(super) fn algebraic_selected_fiber_pair_projected_root_via_subresultants_str
         return Ok(Classification::Decided(false));
     }
     let Some((image_coefficients, [0, 1])) = decided!(
-        coefficient_storage(trivariate_axis_bivariate_coefficients(&image_incidence, 2)),
+        polynomial_proof(trivariate_axis_bivariate_coefficients(&image_incidence, 2)),
         Ok
     ) else {
         return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
     };
     let Some((projected_coefficients, [0, 1])) = decided!(
-        coefficient_storage(trivariate_axis_bivariate_coefficients(
+        polynomial_proof(trivariate_axis_bivariate_coefficients(
             &projected_incidence,
             2
         )),
@@ -3037,7 +3037,7 @@ pub(super) fn algebraic_selected_fiber_pair_projected_root_via_subresultants_str
             continue;
         }
         let Some(gcd) = decided!(
-            coefficient_storage(trivariate_from_axis_bivariate_coefficients(
+            polynomial_proof(trivariate_from_axis_bivariate_coefficients(
                 &coefficients,
                 2,
                 [0, 1]
