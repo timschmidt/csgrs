@@ -1,11 +1,13 @@
 //! Exact Newton interpolation for individual fibers and retained tensor
 //! axes. Preserve ordinate scale, omitted degree-drop nodes and zero
-//! coefficients. Return the storage failure before publishing any row.
+//! coefficients. A storage failure or stopped scope leaves no partial row.
 use super::*;
 
-/// Why exact interpolation could not publish a trimmed polynomial.
+/// Why a coefficient grid could not be prepared or interpolated.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum InterpolationFailure {
+    /// The work scope stopped before the row was complete.
+    BudgetExhausted,
     /// A sample or coefficient row could not be reserved.
     StorageUnavailable,
     /// A divided difference had no exact quotient.
@@ -15,12 +17,21 @@ pub(super) enum InterpolationFailure {
     UndecidedCoefficient,
 }
 
+/// Poll shared work between rows, Newton orders and result publication.
+/// The scope keeps the first denial. No promotion is charged here.
+pub(super) fn check_grid_work() -> Result<(), InterpolationFailure> {
+    crate::work_budget::check_work().map_err(|_| InterpolationFailure::BudgetExhausted)
+}
+
 /// Preserve the distinction between an unavailable divided difference and an undecidable
 /// leading coefficient in the tensor report.
 pub(super) const fn trivariate_interpolation_status(
     failure: InterpolationFailure,
 ) -> TrivariateConstraintResultantStatus {
     match failure {
+        InterpolationFailure::BudgetExhausted => {
+            TrivariateConstraintResultantStatus::BudgetExhausted
+        }
         InterpolationFailure::StorageUnavailable => {
             TrivariateConstraintResultantStatus::StorageUnavailable
         }
@@ -30,6 +41,32 @@ pub(super) const fn trivariate_interpolation_status(
         InterpolationFailure::UndecidedCoefficient => {
             TrivariateConstraintResultantStatus::UndecidedCoefficient
         }
+    }
+}
+
+/// Map a failed coefficient grid onto a constrained-axis minor report.
+pub(super) const fn constrained_minor_status(
+    failure: InterpolationFailure,
+) -> TrivariateConstraintSubresultantStatus {
+    use TrivariateConstraintSubresultantStatus as Status;
+    match failure {
+        InterpolationFailure::StorageUnavailable => Status::StorageUnavailable,
+        InterpolationFailure::BudgetExhausted => Status::BudgetExhausted,
+        InterpolationFailure::Division => Status::InterpolationDivisionFailed,
+        InterpolationFailure::UndecidedCoefficient => Status::UndecidedCoefficient,
+    }
+}
+
+/// Map a failed coefficient grid onto a two-polynomial minor report.
+pub(super) const fn system_minor_status(
+    failure: InterpolationFailure,
+) -> TrivariatePolynomialSystemSubresultantStatus {
+    use TrivariatePolynomialSystemSubresultantStatus as Status;
+    match failure {
+        InterpolationFailure::StorageUnavailable => Status::StorageUnavailable,
+        InterpolationFailure::BudgetExhausted => Status::BudgetExhausted,
+        InterpolationFailure::Division => Status::InterpolationDivisionFailed,
+        InterpolationFailure::UndecidedCoefficient => Status::UndecidedCoefficient,
     }
 }
 
@@ -59,14 +96,18 @@ impl From<TryReserveError> for InterpolationFailure {
     }
 }
 
-/// Reserve the table before evaluating its first row. An unsuccessful
-/// interpolation drops every earlier row.
-pub(super) fn interpolated_rows<T>(
+/// Reserve the table before evaluating its first row. Check work
+/// between rows and discard all earlier rows on failure. This covers
+/// sampled grids, terminal coefficient copies and interpolation.
+pub(super) fn grid_rows<T>(
     values: impl ExactSizeIterator<Item = Result<T, InterpolationFailure>>,
 ) -> Result<Vec<T>, InterpolationFailure> {
+    check_grid_work()?;
     let mut rows = reserved_row(values.len())?;
+    check_grid_work()?;
     for value in values {
         rows.push(value?);
+        check_grid_work()?;
     }
     Ok(rows)
 }
@@ -107,6 +148,7 @@ pub(super) fn interpolate_samples_untrimmed(
     // content once instead of carrying it through every divided difference;
     // restore its signed value only after reconstruction. Arbitrary exact
     // ordinates retain the same general coefficient-field path.
+    check_grid_work()?;
     let mut differences = reserved_row(samples.len())?;
     let mut rational_values = reserved_row(samples.len())?;
     for sample in samples {
@@ -135,6 +177,7 @@ pub(super) fn interpolate_samples_untrimmed(
     };
     drop(rational_values);
     for order in 1..samples.len() {
+        check_grid_work()?;
         for index in (order..samples.len()).rev() {
             differences[index] = ((&differences[index] - &differences[index - 1])
                 / (&samples[index].parameter_value - &samples[index - order].parameter_value))
@@ -143,6 +186,7 @@ pub(super) fn interpolate_samples_untrimmed(
     }
     let mut result = reserved_row(samples.len())?;
     for (sample, coefficient) in samples.iter().zip(differences).rev() {
+        check_grid_work()?;
         multiply_by_linear_factor(&mut result, -sample.parameter_value.clone());
         result[0] += coefficient;
     }
@@ -151,6 +195,7 @@ pub(super) fn interpolate_samples_untrimmed(
             *coefficient *= &scale;
         }
     }
+    check_grid_work()?;
     Ok(result)
 }
 
@@ -180,7 +225,7 @@ pub(super) fn interpolate_rectangular_tensor_grid(
     if second_count == 0 || samples.iter().any(|row| row.len() != second_count) {
         return Err(InterpolationFailure::Division);
     }
-    let second_polynomials = interpolated_rows(samples.iter().map(|row| {
+    let second_polynomials = grid_rows(samples.iter().map(|row| {
         let nodes = collect_row(row.iter().enumerate().map(|(i, value)| PolynomialSample {
             parameter_value: Real::from(i as u64),
             value: value.clone(),
@@ -197,7 +242,7 @@ pub(super) fn interpolate_columns(
     width: usize,
     min_precision: i32,
 ) -> Result<BivariatePolynomial, InterpolationFailure> {
-    let columns = interpolated_rows((0..width).map(|power| {
+    let columns = grid_rows((0..width).map(|power| {
         let samples = collect_row(rows.iter().enumerate().map(|(i, row)| PolynomialSample {
             parameter_value: Real::from(i as u64),
             value: row.get(power).cloned().unwrap_or_else(Real::zero),
@@ -210,7 +255,9 @@ pub(super) fn interpolate_columns(
             row[power] = value;
         }
     }
-    Ok(finish_bivariate(coefficients)?)
+    let result = finish_bivariate(coefficients)?;
+    check_grid_work()?;
+    Ok(result)
 }
 
 /// Interpolate each trailing plane and then its coefficients along
@@ -228,7 +275,7 @@ pub(super) fn interpolate_rectangular_tensor_cube(
     {
         return Err(InterpolationFailure::Division);
     }
-    let trailing = interpolated_rows(
+    let trailing = grid_rows(
         samples
             .iter()
             .map(|p| interpolate_rectangular_tensor_grid(p, min_precision)),
@@ -255,25 +302,38 @@ pub(super) fn interpolate_rectangular_tensor_cube(
             }
         }
     }
+    finish_trivariate(coefficients)
+}
+
+/// Trim proved zero tails and preserve one stored zero for a vanishing
+/// tensor, including terminal coefficients extracted from a ragged input.
+pub(super) fn finish_trivariate(
+    mut coefficients: Vec<Vec<Vec<Real>>>,
+) -> Result<TrivariatePolynomial, InterpolationFailure> {
     trim_trivariate_planes(&mut coefficients);
     if coefficients.is_empty() {
+        coefficients.try_reserve_exact(1)?;
         coefficients.push(zero_grid(1, 1)?);
     }
+    check_grid_work()?;
     Ok(TrivariatePolynomial::new(coefficients))
 }
 
 /// Clone a single scalar zero throughout a dense cube after checking
 /// the table, planes and rows independently.
-fn zero_cube(
+pub(super) fn zero_cube(
     depth: usize,
     height: usize,
     width: usize,
-) -> Result<Vec<Vec<Vec<Real>>>, TryReserveError> {
+) -> Result<Vec<Vec<Vec<Real>>>, InterpolationFailure> {
+    check_grid_work()?;
     let zero = Real::zero();
     let mut cube = reserved_row(depth)?;
     for _ in 0..depth {
+        check_grid_work()?;
         let mut plane = reserved_row(height)?;
         for _ in 0..height {
+            check_grid_work()?;
             let mut row = reserved_row(width)?;
             row.resize(width, zero.clone());
             plane.push(row);

@@ -17,7 +17,7 @@ use hyperreal::{CertifiedRealSign, Rational, Real, RealSign};
 use crate::bareiss::{BareissError, determinant_bareiss, determinant_integer_polynomial_matrix};
 use crate::classification::{Classification, UncertaintyReason};
 use crate::curve_substitution::RationalParametricCurve2;
-use crate::integer_interpolation::{primitive_gcd_rows, reserved_row};
+use crate::integer_interpolation::{array_row, primitive_gcd_rows, reserved_row};
 use crate::resultant::{
     UnivariateResultantError, is_zero_polynomial, real_pow,
     resultant_exact_rational_polynomials_value, resultant_univariate_polynomials, sylvester_matrix,
@@ -39,9 +39,10 @@ use component::{
 /// Extend a reserved Newton basis for the dense tensor grid.
 pub(crate) use interpolation::multiply_by_linear_factor;
 use interpolation::{
-    InterpolationFailure, interpolate_parameter_values, interpolate_rectangular_tensor_cube,
+    InterpolationFailure, check_grid_work, constrained_minor_status, grid_rows,
+    interpolate_parameter_values, interpolate_rectangular_tensor_cube,
     interpolate_rectangular_tensor_grid, interpolate_samples, interpolate_samples_untrimmed,
-    interpolated_rows, trivariate_interpolation_status,
+    system_minor_status, trivariate_interpolation_status,
 };
 
 /// Selects which curve parameter remains after exact elimination.
@@ -292,7 +293,8 @@ pub enum TrivariateConstraintResultantStatus {
     StorageUnavailable,
     /// The enclosing operation declined this algebraic elimination.
     BudgetExhausted,
-    /// The tensor or constraint had no stored entries, or the tensor was identically zero.
+    /// The tensor or constraint had no stored entries. A stored zero
+    /// tensor with a valid constraint projects to the zero polynomial.
     EmptyPolynomial,
     /// A coefficient remained unknown after bounded refinement and the strict
     /// exact predicate cascade.
@@ -335,7 +337,8 @@ pub enum TrivariateConstraintSubresultantStatus {
     StorageUnavailable,
     /// The enclosing operation declined this algebraic elimination.
     BudgetExhausted,
-    /// The coefficient tensor or univariate constraint had no stored scalar entries.
+    /// Either input had no stored scalar entries or the tensor was
+    /// identically zero, so there is no positive order to construct.
     EmptyPolynomial,
     /// A coefficient remained unknown after bounded refinement and the strict
     /// exact predicate cascade.
@@ -848,126 +851,84 @@ impl Default for CurveIntersectionResultantConfig {
 /// candidate roots against the selected algebraic branches.
 /// A work budget charges one promotion after degree admission, before the
 /// interpolation grid is constructed. Exhaustion returns no resultant.
+///
+/// Checked reservations cover input copies, fiber rows, grids and
+/// output tables. A storage refusal or work denial, including cancellation
+/// during reconstruction, returns no polynomial evidence. Individual
+/// scalar operations can allocate separately.
 pub fn resultant_trivariate_polynomial_univariate_constraint(
     polynomial: &TrivariatePolynomial,
     constraint: &[Real],
     eliminated_axis: TrivariatePolynomialAxis,
     config: CurveIntersectionResultantConfig,
 ) -> TrivariateConstraintResultantReport {
+    use TrivariateConstraintResultantStatus as Status;
     let retained_axis_indices = match eliminated_axis {
         TrivariatePolynomialAxis::First => [1, 2],
         TrivariatePolynomialAxis::Second => [0, 2],
         TrivariatePolynomialAxis::Third => [0, 1],
     };
     let retained_axes = retained_axis_indices.map(trivariate_axis_from_index);
-    let report =
-        |status, degree_bounds, resultant, resultant_error| TrivariateConstraintResultantReport {
+    let report = |status, degree_bounds, resultant, resultant_error| {
+        let (status, resultant) = if crate::work_budget::exhaustion().is_some() {
+            (Status::BudgetExhausted, None)
+        } else {
+            (status, resultant)
+        };
+        TrivariateConstraintResultantReport {
             status,
             eliminated_axis,
             retained_axes,
             degree_bounds,
             resultant,
             resultant_error,
-        };
-    if crate::work_budget::exhaustion().is_some() {
-        return report(
-            TrivariateConstraintResultantStatus::BudgetExhausted,
-            [0, 0],
-            None,
-            None,
-        );
-    }
-    if trivariate_polynomial_is_empty(polynomial) || constraint.is_empty() {
-        return report(
-            TrivariateConstraintResultantStatus::EmptyPolynomial,
-            [0, 0],
-            None,
-            None,
-        );
-    }
-    let constraint = match trim_trailing_zeroes(constraint.to_vec(), config.min_precision) {
-        Ok(constraint) => constraint,
-        Err(()) => {
-            return report(
-                TrivariateConstraintResultantStatus::UndecidedCoefficient,
-                [0, 0],
-                None,
-                None,
-            );
         }
     };
-    if constraint.len() <= 1 {
-        return report(
-            TrivariateConstraintResultantStatus::InvalidConstraint,
-            [0, 0],
-            None,
-            None,
-        );
+    if crate::work_budget::exhaustion().is_some() {
+        return report(Status::BudgetExhausted, [0, 0], None, None);
     }
+    if trivariate_polynomial_is_empty(polynomial) || constraint.is_empty() {
+        return report(Status::EmptyPolynomial, [0, 0], None, None);
+    }
+    let mut constraint = match trimmed_constraint(constraint, config.min_precision) {
+        Ok(row) if row.len() > 1 => row,
+        Ok(_) => return report(Status::InvalidConstraint, [0, 0], None, None),
+        Err(failure) => {
+            return report(trivariate_interpolation_status(failure), [0, 0], None, None);
+        }
+    };
     let degrees = match certified_trivariate_degree(polynomial, config.min_precision) {
         Ok(Some(degrees)) => degrees,
         Ok(None) => {
-            return report(
-                TrivariateConstraintResultantStatus::Constructed,
-                [0, 0],
-                Some(BivariatePolynomial::new(vec![vec![Real::zero()]])),
-                None,
-            );
+            return match zero_grid(1, 1) {
+                Ok(rows) => report(
+                    Status::Constructed,
+                    [0, 0],
+                    Some(BivariatePolynomial::new(rows)),
+                    None,
+                ),
+                Err(_) => report(Status::StorageUnavailable, [0, 0], None, None),
+            };
         }
         Err(()) => {
-            return report(
-                TrivariateConstraintResultantStatus::UndecidedCoefficient,
-                [0, 0],
-                None,
-                None,
-            );
+            return report(Status::UndecidedCoefficient, [0, 0], None, None);
         }
     };
-    let leading = constraint
-        .last()
-        .expect("a nonconstant constraint has a leading coefficient");
-    let Ok(leading_reciprocal) =
-        crate::policy_division::reciprocal_after_certified_nonzero(leading)
-    else {
-        return report(
-            TrivariateConstraintResultantStatus::InterpolationDivisionFailed,
-            [0, 0],
-            None,
-            None,
-        );
-    };
-    let constraint = constraint
-        .iter()
-        .map(|coefficient| coefficient * &leading_reciprocal)
-        .collect::<Vec<_>>();
+    if let Err(failure) = make_monic(&mut constraint) {
+        return report(trivariate_interpolation_status(failure), [0, 0], None, None);
+    }
     let constraint_degree = constraint.len() - 1;
     let degree_bounds =
         retained_axis_indices.map(|axis| constraint_degree.saturating_mul(degrees[axis]));
     if interpolation_grid_exceeds_budget(degree_bounds, config.max_resultant_degree) {
-        return report(
-            TrivariateConstraintResultantStatus::DegreeBoundExceeded,
-            degree_bounds,
-            None,
-            None,
-        );
+        return report(Status::DegreeBoundExceeded, degree_bounds, None, None);
     }
 
     if crate::work_budget::consume(crate::work_budget::WorkKind::AlgebraicPromotion, 1).is_err() {
-        return report(
-            TrivariateConstraintResultantStatus::BudgetExhausted,
-            degree_bounds,
-            None,
-            None,
-        );
+        return report(Status::BudgetExhausted, degree_bounds, None, None);
     }
-    let storage = || {
-        report(
-            TrivariateConstraintResultantStatus::StorageUnavailable,
-            degree_bounds,
-            None,
-            None,
-        )
-    };
+    let storage = || report(Status::StorageUnavailable, degree_bounds, None, None);
+    let exhausted = || report(Status::BudgetExhausted, degree_bounds, None, None);
     let Ok(mut second_axis_polynomials) = reserved_row(degree_bounds[0] + 1) else {
         return storage();
     };
@@ -977,22 +938,25 @@ pub fn resultant_trivariate_polynomial_univariate_constraint(
             return storage();
         };
         for second_sample_index in 0..=degree_bounds[1] {
+            if check_grid_work().is_err() {
+                return exhausted();
+            }
             let second_value = Real::from(second_sample_index as u64);
-            let fiber = evaluate_trivariate_at_retained_parameters(
+            let Ok(fiber) = evaluate_trivariate_at_retained_parameters(
                 polynomial,
                 eliminated_axis,
                 &first_value,
                 &second_value,
-            );
+            ) else {
+                return storage();
+            };
+            if check_grid_work().is_err() {
+                return exhausted();
+            }
             let fiber_degree = match certified_nonzero_degree(&fiber, config.min_precision) {
                 Ok(degree) => degree,
                 Err(()) => {
-                    return report(
-                        TrivariateConstraintResultantStatus::UndecidedCoefficient,
-                        degree_bounds,
-                        None,
-                        None,
-                    );
+                    return report(Status::UndecidedCoefficient, degree_bounds, None, None);
                 }
             };
             let resultant = if fiber_degree.is_none() {
@@ -1004,12 +968,10 @@ pub fn resultant_trivariate_polynomial_univariate_constraint(
                         return report(
                             match error {
                                 UnivariateResultantError::StorageUnavailable => {
-                                    TrivariateConstraintResultantStatus::StorageUnavailable
+                                    Status::StorageUnavailable
                                 }
-                                UnivariateResultantError::WorkDenied(_) => {
-                                    TrivariateConstraintResultantStatus::BudgetExhausted
-                                }
-                                _ => TrivariateConstraintResultantStatus::ResultantError,
+                                UnivariateResultantError::WorkDenied(_) => Status::BudgetExhausted,
+                                _ => Status::ResultantError,
                             },
                             degree_bounds,
                             None,
@@ -1042,12 +1004,7 @@ pub fn resultant_trivariate_polynomial_univariate_constraint(
         degree_bounds[1] + 1,
         config.min_precision,
     ) {
-        Ok(polynomial) => report(
-            TrivariateConstraintResultantStatus::Constructed,
-            degree_bounds,
-            Some(polynomial),
-            None,
-        ),
+        Ok(polynomial) => report(Status::Constructed, degree_bounds, Some(polynomial), None),
         Err(error) => report(
             trivariate_interpolation_status(error),
             degree_bounds,
@@ -1067,8 +1024,13 @@ pub fn resultant_trivariate_polynomial_univariate_constraint(
 /// fiber, allowing a caller to recover its GCD even when the original
 /// incidence has an even-multiplicity root.
 /// A work budget charges one promotion before interpolation. The terminal
-/// order reuses an input polynomial without a promotion charge; degree-limit
+/// order reuses an input polynomial without a promotion charge. Degree-limit
 /// admission alone also spends no promotion unit.
+///
+/// Checked reservations cover input copies, fiber rows, grids and
+/// output tables. A storage refusal or work denial, including cancellation
+/// during reconstruction, returns no polynomial evidence. Individual
+/// scalar operations can allocate separately.
 pub fn subresultant_trivariate_polynomial_univariate_constraint(
     polynomial: &TrivariatePolynomial,
     constraint: &[Real],
@@ -1076,6 +1038,7 @@ pub fn subresultant_trivariate_polynomial_univariate_constraint(
     order: usize,
     config: CurveIntersectionResultantConfig,
 ) -> TrivariateConstraintSubresultantReport {
+    use TrivariateConstraintSubresultantStatus as Status;
     let retained_axis_indices = match eliminated_axis {
         TrivariatePolynomialAxis::First => [1, 2],
         TrivariatePolynomialAxis::Second => [0, 2],
@@ -1083,6 +1046,11 @@ pub fn subresultant_trivariate_polynomial_univariate_constraint(
     };
     let retained_axes = retained_axis_indices.map(trivariate_axis_from_index);
     let report = |status, degree_bounds, coefficients, determinant_error| {
+        let (status, coefficients) = if crate::work_budget::exhaustion().is_some() {
+            (Status::BudgetExhausted, Vec::new())
+        } else {
+            (status, coefficients)
+        };
         TrivariateConstraintSubresultantReport {
             status,
             eliminated_axis,
@@ -1094,117 +1062,68 @@ pub fn subresultant_trivariate_polynomial_univariate_constraint(
         }
     };
     if crate::work_budget::exhaustion().is_some() {
-        return report(
-            TrivariateConstraintSubresultantStatus::BudgetExhausted,
-            [0, 0],
-            Vec::new(),
-            None,
-        );
+        return report(Status::BudgetExhausted, [0, 0], Vec::new(), None);
     }
     if trivariate_polynomial_is_empty(polynomial) || constraint.is_empty() {
-        return report(
-            TrivariateConstraintSubresultantStatus::EmptyPolynomial,
-            [0, 0],
-            Vec::new(),
-            None,
-        );
+        return report(Status::EmptyPolynomial, [0, 0], Vec::new(), None);
     }
     let degrees = match certified_trivariate_degree(polynomial, config.min_precision) {
         Ok(Some(degrees)) => degrees,
         Ok(None) => {
-            return report(
-                TrivariateConstraintSubresultantStatus::EmptyPolynomial,
-                [0, 0],
-                Vec::new(),
-                None,
-            );
+            return report(Status::EmptyPolynomial, [0, 0], Vec::new(), None);
         }
         Err(()) => {
-            return report(
-                TrivariateConstraintSubresultantStatus::UndecidedCoefficient,
-                [0, 0],
-                Vec::new(),
-                None,
-            );
+            return report(Status::UndecidedCoefficient, [0, 0], Vec::new(), None);
         }
     };
-    let constraint = match trim_trailing_zeroes(constraint.to_vec(), config.min_precision) {
-        Ok(constraint) => constraint,
-        Err(()) => {
-            return report(
-                TrivariateConstraintSubresultantStatus::UndecidedCoefficient,
-                [0, 0],
-                Vec::new(),
-                None,
-            );
-        }
+    let mut constraint = match trimmed_constraint(constraint, config.min_precision) {
+        Ok(row) if row.len() > 1 => row,
+        Ok(_) => return report(Status::InvalidConstraint, [0, 0], Vec::new(), None),
+        Err(failure) => return report(constrained_minor_status(failure), [0, 0], Vec::new(), None),
     };
-    if constraint.len() <= 1 {
-        return report(
-            TrivariateConstraintSubresultantStatus::InvalidConstraint,
-            [0, 0],
-            Vec::new(),
-            None,
-        );
+    if let Err(failure) = make_monic(&mut constraint) {
+        return report(constrained_minor_status(failure), [0, 0], Vec::new(), None);
     }
-    let leading = constraint
-        .last()
-        .expect("a nonconstant constraint has a leading coefficient");
-    let Ok(leading_reciprocal) =
-        crate::policy_division::reciprocal_after_certified_nonzero(leading)
-    else {
-        return report(
-            TrivariateConstraintSubresultantStatus::InterpolationDivisionFailed,
-            [0, 0],
-            Vec::new(),
-            None,
-        );
-    };
-    let constraint = constraint
-        .iter()
-        .map(|coefficient| coefficient * &leading_reciprocal)
-        .collect::<Vec<_>>();
-
     let eliminated_index = eliminated_axis.index();
     let polynomial_degree = degrees[eliminated_index];
     let constraint_degree = constraint.len() - 1;
     let terminal_order = polynomial_degree.min(constraint_degree);
     if order == 0 || order > terminal_order {
-        return report(
-            TrivariateConstraintSubresultantStatus::InvalidOrder,
-            [0, 0],
-            Vec::new(),
-            None,
-        );
+        return report(Status::InvalidOrder, [0, 0], Vec::new(), None);
     }
 
     // The terminal subresultant is the smaller input itself.  Returning its
     // coefficient tensors directly avoids determinant sampling and also owns
     // equal-degree proportional fibers.
     if order == terminal_order {
-        let coefficients = if polynomial_degree < constraint_degree {
-            (0..=polynomial_degree)
-                .map(|power| {
-                    trivariate_axis_coefficient_bivariate(polynomial, eliminated_axis, power)
-                })
-                .collect()
-        } else {
-            constraint
-                .iter()
-                .map(|coefficient| BivariatePolynomial::new(vec![vec![coefficient.clone()]]))
-                .collect()
-        };
-        let degree_bounds = if polynomial_degree < constraint_degree {
+        let reuse_fiber = polynomial_degree < constraint_degree;
+        let degree_bounds = if reuse_fiber {
             retained_axis_indices.map(|axis| degrees[axis])
         } else {
             [0, 0]
         };
-        return report(
-            TrivariateConstraintSubresultantStatus::Constructed,
-            degree_bounds,
-            coefficients,
-            None,
-        );
+        let rows = if reuse_fiber {
+            grid_rows((0..polynomial_degree + 1).map(|power| {
+                trivariate_axis_coefficient_bivariate(polynomial, eliminated_axis, power)
+            }))
+        } else {
+            grid_rows(constraint.iter().map(|coefficient| {
+                let row = array_row([coefficient.clone()])?;
+                Ok(BivariatePolynomial::new(array_row([row])?))
+            }))
+        };
+        let coefficients = match rows {
+            Ok(rows) => rows,
+            Err(error) => {
+                return report(
+                    constrained_minor_status(error),
+                    degree_bounds,
+                    Vec::new(),
+                    None,
+                );
+            }
+        };
+        return report(Status::Constructed, degree_bounds, coefficients, None);
     }
 
     // Only rows contributed by the trivariate operand carry retained-axis
@@ -1213,52 +1132,57 @@ pub fn subresultant_trivariate_polynomial_univariate_constraint(
     let degree_bounds =
         retained_axis_indices.map(|axis| polynomial_row_count.saturating_mul(degrees[axis]));
     if interpolation_grid_exceeds_budget(degree_bounds, config.max_resultant_degree) {
-        return report(
-            TrivariateConstraintSubresultantStatus::DegreeBoundExceeded,
-            degree_bounds,
-            Vec::new(),
-            None,
-        );
+        return report(Status::DegreeBoundExceeded, degree_bounds, Vec::new(), None);
     }
     let [first_sample_count, second_sample_count] = degree_bounds.map(|degree| degree + 1);
 
     if crate::work_budget::consume(crate::work_budget::WorkKind::AlgebraicPromotion, 1).is_err() {
-        return report(
-            TrivariateConstraintSubresultantStatus::BudgetExhausted,
-            degree_bounds,
-            Vec::new(),
-            None,
-        );
+        return report(Status::BudgetExhausted, degree_bounds, Vec::new(), None);
     }
-    let mut samples = (0..=order)
-        .map(|_| vec![vec![Real::zero(); second_sample_count]; first_sample_count])
-        .collect::<Vec<_>>();
+    let storage = || report(Status::StorageUnavailable, degree_bounds, Vec::new(), None);
+    let exhausted = || report(Status::BudgetExhausted, degree_bounds, Vec::new(), None);
+    let mut samples = match grid_rows(
+        (0..order + 1).map(|_| Ok(zero_grid(first_sample_count, second_sample_count)?)),
+    ) {
+        Ok(samples) => samples,
+        Err(failure) => {
+            return report(
+                constrained_minor_status(failure),
+                degree_bounds,
+                Vec::new(),
+                None,
+            );
+        }
+    };
     for first_sample in 0..first_sample_count {
         let first_value = Real::from(first_sample as u64);
         for second_sample in 0..second_sample_count {
+            if check_grid_work().is_err() {
+                return exhausted();
+            }
             let second_value = Real::from(second_sample as u64);
-            let mut fiber = evaluate_trivariate_at_retained_parameters(
+            let Ok(mut fiber) = evaluate_trivariate_at_retained_parameters(
                 polynomial,
                 eliminated_axis,
                 &first_value,
                 &second_value,
-            );
+            ) else {
+                return storage();
+            };
+            if check_grid_work().is_err() {
+                return exhausted();
+            }
             fiber.resize(polynomial_degree + 1, Real::zero());
             fiber.truncate(polynomial_degree + 1);
             let coefficients =
                 match subresultant_coefficients(&fiber, &constraint, order, config.min_precision) {
                     Ok(coefficients) => coefficients,
                     Err(MinorFailure::StorageUnavailable) => {
-                        return report(
-                            TrivariateConstraintSubresultantStatus::StorageUnavailable,
-                            degree_bounds,
-                            Vec::new(),
-                            None,
-                        );
+                        return report(Status::StorageUnavailable, degree_bounds, Vec::new(), None);
                     }
                     Err(MinorFailure::Determinant(error)) => {
                         return report(
-                            TrivariateConstraintSubresultantStatus::DeterminantError,
+                            Status::DeterminantError,
                             degree_bounds,
                             Vec::new(),
                             Some(error),
@@ -1270,7 +1194,7 @@ pub fn subresultant_trivariate_polynomial_univariate_constraint(
             }
         }
     }
-    let coefficients = match interpolated_rows(
+    let coefficients = match grid_rows(
         samples
             .iter()
             .map(|row| interpolate_rectangular_tensor_grid(row, config.min_precision)),
@@ -1278,23 +1202,14 @@ pub fn subresultant_trivariate_polynomial_univariate_constraint(
         Ok(rows) => rows,
         Err(error) => {
             return report(
-                if error == InterpolationFailure::StorageUnavailable {
-                    TrivariateConstraintSubresultantStatus::StorageUnavailable
-                } else {
-                    TrivariateConstraintSubresultantStatus::InterpolationDivisionFailed
-                },
+                constrained_minor_status(error),
                 degree_bounds,
                 Vec::new(),
                 None,
             );
         }
     };
-    report(
-        TrivariateConstraintSubresultantStatus::Constructed,
-        degree_bounds,
-        coefficients,
-        None,
-    )
+    report(Status::Constructed, degree_bounds, coefficients, None)
 }
 
 /// Reconstructs one exact subresultant of two trivariate polynomials.
@@ -1307,6 +1222,11 @@ pub fn subresultant_trivariate_polynomial_univariate_constraint(
 /// constant coefficient polynomial.
 /// A work budget charges one promotion before interpolation, after degree and
 /// order admission. A terminal-order input polynomial needs no new promotion.
+///
+/// Checked reservations cover input copies, fiber rows, grids and
+/// output tables. A storage refusal or work denial, including cancellation
+/// during reconstruction, returns no polynomial evidence. Individual
+/// scalar operations can allocate separately.
 pub fn subresultant_trivariate_polynomial_system(
     first: &TrivariatePolynomial,
     second: &TrivariatePolynomial,
@@ -1314,6 +1234,7 @@ pub fn subresultant_trivariate_polynomial_system(
     order: usize,
     config: CurveIntersectionResultantConfig,
 ) -> TrivariatePolynomialSystemSubresultantReport {
+    use TrivariatePolynomialSystemSubresultantStatus as Status;
     let retained_axis_indices = match eliminated_axis {
         TrivariatePolynomialAxis::First => [1, 2],
         TrivariatePolynomialAxis::Second => [0, 2],
@@ -1321,6 +1242,11 @@ pub fn subresultant_trivariate_polynomial_system(
     };
     let retained_axes = retained_axis_indices.map(trivariate_axis_from_index);
     let report = |status, degree_bounds, coefficients, determinant_error| {
+        let (status, coefficients) = if crate::work_budget::exhaustion().is_some() {
+            (Status::BudgetExhausted, Vec::new())
+        } else {
+            (status, coefficients)
+        };
         TrivariatePolynomialSystemSubresultantReport {
             status,
             eliminated_axis,
@@ -1332,57 +1258,27 @@ pub fn subresultant_trivariate_polynomial_system(
         }
     };
     if crate::work_budget::exhaustion().is_some() {
-        return report(
-            TrivariatePolynomialSystemSubresultantStatus::BudgetExhausted,
-            [0, 0],
-            Vec::new(),
-            None,
-        );
+        return report(Status::BudgetExhausted, [0, 0], Vec::new(), None);
     }
     if trivariate_polynomial_is_empty(first) || trivariate_polynomial_is_empty(second) {
-        return report(
-            TrivariatePolynomialSystemSubresultantStatus::EmptyPolynomial,
-            [0, 0],
-            Vec::new(),
-            None,
-        );
+        return report(Status::EmptyPolynomial, [0, 0], Vec::new(), None);
     }
     let first_degrees = match certified_trivariate_degree(first, config.min_precision) {
         Ok(Some(degrees)) => degrees,
         Ok(None) => {
-            return report(
-                TrivariatePolynomialSystemSubresultantStatus::EmptyPolynomial,
-                [0, 0],
-                Vec::new(),
-                None,
-            );
+            return report(Status::EmptyPolynomial, [0, 0], Vec::new(), None);
         }
         Err(()) => {
-            return report(
-                TrivariatePolynomialSystemSubresultantStatus::UndecidedCoefficient,
-                [0, 0],
-                Vec::new(),
-                None,
-            );
+            return report(Status::UndecidedCoefficient, [0, 0], Vec::new(), None);
         }
     };
     let second_degrees = match certified_trivariate_degree(second, config.min_precision) {
         Ok(Some(degrees)) => degrees,
         Ok(None) => {
-            return report(
-                TrivariatePolynomialSystemSubresultantStatus::EmptyPolynomial,
-                [0, 0],
-                Vec::new(),
-                None,
-            );
+            return report(Status::EmptyPolynomial, [0, 0], Vec::new(), None);
         }
         Err(()) => {
-            return report(
-                TrivariatePolynomialSystemSubresultantStatus::UndecidedCoefficient,
-                [0, 0],
-                Vec::new(),
-                None,
-            );
+            return report(Status::UndecidedCoefficient, [0, 0], Vec::new(), None);
         }
     };
 
@@ -1391,12 +1287,7 @@ pub fn subresultant_trivariate_polynomial_system(
     let second_degree = second_degrees[eliminated_index];
     let terminal_order = first_degree.min(second_degree);
     if order > terminal_order {
-        return report(
-            TrivariatePolynomialSystemSubresultantStatus::InvalidOrder,
-            [0, 0],
-            Vec::new(),
-            None,
-        );
+        return report(Status::InvalidOrder, [0, 0], Vec::new(), None);
     }
 
     // At terminal order the smaller input is the subresultant. If both
@@ -1408,15 +1299,17 @@ pub fn subresultant_trivariate_polynomial_system(
         } else {
             (second, second_degrees)
         };
-        let coefficients = (0..=terminal_order)
-            .map(|power| trivariate_axis_coefficient_bivariate(polynomial, eliminated_axis, power))
-            .collect();
-        return report(
-            TrivariatePolynomialSystemSubresultantStatus::Constructed,
-            retained_axis_indices.map(|axis| degrees[axis]),
-            coefficients,
-            None,
-        );
+        let bounds = retained_axis_indices.map(|axis| degrees[axis]);
+        let coefficients =
+            match grid_rows((0..terminal_order + 1).map(|power| {
+                trivariate_axis_coefficient_bivariate(polynomial, eliminated_axis, power)
+            })) {
+                Ok(rows) => rows,
+                Err(failure) => {
+                    return report(system_minor_status(failure), bounds, Vec::new(), None);
+                }
+            };
+        return report(Status::Constructed, bounds, coefficients, None);
     }
 
     let first_row_count = second_degree - order;
@@ -1430,89 +1323,87 @@ pub fn subresultant_trivariate_polynomial_system(
         )
     });
     if interpolation_grid_exceeds_budget(degree_bounds, config.max_resultant_degree) {
-        return report(
-            TrivariatePolynomialSystemSubresultantStatus::DegreeBoundExceeded,
-            degree_bounds,
-            Vec::new(),
-            None,
-        );
+        return report(Status::DegreeBoundExceeded, degree_bounds, Vec::new(), None);
     }
     let Some(first_sample_count) = degree_bounds[0].checked_add(1) else {
-        return report(
-            TrivariatePolynomialSystemSubresultantStatus::DegreeBoundExceeded,
-            degree_bounds,
-            Vec::new(),
-            None,
-        );
+        return report(Status::DegreeBoundExceeded, degree_bounds, Vec::new(), None);
     };
     let Some(second_sample_count) = degree_bounds[1].checked_add(1) else {
-        return report(
-            TrivariatePolynomialSystemSubresultantStatus::DegreeBoundExceeded,
-            degree_bounds,
-            Vec::new(),
-            None,
-        );
+        return report(Status::DegreeBoundExceeded, degree_bounds, Vec::new(), None);
     };
 
     if crate::work_budget::consume(crate::work_budget::WorkKind::AlgebraicPromotion, 1).is_err() {
-        return report(
-            TrivariatePolynomialSystemSubresultantStatus::BudgetExhausted,
-            degree_bounds,
-            Vec::new(),
-            None,
-        );
+        return report(Status::BudgetExhausted, degree_bounds, Vec::new(), None);
     }
-    let mut samples = (0..=order)
-        .map(|_| vec![vec![Real::zero(); second_sample_count]; first_sample_count])
-        .collect::<Vec<_>>();
+    let storage = || report(Status::StorageUnavailable, degree_bounds, Vec::new(), None);
+    let exhausted = || report(Status::BudgetExhausted, degree_bounds, Vec::new(), None);
+    let mut samples = match grid_rows(
+        (0..order + 1).map(|_| Ok(zero_grid(first_sample_count, second_sample_count)?)),
+    ) {
+        Ok(samples) => samples,
+        Err(failure) => {
+            return report(
+                system_minor_status(failure),
+                degree_bounds,
+                Vec::new(),
+                None,
+            );
+        }
+    };
     for first_sample in 0..first_sample_count {
         let first_value = Real::from(first_sample as u64);
         for second_sample in 0..second_sample_count {
+            if check_grid_work().is_err() {
+                return exhausted();
+            }
             let second_value = Real::from(second_sample as u64);
-            let mut first_fiber = evaluate_trivariate_at_retained_parameters(
+            let Ok(mut first_fiber) = evaluate_trivariate_at_retained_parameters(
                 first,
                 eliminated_axis,
                 &first_value,
                 &second_value,
-            );
-            let mut second_fiber = evaluate_trivariate_at_retained_parameters(
+            ) else {
+                return storage();
+            };
+            if check_grid_work().is_err() {
+                return exhausted();
+            }
+            let Ok(mut second_fiber) = evaluate_trivariate_at_retained_parameters(
                 second,
                 eliminated_axis,
                 &first_value,
                 &second_value,
-            );
+            ) else {
+                return storage();
+            };
+            if check_grid_work().is_err() {
+                return exhausted();
+            }
             first_fiber.resize(first_degree + 1, Real::zero());
             first_fiber.truncate(first_degree + 1);
             second_fiber.resize(second_degree + 1, Real::zero());
             second_fiber.truncate(second_degree + 1);
             let coefficients = if order == 0 {
                 let Ok(matrix) = sylvester_matrix(&first_fiber, &second_fiber) else {
-                    return report(
-                        TrivariatePolynomialSystemSubresultantStatus::StorageUnavailable,
-                        degree_bounds,
-                        Vec::new(),
-                        None,
-                    );
+                    return report(Status::StorageUnavailable, degree_bounds, Vec::new(), None);
                 };
                 match determinant_bareiss(&matrix, config.min_precision) {
-                    Ok(result) => {
-                        match crate::integer_interpolation::array_row([result.determinant]) {
-                            Ok(row) => row,
-                            Err(_) => return report(
-                                TrivariatePolynomialSystemSubresultantStatus::StorageUnavailable,
+                    Ok(result) => match array_row([result.determinant]) {
+                        Ok(row) => row,
+                        Err(_) => {
+                            return report(
+                                Status::StorageUnavailable,
                                 degree_bounds,
                                 Vec::new(),
                                 None,
-                            ),
+                            );
                         }
-                    }
+                    },
                     Err(error) => {
                         return report(
                             match error {
-                                BareissError::StorageUnavailable => {
-                                    TrivariatePolynomialSystemSubresultantStatus::StorageUnavailable
-                                }
-                                _ => TrivariatePolynomialSystemSubresultantStatus::DeterminantError,
+                                BareissError::StorageUnavailable => Status::StorageUnavailable,
+                                _ => Status::DeterminantError,
                             },
                             degree_bounds,
                             Vec::new(),
@@ -1529,16 +1420,11 @@ pub fn subresultant_trivariate_polynomial_system(
                 ) {
                     Ok(coefficients) => coefficients,
                     Err(MinorFailure::StorageUnavailable) => {
-                        return report(
-                            TrivariatePolynomialSystemSubresultantStatus::StorageUnavailable,
-                            degree_bounds,
-                            Vec::new(),
-                            None,
-                        );
+                        return report(Status::StorageUnavailable, degree_bounds, Vec::new(), None);
                     }
                     Err(MinorFailure::Determinant(error)) => {
                         return report(
-                            TrivariatePolynomialSystemSubresultantStatus::DeterminantError,
+                            Status::DeterminantError,
                             degree_bounds,
                             Vec::new(),
                             Some(error),
@@ -1551,31 +1437,17 @@ pub fn subresultant_trivariate_polynomial_system(
             }
         }
     }
-    let coefficients = match interpolated_rows(
+    let coefficients = match grid_rows(
         samples
             .iter()
             .map(|row| interpolate_rectangular_tensor_grid(row, config.min_precision)),
     ) {
         Ok(rows) => rows,
         Err(error) => {
-            return report(
-                if error == InterpolationFailure::StorageUnavailable {
-                    TrivariatePolynomialSystemSubresultantStatus::StorageUnavailable
-                } else {
-                    TrivariatePolynomialSystemSubresultantStatus::InterpolationDivisionFailed
-                },
-                degree_bounds,
-                Vec::new(),
-                None,
-            );
+            return report(system_minor_status(error), degree_bounds, Vec::new(), None);
         }
     };
-    report(
-        TrivariatePolynomialSystemSubresultantStatus::Constructed,
-        degree_bounds,
-        coefficients,
-        None,
-    )
+    report(Status::Constructed, degree_bounds, coefficients, None)
 }
 
 /// Eliminates the fourth axis of a quadrivariate polynomial under a
@@ -1588,12 +1460,23 @@ pub fn subresultant_trivariate_polynomial_system(
 /// not a general-purpose four-variable elimination package.
 /// A work budget charges one promotion after degree admission, before the
 /// interpolation grid is constructed. Exhaustion returns no resultant.
+///
+/// Checked reservations cover input copies, fiber rows, grids and
+/// output tables. A storage refusal or work denial, including cancellation
+/// during reconstruction, returns no polynomial evidence. Individual
+/// scalar operations can allocate separately.
 pub fn resultant_quadrivariate_polynomial_fourth_axis_constraint(
     polynomial: &QuadrivariatePolynomial,
     constraint: &[Real],
     config: CurveIntersectionResultantConfig,
 ) -> QuadrivariateConstraintResultantReport {
+    use TrivariateConstraintResultantStatus as Status;
     let report = |status, degree_bounds, resultant, resultant_error| {
+        let (status, resultant) = if crate::work_budget::exhaustion().is_some() {
+            (Status::BudgetExhausted, None)
+        } else {
+            (status, resultant)
+        };
         QuadrivariateConstraintResultantReport {
             status,
             degree_bounds,
@@ -1602,103 +1485,103 @@ pub fn resultant_quadrivariate_polynomial_fourth_axis_constraint(
         }
     };
     if crate::work_budget::exhaustion().is_some() {
-        return report(
-            TrivariateConstraintResultantStatus::BudgetExhausted,
-            [0, 0, 0],
-            None,
-            None,
-        );
+        return report(Status::BudgetExhausted, [0, 0, 0], None, None);
     }
     if quadrivariate_polynomial_is_empty(polynomial) || constraint.is_empty() {
-        return report(
-            TrivariateConstraintResultantStatus::EmptyPolynomial,
-            [0, 0, 0],
-            None,
-            None,
-        );
+        return report(Status::EmptyPolynomial, [0, 0, 0], None, None);
     }
-    let constraint = match normalized_constraint(constraint, config.min_precision) {
-        Ok(Some(constraint)) => constraint,
-        Ok(None) => {
+    let mut constraint = match trimmed_constraint(constraint, config.min_precision) {
+        Ok(row) if row.len() > 1 => row,
+        Ok(_) => return report(Status::InvalidConstraint, [0, 0, 0], None, None),
+        Err(failure) => {
             return report(
-                TrivariateConstraintResultantStatus::InvalidConstraint,
-                [0, 0, 0],
-                None,
-                None,
-            );
-        }
-        Err(()) => {
-            return report(
-                TrivariateConstraintResultantStatus::UndecidedCoefficient,
+                trivariate_interpolation_status(failure),
                 [0, 0, 0],
                 None,
                 None,
             );
         }
     };
+    if let Err(failure) = make_monic(&mut constraint) {
+        return report(
+            trivariate_interpolation_status(failure),
+            [0, 0, 0],
+            None,
+            None,
+        );
+    }
     let degrees = match certified_quadrivariate_degree(polynomial, config.min_precision) {
         Ok(Some(degrees)) => degrees,
         Ok(None) => {
-            return report(
-                TrivariateConstraintResultantStatus::Constructed,
-                [0, 0, 0],
-                Some(TrivariatePolynomial::new(vec![vec![vec![Real::zero()]]])),
-                None,
-            );
+            return match interpolation::zero_cube(1, 1, 1) {
+                Ok(rows) => report(
+                    Status::Constructed,
+                    [0, 0, 0],
+                    Some(TrivariatePolynomial::new(rows)),
+                    None,
+                ),
+                Err(failure) => report(
+                    trivariate_interpolation_status(failure),
+                    [0, 0, 0],
+                    None,
+                    None,
+                ),
+            };
         }
         Err(()) => {
-            return report(
-                TrivariateConstraintResultantStatus::UndecidedCoefficient,
-                [0, 0, 0],
-                None,
-                None,
-            );
+            return report(Status::UndecidedCoefficient, [0, 0, 0], None, None);
         }
     };
     let constraint_degree = constraint.len() - 1;
     let degree_bounds = std::array::from_fn(|axis| constraint_degree.saturating_mul(degrees[axis]));
     if interpolation_grid_exceeds_budget(degree_bounds, config.max_resultant_degree) {
-        return report(
-            TrivariateConstraintResultantStatus::DegreeBoundExceeded,
-            degree_bounds,
-            None,
-            None,
-        );
+        return report(Status::DegreeBoundExceeded, degree_bounds, None, None);
     }
 
     if crate::work_budget::consume(crate::work_budget::WorkKind::AlgebraicPromotion, 1).is_err() {
-        return report(
-            TrivariateConstraintResultantStatus::BudgetExhausted,
-            degree_bounds,
-            None,
-            None,
-        );
+        return report(Status::BudgetExhausted, degree_bounds, None, None);
     }
-    let mut samples = vec![
-        vec![vec![Real::zero(); degree_bounds[2] + 1]; degree_bounds[1] + 1];
-        degree_bounds[0] + 1
-    ];
+    let storage = || report(Status::StorageUnavailable, degree_bounds, None, None);
+    let exhausted = || report(Status::BudgetExhausted, degree_bounds, None, None);
+    let mut samples = match interpolation::zero_cube(
+        degree_bounds[0] + 1,
+        degree_bounds[1] + 1,
+        degree_bounds[2] + 1,
+    ) {
+        Ok(samples) => samples,
+        Err(failure) => {
+            return report(
+                trivariate_interpolation_status(failure),
+                degree_bounds,
+                None,
+                None,
+            );
+        }
+    };
     for (first, first_samples) in samples.iter_mut().enumerate() {
         let first_value = Real::from(first as u64);
         for (second, second_samples) in first_samples.iter_mut().enumerate() {
             let second_value = Real::from(second as u64);
             for (third, sample) in second_samples.iter_mut().enumerate() {
+                if check_grid_work().is_err() {
+                    return exhausted();
+                }
                 let third_value = Real::from(third as u64);
-                let fiber = evaluate_quadrivariate_at_first_three_parameters(
+                let Ok(fiber) = evaluate_quadrivariate_at_first_three_parameters(
                     polynomial,
                     &first_value,
                     &second_value,
                     &third_value,
-                );
+                ) else {
+                    return storage();
+                };
+                if check_grid_work().is_err() {
+                    return exhausted();
+                }
                 let fiber_degree = match certified_nonzero_degree(&fiber, config.min_precision) {
                     Ok(degree) => degree,
                     Err(()) => {
-                        return report(
-                            TrivariateConstraintResultantStatus::UndecidedCoefficient,
-                            degree_bounds,
-                            None,
-                            None,
-                        );
+                        return report(Status::UndecidedCoefficient, degree_bounds, None, None);
                     }
                 };
                 *sample = if fiber_degree.is_none() {
@@ -1714,12 +1597,12 @@ pub fn resultant_quadrivariate_polynomial_fourth_axis_constraint(
                             return report(
                                 match error {
                                     UnivariateResultantError::StorageUnavailable => {
-                                        TrivariateConstraintResultantStatus::StorageUnavailable
+                                        Status::StorageUnavailable
                                     }
                                     UnivariateResultantError::WorkDenied(_) => {
-                                        TrivariateConstraintResultantStatus::BudgetExhausted
+                                        Status::BudgetExhausted
                                     }
-                                    _ => TrivariateConstraintResultantStatus::ResultantError,
+                                    _ => Status::ResultantError,
                                 },
                                 degree_bounds,
                                 None,
@@ -1735,23 +1618,14 @@ pub fn resultant_quadrivariate_polynomial_fourth_axis_constraint(
         Ok(resultant) => resultant,
         Err(error) => {
             return report(
-                if error == InterpolationFailure::StorageUnavailable {
-                    TrivariateConstraintResultantStatus::StorageUnavailable
-                } else {
-                    TrivariateConstraintResultantStatus::InterpolationDivisionFailed
-                },
+                trivariate_interpolation_status(error),
                 degree_bounds,
                 None,
                 None,
             );
         }
     };
-    report(
-        TrivariateConstraintResultantStatus::Constructed,
-        degree_bounds,
-        Some(resultant),
-        None,
-    )
+    report(Status::Constructed, degree_bounds, Some(resultant), None)
 }
 
 /// Reconstructs one positive-order fourth-axis subresultant with trivariate
@@ -1763,13 +1637,24 @@ pub fn resultant_quadrivariate_polynomial_fourth_axis_constraint(
 /// coefficient fiber, including an even-multiplicity fourth-axis contact.
 /// A work budget charges one promotion before interpolation. Degree-limit
 /// admission and terminal-order reuse do not spend a promotion unit.
+///
+/// Checked reservations cover input copies, fiber rows, grids and
+/// output tables. A storage refusal or work denial, including cancellation
+/// during reconstruction, returns no polynomial evidence. Individual
+/// scalar operations can allocate separately.
 pub fn subresultant_quadrivariate_polynomial_fourth_axis_constraint(
     polynomial: &QuadrivariatePolynomial,
     constraint: &[Real],
     order: usize,
     config: CurveIntersectionResultantConfig,
 ) -> QuadrivariateConstraintSubresultantReport {
+    use TrivariateConstraintSubresultantStatus as Status;
     let report = |status, degree_bounds, coefficients, determinant_error| {
+        let (status, coefficients) = if crate::work_budget::exhaustion().is_some() {
+            (Status::BudgetExhausted, Vec::new())
+        } else {
+            (status, coefficients)
+        };
         QuadrivariateConstraintSubresultantReport {
             status,
             order,
@@ -1779,133 +1664,127 @@ pub fn subresultant_quadrivariate_polynomial_fourth_axis_constraint(
         }
     };
     if crate::work_budget::exhaustion().is_some() {
-        return report(
-            TrivariateConstraintSubresultantStatus::BudgetExhausted,
-            [0, 0, 0],
-            Vec::new(),
-            None,
-        );
+        return report(Status::BudgetExhausted, [0, 0, 0], Vec::new(), None);
     }
     if quadrivariate_polynomial_is_empty(polynomial) || constraint.is_empty() {
-        return report(
-            TrivariateConstraintSubresultantStatus::EmptyPolynomial,
-            [0, 0, 0],
-            Vec::new(),
-            None,
-        );
+        return report(Status::EmptyPolynomial, [0, 0, 0], Vec::new(), None);
     }
     let degrees = match certified_quadrivariate_degree(polynomial, config.min_precision) {
         Ok(Some(degrees)) => degrees,
         Ok(None) => {
-            return report(
-                TrivariateConstraintSubresultantStatus::EmptyPolynomial,
-                [0, 0, 0],
-                Vec::new(),
-                None,
-            );
+            return report(Status::EmptyPolynomial, [0, 0, 0], Vec::new(), None);
         }
         Err(()) => {
+            return report(Status::UndecidedCoefficient, [0, 0, 0], Vec::new(), None);
+        }
+    };
+    let mut constraint = match trimmed_constraint(constraint, config.min_precision) {
+        Ok(row) if row.len() > 1 => row,
+        Ok(_) => return report(Status::InvalidConstraint, [0, 0, 0], Vec::new(), None),
+        Err(failure) => {
             return report(
-                TrivariateConstraintSubresultantStatus::UndecidedCoefficient,
+                constrained_minor_status(failure),
                 [0, 0, 0],
                 Vec::new(),
                 None,
             );
         }
     };
-    let constraint = match normalized_constraint(constraint, config.min_precision) {
-        Ok(Some(constraint)) => constraint,
-        Ok(None) => {
-            return report(
-                TrivariateConstraintSubresultantStatus::InvalidConstraint,
-                [0, 0, 0],
-                Vec::new(),
-                None,
-            );
-        }
-        Err(()) => {
-            return report(
-                TrivariateConstraintSubresultantStatus::UndecidedCoefficient,
-                [0, 0, 0],
-                Vec::new(),
-                None,
-            );
-        }
-    };
-    let polynomial_degree = degrees[3];
-    let constraint_degree = constraint.len() - 1;
-    let terminal_order = polynomial_degree.min(constraint_degree);
-    if order == 0 || order > terminal_order {
+    if let Err(failure) = make_monic(&mut constraint) {
         return report(
-            TrivariateConstraintSubresultantStatus::InvalidOrder,
+            constrained_minor_status(failure),
             [0, 0, 0],
             Vec::new(),
             None,
         );
     }
+    let polynomial_degree = degrees[3];
+    let constraint_degree = constraint.len() - 1;
+    let terminal_order = polynomial_degree.min(constraint_degree);
+    if order == 0 || order > terminal_order {
+        return report(Status::InvalidOrder, [0, 0, 0], Vec::new(), None);
+    }
     if order == terminal_order {
-        let coefficients = if polynomial_degree < constraint_degree {
-            (0..=polynomial_degree)
-                .map(|power| quadrivariate_fourth_axis_coefficient(polynomial, power))
-                .collect()
-        } else {
-            constraint
-                .iter()
-                .map(|coefficient| TrivariatePolynomial::new(vec![vec![vec![coefficient.clone()]]]))
-                .collect()
-        };
-        let degree_bounds = if polynomial_degree < constraint_degree {
+        let reuse_fiber = polynomial_degree < constraint_degree;
+        let degree_bounds = if reuse_fiber {
             [degrees[0], degrees[1], degrees[2]]
         } else {
             [0, 0, 0]
         };
-        return report(
-            TrivariateConstraintSubresultantStatus::Constructed,
-            degree_bounds,
-            coefficients,
-            None,
-        );
+        let rows = if reuse_fiber {
+            grid_rows(
+                (0..polynomial_degree + 1)
+                    .map(|power| quadrivariate_fourth_axis_coefficient(polynomial, power)),
+            )
+        } else {
+            grid_rows(constraint.iter().map(|coefficient| {
+                let row = array_row([coefficient.clone()])?;
+                let plane = array_row([row])?;
+                Ok(TrivariatePolynomial::new(array_row([plane])?))
+            }))
+        };
+        let coefficients = match rows {
+            Ok(rows) => rows,
+            Err(error) => {
+                return report(
+                    constrained_minor_status(error),
+                    degree_bounds,
+                    Vec::new(),
+                    None,
+                );
+            }
+        };
+        return report(Status::Constructed, degree_bounds, coefficients, None);
     }
 
     let polynomial_row_count = constraint_degree - order;
     let degree_bounds =
         std::array::from_fn(|axis| polynomial_row_count.saturating_mul(degrees[axis]));
     if interpolation_grid_exceeds_budget(degree_bounds, config.max_resultant_degree) {
-        return report(
-            TrivariateConstraintSubresultantStatus::DegreeBoundExceeded,
-            degree_bounds,
-            Vec::new(),
-            None,
-        );
+        return report(Status::DegreeBoundExceeded, degree_bounds, Vec::new(), None);
     }
     if crate::work_budget::consume(crate::work_budget::WorkKind::AlgebraicPromotion, 1).is_err() {
-        return report(
-            TrivariateConstraintSubresultantStatus::BudgetExhausted,
-            degree_bounds,
-            Vec::new(),
-            None,
-        );
+        return report(Status::BudgetExhausted, degree_bounds, Vec::new(), None);
     }
-    let mut samples = (0..=order)
-        .map(|_| {
-            vec![
-                vec![vec![Real::zero(); degree_bounds[2] + 1]; degree_bounds[1] + 1];
-                degree_bounds[0] + 1
-            ]
-        })
-        .collect::<Vec<_>>();
+    let storage = || report(Status::StorageUnavailable, degree_bounds, Vec::new(), None);
+    let exhausted = || report(Status::BudgetExhausted, degree_bounds, Vec::new(), None);
+    let mut samples = match grid_rows((0..order + 1).map(|_| {
+        interpolation::zero_cube(
+            degree_bounds[0] + 1,
+            degree_bounds[1] + 1,
+            degree_bounds[2] + 1,
+        )
+    })) {
+        Ok(samples) => samples,
+        Err(failure) => {
+            return report(
+                constrained_minor_status(failure),
+                degree_bounds,
+                Vec::new(),
+                None,
+            );
+        }
+    };
     for first in 0..=degree_bounds[0] {
         let first_value = Real::from(first as u64);
         for second in 0..=degree_bounds[1] {
             let second_value = Real::from(second as u64);
             for third in 0..=degree_bounds[2] {
+                if check_grid_work().is_err() {
+                    return exhausted();
+                }
                 let third_value = Real::from(third as u64);
-                let mut fiber = evaluate_quadrivariate_at_first_three_parameters(
+                let Ok(mut fiber) = evaluate_quadrivariate_at_first_three_parameters(
                     polynomial,
                     &first_value,
                     &second_value,
                     &third_value,
-                );
+                ) else {
+                    return storage();
+                };
+                if check_grid_work().is_err() {
+                    return exhausted();
+                }
                 fiber.resize(polynomial_degree + 1, Real::zero());
                 fiber.truncate(polynomial_degree + 1);
                 let coefficients = match subresultant_coefficients(
@@ -1916,16 +1795,11 @@ pub fn subresultant_quadrivariate_polynomial_fourth_axis_constraint(
                 ) {
                     Ok(coefficients) => coefficients,
                     Err(MinorFailure::StorageUnavailable) => {
-                        return report(
-                            TrivariateConstraintSubresultantStatus::StorageUnavailable,
-                            degree_bounds,
-                            Vec::new(),
-                            None,
-                        );
+                        return report(Status::StorageUnavailable, degree_bounds, Vec::new(), None);
                     }
                     Err(MinorFailure::Determinant(error)) => {
                         return report(
-                            TrivariateConstraintSubresultantStatus::DeterminantError,
+                            Status::DeterminantError,
                             degree_bounds,
                             Vec::new(),
                             Some(error),
@@ -1938,7 +1812,7 @@ pub fn subresultant_quadrivariate_polynomial_fourth_axis_constraint(
             }
         }
     }
-    let coefficients = match interpolated_rows(
+    let coefficients = match grid_rows(
         samples
             .iter()
             .map(|row| interpolate_rectangular_tensor_cube(row, config.min_precision)),
@@ -1946,23 +1820,14 @@ pub fn subresultant_quadrivariate_polynomial_fourth_axis_constraint(
         Ok(rows) => rows,
         Err(error) => {
             return report(
-                if error == InterpolationFailure::StorageUnavailable {
-                    TrivariateConstraintSubresultantStatus::StorageUnavailable
-                } else {
-                    TrivariateConstraintSubresultantStatus::InterpolationDivisionFailed
-                },
+                constrained_minor_status(error),
                 degree_bounds,
                 Vec::new(),
                 None,
             );
         }
     };
-    report(
-        TrivariateConstraintSubresultantStatus::Constructed,
-        degree_bounds,
-        coefficients,
-        None,
-    )
+    report(Status::Constructed, degree_bounds, coefficients, None)
 }
 
 /// Extract the coefficient of one power of the eliminated variable, preserving the
@@ -1971,7 +1836,7 @@ fn trivariate_axis_coefficient_bivariate(
     polynomial: &TrivariatePolynomial,
     eliminated_axis: TrivariatePolynomialAxis,
     power: usize,
-) -> BivariatePolynomial {
+) -> Result<BivariatePolynomial, InterpolationFailure> {
     let dimensions = [
         polynomial.coefficients.len(),
         polynomial
@@ -1994,8 +1859,7 @@ fn trivariate_axis_coefficient_bivariate(
         TrivariatePolynomialAxis::Second => [0, 2],
         TrivariatePolynomialAxis::Third => [0, 1],
     };
-    let mut coefficients =
-        vec![vec![Real::zero(); dimensions[retained_axes[1]]]; dimensions[retained_axes[0]]];
+    let mut coefficients = zero_grid(dimensions[retained_axes[0]], dimensions[retained_axes[1]])?;
     for (first, rows) in polynomial.coefficients.iter().enumerate() {
         for (second, row) in rows.iter().enumerate() {
             for (third, coefficient) in row.iter().enumerate() {
@@ -2007,7 +1871,7 @@ fn trivariate_axis_coefficient_bivariate(
             }
         }
     }
-    canonical_exact_bivariate(coefficients)
+    Ok(finish_bivariate(coefficients)?)
 }
 
 /// Final status for a curve intersection resultant report.
@@ -2461,6 +2325,9 @@ pub fn resultant_bivariate_polynomial_system(
                     InterpolationFailure::StorageUnavailable => {
                         CurveIntersectionResultantStatus::StorageUnavailable
                     }
+                    InterpolationFailure::BudgetExhausted => {
+                        CurveIntersectionResultantStatus::BudgetExhausted
+                    }
                     InterpolationFailure::Division => {
                         CurveIntersectionResultantStatus::InterpolationDivisionFailed
                     }
@@ -2910,10 +2777,14 @@ pub fn linear_parameter_lifts_bivariate_polynomial_system(
     for cofactor_row in 0..sylvester_dimension {
         let failed = |error| {
             parameter_lift_report(
-                if error == InterpolationFailure::StorageUnavailable {
-                    CurveIntersectionParameterLiftStatus::StorageUnavailable
-                } else {
-                    CurveIntersectionParameterLiftStatus::InterpolationFailed
+                match error {
+                    InterpolationFailure::StorageUnavailable => {
+                        CurveIntersectionParameterLiftStatus::StorageUnavailable
+                    }
+                    InterpolationFailure::BudgetExhausted => {
+                        CurveIntersectionParameterLiftStatus::BudgetExhausted
+                    }
+                    _ => CurveIntersectionParameterLiftStatus::InterpolationFailed,
                 },
                 retained_parameter,
                 lifted_parameter,
@@ -3351,6 +3222,9 @@ fn sampled_common_fiber_component_report(
             match interpolate_parameter_values(&parameters, &values, config.min_precision) {
                 Ok(row) => coefficients.push(row),
                 Err(InterpolationFailure::StorageUnavailable) => return Err(StorageUnavailable),
+                Err(InterpolationFailure::BudgetExhausted) => {
+                    return Err(BivariatePolynomialComponentStatus::BudgetExhausted);
+                }
                 Err(_) => return Ok(None),
             }
         }
@@ -3564,15 +3438,19 @@ fn common_fiber_subresultant_coefficients(
         parameters.push(parameter);
     }
     let coefficients =
-        interpolated_rows(coefficient_samples.into_iter().map(|samples| {
+        grid_rows(coefficient_samples.into_iter().map(|samples| {
             interpolate_parameter_values(&parameters, &samples, config.min_precision)
         }))
         .map_err(|error| {
             (
-                if error == InterpolationFailure::StorageUnavailable {
-                    BivariatePolynomialComponentStatus::StorageUnavailable
-                } else {
-                    BivariatePolynomialComponentStatus::InterpolationFailed
+                match error {
+                    InterpolationFailure::StorageUnavailable => {
+                        BivariatePolynomialComponentStatus::StorageUnavailable
+                    }
+                    InterpolationFailure::BudgetExhausted => {
+                        BivariatePolynomialComponentStatus::BudgetExhausted
+                    }
+                    _ => BivariatePolynomialComponentStatus::InterpolationFailed,
                 },
                 degree_bound,
                 None,
@@ -4453,16 +4331,6 @@ pub(crate) fn divide_polynomial_for_proof(
         .ok_or(SturmError::Undecided)
 }
 
-/// Trim certified zero row tails and trailing empty rows, preserving a single stored zero
-/// for the identically zero grid.
-fn canonical_exact_bivariate(mut coefficients: Vec<Vec<Real>>) -> BivariatePolynomial {
-    trim_bivariate_rows(&mut coefficients);
-    if coefficients.is_empty() {
-        coefficients.push(vec![Real::zero()]);
-    }
-    BivariatePolynomial::new(coefficients)
-}
-
 /// Remove proved zero tails in both variables. An empty vector
 /// denotes zero during long division and needs no replacement row.
 fn trim_bivariate_rows(coefficients: &mut Vec<Vec<Real>>) {
@@ -4474,16 +4342,6 @@ fn trim_bivariate_rows(coefficients: &mut Vec<Vec<Real>>) {
     while coefficients.last().is_some_and(Vec::is_empty) {
         coefficients.pop();
     }
-}
-
-/// Trim certified zero row tails and trailing empty rows and planes, retaining a scalar
-/// zero tensor if all terms disappear.
-fn canonical_exact_trivariate(mut coefficients: Vec<Vec<Vec<Real>>>) -> TrivariatePolynomial {
-    trim_trivariate_planes(&mut coefficients);
-    if coefficients.is_empty() {
-        coefficients.push(vec![vec![Real::zero()]]);
-    }
-    TrivariatePolynomial::new(coefficients)
 }
 
 /// Remove only proved zero tails from each axis of an owned tensor.
@@ -4543,24 +4401,42 @@ fn quadrivariate_polynomial_is_empty(polynomial: &QuadrivariatePolynomial) -> bo
             .all(|cubes| cubes.iter().all(|planes| planes.iter().all(Vec::is_empty)))
 }
 
-/// Trim a univariate constraint and make a nonconstant result monic. A constant yields no
-/// constraint and a failed degree or inverse decision yields an error.
-fn normalized_constraint(constraint: &[Real], min_precision: i32) -> Result<Option<Vec<Real>>, ()> {
-    let constraint = trim_trailing_zeroes(constraint.to_vec(), min_precision)?;
-    if constraint.len() <= 1 {
-        return Ok(None);
-    }
+/// Copy a nonempty constraint before trimming. Keep its original scale
+/// until the caller has completed the required input degree decisions.
+/// A refused copy or unresolved leading coefficient terminates admission.
+fn trimmed_constraint(
+    constraint: &[Real],
+    min_precision: i32,
+) -> Result<Vec<Real>, InterpolationFailure> {
+    let row = crate::root_isolation::copy_row(constraint)?;
+    check_grid_work()?;
+    trim_trailing_zeroes(row, min_precision).map_err(|_| InterpolationFailure::UndecidedCoefficient)
+}
+
+/// Make a certified nonconstant constraint monic in its owned row. All
+/// samples must use the same scale even when a fiber drops degree.
+fn make_monic(constraint: &mut [Real]) -> Result<(), InterpolationFailure> {
     let leading = constraint
         .last()
         .expect("a nonconstant constraint has a leading coefficient");
-    let leading_reciprocal =
-        crate::policy_division::reciprocal_after_certified_nonzero(leading).map_err(|_| ())?;
-    Ok(Some(
-        constraint
-            .iter()
-            .map(|coefficient| coefficient * &leading_reciprocal)
-            .collect(),
-    ))
+    let reciprocal = crate::policy_division::reciprocal_after_certified_nonzero(leading)
+        .map_err(|_| InterpolationFailure::Division)?;
+    for coefficient in constraint {
+        *coefficient = &*coefficient * &reciprocal;
+    }
+    check_grid_work()
+}
+
+/// Build consecutive powers from one through exponent `count - 1`.
+/// Reserve the whole row before multiplying at the sample value.
+fn parameter_powers(value: &Real, count: usize) -> Result<Vec<Real>, TryReserveError> {
+    let mut powers = reserved_row(count)?;
+    let mut power = Real::one();
+    for _ in 0..count {
+        powers.push(power.clone());
+        power *= value;
+    }
+    Ok(powers)
 }
 
 /// Bound one retained degree by adding the maximum contribution of each determinant row.
@@ -4661,34 +4537,26 @@ fn certified_quadrivariate_degree(
 fn quadrivariate_fourth_axis_coefficient(
     polynomial: &QuadrivariatePolynomial,
     power: usize,
-) -> TrivariatePolynomial {
-    canonical_exact_trivariate(
-        polynomial
-            .coefficients
-            .iter()
-            .map(|cubes| {
-                cubes
-                    .iter()
-                    .map(|planes| {
-                        planes
-                            .iter()
-                            .map(|row| row.get(power).cloned().unwrap_or_else(Real::zero))
-                            .collect()
-                    })
-                    .collect()
-            })
-            .collect(),
-    )
+) -> Result<TrivariatePolynomial, InterpolationFailure> {
+    let coefficients = grid_rows(polynomial.coefficients.iter().map(|cubes| {
+        grid_rows(cubes.iter().map(|planes| {
+            Ok(collect_row(planes.iter().map(|row| {
+                row.get(power).cloned().unwrap_or_else(Real::zero)
+            }))?)
+        }))
+    }))?;
+    interpolation::finish_trivariate(coefficients)
 }
 
-/// Specialize the first three axes using shared exact powers. Return ascending fourth-
-/// axis coefficients with the original maximum row width.
+/// Specialize the first three axes using shared exact powers. Keep
+/// the original maximum fourth-axis width. A refused power or fiber
+/// row leaves no sample.
 fn evaluate_quadrivariate_at_first_three_parameters(
     polynomial: &QuadrivariatePolynomial,
     first_value: &Real,
     second_value: &Real,
     third_value: &Real,
-) -> Vec<Real> {
+) -> Result<Vec<Real>, TryReserveError> {
     let dimensions = [
         polynomial.coefficients.len(),
         polynomial
@@ -4713,19 +4581,10 @@ fn evaluate_quadrivariate_at_first_three_parameters(
             .max()
             .unwrap_or(0),
     ];
-    let powers = |value: &Real, count: usize| {
-        let mut powers = Vec::with_capacity(count);
-        let mut power = Real::one();
-        for _ in 0..count {
-            powers.push(power.clone());
-            power *= value;
-        }
-        powers
-    };
-    let first_powers = powers(first_value, dimensions[0]);
-    let second_powers = powers(second_value, dimensions[1]);
-    let third_powers = powers(third_value, dimensions[2]);
-    let mut fiber = vec![Real::zero(); dimensions[3]];
+    let first_powers = parameter_powers(first_value, dimensions[0])?;
+    let second_powers = parameter_powers(second_value, dimensions[1])?;
+    let third_powers = parameter_powers(third_value, dimensions[2])?;
+    let mut fiber = crate::bivariate_arithmetic::zero_power_row(dimensions[3])?;
     for (first, cubes) in polynomial.coefficients.iter().enumerate() {
         for (second, planes) in cubes.iter().enumerate() {
             for (third, row) in planes.iter().enumerate() {
@@ -4736,7 +4595,7 @@ fn evaluate_quadrivariate_at_first_three_parameters(
             }
         }
     }
-    fiber
+    Ok(fiber)
 }
 
 /// Determine the three independent degrees from certified nonzero support and the
@@ -4758,13 +4617,14 @@ fn certified_trivariate_degree(
 }
 
 /// Substitute exact values for the two retained axes in their original order, leaving a
-/// univariate fiber indexed by the eliminated power.
+/// univariate fiber indexed by the eliminated power. A refused power
+/// or fiber row leaves no sample.
 fn evaluate_trivariate_at_retained_parameters(
     polynomial: &TrivariatePolynomial,
     eliminated_axis: TrivariatePolynomialAxis,
     first_retained_value: &Real,
     second_retained_value: &Real,
-) -> Vec<Real> {
+) -> Result<Vec<Real>, TryReserveError> {
     let dimensions = [
         polynomial.coefficients.len(),
         polynomial
@@ -4788,18 +4648,9 @@ fn evaluate_trivariate_at_retained_parameters(
         2 => [0, 1],
         _ => unreachable!(),
     };
-    let powers = |value: &Real, count: usize| {
-        let mut powers = Vec::with_capacity(count);
-        let mut power = Real::one();
-        for _ in 0..count {
-            powers.push(power.clone());
-            power *= value;
-        }
-        powers
-    };
-    let first_powers = powers(first_retained_value, dimensions[retained_axes[0]]);
-    let second_powers = powers(second_retained_value, dimensions[retained_axes[1]]);
-    let mut fiber = vec![Real::zero(); dimensions[eliminated_axis]];
+    let first_powers = parameter_powers(first_retained_value, dimensions[retained_axes[0]])?;
+    let second_powers = parameter_powers(second_retained_value, dimensions[retained_axes[1]])?;
+    let mut fiber = crate::bivariate_arithmetic::zero_power_row(dimensions[eliminated_axis])?;
     for (first, rows) in polynomial.coefficients.iter().enumerate() {
         for (second, row) in rows.iter().enumerate() {
             for (third, coefficient) in row.iter().enumerate() {
@@ -4810,7 +4661,7 @@ fn evaluate_trivariate_at_retained_parameters(
             }
         }
     }
-    fiber
+    Ok(fiber)
 }
 
 /// Require a zero proof for every stored coefficient. An empty sequence satisfies this
@@ -5110,7 +4961,11 @@ fn eval_univariate(coefficients: &[Real], value: &Real) -> Real {
 /// An empty sequence yields an empty row. A refused sample, difference
 /// or coefficient row reports storage uncertainty. An unproved divided
 /// difference reports predicate uncertainty and supplies no partial row.
+/// A stopped scope reports budget exhaustion, even for an empty input.
 pub fn interpolate_integer_node_samples(values: &[Real]) -> Classification<Vec<Real>> {
+    if crate::work_budget::exhaustion().is_some() {
+        return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+    }
     let samples = crate::decided!(crate::classification::coefficient_storage(collect_row(
         values
             .iter()
@@ -5124,6 +4979,9 @@ pub fn interpolate_integer_node_samples(values: &[Real]) -> Classification<Vec<R
         Ok(row) => Classification::Decided(row),
         Err(InterpolationFailure::StorageUnavailable) => {
             Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        }
+        Err(InterpolationFailure::BudgetExhausted) => {
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
         }
         Err(InterpolationFailure::Division | InterpolationFailure::UndecidedCoefficient) => {
             Classification::Uncertain(UncertaintyReason::Predicate)

@@ -11323,3 +11323,104 @@ Local evidence branch `rustdoc-native-resultants-20261230` at
 `119413641834f8a4c4ca066f5c56f621903358a4` retains
 `docs/evidence/2026-12-30-native-resultants` (82 files, 444,344 bytes,
 digest `c5dd90544b95c6ab6e257e8accc830ab1e5ab99fed3f49e5310a383d5bfb968d`).
+
+## Fixed-rank elimination grids (30 December 2026)
+
+Hypersolve owns the coefficient grids for trivariate and
+quadrivariate constraint resultants, their signed minors and the
+two-polynomial trivariate minors. The affected properties are
+P4–P6, P8–P10, P20 and P35–P37. On
+`8d71487a3e91bc487d68c3ab01b43b2a9d74850a` five isolated
+allocation refusals aborted their processes. Of eleven calls
+cancelled during allocation, eight published results and three
+reported determinant errors inside the work scope.
+
+Constraint copies, terminal rows, canonical zero, sample grids,
+fiber and power rows now use fallible reservations. Normalize the
+constraint in its checked copy. Poll between samples and Newton
+orders, after fiber work and before publication. A stopped grid
+reports `BudgetExhausted` without a polynomial or coefficient
+prefix. Refused storage reports `StorageUnavailable`. Keep nested
+determinant details where available. The shared interpolation
+failure propagates to bivariate, lift and component callers and
+integer-node interpolation. These checks cannot interrupt one
+scalar operation or guarantee fallible allocation inside it.
+
+For z²+tz+1+δt, z² and tz witness both input degrees. With δ a
+strictly undecided zero, the norm modulo z and the constant
+coefficient of the first minor against z² have undecided t degree.
+Four paths misreported division failure after interpolation. All
+five now return `UndecidedCoefficient` and no output.
+
+### Review boundary
+
+Read 3,342 lines across ten files. Checked interpolation, fixed
+budgets, component and lift failures, Hypercurve offset budget
+tests and selected algebraic fibers. Reviewed only the affected
+paths in the larger resultant and storage harness files. For
+(v−t)² against v²−2, retries check (t²−2)² and 2tv−t²−2,
+including missing powers and retained axis order. The tests also
+cover degree padding, terminal ties and zero inputs.
+
+For z−u³ on the two sheets of αu²=1, replacing both output
+coefficients with zero passed the previous root replay. Require
+exactly two coefficients and an equal nonzero leading coefficient
+on both sheets alongside the original substitution checks.
+The zero mutation now fails.
+
+- Whole-file SHA-256 `crates/hypersolve/src/curve_resultant/interpolation.rs` `c2f78383a602ecdded46fff25c79f6c1493e26ee5e8203c7dfb2c31442cba544`
+- Whole-file SHA-256 `crates/hypersolve/src/curve_resultant/tests/fixed_budget.rs` `9873bcc680c6a23b1f4274d802f43eef7fdd16aefbf1e31e1165302608902d65`
+- Whole-file SHA-256 `crates/hypersolve/src/curve_resultant/tests/coefficient_evidence.rs` `6f4ea81ce09a3e9d30ec93e41c4435927f23a64d3228aab560f2ec2e81783883`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/components.rs` `c7bcb8e730d8d23e4f9df141470b4530fa210d7fab442770eed5b1a7a11db303`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/elimination_grids.rs` `22c2bf8fb965ff10a98ad6f5fb1ecf0a77ee8f8392fa41fc9263822ce2769f14`
+- Whole-file SHA-256 `crates/hypersolve/src/curve_resultant/tests/budget.rs` `a1b364f6d4e692db82097b8c718d7017fd4f106117454a56878cbaadf79598e3`
+- Whole-file SHA-256 `crates/hypersolve/src/curve_resultant/tests/lift_budget.rs` `40ceab482bfe432629a87a696e456b7cb04ebc9325fa4ab6e2f51ab4475c5e60`
+- Whole-file SHA-256 `crates/hypersolve/src/curve_resultant/tests/component_budget.rs` `381447af116ab137e64e1751cc732db8719be5b8ad25842ea9911d67b80b1eaa`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/budget_tests.rs` `c19ea9c6a3cad3a5d80b85a145b1f889c593489b660f4911d47c9d70ad29a9e3`
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_fiber/subresultant.rs` `e0c1eb9c11732a9e4c5620c1ce8f34edf307ae2ccd97125b29f22f51a8b6755c`
+
+### Checks and limits
+
+The five isolated refusals now return storage errors. All eleven
+direct stops returned budget exhaustion. A separate sweep cancelled
+at each observed ordinary allocation in eleven warm calls. On the
+parent, 524 of 1,211 stops published results and 387 returned other
+errors. All 1,204 stops on the candidate reported exhaustion with
+empty output. Each case recovered its original report after the
+sweep. This counts allocation calls in these runs, excluding
+reallocations. All 22 uninterrupted reports and dispatch traces
+matched. One immediate norm retry after cancellation recorded 14
+first observations instead of 13 with the same exact result.
+See the [measurement limits](feature-tradeoffs.md#fixed-rank-elimination-grids-30-december-2026).
+
+Default and all-feature solver runs passed 1,126 and 1,158 tests
+across the library, eight integrations and doctests. After the
+scale assertion changed, 97 focused tests passed again in each
+configuration. Hypercurve passed 106 downstream checks and seven
+budget tests in each configuration. WASI Preview 1 passed 109.
+Counts overlap. Formatting and all-target all-feature Clippy passed
+for the affected crates.
+
+Default and all-feature public and private Rustdoc passed with
+warnings denied for both crates. Checked links, fields, derived
+methods and rendered contracts for all five operations, integer
+nodes and zero status. Nightly expansion matched documentation to
+743 solver and 3,912 curve library tests and 333 storage integration
+tests. Ran the storage suite, focused solver tests and seven curve
+budget tests on nightly.
+
+Of 105,474 parsed declarations, 103,586 had literal docs, 1,885
+used inner module docs and three included READMEs. All 1,304
+block-local declarations and 115 integration digests matched.
+The staged patch replayed against all nine candidate files.
+Full workflows were waived.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 20 serial issue IDs, 40 failing checks, four
+controls and the R7 split of three failures and five passes. No new
+CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-elimination-grids-20261230` at
+`5e4c6f40e0a6040ab825bbb9e179b3c5625182e8` retains
+`docs/evidence/2026-12-30-elimination-grids` (106 files, 397,113 bytes,
+digest `4026a0ef489c127822701638212dbd26fb9a92e2e4e44414f66f9eaa3f0974e9`).

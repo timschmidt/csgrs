@@ -10510,3 +10510,7 @@ fn composition_storage() {
     let empty = BivariatePolynomial::new(vec![]);
     assert_eq!(bivariate_compose(&empty, &x, &y).unwrap(), empty);
 }
+
+/// Check cancellation and refused workspace across fixed-rank tensor projections.
+#[path = "tensor_sign_storage/elimination_grids.rs"]
+mod elimination_grids;

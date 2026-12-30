@@ -14,6 +14,23 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Fixed-rank elimination grids (30 December 2026)
+
+Keep the [checked tensor workspaces and work polls](rustdoc-audit.part-6.md#fixed-rank-elimination-grids-30-december-2026).
+Five refused allocations aborted the original process. All five now
+report storage refusal. Eleven cancellations stopped publication,
+including three previously reported as determinant errors. Constraint
+normalization reuses its checked copy. Grid and interpolation loops
+pay for work checks between samples, rows and Newton orders.
+
+On x86-64 Linux the reports and dispatch counts matched for all
+22 uninterrupted cold and warm calls. Reusing the inputs immediately
+after the cancellation probe added one first arithmetic observation
+on the trivariate norm, from 13 to 14. The exact report matched.
+With a common probe the development executable decreased from
+20,630,056 to 20,554,280 bytes. Runtime, peak memory and shipped
+size were not measured.
+
 ### Native univariate elimination stops (30 December 2026)
 
 Keep the [work checks and diagonal observation](rustdoc-audit.part-6.md#native-univariate-elimination-30-december-2026).

@@ -452,7 +452,9 @@ mod tests {
         );
     }
 
-    /// Check the coefficient ratio after clearing shared field denominators.
+    /// Clearing denominators in z−u³ must leave the same nonzero leading
+    /// coefficient on both sheets of αu²=1. A zero pair would vanish
+    /// at the expected root without preserving the polynomial.
     #[test]
     fn subresultants_preserve_one_scale_across_all_target_coefficients() {
         let root = retained_root();
@@ -471,9 +473,22 @@ mod tests {
                 sum * &alpha + Real::eval_poly(row, u)
             })
         };
+        assert_eq!(result.len(), 2);
+        let scale = evaluate(&result[1], &beta);
+        assert!(
+            matches!(
+                compare_reals(&scale, &Real::zero(), PredicatePolicy::STRICT).value(),
+                Some(Ordering::Less | Ordering::Greater)
+            ),
+            "denominator clearing must preserve a nonzero scale"
+        );
         for u in [beta.clone(), -beta] {
             let constant = evaluate(&result[0], &u);
             let leading = evaluate(&result[1], &u);
+            assert_eq!(
+                compare_reals(&leading, &scale, PredicatePolicy::STRICT).value(),
+                Some(Ordering::Equal)
+            );
             assert_eq!(
                 compare_reals(
                     &(constant + leading * &u * &u * &u),

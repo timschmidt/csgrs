@@ -340,3 +340,51 @@ fn zero_tensor_requires_a_nonconstant_constraint() {
         }
     }
 }
+
+/// With z² + tz + 1 + δt and the constraint z², the input degrees
+/// are witnessed by z² and tz. The constant term of the first minor
+/// is −1−δt. Its t degree requires a decision about δ. The same
+/// unresolved coefficient occurs in the norm modulo z.
+#[test]
+fn unresolved_interpolant_is_not_a_failed_division() {
+    let p = TrivariatePolynomial::new(vec![
+        vec![vec![real(1), real(0), real(1)]],
+        vec![vec![terminal_zero(), real(1)]],
+    ]);
+    let w = QuadrivariatePolynomial::new(
+        p.coefficients
+            .iter()
+            .cloned()
+            .map(|row| vec![row])
+            .collect(),
+    );
+    let c = [real(0), real(0), real(1)];
+    let q = TrivariatePolynomial::new(vec![vec![c.to_vec()]]);
+    let z = TrivariatePolynomialAxis::Third;
+    let cfg = CurveIntersectionResultantConfig::default();
+    let r3 = resultant_trivariate_polynomial_univariate_constraint(&p, &c[1..], z, cfg);
+    let r4 = resultant_quadrivariate_polynomial_fourth_axis_constraint(&w, &c[1..], cfg);
+    let m3 = subresultant_trivariate_polynomial_univariate_constraint(&p, &c, z, 1, cfg);
+    let m4 = subresultant_quadrivariate_polynomial_fourth_axis_constraint(&w, &c, 1, cfg);
+    let pair = subresultant_trivariate_polynomial_system(&p, &q, z, 1, cfg);
+    for status in [r3.status, r4.status] {
+        assert_eq!(
+            status,
+            TrivariateConstraintResultantStatus::UndecidedCoefficient
+        );
+    }
+    assert!(r3.resultant.is_none() && r4.resultant.is_none());
+    for status in [m3.status, m4.status] {
+        assert_eq!(
+            status,
+            TrivariateConstraintSubresultantStatus::UndecidedCoefficient
+        );
+    }
+    assert_eq!(
+        pair.status,
+        TrivariatePolynomialSystemSubresultantStatus::UndecidedCoefficient
+    );
+    assert!(
+        m3.coefficients.is_empty() && m4.coefficients.is_empty() && pair.coefficients.is_empty()
+    );
+}

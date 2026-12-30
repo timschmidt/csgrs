@@ -66621,16 +66621,21 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Native univariate elimination](rustdoc-audit.part-6.md#native-univariate-elimination-30-december-2026)
 
+## Fixed-rank elimination grids (30 December 2026)
+
+[Fixed-rank elimination grids](rustdoc-audit.part-6.md#fixed-rank-elimination-grids-30-december-2026)
+
 ## Next work
 
-At this checkpoint 357 Rust files match explicit versions and 3,246
+At this checkpoint 367 Rust files match explicit versions and 3,237
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Check the fallback for private scalar owners, boxed fractions and
 multiword limbs separately from the [folded cubic](rustdoc-audit.part-6.md#rational-shifts-and-square-factors-30-december-2026).
-Continue through Bareiss and coefficient adapters. Check the
-trivariate and fourth-axis grids for stopped work during zero
-fibers and final interpolation, including constraint copies. Check
+Review Bareiss and coefficient adapters, then follow the
+bivariate projection, lifts and component paths outside interpolation.
+Trace the remaining unchecked coordinate differences, homogeneous
+products and late work stops in `curve_resultant.rs`. Check
 replay records in Hyperlimit, Hypersdf, Hyperbrep and Hypercurve
 against their own harnesses.
 Trace stopped work and coefficient storage through optional reductions,

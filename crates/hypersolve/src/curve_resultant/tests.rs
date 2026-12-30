@@ -279,7 +279,7 @@ fn multiply_axis_factors(
             }
         }
     }
-    canonical_exact_bivariate(coefficients)
+    finish_bivariate(coefficients).unwrap()
 }
 
 /// Convolve two fixture coefficient grids and canonicalize the resulting product for exact factor
@@ -304,7 +304,7 @@ fn multiply_bivariate(
             }
         }
     }
-    canonical_exact_bivariate(coefficients)
+    finish_bivariate(coefficients).unwrap()
 }
 
 /// Compare coefficients with zero padding across both grids. Each difference requires a certified
@@ -367,7 +367,7 @@ fn swap_bivariate(polynomial: &BivariatePolynomial) -> BivariatePolynomial {
             coefficients[second_power][first_power] = coefficient.clone();
         }
     }
-    canonical_exact_bivariate(coefficients)
+    finish_bivariate(coefficients).unwrap()
 }
 
 /// Project (t,t²) against y=1 and require the full signed polynomial t²−1 with degree bound two.
@@ -2927,12 +2927,12 @@ proptest! {
         quotient_coefficients in prop::collection::vec(-3_i8..=3, 1..=9),
     ) {
         let polynomial = |coefficients: Vec<i8>| {
-            canonical_exact_bivariate(
+            finish_bivariate(
                 coefficients
                     .chunks(3)
                     .map(|row| row.iter().map(|coefficient| real(i64::from(*coefficient))).collect())
                     .collect(),
-            )
+            ).unwrap()
         };
         let divisor = polynomial(divisor_coefficients);
         prop_assume!(!exact_bivariate_is_zero(&divisor));
@@ -2954,12 +2954,12 @@ proptest! {
         quotient_coefficients in prop::collection::vec(-3_i8..=3, 1..=9),
     ) {
         let polynomial = |coefficients: Vec<i8>| {
-            canonical_exact_bivariate(
+            finish_bivariate(
                 coefficients
                     .chunks(3)
                     .map(|row| row.iter().map(|coefficient| real(i64::from(*coefficient))).collect())
                     .collect(),
-            )
+            ).unwrap()
         };
         let divisor = polynomial(divisor_coefficients);
         let Some((first_power, second_power, _)) =
