@@ -66,6 +66,36 @@ int main(void) {
   assert(profiles.region_offsets == NULL && profiles.region_offset_len == 23);
   assert(strstr(csgrs_last_error_message(), "finite projection point is not finite") != NULL);
 
+  // A failed projection cannot hide an invalid destination. The same
+  // output record remains usable for a square with one square hole.
+  assert(csgrs_curve_region_f64_region_profiles(scaled, NULL) == CSGRS_STATUS_NULL_POINTER);
+  csgrs_curve_region_t *outer = NULL, *inner = NULL, *frame = NULL;
+  assert(csgrs_curve_region_f64_square(4, &outer) == CSGRS_STATUS_OK);
+  assert(csgrs_curve_region_f64_translate(square, 1, 1, 0, &inner) == CSGRS_STATUS_OK);
+  assert(csgrs_curve_region_f64_difference(outer, inner, &frame) == CSGRS_STATUS_OK);
+  csgrs_curve_region_free(inner);
+  csgrs_curve_region_free(outer);
+  assert(csgrs_curve_region_f64_region_profiles(frame, &profiles) == CSGRS_STATUS_OK);
+  csgrs_curve_region_free(frame);
+  assert(profiles.point_len == 10 && profiles.ring_offset_len == 3);
+  assert(profiles.region_offset_len == 2);
+  assert(profiles.region_offsets[0] == 0 && profiles.region_offsets[1] == 2);
+  for (size_t ring = 0; ring < 2; ++ring) {
+    assert(profiles.ring_offsets[ring] == 5 * ring);
+    assert(profiles.ring_offsets[ring + 1] == 5 * (ring + 1));
+    const csgrs_vec2_f64_t *points = profiles.points + 5 * ring;
+    assert(points[0].x == points[4].x && points[0].y == points[4].y);
+    const double lo = (double)ring, hi = 4 - lo;
+    unsigned corners = 0;
+    for (size_t j = 0; j < 4; ++j) {
+      assert((points[j].x == lo || points[j].x == hi) && (points[j].y == lo || points[j].y == hi));
+      assert((points[j].x == points[j+1].x) != (points[j].y == points[j+1].y));
+      corners |= 1u << ((points[j].x == hi) + 2 * (points[j].y == hi));
+    }
+    assert(corners == 15);
+  }
+  csgrs_region_profiles_f64_free(profiles);
+
   csgrs_curve_region_t *empty = NULL, *recovered = NULL;
   assert(csgrs_curve_region_f64_difference(square, square, &empty) == CSGRS_STATUS_OK);
   csgrs_aabb3_f64_t bounds;

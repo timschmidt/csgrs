@@ -245,6 +245,11 @@ pub use native::truetype_text;
 ///
 pub use native::truetype_text_with_context;
 
+/// Select the regularized material to retain in [`boolean`].
+pub use hypercurve::BooleanOp;
+/// Combine two filled regions with a policy and a decision receipt.
+pub use native::boolean;
+
 // Planar transforms and queries
 /// Completed point classifications, including the region boundary.
 pub use hypercurve::RegionPointLocation;

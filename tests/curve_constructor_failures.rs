@@ -17,15 +17,17 @@ fn unresolved_zero() -> Real {
 #[test]
 /// Checks negative square, rectangle and circle dimensions remain adapter failures.
 fn negative_dimensions_fail_through_the_public_adapter() {
-    assert!(RawCurveRegion::square(-Real::one()).is_err());
-    assert!(RawCurveRegion::rectangle(Real::one(), -Real::one()).is_err());
-    assert!(RawCurveRegion::circle(-Real::one(), 4).is_err());
+    assert!(RawCurveRegion::square(-Real::one(), GeometryContext::STRICT).is_err());
+    assert!(
+        RawCurveRegion::rectangle(Real::one(), -Real::one(), GeometryContext::STRICT).is_err()
+    );
+    assert!(RawCurveRegion::circle(-Real::one(), 4, GeometryContext::STRICT).is_err());
 }
 
 #[test]
 /// Checks the scalar adapter rejects an unresolved square dimension instead of returning empty.
 fn undecided_dimensions_do_not_become_empty_regions() {
-    assert!(RawCurveRegion::square(unresolved_zero()).is_err());
+    assert!(RawCurveRegion::square(unresolved_zero(), GeometryContext::STRICT).is_err());
 }
 
 /// The empty profile still depends on deciding whether the angle is a full
@@ -79,7 +81,7 @@ fn degenerate_dimensions_do_not_conceal_invalid_companions() {
 /// Checks two-segment circles fail for both positive and zero radius.
 fn invalid_resolution_fails_even_for_a_zero_radius() {
     for radius in [Real::one(), Real::zero()] {
-        assert!(RawCurveRegion::circle(radius, 2).is_err());
+        assert!(RawCurveRegion::circle(radius, 2, GeometryContext::STRICT).is_err());
     }
 }
 
@@ -87,8 +89,8 @@ fn invalid_resolution_fails_even_for_a_zero_radius() {
 /// Checks empty and two-point rings fail at adapter construction.
 fn malformed_polygon_cannot_enter_a_downstream_pipeline() {
     let points = [[Real::zero(), Real::zero()], [Real::one(), Real::zero()]];
-    assert!(RawCurveRegion::polygon(&points).is_err());
-    assert!(RawCurveRegion::polygon(&[]).is_err());
+    assert!(RawCurveRegion::polygon(&points, GeometryContext::STRICT).is_err());
+    assert!(RawCurveRegion::polygon(&[], GeometryContext::STRICT).is_err());
 }
 
 #[test]
@@ -166,19 +168,19 @@ fn failures_remain_structured_through_scalar_adapters() {
     };
     for (result, kind) in [
         (
-            RawCurveRegion::square(-Real::one()),
+            RawCurveRegion::square(-Real::one(), GeometryContext::STRICT),
             ValidationErrorKind::InvalidInput,
         ),
         (
-            RawCurveRegion::square(unresolved_zero()),
+            RawCurveRegion::square(unresolved_zero(), GeometryContext::STRICT),
             ValidationErrorKind::Undecided,
         ),
         (
-            RawCurveRegion::circle(Real::one(), usize::MAX),
+            RawCurveRegion::circle(Real::one(), usize::MAX, GeometryContext::STRICT),
             ValidationErrorKind::ResourceExhausted,
         ),
         (
-            RawCurveRegion::polygon(&[]),
+            RawCurveRegion::polygon(&[], GeometryContext::STRICT),
             ValidationErrorKind::InvalidInput,
         ),
     ] {
@@ -312,4 +314,33 @@ fn representable_sample_count_with_unrepresentable_bytes_fails_before_allocation
             Err(csgrs::errors::ValidationError::CapacityOverflow)
         ));
     }
+}
+
+/// A dimension equal to an unresolved symbolic zero needs the terminal
+/// to collapse. Its receipt must survive even a certified empty identity.
+#[test]
+fn scalar_dimensions_qualify_zero_collapse_before_boolean_composition() {
+    use csgrs::{GeometryCertainty, errors::ValidationError};
+    let zero = unresolved_zero();
+    let context = GeometryContext::APPROXIMATE_512;
+    for result in [
+        RawCurveRegion::square(zero.clone(), context),
+        RawCurveRegion::rectangle(Real::zero(), zero.clone(), context),
+        RawCurveRegion::circle(zero.clone(), 4, context),
+    ] {
+        let outcome = result.unwrap();
+        assert!(outcome.value.native().is_empty());
+        assert_eq!(outcome.certainty, GeometryCertainty::Approximate512Consumed);
+        let composed = outcome
+            .and_then(|region| {
+                region.boolean(&RawCurveRegion::empty(), curve::BooleanOp::Union, context)
+            })
+            .unwrap();
+        assert!(composed.value.native().is_empty());
+        assert_eq!(
+            composed.require_certified().unwrap_err(),
+            ValidationError::ApproximateOutcome
+        );
+    }
+    assert!(RawCurveRegion::square(zero, GeometryContext::STRICT).is_err());
 }

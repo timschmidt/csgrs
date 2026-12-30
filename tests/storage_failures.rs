@@ -4364,3 +4364,72 @@ fn reflected_region_table_allocation_retries() {
         assert_eq!(square.filled_area().unwrap(), Some(csgrs::Real::from(4)));
     }
 }
+
+/// Reject the first exact XY row table before promotion. Reusing the same
+/// input must produce certified area four under either policy.
+#[cfg(feature = "curve")]
+#[test]
+fn scalar_polygon_table_refusal_is_retryable() {
+    use csgrs::{
+        GeometryContext,
+        adapter::{AdapterError, RawCurveRegion},
+    };
+    let rows = [[0, 0], [2, 0], [2, 2], [0, 2]].map(|pair| pair.map(hypercurve::Real::from));
+    for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+        let run = || RawCurveRegion::polygon(&rows, context);
+        let error = refuse(None, 0, run).unwrap_err();
+        assert_eq!(
+            error,
+            AdapterError::Construction(ValidationError::AllocationFailed { elements: 4 })
+        );
+        let square = run().unwrap().require_certified().unwrap();
+        assert_eq!(square.native().filled_area().unwrap(), Some(4.into()));
+    }
+}
+
+/// A square frame has two five-point closed rings. Either adapter
+/// vertex reservation can fail without losing the original exact hole.
+#[cfg(feature = "curve")]
+#[test]
+fn scalar_profile_vertex_tables_retry_after_each_refusal() {
+    use csgrs::{
+        GeometryContext,
+        adapter::{AdapterError, CurveRegionI128},
+        curve::BooleanOp,
+    };
+    let context = GeometryContext::STRICT;
+    let outer = CurveRegionI128::square(4, context)
+        .unwrap()
+        .require_certified()
+        .unwrap();
+    let hole = CurveRegionI128::square(2, context)
+        .unwrap()
+        .and_then(|square| square.translate(1, 1, 0, context))
+        .unwrap()
+        .require_certified()
+        .unwrap();
+    let frame = outer
+        .boolean(&hole, BooleanOp::Difference, context)
+        .unwrap()
+        .require_certified()
+        .unwrap();
+    let layout = std::alloc::Layout::array::<[i128; 2]>(5).unwrap();
+    let export = || frame.region_profiles(context);
+    for skip in [0, 1] {
+        let error = refuse(Some(layout), skip, export).unwrap_err();
+        assert_eq!(
+            error,
+            AdapterError::Construction(ValidationError::AllocationFailed { elements: 5 })
+        );
+        let profiles = export().unwrap().require_certified().unwrap();
+        assert_eq!(profiles.len(), 1);
+        assert_eq!(profiles[0].holes.len(), 1);
+        for (ring, lo, hi) in [(&profiles[0].exterior, 0, 4), (&profiles[0].holes[0], 1, 3)] {
+            assert_eq!(ring.len(), 5);
+            assert_eq!(ring[0], ring[4]);
+            for vertex in [[lo, lo], [lo, hi], [hi, lo], [hi, hi]] {
+                assert!(ring.contains(&vertex));
+            }
+        }
+    }
+}

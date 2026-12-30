@@ -16,7 +16,7 @@ const {
 const owned = [];
 /** Register an owned native handle for final cleanup; remove it before consuming it. */
 const keep = (value) => { owned.push(value); return value; };
-/** Check the strict operation's receipt before taking ownership of its result. */
+/** Require certified decisions before consuming the operation's result. */
 function takeCertifiedRegion(outcome) {
   try {
     assert.equal(outcome.certainty, Certainty.Certified);
@@ -217,6 +217,25 @@ try {
 
   const union = keep(square.union(square, false));
   assert.equal(union.certainty, Certainty.Certified);
+  // The left-only, shared and right-only strips distinguish all four selections.
+  for (const approximate of [false, true]) {
+    const right = takeCertifiedRegion(square.translate(0.5, 0, approximate));
+    for (const [operation, expected] of [
+      ["union", [true, true, true]],
+      ["intersection", [false, true, false]],
+      ["difference", [true, false, false]],
+      ["xor", [true, false, true]],
+    ]) {
+      const result = takeCertifiedRegion(square[operation](right, approximate));
+      const actual = [0.25, 0.75, 1.25].map(x => {
+        const point = keep(result.classifyXY(x, 0.5, approximate));
+        assert.equal(point.status, Status.Decided);
+        assert.equal(point.certainty, Certainty.Certified);
+        return point.value;
+      });
+      assert.deepEqual(actual, expected, operation);
+    }
+  }
   const bounds = keep(square.boundingBox(false));
   assert.equal(bounds.certainty, Certainty.Certified);
   assert.equal(bounds.isEmpty, false);

@@ -358,7 +358,10 @@ fn strict_transforms_keep_holes_area_and_extrusion_volume() {
 /// Requires singular scaling under both policies through the raw adapter to retain exact-curve modeling sources.
 fn scalar_adapter_preserves_native_transform_errors() {
     use csgrs::adapter::{AdapterError, RawCurveRegion};
-    let square = RawCurveRegion::square(1.into()).unwrap();
+    let square = RawCurveRegion::square(1.into(), GeometryContext::STRICT)
+        .unwrap()
+        .require_certified()
+        .unwrap();
     for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
         let result = square.scale(0.into(), 1.into(), 1.into(), context);
         let error = result.unwrap_err();
@@ -380,7 +383,10 @@ fn scalar_adapter_preserves_native_transform_errors() {
 /// Requires NaN Z translation and infinite Z scale to fail even though planar source coordinates have zero Z.
 /// Checks error presence only, not a specific scalar category.
 fn scalar_adapter_does_not_ignore_nonfinite_third_components() {
-    let square = csgrs::adapter::CurveRegionF64::square(1.0).unwrap();
+    let square = csgrs::adapter::CurveRegionF64::square(1.0, GeometryContext::STRICT)
+        .unwrap()
+        .require_certified()
+        .unwrap();
     assert!(
         square
             .translate(0.0, 0.0, f64::NAN, GeometryContext::STRICT)
@@ -397,7 +403,10 @@ fn scalar_adapter_does_not_ignore_nonfinite_third_components() {
 /// Requires Z translation and an X quarter-turn to retain unsupported-transform errors under both policies.
 fn scalar_adapter_rejects_out_of_plane_translation_and_rotation() {
     use csgrs::adapter::{AdapterError, RawCurveRegion};
-    let square = RawCurveRegion::square(1.into()).unwrap();
+    let square = RawCurveRegion::square(1.into(), GeometryContext::STRICT)
+        .unwrap()
+        .require_certified()
+        .unwrap();
     for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
         for result in [
             square.translate(0.into(), 0.into(), 1.into(), context),
@@ -415,7 +424,10 @@ fn scalar_adapter_rejects_out_of_plane_translation_and_rotation() {
 #[test]
 /// Checks X half-turns under both policies reflect the square's Y bounds while remaining in the XY plane.
 fn scalar_adapter_keeps_plane_preserving_half_turns() {
-    let square = csgrs::adapter::CurveRegionF64::square(1.0).unwrap();
+    let square = csgrs::adapter::CurveRegionF64::square(1.0, GeometryContext::STRICT)
+        .unwrap()
+        .require_certified()
+        .unwrap();
     // X half-turn maps (x,y,0) to (x,-y,0), not the identity.
     for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
         let bounds = square

@@ -241,18 +241,6 @@ impl GeometryMeshResultJs {
     }
 }
 
-/// Runs a region closure through [`hypercurve::evaluate_under`] with the selected policy.
-/// Keep the evaluated certainty on success and the modeling category on failure.
-/// Selecting the approximate policy does not imply terminal consumption.
-fn region_result(
-    approximate_512: bool,
-    operation: impl FnOnce() -> hypercurve::ExactCurveResult<CurveRegion2>,
-) -> Result<CurveRegionResultJs, JsValue> {
-    let decisions = GeometryDecisions::new(geometry_context(approximate_512));
-    let region = decisions.exact_curve(operation).map_err(geometry_error)?;
-    Ok(decisions.finish(region).into())
-}
-
 #[wasm_bindgen]
 impl CurveRegionJs {
     /// Constructs the canonical empty filled region, usable by subsequent native operations.
@@ -292,9 +280,11 @@ impl CurveRegionJs {
                 holes.push(Contour2::from_real_ring(&hole).map_err(geometry_error)?);
             }
         }
-        region_result(approximate_512, || {
-            CurveRegion2::try_from_native_contours(materials, holes)
-        })
+        let decisions = GeometryDecisions::new(geometry_context(approximate_512));
+        let region = decisions
+            .exact_curve(|| CurveRegion2::try_from_native_contours(materials, holes))
+            .map_err(geometry_error)?;
+        Ok(decisions.finish(region).into())
     }
 
     /// Returns `{profiles, certainty, approximate512Consumed}` with finite XY rings and native ownership.
@@ -378,10 +368,14 @@ impl CurveRegionJs {
         other: &Self,
         approximate_512: bool,
     ) -> Result<CurveRegionResultJs, JsValue> {
-        region_result(approximate_512, || {
-            self.inner
-                .boolean_region(&other.inner, hypercurve::BooleanOp::Union)
-        })
+        curve::boolean(
+            &self.inner,
+            &other.inner,
+            curve::BooleanOp::Union,
+            geometry_context(approximate_512),
+        )
+        .map(Into::into)
+        .map_err(geometry_error)
     }
 
     /// Returns regularized `self` minus `other` with selected-policy certainty.
@@ -391,10 +385,14 @@ impl CurveRegionJs {
         other: &Self,
         approximate_512: bool,
     ) -> Result<CurveRegionResultJs, JsValue> {
-        region_result(approximate_512, || {
-            self.inner
-                .boolean_region(&other.inner, hypercurve::BooleanOp::Difference)
-        })
+        curve::boolean(
+            &self.inner,
+            &other.inner,
+            curve::BooleanOp::Difference,
+            geometry_context(approximate_512),
+        )
+        .map(Into::into)
+        .map_err(geometry_error)
     }
 
     /// Returns the regularized native intersection with selected-policy certainty.
@@ -404,10 +402,14 @@ impl CurveRegionJs {
         other: &Self,
         approximate_512: bool,
     ) -> Result<CurveRegionResultJs, JsValue> {
-        region_result(approximate_512, || {
-            self.inner
-                .boolean_region(&other.inner, hypercurve::BooleanOp::Intersection)
-        })
+        curve::boolean(
+            &self.inner,
+            &other.inner,
+            curve::BooleanOp::Intersection,
+            geometry_context(approximate_512),
+        )
+        .map(Into::into)
+        .map_err(geometry_error)
     }
 
     /// Returns the regularized native symmetric difference with selected-policy certainty.
@@ -417,10 +419,14 @@ impl CurveRegionJs {
         other: &Self,
         approximate_512: bool,
     ) -> Result<CurveRegionResultJs, JsValue> {
-        region_result(approximate_512, || {
-            self.inner
-                .boolean_region(&other.inner, hypercurve::BooleanOp::Xor)
-        })
+        curve::boolean(
+            &self.inner,
+            &other.inner,
+            curve::BooleanOp::Xor,
+            geometry_context(approximate_512),
+        )
+        .map(Into::into)
+        .map_err(geometry_error)
     }
 
     /// Applies [`curve::transformed`]'s planar matrix contract and retains operation certainty.

@@ -5,6 +5,37 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Select planar Booleans and scalar construction policy (2026-12-29)
+
+`ScalarCurve<A>` and its real, binary32, binary64 and integer aliases now
+take a final `GeometryContext` for every predicate-bearing constructor
+and operation. `empty()` and wrapping an existing native region need no
+decision. Use the [adapter example](../readme.md#boundary-adapters) to
+carry construction, clipping and bounds receipts through a chain.
+
+| Previous scalar call | Replacement |
+| --- | --- |
+| `square(w)` or `rectangle(w, h)` | `square(w, context)` or `rectangle(w, h, context)` |
+| `circle(r, n)` | `circle(r, n, context)` for the inscribed polygon |
+| `polygon(rows)` or `polygon_with_context(rows, context)` | `polygon(rows, context)` |
+| `a.union(&b)` | `a.boolean(&b, BooleanOp::Union, context)` |
+| `a.difference(&b)` | `a.boolean(&b, BooleanOp::Difference, context)` |
+| `a.intersection(&b)` | `a.boolean(&b, BooleanOp::Intersection, context)` |
+| `a.xor(&b)` | `a.boolean(&b, BooleanOp::Xor, context)` |
+
+Import `csgrs::curve::BooleanOp`. For two native regions use
+`curve::boolean(&a, &b, operation, context)`. Both interfaces return a
+`GeometryOutcome` on success. Approximate permission alone leaves a proved
+answer certified. Even an empty result can depend on qualified topology.
+Use `require_certified()` for a consumer that cannot accept that evidence.
+A strict request remains strict inside a provisional or preview scope.
+
+The JavaScript Boolean names and policy flag are unchanged. The C ABI
+retains its signatures and requires certified strict region operations.
+A pending polygon table or profile array reservation can fail with
+`CSGRS_STATUS_RESOURCE_UNAVAILABLE`. A failed call leaves the output
+slot untouched. A null profile destination fails before projection.
+
 ## Carry receipts through planar transforms and bounds (2026-12-29)
 
 Use one entry point per operation. Remove the `_with_context` suffix

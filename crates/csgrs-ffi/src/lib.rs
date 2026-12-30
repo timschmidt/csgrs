@@ -18,12 +18,12 @@
 //!
 //! Geometry algorithms and validation remain in the adapters and owning kernels.
 //! The ABI exposes no policy selector or separate operation-local certainty
-//! receipt. Most decision-bearing paths select strict predicates; region
-//! Booleans use Hypercurve's active scope (strict outside a preview/provisional
-//! scope). Mesh construction history is queryable through
-//! [`csgrs_triangle_mesh_construction_evidence`]; it is not a topology or
-//! analytic-source fidelity certificate. Extrusion, revolution and profile
-//! extraction explicitly discard their separate outcome receipts.
+//! receipt. Region constructors, Booleans, transforms, bounds, projections
+//! and sweeps require certified local decisions under strict predicates.
+//! An enclosing preview or provisional scope cannot relax this requirement.
+//! Mesh construction history is queryable through
+//! [`csgrs_triangle_mesh_construction_evidence`]. Neither local decisions
+//! nor history guarantee fidelity to an analytic source.
 //!
 //! Status-returning calls translate adapter errors and catch unwinding panics.
 //! This does not catch aborts, allocation aborts, invalid-pointer access or
@@ -55,6 +55,8 @@
 use csgrs::adapter::{
     Aabb3, AdapterError, F32, F64, I128, RawReal, Real, ScalarAdapter, ScalarCurve, ScalarMesh,
 };
+use csgrs::errors::ValidationError;
+use csgrs::{GeometryContext, curve::BooleanOp};
 use hyperlattice::Matrix4;
 use std::cell::RefCell;
 use std::ffi::{CStr, CString, c_char};
@@ -604,6 +606,14 @@ impl From<AdapterError> for FfiError {
     /// Preserve the adapter error for typed status mapping and diagnostic display.
     fn from(value: AdapterError) -> Self {
         Self::Adapter(value)
+    }
+}
+
+impl From<ValidationError> for FfiError {
+    /// Keep reservation and certainty failures on the same status path as
+    /// native construction errors returned through an adapter.
+    fn from(value: ValidationError) -> Self {
+        Self::Adapter(AdapterError::from(value))
     }
 }
 
@@ -1613,37 +1623,61 @@ fn create_graphics_mesh<F: Family>(mesh: &TriangleMeshOf<F>) -> FfiResult<F::CGr
     Ok(F::graphics_mesh(vertices, graphics.indices.to_vec()))
 }
 
-/// Flatten strict sampled profiles as exterior-first rings with two sentinel-offset arrays.
-///
-/// The adapter projects through binary64 even for real handles. The separate receipt
-/// is discarded. Empty output has no points and one zero in each offset array; these
-/// raw arrays have no destructor if a later output-pointer check fails.
+/// Reserve a C boundary table before importing or exporting any rows.
+/// Distinguish unrepresentable lengths from a host storage refusal.
+fn region_table<T>(count: usize) -> FfiResult<Vec<T>> {
+    std::alloc::Layout::array::<T>(count).map_err(|_| ValidationError::CapacityOverflow)?;
+    let mut rows = Vec::new();
+    rows.try_reserve_exact(count)
+        .map_err(|_| ValidationError::AllocationFailed { elements: count })?;
+    Ok(rows)
+}
+
+/// Flatten certified sampled profiles as exterior-first rings with sentinel offsets.
+/// All families project through binary64. Reserve all three tables before
+/// exporting any owned real handles. Empty output has a single zero in each
+/// offset array. The caller checks the destination before transferring ownership.
 fn create_region_profiles<F: Family>(
     region: &CurveRegionOf<F>,
 ) -> FfiResult<F::CRegionProfiles> {
     let profiles = region
-        .region_profiles(csgrs::GeometryContext::STRICT)?
-        .into_value();
-    let mut points = Vec::new();
-    let mut ring_offsets = vec![0];
-    let mut region_offsets = vec![0];
-    let mut ring_count = 0;
-
-    for region in profiles {
-        for point in region.exterior {
-            points.push(F::vec2_from_adapter(point)?);
+        .region_profiles(GeometryContext::STRICT)?
+        .require_certified()?;
+    let mut point_count = 0usize;
+    let mut ring_count = 0usize;
+    for profile in &profiles {
+        for ring in std::iter::once(&profile.exterior).chain(&profile.holes) {
+            point_count = point_count
+                .checked_add(ring.len())
+                .ok_or(ValidationError::CapacityOverflow)?;
+            ring_count = ring_count
+                .checked_add(1)
+                .ok_or(ValidationError::CapacityOverflow)?;
         }
-        ring_count += 1;
-        ring_offsets.push(points.len());
+    }
+    let mut points = region_table(point_count)?;
+    let mut ring_offsets = region_table(
+        ring_count
+            .checked_add(1)
+            .ok_or(ValidationError::CapacityOverflow)?,
+    )?;
+    let mut region_offsets = region_table(
+        profiles
+            .len()
+            .checked_add(1)
+            .ok_or(ValidationError::CapacityOverflow)?,
+    )?;
+    ring_offsets.push(0);
+    region_offsets.push(0);
 
-        for hole in region.holes {
-            for point in hole {
+    for profile in profiles {
+        for ring in std::iter::once(profile.exterior).chain(profile.holes) {
+            for point in ring {
                 points.push(F::vec2_from_adapter(point)?);
             }
-            ring_count += 1;
             ring_offsets.push(points.len());
         }
-        region_offsets.push(ring_count);
+        region_offsets.push(ring_offsets.len() - 1);
     }
 
     Ok(F::region_profiles(points, ring_offsets, region_offsets))
@@ -2178,7 +2212,9 @@ macro_rules! export_family {
             ffi_status(|| {
                 let region = CurveRegionOf::<$family>::square(
                     <$family as Family>::scalar_to_adapter(width)?,
-                )?;
+                    GeometryContext::STRICT,
+                )?
+                .require_certified()?;
                 unsafe { out_handle(out, curve_region_handle::<$family>(region)) }
             })
         }
@@ -2201,7 +2237,9 @@ macro_rules! export_family {
                 let region = CurveRegionOf::<$family>::rectangle(
                     <$family as Family>::scalar_to_adapter(width)?,
                     <$family as Family>::scalar_to_adapter(length)?,
-                )?;
+                    GeometryContext::STRICT,
+                )?
+                .require_certified()?;
                 unsafe { out_handle(out, curve_region_handle::<$family>(region)) }
             })
         }
@@ -2225,7 +2263,9 @@ macro_rules! export_family {
                 let region = CurveRegionOf::<$family>::circle(
                     <$family as Family>::scalar_to_adapter(radius)?,
                     segments,
-                )?;
+                    GeometryContext::STRICT,
+                )?
+                .require_certified()?;
                 unsafe { out_handle(out, curve_region_handle::<$family>(region)) }
             })
         }
@@ -2248,20 +2288,22 @@ macro_rules! export_family {
             out: *mut *mut CsgrsCurveRegion,
         ) -> CsgrsStatus {
             ffi_status(|| {
-                let points = unsafe { c_slice(points, point_len) }?
-                    .iter()
-                    .copied()
-                    .map(<$family as Family>::vec2_to_adapter)
-                    .collect::<FfiResult<Vec<_>>>()?;
-                let region = CurveRegionOf::<$family>::polygon(&points)?;
+                let input = unsafe { c_slice(points, point_len) }?;
+                let mut rows = region_table(input.len())?;
+                for &point in input {
+                    rows.push(<$family as Family>::vec2_to_adapter(point)?);
+                }
+                let region =
+                    CurveRegionOf::<$family>::polygon(&rows, GeometryContext::STRICT)?
+                        .require_certified()?;
                 unsafe { out_handle(out, curve_region_handle::<$family>(region)) }
             })
         }
 
         /// Return the regularized union of same-family filled regions.
         ///
-        /// Delegates to Hypercurve's active policy scope, strict outside a preview or
-        /// provisional scope, and returns no separate operation receipt.
+        /// Require certified decisions under strict predicates, including inside
+        /// a provisional or preview scope and for empty operands.
         ///
         /// # Safety
         /// Follow the crate pointer/aliasing contract. Input geometry must be live and
@@ -2276,13 +2318,16 @@ macro_rules! export_family {
             ffi_status(|| {
                 let lhs = <$family as Family>::curve_region_ref(unsafe { ptr_ref(lhs) }?)?;
                 let rhs = <$family as Family>::curve_region_ref(unsafe { ptr_ref(rhs) }?)?;
-                unsafe { out_handle(out, curve_region_handle::<$family>(lhs.union(rhs)?)) }
+                let result = lhs
+                    .boolean(rhs, BooleanOp::Union, GeometryContext::STRICT)?
+                    .require_certified()?;
+                unsafe { out_handle(out, curve_region_handle::<$family>(result)) }
             })
         }
 
         /// Return the regularized part of `lhs` outside `rhs`.
         ///
-        /// Uses Hypercurve's active policy scope (normally strict), with no separate receipt.
+        /// Require certified strict decisions even for empty operands.
         ///
         /// # Safety
         /// Follow the crate pointer/aliasing contract. Input geometry must be live and
@@ -2297,15 +2342,16 @@ macro_rules! export_family {
             ffi_status(|| {
                 let lhs = <$family as Family>::curve_region_ref(unsafe { ptr_ref(lhs) }?)?;
                 let rhs = <$family as Family>::curve_region_ref(unsafe { ptr_ref(rhs) }?)?;
-                unsafe {
-                    out_handle(out, curve_region_handle::<$family>(lhs.difference(rhs)?))
-                }
+                let result = lhs
+                    .boolean(rhs, BooleanOp::Difference, GeometryContext::STRICT)?
+                    .require_certified()?;
+                unsafe { out_handle(out, curve_region_handle::<$family>(result)) }
             })
         }
 
         /// Return the regularized common material of two same-family filled regions.
         ///
-        /// Uses Hypercurve's active policy scope (normally strict), with no separate receipt.
+        /// Require certified strict decisions even for empty operands.
         ///
         /// # Safety
         /// Follow the crate pointer/aliasing contract. Input geometry must be live and
@@ -2320,15 +2366,16 @@ macro_rules! export_family {
             ffi_status(|| {
                 let lhs = <$family as Family>::curve_region_ref(unsafe { ptr_ref(lhs) }?)?;
                 let rhs = <$family as Family>::curve_region_ref(unsafe { ptr_ref(rhs) }?)?;
-                unsafe {
-                    out_handle(out, curve_region_handle::<$family>(lhs.intersection(rhs)?))
-                }
+                let result = lhs
+                    .boolean(rhs, BooleanOp::Intersection, GeometryContext::STRICT)?
+                    .require_certified()?;
+                unsafe { out_handle(out, curve_region_handle::<$family>(result)) }
             })
         }
 
         /// Return regularized material belonging to exactly one filled-region operand.
         ///
-        /// Uses Hypercurve's active policy scope (normally strict), with no separate receipt.
+        /// Require certified strict decisions even for empty operands.
         ///
         /// # Safety
         /// Follow the crate pointer/aliasing contract. Input geometry must be live and
@@ -2343,7 +2390,10 @@ macro_rules! export_family {
             ffi_status(|| {
                 let lhs = <$family as Family>::curve_region_ref(unsafe { ptr_ref(lhs) }?)?;
                 let rhs = <$family as Family>::curve_region_ref(unsafe { ptr_ref(rhs) }?)?;
-                unsafe { out_handle(out, curve_region_handle::<$family>(lhs.xor(rhs)?)) }
+                let result = lhs
+                    .boolean(rhs, BooleanOp::Xor, GeometryContext::STRICT)?
+                    .require_certified()?;
+                unsafe { out_handle(out, curve_region_handle::<$family>(result)) }
             })
         }
 
@@ -2367,9 +2417,8 @@ macro_rules! export_family {
                     <$family as Family>::curve_region_ref(unsafe { ptr_ref(region) }?)?;
                 let matrix = <$family as Family>::matrix4_to_core(matrix)?;
                 let result = region
-                    .transform(&matrix, csgrs::GeometryContext::STRICT)?
-                    .require_certified()
-                    .map_err(AdapterError::from)?;
+                    .transform(&matrix, GeometryContext::STRICT)?
+                    .require_certified()?;
                 unsafe { out_handle(out, curve_region_handle::<$family>(result)) }
             })
         }
@@ -2399,10 +2448,9 @@ macro_rules! export_family {
                         <$family as Family>::scalar_to_adapter(x)?,
                         <$family as Family>::scalar_to_adapter(y)?,
                         <$family as Family>::scalar_to_adapter(z)?,
-                        csgrs::GeometryContext::STRICT,
+                        GeometryContext::STRICT,
                     )?
-                    .require_certified()
-                    .map_err(AdapterError::from)?;
+                    .require_certified()?;
                 unsafe { out_handle(out, curve_region_handle::<$family>(result)) }
             })
         }
@@ -2432,10 +2480,9 @@ macro_rules! export_family {
                         <$family as Family>::scalar_to_adapter(sx)?,
                         <$family as Family>::scalar_to_adapter(sy)?,
                         <$family as Family>::scalar_to_adapter(sz)?,
-                        csgrs::GeometryContext::STRICT,
+                        GeometryContext::STRICT,
                     )?
-                    .require_certified()
-                    .map_err(AdapterError::from)?;
+                    .require_certified()?;
                 unsafe { out_handle(out, curve_region_handle::<$family>(result)) }
             })
         }
@@ -2465,10 +2512,9 @@ macro_rules! export_family {
                         <$family as Family>::scalar_to_adapter(x_degrees)?,
                         <$family as Family>::scalar_to_adapter(y_degrees)?,
                         <$family as Family>::scalar_to_adapter(z_degrees)?,
-                        csgrs::GeometryContext::STRICT,
+                        GeometryContext::STRICT,
                     )?
-                    .require_certified()
-                    .map_err(AdapterError::from)?;
+                    .require_certified()?;
                 unsafe { out_handle(out, curve_region_handle::<$family>(result)) }
             })
         }
@@ -2494,9 +2540,8 @@ macro_rules! export_family {
                     <$family as Family>::curve_region_ref(unsafe { ptr_ref(region) }?)?;
                 let out = unsafe { out_ptr(out) }?;
                 let bounds = region
-                    .bounding_box(csgrs::GeometryContext::STRICT)?
-                    .require_certified()
-                    .map_err(AdapterError::from)?
+                    .bounding_box(GeometryContext::STRICT)?
+                    .require_certified()?
                     .ok_or(FfiError::NoBounds)?;
                 *out = <$family as Family>::aabb_from_adapter(bounds)?;
                 Ok(())
@@ -2506,7 +2551,7 @@ macro_rules! export_family {
         /// Extrude the region along Z by a nonzero signed height under strict predicates.
         ///
         /// Nonlinear profile interiors may be sampled with mesh construction history.
-        /// The separate outcome receipt is discarded; exact source fidelity is not implied.
+        /// Require certified local decisions. Profile sampling can still lose fidelity.
         ///
         /// # Safety
         /// Follow the crate pointer/aliasing contract. Input geometry must be live and
@@ -2524,17 +2569,17 @@ macro_rules! export_family {
                 let mesh = region
                     .extrude(
                         <$family as Family>::scalar_to_adapter(height)?,
-                        csgrs::GeometryContext::STRICT,
+                        GeometryContext::STRICT,
                     )?
-                    .into_value();
+                    .require_certified()?;
                 unsafe { out_handle(out, triangle_mesh_handle::<$family>(mesh)) }
             })
         }
 
         /// Extrude along the imported vector, requiring a nonzero Z component.
         ///
-        /// Uses strict predicates and the native profile-lowering fidelity contract;
-        /// the separate outcome receipt is discarded.
+        /// Require certified strict decisions for the native profile lowering and sweep.
+        /// Sampling can still change source fidelity.
         ///
         /// # Safety
         /// Follow the crate pointer/aliasing contract. Input geometry must be live and
@@ -2552,9 +2597,9 @@ macro_rules! export_family {
                 let mesh = region
                     .extrude_vector(
                         <$family as Family>::vec3_to_adapter(direction)?,
-                        csgrs::GeometryContext::STRICT,
+                        GeometryContext::STRICT,
                     )?
-                    .into_value();
+                    .require_certified()?;
                 unsafe { out_handle(out, triangle_mesh_handle::<$family>(mesh)) }
             })
         }
@@ -2564,8 +2609,8 @@ macro_rules! export_family {
         /// Angles are in degrees; at least two segments (three for a full turn) are
         /// required. Zero and oversized noninteger-turn angles are invalid. Partial
         /// sweeps reject axis-crossing loops and may retain overlapping winding.
-        /// Strict decisions do not certify analytic-surface fidelity; the separate
-        /// outcome receipt is discarded.
+        /// Require certified strict decisions. This does not establish fidelity
+        /// to an analytic surface.
         ///
         /// # Safety
         /// Follow the crate pointer/aliasing contract. Input geometry must be live and
@@ -2585,9 +2630,9 @@ macro_rules! export_family {
                     .revolve(
                         <$family as Family>::scalar_to_adapter(angle_degrees)?,
                         segments,
-                        csgrs::GeometryContext::STRICT,
+                        GeometryContext::STRICT,
                     )?
-                    .into_value();
+                    .require_certified()?;
                 unsafe { out_handle(out, triangle_mesh_handle::<$family>(mesh)) }
             })
         }
@@ -2596,7 +2641,7 @@ macro_rules! export_family {
         ///
         /// Uses the revolution angle/resolution domain, admits axis-crossing partial
         /// profiles and counts overlapping material once. Closed point/edge contacts
-        /// may remain nonmanifold. Uses strict predicates and discards the separate receipt.
+        /// may remain nonmanifold. Require certified strict decisions.
         ///
         /// # Safety
         /// Follow the crate pointer/aliasing contract. Input geometry must be live and
@@ -2616,9 +2661,9 @@ macro_rules! export_family {
                     .revolve_solid(
                         <$family as Family>::scalar_to_adapter(angle_degrees)?,
                         segments,
-                        csgrs::GeometryContext::STRICT,
+                        GeometryContext::STRICT,
                     )?
-                    .into_value();
+                    .require_certified()?;
                 unsafe { out_handle(out, triangle_mesh_handle::<$family>(mesh)) }
             })
         }
@@ -2626,7 +2671,7 @@ macro_rules! export_family {
         /// Export sampled exterior/hole rings with sentinel offsets under strict predicates.
         ///
         /// All families, including real, pass through binary64 display profiles. This
-        /// is not exact native replay. The separate receipt is discarded; empty output
+        /// requires certified local decisions but loses source fidelity. Empty output
         /// has zero points and one zero in each offset array.
         ///
         /// # Safety
@@ -2642,7 +2687,8 @@ macro_rules! export_family {
             ffi_status(|| {
                 let region =
                     <$family as Family>::curve_region_ref(unsafe { ptr_ref(region) }?)?;
-                *unsafe { out_ptr(out) }? = create_region_profiles::<$family>(region)?;
+                let out = unsafe { out_ptr(out) }?;
+                *out = create_region_profiles::<$family>(region)?;
                 Ok(())
             })
         }

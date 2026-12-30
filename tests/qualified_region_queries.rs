@@ -345,3 +345,54 @@ fn planar_transforms_and_bounds_keep_qualified_emptiness() {
         ValidationErrorKind::Undecided
     );
 }
+
+/// A collapsed positive cap participates in every selection, even when
+/// the answer is empty. A surrounding provisional scope cannot relax a
+/// strict call, nor can an intervening approximate call poison its retry.
+#[test]
+fn scalar_boolean_policy_is_explicit_on_both_operands() {
+    use csgrs::{
+        GeometryCertainty, GeometryContext,
+        adapter::{AdapterError, RawCurveRegion},
+        curve::BooleanOp::{Difference, Intersection, Union, Xor},
+        errors::{ValidationError, ValidationErrorKind},
+    };
+    let (_, collapsed) = positive_height_qualified_empty_region();
+    let cap = RawCurveRegion::from_native(collapsed);
+    let square = RawCurveRegion::from_native(exact_square_region());
+    for (left, right, cap_first) in [(&cap, &square, true), (&square, &cap, false)] {
+        for op in [Union, Intersection, Difference, Xor] {
+            let strict = || {
+                let evaluation = hypercurve::provisional(|| {
+                    left.boolean(right, op, GeometryContext::STRICT)
+                });
+                assert!(evaluation.is_certified());
+                let AdapterError::Construction(error) =
+                    evaluation.into_unverified().unwrap_err()
+                else {
+                    panic!("strict Boolean lost the topology blocker");
+                };
+                assert_eq!(error.kind(), ValidationErrorKind::Undecided);
+            };
+            strict();
+            let context = GeometryContext::APPROXIMATE_512;
+            let result = left.boolean(right, op, context).unwrap();
+            let empty = op == Intersection || (op == Difference && cap_first);
+            assert_eq!(result.value.native().is_empty(), empty);
+            assert_eq!(result.certainty, GeometryCertainty::Approximate512Consumed);
+            let bounds = result.and_then(|image| image.bounding_box(context)).unwrap();
+            if empty {
+                assert!(bounds.value.is_none());
+            } else {
+                let b = bounds.value.as_ref().unwrap();
+                assert_eq!(b.mins, [4, 4, 0].map(Real::from));
+                assert_eq!(b.maxs, [6, 6, 0].map(Real::from));
+            }
+            assert_eq!(
+                bounds.require_certified().unwrap_err(),
+                ValidationError::ApproximateOutcome
+            );
+            strict();
+        }
+    }
+}

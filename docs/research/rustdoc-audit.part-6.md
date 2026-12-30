@@ -6205,3 +6205,99 @@ against 40 archived failures and four controls without rerunning CORE.
 Local evidence branch `rustdoc-planar-map-20261229` at
 `0ba5b2cbca4d9e688f1f8131c3772d29f298cdbf` retains `docs/evidence/2026-12-29-planar-map`
 (134 files, 562,260 bytes, digest `716aa494f820f3af05f2436d290b291995a37d5930012ad7c091202b32cd2f12`).
+
+## Scalar construction and planar Booleans (29 December 2026)
+
+**Owners and parent witnesses.** At `5b39cf864`, a scalar
+union of a provisionally collapsed positive cap and a disjoint
+square failed under strict decisions. Inside a provisional
+callback it returned bare geometry. Only the enclosing callback
+reported the consumed terminal. Independently, refusing the
+four-point binary64 polygon input table in the ABI (64 bytes)
+or the promoted scalar table (384 bytes) aborted the process
+on x86-64 Linux. The C profile assignment also constructed
+raw arrays before checking a null destination. Inspection of
+the ownership transfer established the leak risk. No leaked
+byte count was measured. These are modeling and boundary
+issues under P5–P6, P8–P9, P17–P20, P25–P26 and P30.
+
+**Review and migration.** The [caller guide](../MIGRATIONS.md#select-planar-booleans-and-scalar-construction-policy-2026-12-29)
+covers the pre-release change. Checked the affected declarations
+and consumers in the following files. Larger modules retain
+their prior review status outside these passages.
+
+- `src/curve/native.rs` and `src/curve/mod.rs` expose
+  `curve::boolean` and the native `BooleanOp`. Checked the
+  policy bridge against Hypercurve's scope suspension, replay
+  checks before empty identities, regularization and difference
+  order. Each result remains a native region inside its receipt.
+- In `src/adapter/curve.rs` reviewed constructors, Boolean
+  selection, native ownership, scalar inputs, transforms,
+  bounds, mesh operations and finite profile export. One method
+  takes the selection, other operand and policy. The row mapper
+  reserves storage before promoting a polygon or exporting a
+  material, hole or vertex table. In `src/adapter/mod.rs`
+  composed square and bounds receipts.
+- Checked `src/wasm/curve_js.rs` and
+  `tests/wasm/geometry_certainty.cjs` against generated bindings.
+  Left-only, shared and right-only strips distinguish all four
+  selections under both policies. JavaScript keeps its named
+  operations and consumes the result handle explicitly.
+- In `crates/csgrs-ffi/src/lib.rs`, the [header](../../crates/csgrs-ffi/include/csgrs.h)
+  and [ABI guide](../../crates/csgrs-ffi/README.md), checked
+  strict publication for all four families. Validate the profile
+  destination first, then reserve flattened arrays before
+  transferring real handles. Checked both polygon reservations,
+  both empty offset tables, output sentinels and retry in
+  `crates/csgrs-ffi/tests/region_storage.rs`. That integration
+  test calls the public C signatures because Rust exports name
+  private family types. In `tests/ffi/curve_operation_failures.c`
+  checked null precedence, diagnostic lifetime, exterior and hole
+  offsets, closed edge order and corners after freeing the source.
+- `tests/adapter_curve_failures.rs`,
+  `tests/curve_constructor_failures.rs`,
+  `tests/planar_operation_failures.rs`,
+  `tests/qualified_region_queries.rs` and
+  `tests/storage_failures.rs` cover typed causes, all scalar
+  families, dimension collapse, exact cell membership, empty
+  reuse and both operand orders. The original provisional
+  failure is now a strict, approximate, strict sequence.
+  Refusal and retry also cover both projected integer rings.
+
+**Evidence.** The final storage counts supersede earlier runs.
+
+- Passed 243 all-feature csgrs tests, seven doctests, 127
+  reduced-feature integration tests, 14 FFI library tests and
+  two ABI allocation tests. The integer cut in `readme.md`
+  compiled and ran. Passed 39 C, C++ and Python programs,
+  17 Go tests, 49 Node cases, the extended geometry script
+  and TypeScript checks.
+- Passed the all-feature all-target workspace check, focused
+  Clippy with warnings denied, formatting and patch checks.
+  Cargo still warns about the two documentation-only dependencies
+  during normal builds. Full CI was waived.
+- Checked csgrs default, all features and WASM alone, plus
+  default FFI Rustdoc. Across both HTML views and the private
+  inventories this covered 4,680 page visits, 1,566 fields,
+  3,117 derived methods and 592 associated types. Checked
+  all 72 generated region entry points in both views and
+  matched 259 documented tests across eight expanded roots
+  against binary registrations.
+- Scanned 3,565 Rust files. All 1,285 block-local items and
+  103,113 of 104,944 parsed declarations had literal docs.
+  Resolved 1,828 inner module docs and three included READMEs.
+  Verified 115 integration digests and 14 interval tests.
+  Preserved external and historical inventory records. The
+  repository-wide semantic review remains open.
+
+**Limits.** Certified local decisions do not guarantee that
+a sampled export represents the original exact source. Scalar
+internals, ABI boxes and diagnostic formatting can still
+allocate outside these checked tables. No total resource bound
+or performance comparison is claimed. The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches 40 archived failures and four controls. No upstream
+rerun or new CORE finding.
+
+Local evidence branch `rustdoc-scalar-booleans-20261229` at
+`5739dd7d464b0f06b910fcaa23b5fdebe18b2622` retains `docs/evidence/2026-12-29-scalar-booleans`
+(100 files, 356,246 bytes, digest `a1ed8a505dd42f7899112e4831fce038a42a94fba06c548bb1af424299678287`).

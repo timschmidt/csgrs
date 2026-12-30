@@ -26,11 +26,18 @@ output, not exact native curve replay.
 
 Geometry and validation remain in the shared scalar adapters and Hyper kernels.
 The ABI has no policy selector or separate operation-local certainty receipt.
-Most decision-bearing paths use strict predicates; region Booleans use the active
-Hypercurve scope, strict outside a preview/provisional scope. Mesh construction
-history is available through `csgrs_triangle_mesh_construction_evidence`; it does
-not establish topology or analytic-source fidelity. Extrusion, revolution and
-profile extraction discard their separate outcome receipts at this boundary.
+Region construction, Booleans, transforms, bounds, profile extraction
+and sweeps require certified local decisions under strict predicates.
+An enclosing provisional or preview scope cannot relax these checks.
+Mesh construction history is available through
+`csgrs_triangle_mesh_construction_evidence`. Certification of a sampled
+polygon or mesh supplies no analytic-source error bound.
+
+Polygon import reserves both the host and exact-coordinate tables.
+Profile export checks the destination before projecting and reserves all
+three flattened arrays before allocating real handles. Storage refusal
+at those tables returns `RESOURCE_UNAVAILABLE` (11) with no output transfer.
+Allocation of individual handles and diagnostic text can still abort.
 
 The public C declarations live in [`include/csgrs.h`](include/csgrs.h).
 

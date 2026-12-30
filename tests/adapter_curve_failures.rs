@@ -11,10 +11,10 @@ mod uncertainty;
 use csgrs::{
     GeometryContext, Real,
     adapter::{AdapterError, F32, F64, I128, RawReal, ScalarAdapter, ScalarCurve},
-    curve,
+    curve::{self, BooleanOp},
     errors::{ValidationError, ValidationErrorKind},
 };
-use hypercurve::{BooleanOp, CurveRegion2, RegionPointLocation};
+use hypercurve::{CurveRegion2, RegionPointLocation};
 use std::error::Error;
 
 /// Fixed native/adapter Boolean order, paired with expected areas in the composition fixture.
@@ -30,20 +30,6 @@ fn unresolved_zero() -> Real {
     let sine = Real::e().sin();
     let cosine = Real::e().cos();
     uncertainty::terminal_zero(&sine * &sine + &cosine * &cosine - Real::one())
-}
-
-/// Dispatches a chosen Boolean through the adapter's ordinary strict geometry-only API.
-fn boolean<A: ScalarAdapter>(
-    a: &ScalarCurve<A>,
-    b: &ScalarCurve<A>,
-    operation: BooleanOp,
-) -> Result<ScalarCurve<A>, AdapterError> {
-    match operation {
-        BooleanOp::Union => a.union(b),
-        BooleanOp::Difference => a.difference(b),
-        BooleanOp::Intersection => a.intersection(b),
-        BooleanOp::Xor => a.xor(b),
-    }
 }
 
 /// Requires the expected category, exact structured modeling error and preserved source text.
@@ -89,7 +75,8 @@ fn boolean_failures<A: ScalarAdapter>() {
     let b = ScalarCurve::<A>::from_native(shifted);
     for operation in OPERATIONS {
         let native = a.native().boolean_region(b.native(), operation).unwrap_err();
-        let error = boolean(&a, &b, operation)
+        let error = a
+            .boolean(&b, operation, GeometryContext::STRICT)
             .err()
             .expect("undecided is an error");
         assert_cause(error, native.into(), ValidationErrorKind::Undecided);
@@ -110,7 +97,11 @@ fn boolean_failures<A: ScalarAdapter>() {
     let square_area = Some(Real::from(4));
     for operation in OPERATIONS {
         let native = a.native().boolean_region(r.native(), operation).unwrap();
-        let result = boolean(&a, &r, operation).unwrap();
+        let result = a
+            .boolean(&r, operation, GeometryContext::STRICT)
+            .unwrap()
+            .require_certified()
+            .unwrap();
         let area = result.native().filled_area().unwrap();
         assert_eq!(area, native.filled_area().unwrap());
         match operation {
@@ -220,23 +211,46 @@ fn composition<A: ScalarAdapter>() {
             .unwrap(),
     );
     let empty = ScalarCurve::<A>::empty();
-    for (operation, area) in OPERATIONS.into_iter().zip([7, 3, 1, 6]) {
-        let result = boolean(&a, &b, operation).unwrap();
-        assert_set(result.native(), operation, area);
-        let continued = result.union(&empty).unwrap();
-        assert_set(continued.native(), operation, area);
-        assert!(continued.difference(&result).unwrap().native().is_empty());
+    for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+        let apply = |left: &ScalarCurve<A>, right: &ScalarCurve<A>, operation| {
+            left.boolean(right, operation, context)
+                .unwrap()
+                .require_certified()
+                .unwrap()
+        };
+        for (operation, area) in OPERATIONS.into_iter().zip([7, 3, 1, 6]) {
+            let result = apply(&a, &b, operation);
+            assert_set(result.native(), operation, area);
+            let continued = apply(&result, &empty, BooleanOp::Union);
+            assert_set(continued.native(), operation, area);
+            assert!(
+                apply(&continued, &result, BooleanOp::Difference)
+                    .native()
+                    .is_empty()
+            );
+        }
+        let accumulated = apply(&apply(&empty, &a, BooleanOp::Union), &b, BooleanOp::Union);
+        assert_set(accumulated.native(), BooleanOp::Union, 7);
+        let removed = apply(
+            &apply(&accumulated, &a, BooleanOp::Difference),
+            &b,
+            BooleanOp::Difference,
+        );
+        assert!(removed.native().is_empty());
+        assert!(
+            apply(&a, &removed, BooleanOp::Intersection)
+                .native()
+                .is_empty()
+        );
+        assert!(apply(&removed, &a, BooleanOp::Difference).native().is_empty());
+        assert_eq!(
+            apply(&removed, &a, BooleanOp::Union)
+                .native()
+                .filled_area()
+                .unwrap(),
+            Some(4.into())
+        );
     }
-    let accumulated = empty.union(&a).unwrap().union(&b).unwrap();
-    assert_set(accumulated.native(), BooleanOp::Union, 7);
-    let removed = accumulated.difference(&a).unwrap().difference(&b).unwrap();
-    assert!(removed.native().is_empty());
-    assert!(a.intersection(&removed).unwrap().native().is_empty());
-    assert!(removed.difference(&a).unwrap().native().is_empty());
-    assert_eq!(
-        removed.union(&a).unwrap().native().filled_area().unwrap(),
-        Some(4.into())
-    );
 }
 
 #[test]

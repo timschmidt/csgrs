@@ -21,9 +21,10 @@ use std::marker::PhantomData;
 /// Primitive-scalar boundary over a native filled Hypercurve region.
 ///
 /// Wrapping does not validate or approximate the region. Constructors delegate
-/// to the CSG grammar; Booleans delegate directly to Hypercurve. Methods returning
-/// a bare region do not expose a separate predicate receipt. Retain outcomes from
-/// context-bearing methods when a chain needs to combine local certainty.
+/// to the CSG grammar. Select a context at each predicate-bearing step.
+/// Use [`GeometryOutcome::and_then`] to retain the weakest certainty along
+/// a chain. The native region carries its own topology evidence. Wrapping
+/// it cannot reconstruct a discarded operation receipt.
 /// Scalar conversion failures and native operation failures remain typed.
 #[derive(Clone, Debug)]
 pub struct ScalarCurve<A>
@@ -72,89 +73,72 @@ where
         Self::from_native(curve::empty())
     }
 
-    /// Construct an origin-anchored square under strict predicates.
-    ///
-    /// The width must be nonnegative; zero gives the canonical empty region.
-    /// Scalar import, negative dimensions, and undecided predicates can fail.
-    pub fn square(width: A::Scalar) -> AdapterResult<Self> {
-        Ok(Self::from_native(curve::square(A::into_real(width)?)?))
+    /// Fill the square from the origin to `(width, width)`.
+    /// A negative width fails. A selected zero gives empty geometry.
+    /// The receipt includes any terminal used to decide the width.
+    pub fn square(
+        width: A::Scalar,
+        context: GeometryContext,
+    ) -> AdapterResult<GeometryOutcome<Self>> {
+        Ok(curve::square_with_context(A::into_real(width)?, context)?.map(Self::from_native))
     }
 
-    /// Construct an axis-aligned XY rectangle with minimum corner at the origin.
-    ///
-    /// Both dimensions are validated as nonnegative under strict predicates. A
-    /// zero dimension gives the canonical empty region after validation.
-    pub fn rectangle(width: A::Scalar, length: A::Scalar) -> AdapterResult<Self> {
-        Ok(Self::from_native(curve::rectangle(
+    /// Fill the rectangle from the origin to `(width, length)`.
+    /// Import X then Y and validate both as nonnegative under the chosen
+    /// policy before accepting either zero dimension as empty.
+    pub fn rectangle(
+        width: A::Scalar,
+        length: A::Scalar,
+        context: GeometryContext,
+    ) -> AdapterResult<GeometryOutcome<Self>> {
+        Ok(curve::rectangle_with_context(
             A::into_real(width)?,
             A::into_real(length)?,
-        )?))
+            context,
+        )?
+        .map(Self::from_native))
     }
 
-    /// Construct a regular sampled polygon centered at the origin.
-    ///
-    /// Requires nonnegative radius and at least three segments, including when
-    /// the radius is zero. This is the polygonal region from [`curve::circle`],
-    /// not an analytic circular boundary or a certified circle approximation.
-    pub fn circle(radius: A::Scalar, segments: usize) -> AdapterResult<Self> {
-        Ok(Self::from_native(curve::circle(
-            A::into_real(radius)?,
-            segments,
-        )?))
+    /// Fill the regular polygon centered at the origin with first vertex
+    /// `(radius, 0)`. Require at least three segments even for zero radius.
+    /// A negative radius fails. Certainty applies to the sampled polygon
+    /// and gives no error bound against an analytic disk.
+    pub fn circle(
+        radius: A::Scalar,
+        segments: usize,
+        context: GeometryContext,
+    ) -> AdapterResult<GeometryOutcome<Self>> {
+        Ok(
+            curve::circle_with_context(A::into_real(radius)?, segments, context)?
+                .map(Self::from_native),
+        )
     }
 
-    /// Import XY rows and construct a filled polygon under strict predicates.
-    ///
-    /// Requires a valid ring of at least three vertices. Empty or malformed rings
-    /// fail; use [`Self::empty`] for absence. See [`curve::polygon`].
-    pub fn polygon(points: &[[A::Scalar; 2]]) -> AdapterResult<Self> {
-        let points = points
-            .iter()
-            .cloned()
-            .map(scalar2_to_real::<A>)
-            .collect::<AdapterResult<Vec<_>>>()?;
-        Ok(Self::from_native(curve::polygon(&points)?))
+    /// Import XY rows in order and fill a straight-edged ring.
+    /// A repeated closing point is allowed. Empty or malformed rings
+    /// fail admission. Use [`Self::empty`] for absence. A refused row
+    /// buffer fails before scalar conversion. The receipt includes
+    /// contour and region decisions under the selected policy.
+    pub fn polygon(
+        points: &[[A::Scalar; 2]],
+        context: GeometryContext,
+    ) -> AdapterResult<GeometryOutcome<Self>> {
+        let points = map_rows(points, |row| scalar2_to_real::<A>(row.clone()))?;
+        Ok(curve::polygon_with_context(&points, context)?.map(Self::from_native))
     }
 
-    /// Compute the regularized union through Hypercurve.
-    ///
-    /// Uses Hypercurve's active evaluation scope (strict outside a provisional or
-    /// preview scope) and returns no separate predicate receipt.
-    pub fn union(&self, other: &Self) -> AdapterResult<Self> {
-        self.inner
-            .boolean_region(&other.inner, hypercurve::BooleanOp::Union)
-            .map(Self::from_native)
-            .map_err(AdapterError::from)
-    }
-
-    /// Compute the regularized part of this region outside `other`.
-    ///
-    /// Uses the same active Hypercurve policy and receipt contract as [`Self::union`].
-    pub fn difference(&self, other: &Self) -> AdapterResult<Self> {
-        self.inner
-            .boolean_region(&other.inner, hypercurve::BooleanOp::Difference)
-            .map(Self::from_native)
-            .map_err(AdapterError::from)
-    }
-
-    /// Compute the regularized common material of both regions.
-    ///
-    /// Uses the same active Hypercurve policy and receipt contract as [`Self::union`].
-    pub fn intersection(&self, other: &Self) -> AdapterResult<Self> {
-        self.inner
-            .boolean_region(&other.inner, hypercurve::BooleanOp::Intersection)
-            .map(Self::from_native)
-            .map_err(AdapterError::from)
-    }
-
-    /// Compute the regularized material belonging to exactly one operand.
-    ///
-    /// Uses the same active Hypercurve policy and receipt contract as [`Self::union`].
-    pub fn xor(&self, other: &Self) -> AdapterResult<Self> {
-        self.inner
-            .boolean_region(&other.inner, hypercurve::BooleanOp::Xor)
-            .map(Self::from_native)
-            .map_err(AdapterError::from)
+    /// Apply [`curve::boolean`] directly to the native operands.
+    /// Difference subtracts `other` from `self`. An empty result retains
+    /// its decision receipt. No conversion to host scalars occurs, and
+    /// typed topology or resource failures preserve the modeling cause.
+    pub fn boolean(
+        &self,
+        other: &Self,
+        operation: curve::BooleanOp,
+        context: GeometryContext,
+    ) -> AdapterResult<GeometryOutcome<Self>> {
+        Ok(curve::boolean(&self.inner, &other.inner, operation, context)?
+            .map(Self::from_native))
     }
 
     /// Apply [`curve::transformed`] to the XY plane and keep its receipt.
@@ -235,21 +219,6 @@ where
             .try_map(|bounds| bounds.map(super::convert_bounds::<A>).transpose())
     }
 
-    /// Publishes a ring with the selected policy after promoting scalar coordinates.
-    pub fn polygon_with_context(
-        points: &[[A::Scalar; 2]],
-        context: GeometryContext,
-    ) -> AdapterResult<GeometryOutcome<Self>> {
-        let points = points
-            .iter()
-            .cloned()
-            .map(scalar2_to_real::<A>)
-            .collect::<AdapterResult<Vec<_>>>()?;
-        curve::polygon_with_context(&points, context)
-            .map(|outcome| outcome.map(Self::from_native))
-            .map_err(AdapterError::from)
-    }
-
     /// Extrude along Z using an imported, nonzero signed height.
     ///
     /// Returns the local predicate receipt with native mesh geometry. Exact line
@@ -322,6 +291,8 @@ where
     /// to `Real` and exports them through `A`. Even `RawReal` therefore describes
     /// the projected points, not the original exact curves. Integer export can fail.
     /// The local predicate receipt does not certify fidelity after scalar export.
+    /// Refused material, hole or coordinate tables return a construction
+    /// error before any partial projection can reach the caller.
     pub fn region_profiles(
         &self,
         context: GeometryContext,
@@ -329,32 +300,29 @@ where
         curve::try_finite_profiles(&self.inner, context)
             .map_err(AdapterError::from)?
             .try_map(|profiles| {
-                profiles
-                    .iter()
-                    .map(|profile| {
-                        let exterior = profile
-                            .material()
-                            .points()
-                            .iter()
-                            .copied()
-                            .map(finite2_to_scalar::<A>)
-                            .collect::<AdapterResult<Vec<_>>>()?;
-                        let holes = profile
-                            .holes()
-                            .iter()
-                            .map(|hole| {
-                                hole.points()
-                                    .iter()
-                                    .copied()
-                                    .map(finite2_to_scalar::<A>)
-                                    .collect::<AdapterResult<Vec<_>>>()
-                            })
-                            .collect::<AdapterResult<Vec<_>>>()?;
-                        Ok(RegionProfile { exterior, holes })
-                    })
-                    .collect()
+                map_rows(&profiles, |profile| {
+                    let exterior =
+                        map_rows(profile.material().points(), |p| finite2_to_scalar::<A>(*p))?;
+                    let holes = map_rows(profile.holes(), |hole| {
+                        map_rows(hole.points(), |p| finite2_to_scalar::<A>(*p))
+                    })?;
+                    Ok(RegionProfile { exterior, holes })
+                })
             })
     }
+}
+
+/// Reserve the full adapter table before converting rows in source order.
+/// A failed reservation or conversion drops any rows owned by this call.
+fn map_rows<T, U>(
+    rows: &[T],
+    mut convert: impl FnMut(&T) -> AdapterResult<U>,
+) -> AdapterResult<Vec<U>> {
+    let mut output = crate::solid::reserved(rows.len())?;
+    for row in rows {
+        output.push(convert(row)?);
+    }
+    Ok(output)
 }
 
 /// One projected material ring with its projected hole rings.

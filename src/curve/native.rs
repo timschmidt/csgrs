@@ -4368,6 +4368,32 @@ pub fn hershey_strings_with_context(
     Ok(decisions.finish(cartesian))
 }
 
+/// Combine two native filled regions under an explicit predicate policy.
+///
+/// Union keeps either material, intersection keeps their common material,
+/// difference subtracts `right` from `left`, and XOR keeps material in exactly
+/// one operand. Regularization removes isolated points and shared edges
+/// that do not bound retained area. The result can be empty.
+///
+/// Hypercurve checks topology even for empty or equal operands. The receipt
+/// includes any consumed topology qualification. An enclosing provisional
+/// or preview scope cannot relax a strict request. An enclosing strict
+/// topology requirement remains binding. Unsupported geometry, undecided
+/// predicates and resource failures keep their native diagnostics.
+///
+/// For all four selections from a shared arrangement, see
+/// [`CurveRegion2::boolean_regions`].
+pub fn boolean(
+    left: &CurveRegion2,
+    right: &CurveRegion2,
+    operation: BooleanOp,
+    context: GeometryContext,
+) -> Result<GeometryOutcome<CurveRegion2>, ValidationError> {
+    let decisions = GeometryDecisions::new(context);
+    let region = decisions.exact_curve(|| left.boolean_region(right, operation))?;
+    Ok(decisions.finish(region))
+}
+
 /// Applies a homogeneous matrix whose restriction to the XY plane is affine.
 ///
 /// The image must remain in the XY plane and have a constant nonzero

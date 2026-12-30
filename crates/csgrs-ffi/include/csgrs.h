@@ -9,10 +9,10 @@
  * clones native scalars, but all region-profile families first sample/project
  * through binary64 and cannot serve as exact native curve replay.
  *
- * There is no policy selector or separate local certainty receipt. Most decision
- * paths use strict predicates; region Booleans use Hypercurve's active scope,
- * strict outside a preview/provisional scope. Mesh construction-history flags
- * are queryable but do not certify topology or analytic-source fidelity.
+ * There is no policy selector or separate local certainty receipt. Region
+ * construction, Booleans, transforms, bounds, sweeps and profile extraction
+ * require certified strict decisions even inside a preview or provisional
+ * scope. Mesh history flags cannot certify topology or source fidelity.
  *
  * Pointer and ownership contract:
  * - Non-null pointers must be aligned, live and valid for the documented reads
@@ -756,8 +756,8 @@ csgrs_status_t csgrs_curve_region_family(const csgrs_curve_region_t *value, csgr
   /** \
    * Return the regularized union of same-family filled regions. \
    * \
-   * Delegates to Hypercurve's active policy scope, strict outside a preview or \
-   * provisional scope, and returns no separate operation receipt. \
+   * Require certified decisions under strict predicates, including inside \
+   * a provisional or preview scope and for empty operands. \
    * \
    * Caller obligations: \
    * Follow the header pointer/aliasing contract. Input geometry must be live and \
@@ -768,7 +768,7 @@ csgrs_status_t csgrs_curve_region_family(const csgrs_curve_region_t *value, csgr
   /** \
    * Return the regularized part of `lhs` outside `rhs`. \
    * \
-   * Uses Hypercurve's active policy scope (normally strict), with no separate receipt. \
+   * Require certified strict decisions even for empty operands. \
    * \
    * Caller obligations: \
    * Follow the header pointer/aliasing contract. Input geometry must be live and \
@@ -779,7 +779,7 @@ csgrs_status_t csgrs_curve_region_family(const csgrs_curve_region_t *value, csgr
   /** \
    * Return the regularized common material of two same-family filled regions. \
    * \
-   * Uses Hypercurve's active policy scope (normally strict), with no separate receipt. \
+   * Require certified strict decisions even for empty operands. \
    * \
    * Caller obligations: \
    * Follow the header pointer/aliasing contract. Input geometry must be live and \
@@ -790,7 +790,7 @@ csgrs_status_t csgrs_curve_region_family(const csgrs_curve_region_t *value, csgr
   /** \
    * Return regularized material belonging to exactly one filled-region operand. \
    * \
-   * Uses Hypercurve's active policy scope (normally strict), with no separate receipt. \
+   * Require certified strict decisions even for empty operands. \
    * \
    * Caller obligations: \
    * Follow the header pointer/aliasing contract. Input geometry must be live and \
@@ -802,7 +802,7 @@ csgrs_status_t csgrs_curve_region_family(const csgrs_curve_region_t *value, csgr
    * Apply a row-major homogeneous transform with a nonsingular affine XY restriction. \
    * \
    * Strict planar admission rejects perspective/out-of-plane maps and diagnoses \
-   * invalid or unbounded weight cases. The separate outcome receipt is discarded. \
+   * invalid or unbounded weight cases. Publication requires a certified transform receipt. \
    * \
    * Caller obligations: \
    * Follow the header pointer/aliasing contract. Input geometry must be live and \
@@ -813,8 +813,8 @@ csgrs_status_t csgrs_curve_region_family(const csgrs_curve_region_t *value, csgr
   /** \
    * Translate the planar region under strict predicates. \
    * \
-   * Nonzero Z displacement cannot remain in the XY carrier. The adapter discards \
-   * the separate local receipt. \
+   * Nonzero Z displacement cannot remain in the XY carrier. Publication requires \
+   * a certified transform receipt. \
    * \
    * Caller obligations: \
    * Follow the header pointer/aliasing contract. Input geometry must be live and \
@@ -826,7 +826,7 @@ csgrs_status_t csgrs_curve_region_family(const csgrs_curve_region_t *value, csgr
    * Scale the planar XY image under strict predicates. \
    * \
    * Z scale is imported but has no planar effect; a singular XY image is rejected. \
-   * The adapter discards the separate local receipt. \
+   * Publication requires a certified transform receipt. \
    * \
    * Caller obligations: \
    * Follow the header pointer/aliasing contract. Input geometry must be live and \
@@ -837,8 +837,8 @@ csgrs_status_t csgrs_curve_region_family(const csgrs_curve_region_t *value, csgr
   /** \
    * Apply X, then Y, then Z rotations in degrees when the image remains in XY. \
    * \
-   * Strict planar transform admission may reject the map; the adapter discards \
-   * the separate local receipt. \
+   * The map must preserve the XY plane. Publication requires a certified \
+   * transform receipt. \
    * \
    * Caller obligations: \
    * Follow the header pointer/aliasing contract. Input geometry must be live and \
@@ -847,7 +847,7 @@ csgrs_status_t csgrs_curve_region_family(const csgrs_curve_region_t *value, csgr
    */ \
   csgrs_status_t csgrs_curve_region_##Name##_rotate(const csgrs_curve_region_t *region, Scalar x_degrees, Scalar y_degrees, Scalar z_degrees, csgrs_curve_region_t **out); \
   /** \
-   * Query strict native region bounds and export the endpoints through this family. \
+   * Require a certified native region bounds query before exporting endpoints. \
    * \
    * Trimmed fragments may use a looser certified source envelope. Float endpoints \
    * are not an outward-enclosure certificate. `CSGRS_STATUS_NO_BOUNDS` leaves a valid output \
@@ -864,7 +864,7 @@ csgrs_status_t csgrs_curve_region_family(const csgrs_curve_region_t *value, csgr
    * Extrude the region along Z by a nonzero signed height under strict predicates. \
    * \
    * Nonlinear profile interiors may be sampled with mesh construction history. \
-   * The separate outcome receipt is discarded; exact source fidelity is not implied. \
+   * Require certified local decisions. Profile sampling can still lose fidelity. \
    * \
    * Caller obligations: \
    * Follow the header pointer/aliasing contract. Input geometry must be live and \
@@ -875,8 +875,8 @@ csgrs_status_t csgrs_curve_region_family(const csgrs_curve_region_t *value, csgr
   /** \
    * Extrude along the imported vector, requiring a nonzero Z component. \
    * \
-   * Uses strict predicates and the native profile-lowering fidelity contract; \
-   * the separate outcome receipt is discarded. \
+   * Require certified strict decisions for the native profile lowering and sweep. \
+   * Sampling can still change source fidelity. \
    * \
    * Caller obligations: \
    * Follow the header pointer/aliasing contract. Input geometry must be live and \
@@ -890,10 +890,8 @@ csgrs_status_t csgrs_curve_region_family(const csgrs_curve_region_t *value, csgr
    * Angles are in degrees; at least two segments (three for a full turn) are \
    * required. Zero and oversized noninteger-turn angles are invalid. Partial \
    * sweeps reject axis-crossing loops and may retain overlapping winding. \
-   * For both revolution modes an empty region skips angular sampling after \
-   * validation. A refused angular table returns RESOURCE_UNAVAILABLE. \
-   * Strict decisions do not certify analytic-surface fidelity; the separate \
-   * outcome receipt is discarded. \
+   * Require certified strict decisions. This does not establish fidelity \
+   * to an analytic surface. \
    * \
    * Caller obligations: \
    * Follow the header pointer/aliasing contract. Input geometry must be live and \
@@ -906,7 +904,7 @@ csgrs_status_t csgrs_curve_region_family(const csgrs_curve_region_t *value, csgr
    * \
    * Uses the revolution angle/resolution domain, admits axis-crossing partial \
    * profiles and counts overlapping material once. Closed point/edge contacts \
-   * may remain nonmanifold. Uses strict predicates and discards the separate receipt. \
+   * may remain nonmanifold. Require certified strict decisions. \
    * \
    * Caller obligations: \
    * Follow the header pointer/aliasing contract. Input geometry must be live and \
@@ -918,7 +916,7 @@ csgrs_status_t csgrs_curve_region_family(const csgrs_curve_region_t *value, csgr
    * Export sampled exterior/hole rings with sentinel offsets under strict predicates. \
    * \
    * All families, including real, pass through binary64 display profiles. This \
-   * is not exact native replay. The separate receipt is discarded; empty output \
+   * requires certified local decisions but loses source fidelity. Empty output \
    * has zero points and one zero in each offset array. \
    * \
    * Caller obligations: \

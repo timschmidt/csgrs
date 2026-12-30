@@ -309,8 +309,10 @@ not recover provenance discarded by an earlier construction.
 
 Planar operations:
 
-- `CurveRegion2::boolean_region(&other, BooleanOp::{Union, Difference, Intersection, Xor})`
-  from Hypercurve, or `boolean_regions` for all four sharing one arrangement;
+- `curve::boolean(&left, &right, operation, context)` for a regularized
+  selection with a receipt. Use `curve::BooleanOp` to choose union, difference,
+  intersection or XOR. Hypercurve's `CurveRegion2::boolean_regions` computes
+  all four selections from one arrangement.
 - `offset` with an explicit `OffsetCornerStyle2` (`Miter`, `Bevel`, or `Round`);
 - `transformed`, `translated`, `rotated`, and `scaled`;
 - `classify_xy`, `bounding_box`, `try_finite_profiles`, and `try_triangulate`.
@@ -862,6 +864,31 @@ geometry:
 Conversions happen only at ingress and egress. Float output is fallible when
 coordinates are not finite; integer output requires an exact, in-range
 integer. The adapters do not implement another geometry kernel.
+
+For `ScalarCurve`, pass a final `GeometryContext` to `square`, `rectangle`,
+`circle`, `polygon` and `boolean`. Keep each input's receipt when combining
+regions. Here the cutter removes the right half of a square. The integer
+adapter exports coordinates only when the remaining bounds are requested.
+
+```rust
+use csgrs::{GeometryContext, adapter::CurveRegionI128, curve::BooleanOp};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let context = GeometryContext::STRICT;
+    let bounds = CurveRegionI128::square(4, context)?
+        .and_then(|square| {
+            square.translate(2, 0, 0, context)?.and_then(|cutter| {
+                square.boolean(&cutter, BooleanOp::Difference, context)
+            })
+        })?
+        .and_then(|remaining| remaining.bounding_box(context))?
+        .require_certified()?
+        .expect("the left half remains");
+    assert_eq!(bounds.mins, [0, 0, 0]);
+    assert_eq!(bounds.maxs, [2, 4, 0]);
+    Ok(())
+}
+```
 
 The C ABI is the sibling
 [`csgrs-ffi`](https://github.com/timschmidt/csgrs/tree/main/crates/csgrs-ffi) crate. C++, Go, Python,

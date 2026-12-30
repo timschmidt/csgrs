@@ -66379,14 +66379,18 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Planar transforms and bounds](rustdoc-audit.part-6.md#planar-transforms-and-bounds-29-december-2026)
 
+## Scalar construction and planar Booleans (29 December 2026)
+
+[Scalar construction and planar Booleans](rustdoc-audit.part-6.md#scalar-construction-and-planar-booleans-29-december-2026)
+
 ## Next work
 
 Apply the [pre-release caller migration](#exact-control-net-inputs-29-december-2026)
 throughout the stack. Check remaining modeling operations
 that accept display-only arguments or lose certainty through
-paired entry points. Follow [planar transforms and bounds](#planar-transforms-and-bounds-29-december-2026)
-into scalar Boolean callers, constructors and binding receipt
-composition. Follow [signed small fractions and cold negation](#signed-small-fractions-and-cold-negation-29-december-2026)
+paired entry points. Follow [scalar construction and planar Booleans](#scalar-construction-and-planar-booleans-29-december-2026)
+through native and WASM shape constructors, profile import and
+remaining ABI handle allocations. Follow [signed small fractions and cold negation](#signed-small-fractions-and-cold-negation-29-december-2026)
 into private storage for a cold 31/29, transient misses and the
 measured cost of successive cuts. Revisit edit retention costs and
 the remaining unchecked point images on arcs and similarities.

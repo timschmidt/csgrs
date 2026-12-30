@@ -126,9 +126,11 @@ mod tests {
     #[cfg(feature = "curve")]
     fn raw_real_profile_stays_exact_at_boundary() {
         let width = Real::from(3_i128);
-        let profile = ScalarCurve::<RawReal>::square(width.clone()).unwrap();
+        let profile =
+            ScalarCurve::<RawReal>::square(width.clone(), crate::GeometryContext::STRICT)
+                .unwrap();
         let bounds = profile
-            .bounding_box(crate::GeometryContext::STRICT)
+            .and_then(|profile| profile.bounding_box(crate::GeometryContext::STRICT))
             .unwrap()
             .require_certified()
             .unwrap()
