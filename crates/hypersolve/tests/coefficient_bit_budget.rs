@@ -188,6 +188,38 @@ fn receipts_are_built_only_for_reportable_denials() {
     }
 }
 
+/// Cancellation records a native request size. Coefficient observations
+/// preserve both bit counts even above that boundary on 32-bit targets.
+#[test]
+fn cancellation_and_growth_have_different_request_widths() {
+    use hypersolve::work_budget::{CancellationToken, with_cancellable_budget};
+
+    for request in [0, usize::MAX] {
+        let token = CancellationToken::new();
+        token.cancel();
+        let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            consume(WorkKind::Cancellation, request)
+        });
+        let actual = stopped.result.unwrap_err();
+        let request = request as u64;
+        assert_eq!(actual.requested(), request);
+        assert_eq!(
+            BudgetExceeded::new(WorkKind::Cancellation, 0, 0, request),
+            Some(actual)
+        );
+    }
+    for request in [1_u64 << 32, u64::MAX] {
+        let cancellation = BudgetExceeded::new(WorkKind::Cancellation, 0, 0, request);
+        assert_eq!(
+            cancellation.map(|receipt| receipt.requested()),
+            usize::try_from(request).ok().map(|_| request)
+        );
+        let growth =
+            BudgetExceeded::new(WorkKind::CoefficientGrowth, request - 1, 0, request).unwrap();
+        assert_eq!((growth.limit(), growth.requested()), (request - 1, request));
+    }
+}
+
 /// Use the denominator of −1/256 to force a ten-bit materialized coefficient, then consume the retried product.
 #[test]
 fn materialized_product_counts_denominator_bits_and_recovers_after_denial() {

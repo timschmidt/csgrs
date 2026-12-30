@@ -138,8 +138,8 @@ fn repeated_root_norm_agrees_across_ranks_and_composes() {
     }
 }
 
-/// A monic source with fractional coefficients also contributes to the common integer scale.
-/// The three conjugates, counted with multiplicity, all equal 1/2.
+/// Normalize (2x−1)³ to (x−1/2)³, then evaluate −(x+t)/3 at its
+/// triple root. The norm is −(1+2t)³/216, including the fiber scale.
 #[test]
 fn rational_source_and_negative_fiber_scale_remain_independent() {
     let third = (Real::one() / Real::from(3)).unwrap();

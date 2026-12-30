@@ -221,7 +221,47 @@ fn strict_callback_keeps_nested_curve_operations_strict() {
     assert!(outer.into_unverified().is_ok());
 }
 
-/// Unwind after one admitted refinement, exhaust the parent and retry with a fresh child frame.
+/// Return a domain error after spending the child's last unit. On every
+/// panic strategy the parent must retain that charge and regain its own
+/// remaining allowance. A fresh evaluation starts with an unused counter.
+#[test]
+fn callback_error_restores_scope_without_refunding_parent_work() {
+    use hypersolve::work_budget::{consume, is_active};
+
+    let parent = OperationContext::strict(WorkBudget {
+        refinements: 2,
+        promotions: 0,
+    });
+    let child = OperationContext::strict(WorkBudget {
+        refinements: 1,
+        promotions: 0,
+    });
+    let charge = || consume(WorkKind::RootRefinement, 1);
+    let denied = BudgetExceeded::new(WorkKind::RootRefinement, 2, 2, 1).unwrap();
+    let attempted = parent.evaluate(|| {
+        let failed = child.evaluate(|| {
+            charge().unwrap();
+            Curve3::line(Point3::origin(), Point3::origin())
+        });
+        assert_eq!(failed.usage.refinements, 1);
+        assert_eq!(
+            failed.result.unwrap().unwrap_err(),
+            GeometryError::DegenerateLine
+        );
+        charge().unwrap();
+        assert_eq!(charge(), Err(denied));
+    });
+    assert_eq!(attempted.usage.refinements, 2);
+    assert_eq!(attempted.result, Err(denied));
+    assert!(!is_active());
+    let retry = child.evaluate(charge);
+    assert_eq!(retry.usage.refinements, 1);
+    assert_eq!(retry.result, Ok(Ok(())));
+}
+
+/// Unwind after one admitted refinement, exhaust the parent and retry
+/// with a fresh child frame. An aborting panic cannot restore a caller.
+#[cfg(panic = "unwind")]
 #[test]
 fn unwinding_restores_scope_without_refunding_parent_work() {
     use hypersolve::work_budget::{consume, is_active};

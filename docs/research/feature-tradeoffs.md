@@ -14,6 +14,25 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Ordered-field resultant cancellation (30 December 2026)
+
+Keep the [polls between coefficient calls](rustdoc-audit.part-6.md#ordered-field-resultant-cancellation-30-december-2026).
+A field error from a later call could mask cancellation in the direct
+engine. An error from the cancelling call itself still propagates.
+
+On x86-64 Linux, six grid pairs exercised both elimination axes,
+bounded elimination and formal perturbation. Cancelling separately
+at each of 18,367 callback positions, including copies, exposed 440
+late calls before the change and zero after. All 440 came from the
+direct engine. Each late call refused work on entry. The 24 completed
+results, callback counts and arithmetic dispatch traces matched.
+
+The development test executable with the same sweep measured
+10,667,752 bytes before and 10,664,024 after. Additional polls cost
+work on uninterrupted paths. This comparison establishes where
+callbacks stop. It does not measure elapsed-time performance,
+peak memory or shipped binary size.
+
 ### Ordered-field work denials (30 December 2026)
 
 Keep the [direct query checks](rustdoc-audit.part-6.md#ordered-field-work-denials-30-december-2026).

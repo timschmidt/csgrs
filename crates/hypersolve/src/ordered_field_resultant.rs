@@ -105,7 +105,6 @@ fn oriented<C: Clone, F: OrderedFieldPolynomialContext<C>>(
     result.resize_with(outer, Vec::new);
     for (first, row) in input.iter().enumerate() {
         for (second, value) in row.iter().enumerate() {
-            check()?;
             let (power, coefficient) = match retained {
                 CurveResultantParameter::First => (second, first),
                 CurveResultantParameter::Second => (first, second),
@@ -122,7 +121,9 @@ fn oriented<C: Clone, F: OrderedFieldPolynomialContext<C>>(
                         .map_err(OrderedFieldResultantError::Context)?,
                 );
             }
-            // Validate every supplied coefficient, including authored zeros.
+            // Padding may have cancelled on its last zero. Check before
+            // importing the supplied coefficient, including authored zeros.
+            check()?;
             polynomial
                 .try_reserve(1)
                 .map_err(|_| OrderedFieldResultantError::StorageUnavailable)?;
@@ -136,6 +137,8 @@ fn oriented<C: Clone, F: OrderedFieldPolynomialContext<C>>(
     for polynomial in &mut result {
         trim(polynomial, field)?;
     }
+    // A final degree probe can stop the next grid, matrix or zero embedding.
+    check()?;
     while result.last().is_some_and(Vec::is_empty) {
         result.pop();
     }
@@ -206,6 +209,7 @@ impl<C: Clone, F: OrderedFieldPolynomialContext<C>> DeterminantArithmetic<Vec<C>
                     .multiply(a, b)
                     .map_err(OrderedFieldResultantError::Context)?;
                 if let Some(old) = result.get_mut(i + j) {
+                    check()?;
                     *old = self
                         .0
                         .add(old, &value)
@@ -322,8 +326,10 @@ impl<F> PolynomialArithmetic<'_, F> {
 /// coefficient is checked through the supplied exact context. No primitive
 /// element, independent coordinate projection or approximation is introduced.
 ///
-/// One shared promotion unit admits the call. Cancellation is checked between
-/// polynomial operations and multiplication rows, including coefficient scans.
+/// One shared promotion unit admits the call. Poll the shared work scope
+/// between coefficient callbacks and before publishing the polynomial.
+/// A callback that returns an error itself retains that error. If it
+/// succeeds but requests cancellation, stop before the next callback.
 /// This does not bound one field operation, coefficient growth, total work,
 /// heap, or elapsed time. The solver reserves its rows before filling them.
 /// Nested coefficient storage belongs to [`OrderedFieldPolynomialContext::copy_coefficient`].
@@ -415,6 +421,7 @@ pub fn ordered_field_resultant_bivariate<C: Clone, F: OrderedFieldPolynomialCont
     };
     trim(&mut result, field)?;
     if result.is_empty() {
+        check()?;
         result.try_reserve_exact(1)?;
         result.push(
             field

@@ -258,24 +258,29 @@ fn perturbation_retains_an_independently_selected_irreducible_quintic_field() {
     }
 }
 
-/// Count coefficient calls and cancel from inside a specified callback.
+/// Count arithmetic and sign calls, excluding storage copies. Cancel inside one call.
 struct CancellingScalars {
     /// Underlying scalar operations with configurable sign failure.
     inner: Scalars,
     /// Token shared with the enclosing computation.
     token: hypersolve::work_budget::CancellationToken,
-    /// Number of coefficient callbacks entered so far.
+    /// Number of charged operations entered so far.
     calls: usize,
-    /// One-based callback index that signals cancellation.
+    /// One-based charged operation that signals cancellation.
     at: usize,
 }
 impl CancellingScalars {
-    /// Count this call and signal cancellation when it reaches the requested index.
-    fn tick(&mut self) {
+    /// Refuse work after a stop so a missed poll produces a distinct field error.
+    /// The triggering operation itself delegates normally.
+    fn tick(&mut self) -> Result<(), &'static str> {
+        if hypersolve::work_budget::exhaustion().is_some() {
+            return Err("late operation");
+        }
         self.calls += 1;
         if self.calls == self.at {
             self.token.cancel();
         }
+        Ok(())
     }
 }
 impl OrderedFieldPolynomialContext<Real> for CancellingScalars {
@@ -295,38 +300,125 @@ impl OrderedFieldPolynomialContext<Real> for CancellingScalars {
     }
     /// Count an embedding before delegating it.
     fn constant(&mut self, v: &Real) -> Result<Real, Self::Error> {
-        self.tick();
+        self.tick()?;
         self.inner.constant(v)
     }
     /// Count an addition before delegating it.
     fn add(&mut self, a: &Real, b: &Real) -> Result<Real, Self::Error> {
-        self.tick();
+        self.tick()?;
         self.inner.add(a, b)
     }
     /// Count a product before delegating it.
     fn multiply(&mut self, a: &Real, b: &Real) -> Result<Real, Self::Error> {
-        self.tick();
+        self.tick()?;
         self.inner.multiply(a, b)
     }
     /// Count an exact scaling before delegating it.
     fn scale(&mut self, a: &Real, b: &Real) -> Result<Real, Self::Error> {
-        self.tick();
+        self.tick()?;
         self.inner.scale(a, b)
     }
     /// Count a full sign probe before delegating it.
     fn sign(&mut self, a: &Real) -> Result<Ordering, Self::Error> {
-        self.tick();
+        self.tick()?;
         self.inner.sign(a)
     }
     /// Count a separated-sign probe before delegating it.
     fn sign_if_separated(&mut self, a: &Real) -> Result<Option<Ordering>, Self::Error> {
-        self.tick();
+        self.tick()?;
         self.inner.sign_if_separated(a)
     }
     /// Fail the test if elimination attempts projective normalization.
     fn normalize_positive_scale(&mut self, _: &mut [Real]) -> Result<(), Self::Error> {
         panic!("retain actual coefficients")
     }
+}
+
+/// Cancel on each charged callback in the direct engine. No later field
+/// refusal may replace that cancellation. These grids cover zero output,
+/// padding before an authored term, overlapping products and Bézout sums.
+#[test]
+fn direct_resultant_stops_before_the_next_field_call() {
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    use hypersolve::{
+        CurveResultantParameter as Axis, OrderedFieldResultantError,
+        ordered_field_resultant_bivariate as direct,
+    };
+
+    let y = p(&[&[0, 1]]);
+    let sparse = p(&[&[], &[1, 1]]);
+    let quadratic = p(&[&[1, 2, 1], &[1, 1]]);
+    for (f, g) in [
+        (&y, &Vec::new()),
+        (&sparse, &y),
+        (&sparse, &sparse),
+        (&quadratic, &quadratic),
+    ] {
+        for axis in [Axis::First, Axis::Second] {
+            let mut field = CancellingScalars {
+                inner: Scalars { fail: false },
+                token: CancellationToken::new(),
+                calls: 0,
+                at: usize::MAX,
+            };
+            let expected = direct(f, g, axis, &mut field).unwrap();
+            let calls = field.calls;
+            assert!(calls > 0);
+            for at in 1..=calls {
+                let token = CancellationToken::new();
+                field.token = token.clone();
+                field.calls = 0;
+                field.at = at;
+                let outcome = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+                    let result = direct(f, g, axis, &mut field);
+                    assert!(
+                        matches!(result, Err(OrderedFieldResultantError::BudgetExhausted)),
+                        "{axis:?} callback {at}/{calls}: {result:?}"
+                    );
+                });
+                assert_eq!(outcome.result.unwrap_err().kind(), WorkKind::Cancellation);
+                assert_eq!(field.calls, at);
+            }
+            field.calls = 0;
+            field.at = usize::MAX;
+            assert_eq!(direct(f, g, axis, &mut field).unwrap(), expected);
+            assert_eq!(field.calls, calls);
+        }
+    }
+}
+
+/// A field error returned by the cancelling call itself remains authoritative.
+#[test]
+fn direct_resultant_preserves_the_cancelling_callbacks_own_error() {
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    use hypersolve::{
+        CurveResultantParameter, OrderedFieldResultantError, ordered_field_resultant_bivariate,
+    };
+    let token = CancellationToken::new();
+    let mut field = CancellingScalars {
+        inner: Scalars { fail: true },
+        token: token.clone(),
+        calls: 0,
+        at: 2,
+    };
+    let outcome = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        let result = ordered_field_resultant_bivariate(
+            &p(&[&[1]]),
+            &[],
+            CurveResultantParameter::First,
+            &mut field,
+        );
+        assert!(matches!(
+            result,
+            Err(OrderedFieldResultantError::Context("coefficient authority"))
+        ));
+    });
+    assert_eq!(outcome.result.unwrap_err().kind(), WorkKind::Cancellation);
+    assert_eq!(field.calls, 2);
 }
 
 /// Observe cancellation during arithmetic and final scanning, then reproduce the unbudgeted polynomial on retry.
@@ -562,9 +654,11 @@ fn resource_and_coefficient_failures_never_become_partial_polynomials() {
     ));
 }
 
-/// Verify the coefficients of x² − a in the field of the selected quintic root.
+/// Verify x² − a when the degree-five selector has a cubic real factor.
+/// The remaining quadratic has negative discriminant, so this fixture
+/// exercises a reducible presentation of a degree-three field.
 #[test]
-fn selected_quintic_coefficients_remain_in_their_original_field() {
+fn reducible_quintic_retains_the_selected_cubic_coefficient() {
     let base = selected_base();
     let policy = TestContext::strict();
     let values = [-1, 1, 0, 0, 0, 1]
@@ -576,6 +670,10 @@ fn selected_quintic_coefficients_remain_in_their_original_field() {
     };
     let a = field.generator().unwrap();
     let c = |n| field.constant(Real::from(n)).unwrap();
+    // t⁵ + t − 1 = (t² − t + 1)(t³ + t² − 1).
+    let square = a.multiply(&a).unwrap();
+    let cubic = square.multiply(&a).unwrap().add(&square).unwrap();
+    assert_sign(cubic.subtract(&c(1)).unwrap().sign(&policy), RealSign::Zero);
     let f = vec![vec![c(0), c(1)], vec![c(0)], vec![c(-1)]];
     let g = vec![vec![a.scale(&Real::from(-1)).unwrap(), c(1)]];
     let mut context = SelectedPolynomialContext {
@@ -593,6 +691,7 @@ fn selected_quintic_coefficients_remain_in_their_original_field() {
     zero(&result.coefficients[0].add(&a).unwrap());
     zero(&result.coefficients[1]);
     zero(&result.coefficients[2].subtract(&c(1)).unwrap());
+    assert_eq!(policy.approximations(), 0);
 }
 
 /// Use the GCD of two exponents to predict the binomial coefficients, signs and repeated factors.

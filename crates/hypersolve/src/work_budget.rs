@@ -35,6 +35,10 @@
 //! their subresultants, selected polynomial-field extension validation,
 //! bivariate cofactor parameter lifts, common-component
 //! discovery, and axis-factor extraction also participate.
+//! [Ordered-field elimination](crate::ordered_field_resultant_bivariate) charges
+//! one promotion even for an empty grid. Its bounded wrappers check matrix
+//! admission first and count field calls separately. Polling for cancellation
+//! between coefficient callbacks spends no additional promotion units.
 //! Bivariate finite-fiber topology charges its construction entry, its existing
 //! projection/fiber operations, and connection-strip or outer-separator
 //! refinement attempts. Reusing a topology for a rational slice charges only
@@ -299,8 +303,10 @@ impl BudgetExceeded {
     ///
     /// A root-refinement or algebraic-promotion denial needs `used <= limit`,
     /// `requested > limit - used` and counts that fit `usize`. A cancellation
-    /// needs zero `limit` and `used`. A coefficient-growth denial needs zero
-    /// `used` and `requested > limit`. Other combinations return `None`.
+    /// needs zero `limit` and `used` and a request that fits `usize`, including
+    /// zero for a poll. A coefficient-growth denial needs zero `used` and
+    /// `requested > limit`. Both bit counts retain the full `u64` range even
+    /// on 32-bit targets. Other combinations return `None`.
     #[must_use]
     pub fn new(kind: WorkKind, limit: u64, used: u64, requested: u64) -> Option<Self> {
         match kind {
@@ -331,7 +337,7 @@ impl BudgetExceeded {
         }
     }
 
-    /// The exhausted scope's configured maximum.
+    /// The exhausted scope's unit or bit ceiling, or zero for cancellation.
     #[must_use]
     pub const fn limit(&self) -> u64 {
         if self.tag.get() & GROWTH == 0 {
@@ -341,7 +347,9 @@ impl BudgetExceeded {
         }
     }
 
-    /// Units already admitted in that scope.
+    /// Units already admitted against this counter. Cancellation and
+    /// coefficient growth report zero here. See [`BudgetOutcome::usage`]
+    /// for work admitted before either event.
     #[must_use]
     pub const fn used(&self) -> u64 {
         if self.tag.get() & GROWTH == 0 {
@@ -351,7 +359,8 @@ impl BudgetExceeded {
         }
     }
 
-    /// Additional units requested by the denied attempt.
+    /// Additional units denied, the request size that observed cancellation
+    /// (zero for a publication check), or the observed coefficient bit length.
     #[must_use]
     pub const fn requested(&self) -> u64 {
         if self.tag.get() & GROWTH == 0 {
@@ -622,10 +631,11 @@ pub fn with_cancellable_budget<T>(
 /// Evaluate one synchronous operation whose instrumented exact coefficients
 /// may not exceed `bits` bits.
 ///
-/// The scope admits any number of work units; nest it inside [`with_budget`]
-/// or [`with_cancellable_budget`] to combine limits. An observed coefficient
-/// larger than `bits` fails with [`WorkKind::CoefficientGrowth`] and no value
-/// is published. The outermost exceeded limit owns the failure. Scopes nested
+/// The unit counters use [`WorkBudget::UNLIMITED`]. Nest this scope inside
+/// [`with_budget`] or [`with_cancellable_budget`] to combine limits. An
+/// observed coefficient larger than `bits` fails with
+/// [`WorkKind::CoefficientGrowth`] and no value is published.
+/// The outermost exceeded limit owns the failure. Scopes nested
 /// inside it inherit the denial, and enclosing scopes may continue. See the
 /// [module documentation](self) for the constructions that report sizes.
 pub fn with_coefficient_bit_limit<T>(bits: u64, operation: impl FnOnce() -> T) -> BudgetOutcome<T> {

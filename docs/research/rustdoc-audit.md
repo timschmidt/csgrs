@@ -66613,16 +66613,21 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Ordered-field work denials](rustdoc-audit.part-6.md#ordered-field-work-denials-30-december-2026)
 
+## Ordered-field resultant cancellation (30 December 2026)
+
+[Ordered-field resultant cancellation](rustdoc-audit.part-6.md#ordered-field-resultant-cancellation-30-december-2026)
+
 ## Next work
 
-At this checkpoint 341 Rust files match explicit versions and 3,262
+At this checkpoint 351 Rust files match explicit versions and 3,252
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Check the fallback for private scalar owners, boxed fractions and
 multiword limbs separately from the [folded cubic](rustdoc-audit.part-6.md#rational-shifts-and-square-factors-30-december-2026).
-Continue through the ordered-field resultant tests and coefficient
-adapters. Check stops during long reductions. Check replay records in Hyperlimit,
-Hypersdf, Hyperbrep and Hypercurve against their own harnesses.
+Continue through native resultants, Bareiss and coefficient adapters.
+Trace stops and reservation failures during long reductions. Check
+replay records in Hyperlimit, Hypersdf, Hyperbrep and Hypercurve
+against their own harnesses.
 Trace stopped work and coefficient storage through optional reductions,
 late publication and the remaining scalar separation paths. Check
 the other speed constructions in `parallel/point.rs` and the retained

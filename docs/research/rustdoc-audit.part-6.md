@@ -11140,3 +11140,94 @@ Local evidence branch `rustdoc-sturm-reuse-20261230` at
 `212f2424b6184023738a870d1a67672da8816105` retains
 `docs/evidence/2026-12-30-sturm-reuse` (78 files, 328,113 bytes,
 digest `413a2cd948ff60570148a5d2e04ac0f73ade52db32a9856fecb9ddd199f2cf00`).
+
+## Ordered-field resultant cancellation (30 December 2026)
+
+Hypersolve owns field callback ordering, exact coefficient scales
+and shared work receipts (P4–P6, P8–P10, P20, P35–P37). At
+`eda6b49af19ce07fd6469b04b3f85a8f48282309`, a field that
+cancelled on its fourth call while eliminating y against zero could
+still be asked for a fifth operation. Its refusal then masked the
+cancellation inside the scope. Poll after padding, after degree
+scans, before adding a product to an existing coefficient and before
+embedding a zero after final trimming. An error from the cancelling
+call itself still propagates unchanged. The outer receipt remains
+a separate observation.
+
+The direct regression tries every charged call on both axes of
+four small grid pairs and retries with the same field. A separate
+sweep includes storage copies, two additional grid pairs, bounded
+elimination and formal perturbation. Of 18,367 cancellation positions,
+440 entered a later callback on the parent and none did after the
+change. All 440 were in direct calls, including 417 on one Sylvester
+case. The [tradeoff entry](feature-tradeoffs.md#ordered-field-resultant-cancellation-30-december-2026)
+records matching completed results, counts and dispatch on 24 cases
+and the development binary sizes. No bound on a single callback or
+elapsed-time improvement follows.
+
+Reviewed 11 files (5,559 lines), including a fresh read of the
+previously recorded direct engine. Checked scale, operand order,
+repeated factors, ragged grids, perturbation order, tensor norm
+composition and the distinction between an empty determinant and
+a common-factor proof. In the bounded fixture t⁵+t−1 selects the
+real root of t³+t²−1. The degree-five extension in the other suite
+uses t⁵+5t+5. Reversing its two dependent square-root isolators
+passed the old test. Now the selected generator must also be positive.
+
+Reviewed packed coefficient denials, parent ownership, restoration,
+cross-thread cancellation, retained arithmetic and the consumer
+tests. A cancellation request must fit a native word. Both coefficient
+counts retain the full 64-bit range. Hypercurve checks the three
+cubic contacts against the half parameter and two roots of 7t²−7t+1,
+including path ownership. Five disjoint sign changes exhaust the
+quintic degree. Hyperbrep's deliberate unwind aborted the WASI process.
+Retain the original test with unwinding and check the same charged
+parent, child and retry behavior after a domain error on both targets.
+
+- Whole-file SHA-256 `crates/hypersolve/src/ordered_field_resultant.rs` `c5941a41179030c7e41a167a4ba9501408450ac86c027fe62d660e541b75c234`
+- Whole-file SHA-256 `crates/hypersolve/tests/ordered_field_resultant.rs` `28d4cd9e5ad587a1dee4df983b7e9cda03bbe5f27541d7ae1f5ebe89111b1eb5`
+- Whole-file SHA-256 `crates/hypersolve/tests/ordered_field_resultants.rs` `080bd03357d9d88b266f5daf4345c6e3f251c7a2463c41aac0b09ef077892469`
+- Whole-file SHA-256 `crates/hypersolve/src/work_budget.rs` `774bb60de6f52d312aa930194e7d1e8a2d6c012abfbc19d786ce00418f2c27ac`
+- Whole-file SHA-256 `crates/hypersolve/src/work_budget/tests.rs` `50bc365ba0878639d5019bcf0f1fe0ba0535ae8b39808ccd0e5b082f14ea0bc6`
+- Whole-file SHA-256 `crates/hypersolve/tests/resultant_zero_pair.rs` `1c129d570058e31d131882daac9bee080be20dac630b7f74fe0dac71e4ed794d`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_resultant_contract.rs` `fb1207eb136875ccbb6cef538365131b5e9ccbed72e93e80726b708e617d5233`
+- Whole-file SHA-256 `crates/hypersolve/tests/cancellation_retention.rs` `5548f0abd51954c249584171457cbdfd6e7c6ebf2b727449bc39d008b59b8026`
+- Whole-file SHA-256 `crates/hypersolve/tests/coefficient_bit_budget.rs` `7fbf0372033e6f0fa9ec1c69459d67ae4022d7ed58a63480f70c98874190617d`
+- Whole-file SHA-256 `crates/hypercurve/tests/work_budget.rs` `62cd4db10d5977de3b6265fd4f463e2982171a51af600b93b3e9a28ca470c0ba`
+- Whole-file SHA-256 `crates/hyperbrep/tests/work_budget.rs` `85988e7ad78cb5688d23119e28534ff2248783379e09e90202e272c28c828b42`
+
+### Checks and limits
+
+On Linux the default and all-feature solver suites passed 1,155
+and 1,187 tests across the library, seven integrations and doctests.
+After the receipt documentation and fixture edits, 174 focused
+and documentation tests passed across both configurations, including
+four further integration suites. Hypercurve passed 156 downstream
+checks. Stable work-budget suites passed 12 Hypercurve and 10
+Hyperbrep tests. WASI Preview 1 passed 91 checks including the two
+consumer suites with 11 and nine tests. Counts overlap. Formatting,
+all-feature all-target Clippy for Hypersolve and Hypercurve and
+targeted Clippy for both consumer tests passed.
+
+Default and all-feature solver public and private Rustdoc passed
+with warnings denied, including field, derived method, link and
+rendered receipt checks. Nightly documented 740 solver library tests,
+377 in seven integration targets and 22 in the two consumer targets.
+The first parallel inventory attempt shared a temporary JSON list.
+The combined run used one list at a time and separate consumer
+directories. Six temporary documentation deletions were detected.
+
+Of 105,447 parsed declarations, 103,559 had literal docs, 1,885 used
+inner module docs and three included READMEs. All 1,304 block-local
+declarations and 115 integration digests matched. The staged patch
+replayed against ten candidate files. Full workflows were waived.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 20 serial issue IDs, 40 failing checks, four
+controls and the R7 split of three failures and five passes. No new
+CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-elimination-20261230` at
+`c679ae8db7bcac45f69953a8c85aa8f99cf468e0` retains
+`docs/evidence/2026-12-30-elimination` (98 files, 462,868 bytes,
+digest `841a5f22189298ed1ff2536edad833a7002667f05f9335c9278501db5650f298`).

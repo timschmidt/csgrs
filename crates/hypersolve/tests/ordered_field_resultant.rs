@@ -9,26 +9,13 @@ use hypersolve::{
     CurveResultantParameter, OrderedFieldRootIsolationStatus,
     isolate_ordered_field_polynomial_roots_complete, ordered_field_resultant_bivariate,
 };
-use support::{TestContext, decided, selected_base};
+use support::{TestContext, assert_sign, decided, selected_base};
 
 /// Eliminate over a quintic extension, isolate both output roots and replay the positive square root in its extension.
 #[test]
 fn selected_quintic_coefficients_feed_elimination_and_another_selection() {
     for policy in [TestContext::strict(), TestContext::approximate()] {
-        let q = selected_base();
-        let field = decided(
-            q.select(
-                [5, 5, 0, 0, 0, 1]
-                    .into_iter()
-                    .map(|n| q.constant(n.into()).unwrap())
-                    .collect(),
-                (-1).into(),
-                0.into(),
-                &policy,
-            )
-            .unwrap(),
-        );
-        let a = field.generator().unwrap();
+        let (field, a) = selected(&policy);
         let b = a.add(&field.constant(1.into()).unwrap()).unwrap();
         let c = |n: i32| field.constant(n.into()).unwrap();
         // F=t-s^2, G=t-(a+1). Elimination is exactly s^2-(a+1),
@@ -77,6 +64,9 @@ fn selected_quintic_coefficients_feed_elimination_and_another_selection() {
                 .unwrap(),
         );
         let s = root.generator().unwrap();
+        // Both conjugates square to b. Only the positive one belongs to
+        // the second isolator in the ordered partition.
+        assert_sign(s.sign(&policy), RealSign::Positive);
         let lifted = root.lift(&b).unwrap();
         assert_eq!(
             decided(
@@ -117,7 +107,9 @@ fn power(value: &Value, n: usize) -> Value {
         a.multiply(value).unwrap()
     })
 }
-/// Select the root of x⁵ + 5x + 5 between −1 and zero and return its field and generator.
+/// Select the unique real root of x⁵ + 5x + 5 between −1 and zero.
+/// Eisenstein at 5 proves degree five over the rational base. The
+/// derivative is positive and the endpoint values are −1 and 5.
 fn selected(policy: &TestContext) -> (SelectedPolynomialField, Value) {
     let q = selected_base();
     let field = decided(
@@ -790,11 +782,12 @@ fn independent_coefficient_fields_join_without_coordinate_materialization() {
     same(&root, &root.field().lift(&sum).unwrap(), &policy);
 }
 
-/// Perform exact rational fixture arithmetic under a finite callback allowance.
+/// Bound rational arithmetic and sign probes, including scalar embeddings.
+/// Storage copies and the no-op normalization do not consume the allowance.
 struct CountedRationalField {
-    /// Number of coefficient callbacks admitted for this attempt.
+    /// Number of charged calls admitted for this attempt.
     calls: usize,
-    /// Maximum callbacks allowed before the fixture refuses the operation.
+    /// Maximum charged calls allowed before the fixture refuses the operation.
     limit: usize,
 }
 impl CountedRationalField {
@@ -878,7 +871,7 @@ fn constant_eliminated_polynomials_keep_high_degree_completion_compact() {
     .unwrap();
     assert_eq!(result, vec![Real::from(2).powi(257.into()).unwrap()]);
 }
-/// Validate sparse corners of a 1,025-square bounding box within 10,000 callbacks.
+/// Validate sparse corners of a 1,025-square bounding box within 10,000 charged calls.
 #[test]
 fn ragged_storage_is_not_expanded_to_its_bounding_rectangle() {
     let mut first = vec![vec![]; 1025];

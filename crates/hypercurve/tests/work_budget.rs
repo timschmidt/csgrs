@@ -138,8 +138,8 @@ fn rational_curve_intersections_retry_after_denied_elimination() {
     let actual = retry.certified().unwrap().unwrap();
     assert!(actual.is_complete());
     assert!(actual.blockers().is_empty());
-    // Equal x parameters reduce y=1-y to (2t-1)(7t^2-7t+1)=0.
     assert_eq!(actual.contacts().len(), 3);
+    assert_crossings(actual.contacts());
     let expected = first.intersect_curve(&second).unwrap();
     assert_eq!(actual.contacts(), expected.contacts());
     assert_eq!(actual.overlaps(), expected.overlaps());
@@ -159,6 +159,22 @@ fn polynomial_isolation_shares_a_total_subdivision_budget() {
     .unwrap();
     let expected = polynomial.isolate_unit_interval_roots().unwrap();
     assert_eq!(expected.len(), 5);
+    // Five disjoint sign changes exhaust the degree. Each interval
+    // therefore selects one simple root independently of the full solve.
+    for end in [4, 19, 67, 70, 74] {
+        let bounds =
+            BezierParameterInterval::try_new(rational(end - 1, 100), rational(end, 100)).unwrap();
+        let selected = BezierParameter2::Algebraic(
+            BezierAlgebraicParameter2::try_isolate(polynomial.clone(), bounds).unwrap(),
+        );
+        assert_eq!(
+            expected
+                .iter()
+                .filter(|root| root.cmp_by_refinement(&selected).unwrap().is_eq())
+                .count(),
+            1
+        );
+    }
     for limit in [0, 1] {
         let failed = evaluate_with_budget(
             PredicatePolicy::STRICT,
@@ -245,8 +261,8 @@ fn cancelled_intersections_publish_nothing_and_retry_with_a_new_token() {
     assert!(retry.usage.promotions > 0);
     let retry = retry.result.unwrap().certified().unwrap().unwrap();
     assert!(retry.is_complete());
-    // Equal x parameters reduce y=1-y to (2t-1)(7t^2-7t+1)=0.
     assert_eq!(retry.contacts().len(), 3);
+    assert_crossings(retry.contacts());
     let (fresh_first, fresh_second) = crossing_rational_cubics();
     let expected = fresh_first.intersect_curve(&fresh_second).unwrap();
     assert_eq!(retry.contacts(), expected.contacts());
@@ -255,7 +271,7 @@ fn cancelled_intersections_publish_nothing_and_retry_with_a_new_token() {
 
 /// Another thread cancels while fresh intersections run. Each attempt either
 /// observes the request and publishes nothing, or completed first with the
-/// independent expected contacts; it never publishes a partial result.
+/// contacts of an independently checked reference run. No partial result escapes.
 #[cfg(not(all(
     target_arch = "wasm32",
     target_os = "wasi",
@@ -266,6 +282,7 @@ fn cancelled_intersections_publish_nothing_and_retry_with_a_new_token() {
 fn concurrent_cancellation_never_publishes_a_partial_intersection() {
     let (first, second) = crossing_rational_cubics();
     let expected = first.intersect_curve(&second).unwrap();
+    assert_crossings(expected.contacts());
     let mut outcomes = [0_usize; 2];
     for delay in [0_u64, 1, 5, 20] {
         let token = CancellationToken::new();
@@ -337,7 +354,7 @@ fn cancellation_at_publication_cannot_escape_as_a_provisional_value() {
 }
 
 /// Prove the denominator of 2(t−3/4)/(t−3/4) at the positive root of
-/// 2t¹⁷−1. The starting bracket straddles the pole. Each local bisection
+/// 2t¹⁷−1. The starting bracket straddles the excluded parameter. Each local bisection
 /// consumes one refinement, and retry on the same root gives the exact constant.
 #[test]
 fn coprime_projective_denominator_charges_local_bisections() {
@@ -484,6 +501,13 @@ fn path_intersection_preserves_denied_pair_and_recovers_all_crossings() {
         assert!(report.is_complete());
         assert_eq!(report.contacts().len(), 3);
         assert!(!report.is_disjoint());
+        assert_crossings(report.contacts().iter().map(|pair| {
+            assert_eq!(
+                (pair.first_curve_index(), pair.second_curve_index()),
+                (0, 0)
+            );
+            pair.contact()
+        }));
         assert!(report.overlaps().is_empty());
     }
 }
@@ -494,7 +518,6 @@ fn path_intersection_preserves_denied_pair_and_recovers_all_crossings() {
 /// parameters. The y equation factors as (2t−1)(7t²−7t+1) = 0.
 #[test]
 fn nested_cancellation_after_intersection_preserves_charges_and_retry() {
-    use hypercurve::{Axis2, CurveParameter2, CurvePoint2};
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let (first, second) = crossing_rational_cubics();
         let token = CancellationToken::new();
@@ -524,57 +547,86 @@ fn nested_cancellation_after_intersection_preserves_charges_and_retry() {
         let report = retry.result.unwrap().certified().unwrap().unwrap();
         assert!(report.is_complete());
         assert!(report.overlaps().is_empty());
-        let half = rational(1, 2);
-        let center = CurvePoint2::from(Point2::new(half.clone(), half.clone()));
-        let middle = CurveParameter2::from(half);
-        let mut counts = [0; 3];
-        for contact in report.contacts() {
-            let left = contact.first().local_parameter();
-            let right = contact.second().local_parameter();
-            assert_eq!(left.compare(right).unwrap(), Ordering::Equal);
-            assert_eq!(
-                contact
-                    .point()
-                    .compare_coordinate(&center, Axis2::Y)
-                    .unwrap(),
-                Ordering::Equal
-            );
-            let side = left.compare(&middle).unwrap();
-            assert_eq!(
-                contact
-                    .point()
-                    .compare_coordinate(&center, Axis2::X)
-                    .unwrap(),
-                side
-            );
-            // The quadratic changes sign across each outer interval.
-            let slot = match side {
-                Ordering::Less => {
-                    assert_eq!(
-                        left.compare(&rational(1, 6).into()).unwrap(),
-                        Ordering::Greater
-                    );
-                    assert_eq!(
-                        left.compare(&rational(1, 5).into()).unwrap(),
-                        Ordering::Less
-                    );
-                    0
-                }
-                Ordering::Equal => 1,
-                Ordering::Greater => {
-                    assert_eq!(
-                        left.compare(&rational(4, 5).into()).unwrap(),
-                        Ordering::Greater
-                    );
-                    assert_eq!(
-                        left.compare(&rational(5, 6).into()).unwrap(),
-                        Ordering::Less
-                    );
-                    2
-                }
-            };
-            counts[slot] += 1;
-        }
-        assert_eq!(counts, [1, 1, 1]);
+        assert_crossings(report.contacts());
     }
+}
+
+/// The common x chart is strictly increasing, so both parameters must
+/// agree. At height 1/2 the Bernstein numerator difference factors as
+/// (2t−1)(7t²−7t+1). Check each root exactly once, in any output order.
+fn assert_crossings<'a>(
+    contacts: impl IntoIterator<Item = &'a hypercurve::CurveIntersectionContact2>,
+) {
+    use hypercurve::{Axis2, CurveParameter2, CurvePoint2};
+
+    let quadratic =
+        BezierParameterPolynomial::try_new_power_basis([1, -7, 7].map(Real::from).to_vec())
+            .unwrap();
+    let outer = |lo, hi| {
+        CurveParameter2::from(BezierParameter2::Algebraic(
+            BezierAlgebraicParameter2::try_isolate(
+                quadratic.clone(),
+                BezierParameterInterval::try_new(lo, hi).unwrap(),
+            )
+            .unwrap(),
+        ))
+    };
+    let roots = [
+        outer(rational(1, 6), rational(1, 5)),
+        CurveParameter2::from(rational(1, 2)),
+        outer(rational(4, 5), rational(5, 6)),
+    ];
+    let half = rational(1, 2);
+    let center = CurvePoint2::from(Point2::new(half.clone(), half.clone()));
+    let middle = &roots[1];
+    let mut counts = [0; 3];
+    for contact in contacts {
+        let left = contact.first().local_parameter();
+        let right = contact.second().local_parameter();
+        assert_eq!(left.compare(right).unwrap(), Ordering::Equal);
+        assert_eq!(
+            contact
+                .point()
+                .compare_coordinate(&center, Axis2::Y)
+                .unwrap(),
+            Ordering::Equal
+        );
+        let side = left.compare(middle).unwrap();
+        assert_eq!(
+            contact
+                .point()
+                .compare_coordinate(&center, Axis2::X)
+                .unwrap(),
+            side
+        );
+        // The quadratic changes sign across each outer interval.
+        let slot = match side {
+            Ordering::Less => {
+                assert_eq!(
+                    left.compare(&rational(1, 6).into()).unwrap(),
+                    Ordering::Greater
+                );
+                assert_eq!(
+                    left.compare(&rational(1, 5).into()).unwrap(),
+                    Ordering::Less
+                );
+                0
+            }
+            Ordering::Equal => 1,
+            Ordering::Greater => {
+                assert_eq!(
+                    left.compare(&rational(4, 5).into()).unwrap(),
+                    Ordering::Greater
+                );
+                assert_eq!(
+                    left.compare(&rational(5, 6).into()).unwrap(),
+                    Ordering::Less
+                );
+                2
+            }
+        };
+        assert_eq!(left.compare(&roots[slot]).unwrap(), Ordering::Equal);
+        counts[slot] += 1;
+    }
+    assert_eq!(counts, [1, 1, 1]);
 }
