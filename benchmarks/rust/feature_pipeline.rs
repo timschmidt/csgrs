@@ -793,7 +793,10 @@ fn main() {
             Luma([u8::from(dx * dx + dy * dy < 24 * 24) * 255])
         });
         curve_measurement(
-            &curve::from_image(&image, 128).expect("image contours"),
+            &curve::from_image(&image, 128, GeometryContext::STRICT)
+                .and_then(csgrs::GeometryOutcome::require_certified)
+                .expect("image contours")
+                .into_region(),
             64 * 64,
         )
     });

@@ -364,7 +364,10 @@ fn readme_raster_shape() -> CurveRegion2 {
             image.put_pixel(x, y, Luma([255]));
         }
     }
-    curve::from_image(&image, 128).expect("trace README raster shape")
+    curve::from_image(&image, 128, GeometryContext::STRICT)
+        .and_then(csgrs::GeometryOutcome::require_certified)
+        .expect("trace README raster shape")
+        .into_region()
 }
 
 /// Renders fixed primitive, extrusion, sweep, Boolean, projection and implicit fixtures.

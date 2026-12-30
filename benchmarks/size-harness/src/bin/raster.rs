@@ -8,7 +8,7 @@
 
 use std::hint::black_box;
 
-use csgrs::curve;
+use csgrs::{GeometryContext, curve};
 use image::{GrayImage, Luma};
 
 /// Fills an interior pixel pattern, traces at threshold 128 and queries strict bounds.
@@ -26,9 +26,10 @@ fn workload(side: u32) -> Result<bool, Box<dyn std::error::Error>> {
             }
         }
     }
-    let region = curve::from_image(black_box(&raster), 128)?;
-    Ok(curve::bounding_box(&region, csgrs::GeometryContext::STRICT)
-        .and_then(csgrs::GeometryOutcome::require_certified)?
+    let context = GeometryContext::STRICT;
+    Ok(curve::from_image(black_box(&raster), 128, context)?
+        .and_then(|trace| curve::bounding_box(trace.region(), context))?
+        .require_certified()?
         .is_some())
 }
 

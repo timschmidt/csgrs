@@ -4505,3 +4505,48 @@ fn hilbert_source_table_can_be_retried() {
     assert_eq!(runs.len(), 1);
     assert_eq!(runs[0].fragments().len(), 15);
 }
+
+/// The one-pixel walk allocates the edge list, outgoing index, visit flags,
+/// corner scratch and segment table before creating its first point owner.
+/// Each refusal discards the attempt. The same image remains usable under
+/// either policy, including after refusal of the final closing endpoint.
+#[cfg(feature = "image-io")]
+#[test]
+fn raster_workspace_and_corner_storage_can_be_retried() {
+    use csgrs::{GeometryContext, Real, curve};
+    use hypercurve::Point2;
+    use image::{GrayImage, Luma};
+
+    let image = GrayImage::from_pixel(1, 1, Luma([128]));
+    let (point, layout) =
+        test_allocation::try_refuse(None, 0, || Point2::try_from([Real::zero(), Real::one()]));
+    assert_eq!(point.unwrap_err(), CurveError::StorageUnavailable);
+    let owner = layout.unwrap();
+    for policy in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+        let trace = || curve::from_image(&image, 128, policy);
+        let retry = || {
+            let report = trace().unwrap().require_certified().unwrap();
+            assert_eq!(report.solid_pixel_count(), 1);
+            assert_eq!(report.boundary_edge_count(), 4);
+            assert_eq!(report.region().loop_role_counts().unwrap(), (1, 0));
+        };
+        for (skip, elements) in [1, 4, 4, 1, 4].into_iter().enumerate() {
+            let error = refuse(None, skip, trace).unwrap_err();
+            assert_eq!(error.kind(), ValidationErrorKind::ResourceUnavailable);
+            assert_eq!(error, ValidationError::AllocationFailed { elements });
+            retry();
+        }
+        for endpoint in 0..8 {
+            let error = refuse(Some(owner), endpoint, trace).unwrap_err();
+            assert_eq!(error.kind(), ValidationErrorKind::ResourceUnavailable);
+            assert_eq!(error, ValidationError::Curve(CurveError::StorageUnavailable));
+            assert_eq!(
+                std::error::Error::source(&error)
+                    .unwrap()
+                    .downcast_ref::<CurveError>(),
+                Some(&CurveError::StorageUnavailable)
+            );
+            retry();
+        }
+    }
+}

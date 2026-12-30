@@ -3923,26 +3923,6 @@ pub fn metaballs(
     super::metaballs::sample(balls, resolution, iso_value, padding, context)
 }
 
-/// Models pixels at or above `threshold` as exact closed unit cells.
-///
-/// Pixel `(x, y)` occupies `[x, x + 1] × [y, y + 1]`. Raster row coordinates
-/// are used directly, without a Y reflection, rescaling or smoothing. Directed
-/// exposed cell edges form native line contours with material/hole ownership;
-/// no finite-coordinate projection or SVG round trip decides their topology.
-/// Empty images and images with no selected pixels yield an empty region.
-///
-/// Exactness is relative to the thresholded cell model. This convenience path
-/// consumes the internal trace report, returning its region without source
-/// dimensions or work counts. Tracing and native admission errors remain typed.
-#[cfg(feature = "image-io")]
-pub fn from_image(
-    image: &image::GrayImage,
-    threshold: u8,
-) -> Result<CurveRegion2, super::image::RasterTraceError> {
-    super::image::try_from_image(image, threshold)
-        .map(super::image::RasterTraceReport::into_region)
-}
-
 /// Fill native line and Bézier outlines from face zero of a TrueType font.
 ///
 /// Import `scale` exactly and require a positive size in points before font

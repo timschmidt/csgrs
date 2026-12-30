@@ -198,7 +198,7 @@ Rendered filled constructors:
 | <img src="docs/airfoil_naca4.png" width="144" alt="Filled NACA four-digit airfoil with visible edges and vertices"/> | `curve::airfoil_naca4(max_camber: impl IntoReal, camber_position: impl IntoReal, thickness: impl IntoReal, chord: impl IntoReal, samples: usize, context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
 | <img src="docs/bezier.png" width="144" alt="Filled exact Bezier boundary with visible edge and vertex"/> | `curve::bezier_region(control: &[[Real; 2]], context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
 | <img src="docs/metaballs_2d.png" width="144" alt="Filled planar metaball contours with visible edges and vertices"/> | `curve::metaballs(balls: &[(Point2, Real)], resolution: (usize, usize), iso_value: impl IntoReal, padding: impl IntoReal, context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
-| <img src="docs/from_image.png" width="144" alt="Filled raster-traced region with visible edges and vertices"/> | `curve::from_image(image: &GrayImage, threshold: u8) -> Result<CurveRegion2, RasterTraceError>` |
+| <img src="docs/from_image.png" width="144" alt="Filled raster-traced region with visible edges and vertices"/> | `curve::from_image(img: &GrayImage, threshold: u8, context: GeometryContext) -> Result<GeometryOutcome<RasterTraceReport>, ValidationError>` |
 | <img src="docs/truetype.png" width="144" alt="Filled TrueType glyph regions with visible edges and vertices"/> | `curve::truetype_text(text: &str, font_data: &[u8], scale: impl IntoReal, context: GeometryContext) -> Result<GeometryOutcome<CurveRegion2>, ValidationError>` |
 
 `curve::empty()` is intentionally image-free because it contains no visible
@@ -253,6 +253,29 @@ the degree. A Bézier region requires coincident endpoints. A retraced
 boundary can regularize to an empty region. Use `ValidationError::kind()`
 to distinguish invalid input, undecided closure and storage refusal.
 Native line and spline failures retain their causes.
+
+With `image-io`, pass a decoded grayscale image to `curve::from_image`.
+Every pixel at or above the threshold contributes a closed unit square.
+Rows keep their original direction. Exactness applies to this cell model.
+Inspect the trace counts before passing its region to the next operation.
+
+```rust
+use csgrs::{GeometryContext, curve};
+use image::{GrayImage, Luma};
+
+fn main() -> Result<(), csgrs::Error> {
+    let image = GrayImage::from_pixel(3, 2, Luma([128]));
+    let policy = GeometryContext::STRICT;
+    let trace = curve::from_image(&image, 128, policy)?;
+    assert_eq!(trace.value.solid_pixel_count(), 6);
+    assert_eq!(trace.value.boundary_edge_count(), 10);
+    let bounds = trace
+        .and_then(|report| curve::bounding_box(report.region(), policy))?
+        .require_certified()?;
+    assert!(bounds.is_some());
+    Ok(())
+}
+```
 
 Use `curve::hilbert_paths(boundary, order, padding, context)` for exact
 clipping against the closed filled set. Each connected run retains its

@@ -6,52 +6,21 @@
 //! string, parser, or floating-point coordinate conversion participates in the
 //! topology decision.
 
-use std::collections::BTreeMap;
-
-use crate::hyper_math::hreal_sign;
-use hypercurve::{
-    Contour2, CurveError, CurveRegion2, ExactCurveError, LineSeg2, Point2, Segment2,
-};
+use crate::context::GeometryDecisions;
+use crate::errors::ValidationError;
+use crate::solid::{reserve_additional, reserved};
+use crate::{GeometryContext, GeometryOutcome};
+use hypercurve::{Contour2, CurveRegion2, LineSeg2, Point2, Segment2};
 use hyperreal::{Real, RealSign};
 use image::GrayImage;
-
-/// Failure while converting a raster into exact integer-grid contours.
-#[derive(Clone, Debug, PartialEq, thiserror::Error)]
-pub enum RasterTraceError {
-    /// A traced boundary did not close, indicating inconsistent edge topology.
-    #[error("raster boundary is open at grid vertex ({x}, {y})")]
-    OpenBoundary {
-        /// Grid x coordinate where traversal stopped.
-        x: u32,
-        /// Grid y coordinate where traversal stopped.
-        y: u32,
-    },
-    /// Hypercurve rejected an exact contour assembled from the raster boundary.
-    #[error(transparent)]
-    Curve(
-        /// Native contour or segment cause, exposed through the error source.
-        #[from]
-        CurveError,
-    ),
-    /// Hypercurve rejected explicit material/hole topology.
-    #[error(transparent)]
-    ExactCurve(
-        /// Native filled-region admission cause, exposed through the error source.
-        #[from]
-        ExactCurveError,
-    ),
-    /// A closed boundary had no decidable nonzero orientation.
-    #[error("raster contour orientation is zero, unsupported, or uncertain")]
-    UncertainContourOrientation,
-}
 
 /// Report for direct integer-grid raster tracing.
 ///
 /// Counts describe the input cells and emitted boundary work before native
 /// admission. They are not final segment counts or resource budgets. Exactness
 /// is relative to the thresholded cell model, not the scene represented by the
-/// raster. [`super::from_image`] consumes this internal report and returns only
-/// its region.
+/// raster. Keep the [`GeometryOutcome`] from [`from_image`] when a later
+/// operation must also account for admission certainty.
 #[derive(Clone, Debug)]
 pub struct RasterTraceReport {
     /// Native filled region after loop orientation and material/hole admission.
@@ -74,7 +43,8 @@ impl RasterTraceReport {
         &self.region
     }
 
-    /// Consume the report and return its region, discarding dimensions and work counts.
+    /// Discard dimensions and counts. To retain certainty, use
+    /// `outcome.map(RasterTraceReport::into_region)` before the next operation.
     pub fn into_region(self) -> CurveRegion2 {
         self.region
     }
@@ -120,84 +90,79 @@ struct GridPoint {
 /// The raster emitter supplies distinct axis-aligned unit endpoints.
 #[derive(Clone, Copy, Debug)]
 struct GridEdge {
-    /// Traversal origin used as the outgoing-map key.
+    /// Traversal origin used as the outgoing index key.
     start: GridPoint,
     /// Traversal destination where the next unused edge is selected.
     end: GridPoint,
 }
 
-/// Trace solid pixels directly into exact Hypercurve boundary topology.
+/// Trace pixels at or above `threshold` as exact closed unit cells.
 ///
-/// Pixels whose grayscale value is at least `threshold` are closed unit
-/// cells. The report retains source dimensions and boundary-work counts.
-/// Emits exposed edges in row-major pixel order, then top/right/bottom/left
-/// order per cell. Tracing separates diagonal contacts into loops; signed area
-/// selects material versus hole roles before native region admission. Empty
-/// images or no selected pixels produce an empty region and zero work counts.
+/// Pixel `(x, y)` occupies `[x, x + 1] × [y, y + 1]`. Rows keep their numeric
+/// direction. Adjacent selected cells share no internal boundary. At diagonal
+/// contacts the walk turns toward the selected cell. A zero threshold selects
+/// the entire raster. Empty images and empty selections give an empty region.
 ///
-/// Zero, unavailable or undecided contour orientation shares the typed
-/// `UncertainContourOrientation` outcome. Curve construction/admission causes
-/// remain wrapped separately. Buffer growth uses ordinary collections here;
-/// counts are not a checked allocation, cancellation or total-work contract.
-pub(crate) fn try_from_image(
+/// The receipt covers native line construction, orientation and filled-region
+/// admission under `context`. It gives no accuracy guarantee for the scene that
+/// produced the raster. The report counts exposed edges before simplification
+/// and closed walks before regularization.
+///
+/// A failed trace, unresolved predicate, refused workspace or native rejection
+/// returns a typed error without a partial region. Tracing uses storage
+/// proportional to exposed edges. Native arrangements, scalar storage and
+/// total work have no such bound.
+pub fn from_image(
     img: &GrayImage,
     threshold: u8,
-) -> Result<RasterTraceReport, RasterTraceError> {
+    context: GeometryContext,
+) -> Result<GeometryOutcome<RasterTraceReport>, ValidationError> {
+    let decisions = GeometryDecisions::new(context);
     let mut edges = Vec::new();
     let mut solid_pixel_count = 0usize;
 
-    for y in 0..img.height() {
-        for x in 0..img.width() {
-            if !pixel_is_solid(img, x, y, threshold) {
-                continue;
-            }
-            solid_pixel_count += 1;
+    let mut emit = |edge| -> Result<(), ValidationError> {
+        reserve_additional(&mut edges, 1)?;
+        edges.push(edge);
+        Ok(())
+    };
+    for (x, y, pixel) in img.enumerate_pixels() {
+        if pixel[0] < threshold {
+            continue;
+        }
+        solid_pixel_count += 1;
 
-            let x1 = x + 1;
-            let y1 = y + 1;
-            if y == 0 || !pixel_is_solid(img, x, y - 1, threshold) {
-                edges.push(GridEdge::new(x, y, x1, y));
-            }
-            if x1 == img.width() || !pixel_is_solid(img, x1, y, threshold) {
-                edges.push(GridEdge::new(x1, y, x1, y1));
-            }
-            if y1 == img.height() || !pixel_is_solid(img, x, y1, threshold) {
-                edges.push(GridEdge::new(x1, y1, x, y1));
-            }
-            if x == 0 || !pixel_is_solid(img, x - 1, y, threshold) {
-                edges.push(GridEdge::new(x, y1, x, y));
-            }
+        let x1 = x + 1;
+        let y1 = y + 1;
+        if y == 0 || !pixel_is_solid(img, x, y - 1, threshold) {
+            emit(GridEdge::new(x, y, x1, y))?;
+        }
+        if x1 == img.width() || !pixel_is_solid(img, x1, y, threshold) {
+            emit(GridEdge::new(x1, y, x1, y1))?;
+        }
+        if y1 == img.height() || !pixel_is_solid(img, x, y1, threshold) {
+            emit(GridEdge::new(x1, y1, x, y1))?;
+        }
+        if x == 0 || !pixel_is_solid(img, x - 1, y, threshold) {
+            emit(GridEdge::new(x, y1, x, y))?;
         }
     }
 
     let boundary_edge_count = edges.len();
-    let loops = trace_boundary_loops(&edges)?;
-    let contour_count = loops.len();
-    let mut material = Vec::new();
-    let mut holes = Vec::new();
-    for points in loops {
-        let contour = grid_loop_to_contour(points)?;
-        let area = contour
-            .signed_area()?
-            .ok_or(RasterTraceError::UncertainContourOrientation)?;
-        match hreal_sign(&area) {
-            Some(RealSign::Positive) => material.push(contour),
-            Some(RealSign::Negative) => holes.push(contour),
-            Some(RealSign::Zero) | None => {
-                return Err(RasterTraceError::UncertainContourOrientation);
-            },
-        }
-    }
-
-    let region = CurveRegion2::try_from_native_contours(material, holes)?;
-    Ok(RasterTraceReport {
+    let (material, holes) =
+        decisions.exact_curve(|| trace_boundary_loops(&edges, &decisions))?;
+    drop(edges);
+    let contour_count = material.len() + holes.len();
+    let region =
+        decisions.exact_curve(|| CurveRegion2::try_from_native_contours(material, holes))?;
+    Ok(decisions.finish(RasterTraceReport {
         region,
         width: img.width(),
         height: img.height(),
         solid_pixel_count,
         boundary_edge_count,
         contour_count,
-    })
+    }))
 }
 
 impl GridEdge {
@@ -233,59 +198,77 @@ fn pixel_is_solid(img: &GrayImage, x: u32, y: u32, threshold: u8) -> bool {
     img.get_pixel(x, y)[0] >= threshold
 }
 
-/// Walks unused directed edges into separate closed pixel-boundary loops.
+/// Walk exposed unit edges in emitter order, returning material then holes.
 ///
-/// Seeds follow input order. At each destination, [`turn_priority`] chooses
-/// among unused outgoing edges, with input candidate order breaking ties. The
-/// positive-turn preference keeps diagonal cell contacts separate instead of
-/// joining them into a crossing contour. Returning to the seed vertex closes
-/// the walk without repeating that vertex; collinear runs are then simplified.
+/// A sorted permutation groups outgoing edges by start, with emitter index
+/// breaking ties. A corner has at most two exits. Prefer the positive turn
+/// at a diagonal contact. Only turns need vertices because cell boundaries
+/// cannot backtrack. The closing turn decides whether to keep the seed.
 ///
-/// Requires the emitter's oriented axis-aligned edge set. A missing continuation
-/// returns `OpenBoundary` at its destination, discarding all partial local loops.
-/// This is not a validator for arbitrary directed graphs or their embedding.
-fn trace_boundary_loops(edges: &[GridEdge]) -> Result<Vec<Vec<GridPoint>>, RasterTraceError> {
-    let mut outgoing = BTreeMap::<GridPoint, Vec<usize>>::new();
-    for (index, edge) in edges.iter().enumerate() {
-        outgoing.entry(edge.start).or_default().push(index);
-    }
-
-    let mut used = vec![false; edges.len()];
-    let mut loops = Vec::new();
-    for seed in 0..edges.len() {
+/// Requires the emitter's oriented cell edges. An open walk, zero signed
+/// area or failed native construction discards both bins. A contour can
+/// touch itself at a corner. Native regularization decides the final loops.
+fn trace_boundary_loops(
+    edges: &[GridEdge],
+    decisions: &GeometryDecisions,
+) -> Result<(Vec<Contour2>, Vec<Contour2>), ValidationError> {
+    let mut outgoing = reserved(edges.len())?;
+    outgoing.extend(0..edges.len());
+    outgoing.sort_unstable_by_key(|&index| (edges[index].start, index));
+    let mut used = reserved(edges.len())?;
+    used.resize(edges.len(), false);
+    let mut material = Vec::new();
+    let mut holes = Vec::new();
+    let mut points = Vec::new();
+    for (seed, first) in edges.iter().enumerate() {
         if used[seed] {
             continue;
         }
-        let start = edges[seed].start;
+        points.clear();
+        reserve_additional(&mut points, 1)?;
+        points.push(first.start);
         let mut current = seed;
-        let mut points = Vec::new();
-
         loop {
             used[current] = true;
             let edge = edges[current];
-            points.push(edge.start);
-            if edge.end == start {
+            if edge.end == first.start {
+                if edge.direction() == first.direction() {
+                    points.remove(0);
+                }
                 break;
             }
-            current = outgoing
-                .get(&edge.end)
-                .and_then(|candidates| {
-                    candidates
-                        .iter()
-                        .copied()
-                        .filter(|candidate| !used[*candidate])
-                        .min_by_key(|candidate| {
-                            turn_priority(edge.direction(), edges[*candidate].direction())
-                        })
-                })
-                .ok_or(RasterTraceError::OpenBoundary {
+            let start = outgoing.partition_point(|&index| edges[index].start < edge.end);
+            current = outgoing[start..]
+                .iter()
+                .copied()
+                .take_while(|&index| edges[index].start == edge.end)
+                .filter(|&index| !used[index])
+                .min_by_key(|&index| turn_priority(edge.direction(), edges[index].direction()))
+                .ok_or(ValidationError::OpenRasterBoundary {
                     x: edge.end.x,
                     y: edge.end.y,
                 })?;
+            if edge.direction() != edges[current].direction() {
+                reserve_additional(&mut points, 1)?;
+                points.push(edge.end);
+            }
         }
-        loops.push(remove_collinear_grid_points(points));
+
+        let contour = grid_loop_to_contour(&points)?;
+        let area = contour
+            .signed_area()?
+            .ok_or(ValidationError::UnsupportedPrimitive {
+                reason: "signed area unavailable for raster lines",
+            })?;
+        let bin = match decisions.sign(&area, "raster contour orientation")? {
+            RealSign::Positive => &mut material,
+            RealSign::Negative => &mut holes,
+            RealSign::Zero => return Err(ValidationError::DegenerateRasterContour),
+        };
+        reserve_additional(bin, 1)?;
+        bin.push(contour);
     }
-    Ok(loops)
+    Ok((material, holes))
 }
 
 /// Ranks a positive quarter turn, straight motion, negative quarter turn and reversal.
@@ -301,52 +284,24 @@ fn turn_priority(incoming: u8, outgoing: u8) -> u8 {
     }
 }
 
-/// Removes axis-collinear vertices of an implicitly closed raster loop until stable.
-///
-/// Retained vertices keep their traversal order, and wraparound neighbors count.
-/// Stops at three or fewer vertices without validating them. The caller supplies
-/// a nonbacktracking cell boundary: the coordinate-equality test does not check
-/// betweenness or justify removing reversals from arbitrary input paths.
-fn remove_collinear_grid_points(mut points: Vec<GridPoint>) -> Vec<GridPoint> {
-    loop {
-        let len = points.len();
-        if len <= 3 {
-            return points;
-        }
-        let mut retained = Vec::with_capacity(len);
-        for index in 0..len {
-            let previous = points[(index + len - 1) % len];
-            let point = points[index];
-            let next = points[(index + 1) % len];
-            if !((previous.x == point.x && point.x == next.x)
-                || (previous.y == point.y && point.y == next.y))
-            {
-                retained.push(point);
-            }
-        }
-        if retained.len() == len {
-            return retained;
-        }
-        points = retained;
-    }
-}
-
-/// Promotes one simplified grid loop to exact lines, including last-to-first closure.
-/// Native line and contour constructors own degeneracy and connectivity errors;
-/// no orientation or filled-region role is assigned in this helper.
-fn grid_loop_to_contour(points: Vec<GridPoint>) -> Result<Contour2, CurveError> {
-    let mut segments = Vec::with_capacity(points.len());
+/// Close the walk with exact lines. Preserve independent endpoint owners
+/// in traversal order because native replay records their sharing pattern.
+/// Propagate refused coordinate owners and native degeneracy or connection
+/// errors before assigning any filled-region role.
+fn grid_loop_to_contour(points: &[GridPoint]) -> Result<Contour2, ValidationError> {
+    let mut segments = reserved(points.len())?;
     for index in 0..points.len() {
-        let start = grid_point(points[index]);
-        let end = grid_point(points[(index + 1) % points.len()]);
+        let start = grid_point(points[index])?;
+        let end = grid_point(points[(index + 1) % points.len()])?;
         segments.push(Segment2::Line(LineSeg2::try_new(start, end)?));
     }
-    Contour2::try_new(segments)
+    Ok(Contour2::try_new(segments)?)
 }
 
-/// Promotes unsigned grid coordinates exactly, preserving numeric Y and unit scale.
-fn grid_point(point: GridPoint) -> Point2 {
-    Point2::new(Real::from(point.x), Real::from(point.y))
+/// Preserve unit scale and numeric Y. A refused coordinate owner retains its
+/// native storage cause, distinct from a refused tracing table.
+fn grid_point(point: GridPoint) -> Result<Point2, ValidationError> {
+    Ok(Point2::try_from([Real::from(point.x), Real::from(point.y)])?)
 }
 
 /// Raster count/ownership witnesses for empty input, holes and diagonal contacts.
@@ -364,10 +319,24 @@ mod tests {
         assert_eq!(actual, expected);
     }
 
+    /// A malformed emitter stream cannot publish a partial walk. Keep the
+    /// destination coordinates and distinguish it from a storage failure.
+    #[test]
+    fn open_walk_names_the_missing_corner() {
+        let decisions = GeometryDecisions::new(GeometryContext::STRICT);
+        let error =
+            trace_boundary_loops(&[GridEdge::new(3, 2, 4, 2)], &decisions).unwrap_err();
+        assert_eq!(error, ValidationError::OpenRasterBoundary { x: 4, y: 2 });
+        assert_eq!(error.kind(), crate::errors::ValidationErrorKind::Geometry);
+    }
+
     /// A zero-by-zero raster produces empty geometry and no traced work.
     #[test]
     fn empty_image_returns_an_empty_report_without_panicking() {
-        let report = try_from_image(&GrayImage::new(0, 0), 128).unwrap();
+        let report = from_image(&GrayImage::new(0, 0), 128, GeometryContext::STRICT)
+            .unwrap()
+            .require_certified()
+            .unwrap();
         assert!(report.region().is_empty());
         assert_eq!(report.solid_pixel_count(), 0);
         assert_eq!(report.boundary_edge_count(), 0);
@@ -375,16 +344,19 @@ mod tests {
     }
 
     /// Six solid cells expose ten unit edges and one material loop without holes.
-    /// The historical test name mentions four segments, but no final segment-count
-    /// assertion is made here; the measured edge count precedes simplification.
+    /// The ten unit edges must simplify to four final straight segments.
     #[test]
     fn solid_rectangle_collapses_pixel_edges_to_four_exact_segments() {
         let image = GrayImage::from_pixel(3, 2, Luma([255]));
-        let report = try_from_image(&image, 128).unwrap();
+        let report = from_image(&image, 128, GeometryContext::STRICT)
+            .unwrap()
+            .require_certified()
+            .unwrap();
         assert_eq!(report.solid_pixel_count(), 6);
         assert_eq!(report.boundary_edge_count(), 10);
         assert_eq!(report.contour_count(), 1);
         assert_role_counts(report.region(), (1, 0));
+        assert_eq!(report.region().boundary_loops()[0].curves().unwrap().len(), 4);
     }
 
     /// Removing the center cell of a 3x3 block yields one material loop and one hole.
@@ -397,7 +369,10 @@ mod tests {
                 Luma([255])
             }
         });
-        let report = try_from_image(&image, 128).unwrap();
+        let report = from_image(&image, 128, GeometryContext::STRICT)
+            .unwrap()
+            .require_certified()
+            .unwrap();
         assert_eq!(report.contour_count(), 2);
         assert_role_counts(report.region(), (1, 1));
     }
@@ -407,7 +382,10 @@ mod tests {
     fn diagonal_pixels_remain_two_four_connected_components() {
         let image =
             GrayImage::from_fn(2, 2, |x, y| if x == y { Luma([255]) } else { Luma([0]) });
-        let report = try_from_image(&image, 128).unwrap();
+        let report = from_image(&image, 128, GeometryContext::STRICT)
+            .unwrap()
+            .require_certified()
+            .unwrap();
         assert_eq!(report.contour_count(), 2);
         assert_role_counts(report.region(), (2, 0));
     }

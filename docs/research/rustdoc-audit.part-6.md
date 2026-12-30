@@ -6477,3 +6477,98 @@ CORE finding or upstream rerun.
 Local evidence branch `rustdoc-clip-text-20261230` at
 `9266928012d568742c0a60be3f391b643d8b6768` retains `docs/evidence/2026-12-30-clip-text`
 (84 files, 396,822 bytes, digest `c877a072c763bf982e75a537874c4351a0b81fb35950b85b9e0dc5d8d59389cb`).
+
+## Raster tracing and cell ownership (30 December 2026)
+
+**Parent witness and domain.** On `8e4c71056` a one-pixel
+image aborted the test process when the allocator refused
+the first 64-byte edge buffer. The public corner-contact
+witness also failed to compile. The old constructor dropped
+trace counts and accepted no context. P5–P6, P8–P9, P19–P20,
+P25–P26, P30 and P35–P36 apply to an already decoded
+grayscale raster, an inclusive byte threshold, closed unit
+cells and subsequent native operations. The [migration guide](../MIGRATIONS.md#keep-raster-trace-counts-and-certainty-2026-12-30)
+covers callers and failure handling.
+
+**Review.** Reviewed the raster module and affected passages
+in its callers, diagnostics and tests. Other passages retain
+their prior review scope.
+
+- `src/curve/image.rs` owns the single constructor and trace
+  report. `src/curve/mod.rs` exports both. Removed the wrapper
+  in `src/curve/native.rs`. Choose policy once and return the
+  trace with its local certainty. Counts concern the selected
+  cells, unit edges and walks before regularization. Width
+  zero no longer visits each empty row. Hypercurve still owns
+  line validity, area and filled-region admission.
+- A checked index sorted by origin then emitter position
+  preserves seed and tie order without per-corner tree nodes.
+  Keep only turns in one reusable buffer. Exposed unit edges
+  cannot reverse, and a straight join at closure removes the
+  redundant seed. Checked workspace and segment growth use
+  `src/solid.rs`. Checked Cartesian owners retain their cause.
+  In `src/errors.rs` kept open-corner coordinates and separated
+  zero area, unavailable area and undecided orientation.
+- Reviewed the two strict extractions in
+  `benchmarks/rust/feature_pipeline.rs` and
+  `examples/readme_renders.rs`. The isolated consumer in
+  `benchmarks/size-harness/src/bin/raster.rs` combines the
+  trace and bounds receipts before certified extraction.
+- In `tests/storage_failures.rs` refused the five workspace
+  requests preceding the first point and all eight directed
+  endpoint owners for one pixel under both policies. Verified
+  typed failure and successful retry. The rectangle unit test
+  now checks four final segments as well as ten exposed edges.
+  In `tests/raster_cells.rs` reviewed every declaration. For
+  each of 512 selections under both policies, cancel opposite
+  cell edges independently and compare each directed unit edge
+  with the expanded straight boundaries. Also checked a pinched
+  ring through difference, an island within a hole, extreme
+  empty dimensions and zero threshold.
+
+**Rejected change.** Sharing consecutive endpoint owners
+changed exact SVG bytes and dispatch counts on all 1,022
+nonempty cases. The single-cell regression saw 47 one
+constructions instead of 51. Restoring independent owners
+with fallible allocation matched all 1,024 original graphs and
+dispatch vectors in fresh threads with certified decisions.
+
+**Checks.** Passed 222 csgrs all-feature tests including seven
+doctests, 89 reduced-feature tests, the README example and
+the original 64 by 64 feature benchmark in development mode.
+Built the rendering example and the isolated release consumer.
+Checked the consumer for WASM and ran its native Clippy.
+Passed formatting, all-target all-feature workspace checking
+and focused Clippy with warnings denied. Cargo still flags two
+documentation macro dependencies outside documentation builds.
+[Allocation and size measurements](feature-tradeoffs.md#raster-trace-receipts-and-checked-workspaces-30-december-2026)
+include a 16 KiB smaller peak requested-byte increase on the
+32 by 32 harness and a 16,552-byte larger native development
+artifact. Timing ranges overlap.
+
+- The initial JSON audit caught missing documentation on both
+  named exports. After documenting them, checked 2,792 linked
+  pages, 1,050 fields, 1,842 derived methods and 296 associated
+  types across default and all-feature public and private views.
+  Verified the README signature and report methods. Checked
+  seven development roots and all 215 registered tests in
+  four executables against their stable expansions.
+- Reconciled 103,094 literal declarations, 1,828 inner docs,
+  three README inclusions, 1,285 block locals and 115 integration
+  digests. Refreshed three interval candidates and passed 14
+  inventory tests. Two unavailable Alumina sibling inventories
+  retain their earlier records. The scope check caught a stale
+  tradeoff review digest after recording the measurements.
+  Rechecked the figures and refreshed the digest.
+
+**Limits.** Exactness applies to the cells. Native arrangement
+work and scalar allocations remain outside a total resource
+bound. File references and item counts do not prove complete
+semantic review. The owner waived the full workflow matrix. The
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 40 failures and four controls. No new
+CORE finding or upstream rerun.
+
+Local evidence branch `rustdoc-raster-20261230` at
+`2b8eb4b68a95946b12b5e0bec5aa9e59c30e963b` retains `docs/evidence/2026-12-30-raster`
+(108 files, 824,362 bytes, digest `78a7d859e63be51348b45863596967c486fa7aac6c6548e1f058e5ab753e7e51`).

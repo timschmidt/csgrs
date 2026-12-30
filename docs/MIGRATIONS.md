@@ -5,6 +5,23 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Keep raster trace counts and certainty (2026-12-30)
+
+Pass a final `GeometryContext` to `curve::from_image`. The returned
+`GeometryOutcome<curve::RasterTraceReport>` retains dimensions, selected
+pixel count, exposed unit-edge count and closed walk count. Native
+admission can simplify or regularize those walks. The
+[example](../readme.md#filled-regions-and-open-curves) keeps the receipt
+through a bounds query. Use `trace.map(curve::RasterTraceReport::into_region)`
+to keep the receipt while dropping counts.
+
+Use `csgrs::Error` in place of `curve::image::RasterTraceError`.
+Native failures remain available through `Curve` and `ExactCurve`.
+`OpenRasterBoundary` retains the stopping corner. A zero area yields
+`DegenerateRasterContour`. Unsupported area and unresolved orientation
+use separate diagnostics. A refused tracing table or point owner has
+kind `ResourceUnavailable`, distinct from capacity overflow.
+
 ## Keep clipping, text and planar field receipts (2026-12-30)
 
 In `csgrs::curve`, use `hilbert_paths`, `hilbert_strings`, `truetype_text`,

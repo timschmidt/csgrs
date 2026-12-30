@@ -168,9 +168,13 @@ pub use native::try_triangulate;
 
 // Field, raster and text inputs
 #[cfg(feature = "image-io")]
-/// Trace exposed edges of selected pixel cells in raster coordinates.
+/// Inspect traced cell and contour counts alongside the admitted region.
 ///
-pub use native::from_image;
+pub use image::RasterTraceReport;
+#[cfg(feature = "image-io")]
+/// Construct a filled region and retain evidence about the selected raster cells.
+///
+pub use image::from_image;
 #[cfg(feature = "hershey-text")]
 /// Return open lettering strokes for use as paths without filling glyphs.
 ///
@@ -214,7 +218,7 @@ pub use native::translated;
 /// Build single-stroke text from compiled font data as native curve strings.
 pub use hypercurve::hershey;
 #[cfg(feature = "image-io")]
-pub mod image;
+mod image;
 #[cfg(feature = "metaballs")]
 pub mod metaballs;
 #[cfg(feature = "truetype-text")]

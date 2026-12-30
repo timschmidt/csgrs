@@ -14,6 +14,35 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Raster trace receipts and checked workspaces (30 December 2026)
+
+Keep the [raster import changes](rustdoc-audit.md#raster-tracing-and-cell-ownership-30-december-2026).
+On x86-64 Linux the first refused edge allocation aborted the
+parent `8e4c71056`. Checked growth, a sorted outgoing index and
+one reusable corner buffer give typed failures and preserve
+the selected cell model. Independent line endpoints keep the
+native graph stable. The rejected shared endpoint candidate
+changed replay bytes and dispatch counts.
+
+| Strict harness side | Fresh requests before / after | Resizes | Requested bytes | Peak live increase |
+| --- | ---: | ---: | ---: | ---: |
+| 8 | 4,177 / 4,132 | 51 / 47 | 575,274 / 571,194 | 108,200 / 107,176 |
+| 32 | 86,700 / 86,120 | 193 / 158 | 12,710,047 / 12,651,135 | 2,334,364 / 2,317,980 |
+
+One warm-up preceded each measured construction, bounds
+query and drop. Net retained deltas were unchanged at zero
+and 1,912 bytes respectively. These are allocator requests,
+excluding internal resize workspace and allocator metadata.
+Twelve alternating process pairs per side timed ten warm
+iterations each. Median times were 0.952 / 0.947 ms and
+21.870 / 21.743 ms with overlapping ranges.
+
+The four library sources shrank by 20 lines. The native release
+development harness grew 16,552 file bytes including 10,876
+bytes of text. No shipped size, instruction or speed claim.
+Recheck sparse and high-perimeter rasters when revisiting
+arrangement storage or point-owner serialization.
+
 ### Weighted tangent signs (29 December 2026)
 
 Keep [checked direction and projection proofs](rustdoc-audit.md#weighted-tangent-signs-29-december-2026).

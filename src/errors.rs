@@ -181,6 +181,20 @@ pub enum ValidationError {
         #[from]
         hypermesh::GpuMeshError,
     ),
+    /// An exposed pixel edge had no unused continuation at this grid corner.
+    /// The tracer discards the incomplete walk and any already traced contours.
+    #[cfg(feature = "image-io")]
+    #[error("raster boundary is open at grid vertex ({x}, {y})")]
+    OpenRasterBoundary {
+        /// Column boundary where traversal stopped.
+        x: u32,
+        /// Row boundary where traversal stopped.
+        y: u32,
+    },
+    /// A closed pixel walk has zero signed area, so it cannot define a loop role.
+    #[cfg(feature = "image-io")]
+    #[error("raster contour has zero signed area")]
+    DegenerateRasterContour,
     /// A native exact curve operation failed, retaining its context and cause.
     #[error("{0}")]
     ExactCurve(
@@ -722,6 +736,10 @@ impl ValidationError {
             Self::CapacityOverflow => ValidationErrorKind::ResourceExhausted,
             Self::AllocationFailed { .. } | Self::PredicateStorageUnavailable { .. } => {
                 ValidationErrorKind::ResourceUnavailable
+            },
+            #[cfg(feature = "image-io")]
+            Self::OpenRasterBoundary { .. } | Self::DegenerateRasterContour => {
+                ValidationErrorKind::Geometry
             },
             Self::Geometry(_)
             | Self::DegenerateOutputTriangle { .. }
