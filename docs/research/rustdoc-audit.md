@@ -66415,13 +66415,19 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [ABI ownership and guarded display rounding](rustdoc-audit.part-6.md#abi-ownership-and-guarded-display-rounding-30-december-2026)
 
+## Graphics cancellation and cache ownership (30 December 2026)
+
+[Graphics cancellation and cache ownership](rustdoc-audit.part-6.md#graphics-cancellation-and-cache-ownership-30-december-2026)
+
 ## Next work
 
 Apply the [pre-release caller migration](#exact-control-net-inputs-29-december-2026)
 throughout the stack. Check remaining modeling operations
 that accept display-only arguments or lose certainty through
-paired entry points. Follow [ABI ownership](#abi-ownership-and-guarded-display-rounding-30-december-2026)
-into cache storage, diagnostic formatters and scalar dependencies.
+paired entry points. Follow [graphics cancellation](#graphics-cancellation-and-cache-ownership-30-december-2026)
+into remaining direct lossy projections and signal propagation.
+Follow [ABI ownership](#abi-ownership-and-guarded-display-rounding-30-december-2026)
+into nested diagnostic formatters and scalar storage.
 Check primitive view stability at symbolic shortcuts and unresolved
 rounding boundaries.
 Follow [PCB profile storage](#pcb-profile-storage-30-december-2026)

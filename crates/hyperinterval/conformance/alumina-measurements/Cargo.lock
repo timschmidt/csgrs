@@ -292,6 +292,7 @@ dependencies = [
  "hyperreal",
  "hypertri",
  "thiserror",
+ "triomphe",
 ]
 
 [[package]]

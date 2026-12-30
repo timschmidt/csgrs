@@ -7,6 +7,11 @@
 //! unit vectors. Buffer validation checks addressing and triangle-list length.
 //! Required vector reservations report their native storage cause. These
 //! reservations do not bound scalar evaluation or total allocator use.
+//!
+//! An asserted source signal blocks triangle normal construction. Attribute
+//! projection checks each lane before and after conversion. Keep the signal
+//! asserted until return. The checks cannot detect a transient pulse or
+//! recover a lost signal from an earlier calculation.
 
 use std::error::Error;
 use std::fmt;
@@ -222,14 +227,22 @@ pub enum GpuMeshError {
         /// Offset of the triangle in the source mesh.
         triangle: usize,
     },
-    /// Scalar arithmetic failed while constructing a triangle's unit normal.
+    /// Normal construction failed. An observed stop on a source coordinate
+    /// reports [`hyperreal::Problem::Cancelled`] even for an exact direction.
     TriangleNormalFailed {
         /// Offset of the triangle in the source mesh.
         triangle: usize,
         /// Original scalar failure, including resource exhaustion.
         source: hyperreal::Problem,
     },
-    /// An exact attribute could not be approximated as a finite floating-point row.
+    /// A scalar stop request prevented publication of a projected attribute.
+    AttributeProjectionCancelled {
+        /// Vertex being projected when cancellation was observed.
+        vertex: usize,
+        /// Position or normal containing the interrupted coordinate.
+        attribute: GpuVertexAttribute,
+    },
+    /// A coordinate failed finite projection without an observed cancellation.
     AttributeApproximationFailed {
         /// Vertex containing the attribute.
         vertex: usize,
@@ -280,6 +293,10 @@ impl fmt::Display for GpuMeshError {
                     "triangle {triangle} normal construction failed: {source}"
                 )
             }
+            Self::AttributeProjectionCancelled { vertex, attribute } => write!(
+                formatter,
+                "GPU {attribute:?} projection for vertex {vertex} was cancelled"
+            ),
             Self::AttributeApproximationFailed { vertex, attribute } => {
                 write!(
                     formatter,
@@ -302,7 +319,8 @@ impl Error for GpuMeshError {
 }
 
 /// Validate the index stream, then project all attributes to finite binary32.
-/// The output preserves vertex order, supplied normals and triangle indices.
+/// Preserve vertex order, supplied normals and triangle indices. Report
+/// cancellation or overflow at the first affected vertex and attribute.
 pub fn approximate_gpu_mesh_f32(
     vertices: &[ExactGpuVertex],
     indices: &[u32],
@@ -317,7 +335,7 @@ pub fn approximate_gpu_mesh_f32(
 }
 
 /// Validate the index stream, then project all attributes to finite binary64.
-/// Report an unrepresentable attribute by source vertex and position/normal role.
+/// Report cancellation or overflow by source vertex and position/normal role.
 pub fn approximate_gpu_mesh_f64(
     vertices: &[ExactGpuVertex],
     indices: &[u32],
@@ -333,6 +351,8 @@ pub fn approximate_gpu_mesh_f64(
 
 /// Approximates exact render rows directly into interleaved finite `f32`
 /// vertices, avoiding temporary separate position and normal buffers.
+/// Check indices first. Cancellation and overflow identify the first
+/// affected vertex and attribute, in the same order as split buffers.
 pub fn approximate_interleaved_gpu_mesh_f32(
     vertices: &[ExactGpuVertex],
     indices: &[u32],
@@ -346,6 +366,8 @@ pub fn approximate_interleaved_gpu_mesh_f32(
 
 /// Approximates exact render rows directly into interleaved finite `f64`
 /// vertices, avoiding temporary separate position and normal buffers.
+/// Check indices first. Cancellation and overflow identify the first
+/// affected vertex and attribute, in the same order as split buffers.
 pub fn approximate_interleaved_gpu_mesh_f64(
     vertices: &[ExactGpuVertex],
     indices: &[u32],
@@ -362,6 +384,8 @@ impl BooleanMeshResult {
     /// shared vertex arena. Validate every referenced index before deriving
     /// normals. This exports the stored boundary triangles even when the
     /// unbounded exterior is inside. Per-triangle source records are unused.
+    /// A stop observed on a referenced point blocks normal construction.
+    /// Clear the signal before retrying the same batch.
     pub fn to_exact_gpu_mesh_buffers(
         &self,
         vertices: &[Point3],
@@ -414,6 +438,9 @@ impl TriangleMesh {
     ///
     /// Derived buffers are intentionally not retained by the exact mesh
     /// carrier. Renderers that reuse them keep the returned value.
+    /// Validate all indices first. A source stop observed during normal
+    /// construction reports the triangle and [`hyperreal::Problem::Cancelled`].
+    /// Keep a stop asserted until return. No partial rows escape on error.
     pub fn to_exact_gpu_mesh_buffers(&self) -> Result<ExactGpuMeshBuffers, GpuMeshError> {
         for (triangle_offset, triangle) in self.triangles.iter().enumerate() {
             for (corner, index) in triangle.indices().into_iter().enumerate() {
@@ -460,6 +487,18 @@ fn exact_gpu_triangle(
     b: Point3,
     c: Point3,
 ) -> Result<[ExactGpuVertex; 3], GpuMeshError> {
+    let check_sources = || {
+        for point in [&a, &b, &c] {
+            if point.x.is_aborted() || point.y.is_aborted() || point.z.is_aborted() {
+                return Err(GpuMeshError::TriangleNormalFailed {
+                    triangle,
+                    source: hyperreal::Problem::Cancelled,
+                });
+            }
+        }
+        Ok(())
+    };
+    check_sources()?;
     let cross = (&b - &a).cross(&(&c - &a));
     let normal = match cross.normalize_checked() {
         Ok(normal) => normal,
@@ -487,6 +526,8 @@ fn exact_gpu_triangle(
         }
         Err(source) => return Err(GpuMeshError::TriangleNormalFailed { triangle, source }),
     };
+    // Derived scalars need not retain every operand's signal.
+    check_sources()?;
     let normal = [
         normal.0[0].clone(),
         normal.0[1].clone(),
@@ -504,17 +545,27 @@ fn point_row(point: Point3) -> [Real; 3] {
     [point.x, point.y, point.z]
 }
 
-/// Convert x, y and z in order. Stop at the first unrepresentable lane.
-#[inline(always)]
+/// Convert in XYZ order, checking for a stop around each lossy read.
+/// An interrupted read may return a finite placeholder or no value.
+#[inline]
 fn try_approximate_row<T: Copy>(
     row: &[Real; 3],
     approximate: impl Fn(&Real) -> Option<T>,
-) -> Option<[T; 3]> {
-    Some([
-        approximate(&row[0])?,
-        approximate(&row[1])?,
-        approximate(&row[2])?,
-    ])
+    vertex: usize,
+    attribute: GpuVertexAttribute,
+) -> Result<[T; 3], GpuMeshError> {
+    let lane = |value: &Real| {
+        let cancelled = GpuMeshError::AttributeProjectionCancelled { vertex, attribute };
+        if value.is_aborted() {
+            return Err(cancelled);
+        }
+        let result = approximate(value);
+        if value.is_aborted() {
+            return Err(cancelled);
+        }
+        result.ok_or(GpuMeshError::AttributeApproximationFailed { vertex, attribute })
+    };
+    Ok([lane(&row[0])?, lane(&row[1])?, lane(&row[2])?])
 }
 
 /// Produce parallel attribute tables. At each vertex, convert the position
@@ -529,17 +580,17 @@ fn try_approximate_rows<T: Copy>(
         reserved(vertices.len(), "GPU normals").map_err(GpuMeshError::BufferStorage)?;
 
     for (vertex, (position, normal)) in vertices.iter().enumerate() {
-        positions.push(try_approximate_row(position, approximate).ok_or(
-            GpuMeshError::AttributeApproximationFailed {
-                vertex,
-                attribute: GpuVertexAttribute::Position,
-            },
+        positions.push(try_approximate_row(
+            position,
+            approximate,
+            vertex,
+            GpuVertexAttribute::Position,
         )?);
-        normals.push(try_approximate_row(normal, approximate).ok_or(
-            GpuMeshError::AttributeApproximationFailed {
-                vertex,
-                attribute: GpuVertexAttribute::Normal,
-            },
+        normals.push(try_approximate_row(
+            normal,
+            approximate,
+            vertex,
+            GpuVertexAttribute::Normal,
         )?);
     }
 
@@ -556,18 +607,9 @@ fn try_approximate_interleaved_rows<T: Copy>(
     let mut approximated = reserved(vertices.len(), "interleaved GPU vertices")
         .map_err(GpuMeshError::BufferStorage)?;
     for (vertex, (position, normal)) in vertices.iter().enumerate() {
-        let position = try_approximate_row(position, approximate).ok_or(
-            GpuMeshError::AttributeApproximationFailed {
-                vertex,
-                attribute: GpuVertexAttribute::Position,
-            },
-        )?;
-        let normal = try_approximate_row(normal, approximate).ok_or(
-            GpuMeshError::AttributeApproximationFailed {
-                vertex,
-                attribute: GpuVertexAttribute::Normal,
-            },
-        )?;
+        let position =
+            try_approximate_row(position, approximate, vertex, GpuVertexAttribute::Position)?;
+        let normal = try_approximate_row(normal, approximate, vertex, GpuVertexAttribute::Normal)?;
         approximated.push((position, normal));
     }
     Ok(approximated)
@@ -609,6 +651,104 @@ mod tests {
     /// Convert an integer position and authored normal into exact render rows.
     fn exact_vertex(position: [i64; 3], normal: [i64; 3]) -> ExactGpuVertex {
         (position.map(Real::from), normal.map(Real::from))
+    }
+
+    /// Cancellation is distinct from an unrepresentable lane. Both
+    /// layouts preserve the row and attribute. Invalid indices still
+    /// take priority, and the same rows can be retried after clearing.
+    #[test]
+    fn stopped_attributes_are_not_display_coordinates() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering::Relaxed},
+        };
+        let signal = Arc::new(AtomicBool::new(true));
+        for attribute in [GpuVertexAttribute::Position, GpuVertexAttribute::Normal] {
+            let mut rows = [
+                exact_vertex([0, 0, 0], [0, 0, 1]),
+                exact_vertex([1, 0, 0], [0, 0, 1]),
+                exact_vertex([0, 1, 0], [0, 0, 1]),
+            ];
+            let lane = match attribute {
+                GpuVertexAttribute::Position => &mut rows[1].0[2],
+                GpuVertexAttribute::Normal => &mut rows[1].1[2],
+            };
+            *lane = Real::from(9).sin();
+            lane.abort(signal.clone());
+            let indices = [0, 1, 2];
+            signal.store(true, Relaxed);
+            let expected = GpuMeshError::AttributeProjectionCancelled {
+                vertex: 1,
+                attribute,
+            };
+            assert_eq!(
+                approximate_gpu_mesh_f32(&rows, &indices).unwrap_err(),
+                expected
+            );
+            assert_eq!(
+                approximate_gpu_mesh_f64(&rows, &indices).unwrap_err(),
+                expected
+            );
+            assert_eq!(
+                approximate_interleaved_gpu_mesh_f32(&rows, &indices).unwrap_err(),
+                expected
+            );
+            assert_eq!(
+                approximate_interleaved_gpu_mesh_f64(&rows, &indices).unwrap_err(),
+                expected
+            );
+            assert_eq!(
+                approximate_gpu_mesh_f64(&rows, &[0, 1, 3]).unwrap_err(),
+                GpuMeshError::IndexOutOfBounds {
+                    index_offset: 2,
+                    index: 3,
+                    vertex_count: 3
+                }
+            );
+            signal.store(false, Relaxed);
+            let split = approximate_gpu_mesh_f64(&rows, &indices).unwrap();
+            let joined = approximate_interleaved_gpu_mesh_f32(&rows, &indices).unwrap();
+            let (wide, narrow) = match attribute {
+                GpuVertexAttribute::Position => (split.positions[1][2], joined.vertices[1].0[2]),
+                GpuVertexAttribute::Normal => (split.normals[1][2], joined.vertices[1].1[2]),
+            };
+            assert_eq!(wide, 0.412_118_485_241_756_6);
+            assert_eq!(narrow, 0.412_118_5);
+        }
+    }
+
+    /// The conversion itself can observe a stop. Reject both a returned
+    /// finite placeholder and absence before starting the second lane.
+    #[test]
+    fn projection_rechecks_the_signal_after_each_lane() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering::Relaxed},
+        };
+        let signal = Arc::new(AtomicBool::new(false));
+        let mut row = [1, 2, 3].map(Real::from);
+        row[0].abort(signal.clone());
+        for result in [Some(0.), None] {
+            signal.store(false, Relaxed);
+            let attribute = GpuVertexAttribute::Position;
+            let projected = try_approximate_row(
+                &row,
+                |v| {
+                    assert!(std::ptr::eq(v, &row[0]));
+                    signal.store(true, Relaxed);
+                    result
+                },
+                7,
+                attribute,
+            );
+            assert_eq!(
+                projected,
+                Err(GpuMeshError::AttributeProjectionCancelled {
+                    vertex: 7,
+                    attribute
+                })
+            );
+        }
     }
 
     /// An infallible iterator promising more corners than the entire u32

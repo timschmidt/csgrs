@@ -178,6 +178,8 @@ bevy_asset = { version = "0.18", optional = true }
 wgpu-types = { version = "27", optional = true, default-features = false }
 
 # utils
+# Fallible graphics owners, without weak references.
+triomphe = { version = "0.1.17", default-features = false }
 thiserror = "2.0"
 hashbrown = { version = "0.15" }
 base64 = { version = "0.22", optional = true }

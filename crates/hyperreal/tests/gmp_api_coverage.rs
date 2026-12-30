@@ -22,6 +22,8 @@ const SEPARATELY_CLASSIFIED_NAMES: &[&str] = &[
     // Cancellation and formatting-framework hooks.
     "abort",
     "abort_signal",
+    // Atomic cancellation observation, independent of numeric evaluation.
+    "is_aborted",
     // Native reciprocal admission distinguishes an unresolved zero condition,
     // proved zero and cancellation. GMP rational division has no such proof floor.
     "inverse_until",

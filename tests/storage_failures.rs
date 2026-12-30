@@ -4556,7 +4556,8 @@ fn raster_workspace_and_corner_storage_can_be_retried() {
 #[test]
 fn mesh_adapters_retry_each_host_table() {
     use csgrs::adapter::{AdapterError, MeshVertex, RawTriangleMesh, Real, TriangleMeshF64};
-    use std::{alloc::Layout, sync::Arc};
+    use std::alloc::Layout;
+    use triomphe::Arc;
 
     let raw = RawTriangleMesh::cube(Real::one()).unwrap();
     let expected = raw.vertices_and_indices().unwrap();
@@ -4633,4 +4634,38 @@ fn mesh_import_and_point_transform_retry_after_refusal() {
         expected
     );
     assert_eq!(transform().unwrap(), points);
+}
+
+/// Identify both owner layouts through the allocator, without assuming a
+/// reference-count header size. Denying either must drop the complete row
+/// tables, leave no cached success and allow retry on the same source.
+#[test]
+fn graphics_owner_refusal_is_atomic_and_retryable() {
+    use csgrs::adapter::{AdapterError, MeshVertex, TriangleMeshF64};
+    use hypermesh::MeshRows;
+    use std::alloc::Layout;
+    use triomphe::Arc;
+    /// Capture the first allocation made when sharing an empty row owner.
+    fn header<T>() -> Layout {
+        let rows = MeshRows::<T>::from(Vec::new().into_boxed_slice());
+        let (result, refused) = test_allocation::try_refuse(None, 0, || Arc::try_new(rows));
+        assert!(result.is_err());
+        refused.unwrap()
+    }
+    let mesh = TriangleMeshF64::cube(1.).unwrap();
+    let vertices = header::<MeshVertex<f64>>();
+    let indices = header::<u32>();
+    for (layout, skip) in [(vertices, 0), (indices, usize::from(indices == vertices))] {
+        let err = refuse(Some(layout), skip, || mesh.graphics_mesh()).unwrap_err();
+        assert_eq!(
+            err,
+            AdapterError::Construction(ValidationError::AllocationFailed { elements: 1 })
+        );
+    }
+    let result = mesh.graphics_mesh().unwrap();
+    assert_eq!(result.vertices.len(), 36);
+    assert!(result.indices.iter().copied().eq(0..36));
+    let (hit, refused) = test_allocation::try_refuse(None, 0, || mesh.graphics_mesh());
+    assert_eq!(refused, None);
+    assert!(Arc::ptr_eq(&result.vertices, &hit.unwrap().vertices));
 }

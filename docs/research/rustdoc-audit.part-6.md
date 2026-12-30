@@ -7059,3 +7059,90 @@ finding or upstream rerun.
 Local evidence branch `rustdoc-abi-handles-20261230` at
 `0e0215adc9cb672d4d6985c397d9108b7d5ee61f` retains `docs/evidence/2026-12-30-abi-handles`
 (165 files, 3,004,889 bytes, digest `047198c692ddcb2eb177c3b30c8775662d767fc2f7d15d07a44e14162e9a1bc7`).
+
+## Graphics cancellation and cache ownership (30 December 2026)
+
+**Parent witnesses.** On `13ae9d284` an interrupted coordinate
+`sin(9)` on a triangle parallel to the yz plane produced a successful
+display mesh with x = 0. Clearing the flag returned the cached zero
+again. A stateful custom adapter with binary64 output could reject a
+value on its second call, yet the cache supplied the first success.
+In separate processes, refusing either 32-byte shared header, the
+16-byte erased box or 192-byte cache storage aborted the process.
+These observations concern projection, evidence reuse, explicit failure
+and bounded publication (P4–P6, P9–P10, P19–P20, P30, P35–P36).
+
+**Reviewed paths.** Traced source identities, stop observation,
+conversion, storage and caller behavior through the following changes.
+Review in larger files covers the affected items and their consumers.
+
+- `benchmarks/rust/adapter_graphics_export.rs`
+- `crates/csgrs-ffi/src/lib.rs`
+- `crates/csgrs-ffi/src/publication_tests.rs`
+- `crates/hypermesh/src/gpu.rs`
+- `crates/hypermesh/src/mesh/rows.rs`
+- `crates/hyperreal/src/real/arithmetic/representation.rs`
+- `crates/hyperreal/tests/gmp_api_coverage.rs`
+- `src/adapter/mesh.rs`
+- `src/adapter/mesh/graphics.rs`
+- `src/adapter/scalar.rs`
+- `src/errors.rs`
+- `tests/native_boundary_failures.rs`
+- `tests/storage_failures.rs`
+
+**Cancellation.** Hyperreal exposes the current flag. Hypermesh checks
+source coordinates around normal construction after validating indices.
+A stop retains the triangle and scalar cause. Split and interleaved
+float projections check each lane before and after conversion, keeping
+the vertex and attribute distinct from nonfinite output. Float adapters
+preserve the scalar cause. The C boundary leaves the slot untouched and
+returns status 6 with a diagnostic. Tests include failure priority,
+a stop during conversion and a cleared retry with x = 0.4121184852417566.
+Observation is cooperative. A pulse between reads or a signal already
+lost from a definition can escape observation. Float output remains lossy.
+
+**Ownership and reuse.** The [caller migration](../MIGRATIONS.md#handle-interrupted-graphics-and-shared-rows-2026-12-30)
+adopts checked shared headers for the two fixed graphics tables. Native
+weak identity keys stay intact. Either 24-byte header refusal returned
+a typed single-owner allocation error and allowed retry. The cache now
+holds eight inline slots in insertion order. A hit needs both immutable
+source identities and the built-in adapter. Custom adapters convert
+each time. Even a clear attached position signal prevents retention.
+Tests cover edits, eviction, repeated conversion and failed publication.
+There is no bound on bytes per entry or recovery guarantee for arbitrary
+nested scalar allocations or caller edits.
+
+**Cost.** The [paired measurements](feature-tradeoffs.md#graphics-cancellation-and-cache-ownership-30-december-2026)
+record faster hits, slower misses, one fewer allocation per miss,
+larger thread-local storage and larger release artifacts. The sphere
+benchmark checked equal displayed rows at both precisions. It cannot
+certify source geometry.
+
+**Checks.** Across nine harnesses 1,849 registered tests matched
+documented expansions, 1,845 passed and four high-memory tests stayed
+ignored. All 57 doctests passed. Release clients passed in Rust, 39
+C/C++/Python programs and nine Go tests. All 176 symbols agreed with
+both Rustdoc views. Workspace all-target all-feature checking and
+targeted Clippy passed with two existing Cargo manifest warnings for
+documentation dependencies. Ten configurations of the four affected
+crates yielded 8,933 public and private pages with no broken local links,
+6,376 field checks, 5,724 derived methods and 296 associated types,
+including repeated configurations. The source inventory counted
+103,200 literal docs among 105,040 declarations, 1,837 inner module docs
+and three README inclusions. All 1,290 block locals, 115 integration
+digests, 14 interval tests and formatting passed.
+
+All six lockfiles add only the root edge to the existing triomphe
+0.1.17. Locked metadata passed for the workspace, size harness and
+fuzz manifest. Two Alumina manifests and the OpenSCAD corpus lack
+local sibling dependencies. The inventory preserves external records.
+
+The owner waived the full workflow matrix. These counts
+do not establish repository-wide semantic review. The
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches 40 archived failures and four controls. No new CORE
+finding or upstream rerun.
+
+Local evidence branch `rustdoc-graphics-cache-20261230` at
+`25711daae0201ca0fbd83c543ad154adfa7eceb8` retains `docs/evidence/2026-12-30-graphics-cache`
+(223 files, 1,068,582 bytes, digest `f6d0d3cc4400409db456e93c112dc01a6544c1b5be3e321e5ed5e30aeea1b9a0`).

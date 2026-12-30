@@ -2121,6 +2121,7 @@ dependencies = [
  "serde_json",
  "stl_io",
  "thiserror 2.0.18",
+ "triomphe",
  "ttf-parser 0.25.1",
  "uuid",
 ]

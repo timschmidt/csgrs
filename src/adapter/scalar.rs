@@ -113,6 +113,9 @@ impl From<Problem> for AdapterError {
 /// underflow. This interface carries neither a rounding-error bound nor a
 /// predicate certainty receipt; exported approximations are not exact predicates.
 /// Custom implementations are responsible for their own conversion contracts.
+/// Mesh graphics exports invoke custom conversions on every request. Only
+/// built-in adapters can reuse cached rows. Built-in float exports check
+/// for cancellation around conversion. Keep a stop asserted until return.
 pub trait ScalarAdapter: 'static {
     /// Host-side scalar accepted and returned by the facade.
     type Scalar: Clone + fmt::Debug + PartialEq + 'static;
@@ -173,6 +176,20 @@ impl ScalarAdapter for RawReal {
     }
 }
 
+/// Reject an interrupted primitive projection even if the lossy scalar
+/// method returned a finite approximation. A stop must remain asserted
+/// until return. Neither check makes the view a certified rounding.
+fn project<T>(value: &Real, convert: impl FnOnce(&Real) -> Option<T>) -> AdapterResult<T> {
+    if value.is_aborted() {
+        return Err(Problem::Cancelled.into());
+    }
+    let result = convert(value);
+    if value.is_aborted() {
+        return Err(Problem::Cancelled.into());
+    }
+    result.ok_or(AdapterError::NotFiniteApproximation)
+}
+
 impl ScalarAdapter for F32 {
     /// Scalar representation exposed by this strategy.
     type Scalar = f32;
@@ -185,11 +202,10 @@ impl ScalarAdapter for F32 {
         Real::try_from(value).map_err(AdapterError::from)
     }
 
-    /// Return a lossy binary32 view, rejecting a missing finite approximation.
+    /// Return a finite lossy binary32 view. An observed stop returns
+    /// `Problem::Cancelled`, including when a primitive view is cached.
     fn from_real(value: &Real) -> AdapterResult<Self::Scalar> {
-        value
-            .to_f32_lossy()
-            .ok_or(AdapterError::NotFiniteApproximation)
+        project(value, Real::to_f32_lossy)
     }
 }
 
@@ -205,12 +221,10 @@ impl ScalarAdapter for F64 {
         Real::try_from(value).map_err(AdapterError::from)
     }
 
-    /// Return a lossy binary64 view and reject missing or nonfinite output.
+    /// Return a finite lossy binary64 view. An observed stop returns
+    /// `Problem::Cancelled`, including when a primitive view is cached.
     fn from_real(value: &Real) -> AdapterResult<Self::Scalar> {
-        value
-            .to_f64_lossy()
-            .filter(|value| value.is_finite())
-            .ok_or(AdapterError::NotFiniteApproximation)
+        project(value, |v| v.to_f64_lossy().filter(|f| f.is_finite()))
     }
 }
 

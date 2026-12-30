@@ -583,8 +583,9 @@ impl ValidationError {
                     ..
                 } => ValidationErrorKind::Undecided,
                 hypermesh::GpuMeshError::VertexCountExceededU32
+                | hypermesh::GpuMeshError::AttributeProjectionCancelled { .. }
                 | hypermesh::GpuMeshError::TriangleNormalFailed {
-                    source: hyperreal::Problem::Exhausted,
+                    source: hyperreal::Problem::Exhausted | hyperreal::Problem::Cancelled,
                     ..
                 } => ValidationErrorKind::ResourceExhausted,
                 hypermesh::GpuMeshError::TriangleNormalFailed { .. }

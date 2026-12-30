@@ -14,6 +14,28 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Graphics cancellation and cache ownership (30 December 2026)
+
+Keep [checked graphics owners and signal handling](rustdoc-audit.md#graphics-cancellation-and-cache-ownership-30-december-2026).
+The fixed FIFO avoids the refused cache box and vector. In the Linux
+release probe its thread-local symbol grew from 40 to 336 bytes. A full
+cache retains up to eight sources and outputs. This is a trade for
+inline slots even on threads with no exports. The C shared library grew
+by 21,336 bytes and the static archive by 9,690 bytes with 64 codegen
+units. The development probe grew by 12,584 bytes.
+
+Sixteen alternating process groups on one CPU each measured 200 calls
+per case. For identical indexed cubes, hits remained allocation-free.
+Median hit times went from 48 to 34 ns for binary64 and 47.5 to 36 ns
+for native rows. Cycling sixteen source identities forced misses. Each
+miss used five allocations instead of six and requested 32 fewer bytes.
+Median miss time rose from 22.23 to 23.63 µs for binary64 and 25.20
+to 26.97 µs for native rows. Without inlining the two signal accessors,
+binary64 misses took 25.60 µs. The original candidate stored an extra
+adapter key and had slower hits. Recheck cold symbolic meshes and
+many-thread workloads at phase close. No speed claim for custom or
+signal-bearing sources, which now bypass retention.
+
 ### ABI ownership and guarded display rounding (30 December 2026)
 
 Keep [checked publication and shared conversion](rustdoc-audit.md#abi-ownership-and-guarded-display-rounding-30-december-2026).

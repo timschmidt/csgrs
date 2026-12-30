@@ -221,3 +221,35 @@ fn completed_rows_have_exactly_one_owner() {
     }
     assert!(counts.iter().all(|count| count.load(Ordering::Relaxed) == 2));
 }
+
+/// The status preserves cancellation even if the primitive view is
+/// already cached. A clear signal permits a retry on the same handle.
+#[test]
+fn interrupted_float_export_preserves_the_slot() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut value = CsgrsReal {
+        inner: Real::from(9).sin(),
+    };
+    value.inner.abort(stop.clone());
+    let mut out = 0.;
+    let read = |out| unsafe { csgrs_real_to_f64(&value, out) };
+    assert_eq!(read(&mut out), CsgrsStatus::Ok);
+    let expected = out;
+    stop.store(true, Relaxed);
+    out = 17.;
+    assert_eq!(read(&mut out), CsgrsStatus::ResourceExhausted);
+    assert_eq!(out, 17.);
+    assert!(
+        unsafe { CStr::from_ptr(csgrs_last_error_message()) }
+            .to_str()
+            .unwrap()
+            .contains("Cancelled")
+    );
+    stop.store(false, Relaxed);
+    assert_eq!(read(&mut out), CsgrsStatus::Ok);
+    assert_eq!(out, expected);
+}

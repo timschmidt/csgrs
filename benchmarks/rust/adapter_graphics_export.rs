@@ -27,7 +27,7 @@ fn separate_then_merge_f32(mesh: &TriangleMesh) -> GraphicsMesh<f32> {
         .graphics_mesh()
         .unwrap();
     GraphicsMesh {
-        vertices: MeshRows::share(
+        vertices: triomphe::Arc::try_new(MeshRows::from(
             buffers
                 .vertices
                 .iter()
@@ -38,8 +38,10 @@ fn separate_then_merge_f32(mesh: &TriangleMesh) -> GraphicsMesh<f32> {
                         normal.map(|value| value.to_f32_lossy().unwrap()),
                     )
                 })
-                .collect::<Vec<_>>(),
-        ),
+                .collect::<Vec<_>>()
+                .into_boxed_slice(),
+        ))
+        .unwrap(),
         indices: buffers.indices,
     }
 }
@@ -52,7 +54,7 @@ fn separate_then_merge_f64(mesh: &TriangleMesh) -> GraphicsMesh<f64> {
         .graphics_mesh()
         .unwrap();
     GraphicsMesh {
-        vertices: MeshRows::share(
+        vertices: triomphe::Arc::try_new(MeshRows::from(
             buffers
                 .vertices
                 .iter()
@@ -63,8 +65,10 @@ fn separate_then_merge_f64(mesh: &TriangleMesh) -> GraphicsMesh<f64> {
                         normal.map(|value| value.to_f64_lossy().unwrap()),
                     )
                 })
-                .collect::<Vec<_>>(),
-        ),
+                .collect::<Vec<_>>()
+                .into_boxed_slice(),
+        ))
+        .unwrap(),
         indices: buffers.indices,
     }
 }

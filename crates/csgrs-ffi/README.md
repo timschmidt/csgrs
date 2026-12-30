@@ -37,7 +37,10 @@ Polygon import reserves both the host and exact-coordinate tables.
 Profile export checks the destination before projecting and reserves all
 three flattened arrays before allocating real handles. Storage refusal
 at those tables returns `RESOURCE_UNAVAILABLE` (11) with no output transfer.
-Allocation of individual handles and diagnostic text can still abort.
+Opaque handle refusal returns the same status. A refused diagnostic
+buffer leaves the status intact and selects static fallback text.
+A stop observed during normal construction or float projection returns
+`RESOURCE_EXHAUSTED` (6). Scalar evaluation can still allocate internally.
 
 The public C declarations live in [`include/csgrs.h`](include/csgrs.h).
 

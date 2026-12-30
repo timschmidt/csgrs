@@ -5,6 +5,29 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Handle interrupted graphics and shared rows (2026-12-30)
+
+`GraphicsMesh` stores both fixed tables in `triomphe::Arc<MeshRows<_>>`.
+Continue borrowing slices for upload. For independent edits use
+`triomphe::Arc::make_mut` on the table being changed. Native source
+tables retain `std::sync::Arc` and their weak identity keys. To supply
+a graphics table, adopt a boxed slice with `MeshRows::from` and check
+`triomphe::Arc::try_new` for the owner. Header refusal during export
+returns `ValidationError::AllocationFailed { elements: 1 }` through
+`AdapterError::Construction`.
+
+Only the four built-in strategies can reuse graphics projections.
+Custom adapters execute their own conversions on each request.
+A position with an attached stop signal prevents cache insertion even
+while the flag is clear. Keep a requested stop asserted until return.
+Clear it before retry. `Real::is_aborted()` observes the current flag.
+
+Handle `GpuMeshError::AttributeProjectionCancelled` separately from
+a nonfinite attribute. Normal construction retains the triangle index
+and `Problem::Cancelled` under `TriangleNormalFailed`. Direct float
+adapters report `AdapterError::Hyperreal(Problem::Cancelled)`. The C
+status for an observed stop is `RESOURCE_EXHAUSTED` (6).
+
 ## Consume mesh rows and checked ABI exports (2026-12-30)
 
 `adapter::GraphicsMesh` now holds `Arc<MeshRows<_>>` for both vertices

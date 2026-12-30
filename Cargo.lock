@@ -1552,6 +1552,7 @@ dependencies = [
  "thiserror 2.0.21",
  "three-d-asset",
  "tri-mesh",
+ "triomphe",
  "ttf-parser",
  "uuid",
  "wasm-bindgen",

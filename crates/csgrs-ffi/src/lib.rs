@@ -1388,6 +1388,9 @@ fn status_for_error(error: &FfiError) -> CsgrsStatus {
         FfiError::Adapter(AdapterError::Construction(error)) => {
             status_for_validation_kind(error.kind())
         },
+        FfiError::Adapter(AdapterError::Hyperreal(hyperreal::Problem::Cancelled)) => {
+            CsgrsStatus::ResourceExhausted
+        },
         FfiError::Adapter(_) => CsgrsStatus::ConversionFailed,
     }
 }
@@ -2949,7 +2952,9 @@ pub unsafe extern "C" fn csgrs_real_clone(
     })
 }
 
-/// Return a finite lossy binary64 projection, or a conversion failure.
+/// Return a finite lossy binary64 projection. An observed scalar stop
+/// returns `ResourceExhausted`. Other projection failures return
+/// `ConversionFailed`. Neither writes to the output slot.
 ///
 /// The output is not an exactness or directed-rounding certificate.
 ///

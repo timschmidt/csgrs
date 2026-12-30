@@ -365,6 +365,7 @@ impl Real {
     ///
     /// Consumers that derive a new value for refinement can reattach it, so a
     /// cancellation request still reaches the derived calculation.
+    #[inline]
     pub fn abort_signal(&self) -> Option<&Signal> {
         self.computable
             .as_ref()
@@ -373,7 +374,10 @@ impl Real {
 
     /// Read the attached flag with relaxed ordering, or return false when no flag is attached.
     /// This is a cooperative request observation, not a record that evaluation actually stopped.
-    pub(super) fn is_aborted(&self) -> bool {
+    /// A clear flag cannot establish that a previous evaluation completed.
+    /// Keep a requested stop asserted until the operation has returned.
+    #[inline]
+    pub fn is_aborted(&self) -> bool {
         use std::sync::atomic::Ordering::Relaxed;
 
         self.abort_signal()

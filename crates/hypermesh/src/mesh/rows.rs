@@ -32,10 +32,16 @@ impl<T> MeshRows<T> {
     /// Conversion and the shared header allocation are infallible Rust APIs
     /// and can abort on allocator exhaustion.
     pub fn share(rows: impl Into<Box<[T]>>) -> Arc<Self> {
-        Arc::new(Self {
-            data: rows.into(),
-            empty: [],
-        })
+        Arc::new(rows.into().into())
+    }
+}
+
+/// Adopt fixed rows without choosing a reference-counting strategy.
+impl<T> From<Box<[T]>> for MeshRows<T> {
+    /// Preserve the allocation and order. The owner supplies the address
+    /// for empty borrows. No validation, resize or further allocation occurs.
+    fn from(data: Box<[T]>) -> Self {
+        Self { data, empty: [] }
     }
 }
 

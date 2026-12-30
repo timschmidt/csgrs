@@ -361,7 +361,7 @@ fn graphics_cache_keeps_source_and_returned_buffer_mutations_isolated() {
     let original = ScalarMesh::<RawReal>::from_native(mesh.clone());
     let expected = original.graphics_mesh().unwrap();
     let mut returned = expected.clone();
-    Arc::make_mut(&mut returned.vertices)[0].1 = [9, 9, 9].map(Real::from);
+    triomphe::Arc::make_mut(&mut returned.vertices)[0].1 = [9, 9, 9].map(Real::from);
     assert_eq!(original.graphics_mesh().unwrap(), expected);
 
     Arc::make_mut(&mut mesh.positions)[2] = Point3::new(0.into(), 3.into(), 4.into());
@@ -458,4 +458,137 @@ fn authored_normal_rows_remain_explicit_boundary_attributes() {
         sidecar.geometry().to_exact_gpu_mesh_buffers(),
         Err(GpuMeshError::TriangleNormalUnavailable { .. })
     ));
+}
+
+/// Conversion policy may change without changing the adapter's type or
+/// the native rows. Neither a built-in hit nor an earlier custom success
+/// can stand in for calling the user's conversion.
+#[test]
+fn graphics_cache_does_not_replay_custom_conversions() {
+    use csgrs::adapter::AdapterResult;
+    use std::cell::Cell;
+
+    /// Host binary64 strategy with an application-controlled refusal.
+    struct Local;
+    thread_local! {
+        /// Reject exports only during the middle request.
+        static DENY: Cell<bool> = const { Cell::new(false) };
+    }
+    impl ScalarAdapter for Local {
+        /// Use the same host type as a cacheable adapter.
+        type Scalar = f64;
+        /// Use the same name too. Neither coincidence grants cache access.
+        const NAME: &'static str = F64::NAME;
+        /// Preserve the binary input exactly.
+        fn into_real(value: f64) -> AdapterResult<Real> {
+            F64::into_real(value)
+        }
+        /// Delegate to the built-in projection only when enabled.
+        fn from_real(value: &Real) -> AdapterResult<f64> {
+            if DENY.get() {
+                Err(AdapterError::NotFiniteApproximation)
+            } else {
+                F64::from_real(value)
+            }
+        }
+    }
+
+    let source = triangle(2.into());
+    let standard = ScalarMesh::<F64>::from_native(source.clone());
+    let custom = ScalarMesh::<Local>::from_native(source);
+    let expected = standard.graphics_mesh().unwrap();
+    assert_eq!(custom.graphics_mesh().unwrap(), expected);
+    DENY.set(true);
+    assert_eq!(
+        custom.graphics_mesh(),
+        Err(AdapterError::NotFiniteApproximation)
+    );
+    let reused = standard.graphics_mesh().unwrap();
+    assert!(triomphe::Arc::ptr_eq(&expected.vertices, &reused.vertices));
+    DENY.set(false);
+    assert_eq!(custom.graphics_mesh().unwrap(), expected);
+}
+
+/// A cancelled coordinate used to project every corner to x=0 and cache
+/// the wrong plane. Check the original value, orientation, retry and a
+/// second stop after a clear-signal success on the same owners.
+#[test]
+fn interrupted_graphics_never_become_cached_geometry() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    };
+
+    let stop = Arc::new(AtomicBool::new(true));
+    let mut x = Real::from(9).sin();
+    x.abort(stop.clone());
+    assert!(x.is_aborted());
+    let source = TriangleMesh::new(
+        vec![
+            Point3::new(x.clone(), 0.into(), 0.into()),
+            Point3::new(x.clone(), 1.into(), 0.into()),
+            Point3::new(x.clone(), 0.into(), 1.into()),
+        ],
+        vec![Triangle::new(0, 1, 2)],
+    );
+    let mesh = ScalarMesh::<F64>::from_native(source.clone());
+    for _ in 0..2 {
+        let cause = GpuMeshError::TriangleNormalFailed {
+            triangle: 0,
+            source: Problem::Cancelled,
+        };
+        assert_eq!(source.to_exact_gpu_mesh_buffers(), Err(cause.clone()));
+        assert_validation(
+            mesh.graphics_mesh().unwrap_err(),
+            ValidationError::Gpu(cause),
+            ValidationErrorKind::ResourceExhausted,
+        );
+        assert_eq!(
+            F32::from_real(&x),
+            Err(AdapterError::Hyperreal(Problem::Cancelled))
+        );
+        assert_eq!(
+            F64::from_real(&x),
+            Err(AdapterError::Hyperreal(Problem::Cancelled))
+        );
+        stop.store(false, Relaxed);
+        assert!(!x.is_aborted());
+        let rows = mesh.graphics_mesh().unwrap();
+        assert_eq!(&rows.indices[..], [0, 1, 2]);
+        // Nearest binary64 for sin(9), independently resolved by the
+        // directed MPFR test in Hyperreal's conversion suite.
+        for ((p, n), [y, z]) in rows.vertices.iter().zip([[0., 0.], [1., 0.], [0., 1.]]) {
+            assert_eq!(*p, [0.412_118_485_241_756_6, y, z]);
+            assert_eq!(*n, [1., 0., 0.]);
+        }
+        stop.store(true, Relaxed);
+    }
+}
+
+/// Exactly eight successful built-in keys fit. Reading the oldest entry
+/// does not refresh it. An evicted owner held by the caller stays valid.
+#[test]
+fn graphics_eviction_uses_insertion_order() {
+    use triomphe::Arc;
+    let meshes = (1..=9)
+        .map(|h| ScalarMesh::<F32>::from_native(triangle(h.into())))
+        .collect::<Vec<_>>();
+    let first = meshes[0].graphics_mesh().unwrap();
+    let second = meshes[1].graphics_mesh().unwrap();
+    for m in &meshes[2..8] {
+        m.graphics_mesh().unwrap();
+    }
+    assert!(Arc::ptr_eq(
+        &first.vertices,
+        &meshes[0].graphics_mesh().unwrap().vertices
+    ));
+    meshes[8].graphics_mesh().unwrap();
+    assert!(Arc::ptr_eq(
+        &second.vertices,
+        &meshes[1].graphics_mesh().unwrap().vertices
+    ));
+    let again = meshes[0].graphics_mesh().unwrap();
+    assert_eq!(again, first);
+    assert!(!Arc::ptr_eq(&first.vertices, &again.vertices));
+    assert!(!Arc::ptr_eq(&first.indices, &again.indices));
 }

@@ -54,6 +54,7 @@ dependencies = [
  "image",
  "stl_io",
  "thiserror",
+ "triomphe",
 ]
 
 [[package]]

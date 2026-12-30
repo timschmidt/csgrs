@@ -7,65 +7,27 @@
 //!
 //! Host row conversions reserve each destination table before filling it.
 //! A refused table returns a construction error and releases the partial
-//! conversion. Scalar internals, shared headers and cache entries can still
-//! allocate outside these checks.
+//! conversion. Graphics output checks both owner headers. Scalar internals
+//! and user-supplied conversions can still allocate outside these checks.
+
+mod graphics;
+/// Shared flat-shaded display rows with one independently editable owner per table.
+pub use graphics::GraphicsMesh;
 
 use super::scalar::{
-    AdapterError, AdapterResult, F32, F64, I128, RawReal, ScalarAdapter, real3_to_scalar,
-    scalar3_to_real,
+    AdapterError, AdapterResult, F32, F64, I128, RawReal, ScalarAdapter, scalar3_to_real,
 };
 use super::{Aabb3, map_rows};
 use crate::solid::{self, SolidExt};
 use crate::{GeometryContext, GeometryOutcome};
 use hyperlattice::{Matrix4, Point3, Vector3};
-use hypermesh::{MeshRows, Triangle, TriangleMesh};
-use std::{
-    any::{Any, TypeId},
-    cell::RefCell,
-    marker::PhantomData,
-    sync::Arc,
-};
+use hypermesh::TriangleMesh;
+use std::marker::PhantomData;
 
 /// One graphics row: XYZ position followed by its XYZ flat-shading normal.
 pub type MeshVertex<S> = ([S; 3], [S; 3]);
 /// Exported positions and triangle index triples, without normal or certainty data.
 pub type IndexedMeshBuffers<S> = (Vec<[S; 3]>, Vec<[u32; 3]>);
-
-/// Shared flat-shaded rendering buffers in the selected host scalar format.
-///
-/// The shared owners adopt the converted vertex vector and native index
-/// vector. Cloning shares both allocations. Borrow their slices for upload.
-/// Export may round positions and normals. These buffers carry no source-fidelity
-/// certificate and must not replace the native geometry in exact decisions.
-#[derive(Clone, Debug, PartialEq)]
-pub struct GraphicsMesh<S> {
-    /// Position/normal rows; triangle corners are emitted separately.
-    pub vertices: Arc<MeshRows<MeshVertex<S>>>,
-    /// Flat triangle index stream into `vertices`.
-    pub indices: Arc<MeshRows<u32>>,
-}
-
-/// One successful graphics export retained with the source allocations it keys.
-struct CachedGraphicsMesh {
-    /// Owned source position identity; prevents dangling pointer keys.
-    positions: Arc<MeshRows<Point3>>,
-    /// Owned source triangle identity, paired with the positions.
-    triangles: Arc<MeshRows<Triangle>>,
-    /// Conversion strategy identity, not merely the host scalar type.
-    adapter: TypeId,
-    /// Type-erased `GraphicsMesh<A::Scalar>` recovered after matching the key.
-    graphics: Box<dyn Any>,
-}
-
-thread_local! {
-    /// Per-thread FIFO of up to eight successful exports, keyed by both source
-    /// `Arc` identities and adapter type. Hits do not refresh insertion order.
-    /// Entries retain sources and output until eviction or thread exit; there is
-    /// no byte cap or public reset. Failed conversions are not cached. Custom
-    /// adapters must keep conversion semantics stable for an identity to be reused.
-    static GRAPHICS_MESH_CACHE: RefCell<Vec<CachedGraphicsMesh>> =
-        const { RefCell::new(Vec::new()) };
-}
 
 /// Mesh facade using native-real scalar inputs and outputs.
 pub type RawTriangleMesh = ScalarMesh<RawReal>;
@@ -526,57 +488,16 @@ where
     /// failed conversions remain errors; no partial buffer is returned. Rounded
     /// positions and normals carry no exact-geometry or unit-length guarantee.
     ///
-    /// The shared owners adopt full vertex and index buffers. Editing either
-    /// with `Arc::make_mut` leaves cached and previously returned rows intact.
-    /// Successful results share buffers through an eight-entry thread-local FIFO
-    /// keyed by both source allocation identities and adapter type. Hits do not
-    /// refresh order; entries retain input and output until eviction or thread exit.
-    /// The entry limit is not a byte bound and there is no public cache reset.
+    /// Both table reservations and shared owner allocations are checked.
+    /// Built-in adapters share successful exports through an eight-entry
+    /// thread-local FIFO keyed by both source identities and the adapter.
+    /// Hits do not refresh order. Entries retain both inputs and outputs.
+    /// This is not a byte bound. Custom adapters and positions with attached
+    /// stop signals bypass retention. An observed stop during normal construction
+    /// or built-in float projection prevents publication. Keep a requested stop
+    /// asserted until return and clear it before retrying.
     pub fn graphics_mesh(&self) -> AdapterResult<GraphicsMesh<A::Scalar>> {
-        if let Some(graphics) = GRAPHICS_MESH_CACHE.with_borrow(|entries| {
-            entries
-                .iter()
-                .rev()
-                .find(|entry| {
-                    Arc::ptr_eq(&entry.positions, &self.inner.positions)
-                        && Arc::ptr_eq(&entry.triangles, &self.inner.triangles)
-                        && entry.adapter == TypeId::of::<A>()
-                })
-                .and_then(|entry| {
-                    entry
-                        .graphics
-                        .downcast_ref::<GraphicsMesh<A::Scalar>>()
-                        .cloned()
-                })
-        }) {
-            return Ok(graphics);
-        }
-        let mesh = self
-            .inner
-            .to_exact_gpu_mesh_buffers()
-            .map_err(AdapterError::from)?;
-        let vertices = map_rows(&mesh.vertices, |(position, normal)| {
-            Ok((real3_to_scalar::<A>(position)?, real3_to_scalar::<A>(normal)?))
-        })?;
-
-        let graphics = GraphicsMesh {
-            vertices: MeshRows::share(vertices),
-            indices: MeshRows::share(mesh.indices),
-        };
-        GRAPHICS_MESH_CACHE.with_borrow_mut(|entries| {
-            /// Maximum retained exports per thread, not a byte limit.
-            const CAPACITY: usize = 8;
-            if entries.len() == CAPACITY {
-                entries.remove(0);
-            }
-            entries.push(CachedGraphicsMesh {
-                positions: Arc::clone(&self.inner.positions),
-                triangles: Arc::clone(&self.inner.triangles),
-                adapter: TypeId::of::<A>(),
-                graphics: Box::new(graphics.clone()),
-            });
-        });
-        Ok(graphics)
+        graphics::export::<A>(&self.inner)
     }
 
     /// Export native position rows and triangle indices without duplicating corners.
