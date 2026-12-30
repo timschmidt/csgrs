@@ -164,6 +164,8 @@ def check_reviewed_sources(report):
         "facts.rs", "region.rs",
         "bezier_offset/cusp_semicircle/differentials.rs",
         "bezier_offset/cusp_semicircle/incident_point.rs",
+        "bbox.rs", "storage.rs",
+        "bezier_offset/k06_selected_field_bench.rs",
         "bezier_offset/rational_form.rs",
         "bezier_offset/rational_form/grid_tests.rs",
         "bezier_offset/algebraic_chord/selected_points.rs",
@@ -251,6 +253,8 @@ def check_registered_tests(expanded):
     incomplete expansion cannot silently pass for those modules.
     """
     sources = {
+        "bbox.rs", "storage.rs",
+        "bezier_offset/k06_selected_field_bench.rs",
         "bezier_offset/rational_form.rs",
         "bezier_offset/rational_form/grid_tests.rs",
         "bezier_offset/algebraic_chord/selected_points.rs",

@@ -66505,11 +66505,15 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Sign memo publication, tensor maps and empty factors](rustdoc-audit.part-6.md#stopped-sign-and-tensor-queries-30-december-2026)
 
+## Allocation probes after unwinding (30 December 2026)
+
+[Allocation probes after unwinding](rustdoc-audit.part-6.md#allocation-probes-after-unwinding-30-december-2026)
+
 ## Next work
 
 All five remaining changed versions from the [first digest comparison](rustdoc-audit.part-6.md#historical-whole-file-versions)
-have been reread. At this checkpoint 75 Rust files match explicit whole-file
-digests and 3,500 lack one. Reconcile earlier references with source revisions
+have been reread. At this checkpoint 77 Rust files match explicit whole-file
+digests and 3,498 lack one. Reconcile earlier references with source revisions
 and read each missing or changed version before crediting it.
 Follow the ownership of the incident radial pair, angular parameter,
 chord endpoint translations and tangent images through refusal and retry.

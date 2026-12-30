@@ -8483,3 +8483,68 @@ Local evidence branch `rustdoc-joint-form-review-20261230` at
 `29c89d8562ca670b80fd1b9e8abdaae790044895` retains
 `docs/evidence/2026-12-30-joint-form-review` (84 files, 285,951 bytes,
 digest `decdcce4dba70d1500805203a2212defbea77b65ed5a32e95c324d6b4a22053d`).
+
+## Allocation probes after unwinding (30 December 2026)
+
+Hypercurve's test helpers own refusal and cancellation injection for
+proof storage (P6, P35–P37). At `c2becc5af`, a caught panic before a
+plain allocation left both the refusal and counting probes armed in
+separate runs. A second probe could also replace the outer request.
+After protecting the allocator, two more red tests showed that the box
+fixture could still deny the next query or change its target from
+the upper corner to the lower one.
+
+* The workspace guard now borrows the test thread's active slot.
+  It clears that slot on unwind and returns any unused request on
+  success. A second request for the same occupied slot panics after
+  restoring the original. Separate slots cooperate so the box can
+  select a corner before arming its exact allocator layout. The row
+  probe matches plain allocations only. The benchmark also counts
+  zeroed allocations and resizes. Checked successful retries, the
+  outer skip, the exact prefix count and the original workspace test.
+  The four new regressions require panic unwinding.
+* Reviewed collection reservation and owner publication through the
+  rational grid helpers. Reserving vector slots cannot cover storage
+  inside an element. A rejected extension leaves the destination
+  unchanged. The proof collector checks work even for an empty row.
+* Checked closed box inclusion and overlap, strict extrema, optional
+  envelopes and preview comparisons. Arc bounds include cardinal
+  extrema on the sweep. A geometric decline can use a conservative
+  circle envelope that also covers unverified endpoints. A refused
+  corner blocks publication. The new retry checks (1,2) and (3,4)
+  as the exact bounds of (1,4) and (3,2).
+* Read both K06 contact routes through their comparison and timing
+  loops. Agreement checks a unique counterpart in each direction
+  with both point predicates. It does not compare tangent evidence.
+  The initial watchdog excludes point comparison and timed samples.
+  Corrected comments about trace repetitions and line intercepts.
+  No changes to geometry, deadlines, benchmark samples or public APIs.
+
+Read the following 2,712 lines in full. The workspace guard replaces
+a recorded version. The other two files gain explicit versions here.
+
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/k06_selected_field_bench.rs` `c7f193dbf9b7e99b2678c7c29ccdd867e91a6edda5cc508be41f0013908700fc`
+- Whole-file SHA-256 `crates/hypercurve/src/bbox.rs` `d3b94ae1751ee6a2dc27b03231f4296f710104e739ae0455df53a7f115a28c77`
+- Whole-file SHA-256 `crates/hypercurve/src/storage.rs` `c8ac6bc1d41b7cb6443db9d92c205758484a853f653598043609c31141ebb884`
+
+Default and traced SVG runs each passed 31 focused tests and skipped
+the two ignored release drivers. The optimized selection passed 137
+tests, including the 124 names from the caller scan. These selections
+overlap. Hypercurve library and test Clippy and workspace formatting
+passed. Nightly public and private docs passed with warnings denied
+at defaults and all features, including links, exports, derived methods
+and fields. The all-feature test build passed with 3,474 local fields
+and 3,797/3,797 documented test registrations. The reviewed source
+check now covers all three files.
+
+The source scan found 103,321 literal docs in 105,163 declarations,
+1,839 inner docs, three README inclusions and 1,284 documented locals.
+All 115 integration digests matched. Full workflows were waived.
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md) matched
+archived evidence, including 40 failures, four controls and R7.
+No new upstream finding or rerun.
+
+Local evidence branch `rustdoc-allocation-scopes-20261230` at
+`163b8f298b44000e58bc269f50feb9bea0628edc` retains
+`docs/evidence/2026-12-30-allocation-scopes` (56 files, 144,567 bytes,
+digest `5fb89c8ad9d04c53157062be5af6ad37053840174d0b36181898e7a45399b645`).

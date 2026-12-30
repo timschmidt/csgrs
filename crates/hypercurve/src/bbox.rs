@@ -784,11 +784,47 @@ pub(crate) mod tests {
     }
 
     /// Require the query to reach and refuse the specified point owner.
+    /// Preserve a pending corner index on a rejected nested call and
+    /// discard it if the enclosing query unwinds.
     pub(crate) fn refuse_bound_point<T>(skip: usize, query: impl FnOnce() -> T) -> T {
-        assert_eq!(SKIP_POINTS.replace(Some(skip)), None);
-        let result = query();
-        assert_eq!(SKIP_POINTS.take(), None, "missing point allocation");
+        let (result, pending) = crate::storage::with_allocation_probe(&SKIP_POINTS, skip, query);
+        assert_eq!(pending, None, "missing point allocation");
         result
+    }
+
+    /// A caught panic before the first corner must leave both owners
+    /// available to the next box on this thread.
+    #[cfg(panic = "unwind")]
+    #[test]
+    fn bound_point_scope_clears_after_unwind() {
+        let aborted = std::panic::catch_unwind(|| {
+            refuse_bound_point(0, || panic!("before either corner"));
+        });
+        assert!(aborted.is_err());
+        let bounds = Aabb2::from_points(&[pt!(1, 4), pt!(3, 2)]);
+        assert_eq!(
+            bounds,
+            Classification::Decided(Aabb2::new_unchecked(pt!(1, 2), pt!(3, 4)))
+        );
+    }
+
+    /// Reject a nested refusal without moving the outer target from
+    /// the upper corner to the lower one.
+    #[cfg(panic = "unwind")]
+    #[test]
+    fn bound_point_scope_keeps_outer_skip() {
+        let refused = refuse_bound_point(1, || {
+            let nested = std::panic::catch_unwind(|| refuse_bound_point(0, || {}));
+            assert!(nested.is_err());
+            let first = Aabb2::bound_point(r!(1), r!(2));
+            let second = Aabb2::bound_point(r!(3), r!(4));
+            (first, second)
+        });
+        assert_eq!(refused.0, Classification::Decided(pt!(1, 2)));
+        assert_eq!(
+            refused.1,
+            Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+        );
     }
 
     /// Deny either shared point owner during insertion and expansion.

@@ -447,14 +447,37 @@ pub(crate) fn interrupt_owner<T: ?Sized, R>(
 
 /// Remove a pending fault if a query unwinds before reaching its target.
 #[cfg(test)]
-struct InterruptScope;
+struct InterruptScope<'a, T> {
+    /// The active test thread's pending workspace, corner or allocator probe.
+    slot: &'a std::cell::Cell<Option<T>>,
+}
 
 #[cfg(test)]
-impl Drop for InterruptScope {
+impl<T> Drop for InterruptScope<'_, T> {
     /// Leave the next query on this thread free of the previous fault.
     fn drop(&mut self) {
-        INTERRUPT.take();
+        self.slot.take();
     }
+}
+
+/// Arm one test probe for the duration of a callback. Return the result
+/// and any unconsumed request so the caller can check a refusal or read
+/// a count. Reject nesting on the same occupied slot without changing
+/// the outer target. Independent slots can cooperate in one query.
+#[cfg(test)]
+pub(crate) fn with_allocation_probe<T: 'static, R>(
+    key: &'static std::thread::LocalKey<std::cell::Cell<Option<T>>>,
+    request: T,
+    query: impl FnOnce() -> R,
+) -> (R, Option<T>) {
+    key.with(|slot| {
+        if let Some(outer) = slot.replace(Some(request)) {
+            slot.set(Some(outer));
+            panic!("an allocation probe is already pending");
+        }
+        let _scope = InterruptScope { slot };
+        (query(), slot.take())
+    })
 }
 
 /// Require the query to reach the specified allocation on this thread.
@@ -466,20 +489,13 @@ fn interrupt<T>(
     cancel: Option<crate::CancellationToken>,
     query: impl FnOnce() -> T,
 ) -> T {
-    if let Some(outer) = INTERRUPT.replace(Some(WorkspaceInterrupt {
+    let request = WorkspaceInterrupt {
         target,
         skip,
         cancel,
-    })) {
-        INTERRUPT.set(Some(outer));
-        panic!("a storage fault is already pending");
-    }
-    let _scope = InterruptScope;
-    let value = query();
-    assert!(
-        INTERRUPT.take().is_none(),
-        "query missed the intended reservation"
-    );
+    };
+    let (value, pending) = with_allocation_probe(&INTERRUPT, request, query);
+    assert!(pending.is_none(), "query missed the intended reservation");
     value
 }
 

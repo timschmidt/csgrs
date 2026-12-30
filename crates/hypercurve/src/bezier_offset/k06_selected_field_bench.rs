@@ -51,19 +51,68 @@ pub(super) fn refuse_seven_word_row<T>(skip: usize, query: impl FnOnce() -> T) -
 
 /// Count a completed prefix on the calling thread so a refusal can
 /// target the next matching request across different pointer widths.
+/// Only plain allocations match. Zeroed allocations and resizes still
+/// contribute to benchmark totals. A second pending row probe panics.
+/// Unwinding releases this count.
 pub(crate) fn matching_rows<T>(len: usize, prefix: impl FnOnce()) -> usize {
-    REFUSE_ROW.set(Some((Layout::array::<T>(len).unwrap(), usize::MAX)));
-    prefix();
-    usize::MAX - REFUSE_ROW.take().unwrap().1
+    let request = (Layout::array::<T>(len).unwrap(), usize::MAX);
+    let ((), pending) = crate::storage::with_allocation_probe(&REFUSE_ROW, request, prefix);
+    usize::MAX - pending.unwrap().1
 }
 
-/// Reject one fallible allocation matching the array layout on this
+/// Reject one fallible plain allocation matching the array layout on this
 /// thread. Count only matching requests and require the target to occur.
+/// A second pending probe panics. Unwinding disarms an unused refusal.
 pub(crate) fn refuse_matching_row<T, R>(len: usize, skip: usize, query: impl FnOnce() -> R) -> R {
-    REFUSE_ROW.set(Some((Layout::array::<T>(len).unwrap(), skip)));
-    let result = query();
-    assert_eq!(REFUSE_ROW.take(), None, "checked row was never requested");
+    let request = (Layout::array::<T>(len).unwrap(), skip);
+    let (result, pending) = crate::storage::with_allocation_probe(&REFUSE_ROW, request, query);
+    assert_eq!(pending, None, "checked row was never requested");
     result
+}
+
+/// A panic before the target must leave the next checked allocation free.
+/// Use an unusual size to avoid targeting the panic payload itself.
+#[cfg(panic = "unwind")]
+#[test]
+fn k06_row_scope_clears_after_unwind() {
+    use std::panic::catch_unwind;
+
+    let refused = catch_unwind(|| {
+        refuse_matching_row::<u8, _>(12_281, 0, || panic!("before allocation"));
+    });
+    let refusal_leaked = REFUSE_ROW.take().is_some();
+    let counted = catch_unwind(|| {
+        matching_rows::<u8>(12_281, || panic!("before counting"));
+    });
+    let count_leaked = REFUSE_ROW.take().is_some();
+    assert!(refused.is_err() && counted.is_err());
+    assert_eq!((refusal_leaked, count_leaked), (false, false));
+    Vec::<u8>::new().try_reserve_exact(12_281).unwrap();
+}
+
+/// A second probe cannot replace a pending refusal or corrupt the prefix count.
+#[cfg(panic = "unwind")]
+#[test]
+fn k06_row_scope_preserves_outer_request() {
+    use std::panic::catch_unwind;
+
+    let reserve = || Vec::<u8>::new().try_reserve_exact(12_281);
+    let refused = refuse_matching_row::<u8, _>(12_281, 1, || {
+        reserve().unwrap();
+        let nested = catch_unwind(|| matching_rows::<u8>(12_283, || {}));
+        let result = reserve();
+        assert!(nested.is_err());
+        result
+    });
+    assert!(refused.is_err());
+    let count = matching_rows::<u8>(12_281, || {
+        reserve().unwrap();
+        let nested = catch_unwind(|| refuse_matching_row::<u8, _>(12_283, 0, || {}));
+        assert!(nested.is_err());
+        reserve().unwrap();
+    });
+    assert_eq!(count, 2);
+    reserve().unwrap();
 }
 
 /// Add a request to each available thread-local counter. The benchmark
@@ -676,7 +725,8 @@ fn trace_lines() -> Vec<String> {
     lines
 }
 
-/// Timed repetitions; trace builds only need the agreement step and traces.
+/// Time one repetition with tracing and nine otherwise, subject to the
+/// smaller general-route sample count for slow initial calls.
 const REPETITIONS: usize = if cfg!(feature = "dispatch-trace") {
     1
 } else {
@@ -692,8 +742,9 @@ const REPETITIONS: usize = if cfg!(feature = "dispatch-trace") {
 #[ignore = "K06 benchmark: run in release with --ignored --nocapture"]
 fn k06_selected_field_route_versus_cusp_chord_kernel() {
     // Lines have slope 1/3. Intercepts are in 1/1024 and x ranges in 1/64.
-    // "center" passes within 1e-3 of the circle center; "above"/"below" are
-    // shifted vertically by ~0.6 r. Centers (from 60-step field enclosures):
+    // The center lines pass near the centers. Cusp lines shift vertically
+    // by ±154/1024 from those lines. The square-root fixture uses absolute
+    // intercepts ±1. Centers (from 60-step field enclosures):
     // sqrt-center (0.70711, 0) r=2 upper half; cubic-cusp (3.54969, -0.65526)
     // r=1/4; ellipse-cusp (1.08178, -0.25992) r=1/4.
     let cases: [(&str, Fixture, &str, i64, [i64; 2]); 9] = [
