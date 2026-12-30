@@ -14,6 +14,18 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Spherical latitude edits (30 December 2026)
+
+Keep [repeated latitude cuts and replay](rustdoc-audit.part-6.md#spherical-latitude-edits-30-december-2026).
+Across 16 completed x86-64 Linux controls both revisions requested
+7,438,624 bytes in 36,331 calls. Models, volume results, solver work
+and dispatch counts matched. Each newly completed equator cut through
+reload and volume requested 465,073 bytes in 2,453 calls. The instrumented
+development test executable grew from 80,748,400 to 80,878,464 bytes
+including tests. Ordering multiple bands can take quadratic comparisons
+and linear temporary storage. Recheck with longer chains and changes to
+chart normalization. No timing, peak memory or shipped size claim.
+
 ### Edit revisions (30 December 2026)
 
 Keep [checked replacement lists and contour slot reuse](rustdoc-audit.part-6.md#edit-revisions-30-december-2026).

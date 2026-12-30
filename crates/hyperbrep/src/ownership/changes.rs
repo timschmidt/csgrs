@@ -1118,8 +1118,13 @@ impl FaceRef<'_> {
     }
     /// Cut with the spatial curve and the pcurve of the selected operand.
     /// Open traces attach to the outer boundary. Supported closed traces
-    /// create paired boundary wires, including latitude cuts on a sphere.
-    /// An already covered trace is degenerate for this single-cut operation.
+    /// create paired boundary wires. A full latitude can divide a whole
+    /// sphere, a polar cap or a band. On a cap or band the cut must lie
+    /// strictly between its limits. The first descendant keeps the lower
+    /// part in the face chart, even when the supplied longitude decreases.
+    /// A recognized boundary trace is degenerate for this single cut.
+    /// An exterior latitude returns [`TopologyEditError::ClosedFaceSplitNotInMaterial`].
+    /// Undecided comparisons and validation failures publish no revision.
     pub fn split_by_surface_curve(
         self,
         curve: &SurfaceIntersectionCurve,

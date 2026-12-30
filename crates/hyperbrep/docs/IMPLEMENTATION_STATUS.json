@@ -7097,6 +7097,45 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.part-6.md#edit-revisions-30-december-2026",
       "limits": "Covers replacement lists and cache reset. Arena copying, split assembly, validation reports and nested allocations remain separate. The admitted geometric domain is unchanged."
+    },
+    {
+      "id": "spherical-latitude-edits",
+      "source_base_revision": "7114e9243",
+      "properties": [
+        "P4",
+        "P5",
+        "P6",
+        "P8",
+        "P9",
+        "P10",
+        "P15",
+        "P17",
+        "P18",
+        "P19",
+        "P20",
+        "P26",
+        "P27",
+        "P30",
+        "P35",
+        "P36",
+        "P37"
+      ],
+      "change": "Divide a full spherical band or polar cap in either longitude direction. Replay adjacent bands in one polar frame and certify their exterior rims against the remaining shell.",
+      "source": "../src/topology/edit/surface.rs",
+      "regressions": [
+        "latitude_band_order_and_retry",
+        "mixed_poles_on_a_reversed_void",
+        "split_latitude_inside_a_band",
+        "split_latitude_between_disks",
+        "split_latitude_against_cylinder_walls",
+        "split_latitude_above_one_disk",
+        "split_latitude_above_cylinder",
+        "split_latitude_with_mirrored_longitude",
+        "split_latitude_fresh_replay",
+        "split_latitude_dispatch"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.part-6.md#spherical-latitude-edits-30-december-2026",
+      "limits": "Full latitude wires on a common sphere with equal or opposite poles. The strip proof covers a connected chain. It does not combine disconnected cap groups or distinct spheres."
     }
   ],
   "work_packages": [

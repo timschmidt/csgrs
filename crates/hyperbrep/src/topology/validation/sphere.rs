@@ -39,7 +39,175 @@ impl CertifiedSphericalCapFace {
     }
 }
 
+/// A connected spherical strip in the first face's polar frame.
+/// Every constituent wire has already passed the full-turn check.
+struct SphericalBand {
+    /// Center shared by every participating spherical support.
+    center: Point3,
+    /// Pole of the reference chart, independent of longitude phase.
+    axis: Vector3,
+    /// Positive radius common to all the charts.
+    radius: Real,
+    /// Lower rim in reference latitude, strictly above the south pole.
+    lower_latitude: Real,
+    /// Upper rim in reference latitude, strictly below the north pole.
+    upper_latitude: Real,
+}
+
+/// Insert one validated interval in increasing order of its lower
+/// latitude. Reversing poles negates and exchanges the bounds.
+/// Refused storage or an undecided ordering aborts the proof.
+fn insert_band(
+    bands: &mut Vec<(Real, Real)>,
+    lower: Real,
+    upper: Real,
+    direction: Direction,
+) -> Result<(), BuildError> {
+    let (lower, upper) = match direction {
+        Direction::Forward => (lower, upper),
+        Direction::Reversed => (-upper, -lower),
+    };
+    let mut insertion = bands.len();
+    while insertion > 0
+        && decided_model_order(compare_reals(
+            &lower,
+            &bands[insertion - 1].0,
+            crate::STRICT_PREDICATES,
+        ))? == std::cmp::Ordering::Less
+    {
+        insertion -= 1;
+    }
+    crate::reservation::reserve_geometry_slot(bands)?;
+    bands.insert(insertion, (lower, upper));
+    Ok(())
+}
+
+/// Sorted positive-width intervals meet exactly once at each interior
+/// rim. Reject a gap or overlap, and propagate undecided equality.
+fn bands_are_contiguous(bands: &[(Real, Real)]) -> Result<bool, BuildError> {
+    for pair in bands.windows(2) {
+        if !real_values_equal(&pair[0].1, &pair[1].0)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 impl ArenaModelBuilder {
+    /// Recognize a single forward band or a subdivision into full turns.
+    /// Align each face with the first chart, sort its interval and check
+    /// the interior rims before using just the two exterior limits.
+    /// A single band needs no auxiliary storage. Insertion of n intervals
+    /// can take quadratic work and uses linear temporary storage.
+    fn spherical_band(
+        &self,
+        faces: impl Iterator<Item = FaceId>,
+    ) -> Result<Option<SphericalBand>, BuildError> {
+        let mut faces = faces.peekable();
+        let Some(&first) = faces.peek() else {
+            return Ok(None);
+        };
+        let reference = self.face_ref(first)?.surface;
+        let mut bands = Vec::new();
+        while let Some(id) = faces.next() {
+            let face = self.face_ref(id)?;
+            if face.orientation != Orientation::Forward {
+                return Ok(None);
+            }
+            let (Some(lower), [upper]) = (face.outer(), face.inner()) else {
+                return Ok(None);
+            };
+            let Some(direction) = self.spherical_chart_direction(face.surface, reference)? else {
+                return Ok(None);
+            };
+            let (lo, _) = self.spherical_trim_coordinates(lower)?;
+            let (hi, _) = self.spherical_trim_coordinates(*upper)?;
+            if bands.is_empty() && faces.peek().is_none() {
+                return self.band_in_chart(reference, lo, hi);
+            }
+            insert_band(&mut bands, lo, hi, direction)?;
+        }
+        if !bands_are_contiguous(&bands)? {
+            return Ok(None);
+        }
+        let (lower, _) = &bands[0];
+        let (_, upper) = bands.last().expect("nonempty band list");
+        self.band_in_chart(reference, lower.clone(), upper.clone())
+    }
+
+    /// Bind proved exterior latitudes to the chart used for ordering.
+    fn band_in_chart(
+        &self,
+        reference: SurfaceId,
+        lower_latitude: Real,
+        upper_latitude: Real,
+    ) -> Result<Option<SphericalBand>, BuildError> {
+        let SurfaceExactData::Sphere {
+            center,
+            axis,
+            radius,
+            ..
+        } = self.surface_ref(reference)?.exact_data()
+        else {
+            return Ok(None);
+        };
+        Ok(Some(SphericalBand {
+            center,
+            axis,
+            radius,
+            lower_latitude,
+            upper_latitude,
+        }))
+    }
+
+    /// Recover the full polar region from one cap and any adjacent
+    /// bands. Its exterior rim is the opposite end of the band chain.
+    /// Require the same sphere, compatible poles and exact contact with
+    /// the cap before moving its latitude to that exterior rim.
+    pub(super) fn spherical_cap_region(
+        &self,
+        faces: &[FaceId],
+    ) -> Result<Option<CertifiedSphericalCapFace>, BuildError> {
+        if let [only] = faces {
+            return self.certified_spherical_cap_face(*only);
+        }
+        let mut cap_id = None;
+        for id in faces {
+            if self.face_ref(*id)?.inner().is_empty() && cap_id.replace(*id).is_some() {
+                return Ok(None);
+            }
+        }
+        let Some(id) = cap_id else { return Ok(None) };
+        let Some(cap) = self.certified_spherical_cap_face(id)? else {
+            return Ok(None);
+        };
+        if cap.orientation != Orientation::Forward {
+            return Ok(None);
+        }
+        let Some(band) = self.spherical_band(faces.iter().copied().filter(|other| *other != id))?
+        else {
+            return Ok(None);
+        };
+        if !points_equal(&band.center, &cap.center)?
+            || !real_values_equal(&band.radius, &cap.radius)?
+        {
+            return Ok(None);
+        }
+        let Some(mut cap) = cap.in_axis(&band.axis)? else {
+            return Ok(None);
+        };
+        let (joint, rim) = if cap.upper {
+            (band.upper_latitude, band.lower_latitude)
+        } else {
+            (band.lower_latitude, band.upper_latitude)
+        };
+        if !real_values_equal(&cap.latitude, &joint)? {
+            return Ok(None);
+        }
+        cap.latitude = rim;
+        Ok(Some(cap))
+    }
+
     /// Require a hole-free spherical face bounded by one complete
     /// latitude circuit. Increasing longitude keeps the upper pole on a
     /// forward face, and reversal exchanges the poles. Closed UV polygons
@@ -299,8 +467,9 @@ impl ArenaModelBuilder {
     }
 
     /// Dispatch coaxial cylindrical trims by the presence of planes.
-    /// For a single spherical face with planes, recognize a band or
-    /// a polar cap closed by one disk at the exact latitude height.
+    /// Without cylinder walls, require a connected band between
+    /// two planar disks or a polar region closed by one disk. Both
+    /// may be subdivided by further complete latitude circuits.
     /// The returned axial limits are relative to the sphere center.
     pub(in crate::topology) fn certified_sphere_segment_shell(
         &self,
@@ -313,8 +482,12 @@ impl ArenaModelBuilder {
         for face_id in faces {
             match self.surface_ref(self.face_ref(*face_id)?.surface)?.kind() {
                 SurfaceKind::Plane => planar_faces += 1,
-                SurfaceKind::Sphere => sphere_faces.push(*face_id),
-                SurfaceKind::Cylinder => cylinder_faces.push(*face_id),
+                SurfaceKind::Sphere => {
+                    crate::reservation::push_geometry(&mut sphere_faces, *face_id)?
+                }
+                SurfaceKind::Cylinder => {
+                    crate::reservation::push_geometry(&mut cylinder_faces, *face_id)?
+                }
                 _ => return Ok(None),
             }
         }
@@ -333,13 +506,16 @@ impl ArenaModelBuilder {
                 &cylinder_faces,
             );
         }
-        if sphere_faces.len() != 1 {
+        if sphere_faces.is_empty() {
             return Ok(None);
         }
-        if !self.face_ref(sphere_faces[0])?.inner().is_empty() {
-            return self.certified_sphere_band_shell(shell, sphere_faces[0]);
+        if sphere_faces
+            .iter()
+            .all(|id| !self.faces[id.index()].inner().is_empty())
+        {
+            return self.certified_sphere_band_shell(shell, &sphere_faces);
         }
-        let Some(cap) = self.certified_spherical_cap_face(sphere_faces[0])? else {
+        let Some(cap) = self.spherical_cap_region(&sphere_faces)? else {
             return Ok(None);
         };
         if cap.orientation != Orientation::Forward {
@@ -435,29 +611,18 @@ impl ArenaModelBuilder {
     pub(in crate::topology) fn certified_sphere_band_shell(
         &self,
         shell: ShellId,
-        sphere_face_id: FaceId,
+        sphere_faces: &[FaceId],
     ) -> Result<Option<CertifiedSphereShell>, BuildError> {
         let faces = &self.shell_ref(shell)?.faces;
-        let sphere_face = self.face_ref(sphere_face_id)?;
-        if sphere_face.orientation != Orientation::Forward {
-            return Ok(None);
-        }
-        let [upper_wire] = sphere_face.inner() else {
-            return Ok(None);
-        };
-        let Some(lower_wire) = sphere_face.outer() else {
-            return Ok(None);
-        };
-        let (lower_latitude, _) = self.spherical_trim_coordinates(lower_wire)?;
-        let (upper_latitude, _) = self.spherical_trim_coordinates(*upper_wire)?;
-        let SurfaceExactData::Sphere {
+        let Some(SphericalBand {
             center,
             axis,
             radius,
-            ..
-        } = self.surface_ref(sphere_face.surface)?.exact_data()
+            lower_latitude,
+            upper_latitude,
+        }) = self.spherical_band(sphere_faces.iter().copied())?
         else {
-            unreachable!("sphere face carries sphere exact data");
+            return Ok(None);
         };
         let expected_min = &radius * lower_latitude.sin();
         let expected_max = &radius * upper_latitude.sin();
@@ -465,7 +630,7 @@ impl ArenaModelBuilder {
         if cap_groups.len() != 2 {
             return Ok(None);
         }
-        let mut caps = Vec::with_capacity(2);
+        let mut caps = crate::reservation::reserved_geometry_buffer(2)?;
         for group in &cap_groups {
             let Some(cap) =
                 self.certified_sphere_planar_cap_group(faces, group, &center, &axis, &radius)?
@@ -631,7 +796,7 @@ impl ArenaModelBuilder {
 
     /// Recognize coaxial radial clipping without planar ends. Two
     /// opposite caps plus an outward wall retain the inner cylinder.
-    /// One band with a reversed wall retains the material outside it.
+    /// A band, possibly subdivided, with a reversed wall retains the material outside it.
     /// Require symmetric nonzero intersection heights and a complete
     /// wall between them with the exact latitude radius.
     pub(in crate::topology) fn certified_sphere_cylinder_shell(
@@ -648,7 +813,7 @@ impl ArenaModelBuilder {
             radial_side,
             cylinder_orientation,
         ) = match sphere_faces {
-            [first_id, second_id] => {
+            [first_id, second_id] if self.face_ref(*first_id)?.inner().is_empty() => {
                 let Some((first, second)) =
                     self.paired_spherical_caps(*first_id, *second_id, Orientation::Forward)?
                 else {
@@ -669,25 +834,14 @@ impl ArenaModelBuilder {
                     Orientation::Forward,
                 )
             }
-            [band_id] => {
-                let face = self.face_ref(*band_id)?;
-                if face.orientation != Orientation::Forward {
-                    return Ok(None);
-                }
-                let Some(lower_wire) = face.outer() else {
-                    return Ok(None);
-                };
-                let [upper_wire] = face.inner() else {
-                    return Ok(None);
-                };
-                let (lower_latitude, _) = self.spherical_trim_coordinates(lower_wire)?;
-                let (upper_latitude, _) = self.spherical_trim_coordinates(*upper_wire)?;
-                let SurfaceExactData::Sphere {
+            _ => {
+                let Some(SphericalBand {
                     center,
                     axis,
                     radius,
-                    ..
-                } = self.surface_ref(face.surface)?.exact_data()
+                    lower_latitude,
+                    upper_latitude,
+                }) = self.spherical_band(sphere_faces.iter().copied())?
                 else {
                     return Ok(None);
                 };
@@ -701,7 +855,6 @@ impl ArenaModelBuilder {
                     Orientation::Reversed,
                 )
             }
-            _ => return Ok(None),
         };
         let Some(cylinder) =
             self.certified_cylinder_side_faces(None, cylinder_faces, cylinder_orientation)?
@@ -774,27 +927,13 @@ impl ArenaModelBuilder {
         sphere_faces: &[FaceId],
         cylinder_faces: &[FaceId],
     ) -> Result<Option<CertifiedSphereShell>, BuildError> {
-        let [sphere_face_id] = sphere_faces else {
-            return Ok(None);
-        };
-        let sphere_face = self.face_ref(*sphere_face_id)?;
-        if sphere_face.orientation != Orientation::Forward {
-            return Ok(None);
-        }
-        let Some(lower_wire) = sphere_face.outer() else {
-            return Ok(None);
-        };
-        let [upper_wire] = sphere_face.inner() else {
-            return Ok(None);
-        };
-        let (lower_latitude, _) = self.spherical_trim_coordinates(lower_wire)?;
-        let (upper_latitude, _) = self.spherical_trim_coordinates(*upper_wire)?;
-        let SurfaceExactData::Sphere {
+        let Some(SphericalBand {
             center,
             axis,
             radius,
-            ..
-        } = self.surface_ref(sphere_face.surface)?.exact_data()
+            lower_latitude,
+            upper_latitude,
+        }) = self.spherical_band(sphere_faces.iter().copied())?
         else {
             return Ok(None);
         };
@@ -1072,21 +1211,7 @@ impl ArenaModelBuilder {
                 {
                     return Ok(None);
                 }
-                let (lower, upper) = match direction {
-                    Direction::Forward => (lower, upper),
-                    Direction::Reversed => (-upper, -lower),
-                };
-                let mut insertion = bands.len();
-                while insertion > 0
-                    && decided_model_order(compare_reals(
-                        &lower,
-                        &bands[insertion - 1].0,
-                        crate::STRICT_PREDICATES,
-                    ))? == std::cmp::Ordering::Less
-                {
-                    insertion -= 1;
-                }
-                bands.insert(insertion, (lower, upper));
+                insert_band(&mut bands, lower, upper, direction)?;
             } else {
                 return Ok(None);
             }
@@ -1106,10 +1231,8 @@ impl ArenaModelBuilder {
         {
             return Ok(None);
         }
-        for pair in bands.windows(2) {
-            if !real_values_equal(&pair[0].1, &pair[1].0)? {
-                return Ok(None);
-            }
+        if !bands_are_contiguous(&bands)? {
+            return Ok(None);
         }
         Ok(Some((lower_cap.center, lower_cap.radius)))
     }
@@ -1219,5 +1342,31 @@ fn spherical_rectangle_is_not_a_cap() {
             model.face_area(face).unwrap(),
             (Real::pi() / Real::from(4)).unwrap()
         );
+    }
+}
+
+/// A refused interval cannot hide a gap or alter a prior sheet.
+/// Opposite poles send [0, 1] to [−1, 0] in the reference chart.
+#[test]
+fn latitude_band_order_and_retry() {
+    let mut intervals = Vec::new();
+    let denied = crate::reservation::with_refused_reservation::<(Real, Real), _>(0, || {
+        insert_band(&mut intervals, 0.into(), 1.into(), Direction::Forward)
+    });
+    assert_eq!(
+        denied,
+        Err(BuildError::Geometry(GeometryError::Numeric(
+            hyperreal::Problem::Exhausted
+        )))
+    );
+    assert!(intervals.is_empty());
+    insert_band(&mut intervals, 0.into(), 1.into(), Direction::Forward).unwrap();
+    insert_band(&mut intervals, 0.into(), 1.into(), Direction::Reversed).unwrap();
+    assert_eq!(intervals, [((-1).into(), 0.into()), (0.into(), 1.into())]);
+    assert!(bands_are_contiguous(&intervals).unwrap());
+    let tiny = (Real::one() / Real::from(1_000_000_000_000i64)).unwrap();
+    for edge in [tiny.clone(), -tiny] {
+        intervals[0].1 = edge;
+        assert!(!bands_are_contiguous(&intervals).unwrap());
     }
 }

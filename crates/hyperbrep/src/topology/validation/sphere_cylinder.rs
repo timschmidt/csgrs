@@ -1,4 +1,4 @@
-//! One spherical cap joined to a finite wall and one planar end disk.
+//! A polar cap, optionally divided by latitudes, joined to a finite wall and one end disk.
 
 use crate::topology::*;
 
@@ -18,10 +18,7 @@ impl ArenaModelBuilder {
         sphere_faces: &[FaceId],
         cylinder_faces: &[FaceId],
     ) -> Result<Option<CertifiedSphereShell>, BuildError> {
-        let [sphere_face] = sphere_faces else {
-            return Ok(None);
-        };
-        let Some(sphere_cap) = self.certified_spherical_cap_face(*sphere_face)? else {
+        let Some(sphere_cap) = self.spherical_cap_region(sphere_faces)? else {
             return Ok(None);
         };
         if sphere_cap.orientation != Orientation::Forward {

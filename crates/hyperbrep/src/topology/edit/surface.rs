@@ -10,10 +10,10 @@ impl ArenaModel {
     /// The supplied pcurve is materialized without inverse fitting and retains
     /// its affine or angular correspondence to the spatial curve parameter. Curve
     /// endpoints on a trimmed face attach to existing outer-boundary vertices
-    /// or split the unique containing canonical edges. A closed latitude on a
-    /// boundaryless whole sphere authors two complementary periodic caps. The
-    /// new canonical curve is shared by two opposite edge uses, and the
-    /// complete model is revalidated before publication.
+    /// or split the unique containing canonical edges. A full latitude
+    /// divides a whole sphere into caps and can subdivide a cap or a band.
+    /// Each half of a closed cut has two opposite uses. Rebuild the
+    /// trimmed faces and incidence before publishing the revision.
     pub fn split_face_by_surface_curve(
         &self,
         face_id: FaceId,
@@ -68,18 +68,12 @@ impl ArenaModel {
                     .expect("validated face surface")
                     .kind()
                     == SurfaceKind::Sphere
-                    && (face.inner().is_empty()
-                        && self.is_spherical_latitude_wire(
+                    && (!face.inner().is_empty()
+                        || self.is_spherical_latitude_wire(
                             face.outer().expect("trimmed face carries outer wire"),
-                        )?
-                        || !face.inner().is_empty())
+                        )?)
                 {
-                    self.split_spherical_cap_by_surface_curve(
-                        face_id,
-                        curve,
-                        pcurve,
-                        image_certificate,
-                    )?
+                    self.split_spherical_latitude(face_id, curve, pcurve, image_certificate)?
                 } else {
                     self.split_face_by_closed_surface_curve(
                         face_id,
@@ -353,10 +347,12 @@ impl ArenaModel {
         ))
     }
 
-    /// Cut an unperforated latitude cap at a second latitude strictly inside
-    /// its material side. The output has a smaller cap and a band bounded
-    /// by the two latitude wires.
-    pub(in crate::topology) fn split_spherical_cap_by_surface_curve(
+    /// Divide a polar cap or a full spherical band at a strictly interior
+    /// latitude. A band's outer and inner wires are its lower and upper
+    /// limits in this chart. Keep the lower part in the source slot.
+    /// Reversed faces traverse the new latitude in the opposite direction.
+    /// Revalidate both directed images and the periodic trims before return.
+    pub(in crate::topology) fn split_spherical_latitude(
         &self,
         face_id: FaceId,
         curve: &Curve3,
@@ -368,15 +364,12 @@ impl ArenaModel {
             .ok_or(TopologyEditError::InvalidReference {
                 kind: EntityKind::Face,
                 index: face_id.index(),
-            })?
-            .clone();
+            })?;
         let FaceBoundary::Trimmed { outer, inner } = &face.boundary else {
             return Err(TopologyEditError::WholeSurfaceFace(face_id));
         };
-        if !inner.is_empty() {
-            return Err(TopologyEditError::ClosedFaceSplitNotInMaterial { face: face_id });
-        }
-        let old_wire = self.wire(*outer).expect("validated spherical cap wire");
+        let band = !inner.is_empty();
+        let old_wire = self.wire(*outer).expect("validated spherical rim");
         let old_line = self
             .pcurve(
                 self.edge_use(old_wire.edge_uses[0])
@@ -392,7 +385,7 @@ impl ArenaModel {
             old_line.start().x(),
             crate::STRICT_PREDICATES,
         ))? == std::cmp::Ordering::Greater;
-        let upper = match face.orientation {
+        let outer_is_lower = match face.orientation {
             Orientation::Forward => increasing,
             Orientation::Reversed => !increasing,
         };
@@ -402,33 +395,52 @@ impl ArenaModel {
         }
         let new_start = materialized.curve().start();
         let new_end = materialized.curve().end();
-        if !real_values_equal(
-            (new_start)
-                .coordinates()
-                .ok_or(GeometryError::UnsupportedPcurveContour)?
-                .y(),
-            (new_end)
-                .coordinates()
-                .ok_or(GeometryError::UnsupportedPcurveContour)?
-                .y(),
-        )? {
+        let start_uv = new_start
+            .coordinates()
+            .ok_or(GeometryError::UnsupportedPcurveContour)?;
+        let end_uv = new_end
+            .coordinates()
+            .ok_or(GeometryError::UnsupportedPcurveContour)?;
+        let new_latitude = start_uv.y();
+        if !real_values_equal(new_latitude, end_uv.y())? {
             return Err(TopologyEditError::UnsupportedFaceSplitCurve(curve.kind()));
         }
-        let new_latitude = (new_start)
-            .coordinates()
-            .ok_or(GeometryError::UnsupportedPcurveContour)?
-            .y()
-            .clone();
         let relation = decided_model_order(compare_reals(
-            &new_latitude,
+            new_latitude,
             &old_latitude,
             crate::STRICT_PREDICATES,
         ))?;
-        if (upper && relation != std::cmp::Ordering::Greater)
-            || (!upper && relation != std::cmp::Ordering::Less)
+        if (outer_is_lower && relation != std::cmp::Ordering::Greater)
+            || (!outer_is_lower && relation != std::cmp::Ordering::Less)
         {
             return Err(TopologyEditError::ClosedFaceSplitNotInMaterial { face: face_id });
         }
+        if band {
+            let (_, high) = self
+                .spherical_latitude_range(face_id)?
+                .expect("a validated spherical band has two latitude limits");
+            if decided_model_order(compare_reals(new_latitude, &high, crate::STRICT_PREDICATES))?
+                != std::cmp::Ordering::Less
+            {
+                return Err(TopologyEditError::ClosedFaceSplitNotInMaterial { face: face_id });
+            }
+        }
+
+        // The usual 0 to τ chart needs only the retained endpoint signs.
+        // A mirrored operand can decrease even on a forward face.
+        use hyperreal::RealSign::{Positive, Zero};
+        let increasing = match (start_uv.x().immediate_sign(), end_uv.x().immediate_sign()) {
+            (Some(Zero), Some(Positive)) => true,
+            (Some(Positive), Some(Zero)) => false,
+            _ => {
+                decided_model_order(compare_reals(
+                    end_uv.x(),
+                    start_uv.x(),
+                    crate::STRICT_PREDICATES,
+                ))? == std::cmp::Ordering::Greater
+            }
+        };
+        let forward_bounds_upper = increasing == (face.orientation == Orientation::Forward);
 
         let start = curve.start()?;
         let midpoint = ((curve.domain().represented_start()?
@@ -566,35 +578,35 @@ impl ArenaModel {
             simplicity_certificate: true,
         });
 
+        // The lower piece has the new rim as its upper limit.
+        // A band also keeps the previous upper rim on the second piece.
+        let ((first_wire, first_uses), (second_wire, second_uses)) = if forward_bounds_upper {
+            ((reverse_wire, reverse_uses), (forward_wire, forward_uses))
+        } else {
+            ((forward_wire, forward_uses), (reverse_wire, reverse_uses))
+        };
         let second_face = FaceId::from_index(data.faces.len())
             .ok_or(BuildError::CapacityExceeded(EntityKind::Face))?;
-        if upper {
-            data.faces[face_id.index()].boundary = FaceBoundary::Trimmed {
-                outer: *outer,
-                inner: vec![reverse_wire],
-            };
-            data.faces.push(Face {
-                surface: face.surface,
-                orientation: face.orientation,
-                boundary: FaceBoundary::Trimmed {
-                    outer: forward_wire,
-                    inner: Vec::new(),
+        data.faces[face_id.index()].boundary = FaceBoundary::Trimmed {
+            outer: if outer_is_lower { *outer } else { first_wire },
+            inner: if outer_is_lower {
+                crate::reservation::geometry_vec([first_wire])?
+            } else {
+                Vec::new()
+            },
+        };
+        data.faces.push(Face {
+            surface: face.surface,
+            orientation: face.orientation,
+            boundary: FaceBoundary::Trimmed {
+                outer: second_wire,
+                inner: if outer_is_lower {
+                    crate::reservation::copy_slice(inner)?
+                } else {
+                    crate::reservation::geometry_vec([*outer])?
                 },
-            });
-        } else {
-            data.faces[face_id.index()].boundary = FaceBoundary::Trimmed {
-                outer: reverse_wire,
-                inner: Vec::new(),
-            };
-            data.faces.push(Face {
-                surface: face.surface,
-                orientation: face.orientation,
-                boundary: FaceBoundary::Trimmed {
-                    outer: forward_wire,
-                    inner: vec![*outer],
-                },
-            });
-        }
+            },
+        });
         let shell = self.data.face_shell[face_id.index()];
         let source_position = data.shells[shell.index()]
             .faces
@@ -614,10 +626,10 @@ impl ArenaModel {
                 seam_vertex,
                 midpoint_vertex,
                 edges: [edges[0], edges[1]],
-                first_edge_uses: [reverse_uses[0], reverse_uses[1]],
-                second_edge_uses: [forward_uses[0], forward_uses[1]],
-                first_wire: reverse_wire,
-                second_wire: forward_wire,
+                first_edge_uses: [first_uses[0], first_uses[1]],
+                second_edge_uses: [second_uses[0], second_uses[1]],
+                first_wire,
+                second_wire,
                 first_face: face_id,
                 second_face,
             },

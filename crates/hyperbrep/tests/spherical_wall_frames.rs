@@ -603,6 +603,20 @@ fn mixed_poles_on_a_reversed_void() {
         assert_eq!(location(&model, 4.into(), 3.into()), Boundary);
         assert_eq!(location(&model, 4.into(), 4.into()), Inside);
         assert_eq!(location(&model, 0.into(), 6.into()), Boundary);
+        let face = if band {
+            band_face(&model)
+        } else {
+            large_cap(&model)
+        };
+        let split = latitude_cut(face, 0, SurfaceIntersectionOperand::First).unwrap();
+        let replay =
+            replay_chart(&serde_json::from_str(&split.model().to_json().unwrap()).unwrap())
+                .unwrap();
+        equal_volume(
+            &replay,
+            &(Real::from(364) * Real::pi() / Real::from(3)).unwrap(),
+        );
+        assert_eq!(location(&replay, 5.into(), 0.into()), Boundary);
     }
 }
 
@@ -700,4 +714,387 @@ fn a_shared_rim_does_not_prove_coincident_spheres() {
         }
     }
     assert_eq!(seen, [true, true]);
+}
+
+/// Obtain a full latitude with the chart of the selected face, even
+/// when the sphere is the second intersection operand.
+fn latitude_cut(
+    face: FaceRef<'_>,
+    z: i32,
+    operand: SurfaceIntersectionOperand,
+) -> Result<SurfaceCurveFaceSplit, TopologyEditError> {
+    let plane = Surface::plane(
+        Point3::new(0.into(), 0.into(), z.into()),
+        Vector3::x(),
+        Vector3::y(),
+    )
+    .unwrap();
+    let sphere = face.surface().geometry();
+    let section = match operand {
+        SurfaceIntersectionOperand::First => sphere.intersect_surface(&plane),
+        SurfaceIntersectionOperand::Second => plane.intersect_surface(sphere),
+    }
+    .unwrap();
+    let SurfaceSurfaceIntersection::Curve(trace) = section else {
+        panic!("expected one axial circle at height {z}");
+    };
+    face.split_by_surface_curve(&trace, operand)
+}
+
+/// Select the spherical strip, excluding the planar disks and polar caps.
+fn band_face(model: &Model) -> FaceRef<'_> {
+    model
+        .faces()
+        .find(|f| f.surface().kind() == SurfaceKind::Sphere && f.inner().len() == 1)
+        .unwrap()
+}
+
+/// Select the radius-five cap below z = 3 even when it bounds a void.
+fn large_cap(model: &Model) -> FaceRef<'_> {
+    model
+        .faces()
+        .find(|f| {
+            hyperlimit::compare_reals(
+                &f.area().unwrap(),
+                &(Real::from(80) * Real::pi()),
+                STRICT_PREDICATES,
+            )
+            .value()
+                == Some(std::cmp::Ordering::Equal)
+        })
+        .unwrap()
+}
+
+/// Cut the seven-unit strip at the equator, then cut the northern
+/// descendant again. A spherical strip of height h has area 2πRh.
+#[test]
+fn split_latitude_inside_a_band() {
+    use SurfaceIntersectionOperand::*;
+    let model = partitioned_ball(true);
+    let face = band_face(&model);
+    let before = model.to_json().unwrap();
+    assert!(matches!(
+        latitude_cut(face, 4, First),
+        Err(TopologyEditError::ClosedFaceSplitNotInMaterial { .. })
+    ));
+    let split = latitude_cut(face, 0, First).unwrap();
+    assert_eq!(model.to_json().unwrap(), before);
+    let cut = split.details().closed().unwrap();
+    assert_eq!(
+        cut.first_face().outer().unwrap().index(),
+        face.outer().unwrap().index()
+    );
+    assert_eq!(
+        cut.second_face().inner().next().unwrap().index(),
+        face.inner().next().unwrap().index()
+    );
+    assert_eq!(cut.first_face().inner().next(), Some(cut.first_wire()));
+    assert_eq!(cut.second_face().outer(), Some(cut.second_wire()));
+    for (a, b) in cut
+        .first_edge_uses()
+        .into_iter()
+        .zip(cut.second_edge_uses().into_iter().rev())
+    {
+        assert_eq!(a.edge(), b.edge());
+        assert_ne!(a.direction(), b.direction());
+        assert_eq!(a.edge().uses().len(), 2);
+    }
+    equal_measure(
+        &cut.first_face().area().unwrap(),
+        &(Real::from(40) * Real::pi()),
+    );
+    equal_measure(
+        &cut.second_face().area().unwrap(),
+        &(Real::from(30) * Real::pi()),
+    );
+    check_ball(split.model());
+    assert!(matches!(
+        latitude_cut(cut.second_face(), -1, Second),
+        Err(TopologyEditError::ClosedFaceSplitNotInMaterial { .. })
+    ));
+    let again = latitude_cut(cut.second_face(), 1, Second).unwrap();
+    assert_eq!(again.model().faces().count(), 5);
+    check_ball(again.model());
+    check_ball(
+        &replay_chart(&serde_json::from_str(&again.model().to_json().unwrap()).unwrap()).unwrap(),
+    );
+}
+
+/// The same latitude must split the curved wall of the slab intersection.
+/// Integrating π(25 − z²) from −4 to 3 gives 434π/3.
+#[test]
+fn split_latitude_between_disks() {
+    let ball = builder::sphere(5.into()).unwrap();
+    let slab = builder::cuboid(
+        Point3::new((-6).into(), (-6).into(), (-4).into()),
+        Point3::new(6.into(), 6.into(), 3.into()),
+    )
+    .unwrap();
+    let clipped = boolean::intersection(&ball, &slab).unwrap();
+    let split = latitude_cut(
+        band_face(clipped.model()),
+        0,
+        SurfaceIntersectionOperand::Second,
+    )
+    .unwrap();
+    assert_eq!(split.model().faces().count(), 4);
+    let json = split.model().to_json().unwrap();
+    let replay = RawModel::from_json(&json, &ArchiveLimits::default())
+        .unwrap()
+        .validate()
+        .unwrap();
+    assert_eq!(replay.to_json().unwrap(), json);
+    let expected = (Real::from(434) * Real::pi() / Real::from(3)).unwrap();
+    let mut raw: Value = serde_json::from_str(&json).unwrap();
+    change_poles(
+        &mut raw,
+        split.details().closed().unwrap().first_face().index(),
+        true,
+    );
+    raw["shells"][0].as_array_mut().unwrap().reverse();
+    let flipped = replay_chart(&raw).unwrap();
+    for model in [split.model(), &replay, &flipped] {
+        equal_volume(model, &expected);
+        assert_eq!(
+            location(model, 0.into(), (-4).into()),
+            SolidPointLocation::Boundary
+        );
+        assert_eq!(
+            location(model, 0.into(), 3.into()),
+            SolidPointLocation::Boundary
+        );
+        assert_eq!(
+            location(model, 0.into(), 4.into()),
+            SolidPointLocation::Outside
+        );
+    }
+}
+
+/// A cylinder of radius three meets the sphere at ±4. Its wall
+/// bounds a bore or two protruding ends. Subdivision leaves both
+/// walls and the chosen material side unchanged.
+#[test]
+fn split_latitude_against_cylinder_walls() {
+    let ball = builder::sphere(5.into()).unwrap();
+    let tube = builder::cylinder(3.into(), 12.into())
+        .unwrap()
+        .transformed(&Matrix4::affine_translation([
+            0.into(),
+            0.into(),
+            (-6).into(),
+        ]))
+        .unwrap();
+    for (body, numerator, axis) in [
+        (
+            boolean::difference(&ball, &tube).unwrap(),
+            256,
+            SolidPointLocation::Outside,
+        ),
+        (
+            boolean::union(&ball, &tube).unwrap(),
+            580,
+            SolidPointLocation::Inside,
+        ),
+    ] {
+        let cut = latitude_cut(
+            band_face(body.model()),
+            0,
+            SurfaceIntersectionOperand::First,
+        )
+        .unwrap();
+        let raw: Value = serde_json::from_str(&cut.model().to_json().unwrap()).unwrap();
+        let cold = replay_chart(&raw).unwrap();
+        equal_volume(
+            &cold,
+            &(Real::from(numerator) * Real::pi() / Real::from(3)).unwrap(),
+        );
+        assert_eq!(location(&cold, 0.into(), 0.into()), axis);
+        assert_eq!(
+            location(&cold, 3.into(), 4.into()),
+            SolidPointLocation::Boundary
+        );
+    }
+}
+
+/// The cap above z = −4 covers the entire ball except a cap of
+/// height one. Its plane disk remains the only end after two cuts.
+#[test]
+fn split_latitude_above_one_disk() {
+    let ball = builder::sphere(5.into()).unwrap();
+    let slab = builder::cuboid(
+        Point3::new((-6).into(), (-6).into(), (-4).into()),
+        Point3::new(6.into(), 6.into(), 6.into()),
+    )
+    .unwrap();
+    let body = boolean::intersection(&ball, &slab).unwrap();
+    let cap = body
+        .model()
+        .faces()
+        .find(|face| face.surface().kind() == SurfaceKind::Sphere)
+        .unwrap();
+    let first = latitude_cut(cap, 3, SurfaceIntersectionOperand::First).unwrap();
+    let again = latitude_cut(
+        band_face(first.model()),
+        0,
+        SurfaceIntersectionOperand::Second,
+    )
+    .unwrap();
+    for model in [first.model(), again.model()] {
+        let cold = replay_chart(&serde_json::from_str(&model.to_json().unwrap()).unwrap()).unwrap();
+        equal_volume(&cold, &(Real::from(162) * Real::pi()));
+        assert_eq!(
+            location(&cold, 0.into(), (-4).into()),
+            SolidPointLocation::Boundary
+        );
+        assert_eq!(
+            location(&cold, 0.into(), 5.into()),
+            SolidPointLocation::Boundary
+        );
+    }
+}
+
+/// The cylinder ends inside the ball on one side. Its remaining
+/// spherical cap extends from z = 3 to the pole at z = 5.
+#[test]
+fn split_latitude_above_cylinder() {
+    let ball = builder::sphere(5.into()).unwrap();
+    let cylinder = builder::cylinder(4.into(), 6.into()).unwrap();
+    let body = boolean::intersection(&ball, &cylinder).unwrap();
+    let cap = body
+        .model()
+        .faces()
+        .find(|face| face.surface().kind() == SurfaceKind::Sphere)
+        .unwrap();
+    let first = latitude_cut(cap, 4, SurfaceIntersectionOperand::Second).unwrap();
+    let cold =
+        replay_chart(&serde_json::from_str(&first.model().to_json().unwrap()).unwrap()).unwrap();
+    equal_volume(
+        &cold,
+        &(Real::from(196) * Real::pi() / Real::from(3)).unwrap(),
+    );
+}
+
+/// The second sphere's chart runs backwards along the retained circle.
+/// Both the lower cap and the band contain the z = 1 rim.
+#[test]
+fn split_latitude_with_mirrored_longitude() {
+    let other = Surface::sphere(
+        Point3::new(0.into(), 0.into(), 2.into()),
+        Vector3::x(),
+        -Vector3::y(),
+        -Vector3::z(),
+        5.into(),
+    )
+    .unwrap();
+    for band in [false, true] {
+        let model = partitioned_ball(band);
+        let face = if band {
+            band_face(&model)
+        } else {
+            large_cap(&model)
+        };
+        let SurfaceSurfaceIntersection::Curve(trace) =
+            other.intersect_surface(face.surface().geometry()).unwrap()
+        else {
+            panic!("expected a complete latitude")
+        };
+        let split = face
+            .split_by_surface_curve(&trace, SurfaceIntersectionOperand::Second)
+            .unwrap();
+        let cut = split.details().closed().unwrap();
+        equal_measure(
+            &cut.second_face().area().unwrap(),
+            &(Real::from(20) * Real::pi()),
+        );
+        check_ball(
+            &replay_chart(&serde_json::from_str(&split.model().to_json().unwrap()).unwrap())
+                .unwrap(),
+        );
+    }
+}
+
+/// Fresh validation must recover all bands from the archive. Reflect
+/// the reloaded sphere and split an interior band one more time.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn split_latitude_fresh_replay() {
+    model_replay::in_both(
+        "split_latitude_fresh_replay",
+        "HYPERBREP_LATITUDE_RECEIVER",
+        || {
+            let source = partitioned_ball(true);
+            latitude_cut(band_face(&source), 0, SurfaceIntersectionOperand::First)
+                .unwrap()
+                .model()
+                .to_json()
+                .unwrap()
+        },
+        |text| {
+            let model = RawModel::from_json(text, &ArchiveLimits::default())
+                .unwrap()
+                .validate()
+                .unwrap();
+            assert_eq!(model.to_json().unwrap(), text);
+            let moved = model
+                .transformed(&Matrix4::affine_nonuniform_scale([
+                    (-1).into(),
+                    1.into(),
+                    1.into(),
+                ]))
+                .unwrap();
+            let lower = moved
+                .faces()
+                .find(|face| {
+                    face.inner().len() == 1
+                        && hyperlimit::compare_reals(
+                            &face.area().unwrap(),
+                            &(Real::from(40) * Real::pi()),
+                            STRICT_PREDICATES,
+                        )
+                        .value()
+                            == Some(std::cmp::Ordering::Equal)
+                })
+                .unwrap();
+            let cut = latitude_cut(lower, -3, SurfaceIntersectionOperand::First).unwrap();
+            assert_eq!(cut.model().faces().count(), 5);
+            check_ball(cut.model());
+        },
+    );
+}
+
+/// Measure a complete equator cut, native archive round trip and
+/// exact volume query. The strict edit must certify under either policy.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn split_latitude_dispatch() {
+    use hyperreal::dispatch_trace;
+    let source = partitioned_ball(true);
+    for policy in [
+        hypercurve::PredicatePolicy::STRICT,
+        hypercurve::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        let receipt = hypercurve::evaluate_under(policy, || {
+            dispatch_trace::reset();
+            let volume = dispatch_trace::with_recording(|| {
+                let cut = latitude_cut(band_face(&source), 0, SurfaceIntersectionOperand::Second)
+                    .unwrap();
+                let json = cut.model().to_json().unwrap();
+                let replay = RawModel::from_json(&json, &ArchiveLimits::default())
+                    .unwrap()
+                    .validate()
+                    .unwrap();
+                assert_eq!(replay.to_json().unwrap(), json);
+                replay.solids().next().unwrap().volume().unwrap()
+            });
+            let trace = dispatch_trace::take_trace();
+            let count = |path| trace.path_count("hyperlimit", "compare_reals", path);
+            assert_eq!(count("certified-real-ordering"), 600);
+            assert_eq!(count("exact-rational"), 275);
+            volume
+        });
+        equal_measure(
+            &receipt.certified().unwrap(),
+            &(Real::from(500) * Real::pi() / Real::from(3)).unwrap(),
+        );
+    }
 }

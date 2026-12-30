@@ -66653,9 +66653,13 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Edit revisions](rustdoc-audit.part-6.md#edit-revisions-30-december-2026)
 
+## Spherical latitude edits (30 December 2026)
+
+[Spherical latitude edits](rustdoc-audit.part-6.md#spherical-latitude-edits-30-december-2026)
+
 ## Next work
 
-At this checkpoint 449 Rust files match explicit versions and 3,159
+At this checkpoint 456 Rust files match explicit versions and 3,152
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Check the fallback for private scalar owners, boxed fractions and
@@ -66663,9 +66667,9 @@ multiword limbs separately from the [folded cubic](rustdoc-audit.part-6.md#ratio
 Review Bareiss and coefficient adapters. Check arena copies, staged
 path and edge arrays, validation reports and single-solid publication
 in Hyperbrep. Follow selected parameters into `topology/edit/edge.rs`.
-Reproduce a third latitude inside an existing spherical band. The
-cap splitter currently rejects any inner wire before inspecting
-the new latitude. Check whether it reports a false material exclusion.
+Check replay after subdividing the two separated caps on a cylinder
+and after cutting one side of a lens. Test a coincident rim across the
+periodic seam and a trace carried by a different surface chart.
 Check how incomplete chart comparisons in `unique_surface_traces`
 propagate resource failures. Check boxed results and retained capacity
 when many endpoint contacts coalesce.

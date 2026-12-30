@@ -1649,6 +1649,15 @@ periodic two-loop spherical-band face; sphere/slab intersection selects that
 face with two planar disks and carries the same exact query, symmetry,
 transform, and persistence guarantees without a longitude seam.
 
+[Further latitude cuts](../../../docs/research/rustdoc-audit.part-6.md#spherical-latitude-edits-30-december-2026) divide a cap or
+a full band strictly between its limits. The first face retains the lower
+part in the face chart for either longitude direction. Native replay
+checks that successive bands on one sphere meet exactly, including
+when polar axes reverse. This covers whole spheres, a strip between
+disks, a coaxial bore or two outward cylinder walls, and a polar region
+closed by a disk or one finite coaxial wall and disk. A connected strip
+proof cannot certify separate cap groups or a lens on distinct spheres.
+
 An authored-frame-aligned coaxial sphere/cylinder intersection similarly
 selects two periodic spherical caps and the central four-patch cylindrical
 band. Certification proves complete cylinder parameter-cell coverage, a common
