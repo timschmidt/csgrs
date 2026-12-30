@@ -102,6 +102,7 @@ pub use crate::rational::ExactDyadicWideLinePoint2;
 ///
 pub use crate::rational::Rational;
 /// Limits rational cache publication during synchronous temporary arithmetic.
+///
 pub use crate::rational::TransientArithmetic;
 
 mod structural;

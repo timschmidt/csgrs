@@ -4736,8 +4736,9 @@ fn polynomial_bezier_point_storage_is_retryable() {
 /// Exercise actual point owners and both cumulative table allocations.
 /// The cubic x = 1 + (2t−1)³ has a stationary midpoint but no
 /// reversal. With controls alternating between zero and two, the
-/// midpoint rows contain only ones. Other scalar payloads can have
-/// the same allocation layout as a point on the host.
+/// midpoint rows contain only ones. The folded cubic x = 6t(1−t)
+/// reverses at 3/2. Its rational shifts and square roots used to
+/// allocate infallibly with the same layout as a point on Linux.
 #[test]
 fn bezier_measurement_storage_is_retryable() {
     use hypercurve::{
@@ -4747,49 +4748,51 @@ fn bezier_measurement_storage_is_retryable() {
     use std::alloc::Layout;
 
     let p = Point2::from_values;
-    let c = CubicBezier2::new(p(0, 0), p(2, 0), p(0, 0), p(2, 0));
     let half = (Real::one() / Real::from(2)).unwrap();
     let (owner, layout) =
         test_allocation::try_refuse(None, 0, || Point2::try_from([Real::zero(), Real::one()]));
     assert_eq!(owner, Err(CurveError::StorageUnavailable));
     assert!(layout.is_some());
-    let length = || c.refined_length_bounds(1);
-    for skip in 0..5 {
+    for (x2, x3, total) in [(2, 0, 3), (0, 2, 2)] {
+        let c = CubicBezier2::new(p(0, 0), p(2, 0), p(x2, 0), p(x3, 0));
+        let length = || c.refined_length_bounds(1);
+        for skip in 0..5 {
+            assert_eq!(
+                refuse(layout, skip, length),
+                Err(CurveError::StorageUnavailable)
+            );
+        }
+        let (result, extra) = test_allocation::try_refuse(layout, 5, length);
+        assert!(extra.is_none());
+        let bounds = result.unwrap();
+        assert_eq!(bounds.lower(), &Real::from(total));
+        assert_eq!(bounds.upper(), bounds.lower());
+
+        let prefix = || c.prefix_length_bounds(half.clone());
+        for skip in 0..3 {
+            let error = refuse(layout, skip, prefix).unwrap_err();
+            assert_eq!(error.family(), Some(CurveFamily2::CubicBezier));
+            assert!(
+                matches!(error,ExactCurveError::Blocked(b) if b.reason()==UncertaintyReason::StorageUnavailable && b.operation()==CurveOperation2::Evaluation)
+            );
+        }
+        let (result, extra) = test_allocation::try_refuse(layout, 3, prefix);
+        assert!(extra.is_none());
+        let bounds = result.unwrap();
+        assert_eq!(bounds.lower(), &(Real::from(total) * &half));
+        assert_eq!(bounds.upper(), bounds.lower());
+
+        let table = || BezierAreaMomentPrefixSums2::from_cubics([&c]);
         assert_eq!(
-            refuse(layout, skip, length),
+            refuse(
+                Some(Layout::array::<BezierAreaMoments2>(2).unwrap()),
+                0,
+                table
+            ),
             Err(CurveError::StorageUnavailable)
         );
+        assert_eq!(table().unwrap().total(), &BezierAreaMoments2::zero());
     }
-    let (result, extra) = test_allocation::try_refuse(layout, 5, length);
-    assert!(extra.is_none());
-    let bounds = result.unwrap();
-    assert_eq!(bounds.lower(), &Real::from(2));
-    assert_eq!(bounds.upper(), bounds.lower());
-
-    let prefix = || c.prefix_length_bounds(half.clone());
-    for skip in 0..3 {
-        let error = refuse(layout, skip, prefix).unwrap_err();
-        assert_eq!(error.family(), Some(CurveFamily2::CubicBezier));
-        assert!(
-            matches!(error,ExactCurveError::Blocked(b) if b.reason()==UncertaintyReason::StorageUnavailable && b.operation()==CurveOperation2::Evaluation)
-        );
-    }
-    let (result, extra) = test_allocation::try_refuse(layout, 3, prefix);
-    assert!(extra.is_none());
-    let bounds = result.unwrap();
-    assert_eq!(bounds.lower(), &(Real::from(2) * half));
-    assert_eq!(bounds.upper(), bounds.lower());
-
-    let table = || BezierAreaMomentPrefixSums2::from_cubics([&c]);
-    assert_eq!(
-        refuse(
-            Some(Layout::array::<BezierAreaMoments2>(2).unwrap()),
-            0,
-            table
-        ),
-        Err(CurveError::StorageUnavailable)
-    );
-    assert_eq!(table().unwrap().total(), &BezierAreaMoments2::zero());
     let areas = || {
         BezierAreaPrefixSums2::from_contributions([Real::one()].into_iter().filter(|_| true))
     };

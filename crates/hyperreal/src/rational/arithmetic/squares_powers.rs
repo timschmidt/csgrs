@@ -290,8 +290,10 @@ impl Rational {
     /// Returns a nonnegative rational `a` and an integer `b` with the original
     /// sign. Zero returns `(0, 0)`; a fully extracted positive square has `b = 1`.
     /// Permanent integer inputs reuse the integer constructor for both
-    /// factors, including a residual equal to the original value. A cold
-    /// transient miss can still need a private owner.
+    /// factors, including a residual equal to the original value.
+    /// For permanent fractions whose two magnitudes are fully extracted,
+    /// try the reduced fraction pool and use the original sign as residual.
+    /// A cold transient miss can still need a private owner.
     /// The residual denominator is rationalized, so `1/2` becomes `(1/2, 2)`.
     /// Negative inputs are valid factorizations, not real square-root results.
     /// Internally unreduced values are canonicalized before extraction.
@@ -318,7 +320,8 @@ impl Rational {
         if self.sign == NoSign {
             return (Self::zero(), Self::zero());
         }
-        if self.0.is_permanent() && self.denominator.is_one()
+        let permanent = self.0.is_permanent();
+        if permanent && self.denominator.is_one()
             && let Some(n) = self.numerator.to_u64()
         {
             let (root, rest) = Self::extract_square_u64(n);
@@ -331,6 +334,14 @@ impl Rational {
         let (sign, numerator, denominator) = self.into_parts();
         let (nroot, nrest) = Self::extract_square(numerator);
         let (droot, drest) = Self::extract_square(denominator);
+        // A reduced noninteger square has coprime roots and droot > 1.
+        if permanent && nrest.is_one() && drest.is_one()
+            && let (Some(n), Some(d)) = (nroot.to_u128(), droot.to_u128())
+            && let Some(root) = Self::small_reduced_fraction(Plus, n, d)
+        {
+            crate::trace_dispatch!("rational", "square_extraction", "pooled-fraction");
+            return (root, if sign == Minus { Self::minus_one() } else { Self::one() });
+        }
         // Rationalize the residual denominator to align common quadratic surds
         // without claiming a complete squarefree normal form:
         //

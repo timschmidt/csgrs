@@ -11,13 +11,9 @@
 //! inherited source method returns None. Detailed adapters may carry additional
 //! context separately; this enum does not retain it or prescribe recovery actions.
 
-// We need to refer to these types in the documentation
-#[allow(unused_imports)]
-use crate::{Rational, Real};
-
 /// Payload-free failure categories shared by scalar construction and operations.
 ///
-/// Used by checked APIs involving [`Real`] and [`Rational`], as well as expression
+/// Used by checked APIs involving [`crate::Real`] and [`crate::Rational`], as well as expression
 /// evaluation and native interchange. Some parsers instead return text diagnostics;
 /// this is not a promise that every failing API returns Problem or that every caller
 /// uses the same category for a related failure.
@@ -28,7 +24,6 @@ use crate::{Rational, Real};
 /// fallback arm for future variants. UnknownZero and UnknownCertificate preserve
 /// missing-evidence distinctions; neither should be turned into a false predicate,
 /// a numeric zero or proof that input is invalid.
-
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum Problem {
@@ -118,10 +113,12 @@ pub enum Problem {
     /// The operation did not complete its declared refinement/conversion schedule or guard.
     ///
     /// Current callers use this category for unresolved bounded sign/rounding/domain
-    /// decisions, conversion or representation size guards, cancellation, and some
-    /// unavailable prerequisite constructions. It carries no limit, consumed-work
-    /// counter or distinct cancellation reason. Thus the variant alone does not prove
-    /// that a configured total-work or memory budget was reached.
+    /// decisions, conversion or representation size guards and some unavailable
+    /// prerequisites. For example, the scientific parser reports this on a
+    /// refused digit buffer. Native scientific display also prints `[Exhausted]`
+    /// on an observed stop during magnitude discovery. For typed cancellation
+    /// of nonrational scientific output, use [`crate::Real::try_scientific`].
+    /// This variant carries no limit or consumed-work counter.
     ///
     /// This documents existing error granularity; it does not establish compliance
     /// with a stronger typed-resource contract or prove the exact result impossible.

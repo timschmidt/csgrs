@@ -165,3 +165,29 @@ fn cancellation_keeps_chord_differences_private() {
         .unwrap();
     assert_eq!(published.storage_identity(), reused.storage_identity());
 }
+
+/// The folded cubic's control sum, step and chord use inline values.
+/// Refuse the very first request regardless of layout so a new scalar
+/// owner cannot escape detection when point and rational sizes differ.
+#[test]
+fn folded_metric_scalars_need_no_heap() {
+    let one = Rational::one();
+    let two = Rational::new(2);
+    let half = Rational::try_from(0.5).unwrap();
+    let square = Rational::try_from(2.25).unwrap();
+    let (values, refused) = test_allocation::try_refuse(None, 0, || {
+        let sum = &one + &two;
+        let peak = &half + &one;
+        let step = &peak - &one;
+        (sum, peak, step, square.extract_square_reduced())
+    });
+    assert!(refused.is_none());
+    let (sum, peak, step, (root, residual)) = values;
+    assert_eq!(sum, Rational::new(3));
+    assert_eq!(peak, Rational::fraction(3, 2).unwrap());
+    assert_eq!(step, half);
+    assert_eq!(root, peak);
+    assert_eq!(residual, one);
+    assert_eq!(root.storage_identity(), peak.storage_identity());
+    assert_eq!(step.storage_identity(), half.storage_identity());
+}

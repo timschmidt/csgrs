@@ -10072,3 +10072,125 @@ Local evidence branch `rustdoc-metric-control-storage-20261230` at
 `7117c35d734670840025524da354978705b6c370` retains
 `docs/evidence/2026-12-30-metric-control-storage` (110 files, 577,321 bytes,
 digest `5b5ae09e7795ced0a50380f5e1878831d4205b2acc54e9662f5b9b946ca1a260`).
+
+## Rational shifts and square factors (30 December 2026)
+
+On `42975752ab257a047fe9b4ddf8fc9c7e6b8a276e`, Hyperreal owns
+exact rational shifts and square factors. Hypercurve consumes
+them in polynomial lengths (P1, P4, P6, P8–P10, P17–P20, P35–P37).
+The [original metric witness](#polynomial-lengths-and-prefix-sums-30-december-2026)
+and the new public test both aborted on allocation refusal.
+
+### Reproduction and repair
+
+For x controls (0, 2, 2, 0) at y = 0 the cubic 6t(1−t) has a
+single turning point at t = 1/2. Its first half has length 3/2
+and its total variation is 3. The third request matching the point
+layout on x86-64 Linux reached an infallible 104-byte rational owner
+while adding one and two. Tracing without refusal counted 18 matching
+requests for the first full query and six for its prefix. Repeating
+both gave eight and six. Unit shifts and square extraction accounted
+for the extra requests. Both passes now show just the five and three
+point requests.
+
+- An ordinary permanent integer can initialize its successor in
+  the existing signed slots. Ordinary integer subtraction retains
+  private differences outside the identity cases.
+- For a permanent fraction, use the checked word sum. With d > 1
+  and gcd(n,d) = 1, gcd(n ± d,d) = 1, including across a sign
+  change. Only eligible results can share a slot. Both transient
+  modes still forbid publishing cold fractions.
+- When both magnitudes of a permanent fraction are squares, their
+  positive integer roots remain coprime. Reuse the reduced root
+  and signed unit where possible. Partial extraction still
+  rationalizes the residual denominator. Checked both signs, a
+  denominator of 2^62, out-of-pool numerators and independent
+  private operands against BigRational.
+
+Refused the next allocation regardless of layout around the
+scalar sequence. For both the fold and the monotone stationary
+cubic, refused each point and checked the exact retry and absence
+of another matching request. Checked prefix family, operation and
+storage reason, both cumulative tables and the two traced shifts
+and one factor pair. No change to geometric predicate order.
+Private payloads, multiword limbs and cold fallback storage can
+still abort. The [tradeoff entry](feature-tradeoffs.md#rational-shifts-and-square-factors-30-december-2026)
+records request traffic and lifetime limits.
+
+### Source and rendering review
+
+Reviewed 16 file versions (6,314 lines). For the three current
+arithmetic records on the parent, reviewed every changed line
+against the recorded versions. Read the other 13 files in full.
+The root storage suite receives credit only for its changed test.
+Checked tagged permanent borrows, dynamic strong and weak counts,
+unique mutation, cache key expiration and thread transfer. Reviewed
+the facade and included arithmetic fragments' wiring, the ten
+expanded integer ingress and export pairs, finite float decoding,
+signed zero, subnormals and nonfinite rejection. The replay corpus
+checks JSON and CBOR and exports the original value. Its integer
+cases widen before conversion. The MPFR fixtures check directed
+endpoints on an integer grid and register thread-local teardown.
+
+The public summary check caught a missing paragraph break that
+merged a line-capacity note into `TransientArithmetic`. Moved
+the capacity note to the rational module. Checked both rendered
+summaries, documented mixed-fraction display and its separate
+reader, and distinguished scientific display's stop marker from
+the checked API's cancellation error. The trace macro regression
+requires lexical order with tracing and no argument evaluation
+without it. Updated the four affected integration records.
+
+- Whole-file SHA-256 `crates/hyperreal/src/lib.rs` `35d5928795c8a5486e8a7ba089cd97f02c323ef4802d62fc43d0808ee4a2c3fd`
+- Whole-file SHA-256 `crates/hyperreal/src/problem.rs` `3c37b16e1f94a30e80e1c30dcfe0987dde44bf01c6e6dffed2d12f8833db428c`
+- Whole-file SHA-256 `crates/hyperreal/src/rational/arithmetic.rs` `174263a5e1cfecb8912d4e5e1681e78a83a4dd366ce9ff48a992b7fc3d39772c`
+- Whole-file SHA-256 `crates/hyperreal/src/rational/mod.rs` `d5f6b15f68937ed73f4e5521e4509fc7c446a98c7f41b2af09672f7904b4f793`
+- Whole-file SHA-256 `crates/hyperreal/src/rational/parse.rs` `46a183f8789db211d97e1f3bdd285a5f1662efe88413a1952033b73e39762201`
+- Whole-file SHA-256 `crates/hyperreal/src/trace.rs` `bdb8184e2c5a718ee3916fb5d82b0deae08be2566fc0f607d36dbf117283f4bc`
+- Whole-file SHA-256 `crates/hyperreal/tests/support/mpfr.rs` `40f4fbc2f8fff952ba2f508435bb7867100ac9cdcc65a8797db1856e71a418cc`
+- Whole-file SHA-256 `crates/hyperreal/tests/support/mpfr_enclosure.rs` `5b861efd2a7d6f755818b5614474008af83ed30e33579f4492f8dff8c761b915`
+- Whole-file SHA-256 `crates/hyperreal/src/rational/arithmetic/ownership.rs` `027a9d1bff306b61d56897cb6a8c8386bf72e11635d2a9c66a354750dd3fe9f7`
+- Whole-file SHA-256 `crates/hyperreal/src/rational/arithmetic/squares_powers.rs` `6500bcf16311c39b462316a28fe292d97cf01dabd284693935358ed13d5c065d`
+- Whole-file SHA-256 `crates/hyperreal/src/rational/arithmetic/ops.rs` `25b28c6eceef7916e6f6eaaea1e274184078bec3d15453ef08f7c78ca7af97d3`
+- Whole-file SHA-256 `crates/hyperreal/src/rational/arithmetic/retention_tests.rs` `337f4d2fb110ef08095cd6ced2fa4fbfb1b5badb560a64e804a0d332ab201260`
+- Whole-file SHA-256 `tests/scalar_identities.rs` `0f3f3fb473a063640e5ed686e6164abda30257b14f530a5dfd2444d828d8bda0`
+- Whole-file SHA-256 `crates/hyperreal/src/rational/arithmetic/as_ref.rs` `ef672d0d8231fea65a124406c5ce596a2a68fd7c816d3cadbf9928c229b799dd`
+- Whole-file SHA-256 `crates/hyperreal/src/rational/convert.rs` `3cee02b7d8dfe1c1f6f08152303b17c750f484f3183bace72d35b270bb11bb95`
+- Whole-file SHA-256 `crates/hyperreal/tests/numeric_roundtrip_formats.rs` `f9c40f7207bd805b6df31ba869a27ed3bbb2af6bff1e46ec8caed02cbfbc68a3`
+
+### Checks and limits
+
+Hyperreal default and all-feature public and private Rustdoc
+passed with warnings denied. Checked 2,956 and 3,264 declarations,
+468 and 541 fields, derived methods, links and exports. A repeat
+with occupied inventory directories was rejected. Fresh outputs
+passed. Nightly checked 1,267 unit registrations, 87 storage,
+six scalar identity and ten numeric replay registrations. The
+repository scan counted 103,451 literal descriptions across
+105,312 parsed declarations, 1,858 inner module descriptions,
+three included READMEs and all 1,284 block locals. The first
+integration check flagged the tradeoff entry. All 115 digests
+matched after recording that review.
+
+Linux passed 1,134 default and 1,192 traced Hyperreal units
+(four ignored each), 46 all-feature nightly cases, 52 scientific,
+public numeric and rational oracle tests, ten replay tests on
+each toolchain, 52 doctests and one allocation profile test.
+Stable passed the 87 storage and six scalar identity tests.
+Nightly repeated four focused cases. Linux and Node WASI preview 1
+each passed 127 Hypercurve units. WASI emitted its experimental
+runtime warning. Counts overlap. Formatting and all-feature
+all-target Hyperreal and Hypercurve Clippy passed. A diagnostic
+script initially missed the loop-local fixture. Repeating the
+original standalone fixture on both revisions verified the
+allocation counts. Checked five patches against the parent
+and the final patch against staged bytes. Full workflows were waived.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 20 serial issue IDs, 40 failing checks, four
+controls and R7 split. No new CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-scalar-midpoint-20261230` at
+`78b36a4dfa740aae5ad2a4df5eaaf4e00c37dd20` retains
+`docs/evidence/2026-12-30-scalar-midpoint` (97 files, 457,365 bytes,
+digest `82472d430c9cfe5a423acfff507a1b5e2b11931678d67d9931a6bf91f570005f`).

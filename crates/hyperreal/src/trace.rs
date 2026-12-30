@@ -8,14 +8,7 @@
 //!
 //! The macro records a chosen label, not a correctness certificate, policy receipt
 //! or timing measurement. It does not choose or reorder arithmetic paths. Trace
-//! storage, aggregation and recording scope belong to dispatch_trace; this shim
-//! adds no independent resource budget or failure classification.
-//!
-//! Make the selected lexical macro available to crate-local path-based invocations.
-//!
-//! The crate root re-exports this alias for crate::trace_dispatch! callers.
-//! Visibility remains crate-local; forwarding keeps the macro's $crate resolution
-//! and feature-specific argument semantics, without a public exported macro.
+//! storage, aggregation and recording scope belong to the collector.
 
 /// Forward one dispatch event to this crate's shared collector when tracing is compiled.
 ///
@@ -58,3 +51,22 @@ macro_rules! trace_dispatch {
 /// Visibility remains crate-local; forwarding keeps the macro's $crate resolution
 /// and feature-specific argument semantics, without a public exported macro.
 pub(crate) use trace_dispatch;
+
+/// Label expressions run once in order even outside a recording scope
+/// when tracing is compiled. The disabled expansion must skip all three.
+#[test]
+fn dispatch_argument_evaluation() {
+    let calls = std::cell::Cell::new(0);
+    #[cfg(feature = "dispatch-trace")]
+    let label = |digit| {
+        calls.set(calls.get() * 10 + digit);
+        "test"
+    };
+    crate::trace_dispatch!(label(1), label(2), label(3));
+    let expected = if cfg!(feature = "dispatch-trace") {
+        123
+    } else {
+        0
+    };
+    assert_eq!(calls.get(), expected);
+}

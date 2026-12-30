@@ -14,6 +14,22 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Rational shifts and square factors (30 December 2026)
+
+Keep the [small-value reuse](rustdoc-audit.part-6.md#rational-shifts-and-square-factors-30-december-2026).
+A folded cubic now completes both length queries after each refused
+point allocation is retried. Reconsider if the immediate fraction
+range or the transient publication rules change.
+
+On x86-64 Linux relative to `42975752a`, the warm development
+probe dropped from eight requests for 832 bytes to five for 520
+in one subdivision, and from seven for 800 to three for 312 in
+the half-prefix. Both policies produced the same figures and
+kept the 24 prefix multiplications. The existing slots can fill
+earlier and keep results alive for the process lifetime. No slots
+were added. Request bytes include temporary allocations and
+resizes. Peak memory, elapsed time and shipped sizes are unmeasured.
+
 ### Recursive parameter identities (30 December 2026)
 
 Keep the [checked parameter owners](rustdoc-audit.part-6.md#recursive-parameter-identities-30-december-2026).

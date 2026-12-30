@@ -1355,3 +1355,86 @@ fn transient_integer_shifts_cover_both_pool_boundaries() {
         }
     }
 }
+
+/// Cross zero in both directions, exceed the numerator pool and
+/// rationalize incomplete squares. Private operands stay independent
+/// even after publishing both the input and all eligible outputs.
+#[test]
+fn permanent_fraction_shifts_and_square_factors() {
+    let one = Rational::one();
+    for sign in [Plus, Minus] {
+        for (n, d) in [
+            (1_u64, 2_u64),
+            (3, 2),
+            (9, 4),
+            (4, 9),
+            (1, 4),
+            (63, 2),
+            (1, 1 << 62),
+        ] {
+            let x = Rational::small_reduced_fraction(sign, n.into(), d.into()).unwrap();
+            let private = Rational::from_parts_raw(sign, n.into(), d.into());
+            let reference = exact_reference(&x);
+            let shifted = [&one + &x, &x + &one, &x - &one];
+            for (i, value) in shifted.iter().enumerate() {
+                let expected = if i == 2 {
+                    &reference - num::BigRational::one()
+                } else {
+                    &reference + num::BigRational::one()
+                };
+                assert_eq!(exact_reference(value), expected);
+                assert_eq!(
+                    value.0.is_permanent(),
+                    expected.numer().magnitude() <= &63_u8.into()
+                );
+            }
+            let ordinary = [&one + &private, &private + &one, &private - &one];
+            assert_eq!(ordinary, shifted);
+            assert!(ordinary.iter().all(|value| !value.0.is_permanent()));
+
+            let (a, b) = x.extract_square_reduced();
+            assert_eq!(exact_reference(&a).pow(2) * exact_reference(&b), reference);
+            assert_eq!(a.sign(), Plus);
+            assert!(b.denominator().is_one());
+            let square = n.isqrt().pow(2) == n && d.isqrt().pow(2) == d;
+            assert_eq!(a.0.is_permanent(), square);
+            assert_eq!(b.0.is_permanent(), square);
+            assert_eq!(private.extract_square_reduced(), (a, b));
+        }
+    }
+}
+
+/// Count the arithmetic for a folded cubic's midpoint and chord.
+/// Direct extraction bypasses any previously retained reduction.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn folded_fraction_dispatch() {
+    use crate::dispatch_trace::{reset, take_trace, with_recording};
+
+    let half = Rational::small_reduced_fraction(Plus, 1, 2).unwrap();
+    let square = Rational::small_reduced_fraction(Plus, 9, 4).unwrap();
+    let one = Rational::one();
+    reset();
+    let (peak, step, factors) = with_recording(|| {
+        let peak = &one + &half;
+        let step = &peak - &one;
+        (peak, step, square.extract_square_reduced())
+    });
+    let trace = take_trace();
+    assert_eq!(
+        trace.path_count("rational", "unit-shift", "word-fraction"),
+        2
+    );
+    assert_eq!(
+        trace.path_count("rational", "word-result", "cached-small-dyadic"),
+        2
+    );
+    assert_eq!(
+        trace.path_count("rational", "square_extraction", "pooled-fraction"),
+        1
+    );
+    assert_eq!(trace.rational.temporary_rationals, 4);
+    assert_eq!(peak, Rational::fraction(3, 2).unwrap());
+    assert_eq!(step, half);
+    assert_eq!(factors, (peak, one));
+}

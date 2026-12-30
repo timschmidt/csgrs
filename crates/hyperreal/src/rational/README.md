@@ -47,17 +47,23 @@ when −7/11 has never been used.
 
 Square extraction on a permanent integer can reuse the same slots
 for its factors. For example, −18 gives (3, −2) because 3² × −2 = −18.
-After checking for a retained reciprocal, inversion of a pooled nonunit
-integer can borrow the corresponding signed unit fraction. These paths
-let a diagonal unit direction use both 2 and 1/2 without retaining a
-new pair of reciprocal links.
+When both parts of a pooled fraction are squares, extraction can
+reuse the reduced root and signed unit. For example, 9/4 gives
+(3/2, 1). After checking for a retained reciprocal, inversion of a
+pooled nonunit integer can borrow the corresponding signed unit fraction.
+These paths let a diagonal unit direction use both 2 and 1/2 without
+retaining a new pair of reciprocal links.
+
+For a pooled fraction n/d, a shift by ±1 can reuse a small result
+because n ± d remains coprime to d. For example, 1/2 + 1 and 3/2 − 1
+use the same inline slots as the midpoint and step of a folded cubic.
 
 For a pooled integer x of magnitude at least two, x + 1 can borrow an
-already published integer. Ordinary x − 1 keeps an independent nonunit
-result so later arithmetic does not add cache links to a permanent
-integer. The two shifts toward zero from ±2 give the shared signed
-units. Both transient modes can borrow published integer results
-even from private sources.
+existing integer or initialize a slot in ordinary arithmetic.
+Ordinary x − 1 keeps an independent nonunit result so later arithmetic
+does not add cache links to a permanent integer. The two shifts toward
+zero from ±2 give the shared signed units. Both transient modes can
+borrow published integer results even from private sources.
 
 For 1 − x with a pooled or fractional operand, the checked word
 calculation forms the signed result directly when it fits. This lets
@@ -132,7 +138,8 @@ it does not truncate. Root and other specialized helpers have their own domains
 and decline/error contracts, documented with their implementations.
 
 Display is presentation, not general exact replay: an improper fraction can
-print as `1 2/3`, which the parser rejects. Alternate decimal formatting truncates
+print as `1 2/3`. Use `Rational::from_mixed_fraction` for that spelling.
+Ordinary `FromStr` accepts `5/3` instead. Alternate decimal formatting truncates
 at its digit limit. Parsing accepts ASCII digits, one optional leading sign,
 and an optional exponent sign in scientific notation. A separator in a numeric
 component gives a typed syntax error at every input width. See the

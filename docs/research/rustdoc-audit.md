@@ -66569,13 +66569,17 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Polynomial lengths and prefix sums](rustdoc-audit.part-6.md#polynomial-lengths-and-prefix-sums-30-december-2026)
 
+## Rational shifts and square factors (30 December 2026)
+
+[Rational shifts and square factors](rustdoc-audit.part-6.md#rational-shifts-and-square-factors-30-december-2026)
+
 ## Next work
 
-At this checkpoint 272 Rust files match explicit versions and 3,317
+At this checkpoint 285 Rust files match explicit versions and 3,304
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
-Trace the scalar allocation in `Rational::add_one` on the folded
-cubic in the [metric review](rustdoc-audit.part-6.md#polynomial-lengths-and-prefix-sums-30-december-2026).
+Check the fallback for private scalar owners, boxed fractions and
+multiword limbs separately from the [folded cubic](rustdoc-audit.part-6.md#rational-shifts-and-square-factors-30-december-2026).
 Follow rational moment cache insertion, quadratic power growth and
 the partial fraction matrices in `bezier_moment.rs`. Check remaining
 raw translations and infallible point construction. Review benchmark

@@ -1194,8 +1194,9 @@ impl Rational {
     /// Zero identities precede canonicalization and can return original lazy
     /// handles. Other inputs canonicalize before one shortcuts, retained sums,
     /// checked words, wide dyadics, then general denominator-GCD alignment.
-    /// Adding one to a permanent integer or a transient operand can
-    /// borrow an existing signed integer without publishing a cache link.
+    /// Adding one to a permanent value can reuse a small reduced
+    /// result without publishing a cache link. Transient arithmetic
+    /// can also borrow published integer shifts from private inputs.
     /// For reduced inputs only the denominator GCD can cancel from the final
     /// cross-sum, permitting restricted reduction. Eligible results are offered
     /// for retention without changing value or operand order.
@@ -1509,29 +1510,40 @@ impl Neg for Rational {
 
 /// Shared integer translations and exact subtraction for borrowed operands.
 impl Rational {
-    /// Try the signed integer pool for x + 1 or x − 1.
-    /// The input is canonical and nonzero. Ordinary addition can borrow
-    /// from a permanent source. Ordinary subtraction keeps the original
-    /// difference owner so later operations cannot attach its cache links
-    /// to a permanent slot. Transient arithmetic can borrow either shift
-    /// from any source. Only InternIntegers can fill a miss here.
+    /// Try x + 1 or x − 1 on a canonical nonzero operand.
     ///
-    /// Only magnitudes 2 through 64 have slots, so an eligible operand
-    /// fits a byte. Widen before increasing the magnitude. For opposite
-    /// signs cancellation cannot cross zero except at a unit, which has
-    /// no zero-magnitude slot and falls back to the identity path.
+    /// For permanent fractions the checked word sum uses the original
+    /// denominator d since gcd(n ± d, d) = gcd(n, d). The result may
+    /// cross zero. Pool admission respects the enclosing arithmetic
+    /// scope and an uncached result can still allocate.
+    ///
+    /// Ordinary integer addition can initialize a successor slot for
+    /// a permanent source. Ordinary integer subtraction keeps its own
+    /// difference owner so later cache links stay off permanent slots.
+    /// Transient arithmetic can borrow either integer shift from any
+    /// source. Only InternIntegers can fill a transient miss.
+    ///
+    /// A shift into magnitudes 2 through 64 starts within a byte. Widen
+    /// before incrementing and leave zero and units to the fallback.
     fn pooled_unit_shift(&self, unit: Sign) -> Option<Self> {
         debug_assert_ne!(unit, NoSign);
-        if !self.denominator.is_one()
-            || (TRANSIENT_ARITHMETIC.get().is_none() && (unit == Minus || !self.0.is_permanent()))
-        {
+        if !self.denominator.is_one() {
+            if !self.0.is_permanent() {
+                return None;
+            }
+            let shifted = self.add_sub_words(Self::one_ref(), unit == Minus)?;
+            crate::trace_dispatch!("rational", "unit-shift", "word-fraction");
+            return Some(shifted);
+        }
+        let mode = TRANSIENT_ARITHMETIC.get();
+        if mode.is_none() && (unit == Minus || !self.0.is_permanent()) {
             return None;
         }
         let n = u128::from(self.numerator.to_u8()?);
         let magnitude = if self.sign == unit { n + 1 } else { n.checked_sub(1)? };
         let slot = Self::small_integer_slot(self.sign, magnitude)?;
         let Some(value) = slot.get() else {
-            if TRANSIENT_ARITHMETIC.get() == Some(TransientArithmetic::InternIntegers) {
+            if mode != Some(TransientArithmetic::ReuseOnly) {
                 crate::trace_dispatch!("rational", "unit-shift", "intern-integer");
                 return Self::small_integer(self.sign, magnitude);
             }
@@ -1550,7 +1562,8 @@ impl Rational {
     /// The complement of a positive half shares its canonical owner,
     /// including in transient arithmetic. No intermediate negative half
     /// or additional cache link is needed for this fixed point.
-    /// Only transient arithmetic borrows an integer’s published predecessor.
+    /// A permanent fraction can reuse its reduced shift by −1. Only
+    /// transient arithmetic borrows an integer’s published predecessor.
     /// For 1 − x, the checked word kernel forms the final signed numerator
     /// directly for fractions, permanent integers and transient inputs. An
     /// ordinary private integer retains its independent difference owner.
