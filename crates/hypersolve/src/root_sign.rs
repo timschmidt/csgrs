@@ -10,7 +10,7 @@ use endpoints::FieldEndpoint;
 /// A root at either endpoint prevents this open-interval count from succeeding.
 ///
 pub use endpoints::ordered_field_count_roots_between_values;
-/// The empty polynomial gives zero without consulting the field context.
+/// An admitted empty polynomial gives zero without a coefficient operation.
 ///
 pub use endpoints::ordered_field_polynomial_sign_at_value;
 /// Share a signed remainder sequence across interval counts for the same polynomial.
@@ -27,7 +27,7 @@ use crate::integer_interpolation::{
     array_row, primitive_integer_signed_remainder_sequence, reserved_row,
 };
 use crate::ordered_field_roots::{
-    OrderedFieldPolynomialContext, copy_field_row, ordered_field_polynomial_sign_remainder,
+    OrderedFieldPolynomialContext, checked_field_query, copy_field_row, sign_remainder,
     trim_polynomial,
 };
 use crate::root_isolation::{
@@ -128,7 +128,9 @@ fn compact_tuple_row(row: &[Real]) -> Result<std::borrow::Cow<'_, [Real]>, Uncer
 /// Coefficients are in ascending power order. `defining` must have exactly one
 /// distinct root in the supplied interval; selection and coefficient-field
 /// identity remain owned by the caller. Repeated roots are allowed. Endpoint
-/// roots, point intervals and invalid interval metadata return `None`.
+/// roots, non-increasing or undecidable bounds and counts other than one
+/// return `None`. The optional point witness is unused. This query does
+/// not revalidate the supplied root count or the point witness.
 ///
 /// The division-free Sturm-Tarski chain uses only the existing field
 /// arithmetic and exact signs. Positive pseudo-remainder scales preserve the
@@ -138,72 +140,76 @@ fn compact_tuple_row(row: &[Real]) -> Result<std::borrow::Cow<'_, [Real]>, Uncer
 /// Only two successive polynomials are retained; no root refinement, field
 /// projection or independent root isolation is required. Unavailable field
 /// decisions and refused solver rows propagate through the context's error type.
+///
+/// A shared work denial returns the field's [work error](OrderedFieldPolynomialContext::work_error).
 pub fn ordered_field_sign_at_selected_root<C, F: OrderedFieldPolynomialContext<C>>(
     defining: &[C],
     predicate: &[C],
     interval: &IsolatedRootInterval,
     field: &mut F,
 ) -> Result<Option<Ordering>, F::Error> {
-    if interval.distinct_root_count != 1
-        || sign(&(&interval.upper - &interval.lower)) != Some(Ordering::Greater)
-    {
-        return Ok(None);
-    }
-    let mut first = copy_field_row(defining, field)?;
-    field.normalize_positive_scale(&mut first)?;
-    trim_polynomial(&mut first, field)?;
-    if first.len() < 2 {
-        return Ok(None);
-    }
-    let lower_sign = field_polynomial_sign(&first, &interval.lower, field)?;
-    let upper_sign = field_polynomial_sign(&first, &interval.upper, field)?;
-    if lower_sign == Ordering::Equal || upper_sign == Ordering::Equal {
-        return Ok(None);
-    }
-    let mut predicate = copy_field_row(predicate, field)?;
-    field.normalize_positive_scale(&mut predicate)?;
-    trim_polynomial(&mut predicate, field)?;
-    if predicate.is_empty() {
-        return Ok(Some(Ordering::Equal));
-    }
-    if let [constant] = predicate.as_slice() {
-        return field.sign(constant).map(Some);
-    }
-    let Some(product_len) = (first.len() - 1).checked_add(predicate.len() - 1) else {
-        return Ok(None);
-    };
-    // The chain's first division, `defining' * predicate mod defining`, has
-    // a known elimination count; decline before forming its product.
-    let budget = RemainderBudget::new(field.remainder_elimination_budget());
-    if !budget.covers(product_len.saturating_sub(first.len() - 1)) {
-        return Ok(None);
-    }
-    let zero = field.constant(&Real::zero())?;
-    let mut second = reserved_row(product_len).map_err(F::storage_error)?;
-    for _ in 1..product_len {
-        second.push(field.copy_coefficient(&zero)?);
-    }
-    second.push(zero);
-    for (power, coefficient) in first.iter().enumerate().skip(1) {
-        let derivative = field.scale(coefficient, &Real::from(power as u128))?;
-        for (other_power, other) in predicate.iter().enumerate() {
-            let term = field.multiply(&derivative, other)?;
-            let entry = &mut second[power - 1 + other_power];
-            *entry = field.add(entry, &term)?;
+    checked_field_query(field, |field| {
+        if interval.distinct_root_count != 1
+            || sign(&(&interval.upper - &interval.lower)) != Some(Ordering::Greater)
+        {
+            return Ok(None);
         }
-    }
-    Ok(field_remainder_variations(
-        first,
-        second,
-        [
-            FieldEndpoint::Real(&interval.lower),
-            FieldEndpoint::Real(&interval.upper),
-        ],
-        [lower_sign, upper_sign],
-        budget,
-        field,
-    )?
-    .and_then(|v| query_sign_from_variations(v[0], v[1])))
+        let mut first = copy_field_row(defining, field)?;
+        field.normalize_positive_scale(&mut first)?;
+        trim_polynomial(&mut first, field)?;
+        if first.len() < 2 {
+            return Ok(None);
+        }
+        let lower_sign = field_polynomial_sign(&first, &interval.lower, field)?;
+        let upper_sign = field_polynomial_sign(&first, &interval.upper, field)?;
+        if lower_sign == Ordering::Equal || upper_sign == Ordering::Equal {
+            return Ok(None);
+        }
+        let mut predicate = copy_field_row(predicate, field)?;
+        field.normalize_positive_scale(&mut predicate)?;
+        trim_polynomial(&mut predicate, field)?;
+        if predicate.is_empty() {
+            return Ok(Some(Ordering::Equal));
+        }
+        if let [constant] = predicate.as_slice() {
+            return field.sign(constant).map(Some);
+        }
+        let Some(product_len) = (first.len() - 1).checked_add(predicate.len() - 1) else {
+            return Ok(None);
+        };
+        // The chain's first division, `defining' * predicate mod defining`, has
+        // a known elimination count; decline before forming its product.
+        let budget = RemainderBudget::new(field.remainder_elimination_budget());
+        if !budget.covers(product_len.saturating_sub(first.len() - 1)) {
+            return Ok(None);
+        }
+        let zero = field.constant(&Real::zero())?;
+        let mut second = reserved_row(product_len).map_err(F::storage_error)?;
+        for _ in 1..product_len {
+            second.push(field.copy_coefficient(&zero)?);
+        }
+        second.push(zero);
+        for (power, coefficient) in first.iter().enumerate().skip(1) {
+            let derivative = field.scale(coefficient, &Real::from(power as u128))?;
+            for (other_power, other) in predicate.iter().enumerate() {
+                let term = field.multiply(&derivative, other)?;
+                let entry = &mut second[power - 1 + other_power];
+                *entry = field.add(entry, &term)?;
+            }
+        }
+        Ok(field_remainder_variations(
+            first,
+            second,
+            [
+                FieldEndpoint::Real(&interval.lower),
+                FieldEndpoint::Real(&interval.upper),
+            ],
+            [lower_sign, upper_sign],
+            budget,
+            field,
+        )?
+        .and_then(|v| query_sign_from_variations(v[0], v[1])))
+    })
 }
 
 /// Counts distinct real roots in an open interval over an exact ordered field.
@@ -214,20 +220,24 @@ pub fn ordered_field_sign_at_selected_root<C, F: OrderedFieldPolynomialContext<C
 /// a nonzero constant or a rootless interval returns `Some(0)`. Coefficient
 /// decisions and refused rows or copies propagate through the caller's field
 /// context. The chain limit bounds eliminations alone.
+///
+/// A shared work denial returns the field's [work error](OrderedFieldPolynomialContext::work_error).
 pub fn ordered_field_count_roots<C, F: OrderedFieldPolynomialContext<C>>(
     defining: &[C],
     lower: &Real,
     upper: &Real,
     field: &mut F,
 ) -> Result<Option<usize>, F::Error> {
-    if sign(&(upper - lower)) != Some(Ordering::Greater) {
-        return Ok(None);
-    }
-    count_roots_at_endpoints(
-        defining,
-        [FieldEndpoint::Real(lower), FieldEndpoint::Real(upper)],
-        field,
-    )
+    checked_field_query(field, |field| {
+        if sign(&(upper - lower)) != Some(Ordering::Greater) {
+            return Ok(None);
+        }
+        count_roots_at_endpoints(
+            defining,
+            [FieldEndpoint::Real(lower), FieldEndpoint::Real(upper)],
+            field,
+        )
+    })
 }
 
 /// Construct the formal derivative in ascending order for both streaming
@@ -325,8 +335,7 @@ fn visit_signed_remainders<C, F: OrderedFieldPolynomialContext<C>>(
         if !budget.spend(&first, &second) {
             return Ok(None);
         }
-        let Some(remainder) = ordered_field_polynomial_sign_remainder(&first, &second, field)?
-        else {
+        let Some(remainder) = sign_remainder(&first, &second, field)? else {
             return Ok(None);
         };
         first = second;
@@ -340,75 +349,83 @@ fn visit_signed_remainders<C, F: OrderedFieldPolynomialContext<C>>(
 /// Decides whether `predicate` vanishes at the unique selected root of
 /// `defining` in `interval`, over an exact ordered field.
 ///
-/// The selected root vanishes `predicate` exactly when it is a root of
+/// The caller certifies one distinct interior root and nonroot endpoints.
+/// The query checks the count tag and width, ignoring any point witness.
+/// The predicate vanishes at the selected root exactly when it is a root of
 /// `gcd(defining, predicate)`. A Euclidean remainder sequence of the two
 /// polynomials (positive pseudo-remainder scales; exact leading-coefficient
 /// signs) finds that gcd without forming `defining' * predicate` or signing
 /// any chain member at the interval endpoints. A constant gcd proves a
 /// nonzero value. Because the gcd divides `defining`, a gcd sign change
 /// across the interval proves zero at any degree; a linear gcd without one
-/// proves a nonzero value. Other gcds, endpoint roots and invalid intervals
-/// return `None`; callers keep the complete Sturm-Tarski sign query.
+/// proves a nonzero value. A zero predicate vanishes immediately. A gcd
+/// root at an endpoint or equal endpoint signs for a higher-degree gcd
+/// give `None`. A local elimination limit can also give `None`. Only the
+/// gcd needs endpoint signs, so this shortcut cannot validate the
+/// defining polynomial's endpoint precondition.
+///
+/// A shared work denial returns the field's [work error](OrderedFieldPolynomialContext::work_error).
 pub fn ordered_field_vanishes_at_selected_root<C, F: OrderedFieldPolynomialContext<C>>(
     defining: &[C],
     predicate: &[C],
     interval: &IsolatedRootInterval,
     field: &mut F,
 ) -> Result<Option<bool>, F::Error> {
-    if interval.distinct_root_count != 1
-        || sign(&(&interval.upper - &interval.lower)) != Some(Ordering::Greater)
-    {
-        return Ok(None);
-    }
-    let mut first = copy_field_row(defining, field)?;
-    field.normalize_positive_scale(&mut first)?;
-    trim_polynomial(&mut first, field)?;
-    if first.len() < 2 {
-        return Ok(None);
-    }
-    let mut second = copy_field_row(predicate, field)?;
-    field.normalize_positive_scale(&mut second)?;
-    trim_polynomial(&mut second, field)?;
-    if second.len() == 1 && field.sign(&second[0])? == Ordering::Equal {
-        second.clear();
-    }
-    if second.is_empty() {
-        return Ok(Some(true));
-    }
-    let mut budget = RemainderBudget::new(field.remainder_elimination_budget());
-    let gcd = loop {
-        if second.len() == 1 {
-            // A nonzero constant shares no root with the defining relation.
-            return Ok(Some(false));
-        }
-        if !budget.spend(&first, &second) {
-            return Ok(None);
-        }
-        let Some(mut remainder) = ordered_field_polynomial_sign_remainder(&first, &second, field)?
-        else {
-            return Ok(None);
-        };
-        field.normalize_positive_scale(&mut remainder)?;
-        trim_polynomial(&mut remainder, field)?;
-        if remainder.is_empty()
-            || (remainder.len() == 1 && field.sign(&remainder[0])? == Ordering::Equal)
+    checked_field_query(field, |field| {
+        if interval.distinct_root_count != 1
+            || sign(&(&interval.upper - &interval.lower)) != Some(Ordering::Greater)
         {
-            break second;
+            return Ok(None);
         }
-        first = second;
-        second = remainder;
-    };
-    // The gcd divides `defining`, whose only root in the interval is the
-    // selected one. Any gcd root there is therefore that root, so opposite
-    // nonzero endpoint signs prove vanishing at every gcd degree. A linear
-    // gcd with equal endpoint signs has its only root outside.
-    let lower = field_polynomial_sign(&gcd, &interval.lower, field)?;
-    let upper = field_polynomial_sign(&gcd, &interval.upper, field)?;
-    Ok(match (lower, upper) {
-        (Ordering::Equal, _) | (_, Ordering::Equal) => None,
-        (lower, upper) if lower != upper => Some(true),
-        _ if gcd.len() == 2 => Some(false),
-        _ => None,
+        let mut first = copy_field_row(defining, field)?;
+        field.normalize_positive_scale(&mut first)?;
+        trim_polynomial(&mut first, field)?;
+        if first.len() < 2 {
+            return Ok(None);
+        }
+        let mut second = copy_field_row(predicate, field)?;
+        field.normalize_positive_scale(&mut second)?;
+        trim_polynomial(&mut second, field)?;
+        if second.len() == 1 && field.sign(&second[0])? == Ordering::Equal {
+            second.clear();
+        }
+        if second.is_empty() {
+            return Ok(Some(true));
+        }
+        let mut budget = RemainderBudget::new(field.remainder_elimination_budget());
+        let gcd = loop {
+            if second.len() == 1 {
+                // A nonzero constant shares no root with the defining relation.
+                return Ok(Some(false));
+            }
+            if !budget.spend(&first, &second) {
+                return Ok(None);
+            }
+            let Some(mut remainder) = sign_remainder(&first, &second, field)? else {
+                return Ok(None);
+            };
+            field.normalize_positive_scale(&mut remainder)?;
+            trim_polynomial(&mut remainder, field)?;
+            if remainder.is_empty()
+                || (remainder.len() == 1 && field.sign(&remainder[0])? == Ordering::Equal)
+            {
+                break second;
+            }
+            first = second;
+            second = remainder;
+        };
+        // The gcd divides `defining`, whose only root in the interval is the
+        // selected one. Any gcd root there is therefore that root, so opposite
+        // nonzero endpoint signs prove vanishing at every gcd degree. A linear
+        // gcd with equal endpoint signs has its only root outside.
+        let lower = field_polynomial_sign(&gcd, &interval.lower, field)?;
+        let upper = field_polynomial_sign(&gcd, &interval.upper, field)?;
+        Ok(match (lower, upper) {
+            (Ordering::Equal, _) | (_, Ordering::Equal) => None,
+            (lower, upper) if lower != upper => Some(true),
+            _ if gcd.len() == 2 => Some(false),
+            _ => None,
+        })
     })
 }
 
@@ -1172,6 +1189,8 @@ mod tests {
         type Error = ();
         /// The fixture has a single failure outcome for uncompleted arithmetic.
         fn storage_error(_: std::collections::TryReserveError) -> Self::Error {}
+        /// Use the same refusal as an unavailable field operation.
+        fn work_error(_: crate::work_budget::BudgetExceeded) -> Self::Error {}
         /// Retain the represented coefficient without invoking field arithmetic.
         fn copy_coefficient(&mut self, value: &Real) -> Result<Real, Self::Error> {
             Ok(value.clone())
@@ -1355,6 +1374,10 @@ mod tests {
             /// Distinguish workspace refusal from injected operation failures.
             fn storage_error(_: std::collections::TryReserveError) -> Self::Error {
                 "storage unavailable"
+            }
+            /// A stopped work scope supplies no coefficient proof.
+            fn work_error(_: crate::work_budget::BudgetExceeded) -> Self::Error {
+                "work exhausted"
             }
             /// Retain the represented coefficient without invoking field arithmetic.
             fn copy_coefficient(&mut self, value: &Real) -> Result<Real, Self::Error> {

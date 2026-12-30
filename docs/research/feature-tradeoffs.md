@@ -14,6 +14,26 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Ordered-field work denials (30 December 2026)
+
+Keep the [direct query checks](rustdoc-audit.part-6.md#ordered-field-work-denials-30-december-2026).
+A stopped request could return an intermediate proof even though
+the enclosing work scope withheld its final answer.
+
+On x86-64 Linux, eight queries after cancellation went from 21
+coefficient copies and one Sturm preparation to zero of each.
+Cancellation in the first sign of the positive square-root isolation
+went from 20 copies and one preparation to zero of each. Both
+isolation reports withheld all intervals. The uninterrupted direct
+queries retained all eight results, 21 copies, one preparation and
+the same recorded arithmetic dispatch counts.
+
+The development test executable with the shared trace probe grew
+from 6,684,920 to 6,766,336 bytes including the new regressions.
+The checks add entry and publication polls. These measurements
+establish avoided work on the stopped paths only. Timing, peak
+memory and shipped binary size remain unmeasured here.
+
 ### Retained query cancellation (30 December 2026)
 
 Keep the [work checks for rational queries](rustdoc-audit.part-6.md#retained-query-cancellation-30-december-2026).

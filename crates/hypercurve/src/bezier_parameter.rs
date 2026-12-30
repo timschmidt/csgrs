@@ -4974,6 +4974,10 @@ fn exact_nonrational_bernstein_interval_roots(
         fn storage_error(_: std::collections::TryReserveError) -> Self::Error {
             UncertaintyReason::StorageUnavailable
         }
+        /// A stopped work scope supplies no coefficient proof.
+        fn work_error(_: hypersolve::work_budget::BudgetExceeded) -> Self::Error {
+            UncertaintyReason::BudgetExhausted
+        }
         /// Retain the represented coefficient without invoking field arithmetic.
         fn copy_coefficient(&mut self, value: &Real) -> Result<Real, Self::Error> {
             Ok(value.clone())

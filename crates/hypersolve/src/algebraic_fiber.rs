@@ -1557,6 +1557,10 @@ impl OrderedFieldPolynomialContext<LocalFieldElement> for LocalFieldContext<'_> 
     fn storage_error(error: std::collections::TryReserveError) -> Self::Error {
         error.into()
     }
+    /// A stopped work scope supplies no coefficient proof.
+    fn work_error(_: crate::work_budget::BudgetExceeded) -> Self::Error {
+        LocalFieldError::BudgetExhausted
+    }
     /// Reserve both residue rows, preserving the implicit unit and all denominator guards.
     fn copy_coefficient(
         &mut self,

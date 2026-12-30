@@ -66609,16 +66609,19 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Selected polynomial discovery and replay](rustdoc-audit.part-6.md#selected-polynomial-discovery-and-replay-30-december-2026)
 
+## Ordered-field work denials (30 December 2026)
+
+[Ordered-field work denials](rustdoc-audit.part-6.md#ordered-field-work-denials-30-december-2026)
+
 ## Next work
 
-At this checkpoint 338 Rust files match explicit versions and 3,265
+At this checkpoint 341 Rust files match explicit versions and 3,262
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Check the fallback for private scalar owners, boxed fractions and
 multiword limbs separately from the [folded cubic](rustdoc-audit.part-6.md#rational-shifts-and-square-factors-30-december-2026).
-Continue through ordered field root isolation, Sturm reuse and sign
-queries. Check cancellation on constant and empty inputs where no
-coefficient callback runs. Check replay records in Hyperlimit,
+Continue through the ordered-field resultant tests and coefficient
+adapters. Check stops during long reductions. Check replay records in Hyperlimit,
 Hypersdf, Hyperbrep and Hypercurve against their own harnesses.
 Trace stopped work and coefficient storage through optional reductions,
 late publication and the remaining scalar separation paths. Check

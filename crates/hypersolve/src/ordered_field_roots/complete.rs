@@ -30,7 +30,7 @@ fn deflate<C, F: OrderedFieldPolynomialContext<C>>(
 ) -> Result<Vec<C>, F::Error> {
     let embedded = field.constant(root)?;
     loop {
-        polynomial = ordered_field_polynomial_linear_quotient(&polynomial, &embedded, field)?;
+        polynomial = linear_quotient(&polynomial, &embedded, field)?;
         if polynomial.len() <= 1
             || field_polynomial_sign(&polynomial, root, field)? != Ordering::Equal
         {
@@ -56,7 +56,10 @@ fn deflate<C, F: OrderedFieldPolynomialContext<C>>(
 /// `refinement_steps` requests additional subdivisions after a singleton is
 /// found. Every subdivision consumes one shared root-refinement unit. These
 /// units do not bound coefficient growth, arithmetic, memory or elapsed time.
-/// Refusal never publishes a partial list. Endpoint and discovered midpoint
+/// Poll on entry, after range and degree checks, at each subdivision
+/// and before reporting. A stop yields `BudgetExhausted` with no roots.
+/// Errors from field callbacks propagate directly.
+/// Endpoint and discovered midpoint
 /// roots are emitted once; all other intervals exclude them, including at
 /// interval boundaries. Thus the caller can select each nonpoint interval
 /// using its original equation, without discarding multiplicities or guards.
@@ -124,11 +127,19 @@ where
     if field.sign(&width)? != Ordering::Greater {
         return Ok(report(Status::InvalidInterval, Vec::new(), 0));
     }
+    // Range validation can itself stop the shared scope. Do not start
+    // coefficient preparation or deflation after that denial.
+    if crate::work_budget::exhaustion().is_some() {
+        return Ok(report(Status::BudgetExhausted, Vec::new(), 0));
+    }
     if polynomial.is_empty() {
         polynomial.try_reserve(1).map_err(F::storage_error)?;
         polynomial.push(field.constant(&Real::zero())?);
     }
     trim_polynomial(&mut polynomial, field)?;
+    if crate::work_budget::exhaustion().is_some() {
+        return Ok(report(Status::BudgetExhausted, Vec::new(), 0));
+    }
     if polynomial.len() == 1 {
         let status = if field.sign(&polynomial[0])? == Ordering::Equal {
             Status::IdenticallyZero

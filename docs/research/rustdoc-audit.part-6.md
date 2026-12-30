@@ -11059,3 +11059,84 @@ Local evidence branch `rustdoc-root-discovery-20261230` at
 `0cf198a915984ee2dfb9a3834b2f3ca91c4a8b4a` retains
 `docs/evidence/2026-12-30-root-discovery` (72 files, 300,809 bytes,
 digest `76113528d5cbb3dfe466837375bc8901997a665d843b2882c0f7902b73969b97`).
+
+## Ordered-field work denials (30 December 2026)
+
+Hypersolve owns the direct polynomial queries and isolation reports
+(P4–P6, P8–P10, P20, P35–P37). At
+`282c25c72d77505815034358339c1fa8ea308f29` the outer work
+scope rejected cancellation, but eight direct calls within the scope
+returned ordinary answers or declines. A last sign callback could
+cancel and still return a positive sign or a count of zero. Empty
+polynomial evaluation skipped both production adapters entirely.
+
+Require `OrderedFieldPolynomialContext::work_error` in all 22 contexts.
+A direct query polls at entry and before returning an answer or
+decline. Polls consume no units. Callback errors pass through unchanged.
+The enclosing scope keeps the original denial. A fresh zero-unit scope
+can still prove the sign of an empty row. Isolation retains its report
+and subdivision count. Check the work state after degree determination
+before preparing a Sturm chain or building a Bernstein tableau. A stop
+yields no partial intervals. These checks do not bound latency within
+a callback or long reduction.
+
+Reviewed 11 current files (8,525 lines), carrying forward unchanged
+lines in eight matched versions after checking their diffs. Other
+changed adapters received method and caller review only. Root counts
+require nonroot endpoints. Selected-root signs rely on the caller's
+certified singleton. Vanishing can decide a zero predicate or constant
+gcd without validating endpoints. Reviewed positive normalization,
+repeated factors, variation counts, dyadic and Newton filters, tuple
+substitution, chain ownership and retry. Tests include opposite
+conjugates, a foreign root in a wider bracket, a narrow nested radical
+and a signed residual scaled by 2⁻⁴⁰⁹⁶.
+
+- Whole-file SHA-256 `crates/hypersolve/src/ordered_field_roots.rs` `426ae9170c2a98def0b7d5688ee8ba13be49a3a90e0e990a24919c9eab691d2f`
+- Whole-file SHA-256 `crates/hypersolve/src/ordered_field_roots/complete.rs` `bc44c9c2fd654664def654466b5cacf5e4d98a818d49445ac4fb4c9a72154a08`
+- Whole-file SHA-256 `crates/hypersolve/src/root_sign.rs` `0f1e4fb64cd2a8e86fa865b725773ff018628ce146d06140a32afc49ab8e96aa`
+- Whole-file SHA-256 `crates/hypersolve/src/root_sign/endpoints.rs` `b026a6c75f4314ff38d6e4ea464a78bf5369ad8545a3633b02ba74d3b1690630`
+- Whole-file SHA-256 `crates/hypersolve/tests/ordered_field_sturm_reuse.rs` `39fd8ae4e1615013e9120aa39f9ef178d119f2c25fe62a7022cc031e8e6b3c18`
+- Whole-file SHA-256 `crates/hypersolve/src/selected_polynomial_field.rs` `b917e239b9de168697773f687131ea449340bdc68666120a87db2ae50eb297b6`
+- Whole-file SHA-256 `crates/hypercurve/src/polynomial_curve_mapped_chord.rs` `26610be1f3eaee8d2d6d6e31faeeadd3f4396cb1c17172348b0baf9e78cc5d5f`
+- Whole-file SHA-256 `crates/hypersolve/src/ordered_field_resultant/bounded.rs` `dff61996ce35ee722779e16642b09d339dd0d467cdcdfa6e2e1414d4c75bc954`
+- Whole-file SHA-256 `crates/hypersolve/src/ordered_field_resultant/pencil.rs` `0924f871cea9a5f0f5d2434fe200e19dfa05daabc23f3320c99e4f6df70995ad`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/resultants.rs` `e146b8a99db0d81eb94550ef3975cd095a2047102ca3e6cdcb724000688535c0`
+- Whole-file SHA-256 `crates/hypersolve/tests/selected_polynomial_root_discovery.rs` `05a42a9cb14ebe91fc2b0a4a2963aa53e39f5883c01ab253b336f0893eb6c7c5`
+
+### Checks and limits
+
+Five regression tests failed on the parent and passed after the
+change. A stopped batch avoided 21 copies and one chain preparation.
+Stopping on the first sign of x²−2 on [1,2] avoided 20 copies and
+one preparation. Uninterrupted results, counts and recorded dispatch
+matched. The [tradeoff entry](feature-tradeoffs.md#ordered-field-work-denials-30-december-2026)
+records test executable sizes and measurement limits.
+
+Linux passed 1,496 default and 1,532 all-feature Hypersolve tests
+across the library, 23 integration targets and doctests. Hypercurve
+passed 156 focused and documentation tests across both configurations.
+Node ran 73 WASI Preview 1 tests. Counts overlap. Formatting and
+all-target all-feature Clippy passed for the affected code. Both
+crates passed default and all-feature public and private Rustdoc
+with warnings denied, link, field and derived method checks. All
+eight query links and both public adapters exposed the work error.
+Expanded test sources documented all 23 method declarations, 740
+and 3,911 library registrations and 382 tests in five integrations.
+Deleting each new regression's documentation separately triggered
+three expected failures.
+
+Of 105,442 parsed repository declarations, 103,554 had literal docs,
+1,885 used inner module docs and three included READMEs. All 1,304
+block-local declarations and 115 integration digests matched after
+reviewing the migration and tradeoff entries. Patch replay matched
+19 candidate files. Full workflows were waived.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 20 serial issue IDs, 40 failing checks, four
+controls and the R7 split of three failures and five passes. No new
+CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-sturm-reuse-20261230` at
+`212f2424b6184023738a870d1a67672da8816105` retains
+`docs/evidence/2026-12-30-sturm-reuse` (78 files, 328,113 bytes,
+digest `413a2cd948ff60570148a5d2e04ac0f73ade52db32a9856fecb9ddd199f2cf00`).

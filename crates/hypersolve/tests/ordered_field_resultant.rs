@@ -342,6 +342,10 @@ impl OrderedFieldPolynomialContext<Value> for CancellingContext<'_> {
     fn storage_error(_: std::collections::TryReserveError) -> Self::Error {
         Self::Error::Uncertain(hypersolve::classification::UncertaintyReason::StorageUnavailable)
     }
+    /// A stopped work scope supplies no coefficient proof.
+    fn work_error(_: hypersolve::work_budget::BudgetExceeded) -> Self::Error {
+        Self::Error::Uncertain(hypersolve::classification::UncertaintyReason::BudgetExhausted)
+    }
     /// Retain a coefficient without triggering arithmetic or cancellation hooks.
     fn copy_coefficient(&mut self, value: &Value) -> Result<Value, Self::Error> {
         Ok(value.clone())
@@ -809,6 +813,10 @@ impl OrderedFieldPolynomialContext<Real> for CountedRationalField {
     /// Distinguish workspace refusal from injected operation failures.
     fn storage_error(_: std::collections::TryReserveError) -> Self::Error {
         "storage unavailable"
+    }
+    /// A stopped work scope supplies no coefficient proof.
+    fn work_error(_: hypersolve::work_budget::BudgetExceeded) -> Self::Error {
+        "work exhausted"
     }
     /// Retain a coefficient without triggering arithmetic or cancellation hooks.
     fn copy_coefficient(&mut self, value: &Real) -> Result<Real, Self::Error> {

@@ -30,6 +30,10 @@ impl OrderedFieldPolynomialContext<Term> for Field {
     fn storage_error(_: std::collections::TryReserveError) -> Self::Error {
         "field storage"
     }
+    /// A stopped work scope supplies no coefficient proof.
+    fn work_error(_: hypersolve::work_budget::BudgetExceeded) -> Self::Error {
+        "work exhausted"
+    }
     /// Copy an exact scalar without invoking a sign or product callback.
     fn copy_coefficient(&mut self, value: &Term) -> Result<Term, Self::Error> {
         Ok(value.clone())

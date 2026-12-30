@@ -1,9 +1,17 @@
 //! Division-free polynomial replay over an exact ordered coefficient field.
 //!
 //! The coefficient field remains owned by the caller. Root isolation uses
-//! addition, exact real scaling, and sign predicates; reduction also uses
-//! field multiplication. An already selected algebraic or radical tower need
-//! not be collapsed into a primitive element to replay a polynomial relation.
+//! addition, exact real scaling and sign predicates. Deflation and
+//! remainder chains also multiply in the field. Selected algebraic or
+//! radical towers can retain their original relations.
+//!
+//! Direct quotient, remainder, gcd, count and sign queries check the
+//! shared work scope on entry and before returning a result. A denial
+//! uses [the field error](OrderedFieldPolynomialContext::work_error).
+//! Isolation reports its own stops with the subdivision count and no
+//! partial roots. An error raised by a field operation propagates as
+//! received. These checks do not bound a single arithmetic operation,
+//! the cost of a remainder sequence or total storage.
 
 mod complete;
 /// Uses Sturm counts to separate distinct roots on a closed interval of positive width.
@@ -37,6 +45,14 @@ pub trait OrderedFieldPolynomialContext<C> {
     /// It covers the solver's own rows and stacks. Allocations within
     /// coefficient retention and arithmetic remain the field's responsibility.
     fn storage_error(error: std::collections::TryReserveError) -> Self::Error;
+
+    /// Translate a shared work denial, including cancellation, into the field error.
+    ///
+    /// Direct polynomial queries poll before starting and before returning
+    /// an answer or decline, even when no coefficient operation is needed.
+    /// Preserve exhaustion as a resource failure. The active scope retains
+    /// the full receipt. Do not allocate or invoke coefficient arithmetic.
+    fn work_error(denial: crate::work_budget::BudgetExceeded) -> Self::Error;
 
     /// Retain one coefficient with its exact selection, scale and denominator guards.
     ///
@@ -89,6 +105,21 @@ pub trait OrderedFieldPolynomialContext<C> {
     fn remainder_elimination_budget(&self) -> Option<usize> {
         None
     }
+}
+
+/// Guard a direct polynomial query, including shortcuts that never call
+/// the field. Propagate operation errors unchanged. Poll again before
+/// publishing any successful answer or decline. Isolation has its own
+/// report boundary so that a stop can retain its subdivision count.
+#[inline]
+pub(crate) fn checked_field_query<C, F: OrderedFieldPolynomialContext<C>, T>(
+    field: &mut F,
+    query: impl FnOnce(&mut F) -> Result<T, F::Error>,
+) -> Result<T, F::Error> {
+    crate::work_budget::check_work().map_err(F::work_error)?;
+    let result = query(field)?;
+    crate::work_budget::check_work().map_err(F::work_error)?;
+    Ok(result)
 }
 
 /// Dyadic subdivision and refinement controls for ordered-field root isolation.
@@ -241,7 +272,18 @@ fn polynomial_value_at<C, F: OrderedFieldPolynomialContext<C>>(
 /// rather than another evaluation of the polynomial. No division is required.
 /// The root belongs to the same field as the coefficients; no separate real
 /// representation, normalization or root reconstruction is needed.
+///
+/// A shared work denial returns the field's [work error](OrderedFieldPolynomialContext::work_error).
 pub fn ordered_field_polynomial_linear_quotient<C, F: OrderedFieldPolynomialContext<C>>(
+    polynomial: &[C],
+    root: &C,
+    field: &mut F,
+) -> Result<Vec<C>, F::Error> {
+    checked_field_query(field, |field| linear_quotient(polynomial, root, field))
+}
+
+/// Synthetic division for an admitted query or a deflation inside isolation.
+fn linear_quotient<C, F: OrderedFieldPolynomialContext<C>>(
     polynomial: &[C],
     root: &C,
     field: &mut F,
@@ -276,7 +318,18 @@ pub fn ordered_field_polynomial_linear_quotient<C, F: OrderedFieldPolynomialCont
 /// An empty result represents zero. `None` means the modulus is identically
 /// zero and supplies no relation. The caller retains root selection and domain
 /// evidence; this reduction does not select or isolate a root.
+///
+/// A shared work denial returns the field's [work error](OrderedFieldPolynomialContext::work_error).
 pub fn ordered_field_polynomial_sign_remainder<C, F: OrderedFieldPolynomialContext<C>>(
+    polynomial: &[C],
+    modulus: &[C],
+    field: &mut F,
+) -> Result<Option<Vec<C>>, F::Error> {
+    checked_field_query(field, |field| sign_remainder(polynomial, modulus, field))
+}
+
+/// Choose the positive-scale reduction schedule inside an admitted query or Sturm chain.
+pub(crate) fn sign_remainder<C, F: OrderedFieldPolynomialContext<C>>(
     polynomial: &[C],
     modulus: &[C],
     field: &mut F,
@@ -428,37 +481,41 @@ fn horner_sign_remainder<C, F: OrderedFieldPolynomialContext<C>>(
 /// prime inputs. Exact degree decisions and the shared division-free remainder
 /// preserve common roots and multiplicities without reconstructing field
 /// elements as independent real scalars.
+///
+/// A shared work denial returns the field's [work error](OrderedFieldPolynomialContext::work_error).
 pub fn ordered_field_polynomial_gcd<C, F: OrderedFieldPolynomialContext<C>>(
     left: &[C],
     right: &[C],
     field: &mut F,
 ) -> Result<Vec<C>, F::Error> {
-    let trim = |polynomial: &mut Vec<C>, field: &mut F| -> Result<(), F::Error> {
-        trim_polynomial(polynomial, field)?;
-        if polynomial.len() == 1 && field.sign(&polynomial[0])? == Ordering::Equal {
-            polynomial.clear();
+    checked_field_query(field, |field| {
+        let trim = |polynomial: &mut Vec<C>, field: &mut F| -> Result<(), F::Error> {
+            trim_polynomial(polynomial, field)?;
+            if polynomial.len() == 1 && field.sign(&polynomial[0])? == Ordering::Equal {
+                polynomial.clear();
+            }
+            field.normalize_positive_scale(polynomial)?;
+            Ok(())
+        };
+        let mut left = copy_field_row(left, field)?;
+        let mut right = copy_field_row(right, field)?;
+        trim(&mut left, field)?;
+        trim(&mut right, field)?;
+        while !right.is_empty() {
+            if right.len() == 1 {
+                return array_row([field.constant(&Real::one())?]).map_err(F::storage_error);
+            }
+            let mut remainder = sign_remainder(&left, &right, field)?
+                .expect("the divisor has a certified nonzero leading coefficient");
+            trim(&mut remainder, field)?;
+            left = right;
+            right = remainder;
         }
-        field.normalize_positive_scale(polynomial)?;
-        Ok(())
-    };
-    let mut left = copy_field_row(left, field)?;
-    let mut right = copy_field_row(right, field)?;
-    trim(&mut left, field)?;
-    trim(&mut right, field)?;
-    while !right.is_empty() {
-        if right.len() == 1 {
-            return array_row([field.constant(&Real::one())?]).map_err(F::storage_error);
+        if left.len() == 1 {
+            left[0] = field.constant(&Real::one())?;
         }
-        let mut remainder = ordered_field_polynomial_sign_remainder(&left, &right, field)?
-            .expect("the divisor has a certified nonzero leading coefficient");
-        trim(&mut remainder, field)?;
-        left = right;
-        right = remainder;
-    }
-    if left.len() == 1 {
-        left[0] = field.constant(&Real::one())?;
-    }
-    Ok(left)
+        Ok(left)
+    })
 }
 
 /// Removes every certified occurrence of a represented root. An undecided sign
@@ -486,14 +543,14 @@ fn deflate_at_represented_root<C, F: OrderedFieldPolynomialContext<C>>(
             Some(root) => root,
             None => embedded_root.insert(field.constant(root)?),
         };
-        *polynomial = ordered_field_polynomial_linear_quotient(polynomial, root, field)?;
+        *polynomial = linear_quotient(polynomial, root, field)?;
         trim_polynomial(polynomial, field)?;
         had_root = true;
     }
     Ok(had_root)
 }
 
-/// Converts ascending power coefficients to Bernstein controls on the affine image of [0, 1].
+/// Converts ascending power coefficients to Bernstein controls on the affine image of `[0, 1]`.
 /// Empty input or an unavailable exact binomial ratio yields `None`.
 pub(crate) fn power_to_bernstein_on_interval<C, F: OrderedFieldPolynomialContext<C>>(
     polynomial: &[C],
@@ -670,6 +727,9 @@ fn common_variation_count<E>(
 /// Subdivision depth does not bound total field work or retained memory.
 /// A refused solver buffer propagates through [`OrderedFieldPolynomialContext::storage_error`]
 /// without requesting the complete fallback or publishing earlier selectors.
+/// Check shared work on entry, after determining the degree, at each
+/// subdivision and before reporting. A stop yields `BudgetExhausted`
+/// with no intervals. Coefficient errors still propagate directly.
 pub fn isolate_ordered_field_polynomial_roots<C, F>(
     mut polynomial: Vec<C>,
     lower: &Real,
@@ -709,6 +769,13 @@ where
         polynomial.push(field.constant(&Real::zero())?);
     }
     trim_polynomial(&mut polynomial, field)?;
+    if crate::work_budget::exhaustion().is_some() {
+        return Ok(report(
+            OrderedFieldRootIsolationStatus::BudgetExhausted,
+            Vec::new(),
+            0,
+        ));
+    }
     if polynomial.len() == 1 {
         let status = if field.sign(&polynomial[0])? == Ordering::Equal {
             OrderedFieldRootIsolationStatus::IdenticallyZero
@@ -1082,6 +1149,8 @@ mod tests {
         type Error = ();
         /// The fixture has a single failure outcome for uncompleted arithmetic.
         fn storage_error(_: std::collections::TryReserveError) -> Self::Error {}
+        /// Use the same refusal as an unavailable field operation.
+        fn work_error(_: crate::work_budget::BudgetExceeded) -> Self::Error {}
         /// Retain the represented coefficient without invoking field arithmetic.
         fn copy_coefficient(&mut self, value: &Real) -> Result<Real, Self::Error> {
             Ok(value.clone())
@@ -1177,6 +1246,8 @@ mod tests {
             type Error = ();
             /// The fixture has a single failure outcome for uncompleted arithmetic.
             fn storage_error(_: std::collections::TryReserveError) -> Self::Error {}
+            /// Use the same refusal as an unavailable field operation.
+            fn work_error(_: crate::work_budget::BudgetExceeded) -> Self::Error {}
             /// Retain the represented coefficient without invoking field arithmetic.
             fn copy_coefficient(&mut self, value: &Quadratic) -> Result<Quadratic, Self::Error> {
                 Ok(value.clone())
@@ -1389,6 +1460,8 @@ mod tests {
             type Error = ();
             /// The fixture has a single failure outcome for uncompleted arithmetic.
             fn storage_error(_: std::collections::TryReserveError) -> Self::Error {}
+            /// Use the same refusal as an unavailable field operation.
+            fn work_error(_: crate::work_budget::BudgetExceeded) -> Self::Error {}
             /// Retain the represented coefficient without invoking field arithmetic.
             fn copy_coefficient(&mut self, value: &Real) -> Result<Real, Self::Error> {
                 Ok(value.clone())
@@ -1599,6 +1672,8 @@ mod tests {
             type Error = ();
             /// The fixture has a single failure outcome for uncompleted arithmetic.
             fn storage_error(_: std::collections::TryReserveError) -> Self::Error {}
+            /// Use the same refusal as an unavailable field operation.
+            fn work_error(_: crate::work_budget::BudgetExceeded) -> Self::Error {}
             /// Retain the represented coefficient without invoking field arithmetic.
             fn copy_coefficient(&mut self, value: &Real) -> Result<Real, Self::Error> {
                 Ok(value.clone())
@@ -1693,6 +1768,8 @@ mod tests {
             type Error = ();
             /// The fixture has a single failure outcome for uncompleted arithmetic.
             fn storage_error(_: std::collections::TryReserveError) -> Self::Error {}
+            /// Use the same refusal as an unavailable field operation.
+            fn work_error(_: crate::work_budget::BudgetExceeded) -> Self::Error {}
             /// Retain the represented coefficient without invoking field arithmetic.
             fn copy_coefficient(&mut self, value: &Quadratic) -> Result<Quadratic, Self::Error> {
                 Ok(value.clone())
@@ -1814,6 +1891,8 @@ mod tests {
         type Error = ();
         /// The fixture has a single failure outcome for uncompleted arithmetic.
         fn storage_error(_: std::collections::TryReserveError) -> Self::Error {}
+        /// Use the same refusal as an unavailable field operation.
+        fn work_error(_: crate::work_budget::BudgetExceeded) -> Self::Error {}
         /// Retain the represented coefficient without invoking field arithmetic.
         fn copy_coefficient(&mut self, value: &DepthTracked) -> Result<DepthTracked, Self::Error> {
             Ok(value.clone())

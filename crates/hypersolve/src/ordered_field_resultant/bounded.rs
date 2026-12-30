@@ -105,6 +105,10 @@ impl<C, F: OrderedFieldPolynomialContext<C>> OrderedFieldPolynomialContext<C> fo
     fn storage_error(_: std::collections::TryReserveError) -> Self::Error {
         Self::Error::StorageUnavailable
     }
+    /// A stopped work scope supplies no coefficient proof.
+    fn work_error(_: crate::work_budget::BudgetExceeded) -> Self::Error {
+        Self::Error::BudgetExhausted
+    }
     /// Copy without charging arithmetic. Preserve the field's storage diagnostic.
     fn copy_coefficient(&mut self, value: &C) -> Result<C, Self::Error> {
         self.field

@@ -10,6 +10,25 @@ use hypersolve::{
 };
 use std::{cell::Cell, cmp::Ordering};
 
+/// Keep work denial separate from coefficient failures in the test context.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Failure {
+    /// The shared scope rejected work before publication.
+    Work(
+        /// Original limit, usage, request and work kind.
+        hypersolve::work_budget::BudgetExceeded,
+    ),
+    /// A real comparison could not establish a sign.
+    Comparison,
+    /// The solver could not reserve its own buffer.
+    Storage,
+    /// The fixture refused the requested one-based coefficient copy.
+    Copy(
+        /// Number of the refused copy.
+        usize,
+    ),
+}
+
 /// Exact real arithmetic with observable chain preparations and controllable sign callbacks.
 #[derive(Default)]
 struct Field {
@@ -27,32 +46,38 @@ struct Field {
     cancel_on_sign: Option<CancellationToken>,
 }
 impl OrderedFieldPolynomialContext<Real> for Field {
-    /// Represents a declined comparison or unavailable storage.
-    type Error = ();
-    /// The fixture has a single failure outcome for uncompleted arithmetic.
-    fn storage_error(_: std::collections::TryReserveError) -> Self::Error {}
+    /// Preserve work receipts independently of injected storage failures.
+    type Error = Failure;
+    /// Distinguish a failed solver reservation from the configured copy refusal.
+    fn storage_error(_: std::collections::TryReserveError) -> Self::Error {
+        Failure::Storage
+    }
+    /// Retain the exact denial for comparison with the enclosing scope.
+    fn work_error(denial: hypersolve::work_budget::BudgetExceeded) -> Self::Error {
+        Failure::Work(denial)
+    }
     /// Retain the represented coefficient without invoking field arithmetic.
     fn copy_coefficient(&mut self, value: &Real) -> Result<Real, Self::Error> {
         self.copies += 1;
         if self.refuse_copy == Some(self.copies) {
-            return Err(());
+            return Err(Failure::Copy(self.copies));
         }
         Ok(value.clone())
     }
     /// Copies a represented real into the test field.
-    fn constant(&mut self, x: &Real) -> Result<Real, ()> {
+    fn constant(&mut self, x: &Real) -> Result<Real, Self::Error> {
         Ok(x.clone())
     }
     /// Adds represented reals using exact arithmetic.
-    fn add(&mut self, a: &Real, b: &Real) -> Result<Real, ()> {
+    fn add(&mut self, a: &Real, b: &Real) -> Result<Real, Self::Error> {
         Ok(a + b)
     }
     /// Forms the exact product of two field elements.
-    fn multiply(&mut self, a: &Real, b: &Real) -> Result<Real, ()> {
+    fn multiply(&mut self, a: &Real, b: &Real) -> Result<Real, Self::Error> {
         Ok(a * b)
     }
     /// Multiplies by the represented real parameter.
-    fn scale(&mut self, a: &Real, b: &Real) -> Result<Real, ()> {
+    fn scale(&mut self, a: &Real, b: &Real) -> Result<Real, Self::Error> {
         Ok(a * b)
     }
     /// Keeps the original coefficient scale throughout each test.
@@ -60,14 +85,14 @@ impl OrderedFieldPolynomialContext<Real> for Field {
         Ok(())
     }
     /// Signals any requested cancellation before comparing with zero.
-    fn sign(&mut self, x: &Real) -> Result<Ordering, ()> {
+    fn sign(&mut self, x: &Real) -> Result<Ordering, Self::Error> {
         if let Some(token) = self.cancel_on_sign.take() {
             token.cancel();
         }
-        x.partial_cmp(&Real::zero()).ok_or(())
+        x.partial_cmp(&Real::zero()).ok_or(Failure::Comparison)
     }
     /// Declines the configured number of zeros and otherwise returns the field decision.
-    fn sign_if_separated(&mut self, x: &Real) -> Result<Option<Ordering>, ()> {
+    fn sign_if_separated(&mut self, x: &Real) -> Result<Option<Ordering>, Self::Error> {
         if self.zeros_to_decline > 0 && x.definitely_zero() {
             self.zeros_to_decline -= 1;
             return Ok(None);
@@ -261,13 +286,14 @@ fn bernstein_observes_cancellation_before_returning_roots() {
             .unwrap();
             assert_eq!(result.status, Status::BudgetExhausted);
             assert!(result.intervals.is_empty());
+            assert_eq!(field.copies, 0, "no tableau after cancellation");
         });
         assert_eq!(outcome.result.unwrap_err().kind(), WorkKind::Cancellation);
     }
 }
 
 /// A cancellation raised while validating the range must survive
-/// endpoint deflation and the final report. Reuse the same field
+/// the final report without copying coefficients. Reuse the same field
 /// after unwinding the work scope and recover the exact endpoint.
 #[test]
 fn sturm_cancellation_then_endpoint_retry() {
@@ -276,14 +302,18 @@ fn sturm_cancellation_then_endpoint_retry() {
         cancel_on_sign: Some(token.clone()),
         ..Field::default()
     };
-    let mut run = || isolate(polynomial(&[0, 0, 1]), &0.into(), &1.into(), 0, &mut field).unwrap();
+    let run = |field: &mut Field| {
+        isolate(polynomial(&[0, 0, 1]), &0.into(), &1.into(), 0, field).unwrap()
+    };
     let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
-        let report = run();
+        let report = run(&mut field);
+        assert_eq!(field.copies, 0);
+        assert_eq!(field.preparations.get(), 0);
         assert_eq!(report.status, Status::BudgetExhausted);
         assert!(report.intervals.is_empty());
     });
     assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
-    let retry = run();
+    let retry = run(&mut field);
     assert_eq!(retry.status, Status::Isolated);
     assert_eq!(retry.intervals.len(), 1);
     assert_eq!(retry.intervals[0].exact_root, Some(Real::zero()));
@@ -424,7 +454,7 @@ fn ordered_field_partition_dispatch() {
 /// Reject each retention on a successful path separately. Even a late
 /// refusal must reach the caller and leave the field reusable.
 fn refuse_each_copy<T: std::fmt::Debug + PartialEq>(
-    run: impl Fn(&mut Field) -> Result<T, ()>,
+    run: impl Fn(&mut Field) -> Result<T, Failure>,
 ) -> T {
     let mut field = Field::default();
     let expected = run(&mut field).unwrap();
@@ -433,7 +463,11 @@ fn refuse_each_copy<T: std::fmt::Debug + PartialEq>(
     for index in 1..=count {
         field.copies = 0;
         field.refuse_copy = Some(index);
-        assert_eq!(run(&mut field), Err(()), "copy {index}/{count}");
+        assert_eq!(
+            run(&mut field),
+            Err(Failure::Copy(index)),
+            "copy {index}/{count}"
+        );
         assert_eq!(field.copies, index);
         field.refuse_copy = None;
         field.copies = 0;
@@ -535,5 +569,114 @@ fn isolation_copy_failures() {
             assert!(root.lower <= x && x <= root.upper);
             assert_eq!(evaluate(&input, &x), Real::zero());
         }
+    }
+}
+
+/// The work scope suppresses its final value, but intermediate proofs also
+/// need to stop before callers can use them. Exercise ordinary answers,
+/// zero shortcuts and an inconclusive reduction without charging a unit.
+#[test]
+fn stopped_direct_queries_withhold_shortcuts_and_retry() {
+    use hypersolve::{
+        IsolatedRootInterval, ordered_field_count_roots as count,
+        ordered_field_count_roots_between_values as count_values,
+        ordered_field_polynomial_gcd as gcd, ordered_field_polynomial_linear_quotient as quotient,
+        ordered_field_polynomial_sign_at_value as evaluate_sign,
+        ordered_field_polynomial_sign_remainder as reduce,
+        ordered_field_sign_at_selected_root as sign,
+        ordered_field_vanishes_at_selected_root as vanishes,
+    };
+
+    let p = polynomial(&[-2, 0, 1]);
+    let one = Real::one();
+    let interval = IsolatedRootInterval {
+        lower: one.clone(),
+        upper: 2.into(),
+        exact_root: None,
+        distinct_root_count: 1,
+    };
+    let mut field = Field::default();
+    let constant = std::slice::from_ref(&one);
+    for kind in [WorkKind::Cancellation, WorkKind::RootRefinement] {
+        let token = CancellationToken::new();
+        let stopped = with_cancellable_budget(WorkBudget::ZERO, &token, || {
+            if kind == WorkKind::Cancellation {
+                token.cancel();
+            } else {
+                hypersolve::work_budget::consume(kind, 1).unwrap_err();
+            }
+            let denial = hypersolve::work_budget::exhaustion().unwrap();
+            let expected = Failure::Work(denial);
+            assert_eq!(evaluate_sign(&[], &one, &mut field), Err(expected));
+            assert_eq!(quotient(constant, &one, &mut field), Err(expected));
+            assert_eq!(reduce(&p, &[], &mut field), Err(expected));
+            assert_eq!(gcd(&[], &[], &mut field), Err(expected));
+            assert_eq!(
+                count(constant, &one, &interval.upper, &mut field),
+                Err(expected)
+            );
+            assert_eq!(
+                count_values(&p, &one, &interval.upper, &mut field),
+                Err(expected)
+            );
+            assert_eq!(sign(&p, &[], &interval, &mut field), Err(expected));
+            assert_eq!(vanishes(&p, &[], &interval, &mut field), Err(expected));
+            assert_eq!(field.copies, 0);
+            assert_eq!(field.preparations.get(), 0);
+        });
+        assert_eq!(stopped.result.unwrap_err().kind(), kind);
+    }
+    let retry = with_budget(WorkBudget::ZERO, || {
+        assert_eq!(evaluate_sign(&[], &one, &mut field), Ok(Ordering::Equal));
+        assert_eq!(quotient(constant, &one, &mut field), Ok(vec![]));
+        assert_eq!(reduce(&p, &[], &mut field), Ok(None));
+        assert_eq!(gcd(&[], &[], &mut field), Ok(vec![]));
+        assert_eq!(
+            count(constant, &one, &interval.upper, &mut field),
+            Ok(Some(0))
+        );
+        assert_eq!(
+            count_values(&p, &one, &interval.upper, &mut field),
+            Ok(Some(1))
+        );
+        assert_eq!(
+            sign(&p, &[], &interval, &mut field),
+            Ok(Some(Ordering::Equal))
+        );
+        assert_eq!(vanishes(&p, &[], &interval, &mut field), Ok(Some(true)));
+    });
+    retry.result.unwrap();
+}
+
+/// The last callback may deliver an exact sign and request cancellation
+/// together. Withhold both that sign and a root count derived from it.
+#[test]
+fn final_sign_cancellation_withholds_direct_answers() {
+    let one = Real::one();
+    let constant = std::slice::from_ref(&one);
+    for count in [false, true] {
+        let token = CancellationToken::new();
+        let mut field = Field {
+            cancel_on_sign: Some(token.clone()),
+            ..Field::default()
+        };
+        let mut run = || {
+            if count {
+                hypersolve::ordered_field_count_roots(constant, &Real::zero(), &one, &mut field)
+                    .map(|n| assert_eq!(n, Some(0)))
+            } else {
+                hypersolve::ordered_field_polynomial_sign_at_value(constant, &one, &mut field)
+                    .map(|order| assert_eq!(order, Ordering::Greater))
+            }
+        };
+        let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            let Failure::Work(denial) = run().unwrap_err() else {
+                panic!("lost cancellation receipt");
+            };
+            assert_eq!(denial.kind(), WorkKind::Cancellation);
+            assert_eq!(denial.requested(), 0);
+        });
+        assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+        run().unwrap();
     }
 }

@@ -2447,6 +2447,10 @@ impl<C: SelectedAlgebraContext> OrderedFieldPolynomialContext<RecursiveQuadratic
     fn storage_error(_: std::collections::TryReserveError) -> Self::Error {
         Self::Error::Uncertain(UncertaintyReason::StorageUnavailable)
     }
+    /// A stopped work scope supplies no coefficient proof.
+    fn work_error(_: crate::work_budget::BudgetExceeded) -> Self::Error {
+        Self::Error::Uncertain(UncertaintyReason::BudgetExhausted)
+    }
     /// Share the value without copying coordinates or charging work.
     /// An interrupted scope cannot supply a coefficient to the next step.
     fn copy_coefficient(

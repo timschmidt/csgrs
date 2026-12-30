@@ -52,6 +52,10 @@ impl hypersolve::OrderedFieldPolynomialContext<Form> for Coefficients<'_> {
     fn storage_error(_: std::collections::TryReserveError) -> Self::Error {
         blocked(UncertaintyReason::StorageUnavailable)
     }
+    /// A stopped work scope supplies no coefficient proof.
+    fn work_error(_: hypersolve::work_budget::BudgetExceeded) -> Self::Error {
+        blocked(UncertaintyReason::BudgetExhausted)
+    }
     /// Copy both original grids and retain the shared operand graph.
     /// A refused nested row keeps its construction diagnostic.
     fn copy_coefficient(&mut self, value: &Form) -> ExactCurveResult<Form> {

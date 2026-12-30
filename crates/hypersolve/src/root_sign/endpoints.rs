@@ -25,16 +25,28 @@ impl<C> FieldEndpoint<'_, C> {
     ) -> Result<Ordering, F::Error> {
         match self {
             Self::Real(point) => field_polynomial_sign(polynomial, point, field),
-            Self::Value(point) => ordered_field_polynomial_sign_at_value(polynomial, point, field),
+            Self::Value(point) => sign_at_value(polynomial, point, field),
         }
     }
 }
 
 /// Signs an ascending-coefficient polynomial at a retained field value.
 /// The context owns coefficient/argument compatibility and exact sign decisions.
-/// Empty input returns zero directly. Otherwise retain the leading coefficient,
+/// After work admission, empty input returns zero. Otherwise retain the leading coefficient,
 /// apply one Horner step per lower power and sign the result. Copy errors propagate.
+///
+/// A shared work denial returns the field's [work error](OrderedFieldPolynomialContext::work_error).
 pub fn ordered_field_polynomial_sign_at_value<C, F: OrderedFieldPolynomialContext<C>>(
+    polynomial: &[C],
+    point: &C,
+    field: &mut F,
+) -> Result<Ordering, F::Error> {
+    checked_field_query(field, |field| sign_at_value(polynomial, point, field))
+}
+
+/// Horner evaluation inside an admitted count or a direct field-value query.
+/// The caller owns the work checks for the complete operation.
+fn sign_at_value<C, F: OrderedFieldPolynomialContext<C>>(
     polynomial: &[C],
     point: &C,
     field: &mut F,
@@ -58,20 +70,24 @@ pub fn ordered_field_polynomial_sign_at_value<C, F: OrderedFieldPolynomialContex
 /// Reversed/zero-width intervals, endpoint roots, the zero polynomial and an
 /// unavailable bounded chain return `None`. Nonzero constants return `Some(0)`.
 /// Incompatible fields, undecided signs and failed copies retain the context error.
+///
+/// A shared work denial returns the field's [work error](OrderedFieldPolynomialContext::work_error).
 pub fn ordered_field_count_roots_between_values<C, F: OrderedFieldPolynomialContext<C>>(
     defining: &[C],
     lower: &C,
     upper: &C,
     field: &mut F,
 ) -> Result<Option<usize>, F::Error> {
-    let negative_lower = field.scale(lower, &Real::from(-1))?;
-    let width = field.add(upper, &negative_lower)?;
-    if field.sign(&width)? != Ordering::Greater {
-        return Ok(None);
-    }
-    count_roots_at_endpoints(
-        defining,
-        [FieldEndpoint::Value(lower), FieldEndpoint::Value(upper)],
-        field,
-    )
+    checked_field_query(field, |field| {
+        let negative_lower = field.scale(lower, &Real::from(-1))?;
+        let width = field.add(upper, &negative_lower)?;
+        if field.sign(&width)? != Ordering::Greater {
+            return Ok(None);
+        }
+        count_roots_at_endpoints(
+            defining,
+            [FieldEndpoint::Value(lower), FieldEndpoint::Value(upper)],
+            field,
+        )
+    })
 }

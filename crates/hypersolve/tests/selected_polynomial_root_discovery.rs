@@ -662,6 +662,10 @@ impl<C, F: hypersolve::OrderedFieldPolynomialContext<C>>
     fn storage_error(error: std::collections::TryReserveError) -> Self::Error {
         F::storage_error(error)
     }
+    /// Keep the shared denial separate from the local elimination limit.
+    fn work_error(denial: hypersolve::work_budget::BudgetExceeded) -> Self::Error {
+        F::work_error(denial)
+    }
     /// Delegate retention without consuming a remainder elimination.
     fn copy_coefficient(&mut self, value: &C) -> Result<C, Self::Error> {
         self.0.copy_coefficient(value)
@@ -926,3 +930,62 @@ mod replay_binary;
 
 #[path = "support/replay_record.rs"]
 mod replay_record;
+
+/// Both field adapters must reject a stopped empty-row evaluation even
+/// though it needs no coefficient operation. A fresh scope needs no units.
+#[test]
+fn empty_sign_observes_work_in_both_exact_fields() {
+    use hypersolve::{
+        classification::UncertaintyReason::BudgetExhausted,
+        ordered_field_polynomial_sign_at_value as sign,
+        recursive_quadratic_field::{
+            RecursiveQuadraticOrderedFieldContext, RecursiveQuadraticOrderedFieldError,
+        },
+        selected_polynomial_field::{SelectedPolynomialContext, SelectedPolynomialError},
+        work_budget::consume,
+    };
+    use std::cmp::Ordering;
+
+    for factory in [TestContext::strict, TestContext::approximate] {
+        let policy = factory();
+        let mut native = RecursiveQuadraticOrderedFieldContext {
+            field: quadratic_base(1, 1),
+            policy: factory(),
+        };
+        let point = native.field.constant(real(1)).unwrap();
+        let field = SelectedPolynomialField::from_recursive(native.field.clone()).unwrap();
+        let imported = field.import_recursive(&point).unwrap();
+        let mut selected = SelectedPolynomialContext {
+            field,
+            policy: &policy,
+        };
+        let stopped = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::AlgebraicPromotion, 1).unwrap_err();
+            assert!(matches!(
+                sign(&[], &imported, &mut selected),
+                Err(SelectedPolynomialError::Uncertain(BudgetExhausted))
+            ));
+            assert!(matches!(
+                sign(&[], &point, &mut native),
+                Err(RecursiveQuadraticOrderedFieldError::Uncertain(
+                    BudgetExhausted
+                ))
+            ));
+        });
+        assert_eq!(
+            stopped.result.unwrap_err().kind(),
+            WorkKind::AlgebraicPromotion
+        );
+        with_budget(WorkBudget::ZERO, || {
+            assert_eq!(
+                sign(&[], &imported, &mut selected).unwrap(),
+                Ordering::Equal
+            );
+            assert_eq!(sign(&[], &point, &mut native).unwrap(), Ordering::Equal);
+        })
+        .result
+        .unwrap();
+        assert_eq!(native.policy.approximations(), 0);
+        assert_eq!(policy.approximations(), 0);
+    }
+}

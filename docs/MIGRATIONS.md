@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Report ordered-field work denials (2026-12-30)
+
+Implement `OrderedFieldPolynomialContext::work_error` for every
+coefficient context. Map the supplied `work_budget::BudgetExceeded`
+to the field's work failure without allocating or invoking arithmetic.
+A forwarding context can use `F::work_error(denial)`. The enclosing
+work scope retains the precise denial, including cancellation.
+
+Propagate this error from direct quotient, sign remainder, gcd,
+root count, sign and vanishing queries. A stopped scope rejects even an
+empty polynomial. A fresh zero-unit scope still admits an uncharged
+query. Retry a denial outside the stopped scope. Isolation
+keeps its existing report for solver stops and propagates callback
+errors directly.
+
 ## Import a native field into a selected polynomial field (2026-12-30)
 
 `SelectedPolynomialField::from_recursive` now returns

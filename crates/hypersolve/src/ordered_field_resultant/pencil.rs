@@ -39,6 +39,10 @@ impl<C: Clone, F: OrderedFieldPolynomialContext<C>> OrderedFieldPolynomialContex
     fn storage_error(_: std::collections::TryReserveError) -> Self::Error {
         Self::Error::StorageUnavailable
     }
+    /// A stopped work scope supplies no coefficient proof.
+    fn work_error(_: crate::work_budget::BudgetExceeded) -> Self::Error {
+        Self::Error::BudgetExhausted
+    }
     /// Retain every stored power of z without trimming or charging a field operation.
     fn copy_coefficient(&mut self, value: &Vec<C>) -> Result<Vec<C>, Self::Error> {
         copy_polynomial(value, self.0)
