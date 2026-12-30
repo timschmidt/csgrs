@@ -3042,3 +3042,28 @@ proptest! {
         );
     }
 }
+
+/// For f = u²−t and g = u²−1 the signed first minor is t−1,
+/// independent of u. Neither input has a cubic term.
+#[test]
+fn padded_subresultant() {
+    let p = BivariatePolynomial::new(vec![
+        vec![real(0), real(0), real(1), real(0)],
+        vec![real(-1)],
+    ]);
+    let q = BivariatePolynomial::new(vec![vec![real(-1), real(0), real(1), real(0)]]);
+    let (rows, bound) = common_fiber_subresultant_coefficients(
+        &p,
+        &q,
+        CurveResultantParameter::First,
+        1,
+        2,
+        0,
+        2,
+        1,
+        CurveIntersectionResultantConfig::default(),
+    )
+    .unwrap();
+    assert_eq!(bound, 1);
+    assert_eq!(rows, [vec![real(-1), real(1)], vec![real(0)]]);
+}

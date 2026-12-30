@@ -11424,3 +11424,107 @@ Local evidence branch `rustdoc-elimination-grids-20261230` at
 `5e4c6f40e0a6040ab825bbb9e179b3c5625182e8` retains
 `docs/evidence/2026-12-30-elimination-grids` (106 files, 397,113 bytes,
 digest `4026a0ef489c127822701638212dbd26fb9a92e2e4e44414f66f9eaa3f0974e9`).
+
+## Bivariate projection and parameter recovery (30 December 2026)
+
+Hypersolve owns the power rows, degree witnesses and Sylvester
+minors. Hypercurve retains completed lift reports for subsequent
+pair checks. The affected properties are P4–P6, P8–P10, P20 and
+P35–P37. On `c093362b06ef4dbca3b0caf81b42ce84d6aa7204`,
+padding u−t and u−1 with zero quadratic terms returned success
+without either map. Padding just one equation lost one map and
+changed the signed cofactors of the other. For u²−t and u²−1,
+zero cubic terms changed the first minor from t−1 to zero.
+
+The matrix builders infer degrees from slice lengths. Restrict
+both specialized rows to the certified degrees after rejecting
+degree drops. The two columns now recover (−1,−1) and (t,1)
+under every padding combination on either axis. The regression
+for tu−1 and tu−2 shows why nullity one needs a finite common
+root. At t=0 the resultant −t vanishes and both denominators
+vanish. The projection alone cannot establish an affine pair.
+
+The parent also reported interpolation failure when a leading
+cofactor or minor coefficient remained undecided after successful
+arithmetic. Both paths now report `UndecidedCoefficient` without
+maps, factors or residuals. Work stops, including nested cofactor
+denials, now report `BudgetExhausted`. Preserve the inner error
+when available so a determinant failure stays distinguishable.
+Hypercurve excludes both budget and storage refusals from its
+lift cache. Poll at sample boundaries and before publication.
+A poll cannot interrupt a scalar operation or guarantee immediate
+cancellation inside a grid allocation or long division.
+
+The two coordinate differences and the homogeneous cross products
+use checked grids before degree admission. Each homogeneous
+equation accumulates both products directly in one grid. Check
+the canonical zero row and the copy of an authored zero residual
+as well. All six separate probes that aborted the parent now
+return `StorageUnavailable`. Scalar payloads allocate separately.
+
+### Review boundary
+
+Read 3,453 lines in eleven files, including two refreshed suites.
+Checked rational and implicit factor recovery, content removal,
+cofactor signs, residual division, domain guards, expression
+bindings, quotient derivatives and budget retry. The topology
+fixtures check clipped strips, algebraic events, empty fibers,
+singular and repeated supports, closed boundary contacts and
+incidence. Their diagnostic JSON omits configuration, vertical
+components and multiplicity records. The larger resultant,
+unit test and allocator files and the Hypercurve caller received
+focused review only.
+
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/projection.rs` `eac4eeab82d3342c6af41f73bc08e73294819e094464a9cfb99406114d34f73a`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/elimination_grids.rs` `2d2aaf747f863dc5c8d883ad8b784a8fb450fa4ad83742091ba7bdba0caf2ad1`
+- Whole-file SHA-256 `crates/hypersolve/src/curve_resultant/tests/coefficient_evidence.rs` `65c41cc83b7c8aff96e5b8310f099a04dd9144c10de96245e329fc711c3e9beb`
+- Whole-file SHA-256 `crates/hypersolve/src/curve_resultant/component.rs` `99e2f430490e60a75fc6bc0418af670ec08c5acf8b4902842248077b5a3228c9`
+- Whole-file SHA-256 `crates/hypersolve/tests/bivariate_empty_axis.rs` `24a892a41f34ddbd0ce70adeef1a151d8ed1021b89645f479eaa09d61134992d`
+- Whole-file SHA-256 `crates/hypersolve/tests/bivariate_gcd.rs` `952894e8340742530fc5bd47c376c87d8c0e2e13174aaf9771c8649cb3885bdd`
+- Whole-file SHA-256 `crates/hypersolve/tests/bivariate_topology.rs` `48bfff0835d4ac26b453eb416a957ce0576a61925ea428d88c921d6c99eb563f`
+- Whole-file SHA-256 `crates/hypersolve/tests/support/bivariate_topology.rs` `5a979abb35e43119396860e88a219114e724d816a0a8e4ede74df91b77b26eb5`
+- Whole-file SHA-256 `crates/hypersolve/tests/bivariate_expression.rs` `58075d6c23be6407ba5819070b20833fe54659cc2cffeb5d633418bc67ef1293`
+- Whole-file SHA-256 `crates/hypersolve/tests/bivariate_boundary_components.rs` `776ccd1b67dab91db4e3eb5bb54f44ef2829f26f6ad2c6195fa54c422039450a`
+- Whole-file SHA-256 `crates/hypersolve/tests/bivariate_multiplicities.rs` `46563d46a1d06ffe0fe643ad76f4453f04462eee6c150ce7fb6e78c59e752f41`
+
+### Checks and limits
+
+Injecting cancellation at each ordinary allocation in twelve
+warm calls found 110 published results and 276 other errors in
+755 stops on the parent. All 627 injections on the candidate
+reported budget exhaustion. Every case recovered its original
+report on retry. The sweep excludes reallocations. Eighteen
+unaffected cold and warm reports and dispatch traces matched.
+The six affected lift reports matched the unpadded result.
+See the [cost record](feature-tradeoffs.md#bivariate-projection-and-parameter-recovery-30-december-2026).
+
+Default and all-feature solver runs passed 1,157 and 1,194
+tests across the library, eleven integration targets and doctests.
+Hypercurve passed 418 downstream tests. WASI Preview 1 passed
+113. Counts overlap. The first zero-residual test expected [1]
+for the denominator. The parent and the transposition rule both
+give [1,0]. The corrected fixture checks that full row.
+Formatting and all-target all-feature Clippy passed for both crates.
+
+Default and all-feature public and private Rustdoc passed with
+warnings denied for both crates. Checked fields, derived methods,
+links and rendered projection contracts. Nightly expansion matched
+documentation to 747 solver and 3,912 curve library tests and 384
+registrations across seven solver integrations. Ran the seven
+integrations, 95 focused solver tests and 182 curve tests on nightly.
+
+Of 105,487 parsed declarations, 103,599 had literal docs, 1,885
+used inner module docs and three included READMEs. All 1,304
+block-local declarations and 115 integration digests matched.
+The staged patch replayed against all nine candidate files.
+Full workflows were waived.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 20 serial issue IDs, 40 failing checks, four
+controls and the R7 split of three failures and five passes. No new
+CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-projection-equations-20261230` at
+`8ade33bfa803506c0aabfe0098ec143056a6f48b` retains
+`docs/evidence/2026-12-30-projection-equations` (116 files, 453,861 bytes,
+digest `d0caa916072bb56cf1e5994dddf71e8e332f5e60dccb8dc5b104ffc64006ee76`).

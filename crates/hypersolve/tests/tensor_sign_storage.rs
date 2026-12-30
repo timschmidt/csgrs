@@ -1061,6 +1061,23 @@ fn bernstein_output_retries_without_a_second_buffer() {
     }
 }
 
+/// Allow the first matching request and cancel the active scope during
+/// allocation. Verify both the inner classification and the outer receipt.
+fn cancel_row<E>(length: usize, check: impl FnOnce()) {
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    let token = CancellationToken::new();
+    let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        WATCH.set(Some(Layout::array::<E>(length).unwrap()));
+        CANCEL_ON_WATCH.set(Some(token.clone()));
+        check();
+        assert!(WATCH.take().is_none());
+        assert!(CANCEL_ON_WATCH.take().is_none());
+    });
+    assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
+}
+
 /// Withhold the first allocation with this exact layout only during the proof.
 fn refuse_row<T, R>(length: usize, prove: impl FnOnce() -> R) -> R {
     refuse_matching_row::<T, _>(length, 0, prove)
@@ -10514,3 +10531,7 @@ fn composition_storage() {
 /// Check cancellation and refused workspace across fixed-rank tensor projections.
 #[path = "tensor_sign_storage/elimination_grids.rs"]
 mod elimination_grids;
+
+/// Check projection grids, signed recovery maps and zero residual storage.
+#[path = "tensor_sign_storage/projection.rs"]
+mod projection;

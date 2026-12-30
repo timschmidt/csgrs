@@ -1879,8 +1879,8 @@ fn trivariate_axis_coefficient_bivariate(
 pub enum CurveIntersectionResultantStatus {
     /// The retained-parameter resultant polynomial was constructed exactly.
     Constructed,
-    /// A checked matrix, sample or interpolation row could not be
-    /// reserved. No fallback was attempted after the refusal.
+    /// A coordinate grid, zero result, matrix, sample or interpolation
+    /// row could not be reserved. No fallback followed the refusal.
     StorageUnavailable,
     /// The enclosing operation declined this algebraic elimination.
     BudgetExhausted,
@@ -1947,13 +1947,13 @@ pub enum CurveIntersectionParameterLiftStatus {
     DegreeBoundExceeded,
     /// An exact cofactor determinant could not be constructed.
     DeterminantError,
-    /// Exact cofactor interpolation or trimming did not complete.
+    /// A divided difference could not be evaluated during cofactor interpolation.
     InterpolationFailed,
 }
 
 /// One exact adjugate ratio for lifting the eliminated parameter.
 ///
-/// At a retained root where the specialized Sylvester matrix has nullity one,
+/// At a retained root with a finite common root and Sylvester nullity one,
 /// at least one returned denominator is nonzero and
 /// `eliminated = numerator(retained) / denominator(retained)`.
 #[derive(Clone, Debug, PartialEq)]
@@ -2109,12 +2109,19 @@ pub fn resultant_bivariate_polynomial_system(
         return undecided_report(retained_parameter, eliminated_parameter);
     };
     if first_degree.is_none() || second_degree.is_none() {
+        let (status, coefficients) = match array_row([Real::zero()]) {
+            Ok(row) => (CurveIntersectionResultantStatus::Constructed, row),
+            Err(_) => (
+                CurveIntersectionResultantStatus::StorageUnavailable,
+                Vec::new(),
+            ),
+        };
         return curve_resultant_report(
-            CurveIntersectionResultantStatus::Constructed,
+            status,
             retained_parameter,
             eliminated_parameter,
             0,
-            vec![Real::zero()],
+            coefficients,
             None,
         );
     }
@@ -2225,6 +2232,9 @@ pub fn resultant_bivariate_polynomial_system(
     };
     let mut index = 0_usize;
     while samples.len() <= degree_bound {
+        if check_grid_work().is_err() {
+            return exhausted_resultant_report(retained_parameter, degree_bound);
+        }
         let parameter_value = Real::from(index as u64);
         index += 1;
         let Ok(mut first) = evaluate_bivariate_at_retained_parameter(
@@ -2560,6 +2570,8 @@ fn determinant_polynomial_matrix(
 
 /// Constructs rational lifts for the eliminated parameter of a bivariate system.
 ///
+/// The certified degrees determine the Sylvester dimensions. Ignore
+/// trailing zero padding and replace samples that lose degree.
 /// After specializing the retained parameter, the Sylvester matrix annihilates
 /// `[u^(n-1), ..., u, 1]` at every common root `u`. When that matrix has
 /// nullity one, any nonzero adjugate column is a scalar multiple of this power
@@ -2570,6 +2582,9 @@ fn determinant_polynomial_matrix(
 /// lifted-root interval.
 /// A work budget charges one promotion before cofactor sampling, after degree
 /// admission. A degree-limited request spends no promotion unit.
+/// A stop discards every map and retains a nested cofactor denial.
+/// Nullity one alone may describe a common root at infinity after both
+/// leading coefficients vanish. A zero denominator cannot lift a finite root.
 pub fn linear_parameter_lifts_bivariate_polynomial_system(
     first_equation: &BivariatePolynomial,
     second_equation: &BivariatePolynomial,
@@ -2660,16 +2675,23 @@ pub fn linear_parameter_lifts_bivariate_polynomial_system(
             None,
         );
     }
-    let storage = || {
+    let failed = |status, error| {
         parameter_lift_report(
-            CurveIntersectionParameterLiftStatus::StorageUnavailable,
+            status,
             retained_parameter,
             lifted_parameter,
             degree_bound,
             Vec::new(),
+            error,
+        )
+    };
+    let storage = || {
+        failed(
+            CurveIntersectionParameterLiftStatus::StorageUnavailable,
             None,
         )
     };
+    let exhausted = || failed(CurveIntersectionParameterLiftStatus::BudgetExhausted, None);
     let Ok(mut parameters) = reserved_row(degree_bound + 1) else {
         return storage();
     };
@@ -2681,6 +2703,9 @@ pub fn linear_parameter_lifts_bivariate_polynomial_system(
     };
     let mut sample_index = 0_usize;
     while parameters.len() <= degree_bound {
+        if check_grid_work().is_err() {
+            return exhausted();
+        }
         let parameter = Real::from(sample_index as u64);
         sample_index += 1;
         let Ok(first) = evaluate_bivariate_at_retained_parameter(
@@ -2715,55 +2740,36 @@ pub fn linear_parameter_lifts_bivariate_polynomial_system(
         {
             continue;
         }
-        let Ok(sylvester) = sylvester_matrix(&first, &second) else {
+        // The matrix builder uses slice lengths as degrees. Only pass
+        // the certified ranges, even for explicitly padded input rows.
+        let Ok(sylvester) = sylvester_matrix(
+            &first[..=first_lifted_degree],
+            &second[..=second_lifted_degree],
+        ) else {
             return storage();
         };
         for cofactor_row in 0..sylvester_dimension {
-            let numerator = match signed_cofactor(
-                &sylvester,
-                cofactor_row,
-                sylvester_dimension - 2,
-                config.min_precision,
-            ) {
-                Ok(value) => value,
-                Err(error) => {
-                    return parameter_lift_report(
-                        match error {
-                            BareissError::StorageUnavailable => {
-                                CurveIntersectionParameterLiftStatus::StorageUnavailable
-                            }
-                            _ => CurveIntersectionParameterLiftStatus::DeterminantError,
-                        },
-                        retained_parameter,
-                        lifted_parameter,
-                        degree_bound,
-                        Vec::new(),
-                        Some(error),
-                    );
-                }
+            let cofactor =
+                |column| signed_cofactor(&sylvester, cofactor_row, column, config.min_precision);
+            let determinant_failure = |error| {
+                let status = match error {
+                    BareissError::StorageUnavailable => {
+                        CurveIntersectionParameterLiftStatus::StorageUnavailable
+                    }
+                    BareissError::WorkDenied(_) => {
+                        CurveIntersectionParameterLiftStatus::BudgetExhausted
+                    }
+                    _ => CurveIntersectionParameterLiftStatus::DeterminantError,
+                };
+                failed(status, Some(error))
             };
-            let denominator = match signed_cofactor(
-                &sylvester,
-                cofactor_row,
-                sylvester_dimension - 1,
-                config.min_precision,
-            ) {
+            let numerator = match cofactor(sylvester_dimension - 2) {
                 Ok(value) => value,
-                Err(error) => {
-                    return parameter_lift_report(
-                        match error {
-                            BareissError::StorageUnavailable => {
-                                CurveIntersectionParameterLiftStatus::StorageUnavailable
-                            }
-                            _ => CurveIntersectionParameterLiftStatus::DeterminantError,
-                        },
-                        retained_parameter,
-                        lifted_parameter,
-                        degree_bound,
-                        Vec::new(),
-                        Some(error),
-                    );
-                }
+                Err(error) => return determinant_failure(error),
+            };
+            let denominator = match cofactor(sylvester_dimension - 1) {
+                Ok(value) => value,
+                Err(error) => return determinant_failure(error),
             };
             numerators[cofactor_row].push(numerator);
             denominators[cofactor_row].push(denominator);
@@ -2775,23 +2781,22 @@ pub fn linear_parameter_lifts_bivariate_polynomial_system(
         return storage();
     };
     for cofactor_row in 0..sylvester_dimension {
-        let failed = |error| {
-            parameter_lift_report(
-                match error {
-                    InterpolationFailure::StorageUnavailable => {
-                        CurveIntersectionParameterLiftStatus::StorageUnavailable
-                    }
-                    InterpolationFailure::BudgetExhausted => {
-                        CurveIntersectionParameterLiftStatus::BudgetExhausted
-                    }
-                    _ => CurveIntersectionParameterLiftStatus::InterpolationFailed,
-                },
-                retained_parameter,
-                lifted_parameter,
-                degree_bound,
-                Vec::new(),
-                None,
-            )
+        let interpolation_failure = |error| {
+            let status = match error {
+                InterpolationFailure::StorageUnavailable => {
+                    CurveIntersectionParameterLiftStatus::StorageUnavailable
+                }
+                InterpolationFailure::BudgetExhausted => {
+                    CurveIntersectionParameterLiftStatus::BudgetExhausted
+                }
+                InterpolationFailure::UndecidedCoefficient => {
+                    CurveIntersectionParameterLiftStatus::UndecidedCoefficient
+                }
+                InterpolationFailure::Division => {
+                    CurveIntersectionParameterLiftStatus::InterpolationFailed
+                }
+            };
+            failed(status, None)
         };
         let numerator = match interpolate_parameter_values(
             &parameters,
@@ -2799,7 +2804,7 @@ pub fn linear_parameter_lifts_bivariate_polynomial_system(
             config.min_precision,
         ) {
             Ok(row) => row,
-            Err(e) => return failed(e),
+            Err(e) => return interpolation_failure(e),
         };
         let denominator = match interpolate_parameter_values(
             &parameters,
@@ -2807,7 +2812,7 @@ pub fn linear_parameter_lifts_bivariate_polynomial_system(
             config.min_precision,
         ) {
             Ok(row) => row,
-            Err(e) => return failed(e),
+            Err(e) => return interpolation_failure(e),
         };
         let Ok(denominator_is_zero) = is_zero_polynomial(&denominator, config.min_precision) else {
             return parameter_lift_report(
@@ -2858,11 +2863,38 @@ pub fn linear_parameter_lifts_bivariate_polynomial_system(
 /// the generic component, while the authored zero residual remains explicit.
 /// One promotion admits discovery after degree-limit checks. The sampled GCD,
 /// subresultant continuation, and exact division share that one attempt.
-/// A refused sample, interpolation, content or division row stops
+/// A refused sample, interpolation, content, residual or division row stops
 /// the attempt before any other factor or fallback. Neither a partial
 /// factor nor a partial residual pair is published. Scalar magnitudes
 /// and the underlying determinant solver have separate allocations.
+/// Work stops discard the factor and both quotients, including a
+/// stop while restoring a zero residual.
 pub fn parameter_component_bivariate_polynomial_system(
+    first_equation: &BivariatePolynomial,
+    second_equation: &BivariatePolynomial,
+    retained_parameter: CurveResultantParameter,
+    config: CurveIntersectionResultantConfig,
+) -> BivariatePolynomialComponentReport {
+    let report =
+        construct_parameter_component(first_equation, second_equation, retained_parameter, config);
+    if check_grid_work().is_err() {
+        return component_report(
+            BivariatePolynomialComponentStatus::BudgetExhausted,
+            retained_parameter,
+            report.lifted_parameter,
+            report.degree_bound,
+            Vec::new(),
+            Vec::new(),
+            None,
+            report.determinant_error,
+        );
+    }
+    report
+}
+
+/// Search the sampled and signed minor paths, leaving the final
+/// work check to the caller after both residuals have been assembled.
+fn construct_parameter_component(
     first_equation: &BivariatePolynomial,
     second_equation: &BivariatePolynomial,
     retained_parameter: CurveResultantParameter,
@@ -2927,7 +2959,19 @@ pub fn parameter_component_bivariate_polynomial_system(
             config,
         );
         if let Some(residual) = report.reduced_equations.as_mut() {
-            residual[zero_index] = zero.clone();
+            let Ok(rows) = zero.copy_coefficients() else {
+                return component_report(
+                    BivariatePolynomialComponentStatus::StorageUnavailable,
+                    retained_parameter,
+                    lifted_parameter,
+                    report.degree_bound,
+                    Vec::new(),
+                    Vec::new(),
+                    None,
+                    None,
+                );
+            };
+            residual[zero_index] = BivariatePolynomial::new(rows);
         }
         return report;
     }
@@ -3037,6 +3081,13 @@ pub fn parameter_component_bivariate_polynomial_system(
             }
         }
     }
+    if check_grid_work().is_err() {
+        return failed(
+            BivariatePolynomialComponentStatus::BudgetExhausted,
+            degree_bound,
+            None,
+        );
+    }
     let (rows, _) = match common_fiber_subresultant_coefficients(
         first_equation,
         second_equation,
@@ -3051,6 +3102,13 @@ pub fn parameter_component_bivariate_polynomial_system(
         Ok(result) => result,
         Err((status, degree, error)) => return failed(status, degree, error),
     };
+    if check_grid_work().is_err() {
+        return failed(
+            BivariatePolynomialComponentStatus::BudgetExhausted,
+            degree_bound,
+            None,
+        );
+    }
     let [constant, linear]: [Vec<Real>; 2] =
         rows.try_into().expect("order one has two coefficients");
 
@@ -3092,6 +3150,13 @@ pub fn parameter_component_bivariate_polynomial_system(
             );
         }
     };
+    if check_grid_work().is_err() {
+        return failed(
+            BivariatePolynomialComponentStatus::BudgetExhausted,
+            degree_bound,
+            None,
+        );
+    }
     let numerator_coefficients: Vec<Real> = constant.into_iter().map(std::ops::Neg::neg).collect();
     let reduced = match divide_rational_component(
         [first_equation, second_equation],
@@ -3146,6 +3211,7 @@ fn sampled_common_fiber_component_report(
         .saturating_add(8);
 
     for sample_index in 0..maximum_samples {
+        check_grid_work().map_err(|_| BivariatePolynomialComponentStatus::BudgetExhausted)?;
         let parameter = Real::from(sample_index as u64);
         let first = evaluate_bivariate_at_retained_parameter(
             first_equation,
@@ -3324,7 +3390,8 @@ fn higher_nullity_component_report(
 
 /// At terminal order use the lower-degree input fiber directly. At intermediate orders
 /// interpolate each Sylvester minor coefficient from degree-preserving samples within the
-/// configured degree bound.
+/// configured degree bound. Use the certified fiber degrees even when input
+/// rows store additional high zeros.
 #[allow(clippy::too_many_arguments)]
 fn common_fiber_subresultant_coefficients(
     first_equation: &BivariatePolynomial,
@@ -3338,6 +3405,16 @@ fn common_fiber_subresultant_coefficients(
     config: CurveIntersectionResultantConfig,
 ) -> Result<(Vec<Vec<Real>>, usize), ComponentConstructionError> {
     let terminal_degree = first_lifted_degree.min(second_lifted_degree);
+    let check_sample = |bound| {
+        check_grid_work().map_err(|_| {
+            (
+                BivariatePolynomialComponentStatus::BudgetExhausted,
+                bound,
+                None,
+            )
+        })
+    };
+    check_sample(0)?;
     debug_assert!(order >= 1 && terminal_degree >= order);
     if terminal_degree == order {
         let (equation, degree_bound) = if first_lifted_degree <= second_lifted_degree {
@@ -3385,6 +3462,7 @@ fn common_fiber_subresultant_coefficients(
     let mut coefficient_samples = sample_rows(order + 1, degree_bound + 1).map_err(storage)?;
     let mut sample_index = 0_usize;
     while parameters.len() <= degree_bound {
+        check_sample(degree_bound)?;
         let parameter = Real::from(sample_index as u64);
         sample_index += 1;
         let first = evaluate_bivariate_at_retained_parameter(
@@ -3414,24 +3492,35 @@ fn common_fiber_subresultant_coefficients(
         {
             continue;
         }
-        let coefficients =
-            match subresultant_coefficients(&first, &second, order, config.min_precision) {
-                Ok(coefficients) => coefficients,
-                Err(MinorFailure::StorageUnavailable) => {
-                    return Err((
-                        BivariatePolynomialComponentStatus::StorageUnavailable,
-                        degree_bound,
-                        None,
-                    ));
-                }
-                Err(MinorFailure::Determinant(error)) => {
-                    return Err((
-                        BivariatePolynomialComponentStatus::DeterminantError,
-                        degree_bound,
-                        Some(error),
-                    ));
-                }
-            };
+        check_sample(degree_bound)?;
+        // Padding must not add shifts or change the signed minor order.
+        let coefficients = match subresultant_coefficients(
+            &first[..=first_lifted_degree],
+            &second[..=second_lifted_degree],
+            order,
+            config.min_precision,
+        ) {
+            Ok(coefficients) => coefficients,
+            Err(MinorFailure::StorageUnavailable) => {
+                return Err((
+                    BivariatePolynomialComponentStatus::StorageUnavailable,
+                    degree_bound,
+                    None,
+                ));
+            }
+            Err(MinorFailure::Determinant(error)) => {
+                return Err((
+                    match error {
+                        BareissError::WorkDenied(_) => {
+                            BivariatePolynomialComponentStatus::BudgetExhausted
+                        }
+                        _ => BivariatePolynomialComponentStatus::DeterminantError,
+                    },
+                    degree_bound,
+                    Some(error),
+                ));
+            }
+        };
         for (samples, coefficient) in coefficient_samples.iter_mut().zip(coefficients) {
             samples.push(coefficient);
         }
@@ -3450,7 +3539,12 @@ fn common_fiber_subresultant_coefficients(
                     InterpolationFailure::BudgetExhausted => {
                         BivariatePolynomialComponentStatus::BudgetExhausted
                     }
-                    _ => BivariatePolynomialComponentStatus::InterpolationFailed,
+                    InterpolationFailure::UndecidedCoefficient => {
+                        BivariatePolynomialComponentStatus::UndecidedCoefficient
+                    }
+                    InterpolationFailure::Division => {
+                        BivariatePolynomialComponentStatus::InterpolationFailed
+                    }
                 },
                 degree_bound,
                 None,
@@ -3496,6 +3590,9 @@ fn subtract_exact_polynomials(
 /// Polynomial determinant construction or exact interpolation supplies
 /// elimination evidence; downstream exact replay must still establish a
 /// candidate root's geometric validity.
+/// Both difference grids use checked storage. A refusal before projection
+/// gives `StorageUnavailable` with degree bound zero and no coefficients.
+/// The degree cap applies to elimination, after forming both grids.
 pub fn resultant_parametric_curve_intersection(
     first: &PolynomialParametricCurve2,
     second: &PolynomialParametricCurve2,
@@ -3519,12 +3616,12 @@ pub fn resultant_parametric_curve_intersection(
             None,
         );
     }
-    resultant_bivariate_polynomial_system(
-        &parametric_coordinate_difference(&first.x_coefficients, &second.x_coefficients),
-        &parametric_coordinate_difference(&first.y_coefficients, &second.y_coefficients),
-        retained_parameter,
-        config,
-    )
+    project_curve_equations(retained_parameter, config, || {
+        Ok([
+            parametric_coordinate_difference(&first.x_coefficients, &second.x_coefficients)?,
+            parametric_coordinate_difference(&first.y_coefficients, &second.y_coefficients)?,
+        ])
+    })
 }
 
 /// Eliminate one parameter from a pair of homogeneous rational parametric curves.
@@ -3537,6 +3634,9 @@ pub fn resultant_parametric_curve_intersection(
 /// `t=1,2`. Only `t=2, u=0` has two defined affine images. Projecting onto
 /// `u` gives the zero polynomial because both equations share `t−1`.
 /// Callers must verify both original weights and domains at the recovered pair.
+/// Both cross products use checked grids before degree admission. Storage
+/// refusal or a work stop discards both equations. Individual scalar
+/// products may allocate separately.
 pub fn resultant_rational_parametric_curve_intersection(
     first: &RationalParametricCurve2,
     second: &RationalParametricCurve2,
@@ -3573,22 +3673,35 @@ pub fn resultant_rational_parametric_curve_intersection(
         _ => return undecided_report(retained_parameter, opposite_parameter(retained_parameter)),
     }
 
-    resultant_bivariate_polynomial_system(
-        &rational_cross_equation(
-            &first.x_numerator,
-            &first.weight,
-            &second.x_numerator,
-            &second.weight,
+    project_curve_equations(retained_parameter, config, || {
+        let cross =
+            |a: &[Real], b: &[Real]| rational_cross_equation(a, &first.weight, b, &second.weight);
+        Ok([
+            cross(&first.x_numerator, &second.x_numerator)?,
+            cross(&first.y_numerator, &second.y_numerator)?,
+        ])
+    })
+}
+
+/// Admit both coordinate equations before spending a projection unit.
+/// A failed grid leaves the projected degree unknown and no samples.
+fn project_curve_equations(
+    retained: CurveResultantParameter,
+    config: CurveIntersectionResultantConfig,
+    build: impl FnOnce() -> Result<[BivariatePolynomial; 2], PolynomialProofError>,
+) -> CurveIntersectionResultantReport {
+    match build() {
+        Ok([x, y]) => resultant_bivariate_polynomial_system(&x, &y, retained, config),
+        Err(PolynomialProofError::BudgetExceeded(_)) => exhausted_resultant_report(retained, 0),
+        Err(PolynomialProofError::StorageUnavailable) => curve_resultant_report(
+            CurveIntersectionResultantStatus::StorageUnavailable,
+            retained,
+            opposite_parameter(retained),
+            0,
+            Vec::new(),
+            None,
         ),
-        &rational_cross_equation(
-            &first.y_numerator,
-            &first.weight,
-            &second.y_numerator,
-            &second.weight,
-        ),
-        retained_parameter,
-        config,
-    )
+    }
 }
 
 /// Record work exhaustion with the retained axis and the known degree bound before
@@ -3608,7 +3721,8 @@ fn exhausted_resultant_report(
 }
 
 /// Package the exact projected coefficients or the construction diagnosis with the axis
-/// order and degree bound supplied by the solver.
+/// order and degree bound supplied by the solver. A late work denial
+/// discards the coefficients but preserves any sampled error.
 fn curve_resultant_report(
     status: CurveIntersectionResultantStatus,
     retained_parameter: CurveResultantParameter,
@@ -3617,6 +3731,14 @@ fn curve_resultant_report(
     resultant_coefficients: Vec<Real>,
     resultant_error: Option<UnivariateResultantError>,
 ) -> CurveIntersectionResultantReport {
+    let (status, resultant_coefficients) = if check_grid_work().is_err() {
+        (
+            CurveIntersectionResultantStatus::BudgetExhausted,
+            Vec::new(),
+        )
+    } else {
+        (status, resultant_coefficients)
+    };
     CurveIntersectionResultantReport {
         status,
         retained_parameter,
@@ -3628,7 +3750,8 @@ fn curve_resultant_report(
 }
 
 /// Keep the cofactor maps with their projection direction, degree bound, and any
-/// underlying determinant failure.
+/// underlying determinant failure. Discard the entire map list if
+/// work stopped, even during validation of the final denominator.
 fn parameter_lift_report(
     status: CurveIntersectionParameterLiftStatus,
     retained_parameter: CurveResultantParameter,
@@ -3637,6 +3760,14 @@ fn parameter_lift_report(
     maps: Vec<CurveIntersectionParameterLiftMap>,
     determinant_error: Option<BareissError>,
 ) -> CurveIntersectionParameterLiftReport {
+    let (status, maps) = if check_grid_work().is_err() {
+        (
+            CurveIntersectionParameterLiftStatus::BudgetExhausted,
+            Vec::new(),
+        )
+    } else {
+        (status, maps)
+    };
     CurveIntersectionParameterLiftReport {
         status,
         retained_parameter,
@@ -4875,40 +5006,49 @@ fn rational_curve_has_empty_polynomial(curve: &RationalParametricCurve2) -> bool
 }
 
 /// Form P(t) − Q(u) on the two grid axes for nonempty coordinate polynomials, combining
-/// both constant terms at the origin.
-fn parametric_coordinate_difference(first: &[Real], second: &[Real]) -> BivariatePolynomial {
-    let mut coefficients = vec![vec![Real::zero(); second.len()]; first.len()];
+/// both constant terms at the origin. Reserve the grid before arithmetic.
+fn parametric_coordinate_difference(
+    first: &[Real],
+    second: &[Real],
+) -> Result<BivariatePolynomial, PolynomialProofError> {
+    let mut coefficients = zero_grid(first.len(), second.len())?;
+    crate::work_budget::check_work()?;
     for (index, coefficient) in first.iter().enumerate() {
         coefficients[index][0] += coefficient;
     }
+    crate::work_budget::check_work()?;
     for (index, coefficient) in second.iter().enumerate() {
         coefficients[0][index] -= coefficient;
     }
-    BivariatePolynomial::new(coefficients)
+    crate::work_budget::check_work()?;
+    Ok(BivariatePolynomial::new(coefficients))
 }
 
 /// Form N₁(t)W₂(u) − W₁(t)N₂(u) by two exact outer products. The source weights still
-/// guard evaluation of the affine images.
+/// guard evaluation of the affine images. Poll work between product rows.
 fn rational_cross_equation(
     first_coordinate: &[Real],
     first_weight: &[Real],
     second_coordinate: &[Real],
     second_weight: &[Real],
-) -> BivariatePolynomial {
+) -> Result<BivariatePolynomial, PolynomialProofError> {
     let first_count = first_coordinate.len().max(first_weight.len());
     let second_count = second_coordinate.len().max(second_weight.len());
-    let mut coefficients = vec![vec![Real::zero(); second_count]; first_count];
+    let mut coefficients = zero_grid(first_count, second_count)?;
     for (first_index, first_coordinate) in first_coordinate.iter().enumerate() {
+        crate::work_budget::check_work()?;
         for (second_index, second_weight) in second_weight.iter().enumerate() {
             coefficients[first_index][second_index] += first_coordinate * second_weight;
         }
     }
     for (first_index, first_weight) in first_weight.iter().enumerate() {
+        crate::work_budget::check_work()?;
         for (second_index, second_coordinate) in second_coordinate.iter().enumerate() {
             coefficients[first_index][second_index] -= first_weight * second_coordinate;
         }
     }
-    BivariatePolynomial::new(coefficients)
+    crate::work_budget::check_work()?;
+    Ok(BivariatePolynomial::new(coefficients))
 }
 
 /// Evaluate one axis by Horner substitution and return the untrimmed polynomial in the

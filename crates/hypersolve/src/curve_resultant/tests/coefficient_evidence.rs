@@ -388,3 +388,78 @@ fn unresolved_interpolant_is_not_a_failed_division() {
         m3.coefficients.is_empty() && m4.coefficients.is_empty() && pair.coefficients.is_empty()
     );
 }
+
+/// For u²+(1+δt)u+t and u−1 the final denominator cofactor is
+/// −2−δt. Its degree is undecided despite both input degrees being
+/// witnessed. Discard any maps already recovered from earlier rows.
+#[test]
+fn undecided_cofactor_degree() {
+    let f = BivariatePolynomial::new(vec![
+        vec![real(0), real(1), real(1)],
+        vec![real(1), terminal_zero()],
+    ]);
+    let g = BivariatePolynomial::new(vec![vec![real(-1), real(1)]]);
+    let report = linear_parameter_lifts_bivariate_polynomial_system(
+        &f,
+        &g,
+        CurveResultantParameter::First,
+        CurveIntersectionResultantConfig::default(),
+    );
+    assert_eq!(
+        report.status,
+        CurveIntersectionParameterLiftStatus::UndecidedCoefficient
+    );
+    assert!(report.maps.is_empty() && report.determinant_error.is_none());
+}
+
+/// At t=0 the equations tu−1 and tu−2 lose their linear terms.
+/// The rank-one matrix gives a projected root at infinity. Neither
+/// adjugate denominator can certify an affine value of u there.
+#[test]
+fn nullity_one_can_have_no_finite_lift() {
+    let f = BivariatePolynomial::new(vec![vec![real(-1)], vec![real(0), real(1)]]);
+    let g = BivariatePolynomial::new(vec![vec![real(-2)], vec![real(0), real(1)]]);
+    let axis = CurveResultantParameter::First;
+    let cfg = CurveIntersectionResultantConfig::default();
+    let projection = resultant_bivariate_polynomial_system(&f, &g, axis, cfg);
+    assert_eq!(
+        projection.status,
+        CurveIntersectionResultantStatus::Constructed
+    );
+    assert_eq!(projection.resultant_coefficients, [real(0), real(-1)]);
+    let lift = linear_parameter_lifts_bivariate_polynomial_system(&f, &g, axis, cfg);
+    assert_eq!(
+        lift.status,
+        CurveIntersectionParameterLiftStatus::Constructed
+    );
+    assert_eq!(lift.maps.len(), 2);
+    for (map, (n, d)) in lift.maps.iter().zip([(-2, -1), (1, 1)]) {
+        assert_eq!(map.numerator_coefficients, [real(n)]);
+        assert_eq!(map.denominator_coefficients, [real(0), real(d)]);
+    }
+}
+
+/// Against u², the constant coefficient of the first minor of
+/// u²+tu+1+δt is −1−δt. An undecided degree cannot select a
+/// component or certify that the inputs are coprime.
+#[test]
+fn undecided_component_degree() {
+    let p = BivariatePolynomial::new(vec![
+        vec![real(1), real(0), real(1)],
+        vec![terminal_zero(), real(1)],
+    ]);
+    let q = BivariatePolynomial::new(vec![vec![real(0), real(0), real(1)]]);
+    let report = parameter_component_bivariate_polynomial_system(
+        &p,
+        &q,
+        CurveResultantParameter::First,
+        CurveIntersectionResultantConfig::default(),
+    );
+    assert_eq!(
+        report.status,
+        BivariatePolynomialComponentStatus::UndecidedCoefficient
+    );
+    assert!(report.implicit_component.is_none() && report.reduced_equations.is_none());
+    assert!(report.numerator_coefficients.is_empty() && report.denominator_coefficients.is_empty());
+    assert!(report.determinant_error.is_none());
+}

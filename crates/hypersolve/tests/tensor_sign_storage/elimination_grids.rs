@@ -15,22 +15,7 @@ use hypersolve::curve_resultant::{
     subresultant_trivariate_polynomial_system as system,
     subresultant_trivariate_polynomial_univariate_constraint as minor3,
 };
-use hypersolve::work_budget::{CancellationToken, WorkBudget, WorkKind, with_cancellable_budget};
 use num::BigInt;
-
-/// Allow the first matching request and cancel the active scope during
-/// allocation. Verify both the inner classification and the outer receipt.
-fn cancel_row<E>(length: usize, check: impl FnOnce()) {
-    let token = CancellationToken::new();
-    let stopped = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
-        WATCH.set(Some(Layout::array::<E>(length).unwrap()));
-        CANCEL_ON_WATCH.set(Some(token.clone()));
-        check();
-        assert!(WATCH.take().is_none());
-        assert!(CANCEL_ON_WATCH.take().is_none());
-    });
-    assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::Cancellation);
-}
 
 /// Put (v−t)² on the last axis, with t on the first axis. Pad the
 /// highest v power to expose the original fiber allocation when needed.

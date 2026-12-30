@@ -147,8 +147,8 @@ fn audit_and_materialize(topology: &BivariateCurveTopology) {
             assert_eq!(proof.root_counts().iter().sum::<usize>(), slab.arcs().len());
         }
     }
-    // This diagnostic encoding retains exact rational payloads and all graph
-    // evidence. It is not the BRep native archive or a trusted deserialization API.
+    // Record rational payloads, adjacency and strip evidence. This omits
+    // configuration, multiplicities and vertical components. Rebuild from the source.
     let record = json!({
         "equation":topology.equation().coefficients.iter().map(|r|coefficients(r)).collect::<Vec<_>>(),
         "domain":{"first":coefficients(&domain.first),"second":coefficients(&domain.second)},

@@ -14,6 +14,22 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Bivariate projection and parameter recovery (30 December 2026)
+
+Keep [degree-aware minors and checked projection storage](rustdoc-audit.part-6.md#bivariate-projection-and-parameter-recovery-30-december-2026).
+The old lift used stored padding to set the matrix dimension.
+At certified degree one the padded and unpadded cases now each
+need 68 ordinary allocations on the warm probe. The three padded
+variants previously needed 120, 107 and 105 while producing wrong
+or missing maps. These counts measure different outcomes.
+
+Keep the homogeneous equation in one checked grid so each product
+updates its destination directly. The 18 unaffected cold and warm
+reports and dispatch traces matched. Six refused buffers now return
+typed failures. The common development test executable grew from
+20,804,304 to 20,818,144 bytes on x86-64 Linux. Runtime, peak
+memory and shipped size were not measured.
+
 ### Fixed-rank elimination grids (30 December 2026)
 
 Keep the [checked tensor workspaces and work polls](rustdoc-audit.part-6.md#fixed-rank-elimination-grids-30-december-2026).
