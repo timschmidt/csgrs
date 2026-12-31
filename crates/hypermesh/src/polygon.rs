@@ -12,7 +12,7 @@ use crate::geometry::{
 };
 use crate::mesh::MeshRows;
 use crate::predicate::{
-    Point3PredicateQuery, classify_projective_point_decision, compare_real_decision,
+    Point3PredicateQuery, classify_homogeneous_plane_form_decision, compare_real_decision,
 };
 use crate::winding::WindingNumberTransitionVector;
 
@@ -1619,13 +1619,13 @@ impl ConvexPolygon {
             ));
         }
         if self.vertex_count() == 0
-            || classify_projective_point_decision(&decisions, point, self.support_plane())?
+            || classify_homogeneous_plane_form_decision(&decisions, point, self.support_plane())?
                 != Classification::On
         {
             return Ok(decisions.finish(false));
         }
         for edge in self.edge_planes() {
-            let sign = classify_projective_point_decision(&decisions, point, edge)?;
+            let sign = classify_homogeneous_plane_form_decision(&decisions, point, edge)?;
             if sign == weight || (sign == Classification::On && !include_boundary) {
                 return Ok(decisions.finish(false));
             }

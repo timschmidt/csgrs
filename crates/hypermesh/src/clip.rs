@@ -5,7 +5,7 @@ use crate::context::{DecisionContext, MeshContext, MeshOutcome};
 use crate::error::{HypermeshResult, reserved};
 use crate::geometry::{Aabb, Classification, Plane};
 use crate::polygon::ConvexPolygon;
-use crate::predicate::classify_projective_point_decision;
+use crate::predicate::classify_homogeneous_plane_form_decision;
 
 /// Result side from clipping a polygon against a plane.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -92,7 +92,10 @@ pub(crate) fn split_edge_counts(signs: &[Classification]) -> [usize; 2] {
     counts
 }
 
-/// Classifies the projective vertices of a convex edge cycle against a plane.
+/// Classify the ordered corners of a convex polygon against a plane.
+/// The polygon's consistent traversal gives each strict corner positive
+/// homogeneous weight. A selected straight corner uses unit weight, so
+/// the homogeneous signs give affine sides without division.
 /// A wholly coplanar polygon goes to the left output. A split invalidates
 /// the source vertex and bounds caches on both fragments. An authored
 /// subdivision point remains attached to each surviving incident interval.
@@ -130,7 +133,7 @@ pub(crate) fn clip_polygon_decision(
     let mut has_neg = false;
     for index in 0..n {
         let classification =
-            classify_projective_point_decision(decisions, &poly.vertex(index), split_plane)?;
+            classify_homogeneous_plane_form_decision(decisions, &poly.vertex(index), split_plane)?;
         has_pos |= classification == Classification::Positive;
         has_neg |= classification == Classification::Negative;
         classifications.push(classification);
@@ -281,7 +284,7 @@ fn polygon_lies_on_plane(
     plane: &Plane,
 ) -> HypermeshResult<bool> {
     for index in 0..poly.vertex_count() {
-        if classify_projective_point_decision(decisions, &poly.vertex(index), plane)?
+        if classify_homogeneous_plane_form_decision(decisions, &poly.vertex(index), plane)?
             != Classification::On
         {
             return Ok(false);

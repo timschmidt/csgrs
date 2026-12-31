@@ -350,7 +350,7 @@ fn certified_normal_zero_proves_degeneracy() {
 #[test]
 fn polygon_membership_is_invariant_under_nonzero_homogeneous_scale() {
     use hyperlattice::HomogeneousPoint3;
-    use hypermesh::classify_projective_point;
+    use hypermesh::classify_homogeneous_plane_form;
     let p = |x: i64, y: i64| Point3::new(x.into(), y.into(), 0.into());
     for context in [STRICT, APPROXIMATE] {
         let triangle = convex_triangle(&context, &p(0, 0), &p(4, 0), &p(0, 4), 0, 0)
@@ -382,13 +382,16 @@ fn polygon_membership_is_invariant_under_nonzero_homogeneous_scale() {
             }
         }
         let plane = Plane::axis_aligned(0, Real::zero());
-        let point = HomogeneousPoint3::new((-1).into(), (-1).into(), 0.into(), (-1).into());
-        assert_eq!(
-            classify_projective_point(&context, &point, &plane)
-                .unwrap()
-                .value,
-            Classification::Negative
-        );
+        for (weight, expected) in [
+            (1, Classification::Positive),
+            (-1, Classification::Negative),
+        ] {
+            let point =
+                HomogeneousPoint3::new(weight.into(), weight.into(), 0.into(), weight.into());
+            let form = classify_homogeneous_plane_form(&context, &point, &plane).unwrap();
+            assert_eq!(form.value, expected);
+            assert_eq!(form.certainty, MeshCertainty::Certified);
+        }
     }
 }
 
@@ -659,5 +662,82 @@ fn qualified_normal_zero_does_not_prove_degeneracy() {
             ),
             "{error:?}"
         );
+    }
+}
+
+/// A symbolic zero can prove axis alignment without being stored as a
+/// zero rational. Exercise either sign of the surviving normal.
+#[test]
+fn axis_split_recognizes_proved_symbolic_zero() {
+    let zero = Real::e().sin() * Real::e().sin() + Real::e().cos() * Real::e().cos() - Real::one();
+    assert!(!zero.definitely_zero());
+    for context in [STRICT, APPROXIMATE] {
+        for axis in 0..3 {
+            for scale in [-2, 2] {
+                let mut normal = [zero.clone(), zero.clone(), zero.clone()];
+                normal[axis] = Real::from(scale);
+                let [x, y, z] = normal;
+                let plane = Plane::from_coefficients(x, y, z, Real::from(-3 * scale));
+                let split = plane.axis_split_value(&context).unwrap();
+                assert_eq!(split.certainty, MeshCertainty::Certified);
+                assert_eq!(split.value, Some((axis, 3.into())));
+            }
+        }
+    }
+}
+
+/// An unresolved component matters only while exactly one nonzero
+/// coefficient remains possible. A terminal zero carries its receipt.
+#[test]
+fn axis_split_distinguishes_undecided_and_oblique() {
+    let hidden = test_uncertainty::terminal_zero(Real::zero());
+    for y in [0, 2] {
+        let plane = Plane::from_coefficients(hidden.clone(), y.into(), 0.into(), (-6).into());
+        for _ in 0..2 {
+            assert!(matches!(
+                plane.axis_split_value(&STRICT),
+                Err(HypermeshError::PredicateUndecided {
+                    refinement: Some(hyperlimit::PredicateRefinement {
+                        needed: hyperlimit::RefinementNeed::RealRefinement,
+                        stage: hyperlimit::Escalation::Undecided
+                    }),
+                    ..
+                })
+            ));
+            let split = plane.axis_split_value(&APPROXIMATE).unwrap();
+            assert_eq!(split.certainty, MeshCertainty::Approximate512Consumed);
+            assert_eq!(split.value, (y != 0).then(|| (1, Real::from(3))));
+        }
+    }
+    let oblique = Plane::from_coefficients(hidden, 1.into(), 1.into(), 0.into());
+    let no_split = oblique.axis_split_value(&STRICT).unwrap();
+    assert_eq!(no_split.value, None);
+    assert_eq!(no_split.certainty, MeshCertainty::Certified);
+}
+
+/// Rationalizing the difference of two positive roots gives their sum.
+/// Hyperlimit proves the small denominator positive even when the direct
+/// scalar quotient cannot admit it at the comparison floor.
+#[test]
+fn axis_split_uses_the_certified_denominator() {
+    let small = Real::from(2).powi_i64(-2100).unwrap();
+    let root = Real::from(2).sqrt().unwrap();
+    let a = (&root + &small).sqrt().unwrap();
+    let b = root.sqrt().unwrap();
+    let normal = &a - &b;
+    assert_eq!(&small / &normal, Err(hyperreal::Problem::UnknownZero));
+    let plane = Plane::from_coefficients(normal, 0.into(), 0.into(), -&small);
+    for context in [STRICT, APPROXIMATE] {
+        let result = plane.axis_split_value(&context).unwrap();
+        assert_eq!(result.certainty, MeshCertainty::Certified);
+        let (axis, split) = result.value.unwrap();
+        assert_eq!(axis, 0);
+        let check = hypermesh::geometry::compare_real(&STRICT, &split, &(&a + &b)).unwrap();
+        assert_eq!(check.value, std::cmp::Ordering::Equal);
+        assert_eq!(check.certainty, MeshCertainty::Certified);
+        let point = Point3::new(split, 0.into(), 0.into());
+        let sign = classify_point(&STRICT, &point, &plane).unwrap();
+        assert_eq!(sign.value, Classification::On);
+        assert_eq!(sign.certainty, MeshCertainty::Certified);
     }
 }

@@ -37,6 +37,16 @@ the operation undecided. A certified zero establishes degeneracy.
 Arithmetic failures retain their scalar cause. Inconsistent contact
 records return `SurfaceArrangementFailed`.
 
+For a finite affine point, use `classify_point`. For homogeneous
+coordinates, `classify_homogeneous_plane_form` returns the sign of
+`a*x + b*y + c*z + d*w`. Negating the representative reverses every
+nonzero sign. A certified zero proves incidence for a valid point and plane.
+
+`Plane::axis_split_value` returns the axis and coordinate when the policy
+finds exactly one nonzero normal component. Check the receipt before
+treating the split as exact. An unresolved required sign returns
+`PredicateUndecided`.
+
 ## Boolean pipeline
 
 ```text

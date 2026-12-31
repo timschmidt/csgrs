@@ -10,10 +10,10 @@ use crate::context::{DecisionContext, MeshCertainty, MeshContext, MeshOutcome};
 use crate::error::{HypermeshError, HypermeshResult};
 /// Sign of an oriented plane expression under the selected policy.
 pub use crate::predicate::Classification;
+/// Return the sign for this homogeneous representative, including zero weight.
+pub use crate::predicate::classify_homogeneous_plane_form;
 /// Classify an affine point relative to an oriented plane.
 pub use crate::predicate::classify_point;
-/// Classify homogeneous coordinates against an oriented plane.
-pub use crate::predicate::classify_projective_point;
 /// Compare scalar values under the mesh policy and return the decision receipt.
 pub use crate::predicate::compare_real;
 pub(crate) use crate::predicate::compare_real_decision;
@@ -114,7 +114,10 @@ pub(crate) fn affine_projective_point_decision(
     ))
 }
 
-/// Exact plane `normal . point + offset = 0`.
+/// Coefficients of the oriented form `normal · point + offset`.
+/// A nonzero normal defines a plane. Construction also admits constant
+/// forms. Equality compares the stored expressions component by component,
+/// so rescaling can change equality while preserving the zero set.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Plane {
     /// Plane normal coefficients.
@@ -135,6 +138,10 @@ impl Plane {
     }
 
     /// Constructs an axis-aligned plane `point[axis] - value = 0`.
+    ///
+    /// # Panics
+    ///
+    /// Panics unless the axis is 0 (x), 1 (y) or 2 (z).
     pub fn axis_aligned(axis: usize, value: Real) -> Self {
         let zero = Real::zero();
         let one = Real::one();
@@ -265,7 +272,10 @@ impl Plane {
         ]))
     }
 
-    /// Uses the cross product in input order. Collinear points yield a zero normal.
+    /// Orient the plane by `(p1 - p0) × (p2 - p0)`. Collinear points
+    /// yield a mathematically zero normal, which can still require a
+    /// predicate to recognize. Wide dyadic inputs can lose a positive
+    /// common scale, so the normal need not have the cross product's length.
     pub fn from_points(p0: &Point3, p1: &Point3, p2: &Point3) -> Self {
         if let [
             Some(x0),
@@ -342,7 +352,7 @@ impl Plane {
     }
 
     /// Returns whether three affine points define a valid plane under the
-    /// configured exact predicate policy.
+    /// configured predicate policy. A terminal decision qualifies the result.
     ///
     /// This is the allocation-reduced validation counterpart of
     /// `Plane::from_points(...).is_valid()`: it classifies triangle
@@ -484,41 +494,55 @@ impl Plane {
         ProjectivePlane3::new(self.normal.clone(), self.offset.clone())
     }
 
-    /// Recognizes a coordinate plane when both other components are structurally
-    /// zero and the split coordinate can be constructed. `None` includes a
-    /// candidate whose remaining coefficient could not be decided.
+    /// Return the unique axis and split coordinate when exactly one
+    /// component of the normal is nonzero under the selected policy.
+    ///
+    /// A zero normal or two nonzero components give `None`. An unresolved
+    /// sign needed to distinguish these cases from an axial plane returns
+    /// [`HypermeshError::PredicateUndecided`]. A terminal zero can qualify
+    /// either outcome. In that case the returned axis, if any, describes
+    /// the policy decision and does not certify exact axis alignment.
+    /// The split is `-offset / normal[axis]`. Division failure retains
+    /// the scalar error in [`HypermeshError::Scalar`].
     pub fn axis_split_value(
         &self,
         context: &MeshContext,
     ) -> HypermeshResult<MeshOutcome<Option<(usize, Real)>>> {
         let decisions = DecisionContext::new(context);
-        let split = self.axis_split_value_decision(&decisions)?;
-        Ok(decisions.finish(split))
-    }
-
-    /// Probe each candidate axis and carry any consumed decision into the caller.
-    pub(crate) fn axis_split_value_decision(
-        &self,
-        decisions: &DecisionContext,
-    ) -> HypermeshResult<Option<(usize, Real)>> {
-        for axis in 0..3 {
-            let components = [&self.normal.x, &self.normal.y, &self.normal.z];
-            if components
-                .iter()
-                .enumerate()
-                .all(|(i, value)| i == axis || value.definitely_zero())
-                && matches!(
-                    crate::predicate::classify_real(decisions, components[axis]),
-                    Ok(Classification::Negative | Classification::Positive)
-                )
-            {
-                let Some(value) = (&self.offset / components[axis]).ok() else {
-                    return Ok(None);
-                };
-                return Ok(Some((axis, -value)));
+        let mut candidate = None;
+        let mut unresolved = None;
+        for (axis, component) in [&self.normal.x, &self.normal.y, &self.normal.z]
+            .into_iter()
+            .enumerate()
+        {
+            if component.definitely_zero() {
+                continue;
+            }
+            match crate::predicate::classify_real(&decisions, component) {
+                Ok(Classification::On) => {}
+                Ok(Classification::Negative | Classification::Positive) => {
+                    if candidate.is_some() {
+                        return Ok(decisions.finish(None));
+                    }
+                    candidate = Some((axis, component));
+                }
+                Err(error @ HypermeshError::PredicateUndecided { .. }) => {
+                    unresolved.get_or_insert(error);
+                }
+                Err(error) => return Err(error),
             }
         }
-        Ok(None)
+        if let Some(error) = unresolved {
+            return Err(error);
+        }
+        let Some((axis, component)) = candidate else {
+            return Ok(decisions.finish(None));
+        };
+        let quotient = (&self.offset / component).map_err(|source| HypermeshError::Scalar {
+            operation: "plane axis split",
+            source,
+        })?;
+        Ok(decisions.finish(Some((axis, -quotient))))
     }
 }
 
@@ -720,7 +744,8 @@ const COMPACT_COORDINATE_NODE_LIMIT: usize = 1 << 12;
 
 /// Stores each derived coordinate of a point constructed on the segment from
 /// `start` to `end` as its exact normal form, when that has fewer expression
-/// nodes than the construction.
+/// nodes than the construction or reduces to a stored rational. A
+/// complete compact form also wins over an unfinished size traversal.
 ///
 /// The normal form is Hyperreal's bounded Laurent polynomial in pi whose
 /// coefficients are rational combinations of square roots of rationals
@@ -886,12 +911,11 @@ mod tests {
         let plane =
             Plane::from_coefficients(Real::from(0), Real::from(2), Real::from(0), Real::from(-6));
 
-        assert_eq!(
-            plane
-                .axis_split_value_decision(&crate::test_support::approximate_decisions())
-                .unwrap(),
-            Some((1, Real::from(3)))
-        );
+        let split = plane
+            .axis_split_value(&crate::test_support::APPROXIMATE_CONTEXT)
+            .unwrap();
+        assert_eq!(split.value, Some((1, Real::from(3))));
+        assert_eq!(split.certainty, MeshCertainty::Certified);
     }
 
     #[test]

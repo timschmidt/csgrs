@@ -5,6 +5,23 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypermesh plane classifications (2026-12-31)
+
+Replace `classify_projective_point` with `classify_homogeneous_plane_form`
+at the Hypermesh crate root or in `geometry`. Its sign belongs to the
+supplied tuple. To recover affine sidedness, establish that the weight is
+nonzero and reverse a nonzero result for negative weight. Keep the
+certainty of both decisions. For affine inputs use `classify_point`.
+The form accepts directions and even the all-zero tuple, so its result
+alone cannot validate a projective point.
+
+`Plane::axis_split_value` now tests symbolic coefficients under the
+selected policy. Handle `PredicateUndecided` for a required unresolved
+sign and `Scalar` for division failure. A successful `None` means the
+policy found a zero normal or at least two nonzero components. With
+`Approximate512Consumed`, a terminal zero can affect either `Some` or
+`None`. Check the receipt before using a split as proof of alignment.
+
 ## Hypermesh reduced triangle sources (2026-12-31)
 
 Regenerate cached Boolean batches and any snapshots that include

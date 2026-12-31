@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,302 Rust files match explicit versions and 2,359
+At this checkpoint 1,313 Rust files match explicit versions and 2,348
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66836,9 +66836,10 @@ uncertainty handling in the geometry adapters.
 After the [complex enclosure checks](rustdoc-audit.part-6.md#complex-enclosures-and-projective-fixtures-31-december-2026),
 trace other development interval comparisons through exact endpoints,
 especially native bounds with more bits than their reference precision.
-After [Hypermesh triangle sources and construction history](rustdoc-audit.part-6.md#hypermesh-triangle-sources-and-construction-history-31-december-2026),
-follow policy and evidence through the predicate filters and their
-callers. Continue into BVH and clipping implementations. The surface
+After [Hypermesh plane signs and filter storage](rustdoc-audit.part-6.md#hypermesh-plane-signs-and-filter-storage-31-december-2026),
+follow certified and terminal decisions through point and polygon BVH
+queries. Test missed hits with large scale factors when the box or
+plane normal consumed a terminal comparison. The polygon, surface
 arrangement and mesh owners still need full source review.
 Reconcile generated solver members separately.
 Beyond [sparse angle coefficients](rustdoc-audit.part-6.md#sparse-angle-coefficients-31-december-2026),

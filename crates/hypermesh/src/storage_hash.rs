@@ -5,7 +5,9 @@ use std::hash::{BuildHasher, BuildHasherDefault, Hash, Hasher};
 
 use crate::error::{HypermeshError, HypermeshResult, add_capacity};
 
-/// Deterministically hashed storage keys. Mathematical identity is established by key equality.
+/// Resolve hash collisions by key equality. A storage key can identify
+/// a shared allocation without deciding equality of distinct geometric inputs.
+/// The native-endian hash is local to the table and unsuitable for interchange.
 pub(crate) type StorageHashMap<K, V> = HashMap<K, V, BuildHasherDefault<StorageIdentityHasher>>;
 
 /// Reserve additional entries, preserving the native table refusal unless

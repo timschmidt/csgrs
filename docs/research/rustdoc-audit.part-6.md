@@ -20235,3 +20235,76 @@ digest `e762e30d53f2bbb8f58e8cde15710979a89aab1f88e7c2537ba008f83739a617`).
 - Whole-file SHA-256 `crates/hypermesh/src/mesh/concatenation.rs` `7deeda75c49d8077ff20aa3761adb34e40ba1fea1d2f62c2a5ca540abca3b2a3`
 - Whole-file SHA-256 `crates/hypermesh/src/surface_reduction.rs` `df36ddc1af3214f663981891a6e021c4f2c2ec17d6a9f0f93fff61f5c2422bc9`
 - Whole-file SHA-256 `crates/hypermesh/tests/output_reduction.rs` `912c7fd10101ed397d46ce1e25cf5dccbad8ef15f52a5490dae3ea80b94a5b2e`
+
+## Hypermesh plane signs and filter storage (31 December 2026)
+
+Reviewed the twelve versions below against `cdd222159` and the final
+patch. Followed coefficient identities and receipts into clipping,
+point classification, coplanar overlay and polygon membership. Only
+the relevant portions of `polygon.rs` were read. P4, P6, P8, P9, P19,
+P20, P35 and P37 apply.
+
+- The [homogeneous plane form](../MIGRATIONS.md#hypermesh-plane-classifications-2026-12-31)
+  uses the signed representative. Its sign reverses under negative
+  scaling away from incidence. Finite polygon membership accounts for
+  the weight, and the overlay's affine fallback can only supply
+  incidence. Updated the exports and callers together.
+- The parent missed the split at 3 with two symbolic zeros from
+  sin² + cos² = 1. It also hid an unresolved sine addition identity
+  behind a successful absence. The split now checks the remaining
+  signs in axis order. Two nonzeros suffice to exclude a split even
+  if another sign is undecided. A needed refusal retains its request.
+  The terminal policy qualifies either outcome. Scalar division
+  failures propagate. Tested both normal signs, all axes, both policies
+  and strict retries. With δ = 2⁻²¹⁰⁰, a = √(√2 + δ) and b = √√2,
+  δ / (a − b) initially returns `UnknownZero`. The preceding sign
+  decision allows both parent and final split to recover a + b and
+  certify incidence. This is a control.
+- Refusing the initial or expanded slot table aborted the parent at
+  32 or 64 bytes. Refusing the dense entries aborted at 320 or 1,280
+  bytes. Optional retention now skips the insertion on either refusal.
+  The prepared filter still works. The eight earlier keys survive
+  growth failure and the ninth can be retained on retry. The key covers
+  all four owned coefficient identities. Under each policy the same
+  five classifications gave three misses, two hits and no reset on both
+  revisions, including a nested receipt, isolation and an offset edit.
+  The entry cap gives no byte or total work guarantee.
+
+### Verification
+
+- Formatting, scoped Clippy, 443 default and 451 all-feature
+  tests including doctests passed. Also passed 206 downstream tests,
+  two fuzz harness tests with Clippy, 23 predicate tests on Rust 1.95
+  and 11 WASI tests covering classifications and filter storage.
+- Both library configurations passed 556 field checks, link checks and
+  153 public and 335 ordinary private derived checks. Of the 348 hidden
+  derived gaps per library and 349 in the test build, 25 Eq signatures
+  per view lack inline prose. Verified separate generated notes. The
+  nightly test runs passed 363 tests, with all 363 expanded descriptions
+  and links on 693 test pages checked.
+- Literal documentation covered 104,469 of 106,458 declarations and
+  all 1,302 locals. The other declarations use 1,986 inner module
+  comments and three README inclusions. All 115 integration digests
+  matched. The CORE report matched archived serial, R9, C3 and T5
+  evidence. No new CORE execution. Budget, scope and 114 audit and
+  archive tests passed. Full workflows were waived. Eleven fresh
+  versions bring Hypermesh to 36 of 84 and the repository to 1,313
+  of 3,661. Generated coverage remains separate.
+
+Local evidence branch `rustdoc-predicates-20261231` at
+`aa94973e1853f403335824b74ed397e806cddb71` retains
+`docs/evidence/2026-12-31-predicates` (69 files, 381,201 bytes,
+digest `de0a818e58395bc37c8d061cc230fbceb51c651dfef49b0931abe682d4bfcab7`).
+
+- Whole-file SHA-256 `crates/hypermesh/src/predicate.rs` `fc69772f7c66be22a322c35cfd3351f5c579ee39442be30f257bf33cf748ab69`
+- Whole-file SHA-256 `crates/hypermesh/tests/predicate_policy.rs` `624d148cdfd1b5905f9c94e07a0987f9aba8d72807d0c85e0495b207df1dc4b4`
+- Whole-file SHA-256 `crates/hypermesh/src/geometry.rs` `0518e1fcdcd4923cce4eba6bdd78f7da71000fe9f024f1add66f1b0bad2ac542`
+- Whole-file SHA-256 `crates/hypermesh/tests/symbolic_plane_normals.rs` `2fea07269d466d63c06c1f3ba7cfd00bc757e7a836c77038bba0a222eb29b826`
+- Whole-file SHA-256 `crates/hypermesh/src/storage_hash.rs` `89d01b43eabd60ba24906a528dee9dc782691502e803878a4aa1edb99fd7f651`
+- Whole-file SHA-256 `crates/hypermesh/src/lib.rs` `2e699585ed2124a826d7ecd8feac26824eb87eec2856bc78a318926a818dc1e8`
+- Whole-file SHA-256 `crates/hypermesh/src/clip.rs` `3160374908a115b849b6768faac7470f068b02f19f286444e8d2c22d48013607`
+- Whole-file SHA-256 `crates/hypermesh/src/test_allocation.rs` `1dc75ae63d26827915c4fa6037c476219ef2b33cf8b064e32bb88f2824ea0a46`
+- Whole-file SHA-256 `crates/hypermesh/src/trace.rs` `9eb8530eb7fb2b33e4babea43c098934b1a1e7b42451673e26f88fbc543d2b7a`
+- Whole-file SHA-256 `crates/hypermesh/src/surface_arrangement/overlay.rs` `b5f7ff59ea4deb2999a55e4d3ea128f4ca6caaaf4de8f2a2f4fb5f5b33b80076`
+- Whole-file SHA-256 `crates/hypermesh/src/test_support.rs` `68d0498e7405246c03cc26c4f4ed9a9173bdf4920a567865ecc717bcdf91701f`
+- Whole-file SHA-256 `crates/hypermesh/src/surface_arrangement/overlay/tests.rs` `97cd047eeedea0ee152d6e3d54ae56f4dd24dee531f0ffafb1a0ab21047646e2`

@@ -14,7 +14,7 @@ use crate::polygon::{
     ConstructionEdgeIdentity, ConstructionPlaneIdentity, ConstructionVertexIdentity, ConvexPolygon,
     KnownEdgeIdentityCycle,
 };
-use crate::predicate::classify_projective_point_decision;
+use crate::predicate::classify_homogeneous_plane_form_decision;
 use hyperlattice::Point3;
 
 /// One corner of a positive-area coplanar intersection.
@@ -217,6 +217,9 @@ impl IdentifiedPolygon {
 
     /// Trim to the negative half-space while retaining the identities of
     /// old corners that acquire a different incident support.
+    /// If the homogeneous sign is undecided, a retained affine corner
+    /// can supply incidence under the same policy. Its nonzero affine
+    /// sign cannot resolve the sign of the homogeneous representative.
     fn clip_negative(
         mut self,
         decisions: &DecisionContext,
@@ -229,7 +232,7 @@ impl IdentifiedPolygon {
         let mut has_negative = false;
         let mut has_positive = false;
         for vertex in 0..count {
-            let classification = match classify_projective_point_decision(
+            let classification = match classify_homogeneous_plane_form_decision(
                 decisions,
                 &self.polygon.vertex(vertex),
                 plane,

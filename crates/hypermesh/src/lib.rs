@@ -22,7 +22,7 @@
 //! degenerate, duplicate, open, or directionally unbalanced triangles.
 //! Reduction can remove a vertex inside a plane or along a straight crease
 //! when incident facets establish a removable neighborhood and strict
-//! retriangulation succeeds. Corners and non-manifold contacts stay. Expressions
+//! retriangulation and source attribution succeed. Corners and non-manifold contacts stay. Expressions
 //! containing the exterior cell remain representable as oriented finite
 //! boundaries and are marked by
 //! [`BooleanMeshResult::exterior_inside`]; converting such a result to a finite
@@ -110,10 +110,10 @@ pub use geometry::Aabb;
 pub use geometry::Classification;
 /// Store oriented normal coefficients and offset without imposing unit length.
 pub use geometry::Plane;
+/// Evaluate the signed homogeneous plane form directly, including the supplied weight.
+pub use geometry::classify_homogeneous_plane_form;
 /// Evaluate affine sidedness using the mesh policy and return its local certainty.
 pub use geometry::classify_point;
-/// Evaluate the signed homogeneous plane form directly, including the supplied weight.
-pub use geometry::classify_projective_point;
 /// Stage exact position and normal rows with flat triangle indices before display
 /// conversion.
 pub use gpu::ExactGpuMeshBuffers;
@@ -200,8 +200,8 @@ pub use output::BooleanMeshClosureEvidence;
 /// Read one root’s triangles, source rows and exterior membership in its containing
 /// batch.
 pub use output::BooleanMeshResult;
-/// Relate a selected triangle to a representative source face and its relative
-/// orientation.
+/// Identify the least input triangle covering positive area of the selected
+/// facet and report their relative orientation.
 pub use output::TriangleSource;
 /// Count unmatched or multiply used edges and defective index triples in one Boolean
 /// result.

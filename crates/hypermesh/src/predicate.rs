@@ -44,7 +44,12 @@ struct CachedRationalLinearForm4Filter {
 
 /// Operation-local cache of rational plane filters. Collisions require checking every
 /// storage identity. Numerically equal planes with separate allocations may occupy
-/// separate entries.
+/// separate entries. Each decision context owns a `RefCell` table shared by
+/// nested receipt scopes on one thread. Isolated work starts empty.
+/// Dropping the context releases every cached owner. The filter
+/// proves a separated rational sign independently of policy and precision.
+/// At 8,192 entries the next miss clears all keys. This count bounds neither
+/// payload bytes nor arithmetic work. Refused growth skips retention only.
 pub(crate) struct RationalLinearForm4FilterCache {
     /// Open-addressed slots contain compact indices into `entries`. Keeping
     /// storage owners only in the dense entry array avoids duplicating four
@@ -126,12 +131,20 @@ impl RationalLinearForm4FilterCache {
         self.find_index(key).map(|index| self.entries[index].filter)
     }
 
-    /// Double the initialized slot table up to its limit and redistribute existing dense
-    /// indices using their stored fingerprints.
-    fn grow_slots(&mut self) {
-        let new_capacity = (self.slots.len() * 2).min(RATIONAL_LINEAR_FORM4_FILTER_SLOT_CAPACITY);
+    /// Prepare the initial slots or double a half-full table. A refused
+    /// reservation leaves every old slot usable for the next query.
+    fn grow_slots(&mut self) -> bool {
+        let new_capacity = (self.slots.len() * 2).clamp(
+            INITIAL_RATIONAL_LINEAR_FORM4_FILTER_SLOT_CAPACITY,
+            RATIONAL_LINEAR_FORM4_FILTER_SLOT_CAPACITY,
+        );
         debug_assert!(new_capacity > self.slots.len());
-        self.slots = vec![EMPTY_RATIONAL_LINEAR_FORM4_FILTER_SLOT; new_capacity];
+        let mut slots = Vec::new();
+        if slots.try_reserve_exact(new_capacity).is_err() {
+            return false;
+        }
+        slots.resize(new_capacity, EMPTY_RATIONAL_LINEAR_FORM4_FILTER_SLOT);
+        self.slots = slots;
         for (entry_index, entry) in self.entries.iter().enumerate() {
             let mut slot = entry.fingerprint as usize & (new_capacity - 1);
             while self.slots[slot] != EMPTY_RATIONAL_LINEAR_FORM4_FILTER_SLOT {
@@ -139,25 +152,23 @@ impl RationalLinearForm4FilterCache {
             }
             self.slots[slot] = entry_index as u16;
         }
+        true
     }
 
-    /// Insert a known miss, growing at half occupancy. At the entry limit discard all
-    /// prior owners and reuse the allocated slots. Return the new dense index.
+    /// Cache a known miss if both tables have room. Publish the slot only
+    /// after its owner is in place. At capacity reuse both cleared buffers.
     #[inline]
-    fn insert(&mut self, entry: CachedRationalLinearForm4Filter) -> usize {
-        if self.slots.is_empty() {
-            self.slots = vec![
-                EMPTY_RATIONAL_LINEAR_FORM4_FILTER_SLOT;
-                INITIAL_RATIONAL_LINEAR_FORM4_FILTER_SLOT_CAPACITY
-            ];
-        }
+    fn insert(&mut self, entry: CachedRationalLinearForm4Filter) {
         if self.entries.len() >= RATIONAL_LINEAR_FORM4_FILTER_CACHE_CAPACITY {
             crate::trace_dispatch!("rational-linear-form4-filter-cache", "clear-at-capacity");
             self.entries.clear();
             self.slots.fill(EMPTY_RATIONAL_LINEAR_FORM4_FILTER_SLOT);
         }
-        if self.entries.len() >= self.slots.len() / 2 {
-            self.grow_slots();
+        if self.entries.len() >= self.slots.len() / 2 && !self.grow_slots() {
+            return;
+        }
+        if self.entries.try_reserve(1).is_err() {
+            return;
         }
         let mut slot = entry.fingerprint as usize & (self.slots.len() - 1);
         while self.slots[slot] != EMPTY_RATIONAL_LINEAR_FORM4_FILTER_SLOT {
@@ -167,12 +178,12 @@ impl RationalLinearForm4FilterCache {
         debug_assert!(entry_index < usize::from(EMPTY_RATIONAL_LINEAR_FORM4_FILTER_SLOT));
         self.entries.push(entry);
         self.slots[slot] = entry_index as u16;
-        entry_index
     }
 }
 
 /// Reuse or prepare a sign filter for the supplied plane. The coefficient references must
-/// be its own ordered normal and offset. Cache both successful and declined preparation.
+/// be its own ordered normal and offset. Both successful and declined preparations
+/// can be cached. A cache reservation failure leaves this call's filter available.
 #[inline(always)]
 fn rational_linear_form4_filter(
     decisions: &DecisionContext,
@@ -530,19 +541,23 @@ fn classify_point_with_optional_rational_query_decision(
 /// the certainty of the comparison, and an unresolved sign returns an error.
 /// This raw expression also accepts zero weight and yields zero on the
 /// all-zero tuple. It does not validate a finite point or projective direction.
-pub fn classify_projective_point(
+///
+/// For a finite point with negative weight, reverse the nonzero sign to
+/// recover affine sidedness. Use [`classify_point`] for affine inputs.
+/// A qualified zero does not certify incidence.
+pub fn classify_homogeneous_plane_form(
     context: &MeshContext,
     point: &HomogeneousPoint3,
     plane: &Plane,
 ) -> HypermeshResult<MeshOutcome<Classification>> {
     let decisions = DecisionContext::new(context);
-    let classification = classify_projective_point_decision(&decisions, point, plane)?;
+    let classification = classify_homogeneous_plane_form_decision(&decisions, point, plane)?;
     Ok(decisions.finish(classification))
 }
 
 /// Try the exact rational four-term form, then classify the retained expression
 /// in the enclosing receipt. Neither path divides by or validates the weight.
-pub(crate) fn classify_projective_point_decision(
+pub(crate) fn classify_homogeneous_plane_form_decision(
     decisions: &DecisionContext,
     point: &HomogeneousPoint3,
     plane: &Plane,
@@ -767,6 +782,158 @@ mod tests {
     /// fixture.
     fn point(x: Real, y: Real, z: Real) -> Point3 {
         Point3::new(x, y, z)
+    }
+
+    /// Refuse the first slot allocation and the dense owner allocation
+    /// separately. An operation can use its prepared filter without caching it.
+    #[test]
+    fn refused_filter_cache_still_classifies_and_retries() {
+        let plane = Plane::axis_aligned(0, 2.into());
+        let query = point(3.into(), 0.into(), 0.into());
+        for policy in [
+            hyperlimit::PredicatePolicy::STRICT,
+            hyperlimit::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            for skip in 0..2 {
+                let decisions = DecisionContext::new(&MeshContext::new(policy));
+                let prepared = crate::test_allocation::refuse(None, skip, || {
+                    PointPlanePredicate::new(&decisions, &plane)
+                });
+                assert!(prepared.rational_filter().is_some());
+                assert!(
+                    decisions
+                        .rational_linear_form4_filters
+                        .borrow()
+                        .entries
+                        .is_empty()
+                );
+                assert_eq!(
+                    prepared.classify(&decisions, &query, None),
+                    Ok(Classification::Positive)
+                );
+                for _ in 0..2 {
+                    assert_eq!(
+                        classify_point_decision(&decisions, &query, &plane),
+                        Ok(Classification::Positive)
+                    );
+                    assert_eq!(
+                        decisions
+                            .rational_linear_form4_filters
+                            .borrow()
+                            .entries
+                            .len(),
+                        1
+                    );
+                }
+                assert_eq!(decisions.certainty(), crate::MeshCertainty::Certified);
+            }
+        }
+    }
+
+    /// Refuse each growth allocation at half occupancy, then check all
+    /// old cache keys and retry the ninth insertion on the same context.
+    #[test]
+    fn refused_filter_growth_keeps_earlier_proofs() {
+        let planes = (1..=9)
+            .map(|n| Plane::axis_aligned(0, Real::from(n)))
+            .collect::<Vec<_>>();
+        let keys = planes
+            .iter()
+            .map(|p| {
+                [&p.normal.x, &p.normal.y, &p.normal.z, &p.offset]
+                    .map(|v| v.exact_rational_ref().unwrap().storage_identity())
+            })
+            .collect::<Vec<_>>();
+        for skip in 0..2 {
+            let decisions =
+                DecisionContext::new(&MeshContext::new(hyperlimit::PredicatePolicy::STRICT));
+            for plane in &planes[..8] {
+                PointPlanePredicate::new(&decisions, plane);
+            }
+            let ninth = crate::test_allocation::refuse(None, skip, || {
+                PointPlanePredicate::new(&decisions, &planes[8])
+            });
+            let on = point(9.into(), 0.into(), 0.into());
+            assert_eq!(
+                ninth.classify(&decisions, &on, None),
+                Ok(Classification::On)
+            );
+            {
+                let cache = decisions.rational_linear_form4_filters.borrow();
+                assert_eq!(cache.entries.len(), 8);
+                assert!(cache.find(keys[8]).is_none());
+                for (index, &key) in keys[..8].iter().enumerate() {
+                    assert_eq!(cache.find_index(key), Some(index));
+                }
+            }
+            assert_eq!(
+                classify_point_decision(&decisions, &on, &planes[8]),
+                Ok(Classification::On)
+            );
+            let cache = decisions.rational_linear_form4_filters.borrow();
+            assert_eq!(cache.entries.len(), 9);
+            for (index, &key) in keys.iter().enumerate() {
+                assert_eq!(cache.find_index(key), Some(index));
+            }
+            assert_eq!(decisions.certainty(), crate::MeshCertainty::Certified);
+        }
+    }
+
+    /// Retained owner identity controls rational filter reuse. A local
+    /// receipt shares the cache, an isolated proof starts cold and an
+    /// offset edit must miss even when the normal still shares storage.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn filter_dispatch_tracks_the_complete_plane_in_each_context() {
+        use crate::MeshCertainty::Certified;
+        use hyperreal::dispatch_trace::{reset, take_trace, with_recording};
+        for policy in [
+            hyperlimit::PredicatePolicy::STRICT,
+            hyperlimit::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let decisions = DecisionContext::new(&MeshContext::new(policy));
+            let plane = Plane::axis_aligned(0, 2.into());
+            let mut edited = plane.clone();
+            let query = point(3.into(), 0.into(), 0.into());
+            let sign = |ctx: &DecisionContext, plane: &Plane| {
+                classify_point_decision(ctx, &query, plane).unwrap()
+            };
+            reset();
+            with_recording(|| {
+                assert_eq!(sign(&decisions, &plane), Classification::Positive);
+                let local = decisions
+                    .with_local_receipt(|| Ok(sign(&decisions, &edited)))
+                    .unwrap();
+                assert_eq!(local.value, Classification::Positive);
+                assert_eq!(local.certainty, Certified);
+                let isolated = decisions.isolated();
+                assert_eq!(sign(&isolated, &plane), Classification::Positive);
+                assert_eq!(isolated.certainty(), Certified);
+                edited.offset = (-4).into();
+                assert_eq!(sign(&decisions, &edited), Classification::Negative);
+                assert_eq!(sign(&decisions, &plane), Classification::Positive);
+            });
+            assert_eq!(decisions.certainty(), Certified);
+            let trace = take_trace();
+            for (path, count) in [("miss", 3), ("hit", 2), ("clear-at-capacity", 0)] {
+                assert_eq!(
+                    trace.path_count("hypermesh", "rational-linear-form4-filter-cache", path),
+                    count
+                );
+            }
+            assert_eq!(
+                trace.path_count("hypermesh", "classify-point", "affine-exact-rational"),
+                5
+            );
+            assert_eq!(
+                trace.path_count(
+                    "hypermesh",
+                    "classify-point",
+                    "affine-rational-floating-filter"
+                ),
+                5
+            );
+        }
     }
 
     /// Force two plane keys into one starting slot and retain both negative cache results.
@@ -1048,13 +1215,13 @@ mod tests {
     /// Check that a weight of three multiplies the offset so the homogeneous form 6 − 2w
     /// vanishes.
     #[test]
-    fn projective_exact_dispatch_respects_homogeneous_weight() {
+    fn exact_form_dispatch_respects_homogeneous_weight() {
         let plane =
             Plane::from_coefficients(Real::one(), Real::zero(), Real::zero(), Real::from(-2));
         let point =
             HomogeneousPoint3::new(Real::from(6), Real::zero(), Real::zero(), Real::from(3));
         assert_eq!(
-            classify_projective_point_decision(
+            classify_homogeneous_plane_form_decision(
                 &crate::test_support::approximate_decisions(),
                 &point,
                 &plane,
@@ -1128,7 +1295,7 @@ mod tests {
     /// A zero weight removes the offset term. The raw form also evaluates
     /// the null tuple without admitting it as a projective point.
     #[test]
-    fn raw_projective_form_keeps_zero_weight_semantics() {
+    fn raw_homogeneous_form_keeps_zero_weight_semantics() {
         let plane =
             Plane::from_coefficients(Real::one(), Real::zero(), Real::zero(), Real::from(-7));
         for policy in [
@@ -1143,7 +1310,7 @@ mod tests {
             ] {
                 let point =
                     HomogeneousPoint3::new(Real::from(x), Real::zero(), Real::zero(), Real::zero());
-                let outcome = classify_projective_point(&context, &point, &plane).unwrap();
+                let outcome = classify_homogeneous_plane_form(&context, &point, &plane).unwrap();
                 assert_eq!(outcome.value, expected);
                 assert_eq!(outcome.certainty, crate::context::MeshCertainty::Certified);
             }

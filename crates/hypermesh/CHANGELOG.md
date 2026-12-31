@@ -2,6 +2,12 @@
 
 ## [0.1.0] - Unreleased
 
+- Name the [homogeneous plane form](../../docs/MIGRATIONS.md#hypermesh-plane-classifications-2026-12-31)
+  explicitly. Axis splits now use policy decisions for symbolic components
+  and propagate required sign and division errors. If the rational plane
+  filter cache cannot grow, classification proceeds without retaining the
+  new entry.
+
 - Correct the [source of each reduced triangle](../../docs/MIGRATIONS.md#hypermesh-reduced-triangle-sources-2026-12-31)
   when a coplanar fan spans multiple input faces. Edge and vertex contacts
   alone no longer qualify a face.
