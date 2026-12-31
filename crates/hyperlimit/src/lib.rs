@@ -931,13 +931,13 @@ pub use predicates::segment_plane::point_plane_value;
 /// Recovers a single-axis ratio with its denominator decision or unresolved request.
 ///
 pub use predicates::segment_plane::segment_parameter_from_axis_with_policy as segment_parameter_from_axis;
-/// Records a ray's plane candidate even when it misses the finite triangle.
+/// Retains the plane decisions and the candidate location even on a finite triangle miss.
 ///
 pub use predicates::triangle::RayTriangleIntersectionReport;
 /// Keeps the two plane expressions defining a transverse ray parameter.
 ///
 pub use predicates::triangle::RayTriangleParameterRatio;
-/// Flags inconsistent ray data or replay, including unresolved parameter checks.
+/// Identifies inconsistent ray data, scalar division failures and replay mismatches.
 ///
 pub use predicates::triangle::RayTriangleValidationError;
 /// Pairs the segment's plane event with the candidate's triangle location.

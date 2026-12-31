@@ -81,7 +81,7 @@ pub enum SegmentPlaneValidationError {
     /// A relation that should not carry constructed geometry retained one.
     UnexpectedConstruction,
     /// Recomputing from the supplied segment and point-defined plane produced
-    /// a different event under derived field equality.
+    /// a different event or different construction expressions.
     SourceReplayMismatch,
 }
 
@@ -269,11 +269,26 @@ impl SegmentPlaneIntersection {
         }
     }
 
+    /// Compare successful events after both receipts have entered the replay trace.
+    ///
+    /// A cached proof can take a different path on replay. Compare the
+    /// resulting decisions and structural expressions independently of that path.
+    pub(super) fn matches_construction(&self, replay: &Self) -> bool {
+        self.relation.value() == replay.relation.value()
+            && self.endpoint_sides.map(PredicateOutcome::value)
+                == replay.endpoint_sides.map(PredicateOutcome::value)
+            && self.endpoint_on_plane == replay.endpoint_on_plane
+            && self.parameter == replay.parameter
+            && self.parameter_ratio == replay.parameter_ratio
+            && self.point == replay.point
+    }
+
     /// Check locally, then reconstruct from an oriented point triple and the segment.
     ///
-    /// Derived equality includes the decision receipts and structural Real
-    /// expressions. Equal geometry with different expressions or dispatch stages
-    /// can fail this check. Matching refusals never certify a construction.
+    /// Both receipts qualify the comparison. Different dispatch stages can
+    /// establish the same event. Different structural Real expressions can
+    /// fail this check even for equal geometry. Matching refusals never
+    /// certify a construction.
     pub fn validate_against_sources(
         &self,
         a: &Point3,
@@ -289,7 +304,7 @@ impl SegmentPlaneIntersection {
             decided(replay.relation, &mut trace)?.map_err(|error| {
                 ReplayFailure::Invalid(SegmentPlaneValidationError::ConstructionFailed(error))
             })?;
-            if self == &replay {
+            if self.matches_construction(&replay) {
                 Ok(())
             } else {
                 Err(ReplayFailure::Invalid(

@@ -9,8 +9,8 @@
 
 use crate::predicate::PredicatePolicy;
 use crate::predicates::decision::{
-    DecisionTrace, ReplayFailure, certainty_rank, decided, finish_replay, max_certainty, max_stage,
-    stage_rank,
+    DecisionTrace, ReplayFailure, UnknownDecision, certainty_rank, decided, finish_replay,
+    max_certainty, max_stage, stage_rank,
 };
 use core::cmp::Ordering;
 
@@ -20,7 +20,9 @@ use crate::classify::{
 };
 use crate::geometry::{HomogeneousLine3, Plane3, Point2, Point3, Triangle2Facts};
 use crate::predicate::{Certainty, Escalation, PredicateOutcome, RefinementNeed, Sign};
-use crate::predicates::order::{compare_reals_with_policy, divide_real_with_policy};
+use crate::predicates::order::{
+    classify_real_sign_with_policy, compare_reals_with_policy, divide_real_with_policy,
+};
 use crate::predicates::orient::{orient2d_with_policy, orient3d_with_policy};
 use crate::predicates::segment_plane::{
     SegmentPlaneIntersection, SegmentPlaneRelation, SegmentPlaneValidationError,
@@ -179,11 +181,12 @@ impl SegmentTriangleIntersectionReport {
         }
     }
 
-    /// Validate locally, then recompute from these sources and compare every field.
+    /// Validate locally, then recompute from these sources and compare the
+    /// plane event, triangle location, relation and structural expressions.
     ///
-    /// Replay includes structural expressions and child receipts. An unresolved
-    /// predicate keeps its original hint, while scalar failure and unequal reports
-    /// have separate errors. Keep the producing outcome for the original policy.
+    /// Both receipts qualify the result even when replay uses a cached proof.
+    /// An unresolved predicate keeps its original hint. Scalar failure and
+    /// unequal reports have separate errors. Keep the original outcome too.
     pub fn validate_against_sources(
         &self,
         p: &Point3,
@@ -202,7 +205,11 @@ impl SegmentTriangleIntersectionReport {
             .map_err(|e| {
                 ReplayFailure::Invalid(SegmentTriangleValidationError::ReplayDivisionFailed(e))
             })?;
-            if self == &replay {
+            if self.relation == replay.relation
+                && self.plane_event.matches_construction(&replay.plane_event)
+                && self.triangle_location.map(PredicateOutcome::value)
+                    == replay.triangle_location.map(PredicateOutcome::value)
+            {
                 Ok(())
             } else {
                 Err(ReplayFailure::Invalid(
@@ -221,21 +228,26 @@ impl SegmentTriangleIntersectionReport {
 
 /// Failure of ray-report field consistency, parameter checks, or source replay.
 ///
-/// Unresolved scalar checks are mapped to parameter errors. This vocabulary does
-/// not distinguish an invalid scalar relation from inability to decide it.
+/// The outer outcome qualifies each rejection. An unresolved check keeps its
+/// refinement request separately from these errors.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RayTriangleValidationError {
     /// A relation that should not construct a candidate retained one.
     UnexpectedCandidate,
-    /// An intersecting relation did not retain the constructed candidate point.
+    /// A unique forward plane candidate was required but missing.
     MissingCandidate,
     /// A relation that should not retain a triangle location retained one.
     UnexpectedTriangleLocation,
     /// A constructed candidate did not retain its point/triangle location.
     MissingTriangleLocation,
-    /// Ratio shape, division, or equality failed or was undecided under policy.
+    /// The retained denominator could not be inverted under the checking policy.
+    RatioDivisionFailed(
+        /// Scalar error qualified by the denominator decision.
+        Problem,
+    ),
+    /// Ratio presence, orientation or quotient disagrees with the other fields.
     InvalidParameterRatio,
-    /// A parameter was missing, negative, inconsistent with an origin event, or undecidable.
+    /// A parameter was missing or inconsistent with a forward or origin event.
     InvalidParameter,
     /// Retained construction facts derive a different coarse relation.
     RelationMismatch,
@@ -248,7 +260,8 @@ pub enum RayTriangleValidationError {
 /// For `r(t) = origin + t * direction` and `E(x) = normal . x + offset`, the
 /// construction uses `t = -E(origin) / (normal . direction)`. Public fields do
 /// not enforce this source association or a nonzero denominator. Local report
-/// validation compares the quotient with the retained parameter, not its derivation.
+/// validation compares the quotient with the retained parameter and checks
+/// the numerator sign. Only replay recomputes the plane expressions.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RayTriangleParameterRatio {
     /// Claimed numerator `-E(origin)`; source derivation is not enforced by this field.
@@ -257,82 +270,157 @@ pub struct RayTriangleParameterRatio {
     pub denominator: Real,
 }
 
+impl RayTriangleParameterRatio {
+    /// Compare the quotient with the supplied parameter, then check the
+    /// numerator against the forward direction. The caller checks t > 0.
+    fn check(
+        &self,
+        parameter: &Real,
+        direction: Sign,
+        policy: PredicatePolicy,
+        trace: &mut DecisionTrace,
+    ) -> Result<(), ReplayFailure<RayTriangleValidationError>> {
+        use RayTriangleValidationError as Error;
+        use ReplayFailure::Invalid;
+        let quotient = decided(
+            divide_real_with_policy(&self.numerator, &self.denominator, policy),
+            trace,
+        )?
+        .map_err(|problem| Invalid(Error::RatioDivisionFailed(problem)))?;
+        // A positive quotient fixes the denominator orientation once
+        // the numerator agrees with the forward direction.
+        if decided(
+            compare_reals_with_policy(&quotient, parameter, policy),
+            trace,
+        )? != Ordering::Equal
+            || decided(
+                classify_real_sign_with_policy(&self.numerator, policy),
+                trace,
+            )? != direction
+        {
+            return Err(Invalid(Error::InvalidParameterRatio));
+        }
+        Ok(())
+    }
+}
+
 /// Retained ray/support-plane candidate and triangle-location claim.
 ///
 /// A transverse plane crossing can retain a point outside the finite triangle.
 /// Origin-on-plane events with nonzero normal-direction dot product retain t = 0;
 /// coplanar events retain no single candidate and do not test planar overlap.
-/// Fields contain claims and exact expressions, without an aggregate certainty
-/// receipt. Keep the producing [`PredicateOutcome`]; local validation alone does
-/// not establish that the candidate belongs to the supplied ray or triangle.
+/// The two plane decisions are always present. A candidate also retains
+/// its location decision. Keep the outer [PredicateOutcome] for the overall
+/// qualification, including any retry. Public fields are mutable claims.
+/// Use source replay to check the point and construction expressions.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RayTriangleIntersectionReport {
-    /// Stored coarse relation, which may describe a candidate outside the triangle.
+    /// Contact with the finite triangle, or a coplanar case requiring separate treatment.
     pub relation: RayTriangleIntersection,
-    /// Stored origin-side claim; no per-field certainty receipt is retained.
-    pub origin_side: Option<PlaneSide>,
-    /// Stored sign claim for `normal . direction`, without its original receipt.
-    pub direction_sign: Option<Sign>,
+    /// Side of the origin with respect to the triangle winding normal.
+    pub origin_side: PredicateOutcome<PlaneSide>,
+    /// Sign of the winding normal dotted with the unnormalized direction.
+    pub direction_sign: PredicateOutcome<Sign>,
     /// Candidate ray parameter; may use the source-vertex projection formula.
     pub parameter: Option<Real>,
     /// Original support-plane ratio for transverse events, including vertex contacts.
     pub parameter_ratio: Option<RayTriangleParameterRatio>,
     /// Stored candidate, not necessarily a triangle hit; mutable without source revalidation.
     pub point: Option<Point3>,
-    /// Stored location of the candidate relative to the closed triangle.
-    pub triangle_location: Option<Triangle3Location>,
+    /// Containment decision at the origin or forward crossing, including misses.
+    pub triangle_location: Option<PredicateOutcome<Triangle3Location>>,
 }
 
 impl RayTriangleIntersectionReport {
-    /// Check optional-field consistency, nonnegative parameter, ratio, and derived relation.
+    /// Check the event selected by the two plane decisions.
     ///
-    /// With no ratio, a retained parameter must be zero and origin_side must be On.
-    /// With a ratio, checks its quotient and rejects an explicitly On origin or Zero
-    /// direction sign; missing side/sign labels are not rejected by that branch.
-    /// A Disjoint report without a candidate does not have its side/sign claims checked.
+    /// Parallel and departing rays have no candidate. A transverse origin
+    /// requires t = 0 and no ratio. A forward crossing requires t > 0 and
+    /// an oriented ratio with that quotient. The stored location determines
+    /// the finite contact label. Local checks cannot establish point incidence
+    /// or bind the expressions to a particular ray.
     ///
-    /// Does not check the point against a ray equation, supporting plane, or triangle,
-    /// nor derive the ratio from sources. Unknown scalar checks become parameter errors
-    /// and successful check receipts are discarded. Use source replay for recomputation.
-    pub fn validate(&self, policy: PredicatePolicy) -> Result<(), RayTriangleValidationError> {
-        match (self.point.is_some(), self.parameter.is_some()) {
-            (true, false) => return Err(RayTriangleValidationError::InvalidParameter),
-            (false, true) => return Err(RayTriangleValidationError::UnexpectedCandidate),
-            _ => {}
-        }
+    /// The result joins stored and fresh decisions. STRICT only governs fresh
+    /// checks. An unresolved child retains its original hint and stage.
+    pub fn validate(
+        &self,
+        policy: PredicatePolicy,
+    ) -> PredicateOutcome<Result<(), RayTriangleValidationError>> {
+        let mut trace = DecisionTrace::default();
+        let result = self.check_fields(policy, &mut trace);
+        finish_replay(trace, result)
+    }
 
-        if let Some(parameter) = self.parameter.as_ref() {
-            assert_ray_parameter_nonnegative(parameter, policy)?;
-        }
-
-        match (self.parameter_ratio.as_ref(), self.parameter.as_ref()) {
-            (Some(ratio), Some(parameter)) => {
-                validate_ray_parameter_ratio(ratio, parameter, policy)?;
-                if self.origin_side == Some(PlaneSide::On)
-                    || self.direction_sign == Some(Sign::Zero)
-                {
-                    return Err(RayTriangleValidationError::InvalidParameterRatio);
+    /// Check the required field shape, scalar equations and resulting contact in order.
+    fn check_fields(
+        &self,
+        policy: PredicatePolicy,
+        trace: &mut DecisionTrace,
+    ) -> Result<(), ReplayFailure<RayTriangleValidationError>> {
+        use RayTriangleValidationError as Error;
+        use ReplayFailure::Invalid;
+        let origin = decided(self.origin_side, trace)?;
+        let direction = decided(self.direction_sign, trace)?;
+        let expected = if let Some(relation) = ray_without_candidate(origin, direction) {
+            if self.point.is_some() || self.parameter.is_some() || self.parameter_ratio.is_some() {
+                return Err(Invalid(Error::UnexpectedCandidate));
+            }
+            if self.triangle_location.is_some() {
+                return Err(Invalid(Error::UnexpectedTriangleLocation));
+            }
+            relation
+        } else {
+            let parameter = match (&self.point, &self.parameter) {
+                (Some(_), Some(t)) => t,
+                (Some(_), None) => return Err(Invalid(Error::InvalidParameter)),
+                (None, Some(_)) => return Err(Invalid(Error::UnexpectedCandidate)),
+                (None, None) if self.parameter_ratio.is_some() => {
+                    return Err(Invalid(Error::InvalidParameterRatio));
+                }
+                (None, None) => return Err(Invalid(Error::MissingCandidate)),
+            };
+            let order = decided(
+                compare_reals_with_policy(parameter, &Real::zero(), policy),
+                trace,
+            )?;
+            if order == Ordering::Less {
+                return Err(Invalid(Error::InvalidParameter));
+            }
+            match (&self.parameter_ratio, origin) {
+                (None, PlaneSide::On) if order == Ordering::Equal => {}
+                (None, _) => return Err(Invalid(Error::InvalidParameter)),
+                (Some(_), PlaneSide::On) => return Err(Invalid(Error::InvalidParameterRatio)),
+                (Some(ratio), _) => {
+                    if order != Ordering::Greater {
+                        return Err(Invalid(Error::InvalidParameter));
+                    }
+                    ratio.check(parameter, direction, policy, trace)?;
                 }
             }
-            (Some(_), None) => return Err(RayTriangleValidationError::InvalidParameterRatio),
-            (None, Some(parameter)) => {
-                validate_ray_origin_parameter(self.origin_side, parameter, policy)?;
+            let location = decided(
+                self.triangle_location
+                    .ok_or(Invalid(Error::MissingTriangleLocation))?,
+                trace,
+            )?;
+            if origin == PlaneSide::On {
+                relation_from_ray_origin_triangle_point(location)
+            } else {
+                relation_from_constructed_ray_triangle_point(location)
             }
-            (None, None) => {}
-        }
-
-        let expected = relation_from_ray_report_facts(self)?;
+        };
         if expected == self.relation {
             Ok(())
         } else {
-            Err(RayTriangleValidationError::RelationMismatch)
+            Err(Invalid(Error::RelationMismatch))
         }
     }
 
-    /// Validate locally, then recompute with these sources and compare the report value.
+    /// Check locally, then reconstruct from the supplied ray and ordered triangle.
     ///
-    /// Unknown replay or unequal values become SourceReplayMismatch. Comparison does
-    /// not retain the new certainty/stage or prove equality of alternative constructions.
+    /// Compare the contact, side, direction, location and structural
+    /// expressions. Both receipts qualify the result. A cached proof may
+    /// use a different stage. Equal geometry with different expressions
+    /// can fail this comparison. Unknown replay remains unresolved.
     pub fn validate_against_sources(
         &self,
         origin: &Point3,
@@ -341,14 +429,32 @@ impl RayTriangleIntersectionReport {
         b: &Point3,
         c: &Point3,
         policy: PredicatePolicy,
-    ) -> Result<(), RayTriangleValidationError> {
-        self.validate(policy)?;
-        match classify_ray_triangle3_intersection_report_with_policy(
-            origin, direction, a, b, c, policy,
-        ) {
-            PredicateOutcome::Decided { value, .. } if &value == self => Ok(()),
-            _ => Err(RayTriangleValidationError::SourceReplayMismatch),
-        }
+    ) -> PredicateOutcome<Result<(), RayTriangleValidationError>> {
+        let mut trace = DecisionTrace::default();
+        let result = self.check_fields(policy, &mut trace).and_then(|()| {
+            let replay = decided(
+                classify_ray_triangle3_intersection_report_with_policy(
+                    origin, direction, a, b, c, policy,
+                ),
+                &mut trace,
+            )?;
+            if self.relation == replay.relation
+                && self.origin_side.value() == replay.origin_side.value()
+                && self.direction_sign.value() == replay.direction_sign.value()
+                && self.triangle_location.map(PredicateOutcome::value)
+                    == replay.triangle_location.map(PredicateOutcome::value)
+                && self.parameter == replay.parameter
+                && self.parameter_ratio == replay.parameter_ratio
+                && self.point == replay.point
+            {
+                Ok(())
+            } else {
+                Err(ReplayFailure::Invalid(
+                    RayTriangleValidationError::SourceReplayMismatch,
+                ))
+            }
+        });
+        finish_replay(trace, result)
     }
 
     /// Test whether a candidate point is stored, without checking validity or triangle membership.
@@ -746,14 +852,15 @@ fn classify_segment_triangle3_intersection_from_sides(
 /// Vertex contacts reuse the source vertex and its projection parameter while
 /// retaining the original support-plane ratio.
 ///
-/// APPROXIMATE_512 tries STRICT first, then retries Unknown with approximation;
-/// successful replay is Approximate/Refined. Internal attempts discard child
-/// receipts and label success Exact/Exact. Keep the outer outcome with the report.
+/// The outcome combines both plane signs and any location decision.
+/// APPROXIMATE_512 first tries STRICT. A decided retry after Unknown is
+/// marked Approximate/Refined. Keep that outcome when consuming the report.
 ///
 /// # Panics
 ///
-/// Panics if reciprocal construction fails after a policy-decided nonzero plane
-/// denominator, or for the squared direction length used at a vertex contact.
+/// A reciprocal failure would contradict a nonzero normal-direction dot
+/// product. This also excludes a zero squared direction length. Even the
+/// terminal policy requires a separating enclosure for a strict sign.
 pub fn classify_ray_triangle3_intersection_report_with_policy(
     origin: &Point3,
     direction: &Point3,
@@ -763,20 +870,33 @@ pub fn classify_ray_triangle3_intersection_report_with_policy(
     policy: PredicatePolicy,
 ) -> PredicateOutcome<RayTriangleIntersectionReport> {
     resolve_composite_policy(policy, |policy| {
-        classify_ray_triangle3_intersection_report_impl(origin, direction, a, b, c, policy)
+        let mut trace = DecisionTrace::default();
+        match classify_ray_triangle3_intersection_report_impl(
+            origin, direction, a, b, c, policy, &mut trace,
+        ) {
+            Ok(report) => PredicateOutcome::decided(report, trace.certainty, trace.stage),
+            Err(unknown) => unknown.into_outcome(),
+        }
     })
 }
 
-/// Build one ray report attempt by origin/direction signs and triangle containment.
-///
-/// Drops child receipts and labels successful branches Exact/Exact; approximate
-/// use requires the public composite wrapper. Transverse vertex hits reuse the
-/// source vertex and dot-product parameter but keep the original plane ratio.
-///
-/// # Panics
-///
-/// Expects reciprocal construction to succeed for the decided nonzero plane
-/// denominator and, at a vertex, the direction's squared length.
+/// Return the contact label when the ray has no unique forward plane candidate.
+/// A zero direction follows the parallel convention. Equal strict signs
+/// mean that the ray moves away from the plane.
+fn ray_without_candidate(origin: PlaneSide, direction: Sign) -> Option<RayTriangleIntersection> {
+    match (origin, direction) {
+        (PlaneSide::On, Sign::Zero) => Some(RayTriangleIntersection::Coplanar),
+        (_, Sign::Zero)
+        | (PlaneSide::Above, Sign::Positive)
+        | (PlaneSide::Below, Sign::Negative) => Some(RayTriangleIntersection::Disjoint),
+        _ => None,
+    }
+}
+
+/// Attempt one ray query, recording each consumed decision before branching.
+/// A vertex hit uses the source vertex and its projection along the ray so
+/// adjacent triangles share a point and parameter. Keep the original plane
+/// ratio as well. Both inverses rely on a nonzero normal-direction product.
 fn classify_ray_triangle3_intersection_report_impl(
     origin: &Point3,
     direction: &Point3,
@@ -784,136 +904,80 @@ fn classify_ray_triangle3_intersection_report_impl(
     b: &Point3,
     c: &Point3,
     policy: PredicatePolicy,
-) -> PredicateOutcome<RayTriangleIntersectionReport> {
+    trace: &mut DecisionTrace,
+) -> Result<RayTriangleIntersectionReport, UnknownDecision> {
     crate::trace_dispatch!("hyperlimit", "ray_triangle3_report", "ray-plane-replay");
     let plane = triangle_support_plane(a, b, c);
     let origin_expression = plane_expression_at(&plane, origin);
-    let origin_sign = match sign_for_ray_triangle(&origin_expression, policy) {
-        PredicateOutcome::Decided { value, .. } => value,
-        PredicateOutcome::Unknown { needed, stage } => {
-            return PredicateOutcome::unknown(needed, stage);
-        }
-    };
+    let origin_side = map_outcome(
+        classify_real_sign_with_policy(&origin_expression, policy),
+        PlaneSide::from,
+    );
+    let side = decided(origin_side, trace)?;
     let direction_expression = dot_point3(&plane.normal, direction);
-    let direction_sign = match sign_for_ray_triangle(&direction_expression, policy) {
-        PredicateOutcome::Decided { value, .. } => value,
-        PredicateOutcome::Unknown { needed, stage } => {
-            return PredicateOutcome::unknown(needed, stage);
-        }
-    };
-    let origin_side = Some(PlaneSide::from(origin_sign));
-    if direction_sign == Sign::Zero {
-        let relation = if origin_sign == Sign::Zero {
-            RayTriangleIntersection::Coplanar
-        } else {
-            RayTriangleIntersection::Disjoint
-        };
-        return PredicateOutcome::decided(
-            RayTriangleIntersectionReport {
-                relation,
-                origin_side,
-                direction_sign: Some(direction_sign),
-                parameter: None,
-                parameter_ratio: None,
-                point: None,
-                triangle_location: None,
-            },
-            Certainty::Exact,
-            Escalation::Exact,
-        );
+    let direction_sign = classify_real_sign_with_policy(&direction_expression, policy);
+    let sign = decided(direction_sign, trace)?;
+    if let Some(relation) = ray_without_candidate(side, sign) {
+        return Ok(RayTriangleIntersectionReport {
+            relation,
+            origin_side,
+            direction_sign,
+            parameter: None,
+            parameter_ratio: None,
+            point: None,
+            triangle_location: None,
+        });
     }
-
-    if origin_sign != Sign::Zero && origin_sign == direction_sign {
-        return PredicateOutcome::decided(
-            RayTriangleIntersectionReport {
-                relation: RayTriangleIntersection::Disjoint,
-                origin_side,
-                direction_sign: Some(direction_sign),
-                parameter: None,
-                parameter_ratio: None,
-                point: None,
-                triangle_location: None,
-            },
-            Certainty::Exact,
-            Escalation::Exact,
-        );
-    }
-
-    if origin_sign == Sign::Zero {
-        return match classify_point_triangle3_with_policy(a, b, c, origin, policy) {
-            PredicateOutcome::Decided { value, .. } => {
-                let relation = relation_from_ray_origin_triangle_point(value);
-                PredicateOutcome::decided(
-                    RayTriangleIntersectionReport {
-                        relation,
-                        origin_side,
-                        direction_sign: Some(direction_sign),
-                        parameter: Some(Real::from(0)),
-                        parameter_ratio: None,
-                        point: Some(origin.clone()),
-                        triangle_location: Some(value),
-                    },
-                    Certainty::Exact,
-                    Escalation::Exact,
-                )
-            }
-            PredicateOutcome::Unknown { needed, stage } => PredicateOutcome::unknown(needed, stage),
-        };
+    if side == PlaneSide::On {
+        let location = classify_point_triangle3_with_policy(a, b, c, origin, policy);
+        return Ok(RayTriangleIntersectionReport {
+            relation: relation_from_ray_origin_triangle_point(decided(location, trace)?),
+            origin_side,
+            direction_sign,
+            parameter: Some(Real::zero()),
+            parameter_ratio: None,
+            point: Some(origin.clone()),
+            triangle_location: Some(location),
+        });
     }
 
     let numerator = neg_real(&origin_expression);
     let reciprocal = direction_expression
         .inverse_ref_assuming_nonzero()
-        .expect("a certified nonzero ray/plane denominator is a valid divisor");
+        .expect("a transverse ray has a nonzero plane denominator");
     let parameter = &numerator * reciprocal;
-    match line_triangle3_crossing_location(origin, direction, a, b, c, policy) {
-        PredicateOutcome::Decided {
-            value: (value, vertex),
-            ..
-        } => {
-            // A vertex contact is reported as the vertex itself, with its
-            // parameter along the ray, so every triangle sharing the vertex
-            // reports identical exact values; reconstructing the hit from
-            // the plane would give each triangle a different expression whose
-            // equality cannot be certified.
-            let (parameter, intersection) = match vertex.map(|index| [a, b, c][index]) {
-                Some(vertex) => {
-                    let offset = Point3::new(
-                        sub_ref(&vertex.x, &origin.x),
-                        sub_ref(&vertex.y, &origin.y),
-                        sub_ref(&vertex.z, &origin.z),
-                    );
-                    let length_squared = dot_point3(direction, direction);
-                    let reciprocal = length_squared
-                        .inverse_ref_assuming_nonzero()
-                        .expect("a ray crossing a plane has a nonzero direction");
-                    (&dot_point3(&offset, direction) * reciprocal, vertex.clone())
-                }
-                None => {
-                    let intersection = ray_point_at(origin, direction, &parameter);
-                    (parameter, intersection)
-                }
-            };
-            let relation = relation_from_constructed_ray_triangle_point(value);
-            PredicateOutcome::decided(
-                RayTriangleIntersectionReport {
-                    relation,
-                    origin_side,
-                    direction_sign: Some(direction_sign),
-                    parameter: Some(parameter),
-                    parameter_ratio: Some(RayTriangleParameterRatio {
-                        numerator,
-                        denominator: direction_expression,
-                    }),
-                    point: Some(intersection),
-                    triangle_location: Some(value),
-                },
-                Certainty::Exact,
-                Escalation::Exact,
-            )
+    let crossing = line_triangle3_crossing_location(origin, direction, a, b, c, policy);
+    let (location, vertex) = decided(crossing, trace)?;
+    let (parameter, intersection) = match vertex.map(|index| [a, b, c][index]) {
+        Some(vertex) => {
+            let offset = Point3::new(
+                sub_ref(&vertex.x, &origin.x),
+                sub_ref(&vertex.y, &origin.y),
+                sub_ref(&vertex.z, &origin.z),
+            );
+            let length_squared = dot_point3(direction, direction);
+            let reciprocal = length_squared
+                .inverse_ref_assuming_nonzero()
+                .expect("a transverse ray has a nonzero direction");
+            (&dot_point3(&offset, direction) * reciprocal, vertex.clone())
         }
-        PredicateOutcome::Unknown { needed, stage } => PredicateOutcome::unknown(needed, stage),
-    }
+        None => {
+            let intersection = ray_point_at(origin, direction, &parameter);
+            (parameter, intersection)
+        }
+    };
+    Ok(RayTriangleIntersectionReport {
+        relation: relation_from_constructed_ray_triangle_point(location),
+        origin_side,
+        direction_sign,
+        parameter: Some(parameter),
+        parameter_ratio: Some(RayTriangleParameterRatio {
+            numerator,
+            denominator: direction_expression,
+        }),
+        point: Some(intersection),
+        triangle_location: Some(map_outcome(crossing, |(location, _)| location)),
+    })
 }
 
 /// Return the ray report's coarse relation, preserving the outer outcome receipt.
@@ -1426,72 +1490,6 @@ fn relation_from_constructed_segment_triangle_point(
     }
 }
 
-/// Reduce the report's optional-field shape and stored location to a ray relation.
-///
-/// Coplanar requires no candidate data and On/Zero side/direction. Other candidate
-/// branches require point, parameter, and location, then choose origin or transverse
-/// mapping by ratio presence. Disjoint without a candidate checks absent data but
-/// does not verify side/direction claims. Does not validate parameter values or
-/// point geometry, and may derive a relation different from the stored one.
-fn relation_from_ray_report_facts(
-    report: &RayTriangleIntersectionReport,
-) -> Result<RayTriangleIntersection, RayTriangleValidationError> {
-    match report.relation {
-        RayTriangleIntersection::Coplanar => {
-            if report.point.is_some()
-                || report.parameter.is_some()
-                || report.parameter_ratio.is_some()
-            {
-                return Err(RayTriangleValidationError::UnexpectedCandidate);
-            }
-            if report.triangle_location.is_some() {
-                return Err(RayTriangleValidationError::UnexpectedTriangleLocation);
-            }
-            if report.origin_side != Some(PlaneSide::On)
-                || report.direction_sign != Some(Sign::Zero)
-            {
-                return Err(RayTriangleValidationError::RelationMismatch);
-            }
-            Ok(RayTriangleIntersection::Coplanar)
-        }
-        RayTriangleIntersection::Proper | RayTriangleIntersection::BoundaryTouch => {
-            if report.point.is_none() || report.parameter.is_none() {
-                return Err(RayTriangleValidationError::MissingCandidate);
-            }
-            let Some(location) = report.triangle_location else {
-                return Err(RayTriangleValidationError::MissingTriangleLocation);
-            };
-            Ok(if report.parameter_ratio.is_some() {
-                relation_from_constructed_ray_triangle_point(location)
-            } else {
-                relation_from_ray_origin_triangle_point(location)
-            })
-        }
-        RayTriangleIntersection::Disjoint => {
-            if report.point.is_none() {
-                if report.parameter.is_some() || report.parameter_ratio.is_some() {
-                    return Err(RayTriangleValidationError::UnexpectedCandidate);
-                }
-                if report.triangle_location.is_some() {
-                    return Err(RayTriangleValidationError::UnexpectedTriangleLocation);
-                }
-                return Ok(RayTriangleIntersection::Disjoint);
-            }
-            if report.parameter.is_none() {
-                return Err(RayTriangleValidationError::MissingCandidate);
-            }
-            let Some(location) = report.triangle_location else {
-                return Err(RayTriangleValidationError::MissingTriangleLocation);
-            };
-            Ok(if report.parameter_ratio.is_some() {
-                relation_from_constructed_ray_triangle_point(location)
-            } else {
-                relation_from_ray_origin_triangle_point(location)
-            })
-        }
-    }
-}
-
 /// Map an included origin-on-plane location to BoundaryTouch and every other label to Disjoint.
 fn relation_from_ray_origin_triangle_point(location: Triangle3Location) -> RayTriangleIntersection {
     match location {
@@ -1584,68 +1582,6 @@ fn relation_from_constructed_ray_triangle_point(
     }
 }
 
-/// Require parameter >= 0 under policy, mapping negative or Unknown to InvalidParameter.
-///
-/// Discards the successful ordering receipt.
-fn assert_ray_parameter_nonnegative(
-    parameter: &Real,
-    policy: PredicatePolicy,
-) -> Result<(), RayTriangleValidationError> {
-    match compare_reals_with_policy(parameter, &Real::from(0), policy) {
-        PredicateOutcome::Decided {
-            value: Ordering::Less,
-            ..
-        } => Err(RayTriangleValidationError::InvalidParameter),
-        PredicateOutcome::Decided { .. } => Ok(()),
-        PredicateOutcome::Unknown { .. } => Err(RayTriangleValidationError::InvalidParameter),
-    }
-}
-
-/// Divide the retained ratio under policy and require equality with the parameter.
-///
-/// Division failure, Unknown, or unequal values become InvalidParameterRatio.
-/// Discards successful receipts and does not verify the ratio's source derivation.
-fn validate_ray_parameter_ratio(
-    ratio: &RayTriangleParameterRatio,
-    parameter: &Real,
-    policy: PredicatePolicy,
-) -> Result<(), RayTriangleValidationError> {
-    let quotient = divide_real_with_policy(&ratio.numerator, &ratio.denominator, policy)
-        .value()
-        .ok_or(RayTriangleValidationError::InvalidParameterRatio)?
-        .map_err(|_| RayTriangleValidationError::InvalidParameterRatio)?;
-    match compare_reals_with_policy(&quotient, parameter, policy) {
-        PredicateOutcome::Decided {
-            value: Ordering::Equal,
-            ..
-        } => Ok(()),
-        PredicateOutcome::Decided { .. } => Err(RayTriangleValidationError::InvalidParameterRatio),
-        PredicateOutcome::Unknown { .. } => Err(RayTriangleValidationError::InvalidParameterRatio),
-    }
-}
-
-/// Require an On origin label and a policy-decided zero parameter.
-///
-/// Other labels, nonzero values, and Unknown become InvalidParameter. Successful
-/// comparison receipts are discarded; the source origin is not supplied.
-fn validate_ray_origin_parameter(
-    origin_side: Option<PlaneSide>,
-    parameter: &Real,
-    policy: PredicatePolicy,
-) -> Result<(), RayTriangleValidationError> {
-    if origin_side != Some(PlaneSide::On) {
-        return Err(RayTriangleValidationError::InvalidParameter);
-    }
-    match compare_reals_with_policy(parameter, &Real::from(0), policy) {
-        PredicateOutcome::Decided {
-            value: Ordering::Equal,
-            ..
-        } => Ok(()),
-        PredicateOutcome::Decided { .. } => Err(RayTriangleValidationError::InvalidParameter),
-        PredicateOutcome::Unknown { .. } => Err(RayTriangleValidationError::InvalidParameter),
-    }
-}
-
 /// Construct `origin + parameter*direction` without checking parameter domain or incidence.
 fn ray_point_at(origin: &Point3, direction: &Point3, parameter: &Real) -> Point3 {
     Point3::new(
@@ -1675,11 +1611,6 @@ fn segment_triangle_sign(
             Err(PredicateOutcome::unknown(needed, stage))
         }
     }
-}
-
-/// Resolve a ray-construction scalar sign directly under policy with RealRefinement fallback.
-fn sign_for_ray_triangle(value: &Real, policy: PredicatePolicy) -> PredicateOutcome<Sign> {
-    resolve_real_sign_direct(value, policy, RefinementNeed::RealRefinement)
 }
 
 /// Resolve normal components in x/y/z order, returning their combined receipt or first Unknown.
@@ -2348,16 +2279,22 @@ mod tests {
         .expect("exact ray crossing should decide");
 
         assert_eq!(report.relation, RayTriangleIntersection::Proper);
-        assert_eq!(report.origin_side, Some(PlaneSide::Below));
-        assert_eq!(report.direction_sign, Some(Sign::Positive));
+        assert_eq!(report.origin_side.value(), Some(PlaneSide::Below));
+        assert_eq!(report.direction_sign.value(), Some(Sign::Positive));
         assert_eq!(report.parameter, Some(Real::from(2)));
         assert!(report.parameter_ratio.is_some());
         assert_eq!(report.point, Some(p3(1.0, 1.0, 0.0)));
-        assert_eq!(report.triangle_location, Some(Triangle3Location::Inside));
-        assert!(report.has_candidate_point());
-        assert_eq!(report.validate(APPROX), Ok(()));
         assert_eq!(
-            report.validate_against_sources(&origin, &direction, &a, &b, &c, APPROX,),
+            report.triangle_location.and_then(PredicateOutcome::value),
+            Some(Triangle3Location::Inside)
+        );
+        assert!(report.has_candidate_point());
+        assert_eq!(report.validate(APPROX).value().unwrap(), Ok(()));
+        assert_eq!(
+            report
+                .validate_against_sources(&origin, &direction, &a, &b, &c, APPROX,)
+                .value()
+                .unwrap(),
             Ok(())
         );
     }
@@ -2404,16 +2341,15 @@ mod tests {
             .value(),
             Some(Ordering::Equal)
         );
-        assert_eq!(report.validate(PredicatePolicy::STRICT), Ok(()));
         assert_eq!(
-            report.validate_against_sources(
-                &origin,
-                &direction,
-                &a,
-                &b,
-                &c,
-                PredicatePolicy::STRICT,
-            ),
+            report.validate(PredicatePolicy::STRICT).value().unwrap(),
+            Ok(())
+        );
+        assert_eq!(
+            report
+                .validate_against_sources(&origin, &direction, &a, &b, &c, PredicatePolicy::STRICT,)
+                .value()
+                .unwrap(),
             Ok(())
         );
     }
@@ -2452,19 +2388,24 @@ mod tests {
         assert_eq!(origin_touch.parameter, Some(Real::from(0)));
         assert_eq!(origin_touch.parameter_ratio, None);
         assert_eq!(
-            origin_touch.triangle_location,
+            origin_touch
+                .triangle_location
+                .and_then(PredicateOutcome::value),
             Some(Triangle3Location::Inside)
         );
-        assert_eq!(origin_touch.validate(APPROX), Ok(()));
+        assert_eq!(origin_touch.validate(APPROX).value().unwrap(), Ok(()));
         assert_eq!(coplanar.relation, RayTriangleIntersection::Coplanar);
         assert!(!coplanar.has_candidate_point());
-        assert_eq!(coplanar.triangle_location, None);
-        assert_eq!(coplanar.validate(APPROX), Ok(()));
+        assert_eq!(
+            coplanar.triangle_location.and_then(PredicateOutcome::value),
+            None
+        );
+        assert_eq!(coplanar.validate(APPROX).value().unwrap(), Ok(()));
 
         let mut forged_origin_touch = origin_touch.clone();
         forged_origin_touch.parameter = Some(Real::from(1));
         assert_eq!(
-            forged_origin_touch.validate(APPROX),
+            forged_origin_touch.validate(APPROX).value().unwrap(),
             Err(RayTriangleValidationError::InvalidParameter)
         );
     }
@@ -2508,23 +2449,25 @@ mod tests {
 
         assert_eq!(wrong_direction.relation, RayTriangleIntersection::Disjoint);
         assert!(!wrong_direction.has_candidate_point());
-        assert_eq!(wrong_direction.validate(APPROX), Ok(()));
+        assert_eq!(wrong_direction.validate(APPROX).value().unwrap(), Ok(()));
         assert_eq!(
             parallel_disjoint.relation,
             RayTriangleIntersection::Disjoint
         );
         assert!(!parallel_disjoint.has_candidate_point());
-        assert_eq!(parallel_disjoint.validate(APPROX), Ok(()));
+        assert_eq!(parallel_disjoint.validate(APPROX).value().unwrap(), Ok(()));
         assert_eq!(
             outside_candidate.relation,
             RayTriangleIntersection::Disjoint
         );
         assert!(outside_candidate.has_candidate_point());
         assert_eq!(
-            outside_candidate.triangle_location,
+            outside_candidate
+                .triangle_location
+                .and_then(PredicateOutcome::value),
             Some(Triangle3Location::Outside)
         );
-        assert_eq!(outside_candidate.validate(APPROX), Ok(()));
+        assert_eq!(outside_candidate.validate(APPROX).value().unwrap(), Ok(()));
     }
 
     /// Check a collinear spatial triangle is Degenerate under APPROX.
@@ -2791,21 +2734,22 @@ mod tests {
         let mut forged = crossing.clone();
         forged.parameter = None;
         assert_eq!(
-            forged.validate(APPROX),
+            forged.validate(APPROX).value().unwrap(),
             Err(RayTriangleValidationError::InvalidParameter)
         );
 
         let mut forged = crossing.clone();
         forged.point = None;
         assert_eq!(
-            forged.validate(APPROX),
+            forged.validate(APPROX).value().unwrap(),
             Err(RayTriangleValidationError::UnexpectedCandidate)
         );
 
         let mut forged = crossing.clone();
-        forged.origin_side = Some(PlaneSide::On);
+        forged.origin_side =
+            PredicateOutcome::decided(PlaneSide::On, Certainty::Exact, Escalation::Structural);
         assert_eq!(
-            forged.validate(APPROX),
+            forged.validate(APPROX).value().unwrap(),
             Err(RayTriangleValidationError::InvalidParameterRatio)
         );
 
@@ -2813,78 +2757,89 @@ mod tests {
         forged.point = None;
         forged.parameter = None;
         assert_eq!(
-            forged.validate(APPROX),
+            forged.validate(APPROX).value().unwrap(),
             Err(RayTriangleValidationError::InvalidParameterRatio)
         );
 
         let mut forged = crossing.clone();
         forged.relation = RayTriangleIntersection::BoundaryTouch;
         assert_eq!(
-            forged.validate(APPROX),
+            forged.validate(APPROX).value().unwrap(),
             Err(RayTriangleValidationError::RelationMismatch)
         );
         assert_eq!(
-            crossing.validate_against_sources(&p3(1.0, 1.0, -3.0), &direction, &a, &b, &c, APPROX,),
+            crossing
+                .validate_against_sources(&p3(1.0, 1.0, -3.0), &direction, &a, &b, &c, APPROX,)
+                .value()
+                .unwrap(),
             Err(RayTriangleValidationError::SourceReplayMismatch)
         );
 
+        let mut forged = crossing.clone();
+        forged.parameter = Some(Real::from(-1));
         assert_eq!(
-            assert_ray_parameter_nonnegative(&Real::from(-1), APPROX),
+            forged.validate(APPROX).value().unwrap(),
             Err(RayTriangleValidationError::InvalidParameter)
         );
+        forged.parameter = Some(terminal_zero());
+        assert!(matches!(
+            forged.validate(PredicatePolicy::STRICT),
+            PredicateOutcome::Unknown { .. }
+        ));
+        let check = |numerator, denominator, parameter, policy| {
+            let ratio = RayTriangleParameterRatio {
+                numerator,
+                denominator,
+            };
+            let mut trace = DecisionTrace::default();
+            let result = ratio.check(&parameter, Sign::Positive, policy, &mut trace);
+            finish_replay(trace, result)
+        };
         assert_eq!(
-            assert_ray_parameter_nonnegative(&terminal_zero(), PredicatePolicy::STRICT),
-            Err(RayTriangleValidationError::InvalidParameter)
+            check(Real::one(), Real::zero(), Real::one(), APPROX)
+                .value()
+                .unwrap(),
+            Err(RayTriangleValidationError::RatioDivisionFailed(
+                Problem::DivideByZero
+            ))
         );
         assert_eq!(
-            validate_ray_parameter_ratio(
-                &RayTriangleParameterRatio {
-                    numerator: Real::from(1),
-                    denominator: Real::from(0),
-                },
-                &Real::from(1),
-                APPROX,
-            ),
+            check(Real::from(2), Real::one(), Real::one(), APPROX)
+                .value()
+                .unwrap(),
             Err(RayTriangleValidationError::InvalidParameterRatio)
         );
-        assert_eq!(
-            validate_ray_parameter_ratio(
-                &RayTriangleParameterRatio {
-                    numerator: Real::from(2),
-                    denominator: Real::from(1),
-                },
-                &Real::from(1),
-                APPROX,
+        assert!(matches!(
+            check(
+                terminal_zero(),
+                Real::one(),
+                Real::zero(),
+                PredicatePolicy::STRICT
             ),
-            Err(RayTriangleValidationError::InvalidParameterRatio)
-        );
+            PredicateOutcome::Unknown { .. }
+        ));
+
+        let mut contact = crossing;
+        contact.parameter_ratio = None;
+        contact.parameter = Some(Real::zero());
+        contact.origin_side =
+            PredicateOutcome::decided(PlaneSide::Above, Certainty::Exact, Escalation::Structural);
         assert_eq!(
-            validate_ray_parameter_ratio(
-                &RayTriangleParameterRatio {
-                    numerator: terminal_zero(),
-                    denominator: Real::from(1),
-                },
-                &Real::from(0),
-                PredicatePolicy::STRICT,
-            ),
-            Err(RayTriangleValidationError::InvalidParameterRatio)
+            contact.validate(APPROX).value().unwrap(),
+            Err(RayTriangleValidationError::UnexpectedCandidate)
         );
+        contact.origin_side =
+            PredicateOutcome::decided(PlaneSide::On, Certainty::Exact, Escalation::Structural);
+        contact.parameter = Some(Real::one());
         assert_eq!(
-            validate_ray_origin_parameter(Some(PlaneSide::Above), &Real::from(0), APPROX),
+            contact.validate(APPROX).value().unwrap(),
             Err(RayTriangleValidationError::InvalidParameter)
         );
-        assert_eq!(
-            validate_ray_origin_parameter(Some(PlaneSide::On), &Real::from(1), APPROX),
-            Err(RayTriangleValidationError::InvalidParameter)
-        );
-        assert_eq!(
-            validate_ray_origin_parameter(
-                Some(PlaneSide::On),
-                &terminal_zero(),
-                PredicatePolicy::STRICT,
-            ),
-            Err(RayTriangleValidationError::InvalidParameter)
-        );
+        contact.parameter = Some(terminal_zero());
+        assert!(matches!(
+            contact.validate(PredicatePolicy::STRICT),
+            PredicateOutcome::Unknown { .. }
+        ));
     }
 
     /// Visit all six location labels and assert mapper results belong to permitted relation sets.
@@ -2933,43 +2888,51 @@ mod tests {
         }
     }
 
-    /// Exercise selected optional-field shapes in the relation reducers directly.
-    ///
-    /// Bypasses outer scalar validation and includes derived relations differing from
-    /// stored labels; does not enumerate all field combinations or prove source geometry.
+    /// Check ray field shapes against the plane decisions and the segment
+    /// label reducer against a same-side event. No source geometry is replayed.
     #[test]
     fn retained_report_fact_reduction_rejects_every_optional_field_shape() {
         let candidate = p3(0.0, 0.0, 0.0);
         let blank = RayTriangleIntersectionReport {
             relation: RayTriangleIntersection::Coplanar,
-            origin_side: Some(PlaneSide::On),
-            direction_sign: Some(Sign::Zero),
+            origin_side: PredicateOutcome::decided(
+                PlaneSide::On,
+                Certainty::Exact,
+                Escalation::Structural,
+            ),
+            direction_sign: PredicateOutcome::decided(
+                Sign::Zero,
+                Certainty::Exact,
+                Escalation::Structural,
+            ),
             parameter: None,
             parameter_ratio: None,
             point: None,
             triangle_location: None,
         };
-        assert_eq!(
-            relation_from_ray_report_facts(&blank),
-            Ok(RayTriangleIntersection::Coplanar)
-        );
+        assert_eq!(blank.validate(APPROX).value().unwrap(), Ok(()));
 
         let mut report = blank.clone();
         report.point = Some(candidate.clone());
         assert_eq!(
-            relation_from_ray_report_facts(&report),
+            report.validate(APPROX).value().unwrap(),
             Err(RayTriangleValidationError::UnexpectedCandidate)
         );
         let mut report = blank.clone();
-        report.triangle_location = Some(Triangle3Location::Inside);
+        report.triangle_location = Some(PredicateOutcome::decided(
+            Triangle3Location::Inside,
+            Certainty::Exact,
+            Escalation::Structural,
+        ));
         assert_eq!(
-            relation_from_ray_report_facts(&report),
+            report.validate(APPROX).value().unwrap(),
             Err(RayTriangleValidationError::UnexpectedTriangleLocation)
         );
         let mut report = blank.clone();
-        report.origin_side = Some(PlaneSide::Above);
+        report.origin_side =
+            PredicateOutcome::decided(PlaneSide::Above, Certainty::Exact, Escalation::Structural);
         assert_eq!(
-            relation_from_ray_report_facts(&report),
+            report.validate(APPROX).value().unwrap(),
             Err(RayTriangleValidationError::RelationMismatch)
         );
 
@@ -2979,78 +2942,113 @@ mod tests {
         };
         let crossing = RayTriangleIntersectionReport {
             relation: RayTriangleIntersection::Proper,
-            origin_side: Some(PlaneSide::Below),
-            direction_sign: Some(Sign::Positive),
+            origin_side: PredicateOutcome::decided(
+                PlaneSide::Below,
+                Certainty::Exact,
+                Escalation::Structural,
+            ),
+            direction_sign: PredicateOutcome::decided(
+                Sign::Positive,
+                Certainty::Exact,
+                Escalation::Structural,
+            ),
             parameter: Some(Real::from(1)),
             parameter_ratio: Some(crossing_ratio.clone()),
             point: Some(candidate.clone()),
-            triangle_location: Some(Triangle3Location::Inside),
+            triangle_location: Some(PredicateOutcome::decided(
+                Triangle3Location::Inside,
+                Certainty::Exact,
+                Escalation::Structural,
+            )),
         };
-        assert_eq!(
-            relation_from_ray_report_facts(&crossing),
-            Ok(RayTriangleIntersection::Proper)
-        );
+        assert_eq!(crossing.validate(APPROX).value().unwrap(), Ok(()));
         let mut report = crossing.clone();
         report.point = None;
         assert_eq!(
-            relation_from_ray_report_facts(&report),
+            report.validate(APPROX).value().unwrap(),
+            Err(RayTriangleValidationError::UnexpectedCandidate)
+        );
+        report.parameter = None;
+        report.parameter_ratio = None;
+        assert_eq!(
+            report.validate(APPROX).value().unwrap(),
             Err(RayTriangleValidationError::MissingCandidate)
         );
         let mut report = crossing.clone();
         report.triangle_location = None;
         assert_eq!(
-            relation_from_ray_report_facts(&report),
+            report.validate(APPROX).value().unwrap(),
             Err(RayTriangleValidationError::MissingTriangleLocation)
         );
         let mut report = crossing.clone();
         report.parameter_ratio = None;
         assert_eq!(
-            relation_from_ray_report_facts(&report),
-            Ok(RayTriangleIntersection::BoundaryTouch)
+            report.validate(APPROX).value().unwrap(),
+            Err(RayTriangleValidationError::InvalidParameter)
         );
+
+        // Removing the ratio alone cannot turn a forward hit into an origin event.
+        report.origin_side =
+            PredicateOutcome::decided(PlaneSide::On, Certainty::Exact, Escalation::Structural);
+        report.parameter = Some(Real::zero());
+        report.relation = RayTriangleIntersection::BoundaryTouch;
+        assert_eq!(report.validate(APPROX).value().unwrap(), Ok(()));
 
         let disjoint = RayTriangleIntersectionReport {
             relation: RayTriangleIntersection::Disjoint,
-            origin_side: Some(PlaneSide::Above),
-            direction_sign: Some(Sign::Positive),
+            origin_side: PredicateOutcome::decided(
+                PlaneSide::Above,
+                Certainty::Exact,
+                Escalation::Structural,
+            ),
+            direction_sign: PredicateOutcome::decided(
+                Sign::Positive,
+                Certainty::Exact,
+                Escalation::Structural,
+            ),
             parameter: None,
             parameter_ratio: None,
             point: None,
             triangle_location: None,
         };
-        assert_eq!(
-            relation_from_ray_report_facts(&disjoint),
-            Ok(RayTriangleIntersection::Disjoint)
-        );
+        assert_eq!(disjoint.validate(APPROX).value().unwrap(), Ok(()));
         let mut report = disjoint.clone();
         report.parameter = Some(Real::from(1));
         assert_eq!(
-            relation_from_ray_report_facts(&report),
+            report.validate(APPROX).value().unwrap(),
             Err(RayTriangleValidationError::UnexpectedCandidate)
         );
         let mut report = disjoint.clone();
-        report.triangle_location = Some(Triangle3Location::Outside);
+        report.triangle_location = Some(PredicateOutcome::decided(
+            Triangle3Location::Outside,
+            Certainty::Exact,
+            Escalation::Structural,
+        ));
         assert_eq!(
-            relation_from_ray_report_facts(&report),
+            report.validate(APPROX).value().unwrap(),
             Err(RayTriangleValidationError::UnexpectedTriangleLocation)
         );
         let mut report = disjoint.clone();
         report.point = Some(candidate.clone());
         assert_eq!(
-            relation_from_ray_report_facts(&report),
-            Err(RayTriangleValidationError::MissingCandidate)
+            report.validate(APPROX).value().unwrap(),
+            Err(RayTriangleValidationError::UnexpectedCandidate)
         );
         let mut report = disjoint;
         report.point = Some(candidate);
         report.parameter = Some(Real::from(1));
         assert_eq!(
-            relation_from_ray_report_facts(&report),
-            Err(RayTriangleValidationError::MissingTriangleLocation)
+            report.validate(APPROX).value().unwrap(),
+            Err(RayTriangleValidationError::UnexpectedCandidate)
         );
-        report.triangle_location = Some(Triangle3Location::Inside);
+        report.triangle_location = Some(PredicateOutcome::decided(
+            Triangle3Location::Inside,
+            Certainty::Exact,
+            Escalation::Structural,
+        ));
         assert_eq!(
-            relation_from_ray_report_facts(&report),
-            Ok(RayTriangleIntersection::BoundaryTouch)
+            report.validate(APPROX).value().unwrap(),
+            Err(RayTriangleValidationError::UnexpectedCandidate)
         );
 
         let disjoint_plane_event = SegmentPlaneIntersection {

@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,369 Rust files match explicit versions and 2,295
+At this checkpoint 1,371 Rust files match explicit versions and 2,293
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66836,10 +66836,10 @@ uncertainty handling in the geometry adapters.
 After the [complex enclosure checks](rustdoc-audit.part-6.md#complex-enclosures-and-projective-fixtures-31-december-2026),
 trace other development interval comparisons through exact endpoints,
 especially native bounds with more bits than their reference precision.
-After [segment crossing receipts](rustdoc-audit.part-6.md#segment-crossing-receipts-31-december-2026),
-review ray reports for aggregate certainty, parameter consistency,
-retained origin sides and direction signs. Exercise source replay on
-terminal and unresolved candidates. Trace the
+After [ray triangle receipts](rustdoc-audit.part-6.md#ray-triangle-receipts-31-december-2026),
+review triangle-triangle and coplanar report decisions, including
+qualified point contacts and cache reuse. Check the plane replay
+comparisons for dispatch-dependent mismatches. Trace the
 caller-established collinearity cases in downstream triangulation.
 Complete the predicate benchmark review, including score handling and unused
 bindings. Audit Hyperpath endpoint comparison and its comparison

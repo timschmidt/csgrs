@@ -5,7 +5,7 @@
 //! floating inputs. Each generated predicate must decide with a
 //! certified receipt under APPROXIMATE_512. The batch comparison additionally
 //! checks that scalar and batch calls return identical stages and certainty.
-//! Transverse segment reports and the fixed coplanar controls also run under STRICT.
+//! Transverse segment and ray reports and the fixed coplanar controls also run under STRICT.
 
 use hyperlimit::{
     BallIntersection, CircleLineRelation, CircleSegmentRelation, ConvexPointLocation, Plane3,
@@ -345,7 +345,7 @@ proptest! {
     ///
     /// Integer probes in `[-5, 45]^2` include its interior, boundary and exterior.
     /// Check transverse contact against closed membership and zero plane distance.
-    /// The segment crosses the plane at (x,y,0) even on misses. Count tight
+    /// Both cross the plane at (x,y,0) even on misses. Count tight
     /// triangle inequalities to distinguish interior, edge and vertex hits.
     #[test]
     fn generated_vertical_segment_and_ray_match_closed_triangle_membership(
@@ -367,12 +367,15 @@ proptest! {
         let ray = certified(classify_ray_triangle3_intersection(
             &below, &direction, &a, &b, &c, APPROX,
         ));
-        // The z component is nonzero, so candidate retention here proves contact.
+        // The nonzero z components exclude planar overlap. A hit needs finite containment.
         prop_assert_ne!(segment, hyperlimit::SegmentTriangleIntersection::Coplanar);
         prop_assert_ne!(ray, hyperlimit::RayTriangleIntersection::Coplanar);
         prop_assert_eq!(segment.may_intersect(), intersects);
         prop_assert_eq!(ray.may_intersect(), intersects);
-        use hyperlimit::{PredicatePolicy, Triangle3Location, classify_segment_triangle3_intersection_report};
+        use hyperlimit::{
+            PredicatePolicy, Triangle3Location, classify_ray_triangle3_intersection_report,
+            classify_segment_triangle3_intersection_report,
+        };
         let location = if intersects {
             match [x, y, 40 - x - y].iter().filter(|&&value| value == 0).count() {
                 0 => Triangle3Location::Inside,
@@ -391,6 +394,16 @@ proptest! {
             prop_assert_eq!(report.triangle_location.map(certified), Some(location));
             prop_assert_eq!(certified(report.validate_against_sources(
                 &below, &above, &a, &b, &c, policy,
+            )), Ok(()));
+            let hit = certified(classify_ray_triangle3_intersection_report(
+                &below, &direction, &a, &b, &c, policy,
+            ));
+            prop_assert_eq!(hit.relation, ray);
+            prop_assert_eq!(hit.parameter.as_ref(), Some(&Real::from(5)));
+            prop_assert_eq!(hit.point.as_ref(), Some(&point));
+            prop_assert_eq!(hit.triangle_location.map(certified), Some(location));
+            prop_assert_eq!(certified(hit.validate_against_sources(
+                &below, &direction, &a, &b, &c, policy,
             )), Ok(()));
         }
         if intersects {
@@ -642,8 +655,7 @@ fn coplanar_candidates_include_misses_and_shared_edges() {
                 assert_eq!(calls.layer_count("hyperlimit"), 20);
             }
             certified(segment.validate_against_sources(&p, &q, &a, &b, &c, policy)).unwrap();
-            ray.validate_against_sources(&p, &direction, &a, &b, &c, policy)
-                .unwrap();
+            certified(ray.validate_against_sources(&p, &direction, &a, &b, &c, policy)).unwrap();
         }
     }
 }

@@ -85,8 +85,8 @@ pub type SegmentTriangle3IntersectionCase = (Point3, Point3, Point3, Point3, Poi
 /// Case tuple accepted by [`crate::classify_ray_triangle3_intersection_batch`].
 ///
 /// A ray `(origin, direction)` followed by triangle vertices `(a, b, c)`.
-/// The second Point3 stores a direction vector, not a second point on the ray;
-/// it is passed unchanged without normalization.
+/// The second Point3 stores a direction vector. Its magnitude is preserved.
+/// A zero vector follows the parallel case even for an on-plane origin.
 pub type RayTriangle3IntersectionCase = (Point3, Point3, Point3, Point3, Point3);
 /// Case tuple accepted by [`crate::classify_circle_line2_batch`].
 ///
@@ -260,12 +260,14 @@ pub fn classify_segment_triangle3_intersection_batch_with_policy(
         .collect()
 }
 
-/// Evaluate a batch of ray/triangle relation predicates with an explicit
-/// policy.
+/// Classify each forward ray against its ordered triangle in input order.
 ///
-/// Return one unchanged scalar outcome per case, in input order. Unknown
-/// items remain in the vector and do not stop evaluation. No aggregate
-/// certainty or additional geometric validation is supplied.
+/// Each result retains the plane and containment decisions' combined
+/// certainty and stage, or the first unresolved predicate for that case.
+/// Coplanar defers planar overlap. The scalar classifier constructs a ray
+/// report and returns only its contact decision. To keep the point or
+/// parameter, call [crate::classify_ray_triangle3_intersection_report]
+/// per case. Unknown entries leave later queries independent.
 pub fn classify_ray_triangle3_intersection_batch_with_policy(
     cases: &[RayTriangle3IntersectionCase],
     policy: PredicatePolicy,

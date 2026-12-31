@@ -178,9 +178,8 @@ fuzz_target!(|input: Input| {
 /// spanned by p and q. They recover coordinate-plane intersections, reverse segment
 /// inputs, and verify endpoint zero distances and point-sized sphere/AABB contacts.
 /// Segment/ray triangle fixtures share the origin with a triangle vertex: their
-/// incidence assertion is specific to that configuration. Segment reports must
-/// decide and replay with certified receipts. Ray reports are compared and
-/// replayed when available. Degeneracy must decide. Segment/plane and
+/// incidence assertion is specific to that configuration. Segment and ray reports
+/// must decide and replay with certified receipts. Degeneracy must decide. Segment/plane and
 /// coplanar records must validate, with crossing candidates checked where applicable.
 /// The projected relation must decide exactly, including degenerate triples.
 /// Lifted triangle pairs lie in z=0, and swapped relations are compared if decided.
@@ -596,16 +595,21 @@ fn predicate_invariants(input: Input) {
             );
         }
     }
-    if let Some(report) =
-        classify_ray_triangle3_intersection_report(&p, &ray_direction, &p, &r, &s, APPROX).value()
     {
+        let report = certified(classify_ray_triangle3_intersection_report(
+            &p,
+            &ray_direction,
+            &p,
+            &r,
+            &s,
+            APPROX,
+        ));
         assert_eq!(
             Some(report.relation),
             ray_triangle,
             "ray/triangle report relation must match scalar classifier"
         );
-        report
-            .validate_against_sources(&p, &ray_direction, &p, &r, &s, APPROX)
+        certified(report.validate_against_sources(&p, &ray_direction, &p, &r, &s, APPROX))
             .expect("ray/triangle report must replay against exact sources");
         if report.relation.may_intersect()
             && report.relation != hyperlimit::RayTriangleIntersection::Coplanar

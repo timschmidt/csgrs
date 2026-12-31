@@ -1,10 +1,10 @@
 //! Batch forwarding and ordered-result equivalence witnesses.
 //!
-//! These tests compare wrappers around the same scalar predicates, including
-//! their outcome metadata. They are not independent geometric oracles, a cold
-//! cache/dispatch-count equivalence test, or a batch resource-bound test.
-//! The orientation control uses both policies. Exact integer and dyadic
-//! examples do not establish behavior for unresolved symbolic cases.
+//! Compare scalar and batch outcomes, including their metadata, across
+//! twelve predicate families. The orientation and ray controls also check
+//! independent expectations under both policies. The ray cases include
+//! a symbolic zero and a strict retry. No workload-wide resource bound
+//! or equality of dispatch counts follows from these result checks.
 
 use hyperlimit::{
     Plane3, Point2, Point3, classify_circle_line2, classify_circle_line2_batch,
@@ -373,4 +373,60 @@ fn parallel_batches_match_sequential_batches() {
         classify_circle_segment2_batch(&circle_cases, APPROX),
         hyperlimit::classify_circle_segment2_batch_parallel(&circle_cases, APPROX)
     );
+}
+
+#[path = "../src/test_support/terminal.rs"]
+mod terminal;
+
+/// A departing ray, unresolved or terminal origin and interior crossing
+/// keep separate stages and answers even when they share the same triangle.
+/// Run strict again after the terminal call to check warmed scalar state.
+#[test]
+fn ray_batches_preserve_each_stage_and_the_first_refusal() {
+    use hyperlimit::{
+        Certainty, Escalation, PredicateOutcome, PredicatePolicy, RayTriangleIntersection as Hit,
+        RefinementNeed,
+    };
+    let case = |z| {
+        (
+            Point3::new(Real::one(), Real::one(), z),
+            p3(0., 0., 1.),
+            p3(0., 0., 0.),
+            p3(4., 0., 0.),
+            p3(0., 4., 0.),
+        )
+    };
+    let cases = [
+        case(Real::one()),
+        case(terminal::terminally_unresolved_zero()),
+        case(Real::from(-1)),
+    ];
+    let structural = |hit| PredicateOutcome::decided(hit, Certainty::Exact, Escalation::Structural);
+    for policy in [PredicatePolicy::STRICT, APPROX, PredicatePolicy::STRICT] {
+        let middle = if policy == APPROX {
+            PredicateOutcome::decided(
+                Hit::BoundaryTouch,
+                Certainty::Approximate,
+                Escalation::Refined,
+            )
+        } else {
+            PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided)
+        };
+        let expected = [structural(Hit::Disjoint), middle, structural(Hit::Proper)];
+        for ((o, d, a, b, c), outcome) in cases.iter().zip(expected) {
+            assert_eq!(
+                classify_ray_triangle3_intersection(o, d, a, b, c, policy),
+                outcome
+            );
+        }
+        assert_eq!(
+            classify_ray_triangle3_intersection_batch(&cases, policy),
+            expected
+        );
+        #[cfg(feature = "parallel")]
+        assert_eq!(
+            hyperlimit::classify_ray_triangle3_intersection_batch_parallel(&cases, policy),
+            expected
+        );
+    }
 }

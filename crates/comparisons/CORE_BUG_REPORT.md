@@ -10,9 +10,12 @@ also reproduced F1 and added a [separate resultant probe](#resultant-probe)
 for R9.
 
 On 31 December the [separate containment probe](#off-plane-containment)
-reproduced four false positives on the same revision (T5). The counts
-below exclude this probe and the separate [circle distance
-comparison](#circle-distance-conventions) (C3).
+reproduced four false positives on the same revision (T5). The
+[triangle intersection probe](#triangle-intersections) also found a
+false hit beyond an edge (T6) and a missed segment of intersection
+when the arguments were swapped (T7). The serial counts below
+exclude these probes and the [circle distance comparison](#circle-distance-conventions)
+(C3).
 
 **Status at this revision.** On x86-64 Linux with GCC 14.2.0,
 the serial reproducer found 40 failed checks and passed four
@@ -793,5 +796,71 @@ int main() {
         Circle2d b(Point2d(x,0), 2);
         std::cout << a.distance(b) << "\n";
     }
+}
+```
+
+## Triangle intersections
+
+On 31 December 2026, GCC 14.2.0 on x86-64 Linux produced the results
+below on the same revision. Let `t` have vertices (0,0,0), (6,0,0),
+(0,6,0). The first two output rows give x, then `do_intersect` and
+`intersects` for a vertical line and for a segment of that line
+from z = −1 to z = 1.
+
+**T6.** Both cross the plane at (x,0,0). For x = 3 this point lies
+on the closed edge. For x = 7 it lies beyond the endpoint.
+
+| x | Expected row | Observed row |
+| --- | --- | --- |
+| 3 | `3 1 0 1 0` | `3 1 0 1 0` |
+| 7 | `7 0 -1 0 -1` | `7 1 0 1 0` |
+
+In `ext/geom3d/triangle3d.cpp:107–152` the transverse Boolean
+tests accept any zero edge determinant before checking whether the
+remaining signs conflict. The dimension queries use `intersection`
+at lines 201–222, which passes the plane crossing to `contains`
+(see T1). Please check both paths against the finite edge.
+
+**T7.** Let `u` have vertices (1,1,0), (2,1,1), (2,1,−1).
+Its intersection with z = 0 is the closed segment from (1,1,0) to
+(2,1,0), entirely inside `t`. Every edge of `u` meets `t` at one
+point. The third output row confirms the three dimensions, `0 0 0`.
+
+The final row gives `u.do_intersect(t)`, `t.do_intersect(u)`,
+`u.intersects(t)` and `t.intersects(u)`. Expected `1 1 1 1`, observed
+`0 1 1 1`. The loop at `triangle3d.cpp:168–177` uses each dimension
+as a Boolean. This is the false-negative counterpart of T3. Checking
+for a nonnegative dimension would count a point and exclude an empty
+intersection.
+
+Save the next block as `contacts.cpp` and reuse the Bash arrays in
+[Reproduction](#reproduction).
+
+```bash
+g++ "${flags[@]}" contacts.cpp "${sources[@]}" -lmpfr -lgmp -o contacts
+./contacts
+```
+
+```cpp
+#include <iostream>
+#include <CORE/CORE.h>
+#include <CORE/geometry3d.h>
+
+int main() {
+    const Triangle3d t(Point3d(0,0,0), Point3d(6,0,0), Point3d(0,6,0));
+    for (int x : {3, 7}) {
+        const Point3d a(x,0,-1), b(x,0,1);
+        const Line3d l(a,b);
+        const Segment3d s(a,b);
+        std::cout << x << " " << t.do_intersect(l) << " " << t.intersects(l)
+                  << " " << t.do_intersect(s) << " " << t.intersects(s) << "\n";
+    }
+    const Point3d a(1,1,0), b(2,1,1), c(2,1,-1);
+    const Triangle3d u(a,b,c);
+    std::cout << t.intersects(Segment3d(a,b)) << " "
+              << t.intersects(Segment3d(a,c)) << " "
+              << t.intersects(Segment3d(b,c)) << "\n";
+    std::cout << u.do_intersect(t) << " " << t.do_intersect(u)
+              << " " << u.intersects(t) << " " << t.intersects(u) << "\n";
 }
 ```

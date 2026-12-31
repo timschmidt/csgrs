@@ -21233,3 +21233,94 @@ digest `147946d52ade6d2360403de1841c850f28f4cd38e4e0c44325561a10fed8baa9`).
 - Whole-file SHA-256 `crates/hyperlimit/examples/perf_atlas.rs` `038ee9a067d8b71ff72b2283b961605f2a2d7d920e4846d278c6c1ec6f002d27`
 - Whole-file SHA-256 `crates/hyperlimit/examples/perf_atlas/tests.rs` `1a8062edf1ba56bfacb937602ccbe35c09549c3007de872fbeeee4b23285fe0d`
 - Whole-file SHA-256 `crates/hyperlimit/tests/adversarial_props.rs` `68f8452773ce4df7180e52cd5cd62f531dd55aece29222e40342d31c37c72d2c`
+
+## Ray triangle receipts (31 December 2026)
+
+Hyperlimit owns P3, P4, P6, P8–P10 and P19 for Real origins,
+unnormalized directions, ordered triangles and replay. P35 and P37
+cover the controls and [caller migration](../MIGRATIONS.md#ray-contact-decisions-2026-12-31).
+Read the batch module and its tests through scalar delegation, ordered
+collection, parallel configurations, unknowns and policy transitions.
+Rechecked changes to the six other reviewed versions below. Benchmark
+review covers the changed rows, inputs and expectations only.
+
+Eight ray controls failed on `ab74cc0f3`. Local validation accepted
+missing plane evidence, a missing forward candidate, a coplanar miss,
+an origin candidate with a parallel direction, reversed ratio signs
+and a zero parameter on a forward crossing. Terminal replay returned
+unqualified success. An exact structural decision reported the wrong
+stage. The two required plane outcomes now select the candidate shape
+in construction and validation. A transverse origin uses zero. A
+forward crossing requires a positive quotient and the numerator sign
+must match the direction sign. A failed inversion retains its scalar
+problem. A coplanar label leaves finite overlap undecided.
+
+The scalar and batch outcomes keep the weakest certainty and highest
+stage consumed, or the first refusal. Tested a terminal origin,
+direction and location separately, including strict replay. The
+vertical generator checks integer halfplanes even on misses. A symbolic
+vertex contact retains its source vertex and projection parameter 30.
+Local checks cannot bind a point to its source. A forged edge label
+in place of a vertex preserves boundary contact and fails source replay.
+
+The original unit-circle ray fixture caught a cache-dependent mismatch
+during development. The first zero decision used Exact and replay
+used Structural. On the parent, both segment-plane and segment-triangle
+replay rejected the same endpoint with height sin²(e) + cos²(e) − 1.
+This supersedes the replay rule in [segment crossing receipts](#segment-crossing-receipts-31-december-2026).
+All three validators compare decision values and structural expressions
+after joining both receipts. Different expressions for equal geometry
+can still fail. Report equality continues to include receipt fields.
+
+Workspace formatting and focused Clippy passed. Library runs passed
+304 default, 331 all-feature and 304 minimal tests. The all-feature
+run passed 551 tests including the library. Eleven doctests, seven
+README snippets, both E0506 controls and twenty benchmark smoke cases
+passed. The dispatch sample matched byte for byte. The ray benchmark
+now requires certified validation and expected contact for 512 cases.
+[Inline layout probes](feature-tradeoffs.md#ray-triangle-receipts-31-december-2026)
+show eight additional bytes for the report and for its outcome.
+Rust 1.95 and WASI each passed 94 selected tests, nightly 96. The
+address-sanitized target ran 36 fixed packets. The atlas passed 17
+tests and all 104 quick ray queries reported Exact. Downstream checks
+passed one sphere diameter query, sixteen voxelization tests and
+three comparison tests.
+
+Public, private and hidden library Rustdoc built with warnings denied
+in three configurations. Checked rendered fields and replay contracts.
+Expanded checks counted 331 documented unit tests, 145 selected
+integration tests and 17 atlas tests. Hidden inventories found 350
+derived members without direct prose, 356 with all features. Raw
+hidden checks flagged 24 compiler Eq methods per view. Separate
+generated notes verified. Private benchmark, atlas and quickstart
+links passed. Private fuzz docs built. Generated fuzz entry points
+still require separate review.
+
+All 1,302 block locals had literal docs. Of 106,561 parsed declarations,
+104,563 had literal docs, 1,995 had inner module docs and three included
+READMEs. All 115 integration digests matched. Eight new or refreshed
+reviews bring Hyperlimit to 48 of 73 and the repository to 1,371 of
+3,664 current Rust versions. Full workflows remain waived.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md#triangle-intersections)
+now includes two direct C++ probes on `e9b4e4af`. A line and segment
+hit an edge extension beyond the endpoint (T6). Swapping triangles
+lost a segment intersection in one Boolean order despite both
+dimension queries returning one (T7). Reproduced T5 again. Checked
+the new source and observed rows against the report and verified the
+earlier serial, R9 and C3 records. Hyperlimit controls cover edge
+bounds, point contacts and both triangle orders under both policies.
+
+Local evidence branch `rustdoc-ray-triangle-20261231` at
+`4ef9cff90538554ca8374a9035c40f4b2864e1b6` retains
+`docs/evidence/2026-12-31-ray-triangle` (105 files, 739,966 bytes,
+digest `a3503ab1ce9497cbbc33da3d336befdc70d50a49ef266d69ff349812e8694427`).
+
+- Whole-file SHA-256 `crates/hyperlimit/src/predicates/triangle.rs` `2bd6ed29a408846b47fe15f62228c99d5c2bb5b32ae8fad2d9ad5bf1fdc67e84`
+- Whole-file SHA-256 `crates/hyperlimit/src/lib.rs` `39e6ce6f8538c127ec41d811d1e034b7e38e43602fb25d7e313b94175783368b`
+- Whole-file SHA-256 `crates/hyperlimit/fuzz/fuzz_targets/predicate_invariants.rs` `611103b18efffa6b519b56ba4a581aa6160b4c171792aa1a04e5024cb519b9fb`
+- Whole-file SHA-256 `crates/hyperlimit/tests/adversarial_props.rs` `b4902edbb6bf65748670130429beb6e8675ebb7f58cdc25f3c7afa3203f55315`
+- Whole-file SHA-256 `crates/hyperlimit/tests/composite_policy.rs` `0dba0a8abe936abbfb54e4dde94c84b27bb2a8e067f67a95b2c67e886943b6ca`
+- Whole-file SHA-256 `crates/hyperlimit/src/batch.rs` `3ce8f9bd56b128d703121e9ccdd79df46270bedb98566fe2519318acbef816db`
+- Whole-file SHA-256 `crates/hyperlimit/tests/batch.rs` `45d55cf214cab167f00c7f970a1fb6c476b17ea8761ee533fbf17e04ad7e5a64`
+- Whole-file SHA-256 `crates/hyperlimit/src/predicates/segment_plane.rs` `6935b8b47734db296df03de875fe2b22d2d672d9b6ac1d8a6574f916d1744f61`

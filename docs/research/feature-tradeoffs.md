@@ -14,6 +14,22 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Ray triangle receipts (31 December 2026)
+
+The [ray report](rustdoc-audit.part-6.md#ray-triangle-receipts-31-december-2026)
+retains the origin, direction and any location decisions. On Linux
+x86-64, debug inline storage grew from 296 to 304 bytes for the
+report and from 304 to 312 for its outcome relative to `ab74cc0f3`.
+
+Local validation now checks the numerator sign on a forward crossing
+and compares the origin parameter to zero once. Replay joins the
+retained and fresh decisions even when proof reuse changes a stage.
+The ray report benchmark checks all 512 contacts and misses against
+integer inequalities and requires certified validation. Its workload
+changed. Revisit array storage and symbolic replay costs for large
+batches. The `2026-12-31-ray-triangle` layout probes and 104 quick
+atlas cases establish neither peak memory nor comparative throughput.
+
 ### Segment crossing receipts (31 December 2026)
 
 The [segment event and triangle report](rustdoc-audit.part-6.md#segment-crossing-receipts-31-december-2026)

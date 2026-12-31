@@ -1603,10 +1603,10 @@ fn repeat_cases<T: Clone>(base: Vec<T>, count: usize) -> Vec<T> {
 /// area repeats 64 times, convex membership visits two 512-case sets, and halfspace
 /// feasibility classifies two fixed systems. Ray rows form directions inside timing;
 /// homogeneous rows build intersections and classify them against source planes.
-/// Plane/AABB rows locally validate each decided report. The segment/triangle
-/// report row requires a certified result and local validation on every crossing.
-/// It checks contact against the three integer inequalities including boundary
-/// ownership. Ray and ring reports validate only on potential contact or inclusion.
+/// Plane/AABB rows locally validate each decided report. The segment and ray
+/// triangle report rows require certified results and local validation on every
+/// crossing. Both check contact against the three integer inequalities including
+/// the boundary. Ring reports validate only on potential inclusion.
 /// Other rows can score Unknown, a negative answer and failed validation alike.
 /// The infeasible-halfspace flag even defaults to true on Unknown.
 ///
@@ -1983,15 +1983,7 @@ fn bench_exact_rational_kernels(c: &mut Criterion) {
                 ))
                 .expect("vertical crossing must construct");
                 receipt::certified(report.validate(APPROX)).expect("consistent crossing");
-                let (x, y) = (i % 31, (7 * i) % 31);
-                let expected = if x + y > 40 {
-                    hyperlimit::SegmentTriangleIntersection::Disjoint
-                } else if x == 0 || y == 0 || x + y == 40 {
-                    hyperlimit::SegmentTriangleIntersection::BoundaryTouch
-                } else {
-                    hyperlimit::SegmentTriangleIntersection::Proper
-                };
-                assert_eq!(report.relation, expected);
+                assert_eq!(report.relation, vertical_contact(i).0);
                 score += i64::from(report.relation.may_intersect());
             }
             black_box(score)
@@ -2000,22 +1992,19 @@ fn bench_exact_rational_kernels(c: &mut Criterion) {
     group.bench_function("triangle3/ray_intersection_reports", |b| {
         b.iter(|| {
             let mut score = 0_i64;
-            for (p, q, a, b, c) in &triangle_hits {
+            for (i, (p, q, a, b, c)) in triangle_hits.iter().enumerate() {
                 let direction = Point3::new(&q.x - &p.x, &q.y - &p.y, &q.z - &p.z);
-                score += i64::from(
-                    classify_ray_triangle3_intersection_report(
-                        black_box(p),
-                        black_box(&direction),
-                        black_box(a),
-                        black_box(b),
-                        black_box(c),
-                        APPROX,
-                    )
-                    .value()
-                    .is_some_and(|report| {
-                        report.relation.may_intersect() && report.validate(APPROX).is_ok()
-                    }),
-                );
+                let report = receipt::certified(classify_ray_triangle3_intersection_report(
+                    black_box(p),
+                    black_box(&direction),
+                    black_box(a),
+                    black_box(b),
+                    black_box(c),
+                    APPROX,
+                ));
+                receipt::certified(report.validate(APPROX)).expect("consistent ray crossing");
+                assert_eq!(report.relation, vertical_contact(i).1);
+                score += i64::from(report.relation.may_intersect());
             }
             black_box(score)
         });
@@ -3333,6 +3322,26 @@ fn exact_rational_plane_aabb3_cases() -> Vec<(Plane3, Point3, Point3)> {
         cases.push((plane, min, max));
     }
     cases
+}
+
+/// Expected contact for row i of [exact_rational_segment_triangle3_cases].
+/// The crossing has nonnegative numerators x,y in units of 1/11. The
+/// hypotenuse is x+y=40 and each ray follows the segment through z=0.
+fn vertical_contact(
+    i: usize,
+) -> (
+    hyperlimit::SegmentTriangleIntersection,
+    hyperlimit::RayTriangleIntersection,
+) {
+    use hyperlimit::{RayTriangleIntersection as Ray, SegmentTriangleIntersection as Segment};
+    let (x, y) = (i % 31, (7 * i) % 31);
+    if x + y > 40 {
+        (Segment::Disjoint, Ray::Disjoint)
+    } else if x == 0 || y == 0 || x + y == 40 {
+        (Segment::BoundaryTouch, Ray::BoundaryTouch)
+    } else {
+        (Segment::Proper, Ray::Proper)
+    }
 }
 
 /// Build 512 vertical segments crossing z=0 near a fixed right triangle of leg 40/11.

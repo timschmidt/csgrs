@@ -2,6 +2,12 @@
 
 ## [0.5.0] - Unreleased
 
+- Ray and segment source replay accept the same construction after a
+  proof cache hit and keep the combined certainty and stage.
+- Ray/triangle reports preserve plane and location decisions. Local
+  validation checks forward parameters, ratio orientation and the
+  expected candidate. Source replay preserves unresolved predicates.
+  Scalar and batch results now report the highest stage they consumed.
 - Segment/plane events retain side and division receipts. Segment/triangle
   reports and both validators distinguish unresolved predicates from
   scalar errors. Local checks reject a reversed crossing ratio.

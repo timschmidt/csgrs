@@ -5,6 +5,27 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Ray contact decisions (2026-12-31)
+
+For a Hyperlimit `RayTriangleIntersectionReport`, match `origin_side`
+and `direction_sign` as predicate outcomes. Both are required.
+`triangle_location` contains an outcome only for a unique candidate,
+which can lie outside the triangle. Keep the producing outcome with
+the report. Ray classifiers and batches preserve the aggregate stage
+instead of assigning `Exact` to every strict success.
+
+Match the predicate outcome of `validate` or `validate_against_sources`
+before inspecting the inner result. A blocked scalar comparison or
+replay now returns `Unknown`. Inspect `RatioDivisionFailed(problem)`
+for an inversion error. A forward crossing requires a positive
+parameter. Reserve zero for a transverse origin on the plane.
+Recompute reports from the original sources after editing coordinates.
+
+Ray and segment replay now compare the decisions and structural
+expressions independently of the dispatch path. Reusing a cached proof
+can change a stage. Both the retained and fresh receipts qualify the
+result. Derived report equality still includes the receipts.
+
 ## Segment crossings and triangle reports (2026-12-31)
 
 Call `intersect_segment_with_plane_values(&d0, &d1, &p0, &p1, policy)`.

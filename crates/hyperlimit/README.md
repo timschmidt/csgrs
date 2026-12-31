@@ -414,8 +414,47 @@ point and its `Outside` location even though the triangle relation is
 Both segment reports return predicate outcomes from `validate` and
 `validate_against_sources`. Local checks include the stored receipts.
 Source replay recomputes from the ordered triangle and segment, then
-compares expressions and receipts. Keep the original outcome too.
+compares decisions and structural expressions. Cached proofs can take
+a different path. Both receipts qualify the result. Keep the original
+outcome too.
 A strict check cannot upgrade a terminal contact to a certified hit.
+
+For a ray, pass its origin and a direction vector. The direction
+magnitude sets the parameter scale. A ray starting on the triangle
+and leaving its plane touches at zero. A parallel ray in the plane
+requires a separate overlap test. The example below crosses the
+supporting plane beyond the end of an edge.
+
+```rust
+use hyperlimit::{
+    Certainty, Point3, PredicateOutcome, PredicatePolicy, RayTriangleIntersection,
+    classify_ray_triangle3_intersection_report,
+};
+
+let p = |x: i32, y: i32, z: i32| Point3::new(x.into(), y.into(), z.into());
+let (a, b, c) = (p(0, 0, 0), p(6, 0, 0), p(0, 6, 0));
+let (origin, direction) = (p(7, 0, -1), p(0, 0, 1));
+let policy = PredicatePolicy::STRICT;
+let hit = classify_ray_triangle3_intersection_report(&origin, &direction, &a, &b, &c, policy);
+let PredicateOutcome::Decided {
+    value: report, certainty: Certainty::Exact | Certainty::Filtered, ..
+} = hit else {
+    panic!("integer fixture must certify");
+};
+assert_eq!(report.relation, RayTriangleIntersection::Disjoint);
+assert_eq!(report.point, Some(p(7, 0, 0)));
+assert!(matches!(
+    report.validate_against_sources(&origin, &direction, &a, &b, &c, policy),
+    PredicateOutcome::Decided {
+        value: Ok(()), certainty: Certainty::Exact | Certainty::Filtered, ..
+    }
+));
+```
+
+Ray reports retain the origin side, direction sign and optional
+candidate location as individual decisions. Both validation methods
+return a predicate outcome. Check its certainty before relying on
+either success or a reported inconsistency.
 
 For repeated containment queries, borrow the vertices in winding order.
 `triangle2_orientation` records a turn and `triangle3_orientation` records

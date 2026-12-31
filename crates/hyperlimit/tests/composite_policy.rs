@@ -12,6 +12,10 @@ use hyperlimit::{
 };
 use hyperreal::Real;
 
+#[path = "support/certified.rs"]
+mod receipt;
+use receipt::certified;
+
 /// Construct exact integer x/y coordinates with an already-exact symbolic or rational z.
 fn point(x: i64, y: i64, z: Real) -> Point3 {
     Point3::new(Real::from(x), Real::from(y), z)
@@ -154,7 +158,7 @@ fn ray_hits_on_computable_triangles_are_certified_without_a_coplanarity_retest()
 
 #[test]
 /// Require a decided STRICT ray report with BoundaryTouch and OnVertex for the authored (10,0,0) vertex.
-/// The explicit assertions inspect relation/location rather than the returned certainty label.
+/// Check the vertex, projection parameter and source replay against the plane ratio.
 fn ray_through_an_exact_vertex_of_a_computable_triangle_is_a_certified_boundary_touch() {
     // The ray reaches the authored vertex (10,0,0). Preserve that independent
     // contact expectation without assuming a scalar identity is unprovable or
@@ -191,9 +195,20 @@ fn ray_through_an_exact_vertex_of_a_computable_triangle_is_a_certified_boundary_
         hyperlimit::RayTriangleIntersection::BoundaryTouch
     );
     assert_eq!(
-        value.triangle_location,
+        value.triangle_location.map(certified),
         Some(hyperlimit::Triangle3Location::OnVertex)
     );
+    assert_eq!(value.point.as_ref(), Some(&a));
+    assert_eq!(value.parameter, Some(Real::from(30)));
+    certified(value.validate_against_sources(
+        &origin,
+        &direction,
+        &a,
+        &b,
+        &c,
+        PredicatePolicy::STRICT,
+    ))
+    .unwrap();
 }
 
 #[test]
@@ -224,12 +239,19 @@ fn original_unit_circle_inputs_now_produce_certified_composite_reports() {
             hyperlimit::RayTriangleIntersection::BoundaryTouch
         );
         assert_eq!(
-            ray.triangle_location,
+            ray.triangle_location.map(certified),
             Some(hyperlimit::Triangle3Location::OnVertex)
         );
         assert_eq!(ray.parameter, Some(Real::zero()));
-        ray.validate_against_sources(&origin, &direction, &a, &b, &c, PredicatePolicy::STRICT)
-            .unwrap();
+        certified(ray.validate_against_sources(
+            &origin,
+            &direction,
+            &a,
+            &b,
+            &c,
+            PredicatePolicy::STRICT,
+        ))
+        .unwrap();
         let PredicateOutcome::Decided {
             value: halfspace,
             certainty: Certainty::Exact | Certainty::Filtered,
@@ -1385,4 +1407,309 @@ fn circle_batches_retain_domain_errors_and_receipts_in_order() {
             );
         }
     }
+}
+
+/// Mutate each plane decision independently. Missing evidence cannot certify
+/// a crossing and an approaching ray cannot omit its unique plane candidate.
+#[test]
+fn ray_report_rejects_contradictory_plane_events() {
+    use hyperlimit::{
+        Escalation, PlaneSide, RayTriangleIntersection as Hit, RayTriangleValidationError as Error,
+        RefinementNeed, Sign,
+    };
+    let p = |x, y, z: i64| point(x, y, Real::from(z));
+    let (a, b, c) = (p(0, 0, 0), p(4, 0, 0), p(0, 4, 0));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let report = |z, dz| {
+            certified(classify_ray_triangle3_intersection_report(
+                &p(1, 1, z),
+                &p(0, 0, dz),
+                &a,
+                &b,
+                &c,
+                policy,
+            ))
+        };
+        let hit = report(-1, 1);
+        assert_eq!(hit.relation, Hit::Proper);
+        certified(hit.validate(policy)).unwrap();
+        let mut forged = hit.clone();
+        forged.origin_side =
+            PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Refined);
+        forged.direction_sign =
+            PredicateOutcome::unknown(RefinementNeed::ExactArithmetic, Escalation::Undecided);
+        assert_eq!(
+            forged.validate(policy),
+            PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Refined)
+        );
+        forged.origin_side = hit.origin_side;
+        assert_eq!(
+            forged.validate(policy),
+            PredicateOutcome::unknown(RefinementNeed::ExactArithmetic, Escalation::Undecided)
+        );
+        forged.direction_sign = hit.direction_sign;
+        forged.triangle_location = Some(PredicateOutcome::unknown(
+            RefinementNeed::RealRefinement,
+            Escalation::Undecided,
+        ));
+        assert_eq!(
+            forged.validate(policy),
+            PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided)
+        );
+
+        let mut away = report(1, 1);
+        away.direction_sign =
+            PredicateOutcome::decided(Sign::Negative, Certainty::Exact, Escalation::Structural);
+        assert_eq!(
+            certified(away.validate(policy)),
+            Err(Error::MissingCandidate)
+        );
+        let mut parallel = report(0, 0);
+        parallel.relation = Hit::Disjoint;
+        assert_eq!(
+            certified(parallel.validate(policy)),
+            Err(Error::RelationMismatch)
+        );
+        let mut origin = report(0, 1);
+        origin.direction_sign = parallel.direction_sign;
+        assert_eq!(
+            certified(origin.validate(policy)),
+            Err(Error::UnexpectedCandidate)
+        );
+
+        let mut reversed = hit.clone();
+        let ratio = reversed.parameter_ratio.as_mut().unwrap();
+        ratio.numerator = -ratio.numerator.clone();
+        ratio.denominator = -ratio.denominator.clone();
+        assert_eq!(
+            certified(reversed.validate(policy)),
+            Err(Error::InvalidParameterRatio)
+        );
+        let mut zero = hit.clone();
+        zero.parameter_ratio.as_mut().unwrap().numerator = Real::zero();
+        zero.parameter = Some(Real::zero());
+        assert_eq!(
+            certified(zero.validate(policy)),
+            Err(Error::InvalidParameter)
+        );
+        // An unchanged coarse relation does not establish which feature was hit.
+        let o = p(0, 0, -1);
+        let d = p(0, 0, 1);
+        let mut vertex = certified(classify_ray_triangle3_intersection_report(
+            &o, &d, &a, &b, &c, policy,
+        ));
+        let replay = |value: &hyperlimit::RayTriangleIntersectionReport| {
+            value.validate_against_sources(&o, &d, &a, &b, &c, policy)
+        };
+        assert_eq!(vertex.relation, Hit::BoundaryTouch);
+        vertex.triangle_location = Some(PredicateOutcome::decided(
+            hyperlimit::Triangle3Location::OnVertex,
+            Certainty::Approximate,
+            Escalation::Refined,
+        ));
+        assert_eq!(
+            replay(&vertex),
+            PredicateOutcome::decided(Ok(()), Certainty::Approximate, Escalation::Refined)
+        );
+        vertex.triangle_location = Some(PredicateOutcome::decided(
+            hyperlimit::Triangle3Location::OnEdge,
+            Certainty::Exact,
+            Escalation::Structural,
+        ));
+        certified(vertex.validate(policy)).unwrap();
+        assert_eq!(certified(replay(&vertex)), Err(Error::SourceReplayMismatch));
+
+        let mut opposite = hit;
+        opposite.origin_side =
+            PredicateOutcome::decided(PlaneSide::Above, Certainty::Exact, Escalation::Structural);
+        assert_eq!(
+            certified(opposite.validate(policy)),
+            Err(Error::UnexpectedCandidate)
+        );
+    }
+}
+
+/// A symbolic zero can affect the origin, the direction or only the
+/// candidate location. Retain each qualification when checking locally
+/// and stop on the actual unresolved predicate during strict source replay.
+#[test]
+fn ray_report_replays_each_terminal_child_without_promotion() {
+    use hyperlimit::{Escalation, RayTriangleIntersection as Hit};
+    let p = |x, y, z: i64| point(x, y, Real::from(z));
+    let (a, b, c) = (p(0, 0, 0), p(4, 0, 0), p(0, 4, 0));
+    let strict = PredicatePolicy::STRICT;
+    let approx = PredicatePolicy::APPROXIMATE_512;
+    for (index, (o, d, expected)) in [
+        (point(0, 0, terminal_zero()), p(0, 0, 1), Hit::BoundaryTouch),
+        (p(1, 1, -1), point(0, 0, terminal_zero()), Hit::Disjoint),
+        (
+            Point3::new(terminal_zero(), Real::one(), Real::from(-1)),
+            p(0, 0, 1),
+            Hit::BoundaryTouch,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let query = |policy| classify_ray_triangle3_intersection_report(&o, &d, &a, &b, &c, policy);
+        let PredicateOutcome::Unknown { needed, stage } = query(strict) else {
+            panic!("expected unresolved case {index}")
+        };
+        let PredicateOutcome::Decided {
+            value: report,
+            certainty: Certainty::Approximate,
+            stage: Escalation::Refined,
+        } = query(approx)
+        else {
+            panic!("expected terminal case {index}")
+        };
+        assert_eq!(report.relation, expected);
+        let qualified =
+            PredicateOutcome::decided(Ok(()), Certainty::Approximate, Escalation::Refined);
+        assert_eq!(report.validate(strict), qualified);
+        assert_eq!(
+            report.validate_against_sources(&o, &d, &a, &b, &c, approx),
+            qualified
+        );
+        assert_eq!(
+            report.validate_against_sources(&o, &d, &a, &b, &c, strict),
+            PredicateOutcome::unknown(needed, stage)
+        );
+        match index {
+            0 => assert!(matches!(
+                report.origin_side,
+                PredicateOutcome::Decided {
+                    certainty: Certainty::Approximate,
+                    ..
+                }
+            )),
+            1 => assert!(matches!(
+                report.direction_sign,
+                PredicateOutcome::Decided {
+                    certainty: Certainty::Approximate,
+                    ..
+                }
+            )),
+            _ => assert!(matches!(
+                report.triangle_location,
+                Some(PredicateOutcome::Decided {
+                    certainty: Certainty::Approximate,
+                    ..
+                })
+            )),
+        }
+    }
+}
+
+/// An edge extension misses even when one line determinant vanishes.
+/// A triangle whose three edges each meet the other at one point can
+/// intersect it along the full segment between the two distinct contacts.
+#[test]
+fn ray_triangle_edge_bounds_and_point_dimension_controls() {
+    use hyperlimit::{
+        RayTriangleIntersection as Ray, SegmentTriangleIntersection as Segment, Triangle3Location,
+        TriangleTriangleIntersection, classify_segment_triangle3_intersection,
+        classify_triangle_triangle3_points,
+    };
+    let p = |x, y, z: i64| point(x, y, Real::from(z));
+    let t = [p(0, 0, 0), p(6, 0, 0), p(0, 6, 0)];
+    let [a, b, c] = t.each_ref();
+    let u = [p(1, 1, 0), p(2, 1, 1), p(2, 1, -1)];
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for (x, ray, segment, location) in [
+            (
+                3,
+                Ray::BoundaryTouch,
+                Segment::BoundaryTouch,
+                Triangle3Location::OnEdge,
+            ),
+            (
+                7,
+                Ray::Disjoint,
+                Segment::Disjoint,
+                Triangle3Location::Outside,
+            ),
+        ] {
+            for dz in [-1, 1] {
+                let origin = p(x, 0, -dz);
+                let direction = p(0, 0, dz);
+                let hit = certified(classify_ray_triangle3_intersection_report(
+                    &origin, &direction, a, b, c, policy,
+                ));
+                assert_eq!(hit.relation, ray);
+                assert_eq!(hit.triangle_location.map(certified), Some(location));
+                assert_eq!(hit.point, Some(p(x, 0, 0)));
+                assert_eq!(hit.parameter, Some(Real::one()));
+                certified(hit.validate_against_sources(&origin, &direction, a, b, c, policy))
+                    .unwrap();
+                assert_eq!(
+                    certified(classify_segment_triangle3_intersection(
+                        &origin,
+                        &p(x, 0, dz),
+                        a,
+                        b,
+                        c,
+                        policy
+                    )),
+                    segment
+                );
+            }
+        }
+        for (i, j, expected) in [
+            (0, 1, Segment::BoundaryTouch),
+            (0, 2, Segment::BoundaryTouch),
+            (1, 2, Segment::Proper),
+        ] {
+            assert_eq!(
+                certified(classify_segment_triangle3_intersection(
+                    &u[i], &u[j], a, b, c, policy
+                )),
+                expected
+            );
+        }
+        for (left, right) in [(&t, &u), (&u, &t)] {
+            let report = certified(classify_triangle_triangle3_points(
+                left.each_ref(),
+                right.each_ref(),
+                policy,
+            ));
+            assert_eq!(
+                report.relation,
+                TriangleTriangleIntersection::NonCoplanarIntersection
+            );
+            report
+                .validate_against_triangles(left.each_ref(), right.each_ref(), policy)
+                .unwrap();
+        }
+    }
+}
+
+/// A first exact zero proof can become a structural cache hit during
+/// source replay. The original stage must still qualify the match.
+#[test]
+fn unit_circle_endpoint_replay_keeps_the_initial_decision() {
+    use hyperlimit::{
+        classify_segment_triangle3_intersection_report, intersect_segment_with_oriented_plane,
+    };
+    let a = point(0, 0, Real::zero());
+    let b = point(1, 0, Real::zero());
+    let c = point(0, 1, Real::zero());
+    let q = point(0, 0, Real::one());
+    let policy = PredicatePolicy::STRICT;
+    let p = point(0, 0, original_unit_circle_zero());
+    let event = intersect_segment_with_oriented_plane(&a, &b, &c, &p, &q, policy);
+    let plane_check = event.validate_against_sources(&a, &b, &c, &p, &q, policy);
+    let p = point(0, 0, original_unit_circle_zero());
+    let report = certified(classify_segment_triangle3_intersection_report(
+        &p, &q, &a, &b, &c, policy,
+    ))
+    .unwrap();
+    let triangle_check = report.validate_against_sources(&p, &q, &a, &b, &c, policy);
+    let expected =
+        PredicateOutcome::decided(Ok(()), Certainty::Exact, hyperlimit::Escalation::Exact);
+    assert_eq!(plane_check, expected);
+    assert_eq!(
+        triangle_check,
+        PredicateOutcome::decided(Ok(()), Certainty::Exact, hyperlimit::Escalation::Exact)
+    );
 }
