@@ -1,10 +1,13 @@
 //! Regenerate Hyperlimit's benchmark Markdown from stored Criterion files.
 //!
-//! From the workspace root: `cargo run -p hyperlimit --example write_benchmarks_md`.
+//! Run `cargo run -p hyperlimit --example write_benchmarks_md` at the workspace root.
 //! Does not execute timing workloads. Directly calls the writer, bypassing the
 //! automatic benchmark callback's environment/argv skip gate. Destination is this
-//! crate's benchmarks.md; source selection and replacement limits are documented
-//! in the shared report module. Failures propagate through main's I/O Result.
+//! crate's benchmarks.md. CRITERION_HOME takes priority over the criterion
+//! directory under CARGO_TARGET_DIR. With neither override, the writer searches
+//! executable ancestors and falls back to this crate's target directory.
+//! A missing results directory can yield an empty catalog of measurements.
+//! Read, parse and publication failures propagate through main's I/O Result.
 
 /// Shared implementation also compiled into the predicate and retained-fuzz benchmark binaries.
 #[path = "../benches/benchmark_report.rs"]

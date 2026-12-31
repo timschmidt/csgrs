@@ -13,7 +13,7 @@ const TIMING_COMMAND: &str = "cargo bench --features parallel";
 const EXTRA_ROWS: &str = "| `predicates` trace mode | diagnostic | `dispatch-trace` | `cargo bench --all-features --bench predicates -- --write-dispatch-trace-md` | [dispatch_trace.md](dispatch_trace.md) |\n";
 
 /// Refresh the report after a benchmark-mode run and print any I/O error to stderr.
-pub fn finish_benchmark_report(_: &mut criterion::Criterion) {
+pub fn finish_benchmark_report() {
     if reports_disabled() {
         return;
     }
@@ -31,7 +31,7 @@ pub fn finish_benchmark_report(_: &mut criterion::Criterion) {
 
 /// Suppress automatic writes when the crate’s skip variable is present (even empty)
 /// or the user arguments select a metadata or smoke invocation.
-pub fn reports_disabled() -> bool {
+fn reports_disabled() -> bool {
     std::env::var_os(SKIP_ENV).is_some() || perf_atlas::benchmark_report::metadata_only_invocation()
 }
 
@@ -65,16 +65,17 @@ mod tests {
         assert!(!second.contains("one"));
     }
 
-    /// Check the manifest produces two suites with predicates first and detected as Criterion.
-    ///
-    /// Does not assert the second suite's name/features, inspect execution results, or
-    /// validate general TOML parsing.
+    /// Check the names, order, feature requirements and Criterion classification
+    /// of both explicit Cargo suites. The trace mode is a separate catalog row.
     #[test]
     fn manifest_catalog_matches_registered_targets() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let suites = perf_atlas::benchmark_report::read_bench_suites(root).unwrap();
         assert_eq!(suites.len(), 2);
-        assert_eq!(suites[0].name, "predicates");
-        assert!(suites[0].criterion);
+        for (suite, name) in suites.iter().zip(["predicates", "retained_fuzz"]) {
+            assert_eq!(suite.name, name);
+            assert!(suite.criterion);
+            assert!(suite.required_features.is_empty());
+        }
     }
 }

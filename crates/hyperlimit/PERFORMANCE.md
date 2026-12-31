@@ -134,10 +134,12 @@ bytes as passive payload. They vary rational offsets, scale, step, shear,
 structural `Real` representation, and strict versus approximate policy while
 checking scalar/batch/Rayon agreement, sign reversal, translation and incidence
 laws, retained report validation/replay, and ordering consistency. The
-representation target constructs all twenty-two optimized certificates on every
-execution, rotates their pairings from fuzz input, and grows variable-depth
-opaque computable DAGs. Both targets compile independently and completed
-sanitizer-backed smoke campaigns without a crash. The representation carrier
+representation target constructs twenty fixed recipes and four opaque
+graphs per decoded input. The separate integration test also covers
+`Pow10` and `Pow2`. As of 31 December the representation target requires
+certified signs and orderings against disjoint rational bounds, plus
+certified orientation and incidence. The following historical sanitizer
+campaigns predate these stronger checks. The representation carrier
 is deliberately eight bytes (its policy uses the high stride bit), matching
 the existing corpus rather than silently rejecting every saved seed: its final
 campaign executed 512 inputs and reached 7,024 coverage counters. The predicate
@@ -181,7 +183,10 @@ predicate regression.
 The exactCore `students/xinwei` sphere-planning snapshot needs point-to-triangle
 distance, but its copied binary32 closest-point routine divides by a zero Gram
 determinant on collinear triangles and feeds `NaN` into a classifier that then
-returns `FREE`. Hyperlimit now completes its squared-distance predicate family
+returns `FREE`. The [standalone planner probe](../comparisons/CORE_BUG_REPORT.md#student-sphere-planner)
+also demonstrates false free and stuck classifications on nondegenerate
+faces. Both configurations have exact regressions at the box center and
+a corner in `tests/exactcore_xinwei.rs`. Hyperlimit now completes its squared-distance predicate family
 with `compare_point_triangle3_distance_squared`. Non-degenerate triangles use
 unnormalized barycentric projection numerators and a division-free plane
 comparison; exterior projections and all degenerate triangles reduce to the

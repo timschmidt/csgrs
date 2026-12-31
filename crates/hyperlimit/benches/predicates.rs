@@ -4182,18 +4182,7 @@ fn main() -> std::io::Result<()> {
     } else {
         criterion.final_summary();
 
-        if !benchmark_report::reports_disabled() {
-            match benchmark_report::write_benchmarks_md() {
-                Ok(summary) => eprintln!(
-                    "updated {} from {} Criterion rows, {} comparisons, and {} benchmark suites",
-                    summary.path.display(),
-                    summary.rows,
-                    summary.comparisons,
-                    summary.suites,
-                ),
-                Err(error) => eprintln!("failed to update benchmarks.md: {error}"),
-            }
-        }
+        benchmark_report::finish_benchmark_report();
     }
     Ok(())
 }

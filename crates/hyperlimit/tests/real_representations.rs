@@ -3,11 +3,15 @@
 //! Recipes cover named certificates, public structural kinds, rational storage,
 //! primitive-view metadata, cache states, and abort signals. Serde-gated fixtures
 //! additionally check private tag inventories and in-process JSON/CBOR reloads.
-//! Most assertions inspect values rather than receipts. Translation identities
-//! test consumption of a shared carrier, not preservation of its absolute value;
-//! tag coverage and one-precision approximation equality are not universal
-//! representation, serialization-fidelity, or decision-completeness proofs.
+//! Require certified comparisons and geometry except where a terminal
+//! approximation or unresolved sign is explicitly expected. Translation
+//! cancels the carrier. Separate structural comparisons check restored
+//! representations without claiming universal serialization fidelity.
 
+#[path = "support/certified.rs"]
+mod receipt;
+
+use receipt::certified;
 #[cfg(feature = "serde")]
 #[path = "../../hyperreal/tests/support/serde_variants.rs"]
 mod serde_variants;
@@ -19,9 +23,10 @@ use std::sync::{
 };
 
 use hyperlimit::{
-    Plane3, PlaneSide, Point2, Point3, PointSegmentLocation, PredicateOutcome, PredicatePolicy,
-    Sign, TriangleLocation, classify_point_plane, classify_point_segment, classify_point_triangle,
-    classify_real_sign, compare_point_triangle3_distance_squared, compare_reals, orient2, orient3,
+    Certainty, Escalation, Plane3, PlaneSide, Point2, Point3, PointSegmentLocation,
+    PredicateOutcome, PredicatePolicy, RefinementNeed, Sign, TriangleLocation,
+    classify_point_plane, classify_point_segment, classify_point_triangle, classify_real_sign,
+    compare_point_triangle3_distance_squared, compare_reals, orient2, orient3,
 };
 use hyperreal::{PrimitiveFloatStatus, Rational, RationalStorageClass, Real, StructuralKind};
 
@@ -182,15 +187,13 @@ fn optimized_certificate_representatives() -> Vec<RepresentationCase> {
     ]
 }
 
-/// Require the expected decided value with a contextual diagnostic on failure.
-///
-/// The helper does not assert certainty or escalation; debug output includes the
-/// outcome only to explain a failed assertion.
-fn assert_decided<T>(actual: PredicateOutcome<T>, expected: T, context: &str)
+/// Require a certified result and check its value against the fixture.
+#[track_caller]
+fn assert_certified<T>(actual: PredicateOutcome<T>, expected: T, context: &str)
 where
-    T: Copy + core::fmt::Debug + PartialEq,
+    T: core::fmt::Debug + PartialEq,
 {
-    assert_eq!(actual.value(), Some(expected), "{context}: {actual:?}");
+    assert_eq!(certified(actual), expected, "{context}");
 }
 
 /// Require a substring in the scalar's Debug output as a private cache-state probe.
@@ -253,8 +256,8 @@ fn primitive_status_index(status: PrimitiveFloatStatus) -> usize {
 /// Checks include scalar order, planar/spatial orientation, segment/triangle
 /// membership, zero distance to a collapsed triangle, and a translated plane
 /// side. The carrier cancels mathematically, so these checks establish the stated
-/// relations without independently measuring its absolute value. Receipts and
-/// stages are not asserted.
+/// relations without independently measuring its absolute value. The
+/// proof may use any certified stage.
 fn assert_translation_predicates(case: &RepresentationCase, policy: PredicatePolicy) {
     let carrier = &case.value;
     let one = Real::one();
@@ -267,22 +270,22 @@ fn assert_translation_predicates(case: &RepresentationCase, policy: PredicatePol
     let interior2 = Point2::new(carrier + &half, carrier + &half);
     let segment_end = Point2::new(carrier + &two, carrier + &two);
 
-    assert_decided(
+    assert_certified(
         compare_reals(carrier, &(carrier + &one), policy),
         Ordering::Less,
         case.certificate,
     );
-    assert_decided(
+    assert_certified(
         orient2(&a2, &b2, &c2, policy),
         Sign::Positive,
         case.certificate,
     );
-    assert_decided(
+    assert_certified(
         classify_point_segment(&a2, &segment_end, &interior2, policy),
         PointSegmentLocation::OnSegment,
         case.certificate,
     );
-    assert_decided(
+    assert_certified(
         classify_point_triangle(&a2, &b2, &c2, &interior2, policy),
         TriangleLocation::Inside,
         case.certificate,
@@ -292,12 +295,12 @@ fn assert_translation_predicates(case: &RepresentationCase, policy: PredicatePol
     let b3 = Point3::new(carrier + &one, carrier.clone(), carrier.clone());
     let c3 = Point3::new(carrier.clone(), carrier + &one, carrier.clone());
     let d3 = Point3::new(carrier.clone(), carrier.clone(), carrier + &one);
-    assert_decided(
+    assert_certified(
         orient3(&a3, &b3, &c3, &d3, policy),
         Sign::Negative,
         case.certificate,
     );
-    assert_decided(
+    assert_certified(
         compare_point_triangle3_distance_squared(&a3, &a3, &a3, &a3, &Real::zero(), policy),
         Ordering::Equal,
         case.certificate,
@@ -307,7 +310,7 @@ fn assert_translation_predicates(case: &RepresentationCase, policy: PredicatePol
         Point3::new(Real::zero(), Real::zero(), Real::one()),
         -carrier.clone(),
     );
-    assert_decided(
+    assert_certified(
         classify_point_plane(&d3, &translated_plane, policy),
         PlaneSide::Above,
         case.certificate,
@@ -338,9 +341,9 @@ fn every_public_kind_and_optimized_certificate_crosses_predicate_families() {
 
 /// Check eight rational fixtures across all storage and primitive-range status classes.
 ///
-/// Binary32/binary64 inputs retain exact represented values, including signed zero
-/// and a subnormal. A 101-bit integer and 10^1300 cover larger storage. Each rational
-/// runs the strict translation corpus; opaque sin(e) supplies additional range
+/// Imported binary32 and binary64 values include negative zero, which
+/// maps to rational zero, and a subnormal. A 101-bit integer and 10^1300 cover larger storage. Each rational
+/// runs both policies in the translation corpus; opaque sin(e) supplies additional range
 /// metadata only, without running that corpus here.
 #[test]
 fn exact_rational_storage_and_primitive_origin_matrix_crosses_predicates() {
@@ -400,6 +403,7 @@ fn exact_rational_storage_and_primitive_origin_matrix_crosses_predicates() {
             value,
         };
         assert_translation_predicates(&case, STRICT);
+        assert_translation_predicates(&case, APPROX);
     }
 
     let opaque_facts = Real::e().sin().detailed_facts();
@@ -430,25 +434,24 @@ fn exact_rational_storage_and_primitive_origin_matrix_crosses_predicates() {
 ///
 /// Separate clones exercise each primitive view before strict translation checks.
 /// Unset abort signals are attached to three representatives; triggered signals
-/// must preserve their decided positive signs. One triggered opaque unit-circle
-/// identity must remain Unknown. This does not test general cancellation cleanup,
-/// retry, time bounds, or independence of every shared cache.
+/// must preserve their certified positive signs. A triggered unit-circle
+/// identity remains undecided until retry with the signal cleared. These
+/// cases do not establish general cancellation or time bounds.
 #[test]
 fn sign_scale_cache_and_abort_states_preserve_predicate_results() {
     for case in optimized_certificate_representatives() {
-        let positive = classify_real_sign(&case.value, STRICT).value();
-        assert_eq!(
-            positive,
-            Some(Sign::Positive),
-            "{} positive",
-            case.certificate
-        );
-        assert_eq!(
-            classify_real_sign(&(-case.value.clone()), STRICT).value(),
-            Some(Sign::Negative),
-            "{} negative",
-            case.certificate,
-        );
+        for policy in [STRICT, APPROX] {
+            assert_certified(
+                classify_real_sign(&case.value, policy),
+                Sign::Positive,
+                case.certificate,
+            );
+            assert_certified(
+                classify_real_sign(&(-case.value.clone()), policy),
+                Sign::Negative,
+                case.certificate,
+            );
+        }
 
         let fractional_scale = &case.value * &fraction(3, 5);
         assert_eq!(
@@ -482,8 +485,8 @@ fn sign_scale_cache_and_abort_states_preserve_predicate_results() {
             for (lower, upper) in [(lower, warmed_f32.clone()), (warmed_f32.clone(), upper)] {
                 assert!(
                     matches!(
-                        compare_reals(&lower, &upper, STRICT).value(),
-                        Some(Ordering::Less | Ordering::Equal)
+                        certified(compare_reals(&lower, &upper, STRICT)),
+                        Ordering::Less | Ordering::Equal
                     ),
                     "{}: binary32 view must enclose the exact value within adjacent floats",
                     case.certificate,
@@ -564,14 +567,20 @@ fn sign_scale_cache_and_abort_states_preserve_predicate_results() {
         "primitive_approx_cache: F64(None)",
         "binary64 overflow",
     );
-    assert_translation_predicates(
-        &RepresentationCase {
-            certificate: "One + cached f64 overflow",
-            public_kind: StructuralKind::ExactRational,
-            value: huge,
-        },
-        STRICT,
-    );
+    for (certificate, value) in [
+        ("One before overflow queries", huge),
+        ("One after f32 overflow", huge_f32),
+        ("One after f64 overflow", huge_f64),
+    ] {
+        assert_translation_predicates(
+            &RepresentationCase {
+                certificate,
+                public_kind: StructuralKind::ExactRational,
+                value,
+            },
+            STRICT,
+        );
+    }
 
     for (certificate, public_kind, mut abort_attached) in [
         (
@@ -601,43 +610,52 @@ fn sign_scale_cache_and_abort_states_preserve_predicate_results() {
     let mut aborted_rational = Real::from(3);
     aborted_rational.abort(Arc::clone(&signal));
     assert_eq!(
-        classify_real_sign(&aborted_rational, STRICT).value(),
-        Some(Sign::Positive),
+        certified(classify_real_sign(&aborted_rational, STRICT)),
+        Sign::Positive,
         "a triggered abort does not erase an exact-rational sign certificate",
     );
 
     let mut aborted_pi = Real::pi();
     aborted_pi.abort(Arc::clone(&signal));
     assert_eq!(
-        classify_real_sign(&aborted_pi, STRICT).value(),
-        Some(Sign::Positive),
+        certified(classify_real_sign(&aborted_pi, STRICT)),
+        Sign::Positive,
         "a triggered abort does not erase a pi sign certificate",
     );
 
     let mut aborted_opaque = Real::one().sin();
     aborted_opaque.abort(Arc::clone(&signal));
     assert_eq!(
-        classify_real_sign(&aborted_opaque, STRICT).value(),
-        Some(Sign::Positive),
+        certified(classify_real_sign(&aborted_opaque, STRICT)),
+        Sign::Positive,
         "a triggered abort does not erase a computable node's exact sign certificate",
     );
 
     let sine = Real::e().sin();
     let cosine = Real::e().cos();
     let mut aborted_unresolved = &sine * &sine + &cosine * &cosine - Real::one();
-    aborted_unresolved.abort(signal);
-    assert!(matches!(
-        classify_real_sign(&aborted_unresolved, STRICT),
-        PredicateOutcome::Unknown { .. }
-    ));
+    aborted_unresolved.abort(Arc::clone(&signal));
+    for policy in [STRICT, APPROX, STRICT] {
+        assert_eq!(
+            classify_real_sign(&aborted_unresolved, policy),
+            PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided)
+        );
+    }
+    signal.store(false, AtomicOrdering::Relaxed);
+    for policy in [STRICT, APPROX, STRICT] {
+        assert_eq!(
+            certified(classify_real_sign(&aborted_unresolved, policy)),
+            Sign::Zero
+        );
+    }
 }
 
 /// Check two opaque zeros with different policy expectations.
 ///
 /// The unit-circle identity at e must decide Zero with Exact or Filtered certainty
 /// through STRICT, APPROXIMATE_512, then STRICT. The independent angle-addition
-/// identity must remain unknown under STRICT and decide Zero under approximate
-/// policy; that second decision's certainty and stage are not asserted.
+/// identity requires real refinement on both strict calls. Its intervening
+/// approximate zero must stay qualified and cannot supply a strict proof.
 #[test]
 fn unresolved_opaque_terminal_form_respects_policy_boundary() {
     let sine = Real::e().sin();
@@ -653,7 +671,7 @@ fn unresolved_opaque_terminal_form_respects_policy_boundary() {
             classify_real_sign(&terminal_zero, policy),
             PredicateOutcome::Decided {
                 value: Sign::Zero,
-                certainty: hyperlimit::Certainty::Exact | hyperlimit::Certainty::Filtered,
+                certainty: Certainty::Exact | Certainty::Filtered,
                 ..
             }
         ));
@@ -666,23 +684,23 @@ fn unresolved_opaque_terminal_form_respects_policy_boundary() {
         terminal_zero.detailed_facts().symbolic.kind,
         StructuralKind::ComputableOpaque
     );
-    assert!(matches!(
-        classify_real_sign(&terminal_zero, STRICT),
-        PredicateOutcome::Unknown { .. }
-    ));
+    let unresolved =
+        PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided);
+    assert_eq!(classify_real_sign(&terminal_zero, STRICT), unresolved);
     assert_eq!(
-        classify_real_sign(&terminal_zero, APPROX).value(),
-        Some(Sign::Zero)
+        classify_real_sign(&terminal_zero, APPROX),
+        PredicateOutcome::decided(Sign::Zero, Certainty::Approximate, Escalation::Refined)
     );
+    assert_eq!(classify_real_sign(&terminal_zero, STRICT), unresolved);
 }
 
 /// Match the private class inventory and consume 22 JSON/CBOR-reloaded recipes under STRICT.
 ///
 /// An unknown-tag serde diagnostic must list exactly the recipe names in order.
 /// Each JSON class tag and both reloads' public kind are checked after warming
-/// primitive views. Translation predicates use the restored values in one process;
-/// no original/restored scalar equality, serialized cache absence, or byte-level
-/// round-trip identity is asserted.
+/// primitive views. Each reload must preserve scale and basis, compare
+/// equal under strict policy and support the translation corpus. This
+/// in-process check does not require byte-identical serialization.
 #[cfg(feature = "serde")]
 #[test]
 fn every_optimized_certificate_survives_serialized_representation() {
@@ -724,36 +742,30 @@ fn every_optimized_certificate_survives_serialized_representation() {
         };
         assert_eq!(class_name, case.certificate, "certificate recipe drifted");
 
-        let restored = Real::from_json(&json).expect("valid Real JSON");
-        assert_eq!(
-            restored.detailed_facts().symbolic.kind,
-            case.public_kind,
-            "{} serialized kind",
-            case.certificate,
-        );
-        let restored_case = RepresentationCase {
-            certificate: case.certificate,
-            public_kind: case.public_kind,
-            value: restored,
-        };
-        assert_translation_predicates(&restored_case, STRICT);
-
-        let bytes = serialized_value.to_bytes();
-        let restored = Real::from_bytes(&bytes).expect("valid Real CBOR");
-        assert_eq!(
-            restored.detailed_facts().symbolic.kind,
-            case.public_kind,
-            "{} CBOR kind",
-            case.certificate,
-        );
-        assert_translation_predicates(
-            &RepresentationCase {
-                certificate: case.certificate,
-                public_kind: case.public_kind,
-                value: restored,
-            },
-            STRICT,
-        );
+        for restored in [
+            Real::from_json(&json).expect("valid Real JSON"),
+            Real::from_bytes(&serialized_value.to_bytes()).expect("valid Real CBOR"),
+        ] {
+            assert_eq!(
+                restored.detailed_facts().symbolic.kind,
+                case.public_kind,
+                "{}",
+                case.certificate
+            );
+            assert_eq!(restored, case.value, "{}", case.certificate);
+            assert_certified(
+                compare_reals(&case.value, &restored, STRICT),
+                Ordering::Equal,
+                case.certificate,
+            );
+            assert_translation_predicates(
+                &RepresentationCase {
+                    value: restored,
+                    ..case
+                },
+                STRICT,
+            );
+        }
     }
 }
 
@@ -1190,11 +1202,10 @@ fn exhaustive_computable_nodes() -> Vec<(&'static str, hyperreal::Computable)> {
 /// Check 70 node tags and 18 shared-constant tags against serde's reported inventories.
 ///
 /// Each node recipe must retain its expected root tag. Original and reloaded
-/// Computables must agree at approximation precision -24; the restored graph is
-/// then wrapped as an opaque scalar for strict translation predicates. Shared
-/// constants follow the same approximation/reload path. This finite in-process
-/// corpus does not assert exact original/restored scalar equality or arbitrary
-/// compositions, and the approximation comparison is not an independent oracle.
+/// graphs must have the same serialized structure and agree at approximation
+/// precision -24. The restored graph is wrapped as an opaque scalar for strict
+/// translation predicates. This also applies to shared constants. Comparing
+/// approximations alone cannot establish equality or validate their accuracy.
 #[cfg(feature = "serde")]
 #[test]
 fn every_computable_node_and_shared_constant_representation_crosses_predicates() {
@@ -1317,6 +1328,11 @@ fn every_computable_node_and_shared_constant_representation_crosses_predicates()
         );
         let restored: Computable =
             serde_json::from_value(serialized_computable(&value)).expect("node round trip");
+        assert_eq!(
+            serialized_computable(&restored),
+            serialized_computable(&value),
+            "{expected_name}"
+        );
         assert_eq!(restored.approx(-24), value.approx(-24), "{expected_name}");
 
         let carrier = opaque_real_from_computable(&restored);
@@ -1351,6 +1367,11 @@ fn every_computable_node_and_shared_constant_representation_crosses_predicates()
         assert_eq!(computable_root_tag(&value), "Constant", "{name}");
         let restored: Computable =
             serde_json::from_value(serialized_computable(&value)).expect("constant round trip");
+        assert_eq!(
+            serialized_computable(&restored),
+            serialized_computable(&value),
+            "{name}"
+        );
         assert_eq!(restored.approx(-24), value.approx(-24), "{name}");
         assert_translation_predicates(
             &RepresentationCase {
@@ -1377,11 +1398,7 @@ fn independent_mixed_dot_products_keep_their_structural_ordering_receipt() {
     for policy in [STRICT, APPROX, STRICT] {
         assert_eq!(
             compare_reals(&left, &right, policy),
-            PredicateOutcome::decided(
-                Ordering::Equal,
-                hyperlimit::Certainty::Exact,
-                hyperlimit::Escalation::Structural
-            )
+            PredicateOutcome::decided(Ordering::Equal, Certainty::Exact, Escalation::Structural)
         );
     }
 }

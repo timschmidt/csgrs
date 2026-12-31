@@ -6,9 +6,9 @@
 //! carrier, under STRICT or APPROXIMATE_512 selected by the stride byte's high bit.
 //! Translation/shear fixtures compare orientation reversal and scalar/sequential/
 //! parallel batch values, and require a source point to classify On its line.
-//! Every decided forward orientation must also match the integer determinant of the
-//! generated edge deltas. Matching unknown orientations still pass the comparison.
-//! Scalar sign and ordering are called without checking their results.
+//! All orientations must be certified with the sign of the integer determinant
+//! of the edge deltas. Disjoint rational intervals for the unscaled recipes
+//! determine signs and pairwise order, reversed together for negative scales.
 //!
 //! The typed libFuzzer macro rejects short/undecodable bytes before these checks.
 //! Its generated initializer configures libFuzzer; its input function can instead
@@ -24,13 +24,17 @@
 #![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(input: Input) -> ()`")]
 #![no_main]
 
+#[path = "../../tests/support/certified.rs"]
+mod receipt;
+
 use arbitrary::Arbitrary;
 use hyperlimit::{
-    Point2, classify_point_line, classify_real_sign, compare_reals, orient2, orient2_batch,
-    orient2_batch_parallel,
+    LineSide, Point2, Sign, classify_point_line, classify_real_sign, compare_reals, orient2,
+    orient2_batch, orient2_batch_parallel,
 };
 use hyperreal::{Rational, Real, StructuralKind};
 use libfuzzer_sys::fuzz_target;
+use receipt::certified;
 
 /// Byte-derived controls for carrier scale, edge deltas, pairing, policy, and graph shape.
 ///
@@ -55,10 +59,42 @@ struct Input {
 }
 
 impl Input {
+    /// Return order keys for the 24 scaled values. Each entry before scaling
+    /// is floor(1000 times the unscaled value). The bins are disjoint within
+    /// a packet. The sole zero bin is the exact unit-circle identity.
+    /// Nonzero scaling preserves order up to the sign of the scale.
+    ///
+    /// The archived bounds.py checks these bins by rational interval arithmetic
+    /// with Taylor remainders. The keys only supply expected comparisons.
+    /// Predicate operands retain their original exact representations.
+    fn order_keys(self) -> [i32; 24] {
+        /// The twenty fixed carriers followed by sin(e), cos(e), and zero.
+        const FIXED: [i32; 23] = [
+            1500, 3141, 9869, 318, 8539, 865, 4442, 26828, 141, 37941, 1414, 7389, 1098, 1693, 761,
+            301, 1584, 587, 726, 841, 410, -912, 0,
+        ];
+        /// First opcode by row and number of updates minus one by column.
+        const RECURSIVE: [[i32; 8]; 4] = [
+            [-481, 886, 1197, 285, 281, 960, 1333, 421],
+            [877, 1180, 268, 265, 965, 1342, 430, 417],
+            [661, -250, -248, 969, 1350, 439, 425, 910],
+            [-1413, -988, 550, 714, -198, -197, 980, 1372],
+        ];
+        let mut keys = [0; 24];
+        keys[..23].copy_from_slice(&FIXED);
+        keys[23] = RECURSIVE[usize::from(self.shear as u8 % 4)]
+            [usize::from(self.representation_stride % 8)];
+        if self.scale < 0 {
+            keys.map(|key| -key)
+        } else {
+            keys
+        }
+    }
+
     /// Sign of the determinant after cancelling the two shared translations.
     /// Multiply by the positive product of the three input denominators. All
     /// products fit i64 for byte-sized steps, signed shear and an i16 offset.
-    fn orientation(self) -> hyperlimit::Sign {
+    fn orientation(self) -> Sign {
         let x_num = i64::from(self.x_step % 7) + 1;
         let x_den = i64::from(self.x_step % 5) + 1;
         let y_num = -(i64::from(self.y_step % 7) + 1);
@@ -70,9 +106,9 @@ impl Input {
         let determinant = x_num * (y_num * offset_den + offset_num * y_den)
             + shear * (shear * offset_den + offset_num) * x_den * y_den;
         match determinant.cmp(&0) {
-            std::cmp::Ordering::Less => hyperlimit::Sign::Negative,
-            std::cmp::Ordering::Equal => hyperlimit::Sign::Zero,
-            std::cmp::Ordering::Greater => hyperlimit::Sign::Positive,
+            std::cmp::Ordering::Less => Sign::Negative,
+            std::cmp::Ordering::Equal => Sign::Zero,
+            std::cmp::Ordering::Greater => Sign::Positive,
         }
     }
 }
@@ -103,41 +139,44 @@ fuzz_target!(|input: Input| {
     };
 
     let expected = input.orientation();
+    let keys = input.order_keys();
+    assert_eq!(values.len(), keys.len());
     let stride = usize::from(input.representation_stride) % values.len();
     for (index, left) in values.iter().enumerate() {
         // Visit each recipe with one rotated partner per input. Across possible
         // strides every recipe pair is selectable without a quadratic inner loop;
         // this does not assert that a particular fuzz run visits every pair.
-        let right = &values[(index + stride) % values.len()];
+        let partner = (index + stride) % values.len();
+        let right = &values[partner];
         let a = Point2::new(left.clone(), right.clone());
         let b = Point2::new(left + &x_step, right + &shear + &offset);
         let c = Point2::new(left - &shear, right + &y_step + &offset);
 
-        let orientation = orient2(&a, &b, &c, policy);
-        if let Some(sign) = orientation.value() {
-            assert_eq!(sign, expected);
-        }
-        let reversed = orient2(&a, &c, &b, policy);
-        assert_eq!(
-            orientation.value().map(|sign| sign.reversed()),
-            reversed.value()
-        );
+        assert_eq!(certified(orient2(&a, &b, &c, policy)), expected);
+        assert_eq!(certified(orient2(&a, &c, &b, policy)), expected.reversed());
         let case = (a.clone(), b.clone(), c.clone());
+        for results in [
+            orient2_batch(core::slice::from_ref(&case), policy),
+            orient2_batch_parallel(core::slice::from_ref(&case), policy),
+        ] {
+            assert_eq!(results.len(), 1);
+            assert_eq!(certified(results[0]), expected);
+        }
         assert_eq!(
-            orient2_batch(core::slice::from_ref(&case), policy)[0].value(),
-            orientation.value()
-        );
-        assert_eq!(
-            orient2_batch_parallel(core::slice::from_ref(&case), policy)[0].value(),
-            orientation.value()
-        );
-        assert_eq!(
-            classify_point_line(&a, &b, &a, policy).value(),
-            Some(hyperlimit::LineSide::On)
+            certified(classify_point_line(&a, &b, &a, policy)),
+            LineSide::On
         );
 
-        let _ = classify_real_sign(left, policy);
-        let _ = compare_reals(left, right, policy);
+        let sign = match keys[index].cmp(&0) {
+            std::cmp::Ordering::Less => Sign::Negative,
+            std::cmp::Ordering::Equal => Sign::Zero,
+            std::cmp::Ordering::Greater => Sign::Positive,
+        };
+        assert_eq!(certified(classify_real_sign(left, policy)), sign);
+        assert_eq!(
+            certified(compare_reals(left, right, policy)),
+            keys[index].cmp(&keys[partner])
+        );
     }
 });
 
@@ -236,8 +275,8 @@ fn representative_values() -> Vec<Real> {
 
 /// Construct sin(e), cos(e), their squared-norm-minus-one identity, and a recursive graph.
 ///
-/// The identity is mathematically zero but is required to remain ComputableOpaque;
-/// its sign is not asserted here. The fourth recipe starts at sin(e)+cos(e), then
+/// The identity remains ComputableOpaque and must certify zero after scaling.
+/// The fourth recipe starts at sin(e)+cos(e), then
 /// applies 1–8 updates chosen cyclically among sine, cosine, squaring-plus-sine,
 /// and addition of cosine. Squaring uses two references to the same predecessor.
 /// All four public kinds must be opaque or this helper panics. The depth bound

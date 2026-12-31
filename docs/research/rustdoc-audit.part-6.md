@@ -21888,3 +21888,104 @@ digest `13b394ba701f24eb5d304332e1de620b88756578c160b71fe83e73c9a1ae2195`).
 - Whole-file SHA-256 `crates/hypertri/src/predicates.rs` `3e55fa616d6d24d4523d8c2e9ce70de253198ef4ae172b9a5226d350031c684e`
 - Whole-file SHA-256 `crates/hyperlimit/examples/perf_atlas/tests.rs` `4249b0969fcaf8c1ce74e0f28a520f58a369bbda6e1b2c0b94ecfe8f721c2237`
 - Whole-file SHA-256 `crates/hypermesh/src/surface_reduction.rs` `b9328a44b627bab6b2ff9fe3f989e282609646720c1b75e66ad1d8bacf76781b`
+
+## Certification and planner regressions (31 December 2026)
+
+Read seven Hyperlimit files line by line, including the representation
+and degeneracy fixtures, the retained-seed benchmark and the report
+writer. Checked the affected reporting path in `benches/predicates.rs`
+without crediting that file. Explicit versions cover 70 of 73 Hyperlimit
+files and 1,402 of 3,664 Rust files overall. Dispatch sampling, predicate
+benchmarks and allocation profiling remain open in Hyperlimit.
+
+### Missing acceptance checks
+
+On `598dc151b`, 19 focused tests passed. Several checked only optional
+values, so a downgrade to an approximate result could pass. P1–P4,
+P6 and P8–P11 require separate evidence for the value and the decision
+that established it. Under both policies the transformed rational
+configurations, radical circle, concurrent bisectors, Pappus intersections
+and five pentagon reconstructions now require certification. The sphere
+tests include the pole and both adjacent binary64 coordinates.
+
+The parent probe found two different outcomes after clearing the abort
+flag. The unit-circle zero at e regained a strict proof. The angle-addition
+zero needed real refinement on both strict calls with an intervening
+approximate zero at the refined stage. The tests require a retry of the
+aborted unit-circle case and preserve the strict/approximate/strict
+distinction for both identities. Warmed overflow objects now reach the
+translation checks alongside the original large rational.
+
+The 22 class recipes must preserve structural identity and certified
+equality after JSON and CBOR reload. For the 70 node tags and 18 shared
+constants, compare serialized graph structure as well as the existing
+precision -24 observations. The latter corpus checks in-process replay
+and downstream translation. There is no general scalar equivalence or
+fresh-process replay proof here.
+
+### Independent examples and measurements
+
+- The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md#student-sphere-planner)
+  records X1 and X2 against `e9b4e4af`. The bundled student sphere
+  planner uses its own floating-point code. Extracted unchanged classifier
+  functions returned free, stuck and free for three mixed cells. The
+  collinear query produced NaN. Both controls passed. GCC 14.2.0 gave
+  identical output at optimization levels 0, 2 and 3. The Rust fixtures
+  require exact rational comparisons for all vertex permutations,
+  including face and collapsed hull distances at the center and a corner.
+  Previous library findings were checked against archived observations.
+- The representation target formerly discarded signs and orderings
+  and accepted matching unknown orientations. It now requires certified
+  forward, reversed, sequential and Rayon results against the signed
+  integer determinant. Independent rational interval bounds establish
+  the unscaled ordering of 23 fixed values and each of 32 possible
+  recursive formulas relative to those values. The arbitrary scale
+  changes the order only by its sign. No rounded value enters a predicate.
+  AddressSanitizer passed 2,304 fixed packets covering every stride byte,
+  both scale signs, zero-byte fallback and collinear cases. This was
+  bounded replay without a sustained search.
+- The retained benchmark generates its own cases. Each timed callback
+  requires certification. Symbolic cases also check orientation, sign
+  and ordering. Rational determinant signs have no independent oracle
+  in the timed loop. The default 20,000-case probe and a quick aggregate
+  replay completed in a development build with report writes disabled.
+  The measured work changed. No timing comparison or release performance
+  claim follows. The sampled predicate trace matched the parent exactly.
+- Both timing binaries share one automatic writer. The explicit example
+  still bypasses the skip gate. Its tests now check both Cargo suites,
+  features and classifications. A separate scratch run verified zero
+  and one stored estimate, preservation of manual text, idempotence and
+  rejection of malformed JSON without overwriting the last report.
+
+### Verification
+
+Workspace and fuzz formatting, focused Clippy and the four dependency
+cache configurations passed. Hyperlimit passed 578 all-feature tests
+and 12 doctests. The focused set passed 20 tests on Rust 1.95, nightly
+and stable WASI under Node. Default and minimal builds passed the 18
+applicable cases. An initial repeated Rustdoc run rejected reused output
+directories. Fresh paired private and hidden outputs, expanded tests,
+fields and links passed across the three integration configurations.
+Private benchmark and example pages passed link checks. Both fuzz
+targets passed the generated driver checks. The inventory reports
+24 derived members without direct prose, with all 24 matched on
+rendered trait pages. Macro callbacks use the shared crate sections.
+
+All 1,302 local declarations had literal docs. Of 106,593 parsed
+declarations, 104,590 had literal docs, 2,000 resolved to inner module
+docs and three to README inclusions. All 115 integration digests matched.
+The full workflow matrix was waived. These checks establish the sampled
+contracts and inventories only.
+
+Local evidence branch `rustdoc-degeneracy-20261231` at
+`8c934c3d18a996bec679c23ee374cbcf10f65f2a` retains
+`docs/evidence/2026-12-31-degeneracy` (75 files, 467,224 bytes,
+digest `2c9bf37246d9fbad6070a8efb056bb0f74399b4148c8117aa045b9844ab2e899`).
+
+- Whole-file SHA-256 `crates/hyperlimit/tests/adversarial_degeneracies.rs` `c4343f2ff510df18c403cde194492d2fd4fff6954f8bb692f79cc3495eae621c`
+- Whole-file SHA-256 `crates/hyperlimit/tests/exactcore_xinwei.rs` `2b41685da5cfea18a6d31992d528c5651f14dfad853e40aa72c9a4e90e315a26`
+- Whole-file SHA-256 `crates/hyperlimit/tests/real_representations.rs` `6c2b72d473993c0f6885bb74a63fe9d9566bdc78acd293224b90f1d8772c1b74`
+- Whole-file SHA-256 `crates/hyperlimit/fuzz/fuzz_targets/hyperreal_representations.rs` `e991f580b469926cfc56bd1a02bfa208d0fb68f1df17ee8cf2dc570e12c2e4a9`
+- Whole-file SHA-256 `crates/hyperlimit/benches/retained_fuzz.rs` `dbed5cc1ee9c179169a17a4c1443d0221c1181441c65d180e4bffebc75dee47d`
+- Whole-file SHA-256 `crates/hyperlimit/benches/benchmark_report.rs` `e13db95c28468d5b0eaafc010d5dbb29ff42a4a94a1da7d9ba6db77c107f69b8`
+- Whole-file SHA-256 `crates/hyperlimit/examples/write_benchmarks_md.rs` `bba75ca5a2f6215377747e2499a893d51ff0b299bc7ed3a3d11e76c71d4b7940`

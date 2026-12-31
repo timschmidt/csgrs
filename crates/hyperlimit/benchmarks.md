@@ -37,6 +37,10 @@ a repeatable input, but elapsed time varies between runs. The historical
 `aabb_immediate/2d/intersection_with_facts` estimate predates the change to
 retain zero extents during endpoint comparison.
 
+Retained-seed measurements made before 31 December 2026 exclude the
+certification checks added that day. New probes and replays include them
+in the timed work. Stored times alone cannot establish which checks ran.
+
 <!-- BEGIN COMPLETE BENCHMARK REPORT -->
 ## Complete generated benchmark report
 

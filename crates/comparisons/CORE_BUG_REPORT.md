@@ -1,8 +1,10 @@
 # CORE bug report
 
 Tested 28 December 2026 against [NYU-Courant-Institute/exactCorelib at e9b4e4af](https://github.com/NYU-Courant-Institute/exactCorelib/tree/e9b4e4af404e657d74741d0e1e6fb18ab19e0838/trunk).
-All source paths below are relative to `trunk`. The programs use
-the upstream C++ API directly and require no Rust code or comparison adapter.
+All source paths below are relative to `trunk`. The library probes call
+the upstream C++ API directly. The [sphere planner probe](#student-sphere-planner)
+uses the bundled student example and is independent of the library.
+All probes run without Rust code or a comparison adapter.
 
 On 29 and 30 December 2026 the serial and `quotient` runs reproduced
 all 52 individual outcomes at the same revision. The 30 December run
@@ -15,9 +17,9 @@ reproduced four false positives on the same revision (T5). The
 false hit beyond an edge (T6) and a missed segment of intersection
 when the arguments were swapped (T7). Three [coplanar Boolean
 queries](#coplanar-triangle-queries) terminated with SIGSEGV (T8).
-The serial counts below
-exclude these probes and the [circle distance comparison](#circle-distance-conventions)
-(C3).
+The serial counts below exclude these probes, the [circle distance
+comparison](#circle-distance-conventions) (C3) and the student example
+findings (X1–X2).
 
 **Status at this revision.** On x86-64 Linux with GCC 14.2.0,
 the serial reproducer found 40 failed checks and passed four
@@ -927,4 +929,86 @@ for u in m p e;do
     echo "$u $op $result"
   done
 done
+```
+
+## Student sphere planner
+
+On 31 December 2026, I tested the classifier in
+[`progs/students/xinwei/3d-ball/Draw.cpp`](https://github.com/NYU-Courant-Institute/exactCorelib/blob/e9b4e4af404e657d74741d0e1e6fb18ab19e0838/trunk/progs/students/xinwei/3d-ball/Draw.cpp#L680-L715).
+This example uses its own floating-point geometry. The probe calls the
+original distance and box routines without starting the graphics interface.
+GCC 14.2.0 on x86-64 Linux gave the same results at `-O0`, `-O2` and `-O3`.
+
+Each box contains sphere centers in `[-1,1]^3` with one obstacle face.
+Line 111 defines mixed as 0, stuck as 1 and free as −1. The distance
+column gives the observed squared distance from the box center.
+
+| Case | Sphere radius | Distance squared | Expected type | Observed type |
+| --- | ---: | ---: | ---: | ---: |
+| outer | 1 | 6.020833 | 0 | -1 |
+| inner | 3 | 2.083333 | 0 | 1 |
+| flat | 1 | NaN | 0 | -1 |
+| far | 1 | 64 | -1 | -1 |
+| near | 3 | 0 | 1 | 1 |
+
+**X1. A cube can be labeled entirely free or entirely stuck despite
+containing both kinds of positions.** Lines 684–685 use the planar
+corner distance `sqrt(2) * radius`. The maximum displacement in a cube
+is `sqrt(3) * radius` for the stored half-width.
+
+The first two triangles have cyclically permuted vertices. For a plane
+`x+y+z=s`, the projection of any diagonal point `(t,t,t)` is their
+centroid. The squared distance is `(s-3t)^2/3`.
+
+- For outer, `s=17/4`. The center is free at `289/48 > 1`, while
+  `(1,1,1)` collides at `25/48 < 1`.
+- For inner, `s=5/2`. The center collides at `25/12 < 9`, while
+  `(-1,-1,-1)` is free at `121/12 > 9`.
+
+**X2. A collapsed triangle can be classified free even across its
+segment.** For flat, the face spans the x-axis from −10 to 20. The
+origin lies on it and `(1,1,1)` has squared distance 2. The Gram
+determinant at line 491 vanishes. Lines 565–568 multiply zero by an
+infinite reciprocal. Neither comparison at lines 708–709 accepts the
+resulting NaN. Handle zero-area faces as closed segments or points,
+or reject them explicitly before classification. A nonfinite distance
+should never establish clearance.
+
+The controls place the triangle in `z=8` or through the origin.
+For near, even the farthest cube corner is within distance `sqrt(3)`
+of the origin.
+
+Save this as `planner.cpp` in `trunk`. The shell commands extract the
+unchanged declarations and functions at the pinned revision.
+
+```cpp
+#include <math.h>
+#include <stdio.h>
+#include "planner.inc"
+
+void probe(const char *label, int radius, Coord a, Coord b, Coord c) {
+    sphereRadius = radius;
+    faces[0].coord[0] = a;
+    faces[0].coord[1] = b;
+    faces[0].coord[2] = c;
+    float d2 = getDistToFace(0, 0, 0, 0);
+    printf("%s %.8g %d\n", label, d2, getBoxType(0));
+}
+
+int main() {
+    obstacleCounter = 1;
+    boxes[0].x = boxes[0].y = boxes[0].z = 0;
+    boxes[0].radius = 1;
+    probe("outer", 1, {4,-1,1.25}, {1.25,4,-1}, {-1,1.25,4});
+    probe("inner", 3, {3,-1,.5}, {.5,3,-1}, {-1,.5,3});
+    probe("flat",  1, {-10,0,0}, {10,0,0}, {20,0,0});
+    probe("far",   1, {-1,-1,8}, {1,-1,8}, {0,1,8});
+    probe("near",  3, {-1,-1,0}, {1,-1,0}, {0,1,0});
+}
+```
+
+```bash
+sed -n '25p;37p;90,126p;408,715p' progs/students/xinwei/3d-ball/Draw.cpp > planner.inc
+g++ -std=c++17 -O2 planner.cpp -o planner
+./planner
 ```

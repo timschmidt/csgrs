@@ -1,23 +1,18 @@
 //! Fixed degeneracy, exact-construction, and transformation regressions.
 //!
-//! Finite floats enter as their exact binary values; later point arithmetic uses
-//! `Real`. Line constructions require strict certified outcomes. Other predicate
-//! assertions use APPROXIMATE_512 and extract values without
-//! inspecting certainty or stage. Explicit rational-coordinate assertions check
-//! selected construction outputs separately. Replay here is repeated geometric
-//! construction in one process, not serialization.
+//! Finite floats enter as their exact binary values. Both policies must
+//! certify every construction and predicate, including comparisons on
+//! constructed points. A filtered proof is sufficient. Replay repeats
+//! geometric constructions in one process without serialization.
 
 #[path = "support/certified.rs"]
 mod receipt;
 use hyperlimit::{
-    LineSide, Plane3, PlaneSide, Point2, Point3, PredicateOutcome, PredicatePolicy, Sign,
-    classify_point_line, classify_point_oriented_plane, classify_point_plane, compare_reals,
-    incircle2, insphere3, intersect_supporting_lines2, orient2, orient3,
+    LineSide, Plane3, PlaneSide, Point2, Point3, PredicatePolicy, Sign, classify_point_line,
+    classify_point_oriented_plane, classify_point_plane, compare_reals, incircle2, insphere3,
+    intersect_supporting_lines2, orient2, orient3,
 };
 use receipt::certified;
-
-/// Policy used by these fixtures; permits an approximate terminal without requiring it.
-const APPROX: hyperlimit::PredicatePolicy = hyperlimit::PredicatePolicy::APPROXIMATE_512;
 
 /// Exact scalar carrier used to retain imported binary values and constructed expressions.
 type Real = hyperreal::Real;
@@ -69,11 +64,6 @@ fn add3(left: &Point3, right: &Point3) -> Point3 {
     Point3::new(&left.x + &right.x, &left.y + &right.y, &left.z + &right.z)
 }
 
-/// Extract a decided value or panic on uncertainty, discarding certainty and stage.
-fn decided<T: Copy>(outcome: PredicateOutcome<T>) -> T {
-    outcome.value().expect("case should decide")
-}
-
 /// Require positive orientation before/after exact translation and positive scaling.
 ///
 /// The base and small height are imported from floats before either transform;
@@ -85,30 +75,32 @@ fn orient2d_translation_and_scaling_invariance_on_near_collinear_rows() {
     let c = p2(0.0, 1.0e-6);
     let offset = p2(4096.0, -8192.0);
 
-    let sign = decided(orient2(&a, &b, &c, APPROX));
-    let translated = decided(orient2(
-        &add2(&a, &offset),
-        &add2(&b, &offset),
-        &add2(&c, &offset),
-        APPROX,
-    ));
-    let scaled = decided(orient2(
-        &scale2(&a, 8.0),
-        &scale2(&b, 8.0),
-        &scale2(&c, 8.0),
-        APPROX,
-    ));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let sign = certified(orient2(&a, &b, &c, policy));
+        let translated = certified(orient2(
+            &add2(&a, &offset),
+            &add2(&b, &offset),
+            &add2(&c, &offset),
+            policy,
+        ));
+        let scaled = certified(orient2(
+            &scale2(&a, 8.0),
+            &scale2(&b, 8.0),
+            &scale2(&c, 8.0),
+            policy,
+        ));
 
-    assert_eq!(sign, Sign::Positive);
-    assert_eq!(translated, sign);
-    assert_eq!(scaled, sign);
+        assert_eq!(sign, Sign::Positive);
+        assert_eq!(translated, sign);
+        assert_eq!(scaled, sign);
+    }
 }
 
 /// Contrast floating underflow with positive orientation of exact subnormal imports.
 ///
 /// The smallest positive binary64 value is `2^-1074`; the exact determinant is
-/// `2^-2148`. Selected input coordinates must expose rational representations;
-/// the predicate assertion checks the decided sign rather than its receipt.
+/// `2^-2148`. Selected input coordinates must expose rational representations and
+/// certification must survive even though the primitive product vanishes.
 #[test]
 fn finite_f64_subnormal_import_remains_exact_dyadic_predicate_input() {
     let tiny = f64::from_bits(1);
@@ -122,10 +114,12 @@ fn finite_f64_subnormal_import_remains_exact_dyadic_predicate_input() {
     // keeps the predicate decision on the exact-computation side of the boundary.
     let primitive_det = (tiny - 0.0) * (tiny - 0.0);
     assert_eq!(primitive_det, 0.0);
-    assert_eq!(decided(orient2(&a, &b, &c, APPROX)), Sign::Positive);
-    assert!(a.x.exact_rational().is_some());
-    assert!(b.x.exact_rational().is_some());
-    assert!(c.y.exact_rational().is_some());
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        assert_eq!(certified(orient2(&a, &b, &c, policy)), Sign::Positive);
+        assert!(a.x.exact_rational().is_some());
+        assert!(b.x.exact_rational().is_some());
+        assert!(c.y.exact_rational().is_some());
+    }
 }
 
 /// Require Left for the chosen directed line and Right after reversing its endpoints.
@@ -135,20 +129,22 @@ fn classify_point_line_is_consistent_for_reversed_line_orientation() {
     let b = p2(5.0, -7.0);
     let p = p2(11.0, 13.0);
 
-    assert_eq!(
-        decided(classify_point_line(&a, &b, &p, APPROX)),
-        LineSide::Left
-    );
-    assert_eq!(
-        decided(classify_point_line(&b, &a, &p, APPROX)),
-        LineSide::Right
-    );
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        assert_eq!(
+            certified(classify_point_line(&a, &b, &p, policy)),
+            LineSide::Left
+        );
+        assert_eq!(
+            certified(classify_point_line(&b, &a, &p, policy)),
+            LineSide::Right
+        );
+    }
 }
 
 /// Check translation invariance and odd-permutation reversal for a small-height tetrahedron.
 ///
-/// The assertions compare decided signs; they do not independently require a
-/// particular nonzero base sign.
+/// With rows relative to the fourth point, the base determinant equals
+/// minus the two positive axis steps times the positive height.
 #[test]
 fn orient3d_translation_invariance_and_swap_reversal_on_small_height() {
     let a = p3(0.0, 0.0, 0.0);
@@ -157,18 +153,21 @@ fn orient3d_translation_invariance_and_swap_reversal_on_small_height() {
     let d = p3(0.25e6, 0.25e6, 1.0e-6);
     let offset = p3(4096.0, -8192.0, 16384.0);
 
-    let sign = decided(orient3(&a, &b, &c, &d, APPROX));
-    let translated = decided(orient3(
-        &add3(&a, &offset),
-        &add3(&b, &offset),
-        &add3(&c, &offset),
-        &add3(&d, &offset),
-        APPROX,
-    ));
-    let swapped = decided(orient3(&b, &a, &c, &d, APPROX));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let sign = certified(orient3(&a, &b, &c, &d, policy));
+        let translated = certified(orient3(
+            &add3(&a, &offset),
+            &add3(&b, &offset),
+            &add3(&c, &offset),
+            &add3(&d, &offset),
+            policy,
+        ));
+        let swapped = certified(orient3(&b, &a, &c, &d, policy));
 
-    assert_eq!(translated, sign);
-    assert_eq!(swapped, sign.reversed());
+        assert_eq!(sign, Sign::Negative);
+        assert_eq!(translated, sign);
+        assert_eq!(swapped, sign.reversed());
+    }
 }
 
 /// Check the opposite sign conventions of coefficient and three-point plane queries.
@@ -184,62 +183,77 @@ fn plane_classification_matches_oriented_plane_for_axis_aligned_case() {
     let below = p3(0.25, 0.25, -1.0e-12);
     let plane = Plane3::new(p3(0.0, 0.0, 1.0), real(0.0));
 
-    assert_eq!(
-        decided(classify_point_plane(&above, &plane, APPROX)),
-        PlaneSide::Above
-    );
-    assert_eq!(
-        decided(classify_point_plane(&below, &plane, APPROX)),
-        PlaneSide::Below
-    );
-    assert_eq!(
-        decided(classify_point_oriented_plane(&a, &b, &c, &above, APPROX)),
-        PlaneSide::Below
-    );
-    assert_eq!(
-        decided(classify_point_oriented_plane(&a, &b, &c, &below, APPROX)),
-        PlaneSide::Above
-    );
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        assert_eq!(
+            certified(classify_point_plane(&above, &plane, policy)),
+            PlaneSide::Above
+        );
+        assert_eq!(
+            certified(classify_point_plane(&below, &plane, policy)),
+            PlaneSide::Below
+        );
+        assert_eq!(
+            certified(classify_point_oriented_plane(&a, &b, &c, &above, policy)),
+            PlaneSide::Below
+        );
+        assert_eq!(
+            certified(classify_point_oriented_plane(&a, &b, &c, &below, policy)),
+            PlaneSide::Above
+        );
+    }
 }
 
 /// Check unit-circle boundary and nearby inside/outside queries, plus a sphere center.
 ///
-/// Circle offsets are formed in `f64` before exact import. The sphere portion
-/// checks only the positive center query, not a boundary or perturbed sphere.
+/// Circle offsets are formed in `f64` before exact import. The unit sphere
+/// contains its center. At the negative z pole the adjacent binary64
+/// coordinates fall strictly on opposite sides of the boundary.
 #[test]
 fn circle_and_sphere_predicates_distinguish_on_boundary_from_tiny_offsets() {
     let a = p2(1.0, 0.0);
     let b = p2(0.0, 1.0);
     let c = p2(-1.0, 0.0);
 
-    assert_eq!(
-        decided(incircle2(&a, &b, &c, &p2(0.0, -1.0), APPROX)),
-        Sign::Zero
-    );
-    assert_eq!(
-        decided(incircle2(&a, &b, &c, &p2(0.0, -1.0 + 1.0e-6), APPROX)),
-        Sign::Positive
-    );
-    assert_eq!(
-        decided(incircle2(&a, &b, &c, &p2(0.0, -1.0 - 1.0e-6), APPROX)),
-        Sign::Negative
-    );
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        assert_eq!(
+            certified(incircle2(&a, &b, &c, &p2(0.0, -1.0), policy)),
+            Sign::Zero
+        );
+        assert_eq!(
+            certified(incircle2(&a, &b, &c, &p2(0.0, -1.0 + 1.0e-6), policy)),
+            Sign::Positive
+        );
+        assert_eq!(
+            certified(incircle2(&a, &b, &c, &p2(0.0, -1.0 - 1.0e-6), policy)),
+            Sign::Negative
+        );
 
-    let s0 = p3(1.0, 0.0, 0.0);
-    let s1 = p3(-1.0, 0.0, 0.0);
-    let s2 = p3(0.0, 1.0, 0.0);
-    let s3 = p3(0.0, 0.0, 1.0);
-    assert_eq!(
-        decided(insphere3(&s0, &s1, &s2, &s3, &p3(0.0, 0.0, 0.0), APPROX)),
-        Sign::Positive
-    );
+        let s0 = p3(1.0, 0.0, 0.0);
+        let s1 = p3(-1.0, 0.0, 0.0);
+        let s2 = p3(0.0, 1.0, 0.0);
+        let s3 = p3(0.0, 0.0, 1.0);
+        assert_eq!(
+            certified(insphere3(&s0, &s1, &s2, &s3, &p3(0.0, 0.0, 0.0), policy)),
+            Sign::Positive
+        );
+        for (z, expected) in [
+            (-1.0, Sign::Zero),
+            ((-1.0_f64).next_up(), Sign::Positive),
+            ((-1.0_f64).next_down(), Sign::Negative),
+        ] {
+            assert_eq!(
+                certified(insphere3(&s0, &s1, &s2, &s3, &p3(0.0, 0.0, z), policy)),
+                expected
+            );
+        }
+    }
 }
 
 /// Check four radical points on the circle centered at `(2, 2)` with radius two.
 ///
 /// The radicals must not expose rational representations. Four integer exterior
-/// controls require negative signs; boundary checks require decided Zero values
-/// without independently asserting Exact certainty.
+/// controls require certified negative signs. Each radical point must
+/// give a certified zero even when the policy permits approximation.
 #[test]
 fn exactcore_radical_circle_points_certify_the_boundary() {
     let root_two = Real::from(2).sqrt().expect("positive radicand");
@@ -256,14 +270,16 @@ fn exactcore_radical_circle_points_certify_the_boundary() {
         Point2::new(Real::from(2) - &root_two, Real::from(2) + &root_two),
         Point2::new(Real::from(2) - &root_three, Real::from(1)),
     ];
-    for point in &on_circle {
-        assert_eq!(decided(incircle2(&a, &b, &c, point, APPROX)), Sign::Zero);
-    }
-    for point in [p2(5.0, 6.0), p2(-2.0, 3.0), p2(-1.0, -2.0), p2(2.0, -3.0)] {
-        assert_eq!(
-            decided(incircle2(&a, &b, &c, &point, APPROX)),
-            Sign::Negative
-        );
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for point in &on_circle {
+            assert_eq!(certified(incircle2(&a, &b, &c, point, policy)), Sign::Zero);
+        }
+        for point in [p2(5.0, 6.0), p2(-2.0, 3.0), p2(-1.0, -2.0), p2(2.0, -3.0)] {
+            assert_eq!(
+                certified(incircle2(&a, &b, &c, &point, policy)),
+                Sign::Negative
+            );
+        }
     }
 }
 
@@ -284,52 +300,42 @@ fn exactcore_algebraic_perpendicular_bisectors_concur_but_perturbation_does_not(
     let (g1a, g1b) = perpendicular_bisector(&a, &b);
     let (g2a, g2b) = perpendicular_bisector(&a, &c);
     let (g3a, g3b) = perpendicular_bisector(&b, &c);
-    let p1 = certified(
-        intersect_supporting_lines2(&g1a, &g1b, &g2a, &g2b, PredicatePolicy::STRICT).unwrap(),
-    )
-    .expect("the first two bisectors are not parallel");
-    let p2 = certified(
-        intersect_supporting_lines2(&g2a, &g2b, &g3a, &g3b, PredicatePolicy::STRICT).unwrap(),
-    )
-    .expect("the second and third bisectors are not parallel");
-    let p3 = certified(
-        intersect_supporting_lines2(&g3a, &g3b, &g1a, &g1b, PredicatePolicy::STRICT).unwrap(),
-    )
-    .expect("the third and first bisectors are not parallel");
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let p1 = certified(intersect_supporting_lines2(&g1a, &g1b, &g2a, &g2b, policy).unwrap())
+            .expect("the first two bisectors are not parallel");
+        let p2 = certified(intersect_supporting_lines2(&g2a, &g2b, &g3a, &g3b, policy).unwrap())
+            .expect("the second and third bisectors are not parallel");
+        let p3 = certified(intersect_supporting_lines2(&g3a, &g3b, &g1a, &g1b, policy).unwrap())
+            .expect("the third and first bisectors are not parallel");
 
-    for point in [&p2, &p3] {
+        for point in [&p2, &p3] {
+            assert_eq!(
+                certified(compare_reals(&p1.x, &point.x, policy)),
+                Ordering::Equal
+            );
+            assert_eq!(
+                certified(compare_reals(&p1.y, &point.y, policy)),
+                Ordering::Equal
+            );
+        }
+
+        let epsilon = Real::from(hyperreal::Rational::fraction(1, 123_456_789).unwrap());
+        let perturbed_c = Point2::new(c.x.clone(), &c.y + epsilon);
+        let (perturbed_g3a, perturbed_g3b) = perpendicular_bisector(&b, &perturbed_c);
+        let perturbed = certified(
+            intersect_supporting_lines2(&perturbed_g3a, &perturbed_g3b, &g1a, &g1b, policy)
+                .unwrap(),
+        )
+        .expect("the perturbed bisector and first bisector are not parallel");
         assert_eq!(
-            decided(compare_reals(&p1.x, &point.x, APPROX)),
-            Ordering::Equal
+            certified(compare_reals(&p1.x, &perturbed.x, policy)),
+            Ordering::Greater
         );
         assert_eq!(
-            decided(compare_reals(&p1.y, &point.y, APPROX)),
-            Ordering::Equal
+            certified(compare_reals(&p1.y, &perturbed.y, policy)),
+            Ordering::Less
         );
     }
-
-    let epsilon = Real::from(hyperreal::Rational::fraction(1, 123_456_789).unwrap());
-    let perturbed_c = Point2::new(c.x.clone(), &c.y + epsilon);
-    let (perturbed_g3a, perturbed_g3b) = perpendicular_bisector(&b, &perturbed_c);
-    let perturbed = certified(
-        intersect_supporting_lines2(
-            &perturbed_g3a,
-            &perturbed_g3b,
-            &g1a,
-            &g1b,
-            PredicatePolicy::STRICT,
-        )
-        .unwrap(),
-    )
-    .expect("the perturbed bisector and first bisector are not parallel");
-    assert_eq!(
-        decided(compare_reals(&p1.x, &perturbed.x, APPROX)),
-        Ordering::Greater
-    );
-    assert_eq!(
-        decided(compare_reals(&p1.y, &perturbed.y, APPROX)),
-        Ordering::Less
-    );
 }
 
 /// Check three constructed Pappus points against explicit rational coordinates.
@@ -346,28 +352,25 @@ fn pappus_intersection_triple_is_exactly_collinear() {
     let f = p2(4.0, 1.0);
     let g = p2(7.0, 1.0);
 
-    let p =
-        certified(intersect_supporting_lines2(&a, &f, &e, &b, PredicatePolicy::STRICT).unwrap())
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let p = certified(intersect_supporting_lines2(&a, &f, &e, &b, policy).unwrap())
             .expect("AF and EB have a unique intersection");
-    let q =
-        certified(intersect_supporting_lines2(&a, &g, &e, &c, PredicatePolicy::STRICT).unwrap())
+        let q = certified(intersect_supporting_lines2(&a, &g, &e, &c, policy).unwrap())
             .expect("AG and EC have a unique intersection");
-    let s =
-        certified(intersect_supporting_lines2(&b, &g, &f, &c, PredicatePolicy::STRICT).unwrap())
+        let s = certified(intersect_supporting_lines2(&b, &g, &f, &c, policy).unwrap())
             .expect("BG and FC have a unique intersection");
 
-    let fraction = |numerator, denominator| {
-        Real::from(hyperreal::Rational::fraction(numerator, denominator).unwrap())
-    };
-    assert_eq!(p, Point2::new(fraction(8, 5), fraction(2, 5)));
-    assert_eq!(q, Point2::new(fraction(35, 11), fraction(5, 11)));
-    assert_eq!(s, Point2::new(fraction(9, 2), fraction(1, 2)));
-    assert!(
-        [&p, &q, &s].into_iter().all(|point| {
+        let fraction = |numerator, denominator| {
+            Real::from(hyperreal::Rational::fraction(numerator, denominator).unwrap())
+        };
+        assert_eq!(p, Point2::new(fraction(8, 5), fraction(2, 5)));
+        assert_eq!(q, Point2::new(fraction(35, 11), fraction(5, 11)));
+        assert_eq!(s, Point2::new(fraction(9, 2), fraction(1, 2)));
+        assert!([&p, &q, &s].into_iter().all(|point| {
             point.x.exact_rational().is_some() && point.y.exact_rational().is_some()
-        })
-    );
-    assert_eq!(decided(orient2(&p, &q, &s, APPROX)), Sign::Zero);
+        }));
+        assert_eq!(certified(orient2(&p, &q, &s, policy)), Sign::Zero);
+    }
 }
 
 /// Reconstruct one rational affine pentagon through five inner/outer intersection rounds.
@@ -375,7 +378,7 @@ fn pappus_intersection_triple_is_exactly_collinear() {
 /// The seed is the specified rational polygon, not an exact regular pentagon.
 /// Every round requires rational coordinates and equality with the original
 /// ordered outer array. Supporting-line intersections supply the next operands;
-/// no region Boolean, serialized replay, or certainty receipt is tested.
+/// the replay exercises certified construction without region operations.
 #[test]
 fn affine_pentagon_inner_outer_replay_stays_exact_for_five_rounds() {
     let rational = |numerator, denominator| {
@@ -401,41 +404,43 @@ fn affine_pentagon_inner_outer_replay_stays_exact_for_five_rounds() {
         )
     });
 
-    let mut outer = original.clone();
-    for _ in 0..5 {
-        let inner: [Point2; 5] = std::array::from_fn(|index| {
-            certified(
-                intersect_supporting_lines2(
-                    &outer[index],
-                    &outer[(index + 2) % 5],
-                    &outer[(index + 1) % 5],
-                    &outer[(index + 4) % 5],
-                    PredicatePolicy::STRICT,
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let mut outer = original.clone();
+        for _ in 0..5 {
+            let inner: [Point2; 5] = std::array::from_fn(|index| {
+                certified(
+                    intersect_supporting_lines2(
+                        &outer[index],
+                        &outer[(index + 2) % 5],
+                        &outer[(index + 1) % 5],
+                        &outer[(index + 4) % 5],
+                        policy,
+                    )
+                    .unwrap(),
                 )
-                .unwrap(),
-            )
-            .expect("pentagon diagonals have a unique intersection")
-        });
-        assert!(inner.iter().all(|point| {
-            point.x.exact_rational().is_some() && point.y.exact_rational().is_some()
-        }));
-        outer = std::array::from_fn(|index| {
-            certified(
-                intersect_supporting_lines2(
-                    &inner[index],
-                    &inner[(index + 1) % 5],
-                    &inner[(index + 3) % 5],
-                    &inner[(index + 4) % 5],
-                    PredicatePolicy::STRICT,
+                .expect("pentagon diagonals have a unique intersection")
+            });
+            assert!(inner.iter().all(|point| {
+                point.x.exact_rational().is_some() && point.y.exact_rational().is_some()
+            }));
+            outer = std::array::from_fn(|index| {
+                certified(
+                    intersect_supporting_lines2(
+                        &inner[index],
+                        &inner[(index + 1) % 5],
+                        &inner[(index + 3) % 5],
+                        &inner[(index + 4) % 5],
+                        policy,
+                    )
+                    .unwrap(),
                 )
-                .unwrap(),
-            )
-            .expect("nonadjacent pentagon edges have a unique intersection")
-        });
+                .expect("nonadjacent pentagon edges have a unique intersection")
+            });
 
-        assert_eq!(outer, original);
-        assert!(outer.iter().all(|point| {
-            point.x.exact_rational().is_some() && point.y.exact_rational().is_some()
-        }));
+            assert_eq!(outer, original);
+            assert!(outer.iter().all(|point| {
+                point.x.exact_rational().is_some() && point.y.exact_rational().is_some()
+            }));
+        }
     }
 }

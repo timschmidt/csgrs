@@ -30,9 +30,12 @@ Each normally decoded execution visits all 24 carriers, pairing each with one
 rotated partner. Across possible stride values every rotation is available;
 this is not a claim that a particular fuzz run visits every pair. The stride
 also selects policy and graph depth, so those controls are correlated.
-Orientation reversal and scalar/batch/Rayon values must agree, and a source
-point must classify as on its line. Sign and ordering are invoked without result
-assertions. Matching uncertainty can satisfy orientation comparisons.
+Each scalar, reversed, sequential and Rayon orientation must certify the
+sign predicted by the integer edge determinant, with reversal negating it.
+The source point must be certified on its line. Separate rational bounds
+for the unscaled carriers determine the expected signs and pairwise
+orderings. A negative scale reverses both. A zero scale byte selects
+positive one half. Uncertainty or approximate decisions fail these checks.
 
 The opaque recipes include sine/cosine of e, a mathematically zero identity,
 and a shared graph with 1–8 update rounds. This bounds construction depth, not
@@ -84,5 +87,8 @@ leaves the previous score in place. Delta and change in delta do not establish
 comparable workloads or significant speed changes. Writes are best-effort
 and can succeed or fail independently.
 `HYPERLIMIT_SKIP_BENCHMARK_REPORTS` suppresses persistence and score probes, but
-initial collection and promotion re-probes still run. These timings do not
-check predicate completion or certainty.
+initial collection and promotion re-probes still run. Each new probe and
+timed replay requires certified predicate decisions. The symbolic cases
+also check the expected orientation, sign and ordering. The rational
+determinant cases have no independent sign oracle in this benchmark.
+Historical timing records carry no certainty information.
