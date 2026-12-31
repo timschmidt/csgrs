@@ -17700,3 +17700,128 @@ digest `450c0d3c0e5db2c19abd968f054e3cb617ab7b0e9f0673f6ad62105437072278`).
 - Whole-file SHA-256 `crates/hyperreal/src/computable/approximation.rs` `d8dad123aeb0140bcaa3e22e52863b21d503449a870e4c445daa007462989713`
 - Whole-file SHA-256 `crates/hyperreal/src/computable/approximation/e_plan_tests.rs` `e0c2c02974e2c4d73b089b3a08fabd53307cabd3bfe776425d5ccacf4aabd071`
 - Whole-file SHA-256 `crates/hyperreal/src/computable/approximation/exp_tail_tests.rs` `a7858275d482661fa4d8421b38518988854602a684d389e4eb925a2f5f90d6fe`
+
+## Extreme precision grids (31 December 2026)
+
+### Reproductions and bounds
+
+At `efb6a41e3182e555b5e05ede5ebf764bae53f65e`, 93 focused tests
+passed and two allocation stresses were ignored. The four new tests
+reproduced the [earlier findings](#extreme-grid-probes) with separate
+debug children, an 18-second deadline each and 180,000 KiB address
+spaces. Planning e and rounding 0/1 on the finest grid overflowed
+on signed negation. At the other end e requested 268,435,464 bytes.
+The finest-grid zero endpoint requested 268,435,472. After the first
+fixes, inverse isometric latitude at i32::MIN + 12 still requested
+268,435,464 bytes before checking an unrepresentable guard.
+
+Hyperreal owns the scale and enclosure rules here (P1–P6, P8–P11).
+The e planner uses unsigned magnitude and a downward factorial bound.
+Even with a bit lost to truncation at each step, the final 2^27
+factors up to 2^28 contribute at least 26 bits each. The index fits.
+At i32::MIN directed 192-bit MPFR bounds placed (2^31 + 4) ln 2
+strictly between ln(n!) and ln((n+1)!) for n = 86,181,406.
+This verifies that cutoff without computing the whole sum.
+
+For n ≥ 0, d > 0 and p > 0, every halfway point on the 2^p
+grid is integral. Dropping the fraction of n/d before scaling
+therefore preserves ties upward. The fine grid uses an unsigned
+shift. Zero needs no power of two in either the valid quotient or
+the interval conversion. The tests cover the signed endpoints,
+84 halfway and neighboring quotients, and signed nonzero dyadics.
+The inverse checks its initial isometric guard before allocating the bracket.
+The existing precision panic now occurs first with zero rational
+reductions under tracing. All five children passed under the same
+limits. The perf-atlas allocator recorded zero requested bytes each
+for the plan, coarse e and zero endpoint in isolated measurements.
+The planner still lacks a stop poll. Large nonzero dyadics, finer
+refinements and the full sum have no new work or heap bound.
+
+### Review of 22 files and 4,222 lines
+
+Checked shared constant dispatch, signal handling, series truncation,
+bounds and scheduling hints. Raw nodes still derive internal hints.
+Followed Legendre F and E through principal Carlson forms and signed
+half-pi periods, the inverse quarter-period choice with its phase
+uncertainty, parity changes to the log complement, derivative bounds
+and clipped refinement. Checked the Jacobi rotation, positive dn,
+explicit stop handling and direct tests of zero, cancellation and
+signed circular values. Two test names now identify what they run.
+
+Checked the common scalar fixtures, negative exponential tail tests,
+native JSON and CBOR replay and inverse latitude across the 22 by 22
+input pairs. The sphere, oblate and prolate identities complement the
+35 numerical cases using 260 bisections at 768 bits. The elliptic
+oracles use 1,024-bit nearest arithmetic, 2,048 nonconstant series
+terms, 32 AGM steps for complete integrals and up to 24 safeguarded
+Newton steps with a residual check. The analytic series tail below
+2^-840 on the specified inputs excludes MPFR rounding error.
+
+Traced 48 forward quarter identities, 88 inverse evaluations, 51
+Jacobi quarter triplets, small increments and prepared shared work
+through replay and the 512-bit comparisons. Checked inverse thirds,
+cancellation, retry and unresolved signs. For both Legendre integrals
+at amplitude e and parameter −3 the integration previously accepted
+any positive sign despite promising a structural proof. It now
+requires the StructuralFacts certificate at precision floor zero.
+
+### Executed scope
+
+Stable 1.100 passed 1,287 all-feature unit tests, 53 doctests, 95
+selected no-default tests and 335 Hyperlimit checks. Rust 1.95 and
+nightly passed 99 focused tests each. Four existing large allocation
+stresses stayed ignored in the full unit suite and two in the focused
+sets. Release passed 1,286 Hyperreal unit tests, 78 integration tests
+and 39 Hyperlattice and Hyperspatial checks. After strengthening
+the integration assertion, all 13 tests in that target passed again
+in debug and release. Formatting and affected strict Clippy passed.
+
+Nightly public and private Rustdoc checked 141 and 806 pages, 176
+and 464 derived methods, and 547 fields. Expanded inventories matched
+1,291 unit tests and 78 integration tests with the final 13 rechecked.
+The source scan matched 104,297 literal comments in 106,254 declarations,
+1,954 inner docs, three README inclusions and 1,301 block locals.
+These inventories measure presence separately from the file review.
+
+The direct WASI unit build remains blocked by wait-timeout as recorded
+in the previous batch. A disposable wasm32-wasip1 binary ran three
+grid tests and checked the public coarse e result and the planner
+index. The CORE report still matches 40 archived failures, four
+controls and the five R9 comparisons. No new CORE run or full CI run.
+
+### Open comparison witness
+
+The isolated order.rs example found that ln(529) and 2 ln(23) compare
+structurally unequal while partial_cmp returns Some(Equal). At −64 the
+certified comparison proves equality by DifferenceStructuralFacts.
+The same probe using powers of 2, 3 and 7 already matched structurally.
+Resolve the trait inconsistency without losing the certified decision
+or conflating structural identity with mathematical equality.
+
+Local evidence branch `rustdoc-precision-20261231` at
+`2ae013a488ed6b1e1c577f07ac5a38f19a6942bc` retains
+`docs/evidence/2026-12-31-precision` (74 files, 215,173 bytes,
+digest `05b3239d05d1cb5aa57660dc868d3bbd30ce00e4b6cd4908de5148d58dfc7172`).
+
+- Whole-file SHA-256 `crates/hyperreal/src/computable/approximation/constants.rs` `cd7ac72ed1d9b9e2486aa0b5ef0f097d5f9637e3b76ebf77d3834b5f46a2bf17`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/approximation/e_plan_tests.rs` `06fff4a1755a21b7d507be6bb743e940e68bc1c0c2acfae09d6009861f10da2f`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/approximation/dispatch.rs` `06d3a22cae8e1b9fb34a11af86ad3cef08af99ac4cf490dfb0374eeb813fe2c2`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/approximation/certified_interval.rs` `8e18bffa680f68d0fc38c51bfc776bb3734bf37cb7b7e194ab0014c25a09c998`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/approximation/inverse_legendre.rs` `73a04a432a8a49cb4080a920a8c1950290ad22092ec696bc5868cf73d4506aa4`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/approximation/inverse_legendre_tests.rs` `fe75967edacc53da4c68ac5802e0a7b3d9e9064a5e4016e61aa45e92eed3b6dd`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/approximation/inverse_isometric_latitude.rs` `c3ec2c276c9126341ac1842e9eaadb7dfbc8b8d27b97556a19e44248cf0f0a3d`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/approximation/jacobi.rs` `b12475b2d46ca4a3b79992c33b5f0af67dd7d8ea753ac30c07b57c7a9ef47eab`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/approximation/jacobi_tests.rs` `2e4d5b1d0ae6797d38ba4dca678a8cd2d25e070645bea79da6fa36677f96ef99`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/approximation/legendre_integrals.rs` `cc8b0c8fd5c8b07cafd6f5548451251f25ebc151a7f181263e289b240bf670b0`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/approximation/legendre_tests.rs` `9a1682733a772317ff77c92e6ca806ee76c5875994a06b7fecac078bc7e03ca3`
+- Whole-file SHA-256 `crates/hyperreal/tests/inverse_isometric_latitude.rs` `424018b74ad17a6bf3f774159de0a4ece7aa1a33ac0faf23dd7a80c62261ebf4`
+- Whole-file SHA-256 `crates/hyperreal/tests/negative_exp_tail.rs` `bc9b2549903400842622e61448383998714ec4bae34b2d58e78ad9f3f7942837`
+- Whole-file SHA-256 `crates/hyperreal/tests/support/representations.rs` `5be96858ad364b670bfa08a70df43041cf862ddb2a2a0e3e9296b5343b44c266`
+- Whole-file SHA-256 `crates/hyperreal/tests/support/legendre_oracle.rs` `d860f3f0729e2a3a03ec34d82c80aca486201fa9f6e7b810b38ec46343793428`
+- Whole-file SHA-256 `crates/hyperreal/tests/support/inverse_legendre_oracle.rs` `108564b9b4330cec159cd3f89ff01df617f8a3ef3fe00b6cfb98d3628ef6d9bf`
+- Whole-file SHA-256 `crates/hyperreal/tests/support/jacobi_oracle.rs` `e48422294c4be5103c4ea491320ee644bb85b0fec8cba9147c750e59f0fb74ab`
+- Whole-file SHA-256 `crates/hyperreal/tests/inverse_legendre.rs` `108a2926bdf03c9a180b3110423dca32d0bda9bf4b74707c732b46c2aef0467a`
+- Whole-file SHA-256 `crates/hyperreal/tests/jacobi_prepared.rs` `33bcf67ea8cfd2d4ddfbf0ec5030bb168d09e5f030e08204621105f2ebb0a02f`
+- Whole-file SHA-256 `crates/hyperreal/tests/jacobi.rs` `acf55dded309209c0f681515b0bf275a03c1584b47367589c7f12586238fa1b2`
+- Whole-file SHA-256 `crates/hyperreal/tests/legendre_integrals.rs` `ffa12e1e3487bd69548eb253815c5db0f7c8b35dea295240604411607e34ad12`
+- Whole-file SHA-256 `crates/hyperreal/tests/computable_inverse.rs` `97551095f3b3bc6774e002bb5356a96005908358853525601a414b72d2b7908e`

@@ -173,7 +173,8 @@ impl SharedConstant {
     }
 }
 
-/// Wrap an internal recipe in a fresh node with default facts and no attached signal.
+/// Wrap a recipe with default bound and sign fields and no attached signal.
+/// Node construction still derives scheduling and inverse-trig hints.
 ///
 /// Bypass constructor recognition when forming shared log/root identities, so
 /// those constructors cannot simplify back to the constant currently being

@@ -138,3 +138,59 @@ fn shared_e_recovers_from_cancellation_and_serialization() {
         }
     }
 }
+
+/// The first omitted factorial must exceed 2^(2^31 + 4). At this
+/// endpoint the planner also picks the last factorial below that threshold.
+/// Bound the two logarithms with directed MPFR log-gamma calls, without
+/// materializing the factorials or attempting a full evaluation of e.
+#[test]
+fn finest_grid_factorial_threshold() {
+    crate::mpfr_test::cleanup_on_thread_exit();
+    let n = e_terms_for_precision(i32::MIN);
+    let bits = (1_u64 << 31) + 4;
+    let mut lower = Float::with_val(192, 2);
+    let mut upper = lower.clone();
+    lower.ln_round(Round::Down);
+    upper.ln_round(Round::Up);
+    let threshold_lo = Float::with_val_round(192, &lower * bits, Round::Down).0;
+    let threshold_hi = Float::with_val_round(192, &upper * bits, Round::Up).0;
+    let mut included = Float::with_val(192, n + 1);
+    let mut omitted = Float::with_val(192, n + 2);
+    included.ln_gamma_round(Round::Up);
+    omitted.ln_gamma_round(Round::Down);
+    assert!(included < threshold_lo && threshold_hi < omitted, "{n}");
+}
+
+/// The truncated sum and e are both strictly below four. From grid
+/// exponent three onward both round to zero, including the coarsest
+/// grid. Call the kernel directly so no shared sample masks its cost.
+#[test]
+fn coarsest_e_skips_large_denominators() {
+    for p in [3, 32, 4096, i32::MAX] {
+        assert_eq!(e(p), BigInt::from(0));
+    }
+}
+
+/// A zero numerator needs no shift even at the minimum grid.
+/// Check half units and their neighbors one sixth away against
+/// exact integer expectations on both sides of grid exponent zero.
+#[test]
+fn quotient_rounding_covers_extreme_scales_and_ties() {
+    use super::rounded_ratio;
+    for p in [i32::MIN, -1, 0, 1, i32::MAX] {
+        assert_eq!(
+            rounded_ratio(BigUint::ZERO, BigUint::one(), p),
+            BigInt::from(0)
+        );
+    }
+    for p in [-131_i32, -7, -1, 0, 1, 6, 147] {
+        for center in [0_u32, 1, 2, 255] {
+            let d = BigUint::from(6_u32) << p.min(0).unsigned_abs();
+            for offset in [2, 3, 4] {
+                let n = BigUint::from(6 * center + offset) << p.max(0) as u32;
+                let expected = center + u32::from(offset >= 3);
+                assert_eq!(rounded_ratio(n, d.clone(), p), BigInt::from(expected));
+            }
+        }
+    }
+}

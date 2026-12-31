@@ -22,7 +22,7 @@ fn legendre_kernel_checks_abort_before_reducing_amplitude() {
 /// zero means m=0, so compare with the amplitude's approximation within one integer
 /// unit. These are payload-shaped arguments, not an actual serialization round trip;
 /// the comparison is shared-implementation evidence rather than an independent oracle.
-fn legendre_serializable_payloads_cover_zero_and_circular_integrals() {
+fn direct_circular_integrals_recover_signed_amplitudes_and_zero() {
     for second in [false, true] {
         for amplitude in [0, -7, 11] {
             let value = Computable::rational(Rational::new(amplitude));

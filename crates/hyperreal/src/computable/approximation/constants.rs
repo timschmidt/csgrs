@@ -246,12 +246,14 @@ fn atan_three_halves_constant(signal: &Option<Signal>, p: Precision) -> BigInt {
 /// minimal index; it does not promise an exact optimum.
 ///
 /// Nonnegative precisions use a four-bit threshold and currently return three.
-/// Negating i32::MIN overflows in checked builds. There is no stop signal or
-/// enforced work budget; bounded word storage does not bound the loop's work.
+/// The unsigned magnitude covers i32::MIN. Even losing one bit per
+/// multiplication, the last 2^27 factors through 2^28 contribute at least
+/// 26 * 2^27 bits, more than the largest threshold. Thus the index fits
+/// u32. The loop has no stop poll or configurable work budget.
 fn e_terms_for_precision(p: Precision) -> u32 {
     // Choose enough 1/k! terms so the binary-split tail is below the requested
     // bit precision. Positive precisions need only a tiny constant amount.
-    let needed_bits = if p < 0 { (-p) as u64 + 4 } else { 4 };
+    let needed_bits = u64::from(p.min(0).unsigned_abs()) + 4;
     // Keep mantissa * 2^shift <= n!, with at most 64 mantissa bits.
     // Exact word multiplication followed by downward truncation preserves
     // this lower bound. Crossing the threshold therefore cannot omit a term.
@@ -295,24 +297,24 @@ fn e_binary_split(a: u32, b: u32) -> (BigUint, BigUint) {
 
 /// Round a nonnegative exact quotient to the grid `2^p`, returning the grid integer.
 ///
-/// Require a positive denominator. Shift the numerator for nonpositive p, or
-/// the denominator for positive p, and divide with half the divisor added.
-/// This is nearest-integer rounding with ties upward for the exact quotient
-/// supplied here; it does not certify an omitted series tail.
-/// Zero denominators divide by zero, and negating i32::MIN is unsupported by
-/// this arithmetic. Shifts/division have no signal or local allocation budget.
+/// Require a positive denominator. On a fine grid scale the numerator
+/// by the unsigned precision magnitude before dividing. On a coarse
+/// grid every halfway threshold is an integer, so dropping the fractional
+/// remainder before rounding the integer quotient preserves upward ties.
+/// No large shifted denominator is needed. A zero numerator needs no shift.
+///
+/// This rounds the supplied quotient, excluding any omitted series tail.
+/// A zero denominator panics. Large fine-grid shifts and division have no
+/// cancellation signal or local allocation budget.
 fn rounded_ratio(numerator: BigUint, denominator: BigUint, p: Precision) -> BigInt {
-    // Round the supplied nonnegative rational with the same half-up rule
-    // for either sign of precision.
-    if p <= 0 {
-        let shift = usize::try_from(-p).expect("precision shift should fit in usize");
-        let dividend = numerator << shift;
-        BigInt::from((dividend + (&denominator >> 1)) / denominator)
-    } else {
-        let shift = usize::try_from(p).expect("precision shift should fit in usize");
-        let scaled_denominator = denominator << shift;
-        BigInt::from((numerator + (&scaled_denominator >> 1)) / scaled_denominator)
+    if p > 0 {
+        return scale(BigInt::from(numerator / denominator), -p);
     }
+    if numerator.is_zero() && !denominator.is_zero() {
+        return BigInt::zero();
+    }
+    let dividend = numerator << p.unsigned_abs();
+    BigInt::from((dividend + (&denominator >> 1)) / denominator)
 }
 
 /// Approximate e by one exact truncated factorial sum followed by one quotient rounding.

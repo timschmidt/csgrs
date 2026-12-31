@@ -2,6 +2,14 @@
 
 ## [0.14.0] - Unreleased
 
+### Extreme precision grids
+
+- Plan the factorial series for e across the full signed precision range.
+  Skip oversized powers of two for coarse quotient rounding and zero
+  dyadic endpoints. Inverse isometric latitude now checks its initial
+  guard precision before constructing the root bracket. An unrepresentable
+  guard still panics. Large nonzero fine-grid values can still exhaust memory.
+
 ### Shifted angle coefficients
 
 - Keep large binary shifts separate while proving signs of sine and

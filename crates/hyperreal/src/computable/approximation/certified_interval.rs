@@ -1,10 +1,14 @@
 // Exact rational enclosure utilities shared by native inverse kernels.
 /// Interpret the integer value exactly in units of `2^p`, for rational enclosure endpoints.
-/// Use a power-of-two denominator for negative p and an integer shift otherwise.
+/// Return zero directly. For a nonzero value use a power-of-two
+/// denominator for negative p and an integer shift otherwise.
 /// Unsigned absolute value avoids negating i32::MIN, but constructing such a
 /// power can still require enormous memory. This is exact conversion, without
 /// rounding, cancellation polling or a local allocation bound.
 fn interval_dyadic(value: BigInt, p: Precision) -> Rational {
+    if value.is_zero() {
+        return Rational::zero();
+    }
     if p < 0 {
         Rational::from_bigint_fraction(value, BigUint::one() << p.unsigned_abs() as usize)
             .expect("dyadic denominator is nonzero")
@@ -48,4 +52,20 @@ fn interval_max(a: Rational, b: Rational) -> Rational {
 /// requested function's error allowance; each solver supplies that argument.
 fn interval_clamp(a: Rational, k: &Rational) -> Rational {
     interval_max(-k.clone(), interval_min(k.clone(), a))
+}
+
+/// Zero stays exact without a large denominator at either precision
+/// endpoint. Exercise both signed nonzero endpoints on a finite grid.
+#[test]
+fn interval_dyadic_zero_at_extreme_scales() {
+    for p in [i32::MIN, -128, 0, 128, i32::MAX] {
+        assert_eq!(interval_dyadic(BigInt::zero(), p), Rational::zero());
+    }
+    for n in [-3_i64, 3] {
+        assert_eq!(
+            interval_dyadic(n.into(), -5),
+            Rational::fraction(n, 32).unwrap()
+        );
+        assert_eq!(interval_dyadic(n.into(), 5), Rational::new(n * 32));
+    }
 }

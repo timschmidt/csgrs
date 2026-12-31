@@ -62,7 +62,8 @@ fn isometric_at(s: &Rational, r: &Rational) -> Computable {
 ///
 /// For p>=1 return zero, valid since abs(latitude)<pi/2. Stops also return zero,
 /// so the caller must distinguish interruption before publishing an approximation.
-/// Root/guard/refinement precision subtraction can panic on overflow; exact
+/// Check the root and initial guard grids before allocating the bracket.
+/// Those subtractions and further refinement can panic on overflow. Exact
 /// arithmetic, child evaluations and repeated refinement have no total-work or
 /// heap-byte bound. The stop flag is polled between iterations and passed to
 /// sampling, not to every intermediate rational operation or construction.
@@ -81,14 +82,14 @@ fn inverse_isometric_latitude(
         "interval-refinement"
     );
     let root_precision = p.checked_sub(4).expect("root precision fits i32");
+    let mut precision = root_precision
+        .checked_sub(16)
+        .expect("guard precision fits i32");
     let k = Rational::from_bigint(BigInt::from(4_i64 - i64::from(p)));
     let width = interval_dyadic(BigInt::one(), root_precision);
     let mut lower = -k.clone();
     let mut upper = k.clone();
     let ratio_squared = log_axis_ratio.clone().shift_left(1).exp();
-    let mut precision = root_precision
-        .checked_sub(16)
-        .expect("guard precision fits i32");
     while &upper - &lower > width {
         if should_stop(signal) {
             return BigInt::zero();
@@ -163,11 +164,37 @@ fn inverse_isometric_latitude(
 }
 
 #[cfg(test)]
-/// Direct kernel sentinels for coarse precision and an already asserted stop flag.
-/// These cases return before tracing/refinement; they do not measure interruption
+/// Direct kernel checks for coarse precision, stop and guard overflow.
+/// These cases leave before refinement. They do not measure interruption
 /// latency during an active solve or certify resource bounds.
 mod isometric_precision_tests {
     use super::*;
+
+    /// The root grid fits but the initial residual grid does not.
+    /// Reject it before allocating the root width or evaluating the ratio.
+    #[test]
+    #[should_panic(expected = "guard precision fits i32")]
+    fn isometric_guard_precedes_root_width() {
+        let probe = || {
+            inverse_isometric_latitude(
+                &None,
+                &Computable::one(),
+                &Computable::zero(),
+                i32::MIN + 12,
+            )
+        };
+        #[cfg(feature = "dispatch-trace")]
+        {
+            use crate::dispatch_trace as trace;
+            trace::reset();
+            let error = std::panic::catch_unwind(|| trace::with_recording(probe)).unwrap_err();
+            // Constructing the dyadic width would reduce a nonunit denominator.
+            assert_eq!(trace::take_rational_stats().reductions, 0);
+            std::panic::resume_unwind(error);
+        }
+        #[cfg(not(feature = "dispatch-trace"))]
+        let _ = probe();
+    }
 
     #[test]
     /// Require zero at i32::MAX precision and on an already stopped -512 request.

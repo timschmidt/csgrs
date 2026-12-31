@@ -399,8 +399,11 @@ fn precision_order_cancellation_recovery_and_shared_readers() {
         Real::e().elliptic_e(&m).unwrap(),
     ] {
         assert_eq!(
-            value.certified_sign_until(0).sign(),
-            Some(RealSign::Positive)
+            value.certified_sign_until(0),
+            hyperreal::CertifiedRealSign::Known {
+                sign: RealSign::Positive,
+                certificate: hyperreal::RealSignCertificate::StructuralFacts,
+            }
         );
         let mut previous: Option<[Rational; 2]> = None;
         for bits in [32, 512, 64, 256] {

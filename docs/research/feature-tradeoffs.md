@@ -14,6 +14,19 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Extreme precision grids (31 December 2026)
+
+Keep the [precision changes](rustdoc-audit.part-6.md#extreme-precision-grids-31-december-2026).
+Rounding e at the coarsest grid and converting a zero endpoint at the
+finest grid previously requested 268,435,464 and 268,435,472 bytes
+respectively. In isolated debug probes each now requested zero heap
+bytes. Coarse rounding divides before shifting and can materialize a
+large integer quotient. Recheck that tradeoff if callers start passing
+large numerators on coarse grids. The finest e plan selected index
+86,181,406 with no measured heap allocation. Computing the sum
+still requires substantial time and storage. Check cancellation during
+planning and the size of nonzero endpoints in future resource work.
+
 ### Sparse angle coefficients (31 December 2026)
 
 Keep the [sparse projection](rustdoc-audit.part-6.md#sparse-angle-coefficients-31-december-2026).

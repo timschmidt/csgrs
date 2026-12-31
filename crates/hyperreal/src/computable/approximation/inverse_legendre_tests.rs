@@ -26,7 +26,7 @@ fn inverse_legendre_abort_and_coarse_precision() {
 /// For both kinds use values -7,0,11, log complement zero and precisions -32,-128.
 /// Compare to the value's shared approximation within one unit. The arguments
 /// have native payload shape; this test does not actually serialize or reimport.
-fn serialized_zero_and_circular_inverses_are_in_domain() {
+fn direct_circular_inverses_recover_signed_inputs_and_zero() {
     for second in [false, true] {
         for integer in [-7, 0, 11] {
             let value = Computable::rational(Rational::new(integer));
