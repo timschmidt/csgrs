@@ -20069,3 +20069,92 @@ digest `aad151d709d60435178dee23e4fbd0fc378218c43a6029663c75baf9c901e710`).
 - Whole-file SHA-256 `crates/hypermesh/fuzz/fuzz_targets/boolean_pipeline.rs` `517c5c1ded3facbb01a13f62c04f9601fc837988219200f8654dcf5920a0fe8b`
 - Whole-file SHA-256 `crates/hypermesh/fuzz/fuzz_targets/support/translated_box_boundary.rs` `176fd9e2ef674d552703faf4222d076643dafa314e2b5eef755cd5647f370791`
 - Whole-file SHA-256 `crates/hypermesh/fuzz/fuzz_targets/boolean_hyperreal_representations.rs` `7c91cdd70cf80fcbdd8e25406c1f207b9328114b41824127fc512aff9e791d21`
+
+## Hypermesh program diagnostics and spatial checks (31 December 2026)
+
+At `ab7d235a5`, reviewed the remaining four fuzz drivers, shared
+receipt changes, Boolean entry point, errors, public Boolean tests
+and uncertainty control (P4, P6, P8, P9, P19, P21–P24, P35, P37).
+Followed validation through expression evaluation and its cell tests in
+`crates/hypermesh/src/surface_arrangement.rs`. Only those sections are
+credited there. Checked the public tests through shared vertices, winding
+and output conversion, retained and rebuilt inputs, the 26-box cavity,
+rotated prism, point and face contacts and addressability failures.
+The support module builds on the previous byte-matched review.
+
+### Program diagnostics
+
+- A separate caller received the same text for an absent operand,
+  self-reference, forward dependency and maximum operand index. The
+  old driver even accepted a root error substituted for a node error.
+  Replaced the string with `error::BooleanProgramError`. One internal
+  validator handles the public call and cell evaluation. An empty mesh
+  slice gives EmptyInput. With operands, require roots, validate all
+  instructions including unused ones, then check output references.
+  The first failing binary argument wins. Tested precise positions,
+  indices and applicable counts before mesh rejection under both
+  policies. HypermeshError occupied 40 bytes before and after on this
+  x86-64 build. No general layout guarantee.
+- Swapping the two difference roots passed the parent public test.
+  Each result had volume seven and the same exterior truth. Reused
+  the oriented box oracle to distinguish them. Replaying the swap now
+  fails that assertion. The shared-root trace still recorded one
+  arrangement and 132 pair candidates for both one and four outputs
+  under each policy.
+
+### Driver witnesses
+
+- The parent accepted omitted self-pairs together with repeated BVH
+  callbacks, swapped split outputs and the original rectangle returned
+  from a box clip. The new tests detected the injected faults. Separate
+  controls also rejected duplicate callbacks alone and unchanged box
+  output with correct split sides. These were test mutations.
+- Compare integer extrema, closed-box hits and every ordered pair,
+  preserving multiplicity. Checked strict point sides, stale coordinates
+  and count mismatch. Fixed replays used 1,369 clouds covering all
+  83,521 ordered origin pairs. The polygon target checks oriented cycles
+  up to rotation, labels, empty pieces and coplanar ownership. Ran 84
+  axial clip combinations and 5,832 fixed point and signed scale cases.
+- Promoted all 560 decoded cube rejection choices. Shared the hull
+  target's certification requirement with the spatial fixtures. Reviewed
+  the integer supporting-plane and ray multiplicity arguments, added-face
+  diagnostics and both GPU layouts. All 118,336 soup mutations passed.
+  No campaign or performance claim.
+
+### Checks
+
+- Formatting, focused Clippy and 412 default and 419 all-feature
+  checks passed including doctests. Repeated the final public Boolean
+  suite under both feature sets, on Rust 1.95 and on nightly with all
+  features. Three WASI tests passed including 32-bit storage overflow.
+  Stable passed 26 fast fuzz tests, nightly nine on the four drivers,
+  and release ten on those drivers including the exhaustive soup test.
+- Each library configuration passed link and 551 field checks, 153
+  public and 333 ordinary private derived checks. Hidden inventories
+  retain 346 raw derived gaps each including 25 rendered Eq signatures
+  without inline prose. Verified separate generated notes. Checked 223
+  pages across drivers, unit and integration views, two derived methods
+  and documentation for 27 expanded tests.
+- Literal documentation covered 104,450 of 106,439 declarations and
+  all 1,302 locals. Classified 1,986 inner comments and three README
+  inclusions. All 115 integration digests matched. CORE serial, R9, C3
+  and T5 records agreed with archived observations. No new upstream run.
+  Budget, 114 audit and archive tests and scope checks passed. Full
+  workflows were waived. Hypermesh has 18 of 84 Rust files at recorded
+  versions including all 12 fuzz sources. The repository has 1,295 of
+  3,661. These counts exclude any claim of complete generated coverage.
+
+Local evidence branch `rustdoc-cloud-20261231` at
+`b7837e13577bdc45146cdacc3269e59d37145960` retains
+`docs/evidence/2026-12-31-cloud` (85 files, 394,251 bytes,
+digest `3822d0a26def6d55e5f2c1ab1091d3373102c31c8366dab4f0b42a96a6902f7a`).
+
+- Whole-file SHA-256 `crates/hypermesh/fuzz/fuzz_targets/boolean_input_validation.rs` `1aed8cbf77f99df861b871555267f6b46919c1984c1f8fc644594ed5905a2403`
+- Whole-file SHA-256 `crates/hypermesh/fuzz/fuzz_targets/bvh_queries.rs` `2672551e4d366bb7dcbad205a465778f7b09c56fe5823d4d31c55d089edc6631`
+- Whole-file SHA-256 `crates/hypermesh/fuzz/fuzz_targets/polygon_predicates.rs` `b489f53e61c15535609ab50a8c1a6aa2238d2ae33a829f8e06e69bccb427b437`
+- Whole-file SHA-256 `crates/hypermesh/fuzz/fuzz_targets/mesh_and_hull.rs` `c9cfce821713f80c0e7b64517350972d04387f04d5fefe05520cc1822688572b`
+- Whole-file SHA-256 `crates/hypermesh/fuzz/fuzz_targets/support/mod.rs` `0f37a002f4eed8334fef2d9eaf3767b1cdc01a53996491984f788661ffe11f81`
+- Whole-file SHA-256 `crates/hypermesh/src/error.rs` `eb4f59ba7fe7070acbeaa8a3a7833ee62324fd05aa7736f91e3b194207071765`
+- Whole-file SHA-256 `crates/hypermesh/src/boolean.rs` `d88f2e078c85137d357bb0e077b21355c33b91132ddc47102338988c3616a79e`
+- Whole-file SHA-256 `crates/hypermesh/tests/boolean.rs` `e008b21fa2553d19a95c9667d551ab2746248a06e86cb4682e01a6850923a34f`
+- Whole-file SHA-256 `crates/hypermesh/src/test_uncertainty.rs` `a18607b759e14b5db7efdff4eacfa38cea9e002033e8ba70debcb8242a724954`

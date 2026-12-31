@@ -5,6 +5,16 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypermesh Boolean program diagnostics (2026-12-31)
+
+Match the `reason` in `HypermeshError::InvalidBooleanProgram` on
+`hypermesh::error::BooleanProgramError`. It replaces a static string.
+`EmptyRoots` signals no requested outputs. `OperandOutOfBounds` identifies
+the node and mesh index. `NonEarlierDependency` identifies the node and
+its first invalid reference. `RootOutOfBounds` identifies the requested
+output and missing node. All indices are zero-based. An empty input slice
+still gives `EmptyInput` before program validation.
+
 ## Hyperlattice transform classification (2026-12-31)
 
 Replace `Matrix3TransformKind::Projective` and

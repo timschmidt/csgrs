@@ -716,7 +716,7 @@ impl SurfaceCellComplex {
         nodes: &[CellTruthNode],
         roots: &[u32],
     ) -> HypermeshResult<ExpressionClassifications> {
-        validate_cell_truth_program(nodes, roots, self.operand_count)?;
+        BooleanProgram::Expressions { nodes, roots }.validate(self.operand_count)?;
         let truth_len = (self.cell_count as usize).checked_mul(roots.len()).ok_or(
             HypermeshError::CapacityOverflow {
                 operation: "surface cell expression truth table",
@@ -786,50 +786,6 @@ fn evaluate_cell_truth_nodes(nodes: &[CellTruthNode], winding: &[i32], truth: &m
             CellTruthNode::Operation(operation) => u8::from(operation.contains(winding)),
         };
     }
-}
-
-/// Require an operand and a root, in-range indices and strictly earlier dependencies.
-/// Unused instructions are also validated. Repeated roots are valid.
-fn validate_cell_truth_program(
-    nodes: &[CellTruthNode],
-    roots: &[u32],
-    operand_count: usize,
-) -> HypermeshResult<()> {
-    if operand_count == 0 {
-        return Err(HypermeshError::InvalidBooleanProgram {
-            reason: "at least one operand is required",
-        });
-    }
-    if roots.is_empty() {
-        return Err(HypermeshError::InvalidBooleanProgram {
-            reason: "at least one output root is required",
-        });
-    }
-    for (node, instruction) in nodes.iter().enumerate() {
-        let dependency_is_valid = |dependency: u32| (dependency as usize) < node;
-        let valid = match *instruction {
-            CellTruthNode::False | CellTruthNode::True => true,
-            CellTruthNode::Operand(operand) => (operand as usize) < operand_count,
-            CellTruthNode::Operation(_) => operand_count != 0,
-            CellTruthNode::Not(input) => dependency_is_valid(input),
-            CellTruthNode::And([left, right])
-            | CellTruthNode::Or([left, right])
-            | CellTruthNode::Xor([left, right]) => {
-                dependency_is_valid(left) && dependency_is_valid(right)
-            }
-        };
-        if !valid {
-            return Err(HypermeshError::InvalidBooleanProgram {
-                reason: "a node references an absent operand or non-earlier dependency",
-            });
-        }
-    }
-    if roots.iter().any(|root| *root as usize >= nodes.len()) {
-        return Err(HypermeshError::InvalidBooleanProgram {
-            reason: "an output references an absent root",
-        });
-    }
-    Ok(())
 }
 
 /// Distinct corefined triangle shared by one or more authored sheets.
@@ -4844,22 +4800,6 @@ pub(crate) fn build_surface_arrangement(
     })
 }
 
-/// Check operation arity or validate expression references before constructing the soup.
-pub(crate) fn validate_surface_boolean_program(
-    program: BooleanProgram<'_>,
-    operand_count: usize,
-) -> HypermeshResult<()> {
-    match program {
-        BooleanProgram::Operation(_) if operand_count != 0 => Ok(()),
-        BooleanProgram::Operation(_) => Err(HypermeshError::InvalidBooleanProgram {
-            reason: "at least one operand is required",
-        }),
-        BooleanProgram::Expressions { nodes, roots } => {
-            validate_cell_truth_program(nodes, roots, operand_count)
-        }
-    }
-}
-
 impl ExactSurfaceArrangement {
     /// Evaluate the requested roots against this arrangement and assemble a shared output batch.
     pub(crate) fn materialize_program(
@@ -7856,15 +7796,26 @@ mod tests {
 
             assert!(matches!(
                 cells.classify_expressions(&[CellTruthNode::Operand(3)], &[0]),
-                Err(HypermeshError::InvalidBooleanProgram { .. })
+                Err(HypermeshError::InvalidBooleanProgram {
+                    reason: crate::error::BooleanProgramError::OperandOutOfBounds {
+                        node: 0,
+                        operand: 3,
+                        operand_count: 3
+                    }
+                })
             ));
             assert!(matches!(
                 cells.classify_expressions(&[CellTruthNode::Not(0)], &[0]),
-                Err(HypermeshError::InvalidBooleanProgram { .. })
+                Err(HypermeshError::InvalidBooleanProgram {
+                    reason: crate::error::BooleanProgramError::NonEarlierDependency {
+                        node: 0,
+                        dependency: 0
+                    }
+                })
             ));
             assert!(matches!(
                 cells.classify_expressions(&nodes, &[u32::MAX]),
-                Err(HypermeshError::InvalidBooleanProgram { .. })
+                Err(HypermeshError::InvalidBooleanProgram { reason: crate::error::BooleanProgramError::RootOutOfBounds { output: 0, root: u32::MAX, node_count } }) if node_count == nodes.len()
             ));
             assert_eq!(decisions.certainty(), MeshCertainty::Certified);
         }

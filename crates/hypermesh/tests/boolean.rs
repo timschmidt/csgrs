@@ -2,6 +2,11 @@
 //! and replay of retained surfaces. Box-cell tests constrain every boundary
 //! plane before checking membership in each open unit cell.
 
+#[path = "../fuzz/fuzz_targets/support/planar_edges.rs"]
+mod planar_edges;
+#[path = "../fuzz/fuzz_targets/support/translated_box_boundary.rs"]
+mod translated_box_boundary;
+
 /// Shared exact-zero controls for terminal-policy tests.
 #[path = "../src/test_uncertainty.rs"]
 mod test_uncertainty;
@@ -9,6 +14,7 @@ mod test_uncertainty;
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
+use hypermesh::error::BooleanProgramError;
 use hypermesh::{
     BooleanExpression, BooleanMeshBatch, BooleanMeshResult, BooleanOp, BooleanProgram,
     HypermeshError, MeshCertainty, MeshContext, Point3, PredicatePolicy, Real, Triangle,
@@ -329,7 +335,8 @@ fn additional_roots_share_pairwise_intersections() {
 }
 
 /// Resolve both operand differences and the complement of their union.
-/// Check the signed volumes and require materialization to name the unbounded root.
+/// Distinguish equal-volume differences by their oriented boundaries.
+/// Check signed volumes and require materialization to name the unbounded root.
 #[test]
 fn arbitrary_truth_dag_handles_reverse_difference_and_unbounded_complement() {
     let left = integer_box([0, 0, 0], [2, 2, 2]);
@@ -357,6 +364,18 @@ fn arbitrary_truth_dag_handles_reverse_difference_and_unbounded_complement() {
     .unwrap();
     assert_eq!(outcome.certainty, MeshCertainty::Certified);
     assert_eq!(outcome.value.results.len(), 3);
+    let vertices = translated_box_boundary::local_vertices(&outcome.value.vertices, &r(0)).unwrap();
+    let a = ([0; 3], [2; 3]);
+    let b = ([1; 3], [3; 3]);
+    for (row, boxes) in outcome.value.results.iter().zip([[a, b], [b, a]]) {
+        assert_balanced_boundary_indices(&outcome.value, row);
+        assert!(translated_box_boundary::matches(
+            &vertices,
+            row,
+            BooleanOp::Difference,
+            &boxes
+        ));
+    }
     assert_eq!(
         signed_six_volume(&outcome.value.vertices, &outcome.value.results[0]),
         r(42)
@@ -429,6 +448,72 @@ fn unary_disjoint_containment_and_contact_paths_are_total() {
     }
 }
 
+/// An unrequested instruction is still validated before any root or
+/// mesh. Each binary operator checks both references in argument order.
+#[test]
+fn program_errors_locate_the_first_invalid_reference() {
+    use BooleanExpression::{And, False, Not, Operand, Or, True, Xor};
+    use BooleanProgramError::{NonEarlierDependency, OperandOutOfBounds, RootOutOfBounds};
+
+    let empty = TriangleMesh::new(Vec::new(), Vec::new());
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let context = MeshContext::new(policy);
+        let reject = |instruction, reason| {
+            let nodes = [True, False, instruction];
+            let roots = [0, 0, u32::MAX];
+            let err = run(
+                &context,
+                &[&empty],
+                BooleanProgram::Expressions {
+                    nodes: &nodes,
+                    roots: &roots,
+                },
+            )
+            .unwrap_err();
+            assert_eq!(err, HypermeshError::InvalidBooleanProgram { reason });
+        };
+        reject(
+            Operand(u32::MAX),
+            OperandOutOfBounds {
+                node: 2,
+                operand: u32::MAX,
+                operand_count: 1,
+            },
+        );
+        reject(
+            Not(3),
+            NonEarlierDependency {
+                node: 2,
+                dependency: 3,
+            },
+        );
+        for binary in [And, Or, Xor] {
+            reject(
+                binary([7, 9]),
+                NonEarlierDependency {
+                    node: 2,
+                    dependency: 7,
+                },
+            );
+            reject(
+                binary([1, 2]),
+                NonEarlierDependency {
+                    node: 2,
+                    dependency: 2,
+                },
+            );
+            reject(
+                binary([1, 0]),
+                RootOutOfBounds {
+                    output: 2,
+                    root: u32::MAX,
+                    node_count: 3,
+                },
+            );
+        }
+    }
+}
+
 /// Check rejection of absent operands, invalid node or root references, and
 /// empty or open meshes. Error priority depends on whether an operand is present.
 #[test]
@@ -448,7 +533,9 @@ fn public_boolean_rejects_invalid_programs_and_meshes_in_order() {
                 roots: &[],
             },
         ),
-        Err(HypermeshError::InvalidBooleanProgram { .. })
+        Err(HypermeshError::InvalidBooleanProgram {
+            reason: BooleanProgramError::EmptyRoots
+        })
     ));
     assert!(matches!(
         run(
@@ -459,7 +546,13 @@ fn public_boolean_rejects_invalid_programs_and_meshes_in_order() {
                 roots: &[0],
             },
         ),
-        Err(HypermeshError::InvalidBooleanProgram { .. })
+        Err(HypermeshError::InvalidBooleanProgram {
+            reason: BooleanProgramError::OperandOutOfBounds {
+                node: 0,
+                operand: 1,
+                operand_count: 1
+            }
+        })
     ));
     assert!(matches!(
         run(
@@ -470,7 +563,12 @@ fn public_boolean_rejects_invalid_programs_and_meshes_in_order() {
                 roots: &[0],
             },
         ),
-        Err(HypermeshError::InvalidBooleanProgram { .. })
+        Err(HypermeshError::InvalidBooleanProgram {
+            reason: BooleanProgramError::NonEarlierDependency {
+                node: 0,
+                dependency: 0
+            }
+        })
     ));
     assert!(matches!(
         run(
@@ -481,7 +579,13 @@ fn public_boolean_rejects_invalid_programs_and_meshes_in_order() {
                 roots: &[1],
             },
         ),
-        Err(HypermeshError::InvalidBooleanProgram { .. })
+        Err(HypermeshError::InvalidBooleanProgram {
+            reason: BooleanProgramError::RootOutOfBounds {
+                output: 0,
+                root: 1,
+                node_count: 1
+            }
+        })
     ));
 
     let empty = TriangleMesh::new(Vec::new(), Vec::new());
@@ -495,7 +599,13 @@ fn public_boolean_rejects_invalid_programs_and_meshes_in_order() {
     );
     assert!(matches!(
         run(&context, &[&empty], invalid),
-        Err(HypermeshError::InvalidBooleanProgram { .. })
+        Err(HypermeshError::InvalidBooleanProgram {
+            reason: BooleanProgramError::RootOutOfBounds {
+                output: 0,
+                root: 0,
+                node_count: 0
+            }
+        })
     ));
     assert_eq!(
         run(
@@ -570,8 +680,8 @@ fn boolean_terminal_equality_obeys_strict_and_approximate_512() {
 #[test]
 fn approximate_results_do_not_certify_their_structure_for_later_operations() {
     // A slot through a block, with its front face 2^-600 behind the block's
-    // face x = 0: the offset is u + 2^-600, where u is an exact zero that no
-    // proof decides. Strict policy cannot separate the two faces, so it
+    // face x = 0. The offset is u + 2^-600, where u is an exact zero
+    // unresolved by this policy. Strict cannot separate the faces, so it
     // cannot build the difference; APPROXIMATE_512 builds it by consuming
     // its terminal. That result's claim that its triangles meet only in
     // shared vertices or edges rests on the consumed decision. A later strict

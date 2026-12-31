@@ -87,6 +87,40 @@ pub enum PolygonInputError {
     NonConvex,
 }
 
+/// First structural defect in a Boolean expression program with operands.
+/// All positions are zero-based. Validation checks the presence of roots,
+/// then every node in order, then the requested outputs in order.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BooleanProgramError {
+    /// The program requests no outputs.
+    EmptyRoots,
+    /// A node selects a mesh outside the ordered input slice.
+    OperandOutOfBounds {
+        /// Instruction containing the reference.
+        node: usize,
+        /// Supplied mesh index.
+        operand: u32,
+        /// Number of input meshes.
+        operand_count: usize,
+    },
+    /// An instruction refers to itself or a later or absent instruction.
+    NonEarlierDependency {
+        /// Instruction requiring a previously computed value.
+        node: usize,
+        /// First invalid node reference in argument order.
+        dependency: u32,
+    },
+    /// A requested result refers outside the node table.
+    RootOutOfBounds {
+        /// Position in the requested output order.
+        output: usize,
+        /// Supplied node index.
+        root: u32,
+        /// Number of instructions.
+        node_count: usize,
+    },
+}
+
 /// Errors reported by exact geometric routines.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum HypermeshError {
@@ -155,8 +189,8 @@ pub enum HypermeshError {
     /// A Boolean truth program has no outputs or contains an invalid operand,
     /// dependency, or root reference.
     InvalidBooleanProgram {
-        /// Program invariant that was violated.
-        reason: &'static str,
+        /// First defect found before mesh construction.
+        reason: BooleanProgramError,
     },
     /// A single-mesh conversion received a batch with zero or multiple result rows.
     ExpectedSingleBooleanOutput {
@@ -340,7 +374,32 @@ impl fmt::Display for HypermeshError {
                 "Boolean output contains {triangles} triangles but {sources} provenance rows"
             ),
             Self::InvalidBooleanProgram { reason } => {
-                write!(f, "invalid Boolean truth program: {reason}")
+                f.write_str("invalid Boolean truth program: ")?;
+                match reason {
+                    BooleanProgramError::EmptyRoots => {
+                        f.write_str("at least one output root is required")
+                    }
+                    BooleanProgramError::OperandOutOfBounds {
+                        node,
+                        operand,
+                        operand_count,
+                    } => write!(
+                        f,
+                        "node {node} references operand {operand} outside 0..{operand_count}"
+                    ),
+                    BooleanProgramError::NonEarlierDependency { node, dependency } => write!(
+                        f,
+                        "node {node} requires an earlier dependency, received {dependency}"
+                    ),
+                    BooleanProgramError::RootOutOfBounds {
+                        output,
+                        root,
+                        node_count,
+                    } => write!(
+                        f,
+                        "output {output} references root {root} outside 0..{node_count}"
+                    ),
+                }
             }
             Self::ExpectedSingleBooleanOutput { actual } => {
                 write!(f, "expected one Boolean output row, received {actual}")

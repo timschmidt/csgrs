@@ -196,8 +196,12 @@ positions. Use the ordinary point-cloud form when those proofs are absent.
 `BooleanProgram::Expressions` accepts a topologically ordered slice of
 `BooleanExpression` nodes and a slice of output roots. Nodes include constants,
 operands, `Not`, `And`, `Or`, `Xor`, and built-in operations. References must
-name earlier nodes and operand indices must be in range; malformed programs are
-rejected as `InvalidBooleanProgram` before geometry work begins.
+name earlier nodes and operand indices must be in range. With no meshes,
+`boolean` returns `EmptyInput`. Otherwise it requires at least one root,
+checks all nodes including unused ones, then checks the roots in order.
+Repeated roots are valid. On failure, `InvalidBooleanProgram` carries an
+`error::BooleanProgramError` identifying the first defect before geometry
+work begins.
 
 Each `BooleanMeshResult` records `exterior_inside`. Negation and constant-true
 expressions can describe unbounded regularized sets with finite oriented

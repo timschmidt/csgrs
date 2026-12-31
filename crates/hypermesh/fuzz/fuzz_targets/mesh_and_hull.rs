@@ -11,22 +11,16 @@
 mod support;
 
 use hypermesh::{
-    ExactGpuVertex, GpuMeshError, HypermeshError, MeshCertainty, MeshOutcome, Point3, Real,
-    Triangle, TriangleMesh, approximate_gpu_mesh_f32, approximate_gpu_mesh_f64,
+    ExactGpuVertex, GpuMeshError, HypermeshError, MeshCertainty, Point3, Real, Triangle,
+    TriangleMesh, approximate_gpu_mesh_f32, approximate_gpu_mesh_f64,
     approximate_interleaved_gpu_mesh_f32, approximate_interleaved_gpu_mesh_f64, convex_hull,
     convex_hull_with_coplanar_groups, convex_hull_with_retained_facts, polygon_soup,
 };
-use support::CONTEXT;
+use support::{CONTEXT, certified};
 
 /// Embed the fixture's integer x, y and z without approximation.
 fn point([x, y, z]: [i32; 3]) -> Point3 {
     Point3::new(x.into(), y.into(), z.into())
-}
-
-/// All geometric decisions for these bounded integer inputs must complete exactly.
-fn certified<T>(outcome: MeshOutcome<T>) -> T {
-    assert_eq!(outcome.certainty, MeshCertainty::Certified);
-    outcome.value
 }
 
 /// Subtract integer points or vectors in the fixture's bounded coordinate frame.

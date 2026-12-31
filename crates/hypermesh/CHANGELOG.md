@@ -2,6 +2,9 @@
 
 ## [0.1.0] - Unreleased
 
+- Identify malformed Boolean programs with typed node and output
+  diagnostics. See the [program migration](../../docs/MIGRATIONS.md#hypermesh-boolean-program-diagnostics-2026-12-31).
+
 - Preserve the decision and scalar errors when constructing a crossing
   of projected face constraints. A determinant judged zero by an
   approximate terminal now stops the split as `PredicateUndecided`.

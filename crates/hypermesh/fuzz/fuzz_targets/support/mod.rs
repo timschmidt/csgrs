@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use hypermesh::{
-    BooleanMeshBatch, BooleanMeshResult, BooleanOp, HypermeshResult, MeshContext, MeshOutcome,
+    BooleanMeshBatch, BooleanMeshResult, BooleanOp, MeshCertainty, MeshContext, MeshOutcome,
     Point3, PredicatePolicy, Real, Triangle, TriangleMesh, boolean_mesh_closure_evidence,
 };
 use hyperreal::{Rational, StructuralKind};
@@ -14,9 +14,11 @@ use hyperreal::{Rational, StructuralKind};
 /// Policy used by the approximate-terminal campaigns, including their validation predicates.
 pub const CONTEXT: MeshContext = MeshContext::new(PredicatePolicy::APPROXIMATE_512);
 
-/// Extract a fixture value or propagate its error. Successful predicate certainty is discarded.
-pub fn value<T>(result: HypermeshResult<MeshOutcome<T>>) -> HypermeshResult<T> {
-    result.map(MeshOutcome::into_value)
+/// Require a certified operation receipt before taking a value from an
+/// exact fixture. Inherited construction evidence needs a separate check.
+pub fn certified<T>(outcome: MeshOutcome<T>) -> T {
+    assert_eq!(outcome.certainty, MeshCertainty::Certified);
+    outcome.value
 }
 
 /// Sequential byte decoder with deterministic zero padding at end of input.

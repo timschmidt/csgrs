@@ -18,13 +18,13 @@ hyperreal = { path = "../../hyperreal" }
 [[bin]]
 name = "polygon_predicates"
 path = "fuzz_targets/polygon_predicates.rs"
-test = false
+test = true
 doc = false
 
 [[bin]]
 name = "bvh_queries"
 path = "fuzz_targets/bvh_queries.rs"
-test = false
+test = true
 doc = false
 
 [[bin]]
@@ -48,7 +48,7 @@ doc = false
 [[bin]]
 name = "boolean_input_validation"
 path = "fuzz_targets/boolean_input_validation.rs"
-test = false
+test = true
 doc = false
 
 [[bin]]

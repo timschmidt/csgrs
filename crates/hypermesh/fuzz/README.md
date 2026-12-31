@@ -2,8 +2,21 @@
 
 The targets construct bounded exact-real geometry across rational and symbolic
 Hyperreal representations. Primitive floats are not used to choose topology.
-Every target supplies an explicit `APPROXIMATE_512` `MeshContext`, and every
-successful operation exposes whether its 512-bit terminal was consumed.
+Every target supplies an explicit `APPROXIMATE_512` `MeshContext`.
+Rectangle intersections also run under `STRICT`. The integer BVH and
+polygon fixtures require certified decisions even when a terminal is allowed.
+
+`bvh_queries` compares source indices, exact extrema and ordered box
+callbacks with the decoded integer origins. Self-queries include every
+diagonal entry and both directions of each closed-box overlap. These are
+broad-phase hits. The point checks cover a mismatched query length and
+in-place moves across the indexed plane.
+
+`polygon_predicates` checks the side, exact oriented cycles and source
+labels of triangle and rectangle clips. A cut through the whole face
+keeps it on the left. A point or line alone cannot form a polygon.
+Rectangle contact checks distinguish disjoint, point, segment and area
+results. Only the point and segment results supply contact coordinates.
 
 `mesh_and_hull` checks the exact rejection for an extra face on a closed
 tetrahedron, including geometric duplicates and out-of-range indices. Every
@@ -43,7 +56,8 @@ The Boolean suite is split by purpose:
   for raw and retained-native views, including the shared four-root program.
 - `boolean_input_validation` mutates valid closed meshes into empty,
   out-of-range, degenerate, open, and non-PWN inputs and requires the public
-  APIs to return the documented error.
+  APIs to return the documented error. It also checks the typed reason
+  for a missing root list, invalid operand, self-reference or absent root.
 - `boolean_hyperreal_representations` constructs coordinates from every public
   Hyperreal `StructuralKind`: exact rational, pi-like, exp-like, sqrt-like,
   log-like, exact trigonometric, product-constant, and opaque computable. It
@@ -95,6 +109,7 @@ Compile every target:
 
 ```sh
 cargo check --manifest-path fuzz/Cargo.toml --bins
+cargo test --manifest-path fuzz/Cargo.toml --bins
 ```
 
 Run bounded smoke campaigns from the Hypermesh crate directory:
