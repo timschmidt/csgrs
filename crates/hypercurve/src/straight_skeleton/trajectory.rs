@@ -24,21 +24,24 @@ fn trajectory_line(point: &Point2, dx: &Real, dy: &Real) -> StraightSkeletonTraj
 
 /// Store linear motion as the segment between the graph nodes. A nonlinear arc keeps
 /// the conic coefficients, family and optional affine time for that finite branch.
+/// A refused conic owner stops graph construction before insertion.
 pub(super) fn arc_geometry_from_trajectory(
     trajectory: StraightSkeletonVertexTrajectory2,
-) -> StraightSkeletonArcGeometry2 {
-    match trajectory.geometry {
+) -> CurveResult<StraightSkeletonArcGeometry2> {
+    Ok(match trajectory.geometry {
         StraightSkeletonTrajectoryGeometry2::Line { .. } => {
             StraightSkeletonArcGeometry2::LineSegment
         }
         StraightSkeletonTrajectoryGeometry2::Conic(equation) => {
-            StraightSkeletonArcGeometry2::ConicBranch(Box::new(StraightSkeletonConicBranch2 {
-                kind: trajectory.kind,
-                equation,
-                affine_time: trajectory.affine_time,
-            }))
+            StraightSkeletonArcGeometry2::ConicBranch(crate::storage::require_slots(
+                crate::storage::boxed(StraightSkeletonConicBranch2 {
+                    kind: trajectory.kind,
+                    equation,
+                    affine_time: trajectory.affine_time,
+                }),
+            )?)
         }
-    }
+    })
 }
 
 /// Eliminate time between incident unit-speed support equations. The selected

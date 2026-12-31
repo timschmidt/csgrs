@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Handle straight skeleton storage refusal (2026-12-31)
+
+When building a straight skeleton or predicting events, handle a
+`StraightSkeleton` blocker with reason `StorageUnavailable` before
+reading the graph, trajectory list or events. This can now occur when
+reserving source rows, gathering three supports, copying a trial
+splice, allocating a conic branch or growing an event list. A global
+contact query can also report refusal from its nested line schedule.
+
+Retry from the original contour or path when storage is available.
+Cancellation still requires a fresh work scope and a live token.
+A refused prediction says nothing about whether a contact exists.
+Signatures and successful outputs are unchanged.
+
 ## Handle work refusal in native views and skeleton queries (2026-12-31)
 
 `Curve2::native_image` and `Curve2::native_segment` can return a

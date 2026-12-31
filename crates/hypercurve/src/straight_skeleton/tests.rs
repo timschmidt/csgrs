@@ -1,3 +1,5 @@
+mod workspaces;
+
 use super::*;
 use crate::arc_bezier::rational_bezier_circular_arc;
 use crate::{
@@ -919,6 +921,7 @@ fn local_arc_queue_distinguishes_vanish_and_bubble_candidates() {
             node.kind() == &StraightSkeletonNodeKind2::BubbleEvent { source_edge: 3 }
         })
     );
+    workspaces::sector(&sector);
 }
 
 /// The side lines meet the shrinking radius-three circle on the symmetry axis at
@@ -1166,6 +1169,7 @@ fn reflex_line_arc_fixture_has_an_exact_first_splice() {
         "{evidence:?}"
     );
     assert!(evidence.skeleton().is_some());
+    workspaces::splice(&source);
 }
 
 /// Inspect both orientations of a splice. Verify its zero radius at birth, subsequent expansion
@@ -2993,6 +2997,9 @@ fn line_contact_query_reports_split_after_an_earlier_edge_collapse() {
             hit_source_edge: 0,
         }
     );
+    workspaces::growing::<StraightSkeletonGlobalContactEvent2, _>(|| {
+        source.straight_skeleton_global_contact_events()
+    });
 }
 
 /// A terminal vertex contact can share a node with an already recorded line split.
@@ -3022,7 +3029,10 @@ fn line_contact_query_retains_a_split_in_a_shared_event_node() {
             hit_source_edge: 0,
         },
     };
-    assert_eq!(graph.line_split_contacts(), std::slice::from_ref(&expected));
+    assert_eq!(
+        graph.line_split_contacts().unwrap(),
+        std::slice::from_ref(&expected)
+    );
     let index = terminal_vertex_node(
         &mut graph.nodes,
         point,
@@ -3036,7 +3046,7 @@ fn line_contact_query_retains_a_split_in_a_shared_event_node() {
         StraightSkeletonNodeKind2::EventCluster { .. }
     ));
     assert_eq!(skeleton_split_event_count(&graph), 1);
-    assert_eq!(graph.line_split_contacts(), [expected]);
+    assert_eq!(graph.line_split_contacts().unwrap(), [expected]);
 }
 
 /// A terminal vertex retains its incident supports when one of its recorded collapses
@@ -3332,6 +3342,7 @@ fn nonadjacent_line_and_arc_interiors_schedule_an_exact_squeeze() {
         StraightSkeletonStage2::Complete,
         "{evidence:?}"
     );
+    workspaces::squeeze(&source);
 }
 
 /// Reverse the concave split fixture and require a completed graph with one split event.

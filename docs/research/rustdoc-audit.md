@@ -66765,9 +66765,13 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Native curve views and skeleton work limits (31 December 2026)](rustdoc-audit.part-6.md#native-curve-views-and-skeleton-work-limits-31-december-2026)
 
+## Skeleton workspaces and conic branches (31 December 2026)
+
+[Skeleton workspaces and conic branches (31 December 2026)](rustdoc-audit.part-6.md#skeleton-workspaces-and-conic-branches-31-december-2026)
+
 ## Next work
 
-At this checkpoint 846 Rust files match explicit versions and 2,783
+At this checkpoint 857 Rust files match explicit versions and 2,774
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66779,8 +66783,10 @@ Check generated code and retained stage access for warm unary maps.
 The [box experiment](rustdoc-audit.part-6.md#native-curve-views-and-skeleton-work-limits-31-december-2026)
 did not recover the lost time. Check shared root result lists and
 diagnostic storage separately from scalar allocation.
-Check the remaining straight-skeleton support, trajectory, event
-and graph allocations, inner work checks and the local arc predictor.
+Check straight skeleton event-node and collapse list growth, ridge
+arcs, adjacency maps, candidate lists and work polls inside the
+line and mixed schedules. Finish the main skeleton test module.
+Measure the cost of smooth-circle and conic trajectory checks.
 Check the retained primitive shortcuts in region consumers under denial. Review the nonrational source bounds that
 still prevent further certified image separation.
 Keep degree, work and memory bounds distinct.

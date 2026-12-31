@@ -15,6 +15,9 @@
 //! Aurenhammer. Adjacent supports are eliminated into exact implicit linear,
 //! elliptic, hyperbolic, or parabolic vertex paths before event scheduling.
 
+mod initial;
+use initial::{source_cycle, source_nodes, source_records, support_triple};
+
 mod event_nodes;
 use event_nodes::*;
 
@@ -48,6 +51,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use hyperreal::{Real, RealSign};
 
 use crate::classify::{compare_reals, is_zero, real_sign};
+use crate::policy::check_curve_work;
+use crate::storage::{self, require_slots, workspace};
 use crate::{Classification, Contour2, CurveContext, CurveFamily2, CurveResult, Point2, Segment2};
 
 /// How the skeleton dispatcher admits an input family. Each contour still
@@ -975,41 +980,47 @@ impl StraightSkeleton2 {
 
     /// Project each original-support split onto its node's position and time, including
     /// splits sharing the node with simultaneous terminal or collapse transitions.
-    fn line_split_contacts(&self) -> Vec<StraightSkeletonGlobalContactEvent2> {
+    /// A refused append or work interruption discards the entire list.
+    fn line_split_contacts(&self) -> CurveResult<Vec<StraightSkeletonGlobalContactEvent2>> {
         /// Descend through simultaneous transitions without changing their stored order.
         fn collect(
             kind: &StraightSkeletonNodeKind2,
             node: &StraightSkeletonNode2,
             contacts: &mut Vec<StraightSkeletonGlobalContactEvent2>,
-        ) {
+        ) -> CurveResult<()> {
+            check_curve_work()?;
             match kind {
                 StraightSkeletonNodeKind2::SplitEvent {
                     left_source_edge,
                     right_source_edge,
                     hit_source_edge,
-                } => contacts.push(StraightSkeletonGlobalContactEvent2 {
-                    kind: StraightSkeletonGlobalContactKind2::Split {
-                        source_vertex: *right_source_edge,
-                        left_source_edge: *left_source_edge,
-                        right_source_edge: *right_source_edge,
-                        hit_source_edge: *hit_source_edge,
+                } => require_slots(storage::push(
+                    contacts,
+                    StraightSkeletonGlobalContactEvent2 {
+                        kind: StraightSkeletonGlobalContactKind2::Split {
+                            source_vertex: *right_source_edge,
+                            left_source_edge: *left_source_edge,
+                            right_source_edge: *right_source_edge,
+                            hit_source_edge: *hit_source_edge,
+                        },
+                        time: node.time().clone(),
+                        point: node.point().clone(),
                     },
-                    time: node.time().clone(),
-                    point: node.point().clone(),
-                }),
+                ))?,
                 StraightSkeletonNodeKind2::EventCluster { events } => {
                     for event in events {
-                        collect(event, node, contacts);
+                        collect(event, node, contacts)?;
                     }
                 }
                 _ => {}
             }
+            Ok(())
         }
         let mut contacts = Vec::new();
         for node in self.nodes() {
-            collect(node.kind(), node, &mut contacts);
+            collect(node.kind(), node, &mut contacts)?;
         }
-        contacts
+        Ok(contacts)
     }
 
     /// Return the last wavefront event time, including disappearance of a detached
@@ -1135,8 +1146,9 @@ fn moving_line_supports(
     lines: &[&crate::LineSeg2],
     orientation: RealSign,
 ) -> CurveResult<Vec<MovingSupport2>> {
-    let mut supports = Vec::with_capacity(lines.len());
+    let mut supports = require_slots(workspace(lines.len()))?;
     for (source_edge, line) in lines.iter().enumerate() {
+        check_curve_work()?;
         let (normal_x, normal_y, constant) = moving_line_equation(line, orientation)?;
         supports.push(MovingSupport2 {
             source_edge,
@@ -1531,6 +1543,7 @@ impl Contour2 {
     /// comparison yields a scalar-sign blocker.
     /// A denied work scope or cancellation blocks the query before
     /// construction or publication, including an empty result.
+    /// A refused workspace or result row returns a storage blocker.
     pub fn straight_skeleton_vertex_trajectories(
         &self,
     ) -> crate::ExactCurveResult<Vec<StraightSkeletonVertexTrajectory2>> {
@@ -1556,13 +1569,11 @@ impl Contour2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<StraightSkeletonVertexTrajectory2>>> {
         let orientation = decided!(self.skeleton_source_orientation(policy)?, Ok);
-        let mut supports = Vec::with_capacity(self.segments().len());
-        for segment in self.segments() {
-            supports.push(shape_preserving_support(segment, orientation)?);
-        }
-        let mut trajectories = Vec::with_capacity(supports.len());
+        let supports = self.skeleton_supports(orientation)?;
+        let mut trajectories = require_slots(workspace(supports.len()))?;
         let start_time = Real::zero();
         for source_vertex in 0..supports.len() {
+            check_curve_work()?;
             let left_source_edge = (source_vertex + supports.len() - 1) % supports.len();
             let right_source_edge = source_vertex;
             let trajectory = decided!(
@@ -1597,6 +1608,7 @@ impl Contour2 {
     /// vanish candidate. Global contacts can precede a predicted local event.
     /// A denied work scope or cancellation blocks the query before
     /// construction or publication, including an empty result.
+    /// A refused workspace or result row returns a storage blocker.
     pub fn straight_skeleton_local_arc_events(
         &self,
     ) -> crate::ExactCurveResult<Vec<StraightSkeletonLocalArcEvent2>> {
@@ -1623,20 +1635,22 @@ impl Contour2 {
         let count = self.segments().len();
         if let Some(circle) = decided!(self.smooth_circle_for_event_query(policy)?, Ok) {
             let time = circle.radius_squared().sqrt()?;
-            return Ok(Classification::Decided(
-                (0..count)
-                    .map(|source_edge| StraightSkeletonLocalArcEvent2 {
-                        source_edge,
-                        time: time.clone(),
-                        point: circle.center().clone(),
-                        kind: StraightSkeletonLocalArcEventKind2::Vanish,
-                    })
-                    .collect(),
-            ));
+            let mut events = require_slots(workspace(count))?;
+            for source_edge in 0..count {
+                check_curve_work()?;
+                events.push(StraightSkeletonLocalArcEvent2 {
+                    source_edge,
+                    time: time.clone(),
+                    point: circle.center().clone(),
+                    kind: StraightSkeletonLocalArcEventKind2::Vanish,
+                });
+            }
+            return Ok(Classification::Decided(events));
         }
-        let mut nonconvex = Vec::with_capacity(count);
-        let mut smooth = Vec::with_capacity(count);
+        let mut nonconvex = require_slots(workspace(count))?;
+        let mut smooth = require_slots(workspace(count))?;
         for vertex in 0..count {
+            check_curve_work()?;
             let incoming = segment_end_tangent(&self.segments()[(vertex + count - 1) % count]);
             let outgoing = segment_start_tangent(&self.segments()[vertex]);
             let turn = &incoming.0 * &outgoing.1 - &incoming.1 * &outgoing.0;
@@ -1656,11 +1670,7 @@ impl Contour2 {
                 }
             }
         }
-        let supports = self
-            .segments()
-            .iter()
-            .map(|segment| shape_preserving_support(segment, orientation))
-            .collect::<CurveResult<Vec<_>>>()?;
+        let supports = self.skeleton_supports(orientation)?;
         let orientation_scalar = match orientation {
             RealSign::Positive => Real::one(),
             RealSign::Negative => -Real::one(),
@@ -1690,6 +1700,7 @@ impl Contour2 {
         };
         let mut events = Vec::new();
         for source_edge in 0..count {
+            check_curve_work()?;
             let Segment2::Arc(_) = &self.segments()[source_edge] else {
                 continue;
             };
@@ -1698,11 +1709,7 @@ impl Contour2 {
             } else {
                 let previous = (source_edge + count - 1) % count;
                 let next = (source_edge + 1) % count;
-                let triple = vec![
-                    supports[previous].clone(),
-                    supports[source_edge].clone(),
-                    supports[next].clone(),
-                ];
+                let triple = support_triple(&supports, [previous, source_edge, next])?;
                 let pair_starts = [
                     (self.segments()[source_edge].start(), &start_time),
                     (self.segments()[source_edge].end(), &start_time),
@@ -1752,16 +1759,19 @@ impl Contour2 {
                         ));
                     }
                 };
-            events.push(StraightSkeletonLocalArcEvent2 {
-                source_edge,
-                time,
-                point,
-                kind: if bubble {
-                    StraightSkeletonLocalArcEventKind2::Bubble
-                } else {
-                    StraightSkeletonLocalArcEventKind2::Vanish
+            require_slots(storage::push(
+                &mut events,
+                StraightSkeletonLocalArcEvent2 {
+                    source_edge,
+                    time,
+                    point,
+                    kind: if bubble {
+                        StraightSkeletonLocalArcEventKind2::Bubble
+                    } else {
+                        StraightSkeletonLocalArcEventKind2::Vanish
+                    },
                 },
-            });
+            ))?;
         }
         for index in 1..events.len() {
             let mut cursor = index;
@@ -1789,6 +1799,7 @@ impl Contour2 {
     /// event queue, not by this per-class predictor.
     /// A denied work scope or cancellation blocks the query before
     /// construction or publication, including an empty result.
+    /// A refused workspace or result row returns a storage blocker.
     pub fn straight_skeleton_splice_events(
         &self,
     ) -> crate::ExactCurveResult<Vec<StraightSkeletonSpliceEvent2>> {
@@ -1812,40 +1823,13 @@ impl Contour2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<StraightSkeletonSpliceEvent2>>> {
         let orientation = decided!(self.skeleton_source_orientation(policy)?, Ok);
-        let supports = self
-            .segments()
-            .iter()
-            .map(|segment| shape_preserving_support(segment, orientation))
-            .collect::<CurveResult<Vec<_>>>()?;
+        let supports = self.skeleton_supports(orientation)?;
         let count = supports.len();
-        let support_records = supports
-            .iter()
-            .cloned()
-            .enumerate()
-            .map(|(source_edge, geometry)| ShapePreservingSupportRecord2 {
-                geometry,
-                provenance: StraightSkeletonSupportProvenance2::SourceEdge { source_edge },
-            })
-            .collect::<Vec<_>>();
-        let active_template = ActiveShapePreservingCycle2 {
-            supports: (0..count).collect(),
-            pair_start: (0..count)
-                .map(|right| (((right + count - 1) % count, right), right))
-                .collect(),
-            pair_branch: BTreeMap::new(),
-        };
-        let node_template = self
-            .segments()
-            .iter()
-            .enumerate()
-            .map(|(source_vertex, segment)| StraightSkeletonNode2 {
-                point: segment.start().clone(),
-                time: Real::zero(),
-                kind: StraightSkeletonNodeKind2::SourceVertex { source_vertex },
-            })
-            .collect::<Vec<_>>();
+        let support_records = source_records(supports.into_iter())?;
+        let node_template = source_nodes(self.segments().iter().map(Segment2::start))?;
         let mut events = Vec::new();
         for source_vertex in 0..count {
+            check_curve_work()?;
             let incoming =
                 segment_end_tangent(&self.segments()[(source_vertex + count - 1) % count]);
             let outgoing = segment_start_tangent(&self.segments()[source_vertex]);
@@ -1884,9 +1868,11 @@ impl Contour2 {
                     time,
                     point,
                 };
-                let mut transitioned_records = support_records.clone();
-                let mut transitioned_cycle = active_template.clone();
-                let mut transitioned_nodes = node_template.clone();
+                // Each trial mutates its own source cycle and graph. Copy
+                // the original zero times even on later tangencies.
+                let mut transitioned_records = require_slots(storage::copy(&support_records))?;
+                let mut transitioned_cycle = source_cycle(count)?;
+                let mut transitioned_nodes = require_slots(storage::copy(&node_template))?;
                 let mut transitioned_arcs = Vec::new();
                 let (splice_node, generated) = match materialize_splice_topology_transition(
                     &mut transitioned_nodes,
@@ -1934,7 +1920,7 @@ impl Contour2 {
                         crate::UncertaintyReason::Predicate,
                     ));
                 }
-                events.push(event);
+                require_slots(storage::push(&mut events, event))?;
             }
         }
         if !sort_splice_events(&mut events, policy) {
@@ -1959,6 +1945,7 @@ impl Contour2 {
     /// nonincident target. A repeated circle cover is invalid.
     /// A denied work scope or cancellation blocks the query before
     /// construction or publication, including an empty result.
+    /// A refused workspace or result row returns a storage blocker.
     pub fn straight_skeleton_global_contact_events(
         &self,
     ) -> crate::ExactCurveResult<Vec<StraightSkeletonGlobalContactEvent2>> {
@@ -1989,11 +1976,7 @@ impl Contour2 {
         {
             return Ok(Classification::Decided(Vec::new()));
         }
-        let supports = self
-            .segments()
-            .iter()
-            .map(|segment| shape_preserving_support(segment, orientation))
-            .collect::<CurveResult<Vec<_>>>()?;
+        let supports = self.skeleton_supports(orientation)?;
         let count = supports.len();
         if self
             .segments()
@@ -2006,36 +1989,14 @@ impl Contour2 {
                     crate::UncertaintyReason::Predicate,
                 ));
             };
-            return Ok(Classification::Decided(skeleton.line_split_contacts()));
+            return Ok(Classification::Decided(skeleton.line_split_contacts()?));
         }
-        let support_records = supports
-            .iter()
-            .cloned()
-            .enumerate()
-            .map(|(source_edge, geometry)| ShapePreservingSupportRecord2 {
-                geometry,
-                provenance: StraightSkeletonSupportProvenance2::SourceEdge { source_edge },
-            })
-            .collect::<Vec<_>>();
-        let nodes = self
-            .segments()
-            .iter()
-            .enumerate()
-            .map(|(source_vertex, segment)| StraightSkeletonNode2 {
-                point: segment.start().clone(),
-                time: Real::zero(),
-                kind: StraightSkeletonNodeKind2::SourceVertex { source_vertex },
-            })
-            .collect::<Vec<_>>();
-        let active = ActiveShapePreservingCycle2 {
-            supports: (0..count).collect(),
-            pair_start: (0..count)
-                .map(|right| (((right + count - 1) % count, right), right))
-                .collect(),
-            pair_branch: BTreeMap::new(),
-        };
+        let support_records = source_records(supports.into_iter())?;
+        let nodes = source_nodes(self.segments().iter().map(Segment2::start))?;
+        let active = source_cycle(count)?;
         let mut reflex = Vec::new();
         for source_vertex in 0..count {
+            check_curve_work()?;
             let incoming =
                 segment_end_tangent(&self.segments()[(source_vertex + count - 1) % count]);
             let outgoing = segment_start_tangent(&self.segments()[source_vertex]);
@@ -2043,7 +2004,7 @@ impl Contour2 {
             match real_sign(&turn, policy) {
                 Some(RealSign::Zero) => {}
                 Some(sign) if sign == orientation => {}
-                Some(_) => reflex.push(source_vertex),
+                Some(_) => require_slots(storage::push(&mut reflex, source_vertex))?,
                 None => {
                     return Ok(Classification::Uncertain(
                         crate::UncertaintyReason::RealSign,
@@ -2054,6 +2015,7 @@ impl Contour2 {
 
         let mut local_bound = None;
         for active_index in 0..count {
+            check_curve_work()?;
             let candidate = match shape_preserving_edge_event_candidate(
                 &active,
                 &support_records,
@@ -2083,8 +2045,8 @@ impl Contour2 {
             RealSign::Negative => -Real::one(),
             RealSign::Zero => unreachable!(),
         };
-        for support in &supports {
-            let ShapePreservingSupport2::Circle { signed_radius, .. } = support else {
+        for record in &support_records {
+            let ShapePreservingSupport2::Circle { signed_radius, .. } = &record.geometry else {
                 continue;
             };
             let collapse_time = (signed_radius / &orientation_scalar)?;
@@ -2119,6 +2081,7 @@ impl Contour2 {
             let left_source_edge = (source_vertex + count - 1) % count;
             let right_source_edge = source_vertex;
             for hit_source_edge in 0..count {
+                check_curve_work()?;
                 if hit_source_edge == left_source_edge || hit_source_edge == right_source_edge {
                     continue;
                 }
@@ -2162,16 +2125,19 @@ impl Contour2 {
                         orientation,
                         policy,
                     )? {
-                        Ok(true) => events.push(StraightSkeletonGlobalContactEvent2 {
-                            kind: StraightSkeletonGlobalContactKind2::Split {
-                                source_vertex,
-                                left_source_edge,
-                                right_source_edge,
-                                hit_source_edge,
+                        Ok(true) => require_slots(storage::push(
+                            &mut events,
+                            StraightSkeletonGlobalContactEvent2 {
+                                kind: StraightSkeletonGlobalContactKind2::Split {
+                                    source_vertex,
+                                    left_source_edge,
+                                    right_source_edge,
+                                    hit_source_edge,
+                                },
+                                time,
+                                point,
                             },
-                            time,
-                            point,
-                        }),
+                        ))?,
                         Ok(false) => {}
                         Err(_) => {
                             return Ok(Classification::Uncertain(
@@ -2184,6 +2150,7 @@ impl Contour2 {
         }
         for first_source_edge in 0..count {
             for second_source_edge in (first_source_edge + 1)..count {
+                check_curve_work()?;
                 if second_source_edge == first_source_edge + 1
                     || (first_source_edge == 0 && second_source_edge + 1 == count)
                 {
@@ -2238,14 +2205,17 @@ impl Contour2 {
                         }
                     }
                     if both_strict {
-                        events.push(StraightSkeletonGlobalContactEvent2 {
-                            kind: StraightSkeletonGlobalContactKind2::Squeeze {
-                                first_source_edge,
-                                second_source_edge,
+                        require_slots(storage::push(
+                            &mut events,
+                            StraightSkeletonGlobalContactEvent2 {
+                                kind: StraightSkeletonGlobalContactKind2::Squeeze {
+                                    first_source_edge,
+                                    second_source_edge,
+                                },
+                                time,
+                                point,
                             },
-                            time,
-                            point,
-                        });
+                        ))?;
                     }
                 }
             }
@@ -2275,6 +2245,7 @@ impl Contour2 {
     /// turn is a self-contact and an undecided cover leaves the graph blocked.
     /// A denied work scope or cancellation blocks the query before
     /// construction or publication, including an empty result.
+    /// A refused workspace or result row returns a storage blocker.
     pub fn straight_skeleton(&self) -> crate::ExactCurveResult<StraightSkeletonResult2> {
         crate::policy::curve_result_with_work(|| {
             self.straight_skeleton_with_policy(&crate::policy::principal_context())
@@ -2345,8 +2316,9 @@ impl Contour2 {
             }
         }
 
-        let mut lines = Vec::with_capacity(source_edge_count);
+        let mut lines = require_slots(workspace(source_edge_count))?;
         for (segment_index, segment) in self.segments().iter().enumerate() {
+            check_curve_work()?;
             match segment {
                 Segment2::Line(line) => lines.push(line),
                 _ => {
@@ -2511,11 +2483,7 @@ impl Contour2 {
             }
             None => return Ok(blocked(StraightSkeletonBlocker2::UncertainOrientation)),
         };
-        let supports = self
-            .segments()
-            .iter()
-            .map(|segment| shape_preserving_support(segment, orientation))
-            .collect::<CurveResult<Vec<_>>>()?;
+        let supports = self.skeleton_supports(orientation)?;
         let ShapePreservingSupport2::Line {
             normal_x,
             normal_y,
@@ -2605,37 +2573,31 @@ impl Contour2 {
                 }));
             }
         };
-        let mut nodes = self
-            .segments()
-            .iter()
-            .enumerate()
-            .map(|(source_vertex, segment)| StraightSkeletonNode2 {
-                point: segment.start().clone(),
-                time: Real::zero(),
-                kind: StraightSkeletonNodeKind2::SourceVertex { source_vertex },
-            })
-            .collect::<Vec<_>>();
+        let mut nodes = source_nodes(self.segments().iter().map(Segment2::start))?;
         let event_node = nodes.len();
-        nodes.push(StraightSkeletonNode2 {
-            point: event_point,
-            time: event_time.clone(),
-            kind: StraightSkeletonNodeKind2::EdgeEvent {
-                collapsed_source_edges: vec![0, 1],
+        require_slots(storage::push(
+            &mut nodes,
+            StraightSkeletonNode2 {
+                point: event_point,
+                time: event_time.clone(),
+                kind: StraightSkeletonNodeKind2::EdgeEvent {
+                    collapsed_source_edges: require_slots(storage::copy(&[0, 1]))?,
+                },
             },
-        });
-        let arcs = trajectories
-            .into_iter()
-            .enumerate()
-            .map(|(source_vertex, trajectory)| StraightSkeletonArc2 {
+        ))?;
+        let mut arcs = require_slots(workspace(trajectories.len()))?;
+        for (source_vertex, trajectory) in trajectories.into_iter().enumerate() {
+            check_curve_work()?;
+            arcs.push(StraightSkeletonArc2 {
                 start_node: source_vertex,
                 end_node: event_node,
                 kind: StraightSkeletonArcKind2::VertexBisector {
                     left_source_edge: trajectory.left_source_edge,
                     right_source_edge: trajectory.right_source_edge,
                 },
-                geometry: arc_geometry_from_trajectory(trajectory),
-            })
-            .collect();
+                geometry: arc_geometry_from_trajectory(trajectory)?,
+            });
+        }
         Ok(Some(StraightSkeletonResult2 {
             stage: StraightSkeletonStage2::Complete,
             source_edge_count: 2,
@@ -2724,7 +2686,7 @@ impl Contour2 {
             match real_sign(&turn, policy) {
                 Some(sign) if sign == orientation => {}
                 Some(RealSign::Positive | RealSign::Negative) => {
-                    reflex_vertices.push(vertex_index);
+                    require_slots(storage::push(&mut reflex_vertices, vertex_index))?;
                 }
                 Some(RealSign::Zero) => {}
                 None => {
@@ -2736,16 +2698,13 @@ impl Contour2 {
                 }
             }
         }
-        let supports = self
-            .segments()
-            .iter()
-            .map(|segment| shape_preserving_support(segment, orientation))
-            .collect::<CurveResult<Vec<_>>>()?;
-        let source_points = self
-            .segments()
-            .iter()
-            .map(|segment| segment.start().clone())
-            .collect::<Vec<_>>();
+        let supports = self.skeleton_supports(orientation)?;
+        let mut source_points = require_slots(workspace(self.segments().len()))?;
+        source_points.extend(
+            self.segments()
+                .iter()
+                .map(|segment| segment.start().clone()),
+        );
         let requires_general_scheduler =
             self.segments()
                 .iter()
@@ -3023,39 +2982,11 @@ fn build_general_shape_preserving_straight_skeleton(
         )));
     }
     let source_edge_count = supports.len();
-    let mut support_records = supports
-        .iter()
-        .cloned()
-        .enumerate()
-        .map(|(source_edge, geometry)| ShapePreservingSupportRecord2 {
-            geometry,
-            provenance: StraightSkeletonSupportProvenance2::SourceEdge { source_edge },
-        })
-        .collect::<Vec<_>>();
-    let mut nodes = source_points
-        .iter()
-        .cloned()
-        .enumerate()
-        .map(|(source_vertex, point)| StraightSkeletonNode2 {
-            point,
-            time: Real::zero(),
-            kind: StraightSkeletonNodeKind2::SourceVertex { source_vertex },
-        })
-        .collect::<Vec<_>>();
-    let active = ActiveShapePreservingCycle2 {
-        supports: (0..source_edge_count).collect(),
-        pair_start: (0..source_edge_count)
-            .map(|right| {
-                (
-                    ((right + source_edge_count - 1) % source_edge_count, right),
-                    right,
-                )
-            })
-            .collect(),
-        pair_branch: BTreeMap::new(),
-    };
+    let mut support_records = source_records(supports.iter().cloned())?;
+    let mut nodes = source_nodes(source_points.iter())?;
+    let active = source_cycle(source_edge_count)?;
     let mut arcs = Vec::new();
-    let mut cycles = vec![active];
+    let mut cycles = require_slots(storage::singleton(active))?;
     let completion = match complete_shape_preserving_edge_cycles(
         &mut nodes,
         &mut arcs,
@@ -3292,11 +3223,7 @@ fn certified_single_bubble_reduction(
             if target == left || target == right {
                 continue;
             }
-            let triple = vec![
-                supports[left].clone(),
-                supports[right].clone(),
-                supports[target].clone(),
-            ];
+            let triple = support_triple(supports, [left, right, target])?;
             let candidates = match three_support_events(&triple, orientation, &zero, policy)? {
                 Ok(candidates) => candidates,
                 Err(blocker) => return Ok(Err(blocker)),
@@ -3480,11 +3407,7 @@ fn build_convex_shape_preserving_straight_skeleton(
                 let previous = active[(active_index + active.len() - 1) % active.len()];
                 let current = active[active_index];
                 let next = active[(active_index + 1) % active.len()];
-                let triple = vec![
-                    supports[previous].clone(),
-                    supports[current].clone(),
-                    supports[next].clone(),
-                ];
+                let triple = support_triple(supports, [previous, current, next])?;
                 let left_start = pair_start[&(previous, current)];
                 let right_start = pair_start[&(current, next)];
                 let pair_starts = [
@@ -3878,15 +3801,18 @@ fn add_shape_preserving_arc(
             return Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation));
         }
     };
-    arcs.push(StraightSkeletonArc2 {
-        start_node,
-        end_node,
-        kind: StraightSkeletonArcKind2::VertexBisector {
-            left_source_edge: pair.0,
-            right_source_edge: pair.1,
+    require_slots(storage::push(
+        arcs,
+        StraightSkeletonArc2 {
+            start_node,
+            end_node,
+            kind: StraightSkeletonArcKind2::VertexBisector {
+                left_source_edge: pair.0,
+                right_source_edge: pair.1,
+            },
+            geometry: arc_geometry_from_trajectory(trajectory)?,
         },
-        geometry: arc_geometry_from_trajectory(trajectory),
-    });
+    ))?;
     Ok(Ok(()))
 }
 
@@ -3917,12 +3843,12 @@ fn add_recorded_shape_preserving_arc(
             left_source_edge: *left_source_edge,
             right_source_edge: *right_source_edge,
         },
-        _ => StraightSkeletonArcKind2::GeneratedVertexBisector(Box::new(
+        _ => StraightSkeletonArcKind2::GeneratedVertexBisector(require_slots(storage::boxed(
             StraightSkeletonGeneratedBisector2 {
                 left: left.provenance.clone(),
                 right: right.provenance.clone(),
             },
-        )),
+        ))?),
     };
     if start_node == end_node
         || arcs.iter().any(|arc| {
@@ -3949,12 +3875,15 @@ fn add_recorded_shape_preserving_arc(
             return Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation));
         }
     };
-    arcs.push(StraightSkeletonArc2 {
-        start_node,
-        end_node,
-        kind,
-        geometry: arc_geometry_from_trajectory(trajectory),
-    });
+    require_slots(storage::push(
+        arcs,
+        StraightSkeletonArc2 {
+            start_node,
+            end_node,
+            kind,
+            geometry: arc_geometry_from_trajectory(trajectory)?,
+        },
+    ))?;
     Ok(Ok(()))
 }
 
@@ -3975,6 +3904,12 @@ fn materialize_recorded_splice_topology_transition_with_kind(
     let Some(start_node) = active.pair_start.get(&pair).copied() else {
         return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
     };
+    // One splice can add at most one node and one support. Reserve
+    // those rows before changing the recorded adjacency.
+    require_slots(storage::reserve_for_append(nodes, 1))?;
+    require_slots(storage::reserve_for_append(support_records, 1))?;
+    require_slots(storage::reserve_for_append(&mut active.supports, 1))?;
+    check_curve_work()?;
     let event_node = match recorded_shape_preserving_event_node(
         nodes,
         event.point.clone(),

@@ -14,6 +14,21 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Skeleton workspaces and conic branches (31 December 2026)
+
+Retain the [checked skeleton allocations](rustdoc-audit.part-6.md#skeleton-workspaces-and-conic-branches-31-december-2026).
+The original queries aborted on allocation refusal. Callers can now
+handle these failures and retry from the same input. The release probe
+matched all 32 warmed outputs and dispatch snapshots. For the
+notch squeeze, peak live bytes fell from 8,696 to 7,544. The cap
+event query took 8.0–8.8% less time. Smooth semicircle prediction
+took 24.5–25.3% longer and cap trajectories took 4.7–5.5% longer.
+Revisit those costs while preserving cancellation checks. The two
+development probes grew by 188,416 and 16,388 bytes in GNU size.
+Review the local predictor and splice trials again when making
+internal contact and adjacency storage fallible. The probe measures
+development code and requested heap bytes on one host.
+
 ### Native curve views and skeleton work limits (31 December 2026)
 
 Keep the [checked native views and skeleton queries](rustdoc-audit.part-6.md#native-curve-views-and-skeleton-work-limits-31-december-2026).

@@ -16,8 +16,8 @@ impl Contour2 {
         };
         // Validated adjacent endpoints lie on both circles. Equal centers
         // therefore imply equal radii even when the stored expressions differ.
-        let mut arcs = Vec::with_capacity(self.segments().len());
         for segment in self.segments() {
+            check_curve_work()?;
             let Segment2::Arc(arc) = segment else {
                 return Ok(None);
             };
@@ -26,9 +26,14 @@ impl Contour2 {
             {
                 return Ok(None);
             }
-            arcs.push(arc);
         }
-        Ok(Some(match multiple_turns(&arcs, policy)? {
+        // All carriers were checked above. Revisit this immutable slice
+        // directly instead of allocating a parallel row of arc references.
+        let arcs = self.segments().iter().map(|segment| match segment {
+            Segment2::Arc(arc) => arc,
+            Segment2::Line(_) => unreachable!("validated circular chain"),
+        });
+        Ok(Some(match multiple_turns(arcs, policy)? {
             Some(false) => Ok(first),
             Some(true) => Err(StraightSkeletonBlocker2::SelfContact),
             None => Err(StraightSkeletonBlocker2::UncertainSelfContact),
@@ -129,14 +134,18 @@ fn any_sweep_contains<'a>(
 /// point in its open interior. With two arcs the only possible intermediate
 /// visit is their common junction. With more arcs all intermediate visits
 /// belong to the closed sweeps between the first and last arcs.
-fn multiple_turns(arcs: &[&CircularArc2], policy: &CurveContext) -> CurveResult<Option<bool>> {
-    let hit = match arcs {
-        [_] => Some(false),
-        [first, _] => crate::segment::points_equal(first.start(), first.end(), policy),
-        [first, middle @ .., _] => {
-            any_sweep_contains(middle.iter().copied(), first.start(), policy)
-        }
-        [] => unreachable!("the caller collected a nonempty circle"),
+fn multiple_turns<'a>(
+    arcs: impl ExactSizeIterator<Item = &'a CircularArc2> + Clone,
+    policy: &CurveContext,
+) -> CurveResult<Option<bool>> {
+    let first = arcs
+        .clone()
+        .next()
+        .expect("validated nonempty circular chain");
+    let hit = match arcs.len() {
+        1 => Some(false),
+        2 => crate::segment::points_equal(first.start(), first.end(), policy),
+        count => any_sweep_contains(arcs.clone().skip(1).take(count - 2), first.start(), policy),
     };
     if hit.is_some() {
         return Ok(hit);
@@ -145,9 +154,10 @@ fn multiple_turns(arcs: &[&CircularArc2], policy: &CurveContext) -> CurveResult<
     // An interior point of any one arc belongs to another arc exactly when
     // there are multiple turns. This independent witness can decide a cover
     // when a junction comparison is unavailable.
-    for (index, arc) in arcs.iter().enumerate() {
+    for (index, arc) in arcs.clone().enumerate() {
+        check_curve_work()?;
         if let Classification::Decided(point) = arc.representative_point_with_policy(policy)? {
-            let others = arcs[..index].iter().chain(&arcs[index + 1..]).copied();
+            let others = arcs.clone().take(index).chain(arcs.clone().skip(index + 1));
             if let Some(hit) = any_sweep_contains(others, &point, policy) {
                 return Ok(Some(hit));
             }
@@ -184,7 +194,10 @@ mod tests {
         let ba = arc(b.clone(), a.clone());
         let policy = &CurveContext::STRICT;
         assert_eq!(crate::segment::points_equal(&a, &b, policy), None);
-        assert_eq!(multiple_turns(&[&ab, &ba], policy).unwrap(), None);
+        assert_eq!(
+            multiple_turns([&ab, &ba].into_iter(), policy).unwrap(),
+            None
+        );
         let c = Point2::from_values(0, 1);
         let uncertain = arc(b.clone(), c.clone());
         let ca = arc(c, a.clone());
@@ -194,7 +207,7 @@ mod tests {
             None
         );
         assert_eq!(
-            multiple_turns(&[&ab, &uncertain, &ca, &full], policy).unwrap(),
+            multiple_turns([&ab, &uncertain, &ca, &full].into_iter(), policy).unwrap(),
             Some(true)
         );
     }
