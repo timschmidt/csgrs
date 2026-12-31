@@ -55,11 +55,11 @@ fn assert_contacts_coincide(
         })
         .unwrap();
         assert_eq!(
-            support::under_outcome_classification(policy, || first.coincides_with(&second)),
+            support::under_classified(policy, || first.coincides_with(&second)),
             Classification::Decided(true)
         );
         assert_eq!(
-            support::under_outcome_classification(policy, || first.coincides_with(contact.point())),
+            support::under_classified(policy, || first.coincides_with(contact.point())),
             Classification::Decided(true)
         );
     }

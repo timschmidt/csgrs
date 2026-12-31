@@ -461,10 +461,13 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   endpoint/monotonicity proofs first, then exact Bernstein variation, a
   repeated-quadratic discriminant rule, square-free reduction, and Sturm as the
   complete fallback; a variation greater than one is never treated as a
-  disproof. Polynomial and rational image constructors using the shared
-  unary enclosure test allow eight rounds of source refinement. They
-  count the endpoints owned by the image and collapse proved point
-  selections before returning a root.
+  disproof. Polynomial and rational image constructors count the
+  endpoints owned by the image and collapse proved point selections
+  before returning a root. After eight batches of eight bisections,
+  the shared selector can double the cumulative depth for stored
+  rational source data. Each deeper batch requires a finite enclosure
+  and a decisive count. A missing enclosure or unresolved count stops
+  the extension. Use `work_budget::with_budget` to cap bisections.
 - `represent_univariate_algebraic_roots` and
   `validate_algebraic_root_representation` create and check retained isolated
   roots.
@@ -566,15 +569,18 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   while an oversized repeated carrier is square-freed before the same bounded
   Sylvester limit is enforced. Rational Horner and interval kernels stay in
   rational payloads until their final report values are constructed.
-- Rational-image transforms keep the authored denominator authoritative:
-  exact GCD selection reports a true pole at the chosen algebraic root, while
-  a dependency-broadened interval triggers bounded exact source refinement.
+- Rational images check the authored denominator before cancellation.
+  When its enclosure contains zero, an exact GCD test can establish
+  whether the selected root is a pole. For a proved nonpole with rational
+  data, the same growing batches can separate the denominator from zero.
   After domain admission, common factors and exact remainders modulo the
   source polynomial reduce the map before its fixed resultant budget. Exact
   constants and linear-fractional maps reuse general exact-`Real` Möbius
   support, decreasing maps preserve `(lower, upper]` endpoint ownership, and
-  fixed-size batches share denominator admission, refinement, and source
-  conversion without changing output order or per-image reports.
+  fixed-size batches share denominator admission, refinement and source
+  conversion in input order. A storage refusal while retaining a refined
+  domain or reduced map leaves that stage available for retry. Check
+  each report before using its image. The batch shares one work budget.
 - `resultant_parametric_curve_intersection` and
   `resultant_rational_parametric_curve_intersection` expose solver-level curve
   elimination reports. Equal-degree rational systems through degree 12 use a

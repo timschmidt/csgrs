@@ -25,7 +25,7 @@ fn point(x: u8, y: u8) -> Point2 {
 /// Requires strict incidence between the two point witnesses at a piece boundary.
 fn coincide(first: &CurvePoint2, second: &CurvePoint2, policy: &PredicatePolicy) {
     assert_eq!(
-        support::under_outcome_classification(policy, || first.coincides_with(second)),
+        support::under_classified(policy, || first.coincides_with(second)),
         Classification::Decided(true)
     );
 }

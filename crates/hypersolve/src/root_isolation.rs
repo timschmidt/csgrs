@@ -47,9 +47,9 @@ use crate::interval::rational_interval_product;
 use crate::model::{ConstraintKind, Problem};
 use crate::symbolic::{Expr, SymbolId};
 
-/// Maximum number of additional source contractions attempted while separating an image root.
+/// Number of initial short source contractions when separating an image root.
 pub(crate) const ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS: usize = 8;
-/// Bisection allowance for each contraction of an algebraic image source.
+/// Bisection allowance for each initial contraction of an algebraic image source.
 pub(crate) const ALGEBRAIC_IMAGE_REFINEMENT_STEPS: usize = 8;
 
 /// Multiplicity evidence found before Sturm isolation.
@@ -3299,14 +3299,17 @@ impl AlgebraicImageEnclosure {
 /// is checked before producing a selected-root `(lower, upper]` isolator.
 /// An owned endpoint root becomes an exact point. An excluded upper root is
 /// refined away before that endpoint can become included in the output.
-/// An unavailable enclosure permits refinement. An error constructing
-/// the enclosure propagates just like a refused count or refinement row.
-/// Other inconclusive counts permit the next source enclosure. An
-/// unresolved sign or exhausted schedule leaves the selection undecided.
+/// The caller supplies bisection allowances. Only request growing batches
+/// for a converging enclosure of a known root of the image polynomial.
+/// Shrinking bounds eventually separate it from every other distinct root.
+/// A missing enclosure or inconclusive count permits another short batch,
+/// never a deeper one. A construction error or refused proof row propagates
+/// immediately. Unresolved signs and stalled bounds leave selection open.
 pub(crate) fn certify_algebraic_image_interval<F>(
     source_polynomial: &[Real],
     source_interval: &IsolatedRootInterval,
     image_polynomial: &[Real],
+    mut batches: impl Iterator<Item = usize>,
     mut enclosure: F,
 ) -> Result<IsolatedRootInterval, SturmError>
 where
@@ -3319,8 +3322,9 @@ where
         return Err(SturmError::Undecided);
     }
     let mut refined_source_interval = None;
-    for round in 0..=ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS {
+    loop {
         let current_source_interval = refined_source_interval.as_ref().unwrap_or(source_interval);
+        let mut counted = false;
         if let Some(image) = enclosure(current_source_interval)? {
             let point = match compare_reals(&image.lower, &image.upper, policy)
                 .value()
@@ -3349,7 +3353,10 @@ where
                     image.lower_included,
                     image.upper_included,
                 ) {
-                    Ok(singleton) => singleton,
+                    Ok(singleton) => {
+                        counted = true;
+                        singleton
+                    }
                     Err(SturmError::StorageUnavailable) => {
                         return Err(SturmError::StorageUnavailable);
                     }
@@ -3394,7 +3401,10 @@ where
                 }
             }
         }
-        if round == ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS {
+        let Some(steps) = batches.next() else {
+            break;
+        };
+        if !counted && steps > ALGEBRAIC_IMAGE_REFINEMENT_STEPS {
             break;
         }
         let refinement = refine_isolated_univariate_polynomial_interval(
@@ -3403,7 +3413,7 @@ where
             RootIsolationConfig {
                 policy,
                 max_interval_width: None,
-                max_refinement_steps: ALGEBRAIC_IMAGE_REFINEMENT_STEPS,
+                max_refinement_steps: steps,
             },
         );
         match refinement.status {
@@ -4943,6 +4953,7 @@ mod tests {
             &source_polynomial,
             &source_interval,
             &lower_endpoint_and_interior,
+            crate::algebraic::image_refinement_batches(|| false),
             |_| Ok(Some(candidate.clone())),
         )
         .expect("the excluded lower root does not add an owned root");
@@ -4956,6 +4967,7 @@ mod tests {
                 &source_polynomial,
                 &source_interval,
                 &lower_endpoint_and_interior,
+                crate::algebraic::image_refinement_batches(|| false),
                 |_| Ok(Some(closed.clone())),
             )
             .is_err_and(|error| error == SturmError::Undecided),
@@ -4972,6 +4984,7 @@ mod tests {
             &source_polynomial,
             &source_interval,
             &lower_endpoint_and_interior,
+            crate::algebraic::image_refinement_batches(|| false),
             |_| Ok(Some(reversed.clone())),
         )
         .unwrap();
@@ -4984,6 +4997,7 @@ mod tests {
                 &source_polynomial,
                 &source_interval,
                 &upper_endpoint_and_interior,
+                crate::algebraic::image_refinement_batches(|| false),
                 |_| Ok(Some(candidate.clone())),
             )
             .is_err_and(|error| error == SturmError::Undecided),
@@ -4993,6 +5007,7 @@ mod tests {
             &source_polynomial,
             &source_interval,
             &upper_endpoint_and_interior,
+            crate::algebraic::image_refinement_batches(|| false),
             |source| {
                 Ok(Some(if source.exact_root.is_some() {
                     AlgebraicImageEnclosure::point(half.clone())
@@ -5016,6 +5031,7 @@ mod tests {
                     &source_polynomial,
                     &source_interval,
                     &[real(-1), real(2)],
+                    crate::algebraic::image_refinement_batches(|| false),
                     |_| Ok(Some(AlgebraicImageEnclosure::point(value.clone()))),
                 )
                 .is_err_and(|error| error == SturmError::Undecided),
@@ -5027,6 +5043,7 @@ mod tests {
                 &source_polynomial,
                 &source_interval,
                 &[Real::zero()],
+                crate::algebraic::image_refinement_batches(|| false),
                 |_| Ok(Some(AlgebraicImageEnclosure::point(half.clone()))),
             )
             .is_err_and(|error| error == SturmError::Undecided),
@@ -5037,6 +5054,7 @@ mod tests {
                 &source_polynomial,
                 &source_interval,
                 &[real(-1), real(2)],
+                crate::algebraic::image_refinement_batches(|| false),
                 |_| Ok(Some(AlgebraicImageEnclosure {
                     lower_included: false,
                     ..AlgebraicImageEnclosure::point(half.clone())
@@ -5045,6 +5063,42 @@ mod tests {
             .is_err_and(|error| error == SturmError::Undecided),
             "a singleton missing either endpoint is empty"
         );
+    }
+
+    /// A callback without an enclosure supplies no convergence evidence.
+    /// The irrational source avoids an accidental midpoint witness.
+    #[test]
+    fn missing_image_enclosure_stops_before_deep_refinement() {
+        use crate::work_budget::{WorkBudget, with_budget};
+        let polynomial = [real(-2), real(0), real(1)];
+        let source = IsolatedRootInterval {
+            lower: real(1),
+            upper: real(2),
+            exact_root: None,
+            distinct_root_count: 1,
+        };
+        let mut calls = 0;
+        let receipt = with_budget(
+            WorkBudget {
+                promotions: 0,
+                refinements: 64,
+            },
+            || {
+                certify_algebraic_image_interval(
+                    &polynomial,
+                    &source,
+                    &polynomial,
+                    crate::algebraic::image_refinement_batches(|| true),
+                    |_| {
+                        calls += 1;
+                        Ok(None)
+                    },
+                )
+            },
+        );
+        assert_eq!(receipt.result.unwrap().unwrap_err(), SturmError::Undecided);
+        assert_eq!(receipt.usage.refinements, 64);
+        assert_eq!(calls, 9);
     }
 
     /// Every point of a nonempty open interval annihilates the zero polynomial.

@@ -104,8 +104,11 @@ pub struct AlgebraicRootPolynomialImageReport {
 /// admits a sum of source and map degrees of at most eight, trying square-free
 /// source reduction when the original degree sum exceeds that limit.
 /// Elimination charges one algebraic promotion. After testing the original
-/// interval, selection permits up to eight rounds of at most eight source
-/// bisections each. It can stop earlier on a point or unchanged bounds.
+/// interval, selection starts with eight batches of up to eight source
+/// bisections. Subsequent batches double the cumulative depth while the
+/// enclosure has a decisive count and needs further separation. A point,
+/// stalled bounds or the machine depth limit ends refinement. Use
+/// [a work scope](crate::work_budget::with_budget) to bound bisections.
 /// Failure to isolate an image within the refinement schedule yields
 /// [`AlgebraicRootPolynomialImageStatus::ImageIsolationFailed`]. Exhaustion
 /// of the enclosing work budget yields [`AlgebraicRootPolynomialImageStatus::BudgetExhausted`].
@@ -537,6 +540,9 @@ fn certified_polynomial_image_interval(
         source_polynomial,
         source_interval,
         resultant_polynomial,
+        // The entry checks require rational data. Both endpoint
+        // transport and interval Horner converge to the selected value.
+        crate::algebraic::image_refinement_batches(|| true),
         |source_interval| {
             Ok(polynomial_image_enclosure(
                 source_interval,

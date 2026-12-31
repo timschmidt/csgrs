@@ -2457,6 +2457,47 @@ fn close_conjugate_images_continue_refinement_after_the_bounded_rounds() {
         &sqrt2(),
     ));
     assert_selects_root_of_rationals(&image, &value, &minimal);
+
+    // The direct constructors must select the same value without the
+    // tensor quotient's independent refinement loop.
+    let map = [int(0), -pell_q, int(0), pell_p];
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let run = || transform_algebraic_root_polynomial_image(&fourth_root, &map, policy);
+        let denied = work_budget::with_budget(
+            WorkBudget {
+                promotions: 1,
+                refinements: 511,
+            },
+            || {
+                let stopped = run();
+                assert_eq!(
+                    stopped.status,
+                    AlgebraicRootPolynomialImageStatus::BudgetExhausted
+                );
+                assert!(stopped.representation.is_none());
+            },
+        );
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        assert_eq!(denied.usage.refinements, 511);
+        let retry = work_budget::with_budget(
+            WorkBudget {
+                promotions: 1,
+                refinements: 512,
+            },
+            run,
+        );
+        let report = retry.result.unwrap();
+        assert_eq!(retry.usage.refinements, 512);
+        assert_eq!(
+            report.status,
+            AlgebraicRootPolynomialImageStatus::Transformed
+        );
+        assert_selects_root_of_rationals(&report.representation.unwrap(), &value, &minimal);
+        let direct = transform_algebraic_root_rational_image(&fourth_root, &map, &[int(1)], policy);
+        assert_eq!(direct.status, AlgebraicRootRationalImageStatus::Transformed);
+        assert!(direct.numerator_image.is_none());
+        assert_selects_root_of_rationals(&direct.representation.unwrap(), &value, &minimal);
+    }
 }
 
 /// Require typed rejection of a non-unit source in nested ratios, line intersections
@@ -2630,5 +2671,116 @@ fn refinement_publication_trace() {
         );
         assert_eq!(snapshot.correlation_summary().approximation_events, 0);
         assert_selects_root_of(&selection, &cbrt(2), CBRT2);
+    }
+}
+
+/// At √2 the denominator is 2⁻¹⁶⁰. Its two nearby zeros lie on other
+/// selections. The original denominator is tested even for q/q.
+#[test]
+fn unary_domain_separates_foreign_zeros_and_retains_selected_poles() {
+    use AlgebraicRootRationalImageStatus as Status;
+    let source = sqrt2();
+    let one = ints(&[1]);
+    let delta = int(2).powi_i64(-160).unwrap();
+    let denominator = [&delta - int(2), int(0), int(1)];
+    let zero = ints(&[-2, 0, 1]);
+    let expected = int(2).powi_i64(160).unwrap();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let run = || {
+            transform_algebraic_root_rational_images(
+                &source,
+                [&one, &denominator],
+                &denominator,
+                policy,
+            )
+        };
+        let [inverse, identity] = run();
+        for (report, value) in [(inverse, &expected), (identity, &int(1))] {
+            assert_eq!(report.status, Status::Transformed);
+            assert_eq!(
+                report.representation.unwrap().exact_point_witness(),
+                Some(value)
+            );
+        }
+        let denied = work_budget::with_budget(
+            WorkBudget {
+                promotions: 0,
+                refinements: 64,
+            },
+            || {
+                for report in run() {
+                    assert_eq!(report.status, Status::BudgetExhausted);
+                    assert!(report.representation.is_none());
+                }
+            },
+        );
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        let retry = work_budget::with_budget(
+            WorkBudget {
+                promotions: 0,
+                refinements: 256,
+            },
+            run,
+        );
+        assert_eq!(retry.usage.refinements, 256);
+        assert_eq!(retry.result.unwrap(), run());
+        let pole = work_budget::with_budget(WorkBudget::ZERO, || {
+            transform_algebraic_root_rational_image(&source, &zero, &zero, policy)
+        });
+        assert_eq!(
+            pole.result.unwrap().status,
+            Status::CertifiedZeroDenominator
+        );
+    }
+}
+
+/// For x=±√2 the images (2¹⁰⁰ x²+x)/(1+x²) are (2¹⁰¹±√2)/3.
+/// Their broad first bounds contain both candidates even for the
+/// positive selection of x(x²−2). Reuse the same equation on both.
+#[test]
+fn unary_quotient_separates_conjugates_after_cache_retry() {
+    use AlgebraicRootRationalImageStatus as Status;
+    let scale = int(2).powi_i64(100).unwrap();
+    let center = &scale * int(2);
+    let numerator = vec![int(0), int(1), scale];
+    let denominator = ints(&[1, 0, 1]);
+    let relation = [&center * &center - int(2), -int(6) * &center, int(9)].map(|v| rational(&v));
+    let positive = root(&[0, -2, 0, 1], int(1), int(2));
+    let negative = root(&[0, -2, 0, 1], int(-2), int(-1));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let map = AlgebraicRootRationalMap::new(
+            positive.polynomial_coefficients.clone(),
+            numerator.clone(),
+            denominator.clone(),
+            policy,
+        );
+        let stopped = work_budget::with_budget(
+            WorkBudget {
+                promotions: 1,
+                refinements: 64,
+            },
+            || {
+                let report = map.transform(&positive);
+                assert_eq!(report.status, Status::BudgetExhausted);
+                assert!(report.representation.is_none() && report.numerator_image.is_none());
+            },
+        );
+        assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        for (source, sign) in [(&positive, 1), (&negative, -1)] {
+            let report = map.transform(source);
+            assert_eq!(report.status, Status::Transformed);
+            assert!(report.quotient.is_none());
+            let expected = ((&center + int(sign) * sqrt(2)) / int(3)).unwrap();
+            assert_selects_root_of_rationals(&report.representation.unwrap(), &expected, &relation);
+            let warmed = work_budget::with_budget(
+                WorkBudget {
+                    promotions: 0,
+                    refinements: 128,
+                },
+                || map.transform(source),
+            );
+            assert_eq!(warmed.usage.refinements, 128);
+            assert_eq!(warmed.result.unwrap().status, Status::Transformed);
+        }
     }
 }

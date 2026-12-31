@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Budget unary images and retry refused map storage (2026-12-31)
+
+Polynomial and rational images can refine a rational source beyond
+64 bisections to separate close conjugates. Rational maps can also
+continue narrowing to exclude a denominator zero after proving the
+selected root is a nonpole. A successful direct construction may now
+leave component reports empty. Consume the selected representation
+when the final status is `Transformed`.
+
+Use `hypersolve::work_budget::with_budget` to cap bisections and
+promotions. A finite cap may give `BudgetExhausted` where a fixed
+schedule previously stopped or tried another construction. Retry
+with a fresh scope. A refused refined domain or cached reduction
+reports `StorageUnavailable` and leaves that stage open to retry.
+
 ## Budget adaptive root separation (2026-12-31)
 
 Allow for more than 64 bisections per source when separating competing

@@ -14,6 +14,19 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Unary images and rational map storage (31 December 2026)
+
+Keep the [new exact selections and checked owners](rustdoc-audit.part-6.md#unary-images-and-rational-map-storage-31-december-2026).
+They resolve three release probe failures under both policies and
+prevent aborts on two allocation refusals. The 12 ordinary cases kept
+identical reports, dispatch and heap measurements. Median time changes
+across those cases were +2.08% and +2.12% on two CPUs. Investigate warm
+map reuse first (+3.96% to +5.28%). The development probe grew by
+20,472 bytes across text, data and BSS. The largest new fixture took
+512 bisections and 28,408 bytes of peak live heap growth. Revisit batch
+sizes and generated code while retaining late denial and retry tests.
+
+
 ### Adaptive root separation and square storage (31 December 2026)
 
 Keep the short initial batches and double subsequent cumulative depths

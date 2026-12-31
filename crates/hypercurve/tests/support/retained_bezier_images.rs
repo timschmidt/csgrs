@@ -11,7 +11,8 @@ fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
-/// Isolate the selected real root inside the supplied closed rational interval.
+/// Require a unique distinct real root strictly between the two rational
+/// bounds. An endpoint root or undecided isolation fails the fixture.
 fn root(coefficients: &[i32], start: Real, end: Real) -> BezierAlgebraicParameter2 {
     BezierAlgebraicParameter2::try_isolate(
         BezierParameterPolynomial::try_new_power_basis(

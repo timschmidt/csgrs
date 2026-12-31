@@ -15848,3 +15848,124 @@ Local evidence branch `rustdoc-adaptive-20261231` at
 `bb35155cc3ee8805a39e43d87af2ea5276c45c3a` retains
 `docs/evidence/2026-12-31-adaptive` (103 files, 480,863 bytes,
 digest `5fefa7ca1f6cc6f4351943983baf524813f4163972ce9cf98e08d7be8fa121df`).
+
+## Unary images and rational map storage (31 December 2026)
+
+### Failures and scope
+
+At `dbff7823b`, Hypersolve stopped after 64 bisections even for
+decidable rational selections. P6, P8–P11 and P35–P37 require exact
+selection, preservation of the authored domain and typed refusals.
+
+- At √2, q(x) = x²−2+2⁻¹⁶⁰ has value 2⁻¹⁶⁰. The parent could not
+  exclude zero. A batch now proves 1/q = 2¹⁶⁰ and q/q = 1 in 256
+  shared steps. Replacing q by x²−2 certifies the pole even for q/q.
+- On x(x²−2) the two images (2¹⁰⁰x²+x)/(1+x²) select opposite
+  branches of (3y−2¹⁰¹)² = 2. The parent failed the numerator after
+  a direct refusal. One promotion now suffices. Retry after 64 steps
+  and reuse the retained equation without another promotion. Verify
+  each selection with a closed form and an independent Sturm count.
+- Extend the fourth-root Pell tensor fixture to the direct polynomial
+  and rational constructors. The parent failed polynomial isolation.
+  Check the same quartic and exact value under both policies, with
+  denial at 511 bisections and success at 512 on the polynomial path.
+- Refusing the refined domain (408 bytes) or retained source reduction
+  (200 bytes) aborted separate debug processes. Reserve each owner
+  with a checked single-entry row. Retry in the next batch component
+  or on the same map after `StorageUnavailable`.
+
+Interval Horner bounds contract to the selected value. A nonzero
+denominator stays separated on a sufficiently small neighborhood.
+The original denominator is checked before cancellation or reduction.
+A reduced quotient can use the original branch if it cannot prove
+continuity on the current box. For rational selections double cumulative
+depth after eight short batches. Beyond those batches, image selection
+requires a finite enclosure and a decided count. Distinct roots of the
+nonconstant eliminant have positive separation. The missing-enclosure
+test stops at 64 steps. Symbolic bounds keep the short limit. Degree
+limits, machine depth, storage and explicit work limits still apply.
+
+### Review
+
+Reconciled the three solver modules with their previously reviewed
+parent hashes and checked all changed paths and callers. Reviewed
+point replay, interval arithmetic, projection budgets, native image
+fixtures and the Hypercurve fuzz drivers and policy helpers below.
+Corrected the strict interior condition for a Bézier root. Removed
+three forwarding functions and updated nine calls without changing
+predicate order or assertions. The ordinary integration helpers with
+similar names retain distinct certainty behavior. Only the changed
+tests in `represented_roots.rs` and `tensor_sign_storage.rs` were
+reviewed in those two large integration files.
+
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_polynomial_image.rs` `ae5ebfbb51472560a97a2a0f50d9aef641941b058228e1eb6b7b9c1c46f3b2e0`
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_rational_image.rs` `304cdf30a97de9e40f5815417fd5f8703985a4dbade895e8240a6915671620b7`
+- Whole-file SHA-256 `crates/hypersolve/src/root_isolation.rs` `f1fd474a39ea30f320af97eaae3260640c921a435181c0e777033672dbf08745`
+- Whole-file SHA-256 `crates/hypersolve/tests/exact_value_root.rs` `58c0be8a4f0123edbbc0a9ae57c997397dd52a91a9dc8dd4156eecb7b241b4c7`
+- Whole-file SHA-256 `crates/hypersolve/tests/real_interval_migration_contract.rs` `1d8568200d9ed03ba78f56512e031eadd4bc8fa1203287e948b5f8ba86ae6908`
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_fiber/tests/projection_budget.rs` `bbe06b003d629c457d923bfd8827f65660ba3a8ffee6e27ca2ac684b6e75318e`
+- Whole-file SHA-256 `crates/hypercurve/fuzz/fuzz_targets/support.rs` `670bb295e1b1110f9df2f0306381874dc2af993a6f82fc536c67ac2c1fd01242`
+- Whole-file SHA-256 `crates/hypercurve/fuzz/fuzz_targets/bezier_algebraic_image.rs` `c04994b552a02d70500ec0599ce796149f6228c819bf96a779b6a5ccafd52d0f`
+- Whole-file SHA-256 `crates/hypercurve/fuzz/fuzz_targets/bezier_algebraic_parameter.rs` `192d6f61a8c7b54fe4fc1ab205eae5f50bb958494800cd23e3f75288a08a0fb9`
+- Whole-file SHA-256 `crates/hypercurve/tests/retained_bezier_images.rs` `d89a1991058960ef2632acda1f7ee131396edd8159437e4d5ef04c53f2201b22`
+- Whole-file SHA-256 `crates/hypercurve/tests/support/retained_bezier_images.rs` `f3529a9a8439ea8e3d172f6402e3e0feaaaa2ea321d1f7701af230fa32be14a0`
+- Whole-file SHA-256 `crates/hypercurve/fuzz/fuzz_targets/bezier_arrangement.rs` `e2dda7be55bdca7273441ebcb3193dac85e0bfcaddd5e8e12e2c9177169c76a7`
+- Whole-file SHA-256 `crates/hypercurve/fuzz/fuzz_targets/bezier_split_materialization.rs` `49191677986695a29b2517535cd12c48daeffe372e08b308e914f2e27734f15f`
+- Whole-file SHA-256 `crates/hypercurve/fuzz/fuzz_targets/curve_self_intersection.rs` `ff350939e1950e498caff05c72c752c5b1e988c41b60d41814faf3c486671cf6`
+- Whole-file SHA-256 `crates/hypercurve/fuzz/fuzz_targets/straight_skeleton.rs` `b0be005578f7c3e427183e6f83b7e23e85da5d0f6cf498a9ca1e23865149aa47`
+
+### Checks and limits
+
+Stable passed 757 Hypersolve units, 607 integrations across twelve
+suites, 41 doctests and 124 integrations without defaults. Release
+passed 127 units and 607 integrations. Nightly checked documentation
+on all 757 units and 497 tests in five integration binaries, running
+127 units and all 497 integrations. Release WASI passed 482 tests
+under Node. Only `sturm_word_temporaries` was host only in those
+four suites. Public and private Rustdoc with warnings denied passed
+2,338 local field checks, 1,363 and 1,674 derived method checks and
+link checks on 1,098 and 2,479 pages.
+
+Hypercurve passed 37 units and 46 integrations. The 35 parameter
+and retained-image cases passed again after the fixture edit. Both
+fuzz manifests checked all binaries. Six private Hypercurve driver
+inventories passed and 15 fixed inputs passed before and after the
+caller changes. The five debug binaries lost nine forwarding symbols.
+Their combined text, data and BSS changes ranged from −16 to +16
+bytes per binary. This was fixed replay only. Formatting, the four
+README tests and warnings-denied Clippy passed for the solver library
+and tests, retained-image test and five changed driver binaries.
+
+Source inventory found literal documentation on 1,301 of 1,301 block
+locals and 104,136 of 106,073 declarations. The other 1,934 modules
+and three README includes supply documentation separately. Semantic
+coverage remains open. Full CI was waived.
+
+### Release measurements
+
+Six matched cases per policy retained identical reports, dispatch,
+work and allocation samples. After eight warmups, alternating pairs
+timed 256 calls including report drop. The median of the twelve
+relative median changes was +2.44% for six pairs on CPU 8. With 24
+pairs each it was +2.08% on CPU 8 and +2.12% on CPU 9. Warm map reuse
+slowed by 3.96% to 5.28% in the longer runs. The development probe
+grew from 3,551,024 to 3,571,496 bytes across text, data and BSS.
+
+Seven individual calls on CPU 9 gave these medians. The matched parent
+could not complete these cases. All measured heap deltas returned to
+zero after drop. No stack, process memory or shipped size claim.
+
+| Fixture | Promotions | Bisections | Peak live growth in bytes | Strict µs | Approximate 512 µs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Inverse of q | 0 | 256 | 5,064 | 438.13 | 431.90 |
+| Positive quotient | 1 | 128 | 16,104 | 2,128.98 | 2,132.62 |
+| Pell polynomial | 1 | 512 | 28,408 | 2,483.27 | 2,495.55 |
+
+Checked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against the archived 20 IDs with 40 failures and four controls, plus
+R7 and R9. No new upstream run or finding.
+
+Local evidence branch `rustdoc-unary-20261231` at
+`0bc4db3da4554b817a2dc4e9fb940a304d2eae70` retains
+`docs/evidence/2026-12-31-unary` (102 files, 464,183 bytes,
+digest `6eddfaea219ac73c42a5ab3a308f516ea6db2d499866172ab44e4ac7f7a314b2`).

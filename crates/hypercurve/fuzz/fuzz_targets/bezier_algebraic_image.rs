@@ -112,7 +112,7 @@ fuzz_target!(|data: &[u8]| {
         let half = CurveParameter2::from(q(1, 2));
         let represented = support::under(&policy, || general.point_at(&half)).unwrap();
         assert_eq!(
-            support::under_outcome_classification(&policy, || point.coincides_with(&represented)),
+            support::under_classified(&policy, || point.coincides_with(&represented)),
             Classification::Decided(true)
         );
         let represented_tangent = support::under(&policy, || general.derivative_at(&half)).unwrap();
@@ -133,7 +133,7 @@ fuzz_target!(|data: &[u8]| {
         ] {
             let bound = CurvePoint2::from(Point2::new(bound, Real::zero()));
             assert_eq!(
-                support::under_outcome_classified(&policy, || point
+                support::under_classified_result(&policy, || point
                     .compare_coordinate(&bound, Axis2::X))
                 .unwrap(),
                 Classification::Decided(ordering)
@@ -155,8 +155,7 @@ fuzz_target!(|data: &[u8]| {
             })
             .unwrap();
             assert_eq!(
-                support::under_outcome_classification(&policy, || rational_point
-                    .coincides_with(&represented)),
+                support::under_classified(&policy, || rational_point.coincides_with(&represented)),
                 Classification::Decided(true)
             );
         }

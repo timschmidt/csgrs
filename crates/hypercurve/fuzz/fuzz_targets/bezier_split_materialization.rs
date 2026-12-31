@@ -96,7 +96,7 @@ fuzz_target!(|data: &[u8]| {
     let curve = Curve2::try_from(curve).unwrap();
     let coincide = |first: &CurvePoint2, second: &CurvePoint2| {
         assert_eq!(
-            support::under_outcome_classification(&policy, || first.coincides_with(second)),
+            support::under_classified(&policy, || first.coincides_with(second)),
             Classification::Decided(true)
         );
     };

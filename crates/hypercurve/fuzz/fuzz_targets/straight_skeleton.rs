@@ -135,7 +135,7 @@ fuzz_target!(|data: &[u8]| {
         );
     }
 
-    let contour_evidence = support::under_value(&policy, || contour.straight_skeleton())
+    let contour_evidence = support::under(&policy, || contour.straight_skeleton())
         .expect("fixture construction remains exact");
     assert_eq!(contour_evidence.stage(), StraightSkeletonStage2::Complete);
     let skeleton = contour_evidence
@@ -161,7 +161,7 @@ fuzz_target!(|data: &[u8]| {
     )
     .expect("fixture path remains connected");
     assert_eq!(
-        support::under_value(&policy, || path.straight_skeleton())
+        support::under(&policy, || path.straight_skeleton())
             .expect("native path dispatch remains exact"),
         contour_evidence,
     );

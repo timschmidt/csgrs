@@ -52,11 +52,10 @@ use crate::interval::rational_interval_product;
 use crate::represented_root::copy_represented_root;
 use crate::resultant::{quotient_ring_resultant_polynomial, resultant_univariate_polynomials};
 use crate::root_isolation::{
-    ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS, ALGEBRAIC_IMAGE_REFINEMENT_STEPS, AlgebraicImageEnclosure,
-    IsolatedRootInterval, IsolatedRootRefinementStatus, RootIsolationConfig, SturmError,
-    certify_algebraic_image_interval, copy_row, derivative_row, divide_for_proof,
-    polynomial_vanishes_at_owned_root, refine_isolated_univariate_polynomial_interval,
-    square_free_part,
+    AlgebraicImageEnclosure, IsolatedRootInterval, IsolatedRootRefinementStatus,
+    RootIsolationConfig, SturmError, certify_algebraic_image_interval, copy_row, derivative_row,
+    divide_for_proof, polynomial_vanishes_at_owned_root,
+    refine_isolated_univariate_polynomial_interval, square_free_part,
 };
 
 /// Maximum combined degree admitted by the direct nonlinear rational-image elimination.
@@ -101,7 +100,7 @@ pub enum AlgebraicRootRationalImageStatus {
     /// A required component image encountered exact scalar data outside its
     /// rational-storage domain. Its nested report identifies the component.
     UnsupportedScalarRepresentation,
-    /// A checked domain, map, image, quotient matrix or report row
+    /// Storage for the domain, map, image, quotient matrix or report
     /// could not be reserved. A refused norm cannot trigger interpolation.
     /// A refused selection cannot trigger quotient fallback.
     StorageUnavailable,
@@ -179,7 +178,7 @@ enum RationalImageDomainEvidence {
     /// A narrower source bracket yielded usable denominator evidence.
     Refined(
         /// Replacement selection and its matching evaluation.
-        Box<RefinedRationalImageDomain>,
+        Box<[RefinedRationalImageDomain; 1]>,
     ),
 }
 
@@ -200,11 +199,22 @@ struct DirectRationalMap {
     /// Proved constant quotient when the coefficient vectors are proportional.
     constant_value: Option<Real>,
     /// Lazy numerator and denominator reduced modulo the defining source polynomial.
-    source_reduced_map: OnceLock<Box<DirectRationalMap>>,
+    source_reduced_map: OnceLock<Box<[DirectRationalMap; 1]>>,
     /// Shared coefficients of p′q−pq′ for derivative bounds.
     derivative_numerator: OnceLock<Vec<Real>>,
     /// Numerator and denominator scaled together to integer coefficients.
     cleared_coefficients: OnceLock<(Vec<Real>, Vec<Real>)>,
+}
+
+/// Reserve a single owner before publishing a refined domain or a
+/// source reduction. The fixed length makes the move out infallible.
+/// A failed reservation drops the stage and leaves the cache vacant.
+fn boxed_stage<T>(stage: T) -> Result<Box<[T; 1]>, SturmError> {
+    let row = crate::integer_interpolation::array_row([stage])?;
+    Ok(row
+        .into_boxed_slice()
+        .try_into()
+        .unwrap_or_else(|_| unreachable!("one stage")))
 }
 
 /// Publish a completed stage only. Callers racing on a cold slot can
@@ -288,6 +298,7 @@ impl<'a> RationalImageBatchContext<'a> {
                     mark_rational_image_evaluation_as_certified_pole(&mut evaluation);
                 }
                 RationalImageDomainEvidence::Refined(refined) => {
+                    let refined = &refined[0];
                     root = &refined.root;
                     evaluation = evaluate_rational_expression_with_denominator_evaluation(
                         &refined.root,
@@ -500,17 +511,22 @@ impl AlgebraicRootRationalMap {
 /// Selection checks the branch over the isolator, including pole separation
 /// for a reduced denominator and endpoint ownership for decreasing maps.
 ///
-/// Denominator refinement and direct nonlinear image selection can each
-/// narrow the source up to eight times, with up to eight bisections per
-/// round. Building a fresh nonlinear eliminant charges one promotion.
+/// Denominator exclusion and nonlinear image selection each start with
+/// eight batches of up to eight bisections. For stored rational source
+/// data, later batches double the cumulative depth. Image selection
+/// needs a finite enclosure and a decisive root count to continue that
+/// far. Use [a work scope](crate::work_budget::with_budget) to limit
+/// bisections and promotions. Neither limit bounds coefficient growth,
+/// scalar allocations or elapsed time. A fresh nonlinear eliminant
+/// charges one promotion.
 /// If the direct proof is inconclusive, the constructor may build two
 /// [polynomial images](transform_algebraic_root_polynomial_image) and
 /// divide them using [represented arithmetic](arithmetic_algebraic_root_representations).
 /// These attempts share the enclosing work budget. Component images
 /// have their own degree and refinement limits.
 ///
-/// A refused map reduction, derivative, image count, source refinement
-/// or point-promotion row reports
+/// Failure to reserve a refined domain, a cached reduction or a row
+/// for a derivative, image count, refinement or point promotion reports
 /// [`AlgebraicRootRationalImageStatus::StorageUnavailable`]
 /// without switching to a quotient of component images. Preparing the
 /// map and constructing a determinant have separate allocation costs.
@@ -1044,10 +1060,12 @@ fn strengthen_rational_image_domain_evidence(
             Ok(None)
         }
         RationalImageDomainEvidence::Refined(refined) => {
-            let RefinedRationalImageDomain {
-                root,
-                denominator_evaluation,
-            } = *refined;
+            let [
+                RefinedRationalImageDomain {
+                    root,
+                    denominator_evaluation,
+                },
+            ] = *refined;
             *evaluation = evaluate_rational_expression_with_denominator_evaluation(
                 &root,
                 numerator_coefficients,
@@ -1059,7 +1077,10 @@ fn strengthen_rational_image_domain_evidence(
     }
 }
 
-/// Test vanishing at the owned root and boundedly narrow its interval when the denominator enclosure includes zero.
+/// Test vanishing at the owned root before refining its denominator
+/// enclosure. Only a proved nonpole with rational source data can
+/// continue past the short batches. Keep the original domain if the
+/// sign remains unresolved. A refusal cannot populate the batch cache.
 fn strengthen_rational_image_denominator(
     root: &AlgebraicRootRepresentation,
     denominator_coefficients: &[Real],
@@ -1089,14 +1110,18 @@ fn strengthen_rational_image_denominator(
     }
     let mut refined_root = copy_represented_root(root)
         .map_err(|_| AlgebraicRootRationalImageStatus::StorageUnavailable)?;
-    for _ in 0..ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS {
+    // The owned-root test excluded an actual pole. Rational Horner
+    // bounds converge to that nonzero value as the source contracts.
+    for steps in crate::algebraic::image_refinement_batches(|| {
+        crate::algebraic::rational_image_source(&root.interval, &root.polynomial_coefficients)
+    }) {
         let refinement = refine_isolated_univariate_polynomial_interval(
             &refined_root.polynomial_coefficients,
             &refined_root.interval,
             RootIsolationConfig {
                 policy,
                 max_interval_width: None,
-                max_refinement_steps: ALGEBRAIC_IMAGE_REFINEMENT_STEPS,
+                max_refinement_steps: steps,
             },
         );
         if refinement.status == IsolatedRootRefinementStatus::StorageUnavailable {
@@ -1137,12 +1162,12 @@ fn strengthen_rational_image_denominator(
                 | crate::AlgebraicRootPolynomialEvaluationStatus::EvaluatedExactRealWitness
         ) && refined_denominator.sign != Some(Ordering::Equal)
         {
-            return Ok(RationalImageDomainEvidence::Refined(Box::new(
-                RefinedRationalImageDomain {
-                    root: refined_root,
-                    denominator_evaluation: refined_denominator,
-                },
-            )));
+            return boxed_stage(RefinedRationalImageDomain {
+                root: refined_root,
+                denominator_evaluation: refined_denominator,
+            })
+            .map(RationalImageDomainEvidence::Refined)
+            .map_err(|_| AlgebraicRootRationalImageStatus::StorageUnavailable);
         }
         if matches!(
             refined_denominator.status,
@@ -1249,9 +1274,8 @@ fn direct_rational_image_representation(
     let original_branch = denominator_reduced.then_some(direct_map);
     let reduce = || reduce_rational_map_modulo_source(direct_map, source_polynomial, policy);
     let direct_map = if reduce_modulo_source && retention.direct_map.is_some() {
-        retained_stage(&direct_map.source_reduced_map, || reduce().map(Box::new))
-            .map_err(proof_failure)?
-            .as_ref()
+        &retained_stage(&direct_map.source_reduced_map, || boxed_stage(reduce()?))
+            .map_err(proof_failure)?[0]
     } else if reduce_modulo_source {
         owned_reduced_map = reduce().map_err(proof_failure)?;
         &owned_reduced_map
@@ -1642,6 +1666,11 @@ fn certified_rational_image_interval(
         &root.polynomial_coefficients,
         &root.interval,
         image_polynomial,
+        // Both branches agree at the selected root. The original
+        // denominator is certified and a reduced one is nonzero there.
+        crate::algebraic::image_refinement_batches(|| {
+            crate::algebraic::rational_image_source(&root.interval, &root.polynomial_coefficients)
+        }),
         |source_interval| {
             let enclosure = rational_image_enclosure(
                 source_interval,

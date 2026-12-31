@@ -10962,3 +10962,73 @@ fn domain_operand_storage() {
             .all_checks_certified_valid()
     );
 }
+
+/// Refusing the narrowed domain must leave the common denominator proof
+/// available to the next component. Its reciprocal is 1 + √2.
+#[test]
+fn refused_narrowed_domain_retries_in_batch() {
+    use hypersolve::{
+        AlgebraicRootPolynomialEvaluationReport, AlgebraicRootRationalImageStatus as Status,
+        AlgebraicRootRepresentation, transform_algebraic_root_rational_images,
+    };
+    let root = sqrt2();
+    let one = ints(&[1]);
+    let denominator = ints(&[-1, 1]);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let [failed, retry] = refuse_row::<
+            (
+                AlgebraicRootRepresentation,
+                AlgebraicRootPolynomialEvaluationReport,
+            ),
+            _,
+        >(1, || {
+            transform_algebraic_root_rational_images(&root, [&one, &one], &denominator, policy)
+        });
+        assert_eq!(failed.status, Status::StorageUnavailable);
+        assert!(failed.representation.is_none() && failed.quotient.is_none());
+        assert_eq!(retry.status, Status::Transformed);
+        support::assert_selects_root_of(
+            &retry.representation.unwrap(),
+            &(Real::one() + support::sqrt(2)),
+            &[-1, -2, 1],
+        );
+    }
+}
+
+/// The first reduction of x² modulo x²−2 needs its own cache slot.
+/// Refusal must neither fall back to a quotient nor poison the map.
+#[test]
+fn refused_reduced_map_retries_on_same_owner() {
+    use hypersolve::{AlgebraicRootRationalImageStatus as Status, AlgebraicRootRationalMap};
+    use std::sync::OnceLock;
+
+    /// Match the private normalized map's two rows, constant and three lazy slots.
+    type MapLayout = (
+        Vec<Real>,
+        Vec<Real>,
+        Option<Real>,
+        OnceLock<Box<()>>,
+        OnceLock<Vec<Real>>,
+        OnceLock<(Vec<Real>, Vec<Real>)>,
+    );
+    let root = sqrt2();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let map = AlgebraicRootRationalMap::new(
+            root.polynomial_coefficients.clone(),
+            ints(&[0, 0, 1]),
+            ints(&[1]),
+            policy,
+        );
+        let run = || map.transform(&root);
+        let failed = refuse_row::<MapLayout, _>(1, run);
+        assert_eq!(failed.status, Status::StorageUnavailable);
+        assert!(failed.representation.is_none() && failed.numerator_image.is_none());
+        let retry = run();
+        assert_eq!(retry.status, Status::Transformed);
+        assert_eq!(
+            retry.representation.unwrap().exact_point_witness(),
+            Some(&Real::from(2))
+        );
+        assert_eq!(run().status, Status::Transformed);
+    }
+}
