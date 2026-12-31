@@ -1,7 +1,6 @@
 //! Fixed regressions for domain checks, exact cancellation and homogeneous incidence.
 //!
-//! Some singular inverse checks permit either DivideByZero or UnknownZero; that is
-//! rejection evidence rather than a complete singularity classification. Warming and
+//! The exact duplicate-row cases require DivideByZero. Warming and
 //! wrapper comparisons use shared implementation paths. The algebraic incidence test
 //! reconstructs a plane expression in-process; it performs no serialized replay.
 
@@ -38,25 +37,19 @@ fn complex_zero_and_unknown_norms_are_rejected_by_checked_division() {
 
 /// Checks a singular matrix's zero power is identity while negative powers reject it.
 ///
-/// Either DivideByZero or UnknownZero is accepted for the negative-power failures.
+/// Duplicate rational rows give a proved zero determinant in both inverse paths.
 #[test]
 fn matrix_power_edges_do_not_hide_domain_errors() {
     let singular = Matrix3::new([[r(1), r(2), r(3)], [r(1), r(2), r(3)], [r(0), r(0), r(1)]]);
 
     assert_eq!(singular.clone().powi(0).unwrap(), Matrix3::identity());
-    assert!(matches!(
-        singular.clone().powi(-1),
-        Err(Problem::DivideByZero | Problem::UnknownZero)
-    ));
-    assert!(matches!(
-        singular.powi_checked(-2),
-        Err(Problem::DivideByZero | Problem::UnknownZero)
-    ));
+    assert_eq!(singular.clone().powi(-1), Err(Problem::DivideByZero));
+    assert_eq!(singular.powi_checked(-2), Err(Problem::DivideByZero));
 }
 
 /// Uses the recognized π-π cancellation to construct duplicate rows, then checks zero determinant knowledge and inverse rejection.
 ///
-/// The inverse may report zero or unknown; this is not a general symbolic-zero decision test.
+/// The checked inverse must preserve the known-zero diagnosis.
 #[test]
 fn hidden_singular_matrix_by_symbolic_cancellation_is_detected() {
     let pi_minus_pi = Real::pi() - Real::pi();
@@ -67,10 +60,7 @@ fn hidden_singular_matrix_by_symbolic_cancellation_is_detected() {
     ]);
 
     assert_eq!(matrix.determinant().zero_status(), ZeroKnowledge::Zero);
-    assert!(matches!(
-        matrix.inverse_checked(),
-        Err(Problem::DivideByZero | Problem::UnknownZero)
-    ));
+    assert_eq!(matrix.inverse_checked(), Err(Problem::DivideByZero));
 }
 
 /// Checks inverse composition and self-division after attempting a determinant's lossy evaluation.
@@ -101,7 +91,7 @@ fn matrix_division_and_inverse_are_consistent_under_cached_determinant_warming()
 /// Compares assumed-weight helpers with multiplication on a translated diagonal affine fixture.
 ///
 /// Inputs satisfy w=1 or w=0; the direction result must retain known-zero weight.
-/// These are related-path comparisons, not independent coordinate expectations.
+/// Check the translated and untranslated coordinates independently.
 #[test]
 fn homogeneous_transform_helpers_match_direct_multiplication_for_points_and_directions() {
     let transform = Matrix4::new([
@@ -112,6 +102,15 @@ fn homogeneous_transform_helpers_match_direct_multiplication_for_points_and_dire
     ]);
     let point = Vector4::new([r(13), r(-17), r(19), r(1)]);
     let direction = Vector4::new([r(13), r(-17), r(19), r(0)]);
+
+    assert_eq!(
+        transform.transform_vec4_point(&point),
+        Vector4::new([r(33), r(-56), r(87), r(1)])
+    );
+    assert_eq!(
+        transform.transform_vec4_direction(&direction),
+        Vector4::new([r(26), r(-51), r(76), r(0)])
+    );
 
     assert_eq!(
         transform.transform_vec4_point(&point),
@@ -169,8 +168,9 @@ fn symbolic_vector_angles_respect_common_scales_only() {
 /// Checks known-zero plane incidence for 36 radical directions through the origin.
 ///
 /// Uses normal (sqrt(2),1,1), offset -1 and direction (sqrt(i),j*sqrt(j),3) for
-/// i,j in {1,2,3,5,31,32}. Only the reconstructed homogeneous plane expression's
-/// zero status is asserted; there is no Cartesian conversion or serialized replay.
+/// i,j in {1,2,3,5,31,32}. The zero moment and offset −1 leave the
+/// direction as the three numerators. Require a positive weight along
+/// with exact incidence to exclude the invalid all-zero tuple.
 #[test]
 fn algebraic_line_plane_intersections_replay_exact_incidence() {
     let sqrt_two = r(2).sqrt().unwrap();
@@ -185,6 +185,13 @@ fn algebraic_line_plane_intersections_replay_exact_incidence() {
             assert_eq!(
                 intersection.plane_expression(&plane).zero_status(),
                 ZeroKnowledge::Zero
+            );
+            assert_eq!(intersection.x, line.direction.x);
+            assert_eq!(intersection.y, line.direction.y);
+            assert_eq!(intersection.z, line.direction.z);
+            assert_eq!(
+                intersection.w.certified_sign_until(-128).sign(),
+                Some(hyperlattice::RealSign::Positive)
             );
         }
     }

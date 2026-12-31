@@ -77,3 +77,25 @@ The [tests](../tests/complex_atanh.rs) and
 width bounds on both intervals. These checks apply to ordered finite
 bounds in the working exponent range. The original verification predates
 the rounding repair and its four dyadic regressions.
+
+## Comparing complex enclosures
+
+The [shared interval checks](../tests/support/complex_interval.rs) apply
+to atanh, Jacobi sn/cn/dn and Jacobi epsilon. Compare the native rational
+endpoints directly with the MPFR endpoints of the reference. Require
+ordered pairs and closed overlap. For example, the points 1 and
+1 + 2⁻⁸⁰⁰ are disjoint even though rounding the second down to 768
+significand bits gives 1.
+
+Use outward conversion to bound widths. Both upward-rounded widths
+must be strictly below 2⁻²⁰⁰ in the reference tests and below 2⁻⁹⁶
+in each timed workload's validation. Reject incomplete or extra
+components. Overlap establishes consistency with the independent
+formula at this resolution. It cannot prove equality, and both paths
+use native input bounds.
+
+For [component replay](../tests/support/complex_enclosures.rs), evaluate
+the original and decoded values separately before any subtraction can
+cancel their definitions. The cache tests require one common intersection
+across four initial requests, a retry after clearing cancellation and
+four concurrent reads. Consecutive overlaps alone permit drift.

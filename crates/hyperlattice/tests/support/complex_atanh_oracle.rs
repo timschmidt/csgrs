@@ -12,125 +12,16 @@
 //! Comparisons assume ordered finite input bounds in MPFR's exponent range.
 //! Narrow overlapping enclosures alone do not prove exact equality.
 
-use hyperlattice::{Complex, Rational, Real};
+use hyperlattice::Complex;
 use rug::{Float, float::Round};
 
-/// MPFR significand precision (768 bits) for reference arithmetic; not a bound on native input-expression work.
-const PRECISION: u32 = 768;
+/// Shared MPFR bounds and exact overlap checks for the tests and timing harness.
+#[path = "complex_interval.rs"]
+pub(crate) mod interval;
+use interval::{Interval, PRECISION};
+
 /// Largest series index n=384: 385 terms through z^769, with the first omitted power z^771.
 const DEGREE: usize = 384;
-
-/// Private pair of MPFR endpoints intended as a closed enclosure; construction does not validate ordering, finiteness, or correct outward rounding of every caller.
-#[derive(Clone)]
-pub(crate) struct Interval {
-    /// Intended lower endpoint; not independently validated on construction.
-    lo: Float,
-    /// Intended upper endpoint; not independently validated on construction.
-    hi: Float,
-}
-
-impl Interval {
-    /// Create equal 768-bit endpoints for an i32, exactly representable at this precision.
-    fn integer(value: i32) -> Self {
-        Self {
-            lo: Float::with_val(PRECISION, value),
-            hi: Float::with_val(PRECISION, value),
-        }
-    }
-
-    /// Convert unsigned numerator/positive denominator magnitudes with directed rounding, then restore the rational sign.
-    ///
-    /// Bound n/d by lower-n/upper-d and upper-n/lower-d. Rational owns reduction and
-    /// nonzero-denominator invariants; parsing or conversion failures panic. Negative
-    /// values negate and swap the positive-magnitude endpoints.
-    fn rational(value: &Rational) -> Self {
-        let integer = |text: String, round| {
-            Float::with_val_round(PRECISION, Float::parse(text).unwrap(), round).0
-        };
-        let lo_n = integer(value.numerator().to_string(), Round::Down);
-        let hi_n = integer(value.numerator().to_string(), Round::Up);
-        let lo_d = integer(value.denominator().to_string(), Round::Down);
-        let hi_d = integer(value.denominator().to_string(), Round::Up);
-        let result = Self {
-            lo: Float::with_val_round(PRECISION, &lo_n / &hi_d, Round::Down).0,
-            hi: Float::with_val_round(PRECISION, &hi_n / &lo_d, Round::Up).0,
-        };
-        if value < &Rational::zero() {
-            result.neg()
-        } else {
-            result
-        }
-    }
-
-    /// Request native bounds at -850, unwrap success, and convert the lower/upper rational endpoints outward; this input conversion depends on the production scalar evaluator.
-    fn native(value: &Real) -> Self {
-        let [lo, hi] = value.certified_rational_interval(-850).unwrap();
-        Self {
-            lo: Self::rational(&lo).lo,
-            hi: Self::rational(&hi).hi,
-        }
-    }
-
-    /// Add corresponding borrowed endpoints with Down/Up rounding, preserving a sum enclosure for valid finite input intervals.
-    fn add(&self, other: &Self) -> Self {
-        Self {
-            lo: Float::with_val_round(PRECISION, &self.lo + &other.lo, Round::Down).0,
-            hi: Float::with_val_round(PRECISION, &self.hi + &other.hi, Round::Up).0,
-        }
-    }
-
-    /// Negate and swap endpoints; exact sign reversal preserves enclosure ordering.
-    fn neg(&self) -> Self {
-        Self {
-            lo: -self.hi.clone(),
-            hi: -self.lo.clone(),
-        }
-    }
-
-    /// Multiply all four borrowed endpoint pairs with directed rounding and take min/max.
-    ///
-    /// An exactly zero operand returns an exact zero interval before products. Assumes
-    /// ordered finite endpoints; repeated operands retain no correlation, so this is
-    /// interval multiplication rather than a specialized nonnegative interval square.
-    fn mul(&self, other: &Self) -> Self {
-        if (self.lo == 0 && self.hi == 0) || (other.lo == 0 && other.hi == 0) {
-            return Self::integer(0);
-        }
-        let pairs = [
-            (&self.lo, &other.lo),
-            (&self.lo, &other.hi),
-            (&self.hi, &other.lo),
-            (&self.hi, &other.hi),
-        ];
-        let lo = pairs
-            .iter()
-            .map(|(a, b)| Float::with_val_round(PRECISION, *a * *b, Round::Down).0)
-            .reduce(|a, b| if a < b { a } else { b })
-            .unwrap();
-        let hi = pairs
-            .iter()
-            .map(|(a, b)| Float::with_val_round(PRECISION, *a * *b, Round::Up).0)
-            .reduce(|a, b| if a > b { a } else { b })
-            .unwrap();
-        Self { lo, hi }
-    }
-
-    /// Divide borrowed endpoints outward by count after a checked usize→u32 conversion; callers provide positive odd divisors, but zero is not locally rejected.
-    fn div_count(&self, count: usize) -> Self {
-        let count = u32::try_from(count).unwrap();
-        Self {
-            lo: Float::with_val_round(PRECISION, &self.lo / count, Round::Down).0,
-            hi: Float::with_val_round(PRECISION, &self.hi / count, Round::Up).0,
-        }
-    }
-
-    /// Return max(abs(lo),abs(hi)); for a valid interval this bounds absolute value without further arithmetic rounding.
-    fn magnitude(&self) -> Float {
-        let lo = self.lo.clone().abs();
-        let hi = self.hi.clone().abs();
-        if lo > hi { lo } else { hi }
-    }
-}
 
 impl Interval {
     /// Assert a strictly positive lower denominator bound, form its directed reciprocal interval, then multiply; intervals crossing zero are rejected by assertion.
@@ -262,21 +153,6 @@ pub(crate) fn reference(argument: &Complex) -> [Interval; 2] {
     [sum.0, sum.1]
 }
 
-impl Interval {
-    /// Require overlapping intervals with both upper width bounds strictly
-    /// below 2^-bits. Convert ordered native rational endpoints outward first.
-    /// Upward rounding can conservatively reject widths just below the limit.
-    pub(crate) fn agrees_with(&self, native: &[Rational; 2], bits: u32) -> bool {
-        let lo = Self::rational(&native[0]).lo;
-        let hi = Self::rational(&native[1]).hi;
-        let width = Float::with_val(PRECISION, 1) >> bits;
-        lo <= self.hi
-            && self.lo <= hi
-            && Float::with_val_round(PRECISION, &hi - &lo, Round::Up).0 < width
-            && Float::with_val_round(PRECISION, &self.hi - &self.lo, Round::Up).0 < width
-    }
-}
-
 /// Build the reference and production result, then require narrow overlapping component intervals.
 ///
 /// Production bounds use -240; agrees_with uses width threshold 2^-200. Errors and
@@ -335,12 +211,10 @@ fn geometric_quotient_rounds_up() {
 #[test]
 fn both_widths_require_an_upper_bound_below_the_limit() {
     super::mpfr::cleanup_on_thread_exit();
+    use hyperlattice::Rational;
     let lo = -Rational::from(2).powi((-1000).into()).unwrap();
     let hi = Rational::fraction(1, 2).unwrap() - Rational::from(2).powi((-769).into()).unwrap();
-    let reference = Interval {
-        lo: Interval::rational(&lo).lo,
-        hi: Interval::rational(&hi).hi,
-    };
+    let reference = Interval::from_bounds(&[lo.clone(), hi.clone()]);
     assert!(!reference.agrees_with(&[Rational::zero(), Rational::zero()], 1));
     assert!(!Interval::integer(0).agrees_with(&[lo, hi], 1));
 }

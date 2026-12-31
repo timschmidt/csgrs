@@ -5,12 +5,11 @@
 //! same-process serialization do not establish exhaustive representation coverage
 //! or fresh-process replay.
 
-use hyperlattice::{Complex, Problem, Rational, Real};
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
+use hyperlattice::{Complex, Problem, Rational, Real, RealSign};
 
+/// Require consistent native enclosures after cancellation, concurrent reads and replay.
+#[path = "support/complex_enclosures.rs"]
+mod enclosures;
 /// Shared thread-local MPFR cache cleanup for the independent ODE test.
 #[path = "../../hyperreal/tests/support/mpfr.rs"]
 mod mpfr;
@@ -99,36 +98,19 @@ fn real_axis_conjugation_and_parity_preserve_the_native_branch() {
     }
 }
 
-/// Check successive enclosure overlap in a 32→512→64→256 sequence for six components at m=-3.
+/// Check common overlap across 32→512→64→256 bits, a retry and four
+/// concurrent reads for each of six components at m=-3.
 ///
 /// An already-set abort signal must prevent a -128 enclosure; clearing it restores
-/// 2^-256 closeness. Four reader threads require available intervals, without
-/// cross-reader equality assertions. Finally require exact square-sum relations.
+/// 2^-256 closeness. Finally require exact square-sum relations.
 #[test]
 fn cache_precision_order_abort_recovery_and_concurrent_readers() {
     let values = Complex::new("0.25".parse().unwrap(), "0.125".parse().unwrap())
         .jacobi_sncndn(&Real::from(-3))
         .unwrap();
     for value in components(&values) {
-        let mut previous: Option<[Rational; 2]> = None;
-        for bits in [32, 512, 64, 256] {
-            let current = value.certified_rational_interval(-bits).unwrap();
-            if let Some(old) = previous {
-                assert!(old[0] <= current[1] && current[0] <= old[1]);
-            }
-            previous = Some(current);
-        }
-        let signal = Arc::new(AtomicBool::new(true));
-        let mut aborted = value.clone();
-        aborted.abort(signal.clone());
-        assert!(aborted.certified_rational_interval(-128).is_none());
-        signal.store(false, Ordering::Relaxed);
-        close(&Complex::from(aborted), &Complex::from(value.clone()), 256);
-        std::thread::scope(|scope| {
-            for bits in [32, 128, 256, 512] {
-                scope.spawn(move || assert!(value.certified_rational_interval(-bits).is_some()));
-            }
-        });
+        let retried = enclosures::check_readers(value, -128);
+        close(&Complex::from(retried), &Complex::from(value.clone()), 256);
     }
     relations(&values, &Real::from(-3));
 }
@@ -274,9 +256,7 @@ fn serialized_components_replay_values_and_exact_relations() {
         // carriers can cancel before evaluating either one; independently
         // replay every component, including its inverse-domain obligations.
         for (decoded, original) in components(&decoded).into_iter().zip(components(&original)) {
-            let [a, b] = decoded.certified_rational_interval(-256).unwrap();
-            let [c, d] = original.certified_rational_interval(-256).unwrap();
-            assert!(a <= d && c <= b, "serialized component, parameter {m}");
+            enclosures::check_replay(decoded, original);
         }
         for (a, b) in [&decoded.0, &decoded.1, &decoded.2].into_iter().zip([
             &original.0,
@@ -377,8 +357,9 @@ fn independent_complex_ode_enclosures() {
 
 /// Check exact finite quarter-period values, including complex dn=0, and DivideByZero at selected true poles.
 ///
-/// Uses m=1/2 and -3. Negative-parameter sn/cn assertions check zero components
-/// and squared magnitudes, not independently their remaining signs.
+/// At m=-3 the reciprocal triplet at K(1/4) has sn=1 and dn=√3/2.
+/// Hence sn(i*K(1/4)/2) has positive imaginary part and cn has positive
+/// real part. Check those signs separately from their squared magnitudes.
 #[test]
 fn quarter_periods_distinguish_finite_values_from_poles() {
     let half: Real = "0.5".parse().unwrap();
@@ -406,6 +387,12 @@ fn quarter_periods_distinguish_finite_values_from_poles() {
     let (sn, cn, dn) = Complex::new(Real::zero(), quarter.clone())
         .jacobi_sncndn(&m)
         .unwrap();
+    for component in [&sn.im, &cn.re] {
+        assert_eq!(
+            component.certified_sign_until(-128).sign(),
+            Some(RealSign::Positive)
+        );
+    }
     assert!(sn.re.definitely_zero());
     assert_eq!(
         (&sn.im * &sn.im).exact_rational_normal_form(),

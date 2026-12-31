@@ -42,6 +42,9 @@ fn axes_and_principal_cuts_have_explicit_semantics() {
     }
 }
 
+/// Require consistent native enclosures after cancellation, concurrent reads and replay.
+#[path = "support/complex_enclosures.rs"]
+mod enclosures;
 /// Shared thread-local MPFR cache cleanup; used by series comparisons and rounding regressions.
 #[path = "../../hyperreal/tests/support/mpfr.rs"]
 mod mpfr;
@@ -248,16 +251,11 @@ fn unknown_signs_are_not_silently_classified_as_cuts() {
 
 /// Exercise interval requests, cancellation/retry, and concurrent reads on two result components.
 ///
-/// Require successive overlap in the 32→512→64→256 sequence, not nested intervals.
-/// Attach an already-set signal to a clone, require no -1024 enclosure, clear it,
-/// and compare within 2^-256. Four reader threads require available intervals only;
-/// they do not compare every reader's values or establish independent cold caches.
+/// Require common overlap across 32→512→64→256 bits, a retry and four
+/// readers. A flagged clone must refuse −1024. After clearing its flag
+/// also compare the clone with the source within 2^-256.
 #[test]
 fn precision_cancellation_and_concurrent_readers_preserve_values() {
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    };
     let value = Complex::new(
         (Real::pi() / Real::from(8)).unwrap(),
         (Real::e() / Real::from(8)).unwrap(),
@@ -265,32 +263,15 @@ fn precision_cancellation_and_concurrent_readers_preserve_values() {
     .atanh()
     .unwrap();
     for component in [&value.re, &value.im] {
-        let mut previous: Option<[Rational; 2]> = None;
-        for bits in [32, 512, 64, 256] {
-            let current = component.certified_rational_interval(-bits).unwrap();
-            if let Some(old) = previous {
-                assert!(old[0] <= current[1] && current[0] <= old[1]);
-            }
-            previous = Some(current);
-        }
-        let signal = Arc::new(AtomicBool::new(true));
-        let mut aborted = component.clone();
-        aborted.abort(signal.clone());
-        assert!(aborted.certified_rational_interval(-1024).is_none());
-        signal.store(false, Ordering::Relaxed);
-        close(&aborted, component, 256);
-        std::thread::scope(|scope| {
-            for bits in [32, 128, 256, 512] {
-                scope
-                    .spawn(move || assert!(component.certified_rational_interval(-bits).is_some()));
-            }
-        });
+        let retried = enclosures::check_readers(component, -1024);
+        close(&retried, component, 256);
     }
 }
 
 /// Round-trip four result component pairs through JSON in the same process.
 ///
-/// Require 2^-256 closeness and deterministic reserialization text. This does not
+/// Require independent −256 enclosures to overlap before testing 2^-256
+/// closeness and deterministic reserialization. This does not
 /// establish exact value equality, fresh-process independence, or replay of the
 /// original complex input/operation and its branch-decision evidence.
 #[cfg(feature = "serde")]
@@ -304,6 +285,7 @@ fn serialized_components_replay_the_selected_branch() {
         let serialized = serde_json::to_string(&values).unwrap();
         let decoded: [Real; 2] = serde_json::from_str(&serialized).unwrap();
         for (a, b) in values.iter().zip(&decoded) {
+            enclosures::check_replay(b, a);
             close(a, b, 256);
         }
         assert_eq!(serialized, serde_json::to_string(&decoded).unwrap());

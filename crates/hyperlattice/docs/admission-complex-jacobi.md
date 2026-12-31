@@ -21,9 +21,10 @@ total-work, retained-heap or wall-time bound is claimed.
 Use the existing real triplet at x. For 0<m<1, use the complementary triplet
 at y and form the rectangular addition formulas with one shared inverse of
 `Q = C² + m*s²*S²`. Never divide separately by C: C=0 and s≠0 is finite.
-For m<0, set h=1-m and obtain the complementary real functions by the
-reciprocal-modulus transformation at `sqrt(h)*y` with parameter `1/h`.
-Its stable denominator is `Q = C² + (-m/h)*c²*S²`, a nonnegative sum.
+For m<0, set h=1-m. Write (ss,cc,dd) for the real triplet at
+`sqrt(h)*y` with parameter `1/h`. The complementary triplet (S,C,D)
+is (ss/√h,dd,cc). With c=cn(x|m), the same denominator becomes
+`Q = cc² + (-m/h)*c²*ss²`, a nonnegative sum.
 The real-axis path preserves the native real triplet; m=0 uses the exact
 circular/hyperbolic continuation. Unlike the real-axis dn, complex dn is
 not asserted positive and can be zero at finite points.
@@ -55,6 +56,9 @@ spatial operations while retaining input qualification.
 Component serialization omits scalar caches. Replay imported component values
 and inverse domains independently before querying the exact norm relations;
 structural subtraction of equal carriers alone would bypass that replay.
+Apply the [shared interval checks](admission-complex-atanh.md#comparing-complex-enclosures)
+to all six components. At m=−3 and z=i K(1/4)/2, require positive
+Im(sn) and Re(cn) as well as their squared values 1/3 and 4/3.
 The existing wire format is unchanged. The
 [spatial testing contract](../../hyperspatial/docs/admission/e2-complex-jacobi.md)
 records the full downstream matrix, independent ODE oracle and added gates.

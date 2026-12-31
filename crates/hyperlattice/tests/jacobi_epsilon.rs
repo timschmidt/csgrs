@@ -10,6 +10,9 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+/// Require consistent native enclosures after cancellation, concurrent reads and replay.
+#[path = "support/complex_enclosures.rs"]
+mod enclosures;
 /// Shared thread-local MPFR cache cleanup for the two ODE reference tests.
 #[path = "../../hyperreal/tests/support/mpfr.rs"]
 mod mpfr;
@@ -237,7 +240,7 @@ fn zero_parameter_is_the_identity_at_huge_arguments() {
 
 /// Require NotANumber for m=1,2 at zero, and use an opaque mathematical zero to exercise unresolved branches.
 ///
-/// Distinguish nonreal-parameter Exhausted, real-axis zero-parameter success,
+/// Distinguish Exhausted at a nonreal argument, real-axis zero-parameter success,
 /// unresolved m=1 Exhausted, and UnknownZero at the selected pole.
 #[test]
 fn invalid_parameters_and_unknown_poles_keep_their_errors() {
@@ -260,37 +263,16 @@ fn invalid_parameters_and_unknown_poles_keep_their_errors() {
     );
 }
 
-/// Check successive overlap at 32→512→64→256 bits for two components at m=-3.
-///
-/// An already-set abort signal must prevent a -128 enclosure. Clearing it and
-/// four concurrent readers must yield intervals; this test does not compare all
-/// reader values or compare pre/post-cancellation values independently.
+/// Require common overlap across 32→512→64→256 bits, a retry and four
+/// concurrent reads for each component at m=-3. The flagged clone must
+/// refuse a −128 enclosure before the retry.
 #[test]
 fn precision_order_cancellation_and_concurrency_preserve_values() {
     let value = Complex::new("0.25".parse().unwrap(), "0.125".parse().unwrap())
         .jacobi_epsilon(&Real::from(-3))
         .unwrap();
     for component in [&value.re, &value.im] {
-        let mut previous: Option<[Rational; 2]> = None;
-        for bits in [32, 512, 64, 256] {
-            let current = component.certified_rational_interval(-bits).unwrap();
-            if let Some(old) = previous {
-                assert!(old[0] <= current[1] && current[0] <= old[1]);
-            }
-            previous = Some(current);
-        }
-        let signal = Arc::new(AtomicBool::new(true));
-        let mut aborted = component.clone();
-        aborted.abort(signal.clone());
-        assert!(aborted.certified_rational_interval(-128).is_none());
-        signal.store(false, Ordering::Relaxed);
-        assert!(aborted.certified_rational_interval(-256).is_some());
-        std::thread::scope(|scope| {
-            for bits in [32, 128, 256, 512] {
-                scope
-                    .spawn(move || assert!(component.certified_rational_interval(-bits).is_some()));
-            }
-        });
+        enclosures::check_readers(component, -128);
     }
 }
 
@@ -314,9 +296,7 @@ fn serialized_components_replay_values_and_domain_obligations() {
         let serialized = serde_json::to_string(&original).unwrap();
         let decoded: [Real; 2] = serde_json::from_str(&serialized).unwrap();
         for (a, b) in decoded.iter().zip(&original) {
-            let [a, bound_a] = a.certified_rational_interval(-256).unwrap();
-            let [b, bound_b] = b.certified_rational_interval(-256).unwrap();
-            assert!(a <= bound_b && b <= bound_a);
+            enclosures::check_replay(a, b);
         }
         assert_eq!(serialized, serde_json::to_string(&decoded).unwrap());
     }

@@ -63,14 +63,10 @@ fn main() {
                 let mut accepted = 0;
                 for row in rows {
                     let valid = match row {
-                        Ok(native) => reference
-                            .iter()
-                            .zip(native)
-                            .all(|(a, b)| a.agrees_with(&b, 96)),
-                        Err(reference) => reference
-                            .iter()
-                            .zip(&expected)
-                            .all(|(a, b)| a.agrees_with(b, 96)),
+                        Ok(native) => oracle::interval::components_agree(&reference, &native, 96),
+                        Err(reference) => {
+                            oracle::interval::components_agree(&reference, &expected, 96)
+                        }
                     };
                     accepted += usize::from(valid);
                 }

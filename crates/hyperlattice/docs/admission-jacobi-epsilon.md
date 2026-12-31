@@ -48,6 +48,9 @@ epsilon(0)=0. Coefficient n is a convolution of n dn coefficients divided
 by n, so its magnitude is at most A^(n−1)<=A^n for A=max(1,|m|). The existing
 q^(N+1)/(1−q) tail therefore also bounds epsilon in the local oracle domain.
 The oracle does not evaluate rectangular epsilon or E(am).
+Apply the [shared interval checks](admission-complex-atanh.md#comparing-complex-enclosures)
+to both epsilon components. Use exact endpoint comparisons for overlap
+even when the gap is smaller than one step at the working MPFR precision.
 
 Check both parameter signs, zero, all scalar representation families, real
 and imaginary axes, parity, conjugation, the quasi-addition law, real and

@@ -501,8 +501,8 @@ mod tests {
     /// Compare direct sparse, aggregate, and expanded tuples for all twelve sparse positions and two denominator recipes.
     ///
     /// The sparse coefficient is signed 41/3; retained rows use dyadic or selected odd
-    /// denominators. Asserts coordinate equality, mixed-minor equality, and nonzero
-    /// expanded output for these 24 cases. Shared scalar kernels mean this is path
+    /// denominators. Check all three incidence equations alongside coordinate
+    /// equality, mixed minors and nonzero output for all 24 cases. This is path
     /// agreement plus validity for the fixtures, not an independent universal cofactor proof.
     #[test]
     fn sparse_exact_row_matches_expanded_cofactors_for_every_position() {
@@ -547,6 +547,9 @@ mod tests {
                     assert_eq!(aggregate, direct);
                     assert_eq!(aggregate, expanded);
                     assert_projectively_equal(&aggregate, &expanded);
+                    for plane in &planes {
+                        assert_eq!(aggregate.plane_expression(plane), Real::zero());
+                    }
                     assert!(
                         expanded
                             .coordinates()
@@ -560,9 +563,9 @@ mod tests {
 
     /// Check sparse-kernel decline for dense rational and sparse symbolic rows.
     ///
-    /// The symbolic aggregate result must retain at least one coordinate without a
-    /// borrowed rational representation. This test does not assert every resulting
-    /// coordinate, incidence relation, or dispatch-trace count.
+    /// The symbolic first row fixes x=0. Solving the last two rows gives
+    /// y=−5 and z=2 with determinant π. Require that signed representative
+    /// and a successful affine conversion.
     #[test]
     fn nonsparse_or_symbolic_rows_use_the_expanded_fallback() {
         let nonsparse = [
@@ -590,6 +593,11 @@ mod tests {
         );
         let planes = coefficient_planes(&symbolic);
         let fallback = intersect_three_planes(&planes[0], &planes[1], &planes[2]);
+        assert_eq!(
+            fallback,
+            HomogeneousPoint3::new(r(0), r(-5) * Real::pi(), r(2) * Real::pi(), Real::pi())
+        );
+        assert_eq!(fallback.to_affine_point().unwrap(), p3(0, -5, 2));
         assert!(
             fallback
                 .coordinates()
@@ -600,9 +608,9 @@ mod tests {
 
     /// Compare aggregate and expanded tuples for a two-sparse-row case and a dependent-row case.
     ///
-    /// The latter must be the all-zero tuple, explicitly exercising construction without
-    /// a projective-validity certificate. The proportionality helper alone would not
-    /// prove validity for either case.
+    /// The independent rows give determinant 30 and z=−7/5. The dependent
+    /// rows give an invalid all-zero tuple. Proportionality alone cannot
+    /// distinguish them.
     #[test]
     fn sparse_intersection_handles_multiple_sparse_and_degenerate_rows() {
         for (degenerate, coefficients) in [
@@ -631,14 +639,24 @@ mod tests {
             if degenerate {
                 assert_eq!(aggregate, HomogeneousPoint3::new(r(0), r(0), r(0), r(0)));
                 assert_eq!(aggregate, expanded);
+                assert_eq!(
+                    aggregate.to_affine_point(),
+                    Err(crate::Problem::DivideByZero)
+                );
+            } else {
+                assert_eq!(aggregate, HomogeneousPoint3::new(r(0), r(0), r(-42), r(30)));
+                assert_eq!(
+                    aggregate.to_affine_point().unwrap(),
+                    Point3::new(r(0), r(0), q(-7, 5))
+                );
             }
         }
     }
 
     /// Compare wide dyadic affine conversion with three separately constructed general Real quotients.
     ///
-    /// Uses numerators exceeding u128 and weight 3/8. This verifies the fixture's scalar
-    /// path agreement, not a separate arithmetic implementation or a performance bound.
+    /// With weight 3/8 the three quotient denominators before reduction
+    /// are 48, 12 and 96. Check those exact literals as well as path agreement.
     #[test]
     fn wide_dyadic_affine_point_matches_independent_exact_division() {
         let value = |text: &str| text.parse::<Real>().unwrap();
@@ -655,6 +673,14 @@ mod tests {
         );
 
         assert_eq!(point.to_affine_point().unwrap(), expected);
+        assert_eq!(
+            expected,
+            Point3::new(
+                value("680564733841876926926749214863536422913/48"),
+                value("-340282366920938463463374607431768211507/12"),
+                value("5/96"),
+            )
+        );
     }
 
     /// Check coordinate-plane composition through a Pluecker line preserves the expected direction, moment, cofactor tuple, and affine point.
@@ -673,10 +699,8 @@ mod tests {
         assert_eq!(point.to_affine_point().unwrap(), p3(1, 2, 3));
     }
 
-    /// Check a parallel-plane fixture has w=0 and affine conversion returns an error.
-    ///
-    /// Does not assert the complete homogeneous tuple, nonzero-carrier validity, or the
-    /// specific error variant; those are stronger claims than this regression alone.
+    /// The parallel x planes meet z=0 at the y direction. Check the
+    /// nonzero signed point at infinity and its typed affine refusal.
     #[test]
     fn parallel_planes_produce_point_at_infinity_without_affine_division() {
         let x_eq_1 = plane(1, 0, 0, -1);
@@ -684,7 +708,8 @@ mod tests {
         let z_eq_0 = plane(0, 0, 1, 0);
 
         let point = intersect_three_planes(&x_eq_1, &x_eq_2, &z_eq_0);
+        assert_eq!(point, HomogeneousPoint3::new(r(0), r(1), r(0), r(0)));
         assert_eq!(point.w, r(0));
-        assert!(point.to_affine_point().is_err());
+        assert_eq!(point.to_affine_point(), Err(crate::Problem::DivideByZero));
     }
 }

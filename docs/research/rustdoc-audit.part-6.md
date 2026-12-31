@@ -17981,3 +17981,109 @@ digest `ae7fa492b49f1a583cec456d40d8f2ae0b8b3d6c7304a6b9dc4b077b79568430`).
 - Whole-file SHA-256 `crates/hyperreal/tests/public_numeric_semantics.rs` `8f08f05b1f4edf0c6cd8bf08557b9dad466e87a30116b8a9859b371603132c4e`
 - Whole-file SHA-256 `crates/hyperlattice/src/complex/elementary.rs` `0b01a8c1648230ae378be48fff6d5b8541ecef8fa7995f5fc42f8035eab71564`
 - Whole-file SHA-256 `crates/hyperlattice/src/complex/jacobi.rs` `72168bed5366948801a56f8d9c2b2bb8a8188b20f0096d78660240f34e1b55bb`
+
+## Complex enclosures and projective fixtures (31 December 2026)
+
+### Reproduced false overlaps
+
+At `65a1f0a776ade160fd6af0278c840fa9ced0fc9f` the Hyperlattice
+atanh and Jacobi references each accepted the point 1 against
+both 1 + 2⁻⁸⁰⁰ and 1 − 2⁻⁸⁰⁰. Both also accepted the reversed
+native interval [1 + 2⁻⁸⁰⁰, 1]. All six rejection assertions failed.
+Outward conversion at 768 bits erased separation before the tests
+compared endpoints. The series and ODE truncation bounds were
+independent of this error.
+
+For P1, P4, P6, P11, P35 and P37, share the directed arithmetic and
+[acceptance rule](../../crates/hyperlattice/docs/admission-complex-atanh.md#comparing-complex-enclosures).
+The Hyperinterval development helper transfers each signed ratio to
+GMP. Compare MPFR endpoints against those exact ratios and require
+order before accepting closed overlap. Keep the conservative upward
+width tests and reject incomplete or extra benchmark components.
+The new Rug rational feature is a development dependency only.
+
+Checked the 385 odd terms, reciprocal bank selection and geometric
+tail starting at power 771. For the Jacobi system checked the three
+coefficient convolutions and the optional integral of dn² through
+degree 512, complex Horner order and the tail starting at power
+513. Both formulas restrict their computed radius to at most 3/4.
+They share native input evaluation. A narrow overlap is evidence of
+consistency, with no exact equality or general continuation claim.
+
+### Seventeen file reviews covering 3,961 lines
+
+Followed the real and imaginary ownership forms, rational product
+schedules, conjugate numerators and checked scalar guards. The
+ordinary and checked inversions have different requirements on
+available nonzero evidence. Tested powers of i at both signed i64
+limits and the successor of the minimum, the negative power of zero
+and the literal reciprocal of 3+4i.
+
+Checked the complex functions' integration tests and all three timing
+harnesses. Independently evaluate decoded and original components
+before structural subtraction. Require common intersection across
+four original requests, the retry and four concurrent reads.
+The 0, [0,1], 1 regression rejects drift through consecutive overlaps.
+Check both signs omitted by the previous squared-magnitude assertions
+at the negative Jacobi quarter period.
+
+Traced sparse and expanded cofactors, Pluecker orientation, affine
+conversion and the limits of incidence tests. Require all three
+plane equations on 24 sparse cases. The symbolic fixture has
+cofactors (0, −5π, 2π, π). The parallel planes give (0, 1, 0, 0)
+while dependent rows give the invalid all-zero tuple. Both must
+reject affine division. For 36 radical directions through the origin
+require the three numerators and positive weight as well as plane
+incidence. Duplicate-row matrix inverses must report DivideByZero.
+Added independent point and direction expectations for the affine
+fixture. These changes affect documentation and verification only.
+
+### Execution
+
+Both original oracle targets failed all three new negative controls.
+The repaired debug suites passed 51 tests before the cache additions.
+The revised debug runs passed 24 selected tests with all features and
+16 without defaults. The three optimized suites passed all 54 tests.
+The final stable library and three related suites passed 45 tests.
+Rust 1.95 passed 20 selected and 38 library and integration tests
+without defaults. Nightly passed the seven projective tests.
+All 135 timing rows accepted their 495 repeats. Validation was
+outside the timer and the inputs could share caches. No speed claim.
+
+Formatting, strict Clippy and private docs passed for the affected
+targets. Nightly checked 151 public and 496 private library pages,
+109 public and 236 private derived methods and 168 fields. Expanded
+inventories covered 21 unit and 72 integration tests. Eight test and
+benchmark views passed link checks. The derived checker declined an
+empty view. JSON confirmed no local derives in either simple test
+target. The other six views checked eight generated methods.
+
+The inventory counted 104,303 literal docs in 106,282 declarations,
+1,976 inner docs, three README inclusions and 1,301 documented block
+locals. All 115 integration hashes matched. The CORE report matched
+the archived serial, resultant and T5 checks. No new CORE execution,
+full workflow run or sanitizer campaign. Whole-file credit remains
+separate from these automated inventories.
+
+Local evidence branch `rustdoc-complex-20261231` at
+`76989b8f9d682c6f7d9ea07a8585838c76a726f5` retains
+`docs/evidence/2026-12-31-complex` (82 files, 280,869 bytes,
+digest `89868d792c9c9cee465bffa2960979e4c48543b15e06d4af5cb0fda3fb08fb3b`).
+
+- Whole-file SHA-256 `crates/hyperlattice/tests/support/complex_jacobi_oracle.rs` `e0971e71b4fb2c9cc709adbc555d29928f378cac0f4efe152917569696a3bc78`
+- Whole-file SHA-256 `crates/hyperlattice/tests/support/complex_atanh_oracle.rs` `3efa563f586c67b845f5ee1c2f0e0e50cc65fa2ce04bc62f7afbcc245a8e61d8`
+- Whole-file SHA-256 `crates/hyperlattice/tests/jacobi_epsilon.rs` `60a1e51ab8fe945dce6f8d4971498c3fbb40977dcaa6d0366a7855309a6322a1`
+- Whole-file SHA-256 `crates/hyperlattice/tests/complex_jacobi.rs` `20865dba9147c986b79d1009d35718689acf72adad119cf0c6b3714ff2f0a054`
+- Whole-file SHA-256 `crates/hyperlattice/tests/complex_atanh.rs` `bc026cf882294777f92288c6379bc590f320693fbc64af1b1fcf26608620a391`
+- Whole-file SHA-256 `crates/hyperlattice/tests/support/complex_interval.rs` `c8bee08aeac5c28dc207be6afba95ea5ec027a049b1444433e9bb649d335a67a`
+- Whole-file SHA-256 `crates/hyperlattice/benches/complex_atanh.rs` `672c32da70cdd2dc52f7d5f30f2874595876bc39bdaef8b5c8e25f272b5678f1`
+- Whole-file SHA-256 `crates/hyperlattice/benches/complex_jacobi.rs` `1a7c270e2efff48672bba87c2356eafd448c8f2f67e837c4d14e086401674aec`
+- Whole-file SHA-256 `crates/hyperlattice/benches/jacobi_epsilon.rs` `a19e30b9fcf7af8c26e71073aee19be0e6d61e1798f41cee8e7d9d1d924d08f4`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/rational_oracle.rs` `bcd8747f9f23b1bc5009468933b8e55bf06b4ef6afdac1593c28395280b92ff2`
+- Whole-file SHA-256 `crates/hyperlattice/tests/common/mod.rs` `d9b383730bb913b6164be7d69dbf56a30393432e7e2329359aa00a18c84758c7`
+- Whole-file SHA-256 `crates/hyperlattice/tests/support/complex_enclosures.rs` `cb575a90f85082071a94e39cc2096388903e2d1b37e5ba3a88ff76796ab0573c`
+- Whole-file SHA-256 `crates/hyperlattice/src/complex.rs` `b703ced92167e8fda969f693d975a89961ef2f31c71d445fac6ecfae681300b9`
+- Whole-file SHA-256 `crates/hyperlattice/tests/complex.rs` `d87c6166e5b597853ff0946e263b3924fbc8d6beb5cd0a6ba48dbfb9fff347c6`
+- Whole-file SHA-256 `crates/hyperlattice/src/projective.rs` `473cb8e397af638e870d4447c6b87f173f40e7b9718508b6e5b64329439f81f8`
+- Whole-file SHA-256 `crates/hyperlattice/tests/adversarial_regressions.rs` `779af9f507efc4a63342f6cfb3efddf434753ca6d627ece3eec46abdb7275ceb`
+- Whole-file SHA-256 `crates/hyperlattice/src/scalar.rs` `819f34a215f23919e352515954806426916dde10df084bfc53311df4bcabc528`

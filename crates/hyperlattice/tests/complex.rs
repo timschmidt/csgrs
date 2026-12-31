@@ -49,12 +49,35 @@ fn complex_division_preserves_exact_components_for_all_ownership_forms() {
     assert_eq!(lhs.div_checked(rhs).unwrap(), expected);
 }
 
-/// Compare exponent -1 with reciprocal on 3+4i; this consistency assertion does not independently check the reciprocal formula or trace path.
+/// Check exponent −1 and reciprocal on 3+4i against (3−4i)/25.
 #[test]
 fn complex_negative_one_power_uses_reciprocal_semantics() {
     let value = Complex::new(r(3), r(4));
-
+    let expected = Complex::new(frac(3, 25), frac(-4, 25));
+    assert_eq!(value.clone().powi(-1).unwrap(), expected);
+    assert_eq!(value.clone().powi_checked(-1).unwrap(), expected);
     assert_eq!(value.clone().powi(-1).unwrap(), value.reciprocal().unwrap());
+}
+
+/// The fourth roots of unity stay small through all 64 exponent bits.
+/// The least signed exponent is a multiple of four, its successor has
+/// residue one and the largest signed exponent has residue three.
+#[test]
+fn powers_of_i_cover_the_signed_exponent_limits() {
+    for (exponent, expected) in [
+        (i64::MIN, Complex::one()),
+        (i64::MIN + 1, Complex::i()),
+        (i64::MAX, -Complex::i()),
+    ] {
+        assert_eq!(Complex::i().powi(exponent).unwrap(), expected);
+        assert_eq!(Complex::i().powi_checked(exponent).unwrap(), expected);
+        assert_eq!((Complex::i() ^ exponent).unwrap(), expected);
+    }
+    assert_eq!(Complex::zero().powi(i64::MIN), Err(Problem::DivideByZero));
+    assert_eq!(
+        Complex::zero().powi_checked(i64::MIN),
+        Err(Problem::DivideByZero)
+    );
 }
 
 /// Check default rational and alternate decimal spelling for 1/2+2i; does not establish forwarding of outer width/precision flags.
