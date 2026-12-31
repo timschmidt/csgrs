@@ -1,26 +1,37 @@
 //! Fuzz selected scalar operations and algebraic identities from exact dyadic seeds.
 //!
-//! Local generation selects sanitized finite f64 or i128 values. Calls all four
+//! A Complex seed supplies two exact scalar components. Calls all four
 //! ownership combinations of binary arithmetic, selected unary/transcendental APIs,
 //! checked reciprocals, integer powers, and structural/lossy queries. General powers
 //! use half-integer exponents from -4 to 4; the integer-power list also includes an
 //! input i8 exponent. Seeds can span the finite binary64 range, so input magnitudes
 //! and nested evaluation cost are not small merely because exponents are bounded.
 //!
-//! Most discarded Result values exercise panic resistance, not successful completion
-//! or correctness of the returned error/value. Assertions compare exact Real carriers
-//! or structural statuses. A check against NonZero also accepts Unknown and is not a
-//! zero proof or a numerical error bound. No independent total-work/memory limit is
-//! enforced; magnitude/exponent/recipe limits are not a completed-workload guarantee.
-//! The typed libFuzzer macro uses Arbitrary input decoding before the callback; manual
-//! Input implementations retain its default zero lower size hint. Macro-generated
-//! entry functions are not individually authored/documented Rust items here.
-#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
-#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(input: Input) -> ()`")]
-#![no_main]
+//! Dyadic cancellation must yield a known zero. The quotient checks
+//! require division by zero or exact reconstruction, as appropriate. These
+//! identities share arithmetic with the implementation. Discarded calls
+//! test panic resistance only. Input length bounds neither total work
+//! nor memory use.
+//!
+//! The manual decoder retains Arbitrary's zero lower size hint. Unit
+//! tests replay decoded fixtures through the same callback body. The
+//! generated libFuzzer entry points are present only in driver builds.
+#![cfg_attr(all(doc, not(test)), doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(
+    all(doc, not(test)),
+    doc = "\n\n`fn __libfuzzer_sys_run(input: Input) -> ()`"
+)]
+#![cfg_attr(not(test), no_main)]
 
-use arbitrary::{Arbitrary, Error, Unstructured};
-use hyperlattice::{Real, ZeroKnowledge, reciprocal_checked, reciprocal_ref_checked};
+#[path = "../support.rs"]
+mod support;
+use support::check_division;
+
+use arbitrary::Arbitrary;
+use hyperlattice::{
+    Complex, Problem, Real, ZeroKnowledge, reciprocal_checked, reciprocal_ref_checked,
+};
+#[cfg(not(test))]
 use libfuzzer_sys::fuzz_target;
 
 /// Decoded controls for this target; field order determines input consumption and the generated fixtures.
@@ -40,50 +51,26 @@ impl<'a> Arbitrary<'a> for Input {
     /// No custom size hint is supplied; current primitive decoding can zero-pad short
     /// input, including synthesizing all-zero operands from an empty byte slice.
     fn arbitrary(u: &mut arbitrary::Unstructured<'a>) -> arbitrary::Result<Self> {
+        // The aggregate decoder consumes two coordinates in order.
+        let Complex { re: a, im: b } = Complex::arbitrary(u)?;
         Ok(Self {
-            a: arbitrary_real(u)?,
-            b: arbitrary_real(u)?,
-            exp: Arbitrary::arbitrary(u)?,
+            a,
+            b,
+            exp: i8::arbitrary(u)?,
         })
     }
 }
 
-/// Decode a u64 bit pattern as f64, retaining finite values and replacing every NaN/infinity with +0.0.
-///
-/// Finite subnormals and negative zero are reachable at this primitive stage. This
-/// is a fuzz-input sanitization rule, not a valid Real conversion of a nonfinite
-/// number. Arbitrary 1.4.2 zero-pads short integer input; missing bytes need not fail.
-fn finite_f64(u: &mut Unstructured<'_>) -> arbitrary::Result<f64> {
-    let bits = u64::arbitrary(u)?;
-    let f = f64::from_bits(bits);
-    if f.is_finite() { Ok(f) } else { Ok(0.0) }
-}
-
-/// Choose a finite binary64 import or an i128 integer with ratio(1,2), then construct an exact Real.
-///
-/// The two routes produce dyadic rationals/integers, not arbitrary symbolic or
-/// non-dyadic rational data. Selection follows input bytes rather than a uniform
-/// mathematical-value distribution. Native float-conversion errors map to
-/// IncorrectFormat. Current primitive decoding zero-pads missing bytes, so even
-/// empty input can produce zero; this helper does not enforce a minimum input size.
-fn arbitrary_real(u: &mut Unstructured<'_>) -> arbitrary::Result<Real> {
-    if u.ratio(1, 2)? {
-        Real::try_from(finite_f64(u)?).map_err(|_| Error::IncorrectFormat)
-    } else {
-        Ok(Real::from(i128::arbitrary(u)?))
-    }
-}
-
+#[cfg(not(test))]
 fuzz_target!(|input: Input| {
     scalar_fuzz(input);
 });
 
 /// Run the listed scalar calls, then exact identities and conservative structural consistency assertions.
 ///
-/// Most fallible outcomes are discarded. Cancellation a+(-a) is checked only to be
-/// not NonZero; powers 1 and 2 must succeed and match the input/product, while the
-/// power-zero assertion runs only for structurally NonZero input. Lossy exports and
-/// sign refinement at precision arguments 0 and 53 are not checked for accuracy.
+/// Check exact reciprocal and quotient products and the integer-power
+/// domain, including zero to nonpositive powers. Sign refinement and
+/// lossy exports are exercised without accuracy assertions.
 fn scalar_fuzz(input: Input) {
     let Input { a, b, exp } = input;
 
@@ -96,7 +83,7 @@ fn scalar_fuzz(input: Input) {
     let _ = &a + &b;
     let _ = &a - &b;
     let _ = &a * &b;
-    let _ = &a / &b;
+    check_division(&a / &b, b == Real::zero(), |q| assert_eq!(q * &b, a));
     let _ = a.clone() + &b;
     let _ = a.clone() - &b;
     let _ = a.clone() * &b;
@@ -130,16 +117,26 @@ fn scalar_fuzz(input: Input) {
     let pow_exponent = Real::try_from(pow_exponent).expect("finite dyadic exponent");
     let _ = a.clone().pow(pow_exponent);
 
-    // ── No-panic: checked reciprocals and hyperbolic operations ──────────────
-    let _ = reciprocal_checked(a.clone());
-    let _ = reciprocal_ref_checked(&a);
+    // ── Domain: checked reciprocals and hyperbolic operations ──────────────
+    let reciprocal = reciprocal_checked(a.clone());
+    assert_eq!(reciprocal, reciprocal_ref_checked(&a));
+    let zero_base = a == Real::zero();
+    check_division(reciprocal, zero_base, |q| assert_eq!(q * &a, Real::one()));
     let _ = Real::sinh(a.clone());
     let _ = Real::cosh(a.clone());
     let _ = Real::tanh(a.clone());
 
-    // ── No-panic: powi with a range of exponents ────────────────────────────
+    // ── Domain: powi with a range of exponents ────────────────────────────
     for e in [0_i64, 1, 2, 3, 4, 5, -1, -2, -3, i64::from(exp)] {
-        let _ = Real::powi_i64(a.clone(), e);
+        let power = Real::powi_i64(a.clone(), e);
+        if zero_base && e <= 0 {
+            assert_eq!(power, Err(Problem::NotANumber));
+        } else {
+            let value = power.expect("defined integer power");
+            if e == 0 {
+                assert_eq!(value, Real::one());
+            }
+        }
     }
 
     // ── No-panic: query and classification methods ───────────────────────────
@@ -153,11 +150,11 @@ fn scalar_fuzz(input: Input) {
     // ── Invariant: double negation is exact identity ─────────────────────────
     assert_eq!(-(-a.clone()), a, "double negation must be identity");
 
-    // ── Invariant: cancellation must not classify NonZero (Unknown passes) ──
-    assert_ne!(
+    // ── Invariant: dyadic cancellation is exact ──
+    assert_eq!(
         (a.clone() + (-a.clone())).zero_status(),
-        ZeroKnowledge::NonZero,
-        "a + (-a) must be within error bounds of zero"
+        ZeroKnowledge::Zero,
+        "a + (-a) must be known zero"
     );
 
     // ── Invariant: commutativity ─────────────────────────────────────────────
@@ -203,19 +200,13 @@ fn scalar_fuzz(input: Input) {
     );
 
     // ── Invariant: zero_status and definitely_zero consistency ───────────────
-    if a.zero_status() == ZeroKnowledge::NonZero {
-        assert!(
-            !a.definitely_zero(),
-            "NonZero zero_status contradicts definitely_zero()"
-        );
-    }
-    if a.definitely_zero() {
-        assert_eq!(
-            a.zero_status(),
-            ZeroKnowledge::Zero,
-            "definitely_zero() implies Zero status"
-        );
-    }
+    let expected = if zero_base {
+        ZeroKnowledge::Zero
+    } else {
+        ZeroKnowledge::NonZero
+    };
+    assert_eq!(a.zero_status(), expected);
+    assert_eq!(a.definitely_zero(), zero_base);
 
     // ── Invariant: Real::powi_i64(a, 1) is the identity ────────────────────────────────
     match Real::powi_i64(a.clone(), 1) {
@@ -231,12 +222,40 @@ fn scalar_fuzz(input: Input) {
         Ok(result) => assert_eq!(result, a_squared, "Real::powi_i64(a, 2) must equal a * a"),
         Err(e) => panic!("Real::powi_i64(a, 2) must always succeed; got {e:?}"),
     }
+}
 
-    // ── Invariant: Real::powi_i64(NonZero, 0) is the multiplicative identity ───────────
-    if a.zero_status() == ZeroKnowledge::NonZero {
-        match Real::powi_i64(a.clone(), 0) {
-            Ok(result) => assert_eq!(result, one, "Real::powi_i64(NonZero, 0) must equal 1"),
-            Err(e) => panic!("Real::powi_i64(NonZero, 0) must succeed; got {e:?}"),
-        }
+/// Replay zero padding, signed integers, a negative power, nonfinite
+/// sanitization and a subnormal through the actual scalar decoder.
+#[test]
+fn replay_scalar_domains() {
+    use arbitrary::Unstructured;
+    assert_eq!(Input::size_hint(0).0, 0);
+    scalar_fuzz(Input::arbitrary_take_rest(Unstructured::new(&[])).unwrap());
+
+    let mut bytes = support::integer_bytes(&[-3, 5]);
+    bytes.push(128);
+    let input = Input::arbitrary_take_rest(Unstructured::new(&bytes)).unwrap();
+    assert_eq!(
+        (&input.a, &input.b, input.exp),
+        (&Real::from(-3), &Real::from(5), i8::MIN)
+    );
+    scalar_fuzz(input);
+
+    for bits in [
+        f64::NAN.to_bits(),
+        f64::INFINITY.to_bits(),
+        f64::NEG_INFINITY.to_bits(),
+        (-0.0_f64).to_bits(),
+    ] {
+        let mut bytes = vec![0];
+        bytes.extend(bits.to_le_bytes());
+        bytes.push(0);
+        bytes.extend(1_u64.to_le_bytes());
+        bytes.push(127);
+        let input = Input::arbitrary_take_rest(Unstructured::new(&bytes)).unwrap();
+        assert_eq!(input.a, Real::zero());
+        assert_eq!(input.b, Real::try_from(f64::from_bits(1)).unwrap());
+        assert_eq!(input.exp, 127);
+        scalar_fuzz(input);
     }
 }

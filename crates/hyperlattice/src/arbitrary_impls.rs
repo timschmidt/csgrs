@@ -22,7 +22,8 @@ use crate::{Complex, Matrix3, Matrix4, Real, Vector2, Vector3, Vector4};
 ///
 /// Finite subnormals and negative zero are reachable at this primitive stage. This
 /// is a fuzz-input sanitization rule, not a valid Real conversion of a nonfinite
-/// number. Arbitrary 1.4.2 zero-pads short integer input; missing bytes need not fail.
+/// number. Arbitrary 1.4.2 and 1.5.0 zero-pad short integer inputs.
+/// Missing bytes can therefore produce a valid seed.
 fn finite_f64(u: &mut Unstructured<'_>) -> arbitrary::Result<f64> {
     let bits = u64::arbitrary(u)?;
     let f = f64::from_bits(bits);
@@ -140,4 +141,32 @@ impl<'a> Arbitrary<'a> for Matrix4 {
             ],
         ]))
     }
+}
+
+/// Check cursor alignment across both selector branches and aggregate
+/// boundaries. The final sentinel must survive the four coordinates.
+/// Empty input supplies both zeros without consuming a byte.
+#[test]
+fn mixed_seed_cursor_and_padding() {
+    let mut bytes = vec![0];
+    bytes.extend(f64::NEG_INFINITY.to_le_bytes());
+    bytes.push(1);
+    bytes.extend(i128::MIN.to_le_bytes());
+    bytes.push(0);
+    bytes.extend(1_u64.to_le_bytes());
+    bytes.push(1);
+    bytes.extend(i128::MAX.to_le_bytes());
+    bytes.push(23);
+    let mut cursor = Unstructured::new(&bytes);
+    let pair = Complex::arbitrary(&mut cursor).unwrap();
+    assert_eq!(pair, Complex::new(Real::zero(), Real::from(i128::MIN)));
+    let v = Vector2::arbitrary(&mut cursor).unwrap();
+    assert_eq!(v[0], Real::try_from(f64::from_bits(1)).unwrap());
+    assert_eq!(v[1], Real::from(i128::MAX));
+    assert_eq!(cursor.take_rest(), &[23]);
+    assert_eq!(Vector2::size_hint(0), (0, None));
+    assert_eq!(
+        Vector2::arbitrary(&mut Unstructured::new(&[])).unwrap(),
+        Vector2::zero()
+    );
 }

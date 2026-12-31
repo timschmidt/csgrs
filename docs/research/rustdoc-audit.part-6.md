@@ -19474,3 +19474,84 @@ digest `01f3f210afae931ad7431d98c63febeeacfb8b5d8ce9755c5e29dfe7ec3efff0`).
 - Whole-file SHA-256 `crates/hyperlattice/benches/mathbench/matrix_ops.rs` `ed56c4120117c724c309be71f2659450d18dc3d364ef7c862596e6ab34bc7d74`
 - Whole-file SHA-256 `crates/hyperlattice/benches/mathbench/report.rs` `cc64aa08e3f97852901790d821b9f582c15809a6a4657225d8583aea89870ef3`
 - Whole-file SHA-256 `crates/hyperlattice/tests/adversarial_matrix_invariants.rs` `ad85f2a362f57d51d82ec06e9bf4da24313f32a9c0e3105b4eb9240b1141d2b8`
+
+## Hyperlattice dyadic fuzz replay (31 December 2026)
+
+Reviewed ten complete sources against parent
+`ef6c473308e86b5364410a4239706e2e288171b2`, including the new shared
+division and seed helpers. Explicit versions cover 54 of 82 Hyperlattice
+files and 1,247 of 3,661 Rust files across the repository.
+
+### Input domains and failure checks
+
+- Hyperlattice owns the aggregate generators and callback assertions
+  (P6, P35, P37). The four arithmetic targets decode exact dyadics.
+  Nonfinite patterns become zero before import. The scalar target now
+  consumes the real and imaginary fields of one generated pair in cursor
+  order, eliminating a second copy of both scalar decoding functions.
+  The workspace uses Arbitrary 1.4.2 and the standalone resolution used
+  1.5.0. Tests cover short and empty input, selector boundaries, a
+  subnormal, sanitization and signed integer extremes across the builds.
+- The old complex target skipped its zero-exponent identity on failure.
+  In a scratch copy, changing the known-nonzero branch to return
+  `UnknownZero` let the old driver accept the input for 3 raised to zero.
+  Both the revised driver and the deterministic test rejected that
+  mutation. The library already returned one on this input. No scalar
+  or lattice arithmetic changed.
+- Require known zero after additive cancellation, typed power-domain
+  failures, reciprocal products and quotient reconstruction. For matrices,
+  test both inverse products, right division, determinant category
+  exclusivity and zero counts against the original entries. Independent
+  fixtures include invertible noncommuting pairs and singular matrices
+  with no zero lanes. General singularity checks share the determinant.
+- Vector normalization requires success on nonzero seeds and checks
+  reconstruction for rational lengths. A pre-set flag exercises dot
+  attachment paths and the matrix power-zero shortcut. Clear flags
+  exercise other checked operations. This gives no interruption bound.
+  Opaque representation identities retain their distinct two-decision
+  rule and unresolved enclosure fallback. A successful overlap alone
+  does not prove equality. Discarded results still cover panics only.
+- All five standalone binaries now run decoded tests under the Rust
+  harness. Driver builds keep the libFuzzer adapter. See the
+  [replay commands](../../crates/hyperlattice/fuzz/README.md#deterministic-replay).
+  The 122 direct debug inputs include 26 representation rotations.
+  No sanitizer campaign, work bound or exhaustive coverage claim follows.
+
+### Checks and limits
+
+- Passed five standalone tests on stable and Rust 1.95, the minimum
+  library check with `arbitrary`, 180 selected all-feature tests, 31
+  tests with `arbitrary`, two retained-input driver tests, formatting
+  and focused Clippy. Ran the README example with default and all
+  features. The two-iteration debug allocation example matched its
+  parent across all 88 rows and rejected three invalid arguments.
+  The allocator counts warm operations including result destruction.
+  This supplies no performance comparison or geometry oracle.
+- Nightly private library and driver docs passed. Building Arbitrary
+  trait pages before the drivers resolved four missing inherited
+  method matches. Thirteen paired inventories checked 140 page visits
+  and 20 derived method visits. Verified all three generated driver
+  sections per target, both paths for six aggregate implementations
+  and both error aliases. All 28 expanded tests were documented and
+  passed. The source scan counted 104,400 of 106,384 literal declarations
+  and all 1,301 locals documented. The remainder use 1,981 inner comments
+  and three README inclusions. All 115 integration digests matched.
+- Budget, 114 audit and archive tests and scope checks passed. The CORE
+  report still matches the archived 40 failures, four controls, R9
+  and T5. No new CORE execution or full workflow run.
+
+Local evidence branch `rustdoc-lattice-20261231` at
+`1e5f8774da905799fe4d8f960f8ef41bb30b95d4` retains
+`docs/evidence/2026-12-31-lattice` (56 files, 231,977 bytes,
+digest `0582eb9874015ed2b1435635639a16d2276afd3bdcfd1207c8840c44c390b6fa`).
+
+- Whole-file SHA-256 `crates/hyperlattice/examples/allocation_profile.rs` `c12d972e5383f2327bd176b69df943eed341edf4ee8d2599a6234760c193884e`
+- Whole-file SHA-256 `crates/hyperlattice/examples/readme_quickstart.rs` `1e6b72e3b9f4a57caa2357941f9da2c78edc498fba3704a962a96307a3fd1c12`
+- Whole-file SHA-256 `crates/hyperlattice/src/arbitrary_impls.rs` `06721cd6ea5684026c162a6234a85d8cc4ac1884d9c85c406167d523bdf9cf52`
+- Whole-file SHA-256 `crates/hyperlattice/fuzz/fuzz_targets/complex_ops.rs` `cc4acb36c58c2e989634f2ed69e2c3a916803446eebd20d4ae68b85fafc49a1d`
+- Whole-file SHA-256 `crates/hyperlattice/fuzz/fuzz_targets/hyperreal_representations.rs` `8e9581e94f184136a4fe4b2da019f81ebb7cf48bd31da83720df187ac369fc85`
+- Whole-file SHA-256 `crates/hyperlattice/fuzz/fuzz_targets/matrix_ops.rs` `2ad46dc97d2f74e15e8cd19267b32e91515517ba6f238739ea440056624d8b61`
+- Whole-file SHA-256 `crates/hyperlattice/fuzz/fuzz_targets/scalar_ops.rs` `ecaf20a2e574bdbe3e71d990cdc6b4313ab805849c5ba3ccdddbb5ca39b9a1e6`
+- Whole-file SHA-256 `crates/hyperlattice/fuzz/fuzz_targets/vector_ops.rs` `88a01a7f326221310b46f859b504e474b92ac73a41f502ddad68dd54ffb4369b`
+- Whole-file SHA-256 `crates/hyperlattice/fuzz/support.rs` `5106f2b13678124d04edcda4423f26be3f06cfe8d1de1bda0ac4d54e4881a7ae`
+- Whole-file SHA-256 `crates/hyperlattice/src/error.rs` `aa93b313c5c55547eb9187613bcb96bffa31518fd289fd76619ef46e85f795e8`

@@ -12,14 +12,25 @@ It then applies a nonzero integer scale and visits one rotated partner per value
 Varying the stride makes every ordered recipe pair reachable; the target does
 not assert campaign coverage or enumerate every private class/composition.
 
-Most operation calls discard their results and test panic resistance. Identity
-checks share the implementation under test. Several cancellation assertions
-accept `Unknown`. The representation callback checks equality, then the
+The arithmetic targets require definite zero after additive cancellation.
+For the selected quotients they require `DivideByZero` for a zero divisor
+and reconstruct the dividend otherwise. Matrix inversion checks both
+products against identity and uses the native determinant to detect
+singularity. The scalar and complex targets require `NotANumber` for
+zero to power zero. Matrix power zero always returns identity.
+A pre-set flag exercises the vector dot path and the nonnegative matrix
+power shortcut. These checks establish no interruption deadline.
+Normalization requires success on nonzero dyadic vectors and checks
+reconstruction when the length exposes an exact rational value.
+
+These identities share arithmetic with the implementation. Calls that
+discard results exercise panic resistance alone.
+
+The representation callback checks equality, then the
 difference sign if needed, at binary precision −128. A certified inequality
 or a proved nonzero difference fails immediately. If both decisions remain
 unknown, the check requires two available rational enclosures that intersect.
-This last outcome leaves equality unresolved. Abort-aware vector/matrix
-calls use an inactive flag.
+This last outcome leaves equality unresolved.
 
 Finite input encodings, bounded exponents, and one-to-eight graph updates do not
 bound total evaluation work, expression growth, memory, or cancellation latency.
@@ -27,7 +38,17 @@ Use the fuzzing engine's execution/resource controls when running campaigns.
 
 ## Deterministic replay
 
-Run this from the repository root to exercise the
+Run the five binary tests from the repository root to decode fixed inputs
+with the standalone package's dependencies. The tests call the same
+operation bodies as the drivers. They omit the libFuzzer adapter and
+include short inputs, scalar sanitization, singular matrices, invertible
+noncommuting operands and a representation rotation.
+
+```sh
+cargo test --manifest-path crates/hyperlattice/fuzz/Cargo.toml --bins
+```
+
+Run the workspace test for broader rotation coverage of the
 [shared callback](../tests/support/representation_fuzz.rs) without libFuzzer.
 
 ```sh
@@ -52,7 +73,7 @@ cargo +nightly fuzz run vector_ops --fuzz-dir fuzz -- -max_total_time=30
 ```
 
 Targets are `scalar_ops`, `complex_ops`, `vector_ops`, `matrix_ops`, and
-`hyperreal_representations`. The manifest excludes them from ordinary test/doc
+`hyperreal_representations`. The manifest excludes them from default documentation
 selection. To inspect their private source documentation explicitly, use, for
 example, from the monorepo root:
 

@@ -2,30 +2,40 @@
 //!
 //! Exercises matrix arithmetic ownership forms, owned-left scalar broadcast, matrix-
 //! vector products, determinant/inverse/power/division, and one-element batch
-//! transforms. Abort-aware calls use a false flag that is never toggled. Singular,
-//! non-affine, and otherwise unstructured inputs are admitted. Fact helpers check
-//! internal consistency, not an independent classification oracle; inverse success
-//! and inverse-product recovery are not generally asserted.
+//! transforms. Checked paths use a clear flag and test a pre-set flag for
+//! exponent zero. Singular, non-affine, and otherwise unstructured inputs are admitted.
+//! Fact helpers check
+//! lane counts against entries and transform tags against related flags.
+//! Invertibility uses the native determinant and products check both orders.
 //!
-//! Most discarded Result values exercise panic resistance, not successful completion
-//! or correctness of the returned error/value. Assertions compare exact Real carriers
-//! or structural statuses. A check against NonZero also accepts Unknown and is not a
-//! zero proof or a numerical error bound. No independent total-work/memory limit is
-//! enforced; magnitude/exponent/recipe limits are not a completed-workload guarantee.
-//! The typed libFuzzer macro uses Arbitrary input decoding before the callback; manual
-//! Input implementations retain its default zero lower size hint. Macro-generated
-//! entry functions are not individually authored/documented Rust items here.
-#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
-#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(input: Input) -> ()`")]
-#![no_main]
+//! Dyadic cancellation must yield a known zero. The quotient checks
+//! require division by zero or exact reconstruction, as appropriate. These
+//! identities share arithmetic with the implementation. Discarded calls
+//! test panic resistance only. Input length bounds neither total work
+//! nor memory use.
+//!
+//! The manual decoder retains Arbitrary's zero lower size hint. Unit
+//! tests replay decoded fixtures through the same callback body. The
+//! generated libFuzzer entry points are present only in driver builds.
+#![cfg_attr(all(doc, not(test)), doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(
+    all(doc, not(test)),
+    doc = "\n\n`fn __libfuzzer_sys_run(input: Input) -> ()`"
+)]
+#![cfg_attr(not(test), no_main)]
 
 use std::sync::{Arc, atomic::AtomicBool};
+
+#[path = "../support.rs"]
+mod support;
+use support::check_division;
 
 use arbitrary::Arbitrary;
 use hyperlattice::{
     Matrix3, Matrix3StructuralFacts, Matrix3TransformKind, Matrix4, Matrix4StructuralFacts,
-    Matrix4TransformKind, Real, Vector3, Vector4, ZeroKnowledge,
+    Matrix4TransformKind, Problem, Real, Vector3, Vector4, ZeroKnowledge,
 };
+#[cfg(not(test))]
 use libfuzzer_sys::fuzz_target;
 
 /// Decoded controls for this target; field order determines input consumption and the generated fixtures.
@@ -62,16 +72,72 @@ impl<'a> Arbitrary<'a> for Input {
     }
 }
 
+#[cfg(not(test))]
 fuzz_target!(|input: Input| {
     matrix_fuzz(input);
 });
 
-/// Check generated fact consistency, execute the listed matrix calls, then selected exact identities.
-///
-/// Powers 0/1/2 must succeed and match identity/input/product. Immediate one-element
-/// batch transforms match multiplication. Additive cancellation accepts Unknown;
-/// zero-vector products must be definitely_zero. General inverse/division Results
-/// are discarded, and the abort flag remains false throughout.
+/// Require dyadic determinant, inversion and division paths to agree
+/// on the domain. Verify both inverse products and the right quotient
+/// equation. Nonnegative powers never require an inverse, even on a
+/// singular matrix. Only exponent zero also uses a pre-set signal.
+macro_rules! check_matrix {
+    ($kind:ident, $a:ident, $b:ident, $signal:ident) => {{
+        let _ = $a.clone().transpose();
+        let singular = $a.determinant() == Real::zero();
+        let inverse = $a.clone().inverse();
+        assert_eq!(inverse, $a.clone().inverse_checked());
+        assert_eq!(inverse, $a.clone().inverse_checked_with_abort(&$signal));
+        check_division(inverse, singular, |inv| {
+            assert_eq!(&$a * &inv, $kind::identity());
+            assert_eq!(&inv * &$a, $kind::identity());
+        });
+
+        for e in -3_i32..=5 {
+            let power = $a.clone().powi(e);
+            assert_eq!(power, $a.clone().powi_checked(e));
+            assert_eq!(power, $a.clone().powi_checked_with_abort(e, &$signal));
+            if e < 0 && singular {
+                assert_eq!(power, Err(Problem::DivideByZero));
+            } else {
+                power.expect("defined matrix power");
+            }
+        }
+        let requested = Arc::new(AtomicBool::new(true));
+        assert_eq!(
+            $a.clone().powi_checked_with_abort(0, &requested),
+            Ok($kind::identity())
+        );
+
+        let quotient = $a.clone() / $b.clone();
+        assert_eq!(quotient, $a.clone() / &$b);
+        assert_eq!(quotient, &$a / $b.clone());
+        assert_eq!(quotient, &$a / &$b);
+        assert_eq!(quotient, $a.clone().div_matrix_checked($b.clone()));
+        assert_eq!(
+            quotient,
+            $a.clone()
+                .div_matrix_checked_with_abort($b.clone(), &$signal)
+        );
+        check_division(quotient, $b.determinant() == Real::zero(), |q| {
+            assert_eq!(q * &$b, $a)
+        });
+
+        let scalar = &$b[0][0];
+        let quotient = $a.clone().div_scalar_checked(scalar.clone());
+        assert_eq!(
+            quotient,
+            $a.clone()
+                .div_scalar_checked_with_abort(scalar.clone(), &$signal)
+        );
+        check_division(quotient, *scalar == Real::zero(), |q| {
+            assert_eq!(q * scalar, $a)
+        });
+    }};
+}
+
+/// Check structural facts, arithmetic domains and identities in each
+/// dimension. One-element immediate batches must match multiplication.
 fn matrix_fuzz(input: Input) {
     let Input {
         m3a,
@@ -84,8 +150,8 @@ fn matrix_fuzz(input: Input) {
 
     let signal = Arc::new(AtomicBool::new(false));
 
-    assert_matrix3_fact_helpers(m3a.structural_facts());
-    assert_matrix4_fact_helpers(m4a.structural_facts());
+    assert_matrix3_fact_helpers(&m3a, m3a.structural_facts());
+    assert_matrix4_fact_helpers(&m4a, m4a.structural_facts());
 
     // ── Matrix3: no-panic — matrix-matrix arithmetic ─────────────────────────
     let _ = m3a.clone() + m3b.clone();
@@ -119,30 +185,7 @@ fn matrix_fuzz(input: Input) {
     let _ = &m3a * v3.clone();
     let _ = &m3a * &v3;
 
-    // ── Matrix3: no-panic — structural operations ────────────────────────────
-    let _ = m3a.clone().transpose();
-    let _ = m3a.clone().determinant();
-    let _ = m3a.clone().inverse();
-    let _ = m3a.clone().inverse_checked();
-    let _ = m3a.clone().inverse_checked_with_abort(&signal);
-
-    // ── Matrix3: no-panic — powi and division ────────────────────────────────
-    for e in [-3_i32, -2, -1, 0, 1, 2, 3, 4, 5] {
-        let _ = m3a.clone().powi(e);
-        let _ = m3a.clone().powi_checked(e);
-        let _ = m3a.clone().powi_checked_with_abort(e, &signal);
-    }
-    let _ = m3a.clone() / m3b.clone();
-    let _ = m3a.clone() / &m3b;
-    let _ = &m3a / m3b.clone();
-    let _ = m3a.clone().div_matrix_checked(m3b.clone());
-    let _ = m3a
-        .clone()
-        .div_matrix_checked_with_abort(m3b.clone(), &signal);
-    let _ = m3a.clone().div_scalar_checked(m3b[0][0].clone());
-    let _ = m3a
-        .clone()
-        .div_scalar_checked_with_abort(m3b[0][0].clone(), &signal);
+    check_matrix!(Matrix3, m3a, m3b, signal);
     assert_eq!(
         m3b.transform_vec3_batch(std::slice::from_ref(&v3)),
         vec![m3b.clone() * v3.clone()],
@@ -187,30 +230,7 @@ fn matrix_fuzz(input: Input) {
     let _ = &m4a * v4.clone();
     let _ = &m4a * &v4;
 
-    // ── Matrix4: no-panic — structural operations ────────────────────────────
-    let _ = m4a.clone().transpose();
-    let _ = m4a.clone().determinant();
-    let _ = m4a.clone().inverse();
-    let _ = m4a.clone().inverse_checked();
-    let _ = m4a.clone().inverse_checked_with_abort(&signal);
-
-    // ── Matrix4: no-panic — powi and division ────────────────────────────────
-    for e in [-3_i32, -2, -1, 0, 1, 2, 3, 4, 5] {
-        let _ = m4a.clone().powi(e);
-        let _ = m4a.clone().powi_checked(e);
-        let _ = m4a.clone().powi_checked_with_abort(e, &signal);
-    }
-    let _ = m4a.clone() / m4b.clone();
-    let _ = m4a.clone() / &m4b;
-    let _ = &m4a / m4b.clone();
-    let _ = m4a.clone().div_matrix_checked(m4b.clone());
-    let _ = m4a
-        .clone()
-        .div_matrix_checked_with_abort(m4b.clone(), &signal);
-    let _ = m4a.clone().div_scalar_checked(m4b[0][0].clone());
-    let _ = m4a
-        .clone()
-        .div_scalar_checked_with_abort(m4b[0][0].clone(), &signal);
+    check_matrix!(Matrix4, m4a, m4b, signal);
     assert_eq!(
         m4b.transform_vec4_batch(std::slice::from_ref(&v4)),
         vec![m4b.clone() * v4.clone()],
@@ -239,14 +259,14 @@ fn matrix_fuzz(input: Input) {
         "Matrix3 transpose must be an involution"
     );
 
-    // Each cancellation entry must not classify NonZero; Unknown is accepted.
+    // Every dyadic entry must cancel exactly.
     let zero3 = m3a.clone() + (-m3a.clone());
     for row in 0..3 {
-        for col in 0..3 {
-            assert_ne!(
-                zero3[row][col].zero_status(),
-                ZeroKnowledge::NonZero,
-                "Matrix3 entry [{row}][{col}] of M + (-M) must be within error bounds of zero"
+        for (col, value) in zero3[row].iter().enumerate() {
+            assert_eq!(
+                value.zero_status(),
+                ZeroKnowledge::Zero,
+                "Matrix3 entry [{row}][{col}] of M + (-M) must be known zero"
             );
         }
     }
@@ -338,11 +358,11 @@ fn matrix_fuzz(input: Input) {
 
     let zero4 = m4a.clone() + (-m4a.clone());
     for row in 0..4 {
-        for col in 0..4 {
-            assert_ne!(
-                zero4[row][col].zero_status(),
-                ZeroKnowledge::NonZero,
-                "Matrix4 entry [{row}][{col}] of M + (-M) must be within error bounds of zero"
+        for (col, value) in zero4[row].iter().enumerate() {
+            assert_eq!(
+                value.zero_status(),
+                ZeroKnowledge::Zero,
+                "Matrix4 entry [{row}][{col}] of M + (-M) must be known zero"
             );
         }
     }
@@ -405,40 +425,57 @@ fn matrix_fuzz(input: Input) {
     );
 }
 
-/// Check 3D fact accessors agree internally on zero rows/columns, schedule fallback, and transform flags.
-///
-/// The fallback equivalence does not independently prove shape-driven and
-/// exact-rational-driven categories disjoint. Row/column index 3 must return None.
-/// Transform assertions test implications from the returned tag, not geometric
-/// classification against original matrix coefficients.
-fn assert_matrix3_fact_helpers(facts: Matrix3StructuralFacts) {
-    let hint = facts.determinant_schedule_hint();
-    assert_eq!(
-        hint.requires_generic_real_fallback(),
-        !hint.is_shape_driven() && !hint.is_exact_rational_driven(),
-        "Matrix3 determinant schedule categories must stay disjoint and exhaustive"
-    );
+/// Check determinant category exclusivity and count dyadic zeros
+/// directly by row and column. The first out-of-range index must yield
+/// no count and no classification.
+macro_rules! check_lanes {
+    ($matrix:ident, $facts:ident, $n:literal) => {{
+        let hint = $facts.determinant_schedule_hint();
+        assert_eq!(
+            u8::from(hint.requires_generic_real_fallback())
+                + u8::from(hint.is_shape_driven())
+                + u8::from(hint.is_exact_rational_driven()),
+            1,
+            "one determinant category"
+        );
+        let mut columns = [0_u32; $n];
+        let mut any_zero_row = false;
+        let mut any_zero_column = false;
+        for row in 0..$n {
+            let mut count = 0;
+            for (column, value) in $matrix[row].iter().enumerate() {
+                if *value == Real::zero() {
+                    count += 1;
+                    columns[column] += 1;
+                }
+            }
+            assert_eq!($facts.row_known_zero_count(row), Some(count));
+            assert_eq!($facts.row_is_known_zero(row), Some(count == $n));
+            any_zero_row |= count == $n;
+        }
+        for (column, count) in columns.into_iter().enumerate() {
+            assert_eq!($facts.column_known_zero_count(column), Some(count));
+            assert_eq!($facts.column_is_known_zero(column), Some(count == $n));
+            any_zero_column |= count == $n;
+        }
+        assert_eq!($facts.has_known_zero_row(), any_zero_row);
+        assert_eq!($facts.has_known_zero_column(), any_zero_column);
+        assert_eq!(
+            $facts.has_known_zero_lane(),
+            any_zero_row || any_zero_column
+        );
+        assert_eq!($facts.row_known_zero_count($n), None);
+        assert_eq!($facts.column_known_zero_count($n), None);
+        assert_eq!($facts.row_is_known_zero($n), None);
+        assert_eq!($facts.column_is_known_zero($n), None);
+    }};
+}
 
-    let mut any_zero_row = false;
-    let mut any_zero_column = false;
-    for row in 0..3 {
-        let count = facts.row_known_zero_count(row).unwrap();
-        let zero = facts.row_is_known_zero(row).unwrap();
-        assert_eq!(zero, count == 3);
-        any_zero_row |= zero;
-    }
-    for column in 0..3 {
-        let count = facts.column_known_zero_count(column).unwrap();
-        let zero = facts.column_is_known_zero(column).unwrap();
-        assert_eq!(zero, count == 3);
-        any_zero_column |= zero;
-    }
-    assert_eq!(facts.has_known_zero_row(), any_zero_row);
-    assert_eq!(facts.has_known_zero_column(), any_zero_column);
-    assert_eq!(facts.has_known_zero_lane(), any_zero_row || any_zero_column);
-    assert_eq!(facts.row_is_known_zero(3), None);
-    assert_eq!(facts.column_is_known_zero(3), None);
-
+/// Check 3D lane counts against the input and reject index 3.
+/// Exactly one determinant category must apply. Transform tags are
+/// checked for consistency with related flags, without a geometric oracle.
+fn assert_matrix3_fact_helpers(matrix: &Matrix3, facts: Matrix3StructuralFacts) {
+    check_lanes!(matrix, facts, 3);
     match facts.transform_kind {
         Matrix3TransformKind::Identity => assert!(facts.is_identity),
         Matrix3TransformKind::AffineTranslation => assert!(facts.is_affine_translation),
@@ -448,39 +485,11 @@ fn assert_matrix3_fact_helpers(facts: Matrix3StructuralFacts) {
     }
 }
 
-/// Check 4D zero-row/column accessors, schedule fallback, and transform-tag implications.
-///
-/// Index 4 must return None. Signed-permutation and affine-diagonal tags imply their
-/// stored helper flags; the original coefficients are not independently checked.
-/// The fallback equivalence alone does not prove the other schedule categories disjoint.
-fn assert_matrix4_fact_helpers(facts: Matrix4StructuralFacts) {
-    let hint = facts.determinant_schedule_hint();
-    assert_eq!(
-        hint.requires_generic_real_fallback(),
-        !hint.is_shape_driven() && !hint.is_exact_rational_driven(),
-        "Matrix4 determinant schedule categories must stay disjoint and exhaustive"
-    );
-
-    let mut any_zero_row = false;
-    let mut any_zero_column = false;
-    for row in 0..4 {
-        let count = facts.row_known_zero_count(row).unwrap();
-        let zero = facts.row_is_known_zero(row).unwrap();
-        assert_eq!(zero, count == 4);
-        any_zero_row |= zero;
-    }
-    for column in 0..4 {
-        let count = facts.column_known_zero_count(column).unwrap();
-        let zero = facts.column_is_known_zero(column).unwrap();
-        assert_eq!(zero, count == 4);
-        any_zero_column |= zero;
-    }
-    assert_eq!(facts.has_known_zero_row(), any_zero_row);
-    assert_eq!(facts.has_known_zero_column(), any_zero_column);
-    assert_eq!(facts.has_known_zero_lane(), any_zero_row || any_zero_column);
-    assert_eq!(facts.row_is_known_zero(4), None);
-    assert_eq!(facts.column_is_known_zero(4), None);
-
+/// Check 4D lane counts against the input and reject index 4.
+/// Exactly one determinant category must apply. Transform tags are
+/// checked for consistency with related flags, without a geometric oracle.
+fn assert_matrix4_fact_helpers(matrix: &Matrix4, facts: Matrix4StructuralFacts) {
+    check_lanes!(matrix, facts, 4);
     match facts.transform_kind {
         Matrix4TransformKind::Identity => assert!(facts.is_identity),
         Matrix4TransformKind::SignedPermutation => assert!(facts.signed_permutation.is_some()),
@@ -495,4 +504,37 @@ fn assert_matrix4_fact_helpers(facts: Matrix4StructuralFacts) {
             assert!(facts.signed_permutation.is_none());
         }
     }
+}
+
+/// Replay zero matrices, invertible triangular left operands and
+/// noncommuting right operands. Swapping two rows of the 3D identity
+/// supplies an invertible divisor whose first scalar is zero.
+#[test]
+fn replay_matrix_domains() {
+    use arbitrary::Unstructured;
+    assert_eq!(Input::size_hint(0).0, 0);
+    matrix_fuzz(Input::arbitrary_take_rest(Unstructured::new(&[])).unwrap());
+    let bytes = support::integer_bytes(&[
+        // Two 3×3 matrices in row order.
+        2, 1, 0, 0, 3, 2, 0, 0, 5, 0, 1, 0, 1, 0, 0, 0, 0, 1,
+        // Two 4×4 matrices in row order.
+        1, 2, 0, 0, 0, 3, 0, 0, 0, 0, 2, 4, 0, 0, 0, 1, -1, 0, 0, 0, 1, 2, 0, 0, 0, 0, 1, 0, 0, 0,
+        0, 1, // Vector3 then Vector4.
+        1, 2, 3, 4, 5, 6, 7,
+    ]);
+    let input = Input::arbitrary_take_rest(Unstructured::new(&bytes)).unwrap();
+    assert_eq!(input.m3a.determinant(), Real::from(30));
+    assert_eq!(input.m3b.determinant(), Real::from(-1));
+    assert_eq!(input.m4a.determinant(), Real::from(6));
+    assert_eq!(input.m4b.determinant(), Real::from(-2));
+    assert_eq!(input.m4b[1][0], Real::one());
+    assert_eq!(input.v4[3], Real::from(7));
+    matrix_fuzz(input);
+
+    // Nonzero singular inputs with no zero rows or columns.
+    let repeated = support::integer_bytes(&[1; 57]);
+    let input = Input::arbitrary_take_rest(Unstructured::new(&repeated)).unwrap();
+    assert_eq!(input.m3a.determinant(), Real::zero());
+    assert_eq!(input.m4a.determinant(), Real::zero());
+    matrix_fuzz(input);
 }

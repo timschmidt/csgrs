@@ -20,29 +20,29 @@ hyperreal = { version = "0.14.0", path = "../../hyperreal" }
 [[bin]]
 name = "scalar_ops"
 path = "fuzz_targets/scalar_ops.rs"
-test = false
+test = true
 doc = false
 
 [[bin]]
 name = "complex_ops"
 path = "fuzz_targets/complex_ops.rs"
-test = false
+test = true
 doc = false
 
 [[bin]]
 name = "vector_ops"
 path = "fuzz_targets/vector_ops.rs"
-test = false
+test = true
 doc = false
 
 [[bin]]
 name = "matrix_ops"
 path = "fuzz_targets/matrix_ops.rs"
-test = false
+test = true
 doc = false
 
 [[bin]]
 name = "hyperreal_representations"
 path = "fuzz_targets/hyperreal_representations.rs"
-test = false
+test = true
 doc = false

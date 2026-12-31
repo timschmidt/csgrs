@@ -6,20 +6,29 @@
 //! Does not cover every complex API. Exact identities and ownership-result agreement
 //! supplement calls whose Results are discarded; neither is an independent kernel.
 //!
-//! Most discarded Result values exercise panic resistance, not successful completion
-//! or correctness of the returned error/value. Assertions compare exact Real carriers
-//! or structural statuses. A check against NonZero also accepts Unknown and is not a
-//! zero proof or a numerical error bound. No independent total-work/memory limit is
-//! enforced; magnitude/exponent/recipe limits are not a completed-workload guarantee.
-//! The typed libFuzzer macro uses Arbitrary input decoding before the callback; manual
-//! Input implementations retain its default zero lower size hint. Macro-generated
-//! entry functions are not individually authored/documented Rust items here.
-#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
-#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(input: Input) -> ()`")]
-#![no_main]
+//! Dyadic cancellation must yield a known zero. The quotient checks
+//! require division by zero or exact reconstruction, as appropriate. These
+//! identities share arithmetic with the implementation. Discarded calls
+//! test panic resistance only. Input length bounds neither total work
+//! nor memory use.
+//!
+//! The manual decoder retains Arbitrary's zero lower size hint. Unit
+//! tests replay decoded fixtures through the same callback body. The
+//! generated libFuzzer entry points are present only in driver builds.
+#![cfg_attr(all(doc, not(test)), doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(
+    all(doc, not(test)),
+    doc = "\n\n`fn __libfuzzer_sys_run(input: Input) -> ()`"
+)]
+#![cfg_attr(not(test), no_main)]
+
+#[path = "../support.rs"]
+mod support;
+use support::check_division;
 
 use arbitrary::Arbitrary;
-use hyperlattice::{Complex, ZeroKnowledge};
+use hyperlattice::{Complex, Problem, Real, ZeroKnowledge};
+#[cfg(not(test))]
 use libfuzzer_sys::fuzz_target;
 
 /// Decoded controls for this target; field order determines input consumption and the generated fixtures.
@@ -44,16 +53,16 @@ impl<'a> Arbitrary<'a> for Input {
     }
 }
 
+#[cfg(not(test))]
 fuzz_target!(|input: Input| {
     complex_fuzz(input);
 });
 
 /// Run the selected complex operations and assertions using the two decoded seeds.
 ///
-/// Norm/conjugate and ownership comparisons share the same scalar implementation.
-/// Imaginary cancellation only needs status other than NonZero. The exponent-zero
-/// identity is asserted only when not both components are known zero and powi returns
-/// Ok; an error skips that assertion. This is not a completeness check for inversion.
+/// The norm product must have a known zero imaginary component.
+/// A zero base gives NotANumber at exponent zero and DivideByZero
+/// for negative exponents. Every other sampled power must succeed.
 fn complex_fuzz(input: Input) {
     let Input { z, w } = input;
 
@@ -81,22 +90,47 @@ fn complex_fuzz(input: Input) {
     let _ = z.clone() / w.re.clone();
     let _ = z.clone() / &w.re;
 
-    // ── No-panic: reciprocal and checked variants ─────────────────────────────
-    let _ = z.clone().reciprocal();
-    let _ = z.clone().reciprocal_checked();
+    // ── Domain: reciprocal and checked variants ─────────────────────────────
+    let zero_base = z == Complex::zero();
+    let reciprocal = z.clone().reciprocal_checked();
+    assert_eq!(reciprocal, z.clone().reciprocal());
+    check_division(reciprocal, zero_base, |q| {
+        assert_eq!(q * &z, Complex::one())
+    });
 
-    // ── No-panic: division with checked denominator ──────────────────────────
-    let _ = z.clone().div_checked(w.clone());
-    let _ = z.clone().div_real_checked(w.re.clone());
+    // ── Domain: division with checked denominator ──────────────────────────
+    let quotient = z.clone().div_checked(w.clone());
+    assert_eq!(quotient, &z / &w);
+    check_division(quotient, w == Complex::zero(), |q| assert_eq!(q * &w, z));
+    check_division(
+        z.clone().div_real_checked(w.re.clone()),
+        w.re == Real::zero(),
+        |q| {
+            assert_eq!(q.re * &w.re, z.re);
+            assert_eq!(q.im * &w.re, z.im);
+        },
+    );
 
     // ── No-panic: norm and conjugate ─────────────────────────────────────────
     let _ = z.norm_squared();
     let _ = z.clone().conjugate();
 
-    // ── No-panic: powi across a range of exponents ───────────────────────────
+    // ── Domain: powi across a range of exponents ───────────────────────────
     for e in [0_i64, 1, 2, 3, 4, 5, -1, -2, -3, 7, -7] {
-        let _ = z.clone().powi(e);
-        let _ = z.clone().powi_checked(e);
+        let power = z.clone().powi(e);
+        assert_eq!(power, z.clone().powi_checked(e));
+        if e == 0 {
+            let expected = if zero_base {
+                Err(Problem::NotANumber)
+            } else {
+                Ok(Complex::one())
+            };
+            assert_eq!(power, expected);
+        } else if zero_base && e < 0 {
+            assert_eq!(power, Err(Problem::DivideByZero));
+        } else {
+            power.expect("defined complex power");
+        }
     }
 
     // ── No-panic: ^ (BitXor) operator (delegates to powi) ────────────────────
@@ -117,17 +151,17 @@ fn complex_fuzz(input: Input) {
         "conjugate must be an involution"
     );
 
-    // ── Invariant: cancellation components must not classify NonZero ────────
+    // ── Invariant: known zero cancellation components ────────
     let zero_candidate = z.clone() + (-z.clone());
-    assert_ne!(
+    assert_eq!(
         zero_candidate.re.zero_status(),
-        ZeroKnowledge::NonZero,
-        "real part of z + (-z) must be within error bounds of zero"
+        ZeroKnowledge::Zero,
+        "real part of z + (-z) must be known zero"
     );
-    assert_ne!(
+    assert_eq!(
         zero_candidate.im.zero_status(),
-        ZeroKnowledge::NonZero,
-        "imaginary part of z + (-z) must be within error bounds of zero"
+        ZeroKnowledge::Zero,
+        "imaginary part of z + (-z) must be known zero"
     );
 
     // ── Invariant: commutativity ─────────────────────────────────────────────
@@ -161,22 +195,11 @@ fn complex_fuzz(input: Input) {
         "real part of z·conj(z) must equal norm_squared"
     );
 
-    // Imaginary cancellation is required only not to classify NonZero; Unknown passes.
-    assert_ne!(
+    assert_eq!(
         z_times_conj.im.zero_status(),
-        ZeroKnowledge::NonZero,
-        "imaginary part of z·conj(z) must be within error bounds of zero"
+        ZeroKnowledge::Zero,
+        "imaginary part of z·conj(z) must be known zero"
     );
-
-    // ── Invariant: powi(NonZero, 0) is the identity ──────────────────────────
-    // powi returns Complex::one() directly for exponent 0 on non-zero inputs.
-    let is_zero_re = z.re.zero_status() == ZeroKnowledge::Zero;
-    let is_zero_im = z.im.zero_status() == ZeroKnowledge::Zero;
-    if (!is_zero_re || !is_zero_im)
-        && let Ok(result) = z.clone().powi(0)
-    {
-        assert_eq!(result, Complex::one(), "powi(non-zero z, 0) must equal 1");
-    }
 
     // ── Invariant: owned + borrowed operators agree ───────────────────────────
     assert_eq!(
@@ -211,4 +234,19 @@ fn complex_fuzz(input: Input) {
         Complex::zero().norm_squared().definitely_zero(),
         "norm_squared of Complex::zero() must be exactly zero"
     );
+}
+
+/// Exercise both zero-power branches and separate a zero real
+/// divisor from a nonzero imaginary one. Partial input pads w with zero.
+#[test]
+fn replay_complex_domains() {
+    assert_eq!(Input::size_hint(0).0, 0);
+    for values in [&[][..], &[3], &[0, -2, 0, 7], &[3, 4, -1, 2]] {
+        let bytes = support::integer_bytes(values);
+        let input = Input::arbitrary_take_rest(arbitrary::Unstructured::new(&bytes)).unwrap();
+        let component = |i| Real::from(values.get(i).copied().unwrap_or(0));
+        assert_eq!(input.z, Complex::new(component(0), component(1)));
+        assert_eq!(input.w, Complex::new(component(2), component(3)));
+        complex_fuzz(input);
+    }
 }

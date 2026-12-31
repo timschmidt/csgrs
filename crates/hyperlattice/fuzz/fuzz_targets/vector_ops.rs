@@ -2,26 +2,35 @@
 //!
 //! Exercises vector addition/subtraction ownership forms, owned-left scalar broadcast,
 //! dot/magnitude/normalization/division, and shared-scale views. Abort-aware calls use
-//! a fresh false flag that is never toggled, so active cancellation is not tested.
+//! a clear flag. Dot also runs with a pre-set flag on these exact inputs.
 //! Checks component identities, dot symmetry, zero annihilation, and one ownership
 //! agreement form; no claim of every vector API or operand-ownership path is made.
 //!
-//! Most discarded Result values exercise panic resistance, not successful completion
-//! or correctness of the returned error/value. Assertions compare exact Real carriers
-//! or structural statuses. A check against NonZero also accepts Unknown and is not a
-//! zero proof or a numerical error bound. No independent total-work/memory limit is
-//! enforced; magnitude/exponent/recipe limits are not a completed-workload guarantee.
-//! The typed libFuzzer macro uses Arbitrary input decoding before the callback; manual
-//! Input implementations retain its default zero lower size hint. Macro-generated
-//! entry functions are not individually authored/documented Rust items here.
-#![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
-#![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(input: Input) -> ()`")]
-#![no_main]
+//! Dyadic cancellation must yield a known zero. The quotient checks
+//! require division by zero or exact reconstruction, as appropriate. These
+//! identities share arithmetic with the implementation. Discarded calls
+//! test panic resistance only. Input length bounds neither total work
+//! nor memory use.
+//!
+//! The manual decoder retains Arbitrary's zero lower size hint. Unit
+//! tests replay decoded fixtures through the same callback body. The
+//! generated libFuzzer entry points are present only in driver builds.
+#![cfg_attr(all(doc, not(test)), doc = include_str!("../../../../fuzz/driver.md"))]
+#![cfg_attr(
+    all(doc, not(test)),
+    doc = "\n\n`fn __libfuzzer_sys_run(input: Input) -> ()`"
+)]
+#![cfg_attr(not(test), no_main)]
 
 use std::sync::{Arc, atomic::AtomicBool};
 
+#[path = "../support.rs"]
+mod support;
+use support::check_division;
+
 use arbitrary::Arbitrary;
-use hyperlattice::{Real, Vector3, Vector4, ZeroKnowledge};
+use hyperlattice::{Problem, Real, Vector3, Vector4, ZeroKnowledge};
+#[cfg(not(test))]
 use libfuzzer_sys::fuzz_target;
 
 /// Decoded controls for this target; field order determines input consumption and the generated fixtures.
@@ -52,20 +61,59 @@ impl<'a> Arbitrary<'a> for Input {
     }
 }
 
+#[cfg(not(test))]
 fuzz_target!(|input: Input| {
     vector_fuzz(input);
 });
 
-/// Run the listed 3D/4D calls with an inactive abort flag, then selected identities.
-///
-/// Each additive-cancellation component may be Zero or Unknown. Multiplication by
-/// exact zero must be definitely_zero. Ownership and dot symmetry comparisons use
-/// the same arithmetic kernel, not an independent oracle; discarded normalization
-/// and division Results do not establish successful geometry.
+/// Check both dot schedules on exact dyadics and the domain of
+/// normalization and scalar division. The pre-set dot signal exercises
+/// attachment, with no guarantee of interruption. A nonzero vector can
+/// have an irrational length. Require successful normalization and
+/// reconstruct the vector when its length exposes a rational value.
+macro_rules! check_vector {
+    ($kind:ident, $a:ident, $b:ident, $signal:ident, $requested:ident) => {{
+        let dot = $a.dot(&$b);
+        let _ = $a.shared_scale_view();
+        let _ = $b.shared_scale_view();
+        assert_eq!($a.dot_with_abort(&$b, &$signal), dot);
+        assert_eq!($a.dot_with_abort(&$b, &$requested), dot);
+        let length = $a.magnitude().expect("nonnegative squared length");
+        $a.magnitude_with_abort(&$signal).expect("clear flag");
+        let zero = $a == $kind::zero();
+        for result in [
+            $a.normalize(),
+            $a.normalize_checked(),
+            $a.normalize_checked_with_abort(&$signal),
+        ] {
+            if zero {
+                assert_eq!(result, Err(Problem::DivideByZero));
+            } else {
+                let unit = result.expect("nonzero dyadic vector");
+                if length.exact_rational_ref().is_some() {
+                    assert_eq!(unit * &length, $a);
+                }
+            }
+        }
+        let quotient = $a.clone().div_scalar_checked($b[0].clone());
+        assert_eq!(
+            quotient,
+            $a.clone()
+                .div_scalar_checked_with_abort($b[0].clone(), &$signal)
+        );
+        check_division(quotient, $b[0] == Real::zero(), |q| {
+            assert_eq!(q * &$b[0], $a)
+        });
+    }};
+}
+
+/// Run the ownership, domain and identity checks in three and four
+/// dimensions. The last two vectors follow the two three-lane seeds.
 fn vector_fuzz(input: Input) {
     let Input { v3a, v3b, v4a, v4b } = input;
 
     let signal = Arc::new(AtomicBool::new(false));
+    let requested = Arc::new(AtomicBool::new(true));
 
     // ── Vector3: no-panic — vector-vector arithmetic ─────────────────────────
     let _ = v3a.clone() + v3b.clone();
@@ -89,20 +137,7 @@ fn vector_fuzz(input: Input) {
     let _ = v3a.clone() / v3b[0].clone();
     let _ = v3a.clone() / &v3b[0];
 
-    // ── Vector3: no-panic — geometric operations ─────────────────────────────
-    let _ = v3a.dot(&v3b);
-    let _ = v3a.shared_scale_view();
-    let _ = v3b.shared_scale_view();
-    let _ = v3a.dot_with_abort(&v3b, &signal);
-    let _ = v3a.magnitude();
-    let _ = v3a.magnitude_with_abort(&signal);
-    let _ = v3a.normalize();
-    let _ = v3a.normalize_checked();
-    let _ = v3a.normalize_checked_with_abort(&signal);
-    let _ = v3a.clone().div_scalar_checked(v3b[0].clone());
-    let _ = v3a
-        .clone()
-        .div_scalar_checked_with_abort(v3b[0].clone(), &signal);
+    check_vector!(Vector3, v3a, v3b, signal, requested);
 
     // ── Vector4: no-panic — vector-vector arithmetic ─────────────────────────
     let _ = v4a.clone() + v4b.clone();
@@ -126,20 +161,7 @@ fn vector_fuzz(input: Input) {
     let _ = v4a.clone() / v4b[0].clone();
     let _ = v4a.clone() / &v4b[0];
 
-    // ── Vector4: no-panic — geometric operations ─────────────────────────────
-    let _ = v4a.dot(&v4b);
-    let _ = v4a.shared_scale_view();
-    let _ = v4b.shared_scale_view();
-    let _ = v4a.dot_with_abort(&v4b, &signal);
-    let _ = v4a.magnitude();
-    let _ = v4a.magnitude_with_abort(&signal);
-    let _ = v4a.normalize();
-    let _ = v4a.normalize_checked();
-    let _ = v4a.normalize_checked_with_abort(&signal);
-    let _ = v4a.clone().div_scalar_checked(v4b[0].clone());
-    let _ = v4a
-        .clone()
-        .div_scalar_checked_with_abort(v4b[0].clone(), &signal);
+    check_vector!(Vector4, v4a, v4b, signal, requested);
 
     // ── Vector3: algebraic invariants ────────────────────────────────────────
 
@@ -150,13 +172,13 @@ fn vector_fuzz(input: Input) {
         "Vector3 double negation must be identity"
     );
 
-    // Each cancellation component must not classify NonZero; Unknown is accepted.
+    // Every dyadic component must cancel exactly.
     let zero3 = v3a.clone() + (-v3a.clone());
     for i in 0..3 {
-        assert_ne!(
+        assert_eq!(
             zero3[i].zero_status(),
-            ZeroKnowledge::NonZero,
-            "Vector3 component {i} of v + (-v) must be within error bounds of zero"
+            ZeroKnowledge::Zero,
+            "Vector3 component {i} of v + (-v) must be known zero"
         );
     }
 
@@ -209,10 +231,10 @@ fn vector_fuzz(input: Input) {
 
     let zero4 = v4a.clone() + (-v4a.clone());
     for i in 0..4 {
-        assert_ne!(
+        assert_eq!(
             zero4[i].zero_status(),
-            ZeroKnowledge::NonZero,
-            "Vector4 component {i} of v + (-v) must be within error bounds of zero"
+            ZeroKnowledge::Zero,
+            "Vector4 component {i} of v + (-v) must be known zero"
         );
     }
 
@@ -247,4 +269,20 @@ fn vector_fuzz(input: Input) {
         v4a.clone() + &v4b,
         "Vector4 + Vector4 must equal Vector4 + &Vector4"
     );
+}
+
+/// Exercise all-zero vectors and nonzero, non-axis-aligned vectors.
+/// The mixed seed divides the 3D vector by zero and the 4D vector by −2.
+#[test]
+fn replay_vector_domains() {
+    use arbitrary::Unstructured;
+    assert_eq!(Input::size_hint(0).0, 0);
+    vector_fuzz(Input::arbitrary_take_rest(Unstructured::new(&[])).unwrap());
+    let bytes = support::integer_bytes(&[3, 4, 0, 0, -1, 2, 1, 2, 3, 4, -2, 3, 0, 5]);
+    let input = Input::arbitrary_take_rest(Unstructured::new(&bytes)).unwrap();
+    assert_eq!(input.v3a.dot(&input.v3a), Real::from(25));
+    assert_eq!(input.v4a.dot(&input.v4a), Real::from(30));
+    assert_eq!(input.v3b[0], Real::zero());
+    assert_eq!(input.v4b[0], Real::from(-2));
+    vector_fuzz(input);
 }
