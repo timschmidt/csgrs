@@ -81,33 +81,19 @@ impl<const N: usize> ExpressionField<N> {
             .source
             .qr_coordinates(
                 QrCoordinateRequest {
-                    variables: self.data.identity.state().to_vec(),
+                    variables: self.copy_state_order()?,
                     basis,
                     origin,
                 },
                 &mut budget.graph,
             )
             .map_err(QrFieldError::Qr)?;
-        let transformation = factorization.coordinates().clone();
-        budget.graph.charge(N)?;
-        let field = Self::from_validated_source(
-            transformation.program().clone(),
-            self.data.identity.time(),
-            self.data.identity.state().to_vec(),
-            self.data.inputs.len(),
-            budget,
-        )
-        .map_err(QrFieldError::Field)?;
-        budget.graph.charge(1)?;
+        let chart = self
+            .bind_chart(factorization.coordinates().clone(), budget)
+            .map_err(QrFieldError::Field)?;
         let result = QrCoordinateField {
             factorization,
-            chart: CoordinateField {
-                data: Arc::new(CoordinateData {
-                    original: self.clone(),
-                    transformation,
-                    field,
-                }),
-            },
+            chart,
         };
         budget.graph.charge(0)?;
         Ok(result)

@@ -13576,3 +13576,148 @@ Local evidence branch `rustdoc-expression-composition-20261230` at
 `9d9dd6d1f303fd8b94f2a3a41fc655c18aee761e` retains
 `docs/evidence/2026-12-30-expression-composition` (168 files, 1,048,387 bytes,
 digest `26d8c279ba4ca84fedc5bf3e29e43610e9ccc51a96b38ad2ea721ca96406cc15`).
+
+## Field and evolution storage (30 December 2026)
+
+**Reproduction.** On `386ee3ca3` with the new integration target
+alone, ten isolated cases aborted on allocation refusal. They
+covered ordinary and zero-output field construction, dyadic inputs,
+rational clocks, state charts, QR association, native attempt
+records, physical and chart segment buffers and the RK stage table.
+An invalid RK4 time also requested storage to construct its error.
+The independent column-order and first-collision controls passed.
+Hyperdynamics owns these adapter choices (P4–P6, P8–P10, P17–P20,
+P26–P27, P30, P35–P37). No change to the differential equation,
+exact arithmetic, solver regularity checks or certification policy.
+
+**Bindings and evidence.** Validate the time slot and ordered
+state IDs before regenerating the Jacobian. Short lists scan the
+previous entries directly. The wider membership set reserves
+before insertion and never supplies the iteration order. Every
+binding costs a scan of all inputs. The validated time slot makes
+the divisor positive when capping the reservation by remaining
+work. Clocks and charts reuse the validated transformed graph with
+the original time and state order. Private shared owners use
+fallible construction. Public source identity still includes the
+exact expression definition and coordinate interpretation.
+
+Read state partials from the disjoint output slots indexed by
+the solver. Move the values into rows once, with the source prefix
+kept separate for Picard verification. The temporary vacated
+slots cannot escape. The nonsymmetric map `(z,x,x)` checks the
+repeated output, unused input and order independently. The
+zero-dimensional state retains a time binding. An empty factor
+remains a separate empty evaluation.
+
+**Publication.** Reserve an attempt before invoking the verifier.
+If the accepted index cannot be stored, retain the verified call
+without advancing the prefix. The clock exposes only mapped
+segments. A fixed chart exposes its original-coordinate boxes
+only after the complete transport. RK4 keeps up to four sampled
+stages. A refused bounds buffer leaves the samples and estimated
+endpoint available without producing a proposal. Returning a
+failure needs no separate owner. A local Clippy expectation on
+`propose` documents that trade. Cloning a failure can copy its
+payload. The [migration notes](../MIGRATIONS.md#handle-field-storage-refusal-2026-12-30)
+describe how to read the reports.
+
+Thread-local injection refused and cancelled each observed request
+on small time-only graphs, including sparse state order, named time
+and shared outputs. For later phases with unrelated scalar work,
+the tests target the last matching buffer layout and verify the
+precise report stage, prefix and retry. These checks use this
+allocator and compiler. They do not cover all allocation sites,
+scalar payloads or boxed derivative rules. Entry and work limits
+do not bound heap bytes.
+
+**Dispatch.** The original manual shear trace failed in debug
+and release on the parent. The Taylor convolution negates 1/4.
+A separate instrumented parent showed cold inline publication of
+−1/4 and a first arithmetic observation for each sign. The warm
+traversal reuses the pooled opposite, with one first observation
+and 814 temporary rationals instead of 815. Extended the complete
+ordered fixture for the signed pool path introduced in
+`58a22b352` in `crates/hyperdynamics/tests/fixtures/flow_noise_trace.txt` and
+pinned the second exact snapshot in
+`crates/hyperdynamics/tests/fixtures/flow_noise_warm_trace.txt`.
+The original and changed field implementations gave identical
+cold traces. Both steps require certification and both traversals
+recover the initial square. All three construction trace, work
+and serialized source comparisons also matched byte for byte.
+
+**Costs.** The [feature record](feature-tradeoffs.md#field-and-evolution-storage-30-december-2026)
+covers the larger inline errors and development image. A warmed
+counting allocator measured construction, image, Jacobian,
+clock, valid RK4 proposal and invalid time at widths 0, 1, 2,
+8 and 16. All 30 comparisons had nonincreasing heap requests,
+requested bytes, peak live increase and retained bytes. Dropping
+each result restored the prior live count. At width 16 the image
+and Jacobian each saved three requests and 3,096 requested bytes.
+Median Jacobian time there fell 6.9%, while construction took
+2.1% longer. Six alternating release pairs ran on CPU 8 with
+6,000 calls per process below width 16 and 1,200 there. Shorter
+exploratory runs varied more. These are local measurements on
+reversed coordinate maps, with no claims about general workload
+speed, stack high-water marks or shipped artifacts.
+
+### Review records
+
+Read 4,189 lines across 15 files including four previously
+reviewed paths. The dependency review covers the optional field
+edge and its three lockfile entries only.
+
+- Whole-file SHA-256 `crates/hyperdynamics/src/field.rs` `9c644479d3b5f8cf7947192c7c41dce3721b4219d7d030a5fc52ea1e94468adb`
+- Whole-file SHA-256 `crates/hyperdynamics/src/field/clock.rs` `a6eda47a79bdee9df042523f374ad1ceced41370d79bd7cfbea7bb21878dd718`
+- Whole-file SHA-256 `crates/hyperdynamics/src/field/proposal.rs` `1b0315ae1e8df09c0c432440993fa6f7181e45d19e315ae404a9a8a5398c85bb`
+- Whole-file SHA-256 `crates/hyperdynamics/src/field/coordinates.rs` `deb48adf1019e2228632cbce660377d34d19820984341a674136766b4985f1f1`
+- Whole-file SHA-256 `crates/hyperdynamics/src/field/coordinates/qr.rs` `6053b8894642e7d31f4488e18d175f0c91f6473398023efbe0ade0562e16fc11`
+- Whole-file SHA-256 `crates/hyperdynamics/src/field/coordinates/evolution.rs` `4aa336024a3a9304d6bef65a63a8fdb58fc717b6153519c75fa9398cc150416c`
+- Whole-file SHA-256 `crates/hyperdynamics/src/field/evolution.rs` `943556319dcb4bcfd3324045f901d8dfd12cbc53e8b6e95a0dc24e055d25860b`
+- Whole-file SHA-256 `crates/hyperdynamics/src/field/picard.rs` `7ad0b28b31cc6b2bcc5a02f60dc206e0247fe777697ef976204f82fcdee3e96c`
+- Whole-file SHA-256 `crates/hyperdynamics/src/field/budget_adapter.rs` `e2878b49c40b46152720fc341178be44a4cb6e08c6d9fbb11e641f3584d784da`
+- Whole-file SHA-256 `crates/hyperdynamics/src/lib.rs` `ea7f2b5e8b22a5bd0dfcff1c5c8039b2905a2154f826aa04d8008ca2aeb27016`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/field_storage.rs` `aeee07dc554777c25b1b4ef6015c18c918304b6c35f529b6e1d092ea3f207524`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/field_construction_trace.rs` `3c2508c2360bb2d23ce7f6f648d04accb0992aa8489004b8768dfa1eb5fd76c9`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/native_evolution_trace.rs` `3059852b68b58e7b8ca656f3d61000acbf148fb8653f05eb6175a9a773ed44d8`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/flow_noise_trace.rs` `ee1bc3baddd9b28ee1f453e670511a7cfbfb0a00783622114e12ab89c1ae8d4a`
+- Whole-file SHA-256 `crates/hyperdynamics/examples/flow_noise.rs` `f9d2da3ccb9a0bd1ed692d983c8141ed71b4a955929e0f75e3485244a5030e4a`
+
+### Checks and limits
+
+Stable and nightly each passed 231 all-feature integration
+tests across 24 targets. Nightly matched all 231 expanded test
+registrations. The library had an empty libtest list and empty
+expanded entry point, checked separately because the descriptor
+checker requires a nonempty suite. There were no doctests.
+The examples passed 11 checks including the ten also registered
+by the all-feature test command. Field-only selections passed
+26 cases, including eight allocation and order checks. The
+flow-noise and tracing subset passed both snapshots in one case.
+Release selections passed 92 cases plus the manual trace and
+43 benchmark smoke cases. All 13 storage tests passed in release,
+on nightly and on WASI. WASI covered 228 direct tests and 21
+fresh replay cases, with one native thread and two native platform
+checks. Hyperphysics passed 11 certified-flow tests. The validated
+dynamics and fuzz manifests checked. Formatting and Hyperdynamics
+Clippy passed for all features and targets and six focused selections.
+
+Warnings-denied public and private Rustdoc passed with all features
+and field alone. Field and derived checks covered 415 all-feature
+fields and 266 public and 300 private derived methods. Link checks
+covered 140 public and 199 private pages, or 35 and 46 with field
+alone. Default private Rustdoc also built. The source scan found
+103,855 literal docs among 105,759 declarations. The other 1,904
+used inner module docs (1,901) or included READMEs (3).
+All 1,298 block-local declarations passed after documenting the
+test's local state alias. All 115 integration digests and staged
+patch replay passed. Full workflows waived.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+still agrees with the archived 20 issue IDs, 40 failures, four
+controls and the R7 split of three failures and five passes.
+No new CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-field-storage-20261230` at
+`b22e024cb685e579e2eff4cbee7df363b24cd307` retains
+`docs/evidence/2026-12-30-field-storage` (119 files, 537,614 bytes,
+digest `e258c0da16df89ec0afbf78709661f04f7747e2a06f49e3126835d0de9129a09`).

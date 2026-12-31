@@ -66693,17 +66693,20 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Expression composition and coordinate storage](rustdoc-audit.part-6.md#expression-composition-and-coordinate-storage-30-december-2026)
 
+## Field and evolution storage (30 December 2026)
+
+[Field and evolution storage](rustdoc-audit.part-6.md#field-and-evolution-storage-30-december-2026)
+
 ## Next work
 
-At this checkpoint 546 Rust files match explicit versions and 3,070
+At this checkpoint 557 Rust files match explicit versions and 3,060
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
-Follow graph storage into Hyperdynamics `field.rs`, `field/coordinates.rs`,
-`field/coordinates/qr.rs`, `field/clock.rs` and `field/proposal.rs`.
-Check state and binding copies, identity and field publication,
-matrix and translation rows, argument preparation, result movement,
-and the empty and unit cases under refusal, cancellation and retry.
-Keep scalar internals separate. Check Hypersolve's bivariate binding
+Follow field storage into Hyperdynamics chart transitions, QR
+evolution, Taylor bindings and sensitivity. Check allocations
+within later attempts, failed request copies and long histories.
+Separate scalar and boxed local derivative storage from buffer
+reservations. Check Hypersolve's bivariate binding
 and output vectors and local boxed derivative rules. Revisit named
 symbol copying and primitive estimate initialization on wide inputs.
 Review the remaining Hypercurve

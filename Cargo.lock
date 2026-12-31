@@ -2629,6 +2629,7 @@ dependencies = [
  "perf-atlas",
  "serde",
  "serde_json",
+ "triomphe",
 ]
 
 [[package]]

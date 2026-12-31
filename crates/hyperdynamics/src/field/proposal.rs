@@ -208,9 +208,13 @@ impl<const N: usize> ExpressionField<N> {
     }
 }
 
-/// Shared record tying the first failed proposal operation to its exact inputs and completed work.
+/// An unavailable proposal with its original source, exact request and partial trace.
+///
+/// Move the record directly into the result. Reporting a storage
+/// failure cannot depend on allocating another owner. Cloning the
+/// failure copies the request and trace and shares the prepared field.
 #[derive(Clone, Debug)]
-struct FailureData<const N: usize> {
+pub struct Rk4Failure<const N: usize> {
     /// Prepared source available for a retry or native integration.
     proposer: Rk4Proposer<N>,
     /// Original time endpoints and initial set, retained even when projection fails.
@@ -220,28 +224,22 @@ struct FailureData<const N: usize> {
     /// Diagnostic that stopped construction before a candidate could be submitted.
     error: Rk4Error,
 }
-/// An unavailable proposal with its original source, exact request and partial trace.
-#[derive(Clone, Debug)]
-pub struct Rk4Failure<const N: usize> {
-    /// Clones share the request, preparation error and partial numerical trace.
-    data: Arc<FailureData<N>>,
-}
 impl<const N: usize> Rk4Failure<N> {
     /// Original prepared source; projection failures are not exact-domain proofs.
     pub fn proposer(&self) -> &Rk4Proposer<N> {
-        &self.data.proposer
+        &self.proposer
     }
     /// Exact requested inputs, unchanged by failed numerical work.
     pub fn request(&self) -> &EvolutionRequest<N> {
-        &self.data.request
+        &self.request
     }
     /// All numerical stages completed or attempted before failure.
     pub fn trace(&self) -> &Rk4Trace<N> {
-        &self.data.trace
+        &self.trace
     }
     /// Typed preparation failure, distinct from a rejected Picard certificate.
     pub fn error(&self) -> &Rk4Error {
-        &self.data.error
+        &self.error
     }
 }
 impl<const N: usize> fmt::Display for Rk4Failure<N> {
@@ -335,7 +333,14 @@ impl<const N: usize> Rk4Proposer<N> {
     /// Exact time validation and final source verification remain native. An empty
     /// initial set yields an empty candidate after time/options validation, without
     /// sampling. Nonfinite padded bounds fail with [`Rk4Error::Candidate`].
-    /// A failed proposal retains its stages and does not alter the field.
+    /// A failed proposal retains all recorded stages and leaves the field
+    /// unchanged. A refused stage reservation records no new stage.
+    /// Refusal during argument preparation retains the attempted input
+    /// without a derivative. The error owns its request and trace inline.
+    #[expect(
+        clippy::result_large_err,
+        reason = "Returning the original request and trace after storage refusal must not allocate"
+    )]
     pub fn propose(
         &self,
         request: EvolutionRequest<N>,
@@ -360,12 +365,10 @@ impl<const N: usize> Rk4Proposer<N> {
                 trace,
             }),
             Err(error) => Err(Rk4Failure {
-                data: Arc::new(FailureData {
-                    proposer: self.clone(),
-                    request,
-                    trace,
-                    error,
-                }),
+                proposer: self.clone(),
+                request,
+                trace,
+                error,
             }),
         }
     }
@@ -461,7 +464,7 @@ impl<const N: usize> Rk4Proposer<N> {
             initial[i] + (h / 6.0) * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i])
         });
         trace.end = Some(estimated_end);
-        let mut lanes = Vec::new();
+        let mut lanes = field_row(N.min(budget.remaining_graph_work() / 8))?;
         for (i, endpoint) in estimated_end.iter().copied().enumerate() {
             budget.graph.charge(8)?;
             if !endpoint.is_finite() {
@@ -495,6 +498,7 @@ impl<const N: usize> Rk4Proposer<N> {
                         source,
                     }
                 })?;
+            trace.bounds.try_reserve(1).map_err(ExpressionError::from)?;
             trace.bounds.push(bounds);
             let (a, b) = bounds.estimates().expect("nonempty candidate");
             // Adopt the IEEE coordinates exactly as a candidate set. This shared
@@ -526,22 +530,23 @@ impl<const N: usize> Rk4Proposer<N> {
                 .ok_or(ExpressionError::SizeExhausted)?,
         )?;
         let index = trace.stages.len();
+        if index == 0 {
+            trace
+                .stages
+                .try_reserve_exact(4)
+                .map_err(ExpressionError::from)?;
+        }
         trace.stages.push(Rk4Stage {
             time,
             state,
             derivative: None,
         });
         budget.graph.charge(self.field.data.inputs.len())?;
-        let arguments: Vec<_> = self
-            .field
-            .data
-            .inputs
-            .iter()
-            .map(|input| match input {
-                Input::Time => time,
-                Input::State(i) => state[*i],
-            })
-            .collect();
+        let mut arguments = field_row(self.field.data.inputs.len())?;
+        arguments.extend(self.field.data.inputs.iter().map(|input| match input {
+            Input::Time => time,
+            Input::State(i) => state[*i],
+        }));
         let values = self
             .program
             .estimate(&arguments, &mut budget.graph)

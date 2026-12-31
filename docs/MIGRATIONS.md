@@ -5,6 +5,25 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Handle field storage refusal (2026-12-30)
+
+Hyperdynamics reports refused field tables and shared owners through
+`FieldError::Expression(ExpressionError::StorageUnavailable)`. Follow
+the source chain from the operation that stopped. Keep a replayable
+definition when passing ownership. Retry with available memory and a
+fresh budget. Scalar payloads, boxed differentiation rules and total
+heap use remain outside this guarantee.
+
+Use `segments()` to consume a certified evolution prefix. A verified
+attempt can lack an accepted segment index. Clock output covers only
+mapped segments. Chart transport publishes original-coordinate results
+together. Check whole-horizon status before consuming the final endpoint.
+
+An `Rk4Failure` owns the request and trace inline so that reporting a
+refused reservation needs no new owner. Borrow these through the getters.
+Cloning the failure can now allocate for the request and trace. Neither
+a sampled endpoint nor a partial trace certifies a step.
+
 ## Handle expression graph storage refusal (2026-12-30)
 
 Match `ExpressionError::StorageUnavailable` when a flat graph cannot

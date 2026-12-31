@@ -14,6 +14,22 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Field and evolution storage (30 December 2026)
+
+Keep fallible Hyperdynamics field bindings, chart and clock owners,
+evolution records and RK4 buffers. In [30 instrumented cases](rustdoc-audit.part-6.md#field-and-evolution-storage-30-december-2026),
+requests and peak live heap bytes never increased. At width 16, building
+the field saved 504 peak bytes and the Jacobian saved 1,080. Returning
+the failed RK4 request inline removes one allocation but enlarges
+`Rk4Failure<16>` from 8 to 1,552 bytes. Its enclosing result stayed at
+2,664 bytes. At width zero that result grew from 248 to 280 bytes.
+Cloning a failure can copy buffers. Median times on this host varied
+from 31.0% less for a width-one invalid request to 9.3% more for the
+zero-dimensional image. The optimized development example
+`expression_field` shrank by 8,200 combined text, data and BSS bytes
+and 12,320 bytes on disk. Recheck larger dimensions, error cloning
+and scalar storage separately.
+
 ### Expression composition and coordinate storage (30 December 2026)
 
 Keep fallible graph storage through composition, parameter substitution,

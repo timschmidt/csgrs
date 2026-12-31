@@ -155,7 +155,8 @@ impl<const N: usize> PicardEvidence<N> {
     pub fn contraction(&self) -> Option<&DyadicInterval> {
         self.contraction.as_ref()
     }
-    /// Final integral contribution, if materialized; certification also checks inclusion.
+    /// Initial box plus the full-duration field contribution, when available.
+    /// Certification also checks that this lies inside the Picard image.
     pub fn end(&self) -> Option<&BoxN<DyadicInterval, N>> {
         self.end.as_ref()
     }
@@ -296,26 +297,16 @@ impl<const N: usize> ExpressionField<N> {
                 .checked_add(N)
                 .ok_or(ExpressionError::SizeExhausted)?,
         )?;
-        let mut values: Vec<_> = regular.into_values().into_iter().map(Some).collect();
+        let mut values = regular.into_values();
         budget.graph.charge(
             matrix
                 .checked_add(N)
                 .ok_or(ExpressionError::SizeExhausted)?,
         )?;
         let image = IntervalVector::new(core::array::from_fn(|i| {
-            values[i].take().expect("source output")
+            std::mem::replace(&mut values[i], DyadicInterval::empty())
         }))?;
-        let jacobian = IntervalMatrix::new(core::array::from_fn(|row| {
-            core::array::from_fn(|column| {
-                values[self
-                    .data
-                    .jacobian
-                    .partial_output(row, column)
-                    .expect("validated shape")]
-                .take()
-                .expect("distinct partial")
-            })
-        }))?;
+        let jacobian = self.take_partials(&mut values)?;
         evidence.image = Some(image);
         evidence.jacobian = Some(jacobian);
         let duration = evidence.duration.as_ref().expect("duration established");

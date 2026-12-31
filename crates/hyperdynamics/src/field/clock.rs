@@ -117,7 +117,7 @@ struct RationalTimeData<const N: usize> {
 #[derive(Clone, Debug)]
 pub struct RationalTimeField<const N: usize> {
     /// Shared immutable chart and both source identities.
-    data: Arc<RationalTimeData<N>>,
+    data: Shared<RationalTimeData<N>>,
 }
 impl<const N: usize> ExpressionField<N> {
     /// Retain an exact rational horizon and construct its normalized vector field.
@@ -144,16 +144,10 @@ impl<const N: usize> ExpressionField<N> {
         budget
             .graph
             .charge(N.checked_add(1).ok_or(ExpressionError::SizeExhausted)?)?;
-        let normalized = Self::from_validated_source(
-            transformation.program().clone(),
-            self.data.identity.time(),
-            self.data.identity.state().to_vec(),
-            self.data.inputs.len(),
-            budget,
-        )?;
+        let normalized = self.transformed(transformation.program(), budget)?;
         budget.graph.charge(1)?;
         let result = RationalTimeField {
-            data: Arc::new(RationalTimeData {
+            data: share(RationalTimeData {
                 original: self.identity(),
                 clock: RationalClock {
                     start,
@@ -162,7 +156,7 @@ impl<const N: usize> ExpressionField<N> {
                 },
                 transformation,
                 normalized,
-            }),
+            })?,
         };
         budget.graph.charge(0)?;
         Ok(result)
@@ -201,7 +195,8 @@ impl<const N: usize> RationalTimeField<N> {
     /// `maximum_step` is a bound in tau units. Every physical segment interval
     /// and the final horizon match are materialized and checked before whole-
     /// horizon success. Stopped normalized runs and mapping failures retain their
-    /// separate typed reasons. No work counter is reset.
+    /// separate typed reasons. Failure to reserve the next interval
+    /// retains only the already mapped prefix. No work counter is reset.
     pub fn integrate(
         &self,
         initial: BoxN<DyadicInterval, N>,
@@ -460,6 +455,10 @@ impl<const N: usize> ClockEvolution<N> {
                 .and_then(RationalInterval::upper)
                 .unwrap_or(self.field.clock().start());
             let physical = budget.arithmetic.rational().interval(start.clone(), end)?;
+            self.physical
+                .try_reserve(1)
+                .map_err(ExpressionError::from)?;
+            budget.graph.charge(0)?;
             self.physical.push(physical);
         }
         if matches!(self.normalized.status(), EvolutionStatus::Completed) {

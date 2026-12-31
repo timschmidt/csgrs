@@ -16,6 +16,7 @@ dependencies = [
  "hyperlattice-interval",
  "hyperreal",
  "hypersolve",
+ "triomphe",
 ]
 
 [[package]]

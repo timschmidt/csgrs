@@ -201,7 +201,7 @@ impl<const N: usize> CoordinateEvolution<N> {
         let initial = self
             .chart
             .source_enclosure(&self.native.request().initial, budget)?;
-        let mut segments = Vec::with_capacity(count);
+        let mut segments = super::field_row(count.min(budget.remaining_graph_work()))?;
         for native in self.native.segments() {
             budget.graph.charge(1)?;
             let tube = self

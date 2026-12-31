@@ -103,7 +103,7 @@ struct CoordinateData<const N: usize> {
 #[derive(Clone, Debug)]
 pub struct CoordinateField<const N: usize> {
     /// One shared association across all field clones and step reports.
-    data: Arc<CoordinateData<N>>,
+    data: Shared<CoordinateData<N>>,
 }
 impl<const N: usize> ExpressionField<N> {
     /// Certify x=c+A*y and construct y'=A^-1*f(t,c+A*y), retaining the association.
@@ -123,21 +123,25 @@ impl<const N: usize> ExpressionField<N> {
             .0
             .source
             .change_coordinates(change, &mut budget.graph)?;
+        Ok(self.bind_chart(transformation, budget)?)
+    }
+
+    /// Rebuild state derivatives for an admitted manual or QR chart,
+    /// then publish the complete association after the final stop check.
+    fn bind_chart(
+        &self,
+        transformation: CoordinateProgram,
+        budget: &mut EnclosureBudget,
+    ) -> Result<CoordinateField<N>, FieldError> {
         budget.graph.charge(N)?;
-        let field = Self::from_validated_source(
-            transformation.program().clone(),
-            self.data.identity.time(),
-            self.data.identity.state().to_vec(),
-            self.data.inputs.len(),
-            budget,
-        )?;
+        let field = self.transformed(transformation.program(), budget)?;
         budget.graph.charge(1)?;
         let result = CoordinateField {
-            data: Arc::new(CoordinateData {
+            data: share(CoordinateData {
                 original: self.clone(),
                 transformation,
                 field,
-            }),
+            })?,
         };
         budget.graph.charge(0)?;
         Ok(result)
@@ -165,7 +169,9 @@ impl<const N: usize> CoordinateField<N> {
         &self.data.field
     }
     /// Cartesian enclosure of the exact image c+A*Y. Correlation stays in the chart.
-    /// Uses the caller's grid and shared native budget; empty/unit remain distinct.
+    /// Uses the caller's grid and shared native budget. Empty and unit
+    /// sets remain distinct. Refused matrix or translation rows return
+    /// a field error without publishing an incomplete projection.
     pub fn source_enclosure(
         &self,
         state: &BoxN<DyadicInterval, N>,
@@ -180,11 +186,10 @@ impl<const N: usize> CoordinateField<N> {
             return Ok(empty);
         }
         let chart = self.transformation().change();
-        let mut matrix = Vec::new();
-        let mut translation = Vec::new();
+        let mut matrix = field_row(N.min(budget.remaining_graph_work()))?;
         for row in &chart.to_source {
             budget.graph.charge(1)?;
-            let mut values = Vec::new();
+            let mut values = field_row(N.min(budget.remaining_graph_work()))?;
             for value in row {
                 budget.graph.charge(1)?;
                 values.push(DyadicInterval::from_real(
@@ -195,6 +200,7 @@ impl<const N: usize> CoordinateField<N> {
             }
             matrix.push(values.try_into().expect("validated chart row"));
         }
+        let mut translation = field_row(N.min(budget.remaining_graph_work()))?;
         for value in &chart.origin {
             budget.graph.charge(1)?;
             translation.push(DyadicInterval::from_real(

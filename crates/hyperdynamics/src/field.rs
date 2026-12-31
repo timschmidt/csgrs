@@ -7,7 +7,10 @@ pub mod clock;
 pub mod evolution;
 /// Source-bound Picard self-map and contraction verification for dyadic steps.
 pub mod picard;
-use std::{collections::BTreeSet, fmt, sync::Arc};
+#[cfg(any(feature = "flow-sensitivity", feature = "taylor-flow"))]
+use std::sync::Arc;
+use std::{collections::HashSet, fmt};
+use triomphe::Arc as Shared;
 
 use hyperinterval::{DyadicBudget, DyadicInterval, IntervalError};
 use hyperlattice_interval::{BoxN, IntervalLatticeError, IntervalMatrix, IntervalVector};
@@ -18,6 +21,21 @@ use hypersolve::{
     },
     work_budget::CancellationToken,
 };
+
+/// Reserve a field-owned table before inserting entries. Scalar payloads
+/// and any work inside their constructors have separate limits.
+#[inline]
+fn field_row<T>(count: usize) -> Result<Vec<T>, ExpressionError> {
+    let mut row = Vec::new();
+    row.try_reserve_exact(count)?;
+    Ok(row)
+}
+
+/// Retain a completed field or chart without an infallible owner allocation.
+#[inline]
+fn share<T>(value: T) -> Result<Shared<T>, ExpressionError> {
+    Shared::try_new(value).map_err(|_| ExpressionError::StorageUnavailable)
+}
 
 /// Explicit precision and resource configuration, shared by nested field calls.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -122,7 +140,7 @@ struct IdentityData {
 #[derive(Clone, Debug)]
 pub struct FieldIdentity(
     /// Shared definition and binding interpretation used for structural comparison.
-    Arc<IdentityData>,
+    Shared<IdentityData>,
 );
 impl FieldIdentity {
     /// Exact source definition.
@@ -321,11 +339,15 @@ struct FieldData {
 #[derive(Clone, Debug)]
 pub struct ExpressionField<const N: usize> {
     /// Share the executable and its binding map across clones and prepared operations.
-    data: Arc<FieldData>,
+    data: Shared<FieldData>,
 }
 impl<const N: usize> ExpressionField<N> {
     /// Validate shape, all source references and bindings, then regenerate partials.
-    /// Scalar ingress/payload and graph-budget exclusions remain explicit.
+    /// Rows, copied names and shared field owners report storage refusal
+    /// through [`FieldError::Expression`] with [`ExpressionError::StorageUnavailable`].
+    /// Construction consumes the definition even on failure. Retain replay
+    /// data for retry. Scalar payloads and local boxed derivative rules
+    /// retain their separate allocation behavior.
     pub fn from_definition(
         definition: FieldDefinition,
         budget: &mut EnclosureBudget,
@@ -356,18 +378,26 @@ impl<const N: usize> ExpressionField<N> {
             definition.source.nodes.len(),
             definition.source.outputs.len(),
         ])?;
-        let mut seen = BTreeSet::new();
-        for id in &definition.state {
+        // Check in input order. The hash set only answers membership queries.
+        let mut seen = HashSet::new();
+        for (index, id) in definition.state.iter().enumerate() {
             budget.graph.charge(1)?;
             if *id == definition.time {
                 return Err(FieldError::TimeIsState(*id));
             }
-            if !seen.insert(*id) {
+            let duplicate = if N <= 4 {
+                definition.state[..index].contains(id)
+            } else {
+                seen.try_reserve(1).map_err(ExpressionError::from)?;
+                !seen.insert(*id)
+            };
+            if duplicate {
                 return Err(FieldError::DuplicateState(*id));
             }
         }
+        drop(seen);
         let source = ExpressionProgram::from_definition(definition.source, &mut budget.graph)?;
-        Self::from_validated_source(source, definition.time, definition.state, inputs, budget)
+        Self::from_validated_source(source, definition.time, definition.state, budget)
     }
 
     /// Bind the validated source slots to time and state and regenerate the
@@ -378,10 +408,11 @@ impl<const N: usize> ExpressionField<N> {
         source: ExpressionProgram,
         time: SymbolId,
         state: Vec<SymbolId>,
-        inputs: usize,
         budget: &mut EnclosureBudget,
     ) -> Result<Self, FieldError> {
-        let mut bindings = Vec::new();
+        let inputs = source.definition().variables.len();
+        // Each slot spends the full binding-scan charge before insertion.
+        let mut bindings = field_row(inputs.min(budget.remaining_graph_work() / inputs))?;
         for id in &source.definition().variables {
             budget.graph.charge(inputs)?;
             bindings.push(if *id == time {
@@ -397,20 +428,43 @@ impl<const N: usize> ExpressionField<N> {
         }
         let jacobian = source.jacobian(&state, &mut budget.graph)?;
         budget.graph.charge(2)?;
-        let identity = FieldIdentity(Arc::new(IdentityData {
+        let identity = FieldIdentity(share(IdentityData {
             source,
             time,
             state,
-        }));
+        })?);
         let field = Self {
-            data: Arc::new(FieldData {
+            data: share(FieldData {
                 identity,
                 jacobian,
                 inputs: bindings,
-            }),
+            })?,
         };
         budget.graph.charge(0)?;
         Ok(field)
+    }
+
+    /// Copy the original coordinate interpretation for a transformed
+    /// graph. The caller charges for the state list before copying.
+    fn copy_state_order(&self) -> Result<Vec<SymbolId>, ExpressionError> {
+        let mut order = field_row(N)?;
+        order.extend_from_slice(self.data.identity.state());
+        Ok(order)
+    }
+
+    /// Bind a validated clock or state substitution with unchanged
+    /// input order and regenerate its own source-bound state partials.
+    fn transformed(
+        &self,
+        program: &ExpressionProgram,
+        budget: &mut EnclosureBudget,
+    ) -> Result<Self, FieldError> {
+        Self::from_validated_source(
+            program.clone(),
+            self.data.identity.time(),
+            self.copy_state_order()?,
+            budget,
+        )
     }
 
     /// Each binding slot as time or a state lane, for ODE series.
@@ -422,15 +476,13 @@ impl<const N: usize> ExpressionField<N> {
         use hypersolve::expression_program::OdeBinding;
         budget.graph.check_entries(&[self.data.inputs.len()])?;
         budget.graph.charge(self.data.inputs.len())?;
-        Ok(self
-            .data
-            .inputs
-            .iter()
-            .map(|input| match input {
-                Input::Time => OdeBinding::Time,
-                Input::State(i) => OdeBinding::State(*i),
-            })
-            .collect())
+        let mut result = field_row(self.data.inputs.len())?;
+        result.extend(self.data.inputs.iter().map(|input| match input {
+            Input::Time => OdeBinding::Time,
+            Input::State(i) => OdeBinding::State(*i),
+        }));
+        budget.graph.charge(0)?;
+        Ok(result)
     }
     /// Prepare dyadic arguments in source order after checking the graph size.
     /// An empty factor yields `None`. A nonempty zero-dimensional state still
@@ -455,7 +507,7 @@ impl<const N: usize> ExpressionField<N> {
             return Ok(None);
         }
         let lanes = state.lanes().expect("nonempty state");
-        let mut values = Vec::new();
+        let mut values = field_row(self.data.inputs.len().min(budget.remaining_graph_work()))?;
         for input in &self.data.inputs {
             budget.graph.charge(1)?;
             let value = match input {
@@ -464,7 +516,27 @@ impl<const N: usize> ExpressionField<N> {
             };
             values.push(value.checked_pow(1, &mut budget.arithmetic)?);
         }
+        budget.graph.charge(0)?;
         Ok(Some(values))
+    }
+
+    /// Move each partial from its unique column-major output slot to
+    /// the row-major matrix. The source prefix is disjoint. Empty slots
+    /// are private move markers and are never read again.
+    fn take_partials(
+        &self,
+        values: &mut [DyadicInterval],
+    ) -> Result<IntervalMatrix<DyadicInterval, N, N>, IntervalLatticeError> {
+        IntervalMatrix::new(core::array::from_fn(|row| {
+            core::array::from_fn(|column| {
+                let index = self
+                    .data
+                    .jacobian
+                    .partial_output(row, column)
+                    .expect("validated matrix shape");
+                std::mem::replace(&mut values[index], DyadicInterval::empty())
+            })
+        }))
     }
 }
 impl<const N: usize> sealed::Sealed for ExpressionField<N> {}
@@ -534,19 +606,9 @@ impl<const N: usize> EnclosedVectorField<N> for ExpressionField<N> {
             });
         }
         budget.graph.charge(entries)?;
-        let mut values: Vec<_> = output.into_iter().map(Some).collect();
+        let mut values = output;
         budget.graph.charge(entries)?;
-        let rows = core::array::from_fn(|row| {
-            core::array::from_fn(|column| {
-                let index = self
-                    .data
-                    .jacobian
-                    .partial_output(row, column)
-                    .expect("validated matrix shape");
-                values[index].take().expect("distinct Jacobian coordinate")
-            })
-        });
-        let image = IntervalMatrix::new(rows)?;
+        let image = self.take_partials(&mut values)?;
         budget.graph.charge(0)?;
         Ok(image)
     }
