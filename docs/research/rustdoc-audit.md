@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 890 Rust files match explicit versions and 2,758
+At this checkpoint 898 Rust files match explicit versions and 2,750
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66825,9 +66825,11 @@ check aggregate replay costs for many holes and nested allocations
 in pcurve materialization, branch recovery and carrier copies.
 Investigate the variable represented cylinder arithmetic counts.
 Review the solid builder and the remaining wire and contour proofs.
-Extend the [selected cylinder height checks](rustdoc-audit.part-6.md#selected-cylinder-heights-31-december-2026)
-to cone rulings with selected slant distance. Check angular fields
-without a scalar view and costs of repeated chart transport.
+Beyond the [selected cone rulings](rustdoc-audit.part-6.md#selected-cone-rulings-31-december-2026),
+investigate selected angular fields without a scalar view and long
+chains of reassembled cuts. Finish the measurement and wire modules.
+Check strict sign decisions on the expanded half-angle expression
+in `cone-circle-point-query.json` against its radical coordinates.
 Check boxed results and retained capacity when many
 endpoint contacts coalesce.
 Check the other parameter-pair selectors and cache paths in

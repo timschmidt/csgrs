@@ -72,6 +72,7 @@ fn translation_reference(point: &GeometricPoint3) -> Option<&Point3> {
         match &surface.data.geometry {
             SurfaceGeometry::Plane(plane) => return Some(&plane.origin),
             SurfaceGeometry::Cylinder(cylinder) => return Some(&cylinder.origin),
+            SurfaceGeometry::Cone(cone) => return Some(&cone.apex),
             SurfaceGeometry::RationalBezier(patch) => return Some(&patch.control_points[0][0]),
             SurfaceGeometry::Nurbs(patch) => return Some(&patch.control_points[0][0]),
             SurfaceGeometry::Extrusion(sweep) => &sweep.profile,

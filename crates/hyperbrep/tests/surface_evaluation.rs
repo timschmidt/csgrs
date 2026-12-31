@@ -60,3 +60,38 @@ fn cylinder_ruling_dispatch() {
         assert_eq!(receipt.certified().unwrap(), 1113);
     }
 }
+
+/// Recover the reflected cone ruling in a fresh process on native targets.
+#[test]
+fn selected_cone_ruling_replays() {
+    #[cfg(not(target_arch = "wasm32"))]
+    model_replay::in_both(
+        "selected_cone_ruling_replays",
+        "HYPERBREP_SELECTED_CONE_RULING",
+        acceptance::cone_image,
+        acceptance::verify_cone_image,
+    );
+    #[cfg(target_arch = "wasm32")]
+    acceptance::verify_cone_image(&acceptance::cone_image());
+}
+
+/// Count exact comparisons through construction, differentials, reflection,
+/// replay, inverse incidence and repeated chart transport.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn cone_ruling_dispatch() {
+    use hyperreal::dispatch_trace;
+    for policy in [
+        hypercurve::PredicatePolicy::STRICT,
+        hypercurve::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        let receipt = hypercurve::evaluate_under(policy, || {
+            dispatch_trace::reset();
+            dispatch_trace::with_recording(|| {
+                acceptance::verify_cone_image(&acceptance::cone_image());
+            });
+            dispatch_trace::take_trace().path_count("hyperlimit", "compare_reals", "exact-rational")
+        });
+        assert_eq!(receipt.certified().unwrap(), 2726);
+    }
+}

@@ -17175,3 +17175,154 @@ digest `616473b8512cd50ce2ea4ab03f5c61d25ad9d48601768fb4da743f2b71ff6703`).
 - Whole-file SHA-256 `crates/hyperbrep/tests/surface_evaluation.rs` `b287f215c763b55ede41cbe527bca830027d28b83a11d34317007163b852e13d`
 - Whole-file SHA-256 `crates/hyperbrep/src/geometry/translation.rs` `c9e0bd57e8bba37647eb8e1b170c3bbc07d2c21bb907b215de0337bb436fb525`
 - Whole-file SHA-256 `crates/hyperbrep/tests/analytic_similarity.rs` `703ac072a3aa84bae8af43905a9db9447c4c678f5a1287b18b2e005586b0cc2d`
+
+## Selected cone rulings (31 December 2026)
+
+### Reproduction and contract
+
+Hyperbrep owns the spatial image, its differential and the consumer
+proofs for a split frustum. Hypercurve owns the joint UV, selected
+scalar and directed source restrictions. P4, P6, P8–P11, P15–P20,
+P26–P27, P30 and P35–P37 apply. Source parent
+`1e26e10152734279837d08a13677aac0a070ed94` passed the existing
+cylinder and domain cases. With the cone expectations added, the
+domain, replay and dispatch tests all returned
+`UnsupportedSelectedEvaluation` on in-domain rulings.
+
+After the image fix, both seam lifts on a downward frustum agreed
+with the spatial edge at a quintic root. Splitting there succeeded.
+Face area and independent archive validation then both returned
+`UnsupportedMeasurement`. Four UV segments retained selected
+line restrictions. The side integral and the rectangle check
+required directly stored lines. The live split had inherited its
+shell proof, so its success alone missed the replay gap.
+
+### Image and differential
+
+Write R(u) = X cos u + Y sin u and D(u) = R(u) sin α + Z cos α.
+The cone evaluator uses a right-handed unit frame, semi-angle α in
+(0, π/2), scalar longitude u and nonnegative slant distance v.
+At a fixed u the image is A + v D(u). Three affine maps with unit
+weight use the same checked rational image and source UV as the
+[cylinder case](#selected-cylinder-heights-31-december-2026).
+The unit-distance chart supplies D′ and D. Form the angular
+derivative v D′ with joint coordinate forms, preserving the
+nonzero generator derivative even at the apex. Their cross product
+vanishes at v = 0. A negative distance is outside the domain.
+A missing angular scalar view still blocks this path.
+
+A similarity scales v by its positive length scale. A reflection
+also negates the full longitude because the chart reverses Y.
+Reject nonuniform scale. An apex displacement supplies a candidate
+for translation inversion. The original curve must prove incidence.
+
+For positive β with β⁶ = 2, take u = 5π/2, v = 2β, α = π/4 and
+A = (1,2,3). The displacement is (0,√2 β,√2 β), the angular
+partial is (−√2 β,0,0) and the oriented unit normal is
+(0,1/√2,−1/√2). Compare with a plane image, check both derivatives,
+reflect, double and reopen in another process. Recover the translated
+visit at 2/5 and check exact UV and spatial coincidence on three
+returns. The first inverse can express 2β as half of 4β. Structural
+equality with the authored expression failed. All three inverse
+archives matched byte for byte at 3,885 bytes. This measures the
+chosen chain only. A separate cubic selector checks the exact
+angular magnitude and retry of point, vector and divisor storage.
+
+### Frustum closure
+
+The seam of the radius-5 to radius-2, height-6 frustum runs from
+the far to the near slant limit at 6π and back at 8π. Invert each
+use at the selected root of 32t⁵ − 2t − 1 and compare both images
+with (5−3t,0,6t). The shell validator now shares the cylinder's
+directed line collection. The area query reassembles the restricted
+contour through the existing adjacency, source and traversal proof.
+Integration of u v sin(α) dv over the rejoined sides cancels the
+internal slant cut. The same rectangle, winding, contact and cell
+coverage requirements apply. No edge, vertex or pcurve is dropped
+from the stored model.
+
+Check 78π volume, (29 + 21√5)π area, opposite edge uses, the selected
+vertex and classification at and around radius 7/2. Validate and
+re-encode the split, intersect with an independently built frustum
+and require empty difference. A second selected split fixture uses
+two quarter walls of area 21√5π/4 each. Refuse both segment arrays,
+both curve arrays, the directed line buffer and each coordinate
+array before retry. Cell sets, interval lists, other allocations
+and total work remain separate resource questions. These checks
+do not qualify general conical intersections, offsets or exchange.
+
+### Source review and open scalar comparison
+
+Reviewed 16 files covering 6,842 lines. Rechecked the diffs against
+matching parent reads for point, surface evaluation, translation,
+edge subdivision and cylinder validation. Followed represented,
+planar, native derivative, joint and positive-root vector storage
+through signed comparisons, normalization, cross products, affine
+transport and failure. Read cone coverage and cap orientation,
+the closed chart fixture and the rotated reconstruction, band,
+archive and contact tests. Only the affected paths of the larger
+geometry, wire validation and measurement files were inspected.
+The hash inventory now matches 898 of 3,648 Rust files.
+
+The captured clockwise circle test now fixes the original center,
+start, query and direction, and proves the end remains in the
+upper-left quadrant with x > −4 and y > 3. This excludes (5,0)
+on the radius-five support from the directed arc. Both trims still
+require the original endpoint images and inverse visits. Comparing
+the expanded endpoint with (−√5,2√5) directly gave an undecided
+sign, as did the squared-x and ratio queries. The archived
+`identity.py` independently collects the stored binary scales and
+rational multiples into a = atan(3/4)/2 − π/4. The coordinates
+are 5 sin a and 5 cos a. Since cos(2a) = 3/5 and −π/4 < a < 0,
+their squares are 5 and 20 with signs − and +. The strict scalar
+decision remains open. No fixture expression changed.
+
+### Verification
+
+- Formatting and all-feature Clippy passed for the library, affected
+  integrations and sectors bench. Stable passed 128 targeted units,
+  nine doctests and six downstream STEP writer tests. The reduced
+  feature run passed 128 checks. The optimized suite passed 203 tests
+  across 25 targets, plus four focused repeats. WASI passed 138 checks
+  with in-process replay. Native point replay also used a fresh process.
+- Both predicate policies certified 2,726 exact rational comparisons for
+  the cone image and 1,113 for the unchanged cylinder case. The seam
+  test initially assumed its debug count in every configuration. Native
+  and WASI release both recorded 3,040 against 3,050 in debug. The new
+  test now fixes one count per assertion profile. Repeated native runs
+  and the release WASI rerun passed. All twelve sector workloads checked
+  their receipts. The cost log records cumulative allocation requests.
+  No paired performance or memory bound is inferred.
+- Nightly paired documentation checked 1,682 library fields, 404
+  public and 1,203 private derived methods, with zero link errors on
+  427 public and 1,771 private pages. Expanded inventories checked
+  1,687 unit fields and all 832 unit and 33 integration test descriptions
+  across five integration targets. The focused nightly runs passed.
+- All 1,301 local declarations and 104,242 of 106,199 parsed declarations
+  had literal documentation. Resolved 1,954 inner module comments and
+  three README inclusions. Verified all 115 integration hashes. Matched
+  the CORE report to archived evidence for 40 failures, four controls
+  and five R9 results. No new CORE run or upstream finding. Full
+  workflows remain waived.
+
+Local evidence branch `rustdoc-cone-distance-20261231` at
+`09d5c55eeabfb579c25aa3a8c6b14c817eecd31c` retains
+`docs/evidence/2026-12-31-cone-distance` (130 files, 526,860 bytes,
+digest `f604d0aee34da7afc213455f9af81e14e1a071298f3ac336361c2e29462432a1`).
+
+- Whole-file SHA-256 `crates/hyperbrep/src/geometry/point.rs` `c5fab88b02eb23d8a69e54296f6256c74b1497650c4715ad33d87e6ab90dfb91`
+- Whole-file SHA-256 `crates/hyperbrep/src/geometry/surface_point.rs` `82678bd8f715e78b1ef8e60972a2b635f75fc866719441155dc5db542e574317`
+- Whole-file SHA-256 `crates/hyperbrep/src/geometry/surface_point/rational.rs` `e42c82be5a3974a7c20199ea565334b1b8238af09dfc4b0cad6f023237bf6f30`
+- Whole-file SHA-256 `crates/hyperbrep/src/geometry/translation.rs` `d51b719ced956b4ec7bbb94ee0f8699bef7bc355de3e6890909f7fc6d7809609`
+- Whole-file SHA-256 `crates/hyperbrep/tests/surface_evaluation.rs` `15e1a7f5e21d9d6cb1b990f0c99b2b145b5d79ab0438f6168303918544264b60`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/surface_evaluation.rs` `09fcf0101984f17c85e6fab32c384f3cb0cac885069303b0883b2fc0b05e775c`
+- Whole-file SHA-256 `crates/hyperbrep/src/geometry/vector.rs` `4ca6fede876cd190d32bb2619236f0d86e889b03fbf6cd4dd22407649dd0afbe`
+- Whole-file SHA-256 `crates/hyperbrep/src/geometry/vector/algebra.rs` `136031db5d9af5197b264509202003624448f4dd013093acf632ea7d783e5979`
+- Whole-file SHA-256 `crates/hyperbrep/src/geometry/vector/storage.rs` `1cf5525c9fee2b4e7c0cfec3c38fc57db7a862053af9d698ffb0c8b000ef1004`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/validation/cone.rs` `d2eb958f58449d86b0ffbc8be0bac524c42839c57d35212f1c775a0e8a36fbe5`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/edit/edge.rs` `3cc241f8ebd84fd8af81d517e3a26948ed4babf6defcfdcbbb8882f3afe13d75`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/validation/cylinder.rs` `f9b1ceef359226aa53dd0e5ed1f24c6442fa1e7ea65e42fba81fe47695555cba`
+- Whole-file SHA-256 `crates/hyperbrep/tests/closed_cones.rs` `bf30eb88bc9f6bd94bf71e9ebae9610c839e3e44e7d92f0f0f9364eb1d64f0a1`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/closed_cone.rs` `90427742f7c049335ede4a2dfead55bc1cc24a906caf496ffc0979d03911819f`
+- Whole-file SHA-256 `crates/hyperbrep/tests/cone_continuation.rs` `22fe81285b08be9b4f20f6c2f816e815f62a89af3ef397dfd0b3a5fec0c5d50b`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/cone_continuation.rs` `0ba831bee4e91078ed018c14ac67195a69a0ef0473e06866a0aea661ed1c86a4`

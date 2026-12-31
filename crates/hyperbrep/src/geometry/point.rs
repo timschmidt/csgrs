@@ -38,8 +38,8 @@ pub enum Axis {
 /// meaningful when no independent [`Real`] coordinates are stored. Exact
 /// predicates reuse this evidence. Bounds serve only as enclosures.
 /// The source geometry owns no reference back to this point or its model.
-/// Surface images retain the joint UV and source surface. A cylinder
-/// with known longitude uses affine functions of the selected height.
+/// Surface images retain the joint UV and source surface. At a known longitude,
+/// cylinder height and cone slant distance enter the image affinely.
 /// A clone shares retained evidence and its projection caches. Debug
 /// formatting exposes that state and can change after a query. Use
 /// [coincidence](Self::coincides_with) to compare geometric positions.
@@ -75,7 +75,7 @@ enum PointData3 {
         /// Shared plane and joint UV selection.
         Arc<SurfacePointImage3<()>>,
     ),
-    /// A tensor, profile extrusion or fixed-angle cylinder ruling
+    /// A tensor, profile extrusion or fixed-angle cylinder or cone ruling
     /// evaluated in one selected chart.
     RationalImage(
         /// Shared surface, UV selection and checked homogeneous maps.
@@ -95,26 +95,29 @@ struct SurfacePointImage3<T> {
 }
 
 impl<T> SurfacePointImage3<T> {
-    /// Rebuild image evidence on the transformed carrier. A cylinder has
-    /// a unit axial frame, so its height scales. Reflection negates the
+    /// Rebuild image evidence on the transformed carrier. Cylinder height
+    /// and cone slant distance scale with the unit ruling. Reflection negates the
     /// angular coordinate to preserve the right-handed frame.
     fn transformed(&self, transform: &Matrix4, reflected: bool) -> GeometryResult<GeometricPoint3> {
         let metric = TransformMetric::new(transform);
-        if matches!(self.surface.data.geometry, SurfaceGeometry::Cylinder(_)) {
+        if matches!(
+            self.surface.data.geometry,
+            SurfaceGeometry::Cylinder(_) | SurfaceGeometry::Cone(_)
+        ) {
             let surface = self.surface.transformed(&metric, reflected)?;
             let scale = metric.scale()?;
             if !reflected && scale == &Real::one() {
                 return surface.point_at(&self.parameter);
             }
-            // Project height in its original field before applying the
-            // scale. This keeps the angle represented even when height
+            // Project v in its original field before applying the
+            // scale. This keeps the angle represented even when v
             // comes from a dependent polynomial fiber.
-            let angle = super::surface_point::cylinder_base_uv(&self.parameter)?.x;
-            let height = self
+            let angle = super::surface_point::ruling_angle(&self.parameter)?;
+            let distance = self
                 .parameter
                 .affine_form(Real::zero(), Real::one(), Real::zero())
                 .parameter()?;
-            let uv = height.affine_point(
+            let uv = distance.affine_point(
                 Real::zero(),
                 if reflected { -angle } else { angle },
                 scale.clone(),
@@ -251,6 +254,7 @@ impl GeometricPoint3 {
                 })?)
             }
             SurfaceGeometry::Cylinder(_)
+            | SurfaceGeometry::Cone(_)
             | SurfaceGeometry::RationalBezier(_)
             | SurfaceGeometry::Nurbs(_)
             | SurfaceGeometry::Extrusion(_) => {
@@ -462,7 +466,7 @@ impl GeometricPoint3 {
     }
 
     /// Apply an invertible affine transform admitted by the retained source.
-    /// A selected cylinder ruling requires a similarity. Its axial coordinate
+    /// Selected cylinder and cone rulings require a similarity. The distance
     /// scales with the frame and a reflection reverses the unwrapped angle.
     /// Re-evaluation can fail to reserve the transformed image or its source.
     pub fn transformed(&self, transform: &Matrix4) -> GeometryResult<Self> {
@@ -884,6 +888,51 @@ mod tests {
         assert_eq!(parameters.len(), 1);
         assert!(parameters[0].try_real().is_none());
         parameters.into_iter().next().unwrap()
+    }
+
+    /// Refuse a cone ruling before publication. At longitude zero and
+    /// semi-angle π/4, x = z > 0 for the positive selected slant distance.
+    #[test]
+    fn selected_cone_ruling_storage_retry() {
+        let uv = cubic_parameter()
+            .curve_parameter()
+            .affine_point(0.into(), 0.into(), 1.into(), 0.into())
+            .unwrap();
+        let cone = Surface::cone(
+            Point3::origin(),
+            Vector3::x(),
+            Vector3::y(),
+            Vector3::z(),
+            (Real::pi() / Real::from(4)).unwrap(),
+        )
+        .unwrap();
+        let image = || cone.point_at(&uv);
+        exhausted::<Real, _>(0, image);
+        exhausted::<Vec<Real>, _>(0, image);
+        exhausted::<SurfacePointImage3<RationalSurfacePoint>, _>(0, image);
+        let point = image().unwrap();
+        assert_eq!(point.surface_source().unwrap().1, &uv);
+        assert_eq!(
+            point.compare_linear_form(&(Vector3::x() - Vector3::z()), &0.into()),
+            Ok(Ordering::Equal)
+        );
+        assert_eq!(
+            point.compare_linear_form(&Vector3::z(), &0.into()),
+            Ok(Ordering::Greater)
+        );
+        assert!(matches!(
+            point.transformed(&Matrix4::affine_nonuniform_scale([
+                1.into(),
+                1.into(),
+                2.into()
+            ])),
+            Err(GeometryError::UnsupportedTransform)
+        ));
+        assert!(
+            point
+                .coincides_with(&point.transformed(&Matrix4::identity()).unwrap())
+                .unwrap()
+        );
     }
 
     /// Retry a cylinder ruling after each storage refusal and a rejected

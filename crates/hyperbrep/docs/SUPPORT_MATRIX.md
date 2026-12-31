@@ -329,7 +329,7 @@ these images directly; periodic coordinate arithmetic explicitly requests a
 stored view. Selected angular and general procedural non-similarity projections
 remain typed blockers. `Surface::point_at` consumes joint UV points and
 retains plane, rational tensor, native rational-profile extrusion and
-fixed-angle cylinder images.
+fixed-angle cylinder and cone images.
 See the [evaluation evidence](https://github.com/timschmidt/csgrs-evidence/blob/b20000e377626a41b6ff8e6f87aee2b20ebd7865/crates/hyperbrep/docs/evidence/2026-10-19-pcurve-evaluation/README.md).
 
 `Surface::point_at(&hypercurve::CurvePoint2)` returns `GeometricPoint3`.
@@ -623,8 +623,8 @@ even for a valid positive-weight patch. See the
 `partials_at` and `normal_at` take a joint Hypercurve UV point. First partials
 and unit normals are exact spatial vectors with optional stored coordinates.
 Selected planes, positive-weight rational tensors and native/admitted retained
-profile extrusions are supported. Cylinders also accept selected heights
-when the angular coordinate has a scalar view. Unavailable angular or
+profile extrusions are supported. Cylinders accept selected heights and cones
+accept selected slant distances at scalar longitude. Unavailable angular or
 profile fields remain blockers. NURBS preserve native knot ownership,
 including nonsmooth internal knots and the closed final endpoint. The derivative
 at a nonsmooth knot is the owned span's derivative, not a two-sided limit.
@@ -635,6 +635,22 @@ is S(u, 0) + v Z, with Z the unit axis. Both partials are independent of
 height. A similarity with scale s maps v to s v. Reflection also maps u
 to −u, preserving the angular lift across the seam. The inverse of a
 translation sweep checks candidate parameters by exact coincidence.
+
+For [selected cone rulings](../../../docs/research/rustdoc-audit.part-6.md#selected-cone-rulings-31-december-2026),
+v is nonnegative distance from the apex A along the unit generator
+D(u). At scalar longitude u, the retained point is A + v D(u).
+The partials are v D′(u) and D(u). At zero distance the angular
+partial vanishes and the normal is singular. Similarities scale v
+and reflection negates the lifted angle. A translation of the apex
+can supply a candidate sweep parameter subject to the same incidence
+check as a cylinder.
+
+After a selected edge split, the frustum proof and side area query
+can join adjacent restrictions of the same directed source line.
+The resulting segments must still tile the chart rectangle for shell
+admission. Every original use and parameter map stays in the model.
+The [seam regression](../tests/closed_cones.rs) checks both lifts,
+cold validation, exact measures and Boolean identities on one frustum.
 
 For a [selected rational surface point](../../../docs/research/rustdoc-audit.md#selected-surface-storage-22-december-2026),
 retain the UV selection and the original nonzero weight W.

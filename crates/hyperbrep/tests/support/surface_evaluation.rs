@@ -298,7 +298,38 @@ pub fn selected_domains_and_archive_admission() {
         cylinder.point_at(&angular),
         Err(GeometryError::UnsupportedSelectedEvaluation)
     ));
-    for surface in [&sphere, &cone, &torus] {
+    let image = cone.point_at(&axial).unwrap();
+    assert_eq!(image.surface_source().unwrap().1, &axial);
+    assert_eq!(
+        image.compare_linear_form(&Vector3::z(), &q(3, 4)),
+        Ok(Ordering::Greater)
+    );
+    assert_eq!(
+        image.compare_linear_form(&Vector3::z(), &q(4, 5)),
+        Ok(Ordering::Less)
+    );
+    assert!(matches!(
+        cone.point_at(&angular),
+        Err(GeometryError::UnsupportedSelectedEvaluation)
+    ));
+    assert!(matches!(
+        cone.partials_at(&angular),
+        Err(GeometryError::UnsupportedSelectedEvaluation)
+    ));
+    let tip = selected_uv(0.into(), 0.into());
+    assert!(tip.coordinates().is_none());
+    assert!(
+        cone.point_at(&tip)
+            .unwrap()
+            .coincides_with(&GeometricPoint3::from_coordinates(Point3::origin()))
+            .unwrap()
+    );
+    assert!(cone.partials_at(&tip).unwrap().u().is_zero().unwrap());
+    assert!(matches!(
+        cone.normal_at(&tip),
+        Err(GeometryError::SingularSurfaceParameter)
+    ));
+    for surface in [&sphere, &torus] {
         assert!(matches!(
             surface.point_at(&selected_uv(100.into(), 1.into())),
             Err(GeometryError::UnsupportedSelectedEvaluation)
@@ -306,6 +337,10 @@ pub fn selected_domains_and_archive_admission() {
     }
     assert!(matches!(
         sphere.point_at(&selected_uv(100.into(), 2.into())),
+        Err(GeometryError::SurfaceParameterOutsideDomain)
+    ));
+    assert!(matches!(
+        cone.partials_at(&selected_uv(0.into(), (-1).into())),
         Err(GeometryError::SurfaceParameterOutsideDomain)
     ));
     assert!(matches!(
@@ -647,4 +682,136 @@ pub fn verify_cylinder_image(json: &str) {
         ]))
         .unwrap();
     assert!(restored.coincides_with(&expected(1, 5, 3, 2)).unwrap());
+}
+
+/// At u = 5π/2, v = 2β and semi-angle π/4 the radius and axial
+/// displacement both equal √2 β. A plane with second basis (0,1,1)
+/// gives the same point without evaluating either trigonometric law.
+fn cone_reference(apex: Point3, scale: i32) -> GeometricPoint3 {
+    Surface::plane(
+        apex,
+        Vector3::x(),
+        Vector3::new([0.into(), 1.into(), 1.into()]),
+    )
+    .unwrap()
+    .point_at(&selected_uv(
+        Real::zero(),
+        Real::from(scale) * Real::from(2).sqrt().unwrap(),
+    ))
+    .unwrap()
+}
+
+/// The angular partial points along −X with length √2 β. The two
+/// other frame directions bisect Y and ±Z. Preserve the selected
+/// distance when reflecting X and doubling the model.
+pub fn cone_image() -> String {
+    let apex = Point3::new(1.into(), 2.into(), 3.into());
+    let cone = Surface::cone(
+        apex.clone(),
+        Vector3::x(),
+        Vector3::y(),
+        Vector3::z(),
+        q(1, 4) * Real::pi(),
+    )
+    .unwrap();
+    let uv = selected_uv(q(5, 2) * Real::pi(), 2.into());
+    let point = cone.point_at(&uv).unwrap();
+    assert_eq!(point.surface_source().unwrap().1, &uv);
+    assert!(point.try_coordinates().is_none());
+    assert!(point.coincides_with(&cone_reference(apex, 1)).unwrap());
+    let pair = cone.partials_at(&uv).unwrap();
+    assert_eq!(
+        pair.u().compare_coordinate(Axis::X, &0.into()),
+        Ok(Ordering::Less)
+    );
+    for axis in [Axis::Y, Axis::Z] {
+        assert_eq!(
+            pair.u().compare_coordinate(axis, &0.into()),
+            Ok(Ordering::Equal)
+        );
+    }
+    assert_eq!(
+        pair.u().compare_squared_length(&q(5, 2)),
+        Ok(Ordering::Greater)
+    );
+    assert_eq!(
+        pair.u().compare_squared_length(&q(13, 5)),
+        Ok(Ordering::Less)
+    );
+    let h = q(1, 2).sqrt().unwrap();
+    let bisector = |z| GeometricVector3::from_coordinates(Vector3::new([0.into(), h.clone(), z]));
+    assert!(pair.v().equals(&bisector(h.clone())).unwrap());
+    assert!(cone.normal_at(&uv).unwrap().equals(&bisector(-&h)).unwrap());
+    let mut builder = ModelBuilder::new();
+    builder.vertex(point).unwrap();
+    builder
+        .finish()
+        .unwrap()
+        .transformed(&Matrix4::affine_nonuniform_scale([
+            (-2).into(),
+            2.into(),
+            2.into(),
+        ]))
+        .unwrap()
+        .to_json()
+        .unwrap()
+}
+
+/// Recover the lifted angle and distance. Check translation incidence
+/// and three round trips through a reflected similarity and its inverse.
+pub fn verify_cone_image(json: &str) {
+    let model = native_model::decode(json);
+    assert_eq!(model.vertices().len(), 1);
+    let mut point = model.vertices().next().unwrap().point().clone();
+    let (surface, uv) = point.surface_source().unwrap();
+    assert_eq!(surface.kind(), SurfaceKind::Cone);
+    assert_eq!(
+        uv.affine_form(1.into(), 0.into(), 0.into())
+            .compare_to_real(&(q(-5, 2) * Real::pi()))
+            .unwrap(),
+        Ordering::Equal
+    );
+    assert!(
+        point
+            .coincides_with(&cone_reference(
+                Point3::new((-2).into(), 4.into(), 6.into()),
+                2
+            ))
+            .unwrap()
+    );
+    let path = Curve3::translation(point.clone(), Vector3::z()).unwrap();
+    let query = path.point_at(&q(2, 5).into()).unwrap();
+    let CurveParameterLocation::Parameters(roots) = path.parameters_of(&query).unwrap() else {
+        panic!("expected one visit on the translated cone ruling")
+    };
+    assert_eq!(roots.len(), 1);
+    assert_eq!(roots[0].try_real(), Some(&q(2, 5)));
+    let expected = cone_reference(Point3::new(1.into(), 2.into(), 3.into()), 1);
+    let half = q(1, 2);
+    let inverse = Matrix4::affine_nonuniform_scale([-&half, half.clone(), half]);
+    let forward = Matrix4::affine_nonuniform_scale([(-2).into(), 2.into(), 2.into()]);
+    let mut first = None;
+    for i in 0..3 {
+        if i != 0 {
+            point = point.transformed(&forward).unwrap();
+        }
+        point = point.transformed(&inverse).unwrap();
+        assert!(point.coincides_with(&expected).unwrap());
+        let restored = point.surface_source().unwrap().1;
+        assert!(
+            restored
+                .coincides_with(&selected_uv(q(5, 2) * Real::pi(), 2.into()))
+                .unwrap()
+        );
+        let mut builder = ModelBuilder::new();
+        builder.vertex(point.clone()).unwrap();
+        let archive = builder.finish().unwrap().to_json().unwrap();
+        // Equivalent affine expressions can have different structure.
+        // Once the return chart is established its archive must stay stable.
+        if let Some(initial) = &first {
+            assert_eq!(initial, &archive);
+        } else {
+            first = Some(archive);
+        }
+    }
 }

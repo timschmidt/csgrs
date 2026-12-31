@@ -5,6 +5,40 @@
 use crate::topology::*;
 
 impl ArenaModelBuilder {
+    /// Collect directed lines for a rectangle proof. Join adjacent
+    /// restrictions only through the checked contour if a native line
+    /// is missing. Return no match for a remaining nonlinear image.
+    /// Invalid joins and refused storage propagate.
+    pub(super) fn wire_lines(&self, wire: WireId) -> Result<Option<Vec<LineSeg2>>, BuildError> {
+        let uses = &self.wire_ref(wire)?.edge_uses;
+        let mut lines = crate::reservation::reserved_geometry_buffer(uses.len())?;
+        for id in uses {
+            let Some(line) = self
+                .pcurve_ref(self.edge_use_ref(*id)?.pcurve)?
+                .line_segment()
+            else {
+                break;
+            };
+            lines.push(line.clone());
+        }
+        if lines.len() == uses.len() {
+            return Ok(Some(lines));
+        }
+        lines.clear();
+        let contour = match self.build_wire_contour(wire) {
+            Ok(contour) => contour,
+            Err(BuildError::Geometry(GeometryError::UnsupportedPcurveContour)) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        for segment in contour.segments() {
+            let Segment2::Line(line) = segment else {
+                return Ok(None);
+            };
+            crate::reservation::push_geometry(&mut lines, line.clone())?;
+        }
+        Ok(Some(lines))
+    }
+
     /// Compare signed chart area with the winding required by face orientation and
     /// outer or hole role. If the contour lacks a signed area formula, try path
     /// area, a directed tensor trim on an extremal line, or planar loop orientation.

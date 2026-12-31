@@ -180,3 +180,108 @@ fn independently_lifted_cone_bands_reunite_after_cold_archive_replay() {
         );
     }
 }
+
+/// Select the same interior position on both seam uses.
+#[path = "support/quintic_split.rs"]
+mod quintic_split;
+
+/// Recover a quintic edge parameter through the opposite seam maps at
+/// longitudes 6π and 8π. Both cone images must equal (5−3t,0,6t).
+/// Split there and require exact measures, fresh validation and
+/// Boolean identity with an independently built frustum.
+#[test]
+fn selected_cone_ruling_on_both_seam_lifts() {
+    let model = fixture::build(Real::zero(), 3, true).unwrap();
+    let archive = model.to_json().unwrap();
+    let replay = RawModel::from_json(&archive, &ArchiveLimits::default())
+        .unwrap()
+        .validate()
+        .unwrap();
+    let root = quintic_split::parameter();
+    for solid in [&model, &replay] {
+        let seam = solid
+            .edges()
+            .find(|edge| edge.curve().kind() == Curve3Kind::Line)
+            .unwrap();
+        let expected = seam.curve().point_at(&root).unwrap();
+        assert_eq!(
+            expected.compare_linear_form(&Vector3::new([2.into(), 0.into(), 1.into()]), &10.into()),
+            Ok(Ordering::Equal)
+        );
+        let mut turns = Vec::new();
+        for side in seam.uses() {
+            let local = side.pcurve_parameter_at(&root).unwrap();
+            assert_eq!(
+                side.edge_parameter_at(&local).unwrap().compare(&root),
+                Ok(Ordering::Equal)
+            );
+            let uv = side.pcurve().point_at(&local).unwrap();
+            assert!(uv.coordinates().is_none());
+            let surface = side.wire().face().surface();
+            let image = surface.point_at(&uv).unwrap();
+            assert!(image.coincides_with(&expected).unwrap());
+            let angle = uv.affine_form(1.into(), 0.into(), 0.into());
+            // The forward seam runs up the frustum, from far to
+            // near in the downward cone frame, on the lower lift.
+            let lift = if side.direction() == Direction::Forward {
+                3
+            } else {
+                4
+            };
+            assert_eq!(
+                angle
+                    .compare_to_real(&(Real::from(lift) * Real::tau()))
+                    .unwrap(),
+                Ordering::Equal
+            );
+            turns.push(lift);
+        }
+        turns.sort_unstable();
+        assert_eq!(turns, [3, 4]);
+        let split = seam.split(root.clone()).unwrap();
+        check(split.model());
+        let encoded = split.model().to_json().unwrap();
+        let restored = RawModel::from_json(&encoded, &ArchiveLimits::default())
+            .unwrap()
+            .validate()
+            .unwrap();
+        assert_eq!(restored.to_json().unwrap(), encoded);
+        check(&restored);
+        assert_eq!(restored.vertices().len(), 3);
+        assert!(
+            restored
+                .vertices()
+                .any(|v| v.point().coincides_with(&expected).unwrap())
+        );
+        let body = BodySet::from_solid(restored.solids().next().unwrap());
+        let canonical = builder::cone_frustum(5.into(), 2.into(), 6.into()).unwrap();
+        check(boolean::intersection(&body, &canonical).unwrap().model());
+        assert_eq!(
+            boolean::difference(&body, &canonical)
+                .unwrap()
+                .bodies()
+                .count(),
+            0
+        );
+    }
+}
+
+/// Require certified agreement under both policies. Count exact
+/// rational comparisons through the split, archive and Boolean queries.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn selected_cone_seam_dispatch() {
+    use hyperreal::dispatch_trace;
+    for policy in [
+        hypercurve::PredicatePolicy::STRICT,
+        hypercurve::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        let receipt = hypercurve::evaluate_under(policy, || {
+            dispatch_trace::reset();
+            dispatch_trace::with_recording(selected_cone_ruling_on_both_seam_lifts);
+            dispatch_trace::take_trace().path_count("hyperlimit", "compare_reals", "exact-rational")
+        });
+        let count = if cfg!(debug_assertions) { 3050 } else { 3040 };
+        assert_eq!(receipt.certified().unwrap(), count);
+    }
+}

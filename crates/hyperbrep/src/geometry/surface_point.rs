@@ -6,20 +6,26 @@ mod rational;
 /// Share the joint rational evaluator and native homogeneous coefficient maps with section construction.
 pub(super) use rational::{RationalSurfacePoint, nurbs_span_coefficients, tensor_coefficients};
 
-/// Find the point on the same cylinder ruling at height zero.
-/// A selected height needs no scalar view. The angular coordinate
-/// must be available as a scalar for the native sine and cosine laws.
-pub(super) fn cylinder_base_uv(uv: &hypercurve::CurvePoint2) -> GeometryResult<Point2> {
+/// Project only the unwrapped longitude for the native sine and cosine
+/// laws. A cylinder height or cone slant distance can stay selected.
+pub(super) fn ruling_angle(uv: &hypercurve::CurvePoint2) -> GeometryResult<Real> {
     let angle = uv
         .affine_form(Real::one(), Real::zero(), Real::zero())
         .parameter()?;
-    let u = angle
+    angle
         .scalar()
-        .ok_or(GeometryError::UnsupportedSelectedEvaluation)?;
-    Ok(Point2::new(u.clone(), Real::zero()))
+        .cloned()
+        .ok_or(GeometryError::UnsupportedSelectedEvaluation)
 }
 
 impl Surface {
+    /// For a cone S(u,v) = apex + v D(u), evaluate D′ and D at the
+    /// selected longitude without dividing by v. Both are represented
+    /// vectors at unit distance. An unavailable angle blocks the chart.
+    fn cone_unit_partials(&self, uv: &hypercurve::CurvePoint2) -> GeometryResult<SurfacePartials> {
+        self.represented_partials(&Point2::new(ruling_angle(uv)?, Real::one()))
+    }
+
     /// Evaluates a joint UV point, retaining its exact source when necessary.
     ///
     /// Stored UV coordinates use the native surface evaluator. A selected point
@@ -30,8 +36,9 @@ impl Surface {
     /// Rational Bézier and NURBS tensors, and extrusions of native rational
     /// profiles, retain joint rational images with checked denominators. NURBS
     /// queries retain the original knot chart, including internal knot ownership.
-    /// A cylinder accepts a selected height when the UV supplies an exact
-    /// scalar angle. Its image retains the joint UV and the cylinder.
+    /// At a scalar longitude a cylinder accepts a selected height and a cone
+    /// accepts a selected nonnegative slant distance from the apex. The
+    /// affine image along the ruling retains the joint UV and surface.
     /// Closed and lower-bounded domains are checked before evaluation.
     /// Periodic axes accept any real parameter. An unavailable angle
     /// or other unsupported field can still block evaluation.
@@ -70,9 +77,9 @@ impl Surface {
     /// analytic family remains supported. At a nonsmooth NURBS knot the result
     /// is the derivative of the span to the right, except at the final closed
     /// endpoint where the last span supplies the left derivative. Selected
-    /// cylinder heights use the full angular and axial partials when
-    /// the angle has a scalar view. Other selected angular fields can
-    /// still block evaluation.
+    /// cylinder heights and cone slant distances require a scalar longitude.
+    /// On the cone the angular partial scales with the distance and vanishes
+    /// at the apex. The distance partial remains the unit ruling direction.
     ///
     /// For a selected tensor with homogeneous numerator X and weight W,
     /// each component uses `(X′W − XW′) / W²` at that same UV selection.
@@ -98,7 +105,18 @@ impl Surface {
                 // Neither partial depends on height. Differentiating the
                 // point's fixed-angle restriction would lose the u partial.
                 SurfaceGeometry::Cylinder(_) => {
-                    self.represented_partials(&cylinder_base_uv(parameter)?)
+                    self.represented_partials(&Point2::new(ruling_angle(parameter)?, Real::zero()))
+                }
+                SurfaceGeometry::Cone(_) => {
+                    let SurfacePartials { u, v } = self.cone_unit_partials(parameter)?;
+                    Ok(SurfacePartials {
+                        u: GeometricVector3::from_uv_basis(
+                            parameter,
+                            &Vector3::zeros(),
+                            u.require_coordinates()?,
+                        )?,
+                        v,
+                    })
                 }
                 SurfaceGeometry::Extrusion(surface) => {
                     let u = Parameter::from(

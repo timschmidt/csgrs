@@ -8,38 +8,6 @@ use crate::reservation::{push_geometry, reserved_geometry_buffer};
 use crate::topology::*;
 
 impl ArenaModelBuilder {
-    /// Native pcurves stay cheap. Selected subdivisions may instead prove the
-    /// same rectangle through reassembled, injective boundary images.
-    fn cylinder_wire_lines(&self, wire: WireId) -> Result<Option<Vec<LineSeg2>>, BuildError> {
-        let uses = &self.wire_ref(wire)?.edge_uses;
-        let mut lines = reserved_geometry_buffer(uses.len())?;
-        for id in uses {
-            let Some(line) = self
-                .pcurve_ref(self.edge_use_ref(*id)?.pcurve)?
-                .line_segment()
-            else {
-                break;
-            };
-            lines.push(line.clone());
-        }
-        if lines.len() == uses.len() {
-            return Ok(Some(lines));
-        }
-        lines.clear();
-        let contour = match self.build_wire_contour(wire) {
-            Ok(contour) => contour,
-            Err(BuildError::Geometry(GeometryError::UnsupportedPcurveContour)) => return Ok(None),
-            Err(error) => return Err(error),
-        };
-        for segment in contour.segments() {
-            let Segment2::Line(line) = segment else {
-                return Ok(None);
-            };
-            push_geometry(&mut lines, line.clone())?;
-        }
-        Ok(Some(lines))
-    }
-
     /// Check a nonempty wall of the requested orientation in the supplied
     /// reference chart, defaulting to the first face. Separate walls can
     /// share a reference even when they have no common surface ID.
@@ -179,7 +147,7 @@ impl ArenaModelBuilder {
         if self.wire_ref(outer)?.edge_uses.len() < 4 {
             return Ok(None);
         }
-        let Some(lines) = self.cylinder_wire_lines(outer)? else {
+        let Some(lines) = self.wire_lines(outer)? else {
             return Ok(None);
         };
         for line in &lines {
@@ -227,7 +195,7 @@ impl ArenaModelBuilder {
         let Some(outer) = face.outer() else {
             return Ok(None);
         };
-        let Some(lines) = self.cylinder_wire_lines(outer)? else {
+        let Some(lines) = self.wire_lines(outer)? else {
             return Ok(None);
         };
         let (low, high) = exact_real_min_max(

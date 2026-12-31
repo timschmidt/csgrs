@@ -17,9 +17,23 @@ pub(in crate::geometry) struct RationalSurfacePoint {
     weight: BivariatePolynomial,
 }
 
+/// Build the homogeneous maps for base + v·direction at a fixed angle.
+/// Keep unit weight and propagate any refused coefficient buffer.
+fn ruling_coefficients(
+    base: Point3,
+    direction: &Vector3,
+) -> GeometryResult<[BivariatePolynomial; 4]> {
+    Ok([
+        tensor::affine_pullback(base.x, Real::zero(), direction[0].clone())?,
+        tensor::affine_pullback(base.y, Real::zero(), direction[1].clone())?,
+        tensor::affine_pullback(base.z, Real::zero(), direction[2].clone())?,
+        tensor::constant_pullback(Real::one())?,
+    ])
+}
+
 impl RationalSurfacePoint {
     /// Form both quotient-rule partials of a tensor chart at the original
-    /// joint UV. A cylinder ruling fixes one parameter, so its maps cannot
+    /// joint UV. A ruling fixes the angle, so its maps cannot
     /// supply this derivative. Each component
     /// has denominator W². At a knot the polynomials differentiate the selected span.
     /// Each partial moves its squared weight into the last form. Refusal
@@ -54,8 +68,8 @@ impl RationalSurfacePoint {
 
     /// Prepare the homogeneous maps for a rational Bézier tensor, a selected
     /// NURBS span pair, an extrusion of a line or rational profile, or a
-    /// cylinder at the supplied scalar angle. On that ruling the three
-    /// coordinates are affine in height with unit weight. The
+    /// cylinder or cone at the supplied scalar angle. On that ruling the three
+    /// coordinates are affine in the distance parameter with unit weight. The
     /// caller checks the surface domain. Knot selections and the original
     /// weight must be decidable at this UV before a finite image can be retained.
     /// A refused local basis, sweep or weight copy discards all four maps.
@@ -85,14 +99,13 @@ impl RationalSurfacePoint {
                 nurbs_span_coefficients(surface, u_span, v_span)?
             }
             SurfaceGeometry::Cylinder(cylinder) => {
-                let base = surface.evaluate_real(&super::cylinder_base_uv(uv)?)?;
-                let axis = &cylinder.frame.z;
-                [
-                    tensor::affine_pullback(base.x, Real::zero(), axis[0].clone())?,
-                    tensor::affine_pullback(base.y, Real::zero(), axis[1].clone())?,
-                    tensor::affine_pullback(base.z, Real::zero(), axis[2].clone())?,
-                    tensor::constant_pullback(Real::one())?,
-                ]
+                let base =
+                    surface.evaluate_real(&Point2::new(super::ruling_angle(uv)?, Real::zero()))?;
+                ruling_coefficients(base, &cylinder.frame.z)?
+            }
+            SurfaceGeometry::Cone(cone) => {
+                let pair = surface.cone_unit_partials(uv)?;
+                ruling_coefficients(cone.apex.clone(), pair.v.require_coordinates()?)?
             }
             SurfaceGeometry::Extrusion(surface) => extrusion_coefficients(surface, uv)?,
             _ => return Err(GeometryError::UnsupportedSelectedEvaluation),

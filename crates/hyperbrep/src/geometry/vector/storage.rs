@@ -113,3 +113,40 @@ fn partial_and_quotient_owner_retry() {
     drop((pair, moved, surface, uv));
     assert_eq!(normal.coordinate_sign(Axis::Z), Ok(RealSign::Positive));
 }
+
+/// At u = 0 and distance √2 t on a cone of semi-angle π/4,
+/// the angular partial is exactly (0,t,0). Refuse its owner and
+/// the normal divisor independently, then reuse the original UV.
+#[test]
+fn cone_ruling_partial_retry() {
+    let t = selected();
+    let uv = t
+        .affine_point(0.into(), 0.into(), Real::from(2).sqrt().unwrap(), 0.into())
+        .unwrap();
+    let cone = Surface::cone(
+        Point3::origin(),
+        Vector3::x(),
+        Vector3::y(),
+        Vector3::z(),
+        (Real::pi() / Real::from(4)).unwrap(),
+    )
+    .unwrap();
+    exhausted::<JointVector3, _>(0, || cone.partials_at(&uv));
+    let pair = cone.partials_at(&uv).unwrap();
+    check_shared(pair.u());
+    let expected = t
+        .affine_point(0.into(), 0.into(), 1.into(), 0.into())
+        .unwrap();
+    let direction =
+        GeometricVector3::from_uv_basis(&expected, &Vector3::x(), &Vector3::y()).unwrap();
+    assert!(pair.u().equals(&direction).unwrap());
+    exhausted::<RootScaledVector3, _>(0, || cone.normal_at(&uv));
+    let normal = cone.normal_at(&uv).unwrap();
+    check_shared(&normal);
+    assert_eq!(normal.compare_dot(pair.u(), &0.into()), Ok(Ordering::Equal));
+    assert_eq!(normal.compare_dot(pair.v(), &0.into()), Ok(Ordering::Equal));
+    assert_eq!(
+        normal.compare_squared_length(&1.into()),
+        Ok(Ordering::Equal)
+    );
+}

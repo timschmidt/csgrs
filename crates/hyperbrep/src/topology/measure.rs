@@ -13,6 +13,9 @@ impl ArenaModel {
     /// integrals or a proved patch Jacobian. A circular revolution requires
     /// a meridian or a flat sweep with monotone radius. Unavailable integrals,
     /// failed arithmetic and undecided predicates propagate as query errors.
+    /// On a rectangular cone chart adjacent restrictions of the same ruled
+    /// side can rejoin for integration. The original seam uses stay split.
+    /// A refused contour or reassembly buffer gives numeric exhaustion.
     pub fn face_area(&self, id: FaceId) -> Result<Real, QueryError> {
         crate::context::strict(|| {
             let face = self.face(id).ok_or(QueryError::InvalidReference {
@@ -950,19 +953,17 @@ impl ArenaModel {
 
     /// Integrate `u v sin(α) dv` along the slant coordinate of each
     /// constant-u side. Require a closed trim of nonconstant iso segments.
+    /// Reassemble selected subdivisions before integration so interior
+    /// distances cancel without individual scalar projections. Unresolved
+    /// restrictions, invalid joins and refused contour storage propagate.
     pub(in crate::topology) fn signed_cone_wire_area(
         &self,
         wire: WireId,
         semi_angle: &Real,
     ) -> Result<Real, GeometryError> {
-        let wire = self.wire(wire).expect("validated wire ID");
+        let uses = &self.wire(wire).expect("validated wire ID").edge_uses;
         let mut doubled_area = Real::zero();
-        for edge_use_id in &wire.edge_uses {
-            let edge_use = self.edge_use(*edge_use_id).expect("validated edge-use ID");
-            let pcurve = self.pcurve(edge_use.pcurve).expect("validated pcurve ID");
-            let line = pcurve
-                .line_segment()
-                .ok_or(GeometryError::UnsupportedMeasurement)?;
+        let mut integrate = |line: &LineSeg2| -> Result<(), GeometryError> {
             let u_constant = real_values_equal(line.start().x(), line.end().x())
                 .map_err(build_error_geometry)?;
             let v_constant = real_values_equal(line.start().y(), line.end().y())
@@ -974,6 +975,36 @@ impl ArenaModel {
                 doubled_area += line.start().x().clone()
                     * semi_angle.clone().sin()
                     * (line.end().y() * line.end().y() - line.start().y() * line.start().y());
+            }
+            Ok(())
+        };
+        let pcurves = uses.iter().map(|id| {
+            let edge_use = self.edge_use(*id).expect("validated edge-use ID");
+            self.pcurve(edge_use.pcurve).expect("validated pcurve ID")
+        });
+        if pcurves
+            .clone()
+            .any(|p| p.curve().source_restriction().is_some())
+        {
+            let contour = match self.build_model_wire_contour(wire) {
+                Err(GeometryError::UnsupportedPcurveContour) => {
+                    return Err(GeometryError::UnsupportedMeasurement);
+                }
+                result => result?,
+            };
+            for segment in contour.segments() {
+                let Segment2::Line(line) = segment else {
+                    return Err(GeometryError::UnsupportedMeasurement);
+                };
+                integrate(line)?;
+            }
+        } else {
+            for pcurve in pcurves {
+                integrate(
+                    pcurve
+                        .line_segment()
+                        .ok_or(GeometryError::UnsupportedMeasurement)?,
+                )?;
             }
         }
         (doubled_area / Real::from(2)).map_err(GeometryError::Numeric)

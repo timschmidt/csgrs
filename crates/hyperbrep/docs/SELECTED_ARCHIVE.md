@@ -523,6 +523,13 @@ height dependence. A reflected image retains the negated longitude
 including full turns. The regression reopens a reflected 5π/2 ruling
 in a fresh process and checks the height after inverse scaling.
 
+A [cone ruling](../../../docs/research/rustdoc-audit.part-6.md#selected-cone-rulings-31-december-2026) also uses `SurfaceImage`.
+Rebuild the point from the cone, scalar longitude and joint UV
+selection after checking the nonnegative slant domain. For a
+subdivided seam, keep the individual edge uses and both longitude
+lifts. Validation and area queries can reassemble consecutive
+restrictions on the same line temporarily. Replay reruns that proof.
+
 General selected solid validation, selected corners without a reconstructible
 boundary image, void-shell nesting, general surface/contact/fiber graphs,
 unsupported Hypercurve support fragments, general Boolean transfer, and selected angular

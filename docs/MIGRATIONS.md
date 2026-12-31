@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Evaluate cone rulings at selected distances (2026-12-31)
+
+Pass the joint UV directly to `Surface::point_at`, `partials_at`
+or `normal_at` when the cone longitude has a scalar view. The
+second coordinate measures distance along the ruling from the apex.
+A negative distance gives `SurfaceParameterOutsideDomain`. At zero
+distance the point is the apex and `normal_at` reports
+`SingularSurfaceParameter`. Use exact comparisons on selected points
+and vectors even when `try_coordinates()` is absent.
+
+A split through a frustum seam can now retain selected distances
+through area queries and native validation. Both require enough
+storage to reassemble the line restrictions. Retry numeric exhaustion
+with the same model or archive. The native record format is unchanged.
+
 ## Evaluate cylinder rulings at selected heights (2026-12-31)
 
 `Surface::point_at`, `partials_at` and `normal_at` now accept a

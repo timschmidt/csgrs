@@ -14,6 +14,19 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Selected cone rulings (31 December 2026)
+
+Keep [selected cone evaluation and seam replay](rustdoc-audit.part-6.md#selected-cone-rulings-31-december-2026).
+Along a fixed ruling each point retains three affine numerators and
+a unit weight. The angular partial retains three joint forms.
+Reassembling side restrictions for area and shell checks needs temporary
+curve and segment buffers. Three inverse returns of the same reflected
+point produced identical 3,885-byte archives. The seam split, archive
+and Boolean fixture used 3,050 exact rational comparisons with debug
+assertions and 3,040 in release. At phase close compare the cost of
+sharing reassembly across queries on longer chains of selected cuts.
+These counts measure the accepted workloads only.
+
 ### Selected cylinder heights (31 December 2026)
 
 Keep [selected ruling evaluation](rustdoc-audit.part-6.md#selected-cylinder-heights-31-december-2026)

@@ -10,7 +10,9 @@ impl ArenaModelBuilder {
     /// grid cells. Two planar groups require a complete revolution, three
     /// a longitudinal half and four a convex sector. The cell set can grow
     /// as the product of the cut counts. Mismatches return `None` and
-    /// undecided predicates and arithmetic failures propagate.
+    /// undecided predicates and arithmetic failures propagate. Selected
+    /// cuts can rejoin on their original injective source lines for
+    /// coverage. The line and coordinate buffers can refuse storage.
     pub(in crate::topology) fn certified_cone_frustum_shell(
         &self,
         shell: ShellId,
@@ -49,15 +51,16 @@ impl ArenaModelBuilder {
             if wire.edge_uses.len() < 4 {
                 return Ok(None);
             }
-            let mut face_u = Vec::with_capacity(8);
-            let mut face_v = Vec::with_capacity(8);
-            let mut parameter_segments = Vec::with_capacity(wire.edge_uses.len());
-            for edge_use_id in &wire.edge_uses {
-                let edge_use = self.edge_use_ref(*edge_use_id)?;
-                let pcurve = self.pcurve_ref(edge_use.pcurve)?;
-                let Some(line) = pcurve.line_segment() else {
-                    return Ok(None);
-                };
+            let Some(lines) = self.wire_lines(outer)? else {
+                return Ok(None);
+            };
+            if lines.len() < 4 {
+                return Ok(None);
+            }
+            let count = lines.len().saturating_mul(2);
+            let mut face_u = crate::reservation::reserved_geometry_buffer(count)?;
+            let mut face_v = crate::reservation::reserved_geometry_buffer(count)?;
+            for line in &lines {
                 let u_constant = real_values_equal(line.start().x(), line.end().x())?;
                 let v_constant = real_values_equal(line.start().y(), line.end().y())?;
                 if u_constant == v_constant {
@@ -65,15 +68,11 @@ impl ArenaModelBuilder {
                 }
                 face_u.extend([line.start().x().clone(), line.end().x().clone()]);
                 face_v.extend([line.start().y().clone(), line.end().y().clone()]);
-                parameter_segments.push(Segment2::Line(line.clone()));
             }
             let (u_min, u_max) = exact_real_min_max(&face_u)?;
             let (v_min, v_max) = exact_real_min_max(&face_v)?;
             let mut side_intervals: [Vec<(Real, Real)>; 4] = std::array::from_fn(|_| Vec::new());
-            for segment in &parameter_segments {
-                let Segment2::Line(line) = segment else {
-                    unreachable!("cone parameter segments are exact lines");
-                };
+            for line in &lines {
                 let u_constant = real_values_equal(line.start().x(), line.end().x())?;
                 let (side, first, second) = if u_constant {
                     if real_values_equal(line.start().x(), &u_min)? {

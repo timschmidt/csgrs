@@ -150,6 +150,17 @@ fn compare_coordinates(
 }
 
 impl GeometricVector3 {
+    /// Retain the linear image u·a + v·b of a joint UV selection.
+    /// A zero basis vector drops a term without projecting the other
+    /// coordinate out of its field. Refused forms or storage propagate.
+    pub(in crate::geometry) fn from_uv_basis(
+        point: &CurvePoint2,
+        a: &Vector3,
+        b: &Vector3,
+    ) -> GeometryResult<Self> {
+        Self::from_forms(planar_forms(point, a, b)?)
+    }
+
     /// Express all components as rational forms with a common positive root divisor. A selected parallel without a rational speed image can decline.
     fn parts(&self) -> GeometryResult<Parts<'_>> {
         let coordinates = match &self.data {

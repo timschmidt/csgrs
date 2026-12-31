@@ -345,26 +345,50 @@ pub fn imported_parts() {
     );
 }
 
-/// Recover the clockwise arc in the upper-left quadrant and exclude (5, 0).
-pub fn captured_circle_query() {
+/// Read the captured circle once per witness. Pin its center,
+/// start, end quadrant, direction and on-circle query so an
+/// off-circle substitute cannot satisfy the exclusion check.
+fn circle_fixture() -> [hypercurve::Point2; 4] {
     let raw: serde_json::Value =
         serde_json::from_str(include_str!("../fixtures/cone-circle-point-query.json")).unwrap();
-    let point = |name: &str| {
-        let [x, y]: [hyperbrep::Real; 2] = serde_json::from_value(raw[name].clone()).unwrap();
+    let [start, end, center, query] = ["start", "end", "center", "point"].map(|name| {
+        let [x, y]: [Real; 2] = serde_json::from_value(raw[name].clone()).unwrap();
         hypercurve::Point2::new(x, y)
-    };
-    let arc = hypercurve::CircularArc2::try_from_center(
-        point("start"),
-        point("end"),
-        point("center"),
-        raw["clockwise"].as_bool().unwrap(),
-    )
-    .unwrap();
+    });
+    assert_eq!(raw["clockwise"].as_bool(), Some(true));
+    // A clockwise arc from (-4,3) to this quadrant with x > -4
+    // stays in the open upper left quadrant on the certified circle.
+    for (value, bound, order) in [
+        (end.x(), -4, std::cmp::Ordering::Greater),
+        (end.x(), 0, std::cmp::Ordering::Less),
+        (end.y(), 3, std::cmp::Ordering::Greater),
+    ] {
+        assert_eq!(
+            hyperlimit::compare_reals(value, &Real::from(bound), hyperbrep::STRICT_PREDICATES)
+                .value(),
+            Some(order)
+        );
+    }
+    for (point, x, y) in [
+        (&start, Real::from(-4), Real::from(3)),
+        (&center, 0.into(), 0.into()),
+        (&query, 5.into(), 0.into()),
+    ] {
+        equal(point.x(), &x);
+        equal(point.y(), &y);
+    }
+    [start, end, center, query]
+}
+
+/// Recover the clockwise arc in the upper-left quadrant and exclude (5, 0).
+pub fn captured_circle_query() {
+    let [start, end, center, query] = circle_fixture();
+    let arc = hypercurve::CircularArc2::try_from_center(start, end, center, true).unwrap();
     // This clockwise arc runs from (-4,3) to (-sqrt(5),2*sqrt(5)).
     // It stays in the upper-left quadrant, so (5,0) is on its circle only.
     let curve = hypercurve::Curve2::try_from(arc).unwrap();
     let hypercurve::CurvePointLocations2::Locations(locations) =
-        curve.point_locations(&point("point").into()).unwrap()
+        curve.point_locations(&query.into()).unwrap()
     else {
         panic!("finite arc");
     };
@@ -378,19 +402,13 @@ pub fn overlap_contacts() {
         CircularArc2, Contour2, Curve2, CurvePointLocations2, CurveRegion2, LineSeg2, Point2,
         Segment2,
     };
-    let raw: serde_json::Value =
-        serde_json::from_str(include_str!("../fixtures/cone-circle-point-query.json")).unwrap();
-    let point = |name: &str| {
-        let [x, y]: [hyperbrep::Real; 2] = serde_json::from_value(raw[name].clone()).unwrap();
-        Point2::new(x, y)
-    };
+    let [start, end, center, _] = circle_fixture();
     let boundary =
-        CircularArc2::try_from_center(point("end"), point("start"), point("center"), false)
-            .unwrap();
+        CircularArc2::try_from_center(end.clone(), start.clone(), center.clone(), false).unwrap();
     let contour = Contour2::try_new(vec![
         Segment2::Arc(boundary.clone()),
-        Segment2::Line(LineSeg2::try_new(point("start"), point("center")).unwrap()),
-        Segment2::Line(LineSeg2::try_new(point("center"), point("end")).unwrap()),
+        Segment2::Line(LineSeg2::try_new(start, center.clone()).unwrap()),
+        Segment2::Line(LineSeg2::try_new(center.clone(), end).unwrap()),
     ])
     .unwrap();
     let region = CurveRegion2::try_from_native_contours(vec![contour], Vec::new()).unwrap();
@@ -399,7 +417,7 @@ pub fn overlap_contacts() {
             CircularArc2::try_from_center(
                 Point2::from_values(-5, 0),
                 Point2::from_values(0, 5),
-                point("center"),
+                center.clone(),
                 true,
             )
             .unwrap(),

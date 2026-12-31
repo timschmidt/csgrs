@@ -333,6 +333,64 @@ mod retained_contact_tests {
         parameter
     }
 
+    /// A quintic cut through two quarter walls preserves their area
+    /// and shell certificate. Refuse the contour, reassembly and rectangle
+    /// buffers independently before retrying the original queries.
+    #[test]
+    fn selected_cone_ruling_reassembly_retry() {
+        use crate::reservation::{with_refused_layout, with_refused_reservation};
+        let (source, _) = crate::construction::cone_frustum(5.into(), 2.into(), 6.into()).unwrap();
+        let edge = source
+            .edges()
+            .find(|(_, e)| source.curve(e.curve).unwrap().kind() == Curve3Kind::Line)
+            .unwrap()
+            .0;
+        let (split, _) = source.split_edge(edge, selected_cut()).unwrap();
+        let mut walls = 0;
+        for (id, face) in split.faces() {
+            if split.wire(face.outer().unwrap()).unwrap().edge_uses.len() != 5 {
+                continue;
+            }
+            walls += 1;
+            let area = || split.face_area(id);
+            let denied = Err(QueryError::Geometry(GeometryError::Numeric(
+                hyperreal::Problem::Exhausted,
+            )));
+            for skip in 0..2 {
+                assert_eq!(with_refused_reservation::<Segment2, _>(skip, area), denied);
+                assert_eq!(with_refused_reservation::<Curve2, _>(skip, area), denied);
+            }
+            let target = (Real::from(21) * Real::from(5).sqrt().unwrap() * Real::pi()
+                / Real::from(4))
+            .unwrap();
+            assert_eq!(
+                decided_model_order(compare_reals(
+                    &area().unwrap(),
+                    &target,
+                    crate::STRICT_PREDICATES
+                ))
+                .unwrap(),
+                std::cmp::Ordering::Equal
+            );
+        }
+        assert_eq!(walls, 2);
+        let mut builder = ArenaModelBuilder::new();
+        split.append_to_builder(&mut builder).unwrap();
+        let certify = || builder.certified_cone_frustum_shell(ShellId(0));
+        let denied = BuildError::Geometry(GeometryError::Numeric(hyperreal::Problem::Exhausted));
+        assert_eq!(
+            with_refused_layout::<LineSeg2, _>(Some(5), 0, certify).unwrap_err(),
+            denied
+        );
+        for skip in 0..2 {
+            assert_eq!(
+                with_refused_layout::<Real, _>(Some(8), skip, certify).unwrap_err(),
+                denied
+            );
+        }
+        assert!(certify().unwrap().is_some());
+    }
+
     /// Split both incident uses at the isolated root of t⁵ + t − 1, then
     /// validate the same point and deterministic archive after reload.
     #[test]
