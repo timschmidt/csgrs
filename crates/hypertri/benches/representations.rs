@@ -18,6 +18,11 @@ use std::time::Duration;
 #[path = "support/benchmark_report.rs"]
 mod benchmark_report;
 
+/// Check the receipt in every measured Hypertri call.
+#[path = "../tests/support/certified.rs"]
+mod certified;
+use certified::certified;
+
 /// Permit terminal decisions across the whole five-operation workload.
 const APPROX: TriangulationContext = TriangulationContext::new(PredicatePolicy::APPROXIMATE_512);
 
@@ -28,7 +33,7 @@ fn point(tx: &Real, ty: &Real, x: i64, y: i64) -> Point2 {
 
 /// Prepare the translated sites outside the timing loop. One sample iteration creates
 /// and drops the Earcut, Delaunay, crossing CDT, 3D Delaunay and runtime polygon outcomes.
-/// Each call must succeed. The timing row aggregates all five and records no certainty.
+/// Each call must succeed with a certified receipt. The timing row combines all five costs.
 fn bench_real_representations(c: &mut Criterion) {
     let values = representations::optimized_certificate_representatives();
     assert_eq!(values.len(), 22, "update the Real representation benchmark");
@@ -70,20 +75,24 @@ fn bench_real_representations(c: &mut Criterion) {
 
         group.bench_function(name, |b| {
             b.iter(|| {
-                black_box(hypertri::earcut(&APPROX, &square, &[]).unwrap());
-                black_box(hypertri::cdt::delaunay(&APPROX, &square).unwrap());
-                black_box(
+                black_box(certified(hypertri::earcut(&APPROX, &square, &[]).unwrap()));
+                black_box(certified(
+                    hypertri::cdt::delaunay(&APPROX, &square).unwrap(),
+                ));
+                black_box(certified(
                     hypertri::cdt::constrained_delaunay(&APPROX, &crossing, &constraints).unwrap(),
-                );
-                black_box(hypertri::nd::delaunay_complex(&APPROX, &nd_points).unwrap());
-                black_box(
+                ));
+                black_box(certified(
+                    hypertri::nd::delaunay_complex(&APPROX, &nd_points).unwrap(),
+                ));
+                black_box(certified(
                     hypertri::triangulate_polygon(
                         &APPROX,
                         &polygon,
                         TriangulationOptions::default(),
                     )
                     .unwrap(),
-                );
+                ));
             })
         });
         assert_eq!(

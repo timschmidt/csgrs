@@ -11,13 +11,19 @@ use hypertri::{PredicatePolicy, TriangulationContext};
 #[path = "support/benchmark_report.rs"]
 mod benchmark_report;
 
+/// Check the receipt in every measured Hypertri call.
+#[path = "../tests/support/certified.rs"]
+mod certified;
+use certified::certified;
+
 /// Allow the 512-bit terminal in each measured operation.
 const APPROX: TriangulationContext = TriangulationContext::new(PredicatePolicy::APPROXIMATE_512);
 
 /// Register point insertion, nested constraint rings, protected edge recovery,
 /// splitting at an existing or generated site, and explicit validation.
 /// With Earcut enabled the inner ring bounds a hole. With CDT alone both rings
-/// protect edges in the complete convex hull. Fixture allocation precedes timing. An operation error fails the run.
+/// protect edges in the complete convex hull. Fixture allocation precedes timing.
+/// Operation errors and approximate decisions fail the run.
 fn bench_exact_lifted_delaunay(c: &mut Criterion) {
     let points = vec![
         [0.0, 0.0],
@@ -33,7 +39,7 @@ fn bench_exact_lifted_delaunay(c: &mut Criterion) {
     ];
 
     c.bench_function("f64_exact_lifted_incremental_delaunay", |b| {
-        b.iter(|| hypertri::f64::delaunay(&APPROX, &points).unwrap())
+        b.iter(|| certified(hypertri::f64::delaunay(&APPROX, &points).unwrap()))
     });
 
     let polygon = vec![
@@ -58,7 +64,9 @@ fn bench_exact_lifted_delaunay(c: &mut Criterion) {
     ];
 
     c.bench_function("f64_exact_lifted_closed_ring_cdt_hole", |b| {
-        b.iter(|| hypertri::f64::constrained_delaunay(&APPROX, &polygon, &constraints).unwrap())
+        b.iter(|| {
+            certified(hypertri::f64::constrained_delaunay(&APPROX, &polygon, &constraints).unwrap())
+        })
     });
 
     let flip_points = vec![
@@ -73,7 +81,10 @@ fn bench_exact_lifted_delaunay(c: &mut Criterion) {
 
     c.bench_function("f64_exact_lifted_cdt_edge_flip_recovery", |b| {
         b.iter(|| {
-            hypertri::f64::constrained_delaunay(&APPROX, &flip_points, &flip_constraints).unwrap()
+            certified(
+                hypertri::f64::constrained_delaunay(&APPROX, &flip_points, &flip_constraints)
+                    .unwrap(),
+            )
         })
     });
 
@@ -82,7 +93,10 @@ fn bench_exact_lifted_delaunay(c: &mut Criterion) {
 
     c.bench_function("f64_exact_lifted_cdt_existing_vertex_split", |b| {
         b.iter(|| {
-            hypertri::f64::constrained_delaunay(&APPROX, &split_points, &split_constraints).unwrap()
+            certified(
+                hypertri::f64::constrained_delaunay(&APPROX, &split_points, &split_constraints)
+                    .unwrap(),
+            )
         })
     });
 
@@ -94,8 +108,14 @@ fn bench_exact_lifted_delaunay(c: &mut Criterion) {
 
     c.bench_function("f64_exact_lifted_cdt_crossing_split", |b| {
         b.iter(|| {
-            hypertri::f64::constrained_delaunay(&APPROX, &crossing_points, &crossing_constraints)
-                .unwrap()
+            certified(
+                hypertri::f64::constrained_delaunay(
+                    &APPROX,
+                    &crossing_points,
+                    &crossing_constraints,
+                )
+                .unwrap(),
+            )
         })
     });
 
@@ -106,17 +126,18 @@ fn bench_exact_lifted_delaunay(c: &mut Criterion) {
         hypertri::Point2::new(hypertri::Real::from(4), hypertri::Real::from(0)),
     ];
     let exact_constraints = crossing_constraints.clone();
-    let exact_crossing =
-        hypertri::cdt::constrained_delaunay(&APPROX, &exact_points, &exact_constraints)
-            .unwrap()
-            .value;
+    let exact_crossing = certified(
+        hypertri::cdt::constrained_delaunay(&APPROX, &exact_points, &exact_constraints).unwrap(),
+    );
 
     c.bench_function("exact_cdt_validate_crossing_split", |b| {
         b.iter(|| {
-            exact_crossing.validate(&APPROX).unwrap();
-            exact_crossing
-                .validate_unconstrained_edges_are_delaunay(&APPROX)
-                .unwrap();
+            certified(exact_crossing.validate(&APPROX).unwrap());
+            certified(
+                exact_crossing
+                    .validate_unconstrained_edges_are_delaunay(&APPROX)
+                    .unwrap(),
+            );
         })
     });
 }

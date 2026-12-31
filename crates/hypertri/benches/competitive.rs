@@ -15,7 +15,12 @@ use std::time::Duration;
 #[path = "support/benchmark_report.rs"]
 mod benchmark_report;
 
-/// Allow terminal decisions in the Hypertri comparison rows.
+/// Check the receipt in every measured Hypertri call.
+#[path = "../tests/support/certified.rs"]
+mod certified;
+use certified::certified;
+
+/// Permit terminal decisions so the receipt assertion detects a new fallback.
 const APPROX: TriangulationContext = TriangulationContext::new(PredicatePolicy::APPROXIMATE_512);
 
 /// Lift each finite binary64 coordinate to its exact dyadic value before timing.
@@ -70,12 +75,16 @@ fn bench_earcut_competitors(c: &mut Criterion) {
         group.bench_with_input(
             BenchmarkId::new("hypertri_exact_prelifted", count),
             &count,
-            |b, _| b.iter(|| hypertri::earcut(&APPROX, black_box(&exact), &[]).unwrap()),
+            |b, _| b.iter(|| certified(hypertri::earcut(&APPROX, black_box(&exact), &[]).unwrap())),
         );
         group.bench_with_input(
             BenchmarkId::new("hypertri_f64_boundary", count),
             &count,
-            |b, _| b.iter(|| hypertri::f64::earcut(&APPROX, black_box(&points), &[]).unwrap()),
+            |b, _| {
+                b.iter(|| {
+                    certified(hypertri::f64::earcut(&APPROX, black_box(&points), &[]).unwrap())
+                })
+            },
         );
         group.bench_with_input(BenchmarkId::new("earcutr_f64", count), &count, |b, _| {
             b.iter(|| earcutr::earcut(black_box(&flat), &[], 2).unwrap())
@@ -106,17 +115,25 @@ fn bench_delaunay_competitors(c: &mut Criterion) {
         group.bench_with_input(
             BenchmarkId::new("hypertri_exact_prelifted", count),
             &count,
-            |b, _| b.iter(|| hypertri::cdt::delaunay(&APPROX, black_box(&exact)).unwrap()),
+            |b, _| {
+                b.iter(|| certified(hypertri::cdt::delaunay(&APPROX, black_box(&exact)).unwrap()))
+            },
         );
         group.bench_with_input(
             BenchmarkId::new("hypertri_exact_spatial", count),
             &count,
-            |b, _| b.iter(|| hypertri::cdt::delaunay_spatial(&APPROX, black_box(&exact)).unwrap()),
+            |b, _| {
+                b.iter(|| {
+                    certified(hypertri::cdt::delaunay_spatial(&APPROX, black_box(&exact)).unwrap())
+                })
+            },
         );
         group.bench_with_input(
             BenchmarkId::new("hypertri_f64_boundary", count),
             &count,
-            |b, _| b.iter(|| hypertri::f64::delaunay(&APPROX, black_box(&points)).unwrap()),
+            |b, _| {
+                b.iter(|| certified(hypertri::f64::delaunay(&APPROX, black_box(&points)).unwrap()))
+            },
         );
         group.bench_with_input(BenchmarkId::new("delaunator_f64", count), &count, |b, _| {
             b.iter(|| delaunator::triangulate(black_box(&delaunator_points)))

@@ -12,9 +12,16 @@ inspect Hypertri's triangulations. Select a tab to choose the operation.
 
 Hypertri lifts finite binary64 inputs to their exact values. Each successful
 operation reports its triangle and vertex counts and whether it consumed the
-512-bit approximate predicate fallback. The CDT plot projects the exact output
-vertices for display and reports a projection failure if any coordinate cannot
-be displayed.
+512-bit approximate predicate fallback. Runtime Compare also names the
+selected backend. Results and errors appear below the plot and stay visible
+when zooming. If an operation fails, the editor still draws your sites,
+indices and requested segments according to the display switches. You can
+drag a site to repair the input.
+
+The CDT plot projects the exact output vertices for display. If a projection
+fails, the status keeps the operation counts and certainty alongside the
+display error. Only the input sites and requested segments remain available
+to draw.
 
 In the browser, **Share** copies a URL containing all four editors, the active
 tab and the display switches. Loading it restores the binary64 coordinates and

@@ -139,7 +139,11 @@ impl eframe::App for MainApp {
             });
 
         CentralPanel::default().show(ctx, |ui| {
-            Plot::new("hypertri_plot")
+            // Keep status in screen space. A plot annotation can change the
+            // bounds or leave the viewport after a user zooms.
+            let height = ui.available_height() - 3.0 * ui.spacing().interact_size.y;
+            let status = Plot::new("hypertri_plot")
+                .height(height.max(1.0))
                 .data_aspect(1.0)
                 .allow_drag(false)
                 .allow_zoom(true)
@@ -148,10 +152,18 @@ impl eframe::App for MainApp {
                     Scene::Points => self.points.draw(plot_ui, &self.view),
                     Scene::Constraints => self.constraints.draw(plot_ui, &self.view),
                     Scene::Compare => self.compare.draw(plot_ui, &self.view),
-                });
+                })
+                .inner;
+            match status {
+                Ok(summary) => ui.label(summary),
+                Err(error) => ui.colored_label(ERROR, error),
+            };
         });
     }
 }
+
+/// Text below the plot, with failures distinguished from successful receipts.
+type SceneStatus = Result<String, String>;
 
 /// Select which input and algorithm the plot uses. Variant names are part of the link format.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -173,11 +185,11 @@ struct ViewOptions {
     show_input: bool,
     /// Show computed triangle outlines, including both comparison overlays.
     show_triangles: bool,
-    /// Mark the sites in a successful result.
+    /// Mark input sites or the complete projected result when available.
     show_vertices: bool,
     /// Draw both requested segments and returned protected subsegments in the CDT view.
     show_constraints: bool,
-    /// Place the array index beside each displayed result site.
+    /// Place the array index beside each displayed site.
     show_indices: bool,
 }
 
@@ -255,7 +267,7 @@ impl PolygonScene {
     }
 
     /// Apply pointer edits before running ear cutting and plotting its receipt or error.
-    fn draw(&mut self, plot_ui: &mut PlotUi<'_>, view: &ViewOptions) {
+    fn draw(&mut self, plot_ui: &mut PlotUi<'_>, view: &ViewOptions) -> SceneStatus {
         if let Some(point) =
             handle_vertex_interaction(plot_ui, &mut self.input.vertices, &mut self.drag)
         {
@@ -265,30 +277,18 @@ impl PolygonScene {
         if view.show_input {
             draw_rings(plot_ui, &input.vertices, &input.holes);
         }
-        match hypertri::f64::earcut(&APPROX, &input.vertices, &input.holes) {
-            Ok(outcome) => {
-                let indices = outcome.value;
-                if view.show_triangles {
-                    draw_index_triangles(plot_ui, "earcut", &input.vertices, &indices, RESULT);
-                }
-                if view.show_vertices {
-                    draw_points(plot_ui, "vertices", &input.vertices, VERTEX);
-                }
-                if view.show_indices {
-                    draw_labels(plot_ui, &input.vertices);
-                }
-                draw_status(
-                    plot_ui,
-                    &status_text(
-                        "earcut",
-                        outcome.certainty,
-                        indices.len() / 3,
-                        input.vertices.len(),
-                    ),
-                );
-            }
-            Err(error) => draw_error(plot_ui, &format!("{error}")),
+        draw_sites(plot_ui, view, &input.vertices);
+        let outcome = hypertri::f64::earcut(&APPROX, &input.vertices, &input.holes)
+            .map_err(|error| error.to_string())?;
+        if view.show_triangles {
+            draw_index_triangles(plot_ui, "earcut", &input.vertices, &outcome.value, RESULT);
         }
+        Ok(status_text(
+            "earcut",
+            outcome.certainty,
+            outcome.value.len() / 3,
+            input.vertices.len(),
+        ))
     }
 
     /// Append to the exterior ring and advance every hole start to retain its vertices.
@@ -350,40 +350,23 @@ impl PointScene {
     }
 
     /// Move or insert a site, then show Delaunay triangles and certainty or a kernel error.
-    fn draw(&mut self, plot_ui: &mut PlotUi<'_>, view: &ViewOptions) {
+    fn draw(&mut self, plot_ui: &mut PlotUi<'_>, view: &ViewOptions) -> SceneStatus {
         if let Some(point) = handle_vertex_interaction(plot_ui, &mut self.points, &mut self.drag) {
             self.points.push(point);
         }
-        match hypertri::f64::delaunay(&APPROX, &self.points) {
-            Ok(outcome) => {
-                let triangulation = outcome.value;
-                if view.show_triangles {
-                    draw_triangles(
-                        plot_ui,
-                        "delaunay",
-                        &self.points,
-                        triangulation.triangles(),
-                        RESULT,
-                    );
-                }
-                if view.show_vertices {
-                    draw_points(plot_ui, "points", &self.points, VERTEX);
-                }
-                if view.show_indices {
-                    draw_labels(plot_ui, &self.points);
-                }
-                draw_status(
-                    plot_ui,
-                    &status_text(
-                        "delaunay",
-                        outcome.certainty,
-                        triangulation.triangles().len(),
-                        self.points.len(),
-                    ),
-                );
-            }
-            Err(error) => draw_error(plot_ui, &format!("{error}")),
+        draw_sites(plot_ui, view, &self.points);
+        let outcome =
+            hypertri::f64::delaunay(&APPROX, &self.points).map_err(|error| error.to_string())?;
+        let triangles = outcome.value.triangles();
+        if view.show_triangles {
+            draw_triangles(plot_ui, "delaunay", &self.points, triangles, RESULT);
         }
+        Ok(status_text(
+            "delaunay",
+            outcome.certainty,
+            triangles.len(),
+            self.points.len(),
+        ))
     }
 }
 
@@ -438,60 +421,63 @@ impl ConstraintScene {
     }
 
     /// Triangulate edited sites and project the result, including new intersections, for display.
-    fn draw(&mut self, plot_ui: &mut PlotUi<'_>, view: &ViewOptions) {
+    fn draw(&mut self, plot_ui: &mut PlotUi<'_>, view: &ViewOptions) -> SceneStatus {
         if let Some(point) =
             handle_vertex_interaction(plot_ui, &mut self.input.points, &mut self.drag)
         {
             self.input.points.push(point);
         }
         let input = &self.input;
-        match hypertri::f64::constrained_delaunay(&APPROX, &input.points, &input.constraints) {
-            Ok(outcome) => {
-                let triangulation = outcome.value;
-                let Some(points) = approx_points(triangulation.points()) else {
-                    draw_error(
-                        plot_ui,
-                        "CDT completed but a vertex has no finite display coordinate",
-                    );
-                    return;
-                };
-                if view.show_triangles {
-                    draw_triangles(
-                        plot_ui,
-                        "constrained",
-                        &points,
-                        triangulation.triangles(),
-                        RESULT,
-                    );
-                }
-                if view.show_constraints {
-                    draw_constraints(plot_ui, "constraints", &points, &input.constraints, PRIMARY);
-                    draw_constraints(
-                        plot_ui,
-                        "protected subsegments",
-                        &points,
-                        triangulation.constraint_edges(),
-                        WARNING,
-                    );
-                }
-                if view.show_vertices {
-                    draw_points(plot_ui, "vertices", &points, VERTEX);
-                }
-                if view.show_indices {
-                    draw_labels(plot_ui, &points);
-                }
-                draw_status(
-                    plot_ui,
-                    &status_text(
-                        "cdt",
-                        outcome.certainty,
-                        triangulation.triangles().len(),
-                        triangulation.points().len(),
-                    ),
-                );
-            }
-            Err(error) => draw_error(plot_ui, &format!("{error}")),
+        if view.show_constraints {
+            draw_constraints(
+                plot_ui,
+                "constraints",
+                &input.points,
+                &input.constraints,
+                PRIMARY,
+            );
         }
+        let outcome =
+            match hypertri::f64::constrained_delaunay(&APPROX, &input.points, &input.constraints) {
+                Ok(outcome) => outcome,
+                Err(error) => {
+                    draw_sites(plot_ui, view, &input.points);
+                    return Err(error.to_string());
+                }
+            };
+        let triangulation = outcome.value;
+        let summary = status_text(
+            "cdt",
+            outcome.certainty,
+            triangulation.triangles().len(),
+            triangulation.points().len(),
+        );
+        let Some(points) = approx_points(triangulation.points()) else {
+            draw_sites(plot_ui, view, &input.points);
+            return Err(format!(
+                "{summary}\nCannot display a CDT vertex as finite coordinates"
+            ));
+        };
+        if view.show_triangles {
+            draw_triangles(
+                plot_ui,
+                "constrained",
+                &points,
+                triangulation.triangles(),
+                RESULT,
+            );
+        }
+        if view.show_constraints {
+            draw_constraints(
+                plot_ui,
+                "protected subsegments",
+                &points,
+                triangulation.constraint_edges(),
+                WARNING,
+            );
+        }
+        draw_sites(plot_ui, view, &points);
+        Ok(summary)
     }
 }
 
@@ -529,11 +515,12 @@ impl CompareScene {
     }
 
     /// Plot ear cutting and automatic selection with separate counts and certainty receipts.
-    fn draw(&self, plot_ui: &mut PlotUi<'_>, view: &ViewOptions) {
+    fn draw(&self, plot_ui: &mut PlotUi<'_>, view: &ViewOptions) -> SceneStatus {
         let input = PolygonCase::Holed.input();
         if view.show_input {
             draw_rings(plot_ui, &input.vertices, &input.holes);
         }
+        draw_sites(plot_ui, view, &input.vertices);
         let baseline = match hypertri::f64::earcut(&APPROX, &input.vertices, &input.holes) {
             Ok(outcome) => {
                 if view.show_triangles {
@@ -545,14 +532,14 @@ impl CompareScene {
                         SECONDARY,
                     );
                 }
-                status_text(
+                Ok(status_text(
                     "earcut",
                     outcome.certainty,
                     outcome.value.len() / 3,
                     input.vertices.len(),
-                )
+                ))
             }
-            Err(error) => format!("earcut failed: {error}"),
+            Err(error) => Err(format!("earcut failed: {error}")),
         };
 
         let exact = lift_points(&input.vertices);
@@ -561,27 +548,24 @@ impl CompareScene {
             algorithm: hypertri::PolygonTriangulationAlgorithm::Auto,
             quality: self.quality,
         };
-        match hypertri::triangulate_polygon(&APPROX, &polygon, options) {
-            Ok(outcome) => {
-                let indices = outcome.value;
+        let runtime = hypertri::triangulate_polygon_with_report(&APPROX, &polygon, options)
+            .map(|outcome| {
+                let (indices, report) = outcome.value;
                 if view.show_triangles {
                     draw_index_triangles(plot_ui, "runtime", &input.vertices, &indices, RESULT);
                 }
-                if view.show_vertices {
-                    draw_points(plot_ui, "vertices", &input.vertices, VERTEX);
-                }
-                if view.show_indices {
-                    draw_labels(plot_ui, &input.vertices);
-                }
-                let runtime = status_text(
+                let summary = status_text(
                     "runtime",
                     outcome.certainty,
                     indices.len() / 3,
                     input.vertices.len(),
                 );
-                draw_status(plot_ui, &format!("{baseline}\n{runtime}"));
-            }
-            Err(error) => draw_error(plot_ui, &format!("{baseline}\nruntime failed: {error}")),
+                format!("{summary} via {:?}", report.algorithm)
+            })
+            .map_err(|error| format!("runtime failed: {error}"));
+        match (baseline, runtime) {
+            (Ok(first), Ok(second)) => Ok(format!("{first}\n{second}")),
+            (Ok(first) | Err(first), Ok(second) | Err(second)) => Err(format!("{first}\n{second}")),
         }
     }
 }
@@ -932,13 +916,14 @@ fn status_text(
     format!("{label} ({receipt}): {triangles} triangles, {vertices} vertices")
 }
 
-/// Place a completed triangulation summary at the plot's status position.
-fn draw_status(plot_ui: &mut PlotUi<'_>, text: &str) {
-    plot_ui.text(Text::new(
-        "status",
-        PlotPoint::new(-7.0, 5.0),
-        RichText::new(text).color(LABEL),
-    ));
+/// Show editable sites even when a failed operation has no output mesh.
+fn draw_sites(plot_ui: &mut PlotUi<'_>, view: &ViewOptions, points: &[[f64; 2]]) {
+    if view.show_vertices {
+        draw_points(plot_ui, "vertices", points, VERTEX);
+    }
+    if view.show_indices {
+        draw_labels(plot_ui, points);
+    }
 }
 
 /// Update a held vertex or return a finite insertion position on a primary press away from sites.
@@ -995,15 +980,6 @@ fn nearest_vertex(
         .map(|(index, _)| index)
 }
 
-/// Display a triangulation or projection failure at the plot's status position.
-fn draw_error(plot_ui: &mut PlotUi<'_>, error: &str) {
-    plot_ui.text(Text::new(
-        "error",
-        PlotPoint::new(-7.0, 5.0),
-        RichText::new(error).color(ERROR),
-    ));
-}
-
 /// Count the exterior along with the supplied holes for the polygon control panel.
 fn polygon_facts(vertices: usize, holes: usize) -> String {
     let rings = holes + 1;
@@ -1018,11 +994,11 @@ const SECONDARY: Color32 = Color32::from_rgb(232, 98, 132);
 const RESULT: Color32 = Color32::from_rgb(93, 202, 128);
 /// Color distinguishing recovered protected subsegments from requested edges.
 const WARNING: Color32 = Color32::from_rgb(238, 191, 73);
-/// Color used for operation and projection failure messages.
+/// Highlight a rejected operation or a failed coordinate projection below the plot.
 const ERROR: Color32 = Color32::from_rgb(255, 93, 93);
 /// Site marker color.
 const VERTEX: Color32 = Color32::from_rgb(247, 230, 121);
-/// Index and certainty annotation color.
+/// Color of site indices drawn on the plot.
 const LABEL: Color32 = Color32::from_rgb(214, 221, 232);
 
 /// Regression tests for plot projection, interaction and operation reporting.
@@ -1141,5 +1117,54 @@ mod tests {
         let huge = hypertri::Real::try_from(f64::MAX).unwrap() * hypertri::Real::from(2);
         let points = [hypertri::ExactPoint::new(huge, hypertri::Real::zero())];
         assert!(approx_points(&points).is_none());
+    }
+    /// A failed edit must leave its input handles and diagnostic visible for repair.
+    #[test]
+    fn invalid_sites_remain_editable() {
+        for active in [Scene::Points, Scene::Constraints] {
+            let mut app = MainApp {
+                active,
+                ..MainApp::default()
+            };
+            app.view.show_indices = true;
+            let duplicate = vec![[0., 0.], [1., 0.], [0., 1.], [0., 0.]];
+            app.points.points = duplicate.clone();
+            app.constraints.input = ConstraintInput {
+                points: duplicate,
+                constraints: vec![Constraint::new(0, 1)],
+            };
+            let (text, colors) = visible_plot(&mut app);
+            assert!(
+                text.iter().any(|line| line.contains("duplicate points")),
+                "{text:?}"
+            );
+            assert!(!colors.contains(&RESULT));
+            assert!(text.iter().any(|line| line == "3"), "{text:?}");
+            if active == Scene::Constraints {
+                assert!(colors.contains(&PRIMARY));
+                assert!(!colors.contains(&WARNING));
+            }
+        }
+    }
+
+    /// Show the backend actually selected on the holed preset with both quality settings.
+    #[test]
+    fn runtime_names_the_selected_algorithm() {
+        let mut app = MainApp {
+            active: Scene::Compare,
+            ..MainApp::default()
+        };
+        for (quality, backend) in [
+            (QualityPolicy::PreserveBoundary, "Earcut"),
+            (QualityPolicy::PreferDelaunay, "ConstrainedDelaunay"),
+        ] {
+            app.compare.quality = quality;
+            let (text, _) = visible_plot(&mut app);
+            assert!(
+                text.iter()
+                    .any(|line| line.contains("runtime (certified)") && line.contains(backend)),
+                "{text:?}"
+            );
+        }
     }
 }

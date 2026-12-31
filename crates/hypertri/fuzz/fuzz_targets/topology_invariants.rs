@@ -11,10 +11,18 @@
 
 use arbitrary::Arbitrary;
 use hypertri::{
-    Constraint, ExactPoint, Point2, PredicatePolicy, Rational, Real, TriangulationCertainty,
-    TriangulationContext, TriangulationOutcome,
+    Constraint, ExactPoint, Point2, PredicatePolicy, Rational, Real, TriangulationContext,
 };
 use libfuzzer_sys::fuzz_target;
+
+/// Check each operation's own predicate receipt before inspecting its output.
+#[path = "../../tests/support/certified.rs"]
+mod certified;
+use certified::certified;
+/// Check complete cell sets against the incidence implied by the input geometry.
+#[path = "../../tests/support/fixture_topology.rs"]
+mod fixture_topology;
+use fixture_topology::{assert_crossing, assert_tetrahedra};
 
 /// Index checks shared with the representation fixtures and the topology fuzzer.
 #[path = "../../tests/support/triangle_indices.rs"]
@@ -55,12 +63,6 @@ fuzz_target!(|input: RawInput| {
     exercise_separated_cycle_cdt(input);
     exercise_exact_nd_complex(input);
 });
-
-/// Extract a result only after checking that the operation used certified predicates.
-fn certified<T>(outcome: TriangulationOutcome<T>) -> T {
-    assert_eq!(outcome.certainty, TriangulationCertainty::Certified);
-    outcome.value
-}
 
 /// Require four triangles and exactly one incident face on each edge of the six-vertex L.
 fn exercise_l_shape_earcut(input: RawInput) {
@@ -139,9 +141,8 @@ fn exercise_crossing_constraint_cdt(input: RawInput) {
             .validate_unconstrained_edges_are_delaunay(&APPROX)
             .expect("unprotected CDT edges must be locally Delaunay"),
     );
-    assert_eq!(triangulation.constraints(), constraints);
-    assert_eq!(triangulation.points().len(), 5);
-    assert_eq!(triangulation.triangles().len(), 4);
+    assert_crossing(&triangulation);
+    assert_eq!(&triangulation.points()[..4], points);
     let midpoint = &triangulation.points()[4];
     for (coordinate, expected) in [
         (&midpoint.x, q(i64::from(2 * x + width), 2)),
@@ -151,16 +152,6 @@ fn exercise_crossing_constraint_cdt(input: RawInput) {
             coordinate.certified_eq_until(&expected, -512),
             hyperreal::CertifiedRealEquality::Equal { .. }
         ));
-    }
-    assert_eq!(triangulation.constraint_edges().len(), 4);
-    for endpoint in 0..4 {
-        assert!(
-            triangulation
-                .constraint_edges()
-                .iter()
-                .any(|edge| (edge.from == endpoint && edge.to == 4)
-                    || (edge.to == endpoint && edge.from == 4))
-        );
     }
 }
 
@@ -264,17 +255,8 @@ fn exercise_exact_nd_complex(input: RawInput) {
             .validate(&APPROX)
             .expect("exact ND Delaunay complex must validate"),
     );
-    assert_eq!(complex.dimension(), 3);
-    assert_eq!(complex.cells().len(), if den == 2 { 3 } else { 4 });
-    for cell in complex.cells() {
-        assert!(cell.indices().contains(&4));
-        assert_eq!(cell.indices().len(), complex.dimension() + 1);
-        assert!(
-            cell.indices()
-                .iter()
-                .all(|&index| index < complex.points().len())
-        );
-    }
+    assert_eq!(complex.points(), points);
+    assert_tetrahedra(&complex, den != 2);
 }
 
 /// Map a byte into the half-open interval from min to min + span, for positive span.

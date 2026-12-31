@@ -7,12 +7,17 @@ use hypertri::{PredicatePolicy, TriangulationContext};
 #[path = "support/benchmark_report.rs"]
 mod benchmark_report;
 
+/// Check the receipt in every measured Hypertri call.
+#[path = "../tests/support/certified.rs"]
+mod certified;
+use certified::certified;
+
 /// Allow the 512-bit terminal when triangulating the lifted coordinates.
 const APPROX: TriangulationContext = TriangulationContext::new(PredicatePolicy::APPROXIMATE_512);
 
 /// Construct the concave seven-site exterior and the exterior with two holes once.
 /// Each timed call lifts every binary64 coordinate to its exact value, clips the
-/// polygon and returns the complete outcome. A triangulation error fails the run.
+/// polygon and checks the receipt. Errors and terminal qualifications fail the run.
 fn bench_exact_lifted_earcut(c: &mut Criterion) {
     let concave = vec![
         [0.0, 0.0],
@@ -25,7 +30,7 @@ fn bench_exact_lifted_earcut(c: &mut Criterion) {
     ];
 
     c.bench_function("f64_exact_lifted_concave_earcut", |b| {
-        b.iter(|| hypertri::f64::earcut(&APPROX, &concave, &[]).unwrap())
+        b.iter(|| certified(hypertri::f64::earcut(&APPROX, &concave, &[]).unwrap()))
     });
 
     let holed = vec![
@@ -44,7 +49,7 @@ fn bench_exact_lifted_earcut(c: &mut Criterion) {
     ];
 
     c.bench_function("f64_exact_lifted_holed_earcut", |b| {
-        b.iter(|| hypertri::f64::earcut(&APPROX, &holed, &[4, 8]).unwrap())
+        b.iter(|| certified(hypertri::f64::earcut(&APPROX, &holed, &[4, 8]).unwrap()))
     });
 }
 

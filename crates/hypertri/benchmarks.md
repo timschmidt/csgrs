@@ -48,16 +48,21 @@ just the suite inventory. It leaves the promoted score above unchanged.
 ## Reading the measurements
 
 - The [retained benchmark](fuzz/README.md#retained-performance-offenders)
-  times attempts under `APPROXIMATE_512`, including returned errors.
+  now times input generation, the operation and fixture checks under
+  `APPROXIMATE_512`. Successful geometry must be certified. Collapsed
+  rectangles must return the duplicate-site error. Unexpected outcomes
+  stop the run. Historical scores and stored maxima can include unchecked
+  attempts, so compare revisions by replaying the same cases and checks.
   The score uses separate probes. The Criterion row `replay_promoted_100`
   measures one pass through the selected cases, which can number fewer than 100.
   An empty selection leaves the last published score in place.
 - In the current competitive suite, `hypertri_exact_prelifted` and
   `hypertri_exact_spatial` start with exact dyadic lifts of binary64 inputs.
-  The predicate policy permits approximate decisions. The table records
-  elapsed time without a certainty receipt.
-- Each `real_representations/full_topology` iteration requires five successful
-  calls on translated fixtures. The row combines their costs.
+  The six Criterion timing targets check Hypertri receipts and reject
+  approximate decisions. Earcutr and Delaunator have no Hypertri receipt.
+  The historical table records elapsed time only.
+- Each `real_representations/full_topology` iteration requires five
+  certified calls on translated fixtures. The row combines their costs.
 
 <!-- BEGIN COMPLETE BENCHMARK REPORT -->
 ## Complete generated benchmark report

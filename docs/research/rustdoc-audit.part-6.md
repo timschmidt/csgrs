@@ -22769,3 +22769,102 @@ digest `194a32eed5e320134591118cbf8cff5c051ecf1a0532615afe122380698020c9`).
 - Whole-file SHA-256 `crates/hypertri/src/cdt_insert.rs` `ea54eeac3de511866dd12515f011d87bf9a7420e7efc0d7695347395f62891d6`
 - Whole-file SHA-256 `crates/hypertri/examples/nd.rs` `93b8e4e4ad5abe0b71e859dabc8aef1bb53227ba472ade11ed4a40ea8ce6f87f`
 - Whole-file SHA-256 `crates/hypertri/tests/real_representations.rs` `a96ab0b1ebb0960aa3a28dd9241e58eeefc943dd8c6b2cfdd929291bd06781d6`
+
+## Hypertri development targets (31 December 2026)
+
+Against `a936445fa72ed4090f8eee5e57b3182e29b7904b`, reviewed the six
+Criterion targets, allocation profile, size harness, both fuzz drivers,
+UI entry point, state and rendering, and the shared tests listed below.
+These consumers own the fixture expectations and the visibility of
+failures and certainty (P6, P8, P9, P19, P30, P35–P37). No library
+algorithm, public interface, dependency or report history changed.
+
+Two UI tests failed on the parent. Duplicate sites hid the editing cues,
+and runtime comparison omitted the selected backend. The editor keeps
+input handles, labels and requested segments available on errors and
+places status below the plot. It reports the backend returned by the
+operation. Projection failure retains the CDT counts and certainty while
+suppressing unavailable geometry. All 17 native tests passed, including
+the two backend choices on a polygon with a hole. Native and browser
+Clippy and private docs passed. Chromium passed the WebGL smoke tests
+with debug WASM and direct wasm-bindgen initialization. Trunk packaging
+was not exercised.
+
+The retained benchmark discarded every outcome. On the parent, 19,996
+of the 20,000 default cases returned certified geometry. Topology seeds
+4849, 6197, 6357 and 8541 returned duplicate-point errors. Scaling the
+entire upper ordinate makes the rows coincide when `y * d = y + h`.
+The shared callback now requires that exact failure on collapse and a
+certified result otherwise. For the spatial case the three non-origin
+weights are 1/4, 1/4 and (w+h)/(8w). The site is inside the corner sphere
+and its weight at the origin is positive exactly for h < 3w. The tests
+check the corresponding four or three tetrahedra, including equality.
+The final callback passed all 20,000 cases in a disposable integration
+test. Permanent controls cover both row orders, collapses, all three
+spatial positions and each translation family.
+
+A reversed duplicate triangle escaped the original flat index check.
+The failing control now passes. Additional negative controls reject a
+missing fan face, a repeated tetrahedron and a qualified receipt. Both
+fuzz drivers require certified results on their fixtures and check
+incidence for the five-site families. Replayed three binary topology
+inputs and 26 rotations covering 676 ordered pairs. The parent recorded
+7,436 certified construction and validation receipts across those pairs.
+Bounded nightly AddressSanitizer runs completed 256 topology and eight
+representation inputs with leak detection disabled.
+
+The six benchmarks require certified Hypertri receipts even under the
+permissive policy. Validation fixtures also check their reports.
+All-target Clippy, 69 Criterion smoke rows, a 16-probe retained run
+and the promoted replay row passed. Criterion extended the debug
+sampling interval. The checks add timed work, so historical scores
+cannot establish equivalent cost. With one measured iteration each,
+the allocation profile produced 110 rows without a qualified call.
+The five size configurations returned 1, 10, 5, 2 and 24 and built
+for the browser. No speed, memory or size improvement is claimed.
+
+The all-feature Hypertri suite passed 349 tests including doctests.
+Rust 1.95 passed 18 selected tests and checked the benches. WASI passed
+ten tests and ignored seven expected panics exercised on the host.
+Workspace and nested formatting, 15 test-documentation checks, three
+benchmark history checks and stable private docs passed. Nightly paired
+HTML and JSON checked library fields, links and derived members on
+Hypertri and Hyperlimit, plus private inventories for the development
+targets with Cargo's dependencies. The two fuzz drivers passed their
+generated entry point checks. Raw UI pages still lack prose on the
+compiler's hidden Eq field check for ConstraintState and, in native
+tests, RoundTrip. Verified supplemental notes and links in separate
+copies. They leave the raw coverage gaps unchanged.
+
+All 59 Hypertri Rust files now match explicit review digests.
+Repository scans found literal documentation on 1,303 of 1,303 local
+declarations and 104,716 of 106,718 parsed declarations. The remaining
+1,999 module declarations and three README inclusions resolved to
+documentation. All 115 integration digests matched. These inventories
+do not establish complete semantic or configuration coverage. The
+running CORE report matched the archived probes checked here. No new
+upstream experiment or defect was recorded. Full workflows were waived.
+
+Local evidence branch `rustdoc-tri-tools-20261231` at
+`e1ca3d053c3cb29a2296619d24add9e37a15bc9e` retains
+`docs/evidence/2026-12-31-tri-tools` (103 files, 327,734 bytes,
+digest `ea067055acae420673082cd2c302fc528104180c92d238e2dd83aa5bd4c6b782`).
+
+- Whole-file SHA-256 `crates/hypertri/benches/competitive.rs` `2a5c8c193d0cfe1043d41a91fde4a96d140d3f4d9344114daeb83951cb18b476`
+- Whole-file SHA-256 `crates/hypertri/benches/earcut.rs` `d0145926024ef51c405b142201571819c67f68f7d67bd9cb3a5d3de40ec84b8d`
+- Whole-file SHA-256 `crates/hypertri/benches/exact.rs` `4bced1a61d869f1e08e17cd96732c441e2e543038effd7c8119a8fe24230bd19`
+- Whole-file SHA-256 `crates/hypertri/benches/representations.rs` `72adff7739862e706b126e60fd75c8edecc14fe4c5441a860f34cf0e09983950`
+- Whole-file SHA-256 `crates/hypertri/benches/retained_fuzz.rs` `6321b6454c50ca93a25622fbbfe5abfe7f54dd84459854e1512488ea436a8874`
+- Whole-file SHA-256 `crates/hypertri/examples/allocation_profile.rs` `8db4f7135bd425d7cb0362bd10dea9d685d898365c45b76c600e0cb72c610002`
+- Whole-file SHA-256 `crates/hypertri/benchmarks/size-harness/src/main.rs` `5e537d508a9bde54706b2281de3d28996fd77613ccb0aa1cc3f5f7c49d38b051`
+- Whole-file SHA-256 `crates/hypertri/fuzz/fuzz_targets/topology_invariants.rs` `8d9ba4ca000f93a92c0db4a0348f942b95e5c123b655b73785b3a037a95febcf`
+- Whole-file SHA-256 `crates/hypertri/fuzz/fuzz_targets/hyperreal_representations.rs` `3a87cdb0457c5d0b0976adef66797cb2b26a4b032b0cdf0eee407fc547494206`
+- Whole-file SHA-256 `crates/hypertri/examples/hypertri_ui/src/main.rs` `44c81353b734a3982ede767cac65542e7f570df553a6151b43fe2b86084f8453`
+- Whole-file SHA-256 `crates/hypertri/examples/hypertri_ui/src/state.rs` `03cf436f6d94f4b770e207f8e2602c4b2ea8402617a8600f49759c75fa947ab4`
+- Whole-file SHA-256 `crates/hypertri/examples/hypertri_ui/src/app.rs` `04dc068f84589cfb6ff39758389110c22989887a68ede341e4e5fb854a51b790`
+- Whole-file SHA-256 `crates/hypertri/tests/support/triangle_indices.rs` `f5b104676863fb90228d485cae1767c0cad367e60cd4162caf20ca25ab4e5289`
+- Whole-file SHA-256 `crates/hypertri/tests/support/certified.rs` `bd36bf3dc14bee37fbc9cdedd7a93480a3a77ae7ed8949ce2a31ea2335d33cab`
+- Whole-file SHA-256 `crates/hypertri/tests/support/fixture_topology.rs` `2adc4068e23c236abc84e4ab772a43f51ca01a4250e815ea64f43ea1113b06ab`
+- Whole-file SHA-256 `crates/hypertri/benches/support/retained_cases.rs` `2d92adb93d7dc4fd216b4fcc468edeac7fadc470a8f5b6896ad34c5808361216`
+- Whole-file SHA-256 `crates/hypertri/tests/retained_cases.rs` `dc2b0a20b2f48236457d123a7c66398a40eef234a402e14051bd0be458fb5958`
+- Whole-file SHA-256 `crates/hypertri/benches/delaunay.rs` `98c567b41935101a3674f480044245befd1cd16934827520a216f9d49c681a9f`

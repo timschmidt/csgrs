@@ -7,6 +7,11 @@ use hypertri::{Constraint, Point2, PredicatePolicy, Rational, Real, Triangulatio
 #[path = "support/benchmark_report.rs"]
 mod benchmark_report;
 
+/// Check the receipt in every measured Hypertri call.
+#[path = "../tests/support/certified.rs"]
+mod certified;
+use certified::certified;
+
 /// Allow terminal decisions on each predicate-bearing workload.
 const APPROX: TriangulationContext = TriangulationContext::new(PredicatePolicy::APPROXIMATE_512);
 
@@ -28,7 +33,7 @@ fn p(x: Real, y: Real) -> Point2 {
 /// Time Earcut, constraint recovery, Delaunay insertion, structural facts, and
 /// N-dimensional construction and validation on fixed inputs. Fixture setup is
 /// outside the timing loops. Report rows extract selected fields; their timings
-/// alone establish neither a topology validation result nor predicate certainty.
+/// include receipt checks, but only the validation rows explicitly test legality.
 fn bench_exact_triangulation(c: &mut Criterion) {
     let rational_spike = vec![
         p(r(0), r(0)),
@@ -39,40 +44,46 @@ fn bench_exact_triangulation(c: &mut Criterion) {
     ];
 
     c.bench_function("exact_rational_spike_earcut", |b| {
-        b.iter(|| hypertri::earcut(&APPROX, &rational_spike, &[]).unwrap())
+        b.iter(|| certified(hypertri::earcut(&APPROX, &rational_spike, &[]).unwrap()))
     });
     c.bench_function("exact_rational_spike_earcut_dynamic_policy", |b| {
-        b.iter(|| hypertri::earcut(black_box(&APPROX), black_box(&rational_spike), &[]).unwrap())
+        b.iter(|| {
+            certified(
+                hypertri::earcut(black_box(&APPROX), black_box(&rational_spike), &[]).unwrap(),
+            )
+        })
     });
 
     let runtime_polygon = hypertri::PolygonInput::new(rational_spike.clone(), Vec::new());
     let runtime_options = hypertri::TriangulationOptions::default();
     c.bench_function("runtime_polygon_triangulation", |b| {
         b.iter(|| {
-            hypertri::triangulate_polygon(
-                black_box(&APPROX),
-                black_box(&runtime_polygon),
-                black_box(runtime_options),
+            certified(
+                hypertri::triangulate_polygon(
+                    black_box(&APPROX),
+                    black_box(&runtime_polygon),
+                    black_box(runtime_options),
+                )
+                .unwrap(),
             )
-            .unwrap()
         })
     });
     c.bench_function("runtime_polygon_triangulation_report", |b| {
         b.iter(|| {
-            hypertri::triangulate_polygon_with_report(
-                black_box(&APPROX),
-                black_box(&runtime_polygon),
-                black_box(runtime_options),
+            certified(
+                hypertri::triangulate_polygon_with_report(
+                    black_box(&APPROX),
+                    black_box(&runtime_polygon),
+                    black_box(runtime_options),
+                )
+                .unwrap(),
             )
-            .unwrap()
         })
     });
 
     c.bench_function("exact_rational_spike_earcut_diagnostics", |b| {
         b.iter(|| {
-            let report = hypertri::earcut_report(&APPROX, &rational_spike, &[])
-                .unwrap()
-                .value;
+            let report = certified(hypertri::earcut_report(&APPROX, &rational_spike, &[]).unwrap());
             (
                 report.triangles.len(),
                 report.diagnostics.ear_tests,
@@ -101,9 +112,7 @@ fn bench_exact_triangulation(c: &mut Criterion) {
             // z-order candidate pruning or unsafe indexing. The report counts
             // predicate-stage pressure while topology still routes through
             // exact `hyperlimit` predicates.
-            let report = hypertri::earcut_report(&APPROX, &sawtooth, &[])
-                .unwrap()
-                .value;
+            let report = certified(hypertri::earcut_report(&APPROX, &sawtooth, &[]).unwrap());
             (
                 report.triangles.len(),
                 report.diagnostics.ear_tests,
@@ -124,8 +133,14 @@ fn bench_exact_triangulation(c: &mut Criterion) {
 
     c.bench_function("exact_cdt_crossing_constraint_split", |b| {
         b.iter(|| {
-            hypertri::cdt::constrained_delaunay(&APPROX, &crossing_points, &crossing_constraints)
-                .unwrap()
+            certified(
+                hypertri::cdt::constrained_delaunay(
+                    &APPROX,
+                    &crossing_points,
+                    &crossing_constraints,
+                )
+                .unwrap(),
+            )
         })
     });
 
@@ -156,8 +171,14 @@ fn bench_exact_triangulation(c: &mut Criterion) {
             // PSLG path that starts from an exact Delaunay triangulation,
             // recovers protected cycle edges, then re-legalizes unprotected
             // edges with exact local Delaunay predicates.
-            hypertri::cdt::constrained_delaunay(&APPROX, &separated_cycles, &separated_constraints)
-                .unwrap()
+            certified(
+                hypertri::cdt::constrained_delaunay(
+                    &APPROX,
+                    &separated_cycles,
+                    &separated_constraints,
+                )
+                .unwrap(),
+            )
         })
     });
 
@@ -172,12 +193,14 @@ fn bench_exact_triangulation(c: &mut Criterion) {
     let nonconvex_cavity_constraint = [Constraint::new(1, 2)];
     c.bench_function("exact_cdt_nonconvex_cavity_recovery", |b| {
         b.iter(|| {
-            hypertri::cdt::constrained_delaunay(
-                &APPROX,
-                &nonconvex_cavity_points,
-                &nonconvex_cavity_constraint,
+            certified(
+                hypertri::cdt::constrained_delaunay(
+                    &APPROX,
+                    &nonconvex_cavity_points,
+                    &nonconvex_cavity_constraint,
+                )
+                .unwrap(),
             )
-            .unwrap()
         })
     });
 
@@ -189,7 +212,7 @@ fn bench_exact_triangulation(c: &mut Criterion) {
         p(r(-385), r(-1400)),
     ];
     c.bench_function("exact_delaunay_supertriangle_expansion", |b| {
-        b.iter(|| hypertri::cdt::delaunay(&APPROX, &nearly_collinear_hull).unwrap())
+        b.iter(|| certified(hypertri::cdt::delaunay(&APPROX, &nearly_collinear_hull).unwrap()))
     });
 
     let located_delaunay_points = (0..400_i64)
@@ -201,26 +224,36 @@ fn bench_exact_triangulation(c: &mut Criterion) {
         })
         .collect::<Vec<_>>();
     c.bench_function("exact_delaunay_400_located_insertions", |b| {
-        b.iter(|| hypertri::cdt::delaunay(&APPROX, &located_delaunay_points).unwrap())
+        b.iter(|| certified(hypertri::cdt::delaunay(&APPROX, &located_delaunay_points).unwrap()))
     });
 
     let scattered_delaunay_points = (0..400_usize)
         .map(|position| located_delaunay_points[(position * 37) % 400].clone())
         .collect::<Vec<_>>();
     c.bench_function("exact_delaunay_400_scattered_insertions", |b| {
-        b.iter(|| hypertri::cdt::delaunay(&APPROX, &scattered_delaunay_points).unwrap())
+        b.iter(|| certified(hypertri::cdt::delaunay(&APPROX, &scattered_delaunay_points).unwrap()))
     });
     c.bench_function("exact_delaunay_spatial_400_located_input", |b| {
-        b.iter(|| hypertri::cdt::delaunay_spatial(&APPROX, &located_delaunay_points).unwrap())
+        b.iter(|| {
+            certified(hypertri::cdt::delaunay_spatial(&APPROX, &located_delaunay_points).unwrap())
+        })
     });
     c.bench_function("exact_delaunay_spatial_400_scattered_input", |b| {
-        b.iter(|| hypertri::cdt::delaunay_spatial(&APPROX, &scattered_delaunay_points).unwrap())
+        b.iter(|| {
+            certified(hypertri::cdt::delaunay_spatial(&APPROX, &scattered_delaunay_points).unwrap())
+        })
     });
     c.bench_function("exact_delaunay_64_located_insertions", |b| {
-        b.iter(|| hypertri::cdt::delaunay(&APPROX, &located_delaunay_points[..64]).unwrap())
+        b.iter(|| {
+            certified(hypertri::cdt::delaunay(&APPROX, &located_delaunay_points[..64]).unwrap())
+        })
     });
     c.bench_function("exact_delaunay_spatial_64_located_input", |b| {
-        b.iter(|| hypertri::cdt::delaunay_spatial(&APPROX, &located_delaunay_points[..64]).unwrap())
+        b.iter(|| {
+            certified(
+                hypertri::cdt::delaunay_spatial(&APPROX, &located_delaunay_points[..64]).unwrap(),
+            )
+        })
     });
 
     let shared_denominator_polygon = hypertri::PolygonInput::new(
@@ -256,19 +289,19 @@ fn bench_exact_triangulation(c: &mut Criterion) {
     ];
 
     c.bench_function("exact_nd_4d_delaunay_complex", |b| {
-        b.iter(|| hypertri::nd::delaunay_complex(&APPROX, &nd_points).unwrap())
+        b.iter(|| certified(hypertri::nd::delaunay_complex(&APPROX, &nd_points).unwrap()))
     });
 
-    let insertion_base = hypertri::nd::delaunay_complex(&APPROX, &nd_points[..5])
-        .unwrap()
-        .value;
+    let insertion_base =
+        certified(hypertri::nd::delaunay_complex(&APPROX, &nd_points[..5]).unwrap());
     let insertion_point = hypertri::nd::PointD::new(vec![q(1, 5), q(1, 5), q(1, 5), q(1, 5)]);
     c.bench_function("exact_nd_4d_oracle_insertion_report", |b| {
         b.iter(|| {
-            let report = insertion_base
-                .insert_point_oracle(&APPROX, insertion_point.clone())
-                .unwrap()
-                .value;
+            let report = certified(
+                insertion_base
+                    .insert_point_oracle(&APPROX, insertion_point.clone())
+                    .unwrap(),
+            );
             (
                 report.old_cell_count(),
                 report.new_cell_count(),
@@ -294,7 +327,8 @@ fn bench_exact_triangulation(c: &mut Criterion) {
     let flip = hypertri::BistellarFlipD::new(vec![0, 1, 2, 3], vec![1, 3]);
     c.bench_function("exact_nd_bistellar_flip_validate", |b| {
         b.iter(|| {
-            let report = flip_complex.validate_bistellar_flip(&APPROX, &flip).value;
+            let report = certified(flip_complex.validate_bistellar_flip(&APPROX, &flip));
+            assert!(report.is_valid(), "{report:?}");
             (
                 report.is_valid(),
                 report.p(),
@@ -307,7 +341,7 @@ fn bench_exact_triangulation(c: &mut Criterion) {
     });
     c.bench_function("exact_nd_bistellar_flip_oracle_apply", |b| {
         b.iter(|| {
-            let report = flip_complex.flip_oracle(&APPROX, &flip).unwrap().value;
+            let report = certified(flip_complex.flip_oracle(&APPROX, &flip).unwrap());
             (
                 report.validation().p(),
                 report.validation().q(),
@@ -342,6 +376,7 @@ fn bench_exact_triangulation(c: &mut Criterion) {
     c.bench_function("exact_nd_tds_combinatorial_report", |b| {
         b.iter(|| {
             let report = tds.validate_combinatorial_report();
+            assert!(report.is_valid(), "{report:?}");
             (
                 report.is_valid(),
                 report.facet_count(),
@@ -355,6 +390,7 @@ fn bench_exact_triangulation(c: &mut Criterion) {
     c.bench_function("exact_nd_tds_manifold_report", |b| {
         b.iter(|| {
             let report = tds.validate_manifold_report(hypertri::TdsBoundaryPolicyD::AllowBoundary);
+            assert!(report.is_valid(), "{report:?}");
             (
                 report.is_valid(),
                 report.finite_facet_count(),
@@ -367,7 +403,8 @@ fn bench_exact_triangulation(c: &mut Criterion) {
 
     c.bench_function("exact_nd_tds_geometric_report", |b| {
         b.iter(|| {
-            let report = tds.validate_geometric_report(&APPROX).value;
+            let report = certified(tds.validate_geometric_report(&APPROX));
+            assert!(report.is_valid(), "{report:?}");
             (
                 report.is_valid(),
                 report.finite_cell_count(),

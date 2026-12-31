@@ -1,4 +1,6 @@
-//! Cross every finite optimized Hyperreal certificate through Hypertri.
+//! Cross all 22 finite scalar recipes and four opaque expressions through
+//! Hypertri. Require certified construction and validation for every selected
+//! translation and compare the planar fans and spatial cells to their defining sites.
 #![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
 #![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
@@ -14,6 +16,15 @@ use hypertri::{
     TriangulationOptions,
 };
 use libfuzzer_sys::fuzz_target;
+
+/// Check each operation's own predicate receipt before inspecting its output.
+#[path = "../../tests/support/certified.rs"]
+mod certified;
+use certified::certified;
+/// Check complete cell sets against the incidence implied by the input geometry.
+#[path = "../../tests/support/fixture_topology.rs"]
+mod fixture_topology;
+use fixture_topology::{assert_crossing, assert_tetrahedra};
 
 /// Index checks shared with the representation fixtures and the topology fuzzer.
 #[path = "../../tests/support/triangle_indices.rs"]
@@ -81,7 +92,7 @@ fuzz_target!(|data: &[u8]| {
 fn exercise_earcut(tx: &Real, ty: &Real, width: i64, height: i64) {
     let vertices = rectangle(tx, ty, width, height);
     let outcome = hypertri::earcut(&APPROX, &vertices, &[]).expect("translated rectangle earcut");
-    assert_triangle_indices(&outcome.value, vertices.len(), 2);
+    assert_triangle_indices(&certified(outcome), vertices.len(), 2);
 }
 
 /// Require four triangles on a rectangle with one interior site in both insertion schedules, then validate each result.
@@ -104,12 +115,14 @@ fn exercise_delaunay(
         hypertri::cdt::delaunay(&APPROX, &points),
         hypertri::cdt::delaunay_spatial(&APPROX, &points),
     ] {
-        let triangulation = outcome.expect("translated exact Delaunay").value;
-        assert_eq!(triangulation.points().len(), points.len());
-        assert_eq!(triangulation.triangles().len(), 4);
-        triangulation
-            .validate(&APPROX)
-            .expect("valid translated exact Delaunay");
+        let triangulation = certified(outcome.expect("translated exact Delaunay"));
+        assert_eq!(triangulation.points(), points);
+        fixture_topology::assert_fan(triangulation.triangles(), [0, 1, 2, 3]);
+        certified(
+            triangulation
+                .validate(&APPROX)
+                .expect("valid translated exact Delaunay"),
+        );
     }
 }
 
@@ -122,17 +135,22 @@ fn exercise_crossing_constraint_cdt(tx: &Real, ty: &Real, width: i64, height: i6
         point(tx, ty, width, 0),
     ];
     let constraints = [Constraint::new(0, 1), Constraint::new(2, 3)];
-    let triangulation = hypertri::cdt::constrained_delaunay(&APPROX, &points, &constraints)
-        .expect("translated crossing constraints")
-        .value;
-    assert_eq!(triangulation.points().len(), 5);
-    assert_eq!(triangulation.constraint_edges().len(), 4);
-    triangulation
-        .validate(&APPROX)
-        .expect("valid translated constrained topology");
-    triangulation
-        .validate_unconstrained_edges_are_delaunay(&APPROX)
-        .expect("valid translated constrained Delaunay edges");
+    let triangulation = certified(
+        hypertri::cdt::constrained_delaunay(&APPROX, &points, &constraints)
+            .expect("translated crossing constraints"),
+    );
+    assert_eq!(&triangulation.points()[..4], points);
+    assert_crossing(&triangulation);
+    certified(
+        triangulation
+            .validate(&APPROX)
+            .expect("valid translated constrained topology"),
+    );
+    certified(
+        triangulation
+            .validate_unconstrained_edges_are_delaunay(&APPROX)
+            .expect("valid translated constrained Delaunay edges"),
+    );
 }
 
 /// Validate a 3D Delaunay complex on the four translated tetrahedron vertices and their barycenter.
@@ -156,15 +174,16 @@ fn exercise_nd_delaunay(tx: &Real, ty: &Real, width: i64, height: i64) {
             &tz + rational(width + height, 4),
         ]),
     ];
-    let complex = hypertri::nd::delaunay_complex(&APPROX, &points)
-        .expect("translated exact N-D Delaunay")
-        .value;
-    assert_eq!(complex.dimension(), 3);
-    assert_eq!(complex.points().len(), points.len());
-    assert!(!complex.cells().is_empty());
-    complex
-        .validate(&APPROX)
-        .expect("valid translated exact N-D topology");
+    let complex = certified(
+        hypertri::nd::delaunay_complex(&APPROX, &points).expect("translated exact N-D Delaunay"),
+    );
+    assert_eq!(complex.points(), points);
+    assert_tetrahedra(&complex, true);
+    certified(
+        complex
+            .validate(&APPROX)
+            .expect("valid translated exact N-D topology"),
+    );
 }
 
 /// Check the two triangles selected by default runtime dispatch for a hole-free rectangle.
@@ -172,7 +191,7 @@ fn exercise_runtime_selection(tx: &Real, ty: &Real, width: i64, height: i64) {
     let input = PolygonInput::new(rectangle(tx, ty, width, height), Vec::new());
     let outcome = hypertri::triangulate_polygon(&APPROX, &input, TriangulationOptions::default())
         .expect("translated runtime-selected triangulation");
-    assert_triangle_indices(&outcome.value, input.vertices().len(), 2);
+    assert_triangle_indices(&certified(outcome), input.vertices().len(), 2);
 }
 
 /// Construct counterclockwise corners at positive integer width and height from the translated origin.
