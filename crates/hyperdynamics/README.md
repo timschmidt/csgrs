@@ -235,13 +235,13 @@ own coordinates. The result's type names its source,
 `FlowSensitivity<N, S>`, and `source()` gives that source's own status and
 reached time. A stopped QR run contributes only its completed windows.
 
-A stopped source keeps its status: `prefix_end_matrix()` covers its certified
-prefix and `end_matrix()` is `None`. An empty request yields the empty matrix
-set and a zero-duration request the identity. A source that certified no
-segment is an error carrying the source's own failure, and so is any resource, scalar or cancellation failure;
-neither publishes partial output, and the source remains available for a retry
-with a larger budget. The matrices are Cartesian outer enclosures, not exact
-derivative sets.
+For a stopped source with a certified prefix, `prefix_end_matrix()` covers
+that prefix and `end_matrix()` is `None`. A stop before the first segment
+returns the source failure. Empty and zero-duration successes give the
+empty matrix set and identity respectively. A failed sensitivity derivation,
+including refused step or term storage, publishes no matrices. Retry using
+the retained source. The matrices enclose the derivative set and can include
+unreachable combinations of entries.
 
 The example certifies a pendulum's sensitivity to its release angle and speed,
 and checks that the derivative's determinant contains 1, as Liouville's theorem
@@ -294,6 +294,11 @@ Its endpoint can seed the next step. For fresh replay, save the field definition
 order, coefficient method, enclosure policy and proposal. With `serde`, these
 inputs can be serialized and the proof recomputed under a fresh budget.
 Reproducing work counters also requires the same sequence of budgeted operations.
+
+If Taylor preparation or order restriction cannot store a stage, it returns
+an error. A rejected step can retain a coefficient before it has room for
+both its endpoint and tube contributions. Inspect the paired term lists
+for completed contributions and the step status for certification.
 
 With `coordinate-transition`, `CoordinateField::transition_to` prepares direct endpoint transport between two validated charts of the same field. `enclose` retains the exact relation and input beside its outer box, which can enter the destination chart’s next step. Frame selection and QR wrapping control remain separate work.
 
@@ -348,10 +353,12 @@ the state. If all orders fail quality, bounded exact halving retries; accepted d
 may double for the next proposal, capped by the configured maximum and exact horizon.
 Native existence-search and quality-search halving limits remain separate.
 
-The report retains all prepared programs, native searches, Taylor evidence, failed
-quality comparisons and accepted choices. Only a completed run exposes the whole-horizon
-endpoint; a stopped prefix remains separately queryable. Native/Taylor domain or resource
-failures stop with their original cause. Empty and identity cases validate configuration
+The report retains prepared programs, native searches, Taylor evidence,
+quality comparisons and accepted choices. A refusal to store the next
+attempt stops before that search or refinement. If recording a successful
+choice fails, its quality decision remains visible. Only `segments()`
+counts accepted steps. A stopped run exposes its certified prefix and
+original failure. Empty and identity cases validate configuration
 and time first. Limits concern local truncation contributions, not global solution error,
 initial-state uncertainty or equality with the exact reachable set. Selection does not
 claim optimal order, minimum runtime or adaptive frame/QR control.

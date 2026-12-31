@@ -402,27 +402,12 @@ fn fresh_process_field_replay_preserves_chart_and_transported_step() {
     let data = serde_json::to_string(&definition).unwrap();
     let mut previous = None;
     for _ in 0..2 {
-        let child = std::process::Command::new(crate::replay::binary().unwrap())
-            .args([
-                "--exact",
-                "fresh_process_field_replay_preserves_chart_and_transported_step",
-                "--nocapture",
-            ])
-            .env(KEY, &data)
-            .output()
-            .unwrap();
-        assert!(
-            child.status.success(),
-            "{} {}",
-            String::from_utf8_lossy(&child.stdout),
-            String::from_utf8_lossy(&child.stderr)
+        let line = crate::replay::record(
+            "fresh_process_field_replay_preserves_chart_and_transported_step",
+            KEY,
+            &data,
+            "STEP ",
         );
-        let text = String::from_utf8(child.stdout).unwrap();
-        let line = text
-            .lines()
-            .find(|s| s.starts_with("STEP "))
-            .unwrap()
-            .to_owned();
         if let Some(expected) = previous {
             assert_eq!(line, expected);
         }

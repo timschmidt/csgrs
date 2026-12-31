@@ -366,7 +366,10 @@ impl<const N: usize> AdaptiveTaylorField<N> {
     /// Integrate using first satisfactory ascending order, then bounded exact halving.
     /// Accepted durations may double for the next proposal, capped exactly. A native
     /// or Taylor mathematical/resource failure stops; it is never disguised as a
-    /// quality miss or weaker-method success. No minimum-cost/order optimality is claimed.
+    /// quality miss or weaker-method success. Refusing a search or refinement
+    /// slot stops before that attempt. A passed quality test stays visible
+    /// if storing the accepted index fails, without extending the prefix.
+    /// No minimum-cost/order optimality is claimed.
     pub fn integrate(
         &self,
         request: EvolutionRequest<N>,
@@ -440,6 +443,7 @@ impl<const N: usize> AdaptiveTaylorField<N> {
             options.maximum_steps = usize::from(self.options.native.maximum_steps != 0);
             options.maximum_step = cap.clone();
             // The first native search validates times/cap before empty/identity shortcuts.
+            budget.reserve_record(&mut report.attempts)?;
             let search = self.field.integrate(
                 EvolutionRequest {
                     start,
@@ -494,6 +498,7 @@ impl<const N: usize> AdaptiveTaylorField<N> {
                                 .last()
                                 .is_none_or(|p| p.order() + 1 == order)
                         );
+                        budget.reserve_record(&mut report.programs)?;
                         let prefix = report.programs.last().map_or(&[][..], |p| p.stages());
                         let prepared = self.field.continue_flow_taylor(prefix, order, budget)?;
                         budget.graph.charge(1)?;
@@ -505,6 +510,7 @@ impl<const N: usize> AdaptiveTaylorField<N> {
                 report.check_records(native_records, refinements, 1, budget)?;
                 budget.graph.charge(1)?;
                 let attempt = &mut report.attempts[a];
+                budget.reserve_record(&mut attempt.refinements)?;
                 let mut evidence = FlowTaylorEvidence::default();
                 let status = match report.programs[program].verify(
                     attempt.search.segment(0).expect("accepted native prefix"),
@@ -539,7 +545,7 @@ impl<const N: usize> AdaptiveTaylorField<N> {
                     .expect("nonempty remainder");
                 budget.graph.check_entries(&[N, N])?;
                 budget.graph.charge(N)?;
-                let mut magnitudes = Vec::with_capacity(N);
+                let mut magnitudes = field_row(N)?;
                 let mut quality = true;
                 let zero = DyadicInterval::new(0.into(), 0.into(), 0)?;
                 for (value, limit) in remainder.iter().zip(&self.options.remainder_limits) {
@@ -556,6 +562,7 @@ impl<const N: usize> AdaptiveTaylorField<N> {
                 if quality {
                     report.check_records(native_records, refinements, 1, budget)?;
                     budget.graph.charge(1)?;
+                    budget.reserve_record(&mut report.segments)?;
                     report.segments.push((a, r));
                     accepted = true;
                     break;

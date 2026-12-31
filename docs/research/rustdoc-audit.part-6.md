@@ -13867,3 +13867,167 @@ Local evidence branch `rustdoc-chart-transport-20261230` at
 `db2f56f05522d2b0facbdb9efb9e61016138af15` retains
 `docs/evidence/2026-12-30-chart-transport` (87 files, 516,629 bytes,
 digest `47599e70530cf94cc4be968b8ea60891a725e4c6db4ac1232a0939255c2e2bf5`).
+
+## Taylor storage and sensitivity (30 December 2026)
+
+### Reproductions and contracts
+
+On `060142c75` five isolated storage tests aborted with status 134.
+The failed requests were 80 bytes for Taylor stages, 160 for
+restriction, 288 for paired contributions, 1,888 for adaptive
+history and 24 for sensitivity. These are host observations.
+The tests derive their layouts from types. A trace after the
+first table fixes still reached reciprocal division on a fine
+grid. The regression covers the original consumer as well as
+the smaller Hyperinterval case.
+
+Hyperdynamics reserves stage, prefix and coefficient storage
+fallibly, with request counts bounded by available work and
+entries. Equal-order restriction shares stages. Shorter programs
+keep the required remainder stage. Endpoint and path contributions
+reserve both slots before either append. A rejected step can
+retain a coefficient without a completed pair. The adaptive
+controller reserves search and refinement records before running
+them. A quality pass survives failure to store an accepted index,
+without extending the certified prefix. Sensitivity borrows
+windows, checks step counts and grows series storage on demand.
+A failed derivation publishes no matrices. The source can be
+used again.
+
+Hypersolve's `copy_definition` charges one unit per variable,
+node and output, preserving names, bindings and guard order.
+The test spends exactly that budget, checks one fewer entry
+and one fewer work unit, then corrupts a copy and verifies the
+source still evaluates to [3, 1]. Jacobian and coefficient
+construction share initial graph copying. Sparse requests,
+traversal tasks and derivative lookup tables use fallible storage.
+Hash lookup does not select traversal order. These changes cover
+particular buffers. Scalar payloads, boxed derivative rules,
+nested Taylor models and total heap require separate evaluation.
+
+Nine parent fresh-process tests failed under `RUST_TEST_THREADS=1`.
+Libtest can prefix a child's first record with its test name.
+Hyperdynamics and Hyperphysics now require a successful child and
+one marked record, accepting the exact case prefix or a bare
+record through Hypersolve's shared parser. The file-based noise
+and physics cases require explicit confirmations. Existing payload
+and file checks remain. A mixed build caught an older WASI guest
+missing its confirmation. The final run rebuilt the guest.
+
+### Exact division and measured costs
+
+For [a,b] times 2^e divided by ±2^f, the exact endpoints are
+[a,b] or [−b,−a] times 2^(e−f). When the exponent difference
+fits and is at least the requested grid exponent, Hyperinterval
+can avoid constructing grid indices. The four original endpoint
+reservations still run in order. Five small numerator intervals
+crossed with both signs of eight and grids −3, −64 and −4096
+check exact values, width, work and zero allocation requests.
+Larger mantissas can still allocate. On the parent the first
+failing fine-grid check used 12 requests and 6,176 bytes.
+
+All 18 optimized pairs matched in dispatch traces and Debug
+output including remaining work. This compares recorded values,
+without establishing serialized proof equivalence. Allocation
+measurements repeated exactly. Requests, traffic, peak live
+and retained bytes never increased. Each result returned to
+baseline after drop. For x' = 2t, x(0) = 0 to time one,
+four-segment sensitivity fell from 59 to nine requests and
+saved 944 bytes of traffic. The adaptive run fell from 3,032
+to 2,732 requests and saved 7,856 bytes of traffic.
+
+Six alternating pairs on CPU 8 of a shared Xeon E5-2680 v2 gave
+36.1% less median time for that sensitivity, 1.4% more for
+adaptive evolution and 15.9% more for order-four preparation
+despite 3,448 fewer peak bytes. Orders one and two took 15.4%
+and 14.2% longer. The earlier run before sharing task scheduling
+also showed slower preparation. Division of 3 by −8 at −4096
+took 94.4% less time and 1/3 at −64 took 7.4% more. See the
+[tradeoff entry](feature-tradeoffs.md#taylor-storage-and-sensitivity-30-december-2026)
+for development binary sizes. General speed, stack and shipped
+size effects remain unmeasured.
+
+### Review records
+
+The 28 files below span 13,534 lines. Fourteen gain a current
+record. For earlier records the review combines the recorded
+parent and the changed sections with their consumers. The shared
+replay parser was checked again. Other replay callers received
+review of their changed sections only and earn no whole-file
+credit here.
+
+- Whole-file SHA-256 `crates/hyperdynamics/src/field/taylor_flow.rs` `1dc5366e7b7f113a32f61c896ab479a32424a166f2a1ba0676633e3acad04c42`
+- Whole-file SHA-256 `crates/hyperdynamics/src/field/taylor_flow/orders.rs` `3f95ad16f88471f4167dce3e77103faee1aaf1debc7c433ed9296e59d9939830`
+- Whole-file SHA-256 `crates/hyperdynamics/src/field/taylor_flow/adaptive.rs` `6ff97c881c0d0eaa56efb30268bb5dcb610fb028bacad75697c866bcd63f4bf1`
+- Whole-file SHA-256 `crates/hyperdynamics/src/field/sensitivity.rs` `9839ebb004822b7a0c557ed18a0b37ee1bfbde6cf9dc6d5f0c3b455c48647b74`
+- Whole-file SHA-256 `crates/hyperdynamics/src/field/taylor.rs` `67ef562ef7158f3c928110111a443d7db36cfef2aa77eb00f3d80849133222d1`
+- Whole-file SHA-256 `crates/hyperdynamics/src/field.rs` `86e28c914c92ac72299588c6708ab889bd16e389a8279a68c59bcdad85bcae54`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/field_storage.rs` `36df77ee1b35e4df68c9957f5b365eec44dfd6f853cf491e0014549a14bdd5c3`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program.rs` `68e540237c2ccc6f4138621244299495fa0820e25ca79d1d7ce66fd4c425a3e5`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/taylor.rs` `6d481d755e337441ba5517a899088c36555ce1eebdffe0d58a5e9b83523f2ce9`
+- Whole-file SHA-256 `crates/hypersolve/tests/program_coefficients.rs` `cb4bbfea9a1d366fa5715a850fb973caf24b6e70374bc5fe94d57ad9f7825d08`
+- Whole-file SHA-256 `crates/hyperinterval/src/dyadic.rs` `febdd1660c72c24d0619f80268eea9f3d81feaf7b273451ac36e88c41a384a0b`
+- Whole-file SHA-256 `crates/hyperinterval/tests/dyadic_point_storage.rs` `247fa4c30ad5cd77f1186248ca7d6a515a94124003749467ff84992bec5027b5`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/jacobian.rs` `2a4a89c235abafc785e51958d1494f50d4f46fc89ec91cae77328732e4a29e33`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/support/taylor_stages.rs` `40b2acc3df252833653231cdce271823426350f01f502d91c142e742d240fbd1`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/field_taylor_orders.rs` `38f01e81a83b73009d5cb74ac80e122e4b2a8ef206dbb96ffa35f89c18e3dd02`
+- Whole-file SHA-256 `crates/hyperdynamics/examples/taylor_model.rs` `804ee7c9ab99fdd1eca4084276fad4c9bf3b34788de833e65c4931c86fb3485b`
+- Whole-file SHA-256 `crates/hyperdynamics/examples/taylor_orders.rs` `372adddab439734787e6e30ac163c3baa046aa153b65d8fdb3d090b1653e7497`
+- Whole-file SHA-256 `crates/hyperdynamics/examples/taylor_affine.rs` `e9905667b0bf21b54d1e498d335cc91254396cea388e60e78320f320e8ac9ec5`
+- Whole-file SHA-256 `crates/hyperdynamics/examples/taylor_noise.rs` `8f81c26cef99a7cce8be89eddabe2a99d03a53706d9e7988811de7283e24a983`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/field_taylor_noise.rs` `da48c24c1d4a580a4b8adf86db019e5b4527e95a65de3cd4d61a9b310daf2950`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/field_taylor_polynomial.rs` `124c4ffbef75bf629ae981b7905d9c312485b28e754ebf04079d6c3601858596`
+- Whole-file SHA-256 `crates/hyperdynamics/benches/taylor_orders.rs` `66239ea09ecad30517c793bca34974c9b2c67c2de631ffa3522ae621e9ca29c7`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/support/replay.rs` `29d66e745e3601a86b931921723651452711d6af9995d4a46de86ff714ebcc1f`
+- Whole-file SHA-256 `crates/hypersolve/tests/support/replay_record.rs` `de4277e295925a0c22a12eb253f2a50a96500e4b9447046cdf9a14c412b3d5ff`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/flow_noise_witness.rs` `4bc7cc3cccadb53363ea50fdd2332621f0194a6def8d78826fec34b9b63378a0`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/flow_sensitivity.rs` `9e174a6b8468a49a75e989e8598d49c74e460a85f353c8561e1f4b441f191b52`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/flow_noise_evolution.rs` `4d2c11c269e477240a995eae6c04a90fb93d51f671511fff4d7f6e4492469c54`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/qr_evolution.rs` `214001bda37d051ae1924ea29f82fdc5648baa9e450a66b890ec187aaf89665c`
+
+### Checks and limits
+
+Stable and nightly passed 240 Hyperdynamics integration cases in
+24 targets. The empty library test list matched its expanded
+entry point. Focused feature builds passed, as did example tests
+and five example executions. Optimized checks passed 129 tests
+and 43 benchmark smokes. Hyperphysics passed 11 certified-flow
+cases. The validated dynamics and fuzz manifests checked.
+The platform run passed 237 direct WASI tests, 21 fresh WASI
+replays, one native thread test and two native platform tests.
+All 21 fresh native cases passed under single-thread execution.
+
+Hypersolve passed 213 checks across 20 all-feature test targets,
+two focused targets and doctest runs. Hyperinterval passed 350
+optimized cases, 24 doctests, four focused cases and eight
+standalone WASI checks. Nightly expansion and test-list checks
+covered the 24 dynamics suites, five solver suites, four interval
+suites and certified flow. Counts overlap between configurations.
+
+Formatting and warnings-denied Clippy passed for the three owners
+with all targets and features and focused configurations, plus
+the downstream physics tests. All-feature Rustdoc checks passed
+with the following local fields, public and private page counts,
+and derived methods checked on each surface.
+
+| Crate | Fields | Public pages | Private build pages | Public methods | Private build methods |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Hyperdynamics | 416 | 140 | 198 | 266 | 300 |
+| Hypersolve | 2,305 | 1,098 | 2,451 | 1,359 | 1,667 |
+| Hyperinterval | 57 | 56 | 219 | 65 | 158 |
+
+The source scan found literal documentation for 103,875 of
+105,780 declarations. The remainder used inner module docs
+(1,902) and included READMEs (3). All 1,300 block-local
+declarations, 115 integration digests and staged patch replay
+passed. Full workflows waived.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+still agrees with the archived 20 issue IDs, 40 failures, four
+controls and the R7 split of three failures and five passes.
+No new CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-taylor-storage-20261230` at
+`e0b21204ac23eb46cf896f678d1575bb02490910` retains
+`docs/evidence/2026-12-30-taylor-storage` (132 files, 728,731 bytes,
+digest `a9f5a54ccc484b2de0b4f859be6cb17b84fef1142a4e0b5979f5de0a03ff206a`).

@@ -866,6 +866,7 @@ mod closure {
             let data: Replay =
                 serde_json::from_slice(&std::fs::read(path.join("input.json")).unwrap()).unwrap();
             std::fs::write(path.join("output.json"), replay(data)).unwrap();
+            println!("AFFINE_FILE_WRITTEN");
             return;
         }
         let mut budget = budget();
@@ -902,16 +903,15 @@ mod closure {
             std::env::temp_dir().join(format!("flow-noise-replay-{}-{nonce}", std::process::id()));
         std::fs::create_dir(&path).unwrap();
         std::fs::write(path.join("input.json"), serde_json::to_vec(&data).unwrap()).unwrap();
-        let output = std::process::Command::new(crate::replay::binary().unwrap())
-            .args([
-                "--exact",
+        assert_eq!(
+            crate::replay::record(
                 "closure::fresh_process_replays_original_inputs",
-                "--nocapture",
-            ])
-            .env(ENV, &path)
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
+                ENV,
+                &path,
+                "AFFINE_FILE_WRITTEN"
+            ),
+            "AFFINE_FILE_WRITTEN"
+        );
         assert_eq!(std::fs::read(path.join("output.json")).unwrap(), expected);
         std::fs::remove_dir_all(path).unwrap();
     }

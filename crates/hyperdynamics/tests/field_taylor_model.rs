@@ -402,26 +402,12 @@ fn fresh_process_replay_rebuilds_field_interpretation_and_remainder() {
     let encoded = serde_json::to_string(&(field.identity(), request)).unwrap();
     let mut previous = None;
     for _ in 0..2 {
-        let child = std::process::Command::new(crate::replay::binary().unwrap())
-            .args([
-                "--exact",
-                "fresh_process_replay_rebuilds_field_interpretation_and_remainder",
-                "--nocapture",
-            ])
-            .env(KEY, &encoded)
-            .output()
-            .unwrap();
-        assert!(
-            child.status.success(),
-            "{}",
-            String::from_utf8_lossy(&child.stderr)
+        let row = crate::replay::record(
+            "fresh_process_replay_rebuilds_field_interpretation_and_remainder",
+            KEY,
+            &encoded,
+            "TAYLOR_FIELD_REPLAY=",
         );
-        let output = String::from_utf8(child.stdout).unwrap();
-        let row = output
-            .lines()
-            .find(|line| line.starts_with("TAYLOR_FIELD_REPLAY="))
-            .unwrap()
-            .to_owned();
         if let Some(previous) = previous {
             assert_eq!(previous, row);
         }

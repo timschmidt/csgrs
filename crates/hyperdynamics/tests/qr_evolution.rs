@@ -579,27 +579,12 @@ fn fresh_process_replays_original_chart_request_options_and_all_source_outputs()
     .unwrap();
     let mut previous = None;
     for _ in 0..2 {
-        let child = std::process::Command::new(crate::replay::binary().unwrap())
-            .args([
-                "--exact",
-                "fresh_process_replays_original_chart_request_options_and_all_source_outputs",
-                "--nocapture",
-            ])
-            .env(KEY, &data)
-            .output()
-            .unwrap();
-        assert!(
-            child.status.success(),
-            "{} {}",
-            String::from_utf8_lossy(&child.stdout),
-            String::from_utf8_lossy(&child.stderr)
+        let row = crate::replay::record(
+            "fresh_process_replays_original_chart_request_options_and_all_source_outputs",
+            KEY,
+            &data,
+            "QR_EVOLUTION ",
         );
-        let text = String::from_utf8(child.stdout).unwrap();
-        let row = text
-            .lines()
-            .find(|x| x.starts_with("QR_EVOLUTION "))
-            .unwrap()
-            .to_owned();
         if let Some(expected) = previous {
             assert_eq!(row, expected);
         }

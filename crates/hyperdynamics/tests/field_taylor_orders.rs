@@ -374,26 +374,12 @@ fn fresh_process_replay_rebuilds_source_and_order_restriction() {
         serde_json::to_string(&(definition, 4, 2, step([d(1, 1, 0)], [d(1, 2, 0)]))).unwrap();
     let mut prior = None;
     for _ in 0..3 {
-        let output = std::process::Command::new(crate::replay::binary().unwrap())
-            .args([
-                "--exact",
-                "fresh_process_replay_rebuilds_source_and_order_restriction",
-                "--nocapture",
-            ])
-            .env(KEY, &encoded)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
+        let value = crate::replay::record(
+            "fresh_process_replay_rebuilds_source_and_order_restriction",
+            KEY,
+            &encoded,
+            "REPLAY=",
         );
-        let text = String::from_utf8(output.stdout).unwrap();
-        let value = text
-            .lines()
-            .find(|s| s.starts_with("REPLAY="))
-            .unwrap()
-            .to_owned();
         if let Some(p) = prior.as_ref() {
             assert_eq!(&value, p);
         }

@@ -2,6 +2,10 @@
 
 ## 0.1.0 (unreleased)
 
+- Taylor programs, step contributions, adaptive histories and sensitivity
+  tables report storage refusal. Endpoint and path terms stay paired.
+  An adaptive step advances only after its accepted index is stored.
+
 - QR and affine-noise replay now require explicit method choices, including
   nullable fields. See the [caller changes](../../docs/MIGRATIONS.md#record-qr-and-affine-noise-choices-2026-12-30).
 - QR transport, window projections and Taylor and affine evolution histories

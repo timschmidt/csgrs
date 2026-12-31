@@ -219,13 +219,15 @@ impl<const N: usize, S> FlowSensitivity<N, S> {
 }
 
 /// Native Picard proofs interpreted in one exact chart.
-struct Window<'a, const N: usize> {
+struct Window<'a, I> {
     /// Exact linear part of the affine map from the previous window's chart.
     entry: Option<&'a [Vec<Real>]>,
     /// Exact matrix taking this window's coordinates to source coordinates.
     chart: Option<&'a [Vec<Real>]>,
-    /// Native Picard proofs for this window, visited in trajectory order.
-    segments: Box<dyn ExactSizeIterator<Item = &'a PicardReport<N>> + 'a>,
+    /// Number of certified proofs, known before iterating either QR branch.
+    count: usize,
+    /// Borrowed Picard proofs in trajectory order, with no boxed iterator.
+    segments: I,
 }
 
 /// Borrow the source stop reason while classifying the time horizon and initial set.
@@ -254,17 +256,18 @@ trait Source<const N: usize> {
         None
     }
     /// Certified windows in order; a stopped source yields only its certified prefix.
-    fn windows(&self) -> impl Iterator<Item = Window<'_, N>>;
+    fn windows(&self) -> impl Iterator<Item = Window<'_, impl Iterator<Item = &PicardReport<N>>>>;
 }
 
 /// Group native-coordinate segments in one window with identity coordinate maps.
 fn native<'a, const N: usize>(
     segments: impl ExactSizeIterator<Item = &'a PicardReport<N>> + 'a,
-) -> Window<'a, N> {
+) -> Window<'a, impl Iterator<Item = &'a PicardReport<N>>> {
     Window {
         entry: None,
         chart: None,
-        segments: Box::new(segments),
+        count: segments.len(),
+        segments,
     }
 }
 
@@ -281,7 +284,7 @@ impl<const N: usize> Source<N> for EvolutionReport<N> {
         }
     }
     /// Visit all certified segments as one native-coordinate window.
-    fn windows(&self) -> impl Iterator<Item = Window<'_, N>> {
+    fn windows(&self) -> impl Iterator<Item = Window<'_, impl Iterator<Item = &PicardReport<N>>>> {
         core::iter::once(native(self.segments()))
     }
 }
@@ -304,7 +307,9 @@ impl<const N: usize> EvolutionReport<N> {
     /// payload copies, allocator capacity, stack storage and single-operation
     /// cancellation keep the exclusions of `EnclosureBudget`. Cancellation is
     /// polled at every structural charge and before publication; it cannot
-    /// interrupt one matrix product.
+    /// interrupt one matrix product. Refused step and term buffers
+    /// return a field storage error. Term storage grows only for terms
+    /// actually computed, including an early zero product.
     pub fn sensitivity(
         self: &Arc<Self>,
         options: SensitivityOptions,
@@ -335,7 +340,9 @@ mod taylor {
             }
         }
         /// Present the Picard proofs of the Taylor segments in one native window.
-        fn windows(&self) -> impl Iterator<Item = Window<'_, N>> {
+        fn windows(
+            &self,
+        ) -> impl Iterator<Item = Window<'_, impl Iterator<Item = &PicardReport<N>>>> {
             core::iter::once(native(self.segments().map(|s| s.picard())))
         }
     }
@@ -379,7 +386,9 @@ mod adaptive {
             }
         }
         /// Present the Picard proofs of the accepted adaptive steps in one native window.
-        fn windows(&self) -> impl Iterator<Item = Window<'_, N>> {
+        fn windows(
+            &self,
+        ) -> impl Iterator<Item = Window<'_, impl Iterator<Item = &PicardReport<N>>>> {
             core::iter::once(native(self.segments().map(|s| s.picard())))
         }
     }
@@ -420,11 +429,14 @@ mod chart {
             Some(&self.chart().transformation().change().from_source)
         }
         /// Yield one window with the forward chart and the native segment order.
-        fn windows(&self) -> impl Iterator<Item = Window<'_, N>> {
+        fn windows(
+            &self,
+        ) -> impl Iterator<Item = Window<'_, impl Iterator<Item = &PicardReport<N>>>> {
             core::iter::once(Window {
                 entry: None,
                 chart: Some(&self.chart().transformation().change().to_source),
-                segments: Box::new(self.native().segments()),
+                count: self.native().segments().len(),
+                segments: self.native().segments(),
             })
         }
     }
@@ -473,7 +485,9 @@ mod qr {
             Some(&self.chart().transformation().change().from_source)
         }
         /// Yield the chosen branches of completed windows with their certified frame transitions.
-        fn windows(&self) -> impl Iterator<Item = Window<'_, N>> {
+        fn windows(
+            &self,
+        ) -> impl Iterator<Item = Window<'_, impl Iterator<Item = &PicardReport<N>>>> {
             self.completed_windows().iter().map(|window| {
                 let branch = window.chosen().expect("completed window choice");
                 let entry = match window.choice().expect("completed window") {
@@ -486,14 +500,20 @@ mod qr {
                     ),
                     QrFrameChoice::Retained => None,
                 };
-                let segments: Box<dyn ExactSizeIterator<Item = &PicardReport<N>>> =
+                let (count, native, refined) =
                     match branch.evolution().expect("completed native window") {
-                        QrWindowEvolution::Picard(r) => Box::new(r.segments()),
-                        QrWindowEvolution::Taylor(r) => Box::new(r.segments().map(|s| s.picard())),
+                        QrWindowEvolution::Picard(r) => (r.segments().len(), Some(r), None),
+                        QrWindowEvolution::Taylor(r) => (r.segments().len(), None, Some(r)),
                     };
+                let segments = native.into_iter().flat_map(|r| r.segments()).chain(
+                    refined
+                        .into_iter()
+                        .flat_map(|r| r.segments().map(|s| s.picard())),
+                );
                 Window {
                     entry,
                     chart: Some(&branch.chart().transformation().change().to_source),
+                    count,
                     segments,
                 }
             })
@@ -540,7 +560,9 @@ mod noise {
             }
         }
         /// Present one native window over the Picard proofs retained by the noise refinements.
-        fn windows(&self) -> impl Iterator<Item = Window<'_, N>> {
+        fn windows(
+            &self,
+        ) -> impl Iterator<Item = Window<'_, impl Iterator<Item = &PicardReport<N>>>> {
             core::iter::once(native(self.segments().map(|s| {
                 s.evidence()
                     .flow()
@@ -576,7 +598,7 @@ fn run<const N: usize, S: Source<N>>(
     budget: &mut EnclosureBudget,
 ) -> Result<FlowSensitivity<N, S>, SensitivityError<S::Failure>> {
     if let Status::Stopped(reason) = source.horizon()
-        && source.windows().all(|w| w.segments.len() == 0)
+        && source.windows().all(|w| w.count == 0)
     {
         return Err(SensitivityError::Source(reason.clone()));
     }
@@ -707,8 +729,17 @@ fn derive<const N: usize, S: Source<N>>(
         .inverse()
         .map(|b| exact::<N>(b, budget))
         .transpose()?;
-    let count = source.windows().map(|w| w.segments.len()).sum();
-    let mut steps: Vec<SensitivityStep<N>> = Vec::with_capacity(count);
+    let count = size(
+        source
+            .windows()
+            .try_fold(0usize, |sum, w| sum.checked_add(w.count)),
+    )?;
+    // Each step spends at least step_storage in both counters. Avoid
+    // reserving the entire history under a smaller derivation allowance.
+    let capacity = count
+        .min(budget.policy.graph_entries / step_storage)
+        .min(budget.remaining_graph_work() / step_storage);
+    let mut steps: Vec<SensitivityStep<N>> = field_row(capacity)?;
     // Chart-coordinate derivative with respect to the request's chart state.
     let mut chain = initial.clone();
     for window in source.windows() {
@@ -731,12 +762,14 @@ fn derive<const N: usize, S: Source<N>>(
         for segment in window.segments {
             retain(budget, &mut retained, step_storage, scratch)?;
             retain(budget, &mut retained, term_storage, scratch)?;
+            let mut terms = field_row(1)?;
+            terms.push(identity.clone());
             if matches!(segment.status(), PicardStatus::Empty) {
                 // No state reaches this segment, so its derivative set is empty.
                 let empty = Matrix::empty()?;
                 chain = empty.clone();
                 steps.push(SensitivityStep {
-                    terms: vec![identity.clone()],
+                    terms,
                     tail: zero.clone(),
                     local_end: empty.clone(),
                     local_tube: empty.clone(),
@@ -757,7 +790,6 @@ fn derive<const N: usize, S: Source<N>>(
             };
             budget.graph.charge(cells)?;
             let b = map(jacobian, &mut budget.arithmetic, |x, b| x.mul(h, b))?;
-            let mut terms = vec![identity.clone()];
             let mut endpoint = identity.clone();
             let mut tube = identity.clone();
             // alpha encloses q^k/k! for the last computed term k.
@@ -792,6 +824,7 @@ fn derive<const N: usize, S: Source<N>>(
                     precision,
                     &mut budget.arithmetic,
                 )?;
+                budget.reserve_record(&mut terms)?;
                 terms.push(term);
             }
             budget.graph.charge(cells)?;

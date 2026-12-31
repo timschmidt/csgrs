@@ -531,22 +531,17 @@ fn exact_source_replay_rebuilds_physics_and_native_proofs_in_a_fresh_process() {
         assert_contains(&end[0], 1, -4);
         assert_contains(&end[1], -1, -4);
         assert_eq!(model.provenance()[0].locator, "fixture wire definition");
+        println!("PHYSICS_STEP_CONFIRMED");
         return;
     }
-    let output = std::process::Command::new(replay::binary().unwrap())
-        .args([
-            "--exact",
+    assert_eq!(
+        crate::replay::record(
             "exact_source_replay_rebuilds_physics_and_native_proofs_in_a_fresh_process",
-            "--nocapture",
-        ])
-        .env(KEY, "4,-4,0,2")
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+            KEY,
+            "4,-4,0,2",
+            "PHYSICS_STEP_CONFIRMED"
+        ),
+        "PHYSICS_STEP_CONFIRMED"
     );
 }
 

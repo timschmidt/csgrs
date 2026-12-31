@@ -112,26 +112,7 @@ impl ExpressionProgram {
             });
         }
         let uses = self.operand_uses(budget)?;
-        budget.charge(source.variables.len() + source.outputs.len())?;
-        let mut definition = ExpressionDefinition {
-            variables: reserved_row(source.variables.len())?,
-            nodes: Vec::new(),
-            outputs: reserved_row(
-                outputs.min(source.outputs.len().saturating_add(budget.remaining_work())),
-            )?,
-        };
-        definition.variables.extend_from_slice(&source.variables);
-        definition.outputs.extend_from_slice(&source.outputs);
-        for node in &source.nodes {
-            budget.charge(1)?;
-            definition.nodes.try_reserve(1)?;
-            definition.nodes.push(node.copied(None)?);
-        }
-        let mut builder = Builder {
-            definition,
-            outputs,
-            budget,
-        };
+        let mut builder = Builder::from_source(source, outputs, budget)?;
         let zero = builder.push(ExpressionNode::Constant(Real::zero()))?;
         let one = builder.push(ExpressionNode::Constant(Real::one()))?;
         let mut derivatives = Vec::new();
@@ -224,7 +205,38 @@ pub(super) struct Builder<'a> {
     /// Shared work, entry and cancellation authority for graph generation.
     pub(super) budget: &'a mut ExpressionBudget,
 }
-impl Builder<'_> {
+impl<'a> Builder<'a> {
+    /// Copy every source guard and node before appending derivatives.
+    /// Both callers check the final output count, including the source
+    /// prefix, before entering. Each additional output spends at least
+    /// one work unit, so cap the reservation at the remaining work.
+    pub(super) fn from_source(
+        source: &ExpressionDefinition,
+        outputs: usize,
+        budget: &'a mut ExpressionBudget,
+    ) -> Result<Self, ExpressionError> {
+        budget.charge(source.variables.len() + source.outputs.len())?;
+        let mut definition = ExpressionDefinition {
+            variables: reserved_row(source.variables.len())?,
+            nodes: Vec::new(),
+            outputs: reserved_row(
+                outputs.min(source.outputs.len().saturating_add(budget.remaining_work())),
+            )?,
+        };
+        definition.variables.extend_from_slice(&source.variables);
+        definition.outputs.extend_from_slice(&source.outputs);
+        for node in &source.nodes {
+            budget.charge(1)?;
+            definition.nodes.try_reserve(1)?;
+            definition.nodes.push(node.copied(None)?);
+        }
+        Ok(Self {
+            definition,
+            outputs,
+            budget,
+        })
+    }
+
     /// Check entry capacity and charge work before appending a node and returning its index.
     pub(super) fn push(&mut self, node: ExpressionNode) -> Result<usize, ExpressionError> {
         self.budget.entries(&[

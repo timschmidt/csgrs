@@ -742,8 +742,10 @@ impl DyadicInterval {
     /// Outward quotient hull on grid `2^precision`.
     ///
     /// Rejects a zero-containing denominator even for an empty numerator.
-    /// All four rational endpoint quotients are rounded by exact integer
-    /// floor/ceiling division; no approximate reciprocal is used.
+    /// Charge all four endpoint quotients. Division by a signed power
+    /// of two can shift the stored scale directly when both endpoints
+    /// fit the requested grid. Otherwise use exact integer floor and
+    /// ceiling division to round outwards.
     pub fn div(
         &self,
         other: &Self,
@@ -757,6 +759,22 @@ impl DyadicInterval {
             return Ok(Self::empty());
         };
         let shift = i64::from(e) - i64::from(f) - i64::from(precision);
+        if shift >= 0
+            && c.magnitude().is_one()
+            && c == d
+            && let Some(scale) = e.checked_sub(f)
+        {
+            // Preserve the four reservations in endpoint order, including
+            // the work remaining after a refusal partway through the hull.
+            for n in [a, a, b, b] {
+                admitted_shift(n.bits(), 1, shift, budget)?;
+            }
+            return if c.is_one() {
+                Self::new(a.clone(), b.clone(), scale)
+            } else {
+                Self::new(-b, -a, scale)
+            };
+        }
         let mut range: Option<(BigInt, BigInt)> = None;
         for (n, d) in [(a, c), (a, d), (b, c), (b, d)] {
             let (lo, hi) = scaled_quotient(n, d, shift, budget)?;

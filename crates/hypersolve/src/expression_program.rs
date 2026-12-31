@@ -563,6 +563,38 @@ impl ExpressionProgram {
         &self.data.header
     }
 
+    /// Copy the validated graph for editing, preserving every node, binding,
+    /// diagnostic name and output in order. The returned definition needs
+    /// validation again after edits. Charges one unit per binding, node and
+    /// output and checks cancellation before publishing the copy. Refused
+    /// table or name storage is an error. Scalar payloads keep their own limits.
+    pub fn copy_definition(
+        &self,
+        budget: &mut ExpressionBudget,
+    ) -> Result<ExpressionDefinition, ExpressionError> {
+        let source = self.definition();
+        budget.check_entries(&[
+            source.variables.len(),
+            source.nodes.len(),
+            source.outputs.len(),
+        ])?;
+        budget.charge(source.variables.len())?;
+        budget.charge(source.nodes.len())?;
+        budget.charge(source.outputs.len())?;
+        let mut nodes = graph_row(source.nodes.len())?;
+        for node in &source.nodes {
+            budget.charge(0)?;
+            nodes.push(node.copied(None)?);
+        }
+        let definition = ExpressionDefinition {
+            variables: copy_row(&source.variables)?,
+            nodes,
+            outputs: copy_row(&source.outputs)?,
+        };
+        budget.charge(0)?;
+        Ok(definition)
+    }
+
     /// Variable bindings indexed by node, in the same order as the shared definition.
     fn slots(&self) -> &[Option<usize>] {
         &self.data.slice

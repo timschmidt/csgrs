@@ -434,27 +434,12 @@ fn qr_field_replays_in_fresh_processes_without_serialized_certificates() {
     let data = serde_json::to_string(&(definition, qr.factorization().request())).unwrap();
     let mut previous = None;
     for _ in 0..2 {
-        let child = std::process::Command::new(crate::replay::binary().unwrap())
-            .args([
-                "--exact",
-                "qr::qr_field_replays_in_fresh_processes_without_serialized_certificates",
-                "--nocapture",
-            ])
-            .env(KEY, &data)
-            .output()
-            .unwrap();
-        assert!(
-            child.status.success(),
-            "{} {}",
-            String::from_utf8_lossy(&child.stdout),
-            String::from_utf8_lossy(&child.stderr)
+        let line = crate::replay::record(
+            "qr::qr_field_replays_in_fresh_processes_without_serialized_certificates",
+            KEY,
+            &data,
+            "QR ",
         );
-        let out = String::from_utf8(child.stdout).unwrap();
-        let line = out
-            .lines()
-            .find(|line| line.starts_with("QR "))
-            .unwrap()
-            .to_owned();
         if let Some(old) = previous {
             assert_eq!(line, old);
         }

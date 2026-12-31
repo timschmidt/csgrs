@@ -114,7 +114,7 @@ impl<const N: usize> FieldTaylorModel<N> {
         };
         let model = self.model.as_ref().ok_or(FieldTaylorError::EmptyDomain)?;
         let values = model.enclose_on(&domain, &mut budget.graph, &mut budget.arithmetic)?;
-        vector(values, budget).map_err(Into::into)
+        vector(values.into_iter(), budget).map_err(Into::into)
     }
 }
 impl<const N: usize> ExpressionField<N> {
@@ -137,7 +137,8 @@ impl<const N: usize> ExpressionField<N> {
                 .graph
                 .check_entries(&[domain.len(), domain.len()])
                 .map_err(FieldError::from)?;
-            let mut center = Vec::new();
+            let mut center = field_row(domain.len().min(budget.remaining_graph_work()))
+                .map_err(FieldError::from)?;
             for interval in &domain {
                 budget.graph.charge(1).map_err(FieldError::from)?;
                 center.push(
@@ -157,7 +158,7 @@ impl<const N: usize> ExpressionField<N> {
                 &mut budget.arithmetic,
             )?;
             budget.graph.charge(N).map_err(FieldError::from)?;
-            let image = vector(model.image().to_vec(), budget)?;
+            let image = vector(model.image().iter().cloned(), budget)?;
             (Some(model), image)
         } else {
             (None, IntervalVector::empty().map_err(FieldError::from)?)
@@ -175,16 +176,17 @@ impl<const N: usize> ExpressionField<N> {
 /// Charge the output lanes, verify that their count is N and construct the Cartesian image.
 /// Check cancellation before publishing the vector.
 fn vector<const N: usize>(
-    values: Vec<DyadicInterval>,
+    mut values: impl ExactSizeIterator<Item = DyadicInterval>,
     budget: &mut EnclosureBudget,
 ) -> Result<IntervalVector<DyadicInterval, N>, FieldError> {
     budget.graph.charge(N)?;
-    let lanes = values
-        .try_into()
-        .map_err(|values: Vec<_>| FieldError::OutputCount {
+    if values.len() != N {
+        return Err(FieldError::OutputCount {
             expected: N,
             actual: values.len(),
-        })?;
+        });
+    }
+    let lanes = std::array::from_fn(|_| values.next().expect("checked output count"));
     let image = IntervalVector::new(lanes)?;
     budget.graph.charge(0)?;
     Ok(image)

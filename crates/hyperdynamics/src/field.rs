@@ -7,7 +7,7 @@ pub mod clock;
 pub mod evolution;
 /// Source-bound Picard self-map and contraction verification for dyadic steps.
 pub mod picard;
-#[cfg(any(feature = "flow-sensitivity", feature = "taylor-flow"))]
+#[cfg(any(feature = "flow-sensitivity", feature = "flow-noise"))]
 use std::sync::Arc;
 use std::{collections::HashSet, fmt};
 use triomphe::Arc as Shared;

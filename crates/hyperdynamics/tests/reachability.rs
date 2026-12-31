@@ -717,26 +717,12 @@ fn source_request_and_policy_replay_in_fresh_processes() {
         serde_json::to_string(&(r.identity(), req, ReachabilityPolicy::default())).unwrap();
     let mut expected = None;
     for _ in 0..2 {
-        let output = std::process::Command::new(crate::replay::binary().unwrap())
-            .args([
-                "--exact",
-                "source_request_and_policy_replay_in_fresh_processes",
-                "--nocapture",
-            ])
-            .env(KEY, &encoded)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
+        let row = crate::replay::record(
+            "source_request_and_policy_replay_in_fresh_processes",
+            KEY,
+            &encoded,
+            "REPLAY|",
         );
-        let text = String::from_utf8(output.stdout).unwrap();
-        let row = text
-            .lines()
-            .find(|s| s.starts_with("REPLAY|"))
-            .unwrap()
-            .to_string();
         if let Some(old) = expected.as_ref() {
             assert_eq!(old, &row)
         } else {

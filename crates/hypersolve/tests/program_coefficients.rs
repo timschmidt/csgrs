@@ -349,3 +349,44 @@ fn invalid_requests_limits_cancellation_and_retry_are_explicit() {
         source.definition()
     );
 }
+
+/// Editing a budgeted copy preserves ordered guard outputs and every
+/// diagnostic name. Changes must pass validation before use.
+#[test]
+fn editing_a_coefficient_graph_keeps_the_certified_source_independent() {
+    let x = SymbolId(7);
+    let source =
+        ExpressionProgram::compile(&[Expr::symbol(x, "time")], &[x], &mut budget()).unwrap();
+    let partial = source
+        .coefficients(
+            &[CoefficientRequest {
+                output: 0,
+                powers: vec![(x, 1)],
+            }],
+            &mut budget(),
+        )
+        .unwrap();
+    let graph = partial.program();
+    let original = graph.definition();
+    let cost = original.variables.len() + original.nodes.len() + original.outputs.len();
+    assert!(matches!(
+        graph.copy_definition(&mut ExpressionBudget::new(cost - 1, cost)),
+        Err(ExpressionError::SizeExhausted)
+    ));
+    assert!(matches!(
+        graph.copy_definition(&mut ExpressionBudget::new(cost, cost - 1)),
+        Err(ExpressionError::WorkExhausted)
+    ));
+    let mut exact = ExpressionBudget::new(cost, cost);
+    let mut copy = graph.copy_definition(&mut exact).unwrap();
+    assert_eq!(&copy, original);
+    assert_eq!(exact.remaining_work(), 0);
+    copy.outputs.push(copy.nodes.len());
+    assert!(
+        matches!(ExpressionProgram::from_definition(copy, &mut budget()), Err(ExpressionError::InvalidOutput{output:2, node}) if node == original.nodes.len())
+    );
+    assert_eq!(
+        graph.eval_real(&[Real::from(3)], &mut budget()).unwrap(),
+        [Real::from(3), Real::one()]
+    );
+}

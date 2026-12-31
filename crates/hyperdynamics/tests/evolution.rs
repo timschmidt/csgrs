@@ -675,28 +675,13 @@ fn fresh_process_replay_rebuilds_all_attempts_and_rejects_changed_requests() {
         EnclosurePolicy::default(),
     ))
     .unwrap();
-    let child = std::process::Command::new(crate::replay::binary().unwrap())
-        .args([
-            "--exact",
-            "fresh_process_replay_rebuilds_all_attempts_and_rejects_changed_requests",
-            "--nocapture",
-        ])
-        .env(KEY, encoded)
-        .output()
-        .unwrap();
-    assert!(
-        child.status.success(),
-        "{}",
-        String::from_utf8_lossy(&child.stderr)
+    let stdout = crate::replay::record(
+        "fresh_process_replay_rebuilds_all_attempts_and_rejects_changed_requests",
+        KEY,
+        encoded,
+        "EVOLUTION_REPLAY=",
     );
-    let stdout = String::from_utf8(child.stdout).unwrap();
-    assert_eq!(
-        stdout
-            .lines()
-            .find_map(|s| s.strip_prefix("EVOLUTION_REPLAY="))
-            .unwrap(),
-        expected
-    );
+    assert_eq!(stdout.strip_prefix("EVOLUTION_REPLAY=").unwrap(), expected);
     let mut changed = req;
     changed.end = d(-1, -1);
     assert!(matches!(

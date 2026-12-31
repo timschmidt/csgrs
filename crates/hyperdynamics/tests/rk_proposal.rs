@@ -1240,28 +1240,14 @@ fn fresh_process_replay_recomputes_proposals_and_exact_certificates() {
         );
         let expected = run(input.clone());
         let encoded = serde_json::to_string(&input).unwrap();
-        let child = std::process::Command::new(crate::replay::binary().unwrap())
-            .args([
-                "--exact",
-                "fresh_process_replay_recomputes_proposals_and_exact_certificates",
-                "--nocapture",
-            ])
-            .env(KEY, encoded)
-            .output()
-            .unwrap();
-        assert!(
-            child.status.success(),
-            "{}",
-            String::from_utf8_lossy(&child.stderr)
+        let stdout = crate::replay::record(
+            "fresh_process_replay_recomputes_proposals_and_exact_certificates",
+            KEY,
+            encoded,
+            "RK_REPLAY=",
         );
-        let stdout = String::from_utf8(child.stdout).unwrap();
-        let actual: serde_json::Value = serde_json::from_str(
-            stdout
-                .lines()
-                .find_map(|l| l.strip_prefix("RK_REPLAY="))
-                .unwrap(),
-        )
-        .unwrap();
+        let actual: serde_json::Value =
+            serde_json::from_str(stdout.strip_prefix("RK_REPLAY=").unwrap()).unwrap();
         assert_eq!(actual, expected);
         let mut invalid = definition.clone();
         invalid.state[0] = invalid.time;

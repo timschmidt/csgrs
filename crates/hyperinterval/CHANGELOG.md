@@ -2,6 +2,9 @@
 
 ## 0.1.0 (unreleased)
 
+- Dyadic division by a signed power of two can keep compact mantissas
+  on an exact grid. All four endpoint reservations still apply.
+
 - `RealBall::classify_point` keeps the point's abort flag on the translated
   displacement, so a cancelled symbolic point returns
   `EnclosureUnavailable` instead of refining to completion.

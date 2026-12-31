@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- `ExpressionProgram::copy_definition` makes a budgeted editable copy.
+  Coefficient construction now reports storage refusal for the sparse
+  requests, graph, traversal stack and derivative lookup tables.
+
 - Return `TryReserveError` when batched fiber counting cannot reserve
   the reports or initial Sturm cache. Check individual report statuses
   for refused cache growth on disjoint intervals.

@@ -14,6 +14,19 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Taylor storage and sensitivity (30 December 2026)
+
+Keep the typed storage failures, fallible derivative tables, borrowed
+sensitivity iterators and compact signed power-of-two division.
+In [18 paired cases](rustdoc-audit.part-6.md#taylor-storage-and-sensitivity-30-december-2026)
+request counts and peak live bytes never increased. Preparing order four
+saved 3,448 peak bytes but took 15.9% longer by median. Four adaptive
+segments saved 300 requests and took 1.4% longer. Deriving sensitivity
+over four segments took 36.1% less time. The optimized development example
+`taylor_orders` grew by 4,096 combined text, data and BSS bytes and 7,360
+bytes on disk. `flow_sensitivity` shrank by 4,108 and 13,120 respectively.
+Revisit short derivative lookups and higher-dimensional preparation.
+
 ### Chart transport and replay (30 December 2026)
 
 Keep fallible chart and history buffers and compact conversion of exact

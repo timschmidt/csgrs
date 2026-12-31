@@ -682,26 +682,14 @@ fn fresh_process_replay_reproduces_sensitivity_and_rejects_corrupted_controls() 
     );
     let expected = signature(&f, replay.clone());
     let encoded = serde_json::to_string(&replay).unwrap();
-    let child = std::process::Command::new(crate::replay::binary().unwrap())
-        .args([
-            "--exact",
-            "fresh_process_replay_reproduces_sensitivity_and_rejects_corrupted_controls",
-            "--nocapture",
-        ])
-        .env(KEY, &encoded)
-        .output()
-        .unwrap();
-    assert!(
-        child.status.success(),
-        "{}",
-        String::from_utf8_lossy(&child.stderr)
+    let stdout = crate::replay::record(
+        "fresh_process_replay_reproduces_sensitivity_and_rejects_corrupted_controls",
+        KEY,
+        &encoded,
+        "SENSITIVITY_REPLAY=",
     );
-    let stdout = String::from_utf8(child.stdout).unwrap();
     assert_eq!(
-        stdout
-            .lines()
-            .find_map(|s| s.strip_prefix("SENSITIVITY_REPLAY="))
-            .unwrap(),
+        stdout.strip_prefix("SENSITIVITY_REPLAY=").unwrap(),
         expected
     );
 
@@ -1413,26 +1401,14 @@ fn fresh_process_replay_reproduces_qr_sensitivity() {
     );
     let expected = signature(replay.clone());
     let encoded = serde_json::to_string(&replay).unwrap();
-    let child = std::process::Command::new(crate::replay::binary().unwrap())
-        .args([
-            "--exact",
-            "fresh_process_replay_reproduces_qr_sensitivity",
-            "--nocapture",
-        ])
-        .env(KEY, &encoded)
-        .output()
-        .unwrap();
-    assert!(
-        child.status.success(),
-        "{}",
-        String::from_utf8_lossy(&child.stderr)
+    let stdout = crate::replay::record(
+        "fresh_process_replay_reproduces_qr_sensitivity",
+        KEY,
+        &encoded,
+        "QR_SENSITIVITY_REPLAY=",
     );
-    let stdout = String::from_utf8(child.stdout).unwrap();
     assert_eq!(
-        stdout
-            .lines()
-            .find_map(|s| s.strip_prefix("QR_SENSITIVITY_REPLAY="))
-            .unwrap(),
+        stdout.strip_prefix("QR_SENSITIVITY_REPLAY=").unwrap(),
         expected
     );
     // A chart whose inverse proposal is wrong is refused before any derivative.

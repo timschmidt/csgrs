@@ -480,26 +480,14 @@ fn fresh_process_replay_rebuilds_clock_and_rejects_invalid_source() {
     let encoded =
         serde_json::to_string(&(&f, &initial, quarter_steps(), EnclosurePolicy::default()))
             .unwrap();
-    let child = std::process::Command::new(crate::replay::binary().unwrap())
-        .args([
-            "--exact",
-            "fresh_process_replay_rebuilds_clock_and_rejects_invalid_source",
-            "--nocapture",
-        ])
-        .env(KEY, encoded)
-        .output()
-        .unwrap();
-    assert!(
-        child.status.success(),
-        "{}",
-        String::from_utf8_lossy(&child.stderr)
+    let stdout = crate::replay::record(
+        "fresh_process_replay_rebuilds_clock_and_rejects_invalid_source",
+        KEY,
+        encoded,
+        "RATIONAL_TIME_REPLAY=",
     );
-    let stdout = String::from_utf8(child.stdout).unwrap();
     assert_eq!(
-        stdout
-            .lines()
-            .find_map(|s| s.strip_prefix("RATIONAL_TIME_REPLAY="))
-            .unwrap(),
+        stdout.strip_prefix("RATIONAL_TIME_REPLAY=").unwrap(),
         expected
     );
     let mut value = serde_json::to_value(&f).unwrap();

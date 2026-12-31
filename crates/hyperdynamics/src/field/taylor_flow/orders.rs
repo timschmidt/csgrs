@@ -11,9 +11,9 @@ pub enum FlowTaylorOrderError {
         /// Highest polynomial order admitted by the supplied program.
         prepared: usize,
     },
-    /// Original graph-entry, cumulative-work or cancellation failure.
+    /// Original graph-entry, cumulative-work, storage or cancellation failure.
     Resource(
-        /// The original failure from checked sizing, work charging, or a cancellation poll.
+        /// Cause from checked sizing, work charging, stage storage or a cancellation poll.
         ExpressionError,
     ),
 }
@@ -83,16 +83,16 @@ impl<const N: usize> FlowTaylorProgram<N> {
         let outputs = count.checked_mul(N).ok_or(ExpressionError::SizeExhausted)?;
         budget.graph.check_entries(&[count, outputs])?;
         let copy_work = N.checked_add(8).ok_or(ExpressionError::SizeExhausted)?;
-        let mut stages = Vec::with_capacity(count);
-        for stage in &self.stages[..count] {
+        for _ in 0..count {
             budget.graph.charge(copy_work)?;
-            stages.push(stage.clone());
         }
         budget.graph.charge(count)?;
         let result = Self {
             field: self.field.clone(),
             order,
-            stages: stages.into(),
+            stages: Shared::try_from_header_and_iter((), self.stages[..count].iter().cloned())
+                .map_err(|_| ExpressionError::StorageUnavailable)?
+                .into(),
             coefficients: self.coefficients,
         };
         budget.graph.charge(0)?;

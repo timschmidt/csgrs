@@ -137,7 +137,7 @@ pub struct FlowTaylorProgram<const N: usize> {
     /// Highest degree evaluated at the initial time and state.
     order: usize,
     /// Stage records through the remainder degree. Clones share this slice.
-    stages: Arc<[FlowTaylorStage<N>]>,
+    stages: Shared<[FlowTaylorStage<N>]>,
     /// Requested evaluation method for subsequent steps.
     coefficients: FlowTaylorCoefficients,
 }
@@ -160,6 +160,9 @@ pub enum FlowTaylorCoefficients {
 }
 impl<const N: usize> ExpressionField<N> {
     /// Prepare a finite trajectory Taylor formula including its next-order remainder.
+    /// Refused stage, request or graph storage fails preparation without
+    /// publishing a partial program. Scalar and boxed local derivative
+    /// allocations keep the exclusions of the underlying expression engine.
     /// This never changes the ordinary Picard or evolution algorithm.
     pub fn flow_taylor(
         &self,
@@ -194,22 +197,25 @@ impl<const N: usize> ExpressionField<N> {
         budget
             .graph
             .check_entries(&[count, N, columns, requests_len, requests_len])?;
-        let mut stages = if prefix.is_empty() {
+        let mut stages;
+        if prefix.is_empty() {
             budget.graph.charge(N)?;
-            vec![FlowTaylorStage {
+            stages = field_row(1)?;
+            stages.push(FlowTaylorStage {
                 degree: 1,
                 derivatives: None,
                 program: self.data.jacobian.source().clone(),
                 outputs: std::array::from_fn(|i| i),
-            }]
+            });
         } else {
             budget.graph.charge(
                 N.checked_add(8)
                     .and_then(|work| work.checked_mul(prefix.len()))
                     .ok_or(ExpressionError::SizeExhausted)?,
             )?;
-            prefix.to_vec()
-        };
+            stages = field_row(prefix.len())?;
+            stages.extend_from_slice(prefix);
+        }
         let start = stages
             .len()
             .checked_add(1)
@@ -217,16 +223,15 @@ impl<const N: usize> ExpressionField<N> {
         for degree in start..=count {
             budget.graph.charge(1)?;
             let previous = stages.last().expect("first coefficient exists");
-            let mut requests = Vec::new();
+            let mut requests = field_row(requests_len.min(budget.remaining_graph_work() / 2))?;
             for &output in &previous.outputs {
                 for variable in std::iter::once(self.data.identity.time())
                     .chain(self.data.identity.state().iter().copied())
                 {
                     budget.graph.charge(2)?;
-                    requests.push(CoefficientRequest {
-                        output,
-                        powers: vec![(variable, 1)],
-                    });
+                    let mut powers = field_row(1)?;
+                    powers.push((variable, 1));
+                    requests.push(CoefficientRequest { output, powers });
                 }
             }
             let derivatives = previous
@@ -261,12 +266,17 @@ impl<const N: usize> ExpressionField<N> {
                 requests_len,
                 N,
             ])?;
-            budget.graph.charge(source.variables.len())?;
-            budget.graph.charge(source.nodes.len())?;
-            budget.graph.charge(source.outputs.len())?;
             // No public graph builder exists. This is only the ODE recurrence:
             // differentiation, validation and scalar evaluation stay in Hypersolve.
-            let mut definition = source.clone();
+            let mut definition = derivatives.program().copy_definition(&mut budget.graph)?;
+            definition
+                .nodes
+                .try_reserve_exact(added_nodes)
+                .map_err(ExpressionError::from)?;
+            definition
+                .outputs
+                .try_reserve_exact(N)
+                .map_err(ExpressionError::from)?;
             budget.graph.charge(1)?;
             let denominator = definition.nodes.len();
             definition
@@ -312,6 +322,7 @@ impl<const N: usize> ExpressionField<N> {
             }
             let program = ExpressionProgram::from_definition(definition, &mut budget.graph)?;
             budget.graph.charge(N)?;
+            budget.reserve_record(&mut stages)?;
             stages.push(FlowTaylorStage {
                 degree,
                 derivatives: Some(derivatives),
@@ -323,7 +334,9 @@ impl<const N: usize> ExpressionField<N> {
         let result = FlowTaylorProgram {
             field: self.clone(),
             order,
-            stages: stages.into(),
+            stages: Shared::try_from_header_and_vec((), stages)
+                .map_err(|_| ExpressionError::StorageUnavailable)?
+                .into(),
             coefficients: FlowTaylorCoefficients::default(),
         };
         budget.graph.charge(0)?;
@@ -460,7 +473,9 @@ impl<const N: usize> FlowTaylorProgram<N> {
     }
     /// Verify Picard existence/uniqueness, then the full trajectory Taylor formula.
     /// One shared budget covers both attempts. A failed Taylor stage never publishes
-    /// the earlier Picard result as Taylor success; it remains separately inspectable.
+    /// the earlier Picard result as Taylor success. It remains separately
+    /// inspectable. The coefficient can survive a later failure to store its
+    /// contributions. Endpoint and path terms always have equal lengths.
     pub fn certify_step(
         &self,
         proposal: PicardProposal<N>,
@@ -566,6 +581,7 @@ impl<const N: usize> FlowTaylorProgram<N> {
             if last {
                 evidence.remainder = Some(coefficient.clone());
             } else {
+                budget.reserve_record(&mut evidence.coefficients)?;
                 evidence.coefficients.push(coefficient.clone());
             }
             end_power = end_power.mul(h, &mut budget.arithmetic)?;
@@ -577,6 +593,9 @@ impl<const N: usize> FlowTaylorProgram<N> {
             let tube_term = coefficient.scale(&tube_power, &mut budget.arithmetic)?;
             end = end.add(&end_term, &mut budget.arithmetic)?;
             tube = tube.add(&tube_term, &mut budget.arithmetic)?;
+            // Publish the endpoint and path contributions as a pair.
+            budget.reserve_record(&mut evidence.end_terms)?;
+            budget.reserve_record(&mut evidence.tube_terms)?;
             evidence.end_terms.push(end_term);
             evidence.tube_terms.push(tube_term);
         }

@@ -574,25 +574,13 @@ fn fresh_process_replay_revalidates_source_and_regenerates_field_partials() {
         ExpressionField::<1>::from_definition(definition(&[source], &[X, T], &[X]), &mut b())
             .unwrap();
     let encoded = serde_json::to_string(&field.identity()).unwrap();
-    let child = std::process::Command::new(crate::replay::binary().unwrap())
-        .args([
-            "--exact",
-            "fresh_process_replay_revalidates_source_and_regenerates_field_partials",
-            "--nocapture",
-        ])
-        .env(KEY, &encoded)
-        .output()
-        .unwrap();
-    assert!(
-        child.status.success(),
-        "{}",
-        String::from_utf8_lossy(&child.stderr)
+    let output = crate::replay::record(
+        "fresh_process_replay_revalidates_source_and_regenerates_field_partials",
+        KEY,
+        &encoded,
+        "FIELD_REPLAY=",
     );
-    let output = String::from_utf8(child.stdout).unwrap();
-    let row = output
-        .lines()
-        .find_map(|line| line.strip_prefix("FIELD_REPLAY="))
-        .unwrap();
+    let row = output.strip_prefix("FIELD_REPLAY=").unwrap();
     let state = BoxN::new([d(1, 2)]).unwrap();
     let image = field.image(&d(0, 1), &state, &mut b()).unwrap();
     let jacobian = field.jacobian(&d(0, 1), &state, &mut b()).unwrap();
@@ -1060,25 +1048,13 @@ mod picard {
                 .unwrap();
         let original = field.certify_step(proposal.clone(), &mut b());
         let expected = signature(&original);
-        let child = std::process::Command::new(crate::replay::binary().unwrap())
-            .args([
-                "--exact",
-                "picard::picard_replay_reexecutes_source_and_candidate_validation_in_a_fresh_process",
-                "--nocapture",
-            ])
-            .env(KEY, encoded)
-            .output()
-            .unwrap();
-        assert!(
-            child.status.success(),
-            "{}",
-            String::from_utf8_lossy(&child.stderr)
+        let stdout = crate::replay::record(
+            "picard::picard_replay_reexecutes_source_and_candidate_validation_in_a_fresh_process",
+            KEY,
+            encoded,
+            "PICARD_REPLAY=",
         );
-        let stdout = String::from_utf8(child.stdout).unwrap();
-        let actual = stdout
-            .lines()
-            .find_map(|l| l.strip_prefix("PICARD_REPLAY="))
-            .unwrap();
+        let actual = stdout.strip_prefix("PICARD_REPLAY=").unwrap();
         assert_eq!(actual, expected);
         let mut changed = proposal;
         changed.candidate = BoxN::new([d(0, 0)]).unwrap();

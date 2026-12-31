@@ -200,6 +200,14 @@ and dyadic budgets. Empty domains stay empty even with zero matrix dimensions;
 nonempty zero-dimensional products remain distinct. Replay rebuilds the original
 evidence through `enclose_regular`; no serialized proof flag is accepted.
 
+Use `program.copy_definition(&mut budget)?` when editing a validated graph.
+It preserves all bindings, names and output guards, spending one structural
+unit per binding, node and output. Validate the edited definition with
+`ExpressionProgram::from_definition` before evaluation. The copy and the
+coefficient engine's graph, request and lookup tables can report
+`ExpressionError::StorageUnavailable`. Scalar payloads and boxed local
+derivative rules retain separate allocation costs.
+
 `taylor-model` adds demanded normalized mixed partials through
 `ExpressionProgram::coefficients` and centered exact-coefficient models through
 `taylor_model`. Supply an exact singleton dyadic center, a finite box, total

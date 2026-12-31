@@ -701,3 +701,152 @@ fn noise_history() {
         assert_eq!(retry.end_state().unwrap().enclosure(), &request().initial);
     }
 }
+
+/// Retain named time coordinates, normalized partials and the original
+/// source outputs even when building the second degree is interrupted.
+#[cfg(feature = "taylor-flow")]
+#[test]
+fn taylor_stages() {
+    let f = ExpressionField::<1>::from_definition(definition(1), &mut budget()).unwrap();
+    let program = interrupt(|| |b: &mut EnclosureBudget| f.flow_taylor(1, b));
+    assert_eq!(program.identity(), f.identity());
+    assert_eq!(program.stages().len(), 2);
+    let stage = &program.stages()[1];
+    assert_eq!(stage.degree(), 2);
+    let partials = stage.derivatives().unwrap();
+    assert_eq!(partials.requests().len(), 2);
+    assert_eq!(partials.requests()[0].powers, [(f.identity().time(), 1)]);
+    assert_eq!(
+        partials.requests()[1].powers,
+        [(f.identity().state()[0], 1)]
+    );
+    assert_eq!(
+        stage.program().definition().nodes[0],
+        f.identity().source().nodes[0]
+    );
+}
+
+/// Restriction keeps a complete remainder stage and shares each source graph.
+#[cfg(feature = "taylor-flow")]
+#[test]
+fn taylor_restriction() {
+    let high = stationary().flow_taylor(2, &mut budget()).unwrap();
+    let low = interrupt(|| |b: &mut EnclosureBudget| high.restrict_order(1, b));
+    assert_eq!(low.stages().len(), 2);
+    for (a, b) in low.stages().iter().zip(high.stages()) {
+        assert!(std::ptr::eq(
+            a.program().definition(),
+            b.program().definition()
+        ));
+    }
+    assert_eq!(high.stages().len(), 3);
+}
+
+/// Refuse the last of the two contribution tables. An unmatched
+/// endpoint term must never advance the path or certify the step.
+#[cfg(feature = "taylor-flow")]
+#[test]
+fn taylor_terms() {
+    use hyperdynamics::field::{
+        picard::PicardProposal,
+        taylor_flow::{FlowTaylorError, FlowTaylorStatus},
+    };
+    let program = stationary().flow_taylor(1, &mut budget()).unwrap();
+    let (stop, retry) = refuse_last(first_growth::<BoxN<DyadicInterval, 1>>(), || {
+        let req = request();
+        program.certify_step(
+            PicardProposal {
+                start: req.start,
+                end: req.end,
+                candidate: req.initial.clone(),
+                initial: req.initial,
+            },
+            &mut budget(),
+        )
+    });
+    assert!(
+        matches!(
+            stop.status(),
+            FlowTaylorStatus::Rejected(FlowTaylorError::Field(FieldError::Expression(
+                ExpressionError::StorageUnavailable
+            )))
+        ),
+        "{:?}",
+        stop.status()
+    );
+    assert_eq!(stop.evidence().coefficients().len(), 1);
+    assert!(stop.evidence().end_terms().is_empty());
+    assert!(stop.evidence().tube_terms().is_empty());
+    assert!(stop.end_enclosure().is_none() && stop.tube().is_none());
+    assert_eq!(retry.end_enclosure(), Some(&request().initial));
+    assert_eq!(retry.evidence().end_terms().len(), 2);
+    assert_eq!(retry.evidence().tube_terms().len(), 2);
+}
+
+/// Refuse each adaptive report buffer, including the final index after
+/// every quality check has passed. The preceding evidence stays inspectable.
+#[cfg(feature = "adaptive-taylor")]
+#[test]
+fn adaptive_history() {
+    use hyperdynamics::field::taylor_flow::{FlowTaylorProgram, adaptive::*};
+    let controller = stationary().adaptive_taylor(Default::default());
+    for (layout, attempts, programs, trials, quality) in [
+        (first_growth::<AdaptiveTaylorAttempt<1>>(), 0, 0, 0, None),
+        (first_growth::<FlowTaylorProgram<1>>(), 1, 0, 0, None),
+        (first_growth::<AdaptiveTaylorRefinement<1>>(), 1, 1, 0, None),
+        (Layout::new::<DyadicInterval>(), 1, 1, 1, None),
+        (first_growth::<(usize, usize)>(), 1, 1, 1, Some(true)),
+    ] {
+        let (stop, retry) = refuse_last(layout, || controller.integrate(request(), &mut budget()));
+        assert!(
+            matches!(
+                stop.status(),
+                AdaptiveTaylorStatus::Stopped(AdaptiveTaylorFailure::Search(
+                    EvolutionFailure::Field(FieldError::Expression(
+                        ExpressionError::StorageUnavailable
+                    ))
+                ))
+            ),
+            "{layout:?} {:?}",
+            stop.status()
+        );
+        assert_eq!(stop.attempts().len(), attempts);
+        assert_eq!(stop.programs().len(), programs);
+        for attempt in stop.attempts() {
+            assert_eq!(attempt.refinements().len(), trials);
+            for refinement in attempt.refinements() {
+                assert_eq!(refinement.meets_limits(), quality);
+                assert_eq!(
+                    refinement.remainder_magnitudes().is_some(),
+                    quality.is_some()
+                );
+            }
+        }
+        assert_eq!(stop.segments().len(), 0);
+        assert_eq!(stop.reached_time(), &zero());
+        assert!(stop.end_enclosure().is_none() && stop.prefix_end_enclosure().is_none());
+        assert_eq!(retry.end_enclosure(), Some(&request().initial));
+        assert_eq!(retry.segments().len(), 1);
+    }
+}
+
+/// A constant field has identity sensitivity and an exactly vanishing
+/// first term even when the requested truncation is arbitrarily high.
+#[cfg(feature = "flow-sensitivity")]
+#[test]
+fn sensitivity_storage() {
+    use hyperdynamics::field::sensitivity::SensitivityOptions;
+    use std::sync::Arc;
+    let source = Arc::new(stationary().integrate(request(), Default::default(), &mut budget()));
+    let result = interrupt(|| {
+        |b: &mut EnclosureBudget| source.sensitivity(SensitivityOptions { terms: usize::MAX }, b)
+    });
+    assert!(Arc::ptr_eq(result.source(), &source));
+    assert_eq!(result.steps().len(), 1);
+    assert_eq!(result.steps()[0].terms().len(), 2);
+    assert_eq!(result.steps()[0].tail_norm_bound(), &zero());
+    assert_eq!(
+        result.end_matrix().unwrap().rows(),
+        Some(&[[request().end]])
+    );
+}

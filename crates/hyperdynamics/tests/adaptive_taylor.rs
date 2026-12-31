@@ -605,27 +605,12 @@ fn fresh_process_source_request_and_selection_replay() {
     .unwrap();
     let mut previous = None;
     for _ in 0..2 {
-        let child = std::process::Command::new(crate::replay::binary().unwrap())
-            .args([
-                "--exact",
-                "fresh_process_source_request_and_selection_replay",
-                "--nocapture",
-            ])
-            .env(KEY, &data)
-            .output()
-            .unwrap();
-        assert!(
-            child.status.success(),
-            "{} {}",
-            String::from_utf8_lossy(&child.stdout),
-            String::from_utf8_lossy(&child.stderr)
+        let row = crate::replay::record(
+            "fresh_process_source_request_and_selection_replay",
+            KEY,
+            &data,
+            "REPLAY ",
         );
-        let text = String::from_utf8(child.stdout).unwrap();
-        let row = text
-            .lines()
-            .find(|l| l.starts_with("REPLAY "))
-            .unwrap()
-            .to_owned();
         if let Some(old) = previous {
             assert_eq!(row, old);
         }

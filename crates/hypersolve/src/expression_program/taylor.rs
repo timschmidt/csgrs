@@ -25,11 +25,16 @@ pub use model::TaylorRequest;
 ///
 pub use model::TaylorTerm;
 use num::BigInt;
-use std::{collections::BTreeMap, fmt, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fmt,
+    sync::Arc,
+};
+use triomphe::Arc as Shared;
 
 /// One normalized partial D^alpha f / alpha!, in canonical sparse form.
 /// This is input data, not a differentiability certificate.
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct CoefficientRequest {
     /// Original output row.
@@ -153,7 +158,7 @@ pub struct CoefficientProgram {
     /// Validated graph whose binding and output order define every request.
     source: ExpressionProgram,
     /// Validated requests in output order, including duplicates.
-    requests: Arc<[CoefficientRequest]>,
+    requests: Shared<[CoefficientRequest]>,
     /// Executable graph with the source output prefix and one row per request.
     program: ExpressionProgram,
 }
@@ -189,6 +194,9 @@ impl ExpressionProgram {
     /// shared entry limit; all visits, copies and new records spend graph work.
     /// Exact factorial/coefficient arithmetic and scalar payloads retain the
     /// existing accounting exclusions. These are not CPU or heap-byte bounds.
+    /// Request and graph tables, traversal stacks and memo indices report
+    /// storage refusal through the expression error. Local boxed derivative
+    /// formulas and scalar arithmetic still have separate allocation costs.
     /// Cancellation is checked before publication. Failed attempts retain no
     /// derivative cache, so a larger-budget retry is independent.
     pub fn coefficients(
@@ -239,7 +247,17 @@ impl ExpressionProgram {
                 .checked_add(powers)
                 .ok_or(ExpressionError::SizeExhausted)?,
         )?;
-        let requests: Arc<[CoefficientRequest]> = requests.into();
+        let mut copied = super::graph_row(requests.len())?;
+        for request in requests {
+            budget.charge(0)?;
+            copied.push(CoefficientRequest {
+                output: request.output,
+                powers: super::copy_row(&request.powers).map_err(ExpressionError::from)?,
+            });
+        }
+        let requests: Shared<[CoefficientRequest]> = Shared::try_from_header_and_vec((), copied)
+            .map_err(|_| ExpressionError::StorageUnavailable)?
+            .into();
         if requests.is_empty() {
             budget.charge(0)?;
             return Ok(CoefficientProgram {
@@ -248,25 +266,13 @@ impl ExpressionProgram {
                 program: self.clone(),
             });
         }
-        budget.charge(source.variables.len() + source.outputs.len())?;
-        let mut definition = ExpressionDefinition {
-            variables: source.variables.clone(),
-            nodes: Vec::new(),
-            outputs: source.outputs.clone(),
-        };
-        for node in &source.nodes {
-            budget.charge(1)?;
-            definition.nodes.push(node.clone());
-        }
-        let mut builder = Builder {
-            definition,
-            outputs,
-            budget,
-        };
+        let mut builder = Builder::from_source(source, outputs, budget)?;
         let zero = builder.push(ExpressionNode::Constant(Real::zero()))?;
         let one = builder.push(ExpressionNode::Constant(Real::one()))?;
-        let mut memo = BTreeMap::new();
-        let mut normalized = BTreeMap::new();
+        // Both tables are lookup-only. Traversal and emission follow source
+        // operands and request order, independent of bucket order.
+        let mut memo = HashMap::new();
+        let mut normalized = HashMap::new();
         for request in requests.iter() {
             builder.budget.charge(1)?;
             let value = if let Some(&value) = normalized.get(request) {
@@ -322,6 +328,7 @@ impl ExpressionProgram {
                     memo.len(),
                 ])?;
                 builder.budget.charge(1)?;
+                normalized.try_reserve(1).map_err(ExpressionError::from)?;
                 normalized.insert(request, value);
                 value
             };
@@ -348,18 +355,19 @@ fn derive(
     variable: SymbolId,
     zero: usize,
     one: usize,
-    memo: &mut BTreeMap<(usize, SymbolId), usize>,
+    memo: &mut HashMap<(usize, SymbolId), usize>,
     retained: usize,
 ) -> Result<usize, ExpressionError> {
     builder.budget.check_entries(&[retained, memo.len(), 1])?;
     builder.budget.charge(1)?;
-    let mut tasks = vec![(root, false)];
+    let mut tasks = super::graph_row(1)?;
+    tasks.push((root, false));
     while let Some((index, ready)) = tasks.pop() {
         builder.budget.charge(1)?;
         if memo.contains_key(&(index, variable)) {
             continue;
         }
-        let node = builder.definition.nodes[index].clone();
+        let node = &builder.definition.nodes[index];
         if !ready {
             let children = node.inputs();
             let count = 1 + children.iter().flatten().count();
@@ -367,19 +375,13 @@ fn derive(
                 .budget
                 .check_entries(&[retained, memo.len(), tasks.len(), count])?;
             builder.budget.charge(count)?;
-            tasks.push((index, true));
-            if let Some(right) = children[1] {
-                tasks.push((right, false));
-            }
-            if let Some(left) = children[0] {
-                tasks.push((left, false));
-            }
+            super::schedule(&mut tasks, index, children[0], children[1])?;
             continue;
         }
         // Demand scheduling differs from the complete-column Jacobian loop.
         // Reuse its construction primitives and Expr's local derivative rules;
         // combine the nonzero operand contributions in original input order.
-        let value = match &node {
+        let value = match node {
             ExpressionNode::Constant(_) => zero,
             ExpressionNode::Variable(reference) => {
                 if reference.id == variable {
@@ -399,7 +401,7 @@ fn derive(
                     if derivative == zero {
                         continue;
                     }
-                    let template = match &node {
+                    let template = match &builder.definition.nodes[index] {
                         ExpressionNode::Unary { operation, .. } => super::jacobian::unary(
                             *operation,
                             crate::Expr::anonymous_symbol(SymbolId(0)),
@@ -430,6 +432,7 @@ fn derive(
             .budget
             .check_entries(&[retained, memo.len(), tasks.len(), 1])?;
         builder.budget.charge(1)?;
+        memo.try_reserve(1)?;
         memo.insert((index, variable), value);
     }
     Ok(memo[&(root, variable)])

@@ -277,27 +277,12 @@ fn fresh_process_transition_replay_rechecks_sources_and_inverses() {
     .unwrap();
     let mut previous = None;
     for _ in 0..2 {
-        let child = std::process::Command::new(crate::replay::binary().unwrap())
-            .args([
-                "--exact",
-                "transition::fresh_process_transition_replay_rechecks_sources_and_inverses",
-                "--nocapture",
-            ])
-            .env(KEY, &data)
-            .output()
-            .unwrap();
-        assert!(
-            child.status.success(),
-            "{} {}",
-            String::from_utf8_lossy(&child.stdout),
-            String::from_utf8_lossy(&child.stderr)
+        let line = crate::replay::record(
+            "transition::fresh_process_transition_replay_rechecks_sources_and_inverses",
+            KEY,
+            &data,
+            "TRANSITION ",
         );
-        let text = String::from_utf8(child.stdout).unwrap();
-        let line = text
-            .lines()
-            .find(|l| l.starts_with("TRANSITION "))
-            .unwrap()
-            .to_owned();
         if let Some(expected) = previous {
             assert_eq!(line, expected);
         }

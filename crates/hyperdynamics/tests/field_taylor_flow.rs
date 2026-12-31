@@ -587,23 +587,12 @@ fn fresh_process_replay_regenerates_the_complete_flow_evidence() {
         let encoded =
             serde_json::to_string(&(&definition, 3usize, method, policy, proposal)).unwrap();
         for _ in 0..2 {
-            let output = std::process::Command::new(crate::replay::binary().unwrap())
-                .args([
-                    "--exact",
-                    "fresh_process_replay_regenerates_the_complete_flow_evidence",
-                    "--nocapture",
-                ])
-                .env(KEY, &encoded)
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "{}{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
+            let row = crate::replay::record(
+                "fresh_process_replay_regenerates_the_complete_flow_evidence",
+                KEY,
+                &encoded,
+                "FLOW ",
             );
-            let text = String::from_utf8(output.stdout).unwrap();
-            let row = text.lines().find(|l| l.starts_with("FLOW ")).unwrap();
             assert_eq!(row, expected);
         }
     }
