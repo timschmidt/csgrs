@@ -2,8 +2,8 @@
 //!
 //! Orientation, cross-product, and scalar interval decisions follow the selected
 //! policy; exact coordinate storage does not make every decision exact. Retained
-//! orientation/fact entrypoints require matching current sources and do not
-//! independently validate that association. Spatial intersection receipts include
+//! orientations require matching sources. Segment collapse hints are checked
+//! against the current coordinates. Spatial intersection receipts include
 //! the endpoint comparisons used to reduce a segment to a point. Supporting-line
 //! construction exposes the denominator receipt through [`crate::intersect_supporting_lines2`].
 //! Collinear overlap tests compact borrowed endpoints in a fixed array.
@@ -189,12 +189,12 @@ pub(crate) fn classify_collinear_point_segment_with_policy(
     }
 }
 
-/// Classify a planar point using segment facts that must match the current endpoints.
+/// Classify a planar point with an optional shortcut for a collapsed segment.
 ///
-/// Known-degenerate facts bypass orientation and compare only `a` with the query;
-/// `b` is not rechecked. Other facts fall through to the ordinary path. Stale facts
-/// can change the answer, so source association is a caller precondition. Consumed
-/// predicate receipts are preserved, but facts carry no inherited receipt here.
+/// A positive collapse hint skips orientation only after structural equality
+/// or a fresh zero displacement proves that the current endpoints coincide.
+/// Otherwise the ordinary classifier runs. The snapshot supplies no certainty.
+/// Decisions about the query use the supplied policy and retain their receipts.
 pub fn classify_point_segment_with_policy_and_facts(
     a: &Point2,
     b: &Point2,
@@ -205,9 +205,9 @@ pub fn classify_point_segment_with_policy_and_facts(
     classify_point_segment_impl(a, b, point, policy, Some(segment_facts), None, None)
 }
 
-/// Apply a trusted degeneracy shortcut, then selected retained/direct orientation and bounds.
+/// Check any collapse hint before choosing orientation and bounds.
 ///
-/// Known-degenerate facts use only endpoint a. Otherwise line+query evidence takes
+/// A proved collapse needs only endpoint a. Otherwise line and query evidence take
 /// priority over line evidence, then direct orientation. Query evidence without a
 /// line is ignored. Nonzero orientation returns OffLine; zero delegates to the
 /// collinear classifier, accumulating receipts and propagating Unknown.
@@ -222,7 +222,7 @@ fn classify_point_segment_impl(
 ) -> PredicateOutcome<PointSegmentLocation> {
     let mut trace = DecisionTrace::default();
 
-    if segment_facts.and_then(Segment2Facts::known_degenerate) == Some(true) {
+    if confirmed_collapse(a, b, segment_facts) {
         return match classify_degenerate_point_segment(a, point, policy, &mut trace) {
             Ok(location) => PredicateOutcome::decided(location, trace.certainty, trace.stage),
             Err(unknown) => unknown.into_outcome(),
@@ -343,8 +343,8 @@ pub fn point_on_segment_with_orientation_and_query_and_policy(
 
 /// Map fact-assisted classification to closed membership, preserving its receipt or Unknown.
 ///
-/// Facts must match the supplied endpoints; see
-/// [`crate::classify_point_segment_with_facts`] for the trusted degeneracy shortcut.
+/// [`crate::classify_point_segment_with_facts`] checks a positive collapse
+/// hint against the current endpoints before omitting orientation.
 pub fn point_on_segment_with_policy_and_facts(
     a: &Point2,
     b: &Point2,
@@ -603,7 +603,8 @@ pub fn classify_segment3_intersection_with_policy(
         Err(unknown) => return unknown.into_outcome(),
     }
 
-    let axis = nonzero_axis(normal_signs).expect("normal has a certified nonzero component");
+    let axis = nonzero_axis(normal_signs)
+        .expect("normal has a nonzero component under the selected policy");
     let t_numerators = cross3(&ac, &cd);
     let u_numerators = cross3(&ac, &ab);
     let t = match classify_parameter_01(
@@ -658,13 +659,14 @@ pub fn classify_segment_intersection_with_policy(
     classify_segment_intersection_impl(a, b, c, d, policy, None, None)
 }
 
-/// Classify planar segments using source-matching facts for optional collapse reductions.
+/// Classify two closed planar segments with checked collapse hints.
 ///
-/// Known-degenerate facts are trusted without rechecking their endpoints. Two
-/// collapsed operands reduce to point equality; one reduces to point membership.
-/// Other inputs use four orientations. Facts carry no source binding or receipt
-/// here, so stale or misassociated snapshots can produce incorrect classifications.
-/// The remaining decisions use the supplied policy and preserve their receipts.
+/// A positive hint can reduce a segment to a point only after checking the
+/// current coordinates. Two such points need one equality test. For one point,
+/// contact at an endpoint also requires distinguishing a shared singleton
+/// from a touch. Without a confirmed collapse, use four orientations.
+/// The policy governs all predicate decisions, including any additional
+/// equality check. An unresolved decision propagates.
 pub fn classify_segment_intersection_with_policy_and_facts(
     a: &Point2,
     b: &Point2,
@@ -677,7 +679,7 @@ pub fn classify_segment_intersection_with_policy_and_facts(
     classify_segment_intersection_impl(a, b, c, d, policy, Some(first_facts), Some(second_facts))
 }
 
-/// Try trusted known-collapse reductions, then use the ordinary four-orientation classifier.
+/// Try checked collapse reductions, then use the ordinary four-orientation classifier.
 fn classify_segment_intersection_impl(
     a: &Point2,
     b: &Point2,
@@ -805,11 +807,16 @@ fn finish_planar_endpoint_touch(
     }
 }
 
-/// Reduce only facts known to mark collapsed planar segments, trusting their source association.
-///
-/// Return None if neither operand is known collapsed. For both, compare a and c;
-/// for one, map membership against the other segment. No endpoint collapse is
-/// revalidated, and the facts themselves contribute no certainty receipt.
+/// Let a snapshot request a proof, never supply one. Matching scalar
+/// representations suffice. Distinct representations can still subtract
+/// to structural zero, so retain the displacement owner's proof as well.
+fn confirmed_collapse(a: &Point2, b: &Point2, facts: Option<Segment2Facts>) -> bool {
+    facts.and_then(Segment2Facts::known_degenerate) == Some(true)
+        && (a == b || crate::geometry::segment2_facts(a, b).known_degenerate() == Some(true))
+}
+
+/// Compare two confirmed points directly or locate one on the other segment.
+/// Return None to request ordinary classification if neither hint proves out.
 fn classify_known_degenerate_segment_intersection(
     a: &Point2,
     b: &Point2,
@@ -820,10 +827,10 @@ fn classify_known_degenerate_segment_intersection(
     second_facts: Option<Segment2Facts>,
 ) -> Option<PredicateOutcome<SegmentIntersection>> {
     match (
-        first_facts.and_then(Segment2Facts::known_degenerate),
-        second_facts.and_then(Segment2Facts::known_degenerate),
+        confirmed_collapse(a, b, first_facts),
+        confirmed_collapse(c, d, second_facts),
     ) {
-        (Some(true), Some(true)) => {
+        (true, true) => {
             let mut trace = DecisionTrace::default();
             Some(match points_equal(a, c, policy, &mut trace) {
                 Ok(true) => PredicateOutcome::decided(
@@ -839,36 +846,57 @@ fn classify_known_degenerate_segment_intersection(
                 Err(unknown) => unknown.into_outcome(),
             })
         }
-        (Some(true), _) => Some(point_segment_intersection_from_classifier(
-            classify_point_segment_impl(c, d, a, policy, second_facts, None, None),
+        (true, false) => Some(point_segment_intersection_from_classifier(
+            classify_point_segment_with_policy(c, d, a, policy),
+            c,
+            d,
+            policy,
         )),
-        (_, Some(true)) => Some(point_segment_intersection_from_classifier(
-            classify_point_segment_impl(a, b, c, policy, first_facts, None, None),
+        (false, true) => Some(point_segment_intersection_from_classifier(
+            classify_point_segment_with_policy(a, b, c, policy),
+            a,
+            b,
+            policy,
         )),
-        _ => None,
+        (false, false) => None,
     }
 }
 
-/// Map point membership to EndpointTouch or Disjoint, forwarding the supplied receipt or Unknown.
+/// Map the location of a confirmed singleton on `ab` to the intersection relation.
+///
+/// An endpoint hit can mean identity even when the other snapshot failed
+/// to report a collapse. Check the current displacement only on that branch.
+/// If structural evidence is inconclusive, include the equality decision in
+/// the membership receipt or forward its refusal.
 fn point_segment_intersection_from_classifier(
     outcome: PredicateOutcome<PointSegmentLocation>,
+    a: &Point2,
+    b: &Point2,
+    policy: PredicatePolicy,
 ) -> PredicateOutcome<SegmentIntersection> {
-    match outcome {
-        PredicateOutcome::Decided {
-            value,
-            certainty,
-            stage,
-        } => PredicateOutcome::decided(
-            if value.is_on_segment() {
-                SegmentIntersection::EndpointTouch
+    let mut trace = DecisionTrace::default();
+    let relation = match decided(outcome, &mut trace) {
+        Err(unknown) => return unknown.into_outcome(),
+        Ok(PointSegmentLocation::OnEndpoint) => {
+            let collapsed = match crate::geometry::segment2_facts(a, b).known_degenerate() {
+                Some(value) => value,
+                None => match points_equal(a, b, policy, &mut trace) {
+                    Ok(value) => value,
+                    Err(unknown) => return unknown.into_outcome(),
+                },
+            };
+            if collapsed {
+                SegmentIntersection::Identical
             } else {
-                SegmentIntersection::Disjoint
-            },
-            certainty,
-            stage,
-        ),
-        PredicateOutcome::Unknown { needed, stage } => PredicateOutcome::unknown(needed, stage),
-    }
+                SegmentIntersection::EndpointTouch
+            }
+        }
+        Ok(PointSegmentLocation::OnSegment) => SegmentIntersection::EndpointTouch,
+        Ok(PointSegmentLocation::CollinearOutside | PointSegmentLocation::OffLine) => {
+            SegmentIntersection::Disjoint
+        }
+    };
+    PredicateOutcome::decided(relation, trace.certainty, trace.stage)
 }
 
 /// Map point membership to the spatial relation, including the endpoint-equality decisions
@@ -1906,6 +1934,67 @@ mod tests {
         );
     }
 
+    /// A common start does not certify identity with an unresolved span.
+    /// A terminal tie can hide either sign of a nonzero displacement. Reusing
+    /// the same coordinates afterwards must still require a strict proof.
+    #[test]
+    fn singleton_contact_requires_current_endpoint_equality() {
+        let origin = p2(0, 0);
+        let hint = crate::geometry::segment2_facts(&origin, &origin);
+        for sign in [-1, 1] {
+            let (delta, hidden) = crate::test_support::terminal_displacement(sign);
+            let end = Point2::new(hidden, real(0));
+            let visible = Point2::new(delta, real(0));
+            let classify = |b, policy| {
+                crate::classify_segment_intersection_with_facts(
+                    &origin, &origin, &origin, b, hint, hint, policy,
+                )
+            };
+            assert_eq!(
+                classify(&visible, PredicatePolicy::STRICT).value(),
+                Some(SegmentIntersection::EndpointTouch)
+            );
+            assert_eq!(
+                crate::geometry::segment2_facts(&origin, &end).known_degenerate(),
+                None
+            );
+            for policy in [PredicatePolicy::STRICT, APPROX, PredicatePolicy::STRICT] {
+                let result = classify(&end, policy);
+                // The common start also gives a direct exact membership proof.
+                // Isolate the extra equality decision from interval comparisons.
+                let reduced = point_segment_intersection_from_classifier(
+                    PredicateOutcome::decided(
+                        PointSegmentLocation::OnEndpoint,
+                        Certainty::Exact,
+                        Escalation::Structural,
+                    ),
+                    &origin,
+                    &end,
+                    policy,
+                );
+                assert_eq!(reduced, result);
+                if policy == APPROX {
+                    assert!(
+                        matches!(
+                            result,
+                            PredicateOutcome::Decided {
+                                value: SegmentIntersection::Identical,
+                                certainty: Certainty::Approximate,
+                                ..
+                            }
+                        ),
+                        "{result:?}"
+                    );
+                } else {
+                    assert!(
+                        matches!(result, PredicateOutcome::Unknown { .. }),
+                        "{result:?}"
+                    );
+                }
+            }
+        }
+    }
+
     /// Check collapsed point-on-segment, disjoint point pairs, and identical points with matching facts.
     #[test]
     fn fact_aware_segment_classifier_reduces_point_segment_cases() {
@@ -2409,10 +2498,12 @@ mod tests {
         ));
 
         assert!(matches!(
-            point_segment_intersection_from_classifier(PredicateOutcome::unknown(
-                RefinementNeed::RealRefinement,
-                Escalation::Undecided,
-            )),
+            point_segment_intersection_from_classifier(
+                PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided,),
+                &origin,
+                &origin,
+                PredicatePolicy::STRICT
+            ),
             PredicateOutcome::Unknown { .. }
         ));
         assert!(matches!(
@@ -2424,11 +2515,16 @@ mod tests {
         ));
 
         assert_eq!(
-            point_segment_intersection_from_classifier(PredicateOutcome::decided(
-                PointSegmentLocation::CollinearOutside,
-                Certainty::Exact,
-                Escalation::Exact,
-            ))
+            point_segment_intersection_from_classifier(
+                PredicateOutcome::decided(
+                    PointSegmentLocation::CollinearOutside,
+                    Certainty::Exact,
+                    Escalation::Exact,
+                ),
+                &origin,
+                &origin,
+                PredicatePolicy::STRICT
+            )
             .value(),
             Some(SegmentIntersection::Disjoint)
         );

@@ -52,7 +52,12 @@ impl std::fmt::Display for LinePathSegmentError {
 
 impl std::error::Error for LinePathSegmentError {}
 
-/// Cached structural facts for one line path segment.
+/// Structural snapshots and an axis decision for a closed segment.
+///
+/// A [`LinePathSegment`] keeps its endpoints and facts together.
+/// A detached copy has no source binding. Pass the original endpoints
+/// with `segment` when querying incidence. Hyperlimit checks any collapse
+/// shortcut against those coordinates.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LinePathSegmentFacts {
     /// Structural facts from `hyperlimit` for the closed segment.
@@ -61,15 +66,22 @@ pub struct LinePathSegmentFacts {
     pub endpoint_exact: RealExactSetFacts,
     /// Symbolic families present in endpoint coordinates.
     pub symbolic_dependencies: SymbolicDependencyMask,
-    /// Certified axis alignment when available.
+    /// Constant y selects X, including coincident endpoints. Otherwise
+    /// constant x selects Y. A diagonal has no axis.
     pub axis_aligned: Option<Axis>,
-    /// Whether the endpoints are structurally known to be the same point.
+    /// Zero displacement gives `Some(true)`, a proved nonzero component
+    /// gives `Some(false)`. Structural evidence alone can be inconclusive
+    /// even after the bounds were certified.
     pub known_degenerate: Option<bool>,
     /// Structural facts for the segment bounds.
     pub bounds: Aabb2Facts,
 }
 
-/// Exact straight path segment.
+/// Closed straight path from the first endpoint to the last.
+///
+/// Construction certifies coordinate orders for the box. Derived equality
+/// compares the stored representations, traversal and metadata. Use
+/// [`Self::exact_endpoint_equal`] for a policy-dependent geometric comparison.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LinePathSegment {
     /// First endpoint in the declared traversal.
@@ -219,8 +231,14 @@ impl LinePathSegment {
         }
     }
 
-    /// Checks both endpoint pairings, including reversal. The returned
-    /// predicate outcome carries the certainty allowed by the caller's policy.
+    /// Compare unordered endpoint pairs under the supplied policy.
+    ///
+    /// Evaluates all four point comparisons. A matching pairing suffices
+    /// for equality. Proving inequality requires a mismatch in each pairing.
+    /// The result carries the evidence used by the Boolean combination.
+    /// Only a certified decision establishes equality or inequality. An
+    /// approximate terminal can decide a comparison that strict evaluation
+    /// leaves unresolved even when both segments have certified bounds.
     pub fn exact_endpoint_equal(
         &self,
         other: &Self,

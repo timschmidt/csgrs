@@ -67,9 +67,12 @@ mod receipt;
 /// and collapsed inputs in every order. Constant leading coordinates force
 /// equality checks to reach the last axis. Oblique lines exercise reversed
 /// bounds. The four supplied zero orientations follow from the embeddings.
+/// Also substitute every pair of collapse flags independently of the inputs.
 #[test]
 fn closed_interval_oracle_covers_direct_and_retained_inputs() {
     let zeros = [PredicateOutcome::decided(Sign::Zero, Certainty::Exact, Escalation::Exact); 4];
+    let singleton = segment2_facts(&planar(0), &planar(0));
+    let span = segment2_facts(&planar(0), &planar(1));
     for row in 0..625 {
         let scalars = [1, 5, 25, 125].map(|k| (row / k) % 5 - 2);
         let (xy, xyz) = expected(scalars);
@@ -103,12 +106,21 @@ fn closed_interval_oracle_covers_direct_and_retained_inputs() {
                     ),
                     direct
                 );
-                assert_eq!(
-                    receipt::certified(classify_segment_intersection_with_facts(
-                        &a, &b, &c, &d, first, second, policy
-                    )),
-                    xy
-                );
+                for (left, right) in [
+                    (first, second),
+                    (singleton, singleton),
+                    (singleton, span),
+                    (span, singleton),
+                    (span, span),
+                ] {
+                    assert_eq!(
+                        receipt::certified(classify_segment_intersection_with_facts(
+                            &a, &b, &c, &d, left, right, policy
+                        )),
+                        xy,
+                        "{scalars:?} {left:?} {right:?}"
+                    );
+                }
                 assert_eq!(
                     classify_segment3_intersection(&u, &v, &w, &z, policy),
                     PredicateOutcome::decided(xyz, Certainty::Exact, Escalation::Exact),
@@ -251,7 +263,117 @@ fn identical_pairs_retain_length_only_in_their_sources() {
                     comparisons
                 );
                 assert_eq!(calls.layer_count("hyperlimit"), comparisons + 4);
+
+                let checked = trace::with_recording(|| {
+                    classify_segment_intersection_with_facts(&a, &b, &c, &d, first, second, policy)
+                });
+                let calls = trace::take_trace();
+                assert_eq!(checked, direct);
+                let expected_calls = if collapsed { 2 } else { comparisons + 4 };
+                assert_eq!(calls.layer_count("hyperlimit"), expected_calls);
+                assert_eq!(
+                    calls.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                    if collapsed { 2 } else { comparisons }
+                );
             }
+        }
+    }
+}
+
+/// Moving one endpoint turns a cached point into a span with an interior.
+#[test]
+fn stale_point_hint_preserves_interior() {
+    let a = planar(0);
+    let mut b = a.clone();
+    let stale = segment2_facts(&a, &b);
+    b.x = 4.into();
+    for policy in POLICIES {
+        assert_eq!(
+            receipt::certified(hyperlimit::classify_point_segment_with_facts(
+                &a,
+                &b,
+                &planar(2),
+                stale,
+                policy
+            )),
+            hyperlimit::PointSegmentLocation::OnSegment
+        );
+    }
+}
+
+/// The Boolean projection must also retain the newly admitted midpoint.
+#[test]
+fn stale_point_hint_preserves_membership() {
+    let a = planar(0);
+    let mut b = a.clone();
+    let stale = segment2_facts(&a, &b);
+    b.x = 4.into();
+    for policy in POLICIES {
+        assert!(receipt::certified(hyperlimit::point_on_segment_with_facts(
+            &a,
+            &b,
+            &planar(2),
+            stale,
+            policy
+        )));
+    }
+}
+
+/// A perpendicular through the midpoint crosses both interiors after the move.
+#[test]
+fn stale_point_hint_preserves_crossing() {
+    let a = planar(0);
+    let mut b = a.clone();
+    let stale = segment2_facts(&a, &b);
+    b.x = 4.into();
+    let [c, d] = [-1, 1].map(|y| Point2::new(2.into(), y.into()));
+    for policy in POLICIES {
+        assert_eq!(
+            receipt::certified(classify_segment_intersection_with_facts(
+                &a,
+                &b,
+                &c,
+                &d,
+                stale,
+                segment2_facts(&c, &d),
+                policy
+            )),
+            SegmentIntersection::Proper
+        );
+    }
+}
+
+/// Two perpendicular spans with a common start only share that one endpoint.
+#[test]
+fn stale_pair_of_hints_cannot_establish_identity() {
+    let a = planar(0);
+    let b = planar(4);
+    let d = Point2::new(0.into(), 4.into());
+    let stale = segment2_facts(&a, &a);
+    for policy in POLICIES {
+        assert_eq!(
+            receipt::certified(classify_segment_intersection_with_facts(
+                &a, &b, &a, &d, stale, stale, policy
+            )),
+            SegmentIntersection::EndpointTouch
+        );
+    }
+}
+
+/// A stale nonzero displacement must not turn equal points into a single touch.
+#[test]
+fn stale_nonzero_hint_preserves_point_identity() {
+    let a = planar(0);
+    let collapsed = segment2_facts(&a, &a);
+    let stale = segment2_facts(&a, &planar(4));
+    for policy in POLICIES {
+        for (first, second) in [(collapsed, stale), (stale, collapsed)] {
+            assert_eq!(
+                receipt::certified(classify_segment_intersection_with_facts(
+                    &a, &a, &a, &a, first, second, policy
+                )),
+                SegmentIntersection::Identical
+            );
         }
     }
 }

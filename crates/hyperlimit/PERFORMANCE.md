@@ -164,6 +164,10 @@ containment, and intersection queries. Those operations now use
 `classify_point_segment3`, `point_on_segment3`, and
 `classify_segment3_intersection` directly.
 
+These measurements predate endpoint validation. Current calls check positive
+collapse hints against the coordinates and may also check for a second
+singleton on endpoint contact.
+
 The paired point benchmark measured 394.33 ns through the former carrier
 against a 380.51 ns immediate control. After migration, the two identical
 immediate rows measured 401.73 ns and 403.24 ns: both shared run-wide drift,

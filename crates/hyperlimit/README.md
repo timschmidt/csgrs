@@ -172,6 +172,12 @@ overlap. An endpoint can lie inside the other segment. The classifiers
 keep up to four endpoint references inline and propagate unresolved
 comparisons. Scalar arithmetic can still allocate.
 
+Planar segment predicates treat `Segment2Facts` as hints. A collapse
+shortcut checks the current endpoints before reducing a segment to a
+point. An endpoint hit can require another equality decision to distinguish
+a touch from two identical points. Retained orientation inputs still
+require the original ordered coordinates.
+
 Use `view.turns(policy)` to check local turn consistency. Use
 `view.report(policy)` when you also need structural edge counts and
 signed area. Inspect `signed_area` and `convexity` separately. An exact

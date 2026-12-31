@@ -865,7 +865,7 @@ pub use predicates::segment::classify_point_segment_with_orientation_and_query_a
 /// Tests collinearity before separating extensions, endpoints and segment interior.
 ///
 pub use predicates::segment::classify_point_segment_with_policy as classify_point_segment;
-/// Trusts retained displacement facts to shortcut collapsed segments.
+/// Checks a collapse hint before reducing membership to point equality.
 ///
 pub use predicates::segment::classify_point_segment_with_policy_and_facts as classify_point_segment_with_facts;
 /// Locates a point on or off a spatial segment, handling coincident endpoints.
@@ -877,7 +877,7 @@ pub use predicates::segment::classify_segment_intersection_with_known_orientatio
 /// Distinguishes endpoint contact, overlap and proper crossing of closed segments.
 ///
 pub use predicates::segment::classify_segment_intersection_with_policy as classify_segment_intersection;
-/// Uses retained segment facts to reduce known collapses to point queries.
+/// Checks collapse hints against current endpoints before reducing to point queries.
 ///
 pub use predicates::segment::classify_segment_intersection_with_policy_and_facts as classify_segment_intersection_with_facts;
 /// Handles collapsed and parallel segments as well as skew spatial lines.
@@ -895,7 +895,7 @@ pub use predicates::segment::point_on_segment_with_orientation_and_query_and_pol
 /// Includes both endpoints in planar membership and keeps the decision receipt.
 ///
 pub use predicates::segment::point_on_segment_with_policy as point_on_segment;
-/// Uses trusted endpoint facts to test membership in a closed planar segment.
+/// Tests closed membership with a checked hint for coincident endpoints.
 ///
 pub use predicates::segment::point_on_segment_with_policy_and_facts as point_on_segment_with_facts;
 /// Includes endpoint contact and preserves uncertainty for a spatial segment.

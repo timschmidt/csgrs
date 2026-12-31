@@ -20804,3 +20804,84 @@ digest `4d18933b2496496d910592c5dc9e8c1d11f9648e615072efce8d77abdc1926be`).
 - Whole-file SHA-256 `crates/hyperlimit/tests/retained_report_contracts.rs` `c7cff956bc3377c2b288d81492d70b0721e0880c2f86f039cae3ad25cfc0fc4d`
 - Whole-file SHA-256 `crates/hyperlimit/src/predicates/mod.rs` `599c74167097c74386d4ebfc3d37f1fbdf4b421ead5e0d3ff12adea857d52c06`
 - Whole-file SHA-256 `crates/hyperlimit/fuzz/fuzz_targets/predicate_invariants.rs` `61a72cf15fdefc9710d95fd46862bf44011a88aefbc36b6186dcf6253560ad50`
+
+## Checked segment collapse hints (31 December 2026)
+
+Hyperlimit owns the closed segment relation and its receipt (P3, P4,
+P6, P8–P11, P19). Five tests failed on `412b494d1`. Moving an endpoint
+left a cached singleton that excluded the new midpoint, returned
+false membership and hid a proper crossing. Sharing that snapshot
+between perpendicular spans certified identity. Reusing a nonzero
+displacement for one of two equal singletons produced a touch.
+
+A positive hint now requests a check of the current endpoint
+representations or the structural zero of their difference. No
+positive proof means no reduction for that operand. A confirmed
+point hitting another endpoint also needs the other segment's
+collapse status. If the fresh displacement is inconclusive, endpoint
+comparison contributes its receipt or refusal. This can add scalar
+work and allocation on that branch. No timing or memory bound was
+measured. Detached orientations still require matching sources.
+
+- The closed interval oracle checked 625 ordered quadruples in two
+  planar embeddings under both policies with current facts and all
+  four substituted flag pairs. It retained the direct, known-sign
+  and spatial controls. For hidden displacements of either sign
+  with magnitude 2^-2100, strict remained unresolved before and after
+  an approximate identity. The visible controls gave a touch. Matching
+  singleton hints used two rational comparisons and no orientations.
+- Traced the eleven calls in Hyperpath arrangement, PCB and keepout
+  code back to the endpoints and snapshots of each line segment.
+  Reviewed construction, traversal, structural facts, length and
+  policy-dependent equality, including reversal. Certified bounds alone
+  cannot settle comparisons between different segments.
+- The Hyperpath keepout count also failed on the unmodified parent.
+  The parent and the predicate repair gave identical trace rows.
+  At `03132f9a7`, 14 negations hit the integer pool and 24 reused
+  retained negatives. All 38 now hit the pool. The 2,430 non-rational
+  events match across revisions. Rational events changed from 146 to
+  219 on the first repeat and 217 when warm. Temporary counts changed
+  from 502 to 471 and 469. The independent test process keeps PCB
+  setup from warming these slots. It pins both stages, rational paths,
+  total and reducer counts, and the original 715 predicate and 674
+  sign or zero events, with no approximation or unknown facts.
+
+Stable formatting and focused Clippy passed. Hyperlimit passed 304
+default, 331 all-feature and 304 minimal library tests. All-feature
+tests passed 531 including the library, plus five doctests and two
+benchmark smoke cases. All 32 dispatch report rows matched the parent.
+Hyperpath passed 722 all-feature tests, eight doctests, 49 selected
+default tests and both trace tests serially. Rust 1.95 and WASI each
+passed 53 Hyperlimit and two Hyperpath cases. Nightly passed 101
+and two respectively.
+
+Nightly Hyperlimit public, private and hidden docs passed with warnings
+denied for all three configurations. Expanded checks covered 331 unit
+and 75 integration tests. Hidden inventories still count 347 derived
+members without direct prose, 353 with all features. Raw rendered
+checks flagged 22 compiler Eq methods per hidden library view. Separate
+generated notes verified. Hyperpath public and private docs passed
+link checks with all features and no defaults. Both isolated test
+inventories passed field, link and expanded checks.
+
+All 1,302 block locals and 104,530 of 106,521 parsed declarations
+had literal documentation. The rest resolved to 1,988 modules
+with inner prose and three README inclusions. All 115 integration
+digests matched. The CORE report matched archived sources, 40 serial
+failures, four controls and supplemental probes including R9, C3
+and T5. No new upstream run or finding. Clean patch replay verified
+six whole-file versions. Other exports and callers received focused
+review only. Repository totals are 1,354 of 3,663 Rust files with
+matching records. Full workflow checks remain waived.
+
+Local evidence branch `rustdoc-segment-20261231` at
+`9fb67a0853a73a10e2535abe46925e555d8f2e18` retains
+`docs/evidence/2026-12-31-segment` (87 files, 634,303 bytes,
+digest `7c8bbd4c2da3c9631ab43cbc06322551956572f7aa15f69d59b445eeb96ec450`).
+
+- Whole-file SHA-256 `crates/hyperlimit/src/predicates/segment.rs` `70d1906985d641b08900dc33170e838963ecd1171983233bb696fdaddbcce959`
+- Whole-file SHA-256 `crates/hyperlimit/tests/collinear_segments.rs` `bd275df6f77518ed9fb62b6f0f478c3f198c95cce754dd0f7d61f2c50e63d653`
+- Whole-file SHA-256 `crates/hyperpath/src/segment.rs` `7a5d5f9b374960d14299a4daa4415a30ff4c9a352efd609cde25e35bcdfaaa03`
+- Whole-file SHA-256 `crates/hyperpath/tests/dispatch_trace.rs` `0462c7fb7bf5d629e19e400af96be09469ce6b053b87dc1446860bf9dfef799a`
+- Whole-file SHA-256 `crates/hyperpath/tests/keepout_dispatch.rs` `9ce608b8aef822e3e1dfdec0c98b18530a5911da871c8e2cbf62f220255f70c5`
+- Whole-file SHA-256 `crates/hyperpath/tests/support/routing_inputs.rs` `c52157b7f8cc118f33e5b0a662eabfdd7dfa7921be4e57f616258d456327b708`

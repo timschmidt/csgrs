@@ -2,6 +2,10 @@
 
 ## [0.5.0] - Unreleased
 
+- Planar segment predicates now check collapse hints against the current
+  endpoints. A stale snapshot can no longer erase an interior crossing or
+  certify that a shared endpoint makes two segments identical.
+
 - Explicit plane evidence borrows its source. Triangle reports preserve
   each vertex outcome and the certainty or refusal of the relation.
 - Plane/box reports preserve exact extrema across approximate choices.
