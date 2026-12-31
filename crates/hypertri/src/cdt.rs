@@ -424,9 +424,14 @@ pub(crate) fn constrained_delaunay_convex_hull_inner(
 /// entry point never inserts Steiner points, the returned triangles index the
 /// caller's point slice directly. The active policy and aggregate certainty
 /// govern every predicate used to establish those postconditions.
-/// A refused hull, corridor or edge table returns [`Error::ReservationFailed`].
-/// The endpoint search can visit quadratically many pairs and performs
-/// further incidence and predicate checks for each candidate.
+/// If a diagonal test is undecided, disjoint face components separated
+/// by protected edges can still rule out the diagonal. Connectivity alone
+/// cannot establish that a straight segment is admissible. A missing
+/// required proof returns [`Error::PredicateUndecided`].
+/// The endpoint search can visit quadratically many pairs. Checking
+/// separation can sort three edge uses per face and requires temporary
+/// storage linear in the face count. A refused hull, corridor, component
+/// or edge table returns [`Error::ReservationFailed`].
 pub fn constrained_triangulation_convex_hull(
     context: &TriangulationContext,
     points: &[ExactPoint],
@@ -444,7 +449,7 @@ pub fn constrained_triangulation_convex_hull(
 ///
 /// Three points of one line in `collinear` have orientation zero without a
 /// determinant, which an exact zero would otherwise need a proof for; their
-/// positions along the line are still decided by exact comparisons. Every
+/// positions along the line still require comparisons under the policy. Every
 /// other predicate, and the postconditions, are those of
 /// [`constrained_triangulation_convex_hull`]. The facts' certainty joins the
 /// outcome's when a fact is used, and facts that consumed the approximate
@@ -2085,12 +2090,22 @@ mod tests {
 
     /// Keep the three diagonal sites without creating a zero-area face.
     #[test]
-    fn delaunay_rejects_collinear_triangle() {
+    fn delaunay_keeps_collinear_sites_without_faces() {
         let points = vec![p(0, 0), p(1, 1), p(2, 2)];
 
-        let triangulation = approx_delaunay(&points).unwrap();
-
-        assert!(triangulation.triangles().is_empty());
+        for context in [
+            TriangulationContext::new(hyperlimit::PredicatePolicy::STRICT),
+            APPROX,
+        ] {
+            let result = delaunay(&context, &points).unwrap();
+            assert_eq!(result.certainty, crate::TriangulationCertainty::Certified);
+            assert_eq!(result.value.points(), points);
+            assert!(result.value.triangles().is_empty());
+            assert_eq!(
+                result.value.validate(&context).unwrap().certainty,
+                result.certainty
+            );
+        }
     }
 
     /// Five collinear sites require no protected edges. Check both construction certainty
@@ -2728,7 +2743,7 @@ mod tests {
     /// Select the requested cocircular square diagonal and exclude its crossing
     /// alternative.
     #[test]
-    fn constrained_non_delaunay_diagonal_is_recovered_by_edge_flips() {
+    fn constrained_square_recovers_other_cocircular_diagonal() {
         let points = vec![p(0, 0), p(2, 0), p(2, 2), p(0, 2)];
         let constraints = vec![Constraint::new(1, 3)];
 
@@ -2869,7 +2884,7 @@ mod tests {
     /// Check topology and free-edge legality separately when the square's diagonal is
     /// protected.
     #[test]
-    fn validation_allows_constrained_interior_edge_to_be_non_delaunay() {
+    fn validation_accepts_protected_cocircular_diagonal() {
         let points = vec![p(0, 0), p(2, 0), p(2, 2), p(0, 2)];
         let constraints = vec![Constraint::new(1, 3)];
 
@@ -2879,6 +2894,66 @@ mod tests {
         triangulation
             .validate_unconstrained_edges_are_delaunay(&APPROX)
             .unwrap();
+    }
+
+    /// Site 2 lies strictly inside the circle through 0, 1 and 3. Its squared
+    /// distance to (2, 3/2) is 5/4 and the squared radius is 25/4.
+    /// Both builders must recover diagonal 1–3 in either direction. Removing
+    /// protection from those same faces must fail only the legality audit.
+    #[test]
+    fn validation_allows_constrained_interior_edge_to_be_non_delaunay() {
+        use crate::TriangulationCertainty::Certified;
+        let points = [p(0, 0), p(4, 0), p(3, 2), p(0, 3)];
+        for context in [
+            TriangulationContext::new(hyperlimit::PredicatePolicy::STRICT),
+            APPROX,
+        ] {
+            let free = delaunay(&context, &points).unwrap();
+            assert_eq!(free.certainty, Certified);
+            assert!(triangulation_has_edge(
+                free.value.triangles(),
+                Constraint::new(0, 2)
+            ));
+            for edge in [Constraint::new(1, 3), Constraint::new(3, 1)] {
+                for build in [constrained_delaunay, constrained_delaunay_convex_hull] {
+                    let result = build(&context, &points, &[edge]).unwrap();
+                    assert_eq!(result.certainty, Certified);
+                    let mesh = result.value;
+                    assert_eq!(mesh.points(), points);
+                    assert_eq!(mesh.constraints(), &[edge]);
+                    assert_eq!(mesh.constraint_edges().len(), 1);
+                    assert_eq!(mesh.validate(&context).unwrap().certainty, Certified);
+                    assert_eq!(
+                        mesh.validate_unconstrained_edges_are_delaunay(&context)
+                            .unwrap()
+                            .certainty,
+                        Certified
+                    );
+
+                    let mut faces = mesh.triangles().to_vec();
+                    for face in &mut faces {
+                        let first = (0..3).min_by_key(|&i| face[i]).unwrap();
+                        face.rotate_left(first);
+                    }
+                    faces.sort_unstable();
+                    assert_eq!(faces, [[0, 1, 3], [1, 2, 3]]);
+
+                    let bare = ConstrainedTriangulation::from_parts(
+                        points.to_vec(),
+                        vec![],
+                        mesh.triangles().to_vec(),
+                    );
+                    assert_eq!(bare.validate(&context).unwrap().certainty, Certified);
+                    assert_eq!(
+                        bare.validate_unconstrained_edges_are_delaunay(&context)
+                            .unwrap_err(),
+                        Error::InvalidInput {
+                            reason: "unconstrained interior edge violates Delaunay legality"
+                        }
+                    );
+                }
+            }
+        }
     }
 
     /// Even after splitting the overlap, four collinear sites cannot realize a protected

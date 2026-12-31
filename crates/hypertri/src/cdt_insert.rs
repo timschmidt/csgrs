@@ -9,6 +9,9 @@
 //! Finish with local empty-circle checks or deterministic endpoint ordering.
 //! The builders check the resulting topology before publishing it. The shared
 //! evaluator tracks any qualified predicates across all these steps.
+//! A missing turn can be bypassed only with an independent witness,
+//! such as a separating line, a different proved ear or disconnected
+//! face components on opposite sides of protected edges.
 //!
 //! A single local replacement checks and reserves its new links and slots
 //! before changing live topology. A batch can fail after earlier flips.
@@ -1010,9 +1013,11 @@ fn close_constraint_cavity_holes(
 
 /// Clip ears in the supplied winding, first removing intermediate zero turns
 /// except at protected reversals or repeated visits on a protected walk.
-/// A collapsed side or stalled scan returns `NoEarFound`. A zero final
-/// triangle or an unresolved predicate propagates its own
-/// error. Append directly to the candidate replacement. A failure
+/// An unresolved turn cannot authorize removing a vertex. Keep it and
+/// look for a proved ear instead. If the scan stalls, return the missing
+/// proof or `NoEarFound` when all candidates were decided. The last
+/// triangle must have a decided nonzero turn.
+/// Append directly to the candidate replacement. A failure
 /// can leave earlier ears in this private table, so the caller must
 /// discard the entire candidate before a geometric retry.
 fn triangulate_cavity_side(
@@ -1028,6 +1033,7 @@ fn triangulate_cavity_side(
     // present in that ear while its newly exposed sliver is silently omitted.
     // The caller reinserts every omitted cavity vertex into the completed
     // topology, preserving both the boundary and Euler triangle count.
+    let mut undecided = None;
     loop {
         let mut collinear = None;
         for position in 1..ring.len().saturating_sub(1) {
@@ -1042,12 +1048,15 @@ fn triangulate_cavity_side(
             {
                 continue;
             }
-            if predicates::orient2(
-                evaluator,
-                &points[previous],
-                &points[current],
-                &points[next],
-            )? == Sign::Zero
+            if candidate_decision(
+                predicates::orient2(
+                    evaluator,
+                    &points[previous],
+                    &points[current],
+                    &points[next],
+                ),
+                &mut undecided,
+            )? == Some(Sign::Zero)
             {
                 // Reinsertion restores only absent sites. On retry, erasing
                 // one visit to B in A–B–C–B–A can lose the protected chord
@@ -1074,46 +1083,46 @@ fn triangulate_cavity_side(
     reserve_more(triangles, ring.len() - 2, "rebuild corridor faces")?;
     while ring.len() > 3 {
         let mut ear = None;
-        for position in 0..ring.len() {
+        'candidate: for position in 0..ring.len() {
             let previous = ring[(position + ring.len() - 1) % ring.len()];
             let current = ring[position];
             let next = ring[(position + 1) % ring.len()];
-            let turn = predicates::orient2(
-                evaluator,
-                &points[previous],
-                &points[current],
-                &points[next],
-            )?;
-            if turn == Sign::Zero {
+            let Some(turn) = candidate_decision(
+                predicates::orient2(
+                    evaluator,
+                    &points[previous],
+                    &points[current],
+                    &points[next],
+                ),
+                &mut undecided,
+            )?
+            else {
                 continue;
-            }
+            };
             if turn != winding {
                 continue;
             }
-            let mut contains_vertex = false;
             for &candidate in &ring {
                 if candidate == previous || candidate == current || candidate == next {
                     continue;
                 }
-                if predicates::point_in_or_on_triangle_with_orientation(
+                let inside = predicates::point_in_or_on_triangle_with_orientation(
                     evaluator,
                     &points[previous],
                     &points[current],
                     &points[next],
                     &points[candidate],
                     turn,
-                )? {
-                    contains_vertex = true;
-                    break;
+                );
+                if candidate_decision(inside, &mut undecided)? != Some(false) {
+                    continue 'candidate;
                 }
             }
-            if !contains_vertex {
-                ear = Some((position, [previous, current, next], turn));
-                break;
-            }
+            ear = Some((position, [previous, current, next], turn));
+            break;
         }
         let Some((position, triangle, turn)) = ear else {
-            return Err(Error::NoEarFound);
+            return Err(undecided.unwrap_or(Error::NoEarFound));
         };
         triangles.push(oriented_triangle(turn, triangle)?);
         ring.remove(position);
@@ -1128,9 +1137,25 @@ fn triangulate_cavity_side(
     Ok(())
 }
 
-/// Return the edge endpoints' sides of the directed target only when both segments
-/// strictly straddle each other. Exclude shared sites and separated boxes first. Collinear
-/// contacts never start a corridor.
+/// Retain the first missing predicate proof while looking for a decisive
+/// alternative. A storage refusal or any other error stops the search.
+/// Callers must propagate the saved error if the search is inconclusive.
+fn candidate_decision<T>(result: Result<T>, undecided: &mut Option<Error>) -> Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.is_deferrable_predicate() => {
+            undecided.get_or_insert(error);
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// A proper crossing requires strict separation in both directions.
+/// A zero turn or two matching signs disprove it even when another
+/// turn needs refinement. Only four decided signs can prove a crossing.
+/// The returned pair follows edge index order relative to the directed
+/// constraint. Shared indices and disjoint boxes need no predicates.
 fn edge_proper_crossing_sides(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
@@ -1150,38 +1175,30 @@ fn edge_proper_crossing_sides(
     }) {
         return Ok(None);
     }
-    let edge_sides = [
-        predicates::orient2(
-            evaluator,
-            &points[constraint.from],
-            &points[constraint.to],
-            &points[edge.from],
-        )?,
-        predicates::orient2(
-            evaluator,
-            &points[constraint.from],
-            &points[constraint.to],
-            &points[edge.to],
-        )?,
-    ];
-    if !signs_strictly_differ(edge_sides[0], edge_sides[1]) {
+    let mut undecided = None;
+    let mut sides = |a: usize, b: usize, c: usize, d: usize| -> Result<[Option<Sign>; 2]> {
+        let mut side = |i: usize| {
+            candidate_decision(
+                predicates::orient2(evaluator, &points[a], &points[b], &points[i]),
+                &mut undecided,
+            )
+        };
+        Ok([side(c)?, side(d)?])
+    };
+    let excludes = |pair: [Option<Sign>; 2]| match pair {
+        [Some(a), Some(b)] => !signs_strictly_differ(a, b),
+        [Some(Sign::Zero), _] | [_, Some(Sign::Zero)] => true,
+        _ => false,
+    };
+    let edge_sides = sides(constraint.from, constraint.to, edge.from, edge.to)?;
+    if excludes(edge_sides) || excludes(sides(edge.from, edge.to, constraint.from, constraint.to)?)
+    {
         return Ok(None);
     }
-    let constraint_sides = [
-        predicates::orient2(
-            evaluator,
-            &points[edge.from],
-            &points[edge.to],
-            &points[constraint.from],
-        )?,
-        predicates::orient2(
-            evaluator,
-            &points[edge.from],
-            &points[edge.to],
-            &points[constraint.to],
-        )?,
-    ];
-    Ok(signs_strictly_differ(constraint_sides[0], constraint_sides[1]).then_some(edge_sides))
+    if let Some(error) = undecided {
+        return Err(error);
+    }
+    Ok(Some(edge_sides.map(|s| s.expect("all four turns decided"))))
 }
 
 /// Restore local legality on a triangulated polygon whose only protected edges
@@ -1263,7 +1280,9 @@ fn canonicalize_unconstrained_edges(
 
 /// Protect the hull and supplied constraints, then select admissible pairs in increasing
 /// index order until the original edge count is reached. Recover absent pairs using the
-/// same corridor checks. Fail if all pairs are exhausted before completing the mesh.
+/// same corridor checks. An undecided geometric test permits rejection
+/// only when the protected edges separate the endpoint faces. Fail if
+/// all pairs are exhausted before completing the mesh.
 fn complete_lexicographic_edges(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
@@ -1298,14 +1317,26 @@ fn complete_lexicographic_edges(
             }
             let constraint = Constraint::new(from, to);
             if !triangulation_has_edge(triangles, edge) {
-                if !canonical_edge_is_admissible(
+                match canonical_edge_is_admissible(
                     evaluator,
                     points,
                     constraint,
                     &protected,
                     approximate_points.as_deref(),
-                )? {
-                    continue;
+                ) {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(error) if error.is_deferrable_predicate() => {
+                        if crate::cdt_validate::separated_by_protected_edges(
+                            triangles,
+                            constraint,
+                            |a, b| protected.binary_search(&EdgeKey::new(a, b)).is_ok(),
+                        )? {
+                            continue;
+                        }
+                        return Err(error);
+                    }
+                    Err(error) => return Err(error),
                 }
                 let topology = match &mut topology {
                     Some(topology) => topology,
@@ -3139,6 +3170,9 @@ mod tests {
     /// Regressions for collinear backtracking in protected walks.
     mod lattice_corridors;
 
+    /// Proved alternatives to unavailable turn decisions on a constraint corridor.
+    mod symbolic_corridors;
+
     /// The target crosses all seven faces. Removing the tip of 3–4–3 lets
     /// ear 1–0–2 capture site 4, so reinsertion misses its edge to site 3.
     #[test]
@@ -3602,6 +3636,67 @@ mod tests {
             assert_eq!(first, canonical(retained_first));
             assert_eq!(first, canonical(second));
             assert_eq!(first, canonical(retained_second));
+        }
+    }
+
+    /// A previously recovered side of an enclosed face must retain both
+    /// owners. Protect every nonempty subset of the three sides before
+    /// recovering the transverse chord in each direction.
+    #[test]
+    fn corridor_keeps_protected_enclosed_face() {
+        let (points, original) = enclosed_corridor();
+        for policy in [
+            hyperlimit::PredicatePolicy::STRICT,
+            hyperlimit::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let context = TriangulationContext::new(policy);
+            for target in [Constraint::new(0, 1), Constraint::new(1, 0)] {
+                for mask in 1..8 {
+                    let evaluator = PredicateEvaluator::new(&context);
+                    let mut constraints = Vec::new();
+                    for (i, (a, b)) in [(5, 6), (6, 7), (7, 5)].into_iter().enumerate() {
+                        if mask & (1 << i) != 0 {
+                            constraints.push(Constraint::new(a, b));
+                        }
+                    }
+                    constraints.push(target);
+                    let mut triangles = original.clone();
+                    let mut topology = None;
+                    recover_constraints(
+                        &evaluator,
+                        &points,
+                        &mut triangles,
+                        &constraints,
+                        &mut topology,
+                    )
+                    .unwrap();
+                    assert_eq!(triangles.len(), original.len());
+                    for edge in &constraints {
+                        assert_eq!(
+                            triangles
+                                .iter()
+                                .filter(|t| t.contains(&edge.from) && t.contains(&edge.to))
+                                .count(),
+                            2
+                        );
+                    }
+                    assert_eq!(
+                        topology.unwrap().neighbors(),
+                        crate::cdt::triangle_neighbors(&triangles).unwrap()
+                    );
+                    crate::cdt_validate::validate_constrained_topology(
+                        &evaluator,
+                        &points,
+                        &constraints,
+                        &triangles,
+                    )
+                    .unwrap();
+                    assert_eq!(
+                        evaluator.finish(()).certainty,
+                        crate::TriangulationCertainty::Certified
+                    );
+                }
+            }
         }
     }
 }

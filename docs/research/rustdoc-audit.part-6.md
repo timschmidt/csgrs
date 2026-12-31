@@ -22525,3 +22525,76 @@ digest `d103fc45a12dddad643ede60fb399e7a54d5cedde0e2554cccbf2da5fcb11e3d`).
 - Whole-file SHA-256 `crates/hyperlimit/src/predicates/segment.rs` `2917538642f507e0b535321b282fc8a0ac8133c2690e1fdfaef865678bfbd625`
 - Whole-file SHA-256 `crates/hyperlimit/src/predicates/nd.rs` `d7efcf712e150cf4898f7185a6e68a02b24e0abc0a712c0572295cb9af8a6f8a`
 - Whole-file SHA-256 `crates/hyperlimit/src/predicates/ring.rs` `28f10877ef00cbd4b23dcb9cbfe9cb12d01e56d27d638c8e2e987b7bdf4c8e85`
+
+## Constraint recovery with unresolved turns (31 December 2026)
+
+Reviewed the Hypertri CDT driver, insertion and corridor tests, including
+the lattice walks and planar storage fixtures. Refreshed the validation
+and collinearity reviews. These seven files bring Hypertri to 31 of 53
+current file versions. This batch covers P6, P9, P19, P30 and P37.
+
+- On `1c0fee6216522ce104dacebadaf2304ca8c912d2`, 126 of 168 strict
+  six-site hull constructions stopped at an undecided orientation.
+  A sine addition identity represents zero in one x coordinate on a
+  three-site line. Seven layouts, three placements and eight directed
+  constraints exercise the same issue. Three reduced regressions
+  isolated crossing, ear selection and diagonal rejection.
+- A proper crossing still requires strict straddling on both lines.
+  A proved zero or two matching signs on either line suffice to exclude
+  it. Corridor reconstruction retains a site with an unresolved turn
+  and can clip a different proved ear. A stalled search propagates
+  deferred uncertainty and the final face needs a nonzero turn.
+  Storage errors propagate immediately.
+- If admissibility is undecided, a missing straight diagonal cannot
+  join sites in disjoint face components separated by protected edges.
+  It would have to cross a protected side or pass through another site.
+  Connectivity alone leaves the decision open. This fallback can sort
+  three edge uses per face and needs linear temporary storage per
+  attempt. Refusing either table preserves the reservation error and
+  its source. Both retries succeeded.
+- A separate public consumer certified all 168 results. An independent
+  integer construction checked greedy edges, positive winding and
+  directed incidences. The 42 earlier successes kept their face order.
+  Tests cover both policies, strict retry, every nonempty subset of
+  protected sides of an enclosed face and both chord directions.
+  The original seven-site chain now succeeds without proving the
+  collinear triple. The direct strict predicate still refuses it.
+  A second layout needs the proof to insert the middle site last and
+  still refuses a qualified fact under strict policy.
+- Retained the cocircular square and added a strictly illegal free
+  diagonal. Both constrained Delaunay builders recover that diagonal
+  in either direction. The same faces without protection pass the
+  topology audit and fail local legality. The collinear triple checks
+  retained sites, empty faces and validation under both policies.
+- Stable passed 328 all-feature Hypertri tests, warning-denied library
+  and test Clippy, and private Rustdoc. The three feature selections
+  (CDT alone, with Earcut, or with runtime selection) passed 457 test
+  executions plus Clippy and private docs. Rust 1.95 passed 222 tests
+  and WASI passed 186. Downstream checks passed 113 Hypermesh, 16
+  Hypercurve and one Hypergraphics test.
+- Nightly checked 195 library fields, public and private links and
+  derived methods. Expanded checks covered 193 library tests, 12
+  predicate-policy tests, three runtime polygon tests and 14 storage
+  tests. The raw private pages lack prose for 38 of 302 generated
+  methods, all compiler Eq checks. Supplemental annotations verified
+  separately.
+- The inventory found literal documentation on 1,302 of 1,302 block-local
+  declarations and 104,661 of 106,662 parsed declarations. The remainder
+  use 1,998 inner module comments and three README inclusions. All 115
+  integration digests, 15 Rustdoc test checks, formatting and clean
+  patch replay passed. The running CORE report matched the archived
+  observations and controls. No new upstream run or defect is claimed.
+  Full workflow checks were waived.
+
+Local evidence branch `rustdoc-recovery-20261231` at
+`ed4f2603adee65135a7125e08304c02ddd71f925` retains
+`docs/evidence/2026-12-31-recovery` (82 files, 317,319 bytes,
+digest `d430a3d292641096090ea15f782348449103f00b32d68b58b8038057c9e097a4`).
+
+- Whole-file SHA-256 `crates/hypertri/src/cdt_insert.rs` `f404bafe5ff750d96df1e175db79f5a1c220f9e359cba125c87c589bfc6fd7b8`
+- Whole-file SHA-256 `crates/hypertri/src/cdt_insert/tests/symbolic_corridors.rs` `a1f99c4949f1740005dbf249bd5ba5ae2483a61807f28c5cde6093e765785c8a`
+- Whole-file SHA-256 `crates/hypertri/src/cdt_insert/tests/lattice_corridors.rs` `3915d704a796f47744aa9edf724a69ebbf362fe6bf2a09faeb9d3c7be9ffab39`
+- Whole-file SHA-256 `crates/hypertri/src/cdt_validate.rs` `c6bfebd09c6cf11fac49d81d095ed57d1fcfaec6747181d3a38d5c1039d20268`
+- Whole-file SHA-256 `crates/hypertri/tests/planar_storage.rs` `fbf4c631c1536cfa11440bfecbb0e63545c2c0d65e53c93d05ab25a615167276`
+- Whole-file SHA-256 `crates/hypertri/src/collinear.rs` `74862ef12c3ec50289d79e24d297ca9b1cf560eb2a02a5d814b4ac54e977953d`
+- Whole-file SHA-256 `crates/hypertri/src/cdt.rs` `bb3faa64ffff68466be7157d779c376d18341736a0c4765d305ba7518302ed77`

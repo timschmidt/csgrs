@@ -11,10 +11,10 @@ use hyperlimit::{Certainty, Escalation, PredicateOutcome, PredicatePolicy, Sign}
 /// points lie on one straight line, by a certificate the caller holds, such as
 /// the construction that placed them there. Given these facts, a
 /// triangulation takes the orientation of any three points of one line as
-/// zero instead of evaluating the determinant, and decides only their order
-/// along it by exact comparisons. The facts are trusted: a set that is not
-/// collinear gives wrong topology. A point may lie on several lines, and a set
-/// of fewer than three points states nothing.
+/// zero when the policy accepts the evidence. Position along the line
+/// still requires coordinate comparisons under the operation policy.
+/// Incorrect facts can produce wrong topology. A point may lie on
+/// several lines. A set of fewer than three points states nothing.
 ///
 /// The certainty is that of the weakest evidence behind the facts. Facts that
 /// consumed the approximate terminal are used only under `APPROXIMATE_512`,
@@ -305,8 +305,8 @@ mod tests {
     }
 
     /// A square crossed by a constrained chain on the line `y = x / 2 + 2`,
-    /// whose middle point is on it only by an identity no proof decides. No
-    /// other three points are collinear.
+    /// whose middle point uses the sine addition identity. Its turn is
+    /// unresolved by the strict determinant. No other triple is collinear.
     fn diagonal_chain() -> (Vec<Point2>, Vec<Constraint>) {
         let point = |x: i64, y: Real| Point2::new(Real::from(x), y);
         let points = vec![
@@ -324,16 +324,85 @@ mod tests {
         (points, constraints)
     }
 
-    /// Recover both constrained edges with exact evidence and exercise qualified replay.
+    /// The bare determinant for the three sites still needs more
+    /// evidence. Strict recovery can establish all eight faces without
+    /// that turn, even after a run that accepted qualified facts.
+    #[test]
+    fn protected_chain_needs_no_additional_collinearity_fact() {
+        let (points, constraints) = diagonal_chain();
+        let strict = TriangulationContext::new(PredicatePolicy::STRICT);
+        let approximate = TriangulationContext::new(PredicatePolicy::APPROXIMATE_512);
+        let none = CollinearPointFacts::new(TriangulationCertainty::Certified);
+        let mut certified = none.clone();
+        certified.push_line(&[6, 4, 5, 4]).unwrap();
+        let mut qualified =
+            CollinearPointFacts::new(TriangulationCertainty::Approximate512Consumed);
+        qualified.push_line(&[4, 5, 6]).unwrap();
+        for (context, facts, expected) in [
+            (&strict, &none, TriangulationCertainty::Certified),
+            (&strict, &certified, TriangulationCertainty::Certified),
+            (
+                &approximate,
+                &qualified,
+                TriangulationCertainty::Approximate512Consumed,
+            ),
+            (&strict, &qualified, TriangulationCertainty::Certified),
+        ] {
+            let result = triangulate(context, &points, &constraints, facts).unwrap();
+            assert_eq!(result.certainty, expected);
+            let mut faces = result.value;
+            for face in &mut faces {
+                face.sort_unstable();
+            }
+            faces.sort_unstable();
+            assert_eq!(
+                faces,
+                [
+                    [0, 1, 6],
+                    [0, 3, 4],
+                    [0, 4, 5],
+                    [0, 5, 6],
+                    [1, 2, 6],
+                    [2, 3, 4],
+                    [2, 4, 5],
+                    [2, 5, 6]
+                ]
+            );
+        }
+        for facts in [&none, &qualified] {
+            let evaluator = crate::predicate_evaluator::PredicateEvaluator::with_collinear_facts(
+                &strict, &points, facts,
+            )
+            .unwrap();
+            assert!(matches!(
+                evaluator.orient2(&points[4], &points[5], &points[6]),
+                Err(Error::PredicateUndecided {
+                    predicate: "orient2",
+                    ..
+                })
+            ));
+        }
+    }
+
+    /// Raise one hull corner so all three sites are in the same initial
+    /// triangle. Insert the middle site last, on the edge joining the
+    /// other two. This split requires the turn itself.
     #[test]
     fn recorded_collinearity_completes_a_triangulation_the_determinant_cannot() {
-        let (points, constraints) = diagonal_chain();
+        let (mut points, mut constraints) = diagonal_chain();
+        points[2].y = Real::from(32);
+        points.swap(5, 6);
+        constraints[4] = Constraint::new(4, 6);
+        constraints[5] = Constraint::new(6, 5);
         let strict = TriangulationContext::new(PredicatePolicy::STRICT);
         let approximate = TriangulationContext::new(PredicatePolicy::APPROXIMATE_512);
         let none = CollinearPointFacts::new(TriangulationCertainty::Certified);
         assert!(matches!(
             triangulate(&strict, &points, &constraints, &none),
-            Err(Error::PredicateUndecided { .. })
+            Err(Error::PredicateUndecided {
+                predicate: "orient2",
+                ..
+            })
         ));
 
         let mut certified = CollinearPointFacts::new(TriangulationCertainty::Certified);
@@ -347,7 +416,7 @@ mod tests {
                 .iter()
                 .any(|triangle| triangle.contains(&from) && triangle.contains(&to))
         };
-        assert!(has_edge([4, 5]) && has_edge([5, 6]));
+        assert!(has_edge([4, 6]) && has_edge([6, 5]));
         // No triangle uses the three collinear points.
         assert!(
             !outcome
@@ -362,7 +431,10 @@ mod tests {
         qualified.push_line(&[4, 5, 6]).unwrap();
         assert!(matches!(
             triangulate(&strict, &points, &constraints, &qualified),
-            Err(Error::PredicateUndecided { .. })
+            Err(Error::PredicateUndecided {
+                predicate: "orient2",
+                ..
+            })
         ));
         let outcome = triangulate(&approximate, &points, &constraints, &qualified).unwrap();
         assert_eq!(

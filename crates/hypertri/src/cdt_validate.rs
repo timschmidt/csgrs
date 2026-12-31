@@ -284,6 +284,51 @@ fn points_are_collinear(evaluator: &PredicateEvaluator, points: &[ExactPoint]) -
     Ok(true)
 }
 
+/// Test whether protected edges separate the endpoints of a proposed
+/// diagonal in an embedded hull triangulation containing both sites.
+///
+/// An admissible new diagonal passes through a sequence of faces across
+/// unprotected sides, never through another vertex. Join all faces at the
+/// start to one virtual source, then test reachability of any face at the
+/// end. A path is necessary but need not be straight. The caller still
+/// needs a geometric proof to admit the diagonal. Reservations for the
+/// component and edge tables are fallible.
+pub(super) fn separated_by_protected_edges(
+    triangles: &[Triangle],
+    diagonal: Constraint,
+    protected: impl Fn(usize, usize) -> bool,
+) -> Result<bool> {
+    let source = triangles.len();
+    let mut parents = polygon_buffer(source + 1, "connect diagonal faces")?;
+    parents.extend(0..=source);
+    for (index, face) in triangles.iter().enumerate() {
+        if face.contains(&diagonal.from) {
+            union(&mut parents, source, index);
+        }
+    }
+    let uses = sorted_edge_uses(triangles)?;
+    for group in uses.chunk_by(|a, b| a.edge == b.edge) {
+        match group {
+            [_] => {}
+            [first, second] => {
+                if !protected(first.edge.from, first.edge.to) {
+                    union(&mut parents, first.triangle, second.triangle);
+                }
+            }
+            _ => {
+                return Err(Error::InvalidInput {
+                    reason: "triangulation edge has more than two adjacent triangles",
+                });
+            }
+        }
+    }
+    let start = root(&mut parents, source);
+    Ok(!triangles
+        .iter()
+        .enumerate()
+        .any(|(index, face)| face.contains(&diagonal.to) && root(&mut parents, index) == start))
+}
+
 /// Find the representative of a face component, shortening the path as it is followed.
 fn root(parents: &mut [usize], mut item: usize) -> usize {
     while parents[item] != item {
@@ -1183,5 +1228,41 @@ mod tests {
             validate_triangles(&evaluator(&context), &points, &[[0, 1, 2]]),
             Err(Error::PredicateUndecided { .. })
         ));
+    }
+
+    /// Opposite corners of a quadrilateral are separated only when its
+    /// other diagonal is protected. Either endpoint may also belong to
+    /// both components. Deny each temporary allocation and retry.
+    #[test]
+    fn protected_diagonal_separates_only_opposite_vertices() {
+        let faces = [[0, 1, 2], [0, 2, 3]];
+        let separated = |a, b, locked| {
+            separated_by_protected_edges(&faces, Constraint::new(a, b), |u, v| {
+                locked && (u, v) == (0, 2)
+            })
+        };
+        for (skip, expected) in ["connect diagonal faces", "index triangle edge uses"]
+            .into_iter()
+            .enumerate()
+        {
+            let error =
+                crate::test_allocation::refuse(None, skip, || separated(1, 3, true)).unwrap_err();
+            assert!(
+                matches!(&error, Error::ReservationFailed{operation,..} if *operation==expected)
+            );
+            assert!(
+                std::error::Error::source(&error)
+                    .unwrap()
+                    .is::<std::collections::TryReserveError>()
+            );
+            for (a, b) in [(1, 3), (3, 1)] {
+                assert_eq!(separated(a, b, true), Ok(true));
+                assert_eq!(separated(a, b, false), Ok(false));
+                for shared in [0, 2] {
+                    assert_eq!(separated(a, shared, true), Ok(false));
+                    assert_eq!(separated(shared, b, true), Ok(false));
+                }
+            }
+        }
     }
 }

@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,463 Rust files match explicit versions and 2,202
+At this checkpoint 1,468 Rust files match explicit versions and 2,198
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66836,10 +66836,10 @@ uncertainty handling in the geometry adapters.
 After the [complex enclosure checks](rustdoc-audit.part-6.md#complex-enclosures-and-projective-fixtures-31-december-2026),
 trace other development interval comparisons through exact endpoints,
 especially native bounds with more bits than their reference precision.
-After [segment projection and constraint ordering](rustdoc-audit.part-6.md#segment-projection-and-constraint-ordering-31-december-2026),
-continue through the Hypertri CDT driver, constraint recovery, cavity
-reconstruction and legalization. Check required comparisons on the
-chosen axis and preserve protected edges through each mesh change.
+After [constraint recovery with unresolved turns](rustdoc-audit.part-6.md#constraint-recovery-with-unresolved-turns-31-december-2026),
+check which symbolic comparisons Hypertri needs for spatial insertion
+order, bounding boxes, the enclosing triangle and face location.
+Test whether independent evidence can resolve an undecided walk.
 Check glTF and Gerber error chains, sweep scalar guards and other BREP solver statuses.
 Follow up on the WASI test dependency and the two unused manifest
 dependency warnings from the WebAssembly binding build.
