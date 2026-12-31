@@ -120,7 +120,13 @@ pub fn bivariate_polynomial_gcd(
     multiplicity::gcd(first, second, config)
 }
 
-/// A construction that did not publish a partial topology as a complete result.
+/// A failed topology construction, fiber query or polynomial proof.
+///
+/// A degree or refinement limit applies to the attempted calculation.
+/// A shared budget failure can also reflect cancellation. No variant
+/// establishes that the zero set or a requested fiber is empty. The
+/// diagnostic is a leaf in the error chain. It records the reason, without
+/// the failed allocation or the enclosing budget receipt.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BivariateTopologyError {
     /// A required polynomial, fiber or incidence workspace could not be reserved.
@@ -129,7 +135,8 @@ pub enum BivariateTopologyError {
     InvalidDomain,
     /// A requested slice lies outside the retained closed first-parameter domain.
     ParameterOutsideDomain,
-    /// A coefficient or domain bound has no exact rational normal form.
+    /// A coefficient, domain bound or requested slice parameter could
+    /// not be converted to an exact rational normal form.
     UnsupportedCoefficient,
     /// The zero set is the whole rectangle, not a curve.
     ZeroPolynomial,
@@ -145,6 +152,26 @@ pub enum BivariateTopologyError {
     /// Exact arithmetic or required evidence could not be established.
     Undecided,
 }
+
+impl std::fmt::Display for BivariateTopologyError {
+    /// Identify the failed requirement without claiming a geometric result.
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::StorageUnavailable => "could not reserve polynomial workspace",
+            Self::InvalidDomain => "both coordinate intervals must have positive width",
+            Self::ParameterOutsideDomain => "slice parameter lies outside the closed domain",
+            Self::UnsupportedCoefficient => "could not establish a required rational normal form",
+            Self::ZeroPolynomial => "the zero polynomial vanishes on the entire domain",
+            Self::VerticalComponent => "the selected fiber contains a whole vertical interval",
+            Self::DegreeLimit => "polynomial degree exceeds the configured limit",
+            Self::RefinementLimit => "polynomial isolation or refinement reached its limit",
+            Self::BudgetExhausted => "the shared budget stopped polynomial work",
+            Self::Undecided => "could not certify the polynomial proof",
+        })
+    }
+}
+
+impl std::error::Error for BivariateTopologyError {}
 
 impl From<std::collections::TryReserveError> for BivariateTopologyError {
     /// A refused coefficient or incidence row cannot establish that

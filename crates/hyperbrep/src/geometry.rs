@@ -6330,9 +6330,9 @@ fn ellipse_arc_parameters_at_angle(
         &curve.domain().represented_domain()?,
     );
     if !matches!(
-        result,
-        Err(GeometryError::PredicateUnresolved { .. }
-            | GeometryError::Numeric(hyperreal::Problem::Exhausted))
+        &result,
+        Err(error) if error.is_predicate_uncertainty()
+            || matches!(error, GeometryError::Numeric(hyperreal::Problem::Exhausted))
     ) {
         return result;
     }

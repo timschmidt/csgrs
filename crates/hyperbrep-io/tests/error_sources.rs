@@ -74,6 +74,37 @@ fn numerical_causes_survive_exchange_layers() {
     );
 }
 
+/// Exercise the STEP wrappers directly. Neither wrapper should absorb a
+/// solver limit or turn a refused workspace into an invalid geometry error.
+#[test]
+fn polynomial_topology_sources_survive_exchange_layers() {
+    use hypercurve::BivariateTopologyError;
+    for cause in [
+        BivariateTopologyError::DegreeLimit,
+        BivariateTopologyError::StorageUnavailable,
+    ] {
+        let geometry = GeometryError::PolynomialTopology(cause);
+        let read = step::Error {
+            entity: Some(7),
+            offset: 9,
+            kind: step::ErrorKind::Geometry(geometry.clone()),
+        };
+        let write = step::WriteError {
+            body: Some(0),
+            entity: None,
+            kind: step::WriteErrorKind::Geometry(geometry.clone()),
+        };
+        for outer in [&read as &dyn Error, &write] {
+            let inner = outer.source().unwrap();
+            assert_eq!(inner.downcast_ref::<GeometryError>(), Some(&geometry));
+            let leaf = inner.source().unwrap();
+            assert_eq!(leaf.downcast_ref::<BivariateTopologyError>(), Some(&cause));
+            assert!(leaf.source().is_none());
+            assert!(inner.to_string().contains(&cause.to_string()));
+        }
+    }
+}
+
 /// Exceed the exact rational expansion guard after passing the caller's exponent limit.
 /// The outer position is file-relative and the inner one is relative to the number.
 #[test]

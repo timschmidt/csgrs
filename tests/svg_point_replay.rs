@@ -40,6 +40,8 @@ fn svg_adapter_replays_a_fillet_cut_before_another_exact_split() {
     let text = export_svg(&CurveRegion2::empty(), &[], &[line]).unwrap();
     let (region, wires, paths) = import_svg(&text).unwrap();
     assert!(region.is_empty() && wires.is_empty());
+    assert_eq!(paths.len(), 1);
+    assert_eq!(paths[0].curves().len(), 1);
     let curve = &paths[0].curves()[0];
     assert!(matches!(
         curve.end().definition().unwrap(),
@@ -63,7 +65,17 @@ fn svg_adapter_replays_a_fillet_cut_before_another_exact_split() {
         &[CurvePath2::try_new(vec![first, second]).unwrap()],
     )
     .unwrap();
-    let (_, _, paths) = import_svg(&again).unwrap();
+    let (region, wires, paths) = import_svg(&again).unwrap();
+    assert!(region.is_empty() && wires.is_empty());
+    assert_eq!(paths.len(), 1);
+    assert_eq!(paths[0].curves().len(), 2);
+    assert!(
+        paths[0].curves()[1]
+            .start()
+            .coincides_with(&midpoint)
+            .unwrap()
+    );
+    assert!(paths[0].curves()[0].end().coincides_with(&midpoint).unwrap());
     assert!(
         paths[0]
             .start()
@@ -71,4 +83,5 @@ fn svg_adapter_replays_a_fillet_cut_before_another_exact_split() {
             .unwrap()
     );
     assert!(paths[0].end().coincides_with(&at(q(3, 4), 0.into())).unwrap());
+    assert_eq!(export_svg(&region, &wires, &paths).unwrap(), again);
 }

@@ -223,10 +223,12 @@ fn parameter_comparison_rejects_ambient_approximate_equality() {
     ));
 }
 
-/// Check the typed scalar-view blocker and source topology counts after a proposed face cut.
+/// A cut at x = 1/2 on the bottom edge x = t² selects a positive irrational
+/// parameter. Only the scalar view must fail. Check both trims and the
+/// shared cut before and after native replay, preserving the input revision.
 #[test]
-fn topology_transfer_reports_unmaterialized_cuts_without_changing_the_source() {
-    use hyperbrep::{TopologyEditError, Vector3, builder};
+fn topology_transfer_retains_unmaterialized_cuts_without_changing_the_source() {
+    use hyperbrep::{ArchiveLimits, Curve3Kind, RawModel, Vector3, builder};
     use hypercurve::{Curve2, CurvePath2, LineSeg2, Point2, RationalBezier2};
 
     let p = Point2::from_values;
@@ -249,16 +251,56 @@ fn topology_transfer_reports_unmaterialized_cuts_without_changing_the_source() {
         Point3::new(rational(1, 2), Real::one(), Real::zero()),
     )
     .unwrap();
-    let error = sheet
-        .faces()
-        .next()
+    let before = sheet.model().to_json().unwrap();
+    let split = sheet.faces().next().unwrap().split_by_curve(&cut).unwrap();
+    let bottom = split.details().start_edge().unwrap();
+    let top = split.details().end_edge().unwrap();
+    let start = Point3::new(rational(1, 2), Real::zero(), Real::zero()).into();
+    let end = Point3::new(rational(1, 2), Real::one(), Real::zero()).into();
+    assert!(bottom.vertex().point().coincides_with(&start).unwrap());
+    assert!(top.vertex().point().coincides_with(&end).unwrap());
+    let json = split.model().to_json().unwrap();
+    let replay = RawModel::from_json(&json, &ArchiveLimits::default())
         .unwrap()
-        .split_by_curve(&cut)
-        .unwrap_err();
-    assert_eq!(
-        error,
-        TopologyEditError::Geometry(GeometryError::UnrepresentableParameter)
-    );
+        .validate()
+        .unwrap();
+    assert_eq!(replay.to_json().unwrap(), json);
+    for model in [split.model(), &replay] {
+        assert_eq!(model.counts().faces, 2);
+        assert_eq!(model.counts().edges, 7);
+        assert_eq!(model.counts().vertices, 6);
+        let chord = model
+            .edges()
+            .nth(split.details().face().edge().index())
+            .unwrap();
+        assert_eq!(chord.uses().len(), 2);
+        assert!(chord.start().point().coincides_with(&start).unwrap());
+        assert!(chord.end().point().coincides_with(&end).unwrap());
+        let first = model.edges().nth(bottom.first().index()).unwrap();
+        let second = model.edges().nth(bottom.second().index()).unwrap();
+        assert_eq!(first.curve().kind(), Curve3Kind::RationalBezier);
+        assert_eq!(first.curve().index(), second.curve().index());
+        assert_eq!(
+            first.domain().represented_end().unwrap_err(),
+            GeometryError::UnrepresentableParameter
+        );
+        assert_eq!(
+            second.domain().represented_start().unwrap_err(),
+            GeometryError::UnrepresentableParameter
+        );
+        let t = first.domain().end();
+        assert_between(t, rational(1, 2), rational(3, 4));
+        assert_eq!(t.compare(second.domain().start()).unwrap(), Ordering::Equal);
+        assert!(
+            first
+                .curve()
+                .point_at(t)
+                .unwrap()
+                .coincides_with(&start)
+                .unwrap()
+        );
+    }
+    assert_eq!(sheet.model().to_json().unwrap(), before);
     assert_eq!(sheet.model().counts(), source_counts);
 }
 

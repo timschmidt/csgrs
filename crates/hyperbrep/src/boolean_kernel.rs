@@ -974,7 +974,7 @@ fn optional_cylinder_ownership(
     result: Result<FaceSelectionAction, BooleanError>,
 ) -> Result<FaceSelectionAction, BooleanError> {
     match result {
-        Err(BooleanError::Geometry(GeometryError::PredicateUnresolved { .. })) => {
+        Err(BooleanError::Geometry(error)) if error.is_predicate_uncertainty() => {
             Ok(FaceSelectionAction::BoundaryNeedsResolution)
         }
         Err(BooleanError::Unresolved(reason))

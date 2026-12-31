@@ -12,6 +12,7 @@ use hypersolve::bivariate_topology::{
     decompose_bivariate_curve,
 };
 use hypersolve::{AlgebraicFiberRootIsolationConfig, BivariatePolynomial};
+use std::error::Error;
 use std::fmt::Write;
 
 /// Encodes an HCP5 polynomial source with no boundary roots to test eager graph validation.
@@ -58,6 +59,18 @@ fn expect_source_error(
     kind: ValidationErrorKind,
 ) {
     let error = import_svg(document).unwrap_err();
+    let modeling = error
+        .source()
+        .unwrap()
+        .downcast_ref::<ValidationError>()
+        .unwrap();
+    assert_eq!(
+        modeling
+            .source()
+            .unwrap()
+            .downcast_ref::<BivariateTopologyError>(),
+        Some(&expected)
+    );
     let IoError::Construction {
         format: "SVG",
         source,
@@ -67,6 +80,57 @@ fn expect_source_error(
     };
     assert_eq!(source.kind(), kind);
     assert!(matches!(source, ValidationError::PolynomialTopology(error) if error==expected));
+}
+
+/// A native SVG error exposes the solver rejection before the modeling adapter runs.
+#[test]
+fn svg_native_topology_source() {
+    let document = unused_source(&[&[0]], [-1, 1, -1, 1], 8);
+    let error = hypercurve::import_svg_document(&document).unwrap_err();
+    assert_eq!(
+        error,
+        hypercurve::SvgError::PolynomialTopology(BivariateTopologyError::ZeroPolynomial)
+    );
+    assert_eq!(
+        error
+            .source()
+            .unwrap()
+            .downcast_ref::<BivariateTopologyError>(),
+        Some(&BivariateTopologyError::ZeroPolynomial)
+    );
+}
+
+/// Check every solver category, including causes that cannot be forced by an SVG
+/// fixture alone. The native and modeling errors must expose the same leaf.
+#[test]
+fn polynomial_error_sources_and_categories() {
+    use BivariateTopologyError as Cause;
+    use ValidationErrorKind as Kind;
+    for (cause, kind) in [
+        (Cause::InvalidDomain, Kind::InvalidInput),
+        (Cause::ParameterOutsideDomain, Kind::InvalidInput),
+        (Cause::ZeroPolynomial, Kind::InvalidInput),
+        (Cause::VerticalComponent, Kind::Unsupported),
+        (Cause::UnsupportedCoefficient, Kind::Unsupported),
+        (Cause::DegreeLimit, Kind::ResourceExhausted),
+        (Cause::RefinementLimit, Kind::ResourceExhausted),
+        (Cause::BudgetExhausted, Kind::ResourceExhausted),
+        (Cause::StorageUnavailable, Kind::ResourceUnavailable),
+        (Cause::Undecided, Kind::Undecided),
+    ] {
+        let native = hypercurve::SvgError::PolynomialTopology(cause);
+        let modeling = ValidationError::from(cause);
+        assert_eq!(modeling.kind(), kind);
+        let message = cause.to_string();
+        assert!(!message.is_empty());
+        assert_ne!(message, format!("{cause:?}"));
+        for error in [&native as &dyn Error, &modeling] {
+            let leaf = error.source().unwrap();
+            assert_eq!(leaf.downcast_ref::<Cause>(), Some(&cause));
+            assert!(leaf.source().is_none());
+            assert!(error.to_string().contains(&message));
+        }
+    }
 }
 
 #[test]
@@ -198,10 +262,13 @@ fn svg_adapter_retains_polynomial_sources_for_further_subdivision() {
         AlgebraicFiberRootIsolationConfig::default(),
     )
     .unwrap();
+    assert_eq!(source.curves().len(), 1);
     let path = CurvePath2::try_new(source.curves().to_vec()).unwrap();
     let text = export_svg(&CurveRegion2::empty(), &[], &[path]).unwrap();
     let (region, wires, paths) = import_svg(&text).unwrap();
     assert!(region.is_empty() && wires.is_empty());
+    assert_eq!(paths.len(), 1);
+    assert_eq!(paths[0].curves().len(), 1);
     let curve = &paths[0].curves()[0];
     assert_eq!(
         curve.polynomial_branch().unwrap().topology().equation(),

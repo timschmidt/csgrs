@@ -13,6 +13,7 @@ use hypersolve::bivariate_topology::{
 use hypersolve::{AlgebraicFiberRootIsolationConfig, BivariatePolynomial};
 use serde_json::{Value, json};
 use std::cmp::Ordering;
+use std::error::Error;
 
 /// Construct an exact fixture ratio from a numerator and nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
@@ -377,6 +378,7 @@ pub fn singular_disconnected_and_tiny_branches_replay() {
             }
         }
         if index == 4 {
+            assert_eq!(restored.pcurves().len(), 2);
             for (side, curve) in restored.pcurves().enumerate() {
                 let y = if side == 0 {
                     q(1, 2) - &radius
@@ -464,10 +466,28 @@ pub fn untrusted_branch_definitions_and_predecode_limits() {
     let mut raw = original.clone();
     raw["selection"]["polynomial_sources"][0]["equation"] =
         serde_json::to_value(vec![vec![Real::zero()]]).unwrap();
+    let failure = parsed(&raw).unwrap_err();
+    let build = failure
+        .source()
+        .unwrap()
+        .downcast_ref::<BuildError>()
+        .unwrap();
+    let geometry = build
+        .source()
+        .unwrap()
+        .downcast_ref::<GeometryError>()
+        .unwrap();
+    assert_eq!(
+        geometry
+            .source()
+            .unwrap()
+            .downcast_ref::<BivariateTopologyError>(),
+        Some(&BivariateTopologyError::ZeroPolynomial)
+    );
     assert!(matches!(
-        parsed(&raw),
-        Err(PersistenceError::Build(BuildError::Geometry(
-            GeometryError::PolynomialTopology(BivariateTopologyError::ZeroPolynomial)
+        failure,
+        PersistenceError::Build(BuildError::Geometry(GeometryError::PolynomialTopology(
+            BivariateTopologyError::ZeroPolynomial
         )))
     ));
     let mut raw = original.clone();
@@ -569,6 +589,7 @@ pub fn branch_replay_policy_budget_and_recovery() {
     )
     .unwrap();
     let restored = replay(&model(limited.curves()), "limited-evaluation");
+    assert_eq!(restored.pcurves().len(), 2);
     for curve in restored.pcurves() {
         let curve = curve.geometry().curve();
         assert_eq!(

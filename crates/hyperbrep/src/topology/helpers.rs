@@ -1463,7 +1463,7 @@ pub(crate) fn circle_data_parameterizations_equal(
         Ok(vectors_equal(&actual_x, &expected_x)? && vectors_equal(&actual_y, &expected_y)?)
     };
     match compare(true) {
-        Err(BuildError::Geometry(GeometryError::PredicateUnresolved { .. })) => compare(false),
+        Err(BuildError::Geometry(error)) if error.is_predicate_uncertainty() => compare(false),
         result => result,
     }
 }
@@ -2409,7 +2409,7 @@ pub(super) fn compare_vector3(
 }
 
 /// Compare retained trace keys for partition insertion. Keep source
-/// order on an unresolved predicate or an unavailable comparison between
+/// order on geometric uncertainty or an unavailable comparison between
 /// two planar images or two tensor images. Pairwise intersections still
 /// have to exclude overlaps. Other failures propagate.
 pub(super) fn compare_ordered_surface_curve_traces(
@@ -2419,7 +2419,7 @@ pub(super) fn compare_ordered_surface_curve_traces(
     let (left_data, right_data) = (left.exact_key.exact_data(), right.exact_key.exact_data());
     match compare_curve3_exact_data(&left_data, &right_data) {
         Ok(order) => Ok(order),
-        Err(GeometryError::PredicateUnresolved { .. }) => {
+        Err(error) if error.is_predicate_uncertainty() => {
             Ok(left.source_index.cmp(&right.source_index))
         }
         // Images over equal carriers with structurally distinct sources have

@@ -153,12 +153,7 @@ impl ArenaModelBuilder {
     ) -> Result<bool, BuildError> {
         crate::error::any_proved_by(
             vertices.into_iter().map(|id| test(self.vertex_ref(id)?)),
-            |err| {
-                matches!(
-                    err,
-                    BuildError::Geometry(GeometryError::PredicateUnresolved { .. })
-                )
-            },
+            |err| matches!(err, BuildError::Geometry(error) if error.is_predicate_uncertainty()),
         )
     }
 

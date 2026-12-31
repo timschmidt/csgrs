@@ -131,7 +131,8 @@ impl ArenaModel {
                     &reversed.curve().exact_data(),
                 ) {
                     Ok(std::cmp::Ordering::Greater) => reversed,
-                    Ok(_) | Err(GeometryError::PredicateUnresolved { .. }) => intersection.clone(),
+                    Ok(_) => intersection.clone(),
+                    Err(error) if error.is_predicate_uncertainty() => intersection.clone(),
                     Err(error) => return Err(error.into()),
                 };
                 let trace = OrderedSurfaceCurveTrace {

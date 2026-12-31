@@ -123,7 +123,7 @@ impl fmt::Display for SvgError {
             Self::Exact(error) => write!(formatter, "SVG exact geometry failed: {error}"),
             Self::Scalar(error) => write!(formatter, "SVG exact coordinate failed: {error}"),
             Self::PolynomialTopology(error) => {
-                write!(formatter, "SVG polynomial topology failed: {error:?}")
+                write!(formatter, "SVG polynomial topology failed: {error}")
             }
             Self::SizeOverflow { limit } => {
                 write!(
@@ -136,11 +136,12 @@ impl fmt::Display for SvgError {
 }
 
 impl std::error::Error for SvgError {
-    /// Expose the underlying scalar or exact-operation error when the variant carries one.
+    /// Expose the scalar, exact-operation or polynomial solver error carried by the variant.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Scalar(error) => Some(error),
             Self::Exact(error) => Some(error),
+            Self::PolynomialTopology(error) => Some(error),
             _ => None,
         }
     }

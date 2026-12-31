@@ -35,6 +35,8 @@ fn svg_adapter_replays_a_selected_chord_before_further_split() {
     let encoded = export_svg(&CurveRegion2::empty(), &[], &[path]).unwrap();
     let (region, wires, paths) = import_svg(&encoded).unwrap();
     assert!(region.is_empty() && wires.is_empty());
+    assert_eq!(paths.len(), 1);
+    assert_eq!(paths[0].curves().len(), 1);
     let curve = &paths[0].curves()[0];
     assert!(curve.geometry().is_none());
     assert!(curve.start().coordinates().is_none());
@@ -56,9 +58,13 @@ fn svg_adapter_replays_a_selected_chord_before_further_split() {
         &[CurvePath2::try_new(vec![first, second]).unwrap()],
     )
     .unwrap();
-    let (_, _, split) = import_svg(&encoded_split).unwrap();
+    let (region, wires, split) = import_svg(&encoded_split).unwrap();
+    assert!(region.is_empty() && wires.is_empty());
+    assert_eq!(split.len(), 1);
     assert_eq!(split[0].curves().len(), 2);
+    assert!(split[0].curves()[1].start().coincides_with(&at(1)).unwrap());
     assert!(split[0].start().coincides_with(&at(0)).unwrap());
     assert!(split[0].end().coincides_with(&at(2)).unwrap());
     assert!(split[0].curves()[0].end().coincides_with(&at(1)).unwrap());
+    assert_eq!(export_svg(&region, &wires, &split).unwrap(), encoded_split);
 }

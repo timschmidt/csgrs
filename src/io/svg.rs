@@ -16,8 +16,10 @@ use hypercurve::{
 pub use hypercurve::SvgOptions;
 
 /// Maps native SVG diagnostics without erasing scalar, exact-curve or topology causes.
-/// Text-only syntax/unsupported/geometry errors remain textual; size bounds keep
-/// their limit label. This adds format context without reclassifying native failures.
+/// For polynomial replay, the source chain runs from [`IoError::Construction`]
+/// through [`crate::errors::ValidationError`] to [`hypercurve::BivariateTopologyError`].
+/// Syntax, unsupported-feature and text-only geometry errors carry messages.
+/// Size bounds keep their limit label.
 fn map_svg_error(error: SvgError) -> IoError {
     match error {
         SvgError::MalformedInput(detail) => IoError::MalformedInput(detail),
@@ -39,7 +41,7 @@ fn map_svg_error(error: SvgError) -> IoError {
         },
         SvgError::PolynomialTopology(source) => IoError::Construction {
             format: "SVG",
-            source: crate::errors::ValidationError::PolynomialTopology(source),
+            source: source.into(),
         },
         SvgError::SizeOverflow { limit } => IoError::SizeOverflow {
             format: "SVG",

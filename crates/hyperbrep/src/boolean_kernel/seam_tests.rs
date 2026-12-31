@@ -144,6 +144,38 @@ fn cylinder_ownership_fallback_reasons() {
     }
 }
 
+/// An unresolved predicate may leave ownership open. A refused predicate
+/// workspace must stop the Boolean with its original request and stage.
+#[test]
+fn cylinder_predicate_storage() {
+    use hyperlimit::{Escalation, RefinementNeed};
+    let predicate = |needed| GeometryError::PredicateUnresolved {
+        needed,
+        stage: Escalation::Filter,
+    };
+    for needed in [
+        RefinementNeed::Unsupported,
+        RefinementNeed::RealRefinement,
+        RefinementNeed::ExactArithmetic,
+    ] {
+        let error = predicate(needed);
+        assert!(!error.is_resource_failure());
+        assert!(error.allows_alternative_proof());
+        assert_eq!(
+            optional_cylinder_ownership(Err(BooleanError::Geometry(error))).unwrap(),
+            FaceSelectionAction::BoundaryNeedsResolution
+        );
+    }
+    let refusal = predicate(RefinementNeed::StorageUnavailable);
+    let failure = BooleanError::Geometry(refusal.clone());
+    assert!(matches!(
+        optional_cylinder_ownership(Err(failure)),
+        Err(BooleanError::Geometry(error)) if error == refusal
+    ));
+    assert!(refusal.is_resource_failure());
+    assert!(!refusal.allows_alternative_proof());
+}
+
 /// Two independently built cylinders share every patch. Transfer a
 /// witness at π/4, z = 2. Neither another chart nor a spatial query can
 /// erase a failed lift. The first operand owns the shared material.

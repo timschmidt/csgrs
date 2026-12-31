@@ -34,6 +34,8 @@ fn svg_adapter_replays_a_procedural_parallel_before_further_incidence() {
     let encoded = export_svg(&CurveRegion2::empty(), &[], &[path]).unwrap();
     let (region, wires, paths) = import_svg(&encoded).unwrap();
     assert!(region.is_empty() && wires.is_empty());
+    assert_eq!(paths.len(), 1);
+    assert_eq!(paths[0].curves().len(), 1);
     let curve = &paths[0].curves()[0];
     assert!(curve.geometry().is_none());
     assert_eq!(

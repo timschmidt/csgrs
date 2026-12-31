@@ -49,7 +49,9 @@ pub enum GeometryError {
         /// The original work limit or cancellation receipt, including the denied request.
         crate::BudgetExceeded,
     ),
-    /// A complete polynomial-curve graph could not be reconstructed.
+    /// Polynomial decomposition or a required fiber proof failed during
+    /// reconstruction or intersection. The solver error remains available
+    /// through [`std::error::Error::source`].
     PolynomialTopology(
         /// The solver status for the failed decomposition, including its domain or resource limit.
         hypersolve::bivariate_topology::BivariateTopologyError,
@@ -183,7 +185,9 @@ pub enum GeometryError {
         /// The predicate, boundary, capability or resource reason that prevented a decision.
         hypercurve::UncertaintyReason,
     ),
-    /// An exact decision was not certified by the active predicate pipeline.
+    /// The predicate pipeline could not return a certified decision.
+    /// [`RefinementNeed::StorageUnavailable`] stops the operation even
+    /// when another witness might have resolved the geometry.
     PredicateUnresolved {
         /// Additional predicate capability that was requested.
         needed: RefinementNeed,
@@ -287,6 +291,10 @@ impl GeometryError {
     pub(crate) fn is_resource_failure(&self) -> bool {
         match self {
             GeometryError::WorkBudget(_)
+            | GeometryError::PredicateUnresolved {
+                needed: RefinementNeed::StorageUnavailable,
+                ..
+            }
             | GeometryError::Numeric(
                 hyperreal::Problem::Exhausted | hyperreal::Problem::Cancelled,
             )
@@ -331,14 +339,21 @@ impl GeometryError {
         }
     }
 
+    /// Only a predicate that lacks a geometric decision can defer to a
+    /// different witness or a stable input order. A refused buffer is final
+    /// for this attempt, regardless of the predicate stage.
+    pub(crate) fn is_predicate_uncertainty(&self) -> bool {
+        matches!(self, Self::PredicateUnresolved { .. }) && !self.is_resource_failure()
+    }
+
     /// Whether an independent exact witness may settle a comparison after
     /// this proof path declined. Resource, boundary and invalid-input errors
     /// must reach the caller even when another witness is available.
     pub(crate) fn allows_alternative_proof(&self) -> bool {
         use hypercurve::UncertaintyReason;
         let reason = match self {
-            Self::PredicateUnresolved { .. }
-            | Self::Numeric(Problem::UnknownZero)
+            Self::PredicateUnresolved { .. } => return self.is_predicate_uncertainty(),
+            Self::Numeric(Problem::UnknownZero)
             | Self::UnsupportedParameterLocation
             | Self::UnsupportedSelectedEvaluation => return true,
             Self::PlanarCurve(hypercurve::ExactCurveError::Blocked(blocker)) => blocker.reason(),
@@ -365,10 +380,7 @@ impl fmt::Display for GeometryError {
         match self {
             Self::WorkBudget(receipt) => receipt.fmt(formatter),
             Self::PolynomialTopology(status) => {
-                write!(
-                    formatter,
-                    "polynomial topology reconstruction failed: {status:?}"
-                )
+                write!(formatter, "polynomial topology failed: {status}")
             }
             Self::PolynomialResultant(status) => {
                 write!(formatter, "polynomial elimination failed: {status:?}")
@@ -484,10 +496,11 @@ impl fmt::Display for GeometryError {
 }
 
 impl std::error::Error for GeometryError {
-    /// Expose the original work receipt, scalar or Hypercurve error for source-chain traversal.
+    /// Expose the work receipt, topology solver error, scalar cause or planar operation error.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::WorkBudget(receipt) => Some(receipt),
+            Self::PolynomialTopology(error) => Some(error),
             Self::Numeric(problem) => Some(problem),
             Self::PlanarCurve(error) => Some(error),
             Self::PlanarCurveConstruction(error) => Some(error),

@@ -39,9 +39,8 @@ pub enum CurveOperationError {
 /// implementations wrap the variants marked `#[from]`; their classification is
 /// computed by [`Self::kind`] rather than stored separately.
 ///
-/// [`Self::Scalar`] exposes the original Hyperreal diagnostic as its source.
-/// [`Self::PolynomialTopology`] retains a payload without exposing it through
-/// [`std::error::Error::source`]. Match the variant when that detail is required.
+/// [`Self::Scalar`] and [`Self::PolynomialTopology`] expose the original
+/// arithmetic or solver diagnostic through [`std::error::Error::source`].
 #[derive(Debug, Clone, thiserror::Error, PartialEq)]
 #[non_exhaustive]
 pub enum ValidationError {
@@ -205,9 +204,10 @@ pub enum ValidationError {
     /// Polynomial topology reconstruction failed with its original solver cause.
     /// A refused proof buffer maps to [`ValidationErrorKind::ResourceUnavailable`].
     /// Degree, refinement and work limits map to [`ValidationErrorKind::ResourceExhausted`].
-    #[error("polynomial topology failed: {0:?}")]
+    #[error("polynomial topology failed: {0}")]
     PolynomialTopology(
-        /// Original topology solver diagnostic, retained outside the error source chain.
+        /// Original solver failure, including the specific limit or invalid input.
+        #[from]
         hypercurve::BivariateTopologyError,
     ),
     /// Native contour construction failed, retaining its original diagnostic.

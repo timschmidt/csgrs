@@ -64,7 +64,17 @@ fn svg_adapter_replays_a_selected_circle_before_split_reversal_and_another_archi
         ],
     )
     .unwrap();
-    let (_, _, paths) = import_svg(&again).unwrap();
+    let (region, wires, paths) = import_svg(&again).unwrap();
+    assert!(region.is_empty() && wires.is_empty());
+    assert_eq!(paths.len(), 1);
+    assert_eq!(paths[0].curves().len(), 2);
+    assert!(
+        paths[0].curves()[1]
+            .start()
+            .coincides_with(&interior)
+            .unwrap()
+    );
+    assert!(paths[0].curves()[0].end().coincides_with(&interior).unwrap());
     assert!(
         paths[0]
             .start()

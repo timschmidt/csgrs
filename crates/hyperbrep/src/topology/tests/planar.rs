@@ -185,6 +185,20 @@ fn planar_face_witness_orders() {
             .unwrap_err(),
         builder.vertex_ref(invalid).unwrap_err()
     );
+    let refusal = BuildError::Geometry(GeometryError::PredicateUnresolved {
+        needed: hyperlimit::RefinementNeed::StorageUnavailable,
+        stage: hyperlimit::Escalation::Filter,
+    });
+    let mut visited = 0;
+    let result = builder.any_vertex_proves([other, exact], |vertex| {
+        visited += 1;
+        if std::ptr::eq(vertex, builder.vertex_ref(other)?) {
+            return Err(refusal.clone());
+        }
+        matches(vertex)
+    });
+    assert_eq!(result, Err(refusal));
+    assert_eq!(visited, 1);
     exhausted(builder.any_vertex_proves([close, other, exact], |vertex| {
         if std::ptr::eq(vertex, builder.vertex_ref(other)?) {
             return Err(GeometryError::Numeric(hyperreal::Problem::Exhausted).into());

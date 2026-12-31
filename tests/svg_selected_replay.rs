@@ -15,7 +15,7 @@ use std::fmt::Write;
 
 #[test]
 /// Replays a quadratic restricted at the selected root of `2t² - 1`.
-/// Checks source geometry retention and a further restriction's independently known start.
+/// Checks source geometry retention and both endpoints after further restriction.
 fn svg_adapter_replays_selected_source_before_further_restriction() {
     let point = |x: i32, y: i32| Point2::new(x.into(), y.into());
     let source: Curve2 = QuadraticBezier2::new(point(0, 0), point(1, 2), point(2, 0))
@@ -42,15 +42,22 @@ fn svg_adapter_replays_selected_source_before_further_restriction() {
             CurveParameterRange2::try_new(Real::zero().into(), beta.clone().into()).unwrap(),
         )
         .unwrap();
+    // At beta, 4 beta (1 - beta) = 4 beta - 2.
+    let end = hypercurve::CurveParameter2::from(beta.clone())
+        .affine_point(2.into(), 0.into(), 4.into(), (-2).into())
+        .unwrap();
     let path = CurvePath2::try_new(vec![curve]).unwrap();
     let document = export_svg(&CurveRegion2::empty(), &[], &[path]).unwrap();
     let (region, wires, paths) = import_svg(&document).unwrap();
     assert!(region.is_empty() && wires.is_empty());
+    assert_eq!(paths.len(), 1);
+    assert_eq!(paths[0].curves().len(), 1);
     let imported = &paths[0].curves()[0];
     assert_eq!(
         imported.source_restriction().unwrap().0.geometry(),
         source.geometry()
     );
+    assert!(imported.end().coincides_with(&end).unwrap());
     let smaller = imported
         .restrict_source(
             CurveParameterRange2::try_new(
@@ -60,6 +67,7 @@ fn svg_adapter_replays_selected_source_before_further_restriction() {
             .unwrap(),
         )
         .unwrap();
+    assert!(smaller.end().coincides_with(&end).unwrap());
     assert!(smaller.start().coincides_with(&point(1, 1).into()).unwrap());
 }
 

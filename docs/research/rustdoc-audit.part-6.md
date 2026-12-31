@@ -22190,3 +22190,104 @@ digest `b93b3d24e54615159377e22c9e9ed3dc90185bd640c0adac421af052a0d793df`).
 - Whole-file SHA-256 `crates/hyperlattice/tests/support/complex_enclosures.rs` `5bc4abcac3a258979f3a5f28defe2b041d3c4f350e88e545725263b24abab38c`
 - Whole-file SHA-256 `crates/hypersolve/src/algebraic_binary/zero_factor_tests.rs` `0e3648d0865971a9478df1282955866a817ee74da0235aa4d6b6cf37c2805ddf`
 - Whole-file SHA-256 `crates/hypersolve/tests/root_isolation_depth.rs` `dfe4992d8d8e26a154825b87472cc54b726782cdc7cacb1c26bd970067693ca4`
+
+## Polynomial replay causes (31 December 2026)
+
+Reviewed 20 files line by line across SVG interchange, polynomial
+persistence, Hyperbrep errors, retained parameters and regression tests.
+For four more files, checked the changes against the reviewed versions
+on `9b596d882` and carried forward the unchanged sections. These are
+Hypersolve's `bivariate_topology.rs`, modeling `src/errors.rs` and
+Hyperbrep's `topology/tests/planar.rs` and `topology/edit/partition.rs`.
+The Hypercurve SVG module and Hyperbrep Boolean kernel, seam tests,
+geometry, topology helpers and planar validation had focused review only.
+Explicit versions now match 160 of 342 Hyperbrep files and 1,446 of
+3,664 repository Rust files.
+
+### Failure evidence and scope
+
+- Three tests on the parent lost the original polynomial topology error
+  through native SVG, modeling import and native BREP replay. The solver
+  now implements Display and Error. Wrappers expose its typed cause
+  through the standard source chain. Tested the ten solver categories
+  separately from malformed source graphs, shared budget denial and
+  retry. Constructed STEP read and write errors check wrapper behavior
+  only. These checks address P6 and P30.
+- Two parent tests injected a predicate storage refusal. Cylinder
+  ownership deferred the decision and a planar vertex search accepted a
+  later proof. Both must propagate the original request and stage.
+  The same distinction governs alternative proofs, ellipse phase,
+  circle parameterization and trace ordering. The regression checks
+  visit counts and the other three refinement needs. It injects a
+  diagnostic without exhausting the host allocator.
+- A clean parent also failed the retained cut test. Its bottom edge
+  follows x = t² and the cut at x = 1/2 already succeeded. Both trims
+  retain the same selected parameter. The test now requires the typed
+  scalar-view rejection on each trim, bounds and incidence at the root,
+  two uses of the chord, both faces, replay and an unchanged source.
+  SVG fixtures now check path and piece counts, both sides of a split,
+  traversal and the selected quadratic endpoint. For the selected
+  root β of 2β² = 1, that endpoint is (2β, 4β − 2).
+  Tiny-circle and limited-evaluation replay must return both branches.
+
+### Verification
+
+- Stable passed 48 Hypersolve tests, seven Hypercurve polynomial graph
+  tests, all 24 modeling SVG tests, five BREP polynomial tests and
+  four exchange cause tests. The BREP run covered 74 filtered library
+  tests, the two focused refusal cases, 40 integration cases and two
+  selected crosscut controls. Three dispatch-trace cases passed,
+  including existing comparison counts under both policies. Affected
+  Clippy and private docs passed with warnings denied. Rust 1.95 passed
+  24 solver, replay and exchange tests.
+- The combined WASI test build stopped in proptest's wait-timeout
+  dependency. The four requested libraries checked directly on WASI
+  and four exchange cases passed. An isolated manifest ran 59 tests
+  from the same integration files without the unrelated dev dependency.
+  All passed. Native and WASI wrote identical bytes for 15 polynomial
+  archives. Separate native reader processes validated and re-encoded
+  each archive. These are fixture results only.
+- Nightly public and private library pages passed link and generated
+  member checks for csgrs, Hypercurve, Hypersolve, Hyperbrep and
+  Hyperbrep IO. Paired inventories passed field checks. The hidden test
+  builds documented 795 Hyperbrep library tests and 53 integration
+  tests across 12 targets. The raw hidden pages lack prose on 36
+  compiler-generated Eq checks among 817 derived methods. Verified
+  their supplemental annotations separately.
+- For P37 the scan found literal comments on all 1,302 block-local
+  declarations and 104,623 of 106,624 parsed declarations. The others
+  resolve to 1,998 inner module comments and three README inclusions.
+  All 115 integration digests, 15 Rustdoc test checks, formatting and
+  clean patch replay passed. The CORE report matched the archived
+  observations and controls. No new upstream run or defect is claimed.
+  Full workflow validation was waived for this session.
+
+Local evidence branch `rustdoc-topology-errors-20261231` at
+`9a9e4c3597f9d900271c4d0cee1b6465265faab6` retains
+`docs/evidence/2026-12-31-topology-errors` (91 files, 1,378,548 bytes,
+digest `ca9d25c6d5025d5a62967838832973464d617a0c15f218694295637be0fc9a23`).
+
+- Whole-file SHA-256 `crates/hypersolve/src/bivariate_topology.rs` `3d027250745aae6a2499a6217ba3243eab546fe3eb40816ac129cc886cfd05e2`
+- Whole-file SHA-256 `src/errors.rs` `027286cd9c9dea04505f7e6c5cd19986ed6d4fdbc71453a491db5b55778eb067`
+- Whole-file SHA-256 `src/io/svg.rs` `0e0ba70849d157a85a599573df82fa821ae295dfbc93ff805cac26302dbbd857`
+- Whole-file SHA-256 `crates/hypercurve/src/svg/exact/graph/polynomial.rs` `890e7bebd4eb0c220f391f1def6f23ee003126be8e555e7bfdedce84e417cd0c`
+- Whole-file SHA-256 `crates/hypercurve/src/svg/exact/graph/polynomial/tests.rs` `4b4c3584a1efeb6603a70fabd96b5af8383e6f5f85bebccb8891c7cc5ea9fd07`
+- Whole-file SHA-256 `tests/svg_polynomial_replay.rs` `5434524347754843f2a91502ea9e51f116471176f5d31e33216ae856982aa8d8`
+- Whole-file SHA-256 `crates/hyperbrep/src/error.rs` `3608a9f75f5037d8f693557c6b170b4a83d3a067fd0acd78e7fffdcd7235570b`
+- Whole-file SHA-256 `crates/hyperbrep/src/persistence/polynomial.rs` `a21f96a1c44dabbf39a07b26aafb013f48002fbb8a309f255e8c7bee9c9b7d37`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/polynomial_replay.rs` `b6399b6443ee0a8a78f12db9a7e5718f9b958eb6973fb38e0f81e58b5acf3afe`
+- Whole-file SHA-256 `crates/hyperbrep/tests/polynomial_replay.rs` `ac583650ecb9c2d155546f28b2045b39e947dd6f48343812e3571d29a5d5b88e`
+- Whole-file SHA-256 `crates/hyperbrep-io/tests/error_sources.rs` `61c6e939e6c79cd7c85e0ef988814a343d11a4fe591b4e5c71a284340a08773b`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/tests/planar.rs` `726772b1ca4f9d46763a3bac56ad2f96723ac7f5376c2a5013314e2353767420`
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/edit/partition.rs` `ac2f6d53af0546c9f1f7251ece08ba79355a571247ebfea73da03e948497f501`
+- Whole-file SHA-256 `src/io/mod.rs` `352428dd4de1883ff64850c0910f0a751742a7fa3779ea00f0393d5242dbd54b`
+- Whole-file SHA-256 `crates/hyperbrep/src/error/refusals.rs` `c158d6db90f7482a63f2dec66136465bc0f24b32f33bf7cad0dddc070fa75a72`
+- Whole-file SHA-256 `tests/svg_chord_replay.rs` `bcc90359f04746f5b023454bdf934923fb64cf51982179dd84f4df8a9f42507a`
+- Whole-file SHA-256 `tests/svg_circle_replay.rs` `e1ca0bd7a6d2106854afd73b14d6d7f5f0ea1b1aa83450dfbc39fc573b184657`
+- Whole-file SHA-256 `tests/svg_parallel_replay.rs` `f245bd58d70646ded979cc70e624100a246e11e96abdbeced82814e407d80161`
+- Whole-file SHA-256 `tests/svg_point_replay.rs` `e7fa5b34aed1ed7d94082dbd03c5b1f41e71388834d7dbb1d923e2cdbe42c145`
+- Whole-file SHA-256 `tests/svg_selected_replay.rs` `5632f3c540e7c8c60729e95dd8e84cff73c99c8f1c1f6fbbc43414d2a63ce804`
+- Whole-file SHA-256 `tests/svg_hidden_path_admission.rs` `12d328bbec09dd76e4ae734059dbf9865719fa233ff9a974b2c3e2714e699370`
+- Whole-file SHA-256 `tests/svg_sampled_primitive_admission.rs` `5165a80371928579a7ba44deb6fbc58c3aff86c5bfb50a75669cfa3c4b35afb8`
+- Whole-file SHA-256 `tests/svg_region_replay.rs` `fd9cc768cc56e51f4b477c438e5b5428264f4ca2a667de3afcc6474f50094680`
+- Whole-file SHA-256 `crates/hyperbrep/tests/retained_parameters.rs` `bada7d5a89aba988fb7723ff171aec1f3c4f14196f7f271dbbdebe1d4393b255`
