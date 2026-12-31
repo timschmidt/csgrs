@@ -6,7 +6,9 @@
 
 #![cfg(feature = "fixed")]
 use hyperlattice_interval::hyperinterval::FixedInterval;
-use hyperlattice_interval::{AffineChain, AffineMap, IntervalMatrix, IntervalVector};
+use hyperlattice_interval::{
+    AffineChain, AffineMap, IntervalLatticeError, IntervalMatrix, IntervalVector,
+};
 #[path = "../conformance/allocations.rs"]
 /// Shared process-global counter; this executable runs one isolated measurement.
 mod allocations;
@@ -49,6 +51,13 @@ fn primitive_construction_composition_and_errors_do_not_allocate() {
         let subset = intersection.subset_of(&result, &mut ()).unwrap();
         let interior = intersection.interior_subset_of(&result, &mut ()).unwrap();
         let error = squared.row(3, &mut ()).unwrap_err();
+        assert_eq!(
+            error,
+            IntervalLatticeError::IndexOutOfBounds {
+                index: 3,
+                dimension: 3
+            }
+        );
         let zero = I::point(0).unwrap();
         let negative = I::point(-(1 << 16)).unwrap();
         let duplicate = AffineMap::new(
@@ -76,7 +85,10 @@ fn primitive_construction_composition_and_errors_do_not_allocate() {
         for _ in 0..16 {
             chain.push(identity).unwrap();
         }
-        assert!(chain.push(identity).is_err());
+        assert_eq!(
+            chain.push(identity),
+            Err(IntervalLatticeError::AffineCapacityExhausted { capacity: 16 })
+        );
         assert_eq!(chain.enclosure(&mut ()).unwrap().lanes(), Some(&[zero]));
         let selected_chain = chain
             .restrict_parameters(selected.parameter_domain(), &mut ())

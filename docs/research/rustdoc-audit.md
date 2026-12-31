@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,179 Rust files match explicit versions and 2,480
+At this checkpoint 1,200 Rust files match explicit versions and 2,459
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66836,12 +66836,10 @@ uncertainty handling in the geometry adapters.
 After the [complex enclosure checks](rustdoc-audit.part-6.md#complex-enclosures-and-projective-fixtures-31-december-2026),
 trace other development interval comparisons through exact endpoints,
 especially native bounds with more bits than their reference precision.
-Follow [Cartesian replay](rustdoc-audit.part-6.md#cartesian-replay-and-reduction-evidence-31-december-2026)
-into the remaining Hyperlattice-interval tests for affine chains,
-authored forms, midpoint projections and allocations. Check the
-standalone layout and firmware clients, including their examples,
-WASM probes and cost models. Reconcile generated solver members
-separately.
+After [affine tests and allocation measurements](rustdoc-audit.part-6.md#affine-tests-and-allocation-measurements-31-december-2026),
+review the remaining 13 Hyperlattice-interval files in the standalone
+layout and firmware clients, including their native and WASM probes.
+Reconcile generated solver members separately.
 Beyond [sparse angle coefficients](rustdoc-audit.part-6.md#sparse-angle-coefficients-31-december-2026),
 check shared graphs beyond the scan limit, other Laurent products and
 common denominator growth. Investigate sharing a proof across both

@@ -210,10 +210,10 @@ fn rational_decomposition_and_reconstruction() {
 /// Check exact dyadic halves, finest-grid outward projections and shared-budget failures.
 /// The corpus uses exponent -1 to construct expected n/2 values. A separate matrix at
 /// extreme scales measures each projection's work: exactly that allowance succeeds,
-/// one less fails, and a one-bit cap reports SizeExhausted. Its expected output comes
-/// from the initial projection, so this portion tests admission/retry rather than an
-/// independent geometry oracle. Source reconstruction and zero-budget empty/unit queries
-/// remain valid. Fresh ordinary contexts allow 256 bits and 1,000,000 work units.
+/// one less fails, and a one-bit cap reports SizeExhausted. At the minimum exponent,
+/// odd half sums and half differences land between adjacent grid points. The last
+/// lane has exact center 2/32 and radius 5/32. Reconstruction and zero-budget
+/// empty/unit queries remain valid. Ordinary contexts allow 256 bits and 1,000,000 work units.
 fn dyadic_decomposition_and_reconstruction() {
     use hyperlattice_interval::IntervalLatticeError;
     use hyperlattice_interval::hyperinterval::{DyadicBudget, DyadicInterval as I, IntervalError};
@@ -244,8 +244,22 @@ fn dyadic_decomposition_and_reconstruction() {
             }
         };
         let mut context = budget();
-        let expected = project(&mut context).unwrap();
+        let finest = |a: i32, b: i32| I::new(a.into(), b.into(), i32::MIN).unwrap();
+        let expected = if radius {
+            IntervalMatrix::new([
+                [finest(0, 1), finest(0, 1)],
+                [finest(0, 1), I::point(5.into(), -5).unwrap()],
+            ])
+        } else {
+            IntervalMatrix::new([
+                [finest(1, 2), finest(3, 4)],
+                [finest(-2, -1), I::point(2.into(), -5).unwrap()],
+            ])
+        }
+        .unwrap();
+        assert_eq!(project(&mut context).unwrap(), expected);
         let used = 1_000_000 - context.remaining_work();
+        assert!(used > 0);
         assert_eq!(
             project(&mut DyadicBudget::new(256, used - 1)),
             Err(IntervalLatticeError::Scalar(IntervalError::WorkExhausted))

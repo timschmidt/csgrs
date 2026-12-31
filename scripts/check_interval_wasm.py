@@ -141,7 +141,7 @@ def required_lattice_cases(midpoint_replay):
         "qualified_midpoint_replay": {midpoint_replay}, "unqualified_midpoint_replay": {midpoint_replay},
         "arithmetic": affine_cases | reduction_cases | centered_cases | cartesian | {
             allocation_case, "translated_unit_projects_with_one_copy", "shared_budget_copies_exhaustion_and_retry",
-            "ordered_relations_stop_before_unaffordable_lanes",
+            "ordered_relations_stop_before_unaffordable_lanes", "allocation_requests_and_reset",
         },
         "unqualified_centered": centered_cases,
         "unqualified_allocation": {allocation_case},
@@ -250,6 +250,15 @@ def main():
     if forbidden_operations(fixed_assembly, imports=False, memory_growth=True):
         raise SystemExit("Unexpected floating arithmetic or memory growth in fixed lattice client")
     run("fixed-lattice-execute", ["node", str(fixed / "check.mjs"), str(fixed_binary)], timeout=60)
+    # Keep the centered client's default IEEE gate on both targets. Its
+    # qualification probe must see unqualified ingress on Preview 1.
+    centered = fixed.parent / "centered-wasm"
+    centered_options = ["--locked", "--manifest-path", str(centered / "Cargo.toml"), "--target", target]
+    run("centered-build", ["cargo", f"+{args.toolchain}", "build", "--release", *centered_options])
+    run("centered-lint", ["cargo", f"+{args.toolchain}", "clippy", *centered_options, "--", "-D", "warnings"])
+    centered_binary = output / "centered_interval.wasm"
+    shutil.copyfile(output / "target" / target / "release/centered_interval_wasm.wasm", centered_binary)
+    run("centered-execute", ["node", str(centered / "check.mjs"), str(centered_binary), *runtime], timeout=60)
     dyadic_manifest = root / "crates/hyperinterval/conformance/wasm-dyadic/Cargo.toml"
     run("dyadic-build", ["cargo", f"+{args.toolchain}", "build", "--locked", "--release", "--manifest-path", str(dyadic_manifest), "--target", target, *ieee])
     run("dyadic-lint", ["cargo", f"+{args.toolchain}", "clippy", "--locked", "--manifest-path", str(dyadic_manifest), "--target", target, *ieee, "--", "-D", "warnings"])
@@ -276,6 +285,8 @@ def main():
                    "lattice_binary_sha256": hashlib.sha256(lattice_binary.read_bytes()).hexdigest(),
                    "fixed_lattice": json.loads((output / "fixed-lattice-execute.log").read_text()),
                    "fixed_lattice_binary_sha256": hashlib.sha256(fixed_binary.read_bytes()).hexdigest(),
+                   "centered": json.loads((output / "centered-execute.log").read_text()),
+                   "centered_binary_sha256": hashlib.sha256(centered_binary.read_bytes()).hexdigest(),
                    "dyadic": json.loads((output / "dyadic-execute.log").read_text()),
                    "dyadic_binary_sha256": hashlib.sha256(dyadic_binary.read_bytes()).hexdigest(),
                    "dyadic_floating_arithmetic": dyadic_floating})

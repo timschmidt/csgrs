@@ -72,6 +72,15 @@ limits this process to 60 seconds because a guest assertion failure can
 spin indefinitely. See the per-client results under
 `fixed_lattice` in the runner's `report.json`.
 
+The separate `centered` client checks whole-unit vectors at both signed
+widths, both rows of a diagonal matrix action and a translated half-scale
+image. Two fresh instances traverse the same 13 centers and 13 radii
+per width in opposite orders. The BigInt oracle checks status before
+both endpoints, including valid endpoints equal to an error code.
+The 5,070 numeric calls exclude the empty and unit checks. This client
+keeps the default IEEE gate on both targets. Zero ingress must succeed
+on bare Wasm and report `UnqualifiedEnvironment` on Preview 1.
+
 With `--target wasm32-wasip1`, `scripts/check_interval_wasm.py` also
 runs the Hyperlattice interval test suites. Each ordinary selection
 produces a `wasi-lattice-*-list.log` with the guest registrations and a
@@ -79,6 +88,10 @@ matching run log. Cargo may include empty harnesses for disabled features.
 Every listed test must pass in its own harness. An entirely empty
 selection fails. The runner also checks named witnesses for each
 selection, including the fixed-grid replay and rectangular shape tests.
+The arithmetic selection requires `allocation_requests_and_reset` even
+when panics abort. It checks that the guest counter sees an 8-byte
+allocation followed by a resize to 16 bytes, reports two requests and
+24 cumulative bytes, then starts the next measurement at zero.
 
 Each fresh replay guest receives JSON fixtures from `lattice_replays()`
 and runs one exact test filter. The log must contain one passing test

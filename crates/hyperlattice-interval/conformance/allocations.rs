@@ -1,10 +1,10 @@
 //! Test/probe-only counter of allocation requests through the installed allocator.
 //!
-//! Callers must arrange a single nonnested measurement and avoid unrelated
-//! concurrent allocation. The enable flag is process-global, not thread-local;
-//! relaxed atomic counters do not isolate scopes or synchronize callers. Counts
-//! include attempted alloc/realloc calls and requested bytes, not live/peak memory,
-//! successful allocations alone or allocations bypassing this wrapper.
+//! Only one measurement can own the process-wide counters. Callers must
+//! still exclude unrelated allocations and finish any workers before returning.
+//! Counts include attempted allocations and reallocations, even on failure.
+//! They exclude requests bypassing this wrapper and do not measure live or
+//! peak memory. A counter overflow invalidates the entire measurement.
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -13,12 +13,14 @@ struct Allocator;
 #[global_allocator]
 /// Allocator installed for each test/probe executable that includes this module.
 static ALLOCATOR: Allocator = Allocator;
-/// Process-global switch enabled for the duration of the measured closure.
+/// Exclusive ownership from counter reset through the final snapshot.
 static ENABLED: AtomicBool = AtomicBool::new(false);
-/// Number of alloc/realloc requests since the last reset, wrapping at usize capacity.
+/// Number of allocation and reallocation requests since the last reset.
 static COUNT: AtomicUsize = AtomicUsize::new(0);
 /// Sum of requested allocation/reallocation sizes, without subtraction on deallocation.
 static BYTES: AtomicUsize = AtomicUsize::new(0);
+/// Sticky failure flag for this sample. Allocator callbacks must never unwind.
+static OVERFLOW: AtomicBool = AtomicBool::new(false);
 
 /// End the recording scope on return or unwind, before unrelated allocations occur.
 struct RecordingScope;
@@ -26,7 +28,7 @@ struct RecordingScope;
 impl Drop for RecordingScope {
     /// Stop counting requests without allocating or changing either counter.
     fn drop(&mut self) {
-        ENABLED.store(false, Ordering::Relaxed);
+        ENABLED.store(false, Ordering::Release);
     }
 }
 
@@ -35,11 +37,15 @@ pub(crate) fn is_recording() -> bool {
     ENABLED.load(Ordering::Relaxed)
 }
 
-/// Record one request when enabled; relaxed atomic additions wrap on overflow.
-fn record(bytes: usize) {
+/// Record a request or a synthetic test size while enabled. Detect wrap from
+/// the previous values and defer reporting until outside the allocator.
+pub(crate) fn record(bytes: usize) {
     if is_recording() {
-        COUNT.fetch_add(1, Ordering::Relaxed);
-        BYTES.fetch_add(bytes, Ordering::Relaxed);
+        let calls = COUNT.fetch_add(1, Ordering::Relaxed);
+        let total = BYTES.fetch_add(bytes, Ordering::Relaxed);
+        if calls == usize::MAX || total > usize::MAX - bytes {
+            OVERFLOW.store(true, Ordering::Relaxed);
+        }
     }
 }
 
@@ -73,22 +79,31 @@ unsafe impl GlobalAlloc for Allocator {
 
 /// Return the closure result, allocation-request count and cumulative requested bytes.
 ///
-/// Reset counters, enable recording, run the closure once, then disable and read.
-/// Destruction inside the closure occurs during the scope; destruction of the
-/// returned value occurs later and is not measured. Nesting/concurrent calls are
-/// unsupported. If the closure unwinds, recording stops and the original panic
-/// propagates. A later measurement resets both counters before recording.
+/// Claim the counters before resetting them and retain ownership until both
+/// totals have been read. Drops inside the closure count. The returned value
+/// is dropped outside the measurement. Unwinding releases the counters and
+/// preserves the original panic. Each new scope starts with a clean sample.
+///
+/// # Panics
+/// A nested or concurrent measurement panics before invoking its callback.
+/// If either total exceeds usize::MAX, panic after the callback returns and
+/// before publishing any counts.
 pub fn measure<T>(operation: impl FnOnce() -> T) -> (T, usize, usize) {
+    assert!(
+        ENABLED
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_ok(),
+        "allocation measurement already active"
+    );
+    let scope = RecordingScope;
     COUNT.store(0, Ordering::Relaxed);
     BYTES.store(0, Ordering::Relaxed);
-    ENABLED.store(true, Ordering::Relaxed);
-    let output = {
-        let _scope = RecordingScope;
-        operation()
-    };
-    (
-        output,
-        COUNT.load(Ordering::Relaxed),
-        BYTES.load(Ordering::Relaxed),
-    )
+    OVERFLOW.store(false, Ordering::Relaxed);
+    let output = operation();
+    let calls = COUNT.load(Ordering::Relaxed);
+    let bytes = BYTES.load(Ordering::Relaxed);
+    let overflow = OVERFLOW.load(Ordering::Relaxed);
+    drop(scope);
+    assert!(!overflow, "allocation measurement overflow");
+    (output, calls, bytes)
 }

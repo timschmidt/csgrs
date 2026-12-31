@@ -11,8 +11,10 @@
 //! provide external containment if a regression hangs a call. A successful link and
 //! finite no-growth runs do not establish a universal stack/work/memory bound.
 #![no_std]
-use hyperlattice_interval::hyperinterval::FixedInterval;
-use hyperlattice_interval::{AffineChain, AffineMap, IntervalMatrix, IntervalVector};
+use hyperlattice_interval::hyperinterval::{FixedInterval, IntervalError};
+use hyperlattice_interval::{
+    AffineChain, AffineMap, IntervalLatticeError, IntervalMatrix, IntervalVector,
+};
 
 #[panic_handler]
 /// Keep the allocator-free guest freestanding by spinning forever on panic.
@@ -175,7 +177,7 @@ pub extern "C" fn interval_width_probe(input: i32) -> i32 {
     assert_eq!(widths[1].numerator(), 2 * s as u64);
     assert_eq!(widths[0], widths[2]);
     assert_eq!(widths[3].numerator(), u64::MAX);
-    assert!(widths[3].to_interval().is_err());
+    assert_eq!(widths[3].to_interval(), Err(IntervalError::Overflow));
     let axis = source.widest_axis(&mut ()).unwrap().unwrap();
     assert_eq!(axis, if s == 0 { 0 } else { 3 });
     axis as i32 * 1000 + s as i32
@@ -224,7 +226,10 @@ pub extern "C" fn midpoint_radius_probe(input: i32) -> i32 {
     let extreme = IntervalVector::new([I::new(i64::MIN, i64::MAX).unwrap()])
         .unwrap()
         .midpoint_radius();
-    assert!(extreme.radius_enclosure(&mut ()).is_err());
+    assert_eq!(
+        extreme.radius_enclosure(&mut ()),
+        Err(IntervalLatticeError::Scalar(IntervalError::Overflow))
+    );
     assert_eq!(
         extreme.into_intervals().widths(&mut ()).unwrap().unwrap()[0].numerator(),
         u64::MAX

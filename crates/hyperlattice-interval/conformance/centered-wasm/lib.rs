@@ -148,10 +148,9 @@ pub extern "C" fn matrix(c: i32, r: i32, row: u32, selector: u32) -> i64 {
 
 #[unsafe(no_mangle)]
 /// Assert distinct empty and zero-dimensional unit projections on the 2^-31 grid.
-/// Return one exactly when F64Enclosure::point(0.0) reports UnqualifiedEnvironment,
-/// and zero otherwise. This is not the numeric-query success code: current
-/// wasm32-unknown-unknown ingress is qualified and therefore returns zero.
-/// The expression tests that particular error, not a general environment certificate.
+/// Return zero for a verified singleton zero on bare Wasm and one for
+/// UnqualifiedEnvironment on Preview 1 without the IEEE opt-in. Unexpected
+/// errors or endpoints trap. This bit checks only this ingress operation.
 pub extern "C" fn empty_unit_and_qualification() -> u32 {
     /// Raw i32 numerators on the 2^-31 grid; one half fits although real one does not.
     type I = FixedInterval<i32, 31>;
@@ -163,5 +162,12 @@ pub extern "C" fn empty_unit_and_qualification() -> u32 {
     )
     .unwrap();
     assert!(unit.enclosure(&mut ()).unwrap().is_singleton());
-    u32::from(F64Enclosure::point(0.0) == Err(IntervalError::UnqualifiedEnvironment))
+    match F64Enclosure::point(0.0) {
+        Ok(point) => {
+            assert_eq!(point.bounds(), Some((0.0, 0.0)));
+            0
+        }
+        Err(IntervalError::UnqualifiedEnvironment) => 1,
+        Err(_) => panic!("unexpected zero ingress failure"),
+    }
 }

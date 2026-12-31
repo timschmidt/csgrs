@@ -11,10 +11,11 @@ mod allocations;
 #[path = "support/ieee.rs"]
 mod ieee;
 use hyperlattice_interval::{
-    CenteredMatrix, CenteredVector, IntervalArithmetic, IntervalMatrix, IntervalVector,
+    CenteredMatrix, CenteredVector, IntervalArithmetic, IntervalLatticeError, IntervalMatrix,
+    IntervalVector,
 };
 
-/// Exercise a 64-lane form, a 2-by-3 form, invalid radii and an empty projection.
+/// Exercise a 64-lane form, a 2-by-3 form, typed negative radii and an empty projection.
 /// The supplied copyable primitive point is nonnegative and its doubled value fits;
 /// the second point is negative. Projection, translated conversion and ownership
 /// extraction execute inside the caller's measurement; black_box consumes results.
@@ -29,8 +30,14 @@ fn check<I: IntervalArithmetic<Context = ()> + Copy>(point: I, negative: I) {
     let form = CenteredMatrix::new(m, m).unwrap();
     std::hint::black_box(form.enclosure(&mut ()).unwrap());
     std::hint::black_box(form.into_parts());
-    assert!(CenteredVector::new(center, IntervalVector::new([negative; 64]).unwrap()).is_err());
-    assert!(CenteredMatrix::new(m, IntervalMatrix::new([[negative; 3]; 2]).unwrap()).is_err());
+    assert!(matches!(
+        CenteredVector::new(center, IntervalVector::new([negative; 64]).unwrap()),
+        Err(IntervalLatticeError::NegativeRadius)
+    ));
+    assert!(matches!(
+        CenteredMatrix::new(m, IntervalMatrix::new([[negative; 3]; 2]).unwrap()),
+        Err(IntervalLatticeError::NegativeRadius)
+    ));
     std::hint::black_box(
         CenteredVector::<I, 0>::empty()
             .unwrap()

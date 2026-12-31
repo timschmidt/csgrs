@@ -18954,3 +18954,114 @@ digest `bde1bff1715ea01f5b350308b5ad6aef28d6dfbf679d44deab0a63640861d273`).
 - Whole-file SHA-256 `crates/hyperlattice-interval/src/midpoint_radius.rs` `179179eba1f2ae1b7f2599160af504d6a18393b56b6562fd774fb26bfd2990e7`
 - Whole-file SHA-256 `crates/hyperlattice-interval/examples/fixed_affine.rs` `476c73b3f33871b90aa6183afab1f9d0bb6cee6ec7fdb0c10bf5e37703435569`
 - Whole-file SHA-256 `crates/hyperlattice-interval/examples/affine_image.rs` `2afbb2d437dcd3f8587ec0b836af444e9df336738a9d8f73db16e61847299aa5`
+
+## Affine tests and allocation measurements (31 December 2026)
+
+Reviewed the files below against
+`5c6d55f0542c00d44ff8413c85b93650c54a82fb` and the staged changes.
+The shared development allocator owns sample validity. Hyperlattice
+interval tests and guest clients own the projection and error checks
+(P5, P6, P35–P37). Production arithmetic and public APIs are unchanged.
+
+- The old counter reported zero calls after two boxed allocations
+  around a nested measurement. Three synthetic requests totaling
+  2^64 bytes returned three calls and zero bytes. A measurement now
+  claims the process-wide counters through the snapshot. Overlap
+  fails before callback entry. Overflow sets a flag in the allocator
+  and fails the sample outside it. Tests cover nested and competing
+  calls, unwinding, the largest valid byte total, overflow and reuse.
+  Workers must finish in scope and callers must exclude unrelated
+  allocations. Attempted requests include the entire new size of a
+  resize. The counter measures neither live bytes nor peak storage.
+- The old aborting guest registered zero tests in the counter
+  executable. A real allocation and resize now require two calls
+  and 24 bytes, followed by an empty measurement. The reader rejects
+  omission even when both guest listing and execution agree.
+- Checked independent corners for 6,561 matrix pairs and 781 runtime
+  words, inverse maps, projection after cancellation, empty and unit
+  domains, offset restrictions and dyadic retries. Reviewed the
+  4,284 authored combinations, 153 translated sources and 3,375
+  midpoint triples per enabled backend. Swapping the extreme dyadic
+  projections in a scratch test passed the old retry check. Each lane
+  now has literal bounds. Substituting a negative radius for full
+  chain capacity also passed before. The revised tests reject both
+  mutations and check the specific row, radius and overflow errors.
+- The centered guest previously returned the bare-Wasm success bit
+  for an injected scalar overflow. It now verifies the singleton
+  zero or reports unqualified ingress. Other errors trap. The BigInt
+  driver checks both rows including negation overflow, status values
+  that can also be valid endpoints and separately rounded center
+  and offset terms under half scaling. Replacing a lower endpoint
+  with its upper endpoint failed the driver. The fixed guest now
+  requires overflow on full-width and radius projection.
+
+### Checks and limits
+
+- All-feature host tests passed 118 cases and ten doctests.
+  Default features, isolated scalar selections, the two Hyperinterval
+  allocation tests, formatting and affected Clippy targets passed.
+  Rust 1.88 passed 97 tests with fixed, dyadic, IEEE and Serde.
+  Stable and 1.88 ran the optimized positive control on host and WASI.
+- Bare Wasm and Preview 1 each passed 61,575 scalar cases, 172,284
+  fixed calls and 5,070 centered numeric calls. Preview 1 passed
+  121 lattice cases including nine fresh guests and 17 receipts.
+  Eleven reader tests passed. The centered probe uses the default
+  IEEE gate even when other Preview 1 clients opt in.
+- Seven release examples produced 4,440 samples. Requests appeared
+  in 140 rational samples across depth-32 chain projection and
+  centered actions 1–3. Checked 6,912 layout and 200 FOC samples,
+  and 13 tests across both clients with Rust 1.88. FOC used firmware
+  `9c874b2b8f9e10e7ab7fcbe6fe3d325add525fb7`.
+  The older Interface checkout reproduced 12 compiler errors.
+  With the [coordinated callers](#proposal-replay-and-real-bridges-31-december-2026)
+  and their pinned firmware, Rust 1.95 passed cold and warm checks
+  with tracing on and off, Clippy, private cost docs and 160 release
+  samples. No firmware timing, general allocation or speed claim.
+- Checked 30 public and 65 private library pages, 33 public and
+  63 private derived methods, 44 expanded tests in ten harnesses
+  and seven example views. Verified separate generated notes for
+  the 11 hidden Eq checks missing prose in raw library test pages.
+  Both standalone guests had complete private item inventories and
+  ten linked pages each on both targets, including generated vector
+  exports. The source scan found 104,368 literal docs among 106,348
+  declarations, 1,977 inner module comments, three README inclusions
+  and 1,300 documented locals. All 115 integration digests matched.
+- Current hashes cover 58 of 71 companion Rust files, including all
+  src, tests and examples, and 181 of 181 Hyperinterval files.
+  The two Python reviews carry forward the preceding versions with
+  the changed lines checked. CORE matched the archived 40 failures,
+  four controls, R9 and T5. No new upstream run or full CI sweep.
+
+Local evidence branch `rustdoc-affine-tests-20261231` at
+`6766a625dcf6a3bdd1eab505a2b9eaac8202864c` retains
+`docs/evidence/2026-12-31-affine-tests` (123 files, 282,920 bytes,
+digest `83a830bf4388e12b09cbef10c91d0b2ef05987a6b0323fe03a66cc1e839d1841`).
+
+- Whole-file SHA-256 `crates/hyperlattice-interval/tests/affine.rs` `288897168cc5a06b7b05578eb6ca4a16bbca15f62ebf6be11198580aabf018ac`
+- Whole-file SHA-256 `crates/hyperlattice-interval/tests/affine_chain.rs` `039d5213df8ad3c6ee510ded3f6a7e3b655ad5911afc98838d428c3ec4ec9408`
+- Whole-file SHA-256 `crates/hyperlattice-interval/tests/affine_exact.rs` `06ca2b4585ea9efb9a809d4d6b0235b8088ab458f523a3b1b077ebbffc94dab7`
+- Whole-file SHA-256 `crates/hyperlattice-interval/tests/allocation_scope.rs` `1930a08889459d702a29a14245e6fe0dd8c492bf51e710795c8d260c214e4ed9`
+- Whole-file SHA-256 `crates/hyperlattice-interval/tests/centered.rs` `6c425469adffd49baf62be6f2c825cb2ea7d417c59643579a41040a2bd736d87`
+- Whole-file SHA-256 `crates/hyperlattice-interval/tests/centered_affine.rs` `3f3100020fe0cdae7fbcc746c5b5201cdfd77107bd483114f4f6105414346570`
+- Whole-file SHA-256 `crates/hyperlattice-interval/tests/centered_no_alloc.rs` `f0cb2f29636cd2414d98c89fcf28b25f1d12636cc64f3285b34153ee24c9a27f`
+- Whole-file SHA-256 `crates/hyperlattice-interval/tests/midpoint_radius.rs` `a49598de50b3496fa5f108106dcbb1e0acb46d5cd51afc249db2f9776db94cb9`
+- Whole-file SHA-256 `crates/hyperlattice-interval/tests/no_alloc.rs` `42ce1739bd8ca7a5681debba359949688a46a417384eda17a189615af1eeb3ca`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/allocations.rs` `15bb605c0b1474e2661a42202c0ddc542d3cbb4db4297e87c85c8bde80644d5d`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/affine_chain_cost.rs` `32cf40a368664cbe2b6da7aaddb8bab5d4a3ecbfb8e2955fc18b2997e0e18422`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/affine_cost.rs` `86932a3267946a28b4608ec5b899132f9f1f8fae635f938cb7ead83b044b5acc`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/centered_cost.rs` `0ebef8e3b33106fc3dc44804ef62c0bc032a293375a3244ca70b7180251fcdfa`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/linear_cost.rs` `0d2b0ecf42b7886279862e52b7489e8f9349495b8043e09b01c8423f8f323c61`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/midpoint_radius_cost.rs` `3156a9064bc390f03859f5e271e07f2600cd4f38aeffa9a62736094bd8b7b0c5`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/norm_cost.rs` `45ccc01899fa3a517add81c31e68fc671c7d7c5d4969f5046a1e33fd97f0d47b`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/width_cost.rs` `e34d7edcabeb173c96f6075ab7432cbe439dd5cc4225c060b3b858f58495d9e4`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/alumina-foc/src/bin/cost.rs` `8a40766fe94823fc38942aaf3674a2b5f295cf7083d786ce25b646dab95659e8`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/alumina-foc/tests/no_alloc.rs` `6ad7731e9f2aef9c65789b6a699553bd6b7146bd6c4fb7415a591cb70998e4df`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/primitive-layouts/src/bin/cost.rs` `b84f961e6e30845da9b9ff27e3b26792247b0e5f66510c2050a3cf281d8564b9`
+- Whole-file SHA-256 `crates/hyperinterval/conformance/alumina-measurements/src/bin/cost.rs` `f58804393907c76663c962213c6c0ca0a166ca2fae853dddd5cf5f8d447dd0b6`
+- Whole-file SHA-256 `crates/hyperinterval/conformance/alumina-measurements/tests/allocations.rs` `c59b069e2462565413976b2c60582a7786ccaa98c9254fe8de5e9ba26c7ac0f3`
+- Whole-file SHA-256 `crates/hyperinterval/conformance/README.md` `1b8ccfa0e4b362557e1b52ac630ace6cdd9f12a1f59b69eca18a183219e54c12`
+- Whole-file SHA-256 `crates/hyperinterval/conformance/test_wasi_libtest.py` `516660b3271b50d15d9e6e12793776bd0e9107467da3114ac69c40e22c57ac94`
+- Whole-file SHA-256 `scripts/check_interval_wasm.py` `cda9331098555b2209fd92c9aaac32195787f4a06047aecdce53b3c3676a3582`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/no_alloc_wasm.rs` `70505f9a55d74ee86a4df57a2a3033d3fe6c6b71d467ef4b1e53eda82e59dec8`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/centered-wasm/lib.rs` `cbc2d9c3c3562d02221c58c11128c22ed7607fa541aea8c4e827ba9b1e13098e`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/centered-wasm/check.mjs` `3bab9a659a342195fbc3dff3f8376df666615500375e5000495a0648e993faad`

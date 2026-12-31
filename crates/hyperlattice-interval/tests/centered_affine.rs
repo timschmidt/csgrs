@@ -15,12 +15,12 @@ mod ieee;
 #[cfg(all(feature = "fixed", feature = "serde"))]
 #[path = "support/replay.rs"]
 mod replay;
-#[cfg(any(feature = "fixed", feature = "dyadic"))]
-use hyperlattice_interval::IntervalLatticeError;
 use hyperlattice_interval::{
     AffineChain, AffineMap, AffineSource, CenteredVector, IntervalArithmetic, IntervalMatrix,
     IntervalVector,
 };
+#[cfg(any(feature = "fixed", feature = "dyadic", feature = "float-enclosure"))]
+use hyperlattice_interval::{IntervalLatticeError, hyperinterval::IntervalError};
 
 #[cfg(all(feature = "fixed", feature = "serde"))]
 #[test]
@@ -42,7 +42,10 @@ fn translated_replay_revalidates_and_preserves_cancellation() {
     if let Ok(payload) = std::env::var(KEY) {
         let source: TranslatedBox<I, 1> = serde_json::from_str(&payload).unwrap();
         assert_eq!(serde_json::to_string(&source).unwrap(), payload);
-        assert!(source.enclosure(&mut ()).is_err());
+        assert_eq!(
+            source.enclosure(&mut ()),
+            Err(IntervalLatticeError::Scalar(IntervalError::Overflow))
+        );
         let image = AffineMap::new(
             IntervalMatrix::new([[p(1)], [p(1)]]).unwrap(),
             IntervalVector::new([p(0), p(0)]).unwrap(),
@@ -237,7 +240,7 @@ fn corpus<I: IntervalArithmetic + PartialEq + core::fmt::Debug>(
 /// translated offsets without constructing one. Multiplication by one half makes
 /// the final projection representable although the original projection overflows.
 fn fixed_sources_and_overflowing_original_bounds() {
-    use hyperlattice_interval::hyperinterval::{FixedInterval, IntervalError};
+    use hyperlattice_interval::hyperinterval::FixedInterval;
     corpus(
         |a, b| FixedInterval::<i32, 8>::new(a << 8, b << 8).unwrap(),
         || (),
@@ -262,9 +265,12 @@ fn fixed_sources_and_overflowing_original_bounds() {
                 form.enclosure(&mut ()),
                 Err(IntervalLatticeError::Scalar(IntervalError::Overflow))
             );
-            assert!(I::one().is_err());
+            assert_eq!(I::one(), Err(IntervalError::Overflow));
             let source = form.affine_source(&mut ()).unwrap();
-            assert!(source.enclosure(&mut ()).is_err());
+            assert_eq!(
+                source.enclosure(&mut ()),
+                Err(IntervalLatticeError::Scalar(IntervalError::Overflow))
+            );
             let image = AffineMap::new(
                 IntervalMatrix::new([[I::point(half).unwrap()]]).unwrap(),
                 IntervalVector::new([I::point(0).unwrap()]).unwrap(),
@@ -319,7 +325,7 @@ fn rational_sources() {
 #[cfg(feature = "float-enclosure")]
 #[test]
 /// Run both IEEE corpora, then cancel a duplicated overflowing f64 source to zero.
-/// The source and intermediate image cannot project, but their retained point maps
+/// The authored form and duplicated image overflow on projection. Their retained maps
 /// compose before endpoint evaluation. An unqualified receiver exercises an
 /// entry-free affine image and its empty offset restriction.
 fn ieee_sources_and_cancelled_overflow() {
@@ -358,7 +364,10 @@ fn ieee_sources_and_cancelled_overflow() {
         IntervalVector::new([p(f64::MAX)]).unwrap(),
     )
     .unwrap();
-    assert!(form.enclosure(&mut ()).is_err());
+    assert_eq!(
+        form.enclosure(&mut ()),
+        Err(IntervalLatticeError::Scalar(IntervalError::Overflow))
+    );
     let source = form.affine_source(&mut ()).unwrap();
     let duplicate = AffineMap::new(
         IntervalMatrix::new([[p(1.0)], [p(1.0)]]).unwrap(),
@@ -366,7 +375,10 @@ fn ieee_sources_and_cancelled_overflow() {
     )
     .unwrap()
     .image(source);
-    assert!(duplicate.enclosure(&mut ()).is_err());
+    assert_eq!(
+        duplicate.enclosure(&mut ()),
+        Err(IntervalLatticeError::Scalar(IntervalError::Overflow))
+    );
     let difference = AffineMap::new(
         IntervalMatrix::new([[p(1.0), p(-1.0)]]).unwrap(),
         IntervalVector::new([p(0.0)]).unwrap(),
@@ -386,7 +398,7 @@ fn ieee_sources_and_cancelled_overflow() {
 /// the source, while exact measured work succeeds. Literal offset and image bounds
 /// supply the geometry expectations independently of the measured work count.
 fn dyadic_sources_and_shared_retry() {
-    use hyperlattice_interval::hyperinterval::{DyadicBudget, DyadicInterval as I, IntervalError};
+    use hyperlattice_interval::hyperinterval::{DyadicBudget, DyadicInterval as I};
     corpus(
         |a, b| I::new(a.into(), b.into(), 0).unwrap(),
         || DyadicBudget::new(128, 1_000_000),
@@ -509,7 +521,7 @@ fn dyadic_zero_centers_and_extreme_scale_accumulators() {
 #[cfg(feature = "dyadic")]
 #[test]
 fn translated_unit_projects_with_one_copy() {
-    use hyperlattice_interval::hyperinterval::{DyadicBudget, DyadicInterval as I, IntervalError};
+    use hyperlattice_interval::hyperinterval::{DyadicBudget, DyadicInterval as I};
     let unit = IntervalVector::<I, 0>::new([]).unwrap();
     let source = CenteredVector::new(unit.clone(), unit)
         .unwrap()
@@ -545,7 +557,7 @@ fn translated_unit_projects_with_one_copy() {
 #[cfg(feature = "dyadic")]
 #[test]
 fn translated_restriction_accounts_for_empty_and_retained_offsets() {
-    use hyperlattice_interval::hyperinterval::{DyadicBudget, DyadicInterval as I, IntervalError};
+    use hyperlattice_interval::hyperinterval::{DyadicBudget, DyadicInterval as I};
     let interval =
         |a: i32, b: i32| IntervalVector::new([I::new(a.into(), b.into(), 0).unwrap()]).unwrap();
     let center = interval(5, 5);

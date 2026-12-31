@@ -158,6 +158,7 @@ class LatticeEvidence(unittest.TestCase):
                        "unit_and_empty_products_have_distinct_replays", "receiving_scale_controls_the_replayed_product"},
             "shape_replay": {"rectangular_replay_and_action", "retained_shape_inputs"},
             "arithmetic": floating | {"shared_budget_copies_exhaustion_and_retry",
+                                      "allocation_requests_and_reset",
                                       "ordered_relations_stop_before_unaffordable_lanes"},
             "unqualified_cartesian": floating,
         }.items():
