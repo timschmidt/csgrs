@@ -1,40 +1,43 @@
 //! Independent directed MPFR arctangent and GMP output-grid conversion.
 use hyperinterval::DyadicInterval;
-use rug::{
-    Float, Rational,
-    float::{Constant, Round},
-};
-/// Convert directed rational endpoints into exact bounds on the output grid.
-#[path = "grid_oracle.rs"]
-mod grid_oracle;
-/// Transfer dyadic arctangent inputs and result bounds to exact GMP rationals.
-///
-pub use grid_oracle::q;
-/// Check that a nonempty finite result equals the given rational bounds rounded outward to the requested grid.
-pub fn finite(result: &DyadicInterval, lower: Rational, upper: Rational, precision: i32) {
-    let (lo, hi) = grid_oracle::bounds(lower, upper, precision);
+use rug::{Float, Rational};
+
+/// Resolve finite arctangents by monotonicity.
+#[path = "monotone_oracle.rs"]
+mod monotone_oracle;
+/// Transfer dyadic inputs and result bounds to exact GMP rationals.
+pub use monotone_oracle::q;
+/// Shared directed MPFR bounds for the infinite argument limits.
+#[path = "half_pi.rs"]
+mod quarter_turn;
+/// Bracket the positive limit of principal arctangent.
+pub use quarter_turn::half_pi;
+
+/// Check both finite endpoints against independently resolved grid values.
+fn finite(result: &DyadicInterval, lo: Rational, hi: Rational) {
     let (a, b, e) = result.bounds().unwrap();
     assert_eq!(q(a, e), lo);
     assert_eq!(q(b, e), hi);
 }
-/// Bound both rational inputs and their arctangents with directed 4096-bit MPFR, using monotonicity.
+
+/// Check the tight image of ordered rational endpoints. Require directed
+/// 4096-bit MPFR to resolve the grid at both endpoints.
 pub fn verify(result: &DyadicInterval, a: &Rational, b: &Rational, precision: i32) {
-    crate::mpfr_cache::cleanup_on_thread_exit();
-    let (mut lo, _) = Float::with_val_round(4096, a, Round::Down);
-    let (mut hi, _) = Float::with_val_round(4096, b, Round::Up);
-    lo.atan_round(Round::Down);
-    hi.atan_round(Round::Up);
-    finite(
-        result,
-        lo.to_rational().unwrap(),
-        hi.to_rational().unwrap(),
-        precision,
-    );
+    let (lo, hi) = monotone_oracle::range(a, b, precision, Float::atan_round);
+    finite(result, lo, hi);
 }
-/// Return exact rationals bounding π/2 by halving directed 4096-bit MPFR values of π.
-pub fn half_pi() -> (Rational, Rational) {
-    crate::mpfr_cache::cleanup_on_thread_exit();
-    let (lo, _) = Float::with_val_round(4096, Constant::Pi, Round::Down);
-    let (hi, _) = Float::with_val_round(4096, Constant::Pi, Round::Up);
-    (lo.to_rational().unwrap() / 2, hi.to_rational().unwrap() / 2)
+
+/// Check a finite image given separate brackets for its two extrema.
+/// Each bracket must resolve a single grid decision, including when both
+/// describe the same large finite argument or when one limit is exactly zero.
+pub fn verify_limits(
+    result: &DyadicInterval,
+    lower: (Rational, Rational),
+    upper: (Rational, Rational),
+    precision: i32,
+) {
+    assert!(lower.0 <= upper.1, "reversed extrema");
+    let (lo, _) = monotone_oracle::resolve(lower, precision);
+    let (_, hi) = monotone_oracle::resolve(upper, precision);
+    finite(result, lo, hi);
 }

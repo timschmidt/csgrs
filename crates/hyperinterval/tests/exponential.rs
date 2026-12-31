@@ -244,3 +244,35 @@ fn interval_assembly_selects_only_extreme_endpoint_bounds() {
         );
     }
 }
+
+/// A 4096-bit enclosure of exp(1) spans four cells on this grid. Accepting
+/// both outer bounds as tight would certify a point image three cells too wide.
+#[cfg(not(target_env = "msvc"))]
+#[test]
+#[should_panic(expected = "unresolved grid")]
+fn reject_unresolved_grid_for_one_point() {
+    use rug::{Float, Rational, float::Round};
+    mpfr_cache::cleanup_on_thread_exit();
+    let endpoint = |round| {
+        let mut value = Float::with_val(4096, 1);
+        value.exp_round(round);
+        let scaled = value.to_rational().unwrap() << 4096u32;
+        assert!(scaled.is_integer());
+        scaled.to_string().parse::<num_bigint::BigInt>().unwrap()
+    };
+    let lo = endpoint(Round::Down);
+    let hi = endpoint(Round::Up);
+    assert_eq!(&hi - &lo, 4.into());
+    let wide = DyadicInterval::new(lo, hi, -4096).unwrap();
+    let one = Rational::from(1);
+    oracle::verify(&wide, &one, &one, -4096);
+}
+
+/// Even when both exponentials lie between two and three, reversed inputs
+/// cannot establish a range for an ordered source.
+#[cfg(not(target_env = "msvc"))]
+#[test]
+#[should_panic(expected = "reversed argument interval")]
+fn reject_reversed_arguments_inside_one_cell() {
+    oracle::verify(&d(2, 3, 0), &1.into(), &(3, 4).into(), 0);
+}

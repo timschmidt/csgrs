@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 975 Rust files match explicit versions and 2,679
+At this checkpoint 1,006 Rust files match explicit versions and 2,651
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66836,6 +66836,9 @@ uncertainty handling in the geometry adapters.
 After the [complex enclosure checks](rustdoc-audit.part-6.md#complex-enclosures-and-projective-fixtures-31-december-2026),
 trace other development interval comparisons through exact endpoints,
 especially native bounds with more bits than their reference precision.
+Extend the [grid reference review](rustdoc-audit.part-6.md#tight-grid-references-in-hyperinterval-31-december-2026)
+to root, power and floating-point conversions. Check exact boundary
+cases separately from enclosures used only for containment.
 Beyond [sparse angle coefficients](rustdoc-audit.part-6.md#sparse-angle-coefficients-31-december-2026),
 check shared graphs beyond the scan limit, other Laurent products and
 common denominator growth. Investigate sharing a proof across both

@@ -64,6 +64,11 @@ fuzz_target!(|data: [i16; 4]| {
     let whole = ExtendedInterval::<DyadicInterval>::entire()
         .atan(precision, &mut budget())
         .unwrap();
-    let (_, upper) = oracle::half_pi();
-    oracle::finite(&whole.range, -upper.clone(), upper, precision);
+    let (lo, hi) = oracle::half_pi();
+    oracle::verify_limits(
+        &whole.range,
+        (-hi.clone(), -lo.clone()),
+        (lo, hi),
+        precision,
+    );
 });

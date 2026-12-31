@@ -75,8 +75,13 @@ fn main() {
         let (image, units) = work();
         #[cfg(not(target_env = "msvc"))]
         {
-            let (_, hi) = oracle::half_pi();
-            oracle::finite(&image.range, -hi.clone(), hi, precision);
+            let (lo, hi) = oracle::half_pi();
+            oracle::verify_limits(
+                &image.range,
+                (-hi.clone(), -lo.clone()),
+                (lo, hi),
+                precision,
+            );
         }
         black_box(image);
         for _ in 0..128 {

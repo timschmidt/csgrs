@@ -18087,3 +18087,107 @@ digest `89868d792c9c9cee465bffa2960979e4c48543b15e06d4af5cb0fda3fb08fb3b`).
 - Whole-file SHA-256 `crates/hyperlattice/src/projective.rs` `473cb8e397af638e870d4447c6b87f173f40e7b9718508b6e5b64329439f81f8`
 - Whole-file SHA-256 `crates/hyperlattice/tests/adversarial_regressions.rs` `779af9f507efc4a63342f6cfb3efddf434753ca6d627ece3eec46abdb7275ceb`
 - Whole-file SHA-256 `crates/hyperlattice/src/scalar.rs` `819f34a215f23919e352515954806426916dde10df084bfc53311df4bcabc528`
+
+## Tight grid references in Hyperinterval (31 December 2026)
+
+### Reproduction and contract
+
+At `5189419352125c179ee20647dc474b28ecc971f2` the exponential
+test oracle accepted a range four cells wide for exp(1) on the
+2⁻⁴⁰⁹⁶ grid. The two directed 4096-bit MPFR values are valid bounds.
+Their spacing near exp(1) is 2⁻⁴⁰⁹⁴. They cannot establish a tight
+point image, which spans at most one cell. The oracle also accepted
+the reversed argument pair (1, 3/4) against the integer range
+[2, 3]. Both final rejection tests failed on the parent.
+
+For P1, P6, P11, P35 and P37, the development oracle now compares
+exact GMP grid floors and ceilings at both ends of each closed
+point enclosure. Agreement proves a unique rounding decision by
+monotonicity. The fixture fails on disagreement or reversal. Three
+other regressions cover opposite one-sided contacts at zero and
+a reversed limit bracket strictly inside a cell. This fixed reference
+precision can refuse a valid fixture that needs finer bounds.
+
+### Review scope
+
+Read the six test targets, fifteen support files, five timing programs
+and five fuzz drivers listed below. Followed their calls through
+directed input conversion, domain clipping, periodic extrema, pole
+branches, outward rounding, work refusals and reuse of earlier images.
+The increasing-function reference shares the two-sided evaluation of
+exp, log and atan and evaluates singletons once. The arctangent
+callers retain both bounds of each limiting value. Arctangent and
+the periodic functions share a quarter-turn bracket. Sine and cosine
+include the rational input conversion error before deciding a cell.
+Tangent and cotangent still check that the converted inputs stay on
+the same branch. Inverse functions with a containment contract retain
+their outward inequalities. The replay helpers check child completion
+against the exact case and single-line payload. No production arithmetic,
+public API, dependency or CORE source changed.
+
+### Verification
+
+- Stable passed 40 all-feature tests in each of debug and release
+  and 32 dyadic-only tests. The two repository feature sets passed
+  33 tests on 1.88.0 and 40 on 1.95.0. The counts include repeated
+  fixtures across builds. Stable Clippy with warnings denied passed
+  for all selected tests, examples and fuzz targets. Workspace and
+  nested manifest formatting passed.
+- Five optimized timing programs completed 243 cases and 447,360
+  timed images. These are completion checks only. Each of the five
+  uninstrumented fuzz executables replayed eleven fixed eight-byte
+  inputs in addition to a 64-run smoke check. No sanitizer coverage
+  or comparative performance claim follows.
+- Public and private all-feature Rustdoc checked 56 and 219 pages
+  and 65 and 158 derived methods respectively. Expanded tests matched
+  40 registrations. The six test and five example views checked ten
+  visible derived methods. All 21 fuzz drivers passed the introduction
+  and generated callback checks. In hidden output the compiler's
+  `Eq::assert_fields_are_eq` lacks raw prose on five copies of
+  `End` across the tangent test, cost program and three fuzz drivers.
+  Verified the annotated pages and rendered indexes separately.
+  The method checks the equality bound on the rational payload at
+  compile time and performs no runtime comparison.
+- The scan counted 104,316 literal docs in 106,295 declarations,
+  1,976 inner docs, three README inclusions and 1,301 documented
+  block locals. All 115 integration digests and 31 reviewed file
+  hashes matched. The CORE report agreed with the archived serial,
+  resultant and off-plane evidence. No fresh upstream run or full
+  workflow matrix. Automated counts remain separate from file review.
+
+Local evidence branch `rustdoc-bounds-20261231` at
+`2cb0ee4d8a7e6ed71eb7cd2300535c42bc7f1086` retains
+`docs/evidence/2026-12-31-bounds` (100 files, 285,041 bytes,
+digest `847a106e31bbe116befa1833e61531e9b8334f1b482a11869dfe851300693518`).
+
+- Whole-file SHA-256 `crates/hyperinterval/tests/arctangent.rs` `462fe9810e8e096eca99a4e27892fd834c01975cb0110dea647ddacedd9f990f`
+- Whole-file SHA-256 `crates/hyperinterval/tests/exponential.rs` `6122c4b99a974540df34299f37e6649da9a34245b41737229d1af8d5c5f8ea7e`
+- Whole-file SHA-256 `crates/hyperinterval/tests/logarithm.rs` `22bb03265ab26c601495b7cd47b0f017328e69ae4f1a8a4b6beac262e77db42a`
+- Whole-file SHA-256 `crates/hyperinterval/tests/inverse_functions.rs` `11d5291c17542c578b3dc2c8cc076ed53990f1eaa636296a52d72fed0599da18`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/atan_oracle.rs` `62df9fbe1742ea4270e762ae10fc20966b98c426fc44dabf43e9867bde8b7391`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/exp_oracle.rs` `243d6859bb07e06fcaa852530cf81a2527fc6a24d04ede0ebf99582bb49ee317`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/log_oracle.rs` `92fd077a2805f4112d18b1d3af17dc935fba2d825bca6594e64da2567bb5599f`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/grid_oracle.rs` `c7b50f0275fb26144e88d82fa33aa2fa2ba918337f01e67f2edad0ccabdebb39`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/dyadic_oracle.rs` `23a2a6ad395b5ef967e2f4ac37eef6cf87d28196e2d20f10afa2030a2aebab06`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/atanh_oracle.rs` `6c80e557ab6b1125410757de037534425605eb5a508186488516002180ccbe6a`
+- Whole-file SHA-256 `crates/hyperinterval/tests/tangent.rs` `7fb3547bb65afdabe832bb4ed7c8f4bba74a263784ed241261524dac1c5f87fc`
+- Whole-file SHA-256 `crates/hyperinterval/tests/trigonometry.rs` `5097d17b285b377899bb10786201fe2aa2d810e1d037f8e712861d51b0ab132e`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/trig_oracle.rs` `0cddc2f808bdd000484e674fdb7943ac1937152c2fb4238c1b8a50dbae9f1bc9`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/tangent_oracle.rs` `da26704e75661b404a707b3afcdb9a34f2f5b8d196a9efdc30a2bb038db3c0c9`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/set_oracle.rs` `b1237d360dfed0e9db08d2e00cd3bb3588f43ac974db9ec85593f8d9e8965ccc`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/phase_oracle.rs` `23940093b2d9e9c6f8b0c8eb194332b93e7c7b590adf16c91881b1494b5cd4fc`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/replay_binary.rs` `40171f9bfe3cc5fe6efe90a7a076b4fee04e192e5c2bdbe84f46c84f9e09528e`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/replay_receipt.rs` `7420f48f7fedd0373388aad16b68a9418d7c523a119b7562c709c033ec4541e6`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/point_grid.rs` `0fc1797dc624a0e8420cb5f6ba07e1b47fc6672bc87de87ccb59a849e7d25b27`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/monotone_oracle.rs` `bbce1815251bb2b24f5f45026004ae0ab0ea9a81d84b73babdf01902a546bdcd`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/half_pi.rs` `16d09145d546863a5b9f18dd15c11286af42f7c20ac6a5f892d8198f00cd7dba`
+- Whole-file SHA-256 `crates/hyperinterval/conformance/exp_cost.rs` `13228659e8093476db59c3ce3cbccdbf5b80de29b3c7fbe77315c9a4d2a7b8aa`
+- Whole-file SHA-256 `crates/hyperinterval/conformance/log_cost.rs` `928206b5f4060ec54cfe010556489e78e7360a33d7e6649fd1726daee49dc418`
+- Whole-file SHA-256 `crates/hyperinterval/conformance/atan_cost.rs` `6727095cff885f97557c12a22b94ade7e1d8ca20ca87187d933c207a0a8289a2`
+- Whole-file SHA-256 `crates/hyperinterval/conformance/trig_cost.rs` `b7a244a28098fdb8db2d265d8b58e0e6dea4235bc0351c9314e48f9e844c5668`
+- Whole-file SHA-256 `crates/hyperinterval/conformance/tangent_cost.rs` `43b86bbb6bbcd7ecece542fb49fd65270f7da40a040f45e560078791416cac46`
+- Whole-file SHA-256 `crates/hyperinterval/fuzz/fuzz_targets/arctangent.rs` `aebbeb3e4834df00f02c1d9a57230c80432e89436b5ad36b865c8e0d0527e663`
+- Whole-file SHA-256 `crates/hyperinterval/fuzz/fuzz_targets/exponential.rs` `65b8b8d7f96036d9f506a5517d806f5511aeced3d58f058125dce66f5b0dfec1`
+- Whole-file SHA-256 `crates/hyperinterval/fuzz/fuzz_targets/logarithm.rs` `b6976330a8c72bb94dac3fb1895b29738b18108dae87b301bfeee765ff7b06b6`
+- Whole-file SHA-256 `crates/hyperinterval/fuzz/fuzz_targets/tangent.rs` `2b750dc4fb4b9be0b1e4ed6a6b50799c65e276fc0a47dc759051ade6741cc7e0`
+- Whole-file SHA-256 `crates/hyperinterval/fuzz/fuzz_targets/trigonometry.rs` `6b36d033c82334fe26b51c961e5ecc905b81e7c7d7657d03481d0ac236558280`

@@ -71,7 +71,8 @@ fn directed_mpfr_across_reductions_and_scales() {
     let epsilon = rug::Rational::from((1, rug::Integer::from(1) << 1024u32));
     for p in [-512, -64, 0, 1, 8] {
         let result = d(1, 1, i32::MAX).atan(p, &mut budget()).unwrap();
-        oracle::finite(&result.range, lo.clone() - &epsilon, hi.clone(), p);
+        let bracket = (lo.clone() - &epsilon, hi.clone());
+        oracle::verify_limits(&result.range, bracket.clone(), bracket, p);
         assert_eq!(
             d(-1, -1, i32::MAX).atan(p, &mut budget()).unwrap().range,
             result.range.neg(&mut budget()).unwrap()
@@ -252,7 +253,12 @@ fn unbounded_sources_use_certified_limits() {
         if p == i32::MAX {
             assert_eq!(image.range, d(-1, 1, p));
         } else {
-            oracle::finite(&image.range, -hi.clone(), hi.clone(), p);
+            oracle::verify_limits(
+                &image.range,
+                (-hi.clone(), -lo.clone()),
+                (lo.clone(), hi.clone()),
+                p,
+            );
         }
         assert_eq!(image.domain, DomainCoverage::Complete);
         if p != i32::MAX {
@@ -260,16 +266,66 @@ fn unbounded_sources_use_certified_limits() {
                 .unwrap()
                 .atan(p, &mut budget())
                 .unwrap();
-            oracle::finite(&below.range, -hi.clone(), 0.into(), p);
+            oracle::verify_limits(
+                &below.range,
+                (-hi.clone(), -lo.clone()),
+                (0.into(), 0.into()),
+                p,
+            );
             let above = E::above(d(0, 0, 0))
                 .unwrap()
                 .atan(p, &mut budget())
                 .unwrap();
-            oracle::finite(&above.range, 0.into(), hi.clone(), p);
+            oracle::verify_limits(
+                &above.range,
+                (0.into(), 0.into()),
+                (lo.clone(), hi.clone()),
+                p,
+            );
             assert_eq!(above.range.neg(&mut budget()).unwrap(), below.range);
             let whole = above.range.hull(&below.range, &mut budget()).unwrap();
             assert_eq!(whole, image.range);
         }
     }
     assert!(lo < hi);
+}
+
+/// An upper bracket touching zero has a common floor but two possible ceilings.
+/// Its width is less than one cell, which alone cannot prove the tight bound.
+#[cfg(not(target_env = "msvc"))]
+#[test]
+#[should_panic(expected = "unresolved grid")]
+fn upper_limit_needs_a_unique_ceiling() {
+    oracle::verify_limits(
+        &d(0, 1, 0),
+        (0.into(), 0.into()),
+        (0.into(), (1, 2).into()),
+        0,
+    );
+}
+
+/// On the negative side a common ceiling still allows two different floors.
+#[cfg(not(target_env = "msvc"))]
+#[test]
+#[should_panic(expected = "unresolved grid")]
+fn lower_limit_needs_a_unique_floor() {
+    oracle::verify_limits(
+        &d(-1, 0, 0),
+        ((-1, 2).into(), 0.into()),
+        (0.into(), 0.into()),
+        0,
+    );
+}
+
+/// Both ends round to the same cell, but the reversed bracket proves nothing.
+#[cfg(not(target_env = "msvc"))]
+#[test]
+#[should_panic(expected = "reversed point enclosure")]
+fn reject_reversed_limit_inside_one_cell() {
+    oracle::verify_limits(
+        &d(0, 1, 0),
+        (0.into(), 0.into()),
+        ((3, 4).into(), (1, 4).into()),
+        0,
+    );
 }

@@ -3,11 +3,13 @@ use rug::Rational;
 /// Convert signed mantissa and exponent pairs into exact GMP rationals.
 #[path = "dyadic_oracle.rs"]
 mod dyadic_oracle;
-/// Restore the grid exponent after rounding integer indices outward.
-///
+/// Recover the exact rational value of a signed integer on a binary grid.
 pub use dyadic_oracle::q;
 /// Scale the two rational bounds to grid units, floor the lower and ceil the
-/// upper, then restore the binary exponent. Large shifts allocate exact integers.
+/// upper, then restore the binary exponent. Round each argument independently.
+/// These are outward bounds even when the arguments enclose only one value.
+/// Tight point oracles must also rule out ambiguity within that enclosure.
+/// Large shifts allocate exact integers.
 pub fn bounds(lower: Rational, upper: Rational, precision: i32) -> (Rational, Rational) {
     let mut lo = lower;
     let mut hi = upper;

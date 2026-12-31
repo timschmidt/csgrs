@@ -13,9 +13,15 @@ pub use set_oracle::Source;
 /// Read tangent or cotangent components in returned order, rejecting empty components.
 ///
 pub use set_oracle::actual;
+use set_oracle::bounds;
 /// Convert dyadic inputs and bounds to exact rationals for branch comparisons.
 ///
 pub use set_oracle::q;
+
+/// Require a unique cell for each finite point before assembling the range.
+#[path = "point_grid.rs"]
+mod point_grid;
+
 #[path = "phase_oracle.rs"]
 /// Directed π/2 bounds for independent quarter-turn indices.
 mod phase_oracle;
@@ -30,7 +36,8 @@ fn branch(x: &Rational, cot: bool, pi: &(Rational, Rational)) -> Integer {
     (Rational::from(shifted) / 2i32).floor().numer().clone()
 }
 /// Evaluate both directed MPFR endpoint approximations on the source branch.
-/// Cotangent reverses their order before the final outward grid rounding.
+/// Cotangent reverses their order. Reject a change of branch or ambiguous
+/// grid bounds at the 4096-bit reference precision.
 fn point(
     x: &Rational,
     cot: bool,
@@ -55,9 +62,8 @@ fn point(
         lo.tan_round(Round::Down);
         hi.tan_round(Round::Up);
     }
-    set_oracle::bounds(
-        lo.to_rational().unwrap(),
-        hi.to_rational().unwrap(),
+    point_grid::resolve(
+        (lo.to_rational().unwrap(), hi.to_rational().unwrap()),
         precision,
     )
 }
@@ -72,6 +78,7 @@ pub fn expected(
     let Some((a, b)) = source else {
         return Ok((vec![], DomainCoverage::Complete));
     };
+    assert!(a <= b);
     let (V(a), V(b)) = (a, b) else {
         return Ok((vec![(M, P)], DomainCoverage::Partial));
     };
