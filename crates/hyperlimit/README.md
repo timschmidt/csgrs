@@ -203,6 +203,19 @@ A point or segment strictly inside another box counts as `Touching`. Only
 a certified `Overlapping` result proves positive intersection area.
 Use `aabb2_facts` separately to inspect the structural extent of one box.
 
+When endpoint order is approximate, closed intervals test the original
+endpoints before excluding a point or another interval. Triangle bounds
+likewise check the original coordinates on each affected axis. The
+result keeps its approximate qualification. In an already ordered 2D
+box, a strict gap on either axis can settle exclusion even if a different
+comparison is unresolved.
+
+For directional bounds, `SupportDop3::from_points` can retain a minimum
+or maximum as an exact expression even when no single source index can
+be certified. Check each optional witness and keep the build receipt.
+Point queries describe the supplied slabs. They cannot recover the
+certainty of their construction.
+
 For two closed balls, pass the centers and ordinary radii to
 `classify_ball3_intersection`. A negative radius identifies the invalid
 operand. An unresolved sign remains an unknown predicate. Strict

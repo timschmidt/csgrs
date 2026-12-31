@@ -242,25 +242,27 @@ pub enum HalfspaceFeasibility {
 /// Relation between a query interval and a retained support k-DOP slab set.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SupportDopRelation {
-    /// The retained slab set is empty or contains an invalid interval.
+    /// The retained slab set is empty or a visited interval is inverted.
     Degenerate,
     /// At least one support axis separates the query from the k-DOP.
     Separated,
     /// No support axis separates the query, and at least one tested interval
     /// touches only at a slab boundary.
     BoundaryTouch,
-    /// All tested support-axis intervals overlap with positive width.
+    /// Each tested upper endpoint is strictly above the opposing lower
+    /// endpoint. A singleton strictly inside a slab qualifies, so positive
+    /// overlap width also requires both projected intervals to have width.
     ///
-    /// For AABB queries this is a conservative interval relation against the
-    /// retained k-DOP axes. It is exact for the tested slab projections, but it
-    /// is not a constructive witness that the AABB intersects the underlying
-    /// source object unless the caller's k-DOP axis family is complete for that
-    /// domain.
+    /// A certified result only establishes these projection relations.
+    /// Different axes can admit different points. Establish a common
+    /// point separately and retain the source enclosure's qualification.
     ConservativeOverlap,
 }
 
 impl SupportDopRelation {
-    /// Returns whether the tested support intervals are not separated.
+    /// Keep either overlap label as a candidate. Both a separating
+    /// projection and a degenerate input return false. Distinguish
+    /// these variants before inferring separation.
     pub const fn may_intersect(self) -> bool {
         !matches!(self, Self::Degenerate | Self::Separated)
     }
@@ -372,7 +374,8 @@ impl SegmentIntersection {
         matches!(self, Self::Proper)
     }
 
-    /// Returns whether the only certified contact is endpoint/boundary contact.
+    /// Test the endpoint contact label. Certification depends on the
+    /// original predicate receipt.
     pub const fn is_endpoint_touch(self) -> bool {
         matches!(self, Self::EndpointTouch)
     }
@@ -465,15 +468,15 @@ pub enum TriangleTriangleIntersection {
     Degenerate,
     /// The closed triangles have no point in common.
     Disjoint,
-    /// The triangles meet along a non-coplanar set.
+    /// The triangles lie in distinct planes and meet.
     ///
     /// This includes transverse line-segment intersections. Downstream
     /// arrangement builders can refine the retained edge reports into exact
     /// split events.
     NonCoplanarIntersection,
-    /// The triangles meet only at certified boundary features.
+    /// The noncoplanar classifier reports boundary contact.
     BoundaryTouch,
-    /// The triangles are coplanar and disjoint after exact projection.
+    /// The triangles are coplanar and their planar projections are disjoint.
     CoplanarDisjoint,
     /// The triangles are coplanar and touch only on projected boundary.
     CoplanarTouching,
@@ -483,7 +486,8 @@ pub enum TriangleTriangleIntersection {
 }
 
 impl TriangleTriangleIntersection {
-    /// Returns whether the relation has at least one shared point.
+    /// Return true for every reported contact. False also covers a
+    /// degenerate input, where this classifier gives no contact decision.
     pub const fn intersects(self) -> bool {
         !matches!(
             self,
@@ -544,8 +548,10 @@ pub enum RingConvexity {
 
 /// Location of a [`hyperreal::Real`] value relative to a closed Real interval.
 ///
-/// The classifier orders the supplied endpoints before locating the value. If
-/// both endpoints and the value coincide, AtLowerEndpoint takes precedence.
+/// The classifier first compares the endpoints. An approximate order
+/// requires testing both against the value. If both comparisons report
+/// equality, AtLowerEndpoint takes precedence. Preserve the receipt
+/// before using any endpoint match as an incidence proof.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RealIntervalLocation {
     /// The value is strictly below the interval's lower endpoint.

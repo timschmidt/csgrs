@@ -188,7 +188,9 @@ pub enum PredicateOutcome<T> {
         value: T,
         /// Certainty level for the result.
         certainty: Certainty,
-        /// Stage that decided the result.
+        /// Stage reported for this decision. A composite can report the
+        /// highest-ranked stage it consumed, even if another comparison
+        /// supplied the decisive separation.
         stage: Escalation,
     },
     /// Evaluation stopped before a complete decision or report was available.

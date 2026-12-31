@@ -2,6 +2,15 @@
 
 ## [0.5.0] - Unreleased
 
+- Closed intervals and planar triangle bounds preserve endpoint contacts
+  hidden by approximate extrema. Ordered planar point and box tests now
+  retain independent separating comparisons after an unresolved one.
+
+- Directional box projections retain both extrema on a terminal
+  product tie, including corners that mix coordinates from both inputs.
+  `SupportDop3::from_points` now bounds every projection on a qualified
+  axis and leaves an unresolved source index absent.
+
 - Ordered 3D box intersection and containment can now reject on a
   later comparison when an earlier coordinate order is unknown.
 

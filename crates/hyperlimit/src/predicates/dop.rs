@@ -661,11 +661,11 @@ pub struct SupportSlab3 {
     pub min: Real,
     /// Maximum exact projection value.
     pub max: Real,
-    /// Index of the source point that attained [`Self::min`], when the slab
-    /// was built from a point set.
+    /// Source index attaining [`Self::min`] if selected. Explicit slabs
+    /// and extrema built from unresolved choices can lack an index.
     pub min_witness: Option<usize>,
-    /// Index of the source point that attained [`Self::max`], when the slab
-    /// was built from a point set.
+    /// Source index attaining [`Self::max`] if selected. Explicit slabs
+    /// and extrema built from unresolved choices can lack an index.
     pub max_witness: Option<usize>,
 }
 
@@ -1202,12 +1202,18 @@ pub struct SupportDop3 {
 }
 
 impl SupportDop3 {
-    /// Select extrema along each supplied axis, retaining first-attaining source indices.
+    /// Bound every point projection, retaining the first attaining index
+    /// when certified comparisons identify it.
     ///
     /// Empty axes or points produce an empty carrier with Exact/Structural certainty
     /// and the original point count. Nonempty scans aggregate comparison receipts and
-    /// propagate the first Unknown. Approximate ordering can select qualified bounds;
-    /// retain the returned receipt, since the carrier does not store it. Zero axes
+    /// propagate the first Unknown. An approximate selection triggers a
+    /// balanced second scan of that axis. It preserves exact extrema using
+    /// absolute differences and leaves an unresolved witness index absent.
+    /// The extra scan is linear in the number of projections with logarithmic
+    /// recursion depth. Scalar expression evaluation has separate costs.
+    /// Keep the construction receipt, which can still be approximate.
+    /// The carrier itself stores no certainty. Zero axes
     /// are accepted and joint feasibility is not separately checked. A failed
     /// slab reservation returns [`RefinementNeed::StorageUnavailable`].
     pub fn from_points(
@@ -1385,13 +1391,17 @@ impl SupportDop3 {
     ///
     /// The two corner coordinates may be supplied in either order on each axis:
     /// projection selects each coordinate product's minimum and maximum. Slab bounds
-    /// are checked before projection. The first inverted or separating slab returns
+    /// are checked before projection. A terminal product tie uses an exact
+    /// absolute difference to preserve both extrema and keeps the approximate
+    /// receipt. This can retain a square root in the projection expression.
+    /// The first inverted or separating slab returns
     /// Degenerate or Separated; later slabs remain unchecked. Empty carriers return
     /// Exact/Structural Degenerate without examining the box.
     ///
     /// Otherwise all slabs are visited: endpoint contact on any interval gives
-    /// BoundaryTouch, and remaining overlap gives ConservativeOverlap. Both are
-    /// conservative spatial relations. The outcome aggregates consumed receipts and
+    /// BoundaryTouch, and remaining overlap gives ConservativeOverlap.
+    /// A projection strictly inside a slab can be a singleton. Both labels
+    /// are conservative spatial relations. The outcome aggregates consumed receipts and
     /// propagates Unknown. Failure to reserve the full report capacity before the
     /// scan returns [`RefinementNeed::StorageUnavailable`], even if an early exit
     /// would have been possible. The report itself carries no certainty or source fidelity.
@@ -1941,7 +1951,9 @@ fn negate(value: &Real) -> Real {
     sub_ref(&Real::from(0), value)
 }
 
-/// Scan a nonempty point slice for first-attaining min/max projection indices.
+/// Scan a nonempty point slice for the first attaining projection indices.
+/// An approximate comparison cannot eliminate a source, so recompute
+/// the whole affected axis before publishing either bound.
 ///
 /// Compare minimum before maximum at each point and accumulate consumed receipts;
 /// Unknown stops the scan. Panics for empty points, which callers exclude. The
@@ -1953,8 +1965,8 @@ fn build_slab(
 ) -> PredicateOutcome<SupportSlab3> {
     let mut min = project_point_on_axis(axis, &points[0]);
     let mut max = min.clone();
-    let mut min_witness = 0_usize;
-    let mut max_witness = 0_usize;
+    let mut min_witness = Some(0);
+    let mut max_witness = Some(0);
     let mut certainty = Certainty::Exact;
     let mut stage = Escalation::Structural;
 
@@ -1969,7 +1981,7 @@ fn build_slab(
                 absorb_trace(&mut certainty, &mut stage, value_certainty, value_stage);
                 if value == Ordering::Less {
                     min = projection.clone();
-                    min_witness = index;
+                    min_witness = Some(index);
                 }
             }
             PredicateOutcome::Unknown { needed, stage } => {
@@ -1985,7 +1997,7 @@ fn build_slab(
                 absorb_trace(&mut certainty, &mut stage, value_certainty, value_stage);
                 if value == Ordering::Greater {
                     max = projection;
-                    max_witness = index;
+                    max_witness = Some(index);
                 }
             }
             PredicateOutcome::Unknown { needed, stage } => {
@@ -1994,17 +2006,83 @@ fn build_slab(
         }
     }
 
+    if certainty == Certainty::Approximate {
+        let mut trace = DecisionTrace { certainty, stage };
+        [(min, min_witness), (max, max_witness)] =
+            match projection_bounds(axis, points, 0, policy, &mut trace) {
+                Ok(bounds) => bounds,
+                Err(unknown) => return unknown.into_outcome(),
+            };
+        certainty = trace.certainty;
+        stage = trace.stage;
+    }
     PredicateOutcome::decided(
         SupportSlab3 {
             axis: axis.clone(),
             min,
             max,
-            min_witness: Some(min_witness),
-            max_witness: Some(max_witness),
+            min_witness,
+            max_witness,
         },
         certainty,
         stage,
     )
+}
+
+/// Lower then upper projection, each with its source index when proved.
+type ProjectionBounds = [(Real, Option<usize>); 2];
+
+/// Reduce a nonempty source range with balanced splits to avoid a linear
+/// chain of nested absolute values. A certified tie keeps the left
+/// subtree's witness. A terminal comparison keeps both defining values
+/// through the positive part of their difference. An ancestor may replace
+/// that bound and recover a witness by proving a strict improvement.
+fn projection_bounds(
+    axis: &Point3,
+    points: &[Point3],
+    start: usize,
+    policy: PredicatePolicy,
+    trace: &mut DecisionTrace,
+) -> Result<ProjectionBounds, UnknownDecision> {
+    if points.len() == 1 {
+        let projection = project_point_on_axis(axis, &points[0]);
+        return Ok([(projection.clone(), Some(start)), (projection, Some(start))]);
+    }
+    let (left, right) = points.split_at(points.len() / 2);
+    let mut bounds = projection_bounds(axis, left, start, policy, trace)?;
+    let other = projection_bounds(axis, right, start + left.len(), policy, trace)?;
+    for ((bound, candidate), improvement) in bounds
+        .iter_mut()
+        .zip(other)
+        .zip([Ordering::Less, Ordering::Greater])
+    {
+        let outcome = compare_reals_with_policy(&candidate.0, &bound.0, policy);
+        let order = decided(outcome, trace)?;
+        if matches!(
+            outcome,
+            PredicateOutcome::Decided {
+                certainty: Certainty::Approximate,
+                ..
+            }
+        ) {
+            let value = if improvement == Ordering::Less {
+                sub_ref(&bound.0, &positive_difference(&bound.0, &candidate.0))
+            } else {
+                add(&bound.0, &positive_difference(&candidate.0, &bound.0))
+            };
+            *bound = (value, None);
+        } else if order == improvement {
+            *bound = candidate;
+        }
+    }
+    Ok(bounds)
+}
+
+/// Compute max(a-b, 0) as (d + |d|)/2 for d = a-b. An unresolved sign
+/// leaves an exact square-root expression in the scalar graph.
+fn positive_difference(a: &Real, b: &Real) -> Real {
+    let difference = sub_ref(a, b);
+    Real::average_pair(&difference, &difference.abs())
 }
 
 /// Location of a scalar relative to an assumed ordered closed interval.
@@ -2135,6 +2213,10 @@ fn classify_interval_overlap(
 /// Corner coordinates may be unordered. Each axis coefficient times each corner
 /// coordinate is compared before the lower/upper dot products are formed.
 /// Consumes three comparisons, accumulates their receipts, and stops on Unknown.
+/// For a terminal tie between products u and v, the provisional lower
+/// term u exceeds the minimum by max(u-v, 0). The provisional upper term
+/// v needs exactly the same correction in the opposite direction. Sum
+/// these positive parts exactly, even when several axes tie.
 fn project_aabb3_on_axis(
     axis: &Point3,
     min: &Point3,
@@ -2147,6 +2229,7 @@ fn project_aabb3_on_axis(
     let box_max = [&max.x, &max.y, &max.z];
     let mut lower_coords = box_min;
     let mut upper_coords = box_max;
+    let mut correction: Option<Real> = None;
     let mut certainty = Certainty::Exact;
     let mut stage = Escalation::Structural;
 
@@ -2163,6 +2246,12 @@ fn project_aabb3_on_axis(
                 if value == Ordering::Greater {
                     lower_coords[index] = box_max[index];
                     upper_coords[index] = box_min[index];
+                } else if value == Ordering::Equal && value_certainty == Certainty::Approximate {
+                    let excess = positive_difference(&min_term, &max_term);
+                    correction = Some(match correction {
+                        Some(sum) => add(&sum, &excess),
+                        None => excess,
+                    });
                 }
             }
             PredicateOutcome::Unknown { needed, stage } => {
@@ -2173,7 +2262,11 @@ fn project_aabb3_on_axis(
 
     let lower = project_coords_on_axis(axis, lower_coords);
     let upper = project_coords_on_axis(axis, upper_coords);
-    PredicateOutcome::decided((lower, upper), certainty, stage)
+    let bounds = match correction {
+        Some(excess) => (sub_ref(&lower, &excess), add(&upper, &excess)),
+        None => (lower, upper),
+    };
+    PredicateOutcome::decided(bounds, certainty, stage)
 }
 
 /// Project a point using the shared coordinate-dot-product expression builder.
@@ -2679,5 +2772,234 @@ mod tests {
         assert_eq!(stage_rank(Escalation::Exact), 2);
         assert_eq!(stage_rank(Escalation::Refined), 3);
         assert_eq!(stage_rank(Escalation::Undecided), 4);
+    }
+
+    /// A singleton strictly inside a wider slab is neither separated
+    /// nor at its boundary. The overlap label cannot prove positive width.
+    #[test]
+    fn support_singleton_projection_inside_slab() {
+        let origin = p3(0, 0, 0);
+        let dop = SupportDop3::from_slabs(vec![x_slab((-1).into(), 1.into())]);
+        for policy in [PredicatePolicy::STRICT, APPROX] {
+            assert_eq!(
+                dop.classify_aabb3(&origin, &origin, policy),
+                PredicateOutcome::decided(
+                    SupportDopRelation::ConservativeOverlap,
+                    Certainty::Exact,
+                    Escalation::Exact
+                )
+            );
+        }
+    }
+
+    /// The slab is the displaced face. Its intersection survives corner
+    /// reversal, and both local and source replay must keep the receipt.
+    #[test]
+    fn terminal_extent_retains_support_projection() {
+        for sign in [-1, 1] {
+            for reverse in [false, true] {
+                let (delta, hidden) = crate::test_support::terminal_displacement(sign);
+                let origin = p3(0, 0, 0);
+                let vertex = Point3::new(hidden, 1.into(), 1.into());
+                let (a, b) = if reverse {
+                    (&vertex, &origin)
+                } else {
+                    (&origin, &vertex)
+                };
+                let dop = SupportDop3::from_slabs(vec![x_slab(delta.clone(), delta)]);
+                let strict = dop.classify_aabb3(a, b, PredicatePolicy::STRICT);
+                assert!(matches!(strict, PredicateOutcome::Unknown { .. }));
+                let PredicateOutcome::Decided {
+                    value: report,
+                    certainty: Certainty::Approximate,
+                    stage: Escalation::Refined,
+                } = dop.classify_aabb3_report(a, b, APPROX)
+                else {
+                    panic!("missing qualified projection")
+                };
+                assert_eq!(report.relation, SupportDopRelation::BoundaryTouch);
+                assert_eq!(report.terminal_slab, None);
+                for sources in [None, Some((&dop, a, b))] {
+                    assert_eq!(
+                        report.replay(sources, APPROX),
+                        PredicateOutcome::decided(
+                            Ok(()),
+                            Certainty::Approximate,
+                            Escalation::Refined
+                        )
+                    );
+                }
+                assert_eq!(dop.classify_aabb3(a, b, PredicatePolicy::STRICT), strict);
+                let row = &report.slab_reports[0];
+                let lo = row.query_min.as_ref().unwrap();
+                let hi = row.query_max.as_ref().unwrap();
+                assert_eq!(
+                    lo.certified_cmp_until(hi, -2304).ordering(),
+                    Some(Ordering::Less)
+                );
+            }
+        }
+    }
+
+    /// Opposite signs on x and y make the two extremizing vertices
+    /// different from both supplied corners. The projected interval must
+    /// contain both +delta and -delta and exclude a far slab.
+    #[test]
+    fn terminal_extent_reconstructs_mixed_support_corners() {
+        let (delta, hidden) = crate::test_support::terminal_displacement(1);
+        let a = p3(0, 0, 0);
+        let b = Point3::new(hidden.clone(), hidden, 0.into());
+        for (q, expected) in [
+            (-&delta, SupportDopRelation::BoundaryTouch),
+            (delta, SupportDopRelation::BoundaryTouch),
+            (1.into(), SupportDopRelation::Separated),
+        ] {
+            let dop = SupportDop3::from_slabs(vec![SupportSlab3::new(p3(1, -1, 0), q.clone(), q)]);
+            let report = dop.classify_aabb3_report(&a, &b, APPROX).value().unwrap();
+            assert_eq!(report.relation, expected);
+            assert_eq!(
+                report.replay(Some((&dop, &a, &b)), APPROX).value(),
+                Some(Ok(()))
+            );
+        }
+    }
+
+    /// Check three product comparisons even when a tied coordinate
+    /// needs the positive part of a difference. Ordinary coordinates
+    /// need no absolute-value fallback.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn terminal_extent_support_product_comparison_counts() {
+        use hyperreal::dispatch_trace;
+        let (_, hidden) = crate::test_support::terminal_displacement(-1);
+        let a = p3(0, 0, 0);
+        let axis = p3(1, -1, 0);
+        for (x, certainty, count) in [
+            (Real::one(), Certainty::Exact, 0),
+            (hidden, Certainty::Approximate, 1),
+        ] {
+            let b = Point3::new(x, 1.into(), 1.into());
+            dispatch_trace::reset();
+            let outcome =
+                dispatch_trace::with_recording(|| project_aabb3_on_axis(&axis, &a, &b, APPROX));
+            let trace = dispatch_trace::take_trace();
+            assert!(
+                matches!(outcome, PredicateOutcome::Decided { certainty: actual, .. } if actual == certainty)
+            );
+            assert_eq!(trace.operation_count("hyperlimit", "compare_reals"), 3);
+            assert_eq!(
+                trace.path_count("real", "abs", "sqrt-square-fallback"),
+                count
+            );
+        }
+    }
+
+    /// A construction tie cannot authorize dropping either source from
+    /// the support interval. A later strict comparison can independently
+    /// establish a unique extremum on one side.
+    #[test]
+    fn terminal_extent_encloses_source_points_without_false_indices() {
+        let axis = p3(1, 0, 0);
+        for sign in [-1, 1] {
+            for reverse in [false, true] {
+                let (delta, hidden) = crate::test_support::terminal_displacement(sign);
+                let probe = Point3::new(delta, 0.into(), 0.into());
+                let mut points = vec![p3(0, 0, 0), Point3::new(hidden, 1.into(), 0.into())];
+                if reverse {
+                    points.reverse();
+                }
+                let build = |points: &[Point3], policy| {
+                    SupportDop3::from_points(core::slice::from_ref(&axis), points, policy)
+                };
+                assert!(matches!(
+                    build(&points, PredicatePolicy::STRICT),
+                    PredicateOutcome::Unknown { .. }
+                ));
+                let PredicateOutcome::Decided {
+                    value: dop,
+                    certainty: Certainty::Approximate,
+                    stage: Escalation::Refined,
+                } = build(&points, APPROX)
+                else {
+                    panic!("missing qualified enclosure")
+                };
+                for source in points.iter().chain([&probe]) {
+                    assert_eq!(
+                        dop.classify_point(source, APPROX).value(),
+                        Some(ConvexPointLocation::Boundary)
+                    );
+                }
+                let slab = &dop.slabs()[0];
+                assert_eq!((slab.min_witness, slab.max_witness), (None, None));
+                assert_eq!(
+                    slab.min.certified_cmp_until(&slab.max, -2304).ordering(),
+                    Some(Ordering::Less)
+                );
+            }
+        }
+        let (_, hidden) = crate::test_support::terminal_displacement(1);
+        let points = [
+            p3(0, 0, 0),
+            Point3::new(hidden, 1.into(), 0.into()),
+            p3(5, 1, 0),
+        ];
+        let dop = SupportDop3::from_points(&[axis], &points, APPROX)
+            .value()
+            .unwrap();
+        let slab = &dop.slabs()[0];
+        assert_eq!((slab.min_witness, slab.max_witness), (None, Some(2)));
+        assert_eq!(slab.max, Real::from(5));
+    }
+
+    /// Force several balanced merges and bracket the final endpoints
+    /// independently to half the distance between successive projections.
+    #[test]
+    fn terminal_extent_balanced_support_keeps_interior_candidates() {
+        let (delta, hidden) = crate::test_support::terminal_displacement(1);
+        let points = [0, 4, -2, 1, -3, 2, 5, 3, -1]
+            .map(|i| Point3::new(&hidden * Real::from(i), 0.into(), 0.into()));
+        let result = SupportDop3::from_points(&[p3(1, 0, 0)], &points, APPROX);
+        let PredicateOutcome::Decided {
+            value: dop,
+            certainty: Certainty::Approximate,
+            ..
+        } = result
+        else {
+            panic!("missing balanced projection")
+        };
+        let slab = &dop.slabs()[0];
+        for (end, index) in [(&slab.min, -3), (&slab.max, 5)] {
+            for (side, order) in [(-1, Ordering::Greater), (1, Ordering::Less)] {
+                let probe =
+                    Real::average_pair(&(&delta * Real::from(2 * index + side)), &Real::zero());
+                assert_eq!(
+                    end.certified_cmp_until(&probe, -2304).ordering(),
+                    Some(order)
+                );
+            }
+        }
+    }
+
+    /// The candidate scan visits two bounds for every new source.
+    /// Only a qualified axis needs two more comparisons per merge.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn terminal_extent_support_rebuild_is_axis_local() {
+        use hyperreal::dispatch_trace;
+        let (_, hidden) = crate::test_support::terminal_displacement(-1);
+        let points = [
+            p3(0, 0, 0),
+            Point3::new(hidden, 1.into(), 0.into()),
+            p3(1, 2, 0),
+        ];
+        for (axis, count) in [(p3(0, 1, 0), 4), (p3(1, 0, 0), 8)] {
+            dispatch_trace::reset();
+            let result = dispatch_trace::with_recording(|| {
+                SupportDop3::from_points(&[axis], &points, APPROX)
+            });
+            let trace = dispatch_trace::take_trace();
+            assert!(result.value().is_some());
+            assert_eq!(trace.operation_count("hyperlimit", "compare_reals"), count);
+        }
     }
 }

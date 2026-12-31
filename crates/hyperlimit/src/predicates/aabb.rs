@@ -9,8 +9,9 @@
 //! Selected paths first borrow structurally available rational coordinates and
 //! return Exact/Exact results. Generic paths consume comparisons under the
 //! supplied policy. Decided results retain the weakest certainty and highest-ranked
-//! stage consumed. Ordered 3D box pairs can reject on a later comparison after
-//! an earlier Unknown. Other paths stop at the first rejection or Unknown.
+//! stage consumed. Ordered box pairs and ordered 2D point tests can
+//! reject on a later comparison after an earlier Unknown. Normalizing
+//! classifiers stop at the first rejection or Unknown.
 //! Approximate results retain their qualification without strict-first replay.
 //!
 //! A box decision can reject geometry only with admissible certainty and valid
@@ -39,7 +40,8 @@ use hyperreal::Real;
 /// Require `min[axis] <= max[axis]`; endpoint order is neither normalized nor
 /// validated. If every coordinate exposes a borrowed rational, use rational
 /// comparisons with an Exact/Exact receipt. Otherwise compare point to minimum
-/// then maximum on x before y, returning on the first outside result or Unknown.
+/// then maximum on x before y. A strict separation settles exclusion even
+/// after an unresolved comparison. Otherwise the first Unknown survives.
 /// Successful paths retain all consumed comparison qualification.
 #[inline]
 pub fn point_in_ordered_aabb2_coordinates_with_policy(
@@ -62,32 +64,15 @@ pub fn point_in_ordered_aabb2_coordinates_with_policy(
         return PredicateOutcome::decided(inside, Certainty::Exact, Escalation::Exact);
     }
 
-    let mut trace = DecisionTrace::default();
-    for axis in 0..2 {
-        let below_minimum = match decided(
-            compare_reals_with_policy(point[axis], min[axis], policy),
-            &mut trace,
-        ) {
-            Ok(ordering) => ordering == Ordering::Less,
-            Err(unknown) => return unknown.into_outcome(),
-        };
-        if below_minimum {
-            return PredicateOutcome::decided(false, trace.certainty, trace.stage);
-        }
-
-        let above_maximum = match decided(
-            compare_reals_with_policy(point[axis], max[axis], policy),
-            &mut trace,
-        ) {
-            Ok(ordering) => ordering == Ordering::Greater,
-            Err(unknown) => return unknown.into_outcome(),
-        };
-        if above_maximum {
-            return PredicateOutcome::decided(false, trace.certainty, trace.stage);
-        }
-    }
-
-    PredicateOutcome::decided(true, trace.certainty, trace.stage)
+    ordered_planar_tests(
+        [
+            (point[0], min[0], Ordering::Less),
+            (point[0], max[0], Ordering::Greater),
+            (point[1], min[1], Ordering::Less),
+            (point[1], max[1], Ordering::Greater),
+        ],
+        policy,
+    )
 }
 
 /// Test inclusive intersection of two ordered 2D boxes from borrowed coordinates.
@@ -95,8 +80,8 @@ pub fn point_in_ordered_aabb2_coordinates_with_policy(
 /// Both endpoint pairs must be ordered on each axis; this is not checked.
 /// Edge/corner contact counts. A fully borrowed-rational path returns Exact/Exact.
 /// Otherwise test first maximum against second minimum, then second maximum
-/// against first minimum, on x before y. The first strict separation or Unknown
-/// returns immediately; decided outcomes join consumed certainty and stage.
+/// against first minimum, on x before y. Stop at the first separation.
+/// Otherwise return the first Unknown or join all consumed receipts.
 #[inline]
 pub fn ordered_aabb2s_intersect_coordinates_with_policy(
     first_min: [&Real; 2],
@@ -121,24 +106,41 @@ pub fn ordered_aabb2s_intersect_coordinates_with_policy(
         return PredicateOutcome::decided(intersects, Certainty::Exact, Escalation::Exact);
     }
 
+    ordered_planar_tests(
+        [
+            (first_max[0], second_min[0], Ordering::Less),
+            (second_max[0], first_min[0], Ordering::Less),
+            (first_max[1], second_min[1], Ordering::Less),
+            (second_max[1], first_min[1], Ordering::Less),
+        ],
+        policy,
+    )
+}
+
+/// Test the four necessary inequalities in caller order. The third entry
+/// in each tuple is the ordering that disproves membership or intersection.
+/// A single disproof suffices. Acceptance requires all four comparisons.
+fn ordered_planar_tests(
+    comparisons: [(&Real, &Real, Ordering); 4],
+    policy: PredicatePolicy,
+) -> PredicateOutcome<bool> {
     let mut trace = DecisionTrace::default();
-    for axis in 0..2 {
-        for (left, right) in [
-            (first_max[axis], second_min[axis]),
-            (second_max[axis], first_min[axis]),
-        ] {
-            let separated =
-                match decided(compare_reals_with_policy(left, right, policy), &mut trace) {
-                    Ok(ordering) => ordering == Ordering::Less,
-                    Err(unknown) => return unknown.into_outcome(),
-                };
-            if separated {
+    let mut unresolved = None;
+    for (left, right, rejecting) in comparisons {
+        match decided(compare_aabb_reals(left, right, policy), &mut trace) {
+            Ok(ordering) if ordering == rejecting => {
                 return PredicateOutcome::decided(false, trace.certainty, trace.stage);
+            }
+            Ok(_) => {}
+            Err(unknown) => {
+                unresolved.get_or_insert(unknown);
             }
         }
     }
-
-    PredicateOutcome::decided(true, trace.certainty, trace.stage)
+    match unresolved {
+        Some(unknown) => unknown.into_outcome(),
+        None => PredicateOutcome::decided(true, trace.certainty, trace.stage),
+    }
 }
 
 /// Classify a point in the closed box spanned by either ordering of two corners.
@@ -217,7 +219,9 @@ pub fn point_in_aabb2_with_policy(
 ///
 /// Borrow minima/maxima on x first and test membership before doing any y bounds.
 /// For each axis, visit b then c, comparing against the current minimum then
-/// maximum; equal values retain the earlier endpoint. Unknown exits immediately.
+/// maximum. With approximate extrema, compare the query with the original
+/// coordinates instead. Exclusion needs three strict comparisons on the
+/// same side. Unknown exits immediately, including during extent selection.
 /// All extent-selection and interval receipts are joined, including approximation.
 /// Degenerate triples are allowed. True only establishes bounding-box membership,
 /// not triangle membership; no orientation or incidence decision is performed.
@@ -230,34 +234,63 @@ pub fn point_in_triangle2_aabb_with_policy(
 ) -> PredicateOutcome<bool> {
     let mut trace = DecisionTrace::default();
 
-    let (min_x, max_x) = match min_max3(&a.x, &b.x, &c.x, policy, &mut trace) {
+    for (first, second, third, value) in
+        [(&a.x, &b.x, &c.x, &point.x), (&a.y, &b.y, &c.y, &point.y)]
+    {
+        match decided(
+            triangle_projection_contains(first, second, third, value, policy),
+            &mut trace,
+        ) {
+            Ok(false) => return PredicateOutcome::decided(false, trace.certainty, trace.stage),
+            Ok(true) => {}
+            Err(unknown) => return unknown.into_outcome(),
+        }
+    }
+    PredicateOutcome::decided(true, trace.certainty, trace.stage)
+}
+
+/// Test one projection with its own extent receipt. A terminal tie on x
+/// cannot affect the choice of algorithm on y. For qualified extrema,
+/// equality or coordinates on both sides witness inclusive membership.
+fn triangle_projection_contains(
+    first: &Real,
+    second: &Real,
+    third: &Real,
+    value: &Real,
+    policy: PredicatePolicy,
+) -> PredicateOutcome<bool> {
+    let mut trace = DecisionTrace::default();
+    let (min, max) = match min_max3(first, second, third, policy, &mut trace) {
         Ok(bounds) => bounds,
         Err(unknown) => return unknown.into_outcome(),
     };
-    let x = match decided(
-        classify_real_closed_interval_with_policy(&point.x, min_x, max_x, policy),
-        &mut trace,
-    ) {
-        Ok(location) => location,
-        Err(unknown) => return unknown.into_outcome(),
-    };
-    if !x.is_inside_or_boundary() {
+    if trace.certainty == Certainty::Approximate {
+        let mut side = None;
+        for coordinate in [first, second, third] {
+            match decided(
+                compare_reals_with_policy(value, coordinate, policy),
+                &mut trace,
+            ) {
+                Ok(order) if order == Ordering::Equal || side.is_some_and(|s| s != order) => {
+                    return PredicateOutcome::decided(true, trace.certainty, trace.stage);
+                }
+                Ok(order) => side = Some(order),
+                Err(unknown) => return unknown.into_outcome(),
+            }
+        }
         return PredicateOutcome::decided(false, trace.certainty, trace.stage);
     }
-
-    let (min_y, max_y) = match min_max3(&a.y, &b.y, &c.y, policy, &mut trace) {
-        Ok(bounds) => bounds,
-        Err(unknown) => return unknown.into_outcome(),
-    };
-    let y = match decided(
-        classify_real_closed_interval_with_policy(&point.y, min_y, max_y, policy),
+    match decided(
+        classify_real_closed_interval_with_policy(value, min, max, policy),
         &mut trace,
     ) {
-        Ok(location) => location,
-        Err(unknown) => return unknown.into_outcome(),
-    };
-
-    PredicateOutcome::decided(y.is_inside_or_boundary(), trace.certainty, trace.stage)
+        Ok(location) => PredicateOutcome::decided(
+            location.is_inside_or_boundary(),
+            trace.certainty,
+            trace.stage,
+        ),
+        Err(unknown) => unknown.into_outcome(),
+    }
 }
 
 /// Classify point membership in a closed 3D box with per-axis corner normalization.
@@ -2218,5 +2251,150 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    /// The exact third vertex is a member on either axis, including after
+    /// winding reversal. A different axis can still exclude the query.
+    #[test]
+    fn terminal_extent_keeps_triangle_vertex() {
+        for sign in [-1, 1] {
+            let (delta, hidden) = crate::test_support::terminal_displacement(sign);
+            for swap in [false, true] {
+                let point = |x: Real, y| {
+                    if swap {
+                        Point2::new(real(y), x)
+                    } else {
+                        Point2::new(x, real(y))
+                    }
+                };
+                let a = point(real(0), 0);
+                let b = point(real(0), 1);
+                let c = point(hidden.clone(), 1);
+                for (u, v, w) in [(&a, &b, &c), (&a, &c, &b), (&c, &b, &a)] {
+                    for (y, expected) in [(1, true), (2, false)] {
+                        let probe = point(delta.clone(), y);
+                        let result = crate::point_in_triangle2_aabb(u, v, w, &probe, APPROX);
+                        assert_eq!(result.value(), Some(expected));
+                        if expected {
+                            assert_eq!(
+                                result,
+                                PredicateOutcome::decided(
+                                    true,
+                                    Certainty::Approximate,
+                                    Escalation::Refined
+                                )
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Ordered inputs need no normalization. A strict y separation
+    /// disproves inclusion and intersection despite an undecided x tie.
+    #[test]
+    fn ordered_planar_boxes_keep_independent_rejections() {
+        let (zero, one, two, other) = (real(0), real(1), real(2), terminally_unresolved_zero());
+        let lo = [&zero, &zero];
+        let hi = [&zero, &one];
+        let point = [&other, &two];
+        for (policy, certainty, stage) in [
+            (PredicatePolicy::STRICT, Certainty::Exact, Escalation::Exact),
+            (APPROX, Certainty::Approximate, Escalation::Refined),
+        ] {
+            for result in [
+                crate::point_in_ordered_aabb2_coordinates(lo, hi, point, policy),
+                crate::ordered_aabb2s_intersect_coordinates(lo, hi, point, point, policy),
+                crate::ordered_aabb2s_intersect_coordinates(point, point, lo, hi, policy),
+            ] {
+                assert_eq!(result, PredicateOutcome::decided(false, certainty, stage));
+            }
+        }
+    }
+
+    /// A qualified x extremum requires the three original coordinates to
+    /// exclude a point. No y test is needed after that rejection.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn terminal_extent_triangle_rejection_checks_every_vertex() {
+        use hyperreal::dispatch_trace;
+        let (_, hidden) = crate::test_support::terminal_displacement(-1);
+        let (a, b, c) = (p2(0, 0), p2(0, 1), Point2::new(hidden, real(1)));
+        for x in [-1, 1] {
+            dispatch_trace::reset();
+            let result = dispatch_trace::with_recording(|| {
+                crate::point_in_triangle2_aabb(&a, &b, &c, &p2(x, 0), APPROX)
+            });
+            let trace = dispatch_trace::take_trace();
+            assert_eq!(
+                result,
+                PredicateOutcome::decided(false, Certainty::Approximate, Escalation::Refined)
+            );
+            assert_eq!(trace.operation_count("hyperlimit", "compare_reals"), 7);
+        }
+    }
+
+    /// Each general box classifier must inherit closed-interval contact
+    /// and its qualification. A certified separation on y remains decisive
+    /// after approximate x membership.
+    #[test]
+    fn terminal_extent_reaches_planar_and_spatial_boxes() {
+        for sign in [-1, 1] {
+            let (delta, hidden) = crate::test_support::terminal_displacement(sign);
+            let a = p2(0, 0);
+            let b = Point2::new(hidden.clone(), real(1));
+            let u = p3(0, 0, 0);
+            let v = Point3::new(hidden, real(1), real(1));
+            for (y, hit) in [(1, true), (2, false)] {
+                let p = Point2::new(delta.clone(), real(y));
+                let q = Point3::new(delta.clone(), real(y), real(0));
+                for outcome in [
+                    crate::point_in_aabb2(&a, &b, &p, APPROX),
+                    crate::aabb2s_intersect(&a, &b, &p, &p, APPROX),
+                    crate::point_in_aabb3(&u, &v, &q, APPROX),
+                    crate::aabb3s_intersect(&u, &v, &q, &q, APPROX),
+                ] {
+                    assert_eq!(
+                        outcome,
+                        PredicateOutcome::decided(hit, Certainty::Approximate, Escalation::Refined)
+                    );
+                }
+            }
+        }
+    }
+
+    /// Reversing the operands moves a strict y gap from the third
+    /// comparison to the fourth. An x tie must not stop either search.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn ordered_planar_boxes_stop_on_separation() {
+        use hyperreal::dispatch_trace;
+        let (zero, one, two, other) = (real(0), real(1), real(2), terminally_unresolved_zero());
+        let lo = [&zero, &zero];
+        let hi = [&zero, &one];
+        let point = [&other, &two];
+        for policy in [PredicatePolicy::STRICT, APPROX] {
+            for (a, b, c, d, count) in [(lo, hi, point, point, 3), (point, point, lo, hi, 4)] {
+                dispatch_trace::reset();
+                let result = dispatch_trace::with_recording(|| {
+                    crate::ordered_aabb2s_intersect_coordinates(a, b, c, d, policy)
+                });
+                let trace = dispatch_trace::take_trace();
+                assert_eq!(result.value(), Some(false));
+                assert_eq!(trace.operation_count("hyperlimit", "compare_reals"), count);
+                assert_eq!(
+                    trace.path_count("hyperlimit", "compare_reals", "difference-sign-cascade"),
+                    2
+                );
+            }
+            dispatch_trace::reset();
+            let result = dispatch_trace::with_recording(|| {
+                crate::point_in_ordered_aabb2_coordinates(lo, hi, point, policy)
+            });
+            let trace = dispatch_trace::take_trace();
+            assert_eq!(result.value(), Some(false));
+            assert_eq!(trace.operation_count("hyperlimit", "compare_reals"), 4);
+        }
     }
 }

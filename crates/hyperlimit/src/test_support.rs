@@ -40,3 +40,12 @@ pub(crate) fn terminally_unresolved_zero() -> Real {
         - Real::e().sin() * Real::one().cos()
         - Real::e().cos() * Real::one().sin()
 }
+
+/// For sign ±1, return the same signed displacement twice. Only the first form exposes
+/// the rational ±2^-2100. The second adds an exact angle-addition zero,
+/// so terminal comparison with zero can hide the nonzero displacement.
+pub(crate) fn terminal_displacement(sign: i32) -> (Real, Real) {
+    let delta = Real::from(sign) * Real::from(2).powi_i64(-2100).unwrap();
+    let hidden = terminally_unresolved_zero() + &delta;
+    (delta, hidden)
+}

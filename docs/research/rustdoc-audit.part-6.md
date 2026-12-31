@@ -20450,3 +20450,95 @@ digest `a5fc4a0edb77a8047fa1619fca50933ddee6ba3acb8304932279129d7a677c8b`).
 - Whole-file SHA-256 `crates/hypermesh/src/bvh/point.rs` `c6c1778a1310f487ecb675db4b76a129cbc347ab4c66055c693ed69f92a2066e`
 - Whole-file SHA-256 `crates/hyperlimit/src/predicates/decision.rs` `1d005ede5dae9940bf1d49c9d5ec238ab716aa8f8a3d1f67ad711be8c77ad598`
 - Whole-file SHA-256 `crates/hyperlimit/src/predicates/aabb.rs` `2bd0a6470e9c614542a9ff5da1f1faf60831bb11a2bb6fd1c002fe7daae3e4e3`
+
+## Interval and directional bounds (31 December 2026)
+
+Reviewed Hyperlimit's predicate policy and outcomes, relation labels,
+predicate module map, shared symbolic tests, interval and box comparisons,
+directional slabs, witnesses and replay. P4, P6, P8, P9, P19, P20, P24,
+P35 and P37 apply. The [migration](../MIGRATIONS.md#closed-intervals-and-planar-box-queries-2026-12-31)
+covers cached decisions, retained reports and optional source indices.
+
+- On `eb3d36128`, adding an exact angle-addition zero to ±2^-2100
+  hid the displacement from a terminal comparison with zero. Probing
+  at the rational displacement produced Below for an endpoint, Disjoint
+  for a touching singleton and false for a triangle vertex. A symbolic
+  x tie also prevented strict ordered planar exclusion despite a y gap.
+- When order is approximate, compare against both interval endpoints
+  or the original triangle coordinates. Interval separation requires
+  all four cross-endpoint comparisons in one strict direction. Strict
+  normalization and triangle selection still propagate unresolved
+  comparisons. Ordered planar tests can use an independent disproof
+  and otherwise retain the first unresolved request. Preserve the
+  qualification of every decided comparison consumed.
+- A singleton x slab at the displaced face separated from a box in
+  one corner order and touched in the other. For a terminal tie between
+  coordinate products u and v, subtract max(u−v, 0) from the provisional
+  lower sum and add it to the upper sum. The positive part is half the
+  sum of the difference and its absolute value. This also recovers
+  mixed corners on the x−y axis. Local and source replay passed.
+  A singleton strictly inside a wider slab gives ConservativeOverlap
+  even with exact inputs. Corrected the positive-width claim.
+- An independent construction probe showed the first point supplying
+  both support indices after a terminal tie. The stored slab could then
+  exclude a source with an Exact query receipt. General point-set
+  construction now recomputes each qualified axis by balanced merges.
+  A terminal comparison retains both projections through an exact
+  expression and withholds the unresolved index. A later strict
+  improvement can restore a witness. Keep the construction receipt.
+  This changes neither the explicit-witness contract of the separate
+  integer-axis carrier nor the need to validate its source enclosure.
+- Rebuilding a qualified axis adds two comparisons per merge and
+  logarithmic recursion depth. Absolute values can introduce square
+  roots. Scalar storage, evaluation and replay are separate costs.
+  No speed, total resource or universal closure claim follows.
+
+### Checks and limitations
+
+- Formatting and Clippy with warnings denied passed. Stable Hyperlimit
+  passed 292 default and 292 no-default library tests, 316 all-feature
+  library tests, 176 all-feature integration tests, 17 example tests and four
+  doctests. Trace controls cover independent separation, triangle
+  rejection, interval replay, directional products and per-axis rebuilds.
+  The predicate fuzz target compiled. Full workflows were waived.
+- Rust 1.95 passed 60 selected library tests. WASI passed 59 and
+  ignored the private invalid-policy panic case. A separate 216-case
+  sweep covered all triangle permutations and signed coordinate axes.
+  Probes bracketed both extrema of 3, 5, 9, 17 and 33 ordered sources
+  to half a step at precision −2304. A permanent shuffled nine-point
+  regression places both extrema away from the ends of the input.
+- Hypertri earcut passed 50 library tests including its strict
+  unresolved-box fallback. Hyperpath passed ten CAM rectangle cases,
+  Hypermesh 24 hierarchy tests and Hypercurve eleven box tests plus
+  six separated and two unresolved public queries.
+- Nightly public, private and hidden views passed link and 261 field
+  checks under default, all and no default features. Ordinary derived
+  checks passed 305 public and 630 private methods, or 311 and 642
+  with all features. Expanded descriptions covered 316/316 library
+  tests, of which 61 ran under the nightly selection. Hidden inventory
+  still finds 351 derived members without direct prose, 357 with all
+  features or tests. Raw rendered checks flag 23 Eq signatures per
+  view. Separate generated notes verified.
+- Literal docs covered 1,302/1,302 block-local and 104,508/106,497
+  parsed declarations. The remainder comprises 1,986 inner docs and
+  three README inclusions. All 115 integration digests matched after
+  updating the reviewed migration entry. The CORE report matched
+  archived sources, 40 failures, four controls and supplemental probes
+  including R9, C3 and T5. No new upstream run or CORE finding.
+- Clean replay verified all seven reviewed source hashes. Repository
+  budget, scope and 114 archive and audit tests passed. Explicit
+  versions match 11 of 71 Hyperlimit and 1,326 of 3,661 repository
+  Rust files. Whole-source review remains open.
+
+Local evidence branch `rustdoc-aabb2-20261231` at
+`b7099a25addcc98f77df26eae13b116efce0d77c` retains
+`docs/evidence/2026-12-31-aabb2` (77 files, 445,360 bytes,
+digest `7ba46a930f99ee06aac1ed1a95f84660ac8d0649dcc2566589a22b7c37573ad2`).
+
+- Whole-file SHA-256 `crates/hyperlimit/src/predicates/aabb.rs` `04d4caa19f930c667c9349d7df3ea7187b066a70fdcdf2adc41eaf65fb2d1184`
+- Whole-file SHA-256 `crates/hyperlimit/src/predicates/interval.rs` `917f705fad471f28ddfb603ad81dfcf837a111c83e0bb87442841c1cd5aa0fe0`
+- Whole-file SHA-256 `crates/hyperlimit/src/test_support.rs` `9c19c343b839cd56321eb04516f21fbc2280bd8fcaebc606dd480378442eb825`
+- Whole-file SHA-256 `crates/hyperlimit/src/predicates/mod.rs` `599c74167097c74386d4ebfc3d37f1fbdf4b421ead5e0d3ff12adea857d52c06`
+- Whole-file SHA-256 `crates/hyperlimit/src/predicate.rs` `5b6a146d47b0802964d70d457d8e4023304827e15c1a5a3534968ab5c45d2431`
+- Whole-file SHA-256 `crates/hyperlimit/src/classify.rs` `c894d5529c7f86fdca00df66cc73ffbf49147cb857b2723594c786b3b4f1dd97`
+- Whole-file SHA-256 `crates/hyperlimit/src/predicates/dop.rs` `2bc6e04d8d251ddf4c54aa4eed945238d09ec8f637e5f4a65e405d08e66b0a10`

@@ -10,7 +10,7 @@
 //! unresolved comparison stops the classifier and returns that child's hint
 //! and stage, without an earlier decision history or source provenance.
 
-use crate::predicate::PredicatePolicy;
+use crate::predicate::{Certainty, PredicatePolicy};
 use crate::predicates::decision::{DecisionTrace, UnknownDecision, decided};
 use core::cmp::Ordering;
 
@@ -29,9 +29,10 @@ use hyperreal::Real;
 /// Interval tests are candidate filters; final topology must still be certified
 /// by geometric predicates with admissible certainty.
 ///
-/// After normalization, compares `value` with the lower endpoint first. Below
-/// and equal return immediately; only a greater result needs the upper test.
-/// Thus a singleton interval's matching value is AtLowerEndpoint. Decided
+/// A certified order lets a comparison at or below the lower endpoint
+/// finish the test. With approximate order, compare against both endpoints.
+/// In that case exclusion needs two strict comparisons in the same
+/// direction. Two matches give AtLowerEndpoint, as for a singleton. Decided
 /// results preserve the weakest consumed certainty, including Approximate;
 /// an unresolved child is forwarded without further comparisons.
 pub fn classify_real_closed_interval_with_policy(
@@ -46,35 +47,31 @@ pub fn classify_real_closed_interval_with_policy(
         Err(unknown) => return unknown.into_outcome(),
     };
 
+    let certified_order = trace.certainty != Certainty::Approximate;
     let lower_cmp = match decided(compare_reals_with_policy(value, lower, policy), &mut trace) {
         Ok(ordering) => ordering,
         Err(unknown) => return unknown.into_outcome(),
     };
-    if lower_cmp == Ordering::Less {
-        return PredicateOutcome::decided(
-            RealIntervalLocation::Below,
-            trace.certainty,
-            trace.stage,
-        );
+    use Ordering::{Equal, Greater, Less};
+    if certified_order && lower_cmp != Greater {
+        let location = if lower_cmp == Less {
+            RealIntervalLocation::Below
+        } else {
+            RealIntervalLocation::AtLowerEndpoint
+        };
+        return PredicateOutcome::decided(location, trace.certainty, trace.stage);
     }
-    if lower_cmp == Ordering::Equal {
-        return PredicateOutcome::decided(
-            RealIntervalLocation::AtLowerEndpoint,
-            trace.certainty,
-            trace.stage,
-        );
-    }
-
     let upper_cmp = match decided(compare_reals_with_policy(value, upper, policy), &mut trace) {
         Ok(ordering) => ordering,
         Err(unknown) => return unknown.into_outcome(),
     };
-    let location = match upper_cmp {
-        Ordering::Less => RealIntervalLocation::Interior,
-        Ordering::Equal => RealIntervalLocation::AtUpperEndpoint,
-        Ordering::Greater => RealIntervalLocation::Above,
+    let location = match (lower_cmp, upper_cmp) {
+        (Less, Less) => RealIntervalLocation::Below,
+        (Greater, Greater) => RealIntervalLocation::Above,
+        (Equal, Less | Equal) | (Less, Equal) => RealIntervalLocation::AtLowerEndpoint,
+        (Equal, Greater) | (Greater, Equal) => RealIntervalLocation::AtUpperEndpoint,
+        (Less, Greater) | (Greater, Less) => RealIntervalLocation::Interior,
     };
-
     PredicateOutcome::decided(location, trace.certainty, trace.stage)
 }
 
@@ -112,6 +109,8 @@ pub fn real_in_closed_interval_with_policy(
 /// public result drops the internal zero-extent flag, so this label alone is
 /// insufficient evidence for positive-length overlap. This is a limitation
 /// of the current classification, not a proof of a larger intersection.
+/// If either input order is approximate, separation requires every pair
+/// of endpoints across the two intervals to agree on a strict direction.
 /// Certainty and stage survive the projection, including approximate results.
 pub fn classify_closed_interval_intersection_with_policy(
     first_start: &Real,
@@ -143,11 +142,13 @@ pub fn classify_closed_interval_intersection_with_policy(
 /// comparisons. The Boolean is true if either normalization comparison returns
 /// Equal; under an approximate policy it carries the outcome's qualification.
 ///
-/// Normalizes the first interval and then the second, compares first upper
-/// against second lower, and only if greater compares second upper against
-/// first lower. Less separates, Equal touches, and two Greater results give
-/// Overlapping even for a contained point interval. The first Unknown is
-/// returned unchanged; successful paths join all consumed receipts.
+/// Normalize the first interval and then the second. Approximate order
+/// requires checking the original endpoints for separation. Otherwise
+/// compare first upper against second lower, and only if greater
+/// compare second upper against first lower. Less separates, Equal
+/// touches, and two Greater results give Overlapping even for a contained
+/// point interval. Return the first Unknown unchanged. Successful paths
+/// join all consumed receipts.
 pub(crate) fn classify_closed_interval_intersection_with_extent_policy(
     first_start: &Real,
     first_end: &Real,
@@ -167,6 +168,35 @@ pub(crate) fn classify_closed_interval_intersection_with_extent_policy(
             Err(unknown) => return unknown.into_outcome(),
         };
     let zero_extent = first_zero_extent || second_zero_extent;
+    if trace.certainty == Certainty::Approximate {
+        // An approximate order may put the true extremum at either end.
+        // Opposite strict directions rule out separation and end contact.
+        let (mut less, mut greater, mut equal) = (false, false, false);
+        for (a, b) in [
+            (first_upper, second_lower),
+            (first_lower, second_upper),
+            (first_lower, second_lower),
+            (first_upper, second_upper),
+        ] {
+            match decided(compare_reals_with_policy(a, b, policy), &mut trace) {
+                Ok(Ordering::Less) => less = true,
+                Ok(Ordering::Greater) => greater = true,
+                Ok(Ordering::Equal) => equal = true,
+                Err(unknown) => return unknown.into_outcome(),
+            }
+            if less && greater {
+                break;
+            }
+        }
+        let relation = if less && greater {
+            ClosedIntervalIntersection::Overlapping
+        } else if equal {
+            ClosedIntervalIntersection::Touching
+        } else {
+            ClosedIntervalIntersection::Disjoint
+        };
+        return PredicateOutcome::decided((relation, zero_extent), trace.certainty, trace.stage);
+    }
 
     match decided(
         compare_reals_with_policy(first_upper, second_lower, policy),
@@ -576,5 +606,125 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    /// The displaced endpoint is on the closed interval in both input
+    /// orders. A terminal tie in normalization cannot erase that endpoint.
+    #[test]
+    fn terminal_extent_keeps_endpoint_membership() {
+        let zero = real(0);
+        for (sign, location) in [
+            (-1, RealIntervalLocation::AtLowerEndpoint),
+            (1, RealIntervalLocation::AtUpperEndpoint),
+        ] {
+            let (delta, hidden) = crate::test_support::terminal_displacement(sign);
+            for (a, b) in [(&zero, &hidden), (&hidden, &zero)] {
+                let classify = |policy| crate::classify_real_closed_interval(&delta, a, b, policy);
+                let strict = classify(PredicatePolicy::STRICT);
+                assert!(matches!(strict, PredicateOutcome::Unknown { .. }));
+                assert_eq!(
+                    classify(APPROX),
+                    PredicateOutcome::decided(
+                        location,
+                        Certainty::Approximate,
+                        Escalation::Refined
+                    )
+                );
+                assert_eq!(
+                    crate::real_in_closed_interval(&delta, a, b, APPROX).value(),
+                    Some(true)
+                );
+                assert_eq!(classify(PredicatePolicy::STRICT), strict);
+            }
+        }
+    }
+
+    /// A singleton probe touches the displaced endpoint even when the
+    /// interval appears collapsed. Check both corner and operand orders.
+    #[test]
+    fn terminal_extent_keeps_singleton_intersection() {
+        let zero = real(0);
+        for sign in [-1, 1] {
+            let (delta, hidden) = crate::test_support::terminal_displacement(sign);
+            for (a, b) in [(&zero, &hidden), (&hidden, &zero)] {
+                for (l, h, r, s) in [(a, b, &delta, &delta), (&delta, &delta, a, b)] {
+                    assert_eq!(
+                        crate::classify_closed_interval_intersection(l, h, r, s, APPROX),
+                        PredicateOutcome::decided(
+                            ClosedIntervalIntersection::Touching,
+                            Certainty::Approximate,
+                            Escalation::Refined
+                        )
+                    );
+                    assert_eq!(
+                        crate::closed_intervals_intersect(l, h, r, s, APPROX).value(),
+                        Some(true)
+                    );
+                }
+            }
+        }
+    }
+
+    /// Approximate endpoint order still permits disjointness on either
+    /// side and containment in a strictly larger interval.
+    #[test]
+    fn terminal_extent_checks_both_directions_before_rejecting() {
+        let zero = real(0);
+        let (_, hidden) = crate::test_support::terminal_displacement(1);
+        for (a, b) in [(&zero, &hidden), (&hidden, &zero)] {
+            for (outside, expected) in [
+                (-1, RealIntervalLocation::Below),
+                (1, RealIntervalLocation::Above),
+            ] {
+                let q = real(outside);
+                assert_eq!(
+                    crate::classify_real_closed_interval(&q, a, b, APPROX),
+                    PredicateOutcome::decided(
+                        expected,
+                        Certainty::Approximate,
+                        Escalation::Refined
+                    )
+                );
+                assert_eq!(
+                    crate::classify_closed_interval_intersection(a, b, &q, &q, APPROX),
+                    PredicateOutcome::decided(
+                        ClosedIntervalIntersection::Disjoint,
+                        Certainty::Approximate,
+                        Escalation::Refined
+                    )
+                );
+            }
+            assert_eq!(
+                crate::classify_closed_interval_intersection(a, b, &real(-1), &real(1), APPROX),
+                PredicateOutcome::decided(
+                    ClosedIntervalIntersection::Overlapping,
+                    Certainty::Approximate,
+                    Escalation::Refined
+                )
+            );
+        }
+    }
+
+    /// A qualified order uses up to four cross comparisons. Certified
+    /// disjoint intervals retain the one-comparison separation path.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn terminal_extent_cross_comparison_counts() {
+        use hyperreal::dispatch_trace;
+        let zero = real(0);
+        let (_, hidden) = crate::test_support::terminal_displacement(-1);
+        for (bound, policy, count) in [
+            (&zero, APPROX, 3),
+            (&zero, PredicatePolicy::STRICT, 3),
+            (&hidden, APPROX, 6),
+        ] {
+            dispatch_trace::reset();
+            let result = dispatch_trace::with_recording(|| {
+                crate::closed_intervals_intersect(&zero, bound, &real(1), &real(2), policy)
+            });
+            let trace = dispatch_trace::take_trace();
+            assert_eq!(result.value(), Some(false));
+            assert_eq!(trace.operation_count("hyperlimit", "compare_reals"), count);
+        }
     }
 }

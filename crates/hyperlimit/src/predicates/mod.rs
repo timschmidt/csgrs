@@ -23,7 +23,7 @@ mod exact;
 pub mod filters;
 /// Closed three-dimensional halfspace feasibility and witness replay.
 pub mod halfspace;
-/// Ordered closed-interval membership and intersection predicates.
+/// Closed-interval membership and intersection with either endpoint order.
 pub mod interval;
 /// Dimension-parameterized orientation, affine independence and in-sphere predicates.
 pub mod nd;

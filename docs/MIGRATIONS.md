@@ -5,6 +5,34 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Closed intervals and planar box queries (2026-12-31)
+
+Recompute cached interval, box and triangle-bound exclusions that used
+approximate endpoint order. Hyperlimit now compares the query with both
+interval endpoints or all three projected vertices as needed. Two
+intervals can require four comparisons across their endpoint pairs
+after normalization. A terminal tie may still qualify contact. Keep
+the certainty receipt with the result.
+
+Rebuild directional box reports that used approximate product order.
+A tied coordinate now contributes an exact absolute difference to the
+projection. This can change the stored expression and source replay.
+A singleton strictly inside a slab still yields `ConservativeOverlap`.
+That label alone cannot establish positive overlap width.
+
+Rebuild directional slabs from source points if the original selection
+used an approximate comparison. On each affected axis,
+`SupportDop3::from_points` performs a second, balanced scan. An extremum
+can now contain an absolute difference and have no proved attaining
+index. Handle `None` for either witness and retain the construction
+receipt. This does not change the integer-axis `WitnessedSupportDop3`
+contract requiring explicit witnesses.
+
+For ordered 2D boxes, membership and overlap can now return false after
+an earlier unresolved comparison. This includes Hypercurve's closed
+box queries. Keep handling uncertainty when no inequality disproves
+the result. Unordered inputs still require successful normalization.
+
 ## Polygon box queries (2026-12-31)
 
 Recompute cached polygon box hits, pair lists and Boolean results that

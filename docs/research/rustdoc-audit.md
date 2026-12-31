@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,320 Rust files match explicit versions and 2,341
+At this checkpoint 1,326 Rust files match explicit versions and 2,335
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66836,11 +66836,13 @@ uncertainty handling in the geometry adapters.
 After the [complex enclosure checks](rustdoc-audit.part-6.md#complex-enclosures-and-projective-fixtures-31-december-2026),
 trace other development interval comparisons through exact endpoints,
 especially native bounds with more bits than their reference precision.
-After [polygon projection replay and ordered boxes](rustdoc-audit.part-6.md#polygon-projection-replay-and-ordered-boxes-31-december-2026),
-check point snapshot allocation and nested source clones. Probe the
-remaining 2D box and triangle predicates for lost extrema and independent
-rejections. Continue source review of polygon, surface arrangement and
-mesh owners. Reconcile generated solver members separately.
+After [interval and directional bounds](rustdoc-audit.part-6.md#interval-and-directional-bounds-31-december-2026),
+check how approximate witnesses survive integer-axis support validation,
+refresh and raw conversion. Trace the required enclosure receipt through
+consumers. Check plane box extrema, scalar min/max and clamp, and
+point snapshot allocation and nested polygon copies. Continue the
+polygon, surface arrangement and mesh reviews. Reconcile generated solver
+members separately.
 Beyond [sparse angle coefficients](rustdoc-audit.part-6.md#sparse-angle-coefficients-31-december-2026),
 check shared graphs beyond the scan limit, other Laurent products and
 common denominator growth. Investigate sharing a proof across both
