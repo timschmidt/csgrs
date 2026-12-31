@@ -66729,15 +66729,19 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Hypersolve packet assertions](rustdoc-audit.part-6.md#hypersolve-packet-assertions-30-december-2026)
 
+## Binary image endpoint ownership (30 December 2026)
+
+[Binary image endpoint ownership](rustdoc-audit.part-6.md#binary-image-endpoint-ownership-30-december-2026)
+
 ## Next work
 
-At this checkpoint 779 Rust files match explicit versions and 2,843
+At this checkpoint 788 Rust files match explicit versions and 2,835
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
-Review the Hypersolve implementations in `algebraic_binary.rs`,
-`algebraic_polynomial_image.rs` and `algebraic_rational_image.rs`.
-Trace the image intervals and denominator guards through subsequent
-operations, including exact witnesses at an interval boundary.
+Complete the Hypersolve review of `root_isolation.rs`, including
+Sturm counting, singular endpoints, refinement, storage refusal and
+the selected image consumers. Check the still nonisolating binary
+boxes separately from the corrected endpoint cases.
 Check wide derivative lookups, boxed symbolic inputs and large scalar
 allocations. Revisit aggregate accounting across nested QR, Taylor and
 adaptive histories, including repeated queries of shared operands.

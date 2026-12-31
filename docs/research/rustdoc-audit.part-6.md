@@ -15026,3 +15026,122 @@ Local evidence branch `rustdoc-packets-20261230` at
 `77d6b92501ab2a85c9609f621d47c0c7512826c7` retains
 `docs/evidence/2026-12-30-packets` (111 files, 389,465 bytes,
 digest `38b8f3870e76983f7e763eb9dd8537dac7e1107afa8056679093b9fb73bbd6ab`).
+
+## Binary image endpoint ownership (30 December 2026)
+
+### Reproduced errors
+
+On `4aae683c2` all 31 existing binary unit tests and 493 selected
+integration executions passed in release mode. Six of seven new
+endpoint tests failed in both profiles. For x(x−1) on (0,1] the
+selected root is 1. Subtracting it from zero or multiplying it by −1
+returned 0. For (x−1)(x−2) on (1,2] the reciprocal returned 1 instead
+of 1/2. Two explicit lower witnesses of 0 on [0,2] for x(x−3) gave
+a sum of 3. An included zero times a negative interior root produced
+a positive product. Two negative partitions selecting −1 and −2
+reported a nonisolating image for their product. Increasing addition
+was the control.
+
+The error was in Hypersolve binary image selection under P6, P8–P9
+and P35–P37. The transform applied the source partition convention
+to the ordered image bounds. A decreasing operation can put the
+selected upper endpoint at the minimum. Dropping it could leave one
+different resultant root whose local evidence validated.
+
+### Whole-file review
+
+Read nine files comprising 7,770 lines. Traced source validation,
+square-free reduction, removal of unused divisor zeros, resultant
+sign and interpolation, guarded interval arithmetic, promotion and
+publication. The public example now exercises a reversed partition.
+The binary transform uses closed image bounds. When the lower bound
+vanishes and another candidate competes, the refiner asks for a
+source proof. Nonzero products and quotients, sums and differences
+can reach the minimum only at a corner. Check the witnessed value
+or included upper bound against the minimum and replay unwitnessed
+endpoint incidence on the reduced equations. Zero can annihilate an
+interior operand. The admitted sign test handles that case.
+
+A selected minimum becomes a point. A proved exclusion leaves the
+ordinary half-open count. Unknown selection blocks publication.
+In `crates/hypersolve/src/root_isolation.rs` reviewed the affected
+counting, refinement, endpoint sign and enclosure paths only. The
+source unit count remains an upstream requirement. The binary tests
+cover signed factors, degree restrictions, refused storage, lazy
+selection and an inconclusive proof. The integration tests use the
+independent Sturm oracle and represented arithmetic. The reciprocal
+survived denial, cancellation and retry with one promotion and no
+bisections. Its image 1/2 made 2y−1 vanish even with a shared numerator
+factor, mapped to −2 under 1/(y−1) and to zero under 4y²−1.
+
+Reviewed polynomial image storage and degree gates, constant relations,
+affine transport, interpolation, derivative bounds and interval Horner
+selection. Followed rational denominator admission through target
+pruning, batch sharing, retained reductions, branch checks, elimination,
+component fallback and failed copies. Checked the fixture equations,
+conjugates, stale evidence, cache publication, nested work budgets,
+concurrent cold calls and retries.
+
+Two rational fixtures used x²−2. Reduction turns x²−3x+10 into
+12−3x before nonlinear elimination. Kept those cases and added
+(2x−1)(x²−2) to retain the quadratic denominator. For numerator 1+kx
+with k in {0,1}, the selected image satisfies (12y−1)² = 2(3y+k)²
+and lies above (4+2k)/35, the image of 1/2. Both policies retained
+the eliminant. For k=0 a warm replay required refinement and spent
+zero promotions.
+
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_binary.rs` `91dc119ce85fca435d1851ab415dc76473015ae970e9872b7bf501b0071b8a76`
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_binary/tests.rs` `f46f6c43ad8d424994c31f28904cdc99dc16e416d1dac83770a200a7cf762216`
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_binary/zero_factor_tests.rs` `2c256d23b92a5daf184277b53864b0612024ca326f41075dbd25071821c8cff3`
+- Whole-file SHA-256 `crates/hypersolve/tests/binary_image_ownership.rs` `99e9a6ff2333b4b36fb92cb85d1fe8cbf09f77434862c86b26bc7cdeb0999b01`
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_polynomial_image.rs` `dbed17e480eea3e63ca86f75cd639f6ec8d8cc7bd5fb2effd849a0341330dc89`
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_polynomial_image/tests.rs` `9132ff7b7a770744d3627c8cf1bcbfcde2f11034f679ed132a5f47bc2a67e609`
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_rational_image.rs` `2cbc58cd269cc307e1e14f243728cb3c5eb121545185257ed8e8b91fed3e6541`
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_rational_image/tests.rs` `d755806cde7ff80da06247228d38e29e80fa3f8cd38cfad0d113d56d42440acc`
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_rational_image/budget_tests.rs` `6579776d61851a35acc903c5937c949ca94d0a7c8f73138661453813ff986632`
+
+### Checks and limits
+
+Across 392 signed grid cases the parent had six correct selections,
+two incorrect products of zero and 356 nonisolating images. The
+candidate had 62 correct selections, no incorrect selections and
+302 nonisolating images. Both issued 28 divisor guard refusals.
+This grid counts policies separately. The remaining refusals do
+not establish closure. The permanent tests require all 28 attained
+product and quotient minima per policy and reject a foreign minimum
+when an upper corner lacks source incidence.
+
+The [tradeoff entry](feature-tradeoffs.md#binary-image-endpoint-ownership-30-december-2026)
+records matched dispatch and allocator observations. The reversed
+difference and reciprocal now require two and three more rational
+comparisons respectively. Their old outputs were wrong. Six alternating
+pairs of release runs on the six previously correct probes per policy
+gave median time changes from −2.19% to +1.13% during other builds.
+
+Stable passed 750 unit tests, 503 selected integration executions,
+40 doctests, 93 no-default-feature executions and warnings-denied
+Clippy on the library and tests. Release passed 32 binary tests and
+503 integration executions. Node WASI passed 94. Hypercurve passed
+12 binary relation and multivariate sign tests plus 42 algebraic
+parameter and similarity cases. After strengthening the test-only
+nonlinear cases, repeated the 750 units, ten endpoint tests, the
+binary doctest, Clippy and 94 release image tests. Formatting passed.
+
+Nightly public and private builds checked 2,330 fields, 1,360 public
+and 1,670 private derived methods and 1,098 and 2,470 linked pages.
+The paired checker refused reused inventory output. A clean target
+passed. Expanded test documentation matched all 750 library and ten
+endpoint tests. The workspace scan found 104,036 literal declarations,
+1,926 modules with inner documentation and three README inclusions.
+All 1,300 block locals and 115 integration digests passed. These
+inventories do not establish whole-repository semantic coverage.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+still agrees with the archived 20 issue IDs, 40 failures, four
+controls and the R7 split of three failures and five passes.
+No new CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-images-20261230` at
+`15778e5d9ed08b73c7154424be94f0ec15640a5e` retains
+`docs/evidence/2026-12-30-images` (92 files, 437,050 bytes,
+digest `9fa60975628c282188fab082990a532537776070291e0bff99cd8dd31e134da5`).

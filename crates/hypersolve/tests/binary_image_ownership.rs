@@ -1,0 +1,221 @@
+//! Endpoint ownership in the independent-root resultant and its arithmetic consumer.
+
+#[path = "support/represented_roots.rs"]
+mod represented_roots;
+
+use hyperreal::Real;
+use hypersolve::work_budget::{
+    CancellationToken, WorkBudget, WorkKind, with_budget, with_cancellable_budget,
+};
+use hypersolve::{
+    AlgebraicRootArithmeticOp::{self, Add, Divide, Multiply, Subtract},
+    AlgebraicRootArithmeticStatus, AlgebraicRootBinaryTransformStatus, AlgebraicRootRepresentation,
+    PredicatePolicy, arithmetic_algebraic_root_representations, transform_algebraic_roots_binary,
+};
+use hypersolve::{
+    AlgebraicRootPolynomialImageStatus, AlgebraicRootRationalImageStatus, SymbolId,
+    transform_algebraic_root_polynomial_image, transform_algebraic_root_rational_image,
+};
+use represented_roots::{assert_selects, exact, int, point_isolator, q, root};
+
+/// Check the selected value independently of the defining resultant. The
+/// consumer also routes two unwitnessed, independent operands through it.
+fn check_image(
+    left: &AlgebraicRootRepresentation,
+    right: &AlgebraicRootRepresentation,
+    op: AlgebraicRootArithmeticOp,
+    expected: Real,
+) {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let report = transform_algebraic_roots_binary(left, right, op, policy);
+        assert_eq!(
+            report.status,
+            AlgebraicRootBinaryTransformStatus::Transformed,
+            "{report:?}"
+        );
+        let image = report.representation.unwrap();
+        assert_selects(&image, &expected);
+        assert_eq!(image.exact_point_witness(), Some(&expected));
+        if left.exact_point_witness().is_none() && right.exact_point_witness().is_none() {
+            let arithmetic =
+                arithmetic_algebraic_root_representations(left, Some(right), op, policy);
+            assert_eq!(
+                arithmetic.status,
+                AlgebraicRootArithmeticStatus::ComputedRepresentation
+            );
+            assert_selects(&arithmetic.result_representation.unwrap(), &expected);
+        }
+    }
+}
+
+/// x(x−1) on (0,1] selects 1. Reversing its bounds makes −1 the
+/// attained minimum. The other resultant root 0 belongs to the excluded end.
+#[test]
+fn subtraction_keeps_the_owned_upper_source_root() {
+    let one = root(&[0, -1, 1], int(0), int(1));
+    check_image(&point_isolator(&[0, 1], int(0)), &one, Subtract, int(-1));
+}
+
+/// Multiplication by a negative point reverses the selected partition in either order.
+#[test]
+fn negative_multiplier_preserves_the_owned_root() {
+    let one = root(&[0, -1, 1], int(0), int(1));
+    let negative = point_isolator(&[1, 1], int(-1));
+    check_image(&negative, &one, Multiply, int(-1));
+    check_image(&one, &negative, Multiply, int(-1));
+}
+
+/// Both negative upper endpoints are selected. Their product is the minimum,
+/// even though the product of the excluded lower endpoints is also a root.
+#[test]
+fn product_of_negative_partitions_owns_the_minimum() {
+    let a = root(&[2, 3, 1], int(-2), int(-1));
+    let b = root(&[6, 5, 1], int(-3), int(-2));
+    check_image(&a, &b, Multiply, int(2));
+}
+
+/// A zero selected at the upper endpoint annihilates an interior factor.
+/// The excluded conjugate −1 would instead give a positive product.
+#[test]
+fn zero_extremum_does_not_require_two_endpoint_roots() {
+    let zero = root(&[0, 1, 1], int(-1), int(0));
+    let negative = root(&[2, 1], int(-3), int(-1));
+    check_image(&zero, &negative, Multiply, int(0));
+    check_image(&negative, &zero, Multiply, int(0));
+    check_image(&zero, &negative, Divide, int(0));
+}
+
+/// The reciprocal of the selected 2 is 1/2. The reciprocal of the
+/// excluded lower root 1 must never be returned as the image.
+#[test]
+fn quotient_reverses_the_denominator_partition() {
+    let two = root(&[2, -3, 1], int(1), int(2));
+    check_image(&point_isolator(&[-1, 1], int(1)), &two, Divide, q(1, 2));
+}
+
+/// Explicit witnesses own their lower bounds even in positive-width
+/// isolators. The image 0 + 0 is selected ahead of the foreign sum 3.
+#[test]
+fn witnessed_lower_endpoints_survive_addition() {
+    let mut zero = root(&[0, -3, 1], int(-1), int(2));
+    zero.interval.lower = int(0);
+    zero.interval.exact_root = Some(int(0));
+    assert_selects(&zero, &int(0));
+    check_image(&zero, &zero, Add, int(0));
+}
+
+/// A lower endpoint that is only a conjugate stays excluded.
+#[test]
+fn increasing_map_keeps_a_foreign_lower_root_out() {
+    let one = root(&[0, -1, 1], int(0), int(1));
+    check_image(&one, &exact(&int(0)), Add, int(1));
+}
+
+/// The owned minimum needs no bisection. A failed attempt cannot prevent
+/// retry or change the selected pole, even with a common numerator factor.
+#[test]
+fn reciprocal_retry_preserves_selection_in_subsequent_images() {
+    let mut one = point_isolator(&[-1, 1], int(1));
+    one.constraint_index = 7;
+    one.symbol = SymbolId(11);
+    one.interval_index = 3;
+    let two = root(&[2, -3, 1], int(1), int(2));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let transform = || transform_algebraic_roots_binary(&one, &two, Divide, policy);
+        let denied = || {
+            let report = transform();
+            assert_eq!(
+                report.status,
+                AlgebraicRootBinaryTransformStatus::BudgetExhausted
+            );
+            assert!(report.representation.is_none());
+        };
+        let exhausted = with_budget(WorkBudget::ZERO, denied);
+        assert_eq!(
+            exhausted.result.unwrap_err().kind(),
+            WorkKind::AlgebraicPromotion
+        );
+        let token = CancellationToken::new();
+        token.cancel();
+        let cancelled = with_cancellable_budget(WorkBudget::UNLIMITED, &token, denied);
+        assert_eq!(cancelled.result.unwrap_err().kind(), WorkKind::Cancellation);
+        let retry = with_budget(
+            WorkBudget {
+                refinements: 0,
+                promotions: 1,
+            },
+            transform,
+        );
+        assert_eq!(retry.usage.promotions, 1);
+        assert_eq!(retry.usage.refinements, 0);
+        let report = retry.result.unwrap();
+        assert_eq!(
+            report.status,
+            AlgebraicRootBinaryTransformStatus::Transformed
+        );
+        let image = report.representation.unwrap();
+        assert_selects(&image, &q(1, 2));
+        assert_eq!(image.constraint_index, one.constraint_index);
+        assert_eq!(image.symbol, one.symbol);
+        assert_eq!(image.interval_index, one.interval_index);
+        let pole = [int(-1), int(2)];
+        for numerator in [&[int(1)][..], &pole[..]] {
+            let rejected =
+                transform_algebraic_root_rational_image(&image, numerator, &pole, policy);
+            assert_eq!(
+                rejected.status,
+                AlgebraicRootRationalImageStatus::CertifiedZeroDenominator
+            );
+            assert!(rejected.representation.is_none());
+        }
+        let mapped =
+            transform_algebraic_root_rational_image(&image, &[int(1)], &[int(-1), int(1)], policy);
+        assert_eq!(mapped.status, AlgebraicRootRationalImageStatus::Transformed);
+        assert_selects(&mapped.representation.unwrap(), &int(-2));
+        let zero =
+            transform_algebraic_root_polynomial_image(&image, &[int(-1), int(0), int(4)], policy);
+        assert_eq!(zero.status, AlgebraicRootPolynomialImageStatus::Transformed);
+        assert_selects(&zero.representation.unwrap(), &int(0));
+    }
+}
+
+/// In (a−1,a] and (b−1,b], both upper endpoints are selected. Two
+/// nonpositive operands attain the product minimum there, including
+/// 0 × 0 where multiplying the two excluded roots would yield 1.
+/// A nonnegative numerator and negative divisor attain the quotient
+/// minimum at the same corner.
+#[test]
+fn signed_partitions_attain_the_product_and_quotient_minima() {
+    let partition = |a: i64| root(&[a * (a - 1), 1 - 2 * a, 1], int(a - 1), int(a));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let check = |a, b, op, expected| {
+            let report = transform_algebraic_roots_binary(&partition(a), &partition(b), op, policy);
+            assert_eq!(
+                report.status,
+                AlgebraicRootBinaryTransformStatus::Transformed,
+                "{a} {op:?} {b}"
+            );
+            let image = report.representation.unwrap();
+            assert_selects(&image, &expected);
+            assert_eq!(image.exact_point_witness(), Some(&expected));
+        };
+        for a in 0..=3 {
+            for b in 0..=3 {
+                check(-a, -b, Multiply, int(a * b));
+                if b > 0 {
+                    check(a, -b, Divide, q(-a, b as u64));
+                }
+            }
+        }
+    }
+}
+
+/// The upper corner (−1, −1) yields the minimum 1 but the first operand
+/// selects −2 strictly inside its interval. Only the excluded conjugate
+/// −1/2 of the second operand could make the actual product equal to 1.
+#[test]
+fn competing_minimum_requires_source_incidence() {
+    let left = root(&[2, 1], int(-3), int(-1));
+    let right = point_isolator(&[1, 3, 2], int(-1));
+    check_image(&left, &right, Multiply, int(2));
+}

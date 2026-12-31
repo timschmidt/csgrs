@@ -1,18 +1,10 @@
-//! Binary algebraic-number construction for represented real roots.
+//! Binary arithmetic on independently selected real algebraic roots.
 //!
-//! This module constructs the first bounded independent-root arithmetic
-//! package for `hypersolve`: `gamma = alpha + beta`, `alpha - beta`,
-//! `alpha * beta`, and guarded `alpha / beta` for two represented real
-//! algebraic roots.  It uses exact
-//! resultants to eliminate one source variable, then asks the existing Sturm
-//! refinement package to certify that the exact image interval contains one
-//! distinct real root of the resultant. That last step is the important
-//! boundary: the resultant defines candidate algebraic values, while the
-//! isolating interval is accepted only after exact replay, not after primitive
-//! sampling.
-//!
-//! The construction combines a Sylvester resultant, Sturm root counting, the
-//! standard real-root isolation model, and exact replay.
+//! The Sylvester resultant lists candidates from all pairs of conjugates.
+//! The source isolators bound the selected image. Sturm counting separates
+//! the candidates, with a source incidence check when a lower endpoint
+//! competes with another root. Equal polynomials can share elimination
+//! work while selecting different real roots.
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
@@ -33,8 +25,8 @@ use crate::integer_interpolation::{
 };
 use crate::resultant::resultant_exact_rational_polynomials_value;
 use crate::root_isolation::{
-    IsolatedRootInterval, IsolatedRootRefinementStatus, RootIsolationConfig, SturmError,
-    refine_isolated_univariate_polynomial_interval, square_free_part,
+    IntervalOwnership, IsolatedRootInterval, IsolatedRootRefinementStatus, RootIsolationConfig,
+    SturmError, refine_interval_with_selection, sign_at, square_free_part,
 };
 
 /// Maximum degree product used for the bounded interpolation of an independent binary image.
@@ -46,19 +38,18 @@ pub enum AlgebraicRootBinaryTransformStatus {
     /// The arithmetic image has exact polynomial and isolating-interval
     /// evidence.
     Transformed,
-    /// One or both source roots failed structural validation.
+    /// A stored validation failed or strict replay rejected local source evidence.
     InvalidEvidence,
-    /// This bounded package does not support the requested arithmetic
-    /// operation.
+    /// Unary negation was passed to the binary constructor.
     UnsupportedOperation,
-    /// Division was requested, but the divisor interval was not certified
-    /// away from zero.
+    /// The closed divisor bounds touch or straddle zero, or their signs
+    /// are unresolved. This does not establish a pole at the selected root.
     DenominatorMayContainZero,
-    /// The source coefficients are not exact rationals.
+    /// At least one source coefficient lacks a stored rational value.
     UnsupportedCoefficient,
-    /// The resultant degree exceeds the configured bounded exact package.
+    /// The reduced degree product is zero, overflows or exceeds nine.
     UnsupportedDegree,
-    /// The exact image interval did not certify exactly one resultant root.
+    /// The owned interval failed the distinct-root count after selection.
     NonIsolatingImageInterval,
     /// The resultant polynomial or certified interval failed representation
     /// validation.
@@ -66,51 +57,86 @@ pub enum AlgebraicRootBinaryTransformStatus {
     /// Exact comparisons, resultant construction, or interpolation did not
     /// decide.
     Undecided,
-    /// The enclosing operation declined required promotion or refinement work.
+    /// The enclosing work scope denied work or observed cancellation.
+    /// No representation is published, even if construction finished.
     BudgetExhausted,
     /// A source, elimination, interpolation or selected interval proof row was refused.
     StorageUnavailable,
 }
 
-/// Report for independent-root arithmetic construction.
+/// Outcome of a single binary construction. Equality compares stored reports.
+/// Distinct polynomials or isolators can represent the same real number.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AlgebraicRootBinaryTransformReport {
-    /// Requested arithmetic operation.
+    /// Requested operation, including on input rejection.
     pub operation: AlgebraicRootArithmeticOp,
-    /// Final construction status.
+    /// Only `Transformed` authorizes consumption of the returned root.
     pub status: AlgebraicRootBinaryTransformStatus,
-    /// Resulting represented root when construction succeeds or failed
-    /// validation has useful evidence to inspect.
+    /// The image inherits the left constraint, symbol and interval indices.
+    /// A failed final validation may retain the rejected root for inspection.
     pub representation: Option<AlgebraicRootRepresentation>,
-    /// Compact diagnostic reason.
+    /// Optional diagnostic text. Branch on the typed status.
     pub message: Option<String>,
 }
 
 /// Construct `alpha (+|-|*|/) beta` as a represented algebraic root.
 ///
-/// The supported operations are addition, subtraction, multiplication, and
-/// denominator-certified division.  The defining polynomial is obtained by
-/// exact univariate resultants:
+/// Each source must already isolate a single root. Strict local replay
+/// checks the recorded evidence, including any witness, and relies on
+/// upstream isolation for the unit count. Coefficients must carry exact
+/// rationals. Both policies use only certified decisions. Division requires
+/// the entire closed divisor interval to exclude zero.
+///
+/// For source equations `P` and `Q`, the candidate equations in `y` are
 ///
 /// - `alpha + beta`: `Res_x(P(x), Q(y - x))`
 /// - `alpha - beta`: `Res_x(P(x), Q(x - y))`
 /// - `alpha * beta`: `Res_x(P(x), x^m Q(y / x))`, where `m = deg(Q)`
 /// - `alpha / beta`: `Res_x(P(x), y^m Q(x / y))`, after proving `beta != 0`
 ///
-/// The resultant is sampled at exact integer `y` values and interpolated
-/// exactly.  This keeps the multivariate polynomial machinery bounded while
-/// preserving a replayable elimination certificate.  Quotient construction is
-/// still not a total field API: it refuses divisors whose isolating interval
-/// may contain zero.
-/// If the input degree product exceeds nine, remove repeated factors
-/// under `STRICT` before applying the limit again. Equal carriers share
-/// a reduced row while retaining independent isolators. A refused copy
-/// or reduction row stops construction with no image.
-/// After this reduction, division may
-/// remove an exact factor `x^k` from `Q` when the divisor interval excludes zero
-/// under STRICT. This preserves the selected divisor and avoids an identically
-/// zero resultant caused by an unused zero root in both carriers. For an
-/// already nonzero resultant its signed primitive orientation is preserved.
+/// Interpolate at consecutive integers starting at zero. If the degree
+/// product exceeds nine, first remove repeated factors under `STRICT`.
+/// Division can then strip unused powers of `x` from the divisor equation,
+/// preserving the primitive sign of a previously nonzero resultant. The
+/// resulting degree product must be in `1..=9`.
+///
+/// A positive-width unwitnessed source owns `(lower, upper]`. The image
+/// starts with **closed** bounds because reversing order can make an
+/// included upper root the new minimum. If the lower bound is a root
+/// alongside other candidates, prove whether the selected inputs attain
+/// it. An attained minimum gives a point witness. Otherwise exclude it
+/// and require one remaining root. An inconclusive proof gives
+/// [`AlgebraicRootBinaryTransformStatus::Undecided`].
+///
+/// Elimination charges one promotion. Refinement allows up to two
+/// bisections. These limits do not bound coefficient growth, allocation
+/// or total work. A refused proof row or observed exhaustion leaves no
+/// consumable image.
+///
+/// # Example
+///
+/// The roots of `x(x - 1)` are 0 and 1. The partition `(0, 1]` selects 1,
+/// so subtraction from zero must select the lower image endpoint −1.
+///
+/// ```
+/// use hyperreal::Real;
+/// use hypersolve::{AlgebraicRootArithmeticOp, AlgebraicRootBinaryTransformStatus,
+///     AlgebraicRootRepresentation, PredicatePolicy, transform_algebraic_roots_binary,
+///     validate_algebraic_root_representation};
+///
+/// let zero = AlgebraicRootRepresentation::from_exact_value(&Real::zero()).unwrap();
+/// let mut one = zero.clone();
+/// one.polynomial_coefficients = vec![Real::zero(), Real::from(-1), Real::one()];
+/// one.interval.upper = Real::one();
+/// one.interval.exact_root = None;
+/// let policy = PredicatePolicy::STRICT;
+/// one.validation = validate_algebraic_root_representation(&one, policy);
+/// let result = transform_algebraic_roots_binary(
+///     &zero, &one, AlgebraicRootArithmeticOp::Subtract, policy,
+/// );
+/// assert_eq!(result.status, AlgebraicRootBinaryTransformStatus::Transformed);
+/// assert_eq!(result.representation.unwrap().exact_point_witness(), Some(&Real::from(-1)));
+/// ```
 pub fn transform_algebraic_roots_binary(
     left: &AlgebraicRootRepresentation,
     right: &AlgebraicRootRepresentation,
@@ -308,7 +334,7 @@ pub fn transform_algebraic_roots_binary(
         );
     };
     let refine = |interval: &IsolatedRootInterval| {
-        refine_isolated_univariate_polynomial_interval(
+        refine_interval_with_selection(
             &polynomial_coefficients,
             interval,
             RootIsolationConfig {
@@ -316,6 +342,16 @@ pub fn transform_algebraic_roots_binary(
                 max_interval_width: None,
                 max_refinement_steps: 2,
             },
+            IntervalOwnership::Closed,
+            Some(&|| {
+                selects_binary_minimum(
+                    (left, &left_polynomial),
+                    (right, &right_polynomial),
+                    operation,
+                    &interval.lower,
+                    policy,
+                )
+            }),
         )
     };
     let refinement = refine(&image_interval);
@@ -483,6 +519,66 @@ fn binary_image_interval(
         exact_root: None,
         distinct_root_count: 1,
     })
+}
+
+/// Decide whether the selected inputs attain a competing lower resultant
+/// root. A nonzero product or quotient is strictly monotone in each input
+/// with the other fixed. Sums and differences are always strictly monotone.
+/// Thus each input must be at a boundary. In an unwitnessed partition the
+/// only possible boundary is the included upper endpoint. A witnessed
+/// input can be used directly, even in a wider enclosure.
+///
+/// Zero is exceptional because it can annihilate an interior operand.
+/// Division has already certified the entire divisor interval nonzero.
+/// Replay upper incidence against the reduced rows used for elimination.
+/// Their removed factors cannot change incidence in the owned domains.
+fn selects_binary_minimum(
+    (left, p): (&AlgebraicRootRepresentation, &[Real]),
+    (right, q): (&AlgebraicRootRepresentation, &[Real]),
+    operation: AlgebraicRootArithmeticOp,
+    minimum: &Real,
+    policy: PredicatePolicy,
+) -> Option<bool> {
+    use AlgebraicRootArithmeticOp::{Add, Divide, Multiply, Negate, Subtract};
+
+    if matches!(operation, Multiply | Divide)
+        && compare_reals(minimum, &Real::zero(), policy).value()? == Ordering::Equal
+    {
+        let zero = |root| {
+            crate::algebraic::represented_root_sign_admitted(root, policy)
+                .map(|sign| sign == Ordering::Equal)
+        };
+        let a = zero(left);
+        if operation == Divide || a == Some(true) {
+            return a;
+        }
+        return match (a, zero(right)) {
+            (_, Some(true)) => Some(true),
+            (Some(false), Some(false)) => Some(false),
+            _ => None,
+        };
+    }
+
+    let x = left.exact_point_witness().unwrap_or(&left.interval.upper);
+    let y = right.exact_point_witness().unwrap_or(&right.interval.upper);
+    let comparison = match operation {
+        Add => compare_reals(&(x + y), minimum, policy),
+        Subtract => compare_reals(&(x - y), minimum, policy),
+        Multiply => compare_reals(&(x * y), minimum, policy),
+        Divide => compare_reals(x, &(minimum * y), policy),
+        Negate => return None,
+    };
+    if comparison.value()? != Ordering::Equal {
+        return Some(false);
+    }
+    for (source, coefficients, candidate) in [(left, p, x), (right, q, y)] {
+        if source.exact_point_witness().is_none()
+            && sign_at(coefficients, candidate, policy)? != Ordering::Equal
+        {
+            return Some(false);
+        }
+    }
+    Some(true)
 }
 
 /// Promote a singleton range to a point only after strict equality and, when needed, replay of the extrema.

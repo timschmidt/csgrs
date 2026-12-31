@@ -4,6 +4,7 @@ use proptest::prelude::*;
 
 use super::*;
 use crate::SymbolId;
+use crate::root_isolation::refine_isolated_univariate_polynomial_interval;
 
 /// Embed a signed fixture coefficient without a floating-point conversion.
 fn real(value: i64) -> Real {
@@ -958,5 +959,42 @@ proptest! {
             vec![real(product * product), Real::zero(), real(-2 * product), Real::zero(), Real::one()]
         );
         prop_assert!(transformed.is_valid());
+    }
+}
+
+/// Only a competing lower root can require a source decision. If that
+/// decision fails, neither endpoint can be published as the image.
+#[test]
+fn closed_image_asks_for_selection_only_on_a_lower_root_tie() {
+    let interval = IsolatedRootInterval {
+        lower: real(0),
+        upper: real(1),
+        exact_root: None,
+        distinct_root_count: 1,
+    };
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let refine = |row: &[Real], select: &dyn Fn() -> Option<bool>| {
+            refine_interval_with_selection(
+                row,
+                &interval,
+                RootIsolationConfig {
+                    policy,
+                    ..Default::default()
+                },
+                IntervalOwnership::Closed,
+                Some(select),
+            )
+        };
+        let blocked = refine(&[real(0), real(-1), real(1)], &|| None);
+        assert_eq!(blocked.status, IsolatedRootRefinementStatus::Undecided);
+        assert!(blocked.refined_interval.is_none());
+        for (row, expected) in [
+            ([real(0), real(-2), real(1)], real(0)),
+            ([real(2), real(-3), real(1)], real(1)),
+        ] {
+            let report = refine(&row, &|| panic!("unique root already proved"));
+            assert_eq!(report.status, IsolatedRootRefinementStatus::ExactRoot);
+            assert_eq!(report.refined_interval.unwrap().exact_root, Some(expected));
+        }
     }
 }

@@ -935,6 +935,58 @@ fn reduced_denominator_pole_cannot_select_another_source_roots_image() {
     }
 }
 
+/// Adding the source factor 2x−1 keeps the quadratic denominator unreduced.
+/// The third root 1/2 contributes a foreign image. At the other two roots
+/// x²=2 gives (12−3x)y = 1+kx, hence (12y−1)² = 2(3y+k)².
+/// Check that the selected image belongs to this factor and lies above
+/// the foreign image, which also excludes the negative source conjugate.
+fn check_unreduced_denominator(k: i64, policy: PredicatePolicy) {
+    let source = AlgebraicRootRepresentation {
+        polynomial_coefficients: vec![real(2), real(-4), real(-1), real(2)],
+        ..sqrt_two_positive()
+    };
+    let map = AlgebraicRootRationalMap::new(
+        source.polynomial_coefficients.clone(),
+        if k == 0 {
+            vec![real(1)]
+        } else {
+            vec![real(1), real(k)]
+        },
+        vec![real(10), real(-3), real(1)],
+        policy,
+    );
+    let report = map.transform(&source);
+    assert_eq!(report.status, AlgebraicRootRationalImageStatus::Transformed);
+    assert!(report.quotient.is_none());
+    let image = report.representation.as_ref().unwrap();
+    assert_eq!(
+        map.resultant_polynomial.get(),
+        Some(&image.polynomial_coefficients)
+    );
+    let factor = [real(1 - 2 * k * k), real(-24 - 12 * k), real(126)];
+    assert_eq!(
+        polynomial_vanishes_at_owned_root(
+            &image.polynomial_coefficients,
+            &factor,
+            &image.interval,
+            policy,
+        ),
+        Ok(true)
+    );
+    let foreign = fraction(4 + 2 * k, 35);
+    assert!(image.interval.lower > foreign);
+
+    if k == 0 {
+        // Initial Horner bounds [1/9,1/6] contain 4/35. Even with a
+        // warm eliminant the selected source must be refined.
+        use crate::work_budget::{WorkBudget, with_budget};
+        let replay = with_budget(WorkBudget::UNLIMITED, || map.transform(&source));
+        assert_eq!(replay.result.unwrap(), report);
+        assert_eq!(replay.usage.promotions, 0);
+        assert!(replay.usage.refinements > 0);
+    }
+}
+
 /// Construct (1+x)/(10−3x+x²) on the positive branch without separate numerator and denominator images.
 #[test]
 fn rational_image_direct_resultant_accepts_nonmonotone_denominator_image() {
@@ -949,6 +1001,9 @@ fn rational_image_direct_resultant_accepts_nonmonotone_denominator_image() {
     assert!(report.numerator_image.is_none());
     assert!(report.denominator_image.is_none());
     assert!(report.representation.as_ref().unwrap().is_valid());
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        check_unreduced_denominator(1, policy);
+    }
 }
 
 /// Construct the cubic-over-quadratic quotient at the positive root of x¹²−64.
@@ -1127,6 +1182,7 @@ fn rational_image_refines_a_nonmonotone_source_interval() {
         assert!(report.numerator_image.is_none());
         assert!(report.denominator_image.is_none());
         assert!(report.representation.as_ref().unwrap().is_valid());
+        check_unreduced_denominator(0, policy);
     }
 }
 

@@ -1074,8 +1074,25 @@ pub(crate) enum IntervalOwnership {
 pub(crate) fn refine_interval_with_ownership(
     polynomial: &[Real],
     interval: &IsolatedRootInterval,
+    config: RootIsolationConfig,
+    ownership: IntervalOwnership,
+) -> IsolatedRootRefinementReport {
+    refine_interval_with_selection(polynomial, interval, config, ownership, None)
+}
+
+/// Refine using the declared endpoint convention. A closed image can
+/// additionally supply a proof that selects or excludes a lower root
+/// when other roots compete with it. Ask only on that ambiguity, after
+/// proving incidence. A unique root needs no additional selection proof.
+///
+/// The callback must decide whether the selected source maps exactly
+/// to the lower bound. An inconclusive answer blocks publication.
+pub(crate) fn refine_interval_with_selection(
+    polynomial: &[Real],
+    interval: &IsolatedRootInterval,
     mut config: RootIsolationConfig,
     ownership: IntervalOwnership,
+    select_lower: Option<&dyn Fn() -> Option<bool>>,
 ) -> IsolatedRootRefinementReport {
     config.policy = config.policy.certified_only();
     if crate::work_budget::check_work().is_err() {
@@ -1313,8 +1330,28 @@ pub(crate) fn refine_interval_with_ownership(
             Some("could not count roots in the half-open refinement interval".to_owned()),
         );
     };
-    let owns_lower_root = (ownership == IntervalOwnership::Closed || interval.exact_root.is_some())
+    let mut owns_lower_root = (ownership == IntervalOwnership::Closed
+        || interval.exact_root.is_some())
         && lower_evaluation.polynomial_sign == Ordering::Equal;
+    if owns_lower_root
+        && root_count != 0
+        && interval.exact_root.is_none()
+        && let Some(select) = select_lower
+    {
+        match select() {
+            Some(true) => return exact_root_refinement_report(interval, interval.lower.clone(), 0),
+            Some(false) => owns_lower_root = false,
+            None => {
+                return root_refinement_report(
+                    IsolatedRootRefinementStatus::Undecided,
+                    interval.clone(),
+                    None,
+                    0,
+                    Some("could not decide whether the image selects the lower root".to_owned()),
+                );
+            }
+        }
+    }
     if owns_lower_root {
         let Some(closed_root_count) = root_count.checked_add(1) else {
             return root_refinement_report(
@@ -2689,7 +2726,11 @@ fn evaluate_sturm_at(
 /// own positive denominator. The comparison policy, zero multiplicity
 /// checks and right-hand Taylor signs still apply to the original row.
 /// A missing decision remains unknown.
-fn sign_at(polynomial: &[Real], point: &Real, policy: PredicatePolicy) -> Option<Ordering> {
+pub(crate) fn sign_at(
+    polynomial: &[Real],
+    point: &Real,
+    policy: PredicatePolicy,
+) -> Option<Ordering> {
     let value = Real::eval_poly_up_to_positive_scale(polynomial, point);
     compare_reals(&value, &Real::zero(), policy).value()
 }

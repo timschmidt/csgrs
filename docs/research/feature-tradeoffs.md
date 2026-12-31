@@ -14,6 +14,18 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Binary image endpoint ownership (30 December 2026)
+
+Keep the conditional source proof. On the [signed grid](rustdoc-audit.part-6.md#binary-image-endpoint-ownership-30-december-2026)
+it corrected two wrong products and resolved 54 nonisolating images.
+Five ordinary cases under each policy retained identical reports,
+dispatch traces and allocator measurements. Increasing addition with
+a competing lower root used one extra certified comparison. Its
+sample median rose by 1.13% and 0.82% under the two policies. The
+development probe grew by 4,100 bytes across text, data and BSS.
+Revisit boundary proofs and nonunit boxes together when extending
+binary image selection. No shipped-size or general speed claim.
+
 ### Nested Taylor joins (30 December 2026)
 
 Keep iterative queries and last-owner release. The previous implementation

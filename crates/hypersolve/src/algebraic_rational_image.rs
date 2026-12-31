@@ -108,6 +108,14 @@ pub enum AlgebraicRootRationalImageStatus {
 }
 
 /// Report for `beta = p(alpha) / q(alpha)`.
+///
+/// Only [`AlgebraicRootRationalImageStatus::Transformed`] authorizes use
+/// of the selected root. A direct proof can leave all three component
+/// reports absent. Conversely a failed final copy or an interrupted work
+/// scope can leave successful component reports without a usable image.
+/// Equality compares the stored evidence, including the authored rows and
+/// diagnostic. Compare successful roots with
+/// [`crate::compare_algebraic_root_representations`] to ask about value equality.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AlgebraicRootRationalImageReport {
     /// Final rational-image construction status.
@@ -307,8 +315,9 @@ impl<'a> RationalImageBatchContext<'a> {
 
 /// Transform several rational expressions with one shared denominator.
 ///
-/// The denominator certificate, any selected-root pole proof and source
-/// refinement, and the prepared source polynomial are shared across numerators.
+/// The batch evaluates the original denominator once. It can reuse a
+/// selected-root pole proof, a narrower source interval and a prepared
+/// source polynomial. Each numerator still needs its own image selection.
 /// Reports follow input order. With sufficient work each agrees with the
 /// corresponding [singleton construction](transform_algebraic_root_rational_image).
 /// A work budget covers the entire batch. Later components can encounter a
@@ -473,12 +482,15 @@ impl AlgebraicRootRationalMap {
 
 /// Construct exact algebraic evidence for `p(alpha) / q(alpha)`.
 ///
-/// Coefficients are supplied in ascending power order. The authored denominator
-/// is certified nonzero at the selected root before cancellation or
-/// source-modulo reduction. For rational source and denominator coefficients,
-/// a coarse enclosure containing zero can be strengthened by a polynomial
-/// GCD test at the selected root and bounded source refinement. A proved
-/// pole gives [`AlgebraicRootRationalImageStatus::CertifiedZeroDenominator`].
+/// Supply nonempty rows in ascending power order and a root whose isolation
+/// has already been proved. Both policies replay local source evidence using
+/// certified decisions and rely on the upstream unit count. The constructor
+/// proves the authored denominator nonzero at the selected root before
+/// cancellation or source-modulo reduction. For rational source and
+/// denominator coefficients, a coarse enclosure containing zero can be
+/// strengthened by a polynomial GCD test at the selected root and bounded
+/// source refinement. A proved pole gives
+/// [`AlgebraicRootRationalImageStatus::CertifiedZeroDenominator`].
 ///
 /// An explicit point witness permits direct evaluation with exact [`Real`]
 /// coefficients at any finite degree when the division is certified. On an
@@ -487,8 +499,19 @@ impl AlgebraicRootRationalMap {
 /// coefficients and a combined degree of at most sixteen after map reduction.
 /// Selection checks the branch over the isolator, including pole separation
 /// for a reduced denominator and endpoint ownership for decreasing maps.
-/// A refused map reduction, derivative, image count, source refinement or point-promotion row
-/// reports [`AlgebraicRootRationalImageStatus::StorageUnavailable`]
+///
+/// Denominator refinement and direct nonlinear image selection can each
+/// narrow the source up to eight times, with up to eight bisections per
+/// round. Building a fresh nonlinear eliminant charges one promotion.
+/// If the direct proof is inconclusive, the constructor may build two
+/// [polynomial images](transform_algebraic_root_polynomial_image) and
+/// divide them using [represented arithmetic](arithmetic_algebraic_root_representations).
+/// These attempts share the enclosing work budget. Component images
+/// have their own degree and refinement limits.
+///
+/// A refused map reduction, derivative, image count, source refinement
+/// or point-promotion row reports
+/// [`AlgebraicRootRationalImageStatus::StorageUnavailable`]
 /// without switching to a quotient of component images. Preparing the
 /// map and constructing a determinant have separate allocation costs.
 pub fn transform_algebraic_root_rational_image(
@@ -997,7 +1020,8 @@ fn transform_algebraic_root_rational_image_with_domain_evaluation(
     }
 }
 
-/// When an enclosure straddles a potential pole, reuse the numerator with a stronger denominator proof or record the actual pole.
+/// When the denominator bounds include zero, record a proved pole or
+/// reevaluate the numerator on the same narrowed domain as the denominator.
 fn strengthen_rational_image_domain_evidence(
     root: &AlgebraicRootRepresentation,
     numerator_coefficients: &[Real],

@@ -103,6 +103,9 @@ pub struct AlgebraicRootPolynomialImageReport {
 /// A rational image proved directly uses a singleton. General elimination
 /// admits a sum of source and map degrees of at most eight, trying square-free
 /// source reduction when the original degree sum exceeds that limit.
+/// Elimination charges one algebraic promotion. After testing the original
+/// interval, selection permits up to eight rounds of at most eight source
+/// bisections each. It can stop earlier on a point or unchanged bounds.
 /// Failure to isolate an image within the refinement schedule yields
 /// [`AlgebraicRootPolynomialImageStatus::ImageIsolationFailed`]. Exhaustion
 /// of the enclosing work budget yields [`AlgebraicRootPolynomialImageStatus::BudgetExhausted`].
