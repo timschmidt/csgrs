@@ -72,7 +72,7 @@ fn directed_mpfr_across_reductions_and_scales() {
     for p in [-512, -64, 0, 1, 8] {
         let result = d(1, 1, i32::MAX).atan(p, &mut budget()).unwrap();
         let bracket = (lo.clone() - &epsilon, hi.clone());
-        oracle::verify_limits(&result.range, bracket.clone(), bracket, p);
+        oracle::verify_limits(&result.range, bracket.clone(), bracket, p).unwrap();
         assert_eq!(
             d(-1, -1, i32::MAX).atan(p, &mut budget()).unwrap().range,
             result.range.neg(&mut budget()).unwrap()
@@ -258,7 +258,8 @@ fn unbounded_sources_use_certified_limits() {
                 (-hi.clone(), -lo.clone()),
                 (lo.clone(), hi.clone()),
                 p,
-            );
+            )
+            .unwrap();
         }
         assert_eq!(image.domain, DomainCoverage::Complete);
         if p != i32::MAX {
@@ -271,7 +272,8 @@ fn unbounded_sources_use_certified_limits() {
                 (-hi.clone(), -lo.clone()),
                 (0.into(), 0.into()),
                 p,
-            );
+            )
+            .unwrap();
             let above = E::above(d(0, 0, 0))
                 .unwrap()
                 .atan(p, &mut budget())
@@ -281,7 +283,8 @@ fn unbounded_sources_use_certified_limits() {
                 (0.into(), 0.into()),
                 (lo.clone(), hi.clone()),
                 p,
-            );
+            )
+            .unwrap();
             assert_eq!(above.range.neg(&mut budget()).unwrap(), below.range);
             let whole = above.range.hull(&below.range, &mut budget()).unwrap();
             assert_eq!(whole, image.range);
@@ -294,38 +297,44 @@ fn unbounded_sources_use_certified_limits() {
 /// Its width is less than one cell, which alone cannot prove the tight bound.
 #[cfg(not(target_env = "msvc"))]
 #[test]
-#[should_panic(expected = "unresolved grid")]
 fn upper_limit_needs_a_unique_ceiling() {
-    oracle::verify_limits(
-        &d(0, 1, 0),
-        (0.into(), 0.into()),
-        (0.into(), (1, 2).into()),
-        0,
+    assert_eq!(
+        oracle::verify_limits(
+            &d(0, 1, 0),
+            (0.into(), 0.into()),
+            (0.into(), (1, 2).into()),
+            0,
+        ),
+        Err(oracle::GridError::Unresolved(0))
     );
 }
 
 /// On the negative side a common ceiling still allows two different floors.
 #[cfg(not(target_env = "msvc"))]
 #[test]
-#[should_panic(expected = "unresolved grid")]
 fn lower_limit_needs_a_unique_floor() {
-    oracle::verify_limits(
-        &d(-1, 0, 0),
-        ((-1, 2).into(), 0.into()),
-        (0.into(), 0.into()),
-        0,
+    assert_eq!(
+        oracle::verify_limits(
+            &d(-1, 0, 0),
+            ((-1, 2).into(), 0.into()),
+            (0.into(), 0.into()),
+            0,
+        ),
+        Err(oracle::GridError::Unresolved(0))
     );
 }
 
 /// Both ends round to the same cell, but the reversed bracket proves nothing.
 #[cfg(not(target_env = "msvc"))]
 #[test]
-#[should_panic(expected = "reversed point enclosure")]
 fn reject_reversed_limit_inside_one_cell() {
-    oracle::verify_limits(
-        &d(0, 1, 0),
-        (0.into(), 0.into()),
-        ((3, 4).into(), (1, 4).into()),
-        0,
+    assert_eq!(
+        oracle::verify_limits(
+            &d(0, 1, 0),
+            (0.into(), 0.into()),
+            ((3, 4).into(), (1, 4).into()),
+            0,
+        ),
+        Err(oracle::GridError::Reversed)
     );
 }

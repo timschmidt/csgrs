@@ -20,7 +20,8 @@ pub fn verify(
     assert!(b > &0);
     // A ray has only one finite extremum, at b.
     let first = if a <= &0 { b } else { a };
-    let (lower, upper) = monotone_oracle::range(first, b, precision, Float::ln_round);
+    let (lower, upper) =
+        monotone_oracle::range(first, b, precision, Float::ln_round).expect("finite log fixture");
     if a <= &0 {
         let View::Below(point) = result.view() else {
             panic!("expected lower-unbounded image");
@@ -51,5 +52,8 @@ pub fn log_two_multiple(result: &ExtendedInterval<DyadicInterval>, k: i64, preci
     let a = lo.to_rational().unwrap() * k;
     let b = hi.to_rational().unwrap() * k;
     let bracket = if k >= 0 { (a, b) } else { (b, a) };
-    finite(result, monotone_oracle::resolve(bracket, precision));
+    finite(
+        result,
+        monotone_oracle::resolve(bracket, precision).expect("log(2) multiple fixture"),
+    );
 }

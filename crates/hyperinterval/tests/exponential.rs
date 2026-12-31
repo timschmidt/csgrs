@@ -77,7 +77,8 @@ fn dyadic_exp_matches_independent_directed_bounds() {
                         &oracle::q(&a, exponent),
                         &oracle::q(&b, exponent),
                         precision,
-                    );
+                    )
+                    .unwrap();
                 }
             }
         }
@@ -90,7 +91,7 @@ fn dyadic_exp_matches_independent_directed_bounds() {
         (1, 0, -1024),
     ] {
         let result = d(a, a, e).exp(p, &mut budget()).unwrap();
-        oracle::verify(&result.range, &oracle::q(&a, e), &oracle::q(&a, e), p);
+        oracle::verify(&result.range, &oracle::q(&a, e), &oracle::q(&a, e), p).unwrap();
     }
     // Tiny but nonzero source values still select the correct side of one;
     // their enormous denominator need never be materialized.
@@ -127,7 +128,8 @@ fn rational_exp_preserves_exact_source_and_matches_mpfr() {
                     &Q::from((a, denominator)),
                     &Q::from((b, denominator)),
                     precision,
-                );
+                )
+                .unwrap();
             }
         }
     }
@@ -139,7 +141,7 @@ fn rational_exp_preserves_exact_source_and_matches_mpfr() {
     ] {
         let x = I::point(source.to_string().parse::<R>().unwrap());
         let result = x.exp(-128, &mut budget()).unwrap();
-        oracle::verify(&result.range, &source, &source, -128);
+        oracle::verify(&result.range, &source, &source, -128).unwrap();
         assert_eq!(
             x.exp(-128, &mut DyadicBudget::new(64, 1_000_000)),
             Err(IntervalError::SizeExhausted)
@@ -150,7 +152,7 @@ fn rational_exp_preserves_exact_source_and_matches_mpfr() {
         let x = I::point(source.parse::<R>().unwrap());
         let result = x.exp(-128, &mut budget()).unwrap();
         let q = source.parse::<Q>().unwrap();
-        oracle::verify(&result.range, &q, &q, -128);
+        oracle::verify(&result.range, &q, &q, -128).unwrap();
     }
     assert!(
         I::empty()
@@ -249,7 +251,6 @@ fn interval_assembly_selects_only_extreme_endpoint_bounds() {
 /// both outer bounds as tight would certify a point image three cells too wide.
 #[cfg(not(target_env = "msvc"))]
 #[test]
-#[should_panic(expected = "unresolved grid")]
 fn reject_unresolved_grid_for_one_point() {
     use rug::{Float, Rational, float::Round};
     mpfr_cache::cleanup_on_thread_exit();
@@ -265,14 +266,19 @@ fn reject_unresolved_grid_for_one_point() {
     assert_eq!(&hi - &lo, 4.into());
     let wide = DyadicInterval::new(lo, hi, -4096).unwrap();
     let one = Rational::from(1);
-    oracle::verify(&wide, &one, &one, -4096);
+    assert_eq!(
+        oracle::verify(&wide, &one, &one, -4096),
+        Err(oracle::GridError::Unresolved(-4096))
+    );
 }
 
 /// Even when both exponentials lie between two and three, reversed inputs
 /// cannot establish a range for an ordered source.
 #[cfg(not(target_env = "msvc"))]
 #[test]
-#[should_panic(expected = "reversed argument interval")]
 fn reject_reversed_arguments_inside_one_cell() {
-    oracle::verify(&d(2, 3, 0), &1.into(), &(3, 4).into(), 0);
+    assert_eq!(
+        oracle::verify(&d(2, 3, 0), &1.into(), &(3, 4).into(), 0),
+        Err(oracle::GridError::Reversed)
+    );
 }

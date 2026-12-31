@@ -66,6 +66,7 @@ fn point(
         (lo.to_rational().unwrap(), hi.to_rational().unwrap()),
         precision,
     )
+    .expect("tangent or cotangent fixture")
 }
 /// Count interior and endpoint poles independently, then round and normalize the
 /// surviving monotone branches. A cotangent singleton at zero has empty domain.

@@ -81,7 +81,8 @@ fn main() {
                 (-hi.clone(), -lo.clone()),
                 (lo, hi),
                 precision,
-            );
+            )
+            .unwrap();
         }
         black_box(image);
         for _ in 0..128 {

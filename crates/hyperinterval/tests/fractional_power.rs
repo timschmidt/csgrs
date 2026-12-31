@@ -395,7 +395,7 @@ fn independent_gmp_roots_domains_and_mpfr_point_bounds() {
                     den,
                     -64,
                 );
-                oracle::mpfr_point(&result.range, &q, n, den as u32);
+                assert!(oracle::encloses_power(&result.range, &q, n, den as u32));
             }
         }
     }
@@ -420,7 +420,7 @@ fn directed_oracle_reduces_the_exponent_before_selecting_the_sign() {
             .unwrap();
         assert_eq!(result.domain, DomainCoverage::Complete);
         assert_eq!(result.range.components(), &[E::from_finite(expected)]);
-        oracle::mpfr_point(&result.range, &(-8).into(), n, 6);
+        assert!(oracle::encloses_power(&result.range, &(-8).into(), n, 6));
     }
 }
 
@@ -600,3 +600,56 @@ fn replay_requires_evidence_from_the_payload_consumer() {
 #[cfg(feature = "serde")]
 #[path = "support/replay_binary.rs"]
 mod replay_binary;
+
+/// Use the same selector as the six-word fractional-power fuzz target.
+#[path = "support/power_source.rs"]
+mod power_source;
+
+/// Exercise the entire selector word. Using the same digit for both decisions
+/// previously confined all finite dyadic intervals to the unit grid.
+#[test]
+fn every_power_source_shape_reaches_every_signed_scale() {
+    let mut seen = [[false; 9]; 5];
+    for word in i16::MIN..=i16::MAX {
+        let (scale, shape) = power_source::scale_and_shape(word);
+        assert!((-4..=4).contains(&scale));
+        seen[usize::from(shape)][(scale + 4) as usize] = true;
+    }
+    assert_eq!(seen, [[true; 9]; 5]);
+}
+
+/// A closed MPFR bracket around a cube root can include one even when
+/// the exact root differs. Exercise both signs and reciprocal powers.
+#[cfg(not(target_env = "msvc"))]
+#[test]
+fn singleton_power_requires_the_exact_reduced_equation() {
+    let epsilon = oracle::q(&1, -5000);
+    for sign in [-1, 1] {
+        let unit = IntervalSet2::from_interval(E::from_finite(d(sign, sign, 0)));
+        let exact = rug::Rational::from(sign);
+        for n in [-2, 2] {
+            assert!(oracle::encloses_power(&unit, &exact, n, 6));
+            for neighbor in [exact.clone() - &epsilon, exact.clone() + &epsilon] {
+                assert!(!oracle::encloses_power(&unit, &neighbor, n, 6));
+            }
+        }
+    }
+}
+
+/// Normalizing the sign of i32::MIN divided by −1 gives the positive
+/// exponent 2^31. Its magnitude fits u32 and both signed units map to one.
+#[cfg(not(target_env = "msvc"))]
+#[test]
+fn denominator_sign_must_not_overflow_the_reduced_oracle_numerator() {
+    use oracle::End::Value;
+    for base in [-1, 1] {
+        let input = d(base, base, 0);
+        let result = input
+            .pow_rational(&i32::MIN.into(), &(-1).into(), -8, &mut budget())
+            .unwrap();
+        assert_eq!(result.domain, DomainCoverage::Complete);
+        assert_eq!(result.range.components(), &[E::from_finite(d(1, 1, 0))]);
+        let end = Value(base.into());
+        oracle::verify(Ok(result), &Some((end.clone(), end)), i32::MIN, -1, -8);
+    }
+}

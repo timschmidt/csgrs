@@ -64,8 +64,20 @@ def require_guest_oracles(guest, supports_real):
             "exact_powers_above_the_storage_ceiling_keep_compact_mantissas",
             "directed_oracle_reduces_the_exponent_before_selecting_the_sign",
             "independent_gmp_roots_domains_and_mpfr_point_bounds",
+            "denominator_sign_must_not_overflow_the_reduced_oracle_numerator",
+            "singleton_power_requires_the_exact_reduced_equation",
+            "every_power_source_shape_reaches_every_signed_scale",
         ],
-        "arctangent": ["directed_mpfr_across_reductions_and_scales"],
+        "arctangent": [
+            "directed_mpfr_across_reductions_and_scales",
+            "lower_limit_needs_a_unique_floor",
+            "upper_limit_needs_a_unique_ceiling",
+            "reject_reversed_limit_inside_one_cell",
+        ],
+        "exponential": [
+            "reject_unresolved_grid_for_one_point",
+            "reject_reversed_arguments_inside_one_cell",
+        ],
         "dyadic_bisection": ["both_children_match_integer_midpoint_and_preserve_the_source"],
         "widths": ["binary32_exact_width_order", "binary64_exact_width_order"],
         "dyadic_zero_grid": ["additive_zero_needs_only_the_result_mantissas"],
@@ -81,7 +93,7 @@ def require_guest_oracles(guest, supports_real):
             "signed_zero_subnormals_expansion_and_overflow", "replay_validates_bits_and_generated_images")],
     }
     if supports_real:
-        required["exponential"] = ["rational_exp_preserves_exact_source_and_matches_mpfr"]
+        required["exponential"].append("rational_exp_preserves_exact_source_and_matches_mpfr")
         required["float"].append("exact_bridges_preserve_ieee_values_and_generated_enclosures")
     for target, cases in required.items():
         for case in cases:

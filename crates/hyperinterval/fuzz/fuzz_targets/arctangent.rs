@@ -70,5 +70,6 @@ fuzz_target!(|data: [i16; 4]| {
         (-hi.clone(), -lo.clone()),
         (lo, hi),
         precision,
-    );
+    )
+    .unwrap();
 });

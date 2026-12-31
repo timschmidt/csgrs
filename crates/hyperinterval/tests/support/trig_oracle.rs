@@ -38,7 +38,7 @@ fn point(x: &Rational, cosine: bool, precision: i32) -> (Rational, Rational) {
     }
     let lo = (lo.to_rational().unwrap() - &error).max(Rational::from(-1));
     let hi = (hi.to_rational().unwrap() + error).min(Rational::from(1));
-    point_grid::resolve((lo, hi), precision)
+    point_grid::resolve((lo, hi), precision).expect("sine or cosine fixture")
 }
 /// Combine resolved grid endpoints with all crossed quarter-turn extrema,
 /// and compare each outward grid bound with the supplied finite result.

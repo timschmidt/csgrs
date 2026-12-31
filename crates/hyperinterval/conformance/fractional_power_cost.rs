@@ -53,7 +53,12 @@ fn main() {
                     .next();
                 oracle::verify(Ok(result.clone()), &exact, n, q, precision);
                 if case == "point" {
-                    oracle::mpfr_point(&result.range, &2.into(), n, q as u32);
+                    assert!(oracle::encloses_power(
+                        &result.range,
+                        &2.into(),
+                        n,
+                        q as u32
+                    ));
                 }
             }
             black_box(result);

@@ -18191,3 +18191,112 @@ digest `847a106e31bbe116befa1833e61531e9b8334f1b482a11869dfe851300693518`).
 - Whole-file SHA-256 `crates/hyperinterval/fuzz/fuzz_targets/logarithm.rs` `b6976330a8c72bb94dac3fb1895b29738b18108dae87b301bfeee765ff7b06b6`
 - Whole-file SHA-256 `crates/hyperinterval/fuzz/fuzz_targets/tangent.rs` `2b750dc4fb4b9be0b1e4ed6a6b50799c65e276fc0a47dc759051ade6741cc7e0`
 - Whole-file SHA-256 `crates/hyperinterval/fuzz/fuzz_targets/trigonometry.rs` `6b36d033c82334fe26b51c961e5ecc905b81e7c7d7657d03481d0ac236558280`
+
+## Root and power references on native and WASI (31 December 2026)
+
+### Reproduced failures and scope
+
+At `9c850d253ce03a566561a973dbc85b85f7ddf296`, the previous
+[grid regressions](#tight-grid-references-in-hyperinterval-31-december-2026)
+ran on the native host but the stable WASI Preview 1 executables
+ignored all five expected panics. The runner requires zero ignored
+tests. The shared reference now returns a grid error for reversed
+data or an unresolved exponent. All five cases check that outcome
+directly. Positive fixtures still require success and exact bounds.
+The older GMP shift panic test remains specific to unwind builds.
+
+For P1, P6, P11, P35 and P37 the independent power checks also
+needed three repairs.
+
+- The 4096-bit MPFR helper accepted one as a singleton cube root of
+  1 + 2⁻⁵⁰⁰⁰. A bracket around the true value can contain a different
+  point. Singletons now also require the reduced equation
+  `y^d = x^n` and the principal sign for even d. The regression
+  checks both sides of both signed units and reciprocal exponents.
+  The separate GMP component oracle still checks grid tightness.
+- The native result for either signed unit raised to
+  `i32::MIN / -1` was exactly one, but the GMP reference panicked
+  converting the reduced numerator to i32. Hold its sign in i64
+  and check its unsigned magnitude before powering. Check grid
+  shift width first. Fixtures still need materializable powers.
+- In the six-word power driver, the same remainder selected both
+  the source shape and the scale magnitude. Enumeration of all
+  65,536 selector words reached nine pairs and only the unit grid
+  for finite intervals. A separate base-five digit now selects
+  the shape. A maintained enumeration requires all 45 pairs.
+
+Reviewed the integer square-root bounds and fractional-power source,
+including reduction charges, odd and even domains, exact factors,
+pole limits, scale overflow, bisection and retry. Followed the
+fixed, IEEE, dyadic and rational root references through neighbor
+squares, clipping, generated coordinates, replay and further
+operations. Rechecked the changed grid helpers and callers against
+the prior hashes. The 32 files below add 19 new paths and refresh
+13 versions. All changes are in development checks and consumers.
+
+### Validation
+
+- Native stable passed 71 all-feature integration tests in debug
+  and release, 45 dyadic-only tests and one focused library test.
+  The repository feature selections passed 55 tests on 1.88.0
+  and 71 on 1.95.0. Formatting and focused Clippy with warnings
+  denied passed for both manifests.
+- Stable WASI passed 107 cases in 15 selected all-feature targets
+  and 79 in 12 targets without Hyperreal. Native parents separately
+  confirmed both tangent and power replays in fresh WASI guests.
+  The runner now requires all eight repaired or added cases.
+  Removing each case in turn went undetected on the parent and
+  failed validation with the correct name on both new inventories.
+- Eight uninstrumented fuzz drivers completed 320 fixed inputs,
+  including 225 fractional-power inputs. Eight timing programs
+  completed 7,000 batches. No comparative performance claim,
+  sanitizer campaign or full workflow run.
+- Nightly checked 56 public and 219 private library pages, all 71
+  expanded test registrations and 21 fuzz drivers. Across 38 hidden
+  test, example and fuzz views, 22 of 89 derived methods lacked raw
+  prose. All 22 were compiler field checks for equality. Verified
+  the annotated pages and rendered indexes separately.
+- The scan counted 104,326 literal docs in 106,305 declarations,
+  1,976 inner docs, three README inclusions, 1,301 documented
+  block locals and 115 matching integration digests. The CORE
+  report matched archived serial, resultant and off-plane evidence.
+  No fresh upstream execution. These inventories and the manual
+  review cover different claims.
+
+Local evidence branch `rustdoc-roots-20261231` at
+`8f33005ab155a60ebec124b84285d5e4d661bdaa` retains
+`docs/evidence/2026-12-31-roots` (138 files, 553,795 bytes,
+digest `155fd3bbf40919d3ede5e911f515221f8a841661402e96b3ab4d6eaa99938aea`).
+
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/primitive_sqrt_oracle.rs` `e6efd1e61489c31abbaac142e2124473fca414c5b007204b15f30954f330ad4f`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/fixed_sqrt_oracle.rs` `c14cf35c45edfe330bce11511ff4064148e7fb9e852fc5e0247ea88acf130957`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/sqrt_oracle.rs` `9a1361dfc65da29e00cbb36438b84e0b0e1295343861843c7e1e6215b5dafe9b`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/rational_sqrt_sources.rs` `55f5f4747d0ecced01b7cf8d9661bcb9ceff239631fda5e25c78bf4f973afa51`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/power_oracle.rs` `35bd6c23c0c281e947d38304296d2c253235043c387db1db55127406b5a15386`
+- Whole-file SHA-256 `crates/hyperinterval/tests/square_roots.rs` `c78287da3545b970a8d53df312a9ff4df5b65885e5c54e5655b5b73529bcdc33`
+- Whole-file SHA-256 `crates/hyperinterval/tests/primitive_roots.rs` `a0992f5ec78ca9b96b76a4552b0e12134e614d73ffd0ff7f4ef06347ce347680`
+- Whole-file SHA-256 `crates/hyperinterval/tests/fractional_power.rs` `71eff1771aa1b67ac501357dca26d75ffaa6b8d74c4cf5215692f352876f8b77`
+- Whole-file SHA-256 `crates/hyperinterval/conformance/sqrt_cost.rs` `ae149ab787043bf47d136f49136174ca4e2e5353c4c231af59a6a5dd172d35f7`
+- Whole-file SHA-256 `crates/hyperinterval/conformance/primitive_root_cost.rs` `765a8a9594dddbe9aa2d0d1cdc7d4beb71eba1fc4d68f0ebb07221eb8147efb2`
+- Whole-file SHA-256 `crates/hyperinterval/conformance/fractional_power_cost.rs` `8ab5837d6cfe488508ac612e69f0398c61c8f45b9695a9c66833f2bf09c4b5a3`
+- Whole-file SHA-256 `crates/hyperinterval/fuzz/fuzz_targets/square_roots.rs` `6c745f0161316849a9aa0cb79369a286f433eaa09d408b86e2699da09a53d2b0`
+- Whole-file SHA-256 `crates/hyperinterval/fuzz/fuzz_targets/primitive_roots.rs` `44d7b6bb9029c58a2de32091815d3ea01eccaa6a95650f7e4aab5c33e603098c`
+- Whole-file SHA-256 `crates/hyperinterval/fuzz/fuzz_targets/fractional_power.rs` `aea22cc03457722409f6430965342438db32c5d76e9866d1f0148f7a00920b9f`
+- Whole-file SHA-256 `crates/hyperinterval/src/fractional_power.rs` `72cf9e5a7f4628496d6707aa70fe0eacf2b5a432ea775cf8d03679118128c627`
+- Whole-file SHA-256 `crates/hyperinterval/src/sqrt.rs` `8188d52506eb6458e025821326f4841c60af7f3a2a4d84e6b264a4180fe78477`
+- Whole-file SHA-256 `crates/hyperinterval/tests/fractional_power_ingress.rs` `cefca7636109def1ffb580e85472d0fa14dd5c58e636df0eba754f31cd04b707`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/rational_coordinate.rs` `f2ae937689de5f85bc9739a392d19a998fbce512ce9359af045b0d0ac6a3ff6a`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/power_source.rs` `cb41e8a97a65fef14021ce1529fe5a55bc9156d60406db1d7b32ec13d9a4941b`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/point_grid.rs` `8e9eefb317df6abbf54761f5cbfb776be90407dcd57a39e4426662df119b3c5f`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/monotone_oracle.rs` `48cf2c2916b97ff25b5a7e533070c2ba5368421c42c4e821475cfb1d44d08137`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/atan_oracle.rs` `90b13e6633ae70b167dc15ba84b4f3d9b84583be67a266b46bf72588b593a6e7`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/exp_oracle.rs` `5b56ac2855fdaf5089dc64154571593f5bde317377f21574df2e6125610eba0a`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/log_oracle.rs` `bf5246766e6c6dd9a679652a2383e2012d07fc41b1db4133f4c2881f750f29d7`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/tangent_oracle.rs` `593d59dba0d462c99ec2221df55c5cd267f2b3d4a3c894a2c7095fa25bafe36c`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/trig_oracle.rs` `df1b17fc7883a914ace21e630af67ea58d97f1cf59caca0be8a95f4cf4aa109f`
+- Whole-file SHA-256 `crates/hyperinterval/tests/arctangent.rs` `6393608791dd56ab8b8e058a8080cccba093f2feaebbe7bb8b9612b26c824ed8`
+- Whole-file SHA-256 `crates/hyperinterval/tests/exponential.rs` `6a11588ad9b62cc439d957170e4543c2847f3e9e14de1d19294d56a242019e87`
+- Whole-file SHA-256 `crates/hyperinterval/fuzz/fuzz_targets/arctangent.rs` `10be78dc3d9d4268c889e1e2c1d2ab806835b7460d19a69bf8906faa8f3c8fc2`
+- Whole-file SHA-256 `crates/hyperinterval/fuzz/fuzz_targets/exponential.rs` `cdf3d1f2081d130bdf8fdae997deef0d8e6eee11ca2261c72a3d203236a429e2`
+- Whole-file SHA-256 `crates/hyperinterval/conformance/atan_cost.rs` `41c2d9b773833750f5fe5d6bd1ae9dabe5289f83e2a2888ef092841d44a28964`
+- Whole-file SHA-256 `crates/hyperinterval/conformance/exp_cost.rs` `0bb5dffa38ef3dc3369c276d51ddd7cddfb849e2bb66b15057168b2694ec6b13`

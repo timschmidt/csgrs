@@ -21,14 +21,16 @@ fn zero() -> End {
     End::Value(0.into())
 }
 /// Bound a nonzero rational by powering its magnitude and taking a GMP integer root.
-/// Fixture grid shifts must fit the u32 shift used by this oracle.
-fn finite(x: &Rational, n: i32, d: u32, precision: i32) -> (End, End) {
-    let mut value = x.clone().abs().pow(n.unsigned_abs());
+/// Both the reduced numerator magnitude and the grid shift must fit u32.
+/// The caller chooses materializable fixture powers and output grids.
+fn finite(x: &Rational, n: i64, d: u32, precision: i32) -> (End, End) {
+    let shift = -i64::from(precision) * i64::from(d);
+    let amount = u32::try_from(shift.unsigned_abs()).expect("power oracle grid shift exceeds u32");
+    let magnitude = u32::try_from(n.unsigned_abs()).expect("reduced i32 magnitude");
+    let mut value = x.clone().abs().pow(magnitude);
     if n < 0 {
         value.recip_mut();
     }
-    let shift = -i64::from(precision) * i64::from(d);
-    let amount = u32::try_from(shift.unsigned_abs()).expect("power oracle grid shift exceeds u32");
     if shift >= 0 {
         value <<= amount;
     } else {
@@ -50,7 +52,7 @@ fn finite(x: &Rational, n: i32, d: u32, precision: i32) -> (End, End) {
     (End::Value(q(&a, precision)), End::Value(q(&b, precision)))
 }
 /// Select signed limits for zero and infinity on a nonempty one-sided branch of a reduced nonzero exponent.
-fn limit(x: &End, side: i32, n: i32, d: u32, precision: i32) -> (End, End) {
+fn limit(x: &End, side: i32, n: i64, d: u32, precision: i32) -> (End, End) {
     let infinite = || {
         if side < 0 && n.unsigned_abs() % 2 == 1 {
             End::Minus
@@ -66,7 +68,10 @@ fn limit(x: &End, side: i32, n: i32, d: u32, precision: i32) -> (End, End) {
         _ => (infinite(), infinite()),
     }
 }
-/// Reduce the test exponent, round each defined monotone branch on the grid and coalesce closed intervals that touch.
+/// Reduce the signed test exponent, round each defined monotone branch
+/// on the grid and coalesce closed intervals that touch. The source must be
+/// ordered. A zero denominator takes precedence over the empty source.
+/// Fixture powers must fit GMP storage and shifts must fit u32.
 pub fn expected(
     source: &Source,
     n: i32,
@@ -87,7 +92,8 @@ pub fn expected(
         ));
     }
     let exponent = Rational::from((n, d));
-    let n = exponent.numer().to_i32().unwrap();
+    // Normalizing a negative denominator can negate i32::MIN.
+    let n = exponent.numer().to_i64().unwrap();
     let d = exponent.denom().to_u32().unwrap();
     let has_zero = a <= &zero() && b >= &zero();
     let partial = (a < &zero() && d % 2 == 0) || (has_zero && n < 0);
@@ -149,9 +155,19 @@ pub fn verify(
         }
     }
 }
-/// Enclose an admitted nonzero point by directed 4096-bit roots, powers and reciprocals.
-/// GMP separately checks exact grid points that the rounded MPFR intermediates can straddle.
-pub fn mpfr_point(result: &IntervalSet2<DyadicInterval>, source: &Rational, n: i32, d: u32) {
+/// Check containment for a defined nonzero rational base and a positive
+/// denominator using directed 4096-bit roots, powers and reciprocals.
+/// A singleton must also satisfy the exact reduced power equation. MPFR
+/// can enclose a nearby but distinct dyadic value at this precision.
+/// The grid and tightness of a wider image are checked separately by GMP.
+/// Callers must supply one finite component and materializable powers.
+#[must_use]
+pub fn encloses_power(
+    result: &IntervalSet2<DyadicInterval>,
+    source: &Rational,
+    n: i32,
+    d: u32,
+) -> bool {
     use rug::{Float, float::Round};
     crate::mpfr_cache::cleanup_on_thread_exit();
     let exponent = Rational::from((n, d));
@@ -180,10 +196,10 @@ pub fn mpfr_point(result: &IntervalSet2<DyadicInterval>, source: &Rational, n: i
     };
     let (lo, hi) = (lo.to_rational().unwrap(), hi.to_rational().unwrap());
     if a == b {
-        // A rounded intermediate root can straddle an exact final power.
-        // GMP separately proves the singleton relation; MPFR must contain it.
-        assert!(&lo <= a && a <= &hi);
+        // Raising to an even degree loses the root sign. The principal
+        // branch must be nonnegative. Odd powers preserve the sign.
+        &lo <= a && a <= &hi && (d % 2 == 1 || a >= &0) && a.clone().pow(d) == source.clone().pow(n)
     } else {
-        assert!(a <= &lo && b >= &hi);
+        a <= &lo && b >= &hi
     }
 }

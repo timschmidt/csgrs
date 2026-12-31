@@ -46,7 +46,8 @@ fn main() {
                     &oracle::q(&a, -8),
                     &oracle::q(&b, -8),
                     precision,
-                );
+                )
+                .unwrap();
                 black_box(result);
                 for _ in 0..128 {
                     black_box(work());

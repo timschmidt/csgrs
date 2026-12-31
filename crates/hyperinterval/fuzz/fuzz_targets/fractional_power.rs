@@ -10,6 +10,9 @@ use libfuzzer_sys::fuzz_target;
 /// Compute independent GMP branch endpoints and verify domain coverage.
 #[path = "../../tests/support/power_oracle.rs"]
 mod oracle;
+/// Choose the binary scale independently of the five connected source shapes.
+#[path = "../../tests/support/power_source.rs"]
+mod power_source;
 /// Construct equivalent rational endpoints through the coordinate arithmetic path.
 #[cfg(feature = "rational")]
 #[path = "../../tests/support/rational_coordinate.rs"]
@@ -18,7 +21,7 @@ mod rational_coordinate;
 fn source(a: i64, b: i64, e: i32, kind: u16) -> (E<DyadicInterval>, oracle::Source) {
     use oracle::End::{Minus as M, Plus as P, Value as V};
     let point = |n: i64| DyadicInterval::point(n.into(), e).unwrap();
-    match kind % 5 {
+    match kind {
         0 => (
             E::from_finite(DyadicInterval::new(a.into(), b.into(), e).unwrap()),
             Some((V(oracle::q(&a, e)), V(oracle::q(&b, e)))),
@@ -26,7 +29,8 @@ fn source(a: i64, b: i64, e: i32, kind: u16) -> (E<DyadicInterval>, oracle::Sour
         1 => (E::above(point(a)).unwrap(), Some((V(oracle::q(&a, e)), P))),
         2 => (E::below(point(b)).unwrap(), Some((M, V(oracle::q(&b, e))))),
         3 => (E::entire(), Some((M, P))),
-        _ => (E::empty(), None),
+        4 => (E::empty(), None),
+        _ => unreachable!("invalid shape"),
     }
 }
 fuzz_target!(|data: [i16; 6]| {
@@ -35,13 +39,13 @@ fuzz_target!(|data: [i16; 6]| {
         i64::from(a.rem_euclid(17) - 8),
         i64::from(b.rem_euclid(17) - 8),
     );
-    let (source, exact) = source(a.min(b), a.max(b), i32::from(e % 5), e.unsigned_abs());
+    let (shift, shape) = power_source::scale_and_shape(e);
+    let (source, exact) = source(a.min(b), a.max(b), shift, shape);
     let (n, q) = (i32::from(n % 6), i32::from(q % 7));
     let p = 4 - i32::from(p.unsigned_abs() % 37);
     let budget = || DyadicBudget::new(8192, 1_000_000_000_000);
     #[cfg(feature = "rational")]
     {
-        let shift = i32::from(e % 5);
         let scale = 2_f64.powi(shift);
         let (lo, hi) = (a.min(b), a.max(b));
         let base = hyperinterval::RationalInterval::new(
@@ -83,7 +87,7 @@ fuzz_target!(|data: [i16; 6]| {
         {
             // Successful singleton admission includes exponents whose denominator
             // becomes odd only after reduction.
-            oracle::mpfr_point(&restored, &a, n, q as u32);
+            assert!(oracle::encloses_power(&restored, &a, n, q as u32));
         }
     }
 });

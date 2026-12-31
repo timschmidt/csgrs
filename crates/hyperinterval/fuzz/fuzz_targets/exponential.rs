@@ -44,7 +44,7 @@ fuzz_target!(|data: [i16; 4]| {
         ),
     ] {
         assert_eq!(image.domain, DomainCoverage::Complete);
-        oracle::verify(&image.range, &lo, &hi, precision);
+        oracle::verify(&image.range, &lo, &hi, precision).unwrap();
         let restored: DyadicInterval =
             serde_json::from_slice(&serde_json::to_vec(&image.range).unwrap()).unwrap();
         assert_eq!(restored, image.range);
