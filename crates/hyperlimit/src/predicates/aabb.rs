@@ -9,7 +9,8 @@
 //! Selected paths first borrow structurally available rational coordinates and
 //! return Exact/Exact results. Generic paths consume comparisons under the
 //! supplied policy. Decided results retain the weakest certainty and highest-ranked
-//! stage consumed. The first rejection or Unknown stops the query in axis order.
+//! stage consumed. Ordered 3D box pairs can reject on a later comparison after
+//! an earlier Unknown. Other paths stop at the first rejection or Unknown.
 //! Approximate results retain their qualification without strict-first replay.
 //!
 //! A box decision can reject geometry only with admissible certainty and valid
@@ -732,7 +733,8 @@ pub fn ordered_aabb3s_intersect_with_policy(
 /// Both endpoint pairs must be ordered; no normalization or order validation occurs.
 /// Direct rational comparisons return Exact/Exact. Otherwise visit x/y/z and test
 /// first maximum against second minimum before second maximum against first minimum.
-/// Stop at the first strict separation or Unknown, retaining consumed qualification.
+/// A strict separation settles disjointness even after an unresolved comparison.
+/// Without a separation, return the first unresolved request if any.
 /// Touching and collapsed intersections count as true.
 #[inline]
 pub fn ordered_aabb3s_intersect_coordinates_with_policy(
@@ -757,8 +759,10 @@ pub fn ordered_aabb3s_intersect_coordinates_with_policy(
 /// Require both min/max pairs ordered on every axis; this is not validated.
 /// The rational path returns Exact/Exact. Otherwise, in x/y/z order, reject when
 /// outer minimum is greater than inner minimum or outer maximum is less than inner
-/// maximum. Unknown stops before later comparisons; successful paths retain joined
-/// qualification. Equal faces and contained lower-dimensional boxes are allowed.
+/// maximum. A failed inclusion settles the result even if another comparison
+/// was unresolved. Otherwise the first unresolved request survives. Decided
+/// outcomes retain joined qualification. Equal faces and contained
+/// lower-dimensional boxes are allowed.
 #[inline]
 pub fn ordered_aabb3_contains_with_policy(
     outer_min: &Point3,
@@ -791,8 +795,9 @@ enum OrderedAabb3Relation {
 /// Endpoints are trusted ordered. Intersects compares opposing faces; Contains
 /// compares corresponding minima then maxima. Rational borrowing succeeds only
 /// for the complete coordinate tuple. The generic path uses a non-inlined scalar
-/// comparison boundary, short-circuiting the first rejecting ordering or Unknown
-/// and joining successful receipts. It does not run a separate strict replay.
+/// comparison boundary. Each of the six inequalities is necessary. A single
+/// rejection settles the conjunction, even if another inequality lacks a
+/// proof. Test each at most once and join all consumed decisions.
 #[inline]
 fn ordered_aabb3_pairwise_relation(
     first_min: [&Real; 3],
@@ -821,6 +826,7 @@ fn ordered_aabb3_pairwise_relation(
     }
 
     let mut trace = DecisionTrace::default();
+    let mut unresolved = None;
     for axis in 0..3 {
         let comparisons = match relation {
             OrderedAabb3Relation::Intersects => [
@@ -833,16 +839,21 @@ fn ordered_aabb3_pairwise_relation(
             ],
         };
         for (left, right, rejecting_ordering) in comparisons {
-            let ordering = match decided(compare_aabb_reals(left, right, policy), &mut trace) {
-                Ok(ordering) => ordering,
-                Err(unknown) => return unknown.into_outcome(),
-            };
-            if ordering == rejecting_ordering {
-                return PredicateOutcome::decided(false, trace.certainty, trace.stage);
+            match decided(compare_aabb_reals(left, right, policy), &mut trace) {
+                Ok(ordering) if ordering == rejecting_ordering => {
+                    return PredicateOutcome::decided(false, trace.certainty, trace.stage);
+                }
+                Ok(_) => {}
+                Err(unknown) => {
+                    unresolved.get_or_insert(unknown);
+                }
             }
         }
     }
-    PredicateOutcome::decided(true, trace.certainty, trace.stage)
+    match unresolved {
+        Some(unknown) => unknown.into_outcome(),
+        None => PredicateOutcome::decided(true, trace.certainty, trace.stage),
+    }
 }
 
 /// Forward policy-controlled comparison through a deliberately non-inlined boundary.
@@ -1135,6 +1146,78 @@ mod tests {
             crate::point_in_aabb3(&min, &max, &p3(4, 1, 1), APPROX).value(),
             Some(true)
         );
+    }
+
+    /// An unknown x tie does not prevent y or z from proving that the
+    /// boxes are disjoint or that containment fails. Keep the first
+    /// unresolved request if there is no independent rejection.
+    #[test]
+    fn ordered_boxes_keep_searching_for_a_rejection() {
+        let zero = terminally_unresolved_zero();
+        let a = p3(0, 0, 0);
+        let b = p3(0, 1, 1);
+        let c = Point3::new(zero.clone(), real(2), real(0));
+        let d = Point3::new(zero.clone(), real(3), real(1));
+        for (policy, expected) in [
+            (PredicatePolicy::STRICT, Certainty::Exact),
+            (APPROX, Certainty::Approximate),
+        ] {
+            for outcome in [
+                crate::ordered_aabb3s_intersect(&a, &b, &c, &d, policy),
+                crate::ordered_aabb3s_intersect(&c, &d, &a, &b, policy),
+                crate::ordered_aabb3_contains(&a, &b, &c, &d, policy),
+                crate::ordered_aabb3_contains(&c, &d, &a, &b, policy),
+            ] {
+                assert!(
+                    matches!(
+                        outcome,
+                        PredicateOutcome::Decided {
+                            value: false,
+                            certainty,
+                            ..
+                        } if certainty == expected
+                    ),
+                    "{outcome:?}"
+                );
+            }
+        }
+        let origin = Point3::new(zero, real(0), real(0));
+        assert!(matches!(
+            crate::ordered_aabb3_contains(&a, &b, &origin, &origin, PredicatePolicy::STRICT),
+            PredicateOutcome::Unknown {
+                needed: RefinementNeed::RealRefinement,
+                stage: Escalation::Undecided
+            }
+        ));
+    }
+
+    /// Check the comparison order after two unresolved x inequalities.
+    /// A z separation decides the result at the fifth or sixth comparison
+    /// depending on which box supplies the smaller z coordinates.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn ordered_boxes_stop_at_the_first_decisive_separation() {
+        use hyperreal::dispatch_trace;
+        for policy in [PredicatePolicy::STRICT, APPROX] {
+            let a = p3(0, 0, 0);
+            let b = p3(0, 1, 1);
+            let zero = terminally_unresolved_zero();
+            let c = Point3::new(zero.clone(), real(0), real(2));
+            let d = Point3::new(zero, real(1), real(3));
+            for (lo, hi, other_lo, other_hi, count) in [(&a, &b, &c, &d, 5), (&c, &d, &a, &b, 6)] {
+                dispatch_trace::reset();
+                let result = dispatch_trace::with_recording(|| {
+                    crate::ordered_aabb3s_intersect(lo, hi, other_lo, other_hi, policy)
+                });
+                let trace = dispatch_trace::take_trace();
+                assert_eq!(result.value(), Some(false));
+                assert_eq!(trace.operation_count("hyperlimit", "compare_reals"), count);
+                assert_eq!(
+                    trace.path_count("hyperlimit", "compare_reals", "difference-sign-cascade"),
+                    2
+                );
+            }
+        }
     }
 
     /// Check ordered overlap/containment and relative interior of a planar box.

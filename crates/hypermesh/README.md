@@ -52,6 +52,12 @@ extrema and a certified plane test. An approximate build can require
 a linear scan. Queries retain any terminal decisions they consume,
 including those that force descent.
 
+`ExactBvh` indexes polygon boxes. A qualifying terminal tie can put a
+vertex outside a selected box. Use the hierarchy queries to recheck
+projections from source vertices in that case. A match describes closed
+box overlap under the chosen policy. Polygon contact requires a separate
+geometric test.
+
 ## Boolean pipeline
 
 ```text

@@ -1,4 +1,4 @@
-//! Strict overlap replay when an earlier policy selected approximate extrema.
+//! Projection overlap from original vertices when a terminal tie can hide an extremum.
 
 use super::bounds_refs_overlap_decision;
 use crate::context::DecisionContext;
@@ -61,6 +61,9 @@ impl<'a> Extent<'a> {
     /// Closed boxes overlap if each lower projection is at most the opposite
     /// upper projection. One pair of vertices can prove each inequality, even
     /// when the order among vertices within a polygon is undecidable.
+    /// A later separating axis can resolve a failed witness search.
+    /// Comparing two cycles can take their Cartesian product per direction.
+    /// A terminal tie can count as contact only under the approximate policy.
     pub(super) fn overlaps(
         &self,
         decisions: &DecisionContext,

@@ -20365,3 +20365,88 @@ digest `0b30f9f27d6680d6292115e4894dd97b33bbd671375651ca706707044e0d7abf`).
 
 - Whole-file SHA-256 `crates/hypermesh/src/bvh/point.rs` `fa6d4ed2f096b17e065ab3c32e2efc026bae260c673cda2cf1fd731cb45b7b39`
 - Whole-file SHA-256 `crates/hypermesh/tests/point_bvh.rs` `774218e1015e5e491dec2bac16af2adf0e38a1fcf40b3d4d2408ea633b8fc22e`
+
+## Polygon projection replay and ordered boxes (31 December 2026)
+
+Reviewed Hypermesh hierarchy construction, traversal and projection
+witnesses, its polygon query tests, the point pruning guard and
+Hyperlimit's box predicates and decision receipts. P4, P6, P8, P9,
+P19–P21, P24, P35 and P37 apply. See the
+[migration](../MIGRATIONS.md#polygon-box-queries-2026-12-31).
+
+- On `1b31f0d5b`, a symbolic zero plus 2^-2100 tied with zero under
+  `APPROXIMATE_512`. A query at exactly 2^-2100 lost the second of
+  two parallel triangles or the third vertex of one triangle. Both
+  public hit lists were empty. Compact winding omitted index 0 and
+  self-pair enumeration missed (0, 1). A short exclusion map published
+  two pairs before failing. Refusing the 480-byte filter table aborted.
+- Only certified extrema justify pruning. Qualified trees replay
+  projections in source order, using certified primitive boxes where
+  possible and vertex comparisons otherwise. Pair queries use only
+  the left primitives and the right hierarchy. A query may scan every
+  polygon and a pair query may test the Cartesian product. Each of six
+  projection inequalities can require all vertex pairs. A terminal
+  comparison can still qualify a contact. A strict query requiring an
+  unresolved primitive comparison still fails.
+- Strict node overlap alone could stop both full and compact traversal
+  despite separate proofs excluding each primitive. Descend on such
+  uncertainty. For ordered 3D box overlap and containment, keep the
+  first unresolved request unless a later inequality disproves the
+  conjunction. Preserve the joined receipt of decided comparisons.
+  The z-gap regression measures five and six comparisons in opposite
+  operand orders with two difference-sign cascades each under both
+  policies. The rational path is unchanged.
+- Check exclusion lengths before callbacks and reserve hierarchy
+  tables, traversal buffers, projection references and hit rows
+  fallibly. Public box callbacks follow successful collection and
+  pair callbacks can publish earlier complete rows. Refusal tests
+  exercise typed errors and retry. Nested scalar storage, polygon
+  copies and the shared point snapshot still have infallible allocations.
+  This pass establishes no total memory bound or speed comparison.
+
+### Checks and limitations
+
+- Formatting and focused Clippy passed. Hypermesh library, eleven
+  integration targets and doctests passed 452 default and 460 all-feature
+  cases. Hyperlimit box tests passed 23 default, 26 all-feature and 23
+  without defaults, plus 55 all-feature integration tests. Seven csgrs
+  targets passed 206 tests. Two fuzz binaries passed seven tests with
+  one ignored release matrix. Full workflows were waived.
+- Rust 1.95 passed 20 polygon tests and 108 additional ordered selections
+  across signs, axes, displacement locations, winding, tree sizes and
+  pair orders. WASI passed 20 polygon and 23 hierarchy cases and both
+  ordered-box regressions with tracing enabled in the final predicate run.
+- Nightly public and private docs, links and field checks passed under
+  default and all features for Hypermesh (556 fields) and Hyperlimit
+  (261 fields, also without defaults). Ordinary public/private derived
+  checks covered 153/335 Hypermesh methods and 305/630 Hyperlimit methods
+  (311/642 with all features). Expanded test descriptions covered all
+  343 mesh library, 21 polygon and 300 limit library tests. The last
+  execution selected only 26 box tests in Hyperlimit.
+- Hidden inventories still expose 348 derived members without direct
+  prose in Hypermesh (349 in tests), 351 in Hyperlimit (357 with all
+  features or in all-feature tests). Raw rendered checks flag 25 and
+  23 Eq signatures respectively per view. Separate generated notes
+  verified. These remain distinct from inline coverage.
+- All 1,302 block-local declarations have literal docs. The parser found
+  104,486 of 106,475 declarations with literal docs, with 1,986 inner
+  docs and three README inclusions classified separately. All 115
+  integration digests matched. CORE's 40 failures, four controls and
+  supplemental probes including R9, C3 and T5 agree with the archive.
+  No fresh CORE execution or new upstream defect.
+- Clean patch replay, six source hashes, scope, repository budget
+  and 114 audit and archive tests passed. Explicit versions match
+  41 of 84 Hypermesh, 5 of 71 Hyperlimit and 1,320 of 3,661 repository
+  Rust files. Whole-source review remains open.
+
+Local evidence branch `rustdoc-polygon-pruning-20261231` at
+`37e262de8e8b779d51b4584c4392c83dd3d83415` retains
+`docs/evidence/2026-12-31-polygon-pruning` (90 files, 494,882 bytes,
+digest `a5fc4a0edb77a8047fa1619fca50933ddee6ba3acb8304932279129d7a677c8b`).
+
+- Whole-file SHA-256 `crates/hypermesh/src/bvh.rs` `253eecad5a18e68411a6a1fac5c8fdeabfbb1eccf869241e88c406c403412c3f`
+- Whole-file SHA-256 `crates/hypermesh/src/bvh/extent.rs` `dabb17ba653fed0938d10bf0c2550dceddd9653cd8b7d49f9aa30e16c4ee6059`
+- Whole-file SHA-256 `crates/hypermesh/tests/polygon_bvh.rs` `a14643f9546b698c4fabec161c5c4ef6d3816e35a8e8172039a810cc3b8d52fe`
+- Whole-file SHA-256 `crates/hypermesh/src/bvh/point.rs` `c6c1778a1310f487ecb675db4b76a129cbc347ab4c66055c693ed69f92a2066e`
+- Whole-file SHA-256 `crates/hyperlimit/src/predicates/decision.rs` `1d005ede5dae9940bf1d49c9d5ec238ab716aa8f8a3d1f67ad711be8c77ad598`
+- Whole-file SHA-256 `crates/hyperlimit/src/predicates/aabb.rs` `2bd0a6470e9c614542a9ff5da1f1faf60831bb11a2bb6fd1c002fe7daae3e4e3`

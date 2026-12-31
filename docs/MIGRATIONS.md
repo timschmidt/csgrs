@@ -5,6 +5,24 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Polygon box queries (2026-12-31)
+
+Recompute cached polygon box hits, pair lists and Boolean results that
+depended on terminal extrema. `ExactBvh` now rechecks individual
+projections when a terminal tie may have hidden a polygon or vertex.
+This also applies to candidate pairs and the compact winding hierarchy.
+A single query can scan all faces and a pair query can test the full
+Cartesian product. A terminal decision still qualifies the result under
+`APPROXIMATE_512`. Only use `primitives()` for independent rejection
+when the build receipt is certified.
+
+Hyperlimit's ordered 3D box intersection and containment predicates can
+return false after a later comparison proves rejection. A hierarchy node
+whose overlap is unresolved now allows descent. A required unresolved
+primitive comparison still returns an error. Query callbacks start
+after all hits are known, and pair callbacks publish complete left rows.
+Handle `ReservationFailed` for refused hierarchy tables and query buffers.
+
 ## Hypermesh point pruning (2026-12-31)
 
 Recompute stored point selections that used `APPROXIMATE_512` for

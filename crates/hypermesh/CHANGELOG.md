@@ -2,6 +2,10 @@
 
 ## [0.1.0] - Unreleased
 
+- Keep [polygon box contacts](../../docs/MIGRATIONS.md#polygon-box-queries-2026-12-31)
+  when a terminal comparison hides an extremum. Descend through
+  inconclusive node tests and check hierarchy table reservations.
+
 - Fix [point hierarchy queries](../../docs/MIGRATIONS.md#hypermesh-point-pruning-2026-12-31)
   that could skip or include entire groups after a terminal comparison
   selected an incorrect box extremum or plane corner.

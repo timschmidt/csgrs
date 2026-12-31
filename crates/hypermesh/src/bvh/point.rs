@@ -2,7 +2,7 @@
 
 use std::{cmp::Ordering, sync::Arc};
 
-use super::{BoundsBvh, axis_mut};
+use super::{BoundsBvh, axis_mut, can_prune};
 use crate::context::DecisionContext;
 use crate::geometry::axis_ref;
 use crate::predicate::{classify_point_decision, compare_real_decision};
@@ -62,8 +62,9 @@ impl ExactPointBvh {
     /// Indexes a snapshot of `points`, preserving their order and build
     /// certainty. Empty inputs succeed. An undecided required extremum
     /// comparison propagates its error before a hierarchy is returned.
-    /// Building uses linear storage for the copied points, keys, permutation
-    /// and nodes. These allocations can abort on memory exhaustion.
+    /// Partition keys, indices and nodes use checked linear reservations.
+    /// A refusal retains its allocation error. The shared point snapshot
+    /// and nested scalar storage can still abort on allocation failure.
     pub fn build(context: &MeshContext, points: &[Point3]) -> HypermeshResult<MeshOutcome<Self>> {
         let decisions = DecisionContext::new(context);
         let tree = BoundsBvh::build_points(&decisions, points)?;
@@ -296,12 +297,7 @@ impl<P: AsRef<[Point3]>> PointHierarchy<P> {
         }
 
         let matches = std::ptr::eq(points, indexed) || points == indexed;
-        if !matches || self.certainty != MeshCertainty::Certified {
-            if matches {
-                // Keep the build receipt when admissible, even though
-                // only the permutation is reused for the scan.
-                decisions.consume_fact(self.certainty);
-            }
+        if !matches || !can_prune(decisions, self.certainty) {
             for &index in &self.tree.order {
                 if classify(&points[index])? == Classification::Positive {
                     callback(index);

@@ -2,6 +2,9 @@
 
 ## [0.5.0] - Unreleased
 
+- Ordered 3D box intersection and containment can now reject on a
+  later comparison when an earlier coordinate order is unknown.
+
 - Added `RingEvenOddReport::replay` for qualified comparison with direct
   or indexed walks. Local validation now checks that neighboring
   edges agree on the shared endpoint's height relative to the query.

@@ -638,3 +638,80 @@ fn authored_quad_rejects_reflex_and_crossed_boundaries() {
         }
     }
 }
+
+/// Two equal x coordinates can have different representations. A terminal
+/// tie with zero while building a node must not hide the second triangle
+/// from a query at its exact x coordinate.
+#[test]
+fn terminal_node_must_not_hide_an_entire_triangle() {
+    let approximate = MeshContext::new(PredicatePolicy::APPROXIMATE_512);
+    let strict = MeshContext::new(PredicatePolicy::STRICT);
+    for sign in [-1, 1] {
+        let delta = Real::from(sign) * Real::from(2).powi_i64(-2100).unwrap();
+        let hidden = terminal_zero(Real::zero()) + &delta;
+        let sources = [triangle(0.into()), triangle(hidden)];
+        let built = ExactBvh::build(&approximate, &sources).unwrap();
+        assert_eq!(built.certainty, MeshCertainty::Approximate512Consumed);
+        let other = ExactBvh::build(&strict, &[triangle(delta)]).unwrap().value;
+        let query = &other.primitives()[0].bounds;
+        let mut hits = Vec::new();
+        let result = built
+            .value
+            .query_bounds(&approximate, query, |i| hits.push(i))
+            .unwrap();
+        assert_eq!(hits, [1]);
+        assert_eq!(result.certainty, MeshCertainty::Approximate512Consumed);
+        for (a, b, pair) in [
+            (&built.value, &other, (1, 0)),
+            (&other, &built.value, (0, 1)),
+        ] {
+            let mut pairs = Vec::new();
+            let answer = a
+                .intersect_pairs(&approximate, b, |i, j| pairs.push((i, j)))
+                .unwrap();
+            assert_eq!(pairs, [pair]);
+            assert_eq!(answer.certainty, MeshCertainty::Approximate512Consumed);
+        }
+    }
+}
+
+/// The third vertex reaches x = δ. The other two lie on x = 0.
+/// Testing the selected zero-width box alone misses the contact at δ.
+#[test]
+fn terminal_primitive_must_not_hide_a_contact() {
+    let approximate = MeshContext::new(PredicatePolicy::APPROXIMATE_512);
+    let strict = MeshContext::new(PredicatePolicy::STRICT);
+    let delta = Real::from(2).powi_i64(-2100).unwrap();
+    let points = [
+        Point3::origin(),
+        Point3::new(0.into(), 1.into(), 0.into()),
+        Point3::new(terminal_zero(Real::zero()) + &delta, 0.into(), 1.into()),
+    ];
+    let polygon = convex_triangle(&approximate, &points[0], &points[1], &points[2], 0, 0)
+        .unwrap()
+        .value;
+    for source in [polygon.clone(), polygon.inverted()] {
+        let built = ExactBvh::build(&approximate, &[source]).unwrap();
+        assert_eq!(built.certainty, MeshCertainty::Approximate512Consumed);
+        let other = ExactBvh::build(&strict, &[triangle(delta.clone())])
+            .unwrap()
+            .value;
+        let mut hits = Vec::new();
+        let result = built
+            .value
+            .query_bounds(&approximate, &other.primitives()[0].bounds, |i| {
+                hits.push(i)
+            })
+            .unwrap();
+        assert_eq!(hits, [0]);
+        assert_eq!(result.certainty, MeshCertainty::Approximate512Consumed);
+        for (a, b) in [(&built.value, &other), (&other, &built.value)] {
+            let mut pairs = Vec::new();
+            let answer = a
+                .intersect_pairs(&approximate, b, |i, j| pairs.push((i, j)))
+                .unwrap();
+            assert_eq!(pairs, [(0, 0)]);
+            assert_eq!(answer.certainty, MeshCertainty::Approximate512Consumed);
+        }
+    }
+}
