@@ -13,12 +13,15 @@
 //! retains its own skip gate; the flag does not bypass those gates.
 //!
 //! Either --write-dispatch-trace-md or --dispatch-trace-only selects diagnostic
-//! mode: Criterion's filter is set to the nonmatching pattern $^, while registration
+//! mode. In that mode --help, --list or --test returns before setup. Otherwise
+//! Criterion's filter is set to the nonmatching pattern $^, while registration
 //! functions and their fixture setup still run. Trace hooks execute selected
 //! closures outside Criterion's measured loops. This mode still initializes
 //! Symbolica and does not bound setup, allocation or scalar work. With tracing
 //! disabled at compile time the driver rejects diagnostic mode before setup.
-//! A trace filter selects hook names across all initialized families.
+//! A trace filter selects hook names across all initialized families. Matrix
+//! profiles count named Real events in their own passes. A fused kernel can
+//! compute several terms without producing individual add or multiply events.
 //!
 //! Stored medians update the mathbench section in the working directory. The shared
 //! catalog updates its own section in the crate. Explicit refresh propagates errors.

@@ -34,8 +34,11 @@
 /// For scalar x, construct vector (x,1,2), matrix `[[x,1,0],[0,2,1],[1,0,3]]`
 /// and complex number x+i. Return the self-dot, determinant and complex cube
 /// together to `black_box`. The integration suite checks the expanded formulas
-/// x²+5, 6x+1 and (x³−3x)+(3x²−1)i outside Criterion. A positive complex
-/// power error panics. The workload selects no Hyperlimit predicate policy.
+/// x²+5, 6x+1 and (x³−3x)+(3x²−1)i outside Criterion. That check rejects
+/// proved inequality. If equality and the difference sign remain undecided
+/// at precision −160, overlapping enclosures leave the identity unresolved.
+/// A positive complex power error panics. The workload selects no Hyperlimit
+/// predicate policy.
 ///
 /// Recipes are constructed before registration. SmallInput batched setup clones
 /// each retained scalar outside the measured routine, so this is not reconstruction

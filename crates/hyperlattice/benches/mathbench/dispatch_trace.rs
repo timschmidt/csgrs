@@ -27,26 +27,17 @@ mod enabled {
     /// later begin_trace_run filter requests to be ignored for the rest of the process.
     static TRACE_FILTER: OnceLock<Vec<String>> = OnceLock::new();
 
-    /// Label-derived operation estimates for one matrix sample, not executed scalar totals.
-    ///
-    /// Recognized aggregate hooks expand to nominal add/multiply counts; nested labels
-    /// can also contribute, so counts need not partition actual arithmetic or CPU work.
-    /// Unrecognized labels and layers are ignored. Default initializes all counters to zero.
-    #[derive(Clone, Debug, Default)]
-    struct ScalarOpProfile {
-        /// Recognized direct/cached additions plus nominal aggregate additions.
-        adds: u64,
-        /// Recognized direct/cached subtractions; aggregate signs are not reconstructed.
-        subs: u64,
-        /// Recognized direct/cached multiplications plus nominal aggregate multiplications.
-        muls: u64,
-        /// Counts scalar_op paths beginning div-; not all divisions inside dependencies.
-        divs: u64,
-        /// Counts inverse-owned and inverse-ref scalar_method labels.
-        inverses: u64,
-        /// Recognized active dot/linear hooks and signed-product-sum2-prefixed events.
-        signed_product_sums: u64,
-    }
+    /// Recorder operation names in column order. Each event counts once under
+    /// its own label, including nested calls and fast paths that skip arithmetic.
+    const REAL_OPERATIONS: [&str; 7] = [
+        "add",
+        "sub",
+        "mul",
+        "div",
+        "inverse",
+        "product_sum",
+        "dot_product",
+    ];
 
     /// Owned matrix sample metadata and diagnostic counts for normalized reporting.
     ///
@@ -62,8 +53,8 @@ mod enabled {
         input: String,
         /// Declared call count cast from usize, used as a display denominator without validation.
         calls: u64,
-        /// Nominal operation counts derived from selected hyperlattice labels.
-        scalar_ops: ScalarOpProfile,
+        /// Recorded events in the real layer, summed over paths for each operation.
+        real_events: [u64; REAL_OPERATIONS.len()],
         /// Raw rational counters and peak operand-bit statistic for the same sample window.
         rational_stats: hyperreal::dispatch_trace::RationalTraceStats,
         /// Sum of events whose operation label contains constructor, across all layers.
@@ -176,85 +167,6 @@ mod enabled {
         });
     }
 
-    /// Estimate nominal arithmetic from recognized labels in exactly the hyperlattice layer.
-    ///
-    /// Counts scalar_op add-/sub-/mul-/div- prefixes and cached add/sub/mul labels directly.
-    /// Dot3 and linear-combination3 contribute three multiplies and two adds; dimension four
-    /// contributes four and three. Active variants also count a signed product sum. Affine
-    /// specialized hooks contribute n multiplies and n adds. Inverse method labels count
-    /// once; signed-product-sum2 prefixes count once, with single-term expanding to one
-    /// multiply and sparse-two to two multiplies plus one add. Other labels contribute zero.
-    ///
-    /// These are heuristic expansions, not measured instruction counts or evidence that
-    /// each nominal operation ran. Nested events can double-count work. Ordinary u64
-    /// addition/multiplication has no saturation or explicit overflow handling.
-    fn scalar_op_profile(counts: &[hyperreal::dispatch_trace::DispatchCount]) -> ScalarOpProfile {
-        let mut profile = ScalarOpProfile::default();
-        for count in counts.iter().filter(|count| count.layer == "hyperlattice") {
-            match (count.operation, count.path) {
-                ("scalar_op", path) if path.starts_with("add-") => profile.adds += count.count,
-                ("scalar_op", path) if path.starts_with("sub-") => profile.subs += count.count,
-                ("scalar_op", path) if path.starts_with("mul-") => profile.muls += count.count,
-                ("scalar_op", path) if path.starts_with("div-") => profile.divs += count.count,
-                ("scalar_fast_path", "add-cached") => profile.adds += count.count,
-                ("scalar_fast_path", "sub-cached") => profile.subs += count.count,
-                ("scalar_fast_path", "mul-cached") => profile.muls += count.count,
-                ("scalar_fast_path", "dot3-active" | "dot3-same-active") => {
-                    profile.muls += count.count * 3;
-                    profile.adds += count.count * 2;
-                    profile.signed_product_sums += count.count;
-                }
-                ("scalar_fast_path", "dot4-active" | "dot4-same-active") => {
-                    profile.muls += count.count * 4;
-                    profile.adds += count.count * 3;
-                    profile.signed_product_sums += count.count;
-                }
-                ("scalar_fast_path", "linear-combination3-specialized") => {
-                    profile.muls += count.count * 3;
-                    profile.adds += count.count * 2;
-                }
-                ("scalar_fast_path", "linear-combination3-active") => {
-                    profile.muls += count.count * 3;
-                    profile.adds += count.count * 2;
-                    profile.signed_product_sums += count.count;
-                }
-                ("scalar_fast_path", "linear-combination4-specialized") => {
-                    profile.muls += count.count * 4;
-                    profile.adds += count.count * 3;
-                }
-                ("scalar_fast_path", "linear-combination4-active") => {
-                    profile.muls += count.count * 4;
-                    profile.adds += count.count * 3;
-                    profile.signed_product_sums += count.count;
-                }
-                ("scalar_fast_path", "affine-combination3-specialized") => {
-                    profile.muls += count.count * 3;
-                    profile.adds += count.count * 3;
-                }
-                ("scalar_fast_path", "affine-combination4-specialized") => {
-                    profile.muls += count.count * 4;
-                    profile.adds += count.count * 4;
-                }
-                ("scalar_method", "inverse-owned" | "inverse-ref") => {
-                    profile.inverses += count.count;
-                }
-                ("scalar_fast_path", path) if path.starts_with("signed-product-sum2-") => {
-                    profile.signed_product_sums += count.count;
-                    match path {
-                        "signed-product-sum2-single-term" => profile.muls += count.count,
-                        "signed-product-sum2-sparse-two" => {
-                            profile.muls += count.count * 2;
-                            profile.adds += count.count;
-                        }
-                        _ => {}
-                    }
-                }
-                _ => {}
-            }
-        }
-        profile
-    }
-
     /// Sum counts with constructor anywhere in the operation label, regardless of layer.
     ///
     /// This textual heuristic does not measure allocations or uniquely created objects.
@@ -272,7 +184,7 @@ mod enabled {
     /// Filters the composite name matrix_profile_row::matrix/kernel/input. Once admitted,
     /// runs sample exactly once between reset and take_trace on the current thread; calls
     /// is only caller-supplied normalization metadata, not a repetition count. Zero calls
-    /// are retained and display as n/a. The raw dispatch list is reduced to selected scalar
+    /// are retained and display as n/a. The raw dispatch list is reduced to selected Real
     /// and constructor counts, while rational statistics are retained. Rows are appended
     /// without deduplication or result assertions; they do not enter the ordinary row map.
     /// Poisoned locks and sample panics propagate. Fixture work outside sample is excluded.
@@ -302,7 +214,7 @@ mod enabled {
             kernel: kernel.to_owned(),
             input: input.to_owned(),
             calls: calls as u64,
-            scalar_ops: scalar_op_profile(&trace.dispatch),
+            real_events: REAL_OPERATIONS.map(|op| trace.operation_count("real", op)),
             rational_stats: trace.rational,
             constructor_events: constructor_events(&trace.dispatch),
         };
@@ -373,8 +285,8 @@ mod enabled {
     /// Per-call profile values divide by caller-supplied calls using lossy display ratios.
     /// Temps/ctors adds rational temporary and constructor-event counts, which may overlap;
     /// it is not allocation count. Peak operand bits is copied without division. Correlation
-    /// categories can overlap and do not certify outcomes. The generated prose's scalar
-    /// counts describe heuristic hook expansion, not observed scalar operations.
+    /// categories can overlap and do not certify outcomes. A zero Real count means
+    /// no matching events. Fused kernels need not record each scalar operation.
     ///
     /// Labels are not escaped for Markdown. No revision, actual feature configuration,
     /// validation result or timing samples are recorded. The snapshot writer preserves existing permissions and
@@ -401,9 +313,13 @@ mod enabled {
 
         if !matrix_rows.is_empty() {
             out.push_str("## Matrix Kernel Profile\n\n");
-            out.push_str("Per-call values are one unmeasured sample pass divided by the sampled calls. `dot3`/`dot4` and `linear`/`affine` fast paths are expanded into their scalar add/mul counts. `Signed product sums` counts the short determinant/cofactor polynomial hooks that delay exact-rational canonicalization. Common-factor buckets are rational reduction events per call; `pow2` is the dyadic shift-only path.\n\n");
-            out.push_str("| Matrix | Kernel | Input | Calls | Real +/call | Real -/call | Real */call | Real div/call | Real inv/call | Signed product sums/call | Rational reductions/call | GCDs/call | Temps/ctors/call | Peak operand bits | Common factors/call |\n");
-            out.push_str("| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |\n");
+            out.push_str("Each row summarizes a separate untimed pass. The `real` columns sum recorded paths for the named operation and divide by the declared calls. Nested events count separately. Fused kernels can bypass scalar hooks, so zero events do not imply zero arithmetic. Common-factor buckets include GCD observations and explicit power-of-two shifts. Temps/ctors combines rational temporaries with constructor events and can count the same work twice. Peak operand bits is the maximum for the pass.\n\n");
+            out.push_str("| Matrix | Kernel | Input | Calls |");
+            for op in REAL_OPERATIONS {
+                out.push_str(&format!(" `real` `{op}`/call |"));
+            }
+            out.push_str(" Rational reductions/call | GCDs/call | Temps/ctors/call | Peak operand bits | Common factors/call |\n");
+            out.push_str("| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |\n");
             let mut rows = matrix_rows.clone();
             rows.sort_by(|left, right| {
                 (
@@ -420,17 +336,12 @@ mod enabled {
             for row in rows {
                 let temp_events = row.constructor_events + row.rational_stats.temporary_rationals;
                 out.push_str(&format!(
-                    "| `{}` | `{}` | `{}` | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+                    "| `{}` | `{}` | `{}` | {} | {} | {} | {} | {} | {} | {} |\n",
                     row.matrix,
                     row.kernel,
                     row.input,
                     row.calls,
-                    per_call(row.scalar_ops.adds, row.calls),
-                    per_call(row.scalar_ops.subs, row.calls),
-                    per_call(row.scalar_ops.muls, row.calls),
-                    per_call(row.scalar_ops.divs, row.calls),
-                    per_call(row.scalar_ops.inverses, row.calls),
-                    per_call(row.scalar_ops.signed_product_sums, row.calls),
+                    row.real_events.map(|n| per_call(n, row.calls)).join(" | "),
                     per_call(row.rational_stats.reductions, row.calls),
                     per_call(row.rational_stats.gcds, row.calls),
                     per_call(temp_events, row.calls),

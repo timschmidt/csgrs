@@ -811,7 +811,7 @@ fn sample_mat4_sparse_cases() -> [SampleMat4; 4] {
     ]
 }
 
-/// Borrow the current case and advance a Cell cursor cyclically by the slice length.
+/// Borrow the current case and advance one position, wrapping to zero after the last.
 ///
 /// Requires a nonempty slice and an initial cursor strictly below its length. Empty
 /// input panics on remainder by zero; an out-of-range cursor can advance before indexing

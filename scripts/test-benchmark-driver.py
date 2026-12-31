@@ -101,7 +101,7 @@ class KernelSelection(unittest.TestCase):
 
 
 class DispatchReports(unittest.TestCase):
-    """Run the standalone scalar, predicate and triangulation reporters in isolation."""
+    """Run standalone dispatch reporters in isolation."""
 
     def test_documented_targets(self):
         """Resolve the profiling guide's benchmark commands from the Hyperreal crate."""
@@ -145,7 +145,8 @@ class DispatchReports(unittest.TestCase):
             args.append("--write-dispatch-trace-md")
 
         with tempfile.TemporaryDirectory() as scratch:
-            report = Path(scratch, "dispatch_trace.md")
+            report = Path(scratch, "api_dispatch_trace.md" if target == "api_dispatch_trace"
+                          else "dispatch_trace.md")
             seed = b"previous evidence\n"
             report.write_bytes(seed)
 
@@ -154,7 +155,7 @@ class DispatchReports(unittest.TestCase):
                 run = subprocess.run([binary, *argv], cwd=scratch, capture_output=True,
                                      env=kwargs.pop("env", env), **kwargs)
                 self.assertEqual(run.returncode != 0, failure, run.stderr)
-                self.assertNotIn(b"updated dispatch_trace.md", run.stderr)
+                self.assertNotIn(f"updated {report.name}".encode(), run.stderr)
                 self.assertEqual(report.read_bytes(), seed)
                 self.assertEqual(list(Path(scratch).iterdir()), [report])
                 return run.stderr
@@ -204,6 +205,10 @@ class DispatchReports(unittest.TestCase):
     def test_scalar(self):
         """Only a nonempty scalar selection may replace the complete report."""
         self.exercise("hyperreal", "dispatch_trace", "--features", "dispatch-trace")
+
+    def test_lattice_api(self):
+        """Only a complete benchmark invocation may replace the four API traces."""
+        self.exercise("hyperlattice", "api_dispatch_trace", "--features", "hyperreal-dispatch-trace")
 
     def test_predicates(self):
         """Both explicit flags must emit the same trace with counters enabled."""
@@ -340,6 +345,33 @@ class MathbenchReports(unittest.TestCase):
             [f" `mat{size}` ", f" `{op}` ", f" `{model}` ", " 4 "]
             for size in (3, 4) for op in methods for model in ("from-f64", "rational")
         ])
+
+    def test_matrix_profile_matches_real_events(self):
+        """Compare per-call profile cells with independent passes and pinned raw path totals."""
+        kernels = "direct_div_matrix_checked,known_lower_triangular_inverse"
+        self.invoke("--dispatch-trace-only", "--trace-dispatch-filter", kernels, mode="trace")
+        rows = (self.root / "dispatch_trace.md").read_text().splitlines()
+        operations = ["add", "sub", "mul", "div", "inverse", "product_sum", "dot_product"]
+        for matrix, kernel, calls, totals in [
+            ("mat3", "known_lower_triangular_inverse", 1, [1, 3, 7, 0, 3, 0, 0]),
+            ("mat3", "direct_div_matrix_checked", 4, [0, 0, 36, 0, 4, 36, 40]),
+            ("mat4", "direct_div_matrix_checked", 4, [0, 0, 76, 0, 4, 168, 0]),
+        ]:
+            for model, source in (("hyperreal", "from-f64"), ("hyperreal-rational", "rational")):
+                name = f"matrix_ops/{model}/{matrix} {kernel}"
+                with self.subTest(row=name):
+                    counts = [sum(int(line.split("|")[-2]) for line in rows
+                                  if line.startswith(f"| `{name}` | `real` | `{op}` |"))
+                              for op in operations]
+                    self.assertEqual(counts, totals)
+                    prefix = f"| `{matrix}` | `{kernel}` | `{source}` |"
+                    [profile] = [line for line in rows if line.startswith(prefix)]
+                    values = profile.removeprefix(prefix).split("|")
+                    self.assertEqual(int(values[0]), calls)
+                    self.assertEqual([Fraction(cell) * calls for cell in values[1:8]], counts)
+        [header] = [row for row in rows if row.startswith("| Matrix | Kernel |")]
+        self.assertEqual([cell.strip() for cell in header.split("|")[5:12]],
+                         [f"`real` `{op}`/call" for op in operations])
 
     def test_matrix_inversion_rows_use_current_names_and_measures(self):
         """Check both sizes and both guards with distinct medians for all five backends."""
@@ -479,6 +511,23 @@ class RetainedInputs(unittest.TestCase):
 
     seed_crates = ("hyperlattice", "hyperlimit", "hypersolve", "hypertri")
     """Crates using perf-atlas target/seed histories and rotation rules."""
+
+    def test_lattice_probe_completion(self):
+        """Exercise the sentinel assertions and both seed parities for every retained recipe."""
+        with tempfile.TemporaryDirectory() as scratch:
+            env = dict(os.environ, CRITERION_HOME=scratch, HYPERLATTICE_SKIP_BENCHMARK_REPORTS="",
+                       HYPERLATTICE_RETAINED_FUZZ_CASES="10")
+            command = ["cargo", "test", "--locked", "-p", "hyperlattice", "--bench"]
+            output = subprocess.check_output([*command, "regression_sentinels", "--", "--test"],
+                                             cwd=ROOT, env=env, text=True)
+            self.assertEqual(output.count("Testing sentinel/"), 27)
+            # Require a fresh replay so a metadata-only early return cannot pass.
+            replay = "promoted_slow_offender_score/replay_promoted_100"
+            subprocess.run([*command, "retained_fuzz", "--", "--bench", f"^{replay}$"],
+                           cwd=ROOT, env=env, check=True)
+            sample = json.loads(Path(scratch, replay, "new/sample.json").read_text())
+            self.assertEqual(len(sample["iters"]), 10)
+            self.assertTrue(all(count > 0 for count in sample["iters"]))
 
     def test_voxelis_historical_estimates(self):
         """Distinguish root fill from a full edit loop and check the mixed-unit LOD ratio."""

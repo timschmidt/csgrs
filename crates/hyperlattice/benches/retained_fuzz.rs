@@ -2,9 +2,10 @@
 //!
 //! Target names come from the fuzz manifest, but this benchmark constructs its own
 //! bounded rational/symbolic inputs from numeric seeds. It does not invoke libFuzzer
-//! or decode saved corpus bytes. Operation Results and enclosure Options may be
-//! discarded, so timing normal callback return does not certify exact completion.
-//! Construction and destruction occur inside the timed callbacks.
+//! or decode saved corpus bytes. A failed power, inverse or enclosure panics
+//! before the probe can supply a time. Successful return checks availability
+//! only. Construction, completion checks and destruction all occur inside
+//! the timed callbacks.
 //!
 //! Collection and promotion happen before Criterion row registration; row filters
 //! do not suppress that work. The report-skip variable suppresses persistence and
@@ -69,23 +70,25 @@ fn real(seed: u64, lane: u64) -> Real {
 /// The representation branch uses pi times a rational for even seeds, or
 /// `sqrt(q*q+1)` for odd seeds; the latter can reduce to a rational.
 ///
-/// Black-boxes outputs but does not assert them. Power/inverse Results and the -64
-/// scalar enclosure Option are discarded. Panics on an unmapped target; fixed fixture
-/// sizes and coefficient bounds do not provide a separate total-work/cancellation bound.
+/// Black-boxes outputs and requires the positive powers, checked inverse and
+/// precision −64 enclosure to succeed on these defined, uninterrupted inputs.
+/// Panics on failure or an unmapped target. No independent value oracle, total
+/// work limit or cancellation policy is supplied.
 fn run_case(target: &str, seed: u64) {
     match target {
         "scalar_ops" => {
             let a = real(seed, 0);
             let b = real(seed, 1);
             let value = (&a * &b + &a - &b).powi_i64(i64::try_from(seed % 5 + 1).unwrap());
-            let _ = black_box(value);
+            black_box(value).expect("positive power of a rational");
         }
         "complex_ops" => {
             let left = Complex::new(real(seed, 0), real(seed, 1));
             let right = Complex::new(real(seed, 2), real(seed, 3));
             let product = &left * &right;
             black_box(product.norm_squared());
-            let _ = black_box(left.powi(i64::try_from(seed % 5 + 1).unwrap()));
+            black_box(left.powi(i64::try_from(seed % 5 + 1).unwrap()))
+                .expect("positive power of a rational complex number");
         }
         "vector_ops" => {
             let left = Vector3::new([real(seed, 0), real(seed, 1), real(seed, 2)]);
@@ -101,7 +104,7 @@ fn run_case(target: &str, seed: u64) {
                 [Real::zero(), Real::zero(), real(seed, 4)],
             ]);
             black_box(matrix.determinant());
-            let _ = black_box(matrix.inverse_checked());
+            black_box(matrix.inverse_checked()).expect("triangular matrix has nonzero diagonal");
         }
         "hyperreal_representations" => {
             let rational = real(seed, 0);
@@ -113,7 +116,8 @@ fn run_case(target: &str, seed: u64) {
                     .expect("positive fuzz radicand")
             };
             black_box(symbolic.detailed_facts());
-            black_box(symbolic.certified_rational_interval(-64));
+            black_box(symbolic.certified_rational_interval(-64))
+                .expect("defined scalar has an uninterrupted enclosure");
         }
         unknown => panic!("unmapped fuzz target {unknown}"),
     }
@@ -128,8 +132,8 @@ fn run_case(target: &str, seed: u64) {
 ///
 /// Both groups request ten samples, 25 ms warm-up and 100 ms measurement; these are
 /// Criterion settings, not wall-clock bounds. The replay_promoted_100 label is fixed
-/// even if fewer cases are available. Replays discard operation results, and this
-/// routine does not prove every stored historical target remains executable.
+/// even if fewer cases are available. Replays check completion only for selected
+/// cases. Historical timings can predate these checks.
 fn bench_retained_fuzz(c: &mut Criterion) {
     if retained_fuzz::metadata_only_invocation() {
         return;

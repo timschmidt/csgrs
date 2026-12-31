@@ -19162,3 +19162,84 @@ digest `e129e1cdcc2518e71dfe86502b368ba3149dfe578fac455f216a3ebe3d79776b`).
 - Whole-file SHA-256 `crates/hyperlattice-interval/conformance/primitive-layouts/wasm/src/lib.rs` `a18e6a89d9df42e63a44b1153d3f7767a24a45419bcaa3a310a46ec5477b2d4d`
 - Whole-file SHA-256 `scripts/check_interval_wasm.py` `d11916a250810050a7ede36ed20bdc04ca6806d6374f638b61868106a4a66391`
 - Whole-file SHA-256 `crates/hyperinterval/conformance/test_wasi_libtest.py` `33446a98f92aba61d59c7a03717315d796ca0b7f004c6571a3e470eb54c3ae6f`
+
+## Hyperlattice benchmark diagnostics (31 December 2026)
+
+Reviewed 11 Rust files (3,410 lines) at
+`1b9e105a6b4aea32fecbaad9b1927130519c3b71` and with the changes below.
+Hyperlattice benchmark drivers own the evidence, completion and
+publication checks (P5, P6, P35–P37). The library, recorder, arithmetic
+and public APIs are unchanged. The checked-in traces now reflect the
+optimized executables. The earlier tracked reports already differed
+from a fresh run of the parent.
+
+- All six scalar columns were zero in every one of 202 matrix profiles.
+  They looked for retired labels. Now seven named `real` operations use
+  the recorder's path totals divided by declared calls. Each fused
+  operation counts under its own name. A zero count cannot exclude
+  arithmetic inside another operation. The fixed 3×3 checked division
+  pass records 36 multiplications, 36 product sums, 40 dot products and
+  four inverses over four calls. The driver regression pins totals in
+  six rows across both input models and compares independent passes.
+- Logged 4,993 original profile paths before reduction in a disposable
+  build. Its ordinary debug report was unchanged. Recomputed all 1,414
+  displayed event cells in both profiles. The original and final 572
+  ordinary summaries and 11,209 path rows match byte for byte within
+  each profile, as do the four API workloads. Debug records one extra
+  rational word comparison in the rational pi/7 cosine on both revisions.
+  The initial optimized API check reused a parent executable. Rebuilt
+  the targets and verified the write behavior of the fresh binaries.
+- The API reporter replaced evidence on non-benchmark and metadata
+  invocations. A forced short write left only 1,024 bytes. The shared
+  argument gate now suppresses publication while retaining all four
+  checks. The shared snapshot writer preserves the old report on
+  failure. Verified skip, metadata, failed write and successful retry.
+- The original sentinels accepted a wrong cancellation status, an
+  undecided negative sign and a missing common-denominator view.
+  Retained probes accepted a singular triangular fixture and a missing
+  enclosure. All five injected failures now stop the affected probes.
+  Positive scalar and complex powers must also succeed. The 27 clean
+  sentinels and 20,000 retained target/seed pairs completed, including
+  replay of the promoted set. Checks are inside the timed callbacks.
+  Older timings can include failed operations and are unsuitable for
+  a matched speed comparison. Completion alone does not verify values.
+
+### Checks and limits
+
+- Reviewed cyclic case selection, exact binary ingress, decimal
+  reconstruction and authored ratios separately. The 22 representation
+  recipes test public kinds. The formula checks reject proved
+  inequalities but can leave overlapping enclosures unresolved.
+  Source-name parity checks cannot establish adapter equivalence.
+- Passed 17 targeted Python driver tests and 26 Rust integration and
+  example tests. Formatting, affected Clippy targets with and without
+  trace hooks, Rust 1.95 compilation and nightly all-feature private
+  library docs passed. Nine private benchmark and test inventories
+  covered 477 page visits without link errors, including 29 and 31
+  generated mathbench methods. Both expanded harnesses documented
+  all five registered tests. Included modules outside the file list
+  still need their own line-by-line reviews.
+- The scan found literal documentation on 104,373 of 106,353
+  declarations and all 1,299 block-local declarations. The remaining
+  items use 1,977 inner module comments and three README inclusions.
+  All 115 integration digests matched. The repository budget, 114
+  archive and audit tests and final scope scan passed.
+  Verified CORE report agreement with archived evidence including R9
+  and T5. No new upstream run or full CI suite was performed.
+
+Local evidence branch `rustdoc-trace-20261231` at
+`a49fd28befa49e3ea342c2890e4e6f188dada9fa` retains
+`docs/evidence/2026-12-31-trace` (64 files, 587,821 bytes,
+digest `33193b330a63d27e7c72f3f1bde7bcadaf95686517a5196d26324b1bcc011ef6`).
+
+- Whole-file SHA-256 `crates/hyperlattice/benches/api_dispatch_trace.rs` `500e38bf5da97ff6b44f0aebd290b74493e936782da251d91b14009046c90073`
+- Whole-file SHA-256 `crates/hyperlattice/benches/mathbench.rs` `f1cd206bd42f8b0114d035b08c6b06fbf5543911570a4e89970fe06502c917cf`
+- Whole-file SHA-256 `crates/hyperlattice/benches/mathbench/dispatch_trace.rs` `bdff63a2c1ab8ab5279809c74a09241477b2c3a8e86f9058efa2b6495eddb9e0`
+- Whole-file SHA-256 `crates/hyperlattice/benches/mathbench/fixtures.rs` `6716222c7d1ba62d045424342a84229a8738ccb1c91fdad2ab2d340efc05d71f`
+- Whole-file SHA-256 `crates/hyperlattice/benches/mathbench/representation_ops.rs` `8d5b271b7ab324ba9ae3d5a6c8cb29c7f65466d3bbcaa196b1f79720b711a095`
+- Whole-file SHA-256 `crates/hyperlattice/benches/regression_sentinels.rs` `12728c7c6f7b352b0aa233f1b383dcd34424c6781810648071ae87700a18c054`
+- Whole-file SHA-256 `crates/hyperlattice/benches/retained_fuzz.rs` `9b7fe2dd8e5b3e0a74cd3b9bcb3aef8fb5938ec4e8b7a5ec632ddc46b0b84ae6`
+- Whole-file SHA-256 `crates/hyperlattice/benches/support/benchmark_report.rs` `709419d0085c190e689afa6a158a932cb26f420b736369d817997a66646b39e9`
+- Whole-file SHA-256 `crates/hyperlattice/examples/write_benchmarks_md.rs` `f89cbafbfbb58c5fb849d84a5a86b30b6bbd30723870a22f735c6114c4dedee0`
+- Whole-file SHA-256 `crates/hyperlattice/tests/gmp_benchmark_coverage.rs` `b816d46bdc505e3df32f4f1bbb44a7bec7381bb7c25ac126756f25b4247defa3`
+- Whole-file SHA-256 `crates/hyperlattice/tests/support/representation_products.rs` `682cc61762d6448d426b026f9ddf53bdc90cfb58d8901622cec9c6caa82b7bf9`

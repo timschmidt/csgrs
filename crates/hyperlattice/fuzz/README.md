@@ -85,4 +85,6 @@ skipping the released pair for this refresh. The combined Criterion row
 `replay_promoted_100` visits up to 100 cases. The score in
 `benchmarks.md` averages each selected case’s fastest of five fresh
 wall-clock probes. An empty selection leaves the previous score in place.
-The probes can include failed operations and unavailable enclosures.
+A failed power or checked inverse, or a missing scalar enclosure, now
+stops the probe before it supplies a time. Earlier records can include
+such failures. Completion alone does not verify the returned values.

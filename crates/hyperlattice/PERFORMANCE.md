@@ -880,11 +880,16 @@ exact-rational public determinant workloads enter
 `determinant4-from-factors-known-rational`, while sparse rational determinant rows
 retain `matrix4-factors` and zero pruning. Dense and sparse multiplication, inverse,
 affine, diagonal, batch, and transform paths remain separately observable.
-The trace is diagnostic rather than timing evidence because tracing hooks are compiled
-into that build. Recording resets counters, not all scalar caches; preceding diagnostic
-passes can warm later calls. Matrix profile `calls` values are caller-supplied
-normalization metadata, not an enforced repetition count. Neither stored traces nor
-registration names prove that the current revision follows the same paths.
+Tracing changes the build, so use the default build for timing. Each recording
+resets counters and can reuse scalar caches warmed by earlier diagnostic passes.
+Matrix profiles use a separate pass. Each `real` column sums events across all
+paths for that operation and divides by the caller's declared call count.
+For example, four checked 3×3 right divisions on the fixed divisor record 36
+`mul` events and 40 `dot_product` events, or nine and ten per call. A fused
+dot product need not emit individual multiplication events. A zero cell says
+only that the operation label was absent or its displayed ratio rounded to zero.
+The driver does not enforce the denominator. Re-run the trace to check a new
+build or fixture.
 
 `api_dispatch_trace.md` complements the Criterion-integrated matrix report with
 single-run workloads for the public algebra2, point, projective, and AABB families.
@@ -900,8 +905,11 @@ The snapshot includes fixture construction. The driver checks borrowed
 coordinate order and shared-scale metadata while the operands are live.
 It drains each trace before constructing and comparing expected scalars.
 The correlation categories overlap. Linear Algebra includes the workload
-marker, which Dependency Dispatch excludes. To run the checks without
-replacing the report, run this command from the crate directory.
+marker, which Dependency Dispatch excludes. The driver always checks all
+four workloads. It publishes a complete snapshot only with `--bench`.
+The flags `--test`, `--list`, `--help` and the presence of
+`HYPERLATTICE_SKIP_BENCHMARK_REPORTS` each suppress publication.
+To run the checks from the crate directory, use
 
 ```sh
 HYPERLATTICE_SKIP_BENCHMARK_REPORTS=1 cargo test --locked --bench api_dispatch_trace --features hyperreal-dispatch-trace

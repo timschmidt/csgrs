@@ -2,9 +2,9 @@
 //!
 //! These 27 named cases isolate symbolic cancellation, sign refinement, vector
 //! reductions, shared-denominator recognition, matrix inversion/products and
-//! homogeneous transforms. They are timing sentinels, not correctness tests:
-//! returned facts, signs and coordinates are not compared with expected values,
-//! and no dispatch counts are asserted. Unwrapped errors fail by panic; timings
+//! homogeneous transforms. The scalar rows require the expected zero status
+//! and sign. Failed operations and missing shared-scale views panic. The harness
+//! does not check every coordinate, fact or dispatch count. Timings
 //! alone do not establish successful certification, a particular internal path,
 //! or preservation of the full supported input domain.
 //!
@@ -28,7 +28,9 @@
 //! suppress the benchmarks or Criterion's own output files.
 
 use criterion::Criterion;
-use hyperlattice::{Complex, Matrix3, Matrix4, Real, SharedScaleVec, Vector3, Vector4};
+use hyperlattice::{
+    Complex, Matrix3, Matrix4, Real, RealSign, SharedScaleVec, Vector3, Vector4, ZeroKnowledge,
+};
 use std::hint::black_box;
 
 /// Shared stored-result report writer, invoked after the sentinel registrations.
@@ -78,12 +80,13 @@ fn cold_self_dot_vector() -> Vector3 {
 ///
 /// Row names below omit the `sentinel/` prefix. Except for the four rows explicitly
 /// marked fresh, fixture construction precedes the timed iteration. Each row
-/// returns its operation result to Criterion, without an independent value oracle.
+/// returns its result to Criterion. Completion and scalar status checks run
+/// inside the measured routine.
 ///
 /// | Row suffix | Operation and input meaning |
 /// | --- | --- |
-/// | scalar/cancellation_zero_status | Inspect the retained expression ((pi*e)/e)-pi, mathematically zero; construction and division precede timing. |
-/// | scalar/sqrt2_minus_convergent_sign | Refine the retained sqrt(2)-99/70 sign to precision -128; it is negative since (99/70)^2=2+1/4900. The returned Option is not unwrapped. |
+/// | scalar/cancellation_zero_status | Inspect the retained expression ((pi*e)/e)-pi, requiring a known zero. Construction and division precede timing. |
+/// | scalar/sqrt2_minus_convergent_sign | Require a negative sign for sqrt(2)-99/70 with precision floor −128. Squaring 99/70 gives 2+1/4900. |
 /// | complex/powi_zero_known_nonzero | Clone 3+4i and unwrap its zeroth power, mathematically one; includes the known-nonzero base check. |
 /// | vector/dot_sparse_symbolic | Dot (pi,0,sqrt(2)) with (2/3,e,0), mathematically 2*pi/3. |
 /// | vector/self_dot_retained_dyadic | Squared norm of the retained dyadic vector. |
@@ -93,7 +96,7 @@ fn cold_self_dot_vector() -> Vector3 {
 /// | vector/normalize_cold_dyadic | Fresh dyadic vector per batched setup; unwrap normalization in the routine. |
 /// | vector/self_dot_cold_dyadic | Fresh dyadic vector per batched setup; compute its squared norm. |
 /// | vector/dot_equal_distinct_cold_dyadic | Independently construct two equal dyadic vectors per setup and dot them; no shared allocation identity is required. |
-/// | vector/shared_scale_view_common_denominator | Borrow a shared-scale view of (1,-2,3,4)/7; the Option is returned unchecked. |
+/// | vector/shared_scale_view_common_denominator | Require a borrowed shared-scale view of (1,-2,3,4)/7. |
 /// | vector/shared_scale_owned_common_denominator | Fresh component array per setup; consume it into an owned shared scale, expecting equal reduced denominators of seven. |
 /// | matrix3/inverse_fractional | Clone and invert a dense nonsingular rational 3x3 matrix; unwrap the checked inverse. |
 /// | matrix4/exact_facts | Inspect structural facts of a retained dense dyadic 4x4 matrix; no determinant or inverse is requested. |
@@ -112,19 +115,26 @@ fn cold_self_dot_vector() -> Vector3 {
 ///
 /// Homogeneous transform outputs keep their fourth coordinate; the suite does not
 /// request Cartesian perspective division. The batch rows each produce four
-/// vectors per iteration, whereas the single-vector rows produce one. Existing
-/// fixture construction and operation unwraps panic on errors; non-unwrapped facts,
-/// signs and view Options do not make unsuccessful or unresolved results fail.
+/// vectors per iteration, whereas the single-vector rows produce one.
+/// Fixture construction and operation unwraps panic on errors.
 /// No Hyperlimit policy or certainty receipt is selected by this harness.
 fn bench_regression_sentinels(c: &mut Criterion) {
     c.bench_function("sentinel/scalar/cancellation_zero_status", |b| {
         let value: Real = ((Real::pi() * Real::e()) / Real::e()).unwrap() - Real::pi();
-        b.iter(|| value.zero_status())
+        b.iter(|| {
+            let status = black_box(value.zero_status());
+            assert_eq!(status, ZeroKnowledge::Zero);
+            status
+        })
     });
 
     c.bench_function("sentinel/scalar/sqrt2_minus_convergent_sign", |b| {
         let value = Real::sqrt(r(2)).unwrap() - frac(99, 70);
-        b.iter(|| value.refine_sign_until(-128))
+        b.iter(|| {
+            let sign = black_box(value.refine_sign_until(-128));
+            assert_eq!(sign, Some(RealSign::Negative));
+            sign
+        })
     });
 
     c.bench_function("sentinel/complex/powi_zero_known_nonzero", |b| {
@@ -186,7 +196,9 @@ fn bench_regression_sentinels(c: &mut Criterion) {
         "sentinel/vector/shared_scale_view_common_denominator",
         |b| {
             let vector = Vector4::new([frac(1, 7), frac(-2, 7), frac(3, 7), frac(4, 7)]);
-            b.iter(|| vector.shared_scale_view())
+            b.iter(|| {
+                black_box(vector.shared_scale_view()).expect("sevenths share a reduced denominator")
+            })
         },
     );
 
