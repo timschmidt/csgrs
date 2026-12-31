@@ -33,13 +33,11 @@ pub(crate) fn unit_circle_zero() -> Real {
     &sine * &sine + &cosine * &cosine - Real::one()
 }
 
-/// An exact angle-addition zero outside the admitted normal-form frontier.
-/// Terminal-policy tests must consume an actual unresolved decision.
-pub(crate) fn terminally_unresolved_zero() -> Real {
-    (Real::e() + Real::one()).sin()
-        - Real::e().sin() * Real::one().cos()
-        - Real::e().cos() * Real::one().sin()
-}
+/// Keep the terminal fixture usable by integration tests in isolation.
+mod terminal;
+
+/// Exact angle-addition identity used to exercise the terminal policy.
+pub(crate) use terminal::terminally_unresolved_zero;
 
 /// For sign ±1, return the same signed displacement twice. Only the first form exposes
 /// the rational ±2^-2100. The second adds an exact angle-addition zero,

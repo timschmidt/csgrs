@@ -2,6 +2,11 @@
 
 ## [0.5.0] - Unreleased
 
+- Witnessed integer slabs preserve both projections across terminal ties,
+  including after refresh. Use `WitnessedSupportDop3::build` in place of
+  slab literals. Conversion can omit an unproved witness index. Replay
+  detects stale bounds with `SupportDopValidationError::EnclosureMismatch`.
+
 - Closed intervals and planar triangle bounds preserve endpoint contacts
   hidden by approximate extrema. Ordered planar point and box tests now
   retain independent separating comparisons after an unresolved one.

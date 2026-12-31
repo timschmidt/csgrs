@@ -24,12 +24,10 @@ fn original_unit_circle_zero() -> Real {
     &sine * &sine + &cosine * &cosine - Real::one()
 }
 
-/// Construct the angle-addition zero used as the still-unresolved strict-policy control.
-fn terminal_zero() -> Real {
-    (Real::e() + Real::one()).sin()
-        - Real::e().sin() * Real::one().cos()
-        - Real::e().cos() * Real::one().sin()
-}
+/// Share the unresolved symbolic control with the library's policy tests.
+#[path = "../src/test_support/terminal.rs"]
+mod terminal;
+use terminal::terminally_unresolved_zero as terminal_zero;
 
 #[test]
 /// Require strict Unknown then an Approximate decided receipt for a ray with symbolic-zero origin height.

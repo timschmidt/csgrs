@@ -1,4 +1,4 @@
-//! Refuse individual support buffers on integer fixtures, then retry against
+//! Refuse individual support buffers on integer and symbolic fixtures, then retry against
 //! the same inputs. These tests do not inject failures inside scalar arithmetic.
 
 use hyperlimit::{
@@ -7,6 +7,11 @@ use hyperlimit::{
     SupportDopValidationError, SupportSlab3, WitnessedSupportDop3, WitnessedSupportSlab3,
 };
 use std::alloc::Layout;
+
+/// Share the unresolved symbolic control with the library's policy tests.
+#[path = "../src/test_support/terminal.rs"]
+mod terminal;
+use terminal::terminally_unresolved_zero as terminal_zero;
 
 /// Require a certified decision on each successful integer control.
 #[path = "support/certified.rs"]
@@ -214,4 +219,41 @@ fn support_selection_and_replay_dispatch() {
         }
         assert_eq!(trace.layer_count("hyperlimit"), 681);
     }
+}
+
+/// Only a noncandidate projection changes. Full validation must log each
+/// new enclosure even with no reported edits, roll back on growth failure
+/// and permit an identical retry with storage available.
+#[test]
+fn witnessed_enclosure_undo_refusal_allows_retry() {
+    let axes = [SupportDopAxis3::new([1, 0, 0]); 8];
+    let points = [diagonal(-2), diagonal(0), diagonal(-1)];
+    let policy = PredicatePolicy::APPROXIMATE_512;
+    let original = certified(WitnessedSupportDop3::build(&points, &axes, None, policy)).unwrap();
+    let mut support = original.clone();
+    let mut changed = points.clone();
+    changed[2].x = terminal_zero();
+    let growth = Some(Layout::array::<(usize, WitnessedSupportSlab3)>(8).unwrap());
+    storage_refusal(refuse(growth, 0, || support.refresh(&changed, &[], policy)));
+    assert_eq!(support, original);
+    certified(support.replay(&points, policy)).unwrap();
+    let PredicateOutcome::Decided {
+        value: Ok(report),
+        certainty: hyperlimit::Certainty::Approximate,
+        ..
+    } = support.refresh(&changed, &[], policy)
+    else {
+        panic!("expected qualified enclosure rebuild")
+    };
+    assert_eq!(report.changed_vertices, 0);
+    assert_eq!(report.invalidated_witness_axes, 0);
+    assert_eq!(report.axes_rebuilt, axes.len());
+    assert_eq!(report.axes_unchanged, 0);
+    assert!(
+        support
+            .slabs
+            .iter()
+            .all(|s| s.to_support_slab3().max_witness.is_none())
+    );
+    assert_eq!(support.replay(&changed, policy).value(), Some(Ok(())));
 }

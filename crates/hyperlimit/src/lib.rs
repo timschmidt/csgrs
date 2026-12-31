@@ -715,10 +715,10 @@ pub use predicates::dop::SupportSlab3;
 /// Stores an indexed point copy and projection for checking a claimed extremum.
 ///
 pub use predicates::dop::SupportWitness3;
-/// Pairs directional bounds with source witnesses and declared expansion metadata.
+/// Pairs directional bounds with selected source points and declared margins.
 ///
 pub use predicates::dop::WitnessedSupportDop3;
-/// Retains both extremal point records along one integer direction.
+/// Keeps two candidate points and the enclosing interval on an integer axis.
 ///
 pub use predicates::dop::WitnessedSupportSlab3;
 /// Selects directional bounds from points and keeps the construction outcome.

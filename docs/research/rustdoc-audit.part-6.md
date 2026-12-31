@@ -20542,3 +20542,99 @@ digest `7ba46a930f99ee06aac1ed1a95f84660ac8d0649dcc2566589a22b7c37573ad2`).
 - Whole-file SHA-256 `crates/hyperlimit/src/predicate.rs` `5b6a146d47b0802964d70d457d8e4023304827e15c1a5a3534968ab5c45d2431`
 - Whole-file SHA-256 `crates/hyperlimit/src/classify.rs` `c894d5529c7f86fdca00df66cc73ffbf49147cb857b2723594c786b3b4f1dd97`
 - Whole-file SHA-256 `crates/hyperlimit/src/predicates/dop.rs` `2bc6e04d8d251ddf4c54aa4eed945238d09ec8f637e5f4a65e405d08e66b0a10`
+
+## Witnessed directional bounds (31 December 2026)
+
+### Contract and failure
+
+On `dd5a0b924` the integer-axis Hyperlimit builder and refresh path
+could retain a policy tie as both bounds. Two tests failed before
+the repair. A rational probe at a source projection was Outside after
+conversion, including after a nonwitness moved past the maximum.
+The signed displacement was 2^-2100 with an angle-addition zero in
+the source expression. This concerns nonempty exact point sets and
+nonzero integer directions under P4, P6, P8–P11, P19, P20, P24,
+P35 and P37.
+
+- The public point records identify the selected candidates. Where
+  final validation consumed a terminal decision, a balanced reduction
+  builds the interval independently from all projections. Both raw
+  conversion and margin application use that interval. Either converted
+  index may be absent. A provisional tie, another axis or the margin
+  alone cannot trigger this extra work. The outcome still includes
+  their qualification. Callers must keep the original receipt.
+- Replay reconstructs the optional bounds and indices structurally.
+  A changed expression can require refresh. Further refinement can
+  prove that a previously selected candidate fails extremality.
+  The tests exercise that transition and a successful reselection.
+  Public edits still require validation. The bare distance methods
+  rely on the caller to establish margin sign and adequacy.
+- Refresh saves a slab once, including changes discovered by full
+  validation with no listed edits. Enclosure-only changes count as
+  rebuilds. An existing extension or witness rebuild keeps its category.
+  Regression tests cover both source orders and signs, duplicate and
+  omitted indices, an invalid later axis record, strict refusal, a
+  positive margin, refused undo growth and retry. An instrumented
+  checkout refused the second enclosure reservation in build and
+  refresh with the shared test allocator. The original carrier survived.
+- The [resource observations](feature-tradeoffs.md#witnessed-directional-bounds-31-december-2026)
+  compare the parent, an inline trial and conditional pair storage.
+  The latter adds eight bytes per slab on this host and one fallible
+  pair allocation per new qualified interval. The probe includes
+  replay, conversion and drop. Scalar allocations, derived clones and
+  total expression work still lack a combined bound. No deployment
+  capacity, performance equivalence or refactor exception is claimed.
+
+### Review and evidence
+
+Reviewed the full directional module against its prior recorded version
+and read the four integration callers and their shared certified
+assertion. Checked the symbolic controls for composite decisions,
+projected helpers, rational and invalid report fixtures, allocation
+failures and exact dispatch counts. Library and integration tests
+now share the unresolved angle-addition zero. Checked the two changed
+crate exports separately without crediting the whole crate root.
+
+- Formatting, warnings-denied Clippy and stable Hyperlimit tests passed.
+  Library totals were 295 default, 295 without default features and
+  320 all-feature. All-feature integration tests passed 177 cases,
+  examples 17 and doctests four. The preexisting integer path retained
+  191 rational comparisons and 681 Hyperlimit events. On two axes
+  with just one qualified interval the new trace test expects 24
+  comparisons on build and 18 on replay.
+- Nightly, Rust 1.95 and WASI each passed 42 selected tests. A separate
+  Rust 1.95 sweep on opposite integer axes checked both extrema to
+  half a step at precision −2304 for 3, 5, 9, 17 and 33 points.
+  The predicate fuzz target compiled. Full workflows were waived.
+- Nightly checked 262 library fields, public, private and hidden links
+  and all 378 expanded test descriptions across the library and four
+  integration suites. Ordinary views passed 305 public and 630 private
+  derived checks, or 311 and 642 with all features. Hidden inventory
+  still counts 351 derived members without direct prose, 357 with all
+  features or tests. The raw rendered checker flags 23 compiler Eq
+  methods in each hidden library view. Separate notes verified.
+  The storage integration suite passed its one derived check.
+- Across the repository 1,302/1,302 block locals and 104,521/106,510
+  parsed declarations had literal prose. The remainder had 1,986
+  inner docs and three README inclusions. All 115 integration hashes
+  matched. The CORE report matched archived sources, 40 failures,
+  four controls and supplemental checks including R9, C3 and T5.
+  No new upstream run or CORE finding.
+- Clean patch replay verified eight reviewed versions. Repository
+  budget, scope and 114 archive and audit tests passed. Explicit
+  current versions cover 17/72 Hyperlimit and 1,332/3,662 repository
+  Rust files. The remaining whole-source audit is open.
+
+Local evidence branch `rustdoc-witnesses-20261231` at
+`4188eedc776a7044ce1b5b9ebc8fb4e7b3735cd2` retains
+`docs/evidence/2026-12-31-witnesses` (69 files, 446,705 bytes,
+digest `1af7b8d73de553685974364b4cfbfdf8fe2dde630cbc745ce2d9d2b8ecfe3b91`).
+
+- Whole-file SHA-256 `crates/hyperlimit/src/predicates/dop.rs` `8801e36392808afe5270009df2147ce27a40c9e0d85a02a1dcf7db87e9e1cb2d`
+- Whole-file SHA-256 `crates/hyperlimit/tests/support_dop.rs` `5c8b162b39dabd6d8e2b7b7df15bbdcdbfcc43133e1b35befdf35c5c87bc1e6e`
+- Whole-file SHA-256 `crates/hyperlimit/tests/support_dop_storage.rs` `6ada00e73ddc1e7144f8136ad300ef65fa86b3792eb821d82478b729c8813a69`
+- Whole-file SHA-256 `crates/hyperlimit/tests/composite_policy.rs` `da80a587fbc9ef65faef5672807a8bb9a4226e4a0ab28c318edf550d4e6e7360`
+- Whole-file SHA-256 `crates/hyperlimit/tests/promoted_mesh_helpers.rs` `cf103ba0fc49a745fa349be3162fe58541d311ab5c14d68e870324ba4b13b4ea`
+- Whole-file SHA-256 `crates/hyperlimit/tests/support/certified.rs` `b2f9fce3e54564eddb7ca6ad5d9e9b027f4937b8aaed8479ee7481ff142bac89`
+- Whole-file SHA-256 `crates/hyperlimit/src/test_support.rs` `b190bbd16d1d386eeace578cd4767a1d2d61ab1b4311d39952636b04de45f6cc`
+- Whole-file SHA-256 `crates/hyperlimit/src/test_support/terminal.rs` `a38728eec5a98a021c953f402fdd86c01bfc84fb82271d275b238d24ccdbf32c`

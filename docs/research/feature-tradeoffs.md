@@ -14,6 +14,35 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Witnessed directional bounds (31 December 2026)
+
+Keep the [enclosure repair](rustdoc-audit.part-6.md#witnessed-directional-bounds-31-december-2026).
+A tie under the terminal policy could exclude a source point on conversion.
+Only axes that consume a terminal decision in final validation need separate
+bounds. Keeping those bounds inline cost 128 extra bytes per slab on Linux
+x86-64. The selected representation adds eight inline bytes and reserves
+one 128-byte pair only when needed.
+
+The single-thread debug probe in `2026-12-31-witnesses/cost.log` compares
+`dd5a0b924`, the inline trial and this version. It builds from three points,
+refreshes one point, replays, converts, retains both outputs and drops both.
+The table gives peak requested heap bytes for integer inputs on either
+policy. The 13 axes repeat one direction.
+
+| Axes | Parent | Inline | Selected | Selected bytes with both outputs live |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 2,152 | 2,792 | 2,192 | 704 |
+| 13 | 12,424 | 16,136 | 12,656 | 9,152 |
+
+Each integer case still used three allocations and zero or two resizes,
+with a 16 KiB stack estimate. The separate 13-axis symbolic case required
+30,112 peak bytes on first use and 23,064 on retry, with a 56 KiB stack
+estimate. The parent gave an incorrect index on that case. The debug
+probe text section grew from 3,278,926 to 3,368,662 bytes. These figures
+cover one development executable. Deployment headroom and instruction
+cost remain unmeasured. Revisit sharing across duplicate axes and the
+cost of rebuilding qualified expressions during replay at phase close.
+
 ### Extreme precision grids (31 December 2026)
 
 Keep the [precision changes](rustdoc-audit.part-6.md#extreme-precision-grids-31-december-2026).

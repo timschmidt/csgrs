@@ -10,7 +10,7 @@
 //! Box queries test per-axis interval overlap; nonseparation need not imply a
 //! common spatial point. Plane queries use carrier and closed-side halfspace
 //! feasibility, inheriting its certificate limitations. Empty general carriers
-//! classify as Degenerate. Failure to reserve slabs, undo records, box reports
+//! classify as Degenerate. Failure to reserve slabs, enclosures, undo records, box reports
 //! or plane rows returns [`crate::RefinementNeed::StorageUnavailable`] at
 //! [`crate::Escalation::Undecided`] on predicate paths. Raw conversion returns
 //! [`std::collections::TryReserveError`]. These checks do not cover allocations inside scalars,
@@ -251,27 +251,95 @@ pub struct SupportWitness3 {
     pub distance: Real,
 }
 
-/// Integer-axis min/max records with source point copies.
+/// Integer-axis candidates with source point copies and raw projection bounds.
 ///
-/// No constructor invariant is enforced by this public record. The records carry
-/// no selection receipts; use the containing DOP's validation against source points.
+/// A terminal tie can hide a strict improvement. Use [`Self::to_support_slab3`]
+/// for the enclosing interval and its proved indices. The public candidates
+/// describe policy selection and may differ from those extrema. Construct with
+/// [`WitnessedSupportDop3::build`] and replay after editing any public field.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WitnessedSupportSlab3 {
     /// Integer direction used by this support functional.
     pub axis: SupportDopAxis3,
-    /// Minimum support witness.
+    /// Selected lower candidate, qualified by the containing DOP's outcome.
     pub min: SupportWitness3,
-    /// Maximum support witness.
+    /// Selected upper candidate, subject to the same qualification.
     pub max: SupportWitness3,
+    /// Independent bounds when final witness validation consumed a terminal
+    /// comparison. Otherwise the candidates themselves establish both bounds.
+    enclosure: Option<Box<ProjectionBounds>>,
 }
 
 impl WitnessedSupportSlab3 {
+    /// Borrow the raw interval and return only indices proved to attain its bounds.
+    fn bounds(&self) -> [(&Real, Option<usize>); 2] {
+        match self.enclosure.as_deref() {
+            Some([(lo, i), (hi, j)]) => [(lo, *i), (hi, *j)],
+            None => [
+                (&self.min.distance, Some(self.min.vertex)),
+                (&self.max.distance, Some(self.max.vertex)),
+            ],
+        }
+    }
+
+    /// Start a candidate edit without copying the old enclosure. Final
+    /// validation derives it afresh and the undo log owns the original.
+    fn candidates(&self) -> Self {
+        Self {
+            axis: self.axis,
+            min: self.min.clone(),
+            max: self.max.clone(),
+            enclosure: None,
+        }
+    }
+
+    /// Allocate the pair only for a qualified slab. Exact reservation lets
+    /// the boxed array take the two entries without growing the buffer.
+    fn store_enclosure(bounds: ProjectionBounds) -> Result<Box<ProjectionBounds>, UnknownDecision> {
+        let mut rows = reserved_rows(bounds.len()).map_err(|_| STORAGE_UNAVAILABLE)?;
+        rows.extend(bounds);
+        Ok(rows
+            .try_into()
+            .expect("the two projection bounds fill the array"))
+    }
+
+    /// Validate candidates with a fresh trace so a qualified margin, earlier
+    /// axis or discarded candidate alone cannot trigger a second reduction.
+    /// Merge even a rejected validation into the operation's receipt.
+    fn checked_enclosure(
+        &self,
+        points: &[Point3],
+        policy: PredicatePolicy,
+        replay: &mut DecisionTrace,
+    ) -> Result<Option<ProjectionBounds>, ReplayFailure<SupportDopValidationError>> {
+        let mut local = DecisionTrace::default();
+        let result = validate_witnessed_slab(self, points, policy, &mut local);
+        absorb_trace(
+            &mut replay.certainty,
+            &mut replay.stage,
+            local.certainty,
+            local.stage,
+        );
+        result?;
+        if local.certainty == Certainty::Approximate {
+            Ok(Some(projection_bounds(
+                &self.axis.to_point3(),
+                points,
+                0,
+                policy,
+                replay,
+            )?))
+        } else {
+            Ok(None)
+        }
+    }
+
     /// Subtract the supplied scalar margin from the retained minimum projection.
     ///
     /// Does not validate the witness, report kind/counts, margin sign, or loss bound;
     /// uses the margin even when the report declares no expanded slabs.
     pub fn conservative_min_distance(&self, expansion: &SupportDopExpansionReport) -> Real {
-        self.min.distance.clone() - expansion.expansion.clone()
+        self.bounds()[0].0.clone() - expansion.expansion.clone()
     }
 
     /// Add the supplied scalar margin to the retained maximum projection.
@@ -279,20 +347,22 @@ impl WitnessedSupportSlab3 {
     /// Does not validate the witness, report kind/counts, margin sign, or loss bound;
     /// uses the margin even when the report declares no expanded slabs.
     pub fn conservative_max_distance(&self, expansion: &SupportDopExpansionReport) -> Real {
-        self.max.distance.clone() + expansion.expansion.clone()
+        self.bounds()[1].0.clone() + expansion.expansion.clone()
     }
 
-    /// Copy the axis, raw bounds, and witness indices to a classifier slab.
+    /// Copy the axis, raw bounds, and proved indices to a classifier slab.
+    /// Bounds from unresolved choices may have no attaining index on record.
     ///
     /// Point copies and expansion metadata are omitted, and no margin is applied.
     /// The conversion performs no validation and does not establish source fidelity.
     pub fn to_support_slab3(&self) -> SupportSlab3 {
+        let [(min, min_witness), (max, max_witness)] = self.bounds();
         SupportSlab3 {
             axis: self.axis.to_point3(),
-            min: self.min.distance.clone(),
-            max: self.max.distance.clone(),
-            min_witness: Some(self.min.vertex),
-            max_witness: Some(self.max.vertex),
+            min: min.clone(),
+            max: max.clone(),
+            min_witness,
+            max_witness,
         }
     }
 }
@@ -317,11 +387,17 @@ impl WitnessedSupportDop3 {
     /// then check the selected bounds against every source point. Both slices must
     /// be nonempty. Equal projections leave the existing candidate in place.
     ///
+    /// If final validation needs a terminal decision, a second, balanced
+    /// reduction retains both alternatives for each unresolved extremum.
+    /// This adds linear work and logarithmic split depth on that axis,
+    /// excluding scalar evaluation and expression storage.
+    ///
     /// Pass `None` for zero expansion. A supplied report declares one common margin
     /// in projection units. Bounds store the raw extrema. The outcome includes the
     /// qualification of candidate selection, margin checks and full-source validation.
     /// Keep it when later decisions depend on this construction. Failure to reserve
-    /// one slab per axis returns [`RefinementNeed::StorageUnavailable`] without a carrier.
+    /// slabs or their optional enclosures returns [`RefinementNeed::StorageUnavailable`]
+    /// without a carrier.
     ///
     /// ```
     /// use hyperlimit::{Certainty, Point3, PredicateOutcome, PredicatePolicy,
@@ -390,12 +466,18 @@ impl WitnessedSupportDop3 {
             }
             slabs.push(slab);
         }
-        let support = Self {
+        let mut support = Self {
             vertex_count: points.len(),
             slabs,
             expansion,
         };
-        support.check(points, policy, replay)?;
+        support.check_header(points, policy, replay)?;
+        for slab in &mut support.slabs {
+            slab.enclosure = slab
+                .checked_enclosure(points, policy, replay)?
+                .map(WitnessedSupportSlab3::store_enclosure)
+                .transpose()?;
+        }
         Ok(support)
     }
 
@@ -418,6 +500,9 @@ impl WitnessedSupportDop3 {
     /// Check dimensions, expansion metadata, retained point copies, projected distances
     /// and extremality against every source point. Each point copy must structurally
     /// match the indexed source, even if a different expression denotes the same coordinates.
+    /// Rebuilding an enclosure must reproduce its expressions and optional
+    /// indices structurally. A change in source, policy or available proof
+    /// can require refresh even when the mathematical extrema agree.
     /// Both success and a specific mismatch carry the local predicate receipt. An
     /// unresolved required comparison returns its original need and stage.
     pub fn replay(
@@ -426,12 +511,27 @@ impl WitnessedSupportDop3 {
         policy: PredicatePolicy,
     ) -> PredicateOutcome<Result<(), SupportDopValidationError>> {
         let mut replay = DecisionTrace::default();
-        let result = self.check(points, policy, &mut replay);
+        let result = self
+            .check_header(points, policy, &mut replay)
+            .and_then(|()| {
+                for slab in &self.slabs {
+                    if slab
+                        .checked_enclosure(points, policy, &mut replay)?
+                        .as_ref()
+                        != slab.enclosure.as_deref()
+                    {
+                        return Err(ReplayFailure::Invalid(
+                            SupportDopValidationError::EnclosureMismatch,
+                        ));
+                    }
+                }
+                Ok(())
+            });
         finish_replay(replay, result)
     }
 
-    /// Check structural dimensions and consume every projection needed to establish the extrema.
-    fn check(
+    /// Check source and slab counts and the common margin before validating axes.
+    fn check_header(
         &self,
         points: &[Point3],
         policy: PredicatePolicy,
@@ -457,11 +557,7 @@ impl WitnessedSupportDop3 {
                 SupportDopValidationError::ExpansionAxisCountMismatch,
             ));
         }
-        self.expansion.check(policy, replay)?;
-        for slab in &self.slabs {
-            validate_witnessed_slab(slab, points, policy, replay)?;
-        }
-        Ok(())
+        self.expansion.check(policy, replay)
     }
 
     /// Refresh changed extrema and validate all axes against the full point set.
@@ -469,12 +565,13 @@ impl WitnessedSupportDop3 {
     /// a bound. Duplicate indices are counted as supplied. On success the counters
     /// describe these updates and the outcome qualifies selection and validation.
     ///
-    /// Rejection, an unresolved required comparison or failure to grow the undo
-    /// log restores every previous slab. The last case returns an unknown outcome
-    /// with [`RefinementNeed::StorageUnavailable`]. The log grows only for changed
+    /// Rejection, an unresolved required comparison or failure to reserve an
+    /// enclosure or undo entry restores every previous slab. Storage failure returns
+    /// [`RefinementNeed::StorageUnavailable`]. The log grows only for changed
     /// axes, once per axis even if both extrema change.
-    /// The full-source validation also runs for an empty change list. The receipt
-    /// describes this update. Keep earlier receipts for inherited source provenance.
+    /// Full-source validation can rebuild an enclosure even with an empty
+    /// change list. This counts as a rebuild if neither candidate changed.
+    /// Keep earlier receipts for inherited source provenance.
     pub fn refresh(
         &mut self,
         points: &[Point3],
@@ -497,8 +594,31 @@ impl WitnessedSupportDop3 {
         let mut previous = Vec::new();
         let result = self
             .update_slabs(points, changed_vertices, policy, replay, &mut previous)
-            .and_then(|report| {
-                self.check(points, policy, replay)?;
+            .and_then(|mut report| {
+                self.check_header(points, policy, replay)?;
+                // Candidate edits form a sorted prefix. Later enclosure-only edits
+                // append to the log and must never replace the original undo entry.
+                let candidate_edits = previous.len();
+                for (index, slab) in self.slabs.iter_mut().enumerate() {
+                    let enclosure = slab.checked_enclosure(points, policy, replay)?;
+                    if enclosure.as_ref() == slab.enclosure.as_deref() {
+                        continue;
+                    }
+                    let enclosure = enclosure
+                        .map(WitnessedSupportSlab3::store_enclosure)
+                        .transpose()?;
+                    if previous[..candidate_edits]
+                        .binary_search_by_key(&index, |(i, _)| *i)
+                        .is_err()
+                    {
+                        previous.try_reserve(1).map_err(|_| STORAGE_UNAVAILABLE)?;
+                        let replacement = slab.candidates();
+                        previous.push((index, std::mem::replace(slab, replacement)));
+                        report.axes_unchanged -= 1;
+                        report.axes_rebuilt += 1;
+                    }
+                    slab.enclosure = enclosure;
+                }
                 Ok(report)
             });
         if result.is_err() {
@@ -563,7 +683,7 @@ impl WitnessedSupportDop3 {
                         candidate_order(&distance, &current.min.distance, policy, replay),
                         Some(Ordering::Less)
                     ) {
-                        extended.get_or_insert_with(|| slab.clone()).min =
+                        extended.get_or_insert_with(|| slab.candidates()).min =
                             support_witness(vertex, &points[vertex], distance.clone());
                     }
                     let current = extended.as_ref().unwrap_or(slab);
@@ -571,7 +691,7 @@ impl WitnessedSupportDop3 {
                         candidate_order(&distance, &current.max.distance, policy, replay),
                         Some(Ordering::Greater)
                     ) {
-                        extended.get_or_insert_with(|| slab.clone()).max =
+                        extended.get_or_insert_with(|| slab.candidates()).max =
                             support_witness(vertex, &points[vertex], distance);
                     }
                 }
@@ -602,7 +722,7 @@ pub struct SupportDopRefreshReport {
     pub changed_vertices: usize,
     /// Number of support axes retained by the k-DOP.
     pub axis_count: usize,
-    /// Axes fully rebuilt because a min or max witness changed.
+    /// Axes with invalidated candidates or an enclosure-only change.
     pub axes_rebuilt: usize,
     /// Axes updated in place because a changed non-witness became more
     /// extreme.
@@ -616,7 +736,7 @@ pub struct SupportDopRefreshReport {
 /// Witnessed-DOP construction, refresh, or validation failure.
 ///
 /// On the receipt-bearing interfaces, rejected inputs and inconsistent evidence
-/// are decided errors. Required unresolved comparisons and refused slab or
+/// are decided errors. Required unresolved comparisons and refused slab, enclosure or
 /// undo storage are returned separately as [`PredicateOutcome::Unknown`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SupportDopValidationError {
@@ -640,6 +760,8 @@ pub enum SupportDopValidationError {
     WitnessNotMinimal,
     /// A max witness is not maximal for its axis.
     WitnessNotMaximal,
+    /// Replayed projection bounds or attaining indices differ from the retained enclosure.
+    EnclosureMismatch,
     /// Margin comparison is negative under the supplied policy.
     NegativeExpansion,
     /// Expansion kind, slab count, or zero-expansion state is contradictory.
@@ -1741,7 +1863,12 @@ fn compute_witnessed_slab(
             max = support_witness(vertex, point, distance);
         }
     }
-    Ok(WitnessedSupportSlab3 { axis, min, max })
+    Ok(WitnessedSupportSlab3 {
+        axis,
+        min,
+        max,
+        enclosure: None,
+    })
 }
 
 /// Validate the axis, both source witnesses, bound order, and every point's projection.
@@ -2667,6 +2794,7 @@ mod tests {
         let points = [p3(0, 0, 0), p3(1, 0, 0)];
         let axis = SupportDopAxis3::new([1, 0, 0]);
         let inverted = WitnessedSupportSlab3 {
+            enclosure: None,
             axis,
             min: support_witness(1, &points[1], 1.into()),
             max: support_witness(0, &points[0], 0.into()),
@@ -2679,6 +2807,7 @@ mod tests {
         let uncertain_point = Point3::new(terminal_zero(), 0.into(), 0.into());
         let uncertain_points = [uncertain_point.clone(), p3(0, 0, 0)];
         let uncertain = WitnessedSupportSlab3 {
+            enclosure: None,
             axis,
             min: support_witness(0, &uncertain_point, terminal_zero()),
             max: support_witness(1, &uncertain_points[1], 0.into()),
@@ -2691,6 +2820,7 @@ mod tests {
         let opaque_point = Point3::new(terminal_zero(), 0.into(), 0.into());
         let points = [p3(0, 0, 0), p3(1, 0, 0), opaque_point];
         let uncertain_min_order = WitnessedSupportSlab3 {
+            enclosure: None,
             axis,
             min: support_witness(0, &points[0], 0.into()),
             max: support_witness(1, &points[1], 1.into()),
@@ -2703,6 +2833,7 @@ mod tests {
         let opaque_point = Point3::new(terminal_zero(), 0.into(), 0.into());
         let points = [p3(-1, 0, 0), p3(0, 0, 0), opaque_point];
         let uncertain_max_order = WitnessedSupportSlab3 {
+            enclosure: None,
             axis,
             min: support_witness(0, &points[0], (-1).into()),
             max: support_witness(1, &points[1], 0.into()),
@@ -3001,5 +3132,216 @@ mod tests {
             assert!(result.value().is_some());
             assert_eq!(trace.operation_count("hyperlimit", "compare_reals"), count);
         }
+    }
+
+    /// An unresolved order permits candidate indices but does not prove
+    /// they give the entire interval. Both source orders must contain the
+    /// rational probe at the displaced endpoint after either conversion.
+    #[test]
+    fn witnessed_conversion_keeps_both_source_projections() {
+        let axes = [SupportDopAxis3::new([1, 0, 0])];
+        for sign in [-1, 1] {
+            for reverse in [false, true] {
+                let (delta, hidden) = crate::test_support::terminal_displacement(sign);
+                let mut points = [p3(0, 0, 0), Point3::new(hidden, 1.into(), 0.into())];
+                if reverse {
+                    points.reverse();
+                }
+                let PredicateOutcome::Decided {
+                    value: Ok(dop),
+                    certainty: Certainty::Approximate,
+                    ..
+                } = WitnessedSupportDop3::build(&points, &axes, None, APPROX)
+                else {
+                    panic!("missing qualified support")
+                };
+                let probe = Point3::new(delta, 0.into(), 0.into());
+                let raw = dop.to_support_dop3().unwrap();
+                let slab = &dop.slabs[0];
+                assert_eq!((slab.min.vertex, slab.max.vertex), (0, 0));
+                assert_eq!(raw.slabs()[0], slab.to_support_slab3());
+                assert_eq!(
+                    raw.classify_point(&probe, APPROX).value(),
+                    Some(ConvexPointLocation::Boundary)
+                );
+                let lo = slab.conservative_min_distance(&dop.expansion);
+                let hi = slab.conservative_max_distance(&dop.expansion);
+                assert_eq!(
+                    (raw.slabs()[0].min_witness, raw.slabs()[0].max_witness),
+                    (None, None)
+                );
+                assert_eq!(
+                    lo.certified_cmp_until(&hi, -2304).ordering(),
+                    Some(Ordering::Less)
+                );
+            }
+        }
+    }
+
+    /// A nonwitness moving just past the old maximum ties under the
+    /// terminal policy. Refresh must replace its raw support expression.
+    #[test]
+    fn witnessed_conversion_updates_nonwitness_extrema() {
+        let axes = [SupportDopAxis3::new([1, 0, 0])];
+        let initial = [p3(-2, 0, 0), p3(0, 0, 0), p3(-1, 0, 0)];
+        let mut dop = WitnessedSupportDop3::build(&initial, &axes, None, APPROX)
+            .value()
+            .unwrap()
+            .unwrap();
+        let original = dop.clone();
+        let (delta, hidden) = crate::test_support::terminal_displacement(1);
+        let changed = [
+            initial[0].clone(),
+            initial[1].clone(),
+            Point3::new(hidden, 0.into(), 0.into()),
+        ];
+        assert!(matches!(
+            dop.refresh(&changed, &[2], PredicatePolicy::STRICT),
+            PredicateOutcome::Unknown { .. }
+        ));
+        assert_eq!(dop, original);
+        assert!(matches!(
+            dop.replay(&changed, APPROX),
+            PredicateOutcome::Decided {
+                value: Err(SupportDopValidationError::EnclosureMismatch),
+                certainty: Certainty::Approximate,
+                ..
+            }
+        ));
+        let PredicateOutcome::Decided {
+            value: Ok(report),
+            certainty: Certainty::Approximate,
+            ..
+        } = dop.refresh(&changed, &[2, 2], APPROX)
+        else {
+            panic!("missing qualified refresh")
+        };
+        let probe = Point3::new(delta, 0.into(), 0.into());
+        let raw = dop.to_support_dop3().unwrap();
+        assert_eq!(
+            raw.classify_point(&probe, APPROX).value(),
+            Some(ConvexPointLocation::Boundary)
+        );
+        assert_eq!(report.axes_unchanged, 0);
+        assert_eq!(
+            (raw.slabs()[0].min_witness, raw.slabs()[0].max_witness),
+            (Some(0), None)
+        );
+        assert_eq!(dop.replay(&changed, APPROX).value(), Some(Ok(())));
+        dop.refresh(&initial, &[2], PredicatePolicy::STRICT)
+            .value()
+            .unwrap()
+            .unwrap();
+        assert_eq!(dop, original);
+    }
+
+    /// A later invalid witness restores both the changed candidate and its
+    /// new enclosure on an earlier axis. The retry applies the declared
+    /// margin to the full range, including the hidden positive displacement.
+    #[test]
+    fn witnessed_extension_with_enclosure_rolls_back_before_retry() {
+        let axes = [
+            SupportDopAxis3::new([1, 0, 0]),
+            SupportDopAxis3::new([0, 1, 0]),
+        ];
+        let points = [
+            p3(-2, -2, 0),
+            p3(0, 1, 0),
+            p3(-1, 0, 0),
+            p3(-1, 0, 0),
+            p3(-1, 2, 0),
+        ];
+        let expansion = SupportDopExpansionReport::integer_grid_rounding(2, 1.into());
+        let mut dop = WitnessedSupportDop3::build(&points, &axes, Some(expansion), APPROX)
+            .value()
+            .unwrap()
+            .unwrap();
+        let original = dop.clone();
+        let mut changed = points;
+        changed[2].x = (-3).into();
+        changed[3].x = crate::test_support::terminal_displacement(1).1;
+        changed[4].y = 3.into();
+        assert_eq!(
+            dop.refresh(&changed, &[2, 3], APPROX).value(),
+            Some(Err(SupportDopValidationError::WitnessPointMismatch))
+        );
+        assert_eq!(dop, original);
+        changed[4].y = 2.into();
+        let report = dop
+            .refresh(&changed, &[2, 3], APPROX)
+            .value()
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (
+                report.axes_extended,
+                report.axes_unchanged,
+                report.axes_rebuilt
+            ),
+            (1, 1, 0)
+        );
+        assert_eq!(dop.replay(&changed, APPROX).value(), Some(Ok(())));
+        let first = &dop.slabs[0];
+        assert_eq!(
+            first.conservative_min_distance(&dop.expansion),
+            Real::from(-4)
+        );
+        assert_eq!(
+            first
+                .conservative_max_distance(&dop.expansion)
+                .certified_cmp_until(&Real::one(), -2304)
+                .ordering(),
+            Some(Ordering::Greater)
+        );
+        // The deeper comparison can now prove the original candidate was
+        // strictly below the maximum. Re-select it using the new evidence.
+        assert_eq!(
+            dop.replay(&changed, APPROX).value(),
+            Some(Err(SupportDopValidationError::WitnessNotMaximal))
+        );
+        dop.refresh(&changed, &[3], APPROX)
+            .value()
+            .unwrap()
+            .unwrap();
+        assert_eq!(dop.slabs[0].max.vertex, 3);
+        assert_eq!(dop.replay(&changed, APPROX).value(), Some(Ok(())));
+    }
+
+    /// Only the axis whose final extrema required a terminal comparison
+    /// gets the two extra comparisons, independently on build and replay.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn witnessed_enclosure_dispatch_is_axis_local() {
+        use hyperreal::dispatch_trace;
+        let axes = [
+            SupportDopAxis3::new([1, 0, 0]),
+            SupportDopAxis3::new([0, 1, 0]),
+        ];
+        let points = [
+            p3(0, 0, 0),
+            Point3::new(terminal_zero(), 1.into(), 0.into()),
+        ];
+        dispatch_trace::reset();
+        let dop = dispatch_trace::with_recording(|| {
+            WitnessedSupportDop3::build(&points, &axes, None, APPROX)
+        })
+        .value()
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            dispatch_trace::take_trace().operation_count("hyperlimit", "compare_reals"),
+            24
+        );
+        assert!(dop.slabs[0].enclosure.is_some());
+        assert!(dop.slabs[1].enclosure.is_none());
+        dispatch_trace::reset();
+        assert_eq!(
+            dispatch_trace::with_recording(|| dop.replay(&points, APPROX)).value(),
+            Some(Ok(()))
+        );
+        assert_eq!(
+            dispatch_trace::take_trace().operation_count("hyperlimit", "compare_reals"),
+            18
+        );
     }
 }

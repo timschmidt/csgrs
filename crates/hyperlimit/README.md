@@ -339,10 +339,15 @@ A witnessed build takes source points, integer axes, optional expansion metadata
 and a predicate policy. Build, refresh and replay return a predicate outcome.
 Inspect its certainty on success or mismatch, and its refinement need on an
 undecided check. A failed refresh retains the previous slabs. Replaying current
-witnesses checks their source projections and extrema. Carry the original
+witnesses checks their source projections and retained bounds. Carry the original
 outcome separately when later operations depend on how those witnesses were selected.
 
-If a slab, undo log, box report or plane buffer cannot be reserved, the
+After a terminal tie, `slab.min` and `slab.max` identify candidates.
+Read the enclosing interval from `slab.to_support_slab3()`. Each bound
+can lack a proved source index. Replay can reject an old candidate
+after further refinement. Rebuild from the points when this happens.
+
+If a slab, enclosure, undo log, box report or plane buffer cannot be reserved, the
 predicate returns `Unknown` with `RefinementNeed::StorageUnavailable`.
 Increasing precision cannot recover that storage. Use
 `witnessed.to_support_dop3()?` to copy raw bounds and witness indices into

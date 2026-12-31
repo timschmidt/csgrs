@@ -5,6 +5,24 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Witnessed directional bounds (2026-12-31)
+
+Replace `WitnessedSupportSlab3` literals with `WitnessedSupportDop3::build`
+from source points and integer axes. Rebuild cached carriers that used
+approximate comparisons. The slab now stores a private enclosure when
+final validation uses a terminal decision. Its public `min` and `max` are
+policy-selected candidates. Read raw bounds from `to_support_slab3()`
+or `to_support_dop3()?` and handle each optional witness index separately.
+Keep the construction or refresh receipt alongside the converted result.
+For expanded bounds, supply a proven nonnegative margin in projection units
+to the slab's conservative distance methods.
+
+Handle `SupportDopValidationError::EnclosureMismatch` on replay. Changes
+to source expressions or available proofs can change the retained bounds
+or indices. Stronger proofs can also disqualify a candidate. Rebuild from
+the source if replay fails. A refresh that only replaces an enclosure
+counts as an axis rebuild even if no candidate was invalidated.
+
 ## Closed intervals and planar box queries (2026-12-31)
 
 Recompute cached interval, box and triangle-bound exclusions that used
