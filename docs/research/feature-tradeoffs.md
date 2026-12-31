@@ -14,6 +14,18 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Sturm isolation and point replay (30 December 2026)
+
+Keep the iterative traversal. Two 256 KiB stack failures now complete.
+Across [nine cases per policy](rustdoc-audit.part-6.md#sturm-isolation-and-point-replay-30-december-2026)
+the reports and dispatch traces matched. A 64-step refinement reduced
+peak live heap growth from 14,960 to 2,096 bytes. Two branching cases
+needed one additional 480-byte allocation each. Descartes reflection
+saved one 528-byte row at degree ten. Sample median changes ranged
+from −5.92% to +2.04%. The development probe grew by 4,100 bytes
+across text, data and BSS. Recheck the inline cell and spill capacity
+on larger branching workloads alongside expression extraction costs.
+
 ### Binary image endpoint ownership (30 December 2026)
 
 Keep the conditional source proof. On the [signed grid](rustdoc-audit.part-6.md#binary-image-endpoint-ownership-30-december-2026)

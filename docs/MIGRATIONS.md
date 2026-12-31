@@ -5,6 +5,24 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Replay exact point proposals (2026-12-30)
+
+Replace `certify_isolated_rational_root_witnesses` and
+`certify_isolated_rational_root_witnesses_with_config` with
+`certify_isolated_root_witnesses(analysis, base_context, reports, config)`.
+Pass `CandidateCertificationConfig::default()` to keep the default
+precision floor. A supplied `Real` can represent a radical.
+
+Match `NoPointWitness` in place of `NoExactRationalWitness`. A missing
+or unrecognized symbol on a point gives `MissingSymbol`.
+Only `ReplayRejected` establishes a violation. Without a proved
+violation, inspect `ReplayDomainFailure` for evaluation errors and
+`ReplayUndecided` for unresolved signs or an empty replay. Retain
+the nested row report for mixed outcomes. `ReplayCertified` proves
+the current active constraints at the proposed bindings. Use
+`represent_univariate_algebraic_roots_from_reports` when the root
+selection and census also need validation.
+
 ## Budget nested Taylor joins (2026-12-30)
 
 When joining generated models, allow one graph entry per simultaneously

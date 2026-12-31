@@ -1,11 +1,13 @@
 # CORE bug report
 
 Tested 28 December 2026 against [NYU-Courant-Institute/exactCorelib at e9b4e4af](https://github.com/NYU-Courant-Institute/exactCorelib/tree/e9b4e4af404e657d74741d0e1e6fb18ab19e0838/trunk).
-All source paths below are relative to `trunk`. The reproducer at
-the end uses the upstream C++ API directly. It requires no Rust
-code or comparison adapter.
-The serial and `quotient` runs on 29 December 2026 reproduced all 52
-individual outcomes at the same revision.
+All source paths below are relative to `trunk`. Both programs below use
+the upstream C++ API directly and require no Rust code or comparison adapter.
+
+On 29 and 30 December 2026 the serial and `quotient` runs reproduced
+all 52 individual outcomes at the same revision. The 30 December run
+also reproduced F1 and added a [separate resultant probe](#resultant-probe)
+for R9.
 
 **Status at this revision.** On x86-64 Linux with GCC 14.2.0,
 the serial reproducer found 40 failed checks and passed four
@@ -33,7 +35,7 @@ assertions and can share a cause with other IDs. Use the ID after
 
 L2 and G1 account for the two failures that depend on the intended
 contract. Q3 prints an observation without asserting a result.
-The separate probes, including the two C1 processes and R7, are
+The separate probes, including the two C1 processes, R7 and R9, are
 excluded from this table. See [Reproduction](#reproduction) for
 the standalone program and commands.
 
@@ -143,6 +145,28 @@ are symptoms, and some traces share the sites in R4.
 | GCD of p and (x−1)(x−2) | degree 2 | 192 | 10 |
 | Sturm count for p | 3 | 256 | 18 |
 | Eliminate y from y−x and y+x−1, evaluate at x = 7 | 13 | 808 | 45 |
+
+**R9. Resultant signs and derivative magnitude.** The separate
+[resultant probe](#resultant-probe) exercises the constant base case
+from R1–R2 with an odd degree and follows it through `res` and `disc`.
+The first three expectations come from evaluating the second
+polynomial at the root of the first.
+
+| Call | Expected | Observed |
+| --- | ---: | ---: |
+| `res(x−2, 3)` | 3 | −3 |
+| `res(x−2, x−5)` | −3 | 3 |
+| `res(x−2, x−2)` | 0 | 0 |
+| `res(x³−2, 3x²)` | 108 | −18 |
+| `disc(x³−2)` as a raw resultant | 108 | −18 |
+
+The three complex roots of the monic cubic have product 2.
+Multiplying the derivative values gives 3³ · 2² = 108.
+In `inc/CORE/poly/Poly.h` around lines 1565–1576, `disc` documents
+that it skips the discriminant sign and leading-coefficient correction.
+Even under that convention, the magnitude should be 108. The
+normalized discriminant is −108. The last two rows exercise the
+same computation.
 
 **F1. Integer bound conversion on LP64.** Constructing a
 `BigFloat` from the signed long 4,294,967,297 gives 4,294,967,296.
@@ -625,4 +649,42 @@ int main(int argc, char** argv) {
     return failures != 0;
 }
 #endif
+```
+
+## Resultant probe
+
+Save this second program as `resultants.cpp`. Use the same Bash
+arrays as in [Reproduction](#reproduction). The program returns 1
+if any check fails. On the tested revision four checks fail and the
+common-root control passes.
+
+```bash
+g++ "${flags[@]}" resultants.cpp "${sources[@]}" -lmpfr -lgmp -o resultants
+./resultants
+```
+
+```cpp
+#include <iostream>
+#include <CORE/CORE.h>
+#include <CORE/poly/Poly.h>
+#undef double
+#undef long
+
+int main() {
+    using Z = CORE::BigInt;
+    using P = CORE::Polynomial<Z>;
+    Z a[] = {-2,1}, b[] = {-5,1}, c[] = {3};
+    Z f[] = {-2,0,0,1}, d[] = {0,0,3};
+    int failures = 0;
+    auto check = [&](const char* label, const Z& got, int expected) {
+        std::cout << label << " got " << got << " expected " << expected << '\n';
+        failures += got != expected;
+    };
+    check("constant", CORE::res(P(1,a), P(0,c)), 3);
+    check("linear", CORE::res(P(1,a), P(1,b)), -3);
+    check("common root", CORE::res(P(1,a), P(1,a)), 0);
+    check("derivative", CORE::res(P(3,f), P(2,d)), 108);
+    check("proxy", CORE::disc(P(3,f)), 108);
+    return failures != 0;
+}
 ```

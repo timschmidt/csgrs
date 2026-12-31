@@ -10552,3 +10552,83 @@ mod axis_factors;
 #[cfg(feature = "expression-program")]
 #[path = "tensor_sign_storage/expressions.rs"]
 mod expressions;
+
+/// The roots −3, −1, 2 give initial bounds [−8,8]. Splits at 0, −4
+/// and −2 leave two simultaneous right siblings. The final allocation
+/// is the first spill from the inline slot. Every child is then terminal.
+#[test]
+fn sturm_pending_cell_storage() {
+    use hypersolve::{
+        Expr, Problem, RootIsolationStatus, isolate_univariate_polynomial_expr,
+        work_budget::{WorkBudget, with_budget},
+    };
+    let mut problem = Problem::default();
+    let x = Expr::anonymous_symbol(problem.add_variable("x", Real::zero()).into());
+    let p = (x.clone() + Expr::int(3)) * (x.clone() + Expr::int(1)) * (x - Expr::int(2));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let run = || isolate_univariate_polynomial_expr(5, &p, &problem, policy);
+        OBSERVED_NODE.set(Some(Layout::new::<()>()));
+        let expected = run();
+        let layout = OBSERVED_NODE.take().unwrap();
+        assert_eq!(expected.status, RootIsolationStatus::Isolated);
+        assert_eq!(expected.intervals.len(), 3);
+        #[cfg(feature = "dispatch-trace")]
+        {
+            use hyperreal::dispatch_trace as trace;
+            trace::reset();
+            assert_eq!(trace::with_recording(run), expected);
+            let snapshot = trace::take_trace();
+            assert_eq!(
+                snapshot.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                42
+            );
+            assert_eq!(snapshot.correlation_summary().approximation_events, 0);
+        }
+        let attempt = with_budget(WorkBudget::UNLIMITED, || {
+            refuse_layout_from_end(layout, 0, run)
+        });
+        assert_eq!(attempt.usage.refinements, 6);
+        let refused = attempt.result.unwrap();
+        assert_eq!(refused.status, RootIsolationStatus::StorageUnavailable);
+        assert!(refused.intervals.is_empty());
+        assert_eq!(run(), expected);
+    }
+}
+
+/// Descartes needs two full rows to form x¹⁰ − 1. Reflecting its odd
+/// coefficients for the negative half-line can consume the final row.
+#[test]
+fn descartes_reuses_the_extracted_coefficients() {
+    use hypersolve::count_descartes_univariate_polynomial_expr;
+    let problem = tenth_power_problem();
+    let layout = Layout::array::<Real>(11).unwrap();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let run = || {
+            count_descartes_univariate_polynomial_expr(
+                0,
+                &problem.constraints[0].residual,
+                &problem,
+                policy,
+            )
+        };
+        ROW.set(Some((layout, usize::MAX)));
+        let report = run();
+        let (_, remaining) = ROW.take().unwrap();
+        assert_eq!(usize::MAX - remaining, 2);
+        assert_eq!(report.positive_variations, Some(1));
+        assert_eq!(report.negative_variations, Some(1));
+        assert_eq!(report.zero_root_multiplicity, Some(0));
+        #[cfg(feature = "dispatch-trace")]
+        {
+            use hyperreal::dispatch_trace as trace;
+            trace::reset();
+            assert_eq!(trace::with_recording(run), report);
+            let snapshot = trace::take_trace();
+            assert_eq!(
+                snapshot.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                24
+            );
+            assert_eq!(snapshot.correlation_summary().approximation_events, 0);
+        }
+    }
+}

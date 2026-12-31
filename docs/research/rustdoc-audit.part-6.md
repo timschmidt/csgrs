@@ -15145,3 +15145,94 @@ Local evidence branch `rustdoc-images-20261230` at
 `15778e5d9ed08b73c7154424be94f0ec15640a5e` retains
 `docs/evidence/2026-12-30-images` (92 files, 437,050 bytes,
 digest `9fa60975628c282188fab082990a532537776070291e0bff99cd8dd31e134da5`).
+
+## Sturm isolation and point replay (30 December 2026)
+
+### Reproduced failures
+
+On `3753350c1` the 56 root isolation unit tests and 565 focused
+integration tests passed in release. Two further tests independently
+aborted on a 256 KiB thread stack. One separated the three roots of
+x(x² − 2⁻²⁰⁴⁸). The other bisected the bracket for 3x − 1 a further
+1,024 times. Each bisection retained another native frame.
+
+The parent also returned `ReplayRejected` for a point satisfying
+x = 0 alongside either an unresolved sign or an invalid square root.
+Both nested reports recorded zero violations. These are Hypersolve
+resource and evidence failures under P6, P8–P9 and P35–P37.
+
+### Whole-file review
+
+Read five files comprising 8,246 lines. Traced expression extraction,
+multiplicity, monic normalization, exact rational Horner bounds,
+Descartes reflection, Bernstein variation and subdivision, Sturm
+endpoint signs, distinct counts, image selection, optional refinement
+and replay. Checked point and ball decisions, normalized inequalities,
+soft constraints and proposal-only evidence against the summary
+queries. Reviewed the affected exports and allocation fixtures in
+part. The latter two files receive no whole-file credit.
+
+- Whole-file SHA-256 `crates/hypersolve/src/root_isolation.rs` `37da081d3b23f95c4cbc92dfd16f40fe39c93f691660623f1b2002f78eab84b6`
+- Whole-file SHA-256 `crates/hypersolve/src/root_isolation_monic_tests.rs` `a007093f7fd6f231423de47add859f9fe55dd881e1bbdb8ba5ad0e88e6c329e0`
+- Whole-file SHA-256 `crates/hypersolve/src/interval_migration/root_isolation.rs` `987acedd870d460bafd4c5a87f85777c2263fc77bf108f436deea0c0a4a49d5f`
+- Whole-file SHA-256 `crates/hypersolve/tests/root_isolation_depth.rs` `45d56b569fd748c966148401beee929732e36715d57167b9baa858b9af613421`
+- Whole-file SHA-256 `crates/hypersolve/src/certification.rs` `3ecbb2c3a4385e28ad54d3728625497bd71fcd3d47f7ee55d3e0b51b00c20a6a`
+
+### Checks and limits
+
+The iterative traversal visits left roots, the midpoint and right
+roots in order. Each deferred right cell owns a distinct future output.
+The nearest cell stays inline and older cells use checked storage.
+Denying the last of 2,051 splits withholds the whole row. Retry selects
+−2⁻¹⁰²⁴, zero and 2⁻¹⁰²⁴, including independent polynomial and interval
+checks. The non-dyadic singleton contracts to width 2⁻¹⁰²² and replays
+as 1/3. Storage refusal at two simultaneous siblings gives no intervals.
+Both policies retain 42 exact rational comparisons on that input and
+24 for Descartes on x¹⁰ − 1. The degree-ten test counts two full rows.
+
+The [new replay API](../MIGRATIONS.md#replay-exact-point-proposals-2026-12-30)
+accepts exact nonrational proposals and checks for a current binding
+key. Tests distinguish absent points and keys, a radical, an empty
+active set, mixed violation and domain failure, and unresolved signs.
+A point proposal carries source indices without authenticating them.
+These tests give no general bound on expression depth, scalar memory,
+coefficient growth or candidate report allocation.
+
+All 18 parent and candidate release report and dispatch snapshots
+matched on nine workloads under each policy. The
+[tradeoff entry](feature-tradeoffs.md#sturm-isolation-and-point-replay-30-december-2026)
+records allocation changes and sample timings. All measured calls
+returned to zero live heap delta after drop. The probe measures
+allocator requests and development binary sizes only.
+
+Stable ran 753 library tests, 569 integration tests, 41 doctests and
+85 no-default integration tests. Release ran 59 isolation unit and
+569 integration tests. Formatting, all-feature Hypersolve library
+and test Clippy with warnings denied and 42 Hypercurve tests passed.
+Nightly matched documentation for 753 library and 375 integration
+tests and ran 434 tests. Public and private builds passed 2,330 field
+checks, 1,360 public and 1,670 private derived method checks, and
+links on 1,097 public and 2,470 private pages. Inspected the rendered
+replay function, status enums and configuration. A preliminary WASI
+count included the native-only 64-bit word test. The final comparison
+checked every name and ran all 374 applicable tests successfully.
+The workspace scan found 104,047 literal declarations, 1,927 modules
+with inner documentation and three README inclusions. All 1,300 block
+locals and 115 prior integration hashes matched. Full CI was waived.
+
+### CORE
+
+Matched 85 pinned inputs and supplied the missing MPFR development
+files in scratch. The polynomial and cubic consumers passed 31 tests.
+Running the four ignored comparisons separately reproduced all four
+known discrepancies. The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+now includes a standalone R9 probe. The derivative resultant of x³ − 2
+was −18 instead of 108, even before discriminant normalization.
+All 52 serial and quotient outcomes matched the archive at `e9b4e4af`.
+F1 again counted zero roots through the rounded long and one through
+BigInt. The R9 results are separate from the earlier totals.
+
+Local evidence branch `rustdoc-isolation-20261230` at
+`6211c483f25f97aaf16157a9c139df2bbd18f297` retains
+`docs/evidence/2026-12-30-isolation` (86 files, 362,128 bytes,
+digest `a13d598b594e3727b33fb7d427f07beed9dbbe640599c2beea9c5f8eabf94b97`).

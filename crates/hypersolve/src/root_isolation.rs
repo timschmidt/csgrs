@@ -1,10 +1,19 @@
 //! Exact univariate algebraic root isolation.
 //!
-//! This module is a proof package, not a numerical proposal engine. It extracts
-//! exact-rational univariate polynomial residuals, reduces repeated factors,
-//! and isolates distinct real roots with Sturm sign-variation counts over
-//! rational intervals. All root and degree decisions use the certified stages
-//! of the supplied predicate policy. Candidate replay carries its own policy and receipt.
+//! Whole-line isolation extracts a univariate equation with rational
+//! coefficients, removes repeated factors and partitions its distinct real
+//! roots by Sturm variations. A [Sturm chain](UnivariateSturmSequence) can
+//! also count roots of polynomials with exact real coefficients when the
+//! required comparisons and divisions can be certified.
+//!
+//! Descartes and Bernstein variation bounds concern roots counted with
+//! multiplicity. The Bernstein interval bound excludes its endpoints. A
+//! selected Sturm interval instead counts distinct roots and normally owns
+//! its upper endpoint. See [interval refinement](refine_isolated_univariate_polynomial_interval)
+//! for the convention when an explicit witness is present.
+//!
+//! Root and degree decisions use the certified stages of the requested
+//! predicate policy. Candidate replay has its own precision limit and report.
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, TryReserveError};
@@ -53,13 +62,15 @@ pub enum RootIsolationStatus {
     IdenticallyZero,
     /// Every distinct real root was isolated.
     Isolated,
-    /// Roots were isolated after removing repeated factors.
+    /// Real roots were isolated after removing repeated factors.
+    /// The repeated factors themselves need not have real roots.
     MultipleRoot,
     /// The nonzero polynomial has no real roots.
     NoRealRoots,
     /// The row is outside the exact-rational univariate package.
     UnsupportedCoefficient,
-    /// A required GCD, Sturm or output row could not be reserved. No intervals are published.
+    /// A coefficient row, chain, pending cell or output reservation failed.
+    /// The affected equation publishes no intervals.
     StorageUnavailable,
     /// A work denial or cancellation stopped this row. No intervals are available.
     BudgetExhausted,
@@ -520,33 +531,40 @@ pub struct IsolatedRootRefinementReport {
     pub message: Option<String>,
 }
 
-/// Replay status for an exact rational root witness found by isolation.
+/// Outcome of testing one isolated point against the current problem.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AlgebraicRootCandidateStatus {
-    /// The isolating interval did not land on an exact rational root witness.
-    NoExactRationalWitness,
-    /// The exact rational witness was replayed and certified against all
-    /// active residuals.
+    /// The interval supplied no point. A bracket can still contain a rational root.
+    NoPointWitness,
+    /// A point was supplied but its symbol is absent from the report or problem.
+    MissingSymbol,
+    /// At least one active residual was checked and every active row was proved satisfied.
     ReplayCertified,
-    /// The exact rational witness replayed but did not satisfy every active
-    /// residual.
+    /// At least one active residual was proved violated. Other rows may be unresolved.
     ReplayRejected,
+    /// Evaluation failed for a row and no violation was proved. Inspect the row diagnostic.
+    ReplayDomainFailure,
+    /// No violation or evaluation failure was found, but a sign remains
+    /// unresolved at the precision limit or there are no active rows.
+    ReplayUndecided,
 }
 
-/// Candidate replay report for one isolated root interval.
+/// Candidate replay for one reported interval. The indices identify the
+/// proposed witness. Certification concerns only the current active rows
+/// under the candidate bindings.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AlgebraicRootCandidateReport {
-    /// Source constraint index from the isolation report.
+    /// Source constraint index copied from the isolation report.
     pub constraint_index: usize,
-    /// Solver symbol bound for replay.
+    /// Proposed binding key. A missing or unknown key prevents replay.
     pub symbol: Option<SymbolId>,
     /// Root interval ordinal within the isolation report.
     pub interval_index: usize,
-    /// Exact rational root witness, when one exists.
+    /// Supplied point, including when the binding key is missing.
     pub exact_root: Option<Real>,
-    /// Full candidate certification report for exact rational witnesses.
+    /// Full active-row evidence whenever the point could be bound.
     pub certification: Option<CandidateCertificationReport>,
-    /// Replay status.
+    /// Summary of the replay or the reason it could not start.
     pub status: AlgebraicRootCandidateStatus,
 }
 
@@ -590,9 +608,9 @@ pub struct DescartesRootCountReport {
     pub positive_variations: Option<usize>,
     /// Descartes upper bound for negative roots, computed from `p(-x)`.
     pub negative_variations: Option<usize>,
-    /// True positive-root count has the same parity as this value.
+    /// Parity of the positive root count including multiplicities.
     pub positive_root_count_parity: Option<usize>,
-    /// True negative-root count has the same parity as this value.
+    /// Parity of the negative root count including multiplicities.
     pub negative_root_count_parity: Option<usize>,
     /// Compact unsupported/undecided reason.
     pub message: Option<String>,
@@ -833,10 +851,22 @@ pub fn isolate_univariate_polynomial_expr(
 
 /// Isolate distinct real roots for one expression with refinement controls.
 ///
+/// Return distinct roots in increasing order. The initial symmetric
+/// power-of-two bounds exclude all roots at and beyond their endpoints.
+/// A root found at a midpoint is emitted once as a singleton after
+/// its left subtree. A bracket without a witness has two nonroot ends.
+///
 /// Each split consumes one root-refinement unit, including mandatory
 /// separation and clearing a root on an open boundary. A zero allowance
 /// permits a split-free result. A recorded refusal or cancellation instead
 /// stops even a constant row. Retry the original expression in a fresh scope.
+///
+/// Subdivision uses constant call depth. It keeps the nearest deferred
+/// right cell inline and reserves space for older cells as needed. Each
+/// deferred cell accounts for at least one distinct root, so separation
+/// depth alone cannot grow this stack. A refused reservation withholds
+/// all intervals for this row. These limits do not cover recursive source
+/// extraction, coefficient growth or scalar arithmetic.
 pub fn isolate_univariate_polynomial_expr_with_config(
     constraint_index: usize,
     expression: &Expr,
@@ -1545,75 +1575,81 @@ fn refine_owned_one_root_interval(
     )
 }
 
-/// Replay exact rational root witnesses produced by isolation.
+/// Replay supplied root witnesses as candidates for all active constraints.
 ///
-/// Sturm isolation usually returns intervals, not concrete algebraic numbers.
-/// When subdivision lands on a rational root exactly, this helper binds that
-/// witness into a cloned candidate context and replays the full analysis
-/// problem. Non-rational intervals are reported as explicit non-witnesses
-/// rather than approximated. This follows the standard real-root isolation model and
-/// the exact-decision rule that constructed algebraic evidence still needs exact replay
-/// before becoming a solver decision.
-pub fn certify_isolated_rational_root_witnesses(
-    analysis: &ProblemAnalysis<'_>,
-    base_context: &EvaluationContext,
-    reports: &[UnivariateRootIsolationReport],
-) -> Vec<AlgebraicRootCandidateReport> {
-    certify_isolated_rational_root_witnesses_with_config(
-        analysis,
-        base_context,
-        reports,
-        CandidateCertificationConfig::default(),
-    )
-}
-
-/// Replay exact rational root witnesses with a candidate-certification policy.
-pub fn certify_isolated_rational_root_witnesses_with_config(
+/// Return one result per interval in report order. Rows with no intervals
+/// produce no candidates. A bracket without a witness is never sampled.
+/// Bind each supplied `Real` point, including a nonrational one, in a fresh
+/// clone of `base_context`. All other bindings retain their original values.
+///
+/// The source indices are provenance. Replay checks the current problem
+/// at the proposed point without authenticating the interval or census.
+/// Use [`crate::represent_univariate_algebraic_roots_from_reports`] to check
+/// retained isolation evidence. A certified violation takes precedence over
+/// evaluation failures and unresolved signs. The nested report keeps every
+/// row. The precision floor limits sign refinement, leaving total evaluation
+/// work, context copies and report storage unbounded.
+///
+/// ```
+/// use hyperreal::Real;
+/// use hypersolve::{AlgebraicRootCandidateStatus, CandidateCertificationConfig, Constraint,
+///     Expr, PredicatePolicy, Problem, RootIsolationConfig, certify_isolated_root_witnesses,
+///     context_from_problem, isolate_univariate_polynomial_roots_with_config};
+///
+/// let mut problem = Problem::default();
+/// let x = Expr::anonymous_symbol(problem.add_variable("x", Real::one()).into());
+/// problem.add_constraint(Constraint::equality("origin", x));
+/// let analysis = problem.analyze();
+/// let roots = isolate_univariate_polynomial_roots_with_config(&analysis, RootIsolationConfig {
+///     policy: PredicatePolicy::STRICT,
+///     max_interval_width: Some(Real::one()),
+///     max_refinement_steps: 1,
+/// });
+/// let candidates = certify_isolated_root_witnesses(
+///     &analysis, &context_from_problem(&problem), &roots, CandidateCertificationConfig::default(),
+/// );
+/// assert_eq!(candidates[0].status, AlgebraicRootCandidateStatus::ReplayCertified);
+/// assert_eq!(candidates[0].exact_root, Some(Real::zero()));
+/// ```
+pub fn certify_isolated_root_witnesses(
     analysis: &ProblemAnalysis<'_>,
     base_context: &EvaluationContext,
     reports: &[UnivariateRootIsolationReport],
     certification_config: CandidateCertificationConfig,
 ) -> Vec<AlgebraicRootCandidateReport> {
+    use AlgebraicRootCandidateStatus::*;
     let mut candidates = Vec::new();
     for report in reports {
+        let symbol = report
+            .symbol
+            .filter(|id| analysis.problem().variables.iter().any(|v| v.symbol == *id));
         for (interval_index, interval) in report.intervals.iter().enumerate() {
-            let Some(root) = interval.exact_root.clone() else {
-                candidates.push(AlgebraicRootCandidateReport {
-                    constraint_index: report.constraint_index,
-                    symbol: report.symbol,
-                    interval_index,
-                    exact_root: None,
-                    certification: None,
-                    status: AlgebraicRootCandidateStatus::NoExactRationalWitness,
-                });
-                continue;
-            };
-            let Some(symbol) = report.symbol else {
-                candidates.push(AlgebraicRootCandidateReport {
-                    constraint_index: report.constraint_index,
-                    symbol: None,
-                    interval_index,
-                    exact_root: Some(root),
-                    certification: None,
-                    status: AlgebraicRootCandidateStatus::NoExactRationalWitness,
-                });
-                continue;
-            };
-            let mut candidate = base_context.clone();
-            candidate.bind(symbol, root.clone());
-            let certification =
-                certify_candidate_with_config(analysis, &candidate, certification_config);
-            let status = if certification.all_satisfied() {
-                AlgebraicRootCandidateStatus::ReplayCertified
-            } else {
-                AlgebraicRootCandidateStatus::ReplayRejected
+            let (status, certification) = match (&interval.exact_root, symbol) {
+                (None, _) => (NoPointWitness, None),
+                (Some(_), None) => (MissingSymbol, None),
+                (Some(root), Some(symbol)) => {
+                    let mut candidate = base_context.clone();
+                    candidate.bind(symbol, root.clone());
+                    let replay =
+                        certify_candidate_with_config(analysis, &candidate, certification_config);
+                    let status = if replay.all_satisfied() {
+                        ReplayCertified
+                    } else if replay.has_certified_violation() {
+                        ReplayRejected
+                    } else if replay.domain_failure_rows != 0 {
+                        ReplayDomainFailure
+                    } else {
+                        ReplayUndecided
+                    };
+                    (status, Some(replay))
+                }
             };
             candidates.push(AlgebraicRootCandidateReport {
                 constraint_index: report.constraint_index,
-                symbol: Some(symbol),
+                symbol: report.symbol,
                 interval_index,
-                exact_root: Some(root),
-                certification: Some(certification),
+                exact_root: interval.exact_root.clone(),
+                certification,
                 status,
             });
         }
@@ -1646,7 +1682,11 @@ pub fn count_descartes_univariate_polynomial_roots(
     reports
 }
 
-/// Compute Descartes sign-variation bounds for one expression.
+/// Count coefficient variations of `p(x)` and `p(-x)` in that order.
+/// Each bounds the corresponding positive or negative real roots with
+/// multiplicity. Powers of x at zero are counted separately. For a
+/// nonconstant row the coefficients must have stored rational values.
+/// Reuse the extracted row for reflection after the positive count.
 pub fn count_descartes_univariate_polynomial_expr(
     constraint_index: usize,
     expression: &Expr,
@@ -1775,7 +1815,7 @@ pub fn count_descartes_univariate_polynomial_expr(
             );
         }
     };
-    let mut reflected = poly.clone();
+    let mut reflected = poly;
     for (degree, coefficient) in reflected.iter_mut().enumerate() {
         if degree % 2 == 1 {
             *coefficient = -coefficient.clone();
@@ -1787,7 +1827,7 @@ pub fn count_descartes_univariate_polynomial_expr(
             return descartes_report(
                 constraint_index,
                 symbol,
-                Some(poly.len().saturating_sub(1)),
+                Some(reflected.len().saturating_sub(1)),
                 DescartesRootCountStatus::Undecided,
                 Some(zero_root_multiplicity),
                 Some(positive),
@@ -1799,7 +1839,7 @@ pub fn count_descartes_univariate_polynomial_expr(
     descartes_report(
         constraint_index,
         symbol,
-        Some(poly.len().saturating_sub(1)),
+        Some(reflected.len().saturating_sub(1)),
         DescartesRootCountStatus::Counted,
         Some(zero_root_multiplicity),
         Some(positive),
@@ -2477,14 +2517,80 @@ struct SturmIsolationNode {
     refinement_step: usize,
 }
 
-/// Split a nonempty cell at its exact midpoint, subtract a midpoint root from the left count,
-/// and publish children and any midpoint witness in increasing order.
+/// Visit open cells in source order. Each deferred right cell owns a
+/// distinct future output, either its left boundary or an interior root.
+/// A run of splits with just one occupied child needs no pending storage.
+/// The caller reserves one output per root and discards the row on error.
 fn isolate_interval(
     sturm: &UnivariateSturmSequence,
-    node: SturmIsolationNode,
+    mut node: SturmIsolationNode,
     config: &RootIsolationConfig,
     intervals: &mut Vec<IsolatedRootInterval>,
 ) -> Result<(), RootIsolationStatus> {
+    // Keep the nearest sibling inline. Two-root splits need no heap stack.
+    let mut nearest = None;
+    let mut pending = Vec::new();
+    loop {
+        let right = loop {
+            if node.root_count == 0 {
+                break None;
+            }
+            if node.root_count == 1 {
+                let refine = should_refine_one_root_interval(
+                    &node.lower,
+                    &node.upper,
+                    config,
+                    node.refinement_step,
+                )
+                .ok_or(RootIsolationStatus::Undecided)?;
+                if !node.lower_is_root && !node.upper_is_root && !refine {
+                    intervals.push(IsolatedRootInterval {
+                        lower: node.lower,
+                        upper: node.upper,
+                        exact_root: None,
+                        distinct_root_count: 1,
+                    });
+                    break None;
+                }
+            }
+            let (left, right) = split_sturm_cell(sturm, node, config.policy)?;
+            if left.root_count == 0 {
+                break Some(right);
+            }
+            if (right.lower_is_root || right.root_count != 0)
+                && let Some(older) = nearest.replace(right)
+            {
+                pending
+                    .try_reserve(1)
+                    .map_err(|_| RootIsolationStatus::StorageUnavailable)?;
+                pending.push(older);
+            }
+            node = left;
+        };
+        let Some(right) = right.or_else(|| nearest.take()).or_else(|| pending.pop()) else {
+            return Ok(());
+        };
+        // A midpoint is the lower boundary of its right child. Emit it
+        // once after all smaller roots, even if that child has no interior roots.
+        if right.lower_is_root {
+            intervals.push(IsolatedRootInterval {
+                lower: right.lower.clone(),
+                upper: right.lower.clone(),
+                exact_root: Some(right.lower.clone()),
+                distinct_root_count: 1,
+            });
+        }
+        node = right;
+    }
+}
+
+/// Charge one bisection and partition the open count between the two
+/// open children and a possible root at their shared endpoint.
+fn split_sturm_cell(
+    sturm: &UnivariateSturmSequence,
+    node: SturmIsolationNode,
+    policy: PredicatePolicy,
+) -> Result<(SturmIsolationNode, SturmIsolationNode), RootIsolationStatus> {
     let SturmIsolationNode {
         lower,
         upper,
@@ -2493,24 +2599,6 @@ fn isolate_interval(
         root_count,
         refinement_step,
     } = node;
-    let policy = config.policy;
-    if root_count == 0 {
-        return Ok(());
-    }
-    if root_count == 1 {
-        let refine = should_refine_one_root_interval(&lower, &upper, config, refinement_step)
-            .ok_or(RootIsolationStatus::Undecided)?;
-        if !lower_is_root && !upper_is_root && !refine {
-            intervals.push(IsolatedRootInterval {
-                lower,
-                upper,
-                exact_root: None,
-                distinct_root_count: 1,
-            });
-            return Ok(());
-        }
-    }
-
     crate::work_budget::consume(crate::work_budget::WorkKind::RootRefinement, 1)
         .map_err(|_| RootIsolationStatus::BudgetExhausted)?;
     let midpoint = ((lower.clone() + upper.clone()) / Real::from(2))
@@ -2541,8 +2629,7 @@ fn isolate_interval(
     } else {
         0
     };
-    isolate_interval(
-        sturm,
+    Ok((
         SturmIsolationNode {
             lower,
             upper: midpoint.clone(),
@@ -2551,19 +2638,6 @@ fn isolate_interval(
             root_count: left_count,
             refinement_step: child_refinement_step,
         },
-        config,
-        intervals,
-    )?;
-    if midpoint_is_root {
-        intervals.push(IsolatedRootInterval {
-            lower: midpoint.clone(),
-            upper: midpoint.clone(),
-            exact_root: Some(midpoint.clone()),
-            distinct_root_count: 1,
-        });
-    }
-    isolate_interval(
-        sturm,
         SturmIsolationNode {
             lower: midpoint,
             upper,
@@ -2572,9 +2646,7 @@ fn isolate_interval(
             root_count: right_count,
             refinement_step: child_refinement_step,
         },
-        config,
-        intervals,
-    )
+    ))
 }
 
 /// Within the additional step allowance, request a split only when the configured width is exceeded.
@@ -4691,7 +4763,7 @@ mod tests {
         }
     }
 
-    /// Exercise integer exponent selection on a polynomial with a 300-bit coefficient.
+    /// Exercise integer exponent selection on a polynomial with the coefficient −2³⁰⁰.
     #[test]
     fn dyadic_fujiwara_bound_is_exact_and_tightens_large_middle_coefficients() {
         let huge = BigInt::one() << 300_usize;
@@ -5410,6 +5482,135 @@ mod tests {
         assert!(reports[0].message.is_some());
     }
 
+    /// A witness for x=0 satisfies that equality. A second active row may
+    /// lack a sign proof or fail evaluation. Neither proves a violation.
+    #[test]
+    fn isolated_candidate_replay_requires_a_proved_violation_for_rejection() {
+        for (extra, unknown, failed) in [
+            (Expr::real(crate::test_support::terminal_zero()), 1, 0),
+            (Expr::int(-1).sqrt(), 0, 1),
+        ] {
+            let mut problem = Problem::default();
+            let x = Expr::anonymous_symbol(problem.add_variable("x", real(7)).into());
+            problem.add_constraint(Constraint::equality("zero", x));
+            problem.add_constraint(Constraint::equality("extra", extra));
+            let analysis = problem.analyze();
+            let reports = isolate_univariate_polynomial_roots_with_config(
+                &analysis,
+                RootIsolationConfig {
+                    policy: PredicatePolicy::STRICT,
+                    max_interval_width: Some(real(1)),
+                    max_refinement_steps: 1,
+                },
+            );
+            let context = context_from_problem(&problem);
+            let candidates = certify_isolated_root_witnesses(
+                &analysis,
+                &context,
+                &reports,
+                CandidateCertificationConfig::default(),
+            );
+            assert_eq!(candidates.len(), 1);
+            let candidate = &candidates[0];
+            assert_eq!(candidate.exact_root, Some(real(0)));
+            let replay = candidate.certification.as_ref().unwrap();
+            assert_eq!(replay.certified_satisfied_rows, 1);
+            assert_eq!(replay.bounded_unknown_rows, unknown);
+            assert_eq!(replay.domain_failure_rows, failed);
+            assert!(!replay.has_certified_violation());
+            assert_eq!(
+                candidate.status,
+                if failed == 1 {
+                    AlgebraicRootCandidateStatus::ReplayDomainFailure
+                } else {
+                    AlgebraicRootCandidateStatus::ReplayUndecided
+                }
+            );
+            assert_eq!(context.bindings()[&SymbolId(0)], real(7));
+        }
+    }
+
+    /// Replay one proposal against each active set. An empty set supplies
+    /// no evidence and a proved violation survives a different row's failure.
+    #[test]
+    fn isolated_replay_retains_mixed_outcomes_and_requires_active_evidence() {
+        let mut problem = Problem::default();
+        let x = Expr::anonymous_symbol(problem.add_variable("x", real(0)).into());
+        problem.add_constraint(Constraint::equality("zero", x));
+        let context = context_from_problem(&problem);
+        let reports = isolate_univariate_polynomial_roots_with_config(
+            &problem.analyze(),
+            RootIsolationConfig {
+                max_interval_width: Some(real(1)),
+                max_refinement_steps: 1,
+                ..Default::default()
+            },
+        );
+        let replay = |p: &Problem| {
+            certify_isolated_root_witnesses(&p.analyze(), &context, &reports, Default::default())
+        };
+        problem.constraints[0].active = false;
+        let empty = replay(&problem);
+        assert_eq!(
+            empty[0].status,
+            AlgebraicRootCandidateStatus::ReplayUndecided
+        );
+        assert!(empty[0].certification.as_ref().unwrap().rows.is_empty());
+
+        problem.add_constraint(Constraint::equality("domain", Expr::int(-1).sqrt()));
+        problem.add_constraint(Constraint::equality("violation", Expr::int(1)));
+        let mixed = replay(&problem);
+        assert_eq!(
+            mixed[0].status,
+            AlgebraicRootCandidateStatus::ReplayRejected
+        );
+        let report = mixed[0].certification.as_ref().unwrap();
+        assert_eq!(report.domain_failure_rows, 1);
+        assert_eq!(report.certified_violation_rows, 1);
+        assert!(report.has_certified_violation());
+    }
+
+    /// A radical witness can be proposed directly. A stale or missing
+    /// binding key must never certify the unchanged, already valid context.
+    #[test]
+    fn isolated_replay_checks_the_binding_key_before_certification() {
+        use AlgebraicRootCandidateStatus::*;
+        let mut problem = Problem::default();
+        let point = real(2).sqrt().unwrap();
+        let x = Expr::anonymous_symbol(problem.add_variable("x", point.clone()).into());
+        problem.add_constraint(Constraint::equality("square", x.powi(2) - Expr::int(2)));
+        let analysis = problem.analyze();
+        let mut rows = isolate_univariate_polynomial_roots(&analysis, PredicatePolicy::STRICT);
+        let replay = |rows: &[_]| {
+            certify_isolated_root_witnesses(
+                &analysis,
+                &context_from_problem(&problem),
+                rows,
+                Default::default(),
+            )
+        };
+        let before = replay(&rows);
+        assert!(
+            before
+                .iter()
+                .all(|c| c.status == NoPointWitness && c.certification.is_none())
+        );
+        rows[0].intervals[1].exact_root = Some(point.clone());
+        let valid = replay(&rows);
+        assert_eq!(valid[1].status, ReplayCertified);
+        assert_eq!(valid[1].interval_index, 1);
+        for key in [None, Some(SymbolId(27))] {
+            rows[0].symbol = key;
+            let result = replay(&rows);
+            assert_eq!(result[0].status, NoPointWitness);
+            let candidate = &result[1];
+            assert_eq!(candidate.status, MissingSymbol);
+            assert_eq!(candidate.symbol, key);
+            assert_eq!(candidate.exact_root.as_ref(), Some(&point));
+            assert!(candidate.certification.is_none());
+        }
+    }
+
     /// Check bounded isolation and replay the retained rational candidate against its equality.
     #[test]
     fn bounded_refinement_and_rational_witness_replay_are_explicit() {
@@ -5438,10 +5639,11 @@ mod tests {
                 .iter()
                 .any(|interval| interval.exact_root == Some(real(1)))
         );
-        let candidates = certify_isolated_rational_root_witnesses(
+        let candidates = certify_isolated_root_witnesses(
             &analysis,
             &context_from_problem(&problem),
             &reports,
+            CandidateCertificationConfig::default(),
         );
 
         assert!(candidates.iter().any(|candidate| {

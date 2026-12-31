@@ -1327,7 +1327,7 @@ pub use resultant::subresultant_chain_univariate_polynomials;
 /// Links an isolated interval with the outcome of replaying its candidate witness.
 ///
 pub use root_isolation::AlgebraicRootCandidateReport;
-/// Describes whether isolation supplied a rational point suitable for certification.
+/// Distinguishes missing inputs, proved satisfaction or violation, failed evaluation and undecided replay.
 ///
 pub use root_isolation::AlgebraicRootCandidateStatus;
 /// Records sign variations after restricting a polynomial to the query interval.
@@ -1386,12 +1386,8 @@ pub use root_isolation::UnivariateSturmPoint;
 /// Retains a sign-preserving polynomial sequence for repeated root counts.
 ///
 pub use root_isolation::UnivariateSturmSequence;
-/// Checks the rational point witnesses supplied by isolation against the candidate constraints.
-///
-pub use root_isolation::certify_isolated_rational_root_witnesses;
-/// Uses explicit certification settings when replaying rational point witnesses.
-///
-pub use root_isolation::certify_isolated_rational_root_witnesses_with_config;
+/// Replay each supplied point at the chosen certification precision against all active constraints.
+pub use root_isolation::certify_isolated_root_witnesses;
 /// Bounds roots of one expression by variation in its restricted Bernstein coefficients.
 ///
 pub use root_isolation::count_bernstein_univariate_polynomial_interval_expr;
