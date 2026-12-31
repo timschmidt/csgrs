@@ -10,6 +10,10 @@ use hyperlimit::{compare_reals, point3_equal};
 #[path = "periodic_cylinder.rs"]
 mod periodic;
 
+/// Select the common quintic trim independently of the target edge.
+#[path = "quintic_split.rs"]
+mod quintic_split;
+
 /// Construct a fixture fraction exactly. The denominator must be nonzero.
 pub fn ratio(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
@@ -75,33 +79,36 @@ fn reload_named(model: &Model, label: &str) -> Model {
     loaded
 }
 
-/// Compare each represented pcurve endpoint lifted through its owning
-/// surface with the corresponding spatial edge point. Skip endpoints
-/// without explicit UV coordinates. Complete image checks run in admission.
+/// Pair records in arena order for a topology-preserving similarity.
+/// Reject a missing or extra record before zip can truncate either side.
+/// Shared pcurves can acquire distinct charts, so compare the corresponding
+/// topological records, without requiring the pcurve table to keep its size.
+#[track_caller]
+fn corresponding<A: ExactSizeIterator, B: ExactSizeIterator>(
+    source: A,
+    image: B,
+) -> std::iter::Zip<A, B> {
+    assert_eq!(source.len(), image.len(), "transformed record count");
+    source.zip(image)
+}
+
+/// Compare both pcurve endpoints lifted through their owning surface
+/// with the corresponding spatial edge points. Keep any selected UV
+/// intact. Admission checks the complete image between endpoints.
 pub fn check_images(model: &Model) {
     for edge_use in model.edge_uses() {
         let pcurve = edge_use.pcurve();
         for parameter in [pcurve.start_parameter(), pcurve.end_parameter()] {
             let uv = pcurve.point_at(&parameter).unwrap();
-            let Some(uv) = uv.coordinates() else { continue };
-            let on_surface = edge_use
-                .wire()
-                .face()
-                .surface()
-                .point_at(&{
-                    let uv = &Point2::new(uv.x().clone(), uv.y().clone());
-                    hypercurve::Point2::new(uv.x.clone(), uv.y.clone()).into()
-                })
-                .map(|point| {
-                    point
-                        .try_coordinates()
-                        .expect("represented surface fixture")
-                        .clone()
-                })
-                .unwrap();
+            let on_surface = edge_use.wire().face().surface().point_at(&uv).unwrap();
+            if uv.coordinates().is_some() {
+                on_surface
+                    .try_coordinates()
+                    .expect("represented surface fixture");
+            }
             let edge_parameter = edge_use.edge_parameter_at(&parameter).unwrap();
             let on_edge = edge_use.edge().curve().point_at(&edge_parameter).unwrap();
-            assert!(on_edge.coincides_with(&on_surface.into()).unwrap());
+            assert!(on_edge.coincides_with(&on_surface).unwrap());
         }
     }
 }
@@ -203,7 +210,8 @@ pub fn primitives() {
                     &restored.solids().next().unwrap().volume().unwrap(),
                     &volume,
                 );
-                for (before, after) in source.model().vertices().zip(restored.vertices()) {
+                for (before, after) in corresponding(source.model().vertices(), restored.vertices())
+                {
                     assert_eq!(
                         point3_equal(
                             before.point().try_coordinates().unwrap(),
@@ -384,7 +392,7 @@ pub fn clipped_and_voids() {
                     &(&expected * &scale * &scale * &scale),
                     &format!("{name}: scaled {scale:?} reflected={reflected}"),
                 );
-                for (before, after) in source.model().solids().zip(loaded.solids()) {
+                for (before, after) in corresponding(source.model().solids(), loaded.solids()) {
                     for point in [
                         point(0, 0, 0),
                         point(0, 0, 4),
@@ -409,23 +417,12 @@ pub fn clipped_and_voids() {
 }
 
 /// Retain a selected axial split through three reflected scale and inverse
-/// cycles, splitting again after replay. Check Boolean and empty identities.
+/// cycles. Check both seam lifts, compare every edge domain, split
+/// again after replay and recover the same quintic selector after
+/// inversion. Finish with Boolean and empty identities.
 pub fn selected_and_repeated() {
-    use hyperbrep::{Curve3, Curve3Kind, CurveParameterLocation, Parameter, boolean};
-    let selector = Curve3::rational_bezier(
-        [-5, -7, -9, -11, -13, 145]
-            .map(|n| Point3::new(ratio(n, 5), 0.into(), 0.into()))
-            .to_vec(),
-        vec![Real::one(); 6],
-    )
-    .unwrap();
-    let CurveParameterLocation::Parameters(parameters) =
-        selector.parameters_of(Point3::origin()).unwrap()
-    else {
-        panic!("selected root")
-    };
-    let root: Parameter = parameters[0].clone();
-    assert!(root.try_real().is_none());
+    use hyperbrep::{Curve3Kind, boolean};
+    let root = quintic_split::parameter();
     let source = builder::cylinder(5.into(), 7.into()).unwrap();
     let split = source
         .model()
@@ -439,7 +436,8 @@ pub fn selected_and_repeated() {
     let inverse = map.clone().inverse().unwrap();
     for index in 0..3 {
         let moved = reload(&current.transformed(&map).unwrap());
-        for (before, after) in current.edges().zip(moved.edges()) {
+        check_images(&moved);
+        for (before, after) in corresponding(current.edges(), moved.edges()) {
             assert_eq!(
                 before
                     .domain()
@@ -463,13 +461,18 @@ pub fn selected_and_repeated() {
                 .filter(|v| v.point().try_coordinates().is_none())
                 .count()
         );
-        let continued = moved
+        let trimmed = moved
             .edges()
             .find(|e| e.domain().end().try_real().is_none())
-            .unwrap()
-            .split(ratio(32 + index, 64).into())
             .unwrap();
+        assert!(trimmed.domain().end().compare(&root).unwrap().is_eq());
+        let continued = trimmed.split(ratio(32 + index, 64).into()).unwrap();
         current = reload(&continued.model().transformed(&inverse).unwrap());
+        let selected = current
+            .edges()
+            .find(|edge| edge.domain().end().try_real().is_none())
+            .unwrap();
+        assert!(selected.domain().end().compare(&root).unwrap().is_eq());
         equal(
             &current.solids().next().unwrap().volume().unwrap(),
             &(Real::from(175) * Real::pi()),
@@ -713,7 +716,7 @@ pub fn profile_families() {
                             ))
                         ));
                     }
-                    for (before, after) in source.model().edges().zip(replay.edges()) {
+                    for (before, after) in corresponding(source.model().edges(), replay.edges()) {
                         assert_eq!(
                             before.curve().kind(),
                             after.curve().kind(),

@@ -18,7 +18,9 @@ pub(in crate::geometry) struct RationalSurfacePoint {
 }
 
 impl RationalSurfacePoint {
-    /// Form both quotient-rule partials at the original joint UV. Each component
+    /// Form both quotient-rule partials of a tensor chart at the original
+    /// joint UV. A cylinder ruling fixes one parameter, so its maps cannot
+    /// supply this derivative. Each component
     /// has denominator W². At a knot the polynomials differentiate the selected span.
     /// Each partial moves its squared weight into the last form. Refusal
     /// of any derivative, product, difference or denominator copy prevents
@@ -51,7 +53,9 @@ impl RationalSurfacePoint {
     }
 
     /// Prepare the homogeneous maps for a rational Bézier tensor, a selected
-    /// NURBS span pair, or an extrusion of a line or rational profile. The
+    /// NURBS span pair, an extrusion of a line or rational profile, or a
+    /// cylinder at the supplied scalar angle. On that ruling the three
+    /// coordinates are affine in height with unit weight. The
     /// caller checks the surface domain. Knot selections and the original
     /// weight must be decidable at this UV before a finite image can be retained.
     /// A refused local basis, sweep or weight copy discards all four maps.
@@ -79,6 +83,16 @@ impl RationalSurfacePoint {
                     surface.control_points.len(),
                 )?;
                 nurbs_span_coefficients(surface, u_span, v_span)?
+            }
+            SurfaceGeometry::Cylinder(cylinder) => {
+                let base = surface.evaluate_real(&super::cylinder_base_uv(uv)?)?;
+                let axis = &cylinder.frame.z;
+                [
+                    tensor::affine_pullback(base.x, Real::zero(), axis[0].clone())?,
+                    tensor::affine_pullback(base.y, Real::zero(), axis[1].clone())?,
+                    tensor::affine_pullback(base.z, Real::zero(), axis[2].clone())?,
+                    tensor::constant_pullback(Real::one())?,
+                ]
             }
             SurfaceGeometry::Extrusion(surface) => extrusion_coefficients(surface, uv)?,
             _ => return Err(GeometryError::UnsupportedSelectedEvaluation),

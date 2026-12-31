@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 882 Rust files match explicit versions and 2,765
+At this checkpoint 890 Rust files match explicit versions and 2,758
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66824,9 +66824,11 @@ fragment counts. Beyond the [tensor graph proof buffers](rustdoc-audit.part-6.md
 check aggregate replay costs for many holes and nested allocations
 in pcurve materialization, branch recovery and carrier copies.
 Investigate the variable represented cylinder arithmetic counts.
-Review the solid builder, the remaining wire and contour proofs
-and the test support modules for body sets and analytic
-similarities. Check boxed results and retained capacity when many
+Review the solid builder and the remaining wire and contour proofs.
+Extend the [selected cylinder height checks](rustdoc-audit.part-6.md#selected-cylinder-heights-31-december-2026)
+to cone rulings with selected slant distance. Check angular fields
+without a scalar view and costs of repeated chart transport.
+Check boxed results and retained capacity when many
 endpoint contacts coalesce.
 Check the other parameter-pair selectors and cache paths in
 `bezier_offset/bivariate_replay.rs` and the remaining resultant

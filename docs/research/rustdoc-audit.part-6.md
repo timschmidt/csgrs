@@ -17028,3 +17028,150 @@ digest `c54c7c3191911f2646c55b7873fc39df2cd7521968e821b726d107e9856a5409`).
 - Whole-file SHA-256 `crates/hyperbrep/tests/support/tensor_bump.rs` `bb9162ad64e75a827d5cabb87d68b7ce4fddbedc3498a80099ead2acd27d3127`
 - Whole-file SHA-256 `crates/hyperbrep/tests/support/archive_quota_inputs.rs` `f79729c37252f7641a23b9c5f24274209084995ecc03d30ebf9be6883b453752`
 - Whole-file SHA-256 `crates/hyperbrep/tests/measurement_admission.rs` `099e98ed81f0fec956d4f4a6c328dacb3d42fab26d87c33563faf689842130e5`
+
+## Selected cylinder heights (31 December 2026)
+
+### Missing witnesses
+
+Reviewed Hyperbrep point evaluation, translation and the body-set and
+similarity fixtures on `6a97ebe8d` for P4, P6, P8–P11, P15–P20,
+P26–P27, P30 and P35–P37. All 18 original body and similarity tests
+passed. Four pairwise comparisons silently truncated their longer
+iterator. Removing the final transformed vertex, solid or edge in
+temporary copies still passed all seven similarity tests. Repeating
+those omissions now fails exactly the four affected comparisons.
+Require equal lengths before pairing in arena order. Reflected pcurves
+can acquire independent face charts, so their table size is a separate
+question.
+
+The original image check skipped UV endpoints without stored coordinates.
+Applying it to a cylinder split at a selected quintic parameter exposed
+12 such omissions across three reflected scale cycles. Direct evaluation
+returned `UnsupportedSelectedEvaluation`. Require both endpoint lifts,
+including the seam, to coincide with the spatial points at the mapped
+edge parameters. Keep the represented coordinate assertion where
+applicable. These checks complement whole-image admission.
+
+### Why the cylinder case works
+
+At scalar longitude u the cylinder satisfies
+
+```text
+S(u, v) = O + r (cos(u) X + sin(u) Y) + v Z
+S_u     = r (−sin(u) X + cos(u) Y)
+S_v     = Z
+```
+
+Obtain u by projecting the exact joint UV onto its first coordinate.
+Evaluate the native chart at height zero, then store three affine
+numerators in v with a common unit weight. The joint selection and
+source cylinder remain authoritative. Coordinate comparisons, linear
+forms and bounds use the existing rational image machinery. Neither
+partial depends on height. Evaluate the full native partials at zero
+height. Differentiating the restricted ruling would incorrectly erase
+the angular derivative.
+
+A similarity of positive scale s normalizes the cylinder frame.
+Transport v to s v and negate u when reversing orientation. Keep the
+full angular lift. A generic rational remapping blocked the dependent
+fiber during reflection. Extracting the height parameter in its own
+field and constructing the scaled chart keeps the constant angle
+available. Orientation-preserving unit scale reuses the UV. A translated
+cylinder origin proposes a sweep parameter. Check its domain and exact
+point coincidence before accepting it. The original replayed query at
+2/5 returned `UnsupportedParameterLocation` before this proposal.
+
+A cylinder point still requires a scalar longitude and the operations
+needed by its selected field. A nonsimilarity can fail transport.
+Selected cone distances, general angular evaluation and aggregate scalar
+costs are separate questions. No change to the archive schema.
+
+### Construction, failure and replay
+
+- Retained the 100-radian domain input with height β, where β is
+  positive and β⁶ = 2. Check the joint source and 1 < β < 9/8.
+  The former blanket refusal failed once this image became available.
+  A joint fiber with an unavailable angular scalar still fails explicitly.
+  The other periodic families and invalid latitude and cone cases remain.
+- At (5π/2, 2β) the radius-three fixture has position (1, 5, 3 + 2β)
+  and partials (−3, 0, 0) and (0, 0, 1). Check the unit normal.
+  Reflect x and double scale directly and through model reconstruction.
+  Fresh native replay checks −5π/2 and the full position
+  (−2, 10, 6 + 4β) against a separate plane image, then bounds,
+  translation inversion and inverse scaling. WASI checks the same
+  bytes in process. Strict and approximate scopes each certify the
+  workflow with 1,113 exact rational comparisons.
+- Deny a coefficient row, its table and the shared image. Retry the
+  original cubic height. Reject unequal scales, recover through the
+  identity and separate a 10⁻¹² axial translation by order and
+  coincidence. The plane and tensor alias tests still verify release.
+- Both collection and analytic replay use the unique unit root of
+  32t⁵ − 2t − 1. One Bernstein sign change and opposite endpoint signs
+  give uniqueness. Check the selector between 17/32 and 3/4, beyond
+  all continuation splits. Compare it after collection, native reload,
+  subdivision and inverse scaling. Check the invalid vertex index and
+  collapsed cuboid axis explicitly. Use one integer cell oracle for
+  union, intersection, subtraction and symmetric difference.
+- Reviewed selected and unselected sibling behavior, empty identities,
+  bridge cuts, overlapping and duplicate material, cavities, tangencies,
+  exact gaps, sweep identities, analytic measures, lifted seams,
+  profile families, forged controls and recovery. The integer grid is
+  specific to the rectangular fixtures. Neither sampled points nor
+  volume alone certify a general set.
+
+### Source and measurement review
+
+Reviewed the 11 versions below, carrying forward the exact parent
+hashes of the rational map helper and two test entry points after
+checking their changes. Generated axis equality and hashing use the
+discriminant. Point clones preserve the variant and share retained
+sources and caches. Default XY and XZ caches start empty. Debug output
+can include populated caches. Translation views copy the two references,
+while owned sweeps clone the retained origin and displacement.
+
+All nine benchmark workloads completed. The selected case includes
+three scale, replay, split and inverse cycles per repetition. Two
+repetitions requested 79,469,058 bytes in 870,587 allocation attempts
+and took 180,429,611 ns with other builds running. The counters charge
+full replacement requests. They measure cumulative demand. Neither
+peak memory nor a speed comparison follows from this run. Group receipts
+label workloads. Only the three cylinder byte receipts hash the archive.
+
+### Checks and retained evidence
+
+- Release passed 199 tests in 19 suites. The final point documentation
+  and unit-test split left production logic intact. Repeated the 23
+  directly affected release tests. Stable and nightly passed 50 selected
+  units each, minimal passed 45 and WASI passed 50 plus six integrations.
+  Minimal also passed four selected integrations. Nine doctests, six
+  downstream STEP tests, targeted Clippy and workspace formatting passed.
+- Nightly counted 829 documented units plus 11 body, seven similarity
+  and five surface tests. Checked 1,682 library and 1,687 unit fields
+  and four benchmark fields. The benchmark inventory covered 45
+  declarations and four trait methods. Reusing an inventory directory
+  failed Rustdoc pairing. Fresh directories passed for 404 public and
+  1,203 private derived methods, with links on 427 public and 1,770
+  private pages.
+- All 1,301 block-local declarations and 104,227 of 106,184 parsed
+  declarations had literal docs. Resolved 1,954 inner module comments
+  and three README inclusions. Checked 115 registered hashes. Reconciled
+  the CORE report with archived evidence for 40 failures, four controls
+  and five R9 comparisons. No new upstream finding or new CORE run.
+  Full workflows remain waived.
+
+Local evidence branch `rustdoc-body-replay-20261231` at
+`1fada9c5fe0ddd99c56e5c74c61be73c09460dab` retains
+`docs/evidence/2026-12-31-body-replay` (106 files, 282,721 bytes,
+digest `616473b8512cd50ce2ea4ab03f5c61d25ad9d48601768fb4da743f2b71ff6703`).
+
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/similarity.rs` `df78e1995ce624f4c1110c1cd1ef81e1e46fd455bcd293b813697d9580b45129`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/body_sets.rs` `f257f2f3b83a36fe99f630b59212a623987ae229754fcc4338fb80ed86119b7a`
+- Whole-file SHA-256 `crates/hyperbrep/benches/analytic_similarity.rs` `1779136243ee05b6fb03fe5fb7c49e5219247d2e2a5baef94b0106f1ff9459e7`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/quintic_split.rs` `70ed11c85c3bd916981df918406e94218f3c5d638d69794921c4f10d7e66a289`
+- Whole-file SHA-256 `crates/hyperbrep/src/geometry/point.rs` `e06b356dad6a9d05375294719d02dd5d8bccebe36d43a080b856e765c8fd6409`
+- Whole-file SHA-256 `crates/hyperbrep/src/geometry/surface_point.rs` `6bf3c46ea5777a86a804b4c88221ffc9c83668f9e51b0cee6025f7972be57151`
+- Whole-file SHA-256 `crates/hyperbrep/src/geometry/surface_point/rational.rs` `c509b887eac94631e96ecd119ca81ccdb20ff067ac9fe273d8aaa9725825fb47`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/surface_evaluation.rs` `6dd4586ce14b089044794fcb12817e46ae14fe2d3317f39a9eae690e472a6bf0`
+- Whole-file SHA-256 `crates/hyperbrep/tests/surface_evaluation.rs` `b287f215c763b55ede41cbe527bca830027d28b83a11d34317007163b852e13d`
+- Whole-file SHA-256 `crates/hyperbrep/src/geometry/translation.rs` `c9e0bd57e8bba37647eb8e1b170c3bbc07d2c21bb907b215de0337bb436fb525`
+- Whole-file SHA-256 `crates/hyperbrep/tests/analytic_similarity.rs` `703ac072a3aa84bae8af43905a9db9447c4c678f5a1287b18b2e005586b0cc2d`

@@ -1,4 +1,5 @@
-//! Retained spatial curve images and their exact query authority.
+//! Spatial points with exact coordinates or retained curve and surface images.
+//! Comparisons and bounds use the original parameter or joint UV selection.
 
 #[path = "point_queries.rs"]
 mod queries;
@@ -19,7 +20,8 @@ use super::{
 use crate::reservation::share_geometry;
 use crate::{Aabb, GeometryError, GeometryResult, Matrix4, Parameter, Point3, Real, Vector3};
 
-/// Model-space coordinate axis.
+/// Model-space coordinate axis. Copying, equality and hashing use
+/// the axis label independently of any particular point or frame.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Axis {
     /// Model-space x axis.
@@ -34,11 +36,13 @@ pub enum Axis {
 ///
 /// A selected curve image keeps its immutable source and parameter. It remains
 /// meaningful when no independent [`Real`] coordinates are stored. Exact
-/// predicates reuse this evidence; a bounding box never replaces the point.
+/// predicates reuse this evidence. Bounds serve only as enclosures.
 /// The source geometry owns no reference back to this point or its model.
-/// Surface images likewise retain the entire joint UV point and source surface;
-/// rational coordinate queries pull back into that joint source. They never
-/// reconstruct independent coordinate roots.
+/// Surface images retain the joint UV and source surface. A cylinder
+/// with known longitude uses affine functions of the selected height.
+/// A clone shares retained evidence and its projection caches. Debug
+/// formatting exposes that state and can change after a query. Use
+/// [coincidence](Self::coincides_with) to compare geometric positions.
 ///
 /// For a selected native line, rational Bézier or NURBS, coordinate
 /// queries prepare the xy or xz control image on demand. Each successful
@@ -71,7 +75,8 @@ enum PointData3 {
         /// Shared plane and joint UV selection.
         Arc<SurfacePointImage3<()>>,
     ),
-    /// A tensor or profile extrusion evaluated in one selected chart.
+    /// A tensor, profile extrusion or fixed-angle cylinder ruling
+    /// evaluated in one selected chart.
     RationalImage(
         /// Shared surface, UV selection and checked homogeneous maps.
         Arc<SurfacePointImage3<RationalSurfacePoint>>,
@@ -90,10 +95,35 @@ struct SurfacePointImage3<T> {
 }
 
 impl<T> SurfacePointImage3<T> {
-    /// Re-evaluate the same joint UV on the transformed surface, rebuilding any maps.
-    fn transformed(&self, transform: &Matrix4) -> GeometryResult<GeometricPoint3> {
+    /// Rebuild image evidence on the transformed carrier. A cylinder has
+    /// a unit axial frame, so its height scales. Reflection negates the
+    /// angular coordinate to preserve the right-handed frame.
+    fn transformed(&self, transform: &Matrix4, reflected: bool) -> GeometryResult<GeometricPoint3> {
+        let metric = TransformMetric::new(transform);
+        if matches!(self.surface.data.geometry, SurfaceGeometry::Cylinder(_)) {
+            let surface = self.surface.transformed(&metric, reflected)?;
+            let scale = metric.scale()?;
+            if !reflected && scale == &Real::one() {
+                return surface.point_at(&self.parameter);
+            }
+            // Project height in its original field before applying the
+            // scale. This keeps the angle represented even when height
+            // comes from a dependent polynomial fiber.
+            let angle = super::surface_point::cylinder_base_uv(&self.parameter)?.x;
+            let height = self
+                .parameter
+                .affine_form(Real::zero(), Real::one(), Real::zero())
+                .parameter()?;
+            let uv = height.affine_point(
+                Real::zero(),
+                if reflected { -angle } else { angle },
+                scale.clone(),
+                Real::zero(),
+            )?;
+            return surface.point_at(&uv);
+        }
         self.surface
-            .transformed(&TransformMetric::new(transform), false)?
+            .transformed(&metric, false)?
             .point_at(&self.parameter)
     }
 }
@@ -220,7 +250,8 @@ impl GeometricPoint3 {
                     rational: (),
                 })?)
             }
-            SurfaceGeometry::RationalBezier(_)
+            SurfaceGeometry::Cylinder(_)
+            | SurfaceGeometry::RationalBezier(_)
             | SurfaceGeometry::Nurbs(_)
             | SurfaceGeometry::Extrusion(_) => {
                 let rational = RationalSurfacePoint::new(surface, parameter)?;
@@ -430,11 +461,13 @@ impl GeometricPoint3 {
         })
     }
 
-    /// Applies a certified invertible affine transform while retaining the selector.
+    /// Apply an invertible affine transform admitted by the retained source.
+    /// A selected cylinder ruling requires a similarity. Its axial coordinate
+    /// scales with the frame and a reflection reverses the unwrapped angle.
     /// Re-evaluation can fail to reserve the transformed image or its source.
     pub fn transformed(&self, transform: &Matrix4) -> GeometryResult<Self> {
         crate::context::strict(|| {
-            affine_transform_orientation(transform)?;
+            let reflected = affine_transform_orientation(transform)? == Ordering::Less;
             match &self.data {
                 PointData3::Authored(point) => Ok(Self::from_coordinates(
                     transform
@@ -445,8 +478,8 @@ impl GeometricPoint3 {
                     .curve
                     .transformed(transform)?
                     .point_at(&image.parameter),
-                PointData3::PlaneImage(image) => image.transformed(transform),
-                PointData3::RationalImage(image) => image.transformed(transform),
+                PointData3::PlaneImage(image) => image.transformed(transform, reflected),
+                PointData3::RationalImage(image) => image.transformed(transform, reflected),
             }
         })
     }
@@ -834,9 +867,8 @@ mod tests {
         assert!(projections.xz.get().is_none());
     }
 
-    /// Keep the plane or rational surface alive through point aliases and release it with the final alias.
-    #[test]
-    fn surface_points_own_their_sources_without_cycles() {
+    /// Select the unique unit-interval root of 2t³ − 1 by incidence.
+    fn cubic_parameter() -> Parameter {
         let curve = Curve3::rational_bezier(
             [-1, -1, -1, 1]
                 .map(|x| Point3::new(x.into(), 0.into(), 0.into()))
@@ -849,7 +881,64 @@ mod tests {
         else {
             panic!("selected root");
         };
-        let uv = parameters[0]
+        assert_eq!(parameters.len(), 1);
+        assert!(parameters[0].try_real().is_none());
+        parameters.into_iter().next().unwrap()
+    }
+
+    /// Retry a cylinder ruling after each storage refusal and a rejected
+    /// distortion. A nearby axial translation must still be distinct.
+    #[test]
+    fn selected_cylinder_ruling_storage_retry() {
+        let height = cubic_parameter()
+            .curve_parameter()
+            .affine_point(0.into(), 0.into(), 1.into(), 0.into())
+            .unwrap();
+        let cylinder = Surface::cylinder(
+            Point3::origin(),
+            Vector3::x(),
+            Vector3::y(),
+            Vector3::z(),
+            3.into(),
+        )
+        .unwrap();
+        exhausted::<Real, _>(0, || cylinder.point_at(&height));
+        exhausted::<Vec<Real>, _>(0, || cylinder.point_at(&height));
+        exhausted::<SurfacePointImage3<RationalSurfacePoint>, _>(0, || cylinder.point_at(&height));
+        let point = cylinder.point_at(&height).unwrap();
+        assert_eq!(point.surface_source().unwrap().1, &height);
+        assert_eq!(
+            point.compare_linear_form(&Vector3::x(), &3.into()).unwrap(),
+            Ordering::Equal
+        );
+        assert!(matches!(
+            point.transformed(&Matrix4::affine_nonuniform_scale([
+                1.into(),
+                1.into(),
+                2.into()
+            ])),
+            Err(GeometryError::UnsupportedTransform)
+        ));
+        assert!(
+            point
+                .coincides_with(&point.transformed(&Matrix4::identity()).unwrap())
+                .unwrap()
+        );
+        let dz = "1e-12".parse::<Real>().unwrap();
+        let nearby = point
+            .transformed(&Matrix4::affine_translation([0.into(), 0.into(), dz]))
+            .unwrap();
+        assert!(!point.coincides_with(&nearby).unwrap());
+        assert_eq!(
+            point.compare_coordinate(&nearby, Axis::Z).unwrap(),
+            Ordering::Less
+        );
+    }
+
+    /// Keep the plane or tensor alive through point aliases and release it with the final alias.
+    #[test]
+    fn surface_points_own_their_sources_without_cycles() {
+        let uv = cubic_parameter()
             .curve_parameter()
             .affine_point(1.into(), 0.into(), 0.into(), 1.into())
             .unwrap();
@@ -904,18 +993,7 @@ mod tests {
     /// Verify that a selected planar curve point still supplies bounds and a zero normal component after its source handle drops.
     #[test]
     fn selected_planar_points_keep_sources_alive_without_cycles() {
-        let native = Curve3::rational_bezier(
-            [-1, -1, -1, 1]
-                .map(|x| Point3::new(x.into(), 0.into(), 0.into()))
-                .to_vec(),
-            vec![Real::one(); 4],
-        )
-        .unwrap();
-        let crate::CurveParameterLocation::Parameters(parameters) =
-            native.parameters_of(Point3::origin()).unwrap()
-        else {
-            panic!("selected root");
-        };
+        let parameter = cubic_parameter();
         let source: Curve2 = hypercurve::CubicBezier2::new(
             Point2::from_values(0, 0),
             Point2::from_values(1, 1),
@@ -927,8 +1005,8 @@ mod tests {
         let mut curve =
             Curve3::planar_image(source, Point3::origin(), Vector3::x(), Vector3::y()).unwrap();
         let weak = curve.observe_lifetime();
-        exhausted::<CurvePointImage3, _>(0, || curve.point_at(&parameters[0]));
-        let point = curve.point_at(&parameters[0]).unwrap();
+        exhausted::<CurvePointImage3, _>(0, || curve.point_at(&parameter));
+        let point = curve.point_at(&parameter).unwrap();
         drop(curve);
         assert!(weak.upgrade().is_some());
         point.bounds().unwrap();

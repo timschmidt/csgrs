@@ -327,16 +327,19 @@ sections/projections, retained/iso charts and admitted planar-lift similarity
 charts support exact queries and point-graph replay. The face classifier accepts
 these images directly; periodic coordinate arithmetic explicitly requests a
 stored view. Selected angular and general procedural non-similarity projections
-remain typed blockers. `Surface::point_at` consumes joint UV points and retains plane, rational tensor and native rational-profile extrusion images; selected angular and general procedural images remain typed blockers.
+remain typed blockers. `Surface::point_at` consumes joint UV points and
+retains plane, rational tensor, native rational-profile extrusion and
+fixed-angle cylinder images.
 See the [evaluation evidence](https://github.com/timschmidt/csgrs-evidence/blob/b20000e377626a41b6ff8e6f87aee2b20ebd7865/crates/hyperbrep/docs/evidence/2026-10-19-pcurve-evaluation/README.md).
 
 `Surface::point_at(&hypercurve::CurvePoint2)` returns `GeometricPoint3`.
 Represented inputs preserve all nine surface evaluators. Selected plane images
 retain the source surface and joint UV authority, with exact affine queries,
 conservative source bounds, transforms, translation/rotation origins and archive
-12 replay. Finite and lower-bounded domains are checked before representation
-dispatch; periodic axes retain their unbounded real semantics. Selected angular and general procedural
-images remain unsupported. Bounds retain the planar owner's representation
+replay. Finite and lower-bounded domains are checked before representation
+dispatch. Periodic axes retain their unbounded real semantics. Angles
+without a scalar view and general procedural images can still block
+evaluation. Bounds retain the planar owner's representation
 limits. See the [surface evidence](https://github.com/timschmidt/csgrs-evidence/blob/b20000e377626a41b6ff8e6f87aee2b20ebd7865/crates/hyperbrep/docs/evidence/2026-10-19-surface-evaluation/README.md).
 
 Selected joint rational-query points and source-bound rational parameters retain
@@ -620,10 +623,18 @@ even for a valid positive-weight patch. See the
 `partials_at` and `normal_at` take a joint Hypercurve UV point. First partials
 and unit normals are exact spatial vectors with optional stored coordinates.
 Selected planes, positive-weight rational tensors and native/admitted retained
-profile extrusions are supported; selected angular surfaces and unavailable
-profile fields remain typed frontiers. NURBS preserve native knot ownership,
+profile extrusions are supported. Cylinders also accept selected heights
+when the angular coordinate has a scalar view. Unavailable angular or
+profile fields remain blockers. NURBS preserve native knot ownership,
 including nonsmooth internal knots and the closed final endpoint. The derivative
 at a nonsmooth knot is the owned span's derivative, not a two-sided limit.
+
+For [selected cylinder heights](../../../docs/research/rustdoc-audit.part-6.md#selected-cylinder-heights-31-december-2026),
+the point retains the original UV and cylinder. At longitude u the ruling
+is S(u, 0) + v Z, with Z the unit axis. Both partials are independent of
+height. A similarity with scale s maps v to s v. Reflection also maps u
+to −u, preserving the angular lift across the seam. The inverse of a
+translation sweep checks candidate parameters by exact coincidence.
 
 For a [selected rational surface point](../../../docs/research/rustdoc-audit.md#selected-surface-storage-22-december-2026),
 retain the UV selection and the original nonzero weight W.

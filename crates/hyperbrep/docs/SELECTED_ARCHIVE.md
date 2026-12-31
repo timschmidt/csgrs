@@ -516,6 +516,13 @@ rectangles. Optional loft/sweep recognizers that need scalar section profiles
 decline selected inputs, allowing another complete shell proof to decide them.
 No successful selected input bypasses shell closure or geometric validation.
 
+A [cylinder point with a selected height](../../../docs/research/rustdoc-audit.part-6.md#selected-cylinder-heights-31-december-2026)
+uses the existing `SurfaceImage` record. Replay recovers the cylinder
+and joint UV, requires a scalar longitude and rebuilds the affine
+height dependence. A reflected image retains the negated longitude
+including full turns. The regression reopens a reflected 5π/2 ruling
+in a fresh process and checks the height after inverse scaling.
+
 General selected solid validation, selected corners without a reconstructible
 boundary image, void-shell nesting, general surface/contact/fiber graphs,
 unsupported Hypercurve support fragments, general Boolean transfer, and selected angular

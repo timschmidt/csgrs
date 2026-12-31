@@ -1,11 +1,11 @@
-//! Completed similarity workflows; exact checks, archive materialization and replay
-//! stay inside each measured operation. No comparison with the old failing scale path.
+//! Measure complete similarity workflows including exact checks,
+//! archive materialization and replay. The selected cylinder case
+//! checks both seam images through three reflected scale cycles.
 
 // Rustdoc follows the fixture builder through nested geometry for auto traits.
 #![cfg_attr(doc, recursion_limit = "256")]
 
 /// Share exact image and replay expectations with the integration target.
-#[allow(dead_code)]
 #[path = "../tests/support/similarity.rs"]
 mod acceptance;
 use hyperbrep::{Real, builder};

@@ -3,6 +3,13 @@
 
 use hyperbrep::*;
 
+/// Decode the complete backing revision and check its archive bytes.
+#[path = "native_model.rs"]
+mod native_model;
+/// Select the common quintic trim independently of the target edge.
+#[path = "quintic_split.rs"]
+mod quintic_split;
+
 /// Axis-aligned footprint [x_min, y_min, x_max, y_max] with integer corners.
 type Rect = [i32; 4];
 
@@ -50,16 +57,18 @@ fn volume(set: &BodySet) -> Real {
 /// Validate the complete backing model after JSON decoding and check counts and deterministic re-encoding.
 fn replay(set: &BodySet) -> Model {
     let json = set.model().to_json().unwrap();
-    let model = RawModel::from_json(&json, &ArchiveLimits::default())
-        .unwrap()
-        .validate()
-        .unwrap();
-    assert_eq!(model.to_json().unwrap(), json);
+    let model = native_model::decode(&json);
     assert_eq!(model.counts(), set.model().counts());
     model
 }
 /// Compare open unit-cell centers and total volume against integer rectangle arithmetic on the fixture grid.
-fn same_cells(actual: &BodySet, first: &[Rect], second: &[Rect], operation: BooleanOperation) {
+fn same_cells(
+    actual: &BodySet,
+    first: &[Rect],
+    second: &[Rect],
+    operation: impl std::fmt::Debug,
+    combine: impl Fn(bool, bool) -> bool,
+) {
     let contains = |rects: &[Rect], x: i32, y: i32| {
         rects
             .iter()
@@ -70,11 +79,7 @@ fn same_cells(actual: &BodySet, first: &[Rect], second: &[Rect], operation: Bool
         for y in -2..7 {
             let a = contains(first, x, y);
             let b = contains(second, x, y);
-            let expected = match operation {
-                BooleanOperation::Union => a || b,
-                BooleanOperation::Intersection => a && b,
-                BooleanOperation::Difference => a && !b,
-            };
+            let expected = combine(a, b);
             assert_eq!(
                 inside(
                     actual,
@@ -217,32 +222,17 @@ pub fn overlapping_selections_follow_union_semantics() {
             BooleanOperation::Difference,
         ] {
             let result = boolean::boolean(&first, &second, operation).unwrap();
-            same_cells(&result, &a, &b, operation);
+            same_cells(&result, &a, &b, operation, |a, b| match operation {
+                BooleanOperation::Union => a || b,
+                BooleanOperation::Intersection => a && b,
+                BooleanOperation::Difference => a && !b,
+            });
             // Consume every result, including complete subtraction and duplicate
             // selections. Exact self-difference must leave no hidden component.
             assert!(boolean::difference(&result, &result).unwrap().is_empty());
         }
         let xor = boolean::symmetric_difference(&first, &second).unwrap();
-        let contains = |rs: &[Rect], x: i32, y: i32| {
-            rs.iter()
-                .any(|&[x0, y0, x1, y1]| x0 <= x && x < x1 && y0 <= y && y < y1)
-        };
-        let mut cells = 0;
-        for x in -2..10 {
-            for y in -2..7 {
-                let expected = contains(&a, x, y) ^ contains(&b, x, y);
-                assert_eq!(
-                    inside(
-                        &xor,
-                        &Point3::new(half(2 * x + 1), half(2 * y + 1), Real::one())
-                    ),
-                    expected
-                );
-                cells += i32::from(expected);
-            }
-        }
-        assert_eq!(volume(&xor), Real::from(cells * 2));
-        replay(&xor);
+        same_cells(&xor, &a, &b, "symmetric difference", |a, b| a ^ b);
         assert!(
             boolean::symmetric_difference(&xor, &xor)
                 .unwrap()
@@ -379,28 +369,15 @@ pub fn holes_symbolic_coordinates_and_cavities() {
 
 /// Carry a nonmaterialized quintic split through union, archive validation and a second edge split.
 pub fn selected_parameters_survive_collection() {
-    let curve = Curve3::rational_bezier(
-        [-5, -7, -9, -11, -13, 145]
-            .map(|n| {
-                Point3::new(
-                    (Real::from(n) / Real::from(5)).unwrap(),
-                    Real::zero(),
-                    Real::zero(),
-                )
-            })
-            .to_vec(),
-        vec![Real::one(); 6],
-    )
-    .unwrap();
-    let CurveParameterLocation::Parameters(mut roots) =
-        curve.parameters_of(Point3::origin()).unwrap()
-    else {
-        panic!("five-degree root")
-    };
-    let root = roots.remove(0);
-    assert!(root.try_real().is_none());
+    let root = quintic_split::parameter();
     let body = cuboid(0, 2);
-    let split = body.model().edges().next().unwrap().split(root).unwrap();
+    let split = body
+        .model()
+        .edges()
+        .next()
+        .unwrap()
+        .split(root.clone())
+        .unwrap();
     let selected = BodySet::from_solid(split.model().solids().next().unwrap());
     let unchanged = boolean::union(&BodySet::empty(), &selected).unwrap();
     assert!(unchanged.model().same_revision(split.model()));
@@ -419,12 +396,14 @@ pub fn selected_parameters_survive_collection() {
     );
     assert_eq!(volume(&combined), Real::from(12));
     let loaded = replay(&combined);
-    let continued = loaded
+    let trimmed = loaded
         .edges()
         .find(|e| e.domain().end().try_real().is_none())
-        .unwrap()
-        .split(half(1).into())
         .unwrap();
+    assert!(trimmed.domain().end().compare(&root).unwrap().is_eq());
+    let continued = trimmed.split(half(1).into()).unwrap();
+    let second = continued.details().second();
+    assert!(second.domain().end().compare(&root).unwrap().is_eq());
     assert_eq!(continued.model().solids().count(), 2);
 }
 
@@ -439,8 +418,17 @@ pub fn failures_are_atomic_and_empty_does_not_admit_raw_models() {
     assert!(json["edges"][0]["start"].is_number());
     json["edges"][0]["start"] = serde_json::json!(u32::MAX);
     let raw = RawModel::from_json(&json.to_string(), &ArchiveLimits::default()).unwrap();
-    assert!(raw.validate().is_err());
-    assert!(builder::cuboid(Point3::origin(), Point3::origin()).is_err());
+    assert_eq!(
+        raw.validate().err(),
+        Some(PersistenceError::Build(BuildError::InvalidReference {
+            kind: EntityKind::Vertex,
+            index: u32::MAX as usize,
+        }))
+    );
+    assert!(matches!(
+        builder::cuboid(Point3::origin(), Point3::origin()),
+        Err(ConstructionError::InvalidBounds(Axis::X))
+    ));
     assert!(empty.is_empty());
     let sphere = builder::sphere(Real::one()).unwrap();
     let touching = sphere
@@ -467,9 +455,8 @@ pub fn failures_are_atomic_and_empty_does_not_admit_raw_models() {
 }
 
 /// Unit cubes touching along an edge or at a vertex have a regularized union
-/// whose boundary is not a manifold surface. The union keeps both exact
-/// solids, which together represent that set, rather than an empty result, a
-/// merged shell or an error; later operations consume it.
+/// with a nonmanifold boundary. Retain both exact solids and check
+/// that removing one leaves precisely the other.
 pub fn edge_and_point_contacts_keep_both_solids() {
     let unit = |x: i32, y: i32, z: i32| {
         builder::cuboid(point(x, y, z), point(x + 1, y + 1, z + 1)).unwrap()

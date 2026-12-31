@@ -2,6 +2,8 @@
 
 #[path = "archive_graph.rs"]
 mod archive_graph;
+#[path = "native_model.rs"]
+mod native_model;
 use hyperbrep::*;
 use hypercurve::{Curve2, CurvePoint2, Point2 as Uv};
 use std::cmp::Ordering;
@@ -27,13 +29,7 @@ fn plane() -> Surface {
 
 /// Validate a fresh native model and require its re-encoded JSON to match.
 fn replay(model: &Model) -> Model {
-    let json = model.to_json().unwrap();
-    let restored = RawModel::from_json(&json, &ArchiveLimits::default())
-        .unwrap()
-        .validate()
-        .unwrap();
-    assert_eq!(restored.to_json().unwrap(), json);
-    restored
+    native_model::decode(&model.to_json().unwrap())
 }
 
 /// Evaluate a joint algebraic UV fiber on an oblique plane. Verify its linear
@@ -284,7 +280,25 @@ pub fn selected_domains_and_archive_admission() {
     .unwrap();
     // Periodic axes never impose a finite seam interval. Latitude and cone
     // distance still reject out-of-domain values before representation dispatch.
-    for surface in [&sphere, &cone, &cylinder, &torus] {
+    let axial = selected_uv(100.into(), 1.into());
+    let image = cylinder.point_at(&axial).unwrap();
+    assert_eq!(image.surface_source().unwrap().1, &axial);
+    assert_eq!(
+        image
+            .compare_linear_form(&Vector3::z(), &Real::one())
+            .unwrap(),
+        Ordering::Greater
+    );
+    assert_eq!(
+        image.compare_linear_form(&Vector3::z(), &q(9, 8)).unwrap(),
+        Ordering::Less
+    );
+    let angular = fiber_recipe::source();
+    assert!(matches!(
+        cylinder.point_at(&angular),
+        Err(GeometryError::UnsupportedSelectedEvaluation)
+    ));
+    for surface in [&sphere, &cone, &torus] {
         assert!(matches!(
             surface.point_at(&selected_uv(100.into(), 1.into())),
             Err(GeometryError::UnsupportedSelectedEvaluation)
@@ -545,4 +559,92 @@ pub fn selected_surface_policy_and_recovery() {
         .unwrap()
         .validate()
         .unwrap();
+}
+
+/// Use (u, v) = (5π/2, 2β) with β⁶ = 2 and β positive.
+/// The cylinder has radius three, so its image is (1, 5, 3 + 2β).
+/// Its angular partial depends on the radius even at a fixed longitude.
+pub fn cylinder_image() -> String {
+    let cylinder = Surface::cylinder(
+        Point3::new(1.into(), 2.into(), 3.into()),
+        Vector3::x(),
+        Vector3::y(),
+        Vector3::z(),
+        3.into(),
+    )
+    .unwrap();
+    let uv = selected_uv(q(5, 2) * Real::pi(), 2.into());
+    let point = cylinder.point_at(&uv).unwrap();
+    assert_eq!(point.surface_source().unwrap().1, &uv);
+    assert!(point.try_coordinates().is_none());
+    let partials = cylinder.partials_at(&uv).unwrap();
+    assert_eq!(
+        partials.u().try_coordinates(),
+        Some(&(Vector3::x() * Real::from(-3)))
+    );
+    assert_eq!(partials.v().try_coordinates(), Some(&Vector3::z()));
+    assert_eq!(
+        cylinder.normal_at(&uv).unwrap().try_coordinates(),
+        Some(&Vector3::y())
+    );
+    let map = Matrix4::affine_nonuniform_scale([(-2).into(), 2.into(), 2.into()]);
+    let moved = point.transformed(&map).unwrap();
+    let mut builder = ModelBuilder::new();
+    builder.vertex(point).unwrap();
+    let image = builder.finish().unwrap().transformed(&map).unwrap();
+    assert!(
+        image
+            .vertices()
+            .next()
+            .unwrap()
+            .point()
+            .coincides_with(&moved)
+            .unwrap()
+    );
+    image.to_json().unwrap()
+}
+
+/// Reconstruct the reflected ruling, including the lifted negative angle.
+/// Compare the full point with a vertical line image defined independently
+/// on a plane, then apply the inverse and check the recovered height.
+pub fn verify_cylinder_image(json: &str) {
+    let model = native_model::decode(json);
+    assert_eq!(model.vertices().len(), 1);
+    let point = model.vertices().next().unwrap().point();
+    let (surface, uv) = point.surface_source().unwrap();
+    assert_eq!(surface.kind(), SurfaceKind::Cylinder);
+    assert_eq!(
+        uv.affine_form(1.into(), 0.into(), 0.into())
+            .compare_to_real(&(q(-5, 2) * Real::pi()))
+            .unwrap(),
+        Ordering::Equal
+    );
+    let expected = |x: i32, y: i32, z: i32, height: i32| {
+        Surface::plane(
+            Point3::new(Real::from(x), Real::from(y), Real::from(z)),
+            Vector3::x(),
+            Vector3::z(),
+        )
+        .unwrap()
+        .point_at(&selected_uv(Real::zero(), Real::from(height)))
+        .unwrap()
+    };
+    assert!(point.coincides_with(&expected(-2, 10, 6, 4)).unwrap());
+    point.bounds().unwrap();
+    let path = Curve3::translation(point.clone(), Vector3::z()).unwrap();
+    let query = path.point_at(&q(2, 5).into()).unwrap();
+    let CurveParameterLocation::Parameters(roots) = path.parameters_of(&query).unwrap() else {
+        panic!("expected one visit on the translated ruling")
+    };
+    assert_eq!(roots.len(), 1);
+    assert_eq!(roots[0].try_real(), Some(&q(2, 5)));
+    let half = q(1, 2);
+    let restored = point
+        .transformed(&Matrix4::affine_nonuniform_scale([
+            -&half,
+            half.clone(),
+            half,
+        ]))
+        .unwrap();
+    assert!(restored.coincides_with(&expected(1, 5, 3, 2)).unwrap());
 }

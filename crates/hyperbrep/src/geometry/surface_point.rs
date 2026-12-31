@@ -6,6 +6,19 @@ mod rational;
 /// Share the joint rational evaluator and native homogeneous coefficient maps with section construction.
 pub(super) use rational::{RationalSurfacePoint, nurbs_span_coefficients, tensor_coefficients};
 
+/// Find the point on the same cylinder ruling at height zero.
+/// A selected height needs no scalar view. The angular coordinate
+/// must be available as a scalar for the native sine and cosine laws.
+pub(super) fn cylinder_base_uv(uv: &hypercurve::CurvePoint2) -> GeometryResult<Point2> {
+    let angle = uv
+        .affine_form(Real::one(), Real::zero(), Real::zero())
+        .parameter()?;
+    let u = angle
+        .scalar()
+        .ok_or(GeometryError::UnsupportedSelectedEvaluation)?;
+    Ok(Point2::new(u.clone(), Real::zero()))
+}
+
 impl Surface {
     /// Evaluates a joint UV point, retaining its exact source when necessary.
     ///
@@ -17,9 +30,11 @@ impl Surface {
     /// Rational Bézier and NURBS tensors, and extrusions of native rational
     /// profiles, retain joint rational images with checked denominators. NURBS
     /// queries retain the original knot chart, including internal knot ownership.
-    /// Closed and lower-bounded domains are checked before evaluation; periodic
-    /// axes accept every real parameter. Selected angular images and other
-    /// unavailable fields return a typed blocker.
+    /// A cylinder accepts a selected height when the UV supplies an exact
+    /// scalar angle. Its image retains the joint UV and the cylinder.
+    /// Closed and lower-bounded domains are checked before evaluation.
+    /// Periodic axes accept any real parameter. An unavailable angle
+    /// or other unsupported field can still block evaluation.
     ///
     /// A refused local control grid, evaluation buffer, coefficient copy
     /// or shared image returns numeric exhaustion. For a selected rational image
@@ -55,7 +70,9 @@ impl Surface {
     /// analytic family remains supported. At a nonsmooth NURBS knot the result
     /// is the derivative of the span to the right, except at the final closed
     /// endpoint where the last span supplies the left derivative. Selected
-    /// angular fields remain typed blockers.
+    /// cylinder heights use the full angular and axial partials when
+    /// the angle has a scalar view. Other selected angular fields can
+    /// still block evaluation.
     ///
     /// For a selected tensor with homogeneous numerator X and weight W,
     /// each component uses `(X′W − XW′) / W²` at that same UV selection.
@@ -78,6 +95,11 @@ impl Surface {
                     plane.u.clone(),
                     plane.v.clone(),
                 )),
+                // Neither partial depends on height. Differentiating the
+                // point's fixed-angle restriction would lose the u partial.
+                SurfaceGeometry::Cylinder(_) => {
+                    self.represented_partials(&cylinder_base_uv(parameter)?)
+                }
                 SurfaceGeometry::Extrusion(surface) => {
                     let u = Parameter::from(
                         parameter

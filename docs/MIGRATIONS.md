@@ -5,6 +5,18 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Evaluate cylinder rulings at selected heights (2026-12-31)
+
+`Surface::point_at`, `partials_at` and `normal_at` now accept a
+cylinder UV with a selected height when its longitude projects to
+an exact scalar. Pass the joint UV from the pcurve directly. A
+point can have a `surface_source()` and no `try_coordinates()`
+view. Compare it using `coincides_with` or an exact linear form.
+A longitude without a scalar view can still give
+`UnsupportedSelectedEvaluation`. Similarities scale the axial
+coordinate and reflections negate the unwrapped longitude.
+Native replay uses the existing `SurfaceImage` record.
+
 ## Retry tensor graph validation after storage refusal (2026-12-31)
 
 Building a solid can now return

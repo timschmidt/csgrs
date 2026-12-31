@@ -14,6 +14,17 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Selected cylinder heights (31 December 2026)
+
+Keep [selected ruling evaluation](rustdoc-audit.part-6.md#selected-cylinder-heights-31-december-2026)
+for exact seam replay. Reusing the joint rational image representation
+costs three affine maps and a constant weight per retained point.
+Two measured repetitions of the three-cycle similarity workload
+issued 870,587 allocation requests for 79,469,058 bytes, including
+archive replay and the new endpoint checks. Earlier runs omitted those
+checks. At phase close compare a shared ruling frame against the same
+completed workload, including proof retention and inverse queries.
+
 ### Tensor graph shell storage (31 December 2026)
 
 Keep [fallible proof buffers](rustdoc-audit.part-6.md#tensor-graph-shell-storage-31-december-2026)

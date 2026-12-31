@@ -7346,6 +7346,42 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.part-6.md#tensor-graph-shell-storage-31-december-2026",
       "limits": "A sufficient proof for a rational B\u00e9zier graph over a planar profile. Covers the validator's rows only. Does not bound nested carriers, arithmetic or aggregate replay work."
+    },
+    {
+      "id": "selected-cylinder-heights",
+      "source_base_revision": "6a97ebe8d",
+      "properties": [
+        "P4",
+        "P6",
+        "P8",
+        "P9",
+        "P10",
+        "P11",
+        "P15",
+        "P16",
+        "P17",
+        "P18",
+        "P19",
+        "P20",
+        "P26",
+        "P27",
+        "P30",
+        "P35",
+        "P36",
+        "P37"
+      ],
+      "change": "Evaluate selected cylinder heights at a scalar longitude. Preserve the source UV, full chart partials, unwrapped angular sign and height scale on reflection. Use translated cylinder origins to propose sweep parameters and certify each visit on the exact curve.",
+      "source": "../src/geometry/surface_point.rs",
+      "regressions": [
+        "selected_cylinder_ruling_replays",
+        "selected_domains_and_archive_admission",
+        "selected_cylinder_ruling_storage_retry",
+        "selected_axial_sources_survive_repeated_scaling_editing_and_replay",
+        "selected_parameters_survive_collection",
+        "cylinder_ruling_dispatch"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.part-6.md#selected-cylinder-heights-31-december-2026",
+      "limits": "Requires a scalar view of the projected longitude, supported exact height arithmetic and a certified similarity for chart transport. An unrepresented angular field or a nonuniform scale can still block the operation. A sweep proposal alone cannot establish incidence."
     }
   ],
   "work_packages": [
