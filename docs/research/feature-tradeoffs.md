@@ -14,6 +14,17 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Tensor graph shell storage (31 December 2026)
+
+Keep [fallible proof buffers](rustdoc-audit.part-6.md#tensor-graph-shell-storage-31-december-2026)
+to distinguish refusal from an inapplicable graph certificate. In both
+policies the base-hole replay used six fewer requests and 248 fewer
+requested bytes. Each cut retained 24 fewer bytes. Peak requested
+live bytes were unchanged. In the second series paired median times
+rose by 0.22% to 1.20%. The development probe grew by 45,100 bytes.
+Recheck the small bowl replay cost and the effect of many holes at
+phase close. These measurements exclude shipping binaries.
+
 ### Mixed wavefront junctions (31 December 2026)
 
 Keep the [checked incoming junctions](rustdoc-audit.part-6.md#mixed-wavefront-junctions-31-december-2026).

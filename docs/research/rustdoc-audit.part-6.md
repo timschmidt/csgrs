@@ -16901,3 +16901,130 @@ digest `ee4af0789742215de0a6e5aa67685e432652ef7a621914878d31f5577824a860`).
 - Whole-file SHA-256 `crates/hypercurve/tests/readme.rs` `9fd72e37a72a120d4688c0981fecd5ce645a02a08d3fd79a94ff69f5afdae853`
 - Whole-file SHA-256 `crates/hypercurve/examples/basic.rs` `f67c3751ed362246b4ca93f5781cf1f5cef85cd3f14bcd598be6f63569cd9bc5`
 - Whole-file SHA-256 `crates/hypercurve/examples/arrangement.rs` `818d676f9aff4937f34e7666ba7da61bf1476ad0a98a65b4150c4160412f82ba`
+
+## Tensor graph shell storage (31 December 2026)
+
+### Scope and failure
+
+Reviewed Hyperbrep shell validation against `1df4e4bf7` for P4,
+P6, P8–P11, P17–P20, P26–P27, P30 and P35–P37. Traced builder
+admission, orientation checks, wire recovery and validation of a
+decoded model. The previous 21 matching tensor tests passed. Adding
+refusals to the original validator exposed three missed reservations
+for face IDs, four witness points and pairs of section parameters.
+The test hooks reported unconsumed refusals. These runs establish
+missing checks without simulating process-wide memory exhaustion.
+
+### Which shells qualify
+
+The validator partitions the faces by carrier, requires the tensor
+faces to share a rational Bézier top and tries the planar bases in
+shell order. The base orientation fixes the inward direction.
+A wall contains that direction. A cap must be parallel to the base,
+have its outward normal along the base’s inward direction and have
+strictly positive height. Its holes remain in its own chart. With
+a nonsingular projection the sign of the tensor normal at the patch
+centre applies throughout. Each face still needs the right orientation
+relative to the requested shell.
+
+If the patch-wide graph proof fails, the local proof requires an
+injective projection and complete plane sections. A section can
+follow the boundary in one closed overlap or a chain of them.
+Compare endpoints in the section chart after ordering each pair.
+Require a unique continuation and complete coverage. For a disjoint
+section an outside point fixes the side. The sign witness must be in
+material after subtracting holes. The grid at denominators 2, 4 and 8
+uses recoverable outer starts. Curved edges can extend beyond their
+box. Missing the interior only declines this sufficient proof.
+
+### Storage and retry
+
+Borrow outer and hole curves anew in the same order for each section.
+Check growth of the two ID rows, cap records and partial overlaps.
+Build each wire path or ordered parameter pair before storing it
+through the shared fallible collector. Reserve room for at most one
+witness vertex per outer edge. Preserve branch recovery and extremum
+comparison order. Refusal propagates numeric exhaustion through the
+geometry and build errors and through `PersistenceError::Build` on
+import. An unrepresentable layout is out of range. Neither path may
+publish a partial certificate or continue with another candidate.
+Nested arithmetic, curve clones, materialization, shared ownership
+and total work across the import remain separate limits.
+
+- Extracted the existing quadratic fixture shared by the unit and
+  integration crates. The top is z = x² + y² on [−1, 1]². The base
+  is z = −1. The walls carry exact quadratic traces. A box up to
+  z = 1/2 cuts the top at x² + y² = 1/2. Intersection puts the hole
+  in a cap. Difference puts it in the base. Refuse both face rows,
+  each kind of hole path and the cap record. Retry on the same
+  builder and check the resulting hole and cap counts. Also refuse
+  the cap during native validation and replay the original bytes.
+- Refuse the ordered intervals before checking closed reversed spans,
+  gaps and overlaps. On z = x − 1, refuse a partial overlap and
+  recover the negative result, then refuse the vertex row and retry
+  the positive square [2, 3]². Keep the negative and crossing profiles.
+- Reconciled the unchanged portions of the solid suite with its
+  earlier recorded hash and reviewed the move and new replay checks.
+  Checked the measurement test entry points against their spline
+  incidence, reflected profile, slab and damaged archive witnesses.
+  Verified the shared malformed quota inputs against both consumers.
+  Degree 300, 128 controls and 128 uses must trigger the specified
+  structural charges before decoding the invalid payloads.
+
+### Replay measurements
+
+Compared release decode and validation under `STRICT` and
+`APPROXIMATE_512` after two warmups. All six full dispatch snapshots,
+serialized bytes and classifications at (0, 0, −1/2) matched.
+The centre is inside the bowl and intersection and outside the
+difference. The new integration test requires certified replay,
+identical bytes and 1,006, 9,889 and 12,996 exact rational comparisons
+respectively under each policy.
+
+| Replay | Requests before → after | Requested bytes before → after | Peak live bytes both | Live bytes before drop, before → after |
+| --- | ---: | ---: | ---: | ---: |
+| Bowl | 3,124 → 3,124 | 489,181 → 489,181 | 152,592 | 138,201 → 138,201 |
+| Intersection | 1,895,725 → 1,895,725 | 142,663,207 → 142,663,183 | 585,148 | 308,613 → 308,589 |
+| Difference | 2,091,399 → 2,091,393 | 157,357,167 → 157,356,919 | 749,288 | 362,657 → 362,633 |
+
+Requested live bytes returned to zero on drop. The development
+example's GNU size total rose from 27,669,099 to 27,714,199 bytes.
+Two CPU 8 series each used six alternating pairs of three replays
+including drop. Median paired changes during builds ranged from
+−0.82% to +2.69%. In the repeat, strict and approximate changes were
++1.20% and +1.10% for the bowl, +0.65% and +0.47% for intersection,
++0.22% and +0.87% for difference. All six strict bowl pairs were
+slower in both series. Keep the typed failure and revisit that cost.
+These local timings establish no general speed or shipped size bound.
+
+### Checks and retained evidence
+
+- Stable and nightly passed 26 selected units each. The minimal
+  build passed 26 units and seven integrations. Nightly passed seven
+  integrations. Rechecked six final units on stable and six on WASI.
+  Release passed 30 solid, 35 section, 15 split, five measurement and
+  ten work tests plus the separate dispatch regression. Also passed
+  22 archive tests, six downstream STEP tests, nine doctests, targeted
+  Clippy with warnings denied and workspace formatting.
+- Nightly counted 828 documented unit tests and 31, five and 22
+  documented solid, measurement and archive tests. Checked 1,682
+  library and 1,687 test fields, 404 public and 1,203 private derived
+  methods and links on 427 public and 1,769 private Rustdoc pages.
+- All 1,301 block declarations and 104,215 of 106,170 parsed
+  declarations had literal documentation. Resolved the remainder to
+  1,952 inner module comments and three README inclusions. Checked
+  115 registered hashes and reconciled the CORE report with the
+  archived 40 failures, four controls and five R9 comparisons.
+  No fresh CORE execution or new upstream finding. Full workflows
+  remain waived.
+
+Local evidence branch `rustdoc-tensor-validation-20261231` at
+`5f35c61ea4dd164826033e412d8a9e70c9ebd99e` retains
+`docs/evidence/2026-12-31-tensor-validation` (69 files, 224,955 bytes,
+digest `c54c7c3191911f2646c55b7873fc39df2cd7521968e821b726d107e9856a5409`).
+
+- Whole-file SHA-256 `crates/hyperbrep/src/topology/validation/tensor_graph.rs` `7248e1823499bb8f470edd7a372df2d1a661260301decd0233ba715220be6ec5`
+- Whole-file SHA-256 `crates/hyperbrep/tests/tensor_graph_solids.rs` `14df1eaa4517f42409c030afc82da32568fe12e8e3f1822674446face93473e4`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/tensor_bump.rs` `bb9162ad64e75a827d5cabb87d68b7ce4fddbedc3498a80099ead2acd27d3127`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/archive_quota_inputs.rs` `f79729c37252f7641a23b9c5f24274209084995ecc03d30ebf9be6883b453752`
+- Whole-file SHA-256 `crates/hyperbrep/tests/measurement_admission.rs` `099e98ed81f0fec956d4f4a6c328dacb3d42fab26d87c33563faf689842130e5`

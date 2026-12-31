@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 879 Rust files match explicit versions and 2,767
+At this checkpoint 882 Rust files match explicit versions and 2,765
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66820,10 +66820,9 @@ Review Bareiss and coefficient adapters. Check staged bridge and
 multi-piece loop edits, validation reports and single-solid
 publication in Hyperbrep. Review `geometry.rs` and `boolean_kernel.rs`.
 Check retained carrier lifetimes for large tensor nets and high
-fragment counts. In `topology/validation/tensor_graph.rs`, check
-reservations for tensor and plane IDs, cap records, base and cap
-hole paths, profile references, selected witness vertices, overlaps
-and intervals. Test refusal and retry.
+fragment counts. Beyond the [tensor graph proof buffers](rustdoc-audit.part-6.md#tensor-graph-shell-storage-31-december-2026),
+check aggregate replay costs for many holes and nested allocations
+in pcurve materialization, branch recovery and carrier copies.
 Investigate the variable represented cylinder arithmetic counts.
 Review the solid builder, the remaining wire and contour proofs
 and the test support modules for body sets and analytic

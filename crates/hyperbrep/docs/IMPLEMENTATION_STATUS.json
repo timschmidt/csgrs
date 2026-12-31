@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_on": "2026-12-30",
+  "updated_on": "2026-12-31",
   "plan": "DEVELOPMENT_PLAN.md",
   "research": "ALGORITHM_RESEARCH.md",
   "property_ledger": "../../../docs/properties-status.json",
@@ -7314,6 +7314,38 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.part-6.md#selected-sections-and-vertical-products-30-december-2026",
       "limits": "The disk proof requires an intact vertical cylinder. The sweep needs fixed-frame monotone progress and a unique section. Tensor queries still require graph admission. Nested polynomial, incidence and scalar allocations remain separate."
+    },
+    {
+      "id": "tensor-graph-shell-storage",
+      "source_base_revision": "1df4e4bf7",
+      "properties": [
+        "P4",
+        "P6",
+        "P8",
+        "P9",
+        "P10",
+        "P11",
+        "P17",
+        "P18",
+        "P19",
+        "P20",
+        "P26",
+        "P27",
+        "P30",
+        "P35",
+        "P36",
+        "P37"
+      ],
+      "change": "Reserve tensor and plane IDs, base and cap holes, cap records, section overlaps, normalized intervals and witness vertices during graph admission. Borrow boundary curves in profile order.",
+      "source": "../src/topology/validation/tensor_graph.rs",
+      "regressions": [
+        "tensor_graph_shell_storage_retry",
+        "section_tiling_requires_exact_adjacency",
+        "one_section_outside_profile_allows_positive_height_only",
+        "graph_hole_replay_dispatch"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.part-6.md#tensor-graph-shell-storage-31-december-2026",
+      "limits": "A sufficient proof for a rational B\u00e9zier graph over a planar profile. Covers the validator's rows only. Does not bound nested carriers, arithmetic or aggregate replay work."
     }
   ],
   "work_packages": [

@@ -677,6 +677,13 @@ A Bézier or NURBS control hull can extend beyond the face. Unused surface
 definitions do not enlarge the result. Empty contributing geometry returns
 `Ok(None)`. Strict coordinate comparison failures propagate and may be retried.
 
+[Tensor graph admission](../../../docs/research/rustdoc-audit.part-6.md#tensor-graph-shell-storage-31-december-2026)
+checks reservations for face IDs, holes, caps, section overlaps,
+normalized intervals and interior witness vertices. A refusal stops
+the build with numeric exhaustion. Native validation wraps the build
+error. Retry from the original archive. This check covers the proof
+buffers only. Nested geometry and arithmetic have separate costs.
+
 [Tensor graph integrals](../../../docs/research/rustdoc-audit.md#tensor-graph-integrals-22-december-2026)
 check the frame coefficient copies, powers, polynomial compositions and
 angular moments used by the oriented boundary integrals. An undecided

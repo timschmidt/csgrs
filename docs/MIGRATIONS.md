@@ -5,6 +5,16 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Retry tensor graph validation after storage refusal (2026-12-31)
+
+Building a solid can now return
+`BuildError::Geometry(GeometryError::Numeric(hyperreal::Problem::Exhausted))`
+when the tensor graph proof cannot reserve its buffers. Native validation
+reports this through `PersistenceError::Build`. Keep the source bytes
+and decode them again when storage is available. A refused reservation
+leaves the geometry undecided. The archive format and signatures are
+unchanged.
+
 ## Retry a mixed skeleton after storage refusal (2026-12-31)
 
 A line and arc contour can now report `StorageUnavailable` during

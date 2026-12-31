@@ -1,6 +1,10 @@
-//! Validated construction: solids capped by a rational Bézier tensor graph.
+//! Certify a closed shell between a planar base and a rational Bézier
+//! graph, possibly clipped by planar caps. A failed sufficient proof
+//! leaves other validation paths available. Refused proof storage
+//! stops admission before a certificate can be published.
 
 use crate::SurfaceSurfaceIntersection;
+use crate::reservation::{collect_geometry, push_geometry, reserved_geometry_buffer};
 use crate::topology::*;
 
 impl ArenaModelBuilder {
@@ -19,6 +23,11 @@ impl ArenaModelBuilder {
     /// even when all boundary vertices lie on the base. For an inward
     /// orientation check, interpret every face in reverse. Only forward
     /// certificates may be published for an exterior shell.
+    ///
+    /// Preserve shell order within both face lists and wire order in each
+    /// profile. A cap owns its own paths in its own chart. Failure while
+    /// building either hole list drops the unfinished proof and propagates
+    /// the build error, even if another plane could serve as a base.
     pub(in crate::topology) fn certified_tensor_graph_shell(
         &self,
         shell: ShellId,
@@ -30,8 +39,8 @@ impl ArenaModelBuilder {
         for face_id in faces {
             let face = self.face_ref(*face_id)?;
             match self.surface_ref(face.surface)?.kind() {
-                SurfaceKind::RationalBezier => tensors.push(*face_id),
-                SurfaceKind::Plane => planes.push(*face_id),
+                SurfaceKind::RationalBezier => push_geometry(&mut tensors, *face_id)?,
+                SurfaceKind::Plane => push_geometry(&mut planes, *face_id)?,
                 _ => return Ok(None),
             }
         }
@@ -110,29 +119,33 @@ impl ArenaModelBuilder {
                     admissible = false;
                     break;
                 }
-                caps.push(CertifiedGraphCap {
-                    origin: cap_origin,
-                    u: cap_u,
-                    v: cap_v,
-                    height,
-                    boundary: self.build_wire_curve_path(cap_outer)?,
-                    holes: other
-                        .inner()
-                        .iter()
-                        .map(|wire| self.build_wire_curve_path(*wire))
-                        .collect::<Result<Vec<_>, _>>()?,
-                });
+                push_geometry(
+                    &mut caps,
+                    CertifiedGraphCap {
+                        origin: cap_origin,
+                        u: cap_u,
+                        v: cap_v,
+                        height,
+                        boundary: self.build_wire_curve_path(cap_outer)?,
+                        holes: collect_geometry(
+                            other
+                                .inner()
+                                .iter()
+                                .map(|wire| self.build_wire_curve_path(*wire)),
+                        )?,
+                    },
+                )?;
             }
             if !admissible {
                 continue;
             }
             let base_surface = self.surface_ref(base.surface)?.clone();
             let profile = self.build_wire_curve_path(outer)?;
-            let profile_holes = base
-                .inner()
-                .iter()
-                .map(|wire| self.build_wire_curve_path(*wire))
-                .collect::<Result<Vec<_>, _>>()?;
+            let profile_holes = collect_geometry(
+                base.inner()
+                    .iter()
+                    .map(|wire| self.build_wire_curve_path(*wire)),
+            )?;
             if !top_surface.certify_tensor_graph(&origin, &u, &v, &direction)?
                 // The profile-only certificate fixes the tensor's sign over the
                 // whole base profile, so caps (each certified above the base)
@@ -206,6 +219,10 @@ impl ArenaModelBuilder {
 /// curve must lie on the boundary or entirely outside the material. Search
 /// the recovered vertex box on a finite grid for an interior sign witness.
 /// Failure to find a witness declines this sufficient certificate.
+/// Replay the borrowed boundary in outer-then-hole order for each section.
+/// Reserve storage for partial overlaps as they appear and for at most
+/// one recovered start per outer edge. Propagate exhaustion from either
+/// row, from section construction and from the planar predicates.
 fn top_above_base_on_profile(
     base: &Surface,
     top: &Surface,
@@ -216,8 +233,7 @@ fn top_above_base_on_profile(
     let (origin, u, v, direction) = frame;
     let boundary_curves = std::iter::once(profile)
         .chain(holes)
-        .flat_map(|path| path.curves().iter())
-        .collect::<Vec<_>>();
+        .flat_map(|path| path.curves());
     if !top.certify_tensor_projection(origin, u, v, direction)? {
         return Ok(false);
     }
@@ -243,7 +259,7 @@ fn top_above_base_on_profile(
         let mut on_boundary = false;
         let mut touches = false;
         let mut pieces = Vec::new();
-        for boundary in boundary_curves.iter().copied() {
+        for boundary in boundary_curves.clone() {
             let Some(relation) = profile_evidence(trace.intersect_curve(boundary))? else {
                 return Ok(false);
             };
@@ -262,7 +278,7 @@ fn top_above_base_on_profile(
                     on_boundary = true;
                     break;
                 }
-                pieces.push(overlap.first_range().clone());
+                push_geometry(&mut pieces, overlap.first_range().clone())?;
             }
             touches |= !relation.is_disjoint();
         }
@@ -296,7 +312,7 @@ fn top_above_base_on_profile(
     // Selected vertices of polynomial boundary pieces are certified in their
     // branch’s source chart when possible. Curved edges can extend past
     // this vertex box, so the grid is only a witness search.
-    let mut vertices = Vec::with_capacity(profile.curves().len());
+    let mut vertices = reserved_geometry_buffer(profile.curves().len())?;
     for curve in profile.curves() {
         let start = curve.start();
         if let Some(point) = start.coordinates() {
@@ -366,7 +382,8 @@ fn top_above_base_on_profile(
 /// Check whether closed overlaps with separate profile edges tile
 /// the entire section. Compare in the section chart, including when
 /// the boundary traverses an edge backwards. A gap, duplicate span
-/// or ambiguous continuation declines the boundary proof.
+/// or ambiguous continuation declines the boundary proof. Failure to
+/// store or compare the normalized intervals propagates to the builder.
 fn section_tiled_by_boundary(
     pieces: &[hypercurve::CurveParameterRange2],
     trace: &Curve2,
@@ -381,10 +398,7 @@ fn section_tiled_by_boundary(
         })
     };
     let (start, end) = increasing(trace.parameter_domain())?;
-    let mut intervals = pieces
-        .iter()
-        .map(increasing)
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut intervals = collect_geometry(pieces.iter().map(increasing))?;
     exact_intervals_cover_by(&mut intervals, &start, &end, |a, b| {
         Ok(a.compare(b)?.is_eq())
     })
@@ -452,9 +466,74 @@ fn region_location(
 }
 
 #[cfg(test)]
+#[path = "../../../tests/support/tensor_bump.rs"]
+mod tensor_bump;
+
+#[cfg(test)]
 /// Profile-local admission when the base plane cuts the untrimmed tensor.
 mod tests {
+    use super::tensor_bump::{bump, pi, q};
     use super::*;
+    use crate::reservation::with_refused_reservation;
+
+    /// The half-height cut of the bowl gives a disk seam. Intersection
+    /// leaves a planar cap with a hole. Difference leaves a hole in the
+    /// base instead. Rebuild the same graph after each refused row.
+    #[test]
+    fn tensor_graph_shell_storage_retry() {
+        let body = crate::BodySet::from_solid(bump().solids().next().unwrap());
+        let block =
+            crate::builder::cuboid(pi(-1, -1, -1), Point3::new(1.into(), 1.into(), q(1, 2)))
+                .unwrap();
+        for (cut, cap) in [
+            (crate::boolean::intersection(&body, &block).unwrap(), true),
+            (crate::boolean::difference(&body, &block).unwrap(), false),
+        ] {
+            let json = cut.model().to_json().unwrap();
+            if cap {
+                let raw =
+                    crate::RawModel::from_json(&json, &crate::ArchiveLimits::default()).unwrap();
+                let denied = with_refused_reservation::<CertifiedGraphCap, _>(0, || raw.validate());
+                assert!(matches!(
+                    denied,
+                    Err(crate::PersistenceError::Build(BuildError::Geometry(
+                        GeometryError::Numeric(hyperreal::Problem::Exhausted)
+                    )))
+                ));
+            }
+            let model = crate::ImportedModel::from_json(&json, &crate::ArchiveLimits::default())
+                .unwrap()
+                .validate()
+                .unwrap();
+            let mut builder = ArenaModelBuilder::new();
+            let solids = model.append_to_builder(&mut builder).unwrap();
+            let [solid] = solids.as_slice() else {
+                panic!("one retained solid")
+            };
+            let shell = builder.solids[solid.index()].outer();
+            let run = || builder.certified_tensor_graph_shell(shell, Orientation::Forward);
+            let check = |result: Result<Option<CertifiedTensorGraphShell>, BuildError>| {
+                assert!(matches!(
+                    result,
+                    Err(BuildError::Geometry(GeometryError::Numeric(
+                        hyperreal::Problem::Exhausted
+                    )))
+                ));
+            };
+            check(with_refused_reservation::<FaceId, _>(0, run));
+            check(with_refused_reservation::<FaceId, _>(1, run));
+            check(with_refused_reservation::<CurvePath2, _>(0, run));
+            if cap {
+                check(with_refused_reservation::<CertifiedGraphCap, _>(0, run));
+            }
+            let graph = run().unwrap().unwrap();
+            assert_eq!(graph.profile_holes.len(), usize::from(!cap));
+            assert_eq!(graph.caps.len(), usize::from(cap));
+            if cap {
+                assert_eq!(graph.caps[0].holes.len(), 1);
+            }
+        }
+    }
 
     /// A closed rectangular profile spanning the given x interval and one unit in y.
     fn rectangle(left: i64, right: i64, y: i64) -> CurvePath2 {
@@ -490,6 +569,14 @@ mod tests {
         let tiny: Real = "1e-60".parse().unwrap();
         let left = range(half.clone(), Real::zero());
         let right = range(half.clone(), Real::one());
+        let retry = || section_tiled_by_boundary(&[right.clone(), left.clone()], &line);
+        assert!(matches!(
+            with_refused_reservation::<(crate::Parameter, crate::Parameter), _>(0, retry),
+            Err(BuildError::Geometry(GeometryError::Numeric(
+                hyperreal::Problem::Exhausted
+            )))
+        ));
+        assert!(retry().unwrap());
         assert!(section_tiled_by_boundary(&[right.clone(), left.clone()], &line).unwrap());
         assert!(!section_tiled_by_boundary(&[left.clone(), left.clone(), right], &line).unwrap());
         for cut in [&half + &tiny, &half - &tiny] {
@@ -624,6 +711,27 @@ mod tests {
             let profile = rectangle(left, right, 2);
             top_above_base_on_profile(&base, &top, (&origin, &u, &v, &d), &profile, &[]).unwrap()
         };
+        // A section along x=1 meets just one unit of the profile's
+        // left edge. The remaining section prevents a full boundary proof.
+        let partial = rectangle(1, 3, 2);
+        let partial_run =
+            || top_above_base_on_profile(&base, &top, (&origin, &u, &v, &d), &partial, &[]);
+        assert!(matches!(
+            with_refused_reservation::<hypercurve::CurveParameterRange2, _>(0, partial_run),
+            Err(BuildError::Geometry(GeometryError::Numeric(
+                hyperreal::Problem::Exhausted
+            )))
+        ));
+        assert!(!partial_run().unwrap());
+        let above = rectangle(2, 3, 2);
+        let retry = || top_above_base_on_profile(&base, &top, (&origin, &u, &v, &d), &above, &[]);
+        assert!(matches!(
+            crate::reservation::with_refused_layout::<CurvePoint2, _>(Some(4), 0, retry),
+            Err(BuildError::Geometry(GeometryError::Numeric(
+                hyperreal::Problem::Exhausted
+            )))
+        ));
+        assert!(retry().unwrap());
         assert!(certify(2, 3));
         assert!(!certify(-1, 0));
         // A positive height at the centre cannot certify a profile crossed by the section.

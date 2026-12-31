@@ -3,7 +3,10 @@
 use serde_json::json;
 
 /// Build the three compact record envelopes timed by the archive benchmark.
-/// Malformed payloads distinguish structural admission from scalar or index decoding.
+/// In order, charge degree 300, 128 homogeneous controls and 128 edge uses.
+/// Invalid payloads make it observable if decoding runs before the quota check.
+/// Only the version comes from the input. The fixture panics if that field is
+/// absent or cannot be read as an unsigned 64-bit integer.
 pub(super) fn structural_inputs(archive: &serde_json::Value) -> [String; 3] {
     let version = archive["version"].as_u64().unwrap();
     let bad = vec!["not an exact scalar"; 128];
