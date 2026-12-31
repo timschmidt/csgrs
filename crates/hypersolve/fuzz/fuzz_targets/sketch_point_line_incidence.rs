@@ -7,6 +7,8 @@
 #![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
+#[path = "support/sketch_replay.rs"]
+mod sketch_replay;
 #[path = "support/sketch_point_line_incidence.rs"]
 mod workload;
 

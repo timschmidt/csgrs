@@ -73,19 +73,17 @@ pub(super) fn check((data, tail): (&[u8; 14], &[u8])) {
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
     );
-    assert_eq!(certification.rows.len(), lowered.problem.constraints.len());
-    if site == 2 {
-        // The antipode lies on the circle but fails both the end half-plane and the angular bound.
-        assert!(certification.rows[6].status.is_certified_violation());
-        assert!(certification.rows[7].status.is_certified_violation());
-        assert_eq!(
-            certification.certified_satisfied_rows,
-            certification.rows.len() - 2
-        );
-    } else {
-        // Only the radius equation excludes the center. Both endpoints pass every row.
-        check_rows(&certification, (site == 3).then_some(3));
-    }
+    // The antipode fails the end half-plane and angular bound. Only
+    // the radius equation excludes the center. Both endpoints pass.
+    check_rows(
+        &certification,
+        9,
+        match site {
+            2 => &[6, 7],
+            3 => &[3],
+            _ => &[],
+        },
+    );
 
     let forms = sketch.residual_forms_for_constraint(handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);

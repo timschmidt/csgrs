@@ -99,10 +99,11 @@ pub(super) fn check(data: &[u8; 12]) {
     );
     check_rows(
         &certification,
+        3,
         match mode {
-            2 => Some(1),
-            3 => Some(2),
-            _ => None,
+            2 => &[1],
+            3 => &[2],
+            _ => &[],
         },
     );
 

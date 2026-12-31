@@ -7,27 +7,26 @@ use hypersolve::{
     context_from_problem,
 };
 
-/// Decode a signed little-endian coordinate after the harness checks the packet length.
-fn value(data: &[u8], index: usize) -> i64 {
-    i64::from(i16::from_le_bytes([data[index], data[index + 1]]))
-}
+use super::sketch_replay::{check_rows, coordinate};
 
-/// Compare a planar cubic with a projected line, varying endpoint incidence, orientation and entity kind.
+/// Use equally spaced projected controls to predict the junction at
+/// integer t, including extrapolation. Separate a horizontal gap from
+/// a reversed tangent with the correct position and zero determinant.
 pub(super) fn check(data: &[u8; 22]) {
     let mode = data[0] % 4;
-    let ox = value(data, 1);
-    let oy = value(data, 3);
-    let oz = value(data, 5);
-    let ax = value(data, 7);
-    let ay = value(data, 9);
+    let ox = coordinate(data, 1);
+    let oy = coordinate(data, 3);
+    let oz = coordinate(data, 5);
+    let ax = coordinate(data, 7);
+    let ay = coordinate(data, 9);
     let mut dx = i64::from(data[11] % 9) - 4;
     let dy = i64::from(data[12] % 9) - 4;
     if dx == 0 && dy == 0 {
         dx = 1;
     }
     let t = i64::from(data[13] % 7) - 3;
-    let z0 = value(data, 14);
-    let z1 = value(data, 16);
+    let z0 = coordinate(data, 14);
+    let z1 = coordinate(data, 16);
     let tangent_scale = i64::from(data[18] % 5) + 1;
     let endpoint_offset = i64::from(data[19] % 7) + 1;
 
@@ -108,11 +107,16 @@ pub(super) fn check(data: &[u8; 22]) {
     }));
     let context = context_from_problem(&lowered.problem);
     let certification = certify_candidate(&lowered.problem.analyze(), &context);
-    if mode == 0 {
-        assert!(certification.all_satisfied());
-    } else {
-        assert!(!certification.all_satisfied());
-    }
+    check_rows(
+        &certification,
+        5,
+        match mode {
+            0 => &[],
+            1 => &[1],
+            2 => &[4],
+            _ => unreachable!(),
+        },
+    );
 
     let forms = sketch.residual_forms_for_constraint(handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);

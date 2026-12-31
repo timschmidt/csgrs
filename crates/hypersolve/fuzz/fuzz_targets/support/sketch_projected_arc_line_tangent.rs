@@ -7,19 +7,18 @@ use hypersolve::{
     context_from_problem,
 };
 
-/// Decode one signed little-endian coordinate from a length-checked input.
-fn value(data: &[u8], index: usize) -> i64 {
-    i64::from(i16::from_le_bytes([data[index], data[index + 1]]))
-}
+use super::sketch_replay::{check_rows, coordinate};
 
-/// Exercise selected arc-line endpoint contact, signed orientation and invalid operand domains.
+/// Check the line start against the selected arc start. Distinguish
+/// radial, clockwise and collapsed directions, displaced contact, and
+/// a negative radius that still satisfies the squared radius equation.
 pub(super) fn check(data: &[u8; 16]) {
     let mode = data[0] % 9;
-    let ox = value(data, 1);
-    let oy = value(data, 3);
-    let oz = value(data, 5);
-    let cx = value(data, 7);
-    let cy = value(data, 9);
+    let ox = coordinate(data, 1);
+    let oy = coordinate(data, 3);
+    let oz = coordinate(data, 5);
+    let cx = coordinate(data, 7);
+    let cy = coordinate(data, 9);
     let radius = i64::from(data[11] % 16) + 1;
     let tangent = if mode == 7 {
         0
@@ -27,7 +26,7 @@ pub(super) fn check(data: &[u8; 16]) {
         i64::from(data[12] % 16) + 1
     };
     let wrong_shift = i64::from(data[13] % 7) + 1;
-    let z0 = value(data, 14);
+    let z0 = coordinate(data, 14);
 
     let mut sketch = SketchSolveProblem::new();
     let origin = sketch.add_point3d("origin", Real::from(ox), Real::from(oy), Real::from(oz));
@@ -132,11 +131,20 @@ pub(super) fn check(data: &[u8; 16]) {
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
     );
-    match mode {
-        0 | 6 => assert!(certification.all_satisfied()),
-        1 | 2 | 4 | 5 | 7 | 8 => assert!(!certification.all_satisfied()),
-        _ => unreachable!(),
-    }
+    check_rows(
+        &certification,
+        7,
+        match mode {
+            0 | 6 => &[],
+            1 => &[4, 5],
+            2 | 7 => &[5],
+            4 => &[2, 4],
+            5 => &[1],
+            8 => &[6],
+            _ => unreachable!(),
+        },
+    );
+
     if mode == 2 {
         assert!(matches!(
             certification.rows[5].status,

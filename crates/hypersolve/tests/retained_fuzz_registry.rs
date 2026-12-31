@@ -52,3 +52,140 @@ fn root_comparison_covers_every_square_root_pair() {
         }
     }
 }
+
+/// The first bisection of (2, 16] lands exactly on √16 + √25 = 9.
+/// The original three-byte input decodes to [14, 8, 0] with an empty tail.
+#[test]
+fn binary_sum_accepts_the_exact_midpoint() {
+    let mut packet = [0; 32];
+    packet[..3].copy_from_slice(&[14, 8, 0]);
+    cases::lookup("algebraic_binary").unwrap()(&packet);
+}
+
+/// Cover every operation on each radicand pair, including differences
+/// exactly at the excluded lower endpoint of the sum interval.
+#[test]
+fn binary_images_cover_every_operation_and_square_root_pair() {
+    let run = cases::lookup("algebraic_binary").unwrap();
+    for left in 0..15 {
+        for right in 0..15 {
+            for operation in 0..4 {
+                let mut packet = [0; 32];
+                packet[..4].copy_from_slice(&[left, right, operation, operation]);
+                run(&packet);
+            }
+        }
+    }
+}
+
+/// Encode a nonempty signed array in little-endian order. Reserve one
+/// extra word because the locked decoder replaces the final array element
+/// from the remaining bytes. An oversized fixture fails before truncation.
+fn signed_packet(words: &[i16]) -> cases::Packet {
+    let mut packet = [0; 32];
+    let (slots, _) = packet.as_chunks_mut::<2>();
+    assert!(!words.is_empty() && words.len() < slots.len());
+    for (slot, word) in slots.iter_mut().zip(words.iter().chain(words.last())) {
+        *slot = word.to_le_bytes();
+    }
+    packet
+}
+
+/// The last signed coefficient must survive the second read, even
+/// when the decoder consumes all 16 available words.
+#[test]
+fn signed_packet_repeats_the_final_word_without_truncation() {
+    let mut words = [0; 15];
+    words[0] = i16::MAX;
+    words[14] = i16::MIN;
+    let packet = signed_packet(&words);
+    assert_eq!(&packet[..2], &[255, 127]);
+    assert_eq!(&packet[28..], &[0, 128, 0, 128]);
+}
+
+/// Select each quadratic denominator and exercise both a vanishing linear
+/// denominator and a finite image at positive and negative integer points.
+#[test]
+fn rational_images_cover_every_quadratic_denominator_and_linear_poles() {
+    let run = cases::lookup("algebraic_rational_image").unwrap();
+    for x in -15_i16..=15 {
+        for constant in [-x, 1] {
+            run(&signed_packet(&[x, 1, 2, constant, 1]));
+        }
+    }
+}
+
+/// Map the selected point 3 through zero, constant, linear and quadratic
+/// polynomials, including the repeated root of (x − 3)².
+#[test]
+fn polynomial_images_preserve_exact_points_across_degree_drops() {
+    let run = cases::lookup("algebraic_polynomial_image").unwrap();
+    for [c, b, a] in [[0, 0, 0], [-7, 0, 0], [-3, 1, 0], [9, -6, 1], [15, 15, -15]] {
+        run(&signed_packet(&[3, c, b, a]));
+    }
+}
+
+/// Exercise each contact and reflection branch with deterministic prefixes.
+/// A shift of two at radius one is a full diameter. It restores the second
+/// radius equation for two arcs and the acceleration equation for a cubic.
+#[test]
+fn sketch_contacts_require_the_specific_violated_rows() {
+    for (name, modes) in [
+        ("sketch_arc_arc_tangent", 7),
+        ("sketch_arc_cubic_second_order", 7),
+        ("sketch_arc_cubic_tangent", 7),
+        ("sketch_arc_line_tangent", 10),
+        ("sketch_oriented_angle", 6),
+        ("sketch_projected_arc_cubic_curve_second_order_contact", 8),
+        ("sketch_projected_arc_cubic_curve_tangent", 7),
+        ("sketch_projected_arc_line_tangent", 9),
+        ("sketch_projected_cubic_curve_cubic_curve_c2", 4),
+        ("sketch_projected_cubic_curve_cubic_curve_tangent", 4),
+        ("sketch_projected_cubic_curve_line_tangent", 4),
+        ("sketch_projected_cubic_line_tangent", 4),
+        ("sketch_workplane_symmetry", 5),
+    ] {
+        let run = cases::lookup(name).unwrap();
+        for mode in 0..modes {
+            let mut packet = [0; 32];
+            packet[0] = mode;
+            run(&packet);
+        }
+    }
+    for name in ["sketch_arc_arc_tangent", "sketch_arc_cubic_second_order"] {
+        let run = cases::lookup(name).unwrap();
+        for radius in 1..=4 {
+            for shift in 1..=7 {
+                let mut packet = [0; 32];
+                packet[0] = 3;
+                packet[5] = radius - 1;
+                packet[6] = shift - 1;
+                run(&packet);
+            }
+        }
+    }
+}
+
+/// Include both axis directions, diagonal and collapsed lines. An off-line
+/// displacement vanishes with the direction, leaving only the strict guard.
+/// Height changes alone cannot restore a direction in the XY projection.
+#[test]
+fn sketch_incidence_and_reflection_distinguish_collapsed_directions() {
+    let incidence = cases::lookup("sketch_point_line_incidence").unwrap();
+    let reflection = cases::lookup("sketch_projected_line_symmetry").unwrap();
+    let orientation = cases::lookup("sketch_projected_line_orientation").unwrap();
+    for direction in [[7, 7], [7, 8], [8, 7], [8, 8]] {
+        let mut packet = [0; 32];
+        packet[5..7].copy_from_slice(&direction);
+        packet[11..13].copy_from_slice(&direction);
+        for mode in 0..6 {
+            packet[0] = mode;
+            incidence(&packet);
+            reflection(&packet);
+        }
+    }
+    let mut vertical = [0; 32];
+    vertical[14] = 1;
+    vertical[16] = 2;
+    orientation(&vertical);
+}

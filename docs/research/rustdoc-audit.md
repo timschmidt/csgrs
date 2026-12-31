@@ -66725,14 +66725,19 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Nested Taylor joins and fuzz inputs](rustdoc-audit.part-6.md#nested-taylor-joins-and-fuzz-inputs-30-december-2026)
 
+## Hypersolve packet assertions (30 December 2026)
+
+[Hypersolve packet assertions](rustdoc-audit.part-6.md#hypersolve-packet-assertions-30-december-2026)
+
 ## Next work
 
-At this checkpoint 716 Rust files match explicit versions and 2,906
+At this checkpoint 779 Rust files match explicit versions and 2,843
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
-Review the remaining Hypersolve fuzz assertion bodies, starting with
-sketch_replay, the projected sketch families and the algebraic image
-checks. Keep entry-point review separate from callback review.
+Review the Hypersolve implementations in `algebraic_binary.rs`,
+`algebraic_polynomial_image.rs` and `algebraic_rational_image.rs`.
+Trace the image intervals and denominator guards through subsequent
+operations, including exact witnesses at an interval boundary.
 Check wide derivative lookups, boxed symbolic inputs and large scalar
 allocations. Revisit aggregate accounting across nested QR, Taylor and
 adaptive histories, including repeated queries of shared operands.

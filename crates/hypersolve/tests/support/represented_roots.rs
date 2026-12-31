@@ -1,7 +1,7 @@
 //! Shared inputs and independent oracles for the represented-root suites.
 //!
-//! The oracles below never call the represented-root module. A selected
-//! value is checked by exact `Real` replay of its defining polynomial,
+//! The checks replay local validation and independently verify the value
+//! by exact evaluation or divisibility by a known polynomial factor,
 //! certified `hyperreal` signs against its isolating interval, and a
 //! test-local Sturm count for rational polynomials or Vieta’s relation for
 //! quadratics with nonrational coefficients.
@@ -307,39 +307,40 @@ pub fn assert_selects(representation: &AlgebraicRootRepresentation, value: &Real
     assert_selects_impl(representation, value, None);
 }
 
-/// [`assert_selects`] for a value whose exact polynomial replay `hyperreal`
-/// cannot simplify to zero. `minimal` is the hand-derived rational minimal
-/// polynomial of `value` (ascending powers); it must divide the defining
-/// polynomial exactly. Check for an endpoint zero or a sign change across a
-/// certified enclosure of `value`. The fixture supplies the derivation.
+/// Check a value whose exact polynomial replay may resist simplification.
+/// The fixture must derive a rational factor with `value` as a simple root,
+/// in ascending powers. The factor can be reducible, as for sums of radicals
+/// with square radicands. For a rational defining polynomial, verify exact
+/// divisibility and an endpoint zero or sign change in a certified enclosure.
+/// The sign test alone cannot establish the fixture's algebraic identity.
 pub fn assert_selects_root_of(
     representation: &AlgebraicRootRepresentation,
     value: &Real,
-    minimal: &[i64],
+    factor: &[i64],
 ) {
-    let minimal = minimal
+    let factor = factor
         .iter()
         .map(|coefficient| Rational::new(*coefficient))
         .collect::<Vec<_>>();
-    assert_selects_impl(representation, value, Some(&minimal));
+    assert_selects_impl(representation, value, Some(&factor));
 }
 
 /// [`assert_selects_root_of`] with arbitrary rational coefficients.
 pub fn assert_selects_root_of_rationals(
     representation: &AlgebraicRootRepresentation,
     value: &Real,
-    minimal: &[Rational],
+    factor: &[Rational],
 ) {
-    assert_selects_impl(representation, value, Some(minimal));
+    assert_selects_impl(representation, value, Some(factor));
 }
 
 /// Check the defining relation, point incidence and root ownership for one selection.
 fn assert_selects_impl(
     representation: &AlgebraicRootRepresentation,
     value: &Real,
-    minimal: Option<&[Rational]>,
+    factor: Option<&[Rational]>,
 ) {
-    match check_selection(representation, value, minimal) {
+    match check_selection(representation, value, factor) {
         Ok(()) => {}
         Err(OwnershipError::ExcludedLowerEndpoint) => {
             panic!("the expected value is the excluded lower endpoint")
@@ -366,7 +367,7 @@ pub enum OwnershipError {
 pub fn check_selection(
     representation: &AlgebraicRootRepresentation,
     value: &Real,
-    minimal: Option<&[Rational]>,
+    factor: Option<&[Rational]>,
 ) -> Result<(), OwnershipError> {
     assert!(representation.is_valid(), "{:?}", representation.validation);
     assert_eq!(
@@ -379,18 +380,18 @@ pub fn check_selection(
         .iter()
         .map(Real::exact_rational_normal_form)
         .collect::<Option<Vec<_>>>();
-    match (minimal, &rational_polynomial) {
-        (Some(minimal), Some(polynomial)) => {
+    match (factor, &rational_polynomial) {
+        (Some(factor), Some(polynomial)) => {
             let [below, above] = value.certified_rational_interval(-512).unwrap();
-            let below = evaluate_rational(minimal, &below);
-            let above = evaluate_rational(minimal, &above);
+            let below = evaluate_rational(factor, &below);
+            let above = evaluate_rational(factor, &above);
             assert!(
                 below.is_zero() || above.is_zero() || below.is_positive() != above.is_positive(),
-                "the minimal polynomial does not vanish near {value}"
+                "the supplied factor does not vanish near {value}"
             );
             assert!(
-                remainder(polynomial, minimal).is_empty(),
-                "the minimal polynomial of {value} does not divide the defining polynomial"
+                remainder(polynomial, factor).is_empty(),
+                "the supplied factor for {value} does not divide the defining polynomial"
             );
         }
         _ => assert_exact_zero(&Real::eval_poly(coefficients, value)),

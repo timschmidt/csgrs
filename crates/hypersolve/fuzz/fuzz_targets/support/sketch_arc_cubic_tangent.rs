@@ -6,16 +6,15 @@ use hypersolve::{
     SketchSolveProblem, SketchTangentOrientation, certify_candidate, context_from_problem,
 };
 
-/// Decode a signed little-endian coordinate from a length-checked byte slice.
-fn value(data: &[u8], index: usize) -> i64 {
-    i64::from(i16::from_le_bytes([data[index], data[index + 1]]))
-}
+use super::sketch_replay::{check_rows, coordinate};
 
-/// Test radius, tangent direction and endpoint coincidence on a planar cubic.
+/// Evaluate the cubic at zero. A radial first step fails perpendicularity
+/// and strict orientation. Moving only the first control also changes
+/// the derivative, so check both incidence and perpendicularity.
 pub(super) fn check(data: &[u8; 10]) {
     let mode = data[0] % 7;
-    let cx = value(data, 1);
-    let cy = value(data, 3);
+    let cx = coordinate(data, 1);
+    let cy = coordinate(data, 3);
     let radius = i64::from(data[5] % 16) + 1;
     let tangent_step = i64::from(data[6] % 8) + 1;
     let wrong_shift = i64::from(data[7] % 7) + 1;
@@ -122,11 +121,19 @@ pub(super) fn check(data: &[u8; 10]) {
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
     );
-    match mode {
-        0 | 6 => assert!(certification.all_satisfied()),
-        1..=4 => assert!(!certification.all_satisfied()),
-        _ => unreachable!(),
-    }
+    check_rows(
+        &certification,
+        6,
+        match mode {
+            0 | 6 => &[],
+            1 => &[3, 4],
+            2 => &[4],
+            3 => &[1, 3],
+            4 => &[0],
+            _ => unreachable!(),
+        },
+    );
+
     if mode == 2 {
         assert!(matches!(
             certification.rows[4].status,

@@ -8,16 +8,24 @@ pub(super) fn coordinate(data: &[u8], index: usize) -> i64 {
     i64::from(i16::from_le_bytes([data[index], data[index + 1]]))
 }
 
-/// Require a proof of satisfaction for each unaffected row and a proof of
-/// violation at the optional perturbed coordinate or length.
-pub(super) fn check_rows(report: &CandidateCertificationReport, violation: Option<usize>) {
-    assert_eq!(report.all_satisfied(), violation.is_none());
-    assert_eq!(
-        report.certified_violation_rows,
-        usize::from(violation.is_some())
-    );
+/// Require one certificate per expected active row. The listed zero-based
+/// indices must be violated and every other row must be satisfied. Check
+/// the report totals too, so an inconclusive or missing row cannot pass
+/// as a negative example.
+pub(super) fn check_rows(
+    report: &CandidateCertificationReport,
+    count: usize,
+    violations: &[usize],
+) {
+    assert_eq!(report.rows.len(), count);
+    assert_eq!(report.all_satisfied(), violations.is_empty());
+    assert_eq!(report.certified_violation_rows, violations.len());
+    assert_eq!(report.certified_satisfied_rows, count - violations.len());
+    assert_eq!(report.bounded_unknown_rows, 0);
+    assert_eq!(report.lossy_adapter_only_rows, 0);
+    assert_eq!(report.domain_failure_rows, 0);
     for (i, row) in report.rows.iter().enumerate() {
-        if Some(i) == violation {
+        if violations.contains(&i) {
             assert!(
                 row.status.is_certified_violation(),
                 "row {i}: {:?}",

@@ -6,18 +6,17 @@ use hypersolve::{
     certify_candidate, context_from_problem,
 };
 
-/// Decode a signed little-endian coordinate after checking the packet length.
-fn value(data: &[u8], index: usize) -> i64 {
-    i64::from(i16::from_le_bytes([data[index], data[index + 1]]))
-}
+use super::sketch_replay::{check_rows, coordinate};
 
-/// Check spatial reflection across a translated XY plane with exact integer offsets.
+/// Reflect two points across z = z₀. Test the unit quaternion separately
+/// from the midpoint and cross product, then displace both x and z of
+/// one point to violate the midpoint and y component of the cross product.
 pub(super) fn check(data: &[u8; 11]) {
     let mode = data[0] % 5;
-    let x = value(data, 1);
-    let y = value(data, 3);
-    let z0 = value(data, 5);
-    let offset = value(data, 7);
+    let x = coordinate(data, 1);
+    let y = coordinate(data, 3);
+    let z0 = coordinate(data, 5);
+    let offset = coordinate(data, 7);
     let wrong_shift = i64::from(data[9] % 7) + 1;
 
     let mut sketch = SketchSolveProblem::new();
@@ -85,14 +84,21 @@ pub(super) fn check(data: &[u8; 11]) {
                 &lowered.problem.analyze(),
                 &context_from_problem(&lowered.problem),
             );
-            match mode {
-                0 => assert!(certification.all_satisfied()),
-                1 => assert!(matches!(
+            check_rows(
+                &certification,
+                5,
+                match mode {
+                    0 => &[],
+                    1 => &[0],
+                    4 => &[1, 3],
+                    _ => unreachable!(),
+                },
+            );
+            if mode == 1 {
+                assert!(matches!(
                     certification.rows[0].status,
                     CertifiedCandidateStatus::CertifiedViolation { .. }
-                )),
-                4 => assert!(!certification.all_satisfied()),
-                _ => unreachable!(),
+                ));
             }
         }
     }

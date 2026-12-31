@@ -17,7 +17,7 @@ const APPROX: PredicatePolicy = PredicatePolicy::APPROXIMATE_512;
 /// Finest binary exponent requested by bounded sign and enclosure checks.
 const MIN_PRECISION: i32 = -256;
 
-/// Five independently decoded bytes; missing bytes default to zero.
+/// Five independently decoded bytes. Missing bytes default to zero.
 #[derive(Clone, Copy, Debug)]
 struct Input {
     /// Rotate right operands relative to left operands in both pair inventories.
@@ -32,7 +32,9 @@ struct Input {
     expression_opcode: u8,
 }
 
-/// Exercise 22 fixed Hyperreal representations and generated opaque graphs through Hypersolve.
+/// Check the fixed inventory on every packet, then rotate operand pairs
+/// by one selected stride and build a bounded shared expression graph.
+/// Pair replay can establish incompatibility even when equality is open.
 pub(super) fn check(data: &[u8]) {
     // Missing bytes default to zero so libFuzzer's empty/minimal corpus still
     // executes the complete finite inventory instead of being rejected by a
@@ -65,7 +67,7 @@ pub(super) fn check(data: &[u8]) {
     }
 
     // Rotate all finite left-hand certificates across a fuzzer-selected right
-    // stride. A campaign covers the full ordered 22x22 matrix without paying
+    // stride. All 22 strides cover the ordered 22×22 matrix without paying
     // for all 484 high-precision pairs in each execution.
     let finite_stride = usize::from(input.representation_stride) % finite.len();
     for (index, (_, _, left)) in finite.iter().enumerate() {
@@ -199,7 +201,7 @@ fn exercise_pair(left: &Real, right: &Real, opcode: u8) {
     let result = expression
         .eval_real(&bindings)
         .expect("bound pair expression");
-    assert_compatible_enclosures(&result, &Real::zero());
+    assert!(compatible_enclosures(&result, &Real::zero()));
 }
 
 /// Check addition, subtraction or multiplication on pairs that can include
@@ -223,7 +225,7 @@ fn exercise_total_pair(left: &Real, right: &Real, opcode: u8) {
     let actual = expression
         .eval_real(&bindings)
         .expect("bound total expression");
-    assert_compatible_enclosures(&actual, &expected);
+    assert!(compatible_enclosures(&actual, &expected));
 }
 
 /// Require a decided zero sign by the refinement limit.
@@ -237,20 +239,20 @@ fn assert_certified_zero(value: &Real) {
     ));
 }
 
-/// Accept certified equality, a certified zero difference, or overlapping
-/// rational enclosures at the requested precision. Overlap alone leaves equality open.
-fn assert_compatible_enclosures(left: &Real, right: &Real) {
-    if matches!(
-        left.certified_eq_until(right, MIN_PRECISION),
-        CertifiedRealEquality::Equal { .. }
-    ) || matches!(
-        (left - right).certified_sign_until(MIN_PRECISION),
-        CertifiedRealSign::Known {
-            sign: RealSign::Zero,
-            ..
-        }
-    ) {
-        return;
+/// Honor a decided equality or difference sign in either direction.
+/// Only when both proofs are inconclusive may overlapping rational
+/// enclosures pass. Overlap alone leaves equality open. Both operands
+/// must admit an enclosure at the fixed precision in that case.
+fn compatible_enclosures(left: &Real, right: &Real) -> bool {
+    match left.certified_eq_until(right, MIN_PRECISION) {
+        CertifiedRealEquality::Equal { .. } => return true,
+        CertifiedRealEquality::NotEqual { .. } => return false,
+        CertifiedRealEquality::Unknown { .. } => {}
+    }
+    if let CertifiedRealSign::Known { sign, .. } =
+        (left - right).certified_sign_until(MIN_PRECISION)
+    {
+        return sign == RealSign::Zero;
     }
 
     let [left_lower, left_upper] = left
@@ -259,7 +261,7 @@ fn assert_compatible_enclosures(left: &Real, right: &Real) {
     let [right_lower, right_upper] = right
         .certified_rational_interval(MIN_PRECISION)
         .expect("bounded right value");
-    assert!(left_lower <= right_upper && right_lower <= left_upper);
+    left_lower <= right_upper && right_lower <= left_upper
 }
 
 /// Build an exact rational scalar from the small fixture integers. The denominator must be nonzero.
@@ -349,9 +351,7 @@ fn representative_values() -> Vec<(&'static str, StructuralKind, Real)> {
         (
             "TanPi",
             StructuralKind::TrigExact,
-            fraction(1, 5)
-                .tan_pi()
-                .expect("one fifth of a turn is not a tangent pole"),
+            fraction(1, 5).tan_pi().expect("π/5 has finite tangent"),
         ),
         (
             "Irrational",
@@ -392,4 +392,18 @@ fn opaque_graph_values(depth_seed: u8, opcode_seed: u8) -> Vec<Real> {
         })
     );
     values
+}
+
+/// A rational endpoint of the enclosure of √2 overlaps it at the
+/// requested precision. Irrationality still proves the values differ.
+#[test]
+fn enclosure_overlap_cannot_override_certified_inequality() {
+    let root = Real::from(2).sqrt().unwrap();
+    let [lower, _] = root.certified_rational_interval(MIN_PRECISION).unwrap();
+    let bound = Real::new(lower);
+    assert!(matches!(
+        root.certified_eq_until(&bound, MIN_PRECISION),
+        CertifiedRealEquality::NotEqual { .. }
+    ));
+    assert!(!compatible_enclosures(&root, &bound));
 }

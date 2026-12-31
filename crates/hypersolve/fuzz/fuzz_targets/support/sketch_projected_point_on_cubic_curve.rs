@@ -124,9 +124,11 @@ pub(super) fn check(data: &[u8; 24]) {
     );
     check_rows(
         &certification,
+        3,
         match mode {
-            1 | 2 => Some(usize::from(mode)),
-            _ => None,
+            1 => &[1],
+            2 => &[2],
+            _ => &[],
         },
     );
 

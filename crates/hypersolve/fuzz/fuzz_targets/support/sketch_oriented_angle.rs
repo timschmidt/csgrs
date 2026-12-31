@@ -6,16 +6,15 @@ use hypersolve::{
     SketchSolveProblem, certify_candidate, context_from_problem,
 };
 
-/// Read a signed little-endian coordinate after the caller checks the minimum packet length.
-fn value(data: &[u8], index: usize) -> i64 {
-    i64::from(i16::from_le_bytes([data[index], data[index + 1]]))
-}
+use super::sketch_replay::{check_rows, coordinate};
 
-/// Exercise oriented turns, opposite branches and invalid planar line references.
+/// Compare a positive right angle with a scaled copy. Reversal
+/// violates the orientation predicate while tilting the second line
+/// breaks collinearity of the angle vectors.
 pub(super) fn check(data: &[u8; 8]) {
     let mode = data[0] % 6;
-    let cx = value(data, 1);
-    let cy = value(data, 3);
+    let cx = coordinate(data, 1);
+    let cy = coordinate(data, 3);
     let x_len = i64::from(data[5] % 16) + 1;
     let y_len = i64::from(data[6] % 16) + 1;
     let scale = i64::from(data[7] % 8) + 1;
@@ -95,11 +94,17 @@ pub(super) fn check(data: &[u8; 8]) {
                 &lowered.problem.analyze(),
                 &context_from_problem(&lowered.problem),
             );
-            match mode {
-                0 => assert!(certification.all_satisfied()),
-                1 | 2 => assert!(!certification.all_satisfied()),
-                _ => unreachable!(),
-            }
+            check_rows(
+                &certification,
+                2,
+                match mode {
+                    0 => &[],
+                    1 => &[1],
+                    2 => &[0],
+                    _ => unreachable!(),
+                },
+            );
+
             if mode == 1 {
                 assert!(matches!(
                     certification.rows[1].status,

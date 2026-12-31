@@ -6,21 +6,21 @@ use hypersolve::{
     certify_candidate, context_from_problem,
 };
 
-/// Replay projected direction relations in an XY frame over generated integer endpoints.
+use super::sketch_replay::{check_rows, coordinate};
+
+/// Use positive rescalings of (dx, dy) and (−dy, dx). If the projection
+/// collapses, the cross and dot product equalities still hold. Check both
+/// direction guards for each relation and the strict orientation sign.
 pub(super) fn check(data: &[u8; 18]) {
-    let value = |index: usize| i64::from(i16::from_le_bytes([data[index], data[index + 1]]));
-    let ox = value(0);
-    let oy = value(2);
-    let oz = value(4);
-    let dx = value(6);
-    let dy = value(8);
-    if dx == 0 && dy == 0 {
-        return;
-    }
-    let parallel_scale = value(10).abs() + 1;
-    let perpendicular_scale = value(12).abs() + 1;
-    let a_z = value(14);
-    let b_z = value(16);
+    let ox = coordinate(data, 0);
+    let oy = coordinate(data, 2);
+    let oz = coordinate(data, 4);
+    let dx = coordinate(data, 6);
+    let dy = coordinate(data, 8);
+    let parallel_scale = coordinate(data, 10).abs() + 1;
+    let perpendicular_scale = coordinate(data, 12).abs() + 1;
+    let a_z = coordinate(data, 14);
+    let b_z = coordinate(data, 16);
 
     let mut sketch = SketchSolveProblem::new();
     let origin = sketch.add_point3d("origin", Real::from(0), Real::from(0), Real::from(0));
@@ -84,7 +84,15 @@ pub(super) fn check(data: &[u8; 18]) {
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
     );
-    assert!(certification.all_satisfied());
+    check_rows(
+        &certification,
+        11,
+        if dx == 0 && dy == 0 {
+            &[2, 3, 6, 7, 10]
+        } else {
+            &[]
+        },
+    );
 
     let parallel_forms = sketch.residual_forms_for_constraint(parallel);
     assert_eq!(parallel_forms.status, SketchResidualFormsStatus::Generated);

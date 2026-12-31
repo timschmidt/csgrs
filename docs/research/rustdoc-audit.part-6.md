@@ -14843,3 +14843,186 @@ Local evidence branch `rustdoc-joins-20261230` at
 `3ebb731572bc886332947bfb25d966beac681e2e` retains
 `docs/evidence/2026-12-30-joins` (126 files, 999,536 bytes,
 digest `a81acf232ec20efd2be05dcc9114c5ee174bf1fbd7b72e4c9e162bdb23aebfe5`).
+
+## Hypersolve packet assertions (30 December 2026)
+
+### Reproduced failures and missing checks
+
+On `18d2bf49d` all 69 benchmark callbacks passed a sample of 4,624
+packets. A complete 15 × 15 × 4 arithmetic grid found one false
+rejection. Bytes `0e 08 00` select √16 + √25. The first midpoint of
+(2, 16] is the exact sum 9. The binary fuzz target asserted absence
+of a witness and exited 77. Both new registry regressions also failed
+on the original callback. The fault belonged to the test.
+
+The callback now checks the selected value against an independently
+derived polynomial and the existing test oracle for local validity,
+containment and distinct-root ownership. A rational factor with a
+known simple root may be reducible. The fixture derives the identity,
+while the oracle checks divisibility and signs. The midpoint case
+requires the point witness. The other completed cases still check
+the observed interval-only representation.
+
+For 2 ≤ a ≤ 16 and 17 ≤ b ≤ 31, both signs of √b − √a lie in
+(−7, 7]. The extra positive difference belongs to the sum interval
+exactly when b − a − 4 > 4√a. Equality at the excluded lower
+endpoint leaves the sum isolated. The grid expects 105 additions
+and all 225 subtractions to report non-isolating intervals. The 120
+other sums, 225 products and 225 quotients must transform. Polynomial
+point images must retain their integer witness. Rational point images
+must certify a vanishing denominator or retain the quotient. For the
+separate positive image y = (1 + √2)/(k − 3√2), k from 11 to 26,
+the quadratic follows from ky − 1 = (3y + 1)√2. Its other root is negative.
+
+Replacing a proved incidence violation with a bounded unknown and
+adjusting the counters let four original negatives pass. The revised
+planar and projected callbacks rejected all four mutations, including
+collapsed directions. The shared check now verifies the exact row
+count, expected violation indices, all other proofs and report totals.
+The tests include a diameter shift that restores one circle or
+acceleration equation while other rows remain violated. Projection
+can collapse spatial directions even when the heights differ.
+
+The Hyperreal pair check also accepted √2 and a rational endpoint of
+its enclosure despite certified inequality. That regression now
+requires rejection. Only two inconclusive queries allow an overlap
+check. Overlap alone leaves equality open.
+
+### Whole-file review
+
+The 85 versions below cover 8,080 lines. They include 63 remaining
+support files, 19 revised fuzz adapters, the registry module and
+its integration tests, and the shared represented-root oracle.
+The callbacks cover finite arithmetic and policy decisions, elimination,
+solver diagnostics, projected constraints and planar contact. Seed
+convergence and compatible enclosures remain limited observations.
+The registry tests exercise the locked decoder, including its final
+word replacement. These records complete the current Hypersolve fuzz
+Rust source inventory. The production solver needs separate review.
+
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/algebraic_binary.rs` `2845e6e634f4a074c86f63f03ce4da213304e60a6f5361754bc830930c179820`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/algebraic_mobius.rs` `781a2df1f20466afd806991d5383b3fa38748fa8437a83484772e079c473a02e`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/algebraic_polynomial_image.rs` `5e72014e2d4dd3a41d1281defd464f7b0b98ce4fb66a797cdec0f26ae21b5a39`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/algebraic_rational_image.rs` `a3f7ffd8520aa6c044a9f8b0e2d8a2839a2b01d4a5a5667ce61d3bf721475558`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/curve_resultant.rs` `30e8fbb8f48744e1cf4002559d42b6e4c8c51edcb77eff3b0dac41b5f7708554`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/curve_substitution.rs` `2b35e2141a07759e3d478e25ad27a0404e54f0e36149456c6866488ee07439c9`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/failed_constraint_minimal_removals.rs` `675a7010fdab728c60a3efca0ffa820174cb749297d17b7d39d16bca2a8e076d`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/hyperreal_representations.rs` `099c3ed4da814275a8a930540000e32eca7404507a152103142fc25c5942d1ed`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/modified_newton_bounded_quadratic_seed.rs` `86cbe7bb7715a97360557b52d5568593daac2683fe16a1c42dc9b51045e1028d`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/modified_newton_bounded_substitution_seed.rs` `b510107aa805ff24a3d911e281d0bb52117c7cf521a335d78db40ba51a9369ac`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_arc_arc_tangent.rs` `2031a451e918f25e48e9812fe2ce65d0e4054704c960ac1065381c35d663eef5`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_arc_cubic_second_order.rs` `f4ccd75b4e443772c8dc7aee33fcb7aeda0f0ab4bc362d3ba5a8bbf4fff3aacc`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_arc_cubic_tangent.rs` `2d241e4b4f47595ce260b8006e063e3171665719f2623e8474bd00c5b737e444`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_arc_line_tangent.rs` `c11f8b41599446d89cae32098adc4640d87e42fc1867633ea4d6ec1a62a0ee7e`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_circle_circle_tangent.rs` `eea4c381edc2d9992c2fe3d351ab8f248e7a8584cd55e80f0b7531391384b7df`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_concentric.rs` `b59daebf4cd98f5f1b23e6fb0e6f39662bc820d4865f6cbc0a2fe41034f5ed86`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_cubic_cubic_c2.rs` `60b5287606e0e45a6a0e94abf8023b78e73aaa3624ead095107df2d55ef95074`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_cubic_cubic_g2.rs` `41d2b68e8370be587a17a551dcb669df0396cfe70a9f807d3bf78be44821f7fd`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_cubic_cubic_tangent.rs` `423b7fa1d2022fd77e4331c14a9c8adc5d0b815a424199dceb3d3b27f61701e3`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_cubic_line_tangent.rs` `c92719197bbf999fa22c478cc8334ef2c99d09ca084d6c4c45b231f406512f7e`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_failed_constraints.rs` `d306d55b510c5ddd13d1e1e699e73469f2f14ba2327b019255ddb84e564118aa`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_line_arc_length.rs` `e065d0b2dcd05d72b970bc3c00a33cc13a50172b6aec37c2621383cac5f3db3c`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_line_arc_sweep_length.rs` `e58627d88ccf38c91d57fa5a09612af48b0c60a6c442305df7389658135af99c`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_oriented_angle.rs` `3235a775d4ffb80640e2b0bf654ef3ba1b486e09f14e97fc8483692ac5a2c544`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_point_line_incidence.rs` `78088b4abec7e072a0dd9b412c340b9c5e714ab0a34c8b5350556e820cdceb4f`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_point_on_arc.rs` `4ef3563dd7ffe6d8fd90cd4755988185eaf6a463fd09a58bf371e2e49c7f33fc`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_point_on_cubic.rs` `80d7bcc5290f43c73d7b328e3819df132f1237bd9cac661955bef6a59c116bc4`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_arc_cubic_curve_second_order_contact.rs` `44060453674896289c9812b1ced661ac2c45495bcc89976fe586d49f3523adfb`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_arc_cubic_curve_tangent.rs` `2cc6b6dc7417f7a9d6c4db457cb7ee3107c5e0ec1c5dcade9677835afd6902a3`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_arc_line_tangent.rs` `b3eacf58cf27ccbd9c5db1875efc9bcf1be40447b0fb449b506de6a688b1ed4b`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_cubic_curve_cubic_curve_c2.rs` `2cfed03dc087e5ec9ebbb9249ac5f6665b7017522d0b493d0e5cd0e980ce83e6`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_cubic_curve_cubic_curve_tangent.rs` `0c0317585f981c1f9f965a61b67aa7ced3c7bdf0717dabed5dfeafd968791118`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_cubic_curve_line_tangent.rs` `ff1fcd92a75cdd34307c4706c32d1a8621293c7c4e3cde9c8e32138da19af37b`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_cubic_line_tangent.rs` `700aa67a58b8ae2016f70a5f14977d6997167f600f0aa9faf3f3f267ee068ef9`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_distance.rs` `d286a75a9d8bbbbfb0ab5334eb633423f26105b9f19ef5222795f5dd2f26b575`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_distance_range.rs` `e0ec39bdee1f58b4a51585568cb0250d17dcbdc1f315b58582b1742daf672860`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_equal_length.rs` `f5ac47fd4a63475d117506b142bcc6b2b6175a8862af8119728f7b364091e699`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_equal_point_distance_point_line_distance.rs` `fe805c6445b19dc6d53a8af2e308da032c6c3ab5b452cc427ffa5991b4668c54`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_equal_point_line_distances.rs` `27b373538e2fcff7eb481397480d2175f928929fc92fdf45666a310d5d71a52c`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_equal_point_point_distances.rs` `51826f4860cce248ccdf41ee54fed20d338d9e327ab42924c9d410b6daef696a`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_length_difference.rs` `78cd540e25661f5f19790cfabd76ed6541ede13194bd34d60e67d3697c3b9cb5`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_length_point_line_distance.rs` `15bcdaf21105517626e8d750286858da8c62506632c7e0d54341ba8569e58172`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_length_ratio.rs` `90bd28580410d8da6c0870bc2ea3249c2761907535a3e04980f03633368e8c04`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_line_arc_sweep_length.rs` `249e07f30ad5abc34b76aa19fab84e0d85333fe9851e12276547cfd0e9ba0031`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_line_circle_tangent.rs` `1947ff1a03c6c0c6ff6d08e44adea150c552be50f78300773c97d54095d2238c`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_line_length_range.rs` `8aee5b579d655cc2e5a9770b056678712b31c5042f1cfbbac0b87c6dc5233b03`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_line_orientation.rs` `38c215e3ba73a0bdf12503aac0c2e7f28d32685dd2ae15c9b85e53410d15146b`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_line_radius_equality.rs` `724751b190bb861d299c31113c07dfdc0a37dbe610eec9fd37333eae640f840f`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_line_symmetry.rs` `5494dc9fef7c166055d696bdcf1c99ed170ec81d0a5ada43cb54e364148e9b39`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_oriented_angle.rs` `c2cd1f193cd436b03d2869a8388c995b5e15d62a5b8803ed60afab02b3d5e3ec`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_point_concentric.rs` `36f1f2f12ab4ad2941279a16b93433bf95339f7a5cb900420fb9259907e8a86f`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_point_distance_difference.rs` `c9abed185b1bc07c92e20f9af8dda41aadee4c09bacbd44a8ec4724c1348eec5`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_point_distance_ratio.rs` `fbd76d45a90d0b24c859386392f7c4123a9028758513a2a5c108f18440945a46`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_point_line_distance.rs` `6b9f53c23c129468794fdeadb92cf55c97ddb67acdec75d022a370a3cae42ce1`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_point_line_distance_range.rs` `226c46fe0cfca15d35cef284fe5061cf02633e34a39180903dcdb56ae7399f43`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_point_line_radius_equality.rs` `2fb682228dc3e1da4db48d1b2c366984b1291ad409d89716b5d443cc0e2856cb`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_point_on_arc.rs` `bf70b9393894fc2f5d10d6dae5663442aeecef76d8e3262b4cea77c4b5a6b553`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_point_on_circle.rs` `2c0614c07a2bbd1da4bb4d3de762babb9672449e4f9256ad82eb47a9ce9d0312`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_point_on_cubic.rs` `73e4d3b65031e18fcf07203e62a9df981b1b1bf63e919da048fad0cefec76517`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_point_on_cubic_curve.rs` `c2538977b0247d2549aac656b8a419bfca877039ae52ec28418a62d7aa94d977`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_projected_point_radius_equality.rs` `e68f11a6cb2e3c7e15a060e412531779d5f4e16049d07d1da7e963e4fd719d66`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_replay.rs` `a89ef4b79f81c844dcf9eedf4027809d864eb137cf7acacb8fb2f41a88d4ae7f`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_workplane_symmetry.rs` `e3f85101a7d9e2367de580d56eb6eecd442893909cfed1452eb3a000e19a8907`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/mod.rs` `c7dac4feb7f010d8a2352f5a1205d776ef19cb6f9562182ce1f64ddb6f508298`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/algebraic_binary.rs` `c1ee9fadde0856beab0adaf96030722385184ac9f5d95ff0da6c566e994ee93b`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/algebraic_rational_image.rs` `fba4a6dec065e9a915af57eacc11c4073fc9c0d8c7fe794ac2144d3fe94b1116`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/algebraic_polynomial_image.rs` `169b52725e43d147cf0656f4e744139ece7d676181fa7be096b9546a21d5ed47`
+- Whole-file SHA-256 `crates/hypersolve/tests/retained_fuzz_registry.rs` `3456bced6208ce7c4b867deed7acdc7f3859593235310bd39f47e9c10f5d1e7b`
+- Whole-file SHA-256 `crates/hypersolve/tests/support/represented_roots.rs` `c3bf0fde97f283d746fc59ed2575a771fbfb8e6a9ad4d339918354c2ab494ed7`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_arc_arc_tangent.rs` `44880322ccddd416b6460449b68506948845d7acd8be839388efedeb0630ba4e`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_arc_cubic_second_order.rs` `278bb4adbdeb38d691cdfce6bddf3b8055452964cabb35be1579c2bd0ea74a83`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_arc_cubic_tangent.rs` `51453320c8a8809e1a61d79229299f53ae65efef0816130af8e71ed8c271c208`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_arc_line_tangent.rs` `97b77f41b0aa0f256145fdbe9f4cf6edd77e6bf4f2f5ee8bb78e9d825dc1f039`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_oriented_angle.rs` `43858ea079ea709e8511fb40c28aef4818b8db4c8aa0aa4b052df7185d6345e8`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_point_line_incidence.rs` `2c78be56455aeb2c8259c5463ed00a6f6ba9ef024211aebfa46f672bcf64303a`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_arc_cubic_curve_second_order_contact.rs` `f461da102a6313a10f3f5269cf6eac4ab771ac5c2d7e4cca0495b9ef3cd13fcf`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_arc_cubic_curve_tangent.rs` `9b24f8f2385f5d699b0fc9ffea82afce472a52f3a151481f4abf9029aec3cbd5`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_arc_line_tangent.rs` `8c53fe83a425baa2023a5682fbdd4702f9e47a9c76cd1334ab60ebfda3a6a4cd`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_cubic_curve_cubic_curve_c2.rs` `590c7dc163a93aec68ddc735abb15155f19a78342ea8ffb062e93e96262f8929`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_cubic_curve_cubic_curve_tangent.rs` `219127e5604f8f01ef58c6769ffd0b0804381857ecb5d6a13499f7160cfa8421`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_cubic_curve_line_tangent.rs` `15aeb6b315d266b6ad29a7f842a48fb1c5fdee60dfc8d8decc9cb8efcaa3917e`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_cubic_line_tangent.rs` `edfbf90f3804a17bc64a1fe64bfb67e442447ba645f57a35c13b07633d7e72af`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_line_orientation.rs` `3096d3bccf6fb42f14925e841cbebd49081e0b0312bd9d2d17f51f04670d7357`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_line_symmetry.rs` `4f52ccf69d75baa53e10c367f64e95123c34c29d9a8313ae4ffcbfcdceabbfba`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_workplane_symmetry.rs` `33a7fa771edf7eb354a4380c1f0d601e623fb83dc3593376f0eb066156760075`
+
+### Checks and limits
+
+Stable passed 568 executions in eight all-feature consumers of the
+shared test support, 13 registry tests with all features, 120 tests
+without default features and 13 with interval-lattice alone. Nightly
+and stable WASI each passed 97 registry and represented-root tests.
+These configurations overlap. The release registry, benchmark smoke,
+4,624-packet sample and mutation checks passed after the final edit.
+Additional release checks included 235 polynomial and 235 rational
+packets, 312 Hyperreal packets and 2,688 arc calls with repeated modes.
+Six debug binaries replayed 24 fixed files without sanitizer instrumentation.
+There was no open-ended fuzz campaign. The development benchmark grew
+73,048 bytes on disk and 57,428 bytes across text, data and BSS. Timings
+include stronger assertions. No library performance claim follows.
+
+Workspace and fuzz formatting passed. Targeted Clippy passed with
+warnings denied after consolidating two signed-word encoders. The
+full CI matrix was waived. Private Rustdoc covered all 69 binaries,
+both selected test harnesses and the benchmark. Expanded harness
+documentation matched the 97 registered tests. Paired visible HTML
+and JSON resolved 66 derived methods. Mixing hidden JSON with ordinary
+HTML had missed compiler field checks. Paired hidden builds still
+reported ten raw `Eq::assert_fields_are_eq` gaps for two types across
+five views. Verified the separate generated-member index and annotated
+pages for those ten signatures. They remain separate from direct prose.
+
+The source scan counted 104,021 literal declarations, 1,925 modules
+with inner documentation and three README inclusions. All 1,300 block
+locals and 115 integration digests passed. Inventory counts do not
+establish a complete semantic audit.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+still agrees with the archived 20 issue IDs, 40 failures, four
+controls and the R7 split of three failures and five passes.
+No new CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-packets-20261230` at
+`77d6b92501ab2a85c9609f621d47c0c7512826c7` retains
+`docs/evidence/2026-12-30-packets` (111 files, 389,465 bytes,
+digest `38b8f3870e76983f7e763eb9dd8537dac7e1107afa8056679093b9fb73bbd6ab`).

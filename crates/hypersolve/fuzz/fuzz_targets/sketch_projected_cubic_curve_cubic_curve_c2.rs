@@ -6,6 +6,8 @@
 #![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]
 
+#[path = "support/sketch_replay.rs"]
+mod sketch_replay;
 #[path = "support/sketch_projected_cubic_curve_cubic_curve_c2.rs"]
 mod workload;
 

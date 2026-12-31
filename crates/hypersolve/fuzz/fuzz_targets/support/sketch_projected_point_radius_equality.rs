@@ -95,7 +95,7 @@ pub(super) fn check(data: &[u8; 12]) {
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
     );
-    check_rows(&certification, (bad_delta != 0).then_some(1));
+    check_rows(&certification, 2, if bad_delta != 0 { &[1] } else { &[] });
 
     let forms = sketch.residual_forms_for_constraint(handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);

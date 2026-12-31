@@ -1,6 +1,6 @@
-//! Apply each binary arithmetic operation to selected positive square roots
-//! with overlapping isolators. Inspect validity and witness representation on
-//! completed transformations under the approximate-terminal policy.
+//! Check arithmetic on positive roots of x² − a and x² − b selected in (1, 8].
+//! The broad intervals can also contain other resultant roots. Require a
+//! non-isolating diagnostic in those cases and verify every isolated image.
 
 use hyperlimit::PredicatePolicy;
 use hyperreal::Real;
@@ -15,7 +15,7 @@ fn real(value: i64) -> Real {
     Real::from(value)
 }
 
-/// Select the positive root of x² − square in [1, 8]. Generated radicands
+/// Select the positive root of x² − square in (1, 8]. Generated radicands
 /// lie between 2 and 31 and the representation carries an isolator.
 fn sqrt_root(square: i64) -> AlgebraicRootRepresentation {
     AlgebraicRootRepresentation {
@@ -36,9 +36,9 @@ fn sqrt_root(square: i64) -> AlgebraicRootRepresentation {
     }
 }
 
-/// Apply each binary arithmetic operation to selected positive square roots
-/// with overlapping isolators. Inspect validity and witness representation on
-/// completed transformations under the approximate-terminal policy.
+/// Select a pair of positive radicals and one operation. Check the exact
+/// image when its interval isolates a root and require a typed refusal
+/// when the interval also owns a distinct conjugate.
 pub(super) fn check(data: [u8; 3]) {
     let left_square = i64::from(data[0] % 15) + 2;
     let right_square = i64::from(data[1] % 15) + 17;
@@ -54,9 +54,45 @@ pub(super) fn check(data: [u8; 3]) {
         operation,
         PredicatePolicy::APPROXIMATE_512,
     );
-    if report.status == AlgebraicRootBinaryTransformStatus::Transformed {
-        let representation = report.representation.as_ref().unwrap();
-        assert!(representation.is_valid());
-        assert!(representation.exact_point_witness().is_none());
+    assert_eq!(report.operation, operation);
+    let (a, b) = (left_square, right_square);
+    // Subtraction owns both signs of √b − √a in (−7, 7]. Addition
+    // owns the extra positive difference in (2, 16] exactly when
+    // b − a − 4 > 4√a. Equality lies on the excluded lower boundary.
+    let gap = b - a - 4;
+    if operation == AlgebraicRootArithmeticOp::Subtract
+        || (operation == AlgebraicRootArithmeticOp::Add && gap > 0 && gap * gap > 16 * a)
+    {
+        assert_eq!(
+            report.status,
+            AlgebraicRootBinaryTransformStatus::NonIsolatingImageInterval
+        );
+        assert!(report.representation.is_none());
+        return;
+    }
+    assert_eq!(
+        report.status,
+        AlgebraicRootBinaryTransformStatus::Transformed
+    );
+    let image = report.representation.unwrap();
+    // For addition, (z² − a − b)² = 4ab. The product and quotient
+    // select the positive root of z² = ab and bz² = a respectively.
+    let (value, relation) = match operation {
+        AlgebraicRootArithmeticOp::Add => (
+            real(a).sqrt().unwrap() + real(b).sqrt().unwrap(),
+            vec![(a - b).pow(2), 0, -2 * (a + b), 0, 1],
+        ),
+        AlgebraicRootArithmeticOp::Multiply => (real(a * b).sqrt().unwrap(), vec![-a * b, 0, 1]),
+        AlgebraicRootArithmeticOp::Divide => {
+            ((real(a) / real(b)).unwrap().sqrt().unwrap(), vec![-a, 0, b])
+        }
+        _ => unreachable!("only isolated operations reach this check"),
+    };
+    super::represented_roots::assert_selects_root_of(&image, &value, &relation);
+    if operation == AlgebraicRootArithmeticOp::Add && (a, b) == (16, 25) {
+        // The first midpoint is itself the selected sum.
+        assert_eq!(image.exact_point_witness(), Some(&real(9)));
+    } else {
+        assert!(image.exact_point_witness().is_none());
     }
 }

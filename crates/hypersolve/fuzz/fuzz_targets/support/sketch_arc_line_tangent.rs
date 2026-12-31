@@ -7,16 +7,15 @@ use hypersolve::{
     context_from_problem,
 };
 
-/// Decode one signed little-endian coordinate from a length-checked input.
-fn value(data: &[u8], index: usize) -> i64 {
-    i64::from(i16::from_le_bytes([data[index], data[index + 1]]))
-}
+use super::sketch_replay::{check_rows, coordinate};
 
-/// Exercise selected arc-line endpoint contact, signed orientation and invalid operand domains.
+/// Test the outgoing direction at either selected endpoint. Distinguish
+/// a radial line, a reversed tangent and a zero direction. A negative
+/// radius passes the squared equation and fails the positivity guard.
 pub(super) fn check(data: &[u8; 10]) {
     let mode = data[0] % 10;
-    let cx = value(data, 1);
-    let cy = value(data, 3);
+    let cx = coordinate(data, 1);
+    let cy = coordinate(data, 3);
     let radius = i64::from(data[5] % 16) + 1;
     let tangent = if mode == 8 {
         0
@@ -119,11 +118,20 @@ pub(super) fn check(data: &[u8; 10]) {
                 &lowered.problem.analyze(),
                 &context_from_problem(&lowered.problem),
             );
-            match mode {
-                0 | 6 => assert!(certification.all_satisfied()),
-                1 | 2 | 4 | 5 | 7 | 8 | 9 => assert!(!certification.all_satisfied()),
-                _ => unreachable!(),
-            }
+            check_rows(
+                &certification,
+                6,
+                match mode {
+                    0 | 6 => &[],
+                    1 => &[3, 4],
+                    2 | 7 | 8 => &[4],
+                    4 => &[1, 3],
+                    5 => &[0],
+                    9 => &[5],
+                    _ => unreachable!(),
+                },
+            );
+
             if matches!(mode, 2 | 7) {
                 assert!(matches!(
                     certification.rows[4].status,

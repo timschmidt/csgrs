@@ -114,14 +114,13 @@ pub(super) fn check(data: &[u8; 19]) {
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
     );
-    assert_eq!(certification.rows.len(), lowered.problem.constraints.len());
     assert!(matches!(
         certification.rows[0].status,
         CertifiedCandidateStatus::CertifiedZero { .. }
     ));
     // These generated horizontal lengths and bounded integer products are exact.
     let unequal = first_len * denominator != second_len * numerator;
-    check_rows(&certification, unequal.then_some(1));
+    check_rows(&certification, 3, if unequal { &[1] } else { &[] });
     if unequal {
         assert!(matches!(
             certification.rows[1].status,

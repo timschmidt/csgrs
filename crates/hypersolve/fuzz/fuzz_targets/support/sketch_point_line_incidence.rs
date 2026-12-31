@@ -7,25 +7,23 @@ use hypersolve::{
     context_from_problem,
 };
 
-/// Decode one signed little-endian coordinate from a validated sixteen-byte input.
-fn value(data: &[u8], index: usize) -> i64 {
-    i64::from(i16::from_le_bytes([data[index], data[index + 1]]))
-}
+use super::sketch_replay::{check_rows, coordinate};
 
-/// Exercise planar and projected supporting-line incidence on exact integer data, including
-/// collapsed directions, off-line queries and operands with the wrong dimension.
+/// Offset the query along a perpendicular to the supporting direction.
+/// For a zero direction this offset vanishes too. Only the direction
+/// guard should fail, even with a nonzero spatial height change.
 pub(super) fn check(data: &[u8; 16]) {
     let mode = data[0] % 6;
-    let sx = value(data, 1);
-    let sy = value(data, 3);
+    let sx = coordinate(data, 1);
+    let sy = coordinate(data, 3);
     let ux = i64::from(data[5] % 15) - 7;
     let uy = i64::from(data[6] % 15) - 7;
     let has_direction = ux != 0 || uy != 0;
     let t = i64::from(data[7] % 9) - 4;
     let off = i64::from(data[8] % 7) + 1;
-    let ox = value(data, 9);
-    let oy = value(data, 11);
-    let oz = value(data, 13);
+    let ox = coordinate(data, 9);
+    let oy = coordinate(data, 11);
+    let oz = coordinate(data, 13);
     let normal_offset = i64::from(data[15]) - 128;
 
     let mut sketch = SketchSolveProblem::new();
@@ -64,11 +62,17 @@ pub(super) fn check(data: &[u8; 16]) {
             &lowered.problem.analyze(),
             &context_from_problem(&lowered.problem),
         );
-        if mode == 0 && has_direction {
-            assert!(certification.all_satisfied());
-        } else {
-            assert!(!certification.all_satisfied());
-        }
+        check_rows(
+            &certification,
+            2,
+            if !has_direction {
+                &[1]
+            } else if mode == 1 {
+                &[0]
+            } else {
+                &[]
+            },
+        );
         return;
     }
 
@@ -135,9 +139,15 @@ pub(super) fn check(data: &[u8; 16]) {
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
     );
-    if mode == 3 && has_direction {
-        assert!(certification.all_satisfied());
-    } else {
-        assert!(!certification.all_satisfied());
-    }
+    check_rows(
+        &certification,
+        3,
+        if !has_direction {
+            &[2]
+        } else if mode == 4 {
+            &[1]
+        } else {
+            &[]
+        },
+    );
 }

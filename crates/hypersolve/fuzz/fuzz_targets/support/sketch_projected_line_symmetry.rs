@@ -6,27 +6,24 @@ use hypersolve::{
     context_from_problem,
 };
 
-/// Decode a signed coordinate from two bytes after checking the packet length.
-fn value(data: &[u8], index: usize) -> i64 {
-    i64::from(i16::from_le_bytes([data[index], data[index + 1]]))
-}
+use super::sketch_replay::{check_rows, coordinate};
 
-/// Project exact integer reflections at varying heights and check perturbations and wrong operand kinds.
+/// Reflect about a projected line. A horizontal displacement changes
+/// midpoint incidence in proportion to the axis y component and
+/// perpendicularity in proportion to x. A collapsed axis must fail
+/// the direction guard even when both equations vanish.
 pub(super) fn check(data: &[u8; 18]) {
     let mode = data[0] % 5;
-    let ox = value(data, 1);
-    let oy = value(data, 3);
-    let oz = value(data, 5);
-    let sx = value(data, 7);
-    let sy = value(data, 9);
+    let ox = coordinate(data, 1);
+    let oy = coordinate(data, 3);
+    let oz = coordinate(data, 5);
+    let sx = coordinate(data, 7);
+    let sy = coordinate(data, 9);
     let ux = i64::from(data[11] % 15) - 7;
     let uy = i64::from(data[12] % 15) - 7;
-    if ux == 0 && uy == 0 {
-        return;
-    }
     let t = i64::from(data[13] % 9) - 4;
     let offset = i64::from(data[14] % 9) - 4;
-    let z0 = value(data, 15);
+    let z0 = coordinate(data, 15);
     let z1 = i64::from(data[17]) - 128;
     let midpoint_x = sx + t * ux;
     let midpoint_y = sy + t * uy;
@@ -111,9 +108,16 @@ pub(super) fn check(data: &[u8; 18]) {
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
     );
-    match mode {
-        0 | 4 => assert!(certification.all_satisfied()),
-        1 | 2 => assert!(!certification.all_satisfied()),
-        _ => unreachable!(),
-    }
+    check_rows(
+        &certification,
+        4,
+        match mode {
+            _ if ux == 0 && uy == 0 => &[3],
+            0 | 4 => &[],
+            1 if ux == 0 => &[1],
+            1 if uy != 0 => &[1, 2],
+            1 | 2 => &[2],
+            _ => unreachable!(),
+        },
+    );
 }

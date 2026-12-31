@@ -71,7 +71,6 @@ pub(crate) fn check(data: &[u8; 16]) {
     let analysis = lowered.problem.analyze();
     let original = context_from_problem(&lowered.problem);
     let certification = certify_candidate(&analysis, &original);
-    assert_eq!(certification.rows.len(), lowered.problem.constraints.len());
     assert!(matches!(
         certification.rows[0].status,
         CertifiedCandidateStatus::CertifiedZero { .. }
@@ -81,7 +80,7 @@ pub(crate) fn check(data: &[u8; 16]) {
         CertifiedCandidateStatus::CertifiedZero { .. }
     ));
 
-    check_rows(&certification, None);
+    check_rows(&certification, 3, &[]);
 
     // Preserve the spatial heights while collapsing both XY displacements. The
     // cleared equality is still zero, but the quotient has no denominator.
@@ -102,7 +101,7 @@ pub(crate) fn check(data: &[u8; 16]) {
         rejected.rows[1].status,
         CertifiedCandidateStatus::CertifiedZero { .. }
     ));
-    check_rows(&rejected, Some(2));
+    check_rows(&rejected, 3, &[2]);
     assert!(certify_candidate(&analysis, &original).all_satisfied());
 
     let forms = sketch.residual_forms_for_constraint(handle);

@@ -6,16 +6,15 @@ use hypersolve::{
     SketchResidualStrategy, SketchSolveProblem, certify_candidate, context_from_problem,
 };
 
-/// Decode a signed little-endian coordinate from a length-checked byte slice.
-fn value(data: &[u8], index: usize) -> i64 {
-    i64::from(i16::from_le_bytes([data[index], data[index + 1]]))
-}
+use super::sketch_replay::{check_rows, coordinate};
 
-/// Check selected endpoint incidence, radial collinearity and branch for two positive-radius arcs.
+/// Check both endpoint radii, shared coordinates and the signed radial
+/// branch. Moving the second endpoint by a diameter keeps it on its
+/// circle but puts both radii in the same direction.
 pub(super) fn check(data: &[u8; 10]) {
     let mode = data[0] % 7;
-    let cx = value(data, 1);
-    let cy = value(data, 3);
+    let cx = coordinate(data, 1);
+    let cy = coordinate(data, 3);
     let radius = i64::from(data[5] % 16) + 1;
     let wrong_shift = i64::from(data[6] % 7) + 1;
 
@@ -106,11 +105,21 @@ pub(super) fn check(data: &[u8; 10]) {
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
     );
-    match mode {
-        0 | 6 => assert!(certification.all_satisfied()),
-        1..=4 => assert!(!certification.all_satisfied()),
-        _ => unreachable!(),
-    }
+    check_rows(
+        &certification,
+        8,
+        match mode {
+            0 | 6 => &[],
+            1 => &[5],
+            2 => &[4, 5],
+            3 if wrong_shift == 2 * radius => &[2, 5],
+            3 if wrong_shift >= radius => &[1, 2, 5],
+            3 => &[1, 2],
+            4 => &[1],
+            _ => unreachable!(),
+        },
+    );
+
     if mode == 1 {
         assert!(matches!(
             certification.rows[5].status,

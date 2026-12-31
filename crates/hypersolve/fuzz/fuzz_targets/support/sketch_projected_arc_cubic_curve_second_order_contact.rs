@@ -7,25 +7,24 @@ use hypersolve::{
     SketchTangentOrientation, certify_candidate, context_from_problem,
 };
 
-/// Decode a signed little-endian coordinate from a length-checked byte slice.
-fn value(data: &[u8], index: usize) -> i64 {
-    i64::from(i16::from_le_bytes([data[index], data[index + 1]]))
-}
+use super::sketch_replay::{check_rows, coordinate};
 
-/// Check regular projected tangent contact and the additional circle-acceleration equation.
+/// The projected initial speed 30r and horizontal acceleration −900r
+/// cancel in the second-order equation. Perturb the second control
+/// without changing the tangent, or move both initial controls together.
 pub(super) fn check(data: &[u8; 24]) {
     let mode = data[0] % 8;
-    let ox = value(data, 1);
-    let oy = value(data, 3);
-    let oz = value(data, 5);
-    let cx = value(data, 7);
-    let cy = value(data, 9);
+    let ox = coordinate(data, 1);
+    let oy = coordinate(data, 3);
+    let oz = coordinate(data, 5);
+    let cx = coordinate(data, 7);
+    let cy = coordinate(data, 9);
     let radius = i64::from(data[11] % 8) + 1;
     let wrong_shift = i64::from(data[12] % 7) + 1;
-    let z0 = value(data, 13);
-    let z1 = value(data, 15);
-    let z2 = value(data, 17);
-    let z3 = value(data, 19);
+    let z0 = coordinate(data, 13);
+    let z1 = coordinate(data, 15);
+    let z2 = coordinate(data, 17);
+    let z3 = coordinate(data, 19);
     let tangent_step = 10 * radius;
     let tangent_sign = if mode == 2 { -1 } else { 1 };
 
@@ -132,11 +131,19 @@ pub(super) fn check(data: &[u8; 24]) {
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
     );
-    match mode {
-        0 | 1 | 7 => assert!(certification.all_satisfied()),
-        2 | 4 | 5 | 6 => assert!(!certification.all_satisfied()),
-        _ => unreachable!(),
-    }
+    check_rows(
+        &certification,
+        8,
+        match mode {
+            0 | 1 | 7 => &[],
+            2 => &[5],
+            4 => &[2, 6],
+            5 => &[1],
+            6 => &[6],
+            _ => unreachable!(),
+        },
+    );
+
     if mode == 2 {
         assert!(matches!(
             certification.rows[5].status,

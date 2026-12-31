@@ -1,6 +1,5 @@
-//! Check the pole diagnostic and completed integer-root images of linear rational
-//! functions. Also exercise a direct rational image of the positive square root
-//! of two with a quadratic denominator.
+//! Check the exact quotient or a zero denominator at an integer point.
+//! Verify the selected positive image of √2 under a separate rational map.
 
 use hyperlimit::PredicatePolicy;
 use hyperreal::Real;
@@ -55,9 +54,9 @@ fn sqrt_two_positive() -> AlgebraicRootRepresentation {
     }
 }
 
-/// Check the pole diagnostic and completed integer-root images of linear rational
-/// functions. Also exercise a direct rational image of the positive square root
-/// of two with a quadratic denominator.
+/// Reject a vanishing denominator even if the numerator also vanishes.
+/// Otherwise require the exact quotient at the integer input.
+/// Independently verify the direct quadratic image of √2.
 pub(super) fn check(data: [i16; 5]) {
     let root = i64::from(data[0] % 24);
     let numerator_constant = i64::from(data[1] % 16);
@@ -77,11 +76,13 @@ pub(super) fn check(data: [i16; 5]) {
             report.status,
             AlgebraicRootRationalImageStatus::CertifiedZeroDenominator
         );
-    } else if report.status == AlgebraicRootRationalImageStatus::Transformed {
+        assert!(report.representation.is_none());
+    } else {
+        assert_eq!(report.status, AlgebraicRootRationalImageStatus::Transformed);
         let expected =
             (real(numerator_constant + numerator_linear * root) / real(denominator)).unwrap();
         let representation = report.representation.as_ref().unwrap();
-        assert!(representation.is_valid());
+        assert!(representation.has_valid_local_evidence());
         assert_eq!(representation.exact_point_witness(), Some(&expected));
     }
 
@@ -92,9 +93,17 @@ pub(super) fn check(data: [i16; 5]) {
         &[real(positive_constant), real(-3), Real::one()],
         PredicatePolicy::APPROXIMATE_512,
     );
-    if direct.status == AlgebraicRootRationalImageStatus::Transformed {
-        assert!(direct.numerator_image.is_none());
-        assert!(direct.denominator_image.is_none());
-        assert!(direct.representation.as_ref().unwrap().is_valid());
-    }
+    assert_eq!(direct.status, AlgebraicRootRationalImageStatus::Transformed);
+    assert!(direct.numerator_image.is_none());
+    assert!(direct.denominator_image.is_none());
+    // For k = positive_constant + 2, (ky − 1) = (3y + 1)√2.
+    // The other conjugate is negative. The chosen denominator exceeds six.
+    let k = positive_constant + 2;
+    let radical = real(2).sqrt().unwrap();
+    let expected = ((Real::one() + &radical) / (real(k) - real(3) * radical)).unwrap();
+    super::represented_roots::assert_selects_root_of(
+        &direct.representation.unwrap(),
+        &expected,
+        &[-1, -2 * k - 12, k * k - 18],
+    );
 }

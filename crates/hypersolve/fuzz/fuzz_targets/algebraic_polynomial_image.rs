@@ -1,5 +1,5 @@
-//! Map an exactly witnessed integer root through a polynomial of degree at most
-//! two. For each completed image, check its witness by integer evaluation.
+//! Require every quadratic, linear or constant map of an integer point
+//! to return the exact witness computed by integer arithmetic.
 //!
 //! The adapter requires 8 bytes for `[i16; 4]`. The locked array decoder then replaces the
 //! last element from the next two bytes in little-endian order, filling missing bytes with

@@ -71,12 +71,11 @@ pub(super) fn check(data: &[u8; 16]) {
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
     );
-    assert_eq!(certification.rows.len(), lowered.problem.constraints.len());
     assert!(matches!(
         certification.rows[0].status,
         CertifiedCandidateStatus::CertifiedZero { .. }
     ));
-    check_rows(&certification, None);
+    check_rows(&certification, 4, &[]);
 
     let forms = sketch.residual_forms_for_constraint(handle);
     assert_eq!(forms.status, SketchResidualFormsStatus::Generated);

@@ -6,16 +6,15 @@ use hypersolve::{
     SketchSolveProblem, SketchTangentOrientation, certify_candidate, context_from_problem,
 };
 
-/// Decode a signed little-endian coordinate from a length-checked byte slice.
-fn value(data: &[u8], index: usize) -> i64 {
-    i64::from(i16::from_le_bytes([data[index], data[index + 1]]))
-}
+use super::sketch_replay::{check_rows, coordinate};
 
-/// Check regular planar tangent contact and the additional circle-acceleration equation.
+/// At parameter zero the intended speed is 6r and the horizontal
+/// acceleration is −36r. Check the circle equation differentiated twice,
+/// including a tangent with zero acceleration and a displaced start.
 pub(super) fn check(data: &[u8; 10]) {
     let mode = data[0] % 7;
-    let cx = value(data, 1);
-    let cy = value(data, 3);
+    let cx = coordinate(data, 1);
+    let cy = coordinate(data, 3);
     let radius = i64::from(data[5] % 16) + 1;
     let wrong_shift = i64::from(data[6] % 7) + 1;
 
@@ -118,11 +117,23 @@ pub(super) fn check(data: &[u8; 10]) {
         &lowered.problem.analyze(),
         &context_from_problem(&lowered.problem),
     );
-    match mode {
-        0 => assert!(certification.all_satisfied()),
-        1..=5 => assert!(!certification.all_satisfied()),
-        _ => unreachable!(),
-    }
+    check_rows(
+        &certification,
+        7,
+        match mode {
+            0 => &[],
+            1 => &[3, 4, 5],
+            2 => &[4],
+            // Moving the first control by s changes the second-order
+            // residual to 15s(s − 2r), zero again at a full diameter.
+            3 if wrong_shift == 2 * radius => &[1, 3],
+            3 => &[1, 3, 5],
+            4 => &[0],
+            5 => &[5],
+            _ => unreachable!(),
+        },
+    );
+
     if mode == 5 {
         assert!(matches!(
             certification.rows[5].status,
