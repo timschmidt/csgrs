@@ -14,6 +14,27 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Triangle orientations and plane replay (31 December 2026)
+
+Keep [the ordered triangle](rustdoc-audit.part-6.md#triangle-orientations-and-plane-replay-31-december-2026)
+with the turn or normal. In the Linux x86-64 debug probes against
+`1e1abd530`, a detached planar turn occupied three bytes. Its new
+record with three vertex references occupies 32 bytes. The spatial
+record grew from 152 to 176 bytes. Planar structural facts stayed at
+29 bytes. A positive collapse hint now costs a fresh structural check
+before it can authorize a zero. Repeated queries with an accepted
+planar orientation still require just the three edge turns.
+
+On 196 tilted plane crossings per policy the triangle reports retained
+16,464 Hyperlimit dispatch events. Computing the point-defined segment
+event separately took 1,960 events, down from 5,488, by sharing the
+winding plane construction and avoiding unused filter preparation.
+The measured grid had no mismatches between the two event records
+after the fix. The separate benchmark dispatch report also matched
+the parent. See `2026-12-31-triangle` for the grid and inline layout
+probes. Revisit dense retained storage and hint frequency in caller
+workloads. Elapsed time and peak memory remain unmeasured.
+
 ### Retained lifted determinants (31 December 2026)
 
 Keep [the ordered sites](rustdoc-audit.part-6.md#retained-lifted-determinants-31-december-2026)

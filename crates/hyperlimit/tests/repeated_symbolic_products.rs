@@ -120,9 +120,7 @@ fn vertical_symbolic_triangles_retain_certified_normal_components() {
                 Triangle3Location::OffPlane,
             );
             exact(
-                hyperlimit::classify_point_triangle3_with_orientation(
-                    &origin, &b, &c, &query, &retained, policy,
-                ),
+                hyperlimit::classify_point_triangle3_with_orientation(&retained, &query, policy),
                 Triangle3Location::OffPlane,
             );
             exact(
@@ -241,6 +239,87 @@ fn retained_lifted_determinants_keep_linear_terms_and_policy_receipts() {
                     "{outcome:?}"
                 );
             }
+        }
+    }
+}
+
+/// A zero hint from a repeated vertex must not turn a refusal into an
+/// exact decision or strengthen a terminally approximated degenerate base.
+#[test]
+fn stale_triangle_facts_preserve_unresolved_turns() {
+    use hyperlimit::{TriangleLocation, classify_point_triangle_with_facts, triangle2_facts};
+    let a = Point2::new(Real::zero(), Real::zero());
+    let b = Point2::new(Real::one(), Real::zero());
+    let c = Point2::new(Real::zero(), angle_addition_zero());
+    let hint = triangle2_facts(&a, &b, &a);
+    assert_eq!(hint.known_degenerate(), Some(true));
+    let replay = |policy| classify_point_triangle_with_facts(&a, &b, &c, &a, hint, policy);
+    assert!(matches!(
+        replay(PredicatePolicy::STRICT),
+        PredicateOutcome::Unknown { .. }
+    ));
+    assert!(matches!(
+        replay(PredicatePolicy::APPROXIMATE_512),
+        PredicateOutcome::Decided {
+            value: TriangleLocation::Degenerate,
+            certainty: Certainty::Approximate,
+            ..
+        }
+    ));
+    assert!(matches!(
+        replay(PredicatePolicy::STRICT),
+        PredicateOutcome::Unknown { .. }
+    ));
+}
+
+/// Shift the support to z = pi. A vertical segment meets the first
+/// vertex at one third of its length for each positive leg length.
+/// Require the ratio and point expressions to replay in both validators.
+#[test]
+fn retained_triangle_crossing_at_symbolic_height_replays() {
+    use hyperlimit::{
+        SegmentTriangleIntersection, classify_segment_triangle3_intersection_report, compare_reals,
+    };
+    let z = Real::pi();
+    let vertical = |height| Point3::new(Real::zero(), Real::zero(), height);
+    let a = vertical(z.clone());
+    let p = vertical(&z - Real::one());
+    let q = vertical(&z + Real::from(2));
+    let third = (Real::one() / Real::from(3)).unwrap();
+    for leg in [
+        Real::pi(),
+        Real::e(),
+        Real::pi() + Real::one(),
+        Real::from(2).sqrt().unwrap(),
+    ] {
+        let b = Point3::new(leg.clone(), Real::zero(), z.clone());
+        let c = Point3::new(Real::zero(), leg, z.clone());
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let outcome =
+                classify_segment_triangle3_intersection_report(&p, &q, &a, &b, &c, policy);
+            let PredicateOutcome::Decided {
+                value: report,
+                certainty: Certainty::Exact | Certainty::Filtered,
+                ..
+            } = outcome
+            else {
+                panic!("expected a certified contact, got {outcome:?}")
+            };
+            assert_eq!(report.relation, SegmentTriangleIntersection::BoundaryTouch);
+            assert_eq!(report.triangle_location, Some(Triangle3Location::OnVertex));
+            let event = &report.plane_event;
+            exact(
+                compare_reals(event.parameter.as_ref().unwrap(), &third, policy),
+                std::cmp::Ordering::Equal,
+            );
+            assert_eq!(
+                report.validate_against_sources(&p, &q, &a, &b, &c, policy),
+                Ok(())
+            );
+            assert_eq!(
+                event.validate_against_sources(&a, &b, &c, &p, &q, policy),
+                Ok(())
+            );
         }
     }
 }

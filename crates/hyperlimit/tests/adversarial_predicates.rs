@@ -1,6 +1,6 @@
 //! Fixed scalar, determinant, and structural-metadata regression fixtures.
 //!
-//! Selected scalar controls and retained lifted queries require certified
+//! Selected scalar controls, lifted queries and triangle regressions require certified
 //! answers under both policies. Other fixtures use APPROXIMATE_512. The
 //! batch comparison checks complete outcomes, including the escalation stage.
 //! Metadata and schedule hints are checked separately from actual dispatch,
@@ -727,5 +727,301 @@ fn retained_sphere_preserves_site_order_across_edits() {
             certified(insphere3_with_evidence(&collapsed, &p, policy)),
             Sign::Zero
         );
+    }
+}
+
+/// An old or forged structural zero must not erase the strict interior.
+/// A hint for a nondegenerate triangle cannot hide a later collapse either.
+#[test]
+fn stale_triangle_facts_require_a_current_proof() {
+    use hyperlimit::{
+        TriangleLocation, classify_point_triangle, classify_point_triangle_with_facts,
+        triangle2_facts,
+    };
+    let [a, b, c, q] = [p2(0., 0.), p2(4., 0.), p2(0., 4.), p2(1., 1.)];
+    let collapsed = triangle2_facts(&a, &b, &a);
+    let live = triangle2_facts(&a, &b, &c);
+    let mut forged = live;
+    forged.known_degenerate = Some(true);
+    for policy in [PredicatePolicy::STRICT, APPROX] {
+        assert_eq!(
+            certified(classify_point_triangle(&a, &b, &c, &q, policy)),
+            TriangleLocation::Inside
+        );
+        for facts in [collapsed, forged] {
+            assert_eq!(
+                certified(classify_point_triangle_with_facts(
+                    &a, &b, &c, &q, facts, policy
+                )),
+                TriangleLocation::Inside
+            );
+        }
+        assert_eq!(
+            certified(classify_point_triangle_with_facts(
+                &a, &b, &a, &q, live, policy
+            )),
+            TriangleLocation::Degenerate
+        );
+    }
+}
+
+/// The right triangle contains (1,1) in either winding. Reversing the
+/// winding reverses the turn and the spatial normal. Rebuild after an edit.
+#[test]
+fn retained_triangle_orientation_tracks_vertex_order() {
+    use hyperlimit::{
+        Triangle3Location, TriangleLocation, classify_point_triangle,
+        classify_point_triangle_with_orientation, classify_point_triangle3,
+        classify_point_triangle3_with_orientation, triangle2_orientation, triangle3_orientation,
+    };
+    let [a, b, mut c, x] = [p2(0., 0.), p2(4., 0.), p2(0., 4.), p2(1., 1.)];
+    let [p, q, mut r, y] = [
+        p3(0., 0., 0.),
+        p3(4., 0., 0.),
+        p3(0., 4., 0.),
+        p3(1., 1., 0.),
+    ];
+    for build in [PredicatePolicy::STRICT, APPROX] {
+        for (b, c, q, r, sign) in [
+            (&b, &c, &q, &r, Sign::Positive),
+            (&c, &b, &r, &q, Sign::Negative),
+        ] {
+            let planar = triangle2_orientation(&a, b, c, build);
+            let spatial = triangle3_orientation(&p, q, r, build);
+            assert_eq!(certified(planar.turn()), sign);
+            assert_eq!(
+                certified(spatial.normal_signs()),
+                [Sign::Zero, Sign::Zero, sign]
+            );
+            for policy in [PredicatePolicy::STRICT, APPROX] {
+                assert_eq!(
+                    certified(classify_point_triangle(&a, b, c, &x, policy)),
+                    TriangleLocation::Inside
+                );
+                assert_eq!(
+                    certified(classify_point_triangle3(&p, q, r, &y, policy)),
+                    Triangle3Location::Inside
+                );
+                assert_eq!(
+                    certified(classify_point_triangle_with_orientation(
+                        &planar, &x, policy
+                    )),
+                    TriangleLocation::Inside
+                );
+                assert_eq!(
+                    certified(classify_point_triangle3_with_orientation(
+                        &spatial, &y, policy
+                    )),
+                    Triangle3Location::Inside
+                );
+            }
+        }
+    }
+    c.y = Real::zero();
+    r.y = Real::zero();
+    for policy in [PredicatePolicy::STRICT, APPROX] {
+        let planar = triangle2_orientation(&a, &b, &c, policy);
+        let spatial = triangle3_orientation(&p, &q, &r, policy);
+        assert_eq!(
+            certified(classify_point_triangle_with_orientation(
+                &planar, &x, policy
+            )),
+            TriangleLocation::Degenerate
+        );
+        assert_eq!(
+            certified(classify_point_triangle3_with_orientation(
+                &spatial, &y, policy
+            )),
+            Triangle3Location::Degenerate
+        );
+    }
+}
+
+/// For z = 0 and z = x + 2 the vertical segment starts one unit
+/// below the surface and ends two above. The oriented plane values
+/// are 16 and -32 in forward winding. Both the outer and nested
+/// reports must replay on the original sources.
+#[test]
+fn retained_triangle_crossing_replays_the_ordered_plane() {
+    use hyperlimit::{SegmentTriangleIntersection, classify_segment_triangle3_intersection_report};
+    for (z, slope) in [(0., 0.), (2., 1.)] {
+        let a = p3(0., 0., z);
+        let b = p3(4., 0., z + 4. * slope);
+        let c = p3(0., 4., z);
+        let h = z + slope;
+        let p = p3(1., 1., h - 1.);
+        let q = p3(1., 1., h + 2.);
+        for (b, c, factor) in [(&b, &c, 1), (&c, &b, -1)] {
+            for (p, q, first, last, t) in [(&p, &q, 16, -32, 1), (&q, &p, -32, 16, 2)] {
+                for policy in [PredicatePolicy::STRICT, APPROX] {
+                    let report = certified(classify_segment_triangle3_intersection_report(
+                        p, q, &a, b, c, policy,
+                    ));
+                    assert_eq!(report.relation, SegmentTriangleIntersection::Proper);
+                    let event = &report.plane_event;
+                    assert_eq!(
+                        event.endpoint_sides,
+                        [first, last].map(|value| Some(if value * factor > 0 {
+                            PlaneSide::Above
+                        } else {
+                            PlaneSide::Below
+                        }))
+                    );
+                    assert_eq!(event.point.as_ref(), Some(&p3(1., 1., h)));
+                    assert_eq!(event.parameter.as_ref(), Some(&rational(t, 3)));
+                    let ratio = event.parameter_ratio.as_ref().unwrap();
+                    assert_eq!(ratio.numerator, Real::from(first * factor));
+                    assert_eq!(ratio.denominator, Real::from((first - last) * factor));
+                    assert_eq!(
+                        report.validate_against_sources(p, q, &a, b, c, policy),
+                        Ok(())
+                    );
+                    assert_eq!(
+                        event.validate_against_sources(&a, b, c, p, q, policy),
+                        Ok(())
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Count the three planar edges, spatial signs and plane event replay
+/// separately from orientation preparation under both policies.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn retained_triangle_query_dispatch() {
+    use hyperlimit::*;
+    use hyperreal::dispatch_trace;
+    let [a, b, c, x] = [p2(0., 0.), p2(4., 0.), p2(0., 4.), p2(1., 1.)];
+    let [p, q, r, y] = [
+        p3(0., 0., 0.),
+        p3(4., 0., 0.),
+        p3(0., 4., 0.),
+        p3(1., 1., 0.),
+    ];
+    let collapse = triangle2_facts(&a, &b, &a);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let planar = triangle2_orientation(&a, &b, &c, policy);
+        let spatial = triangle3_orientation(&p, &q, &r, policy);
+        dispatch_trace::reset();
+        let inside = dispatch_trace::with_recording(|| {
+            classify_point_triangle_with_orientation(&planar, &x, policy)
+        });
+        assert_eq!(certified(inside), TriangleLocation::Inside);
+        let trace = dispatch_trace::take_trace();
+        assert_eq!(
+            trace.path_count("hyperlimit", "orient2d", "certified-real-det2-filter"),
+            3
+        );
+        assert_eq!(trace.layer_count("hyperlimit"), 3);
+        let inside = dispatch_trace::with_recording(|| {
+            classify_point_triangle3_with_orientation(&spatial, &y, policy)
+        });
+        assert_eq!(certified(inside), Triangle3Location::Inside);
+        let trace = dispatch_trace::take_trace();
+        assert_eq!(
+            trace.path_count("hyperlimit", "orient3d", "exact-word-rational-det3-filter"),
+            1
+        );
+        assert_eq!(trace.path_count("hyperlimit", "real_op", "add-ref"), 6);
+        assert_eq!(trace.path_count("hyperlimit", "real_op", "mul-ref"), 27);
+        assert_eq!(trace.path_count("hyperlimit", "real_op", "sub-ref"), 27);
+        assert_eq!(
+            trace.path_count(
+                "hyperlimit",
+                "resolve_real_sign_direct",
+                "structural-real-facts"
+            ),
+            3
+        );
+        assert_eq!(trace.layer_count("hyperlimit"), 64);
+        let stale = dispatch_trace::with_recording(|| {
+            classify_point_triangle_with_facts(&a, &b, &c, &x, collapse, policy)
+        });
+        assert_eq!(certified(stale), TriangleLocation::Inside);
+        let trace = dispatch_trace::take_trace();
+        assert_eq!(
+            trace.path_count("hyperlimit", "geometry_facts", "point2-displacement"),
+            3
+        );
+        assert_eq!(
+            trace.path_count("hyperlimit", "geometry_facts", "triangle2"),
+            1
+        );
+        assert_eq!(
+            trace.path_count("hyperlimit", "orient2d", "certified-real-det2-filter"),
+            4
+        );
+        assert_eq!(trace.path_count("hyperlimit", "real_op", "sub-ref"), 6);
+        assert_eq!(trace.layer_count("hyperlimit"), 14);
+        let hit = dispatch_trace::with_recording(|| {
+            classify_segment_triangle3_intersection_report(
+                &p3(1., 1., -1.),
+                &p3(1., 1., 2.),
+                &p,
+                &q,
+                &r,
+                policy,
+            )
+        });
+        let hit = certified(hit);
+        assert_eq!(hit.relation, SegmentTriangleIntersection::Proper);
+        let trace = dispatch_trace::take_trace();
+        assert_eq!(
+            trace.path_count("hyperlimit", "orient3d", "certified-real-det3-filter"),
+            2
+        );
+        assert_eq!(
+            trace.path_count("hyperlimit", "orient3d", "exact-word-rational-det3-filter"),
+            1
+        );
+        assert_eq!(trace.path_count("hyperlimit", "real_op", "add-ref"), 6);
+        assert_eq!(trace.path_count("hyperlimit", "real_op", "mul-ref"), 27);
+        assert_eq!(trace.path_count("hyperlimit", "real_op", "sub-ref"), 40);
+        assert_eq!(
+            trace.path_count(
+                "hyperlimit",
+                "resolve_real_sign_direct",
+                "structural-real-facts"
+            ),
+            7
+        );
+        assert_eq!(
+            trace.path_count(
+                "hyperlimit",
+                "segment_triangle3_report",
+                "plane-event-replay"
+            ),
+            1
+        );
+        assert_eq!(trace.layer_count("hyperlimit"), 84);
+
+        let event = dispatch_trace::with_recording(|| {
+            intersect_segment_with_oriented_plane(
+                &p,
+                &q,
+                &r,
+                &p3(1., 1., -1.),
+                &p3(1., 1., 2.),
+                policy,
+            )
+        });
+        assert_eq!(event, hit.plane_event);
+        let trace = dispatch_trace::take_trace();
+        assert_eq!(
+            trace.path_count("hyperlimit", "orient3d", "certified-real-det3-filter"),
+            2
+        );
+        assert_eq!(trace.path_count("hyperlimit", "real_op", "sub-ref"), 7);
+        assert_eq!(
+            trace.path_count(
+                "hyperlimit",
+                "resolve_real_sign_direct",
+                "structural-real-facts"
+            ),
+            1
+        );
+        assert_eq!(trace.layer_count("hyperlimit"), 10);
     }
 }

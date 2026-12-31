@@ -2,6 +2,11 @@
 
 ## [0.5.0] - Unreleased
 
+- Triangle orientations borrow the ordered vertices. Point queries take
+  the orientation, query and policy. Planar collapse hints are checked
+  against the current triangle.
+- Segment crossings retained by triangle reports use the same signed
+  plane values as point-defined segment/plane replay.
 - In-circle and in-sphere evidence now binds the defining sites in
   determinant order. Pass the evidence, query point and policy to the
   retained predicates. Rebuild after a permutation or coordinate edit.

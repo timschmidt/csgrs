@@ -229,11 +229,10 @@ performance change (`p = 0.20`).
 
 ## Immediate orientation-aware 2D triangle API gate
 
-`PreparedTriangle2` retained three borrowed vertices, structural facts, and a
-fixed orientation. Repeated queries only consume the orientation, so
-`classify_point_triangle_with_orientation` now accepts that exact outcome
-directly. Callers can compute it once with `orient2` and keep point
-classification immediate.
+The historical comparison below measured a transition from
+`PreparedTriangle2` to a query taking a detached orientation outcome.
+Current queries borrow the three ordered vertices through
+`Triangle2Orientation`. The timings predate that change.
 
 The paired baseline measured 73.093 ns through the former carrier and
 73.504 ns through the immediate control. In the repeated post-change run, the
@@ -243,10 +242,10 @@ within-run spread show no normalized regression.
 
 ## Immediate orientation-aware 3D triangle API gate
 
-`PreparedTriangle3` retained borrowed vertices alongside an exact derived normal
-and its certified component signs. `Triangle3Orientation` now owns only that
-derived evidence, and `classify_point_triangle3_with_orientation` accepts it
-without turning the triangle into a query object.
+The historical comparison below measured a transition from
+`PreparedTriangle3` to a detached normal and component signs.
+Today `Triangle3Orientation` also borrows the three ordered vertices
+to keep the winding and query edges together.
 
 The paired baseline measured 1.2454 us through the former carrier and
 1.2204 us through the immediate orientation control. After migration, the

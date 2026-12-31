@@ -4,6 +4,10 @@
 //! denominators 1..=16. Most calls use APPROXIMATE_512; a separate planar
 //! orientation call requires a certified STRICT decision on every generated
 //! triple. Repeated circle and sphere sites require certified zero signs.
+//! Retained triangle queries and a planar query with an unrelated collapse
+//! hint must agree with certified direct locations under both policies.
+//! The segment and triangle reports must retain identical plane events
+//! for each rational segment and ordered triangle.
 //! Even-odd reports must replay with certified decisions at the first
 //! vertex and at the planar coordinates of the first spatial point.
 //! The four spatial supports must certify containment of all five points and
@@ -307,6 +311,36 @@ fn predicate_invariants(input: Input) {
     assert_decided_zero(insphere3d(&p, &q, &r, &s, &r, APPROX));
     assert_decided_zero(insphere3d(&p, &q, &r, &s, &s, APPROX));
 
+    let collapse_hint = hyperlimit::triangle2_facts(&a, &b, &a);
+    let planar = hyperlimit::triangle2_orientation(&a, &b, &c, PredicatePolicy::STRICT);
+    let spatial = hyperlimit::triangle3_orientation(&p, &q, &r, APPROX);
+    for policy in [PredicatePolicy::STRICT, APPROX] {
+        let location = certified(hyperlimit::classify_point_triangle(&a, &b, &c, &d, policy));
+        assert_eq!(
+            certified(hyperlimit::classify_point_triangle_with_orientation(
+                &planar, &d, policy
+            )),
+            location
+        );
+        assert_eq!(
+            certified(hyperlimit::classify_point_triangle_with_facts(
+                &a,
+                &b,
+                &c,
+                &d,
+                collapse_hint,
+                policy
+            )),
+            location
+        );
+        assert_eq!(
+            certified(hyperlimit::classify_point_triangle3_with_orientation(
+                &spatial, &s, policy
+            )),
+            certified(hyperlimit::classify_point_triangle3(&p, &q, &r, &s, policy))
+        );
+    }
+
     let incircle_evidence = incircle2_evidence(&a, &b, &c);
     for policy in [PredicatePolicy::STRICT, APPROX] {
         let evidence = &incircle_evidence;
@@ -594,6 +628,10 @@ fn predicate_invariants(input: Input) {
     );
 
     let segment_plane = intersect_segment_with_oriented_plane(&p, &q, &r, &s, &t, APPROX);
+    let report = certified(classify_segment_triangle3_intersection_report(
+        &s, &t, &p, &q, &r, APPROX,
+    ));
+    assert_eq!(segment_plane, report.plane_event);
     segment_plane
         .validate(APPROX)
         .expect("segment/plane event must be internally coherent");

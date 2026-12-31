@@ -5,6 +5,26 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Triangle queries and crossing replay (2026-12-31)
+
+For repeated planar containment, prepare
+`triangle2_orientation(&a, &b, &c, policy)`. Pass the record by reference
+to `classify_point_triangle_with_orientation(&record, &point, policy)`.
+Read `record.turn()` for the original sign outcome. Use `orient2` for
+a standalone sign query.
+
+For spatial containment, use `triangle3_orientation(&a, &b, &c, policy)`
+and `classify_point_triangle3_with_orientation(&record, &point, policy)`.
+Both records borrow their vertices. Rebuild after an edit or permutation.
+A detached `Triangle2Facts` collapse hint now triggers a fresh structural check.
+
+Recompute stored segment/triangle crossings from the sources. The plane
+event uses the signed values of `orient3(a,b,c,x)` for both labels and
+ratio. In a triangle report both ratio terms change sign together.
+The parameter and intersection stay mathematically unchanged. The
+point-defined segment/plane operation shares that expression construction,
+so its symbolic representation can also change.
+
 ## Retained lifted determinants (2026-12-31)
 
 Keep the ordered sites with the evidence. The borrowed constructors

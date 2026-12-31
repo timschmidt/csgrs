@@ -21065,3 +21065,89 @@ digest `f5631631dfad187dd82978ac6688e6cbaad990f3e1b05e2c50b3fa7a0d940d51`).
 - Whole-file SHA-256 `crates/hyperlimit/tests/robust_parity.rs` `77eff44dc00da35b17840596fb60ea555abf9f5bcbb1a407a7773393d884be96`
 - Whole-file SHA-256 `crates/hyperlimit/tests/support/reference.rs` `5f81c5737d8860f014ec87483e1a2611d1ff982ee653e8d2a4e10a2f79c7e38a`
 - Whole-file SHA-256 `crates/hyperlimit/examples/perf_atlas/tests.rs` `d1470f296c065491d3e23d93dedd0ef47022e0102fea83b1226c1af94159a2b8`
+
+## Triangle orientations and plane replay (31 December 2026)
+
+Hyperlimit owns P3, P4, P6, P8–P10 and P19 for containment and
+plane events on Real vertices. P35 and P37 govern the regressions
+and documentation. Reviewed triangle and segment/plane construction,
+validation, contact reduction, uncertainty paths, unit tests and
+consumers. Rechecked the changed lines of the four previously
+reviewed files below. The benchmark review covers the two changed
+registrations only. Hypertri's internal evaluator uses its own
+orientation interface and remains separate work.
+
+- On `1e1abd530`, (1,1) lies strictly inside the triangle at the
+  origin with legs of length four. A collapse hint from a repeated
+  vertex returned Degenerate. Reversing the vertex order but retaining
+  the old turn or normal returned Outside in the plane and in space.
+  All three wrong results were certified. A positive degeneracy hint
+  now requires a fresh proof of the zero products. Retained orientations
+  borrow the vertices used for the edge tests. See the
+  [caller changes](../MIGRATIONS.md#triangle-queries-and-crossing-replay-2026-12-31).
+- Tested both windings, rebuild after an edit, stale and forged hints,
+  and policy transitions. A hint cannot certify the unresolved angle
+  identity after a terminal zero. The strict query can still use a
+  certified nonzero normal component when another component is unknown.
+  The retained planar test counts three edge turns. The stale planar
+  example counts the new structural check and four turns.
+- A segment crossing the horizontal triangle from z = −1 to z = 2
+  passed triangle replay but failed replay of the nested plane event.
+  The side labels followed orient3 while the ratio used the opposite
+  winding normal. Negating the two plane values fixed rational cases.
+  Four symbolic cases shifted to z = π still failed structural replay.
+  Both entry points now construct the same plane expression and negate
+  its values before division. The twelve-case symbolic probe passed
+  both validators. The permanent shifted controls check vertex contact,
+  a parameter of one third and both replays under both policies.
+- The tilted grid covers x and y from −1 to 5, z = x + 2 at the
+  intersection, both segment orders and both windings. Under each
+  policy the standalone and nested events differed in 196 of 196
+  parent cases and agreed in all revised cases. The probe checks
+  exact signed terms, intersection points and the expected triangle
+  contact separately. See [dispatch counts and storage](feature-tradeoffs.md#triangle-orientations-and-plane-replay-31-december-2026).
+
+Segment/plane events still discard child receipts. Validation can
+collapse uncertainty into a parameter error. The public values-based
+constructor trusts side labels. Segment and ray report attempts
+still discard individual stages before the outer policy wrapper.
+The common expression fixes source replay on the recorded cases.
+It establishes no general equivalence test for symbolic expressions.
+
+Workspace formatting and focused Clippy passed. Library runs passed
+304 default, 331 all-feature and 304 minimal tests. The all-feature
+run passed 544 tests including the library. Eleven doctests, five
+README snippets and sixteen benchmark smoke cases passed. The two
+mutation examples produced E0506 and the unmodified controls compiled.
+Rust 1.95 and WASI each passed 81 selected tests, nightly 83. The
+address-sanitized target replayed 36 fixed packets. Its generated
+entry points remain a separate documentation scope.
+
+Public, private and hidden library Rustdoc built with warnings denied
+in all three configurations. Checked the rendered orientation accessors,
+query signatures and signed-plane documentation. Expanded checks found
+331 documented unit and 115 integration tests. Hidden inventories counted
+351 derived members without direct prose, 357 with all features.
+Raw hidden checks flagged 22 compiler Eq methods per view. The separate
+generated notes verified. Benchmark and quickstart private pages passed
+link checks. Private fuzz docs built.
+
+All 1,302 block locals had literal docs. Of 106,559 parsed declarations,
+104,564 had literal docs, 1,992 had inner module docs and three included
+READMEs. All 115 integration digests matched. Six new or refreshed
+reviews bring Hyperlimit to 45 of 73 and the repository to 1,368 of
+3,664 current Rust versions. The CORE report matched the archived
+serial failures, controls, R9, C3 and T5. No new upstream finding.
+Full workflows remain waived.
+
+Local evidence branch `rustdoc-triangle-20261231` at
+`f5efbee1db8972dc98441c950051f02d4da286f9` retains
+`docs/evidence/2026-12-31-triangle` (94 files, 779,256 bytes,
+digest `741bd703d0bee3c84d9332dd76cbb1184b7a0bc81e737b0ae1930a2958dca902`).
+
+- Whole-file SHA-256 `crates/hyperlimit/src/predicates/triangle.rs` `6feb4f66a7bfe2f0702d36a00fab84b30354f950655de1294306bda198f13c3a`
+- Whole-file SHA-256 `crates/hyperlimit/src/lib.rs` `4e64f0ae134b6ef5b08dbabb98599effe86ca75f0907719ff85b1dadcd110779`
+- Whole-file SHA-256 `crates/hyperlimit/tests/repeated_symbolic_products.rs` `4ba629d0c941035f8a7d430c2f8ba74245639612d90ffeb41014134d7f996795`
+- Whole-file SHA-256 `crates/hyperlimit/tests/adversarial_predicates.rs` `a618424c614117112c9ef03c8ec0da2923bf319ace5c46f46757e8e54977a299`
+- Whole-file SHA-256 `crates/hyperlimit/fuzz/fuzz_targets/predicate_invariants.rs` `bd80021b603d709827cabaf810145c58fdb786dca29f4002bda103091e47e4b9`
+- Whole-file SHA-256 `crates/hyperlimit/src/predicates/segment_plane.rs` `ecff60131a7ada2ea8740e722821af71dccabb6443915a551723a50c3e1e36a6`

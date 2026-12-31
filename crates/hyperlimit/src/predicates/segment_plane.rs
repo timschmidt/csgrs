@@ -14,9 +14,9 @@
 //! event values and does not restore lost qualification or provenance. No total
 //! work, memory or cancellation budget is added by these construction wrappers.
 
+use super::triangle::triangle_support_plane;
 use crate::classify::PlaneSide;
 use crate::geometry::{Plane3, Point3};
-use crate::oriented_plane3_evidence;
 use crate::predicate::{PredicateOutcome, PredicatePolicy};
 use crate::predicates::order::{compare_reals_with_policy, divide_real_with_policy};
 use crate::predicates::orient::orient3d_with_policy;
@@ -336,9 +336,26 @@ pub fn intersect_segment_with_oriented_plane_with_policy(
         outcomes[1].value().map(PlaneSide::from),
     ];
 
-    let evidence = oriented_plane3_evidence(a, b, c);
-    let d0 = point_plane_value(evidence.plane(), p0);
-    let d1 = point_plane_value(evidence.plane(), p1);
+    let plane = triangle_support_plane(a, b, c);
+    intersect_segment_with_winding_plane(&plane, p0, p1, sides, policy)
+}
+
+/// Use one expression for a triangle report and its point-defined plane replay.
+///
+/// The supplied plane has normal `(b-a) × (c-a)`. The sides use
+/// `orient3(a,b,c,x)`, the negative of the winding plane expression at x.
+/// Negate both values before forming the ratio so its numerator has the
+/// first side's convention. Reversing only the signs of an independently
+/// expanded ratio can still produce structurally different symbolic terms.
+pub(super) fn intersect_segment_with_winding_plane(
+    plane: &Plane3,
+    p0: &Point3,
+    p1: &Point3,
+    sides: [Option<PlaneSide>; 2],
+    policy: PredicatePolicy,
+) -> SegmentPlaneIntersection {
+    let d0 = -point_plane_value(plane, p0);
+    let d1 = -point_plane_value(plane, p1);
     intersect_segment_with_plane_values_with_policy(&d0, &d1, p0, p1, sides, policy)
 }
 

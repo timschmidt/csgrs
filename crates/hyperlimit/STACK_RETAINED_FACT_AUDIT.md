@@ -177,9 +177,10 @@ prevents a duplicate `RealExactSetFacts` (96 bytes on the validation target).
 
 `Point2DisplacementFacts`, `Segment2Facts`, `Triangle2Facts`, `Aabb2Facts`,
 `Plane3Facts`, `Ring2Facts`, `PredicateFacts`, and `LiftedPolynomialFacts` are
-small, copyable scheduling packets. They are accepted explicitly by the
-`*_with_facts` APIs so a caller that already scanned fixed geometry does not
-repeat that work.
+copyable summaries of structural evidence. Detached segment and triangle
+collapse hints require a check on the current inputs. To reuse an actual
+planar turn or spatial winding normal, keep the ordered vertices borrowed
+by `Triangle2Orientation` or `Triangle3Orientation`.
 
 They drive early cascade branches for:
 

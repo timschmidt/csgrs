@@ -64,7 +64,7 @@ use hyperlimit::{
     oriented_plane3_evidence, plane3_evidence, point_in_ordered_aabb2_coordinates,
     point_in_ordered_aabb3_relative_interior, point2_displacement_facts, point2_equal,
     projected_line_parameter3, projected_segment_parameter3, ring_area_sign, segment2_facts,
-    support_dop3_from_points, triangle3_orientation,
+    support_dop3_from_points, triangle2_orientation, triangle3_orientation,
 };
 use robust::{Coord, Coord3D};
 
@@ -272,14 +272,7 @@ fn bench_triangle3_immediate(c: &mut Criterion) {
     let mut group = c.benchmark_group("triangle3_immediate");
     group.bench_function("point_with_orientation", |bench| {
         bench.iter(|| {
-            classify_point_triangle3_with_orientation(
-                &a,
-                &b,
-                &vertex_c,
-                black_box(&query),
-                &orientation,
-                APPROX,
-            )
+            classify_point_triangle3_with_orientation(&orientation, black_box(&query), APPROX)
         })
     });
     group.finish();
@@ -293,19 +286,12 @@ fn bench_triangle2_immediate(c: &mut Criterion) {
     let b = rational_point2(4, 1, 0, 1);
     let vertex_c = rational_point2(0, 1, 4, 1);
     let query = rational_point2(1, 1, 1, 1);
-    let orientation = orient2d(&a, &b, &vertex_c, APPROX);
+    let orientation = triangle2_orientation(&a, &b, &vertex_c, APPROX);
 
     let mut group = c.benchmark_group("triangle2_immediate");
     group.bench_function("point_with_orientation", |bench| {
         bench.iter(|| {
-            classify_point_triangle_with_orientation(
-                &a,
-                &b,
-                &vertex_c,
-                black_box(&query),
-                orientation,
-                APPROX,
-            )
+            classify_point_triangle_with_orientation(&orientation, black_box(&query), APPROX)
         })
     });
     group.finish();

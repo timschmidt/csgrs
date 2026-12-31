@@ -372,7 +372,7 @@ so retained decisions can be checked against their source geometry.
 | Task | API |
 | --- | --- |
 | Point/triangle | `classify_point_triangle`, `classify_point_triangle3`, facts/orientation reuse variants |
-| Triangle orientation and degeneracy | `triangle3_orientation`, `triangle3_winding_normal_sign`, `classify_triangle3_degeneracy` |
+| Triangle orientation and degeneracy | `triangle2_orientation`, `triangle3_orientation`, `triangle3_winding_normal_sign`, `classify_triangle3_degeneracy` |
 | Segment or ray/triangle | `classify_segment_triangle3_intersection`, `classify_ray_triangle3_intersection` and report variants |
 | Triangle/triangle | `classify_triangle_triangle3`, `classify_triangle_triangle3_points` |
 | Point/tetrahedron | `classify_point_tetrahedron` |
@@ -380,6 +380,37 @@ so retained decisions can be checked against their source geometry.
 | Coplanar projection | `choose_coplanar_projection`, `project_point3`, `project_triangle3`, `projected_vector3` |
 | Projected area | `projected_polygon_area2_value`, `projected_polygon_area2_sign` |
 | Planar angular order | `compare_ccw_turns2` |
+
+For repeated containment queries, borrow the vertices in winding order.
+`triangle2_orientation` records a turn and `triangle3_orientation` records
+a normal and its component signs. Rebuild after editing a vertex or
+changing the order. Each query applies its own policy. A strict query
+cannot use an approximate turn as proof.
+
+```rust
+use hyperlimit::{
+    Certainty, Point2, PredicateOutcome, PredicatePolicy, TriangleLocation,
+    classify_point_triangle_with_orientation, triangle2_orientation,
+};
+
+let a = Point2::new(0.into(), 0.into());
+let b = Point2::new(4.into(), 0.into());
+let c = Point2::new(0.into(), 4.into());
+let p = Point2::new(1.into(), 1.into());
+let policy = PredicatePolicy::STRICT;
+let triangle = triangle2_orientation(&a, &b, &c, policy);
+for (point, expected) in [(&p, TriangleLocation::Inside), (&b, TriangleLocation::OnVertex)] {
+    let hit = classify_point_triangle_with_orientation(&triangle, point, policy);
+    assert!(matches!(hit, PredicateOutcome::Decided {
+        value, certainty: Certainty::Exact, ..
+    } if value == expected));
+}
+```
+
+Use `classify_point_triangle3_with_orientation(&triangle, &point, policy)`
+for a spatial triangle. A `Triangle2Facts` snapshot can only suggest
+a collapse check. The classifier verifies the zero products on the
+current vertices before returning a structural degeneracy.
 
 For two triangles known to share a plane, call
 `classify_coplanar_triangle_points` or use `classify_coplanar_triangles`

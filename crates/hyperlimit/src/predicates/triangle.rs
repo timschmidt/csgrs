@@ -1,8 +1,9 @@
 //! Triangle containment, segment/ray contact reports, and tetrahedron classification.
 //!
 //! Orientation and scalar sign decisions follow an explicit policy. Retained
-//! normal/fact records require matching sources; local report validation checks
-//! stored consistency, while source replay recomputes. Coplanar contact labels
+//! orientations borrow their vertices. A collapse hint requires a fresh proof.
+//! Local validation checks stored labels. Source replay recomputes the
+//! report from the supplied geometry. Coplanar contact labels
 //! leave finite planar overlap to another operation. Report values alone do not
 //! carry the producing outcome's certainty receipt.
 
@@ -20,30 +21,70 @@ use crate::predicates::order::{compare_reals_with_policy, divide_real_with_polic
 use crate::predicates::orient::{orient2d_with_policy, orient3d_with_policy};
 use crate::predicates::segment_plane::{
     SegmentPlaneIntersection, SegmentPlaneRelation, SegmentPlaneValidationError,
-    intersect_segment_with_plane_values_with_policy, point_plane_value,
+    intersect_segment_with_winding_plane,
 };
 use crate::real::{add_ref, mul_ref, sub_ref};
 use crate::resolve::{map_outcome, resolve_composite_policy, resolve_real_sign_direct};
 use hyperreal::Real;
 
-/// Retained winding normal and component-sign outcome for one ordered spatial triangle.
+/// A planar turn and the ordered vertices that produced it.
 ///
-/// Owns exact scalar expressions, but no vertices or checked source identity. Signs
-/// may be Unknown or policy-qualified. Reuse requires the same current ordered
-/// vertices; changes require rebuilding this record. It carries no point-query
-/// containment result.
+/// A query may borrow this record many times. Rebuild after changing a
+/// coordinate or the vertex order. The stored outcome can be unresolved.
+///
+/// ```compile_fail,E0506
+/// use hyperlimit::{Point2, PredicatePolicy, triangle2_orientation};
+/// let a = Point2::new(0.into(), 0.into());
+/// let b = Point2::new(4.into(), 0.into());
+/// let mut c = Point2::new(0.into(), 4.into());
+/// let turn = triangle2_orientation(&a, &b, &c, PredicatePolicy::STRICT);
+/// c.y = 0.into();
+/// assert!(turn.turn().value().is_some());
+/// ```
+#[derive(Clone, Copy, Debug)]
+pub struct Triangle2Orientation<'a> {
+    /// Vertices in the order used by the turn and the three edge tests.
+    vertices: [&'a Point2; 3],
+    /// Signed area decision, including its original certainty or refusal.
+    turn: PredicateOutcome<Sign>,
+}
+
+impl Triangle2Orientation<'_> {
+    /// Return the original turn without applying the policy of a later query.
+    pub const fn turn(&self) -> PredicateOutcome<Sign> {
+        self.turn
+    }
+}
+
+/// A spatial winding normal and the ordered vertices that produced it.
+///
+/// The normal and its component signs are derived from the same three
+/// points used for coplanarity and edge tests. The signs may be unresolved
+/// or approximate. Rebuild after changing the coordinates or winding.
+///
+/// ```compile_fail,E0506
+/// use hyperlimit::{Point3, PredicatePolicy, triangle3_orientation};
+/// let a = Point3::new(0.into(), 0.into(), 0.into());
+/// let b = Point3::new(4.into(), 0.into(), 0.into());
+/// let mut c = Point3::new(0.into(), 4.into(), 0.into());
+/// let normal = triangle3_orientation(&a, &b, &c, PredicatePolicy::STRICT);
+/// c.y = 0.into();
+/// assert!(normal.normal_signs().value().is_some());
+/// ```
 #[derive(Clone, Debug)]
-pub struct Triangle3Orientation {
+pub struct Triangle3Orientation<'a> {
+    /// Vertices in the order used by the winding normal and the query tests.
+    vertices: [&'a Point3; 3],
     /// Unnormalized winding-normal expressions for the original ordered triangle.
     normal: Point3,
     /// Stored component-sign outcome, including possible uncertainty or approximation.
     normal_signs: PredicateOutcome<[Sign; 3]>,
 }
 
-impl Triangle3Orientation {
+impl Triangle3Orientation<'_> {
     /// Return the stored normal-sign outcome, including its receipt or unresolved reason.
     ///
-    /// Does not refine, revalidate source association, or apply a new policy.
+    /// Does not refine the original decision or apply a new policy.
     pub const fn normal_signs(&self) -> PredicateOutcome<[Sign; 3]> {
         self.normal_signs
     }
@@ -75,6 +116,9 @@ pub enum SegmentTriangleValidationError {
 }
 
 /// Retained segment/support-plane event and its triangle-location claim.
+///
+/// The side labels and crossing ratio use the [`crate::orient3`] convention.
+/// The point-defined normal is the negative of the triangle winding normal.
 ///
 /// Proper plane crossings retain a determinant-ratio segment parameter through
 /// [`SegmentPlaneIntersection`], even if the candidate lies outside the triangle.
@@ -289,22 +333,43 @@ pub fn classify_point_triangle_with_policy(
     point: &Point2,
     policy: PredicatePolicy,
 ) -> PredicateOutcome<TriangleLocation> {
-    classify_point_triangle_impl(a, b, c, point, policy, None, None)
+    classify_point_triangle_impl(
+        a,
+        b,
+        c,
+        point,
+        policy,
+        orient2d_with_policy(a, b, c, policy),
+    )
+}
+
+/// Retain a planar orientation for repeated point tests, including a zero
+/// turn or a refusal. Computes the same determinant as [`crate::orient2`].
+pub fn triangle2_orientation<'a>(
+    a: &'a Point2,
+    b: &'a Point2,
+    c: &'a Point2,
+    policy: PredicatePolicy,
+) -> Triangle2Orientation<'a> {
+    Triangle2Orientation {
+        vertices: [a, b, c],
+        turn: orient2d_with_policy(a, b, c, policy),
+    }
 }
 
 /// Construct `(b-a) x (c-a)` and retain its component-sign outcome under policy.
 ///
-/// Does not reject a zero normal or Unknown signs. The returned record is associated
-/// with the ordered source vertices only by caller discipline.
-pub fn triangle3_orientation(
-    a: &Point3,
-    b: &Point3,
-    c: &Point3,
+/// Borrows the ordered vertices even for a zero normal or unresolved signs.
+pub fn triangle3_orientation<'a>(
+    a: &'a Point3,
+    b: &'a Point3,
+    c: &'a Point3,
     policy: PredicatePolicy,
-) -> Triangle3Orientation {
+) -> Triangle3Orientation<'a> {
     let normal = triangle3_normal(a, b, c);
     let normal_signs = triangle3_normal_signs_outcome(&normal, policy);
     Triangle3Orientation {
+        vertices: [a, b, c],
         normal,
         normal_signs,
     }
@@ -312,20 +377,18 @@ pub fn triangle3_orientation(
 
 /// Classify a spatial point using orientation retained for the same ordered vertices.
 ///
-/// The caller must supply the original ordered vertices. A certified sign tuple
+/// The retained vertices supply the plane and edges. A certified sign tuple
 /// decides whether the winding normal is zero. For an incomplete or qualified
 /// tuple, coordinate equality can prove nondegeneracy from one component or
 /// retry a previous refusal under the active policy. Disallowed certainty
 /// triggers fresh signs of the stored normal. The plane and edge decisions
 /// retain the certainty of the evidence used.
 pub fn classify_point_triangle3_with_orientation(
-    a: &Point3,
-    b: &Point3,
-    c: &Point3,
+    orientation: &Triangle3Orientation<'_>,
     point: &Point3,
-    orientation: &Triangle3Orientation,
     policy: PredicatePolicy,
 ) -> PredicateOutcome<Triangle3Location> {
+    let [a, b, c] = orientation.vertices;
     let normal_signs = reusable_outcome(orientation.normal_signs, policy)
         .unwrap_or_else(|| triangle3_normal_signs_outcome(&orientation.normal, policy));
     classify_point_triangle3_impl(a, b, c, point, policy, &orientation.normal, normal_signs)
@@ -438,10 +501,7 @@ fn classify_segment_triangle3_intersection_report_impl(
         outcomes[0].value().map(PlaneSide::from),
         outcomes[1].value().map(PlaneSide::from),
     ];
-    let d0 = point_plane_value(&plane, p);
-    let d1 = point_plane_value(&plane, q);
-    let plane_event =
-        intersect_segment_with_plane_values_with_policy(&d0, &d1, p, q, sides, policy);
+    let plane_event = intersect_segment_with_winding_plane(&plane, p, q, sides, policy);
 
     finish_segment_triangle3_report(plane_event, a, b, c, policy)
 }
@@ -1036,37 +1096,35 @@ pub fn classify_point_tetrahedron_with_policy(
     PredicateOutcome::decided(location, certainty, stage)
 }
 
-/// Classify a planar point using an orientation outcome for the same ordered triangle.
+/// Classify a planar point against the vertices borrowed by [`triangle2_orientation`].
 ///
-/// Source identity and the claimed sign/stage are trusted. Decided certainty must
-/// be accepted by policy or orientation is recomputed. A strict caller receives
-/// a supplied refusal unchanged. A caller permitting the terminal retries a
-/// refused orientation on the supplied vertices. Exterior requires the base
-/// orientation and one opposing edge, even if another edge remains unresolved.
+/// Reuse a turn accepted by the query policy. A strict query propagates
+/// a refusal and recomputes a terminal turn. A query permitting the terminal
+/// retries a refusal. Neither retry changes the stored outcome. One opposing
+/// edge suffices for exterior once the base orientation is known.
 pub fn classify_point_triangle_with_orientation(
-    a: &Point2,
-    b: &Point2,
-    c: &Point2,
+    orientation: &Triangle2Orientation<'_>,
     point: &Point2,
-    orientation: PredicateOutcome<Sign>,
     policy: PredicatePolicy,
 ) -> PredicateOutcome<TriangleLocation> {
-    let orientation = match orientation {
+    let [a, b, c] = orientation.vertices;
+    let turn = match orientation.turn {
         PredicateOutcome::Unknown { .. } if policy.final_approximation_precision().is_some() => {
             None
         }
-        _ => reusable_outcome(orientation, policy),
-    };
-    classify_point_triangle_impl(a, b, c, point, policy, None, orientation)
+        other => reusable_outcome(other, policy),
+    }
+    .unwrap_or_else(|| orient2d_with_policy(a, b, c, policy));
+    classify_point_triangle_impl(a, b, c, point, policy, turn)
 }
 
-/// Classify a planar point using facts associated with the current triangle.
+/// Classify a planar point using a structural collapse hint.
 ///
-/// Known-degenerate facts supply a Zero/Exact/Structural orientation and return
-/// Degenerate without checking vertices.
-/// All other facts fall through to direct orientation; containment still resolves
-/// edge signs under policy. The source association is an unchecked precondition,
-/// and the fact record supplies no inherited certainty receipt.
+/// A positive degeneracy hint requests a fresh check of the determinant
+/// terms on the current vertices. Only two proven zero products authorize
+/// a structural zero. Every other case evaluates the orientation under
+/// policy. For repeated queries use [`triangle2_orientation`] to retain
+/// the actual turn with its sources.
 pub fn classify_point_triangle_with_policy_and_facts(
     a: &Point2,
     b: &Point2,
@@ -1075,13 +1133,19 @@ pub fn classify_point_triangle_with_policy_and_facts(
     facts: Triangle2Facts,
     policy: PredicatePolicy,
 ) -> PredicateOutcome<TriangleLocation> {
-    classify_point_triangle_impl(a, b, c, point, policy, Some(facts), None)
+    let turn = if facts.known_degenerate() == Some(true)
+        && crate::geometry::triangle2_facts(a, b, c).known_degenerate() == Some(true)
+    {
+        PredicateOutcome::decided(Sign::Zero, Certainty::Exact, Escalation::Structural)
+    } else {
+        orient2d_with_policy(a, b, c, policy)
+    };
+    classify_point_triangle_impl(a, b, c, point, policy, turn)
 }
 
-/// Select cached, fact-assisted, or direct orientation, then resolve three edge signs.
+/// Consume a policy-checked turn for ABC and resolve three edge signs.
 ///
-/// Cached orientation takes precedence over facts and is trusted as already policy
-/// screened. A zero turn ends the query. Otherwise evaluate AB, BC, CA even
+/// A zero turn ends the query. Otherwise evaluate AB, BC, CA even
 /// after a refusal, since an opposing sign suffices to certify exterior.
 fn classify_point_triangle_impl(
     a: &Point2,
@@ -1089,12 +1153,8 @@ fn classify_point_triangle_impl(
     c: &Point2,
     point: &Point2,
     policy: PredicatePolicy,
-    facts: Option<Triangle2Facts>,
-    cached_orientation: Option<PredicateOutcome<Sign>>,
+    triangle_outcome: PredicateOutcome<Sign>,
 ) -> PredicateOutcome<TriangleLocation> {
-    let triangle_outcome = cached_orientation
-        .unwrap_or_else(|| triangle_orientation_with_optional_facts(a, b, c, policy, facts));
-
     let triangle = match triangle_outcome {
         PredicateOutcome::Decided {
             value,
@@ -1175,42 +1235,6 @@ fn reusable_outcome<T: Copy>(
     }
 }
 
-/// Select fact-assisted orientation when facts exist, otherwise direct planar orientation.
-fn triangle_orientation_with_optional_facts(
-    a: &Point2,
-    b: &Point2,
-    c: &Point2,
-    policy: PredicatePolicy,
-    facts: Option<Triangle2Facts>,
-) -> PredicateOutcome<Sign> {
-    if let Some(facts) = facts {
-        triangle_orientation_with_policy_and_facts(a, b, c, policy, facts)
-    } else {
-        orient2d_with_policy(a, b, c, policy)
-    }
-}
-
-/// Trust known degeneracy as Zero/Exact/Structural; otherwise compute planar orientation.
-///
-/// Facts must correspond to the supplied vertices. Known nondegeneracy alone does
-/// not determine winding and does not bypass the determinant.
-fn triangle_orientation_with_policy_and_facts(
-    a: &Point2,
-    b: &Point2,
-    c: &Point2,
-    policy: PredicatePolicy,
-    facts: Triangle2Facts,
-) -> PredicateOutcome<Sign> {
-    if facts.known_degenerate() == Some(true) {
-        // Same-axis and duplicate-vertex degeneracies can be certified from
-        // exact zero/nonzero structure before constructing the orientation
-        // determinant; it is still an exact predicate result.
-        PredicateOutcome::decided(Sign::Zero, Certainty::Exact, Escalation::Structural)
-    } else {
-        orient2d_with_policy(a, b, c, policy)
-    }
-}
-
 /// Construct `(b-a) x (c-a)` with difference-of-products kernels preserving cancellations.
 fn triangle3_normal(a: &Point3, b: &Point3, c: &Point3) -> Point3 {
     let abx = sub_ref(&b.x, &a.x);
@@ -1232,7 +1256,7 @@ fn triangle3_normal(a: &Point3, b: &Point3, c: &Point3) -> Point3 {
 /// Construct the oriented support equation `normal . x - normal . a = 0`.
 ///
 /// Does not reject a zero normal: degenerate triangles produce a zero equation.
-fn triangle_support_plane(a: &Point3, b: &Point3, c: &Point3) -> Plane3 {
+pub(super) fn triangle_support_plane(a: &Point3, b: &Point3, c: &Point3) -> Plane3 {
     let normal = triangle3_normal(a, b, c);
     let offset = neg_real(&dot_point3(&normal, a));
     Plane3::new(normal, offset)
@@ -1969,11 +1993,8 @@ mod tests {
                         PredicatePolicy::STRICT,
                     ),
                     classify_point_triangle3_with_orientation(
-                        &a,
-                        &b,
-                        &c,
-                        point,
                         &orientation,
+                        point,
                         PredicatePolicy::STRICT,
                     ),
                 ] {
@@ -2029,8 +2050,7 @@ mod tests {
         let b = p3(1.0, 0.0, 0.0);
         let c = Point3::new(Real::zero(), terminal_zero(), Real::zero());
         let record = triangle3_orientation(&a, &b, &c, PredicatePolicy::STRICT);
-        let replay =
-            |policy| classify_point_triangle3_with_orientation(&a, &b, &c, &a, &record, policy);
+        let replay = |policy| classify_point_triangle3_with_orientation(&record, &a, policy);
         assert!(matches!(
             replay(PredicatePolicy::STRICT),
             PredicateOutcome::Unknown { .. }
@@ -2067,11 +2087,8 @@ mod tests {
         ));
         assert_eq!(
             crate::classify_point_triangle3_with_orientation(
-                &a,
-                &b,
-                &c,
-                &p3(0.25, 0.25, 0.0),
                 &orientation,
+                &p3(0.25, 0.25, 0.0),
                 APPROX
             )
             .value(),
@@ -2098,11 +2115,8 @@ mod tests {
 
         assert_eq!(
             crate::classify_point_triangle3_with_orientation(
-                &a,
-                &b,
-                &c,
-                &point,
                 &orientation,
+                &point,
                 PredicatePolicy::STRICT,
             )
             .value(),
@@ -2595,34 +2609,18 @@ mod tests {
         let inside = p2(1.0, 1.0);
         let outside = p2(3.0, 3.0);
 
-        let orientation = crate::orient2(&a, &b, &c, APPROX);
-        assert_eq!(orientation.value(), Some(Sign::Positive));
+        let orientation = crate::triangle2_orientation(&a, &b, &c, APPROX);
+        assert_eq!(orientation.turn().value(), Some(Sign::Positive));
         assert_eq!(
             crate::geometry::triangle2_facts(&a, &b, &c).known_non_degenerate(),
             Some(true)
         );
         assert_eq!(
-            crate::classify_point_triangle_with_orientation(
-                &a,
-                &b,
-                &c,
-                &inside,
-                orientation,
-                APPROX
-            )
-            .value(),
+            crate::classify_point_triangle_with_orientation(&orientation, &inside, APPROX).value(),
             Some(TriangleLocation::Inside)
         );
         assert_eq!(
-            crate::classify_point_triangle_with_orientation(
-                &a,
-                &b,
-                &c,
-                &outside,
-                orientation,
-                APPROX
-            )
-            .value(),
+            crate::classify_point_triangle_with_orientation(&orientation, &outside, APPROX).value(),
             Some(TriangleLocation::Outside)
         );
     }
@@ -3055,13 +3053,11 @@ mod tests {
                 Point2::new(terminal_zero(), real(2.0)),
             ] {
                 for policy in [PredicatePolicy::STRICT, APPROX] {
-                    let turn = crate::orient2(&a, b, c, policy);
+                    let turn = crate::triangle2_orientation(&a, b, c, policy);
                     for result in [
                         crate::classify_point_triangle(&a, b, c, &point, policy),
                         crate::classify_point_triangle_with_facts(&a, b, c, &point, facts, policy),
-                        crate::classify_point_triangle_with_orientation(
-                            &a, b, c, &point, turn, policy,
-                        ),
+                        crate::classify_point_triangle_with_orientation(&turn, &point, policy),
                     ] {
                         assert!(
                             matches!(
@@ -3088,11 +3084,16 @@ mod tests {
         let b = p2(1.0, 0.0);
         let c = p2(0.0, 1.0);
         let point = p2(2.0, 2.0);
-        let turn =
-            PredicateOutcome::decided(Sign::Positive, Certainty::Approximate, Escalation::Refined);
-        let replay = |policy| {
-            crate::classify_point_triangle_with_orientation(&a, &b, &c, &point, turn, policy)
+        let turn = Triangle2Orientation {
+            vertices: [&a, &b, &c],
+            turn: PredicateOutcome::decided(
+                Sign::Positive,
+                Certainty::Approximate,
+                Escalation::Refined,
+            ),
         };
+        let replay =
+            |policy| crate::classify_point_triangle_with_orientation(&turn, &point, policy);
         assert_eq!(
             replay(APPROX),
             PredicateOutcome::decided(
@@ -3150,11 +3151,10 @@ mod tests {
         let b = p2(1.0, 0.0);
         let c = Point2::new(Real::zero(), terminal_zero());
         let strict = PredicatePolicy::STRICT;
-        let refused = crate::orient2(&a, &b, &c, strict);
-        assert!(matches!(refused, PredicateOutcome::Unknown { .. }));
-        let replay = |turn, policy| {
-            crate::classify_point_triangle_with_orientation(&a, &b, &c, &a, turn, policy)
-        };
+        let refused = crate::triangle2_orientation(&a, &b, &c, strict);
+        assert!(matches!(refused.turn(), PredicateOutcome::Unknown { .. }));
+        let replay =
+            |turn, policy| crate::classify_point_triangle_with_orientation(&turn, &a, policy);
         let direct = crate::classify_point_triangle(&a, &b, &c, &a, APPROX);
         assert!(matches!(
             direct,
@@ -3166,7 +3166,7 @@ mod tests {
         ));
         assert_eq!(replay(refused, APPROX), direct);
         assert!(matches!(
-            replay(crate::orient2(&a, &b, &c, APPROX), strict),
+            replay(crate::triangle2_orientation(&a, &b, &c, APPROX), strict),
             PredicateOutcome::Unknown { .. }
         ));
     }
@@ -3177,15 +3177,14 @@ mod tests {
         let a = p2(0.0, 0.0);
         let b = p2(4.0, 0.0);
         let c = p2(0.0, 4.0);
-        let unknown =
-            PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided);
+        let unknown = Triangle2Orientation {
+            vertices: [&a, &b, &c],
+            turn: PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided),
+        };
         assert!(matches!(
             classify_point_triangle_with_orientation(
-                &a,
-                &b,
-                &c,
+                &unknown,
                 &p2(1.0, 1.0),
-                unknown,
                 PredicatePolicy::STRICT,
             ),
             PredicateOutcome::Unknown { .. }

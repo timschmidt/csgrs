@@ -949,6 +949,8 @@ pub use predicates::triangle::SegmentTriangleIntersectionReport;
 /// Describes inconsistent segment contact labels or failed source replay.
 ///
 pub use predicates::triangle::SegmentTriangleValidationError;
+/// Binds a planar turn and its receipt to the vertices used for containment.
+pub use predicates::triangle::Triangle2Orientation;
 /// Keeps the winding normal and component decisions for fixed ordered vertices.
 ///
 pub use predicates::triangle::Triangle3Orientation;
@@ -961,7 +963,7 @@ pub use predicates::triangle::classify_point_triangle_with_orientation;
 /// Tests a closed planar triangle of either winding after checking degeneracy.
 ///
 pub use predicates::triangle::classify_point_triangle_with_policy as classify_point_triangle;
-/// Trusts structural triangle facts to skip tests for a known collapse.
+/// Checks a structural collapse hint against the current planar vertices.
 ///
 pub use predicates::triangle::classify_point_triangle_with_policy_and_facts as classify_point_triangle_with_facts;
 /// Uses a retained normal associated with the original spatial vertex order.
@@ -982,6 +984,8 @@ pub use predicates::triangle::classify_segment_triangle3_intersection_report_wit
 /// Classifies closed segment contact and distinguishes coplanarity without clipping.
 ///
 pub use predicates::triangle::classify_segment_triangle3_intersection_with_policy as classify_segment_triangle3_intersection;
+/// Borrows an ordered planar triangle and records its turn for repeated queries.
+pub use predicates::triangle::triangle2_orientation;
 /// Builds an ordered edge cross product and records its component sign outcome.
 ///
 pub use predicates::triangle::triangle3_orientation;
