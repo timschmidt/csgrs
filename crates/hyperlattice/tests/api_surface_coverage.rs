@@ -587,7 +587,7 @@ fn vector_public_surface_and_all_abort_sparse_masks_are_covered() {
     let v2 = Vector2::from_xy(r(3), r(4));
     assert_eq!(Vector2::x(), Vector2::new([r(1), r(0)]));
     assert_eq!(Vector2::y(), Vector2::new([r(0), r(1)]));
-    assert_eq!(v2.norm(), r(5));
+    assert_eq!(v2.magnitude(), Ok(r(5)));
     assert_eq!(v2.norm_squared(), r(25));
     assert_eq!(v2.squared_distance(&Vector2::zero()), r(25));
     assert_eq!(v2.wedge(&Vector2::x()), r(-4));
@@ -719,7 +719,7 @@ fn vector_public_surface_and_all_abort_sparse_masks_are_covered() {
         );
     }
 
-    let mut indexed = Vector4::zeros();
+    let mut indexed = Vector4::zero();
     indexed[0] = r(9);
     assert_eq!(indexed[0], r(9));
     assert_eq!(format!("{indexed}"), "[9, 0, 0, 0]");

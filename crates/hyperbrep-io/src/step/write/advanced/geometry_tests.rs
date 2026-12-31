@@ -11,6 +11,28 @@ fn equal(actual: &Real, expected: &Real) {
     );
 }
 
+/// Preserve the export location when a trigonometric identity leaves
+/// the length unresolved. A subsequent rational length still succeeds.
+#[test]
+fn length_failure_identifies_the_selected_entity() {
+    let site = Site {
+        body: Some(2),
+        entity: Some((hyperbrep::EntityKind::Face, 7)),
+    };
+    let sine = Real::one().sin();
+    let cosine = Real::one().cos();
+    let residual = &sine * &sine + &cosine * &cosine - Real::one();
+    let vector = Vector3::new([residual, Real::zero(), Real::zero()]);
+    let error = magnitude(&vector, site).unwrap_err();
+    assert_eq!(error.body, site.body);
+    assert_eq!(error.entity, site.entity);
+    assert!(matches!(
+        error.kind,
+        WriteErrorKind::Numeric(hyperreal::Problem::Exhausted)
+    ));
+    assert_eq!(magnitude(&Vector3::y(), site).unwrap(), Real::one());
+}
+
 /// Build a radius-five arc whose authored angles span one turn from 2π to 4π.
 fn circle() -> Curve3 {
     Curve3::circle_arc(

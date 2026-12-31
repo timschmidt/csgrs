@@ -8,9 +8,10 @@ use csgrs::solid;
 use hyperlattice::Real;
 
 /// Prints adjacency statistics and compares one-step smoothing at two positive weights.
-/// Both runs start from the original mesh. Native failures, missing vertex zero
-/// or a failed displacement-order assertion panic; no files are written.
-fn main() {
+/// Both runs start from the original mesh. Length errors propagate. Invalid
+/// fixture geometry, missing vertex zero or an unproved ordering panics.
+/// The example writes no files.
+fn main() -> hyperlattice::BlasResult<()> {
     let sphere = solid::sphere(1.0, 16, 8).expect("valid primitive fixture");
     let adjacency = sphere.adjacency().expect("sphere connectivity");
 
@@ -33,8 +34,8 @@ fn main() {
     let strong = sphere
         .laplacian_smooth(&r(0.3), 1)
         .expect("valid sphere smoothing");
-    let weak_change = (&original - &weak.positions[0]).norm();
-    let strong_change = (&original - &strong.positions[0]).norm();
+    let weak_change = (&original - &weak.positions[0]).magnitude()?;
+    let strong_change = (&original - &strong.positions[0]).magnitude()?;
 
     assert!(
         (strong_change)
@@ -44,6 +45,7 @@ fn main() {
             .is_gt()
     );
     println!("weak_change={weak_change} strong_change={strong_change}");
+    Ok(())
 }
 
 /// Promotes finite binary64 exactly, so `0.1` here is not the rational one tenth.

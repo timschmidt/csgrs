@@ -92,7 +92,7 @@ pub fn selected_origin_lines_retain_source_and_replay() -> String {
             .unwrap()
     );
     assert!(matches!(
-        Curve3::translation(origin.clone(), Vector3::zeros()),
+        Curve3::translation(origin.clone(), Vector3::zero()),
         Err(GeometryError::DegenerateLine)
     ));
     assert!(matches!(

@@ -581,6 +581,23 @@ try {
   assert.equal(keep(plane.reflectionMatrixWithContext(false)).certainty, Certainty.Certified);
   const zeroVector = keep(new Vector3Js(0, 0, 0));
   const direction = keep(new Vector3Js(1, 2, 3));
+  assert.equal(zeroVector.length(), 0);
+  assert.equal(keep(new Vector3Js(3, 4, 12)).length(), 13);
+  const huge = keep(new Vector3Js(Number.MAX_VALUE, Number.MAX_VALUE, 0));
+  assert.ok(Number.isNaN(huge.length()));
+  assert.ok(Number.isFinite(keep(huge.scale(0.5)).length()));
+  // Inverse rotations cancel mathematically, but the resulting trigonometric
+  // residual has no sign certificate at the scalar square root's current limit.
+  const xAxis = keep(new Vector3Js(1, 0, 0));
+  const zAxis = keep(new Vector3Js(0, 0, 1));
+  assert.throws(() => xAxis.rotate(zeroVector, 1), error =>
+    error instanceof Error && error.name === "GeometryError" && error.code === "invalid_input");
+  const rotated = keep(xAxis.rotate(zAxis, 1));
+  const residual = keep(keep(rotated.rotate(zAxis, -1)).subtract(xAxis));
+  assert.throws(() => residual.length(), error =>
+    error instanceof Error && error.name === "GeometryError"
+      && error.code === "resource_exhausted" && error.message.length > 0);
+  assert.equal(xAxis.length(), 1);
   assert.equal(direction.angle(direction), 0);
   assert.equal(direction.angle(keep(new Vector3Js(-1, -2, -3))), Math.PI);
   assert.throws(() => zeroVector.angle(zeroVector), error =>

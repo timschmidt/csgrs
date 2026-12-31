@@ -153,7 +153,7 @@ fn signed_volume(mesh: &hypermesh::TriangleMesh) -> f64 {
 #[test]
 fn sdf_native_real_surface_nets_produces_closed_mesh() {
     let mesh = solid::sdf(
-        |p| p.to_vector().norm() - r(0.6),
+        |p| p.to_vector().magnitude().expect("rational grid distance") - r(0.6),
         (8, 8, 8),
         p3(-1.0, -1.0, -1.0),
         p3(1.0, 1.0, 1.0),
@@ -391,7 +391,7 @@ fn implicit_shapes_reject_unrepresentable_grid_dimensions() {
     ));
     assert!(matches!(
         solid::sdf(
-            |point| point.to_vector().norm(),
+            |point| point.to_vector().magnitude().expect("rational grid distance"),
             (usize::MAX, 2, 2),
             p3(-1.0, -1.0, -1.0),
             p3(1.0, 1.0, 1.0),

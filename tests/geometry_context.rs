@@ -681,7 +681,10 @@ Transform {
         let mesh = &imported.value.mesh;
         let twice_area = mesh.triangles.iter().fold(Real::zero(), |sum, triangle| {
             let [a, b, c] = triangle.indices().map(|i| &mesh.positions[i]);
-            sum + (b - a).cross(&(c - a)).norm()
+            sum + (b - a)
+                .cross(&(c - a))
+                .magnitude()
+                .expect("triangle area fixture")
         });
         // Shoelace gives area 3 before the rigid rotation. Certify a narrow
         // enclosure independently of the triangulation and its receipt.

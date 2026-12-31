@@ -82,7 +82,7 @@ pub(crate) fn check_length(value: &Real, offset: i32, squared: i32) {
 pub fn circle_point_distance() -> impl Fn() -> Real {
     let (center, query, radius) = (point(0, 0), point(13, 7), Real::from(5));
     move || {
-        let value = (&query - &center).norm() - radius.clone();
+        let value = (&query - &center).magnitude().unwrap() - radius.clone();
         check_length(&value, 5, 218);
         value
     }
@@ -102,7 +102,7 @@ fn exterior_gap(value: Real, sign: PredicateOutcome<Sign>) -> Real {
 pub fn circle_gap(policy: PredicatePolicy) -> impl Fn() -> Real {
     let (a, b, radii) = (point(0, 0), point(17, 4), Real::from(12));
     move || {
-        let separation = (&b - &a).norm() - radii.clone();
+        let separation = (&b - &a).magnitude().unwrap() - radii.clone();
         let sign = classify_real_sign(&separation, policy);
         let value = exterior_gap(separation, sign);
         check_length(&value, 12, 305);
@@ -114,7 +114,7 @@ pub fn circle_gap(policy: PredicatePolicy) -> impl Fn() -> Real {
 pub fn point_distance() -> impl Fn() -> Real {
     let (a, b) = (point(0, 0), point(3, 4));
     move || {
-        let distance = (&a - &b).norm();
+        let distance = (&a - &b).magnitude().unwrap();
         assert_eq!(distance, Real::from(5));
         distance
     }

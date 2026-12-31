@@ -1525,14 +1525,14 @@ impl Curve3 {
                     return Ok(GeometricVector3::from_coordinates(if order == 1 {
                         line.displacement.clone()
                     } else {
-                        Vector3::zeros()
+                        Vector3::zero()
                     }));
                 }
                 CurveGeometry3::Line(line) => {
                     return Ok(GeometricVector3::from_coordinates(if order == 1 {
                         &line.end - &line.start
                     } else {
-                        Vector3::zeros()
+                        Vector3::zero()
                     }));
                 }
                 _ => {}

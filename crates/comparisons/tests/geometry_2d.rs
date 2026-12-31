@@ -76,7 +76,7 @@ fn assert_close(left: f64, right: f64, context: &str) {
 
 /// Convert the exact displacement norm to binary64 for the metric comparison.
 fn point_distance_hyper(a: &Point2, b: &Point2) -> f64 {
-    (a - b).norm().to_f64_lossy().unwrap()
+    (a - b).magnitude().unwrap().to_f64_lossy().unwrap()
 }
 
 /// Divide the absolute wedge by the length of a nonzero line direction.
@@ -84,7 +84,7 @@ fn line_distance_hyper(a: &Point2, b: &Point2, query: &Point2) -> f64 {
     let direction = b - a;
     let offset = query - a;
     let numerator = direction.wedge(&offset).abs();
-    (numerator / direction.norm())
+    (numerator / direction.magnitude().unwrap())
         .unwrap()
         .to_f64_lossy()
         .unwrap()
@@ -527,6 +527,18 @@ fn exactcore_line_member_orientation_does_not_match_free_orientation2d() {
 /// Require negative distance excess for a diameter line, which the oracle clamps to zero.
 fn exactcore_circle_line_distance_is_not_a_signed_boundary_distance() {
     assert_eq!(disk2_line_gap_sign(5, [0, 0, -10, 0, 10, 0]).unwrap(), -1);
+}
+
+/// Reproduce CORE report C3. Nested, intersecting and externally tangent
+/// disks have zero gap, even when their boundaries are disjoint. The
+/// point overload retains the signed excess inside the same radius.
+#[test]
+fn disk_gap_and_signed_point_excess_are_distinct() {
+    assert_eq!(circle2_point_excess_projection(5, [0, 0, 0, 0]), Ok(-5.0));
+    for (x, expected) in [(1, 0.0), (4, 0.0), (7, 0.0), (10, 3.0)] {
+        assert_eq!(disk2_gap_projection(5, 2, [0, 0, x, 0]), Ok(expected));
+        assert_eq!(disk2_gap_projection(2, 5, [x, 0, 0, 0]), Ok(expected));
+    }
 }
 
 /// The strict middle point distinguishes correct argument order from testing

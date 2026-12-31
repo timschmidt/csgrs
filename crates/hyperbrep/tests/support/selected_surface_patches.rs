@@ -572,7 +572,7 @@ pub fn selected_patches_keep_failure_certainty_and_budget_contracts() {
         )))
     ));
     assert!(matches!(
-        builder::extrusion_patch(selected_profile(), Vector3::zeros(), 0.into(), 1.into()),
+        builder::extrusion_patch(selected_profile(), Vector3::zero(), 0.into(), 1.into()),
         Err(ConstructionError::Build(BuildError::Geometry(
             GeometryError::DegenerateExtrusionDirection
         )))

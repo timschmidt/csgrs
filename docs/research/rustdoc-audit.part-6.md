@@ -19636,3 +19636,118 @@ digest `2a47a902e72991b05e92ba250fc82ddec8a82b9c096d3fc2cfbf8d2f4f7f9399`).
 - Whole-file SHA-256 `crates/hyperlattice/tests/api_surface_coverage.rs` `1834349cd935159cda761022d15c407c8c2eb4062ead7b279c4c0edd8d2ab4e4`
 - Whole-file SHA-256 `crates/hyperlattice-interval/src/vector.rs` `1141ef5fc4eafad02decf845aa6160e2c147aeec0e9cc3133b2f4443e61f6380`
 - Whole-file SHA-256 `crates/hyperlattice-interval/src/matrix.rs` `a0792af90fd544777bd9d74b72bb01e04566edfbda1a55bcbdcc3ef74964ee25`
+
+## Hyperlattice vector length (31 December 2026)
+
+Read the point and vector implementations, ten integration and support
+files, the comparison vector harness, WASM vectors, adjacency example
+and SDF driver against `80ad52be873f38bd13300cbb665535b366badd7c`.
+Rechecked the API surface test and three previously reviewed Hyperbrep
+files at the changed call sites. Other consumer edits have focused
+checks only. Explicit versions now match 72 of 82 Hyperlattice sources
+and 1,269 of 3,661 Rust files across the repository.
+
+### Length, normalization and display
+
+- Hyperlattice owns the vector contract (P3–P6, P35). Put
+  sin²(e) + cos²(e) − 1 in one lane and exact zeros elsewhere.
+  On the parent, all three widths returned `Exhausted` from
+  `magnitude` and panicked in `norm`. A real Euclidean length exists
+  even when scalar refinement cannot certify the sign of this sum of
+  squares. Removed the panicking method and duplicate `zeros` constructor.
+  Callers now use `magnitude` and `zero`. Squared lengths retain every
+  coordinate including homogeneous weight.
+- Checked shared scales, dot products and unit construction. The
+  structural normalization guard returns `UnknownZero` for the opaque
+  vector. Unit direction construction reaches scalar exhaustion. A
+  structural zero has length zero and no unit direction. Added exact
+  midpoint, centroid and weighted point expectations including a zero
+  total weight. The weighted sum never divides by that total.
+- The parent aggregate test expected exhaustion for a cancelled
+  decimal conversion. Checked typed failures and all marker counts
+  in six carriers before and after attempting interval refinement.
+  The opaque zero, the unresolved side of the 2⁻¹⁹ notation threshold
+  and explicit cancellation distinguish three failures.
+- STEP preserves the body, entity and numeric problem on length
+  failure (P6, P30). Checked the writer helper and a subsequent rational
+  success. JavaScript inverse rotations followed by subtraction now
+  give a catchable `resource_exhausted` on length. Successful native
+  lengths outside finite binary64 still project to NaN. Halving both
+  maximal finite inputs first yields a finite projection. Verified
+  both Rustdoc signatures and the generated TypeScript number result.
+- The representation suite covers 484 ordered recipe pairs. A
+  certified inequality rejects even overlapping enclosures. If both
+  equality and difference sign remain unknown, overlap alone gives
+  no equality proof. Replayed all 26 partner rotations and the zero
+  seed through the separate driver, plus ten fixed SDF inputs. These
+  are deterministic checks without a fuzz campaign or total work bound.
+
+### Comparison and documentation checks
+
+- Against CORE `e9b4e4af404e657d74741d0e1e6fb18ab19e0838`, the
+  new standalone C3 probe found signed point excess and clamped line
+  and circle gaps. Strict nesting gave zero despite a two-unit boundary
+  separation. Added the eight observations to the maintainer report
+  and pinned both circle argument orders. The archived serial totals
+  remain 40 failures and four controls. Rechecked those records, R9
+  and T5 against archived data.
+- A parallel comparison run aborted. The documented single-worker
+  run passed 123 tests and all eight ignored upstream discrepancies
+  reproduced separately. The memory driver passed 13 tests. Criterion
+  test mode completed 417 cases including all nine norm projections.
+  This establishes neither concurrency safety nor performance.
+- Formatting, focused Clippy and Hyperlattice tests passed with
+  321 default and 346 all-feature results including doctests.
+  Rust 1.95 passed 44 focused tests. The debug dispatch report
+  matched the parent and checked-in bytes. Passed 38 STEP and related
+  checks, 840 Hyperbrep and 119 csgrs tests, the adjacency example
+  and the WASM Node and TypeScript suites. Cargo warned about the
+  two documentation-only dependencies in the WASM build.
+- Restored paragraph breaks for four public curve exports caught by
+  the existing summary check. Both WASM views passed 96 generated
+  member checks and static link checks. Private caller docs passed.
+  Cargo Rustdoc omitted Criterion and the local library for the
+  comparison bench. Direct Rustdoc with the benchmark build's actual
+  dependencies passed, including all 19 pages.
+  Nightly checked 168 Hyperlattice fields per configuration, 107 and
+  109 public derived methods and 232 and 236 ordinary private methods
+  including exports. The hidden inventories have 140 and 142 raw
+  derived gaps. Each rendered hidden build lacks inline prose on 15
+  `Eq::assert_fields_are_eq` signatures. Verified separate notes.
+- All 123 selected expanded tests were documented and passed. Checked
+  13 API test descriptions with debug assertions off without repeating
+  the wide allocation. Including the Arbitrary trait pages resolved
+  four missing inherited links. Nightly Cargo panicked selecting the
+  optional dependency alone. Selecting Hyperlattice with its feature
+  alongside Arbitrary passed all six derived checks on the input.
+- The scan found literal documentation on 104,408 of 106,392 parsed
+  declarations and all 1,301 locals. The rest use 1,981 inner comments
+  and three README inclusions. All 115 integration digests matched.
+  Budget, 114 audit and archive tests and scope checks passed.
+  No full workflow run or repository-wide coverage claim.
+
+Local evidence branch `rustdoc-point-20261231` at
+`889eea2468f4a397276a199a60188607229ae421` retains
+`docs/evidence/2026-12-31-point` (106 files, 742,727 bytes,
+digest `e469920be81957363eaa013a0e7d859ac1eaf8030eb57665264f7d48b5c50561`).
+
+- Whole-file SHA-256 `crates/hyperlattice/src/point.rs` `898b9e28e3d1bec41f0c7b773fd0ccaabc6f6454bafc1cfde2e837a88e659aa6`
+- Whole-file SHA-256 `crates/hyperlattice/src/vector.rs` `e87c8f591cda2a82ec8b0b781ef66e89fbb5d8dc41d6f597381e5949a062b8ce`
+- Whole-file SHA-256 `crates/hyperlattice/tests/diagnostic_display.rs` `819f173545f8db62628d9512888351dfd4e988c83cc39d1426d4dc6f40f875ca`
+- Whole-file SHA-256 `crates/hyperlattice/tests/geometric.rs` `04115ce8c2b6a49d527577da23bb396dfce9ebb771763b0859e0383eec13016b`
+- Whole-file SHA-256 `crates/hyperlattice/tests/readme.rs` `ae90132ed7e90fe6277cd47cdb5fb86aeb42a6ae8b86acd30b6d23905fe3f25e`
+- Whole-file SHA-256 `crates/hyperlattice/tests/vector.rs` `69ea93d0c963cd0b49ace6fc77e9831ace29188e4c8a5c1efdbcc1e0d8c61191`
+- Whole-file SHA-256 `crates/hyperlattice/tests/point_batch_storage.rs` `6133252a38f3eeadbc76ef3d8d6e66ba84955bfce9732d1f84df1837940c9c4b`
+- Whole-file SHA-256 `crates/hyperlattice/tests/adversarial_props.rs` `1c6ea055e7c511b95b32cc5f191fa4f3507da15c366d7ccbad761ba565a1433d`
+- Whole-file SHA-256 `crates/hyperlattice/tests/adversarial_constraint_props.rs` `df12c2e451fde2b4aa2dc589c9e4b1eaeedaf93dcd90aaa034bdd7593f3fc901`
+- Whole-file SHA-256 `crates/comparisons/src/vector_benchmark.rs` `c480d39223ee5609abc22142531e797e4ad6d126a6534b3a2b4acd830430ebc1`
+- Whole-file SHA-256 `src/wasm/vector_js.rs` `570e1810e4e750f4c112ccf5dc2cdee8db813655422d2148d34b60ebbf7acf13`
+- Whole-file SHA-256 `examples/adjacency_demo.rs` `4fcbde5e0577ebd80e9e0555b4e7d246abde464e1e9aba2d9a5cf0442ae033ee`
+- Whole-file SHA-256 `fuzz/fuzz_targets/fuzz_sdf_tpms.rs` `e5af2b8e2e616b5ba24e23e5d110350fd1850ff6879d491cee0c8faa6beb2e5c`
+- Whole-file SHA-256 `crates/hyperlattice/tests/api_surface_coverage.rs` `4aea56b362631a2642cb3f7a0417f96cab549792de275c8a2939fc12a1d5cd34`
+- Whole-file SHA-256 `crates/hyperbrep/src/geometry/surface_point.rs` `e0a7d059dccb0fe9afb8d378a2008e7701f87e05123793ce175a8e70c35c2dbb`
+- Whole-file SHA-256 `crates/hyperbrep/src/geometry/translation.rs` `3c3eaa002b761018ff4a9b2503fd0ff1a5df24ab551635faddaea6fdc5b2fee1`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/selected_procedural_profiles.rs` `df5b89cbfe445b4b8c1a238dac924ba12cf0db5e04e24307f7fc4a05cbeb0790`
+- Whole-file SHA-256 `crates/hyperlattice/tests/scalar.rs` `7afd59de507c850501d0ecc33907f615452ab5fc35cd42ca4bec4ec864cf6c46`
+- Whole-file SHA-256 `crates/hyperlattice/tests/real_representations.rs` `bfbb1fc1b1d121e1eadda2dd77dd3128afaf3a717feebdba18e0189349b6887e`
+- Whole-file SHA-256 `crates/hyperlattice/tests/support/representation_fuzz.rs` `98d8d933a8992101806bd0a1117f60b69a467b17ae68d447fa098de5bd1b36c1`

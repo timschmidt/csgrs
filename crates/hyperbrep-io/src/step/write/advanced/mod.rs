@@ -196,7 +196,7 @@ impl<'a> Body<'a> {
         let (geometry, parameter_start, parameter_end, same_sense) = match curve.kind() {
             Curve3Kind::Line => {
                 let velocity = &self.points[&source.end()].1 - &self.points[&source.start()].1;
-                let length = velocity.norm();
+                let length = geometry::magnitude(&velocity, site)?;
                 (
                     geometry::line(out, start.point, &velocity)?,
                     Real::zero(),

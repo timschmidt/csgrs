@@ -1294,28 +1294,21 @@ macro_rules! impl_vector {
                 Self(from_fn(|_| Real::zero()))
             }
 
-            /// Returns the zero vector.
-            pub fn zeros() -> Self {
-                Self::zero()
-            }
-
-            /// Construct the squared Euclidean norm through the self-dot kernel, then take its nonnegative scalar square root; native construction/refinement errors propagate.
+            /// Compute the Euclidean length from the sum of all component squares.
+            ///
+            /// The scalar square root can return [`Problem::Exhausted`] if it
+            /// cannot certify the sign of the sum. This can happen even for a
+            /// mathematically zero vector whose coordinates are opaque expressions.
+            /// Other scalar errors propagate. Use [`Self::norm_squared`] when
+            /// the squared length suffices.
             pub fn magnitude(&self) -> BlasResult<Real> {
                 crate::trace_dispatch!("hyperlattice_vector", "method", "magnitude");
                 self.magnitude_squared_fast().sqrt()
             }
 
-            /// Return magnitude by unwrapping its scalar result.
-            ///
-            /// The mathematical norm exists for real coordinates, but this convenience method
-            /// panics if magnitude returns a Problem. Use magnitude to retain that failure;
-            /// this method supplies neither a resource bound nor an uncertainty receipt.
-            pub fn norm(&self) -> Real {
-                self.magnitude()
-                    .expect("hyperlattice vector norm should be defined for exact coordinates")
-            }
-
-            /// Returns the squared Euclidean norm.
+            /// Sum the squares of all stored coordinates, including the fourth
+            /// lane of a homogeneous vector. This constructs a scalar expression
+            /// without a square root or a decision about its sign.
             pub fn norm_squared(&self) -> Real {
                 self.magnitude_squared_fast()
             }

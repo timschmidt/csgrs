@@ -189,17 +189,21 @@ pub use native::metaballs;
 pub use native::truetype_text;
 
 /// Select the regularized material to retain in [`boolean`].
+///
 pub use hypercurve::BooleanOp;
 /// Combine two filled regions with a policy and a decision receipt.
+///
 pub use native::boolean;
 
 // Planar transforms and queries
 /// Completed point classifications, including the region boundary.
+///
 pub use hypercurve::RegionPointLocation;
 /// Report bounds and certainty even when an algebraic trim has a loose enclosure.
 ///
 pub use native::bounding_box;
 /// Locate a point on the native region and retain the decision receipt.
+///
 pub use native::classify_xy;
 /// Keep the native rotation receipt without replacing curves with chords.
 ///

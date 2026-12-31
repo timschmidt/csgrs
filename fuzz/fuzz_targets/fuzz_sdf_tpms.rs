@@ -43,7 +43,9 @@ fuzz_target!(|bytes: &[u8]| {
 
     let mesh = match tag {
         0 => solid::sdf(
-            |p: &Point3| p.to_vector().norm() - real(0.5),
+            |p: &Point3| {
+                p.to_vector().magnitude().expect("rational grid distance") - real(0.5)
+            },
             (res, res, res),
             Point3::new(real(-1.0), real(-1.0), real(-1.0)),
             Point3::new(real(1.0), real(1.0), real(1.0)),

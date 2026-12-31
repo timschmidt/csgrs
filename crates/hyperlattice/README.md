@@ -154,19 +154,21 @@ methods are identified where they differ.
 
 | Task | API |
 | --- | --- |
-| Construct | `Vector2::from_xy`, `Vector3::new`/`from_xyz`, `Vector4::new`/`from_xyzw`, `zero`/`zeros` |
+| Construct | `Vector2::from_xy`, `Vector3::new`/`from_xyz`, `Vector4::new`/`from_xyzw`, `zero` |
 | Import/export | `try_from_f32_array`, `try_from_f64_array`, `to_f32_array_lossy`, `to_f64_array_lossy` |
 | Read components | Array indexing or the public `.0` array; `SharedScaleVec::components`, `into_components` |
 | Construct basis vectors | `Vector2::x/y`, `Vector3::x/y/z`, `UnitVector3::x/y/z` |
 | Normalize once for rotation | `UnitVector3::from_direction` and read-only `as_vector` |
-| Measure | `dot`, `norm_squared`, `magnitude`, `norm`; `Vector2/3::squared_distance`, `Vector2::wedge`, `Vector3::cross`; `SharedScaleVec::squared_norm` |
+| Measure | `dot`, `norm_squared`, `magnitude`; `Vector2/3::squared_distance`, `Vector2::wedge`, `Vector3::cross`; `SharedScaleVec::squared_norm` |
 | Normalize and divide | `normalize`, `normalize_checked`, abort-aware checked variants, `div_scalar_checked` |
 | Combine | `lerp`, `step`, `mean`, `weighted_sum` |
 | 3D frames | `unit_cross_checked`, `orthonormal_basis_checked`, `angle_to` |
 | Retain structure | `structural_facts`, `Vector3/4::exact_facts`, `into_shared_scale`, `shared_scale_view` |
 
-`magnitude` returns a fallible Euclidean norm. `norm` unwraps that result and
-can panic on a scalar error; `norm_squared` avoids the square root.
+Use `v.magnitude()?` for the Euclidean length. Even when a length
+exists, the scalar square root can return `Problem::Exhausted` while
+determining the sign of an opaque expression. Use `v.norm_squared()`
+when a squared length suffices.
 
 `Vector4HomogeneousKind`, `Axis2`, `SignedAxis2`, and `SignedAxis4` describe
 common exact shapes without asking users to decode coordinate patterns.

@@ -84,15 +84,15 @@ fn plane_from_points(a: &Point3, b: &Point3, c: &Point3) -> Plane3 {
 
 /// Return a lossy binary64 view of the norm of the exact displacement for oracle comparison.
 fn point_distance_hyper(a: &Point3, b: &Point3) -> f64 {
-    (a - b).norm().to_f64_lossy().unwrap()
+    (a - b).magnitude().unwrap().to_f64_lossy().unwrap()
 }
 
 /// Divide the parallelogram area by the length of the nonzero line direction, then convert to binary64.
 fn line_distance_hyper(a: &Point3, b: &Point3, query: &Point3) -> f64 {
     let direction = b - a;
     let offset = query - a;
-    let numerator = direction.cross(&offset).norm();
-    (numerator / direction.norm())
+    let numerator = direction.cross(&offset).magnitude().unwrap();
+    (numerator / direction.magnitude().unwrap())
         .unwrap()
         .to_f64_lossy()
         .unwrap()
@@ -127,7 +127,7 @@ fn segment_distance_hyper(a: &Point3, b: &Point3, query: &Point3) -> f64 {
 /// Divide the absolute plane equation by the length of its nonzero normal and convert to binary64.
 fn plane_distance_hyper(plane: &Plane3, query: &Point3) -> f64 {
     let numerator = point_plane_value(plane, query).abs();
-    let denominator = plane.normal.to_vector().norm();
+    let denominator = plane.normal.to_vector().magnitude().unwrap();
     (numerator / denominator).unwrap().to_f64_lossy().unwrap()
 }
 

@@ -135,7 +135,7 @@ impl TranslationCurve3 {
                     (!self.origin.compare_coordinate(point, axis)?.is_eq()).then_some(Outside)
                 );
             }
-            let mut direction = Vector3::zeros();
+            let mut direction = Vector3::zero();
             direction[i] = Real::one();
             let a = self
                 .origin

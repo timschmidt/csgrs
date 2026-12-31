@@ -23,6 +23,14 @@ pub(super) fn order(a: &Real, b: &Real, site: Site) -> Result<Ordering, WriteErr
     }
 }
 
+/// Compute a line or extrusion length before any unit conversion.
+/// Keep the current body and entity if the scalar square root fails.
+pub(super) fn magnitude(vector: &Vector3, site: Site) -> Result<Real, WriteError> {
+    vector
+        .magnitude()
+        .map_err(|problem| site.error(WriteErrorKind::Numeric(problem)))
+}
+
 /// Admit the native length, divide by metres per output unit and admit the converted ratio.
 pub(super) fn length(value: &Real, scale: &Real, out: &Output) -> Result<Real, WriteError> {
     let value = out.rational(value)?;
@@ -243,7 +251,7 @@ pub(super) fn surface(
                 Curve3Kind::RationalBezier | Curve3Kind::Nurbs
             ) {
                 let curve = super::spline::curve(out, profile, scale)?;
-                let magnitude = length(&direction.norm(), scale, out)?;
+                let magnitude = length(&magnitude(direction, out.site)?, scale, out)?;
                 let direction = self::direction(out, direction)?;
                 let vector = out.entity("VECTOR", |out| {
                     out.put("'',")?;

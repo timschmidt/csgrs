@@ -4,6 +4,10 @@
 
 ### Breaking
 
+- Use `magnitude()?` for vector length and `zero()` to construct a zero
+  vector. Removed the panicking `norm()` and duplicate `zeros()`. See the
+  [vector migration](../../docs/MIGRATIONS.md#hyperlattice-vector-length-2026-12-31).
+
 - `ProductSum2Facts` queries borrow the packet. The three count methods
   return `usize` to cover all stored terms. Mask methods include `prefix`
   in their names to identify their 64-term scope. See the

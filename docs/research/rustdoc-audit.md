@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,253 Rust files match explicit versions and 2,408
+At this checkpoint 1,269 Rust files match explicit versions and 2,392
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66836,10 +66836,10 @@ uncertainty handling in the geometry adapters.
 After the [complex enclosure checks](rustdoc-audit.part-6.md#complex-enclosures-and-projective-fixtures-31-december-2026),
 trace other development interval comparisons through exact endpoints,
 especially native bounds with more bits than their reference precision.
-After [Hyperlattice product status queries](rustdoc-audit.part-6.md#hyperlattice-product-status-queries-31-december-2026),
-review the remaining 22 Hyperlattice files. Follow point and vector
-support, shared scales, unit invariants, opaque cancellation and
-aggregate ownership through consumers.
+After [Hyperlattice vector length](rustdoc-audit.part-6.md#hyperlattice-vector-length-31-december-2026),
+review the remaining ten Hyperlattice files. Trace matrix construction,
+products, inverse and determinant decisions and batch transforms through
+their consumers. Check both matrix test targets against those contracts.
 Reconcile generated solver members separately.
 Beyond [sparse angle coefficients](rustdoc-audit.part-6.md#sparse-angle-coefficients-31-december-2026),
 check shared graphs beyond the scan limit, other Laurent products and

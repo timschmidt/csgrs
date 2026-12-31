@@ -11,7 +11,8 @@ for R9.
 
 On 31 December the [separate containment probe](#off-plane-containment)
 reproduced four false positives on the same revision (T5). The counts
-below exclude this probe.
+below exclude this probe and the separate [circle distance
+comparison](#circle-distance-conventions) (C3).
 
 **Status at this revision.** On x86-64 Linux with GCC 14.2.0,
 the serial reproducer found 40 failed checks and passed four
@@ -740,5 +741,57 @@ int main() {
     const Triangle3d lifted(off, Point3d(2,1,2), Point3d(1,2,2));
     std::cout << t.isCoplanar(segment) << " " << t.contains(segment) << "\n";
     std::cout << t.isCoplanar(lifted) << " " << t.contains(lifted) << "\n";
+}
+```
+
+## Circle distance conventions
+
+**C3.** Which distance should callers expect from each overload of
+`Circle2d::distance`? The formulas in `inc/CORE/geom2d/circle2d.h:111–120`
+subtract the radius or the sum of radii. In
+`ext/geom2d/circle2d.cpp:103–117` the point overload preserves the sign.
+The line and circle overloads clamp negative values to zero.
+
+On 31 December 2026 the following probe used the same build settings
+and revision. The first circle has center (0,0) and radius 5. Values
+in each row follow the listed input order.
+
+| Argument | Header formula | Observed |
+| --- | --- | --- |
+| Point (0,0) | −5 | −5 |
+| Horizontal lines at y = 0, 5, 8 | −5, 0, 3 | 0, 0, 3 |
+| Circles of radius 2 centered at x = 1, 4, 7, 10 on the x-axis | −6, −3, 0, 3 | 0, 0, 0, 3 |
+
+The last two overloads give the gap to a closed disk or between
+closed disks. A zero result cannot distinguish a secant from a tangent.
+At x = 1 the smaller disk lies strictly inside the larger disk. The
+boundaries are 5 − 1 − 2 = 2 units apart, yet the reported distance
+is zero. Please document the clamping and the sets being measured,
+or align the implementations with the signed formulas.
+
+Save this block as `gaps.cpp` and reuse the Bash arrays from
+[Reproduction](#reproduction).
+
+```bash
+g++ "${flags[@]}" gaps.cpp "${sources[@]}" -lmpfr -lgmp -o gaps
+./gaps
+```
+
+```cpp
+#include <iostream>
+#include <CORE/CORE.h>
+#include <CORE/geometry2d.h>
+
+int main() {
+    Circle2d a(Point2d(0,0), 5);
+    std::cout << a.distance(Point2d(0,0)) << "\n";
+    for (int y : {0, 5, 8}) {
+        const Line2d line(Point2d(-10,y), Point2d(10,y));
+        std::cout << a.distance(line) << "\n";
+    }
+    for (int x : {1, 4, 7, 10}) {
+        Circle2d b(Point2d(x,0), 2);
+        std::cout << a.distance(b) << "\n";
+    }
 }
 ```

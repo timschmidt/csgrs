@@ -154,7 +154,7 @@ fn vector_arithmetic_dot_norm_wedge_and_cross_match() {
     );
     assert_close(
         vector_norm_projection(&left2).unwrap(),
-        a2.norm().to_f64_lossy().unwrap(),
+        a2.magnitude().unwrap().to_f64_lossy().unwrap(),
         "vector2 norm",
     );
     assert_close(
@@ -184,7 +184,7 @@ fn vector_arithmetic_dot_norm_wedge_and_cross_match() {
     );
     assert_close(
         vector_norm_projection(&left3).unwrap(),
-        a3.norm().to_f64_lossy().unwrap(),
+        a3.magnitude().unwrap().to_f64_lossy().unwrap(),
         "vector3 norm",
     );
     assert_real_vector(
@@ -214,7 +214,7 @@ fn vector_arithmetic_dot_norm_wedge_and_cross_match() {
     );
     assert_close(
         vector_norm_projection(&left4).unwrap(),
-        a4.norm().to_f64_lossy().unwrap(),
+        a4.magnitude().unwrap().to_f64_lossy().unwrap(),
         "vector4 norm",
     );
 }
@@ -229,15 +229,15 @@ fn vector_squared_norm_and_zero_vectors_match() {
         let (hyper_squared, hyper_norm) = match values.len() {
             2 => {
                 let vector = Vector2::new([r(values[0]), r(values[1])]);
-                (vector.norm_squared(), vector.norm())
+                (vector.norm_squared(), vector.magnitude().unwrap())
             }
             3 => {
                 let vector = Vector3::new([r(values[0]), r(values[1]), r(values[2])]);
-                (vector.norm_squared(), vector.norm())
+                (vector.norm_squared(), vector.magnitude().unwrap())
             }
             4 => {
                 let vector = Vector4::new([r(values[0]), r(values[1]), r(values[2]), r(values[3])]);
-                (vector.norm_squared(), vector.norm())
+                (vector.norm_squared(), vector.magnitude().unwrap())
             }
             _ => unreachable!(),
         };

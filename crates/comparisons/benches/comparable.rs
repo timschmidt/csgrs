@@ -243,7 +243,7 @@ fn geometry_2d_benchmarks(criterion: &mut Criterion) {
         || line2_point_distance_projection([0, 0, 13, 2, 3, 17]).unwrap(),
         || {
             let direction = &b - &a;
-            (direction.wedge(&(&query - &a)).abs() / direction.norm()).unwrap()
+            (direction.wedge(&(&query - &a)).abs() / direction.magnitude().unwrap()).unwrap()
         },
     );
     pair(
@@ -260,16 +260,16 @@ fn geometry_2d_benchmarks(criterion: &mut Criterion) {
                 .expect("integer projection sign")
                 != Ordering::Greater
             {
-                offset.norm()
+                offset.magnitude().unwrap()
             } else if projection
                 .certified_cmp_until(&direction.norm_squared(), Real::DEFAULT_COMPARISON_FLOOR)
                 .ordering()
                 .expect("integer projection extent")
                 != Ordering::Less
             {
-                (&query - &b).norm()
+                (&query - &b).magnitude().unwrap()
             } else {
-                (direction.wedge(&offset).abs() / direction.norm()).unwrap()
+                (direction.wedge(&offset).abs() / direction.magnitude().unwrap()).unwrap()
             }
         },
     );
@@ -303,7 +303,7 @@ fn geometry_3d_benchmarks(criterion: &mut Criterion) {
         criterion,
         "geometry3.point_distance",
         || point3_distance_projection([0, 0, 0, 3, 4, 12]).unwrap(),
-        || (&p3(0, 0, 0) - &p3(3, 4, 12)).norm(),
+        || (&p3(0, 0, 0) - &p3(3, 4, 12)).magnitude().unwrap(),
     );
     pair(
         criterion,
@@ -311,7 +311,8 @@ fn geometry_3d_benchmarks(criterion: &mut Criterion) {
         || line3_point_distance_projection([0, 0, 0, 13, 2, 1, 3, 17, -2]).unwrap(),
         || {
             let direction = &b - &a;
-            (direction.cross(&(&c - &a)).norm() / direction.norm()).unwrap()
+            (direction.cross(&(&c - &a)).magnitude().unwrap() / direction.magnitude().unwrap())
+                .unwrap()
         },
     );
     pair(
@@ -328,16 +329,17 @@ fn geometry_3d_benchmarks(criterion: &mut Criterion) {
                 .expect("integer projection sign")
                 != Ordering::Greater
             {
-                offset.norm()
+                offset.magnitude().unwrap()
             } else if projection
                 .certified_cmp_until(&direction.norm_squared(), Real::DEFAULT_COMPARISON_FLOOR)
                 .ordering()
                 .expect("integer projection extent")
                 != Ordering::Less
             {
-                (&c - &b).norm()
+                (&c - &b).magnitude().unwrap()
             } else {
-                (direction.cross(&offset).norm() / direction.norm()).unwrap()
+                (direction.cross(&offset).magnitude().unwrap() / direction.magnitude().unwrap())
+                    .unwrap()
             }
         },
     );
@@ -346,8 +348,9 @@ fn geometry_3d_benchmarks(criterion: &mut Criterion) {
         "geometry3.plane_point_distance",
         || plane3_point_distance_projection([0, 0, 0, 13, 0, 0, 0, 17, 0, 3, 4, 12]).unwrap(),
         || {
-            (point_plane_value(&plane, &p3(3, 4, 12)).abs() / plane.normal.to_vector().norm())
-                .unwrap()
+            (point_plane_value(&plane, &p3(3, 4, 12)).abs()
+                / plane.normal.to_vector().magnitude().unwrap())
+            .unwrap()
         },
     );
 

@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperlattice vector length (2026-12-31)
+
+For `Vector2`, `Vector3` and `Vector4`, replace `v.norm()` with
+`v.magnitude()?` and propagate the scalar `Problem`. The former method
+panicked when the square root could not establish the sign of the sum
+of squares. Keep using `norm_squared()` when you need the squared value.
+Replace `Vector3::zeros()` with `Vector3::zero()` and make the same
+change in two and four dimensions.
+
+Rust callers of `Vector3Js::length` now receive `Result<f64, JsValue>`.
+JavaScript callers still receive a number on success. Catch a
+`GeometryError` on scalar failure, including `resource_exhausted` on
+sign refinement exhaustion. A successful length that cannot be projected
+to finite binary64 continues to give `NaN`.
+
 ## Hyperlattice product status queries (2026-12-31)
 
 All `ProductSum2Facts<N>` queries take `&self`. Method calls borrow

@@ -918,7 +918,7 @@ fn single_bit_index(mask: u128) -> usize {
     mask.trailing_zeros() as usize
 }
 
-/// Boundary-array and collection regressions; lossy float assertions alone do not certify exact coordinate identities.
+/// Primitive boundary checks and exact collection identities for Cartesian points.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -939,10 +939,9 @@ mod tests {
         assert_eq!(point.to_f32_array_lossy(), Some([1.5, 2.5]));
     }
 
-    /// Check one 3D midpoint/centroid and an unnormalized weighted sum against expected float exports.
-    ///
-    /// These assertions use to_f64_array_lossy, so they are not independent exact-value
-    /// proofs or coverage of empty/mismatched collections and symbolic coordinates.
+    /// Check the midpoint, arithmetic mean and unnormalized weighted sum
+    /// exactly before checking their finite binary64 projections. A zero
+    /// total weight still yields a displacement in the point carrier.
     #[test]
     fn point_centroid_weighted_sum_and_lerp_stay_in_real_coordinates() {
         let a = Point3::new(real(0), real(0), real(0));
@@ -950,6 +949,17 @@ mod tests {
         let half = (Real::from(1_u32) / Real::from(2_u32)).unwrap();
         let mid = a.lerp(&b, &half);
 
+        let expected = Point3::new(real(2), real(4), real(6));
+        assert_eq!(mid, expected);
+        assert_eq!(Point3::centroid(&[a.clone(), b.clone()]), Some(expected));
+        assert_eq!(
+            Point3::weighted_sum(&[a.clone(), b.clone()], &[real(1), real(2)]),
+            Some(Point3::new(real(8), real(16), real(24)))
+        );
+        assert_eq!(
+            Point3::weighted_sum(&[b.clone(), mid.clone()], &[real(1), real(-1)]),
+            Some(mid.clone())
+        );
         assert_eq!(mid.to_f64_array_lossy(), Some([2.0, 4.0, 6.0]));
         assert_eq!(
             Point3::centroid(&[a.clone(), b.clone()])

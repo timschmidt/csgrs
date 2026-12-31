@@ -141,7 +141,8 @@ fn geometry2_runner(id: &str) -> Option<Runner> {
             Some(Box::new(move || {
                 let direction = &b - &a;
                 drop(black_box(
-                    (direction.wedge(&(&query - &a)).abs() / direction.norm()).unwrap(),
+                    (direction.wedge(&(&query - &a)).abs() / direction.magnitude().unwrap())
+                        .unwrap(),
                 ));
             }))
         }
@@ -159,16 +160,16 @@ fn geometry2_runner(id: &str) -> Option<Runner> {
                     .expect("integer projection sign")
                     != Ordering::Greater
                 {
-                    offset.norm()
+                    offset.magnitude().unwrap()
                 } else if projection
                     .certified_cmp_until(&direction.norm_squared(), Real::DEFAULT_COMPARISON_FLOOR)
                     .ordering()
                     .expect("integer projection extent")
                     != Ordering::Less
                 {
-                    (&query - &b).norm()
+                    (&query - &b).magnitude().unwrap()
                 } else {
-                    (direction.wedge(&offset).abs() / direction.norm()).unwrap()
+                    (direction.wedge(&offset).abs() / direction.magnitude().unwrap()).unwrap()
                 };
                 drop(black_box(output));
             }))
@@ -197,7 +198,9 @@ fn geometry3_runner(id: &str) -> Option<Runner> {
         "geometry3.point_distance" => {
             let a = p3(0, 0, 0);
             let b = p3(3, 4, 12);
-            Some(Box::new(move || drop(black_box((&a - &b).norm()))))
+            Some(Box::new(move || {
+                drop(black_box((&a - &b).magnitude().unwrap()))
+            }))
         }
         "geometry3.line_point_distance" => {
             let a = p3(0, 0, 0);
@@ -206,7 +209,9 @@ fn geometry3_runner(id: &str) -> Option<Runner> {
             Some(Box::new(move || {
                 let direction = &b - &a;
                 drop(black_box(
-                    (direction.cross(&(&query - &a)).norm() / direction.norm()).unwrap(),
+                    (direction.cross(&(&query - &a)).magnitude().unwrap()
+                        / direction.magnitude().unwrap())
+                    .unwrap(),
                 ));
             }))
         }
@@ -224,16 +229,17 @@ fn geometry3_runner(id: &str) -> Option<Runner> {
                     .expect("integer projection sign")
                     != Ordering::Greater
                 {
-                    offset.norm()
+                    offset.magnitude().unwrap()
                 } else if projection
                     .certified_cmp_until(&direction.norm_squared(), Real::DEFAULT_COMPARISON_FLOOR)
                     .ordering()
                     .expect("integer projection extent")
                     != Ordering::Less
                 {
-                    (&query - &b).norm()
+                    (&query - &b).magnitude().unwrap()
                 } else {
-                    (direction.cross(&offset).norm() / direction.norm()).unwrap()
+                    (direction.cross(&offset).magnitude().unwrap() / direction.magnitude().unwrap())
+                        .unwrap()
                 };
                 drop(black_box(output));
             }))
@@ -246,8 +252,9 @@ fn geometry3_runner(id: &str) -> Option<Runner> {
             let query = p3(3, 4, 12);
             Some(Box::new(move || {
                 drop(black_box(
-                    (point_plane_value(&plane, &query).abs() / plane.normal.to_vector().norm())
-                        .unwrap(),
+                    (point_plane_value(&plane, &query).abs()
+                        / plane.normal.to_vector().magnitude().unwrap())
+                    .unwrap(),
                 ));
             }))
         }

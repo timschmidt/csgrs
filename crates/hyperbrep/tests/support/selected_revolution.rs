@@ -426,7 +426,7 @@ pub fn selected_revolution_rejects_axis_contacts_and_invalid_domains() {
         builder::revolution_patch(
             selected_profile(),
             Point3::origin(),
-            Vector3::zeros(),
+            Vector3::zero(),
             Real::zero(),
             quarter()
         ),

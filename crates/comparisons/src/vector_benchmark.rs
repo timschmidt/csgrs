@@ -121,12 +121,12 @@ impl VectorProjection {
 
     /// Lift integer inputs once. Each call constructs and projects a
     /// fresh result. Panic on scalar failure, overflow or a failed check.
-    /// The boxed closure retains only the selected dimension and arity.
+    /// The closure retains the lifted operands and borrows the fixture bounds.
     pub fn hyper_runner(&self) -> Box<dyn Fn() -> f64 + '_> {
         match self.left.len() {
-            2 => self.prepare(Vector2::new, Vector2::dot, Vector2::norm),
-            3 => self.prepare(Vector3::new, Vector3::dot, Vector3::norm),
-            4 => self.prepare(Vector4::new, Vector4::dot, Vector4::norm),
+            2 => self.prepare(Vector2::new, Vector2::dot, Vector2::magnitude),
+            3 => self.prepare(Vector3::new, Vector3::dot, Vector3::magnitude),
+            4 => self.prepare(Vector4::new, Vector4::dot, Vector4::magnitude),
             _ => unreachable!(),
         }
     }
@@ -136,7 +136,7 @@ impl VectorProjection {
         &self,
         new: fn([Real; N]) -> V,
         dot: impl Fn(&V, &V) -> Real + 'static,
-        norm: impl Fn(&V) -> Real + 'static,
+        magnitude: impl Fn(&V) -> hyperlattice::BlasResult<Real> + 'static,
     ) -> Box<dyn Fn() -> f64 + '_> {
         let project =
             |value: Real| self.check(value.to_f64_lossy().expect("finite vector projection"));
@@ -145,7 +145,7 @@ impl VectorProjection {
             let b = new(lift(right));
             Box::new(move || project(dot(&a, &b)))
         } else {
-            Box::new(move || project(norm(&a)))
+            Box::new(move || project(magnitude(&a).expect("integer vector length")))
         }
     }
 }

@@ -112,7 +112,7 @@ impl Surface {
                     Ok(SurfacePartials {
                         u: GeometricVector3::from_uv_basis(
                             parameter,
-                            &Vector3::zeros(),
+                            &Vector3::zero(),
                             u.require_coordinates()?,
                         )?,
                         v,

@@ -640,7 +640,7 @@ fn linear_forms_preserve_selected_roots_weights_and_nonunit_knot_charts() {
             );
             assert_eq!(
                 selected
-                    .compare_linear_form(&Vector3::zeros(), &Real::zero())
+                    .compare_linear_form(&Vector3::zero(), &Real::zero())
                     .unwrap(),
                 Ordering::Equal
             );

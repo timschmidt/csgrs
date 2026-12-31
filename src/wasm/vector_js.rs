@@ -138,10 +138,13 @@ impl Vector3Js {
         real_to_js(&self.inner.0[2])
     }
 
-    /// Projects the native Euclidean norm to binary64, with NaN for unavailable finite output.
-    /// Inherits the native norm's invariant panic if its square root unexpectedly fails.
-    pub fn length(&self) -> f64 {
-        real_to_js(&self.inner.norm())
+    /// Computes the native Euclidean length and projects it to binary64.
+    /// A scalar failure throws a categorized GeometryError, including
+    /// `resource_exhausted` when the square root cannot resolve the sign.
+    /// A successful length without a finite projection still gives NaN.
+    pub fn length(&self) -> Result<f64, JsValue> {
+        let length = self.inner.magnitude().map_err(geometry_error)?;
+        Ok(real_to_js(&length))
     }
 
     /// Returns a checked unit vector. A known zero throws `invalid_input`,
@@ -397,18 +400,18 @@ mod tests {
         assert!(!x.is_orthogonal(&diagonal).unwrap());
     }
 
-    /// Checks only NaN and signed-infinity rejection by scalar promotion, despite the historical name.
+    /// Reject NaN and both infinities before they can enter a native coordinate.
     #[test]
-    fn vector_js_cross_and_conversion_reject_nonfinite_vectors() {
+    fn vector_scalar_import_rejects_nonfinite_values() {
         assert!(real_from_js(f64::NAN).is_none());
         assert!(real_from_js(f64::INFINITY).is_none());
         assert!(real_from_js(f64::NEG_INFINITY).is_none());
     }
 
-    /// Bounds two coordinates after a finite pi/2-literal rotation and separately checks NaN promotion.
-    /// Does not invoke rotation with an invalid axis or assert an exact quarter-turn image.
+    /// Bound two coordinates after rotation by the binary64 approximation
+    /// of π/2 and separately check NaN promotion.
     #[test]
-    fn vector_js_rotate_uses_hyper_cross_and_rejects_hostile_axis() {
+    fn vector_rotation_approaches_a_quarter_turn() {
         let vector = js_vector(1.0, 0.0, 0.0);
         let z_axis = js_vector(0.0, 0.0, 1.0);
         let rotated = vector
@@ -454,7 +457,7 @@ mod tests {
         ));
 
         assert_eq!(
-            rotation_between_quaternion_components(&Vector3::zeros(), &Vector3::y())
+            rotation_between_quaternion_components(&Vector3::zero(), &Vector3::y())
                 .unwrap_err(),
             ValidationError::Scalar(hyperreal::Problem::DivideByZero)
         );
