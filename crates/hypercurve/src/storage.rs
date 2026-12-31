@@ -117,6 +117,15 @@ pub(crate) fn singleton<T>(value: T) -> Classification<Vec<T>> {
     Classification::Decided(values)
 }
 
+/// Move two results into a row in their original order. Refusing either
+/// slot discards both values, including any shared coordinate owners.
+pub(crate) fn pair<T>(first: T, second: T) -> Classification<Vec<T>> {
+    let mut values = decided!(workspace(2));
+    values.push(first);
+    values.push(second);
+    Classification::Decided(values)
+}
+
 /// Admit an entire run before appending its elements. Use spare capacity
 /// first. Refused growth leaves the previous entries untouched.
 pub(crate) fn reserve_for_append<T>(values: &mut Vec<T>, count: usize) -> Classification<()> {

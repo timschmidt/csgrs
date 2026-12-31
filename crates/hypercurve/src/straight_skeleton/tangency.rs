@@ -1,6 +1,8 @@
 //! Unit-speed line and circle contacts. Candidate events use full carriers
 //! and their live radii. Terminal circle pairs also require a proof about
 //! the two directed arcs before their graph can end at the contact.
+//! Failed point and candidate allocations propagate through the outer
+//! result so callers cannot mistake an incomplete list for no contact.
 
 use super::{
     ActiveShapePreservingCycle2, ShapePreservingSupport2, ShapePreservingSupportRecord2,
@@ -8,6 +10,7 @@ use super::{
     support_pair_branch_measure,
 };
 use crate::classify::{compare_reals, is_zero, real_sign};
+use crate::storage::{self, require_slots};
 use crate::{CurveContext, CurveResult, Point2};
 use hyperreal::{Real, RealSign};
 use std::cmp::Ordering;
@@ -173,10 +176,10 @@ pub(super) fn shape_preserving_pair_terminal_event(
             let distance = normal_x * center.x() + normal_y * center.y() - moved_constant;
             (
                 time,
-                Point2::new(
+                Point2::try_new(
                     center.x() - normal_x * &distance,
                     center.y() - normal_y * distance,
-                ),
+                )?,
             )
         }
         (
@@ -216,10 +219,10 @@ pub(super) fn shape_preserving_pair_terminal_event(
             let scale = (&terminal_radius / &signed_distance)?;
             (
                 time,
-                Point2::new(
+                Point2::try_new(
                     first_center.x() + &center_dx * &scale,
                     first_center.y() + center_dy * scale,
-                ),
+                )?,
             )
         }
         (ShapePreservingSupport2::Line { .. }, ShapePreservingSupport2::Line { .. }) => {
@@ -307,13 +310,13 @@ pub(super) fn line_circle_future_tangencies(
     if live {
         let moved_constant = constant + &time;
         let distance = normal_x * center.x() + normal_y * center.y() - moved_constant;
-        return Ok(Ok(vec![(
+        return Ok(Ok(require_slots(storage::singleton((
             time,
-            Point2::new(
+            Point2::try_new(
                 center.x() - normal_x * &distance,
                 center.y() - normal_y * distance,
-            ),
-        )]));
+            )?,
+        )))?));
     }
     Ok(Ok(Vec::new()))
 }
@@ -468,13 +471,16 @@ pub(super) fn support_pair_future_tangencies(
                 }
                 let first_radius = &first_origin + &first_velocity * &time;
                 let scale = ((direction * first_radius) / &distance)?;
-                candidates.push((
-                    time,
-                    Point2::new(
-                        first_center.x() + &center_dx * &scale,
-                        first_center.y() + &center_dy * scale,
+                require_slots(storage::push(
+                    &mut candidates,
+                    (
+                        time,
+                        Point2::try_new(
+                            first_center.x() + &center_dx * &scale,
+                            first_center.y() + &center_dy * scale,
+                        )?,
                     ),
-                ));
+                ))?;
             }
         }
     }

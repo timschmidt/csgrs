@@ -57,6 +57,33 @@ fn interrupted<R>(
     assert_eq!(attempt.result.unwrap_err().kind(), WorkKind::Cancellation);
 }
 
+/// Cancel when the result row is reserved. Inspect the inner loop
+/// directly so the public boundary cannot hide a missed work poll.
+fn cancelled_output<T>(
+    len: usize,
+    query: impl Fn(&CurveContext) -> CurveResult<Classification<Vec<T>>>,
+) {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let token = CancellationToken::new();
+        let attempt = evaluate_with_cancellable_budget(
+            policy.predicate_policy(),
+            WorkBudget::UNLIMITED,
+            &token,
+            || {
+                let result =
+                    interrupt_workspace_for::<T, _>(len, 0, Some(token.clone()), || query(&policy));
+                assert!(matches!(
+                    result,
+                    Err(crate::CurveError::UncertainFiniteCurveProjection {
+                        reason: UncertaintyReason::BudgetExhausted
+                    })
+                ));
+            },
+        );
+        assert_eq!(attempt.result.unwrap_err().kind(), WorkKind::Cancellation);
+    }
+}
+
 /// The initial oriented supports and vertex trajectories have equal length
 /// but different layouts. The first vertex follows the angle bisector x = y.
 #[test]
@@ -83,6 +110,9 @@ fn refused_oriented_supports() {
 #[test]
 fn refused_trajectory_output() {
     let source = contour(&[(0, 0), (4, 0), (0, 4)]);
+    cancelled_output(3, |policy| {
+        source.straight_skeleton_vertex_trajectories_with_policy(policy)
+    });
     row::<StraightSkeletonVertexTrajectory2, _>(3, || {
         source.straight_skeleton_vertex_trajectories()
     });
@@ -152,6 +182,9 @@ fn refused_smooth_events() {
     };
     let source = Contour2::try_new(vec![arc(1_i32), arc(-1)]).unwrap();
     let run = || source.straight_skeleton_local_arc_events();
+    cancelled_output(2, |policy| {
+        source.straight_skeleton_local_arc_events_with_policy(policy)
+    });
     row::<StraightSkeletonLocalArcEvent2, _>(2, run);
     #[cfg(feature = "dispatch-trace")]
     count_dispatch(3, 1, run);
@@ -249,6 +282,7 @@ fn count_dispatch<T>(expected: u64, zeros: u64, query: impl Fn() -> ExactCurveRe
 pub(super) fn splice(source: &Contour2) {
     let count = source.segments().len();
     let run = || source.straight_skeleton_splice_events();
+    checked_row::<(Real, Point2), _>(1, 0, run);
     checked_row::<ShapePreservingSupportRecord2, _>(count, 0, run);
     checked_row::<ShapePreservingSupportRecord2, _>(count, 1, run);
     checked_row::<StraightSkeletonNode2, _>(count, 0, run);
@@ -268,10 +302,238 @@ pub(super) fn splice(source: &Contour2) {
 pub(super) fn squeeze(source: &Contour2) {
     let count = source.segments().len();
     let run = || source.straight_skeleton_global_contact_events();
+    checked_row::<(Real, Point2), _>(1, 0, run);
     checked_row::<ShapePreservingSupportRecord2, _>(count, 0, run);
     checked_row::<StraightSkeletonNode2, _>(count, 0, run);
     checked_row::<usize, _>(count, 0, run);
     growing::<StraightSkeletonGlobalContactEvent2, _>(run);
     #[cfg(feature = "dispatch-trace")]
     count_dispatch(96, 127, run);
+}
+
+/// At time one the two moving axes meet at (1,1). Refusing the only
+/// point must stop the branch selector before it can report no match.
+#[test]
+fn refused_line_point() {
+    let line = |x, y| ShapePreservingSupport2::Line {
+        normal_x: r(x),
+        normal_y: r(y),
+        constant: r(0),
+    };
+    let (vertical, horizontal) = (line(1, 0), line(0, 1));
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let run = || {
+            tracked_support_pair_point_at_time(
+                &vertical,
+                &horizontal,
+                &Point2::from_values(0, 0),
+                &r(0),
+                &r(1),
+                RealSign::Positive,
+                None,
+                &policy,
+            )
+        };
+        for skip in 0..1 {
+            assert!(matches!(
+                Point2::refuse_storage(skip, run),
+                Err(crate::CurveError::StorageUnavailable)
+            ));
+        }
+        assert!(matches!(
+            refuse_matching_row::<Point2, _>(1, 0, run),
+            Err(crate::CurveError::StorageUnavailable)
+        ));
+        assert_eq!(run().unwrap(), Ok(Some(Point2::from_values(1, 1))));
+    }
+}
+
+/// Two circles shrink from six to five with their centers six apart.
+/// Recover both signs of the 3–4–5 triangle after a failed reservation.
+#[test]
+fn refused_circle_points() {
+    let circle = |x| ShapePreservingSupport2::Circle {
+        center: Point2::from_values(x, 0),
+        signed_radius: r(6),
+    };
+    let (left, right) = (circle(0), circle(6));
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let run = || support_pair_points_at_time(&left, &right, RealSign::Positive, &r(1), &policy);
+        for skip in 0..2 {
+            assert!(matches!(
+                Point2::refuse_storage(skip, run),
+                Err(crate::CurveError::StorageUnavailable)
+            ));
+        }
+        assert!(matches!(
+            refuse_matching_row::<Point2, _>(2, 0, run),
+            Err(crate::CurveError::StorageUnavailable)
+        ));
+        assert_eq!(
+            run().unwrap().unwrap(),
+            [Point2::from_values(3, 4), Point2::from_values(3, -4)]
+        );
+    }
+}
+
+/// The vertical lines coincide at x = 2 at time two. Both intersections
+/// with the radius-three circle must survive projection to timed contacts.
+#[test]
+fn refused_parallel_contacts() {
+    let supports = [
+        ShapePreservingSupport2::Line {
+            normal_x: r(1),
+            normal_y: r(0),
+            constant: r(0),
+        },
+        ShapePreservingSupport2::Line {
+            normal_x: r(-1),
+            normal_y: r(0),
+            constant: r(-4),
+        },
+        ShapePreservingSupport2::Circle {
+            center: Point2::from_values(2, 0),
+            signed_radius: r(5),
+        },
+    ];
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let run = || three_support_events(&supports, RealSign::Positive, &r(0), &policy);
+        for skip in 0..2 {
+            assert!(matches!(
+                Point2::refuse_storage(skip, run),
+                Err(crate::CurveError::StorageUnavailable)
+            ));
+        }
+        assert!(matches!(
+            refuse_matching_row::<Point2, _>(2, 0, run),
+            Err(crate::CurveError::StorageUnavailable)
+        ));
+        assert!(matches!(
+            refuse_matching_row::<(Real, Point2), _>(2, 0, run),
+            Err(crate::CurveError::StorageUnavailable)
+        ));
+        assert_eq!(
+            run().unwrap().unwrap(),
+            [
+                (r(2), Point2::from_values(2, 3)),
+                (r(2), Point2::from_values(2, -3))
+            ]
+        );
+    }
+}
+
+/// The moving vertical line x = t first touches the shrinking circle
+/// at x = 4 − t. Exactly one future contact remains on retry.
+#[test]
+fn refused_line_tangency() {
+    let line = source_support(
+        0,
+        ShapePreservingSupport2::Line {
+            normal_x: r(1),
+            normal_y: r(0),
+            constant: r(0),
+        },
+    );
+    let circle = source_support(
+        1,
+        ShapePreservingSupport2::Circle {
+            center: Point2::from_values(0, 0),
+            signed_radius: r(4),
+        },
+    );
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let run =
+            || support_pair_future_tangencies(&line, &circle, RealSign::Positive, &r(0), &policy);
+        for skip in 0..1 {
+            assert!(matches!(
+                Point2::refuse_storage(skip, run),
+                Err(crate::CurveError::StorageUnavailable)
+            ));
+        }
+        assert!(matches!(
+            refuse_matching_row::<(Real, Point2), _>(1, 0, run),
+            Err(crate::CurveError::StorageUnavailable)
+        ));
+        assert_eq!(run().unwrap().unwrap(), [(r(2), Point2::from_values(2, 0))]);
+    }
+}
+
+/// With radii 1 + t and 9 − t and center separation four, the two
+/// internal tangencies have opposite directions. Return both in time order.
+#[test]
+fn refused_circle_tangencies() {
+    let circle = |x, radius| ShapePreservingSupport2::Circle {
+        center: Point2::from_values(x, 0),
+        signed_radius: r(radius),
+    };
+    let (left, right) = (
+        source_support(0, circle(0, -1)),
+        source_support(1, circle(4, 9)),
+    );
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let run =
+            || support_pair_future_tangencies(&left, &right, RealSign::Positive, &r(0), &policy);
+        for skip in 0..2 {
+            assert!(matches!(
+                Point2::refuse_storage(skip, run),
+                Err(crate::CurveError::StorageUnavailable)
+            ));
+        }
+        assert!(matches!(
+            interrupt_growth::<(Real, Point2), _>(0, None, run),
+            Err(crate::CurveError::StorageUnavailable)
+        ));
+        assert_eq!(
+            run().unwrap().unwrap(),
+            [
+                (r(2), Point2::from_values(-3, 0)),
+                (r(6), Point2::from_values(7, 0))
+            ]
+        );
+    }
+}
+
+/// For x = y = t on the shrinking unit circle the time polynomial
+/// t² + 2t − 1 has two roots but only √2 − 1 is in the future.
+#[test]
+fn refused_triple_roots() {
+    let supports = [
+        ShapePreservingSupport2::Line {
+            normal_x: r(1),
+            normal_y: r(0),
+            constant: r(0),
+        },
+        ShapePreservingSupport2::Line {
+            normal_x: r(0),
+            normal_y: r(1),
+            constant: r(0),
+        },
+        ShapePreservingSupport2::Circle {
+            center: Point2::from_values(0, 0),
+            signed_radius: r(1),
+        },
+    ];
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let run = || three_support_events(&supports, RealSign::Positive, &r(0), &policy);
+        assert!(matches!(
+            interrupt_workspace_for::<Real, _>(2, 0, None, run),
+            Err(crate::CurveError::StorageUnavailable)
+        ));
+        assert!(matches!(
+            interrupt_growth::<Real, _>(0, None, run),
+            Err(crate::CurveError::StorageUnavailable)
+        ));
+        assert!(matches!(
+            Point2::refuse_storage(0, run),
+            Err(crate::CurveError::StorageUnavailable)
+        ));
+        let contacts = run().unwrap().unwrap();
+        let [(t, point)] = contacts.as_slice() else {
+            panic!("one positive root")
+        };
+        let time = r(2).sqrt().unwrap() - r(1);
+        for value in [t, point.x(), point.y()] {
+            assert_eq!(compare_reals(value, &time, &policy), Some(Ordering::Equal));
+        }
+    }
 }

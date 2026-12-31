@@ -5,6 +5,15 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Handle refusal inside skeleton contact queries (2026-12-31)
+
+The `StraightSkeleton` blocker can now report `StorageUnavailable`
+while intersecting moving supports, selecting a junction or collecting
+tangencies and triple contacts. Even the second point of a pair can
+fail. Discard the attempt and retry from the original input when storage
+is available. Treat an empty list as evidence of no predicted events
+only after the query succeeds. No signature or policy change is needed.
+
 ## Handle straight skeleton storage refusal (2026-12-31)
 
 When building a straight skeleton or predicting events, handle a

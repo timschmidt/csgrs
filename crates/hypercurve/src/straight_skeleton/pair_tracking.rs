@@ -5,6 +5,7 @@
 
 use super::{ShapePreservingSupport2, StraightSkeletonBlocker2};
 use crate::classify::{compare_reals, is_zero, real_sign};
+use crate::storage::{self, require_slots};
 use crate::{CurveContext, CurveResult, Point2};
 use hyperreal::{Real, RealSign};
 use std::cmp::Ordering;
@@ -244,6 +245,7 @@ pub(super) fn support_pair_branch_measure(
 /// subsequent trajectory selection. Coincident positive-radius circles or
 /// coincident lines have a nonisolated contact. Concentric point circles
 /// instead meet at their common center. The caller checks wavefront lifetimes.
+/// A refused point or result row stops the query before either branch is returned.
 pub(super) fn support_pair_points_at_time(
     first: &ShapePreservingSupport2,
     second: &ShapePreservingSupport2,
@@ -287,10 +289,10 @@ pub(super) fn support_pair_points_at_time(
             }
             let first_offset = first_constant + time;
             let second_offset = second_constant + time;
-            vec![Point2::new(
+            require_slots(storage::singleton(Point2::try_new(
                 ((&first_offset * second_y - first_y * &second_offset) / &determinant)?,
                 ((first_x * second_offset - first_offset * second_x) / determinant)?,
-            )]
+            )?))?
         }
         (
             line @ ShapePreservingSupport2::Line { .. },
@@ -329,18 +331,18 @@ pub(super) fn support_pair_points_at_time(
             let foot_x = center.x() - normal_x * &signed_distance;
             let foot_y = center.y() - normal_y * signed_distance;
             if half_chord == Real::zero() {
-                vec![Point2::new(foot_x, foot_y)]
+                require_slots(storage::singleton(Point2::try_new(foot_x, foot_y)?))?
             } else {
-                vec![
-                    Point2::new(
+                require_slots(storage::pair(
+                    Point2::try_new(
                         &foot_x - normal_y * &half_chord,
                         &foot_y + normal_x * &half_chord,
-                    ),
-                    Point2::new(
+                    )?,
+                    Point2::try_new(
                         foot_x + normal_y * &half_chord,
                         foot_y - normal_x * half_chord,
-                    ),
-                ]
+                    )?,
+                ))?
             }
         }
         (
@@ -368,7 +370,9 @@ pub(super) fn support_pair_points_at_time(
                     return Ok(match equal_magnitudes {
                         Some(Ordering::Less | Ordering::Greater) => Ok(Vec::new()),
                         Some(Ordering::Equal) => match is_zero(&first_radius, policy) {
-                            Some(true) => Ok(vec![first_center.clone()]),
+                            Some(true) => {
+                                Ok(require_slots(storage::singleton(first_center.clone()))?)
+                            }
                             Some(false) => {
                                 Err(StraightSkeletonBlocker2::DegenerateSimultaneousEvents)
                             }
@@ -389,10 +393,10 @@ pub(super) fn support_pair_points_at_time(
                 && real_sign(&radius_difference, policy).is_some_and(|sign| sign != RealSign::Zero)
             {
                 let scale = (&first_radius / &radius_difference)?;
-                return Ok(Ok(vec![Point2::new(
+                return Ok(Ok(require_slots(storage::singleton(Point2::try_new(
                     first_center.x() + &center_x * &scale,
                     first_center.y() + &center_y * scale,
-                )]));
+                )?))?));
             }
             let first_radius_squared = &first_radius * &first_radius;
             let second_radius_squared = &second_radius * &second_radius;
@@ -411,18 +415,18 @@ pub(super) fn support_pair_points_at_time(
                 None => return Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation)),
             };
             if perpendicular == Real::zero() {
-                vec![Point2::new(base_x, base_y)]
+                require_slots(storage::singleton(Point2::try_new(base_x, base_y)?))?
             } else {
-                vec![
-                    Point2::new(
+                require_slots(storage::pair(
+                    Point2::try_new(
                         &base_x - &center_y * &perpendicular,
                         &base_y + &center_x * &perpendicular,
-                    ),
-                    Point2::new(
+                    )?,
+                    Point2::try_new(
                         base_x + center_y * &perpendicular,
                         base_y - center_x * perpendicular,
-                    ),
-                ]
+                    )?,
+                ))?
             }
         }
     };
@@ -520,10 +524,10 @@ fn coincident_seam_at_time(
         }
         _ => unreachable!("a line and a circle cannot coincide"),
     };
-    Ok(Ok(Some(Point2::new(
+    Ok(Ok(Some(Point2::try_new(
         start.x() + velocity.0 * &elapsed,
         start.y() + velocity.1 * elapsed,
-    ))))
+    )?)))
 }
 
 /// Select a unique moved carrier intersection using its previous point, time and optional
@@ -559,7 +563,9 @@ pub(super) fn tracked_support_pair_point_at_time(
         }
         Err(blocker) => return Ok(Err(blocker)),
     };
-    let mut selected = Vec::new();
+    // At most two isolated intersections exist. Keep the first match
+    // while testing the other branch, without a second result row.
+    let mut selected = None;
     for point in points {
         match forward_branch_matches(
             first,
@@ -571,14 +577,13 @@ pub(super) fn tracked_support_pair_point_at_time(
             branch_hint,
             policy,
         ) {
-            Ok(true) => selected.push(point),
+            Ok(true) if selected.is_some() => {
+                return Ok(Err(StraightSkeletonBlocker2::DegenerateSimultaneousEvents));
+            }
+            Ok(true) => selected = Some(point),
             Ok(false) => {}
             Err(blocker) => return Ok(Err(blocker)),
         }
     }
-    Ok(match selected.as_slice() {
-        [] => Ok(None),
-        [point] => Ok(Some(point.clone())),
-        _ => Err(StraightSkeletonBlocker2::DegenerateSimultaneousEvents),
-    })
+    Ok(Ok(selected))
 }

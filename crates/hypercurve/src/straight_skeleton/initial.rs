@@ -14,7 +14,7 @@ impl Contour2 {
     ) -> CurveResult<Vec<ShapePreservingSupport2>> {
         let mut supports = require_slots(workspace(self.segments().len()))?;
         for segment in self.segments() {
-            check_curve_work()?;
+            require_slots(crate::policy::poll_work())?;
             supports.push(shape_preserving_support(segment, orientation)?);
         }
         Ok(supports)

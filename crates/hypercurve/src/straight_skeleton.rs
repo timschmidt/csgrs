@@ -1573,7 +1573,7 @@ impl Contour2 {
         let mut trajectories = require_slots(workspace(supports.len()))?;
         let start_time = Real::zero();
         for source_vertex in 0..supports.len() {
-            check_curve_work()?;
+            require_slots(crate::policy::poll_work())?;
             let left_source_edge = (source_vertex + supports.len() - 1) % supports.len();
             let right_source_edge = source_vertex;
             let trajectory = decided!(
@@ -1637,7 +1637,7 @@ impl Contour2 {
             let time = circle.radius_squared().sqrt()?;
             let mut events = require_slots(workspace(count))?;
             for source_edge in 0..count {
-                check_curve_work()?;
+                require_slots(crate::policy::poll_work())?;
                 events.push(StraightSkeletonLocalArcEvent2 {
                     source_edge,
                     time: time.clone(),

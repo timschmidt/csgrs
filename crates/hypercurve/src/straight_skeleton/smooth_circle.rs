@@ -17,7 +17,7 @@ impl Contour2 {
         // Validated adjacent endpoints lie on both circles. Equal centers
         // therefore imply equal radii even when the stored expressions differ.
         for segment in self.segments() {
-            check_curve_work()?;
+            require_slots(crate::policy::poll_work())?;
             let Segment2::Arc(arc) = segment else {
                 return Ok(None);
             };
@@ -155,7 +155,7 @@ fn multiple_turns<'a>(
     // there are multiple turns. This independent witness can decide a cover
     // when a junction comparison is unavailable.
     for (index, arc) in arcs.clone().enumerate() {
-        check_curve_work()?;
+        require_slots(crate::policy::poll_work())?;
         if let Classification::Decided(point) = arc.representative_point_with_policy(policy)? {
             let others = arcs.clone().take(index).chain(arcs.clone().skip(index + 1));
             if let Some(hit) = any_sweep_contains(others, &point, policy) {

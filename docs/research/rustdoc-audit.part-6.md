@@ -16264,3 +16264,158 @@ digest `490f1cd122d0079a4e69b6b4540930e59201fed2aaea71957c9199ec11edb9ef`).
 - Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/tangency.rs` `d5cc431a1dce0a0e5f7d234e26750f32a4280f04fa1530c3ef4b02d47b64e77a`
 - Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/support_events.rs` `dc8930bc08f993a5641c74993b22c276ed0fa166348994ae7ba2934962c8a949`
 - Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton.rs` `6d538008050383f74fa2a6f866a6ac3b62b605f548adf9f4b0fbb6e5cfd59228`
+
+## Moving support contacts and skeleton tests (31 December 2026)
+
+### Scope and evidence of failure
+
+Reviewed the 65 tests and shared fixtures in the original
+`straight_skeleton/tests.rs` and followed their private and public
+consumers. The 17 versions below comprise nine newly reviewed files
+and eight updates to previously reviewed files. The earlier reviews carry over
+only for unchanged sections. P6, P8–P11, P17–P20 and P35–P37 govern
+exact branch identity, order, failure and evidence for finite moving
+lines and circles. The owner is Hypercurve's support solver. Its
+callers need every admissible point or an explicit failure.
+
+On `20eb658d4`, 83 skeleton tests passed. Denying 8, 16, 16 and 56
+bytes in isolated runs aborted line intersection, two-circle
+intersection, parallel-line triple contact and line tangency. A fifth
+probe missed the circle tangency growth hook. Eight tests using
+typed hooks missed the intended reservations, including public reflex
+splice and notch squeeze queries. The archive retains both reproductions.
+
+### Changes and limits
+
+Pair tracking now checks point construction and reserves either one or
+two slots before publishing a result. Branch selection keeps one match
+and rejects a second as degenerate. Tangencies and three-support events
+check growth, roots, timed contacts and point ownership. Two existing
+linear equations can be borrowed. Other cases reserve the two cone
+differences together. The solver keeps the existing predicate sequence,
+strict future comparison and geometric blockers. Storage refusal leaves
+no partial contact list. Public predictions propagate the existing
+`StorageUnavailable` reason.
+
+The initial support, vertex trajectory, smooth circle validation,
+multiple-turn fallback and vanish loops poll work at the same places.
+The inactive path checks for a scope. An active scope still checks
+exhaustion before each item. Cancelling at reservation of the trajectory
+or vanish row tests the inner error before the outer evaluation reports
+cancellation. Event clusters, later cycle and ridge growth, nested
+provenance copies and scalar allocation remain open. This work gives
+no whole-operation memory bound.
+
+### Regression review
+
+- Six new tests exercise both policies. They recover the moving-axis
+  intersection, both radius-five circle points `(3, ±4)`, both
+  parallel-line contacts `(2, ±3)` at time 2, the line tangency and
+  both circle tangencies at times 2 and 6. The triple at `x = y = t`
+  admits only `√2 − 1` from `t² + 2t − 1 = 0`. The public splice and
+  squeeze fixtures check refusal and recovery through their callers.
+- The eight modules separate admission, trajectories, circular edges,
+  splices, simultaneous events, polygons, finite contacts and full
+  carriers. The move preserved all 65 bodies before strengthening.
+  A second check retained every original test name and checked the
+  normalized statements in order. No repository script or workflow
+  selected the old test paths. Shared helpers use the existing test
+  scalar constructor.
+- Four tests gained assertions. Compare reduced paths against full native
+  graphs and check the square collapse. Require the rectangle ridge from
+  `(1,1)` to `(3,1)` at time 1. For the bubble, both contacts use
+  `2t = 1 + 2/√365` and the correct signed side normal. In the mixed
+  polygon, compare both child states, nodes and arcs through time `17/2`
+  after the split at `(87/4,7/4)`. An initial assertion that all
+  completed cycles empty their supports failed. Terminal line pairs
+  can remain as ridges. The regression compares the scheduled result
+  with explicit splitting and completion, retaining the independent
+  contact and time checks.
+- The other fixtures distinguish finite sweeps from supporting circles,
+  collapse from expiry, a seam from a new vertex and a transition
+  fixture from a feasible wavefront. They include the near-collapse
+  sweep at `1 − 2⁻⁴⁰`, delayed conic starts, detached disks, reversed
+  contours and shared versus distinct simultaneous nodes.
+
+### Completion and cost
+
+On the recorded Xeon host, compare 16 alternating release pairs per CPU
+and policy after eight warmups. The 11 main and five contact cases under
+`STRICT` and `APPROXIMATE_512` matched all 32 parent Debug outputs and
+full dispatch snapshots with certified evaluations. Retained bytes
+matched and live deltas returned to zero after drop. No interchange
+format changed. These probes did not test file serialization.
+
+For the notch squeeze, allocation requests fell from 847 to 833,
+requested bytes from 88,984 to 86,424 and peak live bytes from 7,544
+to 7,160. Bubble graph construction used 3,587 requests instead of
+3,597 and peaked at 21,712 bytes instead of 22,096. The sector
+graph and both sector and bubble local predictions each saved one
+request. Other measured allocation counts matched the parent.
+
+The first comparison reproduced the previous smooth event slowdown
+of 25.0–26.6% against `4df18c507` and a 4.2–6.8% conic trajectory
+slowdown. Changing the common work poll helped the ring but slowed
+triangle splice prediction by 2.6–4.1%. Checking just the contact
+storage gave mixed results including 2.3–2.7% slower reflex prediction.
+Keep the five local polls. Relative to `20eb658d4`, paired median
+times on the quiet repeat fell 5.4–8.3% for the ring, 8.8–9.6% for
+conic trajectories and 1.4–2.2% for the squeeze. Cap event times rose
+3.1–4.6% and local triangle events rose 0.8–1.8%. Against `4df18c507`
+directly, the ring still took 14.8–17.6% longer and conic trajectories
+took 4.2–5.6% less time.
+
+The additional contact sample varied between runs. Sector local events
+ranged from 0.3% faster to 1.1% slower initially and took 4.2–4.6%
+longer on the quiet repeat. Bubble splice times rose 0.8–2.4% and
+3.0–4.1% respectively. Both full graphs stayed within 1.2% by these
+medians. The archive separates ten incomplete lines from the complete
+repeat after a missing scratch executable. GNU size totals fell from
+16,318,905 to 16,134,585 bytes and from 5,140,861 to 5,128,581 bytes.
+These measurements cover development probes. They establish neither
+shipped size nor a speed guarantee for arbitrary contours.
+
+### Checks and retained evidence
+
+- Stable all features passed 110 focused units, 46 integration tests
+  in five suites, 22 doctests and focused Clippy with warnings denied.
+  No default features passed 89 units and 20 integration tests. Release
+  passed 110 units and 20 integration tests. Nightly passed the same
+  focused 156 as stable before doctests. WASI passed 45 integrations,
+  excluding the host thread case. The fuzz target replayed 24 fixed
+  inputs covering four shapes, three scales and both traversals.
+- Warning-denied Rustdoc checked 3,451 fields, links on 603 public and
+  4,201 private pages, and 671 public and 2,315 private derived methods.
+  Nightly checked 3,474 fields and 3,932 documented unit tests plus
+  five expanded integration targets. Formatting and all 115 registered
+  digests passed. The scanner found 1,301 documented local declarations
+  and 104,168 literal docs among 106,115 declarations. The remaining
+  1,944 inner module docs and three included READMEs were resolved
+  separately. Inventories alone confer no review credit.
+- Reconciled the CORE report with its archived source and results,
+  including 20 serial IDs, 40 failed checks, four controls, the R7
+  quotient probe and five R9 rows. No new upstream run or finding.
+  Full workflows remain waived. The toolchains were unchanged.
+
+Local evidence branch `rustdoc-polls-20261231` at
+`9614ef098885db04e18c3bb5a17fdece3c17edac` retains
+`docs/evidence/2026-12-31-polls` (121 files, 913,413 bytes,
+digest `4fafceaf63e7449d5ddc2b1673499a0ed4db62acaa99e304e075c5f9e7b02c42`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/tests.rs` `d94203040f9cbc004fd29fd3f572c4fe1c6a298528a3c9a0aa06dfdc2d388ab3`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/tests/workspaces.rs` `be018c4c666afbe81bc6ecbc3fbdcc486e01633d2602c4ab7ad454740ace36c1`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/pair_tracking.rs` `517b55cc847e06c0857071174d5e128e07a296c187833451c7618530ca2a2315`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/tangency.rs` `7b4c2ba630005c724bfacf526efdab93536212009f00ea5e58debbbf6ac5bddd`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/support_events.rs` `122573e88b68645738908b24139464f6fa4b32a1a33ba9ab4496a94dd3d41f25`
+- Whole-file SHA-256 `crates/hypercurve/src/storage.rs` `0e6547fa310c8a07b6b7899b4a9de290ebbf5735e74a43862cf2d47ce2e8bd05`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/tests/admission.rs` `570706d8a8ee5f576023e03f5a35e75113c7e25d222add2389a63c9647c9306f`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/tests/carriers.rs` `14914ba78ae757bf24d6b49e2ff681bb5931aaaaa95add53b724623727ba8aeb`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/tests/circular_edges.rs` `72ba046a3dec458700c06612b878ac29f1abfa26cb5f7a559d4a19ab736d41cf`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/tests/contacts.rs` `4a1f29dd456eb083aeffda9fc4ba3fd0b27497262de73ef78d11133bb8e75f6b`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/tests/polygons.rs` `277ca008fbac4204e4f1795184fc2eeadf53fb9c22e71d9caa1fd264b1dd3a64`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/tests/simultaneous.rs` `533cee6689cfe352bb0e5f4f0d8e3eb65ad15a104e81733df7503681d1568569`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/tests/splices.rs` `6366bb9d492924708c93b7330ff3ccb5433bf661e72498aa35fa8e09b038236f`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/tests/trajectories.rs` `2cb185569f987ed33380575825da4593d89f10961744b9ccae9d83c9a16ae462`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton.rs` `f40529ef85e09ee3edc6a420ddbdb2a041e988b3ca1a845d6676558fce5ce8b7`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/smooth_circle.rs` `4f11712306ef76218a48c399bf9af44163fb03edccfed0dacc80be533a63f42f`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/initial.rs` `1d1b33eb7368a30d069fd80f863639f1afcaa3f290c2ef729716b77aca0236ce`

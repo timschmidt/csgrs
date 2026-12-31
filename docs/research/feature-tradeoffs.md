@@ -14,6 +14,27 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Moving support contacts and work polls (31 December 2026)
+
+Keep the [checked contacts and five local work polls](rustdoc-audit.part-6.md#moving-support-contacts-and-skeleton-tests-31-december-2026).
+Four injected refusals previously aborted the process. The new paths
+report the failure and preserve both branches on retry. Across 32
+warmed queries the outputs and dispatch traces matched. The notch
+squeeze used 14 fewer allocation requests and the bubble graph used
+ten fewer. Peak live storage fell by 384 bytes for each. GNU size
+totals for the two development examples fell by 184,320 and 12,280
+bytes.
+
+Against the immediate parent, paired medians for smooth circle events
+fell by 5.4–8.3% and cap trajectories by 8.8–9.6%. Cap events took
+3.1–4.6% longer and local triangle events took 0.8–1.8% longer.
+Changing the common poll also slowed triangle splice prediction by
+2.6–4.1%, so leave the common helper alone. Recheck the cap and ring
+costs with later changes to graph storage. The quiet repeat also
+showed slower sector prediction and bubble splicing.
+These are fixture timings
+and development image sizes.
+
 ### Skeleton workspaces and conic branches (31 December 2026)
 
 Retain the [checked skeleton allocations](rustdoc-audit.part-6.md#skeleton-workspaces-and-conic-branches-31-december-2026).

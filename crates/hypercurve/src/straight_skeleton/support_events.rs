@@ -20,6 +20,8 @@ struct LinearSpaceTimeEquation2 {
 /// For repeated line supports, isolated tangencies with the remaining circle can be
 /// events. Unresolved signs or order and nonisolated contacts can block scheduling.
 /// The caller checks radius liveness, tracked branches and finite wavefront edges.
+/// A failed reservation for equations, roots, points or contacts discards
+/// the entire attempt, even if an earlier root was usable.
 pub(super) fn three_support_events(
     supports: &[ShapePreservingSupport2],
     orientation_sign: RealSign,
@@ -32,32 +34,29 @@ pub(super) fn three_support_events(
         RealSign::Negative => -Real::one(),
         RealSign::Zero => unreachable!(),
     };
-    let lines = supports
-        .iter()
-        .filter_map(|support| match support {
+    let mut lines = Vec::new();
+    let mut circles = Vec::new();
+    for support in supports {
+        match support {
             ShapePreservingSupport2::Line {
                 normal_x,
                 normal_y,
                 constant,
-            } => Some(LinearSpaceTimeEquation2 {
-                x: normal_x.clone(),
-                y: normal_y.clone(),
-                time: -Real::one(),
-                constant: constant.clone(),
-            }),
-            ShapePreservingSupport2::Circle { .. } => None,
-        })
-        .collect::<Vec<_>>();
-    let circles = supports
-        .iter()
-        .filter_map(|support| match support {
+            } => require_slots(storage::push(
+                &mut lines,
+                LinearSpaceTimeEquation2 {
+                    x: normal_x.clone(),
+                    y: normal_y.clone(),
+                    time: -Real::one(),
+                    constant: constant.clone(),
+                },
+            ))?,
             ShapePreservingSupport2::Circle {
                 center,
                 signed_radius,
-            } => Some((center, signed_radius)),
-            ShapePreservingSupport2::Line { .. } => None,
-        })
-        .collect::<Vec<_>>();
+            } => require_slots(storage::push(&mut circles, (center, signed_radius)))?,
+        }
+    }
     if lines.len() == 2 && circles.len() == 1 {
         for tangent_index in 0..2 {
             let tangent = &lines[tangent_index];
@@ -86,13 +85,13 @@ pub(super) fn three_support_events(
                 None => return Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation)),
             };
             return Ok(match compare_reals(&time, current_time, policy) {
-                Some(Ordering::Greater) => Ok(vec![(
+                Some(Ordering::Greater) => Ok(require_slots(storage::singleton((
                     time.clone(),
-                    Point2::new(
+                    Point2::try_new(
                         &origin_x + &tangent.x * &time,
                         &origin_y + &tangent.y * time,
-                    ),
-                )]),
+                    )?,
+                )))?),
                 Some(Ordering::Equal | Ordering::Less) => Ok(Vec::new()),
                 None => Err(StraightSkeletonBlocker2::UncertainEventOrdering),
             });
@@ -129,30 +128,35 @@ pub(super) fn three_support_events(
                 }
             };
             return Ok(match compare_reals(&time, current_time, policy) {
-                Some(Ordering::Greater) => Ok(vec![(
+                Some(Ordering::Greater) => Ok(require_slots(storage::singleton((
                     time.clone(),
-                    Point2::new(
+                    Point2::try_new(
                         &origin_x + &velocity_x * &time,
                         &origin_y + &velocity_y * time,
-                    ),
-                )]),
+                    )?,
+                )))?),
                 Some(Ordering::Equal | Ordering::Less) => Ok(Vec::new()),
                 None => Err(StraightSkeletonBlocker2::UncertainEventOrdering),
             });
         }
     }
+    // Reuse the existing linear rows whenever two lines are present.
+    // Otherwise form differences against the reference cone.
+    let differences;
     let equations = if lines.len() >= 2 {
-        vec![lines[0].clone(), lines[1].clone()]
+        &lines
     } else if lines.len() == 1 && circles.len() == 2 {
-        vec![
+        differences = require_slots(storage::pair(
             lines[0].clone(),
             circle_difference_equation(circles[0], circles[1], &orientation),
-        ]
+        ))?;
+        &differences
     } else if circles.len() == 3 {
-        vec![
+        differences = require_slots(storage::pair(
             circle_difference_equation(circles[0], circles[1], &orientation),
             circle_difference_equation(circles[0], circles[2], &orientation),
-        ]
+        ))?;
+        &differences
     } else {
         return Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation));
     };
@@ -236,10 +240,7 @@ pub(super) fn three_support_events(
                     Ok(points) => points,
                     Err(blocker) => return Ok(Err(blocker)),
                 };
-                return Ok(Ok(points
-                    .into_iter()
-                    .map(|point| (time.clone(), point))
-                    .collect()));
+                return Ok(Ok(contacts_at_time(points, &time)?));
             }
             return parallel_support_events(
                 first,
@@ -275,13 +276,13 @@ pub(super) fn three_support_events(
             None => return Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation)),
         };
         return Ok(match compare_reals(&time, current_time, policy) {
-            Some(Ordering::Greater) => Ok(vec![(
+            Some(Ordering::Greater) => Ok(require_slots(storage::singleton((
                 time.clone(),
-                Point2::new(
+                Point2::try_new(
                     &origin_x + &velocity_x * &time,
                     &origin_y + &velocity_y * time,
-                ),
-            )]),
+                )?,
+            )))?),
             Some(Ordering::Equal | Ordering::Less) => Ok(Vec::new()),
             None => Err(StraightSkeletonBlocker2::UncertainEventOrdering),
         });
@@ -300,7 +301,7 @@ pub(super) fn three_support_events(
     let mut future = Vec::new();
     for time in candidates {
         match compare_reals(&time, current_time, policy) {
-            Some(Ordering::Greater) => future.push(time),
+            Some(Ordering::Greater) => require_slots(storage::push(&mut future, time))?,
             Some(Ordering::Equal | Ordering::Less) => {}
             None => return Ok(Err(StraightSkeletonBlocker2::UncertainEventOrdering)),
         }
@@ -317,16 +318,23 @@ pub(super) fn three_support_events(
         }
     }
     future.dedup();
-    Ok(Ok(future
-        .into_iter()
-        .map(|time| {
-            let point = Point2::new(
-                &origin_x + &velocity_x * &time,
-                &origin_y + &velocity_y * &time,
-            );
-            (time, point)
-        })
-        .collect()))
+    let mut events = require_slots(workspace(future.len()))?;
+    for time in future {
+        let point = Point2::try_new(
+            &origin_x + &velocity_x * &time,
+            &origin_y + &velocity_y * &time,
+        )?;
+        events.push((time, point));
+    }
+    Ok(Ok(events))
+}
+
+/// Attach the common time to every isolated point in carrier order.
+/// Reserve the complete row before moving either intersection into it.
+fn contacts_at_time(points: Vec<Point2>, time: &Real) -> CurveResult<Vec<(Real, Point2)>> {
+    let mut events = require_slots(workspace(points.len()))?;
+    events.extend(points.into_iter().map(|point| (time.clone(), point)));
+    Ok(events)
 }
 
 /// Subtract two oriented circle-cone equations. The common quadratic spatial and
@@ -366,7 +374,9 @@ fn quadratic_real_roots(
     };
     match exact_sign(quadratic) {
         Some(RealSign::Zero) => match exact_sign(linear) {
-            Some(RealSign::Positive | RealSign::Negative) => Ok(Ok(vec![((-constant) / linear)?])),
+            Some(RealSign::Positive | RealSign::Negative) => Ok(Ok(require_slots(
+                storage::singleton(((-constant) / linear)?),
+            )?)),
             Some(RealSign::Zero) => match exact_sign(constant) {
                 Some(RealSign::Positive | RealSign::Negative) => Ok(Ok(Vec::new())),
                 Some(RealSign::Zero) => {
@@ -382,14 +392,16 @@ fn quadratic_real_roots(
             let discriminant_sign = exact_sign(&discriminant);
             match discriminant_sign {
                 Some(RealSign::Negative) => Ok(Ok(Vec::new())),
-                Some(RealSign::Zero) => Ok(Ok(vec![((-linear) / (Real::from(2_i8) * quadratic))?])),
+                Some(RealSign::Zero) => Ok(Ok(require_slots(storage::singleton(
+                    ((-linear) / (Real::from(2_i8) * quadratic))?,
+                ))?)),
                 Some(RealSign::Positive) => {
                     let root = discriminant.sqrt()?;
                     let denominator = Real::from(2_i8) * quadratic;
-                    Ok(Ok(vec![
+                    Ok(Ok(require_slots(storage::pair(
                         ((-linear - &root) / &denominator)?,
                         ((-linear + root) / denominator)?,
-                    ]))
+                    ))?))
                 }
                 None => Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation)),
             }
@@ -570,12 +582,8 @@ fn parallel_support_events(
         Some(_) => return Ok(Ok(Vec::new())),
         None => return Ok(Err(StraightSkeletonBlocker2::UncertainEventOrdering)),
     }
-    Ok(
-        support_pair_points_at_time(pair.0, pair.1, orientation, &time, policy)?.map(|points| {
-            points
-                .into_iter()
-                .map(|point| (time.clone(), point))
-                .collect()
-        }),
-    )
+    match support_pair_points_at_time(pair.0, pair.1, orientation, &time, policy)? {
+        Ok(points) => Ok(Ok(contacts_at_time(points, &time)?)),
+        Err(blocker) => Ok(Err(blocker)),
+    }
 }
