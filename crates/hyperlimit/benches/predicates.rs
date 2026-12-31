@@ -44,8 +44,7 @@ use hyperlimit::{
     classify_point_aabb3, classify_point_convex_planes3, classify_point_convex_polygon2,
     classify_point_line, classify_point_line_with_orientation, classify_point_oriented_plane,
     classify_point_oriented_plane_with_evidence, classify_point_plane,
-    classify_point_plane_with_evidence, classify_point_ring_even_odd_report,
-    classify_point_segment_with_facts, classify_point_segment3,
+    classify_point_plane_with_evidence, classify_point_segment_with_facts, classify_point_segment3,
     classify_point_triangle_with_orientation, classify_point_triangle3_with_orientation,
     classify_ray_triangle3_intersection, classify_ray_triangle3_intersection_report,
     classify_real_sign, classify_real_sign_pair, classify_segment_intersection_with_facts,
@@ -64,7 +63,7 @@ use hyperlimit::{
     ordered_aabb3s_intersect, orient_d, orient2 as orient2d, orient3 as orient3d,
     oriented_plane3_evidence, plane3_evidence, point_in_ordered_aabb2_coordinates,
     point_in_ordered_aabb3_relative_interior, point2_displacement_facts, point2_equal,
-    projected_line_parameter3, projected_segment_parameter3, ring_area_sign, segment2_facts,
+    projected_line_parameter3, projected_segment_parameter3, segment2_facts,
     support_dop3_from_points, triangle2_orientation, triangle3_orientation,
 };
 use robust::{Coord, Coord3D};
@@ -1676,7 +1675,8 @@ fn repeat_cases<T: Clone>(base: Vec<T>, count: usize) -> Vec<T> {
 /// Plane/AABB rows locally validate each decided report. The segment and ray
 /// triangle report rows require certified results and local validation on every
 /// crossing. Both check contact against the three integer inequalities including
-/// the boundary. Ring reports validate only on potential inclusion.
+/// the boundary. The square checks certified positive area and each parity
+/// report against integer inequalities, including every exterior query.
 /// The 4D simplex rows require certified orientation, independence and sphere
 /// signs against triangular determinants and exact squared radii.
 /// Other rows can score Unknown, a negative answer and failed validation alike.
@@ -2115,11 +2115,14 @@ fn bench_exact_rational_kernels(c: &mut Criterion) {
     let polygon = exact_rational_convex_polygon2();
     group.bench_function("ring/area_sign_non_dyadic", |b| {
         b.iter(|| {
-            let mut score = 0_i64;
             for _ in 0..64 {
-                score += sign_score(black_box(ring_area_sign(black_box(&polygon), APPROX)));
+                assert_eq!(
+                    receipt::certified(
+                        hyperlimit::RingView::direct(black_box(&polygon)).area_sign(APPROX)
+                    ),
+                    Sign::Positive
+                );
             }
-            black_box(score)
         });
     });
     let planes = exact_rational_convex_box_planes3();
@@ -2171,19 +2174,22 @@ fn bench_exact_rational_kernels(c: &mut Criterion) {
     });
     group.bench_function("ring/even_odd_reports", |b| {
         b.iter(|| {
+            use hyperlimit::{ConvexPointLocation as Convex, RingPointLocation as Parity};
             let mut score = 0_i64;
-            for (_, _, point) in &orient2_points {
-                score += i64::from(
-                    classify_point_ring_even_odd_report(
-                        black_box(&polygon),
-                        black_box(point),
-                        APPROX,
-                    )
-                    .value()
-                    .is_some_and(|report| {
-                        report.location.is_inside_or_boundary() && report.validate().is_ok()
-                    }),
+            for ((_, _, point), &label) in orient2_points.iter().zip(&polygon_labels) {
+                let report = receipt::certified(
+                    hyperlimit::RingView::direct(black_box(&polygon))
+                        .even_odd_report(black_box(point), APPROX),
                 );
+                let expected = match label {
+                    Convex::Inside => Parity::Inside,
+                    Convex::Boundary => Parity::Boundary,
+                    Convex::Outside => Parity::Outside,
+                    Convex::Degenerate => unreachable!("nondegenerate square"),
+                };
+                assert_eq!(report.location, expected);
+                report.validate().expect("consistent parity evidence");
+                score += i64::from(report.location.is_inside_or_boundary());
             }
             black_box(score)
         });

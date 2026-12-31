@@ -12,10 +12,7 @@ use std::fmt::{Display, Formatter};
 use hypercurve::Classification;
 use hyperlattice::Point2;
 use hyperlimit::PredicatePolicy;
-use hyperlimit::{
-    RingPointLocation, SegmentIntersection, classify_point_ring_even_odd,
-    classify_segment_intersection,
-};
+use hyperlimit::{RingView, SegmentIntersection, classify_segment_intersection};
 use hyperpath::{
     LinePathSegment, NetId as RoutingNetId, PcbTrace, PcbViaStack, SpecctraRoute, SweptLineSegment,
     TraceLayer, ViaDrillIntent,
@@ -4661,10 +4658,13 @@ pub(crate) fn edge_touches_region(
     end: &Point2,
     boundary: &[Point2],
 ) -> Option<bool> {
-    if classify_point_ring_even_odd(boundary, start, crate::PREDICATE_POLICY).value()?
-        != RingPointLocation::Outside
-        || classify_point_ring_even_odd(boundary, end, crate::PREDICATE_POLICY).value()?
-            != RingPointLocation::Outside
+    let view = RingView::direct(boundary);
+    if view
+        .contains_even_odd(start, crate::PREDICATE_POLICY)
+        .value()?
+        || view
+            .contains_even_odd(end, crate::PREDICATE_POLICY)
+            .value()?
     {
         return Some(true);
     }
@@ -5622,11 +5622,14 @@ fn capsule_disjoint_from_polygon(
     points: &[Point2],
     radius: &Real,
 ) -> Option<bool> {
+    let view = RingView::direct(points);
     if points.len() < 3
-        || classify_point_ring_even_odd(points, start, crate::PREDICATE_POLICY).value()?
-            != RingPointLocation::Outside
-        || classify_point_ring_even_odd(points, end, crate::PREDICATE_POLICY).value()?
-            != RingPointLocation::Outside
+        || view
+            .contains_even_odd(start, crate::PREDICATE_POLICY)
+            .value()?
+        || view
+            .contains_even_odd(end, crate::PREDICATE_POLICY)
+            .value()?
     {
         return Some(false);
     }
@@ -5728,8 +5731,9 @@ pub(crate) fn point_segment_distance_squared(
 /// Require the center strictly outside the even-odd polygon and enough separation from each
 /// closed side.
 fn circle_disjoint_from_polygon(points: &[Point2], center: &Point2, radius: &Real) -> Option<bool> {
-    if classify_point_ring_even_odd(points, center, crate::PREDICATE_POLICY).value()?
-        != RingPointLocation::Outside
+    if RingView::direct(points)
+        .contains_even_odd(center, crate::PREDICATE_POLICY)
+        .value()?
     {
         return Some(false);
     }

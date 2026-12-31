@@ -699,8 +699,7 @@ fn witnessed_candidate_decisions_survive_a_certified_final_replay() {
 #[test]
 fn parity_replay_qualifies_both_matches_and_mismatches() {
     use hyperlimit::{
-        Escalation, Point2, RefinementNeed, RingEvenOddValidationError, RingPointLocation,
-        RingView, classify_point_ring_even_odd_report,
+        Escalation, Point2, RefinementNeed, RingEvenOddValidationError, RingPointLocation, RingView,
     };
     let p = |x: i32, y: i32| Point2::new(x.into(), y.into());
     let ring = [p(0, 0), p(4, 0), p(4, 4), p(0, 4)];
@@ -712,13 +711,14 @@ fn parity_replay_qualifies_both_matches_and_mismatches() {
         value: boundary,
         certainty: Certainty::Approximate,
         stage: Escalation::Refined,
-    } = classify_point_ring_even_odd_report(&ring, &query, approx)
+    } = RingView::direct(&ring).even_odd_report(&query, approx)
     else {
         panic!("the symbolic boundary must require a terminal decision");
     };
     assert_eq!(boundary.location, RingPointLocation::Boundary);
     assert_eq!(boundary.boundary_edge, Some(0));
-    let inside = classify_point_ring_even_odd_report(&ring, &p(2, 2), strict)
+    let inside = RingView::direct(&ring)
+        .even_odd_report(&p(2, 2), strict)
         .value()
         .unwrap();
     let mismatch = Err(RingEvenOddValidationError::SourceReplayMismatch);
@@ -756,11 +756,12 @@ fn parity_replay_qualifies_both_matches_and_mismatches() {
 /// Direct replay must preserve a refusal on the lower horizontal edge.
 #[test]
 fn direct_parity_replay_keeps_the_terminal_receipt() {
-    use hyperlimit::{Point2, RingView, classify_point_ring_even_odd_report};
+    use hyperlimit::{Point2, RingView};
     let ring = [(0, 0), (4, 0), (4, 4), (0, 4)].map(|(x, y)| Point2::new(x.into(), y.into()));
     let query = Point2::new(2.into(), terminal_zero());
     let approx = PredicatePolicy::APPROXIMATE_512;
-    let report = classify_point_ring_even_odd_report(&ring, &query, approx)
+    let report = RingView::direct(&ring)
+        .even_odd_report(&query, approx)
         .value()
         .unwrap();
     let view = RingView::direct(&ring);

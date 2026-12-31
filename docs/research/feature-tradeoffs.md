@@ -14,6 +14,22 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Checked ring views (31 December 2026)
+
+Keep [the indexed diagnostics and qualified outcomes](rustdoc-audit.part-6.md#checked-ring-predicates-31-december-2026).
+On Linux x86-64 debug builds the borrowed view and full report remained
+32 and 40 bytes respectively relative to `ff3540c4a`. The index error
+stores three machine words (24 bytes). Validation scans the indices once
+when constructing a view. Reuse that view across queries.
+
+All 28 rational square comparisons matched the parent in outcomes and
+allocation counts and bytes under both policies. In each window of 128
+warmed calls, retaining per-edge evidence requested 8,192 bytes in 128
+allocations, with 64 bytes of peak growth and zero remaining after drop.
+The other measured queries and replay required no allocations. These
+windows exclude fixture setup and do not establish symbolic costs or
+latency.
+
 ### Simplex validation and large determinants (31 December 2026)
 
 Keep [the shape checks and division-free fallback](rustdoc-audit.part-6.md#simplex-determinants-31-december-2026).

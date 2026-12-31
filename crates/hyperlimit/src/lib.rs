@@ -802,9 +802,6 @@ pub use predicates::order::real_min_with_policy as real_min;
 /// Retains the denominator decision on both a reciprocal and a scalar refusal.
 ///
 pub use predicates::order::reciprocal_real_with_policy as reciprocal_real;
-/// Summarizes cyclic edge structure alongside area and turn information.
-///
-pub use predicates::ring::Ring2Facts;
 /// Separates shoelace and local turn outcomes from structural counts.
 ///
 pub use predicates::ring::Ring2Report;
@@ -817,45 +814,9 @@ pub use predicates::ring::RingEvenOddReport;
 /// Identifies inconsistent parity metadata or a mismatch on source replay.
 ///
 pub use predicates::ring::RingEvenOddValidationError;
-/// Borrows a cyclic walk for qualified turn decisions and structural reports.
+/// Borrows a checked cyclic walk for area, turns and even-odd membership.
 ///
 pub use predicates::ring::RingView;
-/// Checks indices before retaining the edge decisions for a parity query.
-///
-pub use predicates::ring::classify_point_indexed_ring_even_odd_report_with_policy as classify_point_indexed_ring_even_odd_report;
-/// Classifies by parity in index order, returning unknown for invalid references.
-///
-pub use predicates::ring::classify_point_indexed_ring_even_odd_with_policy as classify_point_indexed_ring_even_odd;
-/// Keeps the boundary and crossing decisions separately from their outer receipt.
-///
-pub use predicates::ring::classify_point_ring_even_odd_report_with_policy as classify_point_ring_even_odd_report;
-/// Tests each edge for boundary contact before counting ray crossings.
-///
-pub use predicates::ring::classify_point_ring_even_odd_with_policy as classify_point_ring_even_odd;
-/// Checks vertex references before signing the indexed shoelace sum.
-///
-pub use predicates::ring::indexed_ring_area_sign_with_policy as indexed_ring_area_sign;
-/// Distinguishes invalid indices from undecided local turns.
-///
-pub use predicates::ring::indexed_ring_convexity_with_policy as indexed_ring_convexity;
-/// Summarizes an ordered index sequence only after validating every reference.
-///
-pub use predicates::ring::indexed_ring2_facts_with_policy as indexed_ring2_facts;
-/// Includes boundary points and preserves invalid-index uncertainty.
-///
-pub use predicates::ring::point_in_indexed_ring_even_odd_with_policy as point_in_indexed_ring_even_odd;
-/// Converts parity and boundary contact to inclusive membership with its receipt.
-///
-pub use predicates::ring::point_in_ring_even_odd_with_policy as point_in_ring_even_odd;
-/// Signs twice the oriented area, allowing a repeated closing point.
-///
-pub use predicates::ring::ring_area_sign_with_policy as ring_area_sign;
-/// Examines local turns without checking the ring for self-intersections.
-///
-pub use predicates::ring::ring_convexity_with_policy as ring_convexity;
-/// Collects raw cyclic edge counts and policy-dependent ring summaries.
-///
-pub use predicates::ring::ring2_facts_with_policy as ring2_facts;
 /// Uses an admissible turn outcome supplied for the same segment and query.
 ///
 pub use predicates::segment::classify_point_segment_with_known_orientation_and_policy as classify_point_segment_with_known_orientation;

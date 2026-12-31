@@ -217,10 +217,10 @@ for (point, expected) in [(&center, Sign::Positive), (&a, Sign::Zero)] {
 | Point on segment | `classify_point_segment`, `classify_point_segment3`, `point_on_segment`, `point_on_segment3` |
 | Segment intersection | `classify_segment_intersection`, `classify_segment3_intersection`, `intersect_supporting_lines2` (unique point and denominator receipt) |
 | Reuse 2D facts | `point2_displacement_facts`, `segment2_facts`, `triangle2_facts`, `classify_point_segment_with_facts`, `classify_segment_intersection_with_facts` |
-| Ring area | `ring_area_sign`, `indexed_ring_area_sign` |
-| Local turns and edge counts | `RingView::direct` or `RingView::indexed`, then `turns` or `report` |
-| Point in ring | `classify_point_ring_even_odd`, `classify_point_indexed_ring_even_odd`, `point_in_ring_even_odd`, `point_in_indexed_ring_even_odd` |
-| Retain ring decisions | `classify_point_ring_even_odd_report`, `classify_point_indexed_ring_even_odd_report` |
+| Borrow a walk | `RingView::direct` or `RingView::indexed` |
+| Signed area, local turns and edge counts | `view.area_sign(policy)`, `view.turns(policy)`, `view.report(policy)` |
+| Point in ring | `view.locate_even_odd(point, policy)`, `view.contains_even_odd(point, policy)` |
+| Retain crossing decisions | `view.even_odd_report(point, policy)` |
 | Convex containment | `classify_point_convex_polygon2`, `classify_point_convex_planes3` |
 
 Both segment intersection classifiers compare closed segments. Reversing
@@ -262,6 +262,12 @@ assert!(matches!(side, PredicateOutcome::Decided {
 }));
 ```
 
+Borrow vertices in slice order with `RingView::direct(&points)` or supply
+an index sequence with `RingView::indexed(&points, &indices)`. The latter
+returns `error::RingIndexError` for the first invalid reference, including
+its position, the offending index and the table length. Reuse the checked
+view for all queries. Repeated vertices count as separate positions.
+
 Use `view.turns(policy)` to check local turn consistency. Use
 `view.report(policy)` when you also need structural edge counts and
 signed area. Inspect `signed_area` and `convexity` separately. An exact
@@ -269,8 +275,11 @@ area can accompany a turn that needs refinement. A refused area buffer
 can accompany certified turns. Local consistency alone cannot establish
 that a ring is simple.
 
-The older summaries `ring2_facts`, `indexed_ring2_facts`, `ring_convexity`
-and `indexed_ring_convexity` discard certainty, stages and failure reasons.
+Signed area counts winding multiplicity. Walking around a square twice
+in the same direction doubles its signed area, yet an interior point of
+the square is outside under the even-odd rule. Use `locate_even_odd` to
+distinguish boundary contact or `contains_even_odd` to include it. Walks
+with fewer than three positions always classify as outside.
 
 To check an even-odd report, call `report.replay(view, point, policy)`
 with the original traversal. Inspect the outer `PredicateOutcome` for

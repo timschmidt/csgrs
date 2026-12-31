@@ -116,3 +116,32 @@ impl fmt::Display for SimplexError {
 /// Shape validation uses only slice lengths and has no underlying error.
 #[cfg(feature = "std")]
 impl std::error::Error for SimplexError {}
+
+/// First invalid vertex reference in an indexed [`crate::RingView`].
+///
+/// The traversal cannot be evaluated until the index or point table changes.
+/// Even short walks and unvisited suffixes must have valid references.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RingIndexError {
+    /// Zero-based position in the supplied traversal.
+    pub position: usize,
+    /// Point-table index stored at that position.
+    pub index: usize,
+    /// Number of entries in the supplied point table.
+    pub vertex_count: usize,
+}
+
+impl fmt::Display for RingIndexError {
+    /// Identify the offending position, reference and available table size.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "ring position {} references vertex {} in a table of {} vertices",
+            self.position, self.index, self.vertex_count
+        )
+    }
+}
+
+/// Index validation reads only the traversal and table length and has no cause.
+#[cfg(feature = "std")]
+impl std::error::Error for RingIndexError {}

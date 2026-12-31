@@ -1,6 +1,6 @@
 //! Shoelace signs, local turns and even-odd classification for polygonal rings.
 //!
-//! Slices specify cyclic edges; indexed variants borrow vertices in index order.
+//! [`RingView`] borrows a cyclic walk in slice order or checked index order.
 //! These predicates do not validate simplicity, hole nesting, material side or
 //! arrangement topology. Shoelace area and local turn consistency are separate
 //! from even-odd membership. Exact coordinates remain authoritative, while the
@@ -8,7 +8,7 @@
 //! approximate terminal.
 //!
 //! [Ring reports](crate::Ring2Report) preserve separate area and turn outcomes.
-//! Bare fact summaries and even-odd edge records lack those receipts.
+//! Even-odd edge records share their enclosing outcome’s receipt.
 //! Structural validation of parity reports checks internal
 //! metadata. [Parity replay](crate::RingEvenOddReport::replay) returns the
 //! fresh classification's qualification, independent of the original receipt.
@@ -18,6 +18,7 @@
 //! product pairs and edge reports return [`crate::RefinementNeed::StorageUnavailable`].
 //! Scalar storage can still fail independently. There is no total resource bound.
 
+use crate::error::RingIndexError;
 use crate::predicate::PredicatePolicy;
 use crate::predicates::decision::{DecisionTrace, UnknownDecision, decided};
 use core::cmp::Ordering;
@@ -29,7 +30,7 @@ use crate::predicates::order::compare_reals_with_policy;
 use crate::predicates::orient::orient2d_with_policy;
 use crate::predicates::segment::classify_collinear_point_segment_with_policy;
 use crate::real::{add_ref, mul_ref, sub_ref};
-use crate::resolve::{resolve_real_sign, signed_term_filter_iter};
+use crate::resolve::{map_outcome, resolve_real_sign, signed_term_filter_iter};
 use hyperreal::{Rational, Real, ZeroKnowledge};
 
 /// Independent shoelace and turn decisions plus structural edge counts.
@@ -52,49 +53,6 @@ pub struct Ring2Report {
     pub signed_area: PredicateOutcome<Sign>,
     /// Local consistency of visited turns, including zero-turn receipts.
     pub convexity: PredicateOutcome<RingConvexity>,
-}
-
-impl Ring2Report {
-    /// Drop both receipts for the original summary APIs only.
-    fn into_facts(self) -> Ring2Facts {
-        Ring2Facts {
-            vertex_count: self.vertex_count,
-            known_degenerate_edges: self.known_degenerate_edges,
-            known_axis_aligned_edges: self.known_axis_aligned_edges,
-            unknown_edge_zero_status: self.unknown_edge_zero_status,
-            signed_area: self.signed_area.value(),
-            convexity: self.convexity.value().unwrap_or(RingConvexity::Unknown),
-        }
-    }
-}
-
-/// Structural edge counts and policy-decided summaries for one cyclic ring.
-///
-/// Use [`RingView::report`] to retain each decision and its qualification.
-///
-/// These facts are summaries over exact `Real` coordinates. They are
-/// useful for algorithm selection, but they are not topology certificates:
-/// later containment, visibility, and intersection decisions must still call
-/// exact predicates.
-/// Area and turn classification can require refinement; their certainty/stage
-/// receipts and unresolved reasons are discarded. A missing area can also
-/// reflect a refused product buffer. Under an approximate policy those fields therefore
-/// cannot be treated as certified merely because they appear in this carrier.
-/// Public fields have no source binding or consistency validation.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Ring2Facts {
-    /// Number of vertices in the caller-supplied ring.
-    pub vertex_count: usize,
-    /// Number of cyclic edges structurally known to collapse to a point.
-    pub known_degenerate_edges: usize,
-    /// Number of non-degenerate cyclic edges structurally known horizontal or vertical.
-    pub known_axis_aligned_edges: usize,
-    /// Number of cyclic edges with unknown coordinate-zero status.
-    pub unknown_edge_zero_status: usize,
-    /// Decided shoelace-area sign, with certainty/stage discarded; None means Unknown.
-    pub signed_area: Option<Sign>,
-    /// Local turn summary, without child certainty receipts or a simplicity proof.
-    pub convexity: RingConvexity,
 }
 
 /// Failure of retained even-odd report metadata validation or source replay.
@@ -354,10 +312,51 @@ impl<'a> RingView<'a> {
         }
     }
 
-    /// Visit only the supplied indices, in order. Return `None` on any
-    /// out-of-range index, even for a walk too short to have a turn.
-    pub fn indexed(points: &'a [Point2], indices: &'a [usize]) -> Option<Self> {
-        Self::checked(points, Some(indices))
+    /// Borrow a cyclic walk after checking every index in traversal order.
+    ///
+    /// Returns [`RingIndexError`] at the first out-of-range reference,
+    /// even for a short walk or a suffix after a boundary hit. Repetitions
+    /// and unused points are allowed. A successful scan takes linear time
+    /// and constant space. Reuse the view without rechecking the indices.
+    pub fn indexed(points: &'a [Point2], indices: &'a [usize]) -> Result<Self, RingIndexError> {
+        for (position, &index) in indices.iter().enumerate() {
+            if index >= points.len() {
+                return Err(RingIndexError {
+                    position,
+                    index,
+                    vertex_count: points.len(),
+                });
+            }
+        }
+        Ok(Self {
+            points,
+            indices: Some(indices),
+        })
+    }
+
+    /// Return the sign of twice the signed area of a closed polygonal ring.
+    ///
+    /// The input may repeat its first vertex at the end; the repeated closing edge
+    /// contributes zero. The function constructs the exact shoelace expression
+    /// `sum(x_i*y_next - y_i*x_next)` and decides its sign under the policy.
+    /// For a simple ring, counterclockwise is positive; for a self-intersecting
+    /// walk this is signed algebraic area, not the area of its even-odd filled set.
+    /// Fewer than three vertices gives Exact/Structural Zero. Other rational
+    /// inputs use Exact/Exact accumulation; symbolic fallback may remain Unknown
+    /// or return an Approximate sign. The outcome receipt must be retained.
+    /// Native rational reduction borrows coordinates without a term buffer.
+    /// Wide arithmetic and symbolic fallback can allocate with ring length.
+    /// A failed reservation for symbolic product pairs returns
+    /// [`crate::RefinementNeed::StorageUnavailable`] at [`Escalation::Undecided`].
+    pub fn area_sign(self, policy: PredicatePolicy) -> PredicateOutcome<Sign> {
+        ring_area_sign_by(
+            self.len(),
+            |i| {
+                let p = self.vertex(i);
+                [&p.x, &p.y]
+            },
+            policy,
+        )
     }
 
     /// Classify local turn consistency without computing area or edge counts.
@@ -370,7 +369,7 @@ impl<'a> RingView<'a> {
     /// All zero turns give degeneracy. Uniform turns do not prove simplicity.
     ///
     /// Unresolved orientations return [`PredicateOutcome::Unknown`] with
-    /// their reason and stage, never a decided [`RingConvexity::Unknown`].
+    /// their reason and stage.
     /// The scan uses constant state. Scalar operations can allocate and
     /// have no cumulative work or memory limit here.
     pub fn turns(self, policy: PredicatePolicy) -> PredicateOutcome<RingConvexity> {
@@ -437,7 +436,7 @@ impl<'a> RingView<'a> {
             known_degenerate_edges: 0,
             known_axis_aligned_edges: 0,
             unknown_edge_zero_status: 0,
-            signed_area: ring_area_sign_view(self, policy),
+            signed_area: self.area_sign(policy),
             convexity: self.turns(policy),
         };
 
@@ -465,6 +464,81 @@ impl<'a> RingView<'a> {
         facts
     }
 
+    /// Classify a point against a closed polygonal ring by the even-odd rule with an
+    /// explicit predicate escalation policy.
+    ///
+    /// Each edge's boundary test precedes its positive-x ray-crossing test; this is
+    /// one edge-by-edge pass, not a separate global boundary pass. No intersection
+    /// coordinates are constructed. Strict-above y comparisons give the vertex
+    /// crossing convention, and a repeated closing vertex is accepted.
+    ///
+    /// Fewer than three supplied vertices returns Outside without testing boundary,
+    /// including a query on a supplied point/segment. Other outcomes retain the
+    /// weakest consumed certainty and highest stage. The first Unknown stops
+    /// traversal. The walk uses constant auxiliary space outside the predicates
+    /// and retains no per-edge report.
+    pub fn locate_even_odd(
+        self,
+        point: &Point2,
+        policy: PredicatePolicy,
+    ) -> PredicateOutcome<RingPointLocation> {
+        even_odd_location(self, point, policy, |_| {})
+    }
+
+    /// Include both the interior and boundary under the even-odd rule.
+    /// Preserve the receipt or unresolved decision from [`Self::locate_even_odd`].
+    /// Walks with fewer than three positions return false even at a supplied vertex.
+    pub fn contains_even_odd(
+        self,
+        point: &Point2,
+        policy: PredicatePolicy,
+    ) -> PredicateOutcome<bool> {
+        map_outcome(
+            self.locate_even_odd(point, policy),
+            RingPointLocation::is_inside_or_boundary,
+        )
+    }
+
+    /// Locate the point as in [`Self::locate_even_odd`] and retain each visited edge.
+    /// Edge indices are traversal positions, including when vertices repeat.
+    /// A boundary hit ends the report at that edge. Keep the enclosing outcome
+    /// for the combined certainty and stage. Uncertainty publishes no prefix.
+    ///
+    /// For at least three positions, reserve a full walk before any predicates.
+    /// Reservation failure returns [`RefinementNeed::StorageUnavailable`] at
+    /// [`Escalation::Undecided`]. Scalar allocations remain independently unbounded.
+    pub fn even_odd_report(
+        self,
+        point: &Point2,
+        policy: PredicatePolicy,
+    ) -> PredicateOutcome<RingEvenOddReport> {
+        let mut edges = Vec::new();
+        if self.len() >= 3 && edges.try_reserve_exact(self.len()).is_err() {
+            return PredicateOutcome::unknown(
+                RefinementNeed::StorageUnavailable,
+                Escalation::Undecided,
+            );
+        }
+        let mut report = RingEvenOddReport {
+            location: RingPointLocation::Outside,
+            edge_count: self.len(),
+            crossing_count: 0,
+            boundary_edge: None,
+            edges,
+        };
+        let outcome = even_odd_location(self, point, policy, |edge| {
+            if edge.is_boundary() {
+                report.boundary_edge = Some(edge.edge_index);
+            }
+            report.crossing_count += usize::from(edge.crosses_right);
+            report.edges.push(edge);
+        });
+        map_outcome(outcome, |location| {
+            report.location = location;
+            report
+        })
+    }
+
     /// Visit the cyclic edges of a prefix of the walk. Turn scans can
     /// omit one closing vertex while edge counts use every position.
     fn edges(self, len: usize) -> impl Iterator<Item = (&'a Point2, &'a Point2)> {
@@ -472,14 +546,6 @@ impl<'a> RingView<'a> {
             let next = if i + 1 == len { 0 } else { i + 1 };
             (self.vertex(i), self.vertex(next))
         })
-    }
-
-    /// Reject the first invalid reference before any geometric shortcut.
-    fn checked(points: &'a [Point2], indices: Option<&'a [usize]>) -> Option<Self> {
-        if indices.is_some_and(|ring| ring.iter().any(|&i| i >= points.len())) {
-            return None;
-        }
-        Some(Self { points, indices })
     }
 
     /// Raw number of positions, including any explicit closing vertices.
@@ -491,112 +557,6 @@ impl<'a> RingView<'a> {
     fn vertex(self, i: usize) -> &'a Point2 {
         &self.points[self.indices.map_or(i, |ring| ring[i])]
     }
-}
-
-/// Build structural facts for a closed polygonal ring with an explicit policy.
-///
-/// Borrows vertices, evaluates signed area and local turns, then counts
-/// raw cyclic-edge structural patterns. Retains a repeated closing vertex in
-/// counts but omits one structurally equal closing vertex from the turn scan.
-/// The returned area/turn fields discard decision receipts; see [`Ring2Facts`].
-pub fn ring2_facts_with_policy(points: &[Point2], policy: PredicatePolicy) -> Ring2Facts {
-    RingView::direct(points).report(policy).into_facts()
-}
-
-/// Build structural facts for an indexed closed polygonal ring with an explicit
-/// policy.
-/// Returns None for any out-of-range index; otherwise retains the supplied
-/// order/repetitions and the same receipt-loss behavior as [`crate::ring2_facts`].
-pub fn indexed_ring2_facts_with_policy(
-    points: &[Point2],
-    ring: &[usize],
-    policy: PredicatePolicy,
-) -> Option<Ring2Facts> {
-    Some(RingView::indexed(points, ring)?.report(policy).into_facts())
-}
-
-/// Classify local turn consistency for a closed polygonal ring with a policy.
-///
-/// Ignores one structurally repeated closing vertex, then visits local triples
-/// until Unknown, both turn signs, or the end. Zero turns are ignored; all zero
-/// or fewer than three effective vertices gives Degenerate. This is not a
-/// simplicity or global convexity test. Child certainty/stage is discarded,
-/// so approximate-policy labels are not unqualified geometric proofs.
-/// Use [`RingView::turns`] for a qualified decision.
-pub fn ring_convexity_with_policy(points: &[Point2], policy: PredicatePolicy) -> RingConvexity {
-    RingView::direct(points)
-        .turns(policy)
-        .value()
-        .unwrap_or(RingConvexity::Unknown)
-}
-
-/// Classify local turn consistency for an indexed closed polygonal ring with a
-/// policy.
-/// None means an invalid vertex index; Some may contain RingConvexity::Unknown.
-/// Use [`RingView::indexed`] and [`RingView::turns`] to keep the receipt.
-pub fn indexed_ring_convexity_with_policy(
-    points: &[Point2],
-    ring: &[usize],
-    policy: PredicatePolicy,
-) -> Option<RingConvexity> {
-    Some(
-        RingView::indexed(points, ring)?
-            .turns(policy)
-            .value()
-            .unwrap_or(RingConvexity::Unknown),
-    )
-}
-
-/// Return the sign of twice the signed area of a closed polygonal ring.
-///
-/// The input may repeat its first vertex at the end; the repeated closing edge
-/// contributes zero. The function constructs the exact shoelace expression
-/// `sum(x_i*y_next - y_i*x_next)` and decides its sign under the policy.
-/// For a simple ring, counterclockwise is positive; for a self-intersecting
-/// walk this is signed algebraic area, not the area of its even-odd filled set.
-/// This function keeps the determinant
-/// in `hyperlimit` because orientation/winding is a predicate-level decision;
-/// ring storage and material/hole roles belong in `hypercurve` or `hypertri`.
-/// Fewer than three vertices gives Exact/Structural Zero. Other rational
-/// inputs use Exact/Exact accumulation; symbolic fallback may remain Unknown
-/// or return an Approximate sign. The outcome receipt must be retained.
-/// Native rational reduction borrows coordinates without a term buffer.
-/// Wide arithmetic and symbolic fallback can allocate with ring length.
-/// A failed reservation for symbolic product pairs returns
-/// [`crate::RefinementNeed::StorageUnavailable`] at [`Escalation::Undecided`].
-pub fn ring_area_sign_with_policy(
-    points: &[Point2],
-    policy: PredicatePolicy,
-) -> PredicateOutcome<Sign> {
-    ring_area_sign_view(RingView::direct(points), policy)
-}
-
-/// Return the sign of twice the signed area of an indexed closed polygonal ring
-/// with an explicit predicate escalation policy.
-/// Every index is checked before applying the short-ring convention. An invalid
-/// index returns Unknown/Unsupported at Undecided stage, even in a short ring.
-/// Valid indices use the same storage and receipt rules as [`crate::ring_area_sign`].
-pub fn indexed_ring_area_sign_with_policy(
-    points: &[Point2],
-    ring: &[usize],
-    policy: PredicatePolicy,
-) -> PredicateOutcome<Sign> {
-    let Some(view) = RingView::checked(points, Some(ring)) else {
-        return PredicateOutcome::unknown(RefinementNeed::Unsupported, Escalation::Undecided);
-    };
-    ring_area_sign_view(view, policy)
-}
-
-/// Feed the planar walk to the same cyclic sum used by spatial projections.
-fn ring_area_sign_view(points: RingView<'_>, policy: PredicatePolicy) -> PredicateOutcome<Sign> {
-    ring_area_sign_by(
-        points.len(),
-        |i| {
-            let p = points.vertex(i);
-            [&p.x, &p.y]
-        },
-        policy,
-    )
 }
 
 /// Sign the shoelace sum of a stable, replayable coordinate projection.
@@ -686,118 +646,6 @@ fn exact_rational_ring_area_sign<'a>(
         Certainty::Exact,
         Escalation::Exact,
     ))
-}
-
-/// Classify a point against a closed polygonal ring by the even-odd rule with an
-/// explicit predicate escalation policy.
-///
-/// Each edge's boundary test precedes its positive-x ray-crossing test; this is
-/// one edge-by-edge pass, not a separate global boundary pass. No intersection
-/// coordinates are constructed. Strict-above y comparisons give the vertex
-/// crossing convention, and a repeated closing vertex is accepted.
-///
-/// Fewer than three supplied vertices returns Outside without testing boundary,
-/// including a query on a supplied point/segment. Other outcomes retain the
-/// weakest consumed certainty and highest stage. The first Unknown stops
-/// traversal. The walk uses constant auxiliary space outside the predicates
-/// and retains no per-edge report.
-pub fn classify_point_ring_even_odd_with_policy(
-    ring: &[Point2],
-    point: &Point2,
-    policy: PredicatePolicy,
-) -> PredicateOutcome<RingPointLocation> {
-    even_odd_location(RingView::direct(ring), point, policy, |_| {})
-}
-
-/// Policy-controlled report-bearing variant of
-/// [`crate::classify_point_ring_even_odd`].
-/// Retains visited edge decisions; the outcome, not the report fields, carries
-/// certainty/stage. For three or more points, reserves space for every edge
-/// before classification. Failure returns [`crate::RefinementNeed::StorageUnavailable`].
-/// A boundary result is a prefix. Unknown publishes no partial report.
-pub fn classify_point_ring_even_odd_report_with_policy(
-    ring: &[Point2],
-    point: &Point2,
-    policy: PredicatePolicy,
-) -> PredicateOutcome<RingEvenOddReport> {
-    even_odd_report(ring, None, point, policy)
-}
-
-/// Classify a point against an indexed closed polygonal ring by the even-odd
-/// rule with an explicit predicate escalation policy.
-/// Invalid indices yield Unknown/Unsupported at Undecided stage. Valid input
-/// uses the same decisions and certainty as the indexed report. The walk
-/// borrows both slices without copying references or storing edge decisions.
-pub fn classify_point_indexed_ring_even_odd_with_policy(
-    points: &[Point2],
-    ring: &[usize],
-    point: &Point2,
-    policy: PredicatePolicy,
-) -> PredicateOutcome<RingPointLocation> {
-    let Some(view) = RingView::checked(points, Some(ring)) else {
-        return PredicateOutcome::unknown(RefinementNeed::Unsupported, Escalation::Undecided);
-    };
-    even_odd_location(view, point, policy, |_| {})
-}
-
-/// Policy-controlled report-bearing variant of
-/// [`crate::classify_point_indexed_ring_even_odd`].
-/// Checks all indices before classification, preserving order and repetitions.
-/// A valid ring of at least three positions needs a full edge reservation.
-/// Failure returns [`crate::RefinementNeed::StorageUnavailable`] without a report.
-/// Report edge indices are positions within `ring`, not indices into `points`.
-pub fn classify_point_indexed_ring_even_odd_report_with_policy(
-    points: &[Point2],
-    ring: &[usize],
-    point: &Point2,
-    policy: PredicatePolicy,
-) -> PredicateOutcome<RingEvenOddReport> {
-    even_odd_report(points, Some(ring), point, policy)
-}
-
-/// Publish a report only after the same walk used for location queries
-/// has decided. A boundary stops the report at the first incident edge.
-fn even_odd_report(
-    points: &[Point2],
-    indices: Option<&[usize]>,
-    point: &Point2,
-    policy: PredicatePolicy,
-) -> PredicateOutcome<RingEvenOddReport> {
-    let Some(view) = RingView::checked(points, indices) else {
-        return PredicateOutcome::unknown(RefinementNeed::Unsupported, Escalation::Undecided);
-    };
-    let mut edges = Vec::new();
-    if view.len() >= 3 && edges.try_reserve_exact(view.len()).is_err() {
-        return PredicateOutcome::unknown(
-            RefinementNeed::StorageUnavailable,
-            Escalation::Undecided,
-        );
-    }
-    let mut report = RingEvenOddReport {
-        location: RingPointLocation::Outside,
-        edge_count: view.len(),
-        crossing_count: 0,
-        boundary_edge: None,
-        edges,
-    };
-    let outcome = even_odd_location(view, point, policy, |edge| {
-        if edge.is_boundary() {
-            report.boundary_edge = Some(edge.edge_index);
-        }
-        report.crossing_count += usize::from(edge.crosses_right);
-        report.edges.push(edge);
-    });
-    match outcome {
-        PredicateOutcome::Decided {
-            value,
-            certainty,
-            stage,
-        } => {
-            report.location = value;
-            PredicateOutcome::decided(report, certainty, stage)
-        }
-        PredicateOutcome::Unknown { needed, stage } => PredicateOutcome::unknown(needed, stage),
-    }
 }
 
 /// Visit a checked ring in source order. Test orientation and boundary
@@ -910,44 +758,6 @@ fn even_odd_location(
         trace.certainty,
         trace.stage,
     )
-}
-
-/// Return whether `point` is inside or on the boundary of `ring` by the
-/// even-odd rule with an explicit predicate escalation policy.
-/// Maps the location to a Boolean without dropping the outcome's qualification
-/// or Unknown. Short rings return false even at a supplied vertex.
-pub fn point_in_ring_even_odd_with_policy(
-    ring: &[Point2],
-    point: &Point2,
-    policy: PredicatePolicy,
-) -> PredicateOutcome<bool> {
-    match classify_point_ring_even_odd_with_policy(ring, point, policy) {
-        PredicateOutcome::Decided {
-            value,
-            certainty,
-            stage,
-        } => PredicateOutcome::decided(value.is_inside_or_boundary(), certainty, stage),
-        PredicateOutcome::Unknown { needed, stage } => PredicateOutcome::unknown(needed, stage),
-    }
-}
-
-/// Return whether `point` is inside or on the boundary of an indexed ring by
-/// the even-odd rule with an explicit predicate escalation policy.
-/// Preserves invalid-index Unknown and all qualification from the indexed classifier.
-pub fn point_in_indexed_ring_even_odd_with_policy(
-    points: &[Point2],
-    ring: &[usize],
-    point: &Point2,
-    policy: PredicatePolicy,
-) -> PredicateOutcome<bool> {
-    match classify_point_indexed_ring_even_odd_with_policy(points, ring, point, policy) {
-        PredicateOutcome::Decided {
-            value,
-            certainty,
-            stage,
-        } => PredicateOutcome::decided(value.is_inside_or_boundary(), certainty, stage),
-        PredicateOutcome::Unknown { needed, stage } => PredicateOutcome::unknown(needed, stage),
-    }
 }
 
 /// Checks boundary/straddle metadata shape and the stored crossing truth table.
@@ -1069,18 +879,21 @@ mod tests {
         let line = [p2(0, 0), p2(1, 1), p2(2, 2)];
 
         assert_eq!(
-            crate::ring_area_sign(&ccw, APPROX).value(),
+            RingView::direct(&ccw).area_sign(APPROX).value(),
             Some(Sign::Positive)
         );
         assert_eq!(
-            crate::ring_area_sign(&cw, APPROX).value(),
+            RingView::direct(&cw).area_sign(APPROX).value(),
             Some(Sign::Negative)
         );
         assert_eq!(
-            crate::ring_area_sign(&line, APPROX).value(),
+            RingView::direct(&line).area_sign(APPROX).value(),
             Some(Sign::Zero)
         );
-        assert_eq!(crate::ring_area_sign(&[], APPROX).value(), Some(Sign::Zero));
+        assert_eq!(
+            RingView::direct(&[]).area_sign(APPROX).value(),
+            Some(Sign::Zero)
+        );
     }
 
     #[test]
@@ -1093,7 +906,7 @@ mod tests {
             rational_p2(40, 40, 11),
             rational_p2(0, 40, 11),
         ];
-        let outcome = crate::ring_area_sign(&ring, APPROX);
+        let outcome = RingView::direct(&ring).area_sign(APPROX);
         assert!(matches!(
             outcome,
             PredicateOutcome::Decided {
@@ -1110,19 +923,27 @@ mod tests {
         let ring = [p2(0, 0), p2(4, 0), p2(4, 4), p2(0, 4)];
 
         assert_eq!(
-            crate::classify_point_ring_even_odd(&ring, &p2(2, 2), APPROX).value(),
+            RingView::direct(&ring)
+                .locate_even_odd(&p2(2, 2), APPROX)
+                .value(),
             Some(RingPointLocation::Inside)
         );
         assert_eq!(
-            crate::classify_point_ring_even_odd(&ring, &p2(5, 2), APPROX).value(),
+            RingView::direct(&ring)
+                .locate_even_odd(&p2(5, 2), APPROX)
+                .value(),
             Some(RingPointLocation::Outside)
         );
         assert_eq!(
-            crate::classify_point_ring_even_odd(&ring, &p2(4, 2), APPROX).value(),
+            RingView::direct(&ring)
+                .locate_even_odd(&p2(4, 2), APPROX)
+                .value(),
             Some(RingPointLocation::Boundary)
         );
         assert_eq!(
-            crate::point_in_ring_even_odd(&ring, &p2(4, 2), APPROX).value(),
+            RingView::direct(&ring)
+                .contains_even_odd(&p2(4, 2), APPROX)
+                .value(),
             Some(true)
         );
     }
@@ -1133,7 +954,8 @@ mod tests {
     fn point_ring_even_odd_report_retains_crossing_parity() {
         let ring = [p2(0, 0), p2(4, 0), p2(4, 4), p2(0, 4)];
         let point = p2(2, 2);
-        let report = crate::classify_point_ring_even_odd_report(&ring, &point, APPROX)
+        let report = RingView::direct(&ring)
+            .even_odd_report(&point, APPROX)
             .value()
             .expect("axis-aligned square containment should decide exactly");
 
@@ -1167,7 +989,8 @@ mod tests {
         let ring = [p2(0, 0), p2(4, 0), p2(4, 4), p2(0, 4)];
         let view = RingView::direct(&ring);
         for policy in [PredicatePolicy::STRICT, APPROX] {
-            let mut report = crate::classify_point_ring_even_odd_report(&ring, &p2(2, 0), policy)
+            let mut report = RingView::direct(&ring)
+                .even_odd_report(&p2(2, 0), policy)
                 .value()
                 .unwrap();
             let query = p2(2, 2);
@@ -1211,7 +1034,8 @@ mod tests {
     fn point_ring_even_odd_report_keeps_boundary_and_parity_distinct() {
         let ring = [p2(0, 0), p2(4, 0), p2(4, 4), p2(0, 4)];
         let point = p2(4, 2);
-        let report = crate::classify_point_ring_even_odd_report(&ring, &point, APPROX)
+        let report = RingView::direct(&ring)
+            .even_odd_report(&point, APPROX)
             .value()
             .expect("edge boundary should decide exactly");
 
@@ -1233,10 +1057,12 @@ mod tests {
     /// Checks diamond inside/outside parity when the ray passes through vertex heights.
     fn point_ring_even_odd_report_handles_vertex_straddles_without_double_counting() {
         let diamond = [p2(0, 2), p2(2, 4), p2(4, 2), p2(2, 0)];
-        let inside = crate::classify_point_ring_even_odd_report(&diamond, &p2(2, 2), APPROX)
+        let inside = RingView::direct(&diamond)
+            .even_odd_report(&p2(2, 2), APPROX)
             .value()
             .expect("diamond interior should decide exactly");
-        let outside = crate::classify_point_ring_even_odd_report(&diamond, &p2(5, 2), APPROX)
+        let outside = RingView::direct(&diamond)
+            .even_odd_report(&p2(5, 2), APPROX)
             .value()
             .expect("diamond exterior should decide exactly");
 
@@ -1252,7 +1078,8 @@ mod tests {
     /// Requires CollinearOutside metadata for a query beyond a horizontal square edge.
     fn point_ring_even_odd_report_retains_collinear_outside_edge_evidence() {
         let ring = [p2(0, 0), p2(4, 0), p2(4, 4), p2(0, 4)];
-        let report = crate::classify_point_ring_even_odd_report(&ring, &p2(6, 0), APPROX)
+        let report = RingView::direct(&ring)
+            .even_odd_report(&p2(6, 0), APPROX)
             .value()
             .expect("collinear exterior point should decide exactly");
 
@@ -1265,16 +1092,17 @@ mod tests {
     }
 
     #[test]
-    /// Checks an indexed square report's location/parity/metadata and invalid-index decline.
+    /// Check the indexed square’s parity, edge records and invalid reference diagnostic.
     /// Replay borrows the original indices and ignores the unused point.
     fn indexed_ring_even_odd_report_replays_caller_topology() {
         let points = [p2(9, 9), p2(0, 0), p2(4, 0), p2(4, 4), p2(0, 4)];
         let ring = [1, 2, 3, 4];
         let point = p2(2, 2);
-        let report =
-            crate::classify_point_indexed_ring_even_odd_report(&points, &ring, &point, APPROX)
-                .value()
-                .expect("indexed square containment should decide exactly");
+        let report = RingView::indexed(&points, &ring)
+            .unwrap()
+            .even_odd_report(&point, APPROX)
+            .value()
+            .expect("indexed square containment should decide exactly");
 
         assert_eq!(report.location, RingPointLocation::Inside);
         assert_eq!(report.crossing_count, 1);
@@ -1293,10 +1121,13 @@ mod tests {
                 Escalation::Exact
             )
         );
-        assert!(
-            crate::classify_point_indexed_ring_even_odd_report(&points, &[1, 99], &point, APPROX)
-                .value()
-                .is_none()
+        assert_eq!(
+            RingView::indexed(&points, &[1, 99]).err(),
+            Some(RingIndexError {
+                position: 1,
+                index: 99,
+                vertex_count: points.len()
+            })
         );
     }
 
@@ -1306,7 +1137,9 @@ mod tests {
         let ring = [p2(0, 0), p2(4, 0), p2(4, 4), p2(0, 4), p2(0, 0)];
 
         assert_eq!(
-            crate::classify_point_ring_even_odd(&ring, &p2(1, 1), APPROX).value(),
+            RingView::direct(&ring)
+                .locate_even_odd(&p2(1, 1), APPROX)
+                .value(),
             Some(RingPointLocation::Inside)
         );
     }
@@ -1315,86 +1148,98 @@ mod tests {
     /// Checks raw duplicate-closing edge counts alongside area and local-turn summaries.
     fn ring_facts_count_raw_edges_but_classify_open_turns() {
         let ring = [p2(0, 0), p2(4, 0), p2(4, 3), p2(0, 3), p2(0, 0)];
-        let facts = crate::ring2_facts(&ring, APPROX);
+        let facts = RingView::direct(&ring).report(APPROX);
 
         assert_eq!(facts.vertex_count, 5);
         assert_eq!(facts.known_degenerate_edges, 1);
         assert_eq!(facts.known_axis_aligned_edges, 4);
         assert_eq!(facts.unknown_edge_zero_status, 0);
-        assert_eq!(facts.signed_area, Some(Sign::Positive));
-        assert_eq!(facts.convexity, RingConvexity::LocallyConvex);
+        assert_eq!(
+            facts.signed_area,
+            PredicateOutcome::decided(Sign::Positive, Certainty::Exact, Escalation::Exact)
+        );
+        assert_eq!(
+            facts.convexity,
+            PredicateOutcome::decided(
+                RingConvexity::LocallyConvex,
+                Certainty::Exact,
+                Escalation::Exact
+            )
+        );
     }
 
     #[test]
-    /// Checks indexed area, location, turns and Boolean membership plus invalid fact indices.
+    /// Check area, location, turns and inclusive membership on the same indexed walk.
     fn indexed_ring_predicates_reuse_caller_topology() {
         let points = [p2(9, 9), p2(0, 0), p2(4, 0), p2(4, 4), p2(0, 4)];
         let ring = [1, 2, 3, 4];
+        let view = RingView::indexed(&points, &ring).unwrap();
 
+        assert_eq!(view.area_sign(APPROX).value(), Some(Sign::Positive));
         assert_eq!(
-            crate::indexed_ring_area_sign(&points, &ring, APPROX).value(),
-            Some(Sign::Positive)
-        );
-        assert_eq!(
-            crate::classify_point_indexed_ring_even_odd(&points, &ring, &p2(2, 2), APPROX).value(),
+            view.locate_even_odd(&p2(2, 2), APPROX).value(),
             Some(RingPointLocation::Inside)
         );
         assert_eq!(
-            crate::indexed_ring_convexity(&points, &ring, APPROX),
-            Some(RingConvexity::LocallyConvex)
+            view.turns(APPROX),
+            PredicateOutcome::decided(
+                RingConvexity::LocallyConvex,
+                Certainty::Exact,
+                Escalation::Exact
+            )
         );
-        assert!(crate::indexed_ring2_facts(&points, &[1, 99], APPROX).is_none());
+        assert_eq!(
+            RingView::indexed(&points, &[1, 99]).err(),
+            Some(RingIndexError {
+                position: 1,
+                index: 99,
+                vertex_count: 5
+            })
+        );
 
         assert_eq!(
-            ring_convexity_with_policy(&points[1..], APPROX),
-            RingConvexity::LocallyConvex
+            RingView::direct(&points[1..]).turns(APPROX),
+            PredicateOutcome::decided(
+                RingConvexity::LocallyConvex,
+                Certainty::Exact,
+                Escalation::Exact
+            )
         );
         assert_eq!(
-            point_in_indexed_ring_even_odd_with_policy(
-                &points,
-                &ring,
-                &p2(2, 2),
-                PredicatePolicy::STRICT,
-            )
-            .value(),
+            view.contains_even_odd(&p2(2, 2), PredicatePolicy::STRICT)
+                .value(),
             Some(true)
         );
     }
 
     #[test]
-    /// Checks Unknown propagation through report, location, indexed and Boolean wrappers.
+    /// Require the unresolved height to stop every query on either traversal.
     fn strict_even_odd_classifier_propagates_unresolved_comparisons() {
         let ring = [p2(0, 0), p2(4, 0), p2(4, 4), p2(0, 4)];
         let point = Point2::new(Real::from(2), terminal_zero());
         assert!(matches!(
-            classify_point_ring_even_odd_report_with_policy(&ring, &point, PredicatePolicy::STRICT,),
+            RingView::direct(&ring).even_odd_report(&point, PredicatePolicy::STRICT),
             PredicateOutcome::Unknown { .. }
         ));
 
         assert!(matches!(
-            classify_point_ring_even_odd_with_policy(&ring, &point, PredicatePolicy::STRICT),
+            RingView::direct(&ring).locate_even_odd(&point, PredicatePolicy::STRICT),
             PredicateOutcome::Unknown { .. }
         ));
         assert!(matches!(
-            classify_point_indexed_ring_even_odd_with_policy(
-                &ring,
-                &[0, 1, 2, 3],
-                &point,
-                PredicatePolicy::STRICT,
-            ),
+            RingView::indexed(&ring, &[0, 1, 2, 3])
+                .unwrap()
+                .locate_even_odd(&point, PredicatePolicy::STRICT),
             PredicateOutcome::Unknown { .. }
         ));
         assert!(matches!(
-            point_in_ring_even_odd_with_policy(&ring, &point, PredicatePolicy::STRICT),
+            RingView::direct(&ring).contains_even_odd(&point, PredicatePolicy::STRICT),
             PredicateOutcome::Unknown { .. }
         ));
         assert!(matches!(
-            point_in_indexed_ring_even_odd_with_policy(
-                &ring,
-                &[0, 1, 2, 3],
-                &point,
-                PredicatePolicy::STRICT,
-            ),
+            RingView::indexed(&ring, &[0, 1, 2, 3])
+                .unwrap()
+                .contains_even_odd(&point, PredicatePolicy::STRICT),
             PredicateOutcome::Unknown { .. }
         ));
     }
@@ -1402,13 +1247,14 @@ mod tests {
     #[test]
     /// Checks empty/diagonal/unknown-zero summaries and typed invalid-index area failure.
     fn ring_facts_cover_empty_indexed_diagonal_and_unknown_edges() {
-        let empty = ring2_facts_with_policy(&[], APPROX);
+        let empty = RingView::direct(&[]).report(APPROX);
         assert_eq!(empty.vertex_count, 0);
         assert_eq!(empty.known_degenerate_edges, 0);
 
         let diagonal = [p2(0, 0), p2(1, 1), p2(2, 3)];
-        let facts = indexed_ring2_facts_with_policy(&diagonal, &[0, 1, 2], APPROX)
-            .expect("valid indices should retain ring facts");
+        let facts = RingView::indexed(&diagonal, &[0, 1, 2])
+            .unwrap()
+            .report(APPROX);
         assert_eq!(facts.vertex_count, 3);
         assert_eq!(facts.known_axis_aligned_edges, 0);
         assert_eq!(facts.unknown_edge_zero_status, 0);
@@ -1418,17 +1264,17 @@ mod tests {
             Point2::new(terminal_zero(), Real::from(1)),
             p2(2, 2),
         ];
-        let facts = ring2_facts_with_policy(&unresolved, PredicatePolicy::STRICT);
+        let facts = RingView::direct(&unresolved).report(PredicatePolicy::STRICT);
         assert!(facts.unknown_edge_zero_status > 0);
 
-        assert!(indexed_ring2_facts_with_policy(&diagonal, &[0, 9], APPROX).is_none());
-        assert!(matches!(
-            indexed_ring_area_sign_with_policy(&diagonal, &[0, 9], APPROX),
-            PredicateOutcome::Unknown {
-                needed: RefinementNeed::Unsupported,
-                stage: Escalation::Undecided,
-            }
-        ));
+        let expected = RingIndexError {
+            position: 1,
+            index: 9,
+            vertex_count: diagonal.len(),
+        };
+        let invalid = RingView::indexed(&diagonal, &[0, 9]);
+        assert_eq!(invalid.map(|view| view.report(APPROX)), Err(expected));
+        assert_eq!(invalid.map(|view| view.area_sign(APPROX)), Err(expected));
     }
 
     #[test]
@@ -1436,13 +1282,10 @@ mod tests {
     /// Short walks replay structurally without evaluating an edge.
     fn degenerate_ring_reports_are_exact_and_replayable() {
         for ring in [&[][..], &[p2(0, 0)][..], &[p2(0, 0), p2(1, 0)][..]] {
-            let report = classify_point_ring_even_odd_report_with_policy(
-                ring,
-                &p2(0, 0),
-                PredicatePolicy::STRICT,
-            )
-            .value()
-            .expect("rings with fewer than three points have an exact outside result");
+            let report = RingView::direct(ring)
+                .even_odd_report(&p2(0, 0), PredicatePolicy::STRICT)
+                .value()
+                .expect("rings with fewer than three points have an exact outside result");
             assert_eq!(report.location, RingPointLocation::Outside);
             assert_eq!(report.edge_count, ring.len());
             assert_eq!(report.validate(), Ok(()));
@@ -1458,7 +1301,8 @@ mod tests {
     fn ring_report_validation_rejects_a_different_boundary_index() {
         let ring = [p2(0, 0), p2(4, 0), p2(4, 4), p2(0, 4)];
         let point = p2(4, 2);
-        let mut report = classify_point_ring_even_odd_report_with_policy(&ring, &point, APPROX)
+        let mut report = RingView::direct(&ring)
+            .even_odd_report(&point, APPROX)
             .value()
             .expect("boundary classification should decide");
         report.boundary_edge = Some(0);
@@ -1472,20 +1316,36 @@ mod tests {
     /// Checks short, uniform-turn, zero-turn, mixed-turn and strict unresolved summaries.
     fn ring_convexity_covers_turn_classes_and_unresolved_turns() {
         assert_eq!(
-            ring_convexity_with_policy(&[p2(0, 0), p2(1, 0)], APPROX),
-            RingConvexity::Degenerate
+            RingView::direct(&[p2(0, 0), p2(1, 0)]).turns(APPROX),
+            PredicateOutcome::decided(
+                RingConvexity::Degenerate,
+                Certainty::Exact,
+                Escalation::Structural
+            )
         );
         assert_eq!(
-            ring_convexity_with_policy(&[p2(0, 0), p2(0, 2), p2(2, 2), p2(2, 0)], APPROX),
-            RingConvexity::LocallyConvex
+            RingView::direct(&[p2(0, 0), p2(0, 2), p2(2, 2), p2(2, 0)]).turns(APPROX),
+            PredicateOutcome::decided(
+                RingConvexity::LocallyConvex,
+                Certainty::Exact,
+                Escalation::Exact
+            )
         );
         assert_eq!(
-            ring_convexity_with_policy(&[p2(0, 0), p2(1, 1), p2(2, 2)], APPROX),
-            RingConvexity::Degenerate
+            RingView::direct(&[p2(0, 0), p2(1, 1), p2(2, 2)]).turns(APPROX),
+            PredicateOutcome::decided(
+                RingConvexity::Degenerate,
+                Certainty::Exact,
+                Escalation::Exact
+            )
         );
         assert_eq!(
-            ring_convexity_with_policy(&[p2(0, 0), p2(2, 0), p2(1, 1), p2(2, 2), p2(0, 2)], APPROX,),
-            RingConvexity::MixedTurns
+            RingView::direct(&[p2(0, 0), p2(2, 0), p2(1, 1), p2(2, 2), p2(0, 2)]).turns(APPROX),
+            PredicateOutcome::decided(
+                RingConvexity::MixedTurns,
+                Certainty::Exact,
+                Escalation::Exact
+            )
         );
 
         let unresolved = [
@@ -1494,8 +1354,8 @@ mod tests {
             Point2::new(Real::from(2), terminal_zero()),
         ];
         assert_eq!(
-            ring_convexity_with_policy(&unresolved, PredicatePolicy::STRICT),
-            RingConvexity::Unknown
+            RingView::direct(&unresolved).turns(PredicatePolicy::STRICT),
+            PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided)
         );
     }
 
@@ -1573,12 +1433,110 @@ mod tests {
         );
     }
 
+    /// Two laps of the same square double signed area but cancel parity.
+    /// Reversing both laps reverses the area sign and preserves the two
+    /// crossings. Repeated positions are part of the walk, including in replay.
+    #[test]
+    fn ring_double_winding_keeps_area_and_parity_separate() {
+        let points = [p2(0, 0), p2(4, 0), p2(4, 4), p2(0, 4)];
+        let query = p2(2, 2);
+        for (indices, sign) in [
+            ([0, 1, 2, 3, 0, 1, 2, 3], Sign::Positive),
+            ([3, 2, 1, 0, 3, 2, 1, 0], Sign::Negative),
+        ] {
+            let view = RingView::indexed(&points, &indices).unwrap();
+            for policy in [PredicatePolicy::STRICT, APPROX] {
+                assert_eq!(
+                    view.area_sign(policy),
+                    PredicateOutcome::decided(sign, Certainty::Exact, Escalation::Exact)
+                );
+                let report = view.even_odd_report(&query, policy);
+                let PredicateOutcome::Decided {
+                    value,
+                    certainty: Certainty::Exact,
+                    stage: Escalation::Exact,
+                } = report
+                else {
+                    panic!("rational double walk requires exact parity");
+                };
+                assert_eq!(value.edges.len(), 8);
+                assert_eq!(value.crossing_count, 2);
+                assert_eq!(value.location, RingPointLocation::Outside);
+                assert_eq!(
+                    value.replay(view, &query, policy),
+                    PredicateOutcome::decided(Ok(()), Certainty::Exact, Escalation::Exact)
+                );
+                assert_eq!(
+                    view.contains_even_odd(&query, policy),
+                    PredicateOutcome::decided(false, Certainty::Exact, Escalation::Exact)
+                );
+            }
+        }
+    }
+
+    /// A bad index preempts even a boundary hit at the first position.
+    /// Repeated errors identify the first invalid reference without scalar work.
+    #[test]
+    fn indexed_ring_rejects_first_bad_reference_before_every_query() {
+        let points = [
+            p2(0, 0),
+            p2(1, 0),
+            Point2::new(Real::from(2), terminal_zero()),
+        ];
+        let ids = [0, 1, 2, 3, usize::MAX];
+        let expected = RingIndexError {
+            position: 3,
+            index: 3,
+            vertex_count: 3,
+        };
+        assert_eq!(
+            expected.to_string(),
+            "ring position 3 references vertex 3 in a table of 3 vertices"
+        );
+        for policy in [PredicatePolicy::STRICT, APPROX] {
+            let check = || {
+                let invalid = RingView::indexed(&points, &ids);
+                assert_eq!(invalid.map(|v| v.report(policy)), Err(expected));
+                assert_eq!(invalid.map(|v| v.turns(policy)), Err(expected));
+                assert_eq!(invalid.map(|v| v.area_sign(policy)), Err(expected));
+                assert_eq!(
+                    invalid.map(|v| v.locate_even_odd(&points[0], policy)),
+                    Err(expected)
+                );
+                assert_eq!(
+                    invalid.map(|v| v.contains_even_odd(&points[0], policy)),
+                    Err(expected)
+                );
+                assert_eq!(
+                    invalid.map(|v| v.even_odd_report(&points[0], policy)),
+                    Err(expected)
+                );
+            };
+            #[cfg(feature = "dispatch-trace")]
+            {
+                use hyperreal::dispatch_trace as trace;
+                trace::reset();
+                trace::with_recording(check);
+                assert!(trace::take_trace().dispatch.is_empty());
+            }
+            #[cfg(not(feature = "dispatch-trace"))]
+            check();
+        }
+    }
+
     /// A reversed explicitly closed square has four negative turns and
     /// one collapsed edge. Invalid and short walks have distinct contracts.
     #[test]
     fn indexed_report_preserves_raw_counts_and_effective_turns() {
         let points = [p2(0, 0), p2(2, 0), p2(2, 2), p2(0, 2)];
-        assert!(RingView::indexed(&points, &[0, 4]).is_none());
+        assert_eq!(
+            RingView::indexed(&points, &[0, 4]).err(),
+            Some(RingIndexError {
+                position: 1,
+                index: 4,
+                vertex_count: 4
+            })
+        );
         for policy in [PredicatePolicy::STRICT, APPROX] {
             let short = RingView::indexed(&points, &[0, 1, 0]).unwrap();
             assert_eq!(
@@ -1712,7 +1670,8 @@ mod tests {
     /// Rejects two retained boundary records and checks three strict unresolved fixtures.
     fn ring_report_rejects_multiple_boundaries_and_propagates_late_unknowns() {
         let ring = [p2(0, 0), p2(4, 0), p2(4, 4), p2(0, 4)];
-        let boundary = classify_point_ring_even_odd_report_with_policy(&ring, &p2(4, 2), APPROX)
+        let boundary = RingView::direct(&ring)
+            .even_odd_report(&p2(4, 2), APPROX)
             .value()
             .expect("boundary report");
         let boundary_edge = boundary
@@ -1734,26 +1693,23 @@ mod tests {
 
         let unresolved = terminal_zero();
         assert!(matches!(
-            classify_point_ring_even_odd_report_with_policy(
-                &[p2(0, 0), p2(1, 0), p2(0, 1)],
+            RingView::direct(&[p2(0, 0), p2(1, 0), p2(0, 1)]).even_odd_report(
                 &Point2::new(unresolved.clone(), Real::zero()),
-                PredicatePolicy::STRICT,
+                PredicatePolicy::STRICT
             ),
             PredicateOutcome::Unknown { .. }
         ));
         assert!(matches!(
-            classify_point_ring_even_odd_report_with_policy(
-                &[p2(0, 0), p2(0, 1), p2(-1, 1)],
+            RingView::direct(&[p2(0, 0), p2(0, 1), p2(-1, 1)]).even_odd_report(
                 &Point2::new(Real::one(), unresolved.clone()),
-                PredicatePolicy::STRICT,
+                PredicatePolicy::STRICT
             ),
             PredicateOutcome::Unknown { .. }
         ));
         assert!(matches!(
-            classify_point_ring_even_odd_report_with_policy(
-                &[p2(0, -1), p2(0, 0), p2(-1, 0)],
+            RingView::direct(&[p2(0, -1), p2(0, 0), p2(-1, 0)]).even_odd_report(
                 &Point2::new(Real::one(), unresolved),
-                PredicatePolicy::STRICT,
+                PredicatePolicy::STRICT
             ),
             PredicateOutcome::Unknown { .. }
         ));
@@ -1774,9 +1730,11 @@ mod tests {
             } else {
                 PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided)
             };
-            assert_eq!(ring_area_sign_with_policy(&ring, policy), expected);
+            assert_eq!(RingView::direct(&ring).area_sign(policy), expected);
             assert_eq!(
-                indexed_ring_area_sign_with_policy(&ring, &[0, 1, 2], policy),
+                RingView::indexed(&ring, &[0, 1, 2])
+                    .unwrap()
+                    .area_sign(policy),
                 expected
             );
         }
@@ -1795,7 +1753,7 @@ mod tests {
         ];
         for policy in [PredicatePolicy::STRICT, APPROX] {
             trace::reset();
-            let outcome = trace::with_recording(|| ring_area_sign_with_policy(&ring, policy));
+            let outcome = trace::with_recording(|| RingView::direct(&ring).area_sign(policy));
             assert_eq!(
                 outcome,
                 PredicateOutcome::decided(Sign::Positive, Certainty::Exact, Escalation::Refined)
@@ -1820,7 +1778,8 @@ mod tests {
         let ring = [p2(0, 0), p2(4, 0), p2(4, 4), p2(0, 4)];
         for policy in [PredicatePolicy::STRICT, APPROX] {
             let classify = |q| {
-                classify_point_ring_even_odd_report_with_policy(&ring, &q, policy)
+                RingView::direct(&ring)
+                    .even_odd_report(&q, policy)
                     .value()
                     .unwrap()
             };

@@ -2,6 +2,13 @@
 
 Audit date: 2026-07-28
 
+## Ring follow-up on 2026-12-31
+
+The July inventory includes the retired `Ring2Facts` summary. Use
+`RingView::report` for a `Ring2Report` that retains the separate area
+and local turn outcomes, including their certainty or refinement needs.
+The [migration guide](../../docs/MIGRATIONS.md) covers indexed walks.
+
 ## Follow-up on 2026-12-21
 
 The registry, call graphs, size observations and measurements below describe

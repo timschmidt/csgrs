@@ -1739,8 +1739,8 @@ fn ring_area_sign(
 ) -> Result<Sign> {
     evaluator
         .decide(
-            hyperlimit::indexed_ring_area_sign(vertices, ring, evaluator.policy()),
-            "indexed_ring_area_sign",
+            predicates::indexed_ring(vertices, ring)?.area_sign(evaluator.policy()),
+            "RingView::area_sign",
         )
         .map(map_hyperlimit_sign)
 }

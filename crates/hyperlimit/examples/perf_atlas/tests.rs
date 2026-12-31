@@ -409,3 +409,55 @@ fn measured_turns_retain_qualification_and_failure_depth() {
     );
     assert_eq!(line.shape().unwrap().depth, 3);
 }
+
+/// Reversed winding and a query on an edge are decided but fail the
+/// planted polygon expectations. Unknown and approximate failures keep
+/// different reasons, and neither is counted as a successful measurement.
+#[test]
+fn polygon_measurements_require_the_expected_sign_and_location() {
+    let points = [(0, 0), (0, 4), (4, 4), (4, 0)].map(|(x, y)| Point2::new(x.into(), y.into()));
+    let view = hyperlimit::RingView::direct(&points);
+    let area =
+        |outcome| measured_polygon_result(outcome, Sign::Positive, "expected positive ring area");
+    let wrong = area(view.area_sign(STRICT));
+    assert!(!wrong.succeeded());
+    assert_eq!(
+        wrong.reason().as_deref(),
+        Some("expected positive ring area (Exact at Exact)")
+    );
+    let edge = Point2::new(0.into(), 2.into());
+    assert!(
+        !measured_polygon_result(
+            view.locate_even_odd(&edge, STRICT),
+            hyperlimit::RingPointLocation::Inside,
+            "expected interior parity"
+        )
+        .succeeded()
+    );
+    assert!(
+        !measured_polygon_result(
+            classify_point_convex_polygon2(&points, &edge, STRICT),
+            hyperlimit::ConvexPointLocation::Inside,
+            "expected strict convex interior"
+        )
+        .succeeded()
+    );
+    let flat = [
+        points[0].clone(),
+        points[3].clone(),
+        Point2::new(2.into(), angle_addition_zero()),
+    ];
+    let view = hyperlimit::RingView::direct(&flat);
+    let unknown = area(view.area_sign(STRICT));
+    assert!(!unknown.succeeded());
+    assert_eq!(
+        unknown.reason().as_deref(),
+        Some("RealRefinement at Undecided")
+    );
+    let qualified = area(view.area_sign(PredicatePolicy::APPROXIMATE_512));
+    assert!(!qualified.succeeded());
+    assert_eq!(
+        qualified.reason().as_deref(),
+        Some("expected positive ring area (Approximate at Refined)")
+    );
+}

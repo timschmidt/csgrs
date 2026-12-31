@@ -121,8 +121,20 @@ pub(crate) fn points_equal(
     )
 }
 
-/// Include the boundary when deciding even-odd containment of an indexed ring.
-/// An unresolved Hyperlimit classification, including an invalid index, is a predicate error.
+/// Validate the entire cyclic traversal before a winding or membership test.
+/// A malformed internal reference uses the triangulation input diagnostic.
+/// The static reason drops the position and table size from Hyperlimit.
+pub(crate) fn indexed_ring<'a>(
+    vertices: &'a [Point2],
+    ring: &'a [usize],
+) -> Result<hyperlimit::RingView<'a>> {
+    hyperlimit::RingView::indexed(vertices, ring).map_err(|_| crate::error::Error::InvalidInput {
+        reason: "ring vertex index is out of bounds",
+    })
+}
+
+/// Include the boundary when deciding even-odd containment of a checked walk.
+/// Only a valid ring can request refinement from the evaluator.
 pub(crate) fn point_in_ring_even_odd(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
@@ -132,8 +144,8 @@ pub(crate) fn point_in_ring_even_odd(
     // Hyperlimit owns the exact crossing-number and boundary predicates;
     // hypertri supplies only index topology.
     evaluator.decide(
-        hyperlimit::point_in_indexed_ring_even_odd(vertices, ring, point, evaluator.policy()),
-        "point_in_indexed_ring_even_odd",
+        indexed_ring(vertices, ring)?.contains_even_odd(point, evaluator.policy()),
+        "RingView::contains_even_odd",
     )
 }
 
@@ -200,6 +212,18 @@ mod tests {
     /// Construct a site whose two coordinates are exact integers.
     fn p(x: i64, y: i64) -> Point2 {
         Point2::new(Real::from(x), Real::from(y))
+    }
+
+    /// A boundary hit at the start cannot hide a malformed final reference.
+    #[test]
+    fn invalid_ring_precedes_boundary_and_refinement() {
+        let points = [p(0, 0), p(4, 0), p(0, 4)];
+        assert_eq!(
+            point_in_ring_even_odd(&evaluator(), &points, &[0, 1, 2, 3], &points[0]),
+            Err(crate::error::Error::InvalidInput {
+                reason: "ring vertex index is out of bounds"
+            })
+        );
     }
 
     /// Reversing a closed segment preserves its image and the identical-segment relation.

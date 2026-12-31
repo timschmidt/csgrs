@@ -1239,7 +1239,7 @@ fn emit_point_ring(
     let area = |vertices: &[hyperlimit::Point2]| {
         decisions
             .decide(
-                hyperlimit::ring_area_sign(vertices, decisions.predicate_policy()),
+                hyperlimit::RingView::direct(vertices).area_sign(decisions.predicate_policy()),
                 "Gerber contour signed area",
             )
             .map_err(gerber_construction)

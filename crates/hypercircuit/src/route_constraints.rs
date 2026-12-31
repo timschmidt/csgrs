@@ -21,8 +21,8 @@ use hypercurve::{CurveRegion2, RegionPointLocation};
 use hyperlattice::Point2;
 use hyperlimit::PredicatePolicy;
 use hyperlimit::{
-    PointSegmentLocation, RingPointLocation, SegmentIntersection, classify_point_ring_even_odd,
-    classify_point_segment, classify_segment_intersection,
+    PointSegmentLocation, RingView, SegmentIntersection, classify_point_segment,
+    classify_segment_intersection,
 };
 use hyperpath::LinePathSegment;
 use hyperreal::Real;
@@ -1965,6 +1965,7 @@ fn route_polygon_collision_issue(
     required: &Real,
     obstacle: PhaseTuningObstacle,
 ) -> Option<PhaseTuningIssue> {
+    let view = RingView::direct(boundary);
     let required_squared = required.clone() * required.clone();
     for segment in &route.segments {
         let PcbRouteSegment::Line(line) = segment else {
@@ -1973,15 +1974,16 @@ fn route_polygon_collision_issue(
             ));
         };
         for endpoint in [line.start(), line.end()] {
-            let Some(location) =
-                classify_point_ring_even_odd(boundary, endpoint, crate::PREDICATE_POLICY).value()
+            let Some(touches) = view
+                .contains_even_odd(endpoint, crate::PREDICATE_POLICY)
+                .value()
             else {
                 return Some(PhaseTuningIssue::IndeterminateClearance {
                     route: route.id.clone(),
                     obstacle: obstacle.clone(),
                 });
             };
-            if location != RingPointLocation::Outside {
+            if touches {
                 return Some(PhaseTuningIssue::ClearanceViolation {
                     route: route.id.clone(),
                     obstacle: obstacle.clone(),
@@ -2472,10 +2474,10 @@ fn direction_sign(value: &Real) -> Result<Option<Real>, TuningSearchError> {
 /// overlap endpoints. Each open interval then has constant membership, so
 /// one exact midpoint decides it. An unresolved predicate returns `None`.
 fn polyline_inside_region(points: &[Point2], region: &[Point2]) -> Option<bool> {
+    let view = RingView::direct(region);
     let inside = |point: &Point2| {
-        classify_point_ring_even_odd(region, point, crate::PREDICATE_POLICY)
+        view.contains_even_odd(point, crate::PREDICATE_POLICY)
             .value()
-            .map(|location| location != RingPointLocation::Outside)
     };
     for point in points {
         poll().ok()?;

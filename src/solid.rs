@@ -2693,7 +2693,7 @@ pub fn flatten_with_context(
             .map(|[x, y]| hyperlimit::Point2::new(x.clone(), y.clone()))
             .collect::<Vec<_>>();
         match decisions.decide(
-            hyperlimit::ring_area_sign(&limit, decisions.predicate_policy()),
+            hyperlimit::RingView::direct(&limit).area_sign(decisions.predicate_policy()),
             "projected face orientation",
         )? {
             hyperlimit::Sign::Negative => points.swap(1, 2),

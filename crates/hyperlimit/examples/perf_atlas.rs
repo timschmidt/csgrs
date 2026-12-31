@@ -49,17 +49,16 @@ use hyperlimit::{
     classify_halfspace_feasibility3, classify_interval_sign, classify_plane_aabb3,
     classify_point_aabb3, classify_point_convex_planes3, classify_point_convex_polygon2,
     classify_point_line_with_orientation, classify_point_oriented_plane_with_evidence,
-    classify_point_plane, classify_point_ring_even_odd, classify_point_segment,
-    classify_point_tetrahedron, classify_point_triangle, classify_point_triangle3,
-    classify_ray_triangle3_intersection, classify_real_closed_interval, classify_real_sign,
-    classify_segment_intersection, classify_segment_triangle3_intersection,
-    classify_segment3_intersection, classify_triangle_triangle3,
-    compare_point_plane_distance_squared, compare_point_segment3_distance_squared,
-    compare_point2_distance_squared, compare_point3_distance_squared,
-    compare_point3_distance_squared_to_threshold, compare_reals, incircle2,
-    incircle2_with_evidence, insphere_d, insphere3, insphere3_with_evidence,
+    classify_point_plane, classify_point_segment, classify_point_tetrahedron,
+    classify_point_triangle, classify_point_triangle3, classify_ray_triangle3_intersection,
+    classify_real_closed_interval, classify_real_sign, classify_segment_intersection,
+    classify_segment_triangle3_intersection, classify_segment3_intersection,
+    classify_triangle_triangle3, compare_point_plane_distance_squared,
+    compare_point_segment3_distance_squared, compare_point2_distance_squared,
+    compare_point3_distance_squared, compare_point3_distance_squared_to_threshold, compare_reals,
+    incircle2, incircle2_with_evidence, insphere_d, insphere3, insphere3_with_evidence,
     intersect_segment_with_plane, intersect_supporting_lines2, intersect_three_planes, orient_d,
-    orient2, orient2_batch, orient3, oriented_plane3_evidence, reciprocal_real, ring_area_sign,
+    orient2, orient2_batch, orient3, oriented_plane3_evidence, reciprocal_real,
     support_dop3_from_points,
 };
 #[cfg(feature = "parallel")]
@@ -3891,6 +3890,28 @@ fn convex_planes(kind: Kind, n: usize, rng: &mut Rng) -> In3 {
     })
 }
 
+/// Check the planted geometry of a polygon fixture before dropping the
+/// payload. Keep a mismatch distinct from an unresolved decision and
+/// carry its actual certainty and stage into the diagnostic.
+fn measured_polygon_result<T: PartialEq>(
+    outcome: PredicateOutcome<T>,
+    expected: T,
+    reason: &'static str,
+) -> Staged<()> {
+    match outcome {
+        PredicateOutcome::Decided {
+            value,
+            certainty,
+            stage,
+        } if value != expected => Staged::Unexpected {
+            reason,
+            certainty,
+            stage,
+        },
+        _ => outcome.decided(),
+    }
+}
+
 /// Require consistent nonzero local turns, allowing collinear sites.
 /// Keep the receipt on success, explain an unexpected classification
 /// with its qualification, and forward the first unresolved orientation.
@@ -3909,7 +3930,6 @@ fn measured_ring_convexity(ring: &[Point2], policy: PredicatePolicy) -> Staged<(
         RingConvexity::LocallyConvex => return outcome.decided(),
         RingConvexity::Degenerate => "degenerate ring",
         RingConvexity::MixedTurns => "mixed turns",
-        RingConvexity::Unknown => unreachable!("unresolved turns carry a refinement need"),
     };
     Staged::Unexpected {
         reason,
@@ -3920,12 +3940,11 @@ fn measured_ring_convexity(ring: &[Point2], policy: PredicatePolicy) -> Staged<(
 
 /// Register ring, halfspace, and support-envelope size sweeps for F64, Rational, and Transcendental.
 ///
-/// Four ring operations use powers of two from 4 to 16384 vertices. Area sign and
-/// both membership rows check only decision presence; ring_convexity alone checks
-/// LocallyConvex. All four preserve decision certainty and escalation.
-/// Each row gets its own label/operation-derived input stream, not
-/// one shared polygon. Rounded-lattice geometry is authoritative, and no independent
-/// exact convexity, containment, area, or analytic-circle fidelity test is made.
+/// Four ring operations use powers of two from 4 to 16384 vertices.
+/// Expect positive area, locally consistent turns, and the planted center
+/// strictly inside under both membership tests. Each operation uses its own
+/// input stream. All retain certainty and escalation. These checks apply to
+/// the rounded lattice model and do not certify fidelity to an analytic circle.
 ///
 /// Point/halfspace uses 4..4096 planes and feasibility uses 4..256. Both reuse
 /// convex_planes, whose planted center proves nonempty intersection. The feasibility
@@ -3942,13 +3961,19 @@ fn measured_ring_convexity(ring: &[Point2], policy: PredicatePolicy) -> Staged<(
 fn polygons(atlas: &mut Atlas) {
     let sizes = powers_of_two(2, 14);
     let kinds = [Kind::F64, Kind::Rational, Kind::Transcendental];
-    /// Ring callback retaining completion/local-convexity checks and escalation.
+    /// Ring callback checking the planted relation and retaining its qualification.
     type RingRun = fn(&[Point2], &Point2, PredicatePolicy) -> Staged<()>;
     let ops: [(&str, &str, RingRun); 4] = [
         (
             "ring_area_sign",
             "Sign of the oriented area of a ring of rounded lattice sites.",
-            |ring, _, pol| ring_area_sign(ring, pol).decided(),
+            |ring, _, pol| {
+                measured_polygon_result(
+                    hyperlimit::RingView::direct(ring).area_sign(pol),
+                    hyperlimit::Sign::Positive,
+                    "expected positive ring area",
+                )
+            },
         ),
         (
             "ring_convexity",
@@ -3958,12 +3983,24 @@ fn polygons(atlas: &mut Atlas) {
         (
             "classify_point_ring_even_odd",
             "Even-odd location of the polygon's center against the n-gon.",
-            |ring, p, pol| classify_point_ring_even_odd(ring, p, pol).decided(),
+            |ring, p, pol| {
+                measured_polygon_result(
+                    hyperlimit::RingView::direct(ring).locate_even_odd(p, pol),
+                    hyperlimit::RingPointLocation::Inside,
+                    "expected interior parity",
+                )
+            },
         ),
         (
             "classify_point_convex_polygon2",
             "Location of the center against the n-gon as a convex polygon.",
-            |ring, p, pol| classify_point_convex_polygon2(ring, p, pol).decided(),
+            |ring, p, pol| {
+                measured_polygon_result(
+                    classify_point_convex_polygon2(ring, p, pol),
+                    hyperlimit::ConvexPointLocation::Inside,
+                    "expected strict convex interior",
+                )
+            },
         ),
     ];
     for (name, description, run) in ops {

@@ -13,8 +13,8 @@ use hyperlimit::{
     RingEvenOddValidationError, RingPointLocation, SegmentIntersection, Sign, TriangleDegeneracy,
     TriangleLocation, TrianglePlaneRelation, TrianglePlaneReportValidationError,
     TriangleTriangleIntersection, TriangleTriangleValidationError,
-    classify_point_ring_even_odd_report, classify_triangle_against_oriented_plane,
-    classify_triangle_triangle3, triangle_plane_relation_from_sides,
+    classify_triangle_against_oriented_plane, classify_triangle_triangle3,
+    triangle_plane_relation_from_sides,
 };
 use hyperreal::Real;
 
@@ -184,11 +184,7 @@ fn ring_reports_validate_boundary_parity_and_each_edge_shape() {
     );
 
     let square = [p2(0, 0), p2(4, 0), p2(4, 4), p2(0, 4)];
-    let actual = decided(classify_point_ring_even_odd_report(
-        &square,
-        &p2(2, 2),
-        POLICY,
-    ));
+    let actual = decided(hyperlimit::RingView::direct(&square).even_odd_report(&p2(2, 2), POLICY));
     assert_eq!(
         actual.replay(hyperlimit::RingView::direct(&square), &p2(5, 2), POLICY),
         PredicateOutcome::decided(
@@ -601,7 +597,7 @@ fn parity_checks_shared_heights_before_geometric_replay() {
     let ring = [p2(0, 0), p2(4, 0), p2(4, 4), p2(0, 4)];
     let query = p2(2, 7);
     for policy in [PredicatePolicy::STRICT, POLICY] {
-        let report = decided(classify_point_ring_even_odd_report(&ring, &query, policy));
+        let report = decided(hyperlimit::RingView::direct(&ring).even_odd_report(&query, policy));
         let reject = |altered: &RingEvenOddReport| {
             let diagnostic = Err(RingEvenOddValidationError::CrossingMismatch);
             assert_eq!(altered.validate(), diagnostic);
@@ -628,11 +624,8 @@ fn parity_checks_shared_heights_before_geometric_replay() {
 
         // A boundary prefix has no closing height flags, but its two
         // preceding edges must agree on their shared vertex.
-        let mut prefix = decided(classify_point_ring_even_odd_report(
-            &ring,
-            &p2(2, 4),
-            policy,
-        ));
+        let mut prefix =
+            decided(hyperlimit::RingView::direct(&ring).even_odd_report(&p2(2, 4), policy));
         assert_eq!(prefix.boundary_edge, Some(2));
         assert_eq!(prefix.validate(), Ok(()));
         prefix.edges[0].a_above = Some(true);

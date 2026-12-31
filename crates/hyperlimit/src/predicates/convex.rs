@@ -16,7 +16,6 @@ use crate::predicate::{Certainty, Escalation, PredicateOutcome, Sign};
 use crate::predicates::decision::{max_certainty, max_stage};
 use crate::predicates::order::{point2_equal_with_policy, point3_equal_with_policy};
 use crate::predicates::orient::orient2d_with_policy;
-use crate::predicates::ring::ring_area_sign_with_policy;
 
 /// Classify a point relative to a closed ordered convex 2D polygon with an
 /// explicit predicate policy.
@@ -50,7 +49,7 @@ pub fn classify_point_convex_polygon2_with_policy(
         );
     }
 
-    let orientation = match ring_area_sign_with_policy(vertices, policy) {
+    let orientation = match crate::RingView::direct(vertices).area_sign(policy) {
         PredicateOutcome::Decided {
             value,
             certainty,

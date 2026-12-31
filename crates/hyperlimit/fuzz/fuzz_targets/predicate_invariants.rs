@@ -45,7 +45,6 @@ use hyperlimit::{
     classify_halfspace_feasibility3, classify_homogeneous_point_plane, classify_interval_sign,
     classify_plane_aabb3_report, classify_point_convex_planes3, classify_point_convex_polygon2,
     classify_point_line, classify_point_line_batch, classify_point_line_batch_parallel,
-    classify_point_ring_even_odd, classify_point_ring_even_odd_report,
     classify_ray_triangle3_intersection, classify_ray_triangle3_intersection_batch,
     classify_ray_triangle3_intersection_batch_parallel, classify_ray_triangle3_intersection_report,
     classify_segment_triangle3_intersection, classify_segment_triangle3_intersection_batch,
@@ -240,13 +239,14 @@ fn predicate_invariants(input: Input) {
     let projected = Point2::new(p.x.clone(), p.y.clone());
     let indexed = hyperlimit::RingView::indexed(&reversed_ring, &[3, 2, 1, 0]).unwrap();
     for query in [&a, &projected] {
-        let location = certified(classify_point_ring_even_odd(&ring, query, APPROX));
+        let location =
+            certified(hyperlimit::RingView::direct(&ring).locate_even_odd(query, APPROX));
         assert_eq!(
-            certified(classify_point_ring_even_odd(&reversed_ring, query, APPROX)),
+            certified(hyperlimit::RingView::direct(&reversed_ring).locate_even_odd(query, APPROX)),
             location,
             "even-odd point/ring classification must be invariant under ring reversal"
         );
-        let report = certified(classify_point_ring_even_odd_report(&ring, query, APPROX));
+        let report = certified(hyperlimit::RingView::direct(&ring).even_odd_report(query, APPROX));
         assert_eq!(
             report.location, location,
             "even-odd report relation must match scalar classifier"

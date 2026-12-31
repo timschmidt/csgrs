@@ -7,7 +7,7 @@ use std::cmp::Ordering;
 use hypercurve::{Classification, UncertaintyReason};
 use hyperlattice::Point2;
 use hyperlimit::PredicatePolicy;
-use hyperlimit::{RingPointLocation, classify_point_ring_even_odd};
+use hyperlimit::{RingPointLocation, RingView};
 use hyperpath::TraceLayer;
 use hyperreal::{Real, RealSign};
 
@@ -534,7 +534,9 @@ fn polygon_bounds(points: &[Point2]) -> Option<(Point2, Point2)> {
 
 /// Require strict interior center membership under even-odd fill and radius clearance from every closing edge.
 fn circle_within_polygon(points: &[Point2], center: &Point2, radius: &Real) -> Option<bool> {
-    if classify_point_ring_even_odd(points, center, crate::PREDICATE_POLICY).value()?
+    if RingView::direct(points)
+        .locate_even_odd(center, crate::PREDICATE_POLICY)
+        .value()?
         != RingPointLocation::Inside
     {
         return Some(false);
@@ -544,8 +546,9 @@ fn circle_within_polygon(points: &[Point2], center: &Point2, radius: &Real) -> O
 
 /// Require strict exterior center membership under even-odd fill and clearance from every segment.
 fn circle_disjoint_from_polygon(points: &[Point2], center: &Point2, radius: &Real) -> Option<bool> {
-    if classify_point_ring_even_odd(points, center, crate::PREDICATE_POLICY).value()?
-        != RingPointLocation::Outside
+    if RingView::direct(points)
+        .contains_even_odd(center, crate::PREDICATE_POLICY)
+        .value()?
     {
         return Some(false);
     }

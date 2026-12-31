@@ -368,6 +368,9 @@ cargo bench --bench predicates -- 'aabb_immediate/3d/' \
 
 ### Reuse point/ring edge orientations
 
+The current entry point is `RingView::even_odd_report`. The measurements
+below predate the benchmark's per-query location and receipt checks.
+
 `classify_point_ring_even_odd_report` formerly evaluated `orient2(a, b,
 point)` once while classifying the point against every edge, then evaluated the
 same determinant again for each y-straddling edge. The report requires the full

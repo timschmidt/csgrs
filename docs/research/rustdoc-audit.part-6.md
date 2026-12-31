@@ -21792,3 +21792,99 @@ digest `eb1d4b74528e08ddcf3c4b3b135b30f11344705b5a403d489822241a1cd31608`).
 - Whole-file SHA-256 `crates/hyperlimit/src/error.rs` `d71e22e93f4b46495ed3f316e3bbea1cce0d567cd97b7a5044b61990ed8d365f`
 - Whole-file SHA-256 `crates/hyperlimit/src/lib.rs` `f5c5e34a26d61e17bb920d2b00a2cdb339908260b3b86c61862b01ff4aa7734f`
 - Whole-file SHA-256 `crates/hyperlimit/examples/perf_atlas.rs` `07c63d3a88475943993911e1456fb1863581c863b6912a312b057d5853a02343`
+
+## Checked ring predicates (31 December 2026)
+
+Reviewed Hyperlimit's ring predicates and Hypertri's shared predicate
+helpers line by line. Rechecked the changed lines of eleven previously
+reviewed files against `ff3540c4a`, including the Hypermesh diagnostic
+expectation. Reviewed the affected paths only in the other consumers,
+benchmark and storage tests. The current explicit versions cover 63 of
+73 Hyperlimit files, two of 52 Hypertri files and 1,395 of 3,664 Rust
+files overall.
+
+### Walk validity and certainty
+
+For P3–P6, P8–P11 and P19, the domain includes borrowed direct and indexed
+walks, repeated positions, self-intersections and symbolic coordinates.
+The parent probe used (0,0), (1,0), (2,z) with
+`z = sin(e+1) - sin(e)cos(1) - cos(e)sin(1)`. Strict area and turns needed
+real refinement. Allowing approximation returned zero and degenerate
+at the refined stage. Strict retry remained undecided. The summary
+collapsed those outcomes to optional signs and turn labels. A fourth
+index of three also gave unsupported arithmetic on an invalid walk,
+even with the query at the first vertex.
+
+`RingView::indexed` checks the walk before evaluation and identifies
+the first invalid position, vertex reference and table length.
+`RingView::report` keeps separate outcomes for area and local turns.
+The six methods on the view replace the direct and indexed free
+functions. Boundary-inclusive membership and strict interior remain
+distinct at routing call sites. Hypertri maps a malformed private walk
+to its static invalid-input reason, which omits the numeric fields.
+Valid input can still require refinement or fail a storage reservation.
+See [the caller changes](../MIGRATIONS.md#ring-predicates-2026-12-31).
+
+Tests check zero dispatch for a malformed suffix, strict retry after
+an approximate receipt, collinear turns, and both traversals of a square
+wound twice. Reversal changes the area sign. Two right crossings still
+give exterior by parity, and the edge records replay. Local turn agreement
+alone cannot establish simplicity. The rational benchmark now checks the
+expected sign and each of 512 point locations with certification and
+record validation. The atlas preserves the existing seed labels and checks
+the constructed polygons and interior queries before accepting outcomes.
+
+### Verification and limits
+
+- Workspace formatting and focused rustfmt passed. Hyperlimit passed
+  310 default and 310 minimal library tests, 337 all-feature library tests
+  within 577 all-feature tests, 12 doctests and 22 README and atlas tests.
+  Clippy passed with warnings denied for the selected targets. Three
+  benchmark rows ran and the sampled dispatch report matched the parent.
+  The quick polygon sweep skipped eight cases. The standard sweep completed
+  all 156 samples through 16,384 vertices with exact receipts. The
+  [allocation comparison](feature-tradeoffs.md#checked-ring-views-31-december-2026)
+  covers rational inputs only.
+- The focused 41 tests passed on Rust 1.95, stable WASI under Node and
+  nightly. Public, private and hidden Hyperlimit documentation built
+  across default, minimal and all features. Checked links, fields,
+  rendered contracts, 337 expanded library tests and 21 integration
+  targets. Hidden inventories had 361, 361 and 367 derived members
+  respectively. The raw check flags 26 compiler-generated Eq methods
+  per hidden library view. Separate generated notes verified. Eight
+  README examples ran and both negative borrow controls produced E0506.
+- Hypertri passed 301 all-feature tests and five doctests. Downstream
+  selections passed 17 storage and retry tests, seven modeling and
+  Gerber tests, 24 surface reduction tests, 14 circuit unit tests and
+  84 routing tests. The layout configuration selected no stitching
+  tests. Enabling DRC, interchange and LCEDA exercised all 19. Focused
+  downstream Clippy, private docs and link checks passed. The separate
+  fuzz manifest checked and documented the predicate target. Address
+  sanitizer ran 36 fixed inputs without a sustained fuzz campaign.
+- The scan found literal documentation on 1,300 of 1,300 block locals
+  and 104,589 of 106,589 declarations. Inner docs accounted for 1,997
+  module declarations and README inclusions for three others. All 115
+  integration digests matched. These inventories cannot establish
+  semantic completeness. Full workflow checks were waived.
+- Checked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+  against archived direct controls including R9, C3 and T5–T8. No new
+  upstream run or issue is claimed.
+
+Local evidence branch `rustdoc-ring-20261231` at
+`7137c7c6d626cad38e8c22eaa7f04c80d7b17414` retains
+`docs/evidence/2026-12-31-ring` (108 files, 812,289 bytes,
+digest `13b394ba701f24eb5d304332e1de620b88756578c160b71fe83e73c9a1ae2195`).
+
+- Whole-file SHA-256 `crates/hyperlimit/src/predicates/ring.rs` `32ceabe5bcdefadbccd0b0fd76f35b8c704b7ced01c6a7d7da5a1c48b1c421b3`
+- Whole-file SHA-256 `crates/hyperlimit/src/classify.rs` `dfbfff762e83d6056dac8a7cf34c348c62b98207d5be476ec4cdb5f3812cd611`
+- Whole-file SHA-256 `crates/hyperlimit/src/lib.rs` `e709b5839046b0a53296e473208829063313d4457ad0180b393f06a853c8444b`
+- Whole-file SHA-256 `crates/hyperlimit/examples/perf_atlas.rs` `410829f77238bef5444e275556d5fd0530d5fb30bab2be89959aa55e15882289`
+- Whole-file SHA-256 `crates/hyperlimit/tests/composite_policy.rs` `56e78c1d7f988d7c5b5efe9ce3d9cc35645822fe9504eb3e7de62bd9687c5020`
+- Whole-file SHA-256 `crates/hyperlimit/tests/retained_report_contracts.rs` `f8c7bc272efac918476fa7ac48019d8839a37c472157f428b85914d626eeae69`
+- Whole-file SHA-256 `crates/hyperlimit/fuzz/fuzz_targets/predicate_invariants.rs` `85d020ea83adabfe1127981812456b41dc7c6c73ba299ba1825c567973ed5ad8`
+- Whole-file SHA-256 `crates/hyperlimit/src/predicates/coplanar.rs` `adc07f128bfe9b9ae26bde068fad039d0018bc5530f5f37594e80ea02a92d905`
+- Whole-file SHA-256 `crates/hyperlimit/src/predicates/convex.rs` `80536d1c6e1334a07c79a4655d80af0eb8cd096ef57153da2c4b8824cd2c12bc`
+- Whole-file SHA-256 `crates/hyperlimit/src/error.rs` `8a81d972a4b9b246250e754c87ea33264169ed1d75b7c48a50993510bab4c0c4`
+- Whole-file SHA-256 `crates/hypertri/src/predicates.rs` `3e55fa616d6d24d4523d8c2e9ce70de253198ef4ae172b9a5226d350031c684e`
+- Whole-file SHA-256 `crates/hyperlimit/examples/perf_atlas/tests.rs` `4249b0969fcaf8c1ce74e0f28a520f58a369bbda6e1b2c0b94ecfe8f721c2237`
+- Whole-file SHA-256 `crates/hypermesh/src/surface_reduction.rs` `b9328a44b627bab6b2ff9fe3f989e282609646720c1b75e66ad1d8bacf76781b`

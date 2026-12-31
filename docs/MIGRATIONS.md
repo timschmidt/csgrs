@@ -5,6 +5,30 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Ring predicates (2026-12-31)
+
+Hyperlimit now uses one borrowed `RingView` for direct and indexed walks.
+Construct it with `RingView::direct(&points)` or
+`RingView::indexed(&points, &indices)?`. The indexed constructor changed
+from `Option` to `Result`. Handle `hyperlimit::error::RingIndexError`
+before running any predicate. An invalid reference previously appeared
+as `None` or `Unknown(Unsupported)` depending on the entry point.
+
+| Removed direct and indexed functions | Call on the view |
+| --- | --- |
+| `ring_area_sign`, `indexed_ring_area_sign` | `area_sign(policy)` |
+| `ring_convexity`, `indexed_ring_convexity` | `turns(policy)` |
+| `ring2_facts`, `indexed_ring2_facts` | `report(policy)` |
+| `classify_point_ring_even_odd`, `classify_point_indexed_ring_even_odd` | `locate_even_odd(point, policy)` |
+| `point_in_ring_even_odd`, `point_in_indexed_ring_even_odd` | `contains_even_odd(point, policy)` |
+| `classify_point_ring_even_odd_report`, `classify_point_indexed_ring_even_odd_report` | `even_odd_report(point, policy)` |
+
+Replace `Ring2Facts` with `Ring2Report`. Match the separate `signed_area`
+and `convexity` outcomes and retain both receipts when using both.
+Handle `PredicateOutcome::Unknown` in place of `RingConvexity::Unknown`.
+Hypertri identifies unresolved winding and membership queries by
+`RingView::area_sign` and `RingView::contains_even_odd`.
+
 ## Simplex predicates (2026-12-31)
 
 Hyperlimit's `orient_d`, `insphere_d` and `affine_independent_d` now return
@@ -5323,8 +5347,9 @@ Invalid control counts and known zero weights retain their own diagnostics.
 
 Replace `report.validate_against_sources(points, query, policy)` with
 `report.replay(RingView::direct(points), query, policy)`. For indexed
-walks use `RingView::indexed(points, indices)` and handle `None` for
-invalid indices. Neither form needs a second edge buffer.
+walks use `RingView::indexed(points, indices)`. As of 2026-12-31,
+handle `Err(RingIndexError)` for invalid indices. Neither form needs
+a second edge buffer.
 
 Handle `PredicateOutcome::Unknown` separately from a decided validation
 error. On a decision, inspect certainty and stage for both `Ok(())` and

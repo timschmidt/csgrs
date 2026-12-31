@@ -2537,7 +2537,7 @@ mod tests {
         assert!(matches!(
             crate::test_allocation::refuse(Some(layout), 1, triangulate),
             Err(HypermeshError::PredicateUndecided {
-                predicate: "indexed_ring_area_sign",
+                predicate: "RingView::area_sign",
                 refinement: Some(hyperlimit::PredicateRefinement {
                     needed: hyperlimit::RefinementNeed::StorageUnavailable,
                     stage: hyperlimit::Escalation::Undecided,

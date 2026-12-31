@@ -233,7 +233,7 @@ fn oriented_profile_rings<'a>(
             hyperlimit::Point2::new(segment.start().x().clone(), segment.start().y().clone())
         }));
         let reverse = match decisions.decide(
-            hyperlimit::ring_area_sign(&points, decisions.predicate_policy()),
+            hyperlimit::RingView::direct(&points).area_sign(decisions.predicate_policy()),
             "profile side-ring signed area",
         )? {
             hyperlimit::Sign::Positive => is_hole,

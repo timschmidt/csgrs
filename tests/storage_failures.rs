@@ -2189,8 +2189,10 @@ fn rational_ring_area_borrows_coordinates_and_products() {
             let ids: Vec<_> = (0..ring.len()).rev().collect();
             let run = || {
                 [
-                    hyperlimit::ring_area_sign(ring, policy),
-                    hyperlimit::indexed_ring_area_sign(ring, &ids, policy),
+                    hyperlimit::RingView::direct(ring).area_sign(policy),
+                    hyperlimit::RingView::indexed(ring, &ids)
+                        .unwrap()
+                        .area_sign(policy),
                 ]
             };
             let expected = [forward, backward].map(|sign| {
@@ -2226,27 +2228,23 @@ fn rational_ring_area_borrows_coordinates_and_products() {
 #[test]
 fn ring_summaries_validate_indices_before_reading_coordinates() {
     use hyperlimit::{
-        Escalation, Point2, PredicateOutcome, PredicatePolicy, RefinementNeed, RingConvexity,
-        Sign,
+        Escalation, Point2, PredicateOutcome, PredicatePolicy, RingConvexity, Sign,
     };
     let points = [(0, 0), (3, 0), (0, 3)].map(|(x, y)| Point2::new(x.into(), y.into()));
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-        let run = || hyperlimit::indexed_ring2_facts(&points, &[0, 2, 1, 0], policy);
-        let _ = &points[0].y - &points[1].x;
-        let (facts, refused) = test_allocation::try_refuse(None, 0, run);
-        assert!(refused.is_none());
-        assert_eq!(facts, run());
-        let facts = facts.unwrap();
-        assert_eq!(facts.vertex_count, 4);
-        assert_eq!(facts.known_degenerate_edges, 1);
-        assert_eq!(facts.signed_area, Some(Sign::Negative));
-        assert_eq!(facts.convexity, RingConvexity::LocallyConvex);
-        let (report, refused) = test_allocation::try_refuse(None, 0, || {
+        let run = || {
             hyperlimit::RingView::indexed(&points, &[0, 2, 1, 0])
                 .unwrap()
                 .report(policy)
-        });
+        };
+        let _ = &points[0].y - &points[1].x;
+        let (report, refused) = test_allocation::try_refuse(None, 0, run);
         assert!(refused.is_none());
+        assert_eq!(report, run());
+        assert_eq!(report.vertex_count, 4);
+        assert_eq!(report.known_degenerate_edges, 1);
+        assert_eq!(report.known_axis_aligned_edges, 2);
+        assert_eq!(report.unknown_edge_zero_status, 0);
         assert_eq!(
             report.signed_area,
             PredicateOutcome::decided(
@@ -2264,20 +2262,18 @@ fn ring_summaries_validate_indices_before_reading_coordinates() {
             )
         );
         for ids in [&[0, 3][..], &[0, 1, 2, 0, 3]] {
-            let ((area, turns, facts), refused) = test_allocation::try_refuse(None, 0, || {
-                (
-                    hyperlimit::indexed_ring_area_sign(&points, ids, policy),
-                    hyperlimit::indexed_ring_convexity(&points, ids, policy),
-                    hyperlimit::indexed_ring2_facts(&points, ids, policy),
-                )
+            let (invalid, refused) = test_allocation::try_refuse(None, 0, || {
+                hyperlimit::RingView::indexed(&points, ids).err()
             });
             assert!(refused.is_none());
             assert_eq!(
-                area,
-                PredicateOutcome::unknown(RefinementNeed::Unsupported, Escalation::Undecided)
+                invalid,
+                Some(hyperlimit::error::RingIndexError {
+                    position: ids.len() - 1,
+                    index: 3,
+                    vertex_count: points.len()
+                })
             );
-            assert_eq!(turns, None);
-            assert_eq!(facts, None);
         }
     }
 }
@@ -2297,9 +2293,9 @@ fn even_odd_location_borrows_the_ring_and_keeps_the_receipt() {
             (p(6, 1), RingPointLocation::Boundary),
             (p(7, 3), RingPointLocation::Outside),
         ] {
-            let report = hyperlimit::classify_point_indexed_ring_even_odd_report(
-                &ring, &ids, &q, policy,
-            );
+            let report = hyperlimit::RingView::indexed(&ring, &ids)
+                .unwrap()
+                .even_odd_report(&q, policy);
             let PredicateOutcome::Decided {
                 value,
                 certainty,
@@ -2319,8 +2315,10 @@ fn even_odd_location_borrows_the_ring_and_keeps_the_receipt() {
             );
             let (results, refused) = test_allocation::try_refuse(None, 0, || {
                 [
-                    hyperlimit::classify_point_ring_even_odd(&ring, &q, policy),
-                    hyperlimit::classify_point_indexed_ring_even_odd(&ring, &ids, &q, policy),
+                    hyperlimit::RingView::direct(&ring).locate_even_odd(&q, policy),
+                    hyperlimit::RingView::indexed(&ring, &ids)
+                        .unwrap()
+                        .locate_even_odd(&q, policy),
                 ]
             });
             assert!(refused.is_none());
@@ -2328,7 +2326,9 @@ fn even_odd_location_borrows_the_ring_and_keeps_the_receipt() {
                 assert_eq!(outcome, PredicateOutcome::decided(location, certainty, stage));
             }
             let (inside, refused) = test_allocation::try_refuse(None, 0, || {
-                hyperlimit::point_in_indexed_ring_even_odd(&ring, &ids, &q, policy)
+                hyperlimit::RingView::indexed(&ring, &ids)
+                    .unwrap()
+                    .contains_even_odd(&q, policy)
             });
             assert!(refused.is_none());
             assert_eq!(
@@ -2338,13 +2338,12 @@ fn even_odd_location_borrows_the_ring_and_keeps_the_receipt() {
         }
         let invalid = [0, 1, 2, 3, 5];
         assert_eq!(
-            hyperlimit::classify_point_indexed_ring_even_odd(
-                &ring, &invalid, &ring[0], policy
-            ),
-            PredicateOutcome::unknown(
-                hyperlimit::RefinementNeed::Unsupported,
-                hyperlimit::Escalation::Undecided
-            )
+            hyperlimit::RingView::indexed(&ring, &invalid).err(),
+            Some(hyperlimit::error::RingIndexError {
+                position: 4,
+                index: 5,
+                vertex_count: ring.len()
+            })
         );
     }
 }
@@ -2451,8 +2450,12 @@ fn symbolic_area_refusal_survives_triangulation_and_modeling() {
         stage: Escalation::Undecided,
     };
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-        let direct = || hyperlimit::ring_area_sign(&triangle, policy);
-        let indexed = || hyperlimit::indexed_ring_area_sign(&triangle, &[0, 1, 2], policy);
+        let direct = || hyperlimit::RingView::direct(&triangle).area_sign(policy);
+        let indexed = || {
+            hyperlimit::RingView::indexed(&triangle, &[0, 1, 2])
+                .unwrap()
+                .area_sign(policy)
+        };
         let projected =
             || hyperlimit::projected_polygon_area2_sign(&xyz, CoplanarProjection::Xy, policy);
         for run in [
@@ -2508,7 +2511,7 @@ fn symbolic_area_refusal_survives_triangulation_and_modeling() {
         let mut extended = triangle.to_vec();
         extended.resize(67, triangle[0].clone());
         let terms = 2 * extended.len();
-        let sum = || hyperlimit::ring_area_sign(&extended, policy);
+        let sum = || hyperlimit::RingView::direct(&extended).area_sign(policy);
         let expected_sign = direct();
         assert_eq!(sum(), expected_sign);
         for scratch in [
@@ -2531,7 +2534,7 @@ fn symbolic_area_refusal_survives_triangulation_and_modeling() {
         assert_eq!(
             error,
             hypertri::Error::PredicateUndecided {
-                predicate: "indexed_ring_area_sign",
+                predicate: "RingView::area_sign",
                 refinement: Some(request)
             }
         );
@@ -2546,7 +2549,7 @@ fn symbolic_area_refusal_survives_triangulation_and_modeling() {
             Some(&request)
         );
         let mesh = hypermesh::HypermeshError::PredicateUndecided {
-            predicate: "indexed_ring_area_sign",
+            predicate: "RingView::area_sign",
             refinement: Some(request),
         };
         assert_eq!(
@@ -2570,14 +2573,11 @@ fn refused_edge_reports_retry_and_replay_without_a_copy() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         for (query, length) in [(p(2, 2), 4), (p(2, 0), 1)] {
             let direct =
-                || hyperlimit::classify_point_ring_even_odd_report(&ring, &query, policy);
+                || hyperlimit::RingView::direct(&ring).even_odd_report(&query, policy);
             let indexed = || {
-                hyperlimit::classify_point_indexed_ring_even_odd_report(
-                    &ring,
-                    &[0, 1, 2, 3],
-                    &query,
-                    policy,
-                )
+                hyperlimit::RingView::indexed(&ring, &[0, 1, 2, 3])
+                    .unwrap()
+                    .even_odd_report(&query, policy)
             };
             let expected = direct();
             for run in [
@@ -2613,17 +2613,20 @@ fn refused_edge_reports_retry_and_replay_without_a_copy() {
             );
         }
         let run = |ids: &[usize]| {
-            hyperlimit::classify_point_indexed_ring_even_odd_report(
-                &ring, ids, &ring[0], policy,
-            )
+            hyperlimit::RingView::indexed(&ring, ids)
+                .map(|view| view.even_odd_report(&ring[0], policy))
         };
         let ((short, invalid), refused) =
             test_allocation::try_refuse(None, 0, || (run(&[0, 1]), run(&[0, 1, 2, 4])));
         assert!(refused.is_none());
-        assert!(short.value().unwrap().edges.is_empty());
+        assert!(short.unwrap().value().unwrap().edges.is_empty());
         assert_eq!(
             invalid,
-            PredicateOutcome::unknown(RefinementNeed::Unsupported, Escalation::Undecided)
+            Err(hyperlimit::error::RingIndexError {
+                position: 3,
+                index: 4,
+                vertex_count: 4
+            })
         );
     }
 }
@@ -2653,8 +2656,10 @@ fn wide_area_and_earcut_do_not_retain_a_product_table() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let areas = || {
             [
-                hyperlimit::ring_area_sign(&ring, policy),
-                hyperlimit::indexed_ring_area_sign(&ring, &[3, 2, 1, 0], policy),
+                hyperlimit::RingView::direct(&ring).area_sign(policy),
+                hyperlimit::RingView::indexed(&ring, &[3, 2, 1, 0])
+                    .unwrap()
+                    .area_sign(policy),
                 hyperlimit::projected_polygon_area2_sign(&xyz, CoplanarProjection::Xy, policy),
             ]
         };

@@ -543,7 +543,7 @@ pub fn project_triangle3(points: [&Point3; 3], projection: CoplanarProjection) -
 /// No coplanarity, simplicity or nondegeneracy check is made. The sign
 /// refers to the chosen coordinate order, including (x, z) for Xz.
 ///
-/// Uses [`crate::ring_area_sign`] semantics, including structural zero
+/// Uses [`crate::RingView::area_sign`] semantics, including structural zero
 /// for short walks. No projected point array is built. Wide arithmetic
 /// and symbolic products can still allocate. A refused product buffer
 /// returns [`crate::RefinementNeed::StorageUnavailable`].
