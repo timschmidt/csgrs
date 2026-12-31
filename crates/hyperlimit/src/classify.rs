@@ -49,6 +49,29 @@ pub enum PlaneSide {
     Above,
 }
 
+/// Which squared quantity was compared with a scalar threshold by
+/// [`crate::compare_point_plane_distance_squared`].
+///
+/// Retain the enclosing predicate receipt. An approximate normal test
+/// can select the residual branch for a geometrically nonzero normal.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PlaneDistanceComparison {
+    /// Squared Euclidean distance to a plane with a nonzero normal.
+    /// The ordering compares the distance squared with the threshold.
+    Distance(
+        /// Ordering after scaling the threshold by the squared normal length.
+        core::cmp::Ordering,
+    ),
+    /// The normal tested zero. Compare the squared plane expression
+    /// directly, without normalization. For a certified zero normal
+    /// this is the squared offset, even for an inconsistent equation.
+    /// It gives no distance to a geometric plane.
+    ZeroNormalResidual(
+        /// Ordering against the unscaled threshold.
+        core::cmp::Ordering,
+    ),
+}
+
 /// Relation between a closed 3D AABB and an oriented plane.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PlaneAabbRelation {

@@ -14,6 +14,25 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Plane comparisons and thin cells (31 December 2026)
+
+Keep the [distance and residual distinction](rustdoc-audit.part-6.md#distance-and-cell-evidence-31-december-2026)
+and preserve both box extrema when approximate endpoint ordering ties.
+Relative to `ecc903fea`, Linux x86-64 debug storage grew from 1 to 2
+bytes for a plane comparison and from 3 to 4 for its outcome. Over
+256 warmed calls per case under each policy, the exact plane controls
+still allocated nothing. Each exact box row still allocated 26,624
+bytes with a 104-byte peak increase and zero live change.
+
+Four fresh thin boxes under `APPROXIMATE_512` allocated 983,984 bytes
+in ascending order and 971,856 reversed, previously 894,832 and
+581,232. Peak increases changed from 21,776 to 20,432 bytes and from
+19,136 to 21,208 respectively. The previous reversed result was wrong.
+The inputs and their proof caches outlive each measurement window.
+Revisit expression sharing for repeated ties. These observations cover
+the measured calls only. See `2026-12-31-distance/window.log` for the
+two revisions and the remaining live deltas.
+
 ### Triangle pair evidence (31 December 2026)
 
 The [spatial pair report](rustdoc-audit.part-6.md#triangle-pair-evidence-31-december-2026)

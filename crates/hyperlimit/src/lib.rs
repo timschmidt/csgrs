@@ -250,6 +250,9 @@ pub use classify::LineSide;
 /// Reports whether box extrema lie strictly on one side or meet the plane.
 ///
 pub use classify::PlaneAabbRelation;
+/// Separates squared plane distance from a zero-normal scalar comparison.
+///
+pub use classify::PlaneDistanceComparison;
 /// Distinguishes endpoint contact, crossing and a segment wholly in the plane.
 ///
 pub use classify::PlaneSegmentRelation;
@@ -652,7 +655,7 @@ pub use predicates::distance::compare_point_aabb3_distance_squared;
 /// Scales a squared threshold by the direction norm squared for a spatial line.
 ///
 pub use predicates::distance::compare_point_line3_distance_squared_with_policy as compare_point_line3_distance_squared;
-/// Compares a squared plane evaluation with a threshold scaled by the normal.
+/// Compares squared plane distance with a threshold and tags the zero-normal residual.
 ///
 pub use predicates::distance::compare_point_plane_distance_squared_with_policy as compare_point_plane_distance_squared;
 /// Selects endpoint or interior distance before testing a planar squared threshold.

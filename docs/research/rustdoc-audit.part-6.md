@@ -21501,3 +21501,97 @@ digest `31dfaa4b57f5dc84ba3b51e8b02114ffa0398d29e2f6d06d4c92736e26d317af`).
 - Whole-file SHA-256 `crates/hyperlimit/src/predicates/halfspace.rs` `d263b9e7e15edb2939ff8d55cf2effca97d6f6de84153e5e0a693370cab931c9`
 - Whole-file SHA-256 `crates/hyperlimit/tests/halfspace_feasibility.rs` `278551d4af4265b7f70a79272307f1369b7d123b73ce5593575979778f14b9cc`
 - Whole-file SHA-256 `crates/hyperlimit/fuzz/fuzz_targets/predicate_invariants.rs` `d4f4a76c01d819c71d312253cee632a719e2868573c231e34ea3d47f0a4e6999`
+
+## Distance and cell evidence (31 December 2026)
+
+Hyperlimit owns P3, P4, P6, P8–P10 and P19 for squared thresholds,
+normal classification, nearest box coordinates and the aggregate
+decision. HyperSDF owns cell and metric claims. Read the distance
+module, SDF status definitions and spatial comparison suite, including
+the private tests and upstream discrepancies. Reviewed changed sections
+of the other previously recorded files below. Traced sphere evaluation,
+cell exclusion, the affected Criterion rows and the memory sweep.
+The benchmark, SDF implementation and adversarial SDF suite remain
+partial reviews.
+
+Four controls failed on `ecc903fea`. At the origin a unit normal
+and a zero normal with the same unit offset both yielded exact Equal
+at threshold one. Only the former measures distance. Both the fused
+rational and general paths now [distinguish these results](../MIGRATIONS.md#plane-distance-and-cell-bounds-2026-12-31).
+Tests scale the equation by −2, check both policies with offsets 1
+and 1/3, and count the dispatches. A terminal zero can also hide
+a small normal. With x = 2^700 and first coefficient 2^−640, the
+expression with zero offset is 2^60. The qualified residual includes
+that term. All callers use the new result directly. The atlas rejects
+a residual as a missed distance measurement.
+
+For h = 2^−640 and r = 2^700, (r−h)² < r²−1 < r². Adding the
+symbolic zero from the sine addition identity to h forces a cold
+endpoint tie at 512 bits. Reversing [0, h] changed Less to Greater
+and HyperSDF reported ConservativeOutside for a sphere crossing the
+cell. Both had approximate evidence. A terminal tie now retains
+the extrema as first − e and second + e with e = max(first−second, 0).
+The first strict attempt stays undecided. The qualified result agrees
+with the dyadic control. Warm retries after refinement return exact
+Less in both policies. Tests cover both coordinate signs, both corner
+orders and a downstream Boundary label with approximate evidence.
+
+The last control negated a field and retained UnsignedDistance.
+Negation also reverses a lower bound. Both claims now become Unknown.
+The regression checks all seven labels. Cell callers need certified
+evidence before excluding a zero.
+
+For P35–P37 see the [layout and allocation measurements](feature-tradeoffs.md#plane-comparisons-and-thin-cells-31-december-2026).
+The outcome grew by one byte on this host. Exact controls matched
+in projected order, evidence and allocation counts. The symbolic
+tie allocated more. The sampled dispatch report matched the parent.
+Distance benchmarks check certified labels and independent integer
+expectations, including clamped projections and collapsed triangles.
+These checks change the timed workload. No throughput claim.
+
+Workspace formatting and focused Clippy passed. Hyperlimit default,
+all-feature and minimal library runs passed 306, 333 and 306 tests.
+The all-feature test run passed 564 including the library. Eleven
+doctests, eight README programs, two E0506 controls, nine Criterion
+smoke cases and 17 atlas tests passed. All 104 quick plane rows
+returned Exact. Rust 1.95 and WASI passed 160 selected tests each,
+nightly 162. The address-sanitized target replayed 36 fixed packets.
+HyperSDF passed 59 unit and 55 adversarial tests on stable defaults
+and nightly all features, plus one stable doctest and six selected
+stable all-feature cases. The memory sweep compiled.
+
+The pinned CORE comparison passed 19 enabled spatial tests on stable
+and nightly. Running the other four separately on stable reproduced
+the two incorrect plane dimensions and two false intersections in
+[P1 and T3](../../crates/comparisons/CORE_BUG_REPORT.md#geometry).
+These four remain failures. Checked the running report against the
+archived probes. No new upstream defect identified.
+
+Public, private and hidden Hyperlimit Rustdoc passed under three
+configurations. Fixed the benchmark interval markup caught by private
+Rustdoc. Checked links, fields and expanded documentation for 333 unit,
+174 integration, 17 atlas, 114 HyperSDF and 23 comparison tests.
+Hidden library inventories flagged 354 derived Hyperlimit members
+without direct prose, 360 with all features, and 265 in HyperSDF.
+Raw hidden checks flagged 25 and eight compiler Eq methods respectively.
+Separate generated notes verified. The source scan counted 1,302
+documented block locals and 104,556 of 106,556 literal declarations.
+The remainder resolved to 1,997 inner module docs and three README
+inclusions. All 115 integration digests matched. Current whole-file
+records cover 56/73 Hyperlimit, 4/58 HyperSDF, 2/47 comparisons and
+1,381/3,664 Rust files across the repository. Full workflows waived.
+
+Local evidence branch `rustdoc-distance-20261231` at
+`aea32392e1062430741336c48e9620a3f64d0c5d` retains
+`docs/evidence/2026-12-31-distance` (126 files, 827,453 bytes,
+digest `e7bec3d4b7bfab3b98d2bf556b309c848871dbdd248b17d630b9a80b2ddc2dd1`).
+
+- Whole-file SHA-256 `crates/hyperlimit/src/predicates/distance.rs` `a5e682fda0b7674a6b7a30356f6748ddf54ce10f1298c2ae3b029029f24aa010`
+- Whole-file SHA-256 `crates/hyperlimit/src/classify.rs` `a9ec7f0586936529c5288c9d38edde514b0de4e3bf136e519ebe05dd2da6221f`
+- Whole-file SHA-256 `crates/hyperlimit/src/lib.rs` `d08a1eb54386226746826d4f0b48f9f6f65ba5cb507cc3029a040e3fddaeb947`
+- Whole-file SHA-256 `crates/hyperlimit/tests/composite_policy.rs` `d42f78e8e6abafcb8d11a76fcd8556b764b2678b5313e6629900b3f7609cb1b6`
+- Whole-file SHA-256 `crates/hyperlimit/examples/perf_atlas.rs` `fa2319f0d0ab66752f53adced6a43c01df8c7d5136a7f160dd08bdf76bf35bb6`
+- Whole-file SHA-256 `crates/hyperlimit/fuzz/fuzz_targets/predicate_invariants.rs` `c646889ac1cf29c1c4b1e9e7da446d1ba2be0d473f05409950dd793cd2d24f74`
+- Whole-file SHA-256 `crates/hyperlimit/tests/adversarial_props.rs` `da5a3c1854abf99d17ffd5e007ffcb3d87cabc2b42c68fc7a8a736fed67673ce`
+- Whole-file SHA-256 `crates/hypersdf/src/status.rs` `95ad31eb5b86ce9aab3ad0a0ee0ba3bd12799ff28560237b8beeec43225f7ba8`
+- Whole-file SHA-256 `crates/comparisons/tests/geometry_3d.rs` `b9c4be210588916e52bf57a1b37c26fc0a105d76aa71c98d15a7491c07f0495b`

@@ -329,7 +329,7 @@ proptest! {
         let plane = Plane3::new(p3(0.0, 0.0, 1.0), -a.z.clone());
         prop_assert_eq!(
             certified(compare_point_plane_distance_squared(&a, &plane, &zero, APPROX)),
-            std::cmp::Ordering::Equal
+            hyperlimit::PlaneDistanceComparison::Distance(std::cmp::Ordering::Equal)
         );
         prop_assert_eq!(
             certified(classify_ball3_intersection(&a, &zero, &a, &zero, APPROX).unwrap()),
@@ -414,7 +414,7 @@ proptest! {
                     &Real::from(0),
                     APPROX,
                 )),
-                std::cmp::Ordering::Equal
+                hyperlimit::PlaneDistanceComparison::Distance(std::cmp::Ordering::Equal)
             );
         }
     }

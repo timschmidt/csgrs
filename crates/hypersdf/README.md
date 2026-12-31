@@ -23,7 +23,7 @@ This README describes crate version `0.2.0`.
 | `SdfPrimitive` | Plane, sphere, box, rounded box, cylinder, capsule, torus, or slab |
 | `Sdf` | Expression plus cached structural facts and query API |
 | `SdfFacts` | Node, primitive, transform, exactness, domain, metric, and schedule summary |
-| `SdfPointClassificationReport`, `SdfCellClassificationReport` | Exact/certified location evidence |
+| `SdfPointClassificationReport`, `SdfCellClassificationReport` | Location with certified, approximate or unresolved evidence |
 | `SdfIntervalReport`, `SdfGradientReport`, `SdfNormalReport`, `SdfLipschitzReport` | Scalar-range and differential evidence |
 | `SdfPreviewGrid`, `SdfSamplingReport`, `SdfMeshPreviewReport` | Explicitly lossy preview data |
 | `SdfProjectionReplayReport` | Exact replay of an external solver proposal |
@@ -136,7 +136,8 @@ facts cannot diverge.
 “SDF” is the ecosystem term, but not every supported expression is certified
 as a Euclidean signed distance. `SdfMetricStatus::SignEquivalent` means the
 zero set and sign are usable while the scalar distance itself is not a metric
-guarantee.
+guarantee. Negating a field preserves sign equivalence. Negating an
+unsigned distance or a lower bound leaves the metric status unknown.
 
 ## API guide
 
@@ -273,8 +274,10 @@ cargo run -p hypersdf --features enclosure-program,hypervoxel-adapter --example 
 
 - Scalars use `hyperreal::Real`; points and planes use Hyperlimit; vectors and
   matrices use Hyperlattice.
-- Point and cell topology comes from retained expressions and exact or
-  certified predicates, not from preview samples.
+- For a point or cell query, inspect `report.evidence` before acting on
+  `report.location`. Only certified whole-cell sign decisions justify
+  excluding a zero. An approximate report can be internally consistent.
+  Even a certified `Boundary` can mean the enclosure left contact open.
 - Sphere, rounded-box, cylinder, capsule, and torus classification retains
   squared-radius or polynomial forms to avoid unnecessary radicals.
 - Invalid domains, unsupported trigonometric cell ranges, nonsmooth CSG ties,

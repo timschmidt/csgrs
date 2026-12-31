@@ -1222,9 +1222,12 @@ fn spatial_distance_guards_survive_edge_minima_and_radius_validation() {
         check_distance_guard(policy, Greater, [11, 20], || {
             compare_point_segment3_distance_squared(&c, &u, &a, &r, policy)
         });
-        check_distance_guard(policy, Less, [4, 5], || {
-            compare_point_plane_distance_squared(&a, &plane, &r, policy)
-        });
+        check_distance_guard(
+            policy,
+            hyperlimit::PlaneDistanceComparison::ZeroNormalResidual(Less),
+            [4, 5],
+            || compare_point_plane_distance_squared(&a, &plane, &r, policy),
+        );
         check_distance_guard(policy, Greater, [50, 68], || {
             compare_point_triangle3_distance_squared(&c, &a, &u, &u, &r, policy)
         });
@@ -1796,6 +1799,144 @@ fn triangle_pair_replay_preserves_terminal_degeneracy() {
         report.validate_against_triangles(l, l, strict),
         PredicateOutcome::decided(
             Err(hyperlimit::TriangleTriangleValidationError::SourceReplayMismatch),
+            Certainty::Approximate,
+            Escalation::Refined
+        )
+    );
+}
+
+/// For h = 2^-640 and r = 2^700, (r-h)^2 < r^2-1 < r^2.
+/// The tiny width can tie at the terminal, yet selecting the wrong
+/// endpoint reverses this comparison at the far query.
+#[test]
+fn box_distance_retains_extrema_across_terminal_ties() {
+    use core::cmp::Ordering;
+    use hyperlimit::{Escalation, RefinementNeed, compare_point_aabb3_distance_squared};
+    for sign in [-1, 1] {
+        for reverse in [false, true] {
+            let h = Real::from(sign) * Real::from(2).powi_i64(-640).unwrap();
+            let r = Real::from(sign) * Real::from(2).powi_i64(700).unwrap();
+            let threshold = &r * &r - Real::one();
+            let origin = point(0, 0, 0.into());
+            let high = point(0, 0, terminal_zero() + h.clone());
+            let query = point(0, 0, r);
+            let (a, b) = if reverse {
+                (&high, &origin)
+            } else {
+                (&origin, &high)
+            };
+            let evaluate = |a, b, policy| {
+                compare_point_aabb3_distance_squared(&query, a, b, &threshold, policy)
+            };
+            assert_eq!(
+                evaluate(a, b, PredicatePolicy::STRICT),
+                PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided)
+            );
+            assert_eq!(
+                evaluate(a, b, PredicatePolicy::APPROXIMATE_512),
+                PredicateOutcome::decided(
+                    Ordering::Less,
+                    Certainty::Approximate,
+                    Escalation::Refined
+                )
+            );
+            // The absolute difference can refine the endpoints. A warm
+            // strict decision must agree with the exact dyadic model.
+            let model = point(0, 0, h);
+            assert_eq!(
+                evaluate(&origin, &model, PredicatePolicy::STRICT),
+                PredicateOutcome::decided(Ordering::Less, Certainty::Exact, Escalation::Exact)
+            );
+            for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+                let warm = evaluate(b, a, policy);
+                assert_eq!(
+                    warm,
+                    PredicateOutcome::decided(
+                        Ordering::Less,
+                        Certainty::Exact,
+                        Escalation::Refined
+                    )
+                );
+            }
+        }
+    }
+}
+
+/// Both 1² and (1/3)² can equal a squared residual or a distance.
+/// Scaling the plane preserves only the distance. Keep the dispatch
+/// counts for dyadic thresholds and the fused rational path.
+#[test]
+fn plane_distance_distinguishes_a_zero_normal_residual() {
+    use core::cmp::Ordering::{Equal, Greater};
+    use hyperlimit::{
+        Escalation,
+        PlaneDistanceComparison::{Distance, ZeroNormalResidual},
+    };
+    let a = point(0, 0, 0.into());
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for denominator in [1, 3] {
+            let offset = (Real::one() / Real::from(denominator)).unwrap();
+            let limit = &offset * &offset;
+            for scale in [1, -2] {
+                let scaled = Real::from(scale) * &offset;
+                for (nx, expected, calls) in [
+                    (scale, Distance(Equal), 4),
+                    (
+                        0,
+                        ZeroNormalResidual(if scale == 1 { Equal } else { Greater }),
+                        3,
+                    ),
+                ] {
+                    let plane = Plane3::new(point(nx, 0, 0.into()), scaled.clone());
+                    #[cfg(feature = "dispatch-trace")]
+                    let _recording = {
+                        hyperreal::dispatch_trace::reset();
+                        hyperreal::dispatch_trace::recording_scope()
+                    };
+                    let result = hyperlimit::compare_point_plane_distance_squared(
+                        &a, &plane, &limit, policy,
+                    );
+                    assert_eq!(
+                        result,
+                        PredicateOutcome::decided(expected, Certainty::Exact, Escalation::Exact)
+                    );
+                    #[cfg(feature = "dispatch-trace")]
+                    assert_eq!(
+                        hyperreal::dispatch_trace::take_trace().layer_count("hyperlimit"),
+                        if denominator == 1 { calls } else { 0 }
+                    );
+                    #[cfg(not(feature = "dispatch-trace"))]
+                    let _ = calls;
+                }
+            }
+        }
+    }
+}
+
+/// A terminal zero normal need not be mathematically zero. With
+/// n = 2^-640 on x and x = 2^700 the unscaled expression is 2^60
+/// even when the normal test ties and the offset is zero.
+#[test]
+fn plane_distance_terminal_residual_keeps_the_full_expression() {
+    use hyperlimit::{Escalation, PlaneDistanceComparison, RefinementNeed};
+    let h = Real::from(2).powi_i64(-640).unwrap();
+    let r = Real::from(2).powi_i64(700).unwrap();
+    let plane = Plane3::new(
+        Point3::new(terminal_zero() + h, 0.into(), 0.into()),
+        0.into(),
+    );
+    let point = Point3::new(r, 0.into(), 0.into());
+    let result = |policy| {
+        hyperlimit::compare_point_plane_distance_squared(&point, &plane, &Real::one(), policy)
+    };
+    assert_eq!(
+        result(PredicatePolicy::STRICT),
+        PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided)
+    );
+    assert_eq!(
+        result(PredicatePolicy::APPROXIMATE_512),
+        PredicateOutcome::decided(
+            PlaneDistanceComparison::ZeroNormalResidual(core::cmp::Ordering::Greater),
             Certainty::Approximate,
             Escalation::Refined
         )

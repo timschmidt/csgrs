@@ -445,8 +445,12 @@ fn point_line_segment_and_plane_distances_match_with_predicates() {
         "plane3-point distance",
     );
     assert_eq!(
-        compare_point_plane_distance_squared(&plane_query, &plane, &49.into(), POLICY).value(),
-        Some(Ordering::Equal),
+        compare_point_plane_distance_squared(&plane_query, &plane, &49.into(), POLICY),
+        hyperlimit::PredicateOutcome::decided(
+            hyperlimit::PlaneDistanceComparison::Distance(Ordering::Equal),
+            hyperlimit::Certainty::Exact,
+            hyperlimit::Escalation::Exact,
+        ),
     );
 }
 

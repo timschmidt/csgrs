@@ -1,8 +1,9 @@
 //! Public status and report types for exact-aware SDF classification.
 //!
-//! These types intentionally separate *sign classification* from *metric
-//! distance*. Topology decisions are certified predicates over retained
-//! geometric objects, not accidental consequences of approximate samples.
+//! The sign of a field can express membership without measuring distance.
+//! Keep the metric status and decision evidence separate. Only certified
+//! decisions can justify an exact topological conclusion. A report can
+//! also carry an approximate label or an unresolved request.
 
 use hyperlimit::{Certainty, Escalation, PredicateOutcome, RefinementNeed};
 
@@ -71,7 +72,8 @@ pub enum SdfDomainStatus {
 }
 
 impl SdfDomainStatus {
-    /// Combine two domain statuses conservatively.
+    /// Invalid takes precedence over Unknown. Both components must be
+    /// valid for the combined domain to be valid.
     pub const fn combine(self, other: Self) -> Self {
         match (self, other) {
             (Self::Invalid, _) | (_, Self::Invalid) => Self::Invalid,
@@ -97,7 +99,8 @@ pub enum SdfGradientStatus {
 }
 
 impl SdfGradientStatus {
-    /// Combine two statuses through CSG-style min/max composition.
+    /// Either missing rule makes the pair unavailable. Even two symbolic
+    /// rules can disagree at a min/max tie, so all other pairs are piecewise.
     pub const fn csg_pair(self, other: Self) -> Self {
         match (self, other) {
             (Self::Unavailable, _) | (_, Self::Unavailable) => Self::Unavailable,
@@ -137,7 +140,8 @@ pub enum SdfLipschitzStatus {
 }
 
 impl SdfLipschitzStatus {
-    /// Combine two statuses through CSG-style min/max composition.
+    /// Min and max preserve the larger bound. Both bounds must be global
+    /// for a global claim. Unknown dominates, with remaining cases local.
     pub const fn csg_pair(self, other: Self) -> Self {
         match (self, other) {
             (Self::GlobalExact, Self::GlobalExact) => Self::GlobalExact,
@@ -169,7 +173,9 @@ pub enum SdfMetricStatus {
 }
 
 impl SdfMetricStatus {
-    /// Returns the strongest status preserved by CSG-style min/max operations.
+    /// Min and max of signed fields preserve sign semantics when both
+    /// operands support them. Even two distances may lose the metric
+    /// property. Other combinations carry no claim here.
     pub const fn csg_pair(self, other: Self) -> Self {
         match (self, other) {
             (Self::ExactSignedDistance, Self::ExactSignedDistance) => Self::SignEquivalent,
@@ -180,13 +186,19 @@ impl SdfMetricStatus {
         }
     }
 
-    /// Returns the metric status after sign complement.
+    /// Negate the field and exchange inside and outside. Signed distance
+    /// and sign equivalence survive, as do sampling and loss qualifications.
+    /// A negated unsigned distance can be negative. A negated lower bound
+    /// becomes an upper bound. Neither has a matching status here.
     pub const fn complemented(self) -> Self {
-        self
+        match self {
+            Self::UnsignedDistance | Self::ConservativeLowerBound => Self::Unknown,
+            other => other,
+        }
     }
 }
 
-/// Exact evidence state attached to a report.
+/// Local decision qualification or unresolved request attached to a report.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SdfEvidenceStatus {
     /// Classification was decided by an exact or certified Hyper predicate.
@@ -232,7 +244,8 @@ impl SdfEvidenceStatus {
         }
     }
 
-    /// Returns whether the evidence is certified.
+    /// Accept only Exact or Filtered certainty in a Certified record.
+    /// This inspects labels without authenticating the underlying proof.
     pub const fn is_certified(self) -> bool {
         matches!(
             self,
@@ -244,7 +257,8 @@ impl SdfEvidenceStatus {
     }
 }
 
-/// Location of a point relative to a closed negative-inside level set.
+/// Sign classification for a negative-inside field. Check the accompanying
+/// [`SdfPointClassificationReport::evidence`] before relying on the sign.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SdfPointLocation {
     /// The query lies inside the negative side of the field.
@@ -269,15 +283,20 @@ impl SdfPointLocation {
     }
 }
 
-/// Conservative location of an axis-aligned cell relative to a level set.
+/// Whole-cell classification for a closed axis-aligned box.
+///
+/// Check [`SdfCellClassificationReport::evidence`] before using a sign to
+/// exclude a zero of the field. An approximate label cannot certify
+/// exclusion. A certified Boundary can also mean that the enclosure
+/// left the question open.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SdfCellLocation {
-    /// Every point in the closed cell is certified inside.
+    /// The query placed the entire cell strictly inside.
     ConservativeInside,
-    /// The cell is certified to meet the boundary, or it may contain both
-    /// inside and outside points.
+    /// A zero is possible. This includes proved contact and an enclosure
+    /// spanning zero without any proved contact.
     Boundary,
-    /// Every point in the closed cell is certified outside.
+    /// The query placed the entire cell strictly outside.
     ConservativeOutside,
     /// The selected policy could not certify a conservative answer.
     Unknown,
@@ -299,6 +318,25 @@ impl SdfCellLocation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A positive unsigned value becomes negative. If b ≤ d then
+    /// −b ≥ −d, so a lower bound alone cannot certify a lower bound
+    /// after negation. Loss and sampling tags remain applicable.
+    #[test]
+    fn complement_preserves_only_sign_symmetric_metric_claims() {
+        use SdfMetricStatus::*;
+        for (input, expected) in [
+            (ExactSignedDistance, ExactSignedDistance),
+            (SignEquivalent, SignEquivalent),
+            (UnsignedDistance, Unknown),
+            (ConservativeLowerBound, Unknown),
+            (SampledApproximation, SampledApproximation),
+            (LossyAdapterValue, LossyAdapterValue),
+            (Unknown, Unknown),
+        ] {
+            assert_eq!(input.complemented(), expected, "{input:?}");
+        }
+    }
 
     /// Check mixed certainty joins and manually inconsistent evidence.
     #[test]
@@ -390,12 +428,14 @@ pub struct SdfCellClassificationReport {
     pub location: SdfCellLocation,
     /// Metric claim for the underlying field.
     pub metric_status: SdfMetricStatus,
-    /// Exact/certified evidence status.
+    /// Local certainty and stage, or the reason a decision was unavailable.
     pub evidence: SdfEvidenceStatus,
 }
 
 impl SdfCellClassificationReport {
-    /// Validate report-field consistency without replaying the source expression.
+    /// Check that Unknown location and evidence coincide and that Certified
+    /// carries a nonterminal certainty. An approximate location can pass.
+    /// This does not replay the field or validate the corners or metric.
     pub const fn is_self_consistent(&self) -> bool {
         match self.evidence {
             SdfEvidenceStatus::Certified { certainty, .. } => {

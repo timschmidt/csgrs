@@ -3267,7 +3267,13 @@ fn composite_3d(atlas: &mut Atlas) {
             }
         },
         |v| geo::<Point3>(v, 1, 1),
-        |g, pol| compare_point_plane_distance_squared(&g.p[0], &g.planes[0], &g.s[0], pol).staged(),
+        |g, pol| match compare_point_plane_distance_squared(&g.p[0], &g.planes[0], &g.s[0], pol) {
+            PredicateOutcome::Decided {
+                value: hyperlimit::PlaneDistanceComparison::ZeroNormalResidual(_),
+                ..
+            } => Staged::Missed("nonzero plane normal required for distance"),
+            outcome => outcome.staged(),
+        },
     );
 
     atlas.operation(

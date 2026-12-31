@@ -30,6 +30,7 @@ mod receipt;
 #[path = "../tests/support/reference.rs"]
 mod reference;
 
+use core::cmp::Ordering;
 use criterion::{BenchmarkId, Criterion, black_box};
 use dispatch_trace::{begin_dispatch_trace_run, trace_dispatch_cases, write_dispatch_trace_report};
 use hyperlimit::{
@@ -382,7 +383,7 @@ fn bench_segment3_immediate(c: &mut Criterion) {
 /// Time a radius-five boundary query and separate integer point-distance orderings.
 ///
 /// The sphere query is (3,4,0). Planar squared distances are 25 versus 26; spatial
-/// ones are 26 versus 30. These are fixture relations, not assertions in the rows.
+/// ones are 26 versus 30. Require each certified ordering in the timed row.
 fn bench_explicit_sphere_immediate(c: &mut Criterion) {
     let center = rational_point3(0, 1, 0, 1, 0, 1);
     let radius_squared = hyperreal::Real::from(25);
@@ -391,12 +392,15 @@ fn bench_explicit_sphere_immediate(c: &mut Criterion) {
     let mut group = c.benchmark_group("explicit_sphere_immediate");
     group.bench_function("point", |bench| {
         bench.iter(|| {
-            compare_point3_distance_squared_to_threshold(
-                &center,
-                black_box(&query),
-                &radius_squared,
-                APPROX,
-            )
+            assert_eq!(
+                receipt::certified(compare_point3_distance_squared_to_threshold(
+                    &center,
+                    black_box(&query),
+                    &radius_squared,
+                    APPROX,
+                )),
+                Ordering::Equal
+            );
         })
     });
     group.bench_function("point2_distance_ordering_dyadic", |bench| {
@@ -404,12 +408,15 @@ fn bench_explicit_sphere_immediate(c: &mut Criterion) {
         let left = rational_point2(3, 1, 4, 1);
         let right = rational_point2(5, 1, 1, 1);
         bench.iter(|| {
-            compare_point2_distance_squared(
-                black_box(&anchor),
-                black_box(&left),
-                black_box(&right),
-                APPROX,
-            )
+            assert_eq!(
+                receipt::certified(compare_point2_distance_squared(
+                    black_box(&anchor),
+                    black_box(&left),
+                    black_box(&right),
+                    APPROX,
+                )),
+                Ordering::Less
+            );
         })
     });
     group.bench_function("point3_distance_ordering_dyadic", |bench| {
@@ -417,12 +424,15 @@ fn bench_explicit_sphere_immediate(c: &mut Criterion) {
         let left = rational_point3(3, 1, 4, 1, 1, 1);
         let right = rational_point3(5, 1, 1, 1, 2, 1);
         bench.iter(|| {
-            compare_point3_distance_squared(
-                black_box(&anchor),
-                black_box(&left),
-                black_box(&right),
-                APPROX,
-            )
+            assert_eq!(
+                receipt::certified(compare_point3_distance_squared(
+                    black_box(&anchor),
+                    black_box(&left),
+                    black_box(&right),
+                    APPROX,
+                )),
+                Ordering::Less
+            );
         })
     });
     group.finish();
@@ -1622,7 +1632,8 @@ fn repeat_cases<T: Clone>(base: Vec<T>, count: usize) -> Vec<T> {
 ///
 /// Most rows traverse 512 prebuilt cases; distance-order rows make one call, ring
 /// area repeats 64 times, convex membership visits two 512-case sets, and halfspace
-/// feasibility classifies and strictly replays two fixed systems. Both convex
+/// feasibility classifies and strictly replays two fixed systems. Distance rows
+/// check the certified relations against precomputed expectations. Both convex
 /// rows require certified outcomes. Ray rows form directions inside timing;
 /// homogeneous rows build intersections and classify them against source planes.
 /// Plane/AABB rows locally validate each decided report. The segment and ray
@@ -1794,18 +1805,23 @@ fn bench_exact_rational_kernels(c: &mut Criterion) {
     });
 
     let distance3 = exact_rational_point_feature_distance_cases();
+    let expected_features: Vec<_> = (0..BATCH as i64).map(feature_orders).collect();
+    assert_eq!(distance3.len(), expected_features.len());
     let threshold = rational_real(25, 121);
     group.bench_function("distance_ordering/point2_non_dyadic", |b| {
         let anchor = rational_point2(1, 3, -2, 5);
         let left = rational_point2(7, 11, 13, 17);
         let right = rational_point2(-19, 23, 29, 31);
         b.iter(|| {
-            compare_point2_distance_squared(
-                black_box(&anchor),
-                black_box(&left),
-                black_box(&right),
-                APPROX,
-            )
+            assert_eq!(
+                receipt::certified(compare_point2_distance_squared(
+                    black_box(&anchor),
+                    black_box(&left),
+                    black_box(&right),
+                    APPROX,
+                )),
+                Ordering::Less
+            );
         });
     });
     group.bench_function("distance_ordering/point3_non_dyadic", |b| {
@@ -1813,116 +1829,108 @@ fn bench_exact_rational_kernels(c: &mut Criterion) {
         let left = rational_point3(7, 11, 13, 17, -19, 23);
         let right = rational_point3(29, 31, -37, 41, 43, 47);
         b.iter(|| {
-            compare_point3_distance_squared(
-                black_box(&anchor),
-                black_box(&left),
-                black_box(&right),
-                APPROX,
-            )
+            assert_eq!(
+                receipt::certified(compare_point3_distance_squared(
+                    black_box(&anchor),
+                    black_box(&left),
+                    black_box(&right),
+                    APPROX,
+                )),
+                Ordering::Greater
+            );
         });
     });
     group.bench_function("distance3/point_feature_scaled_thresholds", |b| {
         b.iter(|| {
             let mut score = 0_i64;
-            for (point, a, b, plane) in &distance3 {
-                score += ordering_score(black_box(compare_point_line3_distance_squared(
-                    black_box(point),
-                    black_box(a),
-                    black_box(b),
-                    black_box(&threshold),
-                    APPROX,
-                )));
-                score += ordering_score(black_box(compare_point_segment3_distance_squared(
-                    black_box(point),
-                    black_box(a),
-                    black_box(b),
-                    black_box(&threshold),
-                    APPROX,
-                )));
-                score += ordering_score(black_box(compare_point_plane_distance_squared(
-                    black_box(point),
+            for (i, (point, a, b, plane)) in distance3.iter().enumerate() {
+                let [line, segment, plane_order, bounds] = expected_features[i];
+                let point = black_box(point);
+                let a = black_box(a);
+                let b = black_box(b);
+                let threshold = black_box(&threshold);
+                score += checked_ordering(
+                    compare_point_line3_distance_squared(point, a, b, threshold, APPROX),
+                    line,
+                );
+                score += checked_ordering(
+                    compare_point_segment3_distance_squared(point, a, b, threshold, APPROX),
+                    segment,
+                );
+                let distance = receipt::certified(compare_point_plane_distance_squared(
+                    point,
                     black_box(plane),
-                    black_box(&threshold),
+                    threshold,
                     APPROX,
-                )));
-                score += i64::from(
-                    black_box(classify_ball3_intersection(
-                        black_box(a),
-                        black_box(&threshold),
-                        black_box(b),
-                        black_box(&threshold),
-                        APPROX,
-                    ))
-                    .expect("nonnegative fixture radii")
-                    .value()
-                    .is_some_and(|relation| relation.intersects()),
+                ));
+                assert_eq!(
+                    distance,
+                    hyperlimit::PlaneDistanceComparison::Distance(plane_order)
                 );
-                score += i64::from(
-                    black_box(compare_point_aabb3_distance_squared(
-                        black_box(point),
-                        black_box(a),
-                        black_box(b),
-                        black_box(&threshold),
-                        APPROX,
-                    ))
-                    .value()
-                    .is_some_and(core::cmp::Ordering::is_le),
+                score += plane_order as i64;
+                // The x gap 12/11 alone exceeds the two ordinary radii 50/121.
+                let balls = receipt::certified(
+                    classify_ball3_intersection(a, threshold, b, threshold, APPROX)
+                        .expect("positive radii"),
                 );
+                assert_eq!(balls, hyperlimit::BallIntersection::Disjoint);
+                score += i64::from(balls.intersects());
+                let box_order = receipt::certified(compare_point_aabb3_distance_squared(
+                    point, a, b, threshold, APPROX,
+                ));
+                assert_eq!(box_order, bounds);
+                score += i64::from(box_order.is_le());
             }
             black_box(score)
         });
     });
     let triangle_distance3 = exact_rational_point_triangle_distance_cases(11);
-    group.bench_function("distance3/point_triangle_scaled_thresholds", |b| {
-        b.iter(|| {
-            let mut score = 0_i64;
-            for (point, a, b, c) in &triangle_distance3 {
-                score += ordering_score(black_box(compare_point_triangle3_distance_squared(
-                    black_box(point),
-                    black_box(a),
-                    black_box(b),
-                    black_box(c),
-                    black_box(&threshold),
-                    APPROX,
-                )));
-            }
-            black_box(score)
-        });
-    });
-    let dyadic_threshold = hyperreal::Real::from(25);
-    group.bench_function("distance3/point_triangle_dyadic_thresholds", |b| {
-        b.iter(|| {
-            let mut score = 0_i64;
-            for (point, a, b, c) in &triangle_distance3 {
-                score += ordering_score(black_box(compare_point_triangle3_distance_squared(
-                    black_box(point),
-                    black_box(a),
-                    black_box(b),
-                    black_box(c),
-                    black_box(&dyadic_threshold),
-                    APPROX,
-                )));
-            }
-            black_box(score)
-        });
-    });
     let integer_triangle_distance3 = exact_rational_point_triangle_distance_cases(1);
-    group.bench_function("distance3/point_triangle_integer_thresholds", |b| {
-        b.iter(|| {
-            let mut score = 0_i64;
-            for (point, a, b, c) in &integer_triangle_distance3 {
-                score += ordering_score(black_box(compare_point_triangle3_distance_squared(
-                    black_box(point),
-                    black_box(a),
-                    black_box(b),
-                    black_box(c),
-                    black_box(&dyadic_threshold),
-                    APPROX,
-                )));
-            }
-            black_box(score)
+    let dyadic_threshold = hyperreal::Real::from(25);
+    for (name, cases, limit, scaled_limit) in [
+        (
+            "distance3/point_triangle_scaled_thresholds",
+            &triangle_distance3,
+            &threshold,
+            25,
+        ),
+        (
+            "distance3/point_triangle_dyadic_thresholds",
+            &triangle_distance3,
+            &dyadic_threshold,
+            25 * 121,
+        ),
+        (
+            "distance3/point_triangle_integer_thresholds",
+            &integer_triangle_distance3,
+            &dyadic_threshold,
+            25,
+        ),
+    ] {
+        let expected: Vec<_> = (0..BATCH as i64)
+            .map(|i| triangle_distance_twice(i).cmp(&(2 * scaled_limit)))
+            .collect();
+        assert_eq!(cases.len(), expected.len());
+        group.bench_function(name, |b| {
+            b.iter(|| {
+                let mut score = 0_i64;
+                for ((point, a, b, c), &order) in cases.iter().zip(&expected) {
+                    score += checked_ordering(
+                        compare_point_triangle3_distance_squared(
+                            black_box(point),
+                            black_box(a),
+                            black_box(b),
+                            black_box(c),
+                            black_box(limit),
+                            APPROX,
+                        ),
+                        order,
+                    );
+                }
+                black_box(score)
+            });
         });
-    });
+    }
 
     let plane_aabb_cases = exact_rational_plane_aabb3_cases();
     group.bench_function("plane/aabb3_reports", |b| {
@@ -3298,11 +3306,68 @@ fn exact_rational_segment3_cases() -> Vec<Segment3Case> {
     cases
 }
 
+/// Integer checks for the denominator-eleven fixture, before timing.
+/// In units of 1/11 the squared threshold is 25. Eliminate the line
+/// parameter by completing the square, clamp it for segment distance,
+/// and compare the plane residual and box coordinate gaps separately.
+/// The fixture restricts j to 0..512, keeping all products within i64.
+fn feature_orders(j: i64) -> [Ordering; 4] {
+    let p = [j % 13 - 6, j % 17 - 8, j % 19 - 9];
+    let a = [-4, j % 5 - 2, 0];
+    let b = [8, j % 7 - 3, j % 3 + 1];
+    let (mut length2, mut projection, mut a2, mut b2, mut box2) = (0, 0, 0, 0, 0);
+    for k in 0..3 {
+        let direction = b[k] - a[k];
+        length2 += direction * direction;
+        projection += (p[k] - a[k]) * direction;
+        a2 += (p[k] - a[k]).pow(2);
+        b2 += (p[k] - b[k]).pow(2);
+        let nearest = p[k].clamp(a[k].min(b[k]), a[k].max(b[k]));
+        box2 += (p[k] - nearest).pow(2);
+    }
+    let line = ((a2 - 25) * length2).cmp(&(projection * projection));
+    let segment = if projection <= 0 {
+        a2.cmp(&25)
+    } else if projection >= length2 {
+        b2.cmp(&25)
+    } else {
+        line
+    };
+    let residual = p[0] - 2 * p[1] + 3 * p[2] + 11 * (j % 23 - 11);
+    [
+        line,
+        segment,
+        residual.pow(2).cmp(&(25 * 14)),
+        box2.cmp(&25),
+    ]
+}
+
+/// Twice the squared distance in integer numerator units, for j in 0..512.
+/// Collinear triangles span `[0, 80]` on x. Otherwise project onto the
+/// nonnegative quadrant first. Beyond x+y=40 the closest point is
+/// on the diagonal, clamped to one of its ends if |x−y| exceeds 40.
+fn triangle_distance_twice(j: i64) -> i64 {
+    let (x, y, z) = (j % 53 - 10, j % 47 - 10, j % 19 - 9);
+    let planar = if j % 4 == 0 {
+        2 * ((x - x.clamp(0, 80)).pow(2) + y * y)
+    } else if x.max(0) + y.max(0) <= 40 {
+        2 * (x.min(0).pow(2) + y.min(0).pow(2))
+    } else if x - y >= 40 {
+        2 * ((x - 40).pow(2) + y * y)
+    } else if y - x >= 40 {
+        2 * (x * x + (y - 40).pow(2))
+    } else {
+        (x + y - 40).pow(2)
+    };
+    planar + 2 * z * z
+}
+
 /// Build 512 (query,start,end,plane) tuples with denominator-eleven coordinates.
 ///
 /// The endpoint pair is always distinct and also passed as AABB bounds by a consumer;
 /// y components are not guaranteed ordered there. Plane normal is (1,-2,3)/11 with
-/// varying rational offset. No distance/box relation is preclassified.
+/// varying rational offset. The caller computes expected orders separately
+/// with [`feature_orders`] before timing.
 fn exact_rational_point_feature_distance_cases() -> Vec<(Point3, Point3, Point3, Plane3)> {
     let mut cases = Vec::with_capacity(BATCH);
     for i in 0..BATCH {
@@ -4005,16 +4070,12 @@ fn plane_score(outcome: PredicateOutcome<PlaneSide>) -> i64 {
     }
 }
 
-/// Encode Less/Equal/Greater as -1/0/1 and Unknown as 7, discarding certainty and reasons.
-fn ordering_score(outcome: PredicateOutcome<std::cmp::Ordering>) -> i64 {
-    match outcome {
-        PredicateOutcome::Decided { value, .. } => match value {
-            std::cmp::Ordering::Less => -1,
-            std::cmp::Ordering::Equal => 0,
-            std::cmp::Ordering::Greater => 1,
-        },
-        PredicateOutcome::Unknown { .. } => 7,
-    }
+/// Fail the rational workload on an unresolved, qualified or incorrect
+/// comparison. Accumulate the certified ordering as −1, 0 or 1.
+fn checked_ordering(outcome: PredicateOutcome<Ordering>, expected: Ordering) -> i64 {
+    let order = receipt::certified(outcome);
+    assert_eq!(order, expected);
+    order as i64
 }
 
 /// Encode six decided segment relations and Unknown for black-box score accumulation.

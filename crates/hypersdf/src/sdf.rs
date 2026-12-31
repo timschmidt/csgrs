@@ -202,7 +202,13 @@ impl Sdf {
             .collect()
     }
 
-    /// Classify a closed AABB/cell conservatively.
+    /// Classify a closed axis-aligned cell, retaining the supplied corners.
+    ///
+    /// Check the returned evidence before excluding a zero. Sphere queries
+    /// compare the nearest squared distance with the squared radius and
+    /// may need a farthest-corner check to prove strict inclusion. A
+    /// terminal decision leaves the location approximate. An unresolved
+    /// query retains its refinement need and stage.
     #[inline]
     pub fn classify_cell(&self, min: &Point3, max: &Point3) -> SdfCellClassificationReport {
         let outcome = classify_expr_cell(&self.expr, min, max);

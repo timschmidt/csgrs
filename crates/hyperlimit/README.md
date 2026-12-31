@@ -293,6 +293,13 @@ be certified. Check each optional witness and keep the build receipt.
 Point queries describe the supplied slabs. They cannot recover the
 certainty of their construction.
 
+For a plane query, match the decided `PlaneDistanceComparison` inside
+`compare_point_plane_distance_squared`. Only `Distance(order)` compares
+a squared Euclidean distance with your threshold. A zero normal selects
+`ZeroNormalResidual(order)`, the squared equation value compared with
+the unscaled threshold. Even an exact residual can describe an empty
+zero set. Check the receipt since the normal test itself can be approximate.
+
 For two closed balls, pass the centers and ordinary radii to
 `classify_ball3_intersection`. A negative radius identifies the invalid
 operand. An unresolved sign remains an unknown predicate. Strict
@@ -302,7 +309,10 @@ when their boundary spheres never meet.
 For a point or a box, compare squared distance from the center with
 a nonnegative squared radius. Less or equal establishes closed-ball
 incidence on a certified result. For a box, this comparison uses its
-nearest point. It leaves full containment open.
+nearest point. If opposite corners tie only at the approximate terminal,
+the calculation retains exact minimum and maximum expressions on that
+axis. The result still carries the approximate label. A nearest-point
+test leaves full containment open.
 
 Pass a squared radius to `classify_circle_line2` and
 `classify_circle_segment2`. Both check its sign before testing the

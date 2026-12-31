@@ -1216,3 +1216,33 @@ fn ball_cells_keep_domain_and_both_distance_extrema() {
     assert_eq!(cell.location, Unknown);
     assert!(!cell.evidence.is_certified());
 }
+
+/// Along a cell of width h = 2^-640 the squared distance to r = 2^700
+/// crosses r²−1. A terminal tie in width cannot justify discarding the
+/// closer endpoint when the caller reverses the cell.
+#[test]
+fn sphere_cell_crosses_a_terminal_width_in_both_orders() {
+    let h = r(2).powi_i64(-640).unwrap();
+    let distance = r(2).powi_i64(700).unwrap();
+    let threshold = &distance * &distance - Real::one();
+    let center = Point3::new(distance, 0.into(), 0.into());
+    let field = Sdf::new(SdfExpr::sphere(center, threshold));
+    for reverse in [false, true] {
+        let a = p(0, 0, 0);
+        let b = Point3::new(
+            h.clone() + test_uncertainty::terminal_zero(r(0)),
+            0.into(),
+            0.into(),
+        );
+        let (first, second) = if reverse { (&b, &a) } else { (&a, &b) };
+        let report = field.classify_cell(first, second);
+        assert_eq!(report.location, SdfCellLocation::Boundary);
+        assert_eq!(
+            report.evidence,
+            hypersdf::SdfEvidenceStatus::Approximate {
+                stage: hyperlimit::Escalation::Refined,
+            }
+        );
+        assert!(report.is_self_consistent());
+    }
+}

@@ -2,14 +2,18 @@
 //!
 //! Rational kernels preserve exact arithmetic; generic expressions use explicit
 //! predicate policies and can return Unknown or approximate decisions. Squared
-//! formulas avoid square roots. Each composite decision retains the weakest
-//! certainty and highest stage of the comparisons supporting its claim.
+//! formulas avoid normalizing directions. A terminal box tie can
+//! require an exact absolute value to preserve endpoint order. Each
+//! composite decision retains the weakest certainty and highest stage
+//! of the comparisons supporting its claim.
 //! An unresolved comparison carries its own reason and stage.
 //! These functions supply no separate total-work or coefficient-growth budget.
 
 use core::cmp::Ordering;
 
-use crate::classify::{BallIntersection, CircleLineRelation, CircleSegmentRelation};
+use crate::classify::{
+    BallIntersection, CircleLineRelation, CircleSegmentRelation, PlaneDistanceComparison,
+};
 use crate::error::PredicateError;
 use crate::geometry::{Point2, Point3};
 use crate::predicate::{Certainty, Escalation, PredicateOutcome, PredicatePolicy, RefinementNeed};
@@ -17,7 +21,7 @@ use crate::predicates::decision::{
     DecisionTrace, UnknownDecision, decided, max_certainty, max_stage,
 };
 use crate::predicates::order::compare_reals_with_policy;
-use crate::real::{add_ref, mul_ref, sub_ref};
+use crate::real::{add_ref, mul_ref, positive_difference, sub_ref};
 use hyperreal::{Rational, Real};
 
 /// Compare `|anchor-left|^2` with `|anchor-right|^2` without constructing square roots.
@@ -513,23 +517,28 @@ pub fn compare_point_triangle3_distance_squared_with_policy(
     )
 }
 
-/// Compare a squared plane expression with a scaled squared-distance threshold.
+/// Compare squared distance to a plane with any scalar threshold.
 ///
-/// For nonzero normal n, compares `(n.point + offset)^2` with
-/// `threshold_squared * |n|^2`, without normalization or square root. A zero normal
-/// instead compares `offset^2` directly with the threshold. That fallback is a
-/// scalar convention, not Euclidean distance to the zero-normal equation's set;
-/// invalid planes are not rejected. Negative thresholds are also not rejected.
+/// For a nonzero normal n, [`PlaneDistanceComparison::Distance`] compares
+/// `(n·point + offset)²` with `threshold_squared * |n|²`. Scaling all
+/// coefficients by the same nonzero factor preserves this ordering.
 ///
-/// A borrowed nondyadic rational threshold enables the rational kernel. The
-/// generic path retains the normal test together with the comparison
-/// selected by it. An unresolved test returns Unknown.
+/// A zero normal defines either all space or the empty set. In that case
+/// [`PlaneDistanceComparison::ZeroNormalResidual`] compares the squared
+/// offset with the threshold. Scaling the equation can change this answer.
+/// If only the terminal policy selects zero, the unscaled comparison
+/// uses the full squared expression and can still depend on the point.
+///
+/// A borrowed nondyadic rational threshold enables the rational kernel.
+/// The generic path retains the normal test and selected comparison.
+/// An unresolved test returns Unknown. A terminal decision qualifies
+/// the entire outcome, including the choice of quantity.
 pub fn compare_point_plane_distance_squared_with_policy(
     point: &Point3,
     plane: &crate::plane::Plane3,
     threshold_squared: &Real,
     policy: PredicatePolicy,
-) -> PredicateOutcome<Ordering> {
+) -> PredicateOutcome<PlaneDistanceComparison> {
     if exact_non_dyadic_rational(threshold_squared)
         && let Some(outcome) =
             exact_rational_point_plane_distance_ordering(point, plane, threshold_squared)
@@ -540,18 +549,31 @@ pub fn compare_point_plane_distance_squared_with_policy(
     let numerator = mul_ref(&expression, &expression);
     let normal_norm = squared_point3_norm(&plane.normal);
     let mut trace = DecisionTrace::default();
-    let outcome = match decided(
+    let zero_normal = match decided(
         compare_reals_with_policy(&normal_norm, &0.into(), policy),
         &mut trace,
     ) {
-        Ok(Ordering::Equal) => compare_reals_with_policy(&numerator, threshold_squared, policy),
-        Ok(_) => {
-            let scaled_threshold = mul_ref(threshold_squared, &normal_norm);
-            compare_reals_with_policy(&numerator, &scaled_threshold, policy)
-        }
+        Ok(order) => order == Ordering::Equal,
         Err(unknown) => return unknown.into_outcome(),
     };
-    merge_distance_outcome(outcome, trace.certainty, trace.stage)
+    let comparison = if zero_normal {
+        compare_reals_with_policy(&numerator, threshold_squared, policy)
+    } else {
+        let scaled_threshold = mul_ref(threshold_squared, &normal_norm);
+        compare_reals_with_policy(&numerator, &scaled_threshold, policy)
+    };
+    match decided(comparison, &mut trace) {
+        Ok(order) => PredicateOutcome::decided(
+            if zero_normal {
+                PlaneDistanceComparison::ZeroNormalResidual(order)
+            } else {
+                PlaneDistanceComparison::Distance(order)
+            },
+            trace.certainty,
+            trace.stage,
+        ),
+        Err(unknown) => unknown.into_outcome(),
+    }
 }
 
 /// Classify the intersection of two closed balls using ordinary radii.
@@ -614,8 +636,11 @@ pub fn classify_ball3_intersection(
 /// positive intersection volume or classifies the entire box.
 ///
 /// Order and clamp each axis in x, y, z order, then sum the squared
-/// displacements without taking a square root. The receipt retains all
-/// comparisons reached. The first unresolved test stops the query.
+/// displacements. If the two endpoints tie only at the approximate
+/// terminal, retain both extrema as exact expressions using an absolute
+/// difference. This can introduce a square root into the scalar graph.
+/// The receipt still includes the approximate tie. A terminal clamp
+/// or final comparison can also be approximate. Unknown stops the query.
 pub fn compare_point_aabb3_distance_squared(
     point: &Point3,
     first: &Point3,
@@ -667,6 +692,10 @@ pub fn compare_point3_distance_squared_to_threshold(
 /// Order them first, then test the lower bound. A strict lower violation
 /// skips the upper test. A contained value contributes zero. Record each
 /// decided comparison and return the first unresolved reason unchanged.
+///
+/// With an approximate endpoint tie, subtract max(first−second, 0)
+/// from first and add it to second. Assuming the supplied order here
+/// can change even a well-separated squared-distance comparison.
 #[inline(always)]
 fn outside_interval_delta(
     value: &Real,
@@ -675,8 +704,22 @@ fn outside_interval_delta(
     policy: PredicatePolicy,
     trace: &mut DecisionTrace,
 ) -> Result<Real, UnknownDecision> {
-    let (min, max) = match decided(compare_reals_with_policy(first, second, policy), trace)? {
+    let order = compare_reals_with_policy(first, second, policy);
+    let terminal = matches!(
+        order,
+        PredicateOutcome::Decided {
+            certainty: Certainty::Approximate,
+            ..
+        }
+    );
+    let bounds;
+    let (min, max) = match decided(order, trace)? {
         Ordering::Greater => (second, first),
+        Ordering::Equal if terminal => {
+            let excess = positive_difference(first, second);
+            bounds = (sub_ref(first, &excess), add_ref(second, &excess));
+            (&bounds.0, &bounds.1)
+        }
         _ => (first, second),
     };
     if decided(compare_reals_with_policy(value, min, policy), trace)? == Ordering::Less {
@@ -1397,7 +1440,7 @@ fn exact_rational_point_plane_distance_ordering(
     point: &Point3,
     plane: &crate::plane::Plane3,
     threshold_squared: &Real,
-) -> Option<PredicateOutcome<Ordering>> {
+) -> Option<PredicateOutcome<PlaneDistanceComparison>> {
     let [
         Some(px),
         Some(py),
@@ -1425,18 +1468,22 @@ fn exact_rational_point_plane_distance_ordering(
     let expression =
         Rational::signed_product_sum([true; 4], [[nx, px], [ny, py], [nz, pz], [offset, &one]]);
     let normal_norm = Rational::signed_product_sum([true; 3], [[nx, nx], [ny, ny], [nz, nz]]);
-    let ordering = if normal_norm.is_zero() {
-        Rational::signed_product_sum_ordering(
+    let result = if normal_norm.is_zero() {
+        PlaneDistanceComparison::ZeroNormalResidual(Rational::signed_product_sum_ordering(
             [true, false],
             [[&expression, &expression], [threshold, &one]],
-        )
+        ))
     } else {
-        Rational::signed_product_sum_ordering(
+        PlaneDistanceComparison::Distance(Rational::signed_product_sum_ordering(
             [true, false],
             [[&expression, &expression], [threshold, &normal_norm]],
-        )
+        ))
     };
-    Some(exact_distance_outcome(ordering))
+    Some(PredicateOutcome::decided(
+        result,
+        Certainty::Exact,
+        Escalation::Exact,
+    ))
 }
 
 /// Attach Exact certainty and Exact escalation to a rationally established ordering.
@@ -1670,10 +1717,17 @@ mod tests {
         let a = rp3((-1, 1), (0, 1), (0, 1));
         let b = rp3((1, 1), (0, 1), (0, 1));
         let plane = crate::plane::Plane3::new(rp3((0, 1), (1, 1), (0, 1)), Real::from(0));
+        assert_eq!(
+            exact_rational_point_plane_distance_ordering(&point, &plane, &threshold),
+            Some(PredicateOutcome::decided(
+                PlaneDistanceComparison::Distance(Ordering::Equal),
+                Certainty::Exact,
+                Escalation::Exact
+            ))
+        );
         for outcome in [
             exact_rational_point_line3_distance_ordering(&point, &a, &b, &threshold),
             exact_rational_point_segment3_distance_ordering(&point, &a, &b, &threshold),
-            exact_rational_point_plane_distance_ordering(&point, &plane, &threshold),
         ] {
             let outcome = outcome.expect("all inputs are exact rationals");
             assert!(matches!(
@@ -2086,17 +2140,17 @@ mod tests {
         assert_eq!(
             crate::compare_point_plane_distance_squared(&point, &plane, &Real::from(3), APPROX)
                 .value(),
-            Some(Ordering::Greater)
+            Some(PlaneDistanceComparison::Distance(Ordering::Greater))
         );
         assert_eq!(
             crate::compare_point_plane_distance_squared(&point, &plane, &Real::from(4), APPROX)
                 .value(),
-            Some(Ordering::Equal)
+            Some(PlaneDistanceComparison::Distance(Ordering::Equal))
         );
         assert_eq!(
             crate::compare_point_plane_distance_squared(&point, &plane, &Real::from(5), APPROX)
                 .value(),
-            Some(Ordering::Less)
+            Some(PlaneDistanceComparison::Distance(Ordering::Less))
         );
     }
 
@@ -2140,7 +2194,7 @@ mod tests {
                 APPROX
             )
             .value(),
-            Some(Ordering::Equal)
+            Some(PlaneDistanceComparison::ZeroNormalResidual(Ordering::Equal))
         );
     }
 
@@ -2493,7 +2547,7 @@ mod tests {
                 APPROX,
             )
             .value(),
-            Some(Ordering::Equal)
+            Some(PlaneDistanceComparison::Distance(Ordering::Equal))
         );
 
         assert_eq!(
@@ -2644,7 +2698,7 @@ mod tests {
                     APPROX,
                 )
                 .value(),
-                Some(expected)
+                Some(PlaneDistanceComparison::Distance(expected))
             );
         }
     }
@@ -3064,8 +3118,9 @@ mod tests {
 
     /// Check interval lower/upper Unknown and selected planar segment endpoint/projection paths.
     ///
-    /// The collapsed segment assertion only requires a decided result; the beyond-b
-    /// fixture asserts Equal, while unresolved projections assert Unknown.
+    /// The collapsed point is at squared distance two, beyond the threshold
+    /// one. The beyond-b fixture asserts Equal and unresolved projections
+    /// must remain Unknown.
     #[test]
     fn interval_distance_helper_propagates_lower_and_upper_order_uncertainty() {
         assert!(matches!(
@@ -3097,7 +3152,11 @@ mod tests {
                 &Real::from(1),
                 APPROX,
             ),
-            PredicateOutcome::Decided { .. }
+            PredicateOutcome::Decided {
+                value: Ordering::Greater,
+                certainty: Certainty::Exact,
+                stage: Escalation::Exact
+            }
         ));
         assert!(matches!(
             compare_point_segment2_distance_squared_with_policy(
@@ -3343,7 +3402,7 @@ mod tests {
                 &Real::from(1),
             )
             .and_then(PredicateOutcome::value),
-            Some(Ordering::Equal)
+            Some(PlaneDistanceComparison::ZeroNormalResidual(Ordering::Equal))
         );
     }
 

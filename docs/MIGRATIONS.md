@@ -5,6 +5,24 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Plane distance and cell bounds (2026-12-31)
+
+Hyperlimit's `compare_point_plane_distance_squared` now returns
+`PredicateOutcome<PlaneDistanceComparison>`. Match `Distance(order)`
+for comparison with a squared Euclidean distance. Handle
+`ZeroNormalResidual(order)` separately. It compares the squared plane
+expression directly with the threshold. For example, the constant
+equation 5 = 0 gives an equal residual at 25 but defines no plane.
+Keep the outcome's certainty and stage. An approximate zero normal
+can still have a nonzero coordinate.
+
+Recompute cached point-to-box comparisons and derived sphere-cell
+reports when corner coordinates tied at the approximate terminal.
+Those comparisons can change because both extrema now survive a tie.
+In HyperSDF, `SdfMetricStatus::complemented()` returns `Unknown` for
+`UnsignedDistance` and `ConservativeLowerBound`. Negation can change
+the sign of a distance and reverses the direction of a bound.
+
 ## Triangle pair evidence (2026-12-31)
 
 In Hyperlimit, use `TriangleTriangleClassification::right_vertex_sides`

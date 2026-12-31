@@ -485,30 +485,36 @@ fn predicate_invariants(input: Input) {
 
     let zero = Real::from(0);
     assert_eq!(
-        compare_point_line3_distance_squared(&p, &p, &q, &zero, APPROX).value(),
-        Some(core::cmp::Ordering::Equal),
+        certified(compare_point_line3_distance_squared(
+            &p, &p, &q, &zero, APPROX
+        )),
+        core::cmp::Ordering::Equal,
         "a source endpoint has zero squared distance to its generated line"
     );
     assert_eq!(
-        compare_point_segment3_distance_squared(&p, &p, &q, &zero, APPROX).value(),
-        Some(core::cmp::Ordering::Equal),
+        certified(compare_point_segment3_distance_squared(
+            &p, &p, &q, &zero, APPROX
+        )),
+        core::cmp::Ordering::Equal,
         "a source endpoint has zero squared distance to its generated segment"
     );
     assert_eq!(
-        compare_point_plane_distance_squared(&p, &z_plane, &zero, APPROX).value(),
-        Some(core::cmp::Ordering::Equal),
+        certified(compare_point_plane_distance_squared(
+            &p, &z_plane, &zero, APPROX
+        )),
+        hyperlimit::PlaneDistanceComparison::Distance(core::cmp::Ordering::Equal),
         "a coordinate-plane source point has zero squared distance to its plane"
     );
     assert_eq!(
-        classify_ball3_intersection(&p, &zero, &p, &zero, APPROX)
-            .unwrap()
-            .value(),
-        Some(BallIntersection::ExternalContact),
+        certified(classify_ball3_intersection(&p, &zero, &p, &zero, APPROX).unwrap()),
+        BallIntersection::ExternalContact,
         "equal zero-radius balls touch exactly at their shared center"
     );
     assert_eq!(
-        compare_point_aabb3_distance_squared(&p, &p, &p, &zero, APPROX).value(),
-        Some(core::cmp::Ordering::Equal),
+        certified(compare_point_aabb3_distance_squared(
+            &p, &p, &p, &zero, APPROX
+        )),
+        core::cmp::Ordering::Equal,
         "zero-volume AABB and zero-radius sphere touch exactly at their shared point"
     );
     for policy in [PredicatePolicy::STRICT, APPROX] {
