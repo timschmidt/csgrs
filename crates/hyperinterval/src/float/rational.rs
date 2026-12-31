@@ -17,8 +17,18 @@ macro_rules! projection {
             /// Requires the `rational` and `dyadic` features. Nonempty inputs
             /// first require a qualified environment. Both endpoints share the
             /// caller's budget. Each spends one unit on magnitude inspection.
-            /// Directed division and IEEE projection charge their normal stages
-            /// when the stored bit lengths alone do not settle the bound.
+            /// Zero and clear underflow or overflow need only that unit. Otherwise
+            /// let `F` be the stored fraction width (23 or 52) and `k` the numerator
+            /// bit length minus the denominator bit length. Scale the stored ratio
+            /// by `2^(-g)`, where `g = max(minimum, k - 1 - F)` and `minimum` is the
+            /// least subnormal exponent. For `w` one greater than the larger scaled
+            /// bit length, division reserves `4*w*w` work at width `w`. Projection
+            /// then reserves a linear stage of width `F + 3`.
+            ///
+            /// A width above the limit gives [`IntervalError::SizeExhausted`].
+            /// Insufficient work gives [`IntervalError::WorkExhausted`]. Earlier
+            /// reservations remain spent on error. The source is unchanged and
+            /// no partial interval is returned.
             #[inline]
             pub fn from_rational(
                 source: &crate::RationalInterval,

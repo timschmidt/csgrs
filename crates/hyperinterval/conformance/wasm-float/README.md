@@ -75,6 +75,11 @@ narrowing past the largest finite binary32 endpoint. The verifier also
 checks that querying either endpoint of a failed or empty conversion traps.
 Each query recomputes the bounded operation, so there is no mutable result cache or stale-output channel.
 
+The driver builds the strict IEEE client twice with `CARGO_INCREMENTAL` set
+to `1` and `0`. Both release modules run the same corpus and instruction checks,
+including rejection of floating loads and stores. Files with the `-incremental`
+suffix retain the first build. Stack measurements use the second build.
+
 The driver records exact results, tool versions, source-independent corpus and
 module hashes, dependency closure, and generated-code inspection. The whole
 module must have no imports, `memory.grow`, or floating arithmetic/conversion;

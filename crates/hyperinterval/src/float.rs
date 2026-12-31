@@ -234,6 +234,10 @@ macro_rules! enclosure {
             }
 
             /// Exact endpoints, or None for empty. Bit transfer performs no rounding.
+            // Let WASM callers immediately recover integer bits. An out-of-line
+            // Option<(f64, f64)> copy can introduce f64.load and f64.store in
+            // incremental builds of the integer-only conformance client.
+            #[cfg_attr(target_arch = "wasm32", inline)]
             pub fn bounds(&self) -> Option<($float, $float)> {
                 self.bits().map(|(a, b)| {
                     (

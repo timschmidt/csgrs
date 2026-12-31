@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,025 Rust files match explicit versions and 2,633
+At this checkpoint 1,046 Rust files match explicit versions and 2,612
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66836,11 +66836,11 @@ uncertainty handling in the geometry adapters.
 After the [complex enclosure checks](rustdoc-audit.part-6.md#complex-enclosures-and-projective-fixtures-31-december-2026),
 trace other development interval comparisons through exact endpoints,
 especially native bounds with more bits than their reference precision.
-Continue the [root and power review](rustdoc-audit.part-6.md#root-and-power-references-on-native-and-wasi-31-december-2026)
-through rational and dyadic floating-point conversion. Check ties,
-underflow, overflow and signed zero against exact neighbor relations.
-Review other generator selectors for coupled input choices and
-check guest inventories for expected failures skipped on abort.
+Continue the [IEEE conversion review](rustdoc-audit.part-6.md#ieee-projection-and-native-mode-receipts-31-december-2026)
+through proposal replay, the real bridge and conversions fuzz driver.
+Check independent validation of successful child execution in the
+Alumina measurements and remaining process-based harnesses. Keep
+checking coupled generator choices and guest test inventories.
 Beyond [sparse angle coefficients](rustdoc-audit.part-6.md#sparse-angle-coefficients-31-december-2026),
 check shared graphs beyond the scan limit, other Laurent products and
 common denominator growth. Investigate sharing a proof across both

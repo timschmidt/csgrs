@@ -18300,3 +18300,114 @@ digest `155fd3bbf40919d3ede5e911f515221f8a841661402e96b3ab4d6eaa99938aea`).
 - Whole-file SHA-256 `crates/hyperinterval/fuzz/fuzz_targets/exponential.rs` `cdf3d1f2081d130bdf8fdae997deef0d8e6eee11ca2261c72a3d203236a429e2`
 - Whole-file SHA-256 `crates/hyperinterval/conformance/atan_cost.rs` `41c2d9b773833750f5fe5d6bd1ae9dabe5289f83e2a2888ef092841d44a28964`
 - Whole-file SHA-256 `crates/hyperinterval/conformance/exp_cost.rs` `0bb5dffa38ef3dc3369c276d51ddd7cddfb849e2bb66b15057168b2694ec6b13`
+
+## IEEE projection and native mode receipts (31 December 2026)
+
+### Review and regressions
+
+On `09f15cf1b8231cabeec9cb96d8f4cd8de526f3e8` the Hyperinterval
+IEEE kernel owns directed projection and the test and qualification
+clients own the evidence (P1, P4–P6, P11, P35, P37). Reviewed the
+two macro-generated widths, integer format and directional helpers,
+small-format oracles, conversion tests, mode controls, receipt reader,
+power and range references, timing, fuzz and linked WASM clients.
+The 27 digests below include six repeated versions and add 21 matches.
+
+- Both IEEE grids canonicalize the two zeros. Signed underflow can
+  require the least subnormal. A finite outward endpoint past the
+  largest magnitude fails. The dyadic path tests the discarded tail
+  before incrementing the magnitude. Rational projection uses each
+  endpoint's stored ratio and a grid fine enough for both possible
+  leading exponents. Exact 1/10 now has independent cost checks for
+  numerator scaling, four quadratic stages and a final linear stage
+  on each side. One unit short leaves the last stage unspent. Tests
+  check both adjacent encodings after retry. Empty, unqualified,
+  cold and warm inputs have separate witnesses.
+- The six x86 parent tests all passed with a nonexistent exact
+  child filter. Mode 16 also ran as mode zero. Each parent now
+  requires process success and the existing exact name and payload
+  receipt after the checks and register restoration. The children
+  reject modes outside 0–15. Regression tests exercise a real
+  zero-selection process and an invalid request. Substituting an
+  absent filter, wrong payload or wrong name failed all six parents
+  in each run. MPFR expectations are computed before switching mode.
+  Exact rational endpoints are also projected back under each mode.
+- The power generator tied exponent parity to the base binade.
+  Both widths missed half the exponent and magnitude pairs. Every
+  original seeded case remains. Each significand now runs on both
+  sides of unit magnitude, with coverage assertions over sign,
+  binade and exponents 0–31 after rational containment checks.
+- The incremental release client emitted `f64.load` and `f64.store`
+  in the out-of-line binary64 bounds copy. Both stable WASM clients
+  passed the numeric cases but failed the existing instruction check.
+  Reproduced on bare WASM with 1.88.0, 1.95.0 and 1.100.0. A WASM-only
+  inline hint allows integer-bit consumers to avoid that copy.
+  The driver now builds and inspects both incremental settings and
+  executes the same corpus on both. The new driver rejected the old
+  source. The instruction restrictions, scalar semantics, signatures
+  and dispatch sequence are unchanged.
+
+### Validation boundaries
+
+- Stable native all-feature runs passed 50 integration tests each
+  in debug and release, two reduced-format unit tests and 24 doctests.
+  The six release sweeps reported all 96 requested MXCSR settings.
+  The 1.88.0 portable selection passed 38 tests without rational
+  projection. The 1.95.0 rational selection passed 50. Two narrow
+  feature selections passed 27. Native instruction inspection, nine
+  inspection tests, the chain fixture, formatting and focused Clippy
+  passed. Replayed 193 fixed inputs without a fuzz coverage claim.
+- Stable Preview 1 executed 29 all-feature and 17 portable tests
+  with zero ignored. Each linked module checked 61,575 arithmetic
+  cases and 13,866 property queries on the three bare compilers
+  and on Preview 1 with 1.95.0 and stable, two builds per combination.
+  Each pair produced identical execution reports. Each configuration
+  also checked 56 dyadic projections and 172,284 fixed lattice calls.
+  The real bridge requires 1.95. Each WASI run passed 109 downstream
+  lattice tests. The bare stable verifier passed 17 tests.
+- Nightly public and private library docs passed with 56 and 219
+  linked pages. Checked all 50 expanded tests, six hidden test views,
+  one example, four target-specific client views and 21 fuzz targets.
+  The fuzz inventory found 35 derived members without direct docs.
+  Eight hidden equality checks needed separate generated notes.
+  Verified the annotated pages and index. The repository scan found
+  104,327 literal docs among 106,306 declarations, 1,976 inner docs,
+  three README inclusions, 1,298 documented block locals and 115
+  matching integration digests. These inventories do not establish
+  repository-wide semantic review.
+- Verified the CORE report against archived evidence including
+  40 failures and four controls, R9 and T5. No fresh upstream run.
+  No full workflow, browser, AArch64 or MSVC qualification in this pass.
+
+Local evidence branch `rustdoc-float-20261231` at
+`3b1bfad0a247215d427f58f3fa79b53f8094baa5` retains
+`docs/evidence/2026-12-31-float` (154 files, 460,514 bytes,
+digest `74cd87a740bc396c5ce82731821f9d656e0e7c84ee8a7ab734c9365ebcb4f076`).
+
+- Whole-file SHA-256 `crates/hyperinterval/src/ieee.rs` `aae1d649c32d1cd8fe86407841134690cc8020ecb0f80f0acb37426c0f4f0a2d`
+- Whole-file SHA-256 `crates/hyperinterval/src/ieee_tests.rs` `5363285c90862d201368337aa3a6bc7540f4d7728224d929cf45193fffab4311`
+- Whole-file SHA-256 `crates/hyperinterval/src/ieee/rational.rs` `ca8accdcba0eaefd4bef9f056a4ce362db10b3e19393b53da45a88a9ce2ec8ec`
+- Whole-file SHA-256 `crates/hyperinterval/src/ieee/dyadic.rs` `ba2a60d2a88d35a81deef0843d5c24c5065ae6eb0f82b518953ff2b43073dcfe`
+- Whole-file SHA-256 `crates/hyperinterval/src/float.rs` `97bfd0b83e987b8ad76fff9d5e5ccfc8b830f37967e308c5243d746d8633d255`
+- Whole-file SHA-256 `crates/hyperinterval/src/float/rational.rs` `db206817c6827741419b6b1b526bd22163f65a5c1cdbd7386cc054a7f7b6276d`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/float_oracle.rs` `e1131b1997dc64aeac73bd43e0671d2dae0164d4ad5ab88f21423ac7a745e18b`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/float_range_oracle.rs` `89f18395a93a3f0a9b25b1d413403139c317e532c8b0f941b00dd02f6a6d2856`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/float_target.rs` `845c67a00668b4e88f1cfe19baca86ee5fdc66dfaf6ceafa02858d19954068d6`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/native_float_oracles.rs` `8066a33380f491140171b2c24fcb8bc0df5b7cf6ad26d1a6e57f89b7d28c1493`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/mxcsr.rs` `8f94f0085b416a4adabb0378fb63983ceb6eb76561d45bdf624cb047e7eb5ed1`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/mxcsr_mode.rs` `55fe5de76d853dc2de5fb288ca6892c8d997f7adedd0dcfbeb18ce48ad4e5d75`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/dyadic_oracle.rs` `23a2a6ad395b5ef967e2f4ac37eef6cf87d28196e2d20f10afa2030a2aebab06`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/dyadic_egress_cases.rs` `2b8de771d23b5a128ad34135eae1a09b73d9ed5eee3027e64d078bfb7d272d35`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/primitive_sqrt_oracle.rs` `e6efd1e61489c31abbaac142e2124473fca414c5b007204b15f30954f330ad4f`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/replay_receipt.rs` `7420f48f7fedd0373388aad16b68a9418d7c523a119b7562c709c033ec4541e6`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/replay_binary.rs` `40171f9bfe3cc5fe6efe90a7a076b4fee04e192e5c2bdbe84f46c84f9e09528e`
+- Whole-file SHA-256 `crates/hyperinterval/conformance/float_cost.rs` `04e73e2515b627a6767d2dac68a48fe4fe86ee2c78199c2a52c0abd1e7b1210e`
+- Whole-file SHA-256 `crates/hyperinterval/fuzz/fuzz_targets/strict_float.rs` `606c79fe4b2accfbe398e261c708a4526e178b2a6c1b9d8d3988ac2d8d7d0363`
+- Whole-file SHA-256 `crates/hyperinterval/tests/float.rs` `6009c7410a9d31d5a26a2ce8dcd14a3be14d5e90eca00a72c2451bb8d21c8021`
+- Whole-file SHA-256 `crates/hyperinterval/tests/float_format.rs` `146e98176525628fa4cc114319fa0dcc98bff91d91bb59867580a95adf68e167`
+- Whole-file SHA-256 `crates/hyperinterval/tests/dyadic_float_egress.rs` `82c269ccb5f35fb74d87ea6a7636e2fe681a9665afda3aca68df14762887513b`
+- Whole-file SHA-256 `crates/hyperinterval/tests/dyadic_float_ingress.rs` `203a6651d71ccc111cda5e6310b248cc3e320dfdf90df461ae62faac0d183cf9`
+- Whole-file SHA-256 `crates/hyperinterval/tests/dyadic_f32_ingress.rs` `1afd8ef0462c4dd31d33d8415f734d3867bdcaf55b58f4bbf6bf3acc444a2aa9`
+- Whole-file SHA-256 `crates/hyperinterval/tests/rational_float_projection.rs` `52354601f51d2e68885a4d220ca3f93ef8e86923bebdf156e4f88f7bd55ad4ed`
+- Whole-file SHA-256 `crates/hyperinterval/conformance/wasm-float/src/lib.rs` `ba2654e421a4ab04a3460e45c8557f45fa466c40d3622215443f8c305937e99a`
+- Whole-file SHA-256 `crates/hyperinterval/conformance/wasm-dyadic/src/lib.rs` `ab24f9c0b19cdba9de4534d9c7016043e8850cb940d9e9e03087969b7e9fbbd3`

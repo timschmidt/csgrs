@@ -417,33 +417,40 @@ macro_rules! cases {
                     }
                 }
 
-                /// Check inclusion of each exact rational power after repeated outward-rounded multiplications.
+                /// Check exact rational power containment on both sides of unit magnitude for
+                /// each exponent from zero through 31, including both signs of the base.
                 #[test]
                 fn rounded_powers_enclose_independent_rational_powers() {
                     use rug::ops::Pow;
                     let mut seed = 0x713a_50dc_e952_b6fdu64;
                     let bias = ((1u32 << (<$bits>::BITS - 1 - $fraction)) - 1) / 2;
+                    let mut seen = [[[false; 32]; 2]; 2];
                     for i in 0..2_000 {
                         seed ^= seed << 13;
                         seed ^= seed >> 7;
                         seed ^= seed << 17;
                         // Magnitudes in [1/2,2), powers at most 31: both the
                         // true image and accumulated outward bounds stay finite.
-                        let bits = (seed as $bits & ((1 << $fraction) - 1))
-                            | (((bias - (i % 2)) as $bits) << $fraction);
-                        let a = <$float>::from_bits(bits);
-                        let a = if i % 3 == 0 { -a } else { a };
                         let exponent = i % 32;
-                        let exact = Rational::$from(a).unwrap().pow(exponent);
-                        let (lo, hi) = $interval::point(a)
-                            .unwrap()
-                            .checked_pow(exponent)
-                            .unwrap()
-                            .bounds()
-                            .unwrap();
-                        assert!(Rational::$from(lo).unwrap() <= exact);
-                        assert!(Rational::$from(hi).unwrap() >= exact);
+                        for field in [bias - 1, bias] {
+                            let bits = (seed as $bits & ((1 << $fraction) - 1))
+                                | ((field as $bits) << $fraction);
+                            let a = <$float>::from_bits(bits);
+                            let a = if i % 3 == 0 { -a } else { a };
+                            let exact = Rational::$from(a).unwrap().pow(exponent);
+                            let (lo, hi) = $interval::point(a)
+                                .unwrap()
+                                .checked_pow(exponent)
+                                .unwrap()
+                                .bounds()
+                                .unwrap();
+                            assert!(Rational::$from(lo).unwrap() <= exact);
+                            assert!(Rational::$from(hi).unwrap() >= exact);
+                            seen[usize::from(a.is_sign_negative())][usize::from(a.abs() >= 1.0)]
+                                [exponent as usize] = true;
+                        }
                     }
+                    assert!(seen.iter().flatten().flatten().all(|&covered| covered));
                 }
 
                 /// Compare a single affine image with outward rounding of its exact rational extrema.
@@ -529,10 +536,11 @@ macro_rules! cases {
                 #[cfg(target_arch = "x86_64")]
                 #[test]
                 fn alternate_native_modes_do_not_change_bounds() {
-                    /// Select the floating-point control mode for this isolated child.
-                    const KEY: &str = "HYPERINTERVAL_MXCSR_MODE";
-                    if let Ok(mode) = std::env::var(KEY) {
-                        let mode: u32 = mode.parse().unwrap();
+                    let case = concat!(
+                        stringify!($module),
+                        "::oracle::alternate_native_modes_do_not_change_bounds"
+                    );
+                    crate::check_mxcsr_modes(case, "HYPERINTERVAL_MXCSR_MODE", |mode| {
                         let tiny = <$float>::from_bits(1);
                         let small = <$float>::MIN_POSITIVE;
                         let cases = [
@@ -657,6 +665,14 @@ macro_rules! cases {
                             #[cfg(feature = "rational")]
                             for (&(a, _), expected) in cases.iter().zip(&rational_points) {
                                 assert_eq!(&$interval::point(a).unwrap().to_rational(), expected);
+                                #[cfg(feature = "dyadic")]
+                                assert_eq!(
+                                    $interval::from_rational(
+                                        expected,
+                                        &mut hyperinterval::DyadicBudget::new(4096, 100_000_000)
+                                    ),
+                                    $interval::point(a)
+                                );
                             }
                             #[cfg(feature = "dyadic")]
                             for (&(a, _), expected) in cases.iter().zip(&dyadic_points) {
@@ -682,29 +698,7 @@ macro_rules! cases {
                             got
                         });
                         assert_eq!(got, wanted, "MXCSR mode {mode}");
-                        return;
-                    }
-                    for mode in 0..16 {
-                        let output = std::process::Command::new(std::env::current_exe().unwrap())
-                            .args([
-                                "--exact",
-                                concat!(
-                                    stringify!($module),
-                                    "::oracle::alternate_native_modes_do_not_change_bounds"
-                                ),
-                                "--nocapture",
-                            ])
-                            .env(KEY, mode.to_string())
-                            .output()
-                            .unwrap();
-                        assert!(
-                            output.status.success(),
-                            "mode {mode}: {} {}",
-                            String::from_utf8_lossy(&output.stdout),
-                            String::from_utf8_lossy(&output.stderr)
-                        );
-                        eprint!("{}", String::from_utf8_lossy(&output.stderr));
-                    }
+                    });
                 }
             }
         }
@@ -737,58 +731,100 @@ cases!(
 #[cfg(all(target_arch = "x86_64", not(target_env = "msvc")))]
 include!("support/mxcsr.rs");
 
+/// Bind each native child's completion to the exact libtest name and requested mode.
+#[cfg(all(target_arch = "x86_64", not(target_env = "msvc")))]
+#[path = "support/replay_receipt.rs"]
+mod receipt;
+
+/// Run the supplied checks once per MXCSR setting in isolated copies of this binary.
+/// The child confirms its mode only after all assertions and register restoration.
+/// A successful libtest exit alone also occurs when an exact filter matches no test.
+#[cfg(all(target_arch = "x86_64", not(target_env = "msvc")))]
+fn check_mxcsr_modes(case: &str, key: &str, check: impl FnOnce(u32)) {
+    if let Ok(payload) = std::env::var(key) {
+        let mode = payload.parse().unwrap();
+        assert!(mode < 16, "invalid MXCSR mode {mode}");
+        check(mode);
+        receipt::confirm(case, &mode.to_string());
+        return;
+    }
+    for mode in 0..16 {
+        let payload = mode.to_string();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", case, "--nocapture"])
+            .env(key, &payload)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        eprint!("{}", String::from_utf8_lossy(&output.stderr));
+        assert!(
+            output.status.success() && receipt::confirmed(&stdout, case, &payload),
+            "{case} did not confirm MXCSR mode {mode} ({})\n{stdout}",
+            output.status
+        );
+    }
+}
+
+/// A stale exact test name must fail the parent even when the child exits successfully.
+#[cfg(all(target_arch = "x86_64", not(target_env = "msvc")))]
+#[test]
+#[should_panic(expected = "missing_child did not confirm MXCSR mode 0")]
+fn empty_child_selection_cannot_qualify_a_mode() {
+    check_mxcsr_modes(
+        "missing_child",
+        "HYPERINTERVAL_MISSING_MXCSR",
+        |_| unreachable!(),
+    );
+}
+
+/// Out-of-range requests must fail before a four-bit mask can alias them to mode zero.
+#[cfg(all(target_arch = "x86_64", not(target_env = "msvc")))]
+#[test]
+fn invalid_child_mode_is_rejected() {
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "exact_widths_ignore_native_modes", "--nocapture"])
+        .env("HYPERINTERVAL_WIDTH_MXCSR", "16")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("invalid MXCSR mode 16"));
+}
+
 /// Exercise exact scalar conversion under all sixteen x86 rounding and subnormal modes.
 #[cfg(all(feature = "dyadic", target_arch = "x86_64", not(target_env = "msvc")))]
 #[test]
 fn exact_scalar_ingress_ignores_native_modes() {
-    /// Select the floating-point control mode for this isolated child.
-    const KEY: &str = "HYPERINTERVAL_INGRESS_MXCSR";
-    if let Ok(mode) = std::env::var(KEY) {
-        with_mxcsr(mode.parse().unwrap(), || {
-            use hyperinterval::{DyadicBudget, DyadicInterval};
-            for (bits, mantissa, exponent) in [
-                (0u64, 0i64, 0),
-                (1, 1, -1074),
-                (0x8000_0000_0000_0001, -1, -1074),
-                (0x8000_0000_0000_0000, 0, 0),
-                (0x0010_0000_0000_0000, 1, -1022),
-                (0x3ff0_0000_0000_0001, (1 << 52) + 1, -52),
-                (0x7fef_ffff_ffff_ffff, (1 << 53) - 1, 971),
-            ] {
-                let input = std::hint::black_box(f64::from_bits(bits));
+    check_mxcsr_modes(
+        "exact_scalar_ingress_ignores_native_modes",
+        "HYPERINTERVAL_INGRESS_MXCSR",
+        |mode| {
+            with_mxcsr(mode, || {
+                use hyperinterval::{DyadicBudget, DyadicInterval};
+                for (bits, mantissa, exponent) in [
+                    (0u64, 0i64, 0),
+                    (1, 1, -1074),
+                    (0x8000_0000_0000_0001, -1, -1074),
+                    (0x8000_0000_0000_0000, 0, 0),
+                    (0x0010_0000_0000_0000, 1, -1022),
+                    (0x3ff0_0000_0000_0001, (1 << 52) + 1, -52),
+                    (0x7fef_ffff_ffff_ffff, (1 << 53) - 1, 971),
+                ] {
+                    let input = std::hint::black_box(f64::from_bits(bits));
+                    assert_eq!(
+                        DyadicInterval::from_f64(input, &mut DyadicBudget::new(53, 106)).unwrap(),
+                        DyadicInterval::point(mantissa.into(), exponent).unwrap()
+                    );
+                }
                 assert_eq!(
-                    DyadicInterval::from_f64(input, &mut DyadicBudget::new(53, 106)).unwrap(),
-                    DyadicInterval::point(mantissa.into(), exponent).unwrap()
+                    DyadicInterval::from_f64(
+                        f64::from_bits(0x7ff0_0000_0000_0001),
+                        &mut DyadicBudget::new(0, 0)
+                    ),
+                    Err(IntervalError::NonFiniteEndpoint)
                 );
-            }
-            assert_eq!(
-                DyadicInterval::from_f64(
-                    f64::from_bits(0x7ff0_0000_0000_0001),
-                    &mut DyadicBudget::new(0, 0)
-                ),
-                Err(IntervalError::NonFiniteEndpoint)
-            );
-        });
-        return;
-    }
-    for mode in 0..16 {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "exact_scalar_ingress_ignores_native_modes",
-                "--nocapture",
-            ])
-            .env(KEY, mode.to_string())
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "mode={mode}: {} {}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        eprint!("{}", String::from_utf8_lossy(&output.stderr));
-    }
+            });
+        },
+    );
 }
 
 /// Cross-check rational and dyadic recovery of both IEEE widths and typed conversion budget failures.
@@ -875,99 +911,69 @@ fn exact_bridges_preserve_ieee_values_and_generated_enclosures() {
 #[cfg(all(target_arch = "x86_64", not(target_env = "msvc")))]
 #[test]
 fn exact_widths_ignore_native_modes() {
-    /// Select the floating-point control mode for this isolated child.
-    const KEY: &str = "HYPERINTERVAL_WIDTH_MXCSR";
-    if let Ok(mode) = std::env::var(KEY) {
-        let mode = mode.parse().unwrap();
-        with_mxcsr(mode, || {
-            /// Distinguish nearby exact widths with identical projections and check overflow at the finite extremes.
-            macro_rules! check {
-                ($i:ty,$f:ty) => {{
-                    let tiny = std::hint::black_box(<$f>::from_bits(1));
-                    let twice = std::hint::black_box(<$f>::from_bits(2));
-                    let one = std::hint::black_box(1.0 as $f);
-                    let a = <$i>::new(tiny, one).unwrap().width().unwrap();
-                    let b = <$i>::new(twice, one).unwrap().width().unwrap();
-                    assert!(a > b);
-                    assert_eq!(a.enclosure().unwrap(), b.enclosure().unwrap());
-                    let wide = <$i>::new(-<$f>::MAX, <$f>::MAX).unwrap().width().unwrap();
-                    assert!(wide > a);
-                    assert_eq!(wide.enclosure(), Err(IntervalError::Overflow));
-                }};
-            }
-            check!(F32Enclosure, f32);
-            check!(F64Enclosure, f64);
-        });
-        return;
-    }
-    for mode in 0..16 {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "exact_widths_ignore_native_modes", "--nocapture"])
-            .env(KEY, mode.to_string())
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "mode={mode}: {} {}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        eprint!("{}", String::from_utf8_lossy(&output.stderr));
-    }
+    check_mxcsr_modes(
+        "exact_widths_ignore_native_modes",
+        "HYPERINTERVAL_WIDTH_MXCSR",
+        |mode| {
+            with_mxcsr(mode, || {
+                /// Distinguish nearby exact widths with identical projections and check overflow at the finite extremes.
+                macro_rules! check {
+                    ($i:ty,$f:ty) => {{
+                        let tiny = std::hint::black_box(<$f>::from_bits(1));
+                        let twice = std::hint::black_box(<$f>::from_bits(2));
+                        let one = std::hint::black_box(1.0 as $f);
+                        let a = <$i>::new(tiny, one).unwrap().width().unwrap();
+                        let b = <$i>::new(twice, one).unwrap().width().unwrap();
+                        assert!(a > b);
+                        assert_eq!(a.enclosure().unwrap(), b.enclosure().unwrap());
+                        let wide = <$i>::new(-<$f>::MAX, <$f>::MAX).unwrap().width().unwrap();
+                        assert!(wide > a);
+                        assert_eq!(wide.enclosure(), Err(IntervalError::Overflow));
+                    }};
+                }
+                check!(F32Enclosure, f32);
+                check!(F64Enclosure, f64);
+            });
+        },
+    );
 }
 
 /// Compare directed midpoint and half-width images under the selected MXCSR mode.
 #[cfg(all(target_arch = "x86_64", not(target_env = "msvc")))]
 #[test]
 fn midpoint_radius_enclosures_ignore_native_modes() {
-    /// Select the floating-point control mode for this isolated child.
-    const KEY: &str = "HYPERINTERVAL_HALF_MXCSR";
-    if let Ok(mode) = std::env::var(KEY) {
-        with_mxcsr(mode.parse().unwrap(), || {
-            /// Check the two half-grid images at zero and the exact midpoint and radius of the full range.
-            macro_rules! check {
-                ($i:ty,$f:ty) => {{
-                    let tiny = std::hint::black_box(<$f>::from_bits(1));
-                    let max = std::hint::black_box(<$f>::MAX);
-                    let zero = <$i>::point(0.).unwrap();
-                    for (a, b) in [(0., tiny), (-tiny, 0.)] {
-                        let source = <$i>::new(a, b).unwrap();
-                        assert_eq!(source.midpoint_enclosure().unwrap(), source);
-                        assert_eq!(
-                            source.radius_enclosure().unwrap(),
-                            <$i>::new(0., tiny).unwrap()
-                        );
-                    }
-                    let full = <$i>::new(-max, max).unwrap();
-                    assert_eq!(full.midpoint_enclosure().unwrap(), zero);
-                    assert_eq!(full.radius_enclosure().unwrap(), <$i>::point(max).unwrap());
-                    let point = <$i>::point(max).unwrap();
-                    assert_eq!(point.midpoint_enclosure().unwrap(), point);
-                    assert_eq!(point.radius_enclosure().unwrap(), zero);
-                }};
-            }
-            check!(F32Enclosure, f32);
-            check!(F64Enclosure, f64);
-        });
-        return;
-    }
-    for mode in 0..16 {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "midpoint_radius_enclosures_ignore_native_modes",
-                "--nocapture",
-            ])
-            .env(KEY, mode.to_string())
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "mode={mode}: {} {}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
+    check_mxcsr_modes(
+        "midpoint_radius_enclosures_ignore_native_modes",
+        "HYPERINTERVAL_HALF_MXCSR",
+        |mode| {
+            with_mxcsr(mode, || {
+                /// Check the two half-grid images at zero and the exact midpoint and radius of the full range.
+                macro_rules! check {
+                    ($i:ty,$f:ty) => {{
+                        let tiny = std::hint::black_box(<$f>::from_bits(1));
+                        let max = std::hint::black_box(<$f>::MAX);
+                        let zero = <$i>::point(0.).unwrap();
+                        for (a, b) in [(0., tiny), (-tiny, 0.)] {
+                            let source = <$i>::new(a, b).unwrap();
+                            assert_eq!(source.midpoint_enclosure().unwrap(), source);
+                            assert_eq!(
+                                source.radius_enclosure().unwrap(),
+                                <$i>::new(0., tiny).unwrap()
+                            );
+                        }
+                        let full = <$i>::new(-max, max).unwrap();
+                        assert_eq!(full.midpoint_enclosure().unwrap(), zero);
+                        assert_eq!(full.radius_enclosure().unwrap(), <$i>::point(max).unwrap());
+                        let point = <$i>::point(max).unwrap();
+                        assert_eq!(point.midpoint_enclosure().unwrap(), point);
+                        assert_eq!(point.radius_enclosure().unwrap(), zero);
+                    }};
+                }
+                check!(F32Enclosure, f32);
+                check!(F64Enclosure, f64);
+            });
+        },
+    );
 }
 
 #[cfg(all(feature = "dyadic", target_arch = "x86_64", not(target_env = "msvc")))]
@@ -978,31 +984,15 @@ mod dyadic_egress_cases;
 #[cfg(all(feature = "dyadic", target_arch = "x86_64", not(target_env = "msvc")))]
 #[test]
 fn dyadic_egress_ignores_native_modes() {
-    /// Select the floating-point control mode for this isolated child.
-    const KEY: &str = "HYPERINTERVAL_EGRESS_MXCSR";
-    if let Ok(mode) = std::env::var(KEY) {
-        with_mxcsr(mode.parse().unwrap(), || {
-            assert_eq!(dyadic_egress_cases::verify(), 56);
-        });
-        return;
-    }
-    for mode in 0..16 {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "dyadic_egress_ignores_native_modes",
-                "--nocapture",
-            ])
-            .env(KEY, mode.to_string())
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "mode={mode}: {} {}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
+    check_mxcsr_modes(
+        "dyadic_egress_ignores_native_modes",
+        "HYPERINTERVAL_EGRESS_MXCSR",
+        |mode| {
+            with_mxcsr(mode, || {
+                assert_eq!(dyadic_egress_cases::verify(), 56);
+            });
+        },
+    );
 }
 
 #[cfg(all(

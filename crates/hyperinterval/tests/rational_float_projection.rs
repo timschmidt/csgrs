@@ -8,22 +8,39 @@ use hyperreal::Rational;
 #[test]
 fn decimal_tenth_projects_to_adjacent_binary_endpoints() {
     let tenth = RationalInterval::point(Rational::fraction(1, 10).unwrap());
-    let mut budget = DyadicBudget::new(4096, 100_000_000);
-    if F32Enclosure::backend_supported() {
-        let (lo, hi) = F32Enclosure::from_rational(&tenth, &mut budget)
-            .unwrap()
-            .bounds()
-            .unwrap();
-        assert_eq!((lo.to_bits(), hi.to_bits()), (0x3dcc_cccc, 0x3dcc_cccd));
-        let (lo, hi) = F64Enclosure::from_rational(&tenth, &mut budget)
-            .unwrap()
-            .bounds()
-            .unwrap();
-        assert_eq!(
-            (lo.to_bits(), hi.to_bits()),
-            (0x3fb9_9999_9999_9999, 0x3fb9_9999_9999_999a)
-        );
+    if !F32Enclosure::backend_supported() {
+        return;
     }
+    // 1/10 has bit lengths 1 and 4. On the 2^(-F-4) grid, the scaled
+    // numerator has F+5 bits. Division reserves one more bit for a carry.
+    /// Check the exact per-side cost independently of the observed budget,
+    /// including failure at the final reservation and retry on the same source.
+    macro_rules! check {
+        ($ty:ty, $fraction:literal, $expected:expr) => {{
+            let width = $fraction + 6;
+            let projection = $fraction + 3;
+            let work = 2 * (1 + 4 * width * width + projection);
+            let mut short = DyadicBudget::new(width, work - 1);
+            assert_eq!(
+                <$ty>::from_rational(&tenth, &mut short),
+                Err(IntervalError::WorkExhausted)
+            );
+            assert_eq!(short.remaining_work(), projection - 1);
+            let mut exact = DyadicBudget::new(width, work);
+            let (lo, hi) = <$ty>::from_rational(&tenth, &mut exact)
+                .unwrap()
+                .bounds()
+                .unwrap();
+            assert_eq!(exact.remaining_work(), 0);
+            assert_eq!((lo.to_bits(), hi.to_bits()), $expected);
+        }};
+    }
+    check!(F32Enclosure, 23, (0x3dcc_cccc, 0x3dcc_cccd));
+    check!(
+        F64Enclosure,
+        52,
+        (0x3fb9_9999_9999_9999, 0x3fb9_9999_9999_999a)
+    );
 }
 
 use hyperinterval::IntervalError;

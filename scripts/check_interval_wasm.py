@@ -103,12 +103,13 @@ def main():
     ieee = ["--features", "float-enclosure-wasip1"] if runtime else []
     commands = []
 
-    def run(name, command, *, timeout=900):
+    def run(name, command, *, timeout=900, incremental=None):
         """Write separate output streams and record the exit status before accepting a step."""
         start = time.monotonic()
+        settings = {} if incremental is None else {"CARGO_INCREMENTAL": str(incremental)}
         with (output / f"{name}.log").open("w") as log, (output / f"{name}.stderr.log").open("w") as errors:
-            result = subprocess.run(command, cwd=root, env=env, stdout=log, stderr=errors, timeout=timeout)
-        commands.append({"name": name, "command": command, "exit_code": result.returncode, "seconds": time.monotonic() - start})
+            result = subprocess.run(command, cwd=root, env=env | settings, stdout=log, stderr=errors, timeout=timeout)
+        commands.append({"name": name, "command": command, **settings, "exit_code": result.returncode, "seconds": time.monotonic() - start})
         (output / "commands.json").write_text(json.dumps(commands, indent=2) + "\n")
         if result.returncode:
             raise SystemExit(f"{name} failed; see {output / (name + '.log')} and its .stderr.log")
@@ -134,16 +135,27 @@ def main():
             or floating_operations(control)):
         raise SystemExit("The codegen control must distinguish imports and memory growth")
     run("oracle", ["python3", str(client / "oracle.py"), str(output / "corpus.json")])
-    run("build", ["cargo", f"+{args.toolchain}", "build", "--locked", "--release", "--manifest-path", str(client / "Cargo.toml"), "--target", target, *ieee])
+    build = ["cargo", f"+{args.toolchain}", "build", "--locked", "--release", "--manifest-path", str(client / "Cargo.toml"), "--target", target, *ieee]
+    artifact = output / "target" / target / "release/interval_float_wasm_conformance.wasm"
+
+    def check_module(suffix, incremental):
+        """Check the same operation corpus and instruction restrictions under both codegen partitions."""
+        run("build" + suffix, build, incremental=incremental)
+        module = output / f"interval_float{suffix}.wasm"
+        text = output / f"module{suffix}.wat"
+        shutil.copyfile(artifact, module)
+        run("execute" + suffix, ["node", str(client / "check.mjs"), str(module), str(output / "corpus.json"), *runtime])
+        run("disassemble" + suffix, ["wasm-dis", str(module), "-o", str(text)])
+        forbidden = forbidden_operations(text.read_text(), imports=True, memory_growth=True)
+        if forbidden:
+            raise SystemExit(f"Unexpected arithmetic, allocation/import path in {module.name}: {forbidden}")
+        return module, forbidden
+
+    # Out-of-line copies of F64Enclosure::bounds previously introduced f64.load/store
+    # only with incremental code generation. Keep both linked artifacts for inspection.
+    incremental_binary, incremental_forbidden = check_module("-incremental", 1)
+    binary, forbidden = check_module("", 0)
     run("lint", ["cargo", f"+{args.toolchain}", "clippy", "--locked", "--manifest-path", str(client / "Cargo.toml"), "--target", target, *ieee, "--", "-D", "warnings"])
-    binary = output / "interval_float.wasm"
-    shutil.copyfile(output / "target" / target / "release/interval_float_wasm_conformance.wasm", binary)
-    run("execute", ["node", str(client / "check.mjs"), str(binary), str(output / "corpus.json"), *runtime])
-    run("disassemble", ["wasm-dis", str(binary), "-o", str(output / "module.wat")])
-    assembly = (output / "module.wat").read_text()
-    forbidden = forbidden_operations(assembly, imports=True, memory_growth=True)
-    if forbidden:
-        raise SystemExit(f"Unexpected arithmetic, allocation/import path: {forbidden}")
     run("guest-stack", ["node", str(client / "stack.mjs"), str(binary), str(output / "module.wat"), str(output / "corpus.json")])
     run("dependencies", ["cargo", f"+{args.toolchain}", "tree", "--locked", "--manifest-path", str(client / "Cargo.toml"), "--edges", "normal", "--prefix", "none", "--target", target, *ieee])
     dependencies = (output / "dependencies.log").read_text().splitlines()
@@ -186,6 +198,9 @@ def main():
                    "binary_bytes": binary.stat().st_size,
                    "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
                    "corpus_sha256": hashlib.sha256((output / "corpus.json").read_bytes()).hexdigest(),
+                   "incremental_binary_sha256": hashlib.sha256(incremental_binary.read_bytes()).hexdigest(),
+                   "incremental_binary_bytes": incremental_binary.stat().st_size,
+                   "incremental_floating_arithmetic": incremental_forbidden,
                    "floating_arithmetic": forbidden, "memory_grow": False,
                    "no_allocator_consumer": True, "dependencies": dependencies,
                    "guest_stack": json.loads((output / "guest-stack.log").read_text()),
