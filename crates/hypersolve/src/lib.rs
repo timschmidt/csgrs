@@ -111,7 +111,7 @@ pub use active_set::ActiveSetAffineRegenerationReport;
 /// Distinguishes mask and solve failures from rejection or uncertainty during replay.
 ///
 pub use active_set::ActiveSetAffineRegenerationStatus;
-/// Counts mask mismatches separately from violations, unknowns and domain failures.
+/// Counts mask mismatches separately from violations, unknowns and replay failures.
 ///
 pub use active_set::ActiveSetAuditReport;
 /// Associates one source constraint and active flag with its residual and outcome.
@@ -532,13 +532,13 @@ pub use bareiss::solve_sparse_linear_system_bareiss_minimum_degree;
 ///
 pub use bareiss::solve_sparse_linear_system_bareiss_pattern_preserving;
 
-/// Collects input-ordered replays and counts certified, rejected and unresolved candidates.
+/// Counts certified, rejected, unresolved and failed replays in input order.
 ///
 pub use batch::BatchCandidateCertificationReport;
 /// Retains one candidate's certification and indices of problematic constraints.
 ///
 pub use batch::BatchCandidateReplay;
-/// Separates a candidate violation from uncertainty or a domain failure.
+/// Separates a candidate violation from uncertainty or a replay failure.
 ///
 pub use batch::BatchCandidateStatus;
 /// Bounds the number of active constraints assigned to each work item.

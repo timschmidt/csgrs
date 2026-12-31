@@ -15363,3 +15363,128 @@ Local evidence branch `rustdoc-extraction-20261230` at
 `73d720b5699ead3b249376d48acea64c2745b5c2` retains
 `docs/evidence/2026-12-30-extraction` (110 files, 542,198 bytes,
 digest `a072223894ac07801330594e210117bdc0d53ba6a79aa11fec026a5aa2595616`).
+
+## Typed replay failures and retained evidence (30 December 2026)
+
+### Reproduced failures
+
+On `be518f130`, all 22 selected release binding, residual and
+failed-constraint checks passed. Refusing the allocation for a missing
+symbol's label returned a formatted domain failure in both candidate
+and active-set replay. Refusing a 42-byte variable name in direct affine
+evaluation aborted the process. Three additional tests showed that a
+removed candidate, a replaced audit row and an inconsistent mask could
+leave a stale verdict. These concern P6, P8–P9 and P35–P37 at the
+boundary between evaluation and its reports.
+
+After making affine binding storage fallible, denial at source row 1
+with an inactive prefix produced `NonAffineRow` and `NonQuadraticRow`
+on valid inputs. Both Krawczyk solvers now retain the storage failure
+and original row index. Permanent tests cover denial and retry, including
+a diagnostic label, a column table, both box paths, a batch, an active
+update, residual balls under both policies and failed-row diagnostics.
+A negative square root in isolated-root replay retains the scalar error.
+
+### Evidence and review
+
+The affine path reserves the binding table before filling it and reuses
+those references in source order for wide sums. Candidate and audit
+rows preserve the evaluation error. A failed evaluation establishes
+neither a sign nor a violation. Ball replay rebuilds counts from the
+updated rows. Batch acceptance requires an actual retained candidate
+with consistent diagnostics and successful replay. The active-set
+queries inspect current statuses, and each proposed flag must agree
+with the corresponding audit and update. These checks cannot validate
+an edited source or authenticate a fabricated receipt.
+
+Reviewed the solver reports, propagation through sketch and root
+consumers, active and rejected branches, symbol labels and binding
+order, row ownership, interval assertions and the schedule tests and
+fuzz drivers. For previously reviewed versions, checked the changes
+against the recorded source. The interval implementation, crate root,
+storage harness, smoke and residual property suites received targeted
+review only.
+
+- Whole-file SHA-256 `crates/hypersolve/src/active_set.rs` `dfffe0c29ed3a556fbd803ab27bb948bfa04dd6ecd79612042445dd9ff7347ca`
+- Whole-file SHA-256 `crates/hypersolve/src/batch.rs` `087085851482f72d8bb958562d9f3acf7f186914f477fdac2b73980773e3e177`
+- Whole-file SHA-256 `crates/hypersolve/src/certification.rs` `e145aed551b7a323d9b1791a7b3bdaee1499ca5a80269f5208fbc4fc7552f2f9`
+- Whole-file SHA-256 `crates/hypersolve/src/failed_constraints.rs` `3c8b7b572c6f7b935de0ff644031e6b6955f264b60ba7c992d844211347b8a1d`
+- Whole-file SHA-256 `crates/hypersolve/src/root_isolation.rs` `b28b8e848f0c9730aed3acf42120f270dc1285a7f71a9f13953ea4579de23ae9`
+- Whole-file SHA-256 `crates/hypersolve/tests/residual_certainty.rs` `4aa7a1c39de5ad54b1d69e2d734d7709cac330f00552f4bb55cd34576aa2d4db`
+- Whole-file SHA-256 `crates/hypersolve/tests/analyzed_replay_bindings.rs` `7f0984540fdd417a1d746dd6fa853d7f43e7f6df97e9a9190cdbf936f9de1709`
+- Whole-file SHA-256 `crates/hyperpath/tests/support/schedule_equivalence.rs` `ab5ae38ec44723213e4f32e0d888856c261006ebffcb37d537a8b752ddf7cc28`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sketch_replay.rs` `83d14eebaa7cc9004ee5b3388dacdfdce421b86e74535b5e10dc850ea93a5a8f`
+- Whole-file SHA-256 `crates/hypersolve/tests/failed_constraint_evidence.rs` `26bda5320106198a1b83fc7a1b1be74bc9279d2d2619f71f74bce1ad3966a241`
+- Whole-file SHA-256 `crates/hyperpath/tests/schedule_equivalence.rs` `6384766d00caf3a41dbe6eb92dc73d9405086bb6361b96d973f34dfd8ffd4b98`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/fuzz_targets/schedule_equivalence.rs` `2d4e1d7adaa7c4854868ad55ecb6476931043bb938835287aba81087a51c111b`
+- Whole-file SHA-256 `crates/hypersolve/src/affine.rs` `5fea75d7ec2d225d825524a7f06c068b98694da8a2bd11a023ce092353fe2d19`
+- Whole-file SHA-256 `crates/hypersolve/src/symbolic.rs` `ff355d9fed8dd35e675438d2a7079a130dbc2d4190c45be4f01eb1ace9585783`
+- Whole-file SHA-256 `crates/hypersolve/src/sketch_failed_constraints.rs` `82f38c645e878ab2b408513cf6ce1765cf89551f16401903b0c8a9f5d84a59f7`
+- Whole-file SHA-256 `crates/hypersolve/tests/active_quadratic_assignments.rs` `994b3290e98a8655765b572e76c8f14d0e1340a77f3fc215574c331b8aa1cc29`
+- Whole-file SHA-256 `crates/hyperpath/tests/jerk_schedule_certainty.rs` `feddc81f02b242207c28a079455262378e043d4ae1d9e0f28ac482954eaebd7e`
+- Whole-file SHA-256 `crates/hyperpath/tests/feed_schedule_certainty.rs` `f5c9bead8587884085d710a96cdd6930fed494a403c543e7bd7d70cd0368fd2b`
+- Whole-file SHA-256 `crates/hypersolve/src/sketch_fixtures.rs` `bc1bf0c5d3845255892beb1bcf1d5d0f15131478766411a0d1c165b6b7cbab39`
+- Whole-file SHA-256 `crates/hypersolve/tests/interval_box_coverage.rs` `0f0e393938d2230ca50785d9e76521175a278413afd6fca465b288d623373c75`
+- Whole-file SHA-256 `crates/hypersolve/tests/quadratic_affine_box.rs` `8d50887ec344cf25b87a7ab18e2055dc43af32228c614ba887208eb0a36d0bed`
+
+### Checks and limits
+
+Stable Hypersolve passed 754 unit tests, 1,020 tests across 31
+all-feature integration binaries, 41 doctests and 26 executions with
+default features disabled. Formatting and all-feature library and test
+Clippy passed with warnings denied. A missed name comparison in
+`quadratic_affine_box` surfaced in Clippy and was corrected before the
+repeat. Release and nightly each passed 443 selected tests, including
+that two-test binary. WASI passed 405 across four suites. The only
+host-only case there was `sturm_word_temporaries`.
+
+Hyperpath passed 20 schedule checks in each of the default and nightly
+all-feature runs. Hyperphysics passed seven residual checks, Hypercircuit
+nine unit tests and Hyperdynamics eight storage tests after enabling
+`field`. The default field binary had selected none. Checked Hypersdf,
+Hypercurve, all 69 Hypersolve fuzz binaries and the Hyperpath schedule
+driver. No new fuzz campaign or full workflow matrix ran.
+
+All-feature public and private nightly Hypersolve documentation passed
+with warnings denied. Link checks covered 1,097 and 2,470 pages.
+Derived checks covered 1,360 and 1,670 methods. Checked 2,338 local
+fields and 2,342 in the unit view, selected rendered signatures, test
+expansions and test lists. The repository scan found 1,300 documented
+block locals and literal docs on 104,104 of 106,038 declarations.
+The other sites used 1,931 inner module docs and three included READMEs.
+These inventories do not establish semantic review.
+
+### Release measurements
+
+Four copies each of x and x³ exercise satisfaction, violation, missing
+bindings, active updates, a batch and a zero-radius ball. Of the eight
+cases only the ball consumes a policy. In both passes the complete
+dispatch traces matched and debug reports matched after accounting
+for the typed errors and renamed fields. No serialization equivalence
+is inferred. Label interchange cases cover absent, empty and Unicode
+names.
+
+On x86-64 the candidate, audit, update and failed-constraint rows
+remained 112, 112, 64 and 304 bytes. The two status enums grew from
+24 to 32 bytes. The satisfied point report requested 972 bytes
+(previously 1,068). Missing-binding replay dropped from 3,272 to
+1,080 requested bytes and from 2,105 to 1,044 peak live bytes.
+All measured reports released their allocations on drop. Report
+buffers, name snapshots and scalar internals can still allocate
+infallibly.
+
+Across six alternating rounds on CPU 8, changes in median time for
+cases with bindings ranged from −4.59% to +0.53%. Missing-binding
+cases took 67.79% to 76.79% less time. The development probe grew
+from 3,277,272 to 3,281,344 bytes across text, data and BSS. These
+measurements do not bound other workloads or shipped binaries.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matched archived evidence for 20 IDs, 40 failures and four controls.
+Checked the separate R7 results and five R9 rows. No new upstream
+run or finding.
+
+Local evidence branch `rustdoc-certification-20261230` at
+`bb7fd16ee6043025b4f5adf55c96ed5a1bcca732` retains
+`docs/evidence/2026-12-30-certification` (157 files, 675,585 bytes,
+digest `74bee14498b4a53ed7afcd0766f9be5e42e233b2921a5314f16848519d852392`).

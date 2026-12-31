@@ -66741,16 +66741,22 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Guarded root equations and borrowed traversal](rustdoc-audit.part-6.md#guarded-root-equations-and-borrowed-traversal-30-december-2026)
 
+## Typed replay failures and retained evidence (30 December 2026)
+
+[Typed replay failures and retained evidence](rustdoc-audit.part-6.md#typed-replay-failures-and-retained-evidence-30-december-2026)
+
 ## Next work
 
-At this checkpoint 804 Rust files match explicit versions and 2,824
+At this checkpoint 819 Rust files match explicit versions and 2,809
 lack one. Reconcile earlier references with source revisions and read
-each missing or changed version before crediting it.
+each missing or changed version before crediting it. Check recursive
+domain traversal and the formatted error in
+`DomainCheckStatus::EvaluationFailure` in Hypersolve.
 Measure ways to reduce the shallow evaluation and analysis costs of
 the iterative walk. Check recursive clone, drop, simplification and
 differentiation, addressable large powers, repeated extraction after
 GCD, storage for coefficient tables, candidate bindings and reports,
-and propagation of storage failures through certification. Review the
+and storage failure propagation through domain checks. Review the
 remaining nonisolating binary image boxes separately from the corrected
 endpoint cases.
 Check wide derivative lookups, boxed symbolic inputs and large scalar

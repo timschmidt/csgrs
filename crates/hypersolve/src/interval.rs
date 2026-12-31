@@ -164,9 +164,15 @@ impl IntervalBoxCertificationReport {
     }
 }
 
-/// Input or work failure during interval replay or Krawczyk certification.
+/// Input, storage or work failure during interval replay or Krawczyk certification.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum IntervalBoxError {
+    /// A center evaluation could not store an operand, binding table or label.
+    /// Retry with sufficient space. This says nothing about the row degree.
+    StorageUnavailable {
+        /// Source constraint index, including inactive rows in the numbering.
+        constraint_index: usize,
+    },
     /// The active scope cancelled or denied work before publication.
     WorkDenied(
         /// First denial recorded by the work scope.
@@ -198,9 +204,15 @@ pub enum IntervalBoxError {
 }
 
 impl std::fmt::Display for IntervalBoxError {
-    /// Identify the input or work scope that stopped the attempt.
+    /// Identify the input, storage failure or work scope that stopped the attempt.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::StorageUnavailable { constraint_index } => {
+                write!(
+                    f,
+                    "storage unavailable while evaluating constraint {constraint_index}"
+                )
+            }
             Self::WorkDenied(receipt) => receipt.fmt(f),
             Self::MissingVariableRadius { symbol } => {
                 write!(f, "missing variable radius for symbol {symbol:?}")
@@ -291,7 +303,7 @@ pub enum AffineKrawczykStatus {
         /// Source constraint index.
         constraint_index: usize,
     },
-    /// A required center or radius was missing, or radius validation failed.
+    /// A center or radius was missing, a radius was invalid or center evaluation ran out of storage.
     BoxError(
         /// Original box diagnostic. Work denial uses the system error.
         IntervalBoxError,
@@ -548,7 +560,7 @@ pub enum MultivariateQuadraticKrawczykStatus {
         /// Source constraint index.
         constraint_index: usize,
     },
-    /// A required center or radius was missing, or radius validation failed.
+    /// A center or radius was missing, a radius was invalid or center evaluation ran out of storage.
     BoxError(
         /// Original box diagnostic. Work denial uses the system error.
         IntervalBoxError,
@@ -968,39 +980,30 @@ pub fn certify_affine_krawczyk_box(
                 Vec::new(),
             );
         };
-        let residual =
-            match affine.eval_real(analysis.problem().variables.as_slice(), context.bindings()) {
-                Ok(value) => value,
-                Err(error) => {
-                    let symbol = match error {
-                        crate::symbolic::ExprEvalError::UnboundSymbol(symbol) => symbol.id,
-                        crate::symbolic::ExprEvalError::ResidualShapeMismatch { .. } => {
-                            return affine_krawczyk_report(
-                                AffineKrawczykStatus::NonAffineRow { constraint_index },
-                                variable_count,
-                                matrix.len(),
-                                Vec::new(),
-                            );
-                        }
-                        _ => {
-                            return affine_krawczyk_report(
-                                AffineKrawczykStatus::NonAffineRow { constraint_index },
-                                variable_count,
-                                matrix.len(),
-                                Vec::new(),
-                            );
-                        }
-                    };
-                    return affine_krawczyk_report(
+        let residual = match affine
+            .eval_real(analysis.problem().variables.as_slice(), context.bindings())
+        {
+            Ok(value) => value,
+            Err(error) => {
+                use crate::ExprEvalError;
+                let status = match error {
+                    ExprEvalError::StorageUnavailable => {
+                        AffineKrawczykStatus::BoxError(IntervalBoxError::StorageUnavailable {
+                            constraint_index,
+                        })
+                    }
+                    ExprEvalError::UnboundSymbol(symbol) => {
                         AffineKrawczykStatus::BoxError(IntervalBoxError::UnboundCandidateSymbol {
-                            symbol,
-                        }),
-                        variable_count,
-                        matrix.len(),
-                        Vec::new(),
-                    );
-                }
-            };
+                            symbol: symbol.id,
+                        })
+                    }
+                    ExprEvalError::ResidualShapeMismatch { .. } | ExprEvalError::Hyperreal(_) => {
+                        AffineKrawczykStatus::NonAffineRow { constraint_index }
+                    }
+                };
+                return affine_krawczyk_report(status, variable_count, matrix.len(), Vec::new());
+            }
+        };
         // Reserve only after accepting a row. The solved right-hand side
         // stays live through containment, so avoid spare capacity there.
         if matrix.is_empty() && analysis.facts().active_constraint_count == variable_count {
@@ -1392,7 +1395,18 @@ pub fn certify_multivariate_quadratic_krawczyk_box(
         }
         let residual = match analysis.evaluate_constraint_residual(constraint_index, context) {
             Ok(value) => value,
-            Err(crate::EvalError::Expr(crate::symbolic::ExprEvalError::UnboundSymbol(symbol))) => {
+            Err(crate::EvalError::Expr(crate::ExprEvalError::StorageUnavailable)) => {
+                return multivariate_quadratic_krawczyk_report(
+                    MultivariateQuadraticKrawczykStatus::BoxError(
+                        IntervalBoxError::StorageUnavailable { constraint_index },
+                    ),
+                    variable_count,
+                    rows.len(),
+                    Vec::new(),
+                    Vec::new(),
+                );
+            }
+            Err(crate::EvalError::Expr(crate::ExprEvalError::UnboundSymbol(symbol))) => {
                 return multivariate_quadratic_krawczyk_report(
                     MultivariateQuadraticKrawczykStatus::BoxError(
                         IntervalBoxError::UnboundCandidateSymbol { symbol: symbol.id },

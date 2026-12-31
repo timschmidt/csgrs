@@ -3,8 +3,7 @@
 
 use crate::analysis::ProblemAnalysis;
 use crate::certification::{
-    CandidateCertificationConfig, CandidateCertificationReport, CertifiedCandidateStatus,
-    certify_candidate_with_config,
+    CandidateCertificationConfig, CandidateCertificationReport, certify_candidate_with_config,
 };
 use crate::eval::EvaluationContext;
 
@@ -72,12 +71,14 @@ impl BatchPredicateScheduleReport {
 pub enum BatchCandidateStatus {
     /// At least one active row was present and all were certified satisfied.
     Certified,
-    /// A certified violation was found and no row failed domain evaluation.
+    /// A certified violation was found and no row failed replay.
     Rejected,
-    /// Replay has no active rows, or unresolved evidence remains without a violation or domain failure.
+    /// Replay has no active rows, or unresolved evidence remains
+    /// without a violation or evaluation error.
     Unknown,
-    /// At least one row failed during exact expression/domain evaluation.
-    DomainFailure,
+    /// At least one row failed during exact residual evaluation. Inspect
+    /// the nested certification for the cause and any separate violations.
+    ReplayFailure,
 }
 
 /// Deterministic replay result for one candidate in a batch.
@@ -95,8 +96,8 @@ pub struct BatchCandidateReplay {
     pub violated_constraints: Vec<usize>,
     /// Source constraints left explicitly uncertain.
     pub unknown_constraints: Vec<usize>,
-    /// Source constraints that failed exact expression/domain evaluation.
-    pub domain_failure_constraints: Vec<usize>,
+    /// Source constraints that failed exact residual evaluation.
+    pub replay_failure_constraints: Vec<usize>,
 }
 
 /// Deterministic batch certification report.
@@ -108,18 +109,27 @@ pub struct BatchCandidateCertificationReport {
     pub candidate_count: usize,
     /// Number of candidates certified as exact solutions.
     pub certified_candidates: usize,
-    /// Number of candidates rejected by certified violations.
+    /// Number rejected by certified violations without evaluation failures.
     pub rejected_candidates: usize,
-    /// Number of candidates with unresolved rows and no certified violation.
+    /// Number with an empty or unresolved replay and no violation or failure.
     pub unknown_candidates: usize,
-    /// Number of candidates with exact expression/domain failures.
-    pub domain_failure_candidates: usize,
+    /// Number of candidates with exact evaluation failures.
+    pub replay_failure_candidates: usize,
 }
 
 impl BatchCandidateCertificationReport {
-    /// Returns true when at least one candidate certified all active rows.
+    /// Look for a retained certified candidate with proof in every
+    /// active row and no conflicting diagnostics. Batch counts describe
+    /// the original replay and cannot replace a removed witness.
     pub fn has_certified_candidate(&self) -> bool {
-        self.certified_candidates > 0
+        self.candidates.iter().any(|candidate| {
+            candidate.status == BatchCandidateStatus::Certified
+                && candidate.first_failed_constraint.is_none()
+                && candidate.violated_constraints.is_empty()
+                && candidate.unknown_constraints.is_empty()
+                && candidate.replay_failure_constraints.is_empty()
+                && candidate.certification.all_satisfied()
+        })
     }
 }
 
@@ -169,9 +179,9 @@ pub fn certify_candidate_batch_with_config(
         .iter()
         .filter(|candidate| candidate.status == BatchCandidateStatus::Unknown)
         .count();
-    let domain_failure_candidates = candidates
+    let replay_failure_candidates = candidates
         .iter()
-        .filter(|candidate| candidate.status == BatchCandidateStatus::DomainFailure)
+        .filter(|candidate| candidate.status == BatchCandidateStatus::ReplayFailure)
         .count();
 
     BatchCandidateCertificationReport {
@@ -180,7 +190,7 @@ pub fn certify_candidate_batch_with_config(
         certified_candidates,
         rejected_candidates,
         unknown_candidates,
-        domain_failure_candidates,
+        replay_failure_candidates,
     }
 }
 
@@ -247,7 +257,7 @@ pub fn schedule_candidate_batch_predicates(
     Ok(report)
 }
 
-/// Retain each failure’s source index and classify the candidate in domain-failure,
+/// Retain each failure’s source index and classify the candidate in replay failure,
 /// violation, unresolved, then certified order. An empty replay is unresolved.
 fn replay_from_certification(
     candidate_index: usize,
@@ -265,16 +275,10 @@ fn replay_from_certification(
         .filter(|row| row.status.is_unknown())
         .map(|row| row.constraint_index)
         .collect::<Vec<_>>();
-    let domain_failure_constraints = certification
+    let replay_failure_constraints = certification
         .rows
         .iter()
-        .filter(|row| {
-            matches!(
-                row.status,
-                CertifiedCandidateStatus::DomainFailure { .. }
-                    | CertifiedCandidateStatus::InvalidBallRadius
-            )
-        })
+        .filter(|row| row.status.is_replay_failure())
         .map(|row| row.constraint_index)
         .collect::<Vec<_>>();
 
@@ -283,8 +287,8 @@ fn replay_from_certification(
         .iter()
         .find(|row| !row.status.is_certified_satisfied())
         .map(|row| row.constraint_index);
-    let status = if !domain_failure_constraints.is_empty() {
-        BatchCandidateStatus::DomainFailure
+    let status = if !replay_failure_constraints.is_empty() {
+        BatchCandidateStatus::ReplayFailure
     } else if !violated_constraints.is_empty() {
         BatchCandidateStatus::Rejected
     } else if !unknown_constraints.is_empty() {
@@ -302,7 +306,7 @@ fn replay_from_certification(
         first_failed_constraint,
         violated_constraints,
         unknown_constraints,
-        domain_failure_constraints,
+        replay_failure_constraints,
     }
 }
 

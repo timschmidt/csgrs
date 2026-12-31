@@ -210,7 +210,7 @@ proptest! {
         prop_assert_eq!(report.candidates.len(), values.len());
         prop_assert_eq!(report.rejected_candidates, values.len() - report.certified_candidates);
         prop_assert_eq!(report.unknown_candidates, 0);
-        prop_assert_eq!(report.domain_failure_candidates, 0);
+        prop_assert_eq!(report.replay_failure_candidates, 0);
         for (index, replay) in report.candidates.iter().enumerate() {
             prop_assert_eq!(replay.candidate_index, index);
             let expected = if i64::from(values[index]) == target {

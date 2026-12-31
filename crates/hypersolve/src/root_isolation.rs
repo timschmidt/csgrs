@@ -552,7 +552,7 @@ pub enum AlgebraicRootCandidateStatus {
     /// At least one active residual was proved violated. Other rows may be unresolved.
     ReplayRejected,
     /// Evaluation failed for a row and no violation was proved. Inspect the row diagnostic.
-    ReplayDomainFailure,
+    ReplayFailure,
     /// No violation or evaluation failure was found, but a sign remains
     /// unresolved at the precision limit or there are no active rows.
     ReplayUndecided,
@@ -1645,8 +1645,8 @@ pub fn certify_isolated_root_witnesses(
                         ReplayCertified
                     } else if replay.has_certified_violation() {
                         ReplayRejected
-                    } else if replay.domain_failure_rows != 0 {
-                        ReplayDomainFailure
+                    } else if replay.replay_failure_rows != 0 {
+                        ReplayFailure
                     } else {
                         ReplayUndecided
                     };
@@ -5366,12 +5366,20 @@ mod tests {
             let replay = candidate.certification.as_ref().unwrap();
             assert_eq!(replay.certified_satisfied_rows, 1);
             assert_eq!(replay.bounded_unknown_rows, unknown);
-            assert_eq!(replay.domain_failure_rows, failed);
+            assert_eq!(replay.replay_failure_rows, failed);
             assert!(!replay.has_certified_violation());
             assert_eq!(
                 candidate.status,
                 if failed == 1 {
-                    AlgebraicRootCandidateStatus::ReplayDomainFailure
+                    assert_eq!(
+                        replay.rows[1].status,
+                        crate::CertifiedCandidateStatus::ReplayFailure {
+                            error: crate::EvalError::Expr(crate::ExprEvalError::Hyperreal(
+                                hyperreal::Problem::SqrtNegative
+                            ))
+                        }
+                    );
+                    AlgebraicRootCandidateStatus::ReplayFailure
                 } else {
                     AlgebraicRootCandidateStatus::ReplayUndecided
                 }
@@ -5415,7 +5423,7 @@ mod tests {
             AlgebraicRootCandidateStatus::ReplayRejected
         );
         let report = mixed[0].certification.as_ref().unwrap();
-        assert_eq!(report.domain_failure_rows, 1);
+        assert_eq!(report.replay_failure_rows, 1);
         assert_eq!(report.certified_violation_rows, 1);
         assert!(report.has_certified_violation());
     }

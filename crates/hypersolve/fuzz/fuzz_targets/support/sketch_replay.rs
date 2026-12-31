@@ -23,7 +23,7 @@ pub(super) fn check_rows(
     assert_eq!(report.certified_satisfied_rows, count - violations.len());
     assert_eq!(report.bounded_unknown_rows, 0);
     assert_eq!(report.lossy_adapter_only_rows, 0);
-    assert_eq!(report.domain_failure_rows, 0);
+    assert_eq!(report.replay_failure_rows, 0);
     for (i, row) in report.rows.iter().enumerate() {
         if violations.contains(&i) {
             assert!(

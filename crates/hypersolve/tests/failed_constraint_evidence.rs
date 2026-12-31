@@ -55,7 +55,7 @@ fn generic_redundancy_requires_consistent_totals() {
             2 => edited.certified_candidate_violations = 1,
             3 => edited.rank_redundant_rows = 0,
             4 => edited.did_not_converge_only_rows = 1,
-            5 => edited.domain_failure_rows = 1,
+            5 => edited.replay_failure_rows = 1,
             _ => edited.bounded_unknown_rows = 1,
         }
         assert!(!edited.has_blocking_rows());

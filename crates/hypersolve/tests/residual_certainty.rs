@@ -85,7 +85,7 @@ fn approximate_residual_receipts_never_become_exact_summary_claims() {
                     assert_eq!(report.rows[0].constraint_index, 0);
                     assert_eq!(report.rows[0].kind, kind);
                     assert!(report.rows[0].signed_residual.is_some());
-                    assert_eq!(report.domain_failure_rows, 0);
+                    assert_eq!(report.replay_failure_rows, 0);
                     assert_eq!(report.lossy_adapter_only_rows, 0);
                     if exact_control {
                         let satisfied = matches!(
@@ -341,7 +341,7 @@ fn current_residual_rows_reject_conflicting_totals() {
             1 => edited.certified_violation_rows = 1,
             2 => edited.bounded_unknown_rows = 1,
             3 => edited.lossy_adapter_only_rows = 1,
-            _ => edited.domain_failure_rows = 1,
+            _ => edited.replay_failure_rows = 1,
         }
         assert!(!edited.all_satisfied(), "counter {field}");
         assert!(!edited.has_certified_violation());
@@ -375,7 +375,7 @@ fn current_residual_rows_determine_violations() {
     assert!(!failed.has_only_uncertainty());
 }
 
-/// Uncertainty may coexist with satisfied rows. A domain failure, invalid
+/// Uncertainty may coexist with satisfied rows. A replay failure, invalid
 /// radius or proved violation precludes an uncertainty-only report.
 #[test]
 fn current_residual_rows_distinguish_uncertainty_from_failure() {
@@ -390,8 +390,10 @@ fn current_residual_rows_distinguish_uncertainty_from_failure() {
     );
     for status in [
         CertifiedCandidateStatus::InvalidBallRadius,
-        CertifiedCandidateStatus::DomainFailure {
-            message: "unbound".into(),
+        CertifiedCandidateStatus::ReplayFailure {
+            error: hypersolve::EvalError::Expr(hypersolve::ExprEvalError::UnboundSymbol(
+                hypersolve::SymbolRef::new(hypersolve::SymbolId(0), Some("unbound".into())),
+            )),
         },
         failed.rows[0].status.clone(),
     ] {

@@ -10695,3 +10695,175 @@ fn borrowed_expression_storage() {
         }
     }
 }
+
+/// A failed copy of a missing label is a storage error through replay,
+/// ball replacement, batch diagnostics and active-set updates. Retry
+/// first restores the label, then supplies the binding.
+#[test]
+fn replay_refusal_cause() {
+    use hypersolve::{
+        ActiveSetLoopStatus, ActiveSetRowStatus, ActiveSetUpdateAction, BatchCandidateStatus,
+        CandidateResidualBall, CertifiedCandidateStatus, Constraint, EvalError, EvaluationContext,
+        Expr, ExprEvalError, FailedConstraintStatus, Problem, SymbolId, certify_candidate,
+        certify_candidate_batch, certify_candidate_with_residual_balls,
+        diagnose_failed_constraints_from_certification, propose_active_set_update,
+        run_active_set_update_loop,
+    };
+    let mut p = Problem::default();
+    let label = "binding whose diagnostic name needs space";
+    let id = SymbolId(412);
+    p.add_constraint(Constraint::equality("row", Expr::symbol(id, label)));
+    let analysis = p.analyze();
+    let mut context = EvaluationContext::default();
+    let error = EvalError::Expr(ExprEvalError::StorageUnavailable);
+    let failure = CertifiedCandidateStatus::ReplayFailure {
+        error: error.clone(),
+    };
+    let replay = refuse_row::<u8, _>(label.len(), || certify_candidate(&analysis, &context));
+    assert_eq!(replay.rows[0].status, failure);
+    assert!(replay.rows[0].signed_residual.is_none());
+    assert_eq!(replay.replay_failure_rows, 1);
+    assert!(!replay.has_certified_violation());
+    assert!(!replay.has_only_uncertainty());
+    assert!(!replay.all_satisfied());
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let balls = [CandidateResidualBall {
+            active_row: 0,
+            radius: Real::zero(),
+        }];
+        let with_ball = refuse_row::<u8, _>(label.len(), || {
+            certify_candidate_with_residual_balls(&analysis, &context, &balls, policy)
+        })
+        .unwrap();
+        assert_eq!(with_ball, replay);
+    }
+    let diagnostic =
+        diagnose_failed_constraints_from_certification(&analysis, replay.clone(), -512);
+    assert_eq!(diagnostic.replay_failure_rows, 1);
+    assert!(diagnostic.has_blocking_rows());
+    assert_eq!(
+        diagnostic.rows[0].status,
+        FailedConstraintStatus::ReplayFailure
+    );
+    assert_eq!(
+        diagnostic.rows[0].certification.as_ref().unwrap().status,
+        failure
+    );
+    let batch = refuse_row::<u8, _>(label.len(), || {
+        certify_candidate_batch(&analysis, std::slice::from_ref(&context))
+    });
+    assert_eq!(batch.replay_failure_candidates, 1);
+    assert!(!batch.has_certified_candidate());
+    assert_eq!(batch.candidates[0].replay_failure_constraints, [0]);
+    assert_eq!(
+        batch.candidates[0].status,
+        BatchCandidateStatus::ReplayFailure
+    );
+    assert_eq!(batch.candidates[0].certification, replay);
+    let update = refuse_row::<u8, _>(label.len(), || {
+        propose_active_set_update(&analysis, &context, Default::default())
+    });
+    assert_eq!(
+        update.audit.rows[0].status,
+        ActiveSetRowStatus::ReplayFailure { error }
+    );
+    assert_eq!(update.rows[0].action, ActiveSetUpdateAction::ReplayFailure);
+    assert_eq!(update.rows[0].audit_status, update.audit.rows[0].status);
+    assert!(!update.has_complete_mask());
+    let stopped = refuse_row::<u8, _>(label.len(), || {
+        run_active_set_update_loop(&analysis, &context, &[true], Default::default())
+    });
+    assert_eq!(stopped.status, ActiveSetLoopStatus::ReplayFailure);
+    assert!(stopped.final_mask.is_none());
+    assert_eq!(stopped.iterations[0].update, update);
+
+    let unbound = certify_candidate(&analysis, &context);
+    assert!(
+        matches!(&unbound.rows[0].status,CertifiedCandidateStatus::ReplayFailure {error: EvalError::Expr(ExprEvalError::UnboundSymbol(s))} if s.id==id && s.name.as_deref()==Some(label))
+    );
+    context.bind(id, Real::zero());
+    assert!(certify_candidate(&analysis, &context).all_satisfied());
+    assert!(propose_active_set_update(&analysis, &context, Default::default()).has_complete_mask());
+}
+
+/// Refuse exactly the copy of the missing variable's table label.
+/// A fresh attempt must preserve that label and its binding key.
+#[test]
+fn affine_diagnostic_refusal() {
+    use hypersolve::{AffineResidual, Expr, ExprEvalError, Problem};
+    let mut problem = Problem::default();
+    let name = "table binding with a distinct label length";
+    let id = problem.add_variable(name, Real::one()).into();
+    let form = AffineResidual::from_expr(&Expr::anonymous_symbol(id), &problem).unwrap();
+    let missing = || form.eval_real(&problem.variables, &Default::default());
+    assert_eq!(
+        refuse_row::<u8, _>(name.len(), missing),
+        Err(ExprEvalError::StorageUnavailable)
+    );
+    assert!(
+        matches!(missing(),Err(ExprEvalError::UnboundSymbol(s)) if s.id==id && s.name.as_deref()==Some(name))
+    );
+}
+
+/// Failed dense input reservation must preserve the source for retry.
+/// Five columns exercise the general accumulation after preflight.
+#[test]
+fn affine_column_refusal() {
+    use hypersolve::{AffineResidual, Expr, ExprEvalError, Problem, context_from_problem};
+    let mut problem = Problem::default();
+    let mut sum = Expr::zero();
+    for _ in 0..5 {
+        let id = problem.add_variable("x", Real::one()).into();
+        sum = sum + Expr::anonymous_symbol(id);
+    }
+    let form = AffineResidual::from_expr(&sum, &problem).unwrap();
+    let context = context_from_problem(&problem);
+    let eval = || form.eval_real(&problem.variables, context.bindings());
+    assert_eq!(
+        refuse_row::<&Real, _>(5, eval),
+        Err(ExprEvalError::StorageUnavailable)
+    );
+    assert_eq!(eval(), Ok(Real::from(5)));
+}
+
+/// Losing a dense input table does not disprove an affine or quadratic
+/// shape. Both box proofs must retain the failing source index.
+#[test]
+fn krawczyk_binding_table_refusal() {
+    use hypersolve::{
+        AffineKrawczykStatus, Constraint, Expr, MultivariateQuadraticKrawczykStatus, Problem,
+        VariableBall, certify_affine_krawczyk_box, certify_multivariate_quadratic_krawczyk_box,
+        context_from_problem,
+    };
+    let mut problem = Problem::default();
+    let id = problem.add_variable("x", Real::zero()).into();
+    let mut inactive = Constraint::equality("inactive", Expr::int(9));
+    inactive.active = false;
+    problem.add_constraint(inactive);
+    problem.add_constraint(Constraint::equality("origin", Expr::anonymous_symbol(id)));
+    let context = context_from_problem(&problem);
+    let analysis = problem.analyze();
+    let bounds = [VariableBall {
+        symbol: id,
+        radius: Real::one(),
+    }];
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let affine = || certify_affine_krawczyk_box(&analysis, &context, &bounds, policy);
+        let quadratic =
+            || certify_multivariate_quadratic_krawczyk_box(&analysis, &context, &bounds, policy);
+        let a = refuse_row::<&Real, _>(1, affine);
+        let q = refuse_row::<&Real, _>(1, quadratic);
+        let error = hypersolve::IntervalBoxError::StorageUnavailable {
+            constraint_index: 1,
+        };
+        assert_eq!(a.status(), AffineKrawczykStatus::BoxError(error));
+        assert_eq!(
+            q.status(),
+            MultivariateQuadraticKrawczykStatus::BoxError(error)
+        );
+        assert!(!a.certified_unique_root());
+        assert!(!q.certified_unique_root());
+        assert!(affine().certified_unique_root());
+        assert!(quadratic().certified_unique_root());
+    }
+}

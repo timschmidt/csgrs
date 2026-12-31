@@ -5,6 +5,29 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Handle typed replay failures (2026-12-30)
+
+Match `ReplayFailure { error }` on `CertifiedCandidateStatus` and
+`ActiveSetRowStatus` in place of `DomainFailure { message }`.
+Inspect the retained `EvalError`. For example, retry
+`EvalError::Expr(ExprEvalError::StorageUnavailable)` with more space.
+Use `is_replay_failure()` on a candidate status to include invalid ball
+radii in the same count while retaining the separate radius diagnostic.
+
+Use `ReplayFailure` for the corresponding batch, failed-constraint and
+active-set outcomes and for `AlgebraicRootCandidateStatus` (previously
+`ReplayDomainFailure`). Read `replay_failure_rows`,
+`replay_failure_candidates` and `replay_failure_constraints` in place of
+the corresponding `domain_failure_` fields. An affine or multivariate
+quadratic Krawczyk box can now report
+`IntervalBoxError::StorageUnavailable { constraint_index }` at its center.
+
+The names on `CertifiedCandidateRow`, `ActiveSetAuditRow` and
+`ActiveSetUpdateRow` are owned `Box<str>` snapshots. Borrow them as
+`row.name.as_ref()` for string comparisons. Replay after editing a
+problem or bindings. Batch and active-set queries now examine the
+retained rows and can reject stale counts or inconsistent update masks.
+
 ## Preserve zeroth-power domains during root extraction (2026-12-30)
 
 Handle `ExprEvalError::StorageUnavailable` when matching point replay

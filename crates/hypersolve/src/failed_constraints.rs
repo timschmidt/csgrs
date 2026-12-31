@@ -39,7 +39,7 @@ pub enum FailedConstraintStatus {
     /// performed for it.
     DidNotConvergeOnly,
     /// Residual evaluation failed or the supplied ball radius was invalid.
-    DomainFailure,
+    ReplayFailure,
     /// Replay has an undecided sign or a ball decision with approximate certainty.
     BoundedUnknown,
 }
@@ -52,7 +52,7 @@ impl FailedConstraintStatus {
             Self::CertifiedContradiction
                 | Self::CertifiedCandidateViolation
                 | Self::DidNotConvergeOnly
-                | Self::DomainFailure
+                | Self::ReplayFailure
                 | Self::BoundedUnknown
         )
     }
@@ -98,8 +98,8 @@ pub struct FailedConstraintReport {
     pub rank_redundant_rows: usize,
     /// Number of rows with lossy/proposal-only evidence.
     pub did_not_converge_only_rows: usize,
-    /// Number of rows with domain failures.
-    pub domain_failure_rows: usize,
+    /// Number of rows with replay failures.
+    pub replay_failure_rows: usize,
     /// Number of rows left bounded-unknown.
     pub bounded_unknown_rows: usize,
 }
@@ -252,7 +252,7 @@ impl FailedConstraintReport {
             && self.certified_candidate_violations == 0
             && self.rank_redundant_rows == self.rows.len()
             && self.did_not_converge_only_rows == 0
-            && self.domain_failure_rows == 0
+            && self.replay_failure_rows == 0
             && self.bounded_unknown_rows == 0
             && self
                 .rows
@@ -718,7 +718,7 @@ pub fn diagnose_failed_constraints_from_certification(
         if let Some(status) = failure_status(analysis, certification_row) {
             rows.push(FailedConstraintRow {
                 constraint_index: certification_row.constraint_index,
-                name: certification_row.name.clone(),
+                name: certification_row.name.to_string(),
                 kind: certification_row.kind,
                 status,
                 certification: Some(certification_row.clone()),
@@ -758,7 +758,7 @@ pub fn diagnose_failed_constraints_from_certification(
             {
                 rows.push(FailedConstraintRow {
                     constraint_index: certification_row.constraint_index,
-                    name: certification_row.name.clone(),
+                    name: certification_row.name.to_string(),
                     kind: certification_row.kind,
                     status: FailedConstraintStatus::RankRedundant,
                     certification: Some(certification_row.clone()),
@@ -794,10 +794,7 @@ fn failure_status(
             Some(FailedConstraintStatus::DidNotConvergeOnly)
         }
         status if status.is_unknown() => Some(FailedConstraintStatus::BoundedUnknown),
-        CertifiedCandidateStatus::DomainFailure { .. }
-        | CertifiedCandidateStatus::InvalidBallRadius => {
-            Some(FailedConstraintStatus::DomainFailure)
-        }
+        status if status.is_replay_failure() => Some(FailedConstraintStatus::ReplayFailure),
         _ => None,
     }
 }
@@ -850,9 +847,9 @@ fn build_report(
         .iter()
         .filter(|row| row.status == FailedConstraintStatus::DidNotConvergeOnly)
         .count();
-    let domain_failure_rows = rows
+    let replay_failure_rows = rows
         .iter()
-        .filter(|row| row.status == FailedConstraintStatus::DomainFailure)
+        .filter(|row| row.status == FailedConstraintStatus::ReplayFailure)
         .count();
     let bounded_unknown_rows = rows
         .iter()
@@ -868,7 +865,7 @@ fn build_report(
         certified_candidate_violations,
         rank_redundant_rows,
         did_not_converge_only_rows,
-        domain_failure_rows,
+        replay_failure_rows,
         bounded_unknown_rows,
     }
 }

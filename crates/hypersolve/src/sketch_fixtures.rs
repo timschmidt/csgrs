@@ -86,7 +86,7 @@ impl SketchCompatibilityReplayReport {
             if constraint.active
                 && !proofs.next().is_some_and(|proof| {
                     proof.constraint_index == index
-                        && proof.name == constraint.name
+                        && proof.name.as_ref() == constraint.name
                         && proof.kind == constraint.kind
                         && proof.status.is_certified_satisfied()
                 })

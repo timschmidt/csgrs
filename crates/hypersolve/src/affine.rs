@@ -77,7 +77,9 @@ impl AffineResidual {
     ///
     /// Requires the extraction-time column order, the same number of columns and a binding
     /// for each column, including zero coefficients. A length mismatch or missing binding
-    /// returns [`ExprEvalError`]. Up to four columns use a fixed-arity product sum.
+    /// returns [`ExprEvalError`]. Failure to reserve the binding table or
+    /// copy a missing variable’s label gives [`ExprEvalError::StorageUnavailable`].
+    /// Up to four columns use a fixed-arity product sum.
     /// Larger rows accumulate products in column order.
     pub fn eval_real(
         &self,
@@ -91,17 +93,16 @@ impl AffineResidual {
             });
         }
 
-        let values = variables
-            .iter()
-            .map(|variable| {
-                bindings.get(&variable.symbol).ok_or_else(|| {
-                    ExprEvalError::UnboundSymbol(SymbolRef::new(
-                        variable.symbol,
-                        Some(variable.name.clone()),
-                    ))
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut values = crate::integer_interpolation::reserved_row(variables.len())?;
+        for variable in variables {
+            let Some(binding) = bindings.get(&variable.symbol) else {
+                return Err(ExprEvalError::UnboundSymbol(SymbolRef::copy_label(
+                    variable.symbol,
+                    Some(&variable.name),
+                )?));
+            };
+            values.push(binding);
+        }
 
         let value_exact = Real::exact_set_facts(values.iter().copied());
         if self.is_exact_rational() && value_exact.all_exact_rational {
@@ -199,27 +200,14 @@ impl AffineResidual {
                     ],
                 ))
             }
-            _ => self.eval_fallback(variables, bindings),
+            _ => {
+                let mut value = self.constant.clone();
+                for (coefficient, binding) in self.coefficients.iter().zip(values) {
+                    value += coefficient.clone() * binding.clone();
+                }
+                Ok(value)
+            }
         }
-    }
-
-    /// Accumulate a dense row in order, looking up each variable’s symbol before multiplying.
-    fn eval_fallback(
-        &self,
-        variables: &[Variable],
-        bindings: &HashMap<SymbolId, Real>,
-    ) -> Result<Real, ExprEvalError> {
-        let mut value = self.constant.clone();
-        for (coefficient, variable) in self.coefficients.iter().zip(variables) {
-            let binding = bindings.get(&variable.symbol).ok_or_else(|| {
-                ExprEvalError::UnboundSymbol(SymbolRef::new(
-                    variable.symbol,
-                    Some(variable.name.clone()),
-                ))
-            })?;
-            value += coefficient.clone() * binding.clone();
-        }
-        Ok(value)
     }
 }
 

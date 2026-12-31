@@ -82,7 +82,7 @@ fn jerk_ramp_replay_certifies_the_entire_quadratic_feed_range() {
                             .find(|row| row.status.is_certified_violation())
                             .unwrap();
                         assert_eq!(
-                            violation.name,
+                            violation.name.as_ref(),
                             if a0 > 0 {
                                 "jerk ramp interior feed cap"
                             } else {
@@ -154,11 +154,11 @@ fn quadratic_feed_replay_agrees_with_the_exact_stationary_point() {
                     .unwrap();
                     let rows = &report.spans[0].certification.rows;
                     assert_eq!(rows.len(), if a0 == 0 || a1 == 0 { 9 } else { 11 });
-                    assert_eq!(rows[7].name, "jerk ramp midpoint feed nonnegative");
-                    assert_eq!(rows[8].name, "jerk ramp midpoint feed cap");
+                    assert_eq!(rows[7].name.as_ref(), "jerk ramp midpoint feed nonnegative");
+                    assert_eq!(rows[8].name.as_ref(), "jerk ramp midpoint feed cap");
                     if rows.len() == 11 {
-                        assert_eq!(rows[9].name, "jerk ramp interior feed nonnegative");
-                        assert_eq!(rows[10].name, "jerk ramp interior feed cap");
+                        assert_eq!(rows[9].name.as_ref(), "jerk ramp interior feed nonnegative");
+                        assert_eq!(rows[10].name.as_ref(), "jerk ramp interior feed cap");
                     }
                     assert_eq!(
                         report.all_satisfied(),
@@ -209,7 +209,7 @@ fn jerk_ramp_checks_a_symbolic_cap_at_the_control_and_at_the_peak() {
         let rows = &unsafe_report.spans[0].certification.rows;
         let bound = rows
             .iter()
-            .find(|row| row.name == "jerk ramp interior feed cap")
+            .find(|row| row.name.as_ref() == "jerk ramp interior feed cap")
             .unwrap();
         assert!(bound.status.is_unknown() || bound.status.is_certified_violation());
         assert!(

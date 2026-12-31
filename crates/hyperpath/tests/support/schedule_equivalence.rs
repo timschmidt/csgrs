@@ -318,14 +318,14 @@ fn check_rows(report: &CandidateCertificationReport, expected: &[ExpectedRow]) -
         (
             report.bounded_unknown_rows,
             report.lossy_adapter_only_rows,
-            report.domain_failure_rows
+            report.replay_failure_rows
         ),
         (0, 0, 0)
     );
     assert_eq!(report.rows.len(), expected.len());
     for (i, (row, (name, kind, residual, ok))) in report.rows.iter().zip(expected).enumerate() {
         assert_eq!(row.constraint_index, i);
-        assert_eq!(&row.name, name);
+        assert_eq!(row.name.as_ref(), *name);
         assert_eq!(&row.kind, kind);
         // Equivalent radical values can have different expression trees.
         let difference = row.signed_residual.as_ref().unwrap() - residual;

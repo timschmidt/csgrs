@@ -10389,7 +10389,7 @@ fn candidate_batch_certification_reports_deterministic_failed_row_probes() {
     assert_eq!(report.candidate_count, 3);
     assert_eq!(report.certified_candidates, 1);
     assert_eq!(report.rejected_candidates, 1);
-    assert_eq!(report.domain_failure_candidates, 1);
+    assert_eq!(report.replay_failure_candidates, 1);
     assert!(report.has_certified_candidate());
     assert_eq!(report.candidates[0].candidate_index, 0);
     assert_eq!(report.candidates[0].status, BatchCandidateStatus::Rejected);
@@ -10401,9 +10401,9 @@ fn candidate_batch_certification_reports_deterministic_failed_row_probes() {
     assert_eq!(report.candidates[2].candidate_index, 2);
     assert_eq!(
         report.candidates[2].status,
-        BatchCandidateStatus::DomainFailure
+        BatchCandidateStatus::ReplayFailure
     );
-    assert_eq!(report.candidates[2].domain_failure_constraints, vec![0, 1]);
+    assert_eq!(report.candidates[2].replay_failure_constraints, vec![0, 1]);
 }
 
 /// Split three active rows around an inactive source row into batches of two. Check the
@@ -11789,7 +11789,7 @@ fn residual_ball_certification_rejects_negative_radius() {
         report.rows[0].status,
         CertifiedCandidateStatus::InvalidBallRadius
     ));
-    assert_eq!(report.domain_failure_rows, 1);
+    assert_eq!(report.replay_failure_rows, 1);
 }
 
 /// Propagate a variable radius through x − 7 at x = 10. Check that the resulting ball proves

@@ -11,7 +11,7 @@ use hyperreal::{CertifiedRealSign, Real, RealSign, RealSignCertificate};
 
 use crate::analysis::ProblemAnalysis;
 use crate::diagnostics::{ProposalEngineKind, ProposalEnginePrecision, ProposalEngineReport};
-use crate::eval::EvaluationContext;
+use crate::eval::{EvalError, EvaluationContext};
 use crate::model::ConstraintKind;
 
 /// Certification policy for replaying one candidate solution.
@@ -72,9 +72,10 @@ pub enum CertifiedCandidateStatus {
     /// The residual ball had a negative or otherwise unsupported radius.
     InvalidBallRadius,
     /// Residual evaluation failed before a scalar sign proof could be asked.
-    DomainFailure {
-        /// Compact diagnostic for the expression/domain failure.
-        message: String,
+    ReplayFailure {
+        /// Original error, including missing bindings, scalar failures
+        /// and unavailable traversal storage. No sign was established.
+        error: EvalError,
     },
     /// A proposal engine produced candidate data, but no exact replay proof was
     /// requested for this row.
@@ -133,6 +134,12 @@ impl CertifiedCandidateStatus {
         )
     }
 
+    /// A failure to evaluate the residual or validate its ball radius
+    /// precludes a decision. Inspect the variant for the cause.
+    pub const fn is_replay_failure(&self) -> bool {
+        matches!(self, Self::ReplayFailure { .. } | Self::InvalidBallRadius)
+    }
+
     /// Returns whether this row has only numerical adapter evidence.
     pub const fn is_lossy_adapter_only(&self) -> bool {
         matches!(self, Self::LossyAdapterOnly { .. })
@@ -145,7 +152,7 @@ pub struct CertifiedCandidateRow {
     /// Source constraint index in the original problem.
     pub constraint_index: usize,
     /// Constraint name copied for diagnostics.
-    pub name: String,
+    pub name: Box<str>,
     /// Constraint kind used to interpret the residual.
     pub kind: ConstraintKind,
     /// Exact signed residual value after inequality normalization.
@@ -173,7 +180,7 @@ pub struct CandidateCertificationReport {
     /// Count of rows carrying only lossy proposal-adapter evidence.
     pub lossy_adapter_only_rows: usize,
     /// Count of expression evaluation failures and invalid ball radii.
-    pub domain_failure_rows: usize,
+    pub replay_failure_rows: usize,
 }
 
 /// Exact residual ball enclosure for one active row.
@@ -218,7 +225,7 @@ impl CandidateCertificationReport {
             && self.certified_violation_rows == 0
             && self.bounded_unknown_rows == 0
             && self.lossy_adapter_only_rows == 0
-            && self.domain_failure_rows == 0
+            && self.replay_failure_rows == 0
             && self
                 .rows
                 .iter()
@@ -257,6 +264,11 @@ pub fn certify_candidate(
 }
 
 /// Replay and certify a candidate with an explicit bounded sign policy.
+///
+/// Each failed evaluation preserves its [`EvalError`] and source row.
+/// Continue with later active constraints. A failure alone establishes
+/// neither a violation nor an undecided sign. The report vector, names
+/// and scalar internals can still allocate without a recoverable error.
 pub fn certify_candidate_with_config(
     analysis: &ProblemAnalysis<'_>,
     context: &EvaluationContext,
@@ -285,7 +297,7 @@ fn replay_rows(
                 let status = classify_signed_residual(&signed, constraint.kind, config);
                 CertifiedCandidateRow {
                     constraint_index,
-                    name: constraint.name.clone(),
+                    name: constraint.name.as_str().into(),
                     kind: constraint.kind,
                     signed_residual: Some(signed),
                     status,
@@ -293,12 +305,10 @@ fn replay_rows(
             }
             Err(error) => CertifiedCandidateRow {
                 constraint_index,
-                name: constraint.name.clone(),
+                name: constraint.name.as_str().into(),
                 kind: constraint.kind,
                 signed_residual: None,
-                status: CertifiedCandidateStatus::DomainFailure {
-                    message: format!("{error:?}"),
-                },
+                status: CertifiedCandidateStatus::ReplayFailure { error },
             },
         };
         rows.push(row);
@@ -327,7 +337,7 @@ pub fn report_lossy_adapter_only_candidate(
         .filter(|(_, constraint)| constraint.active)
         .map(|(constraint_index, constraint)| CertifiedCandidateRow {
             constraint_index,
-            name: constraint.name.clone(),
+            name: constraint.name.as_str().into(),
             kind: constraint.kind,
             signed_residual: None,
             status: CertifiedCandidateStatus::LossyAdapterOnly {
@@ -344,7 +354,7 @@ pub fn report_lossy_adapter_only_candidate(
         certified_violation_rows: 0,
         bounded_unknown_rows: lossy_adapter_only_rows,
         lossy_adapter_only_rows,
-        domain_failure_rows: 0,
+        replay_failure_rows: 0,
     }
 }
 
@@ -457,7 +467,7 @@ pub(crate) fn apply_residual_ball(
 }
 
 /// Negate a lower-bound residual so every inequality's feasible interior has negative sign.
-fn normalize_residual(value: Real, kind: ConstraintKind) -> Real {
+pub(crate) fn normalize_residual(value: Real, kind: ConstraintKind) -> Real {
     match kind {
         ConstraintKind::Equality | ConstraintKind::LessOrEqual | ConstraintKind::Soft => value,
         ConstraintKind::GreaterOrEqual | ConstraintKind::GreaterThan => -value,
@@ -505,53 +515,20 @@ fn report_from_rows(rows: Vec<CertifiedCandidateRow>) -> CandidateCertificationR
         certified_violation_rows: 0,
         bounded_unknown_rows: 0,
         lossy_adapter_only_rows: 0,
-        domain_failure_rows: 0,
+        replay_failure_rows: 0,
     };
     for row in &report.rows {
         report.certified_satisfied_rows += usize::from(row.status.is_certified_satisfied());
         report.certified_violation_rows += usize::from(row.status.is_certified_violation());
         report.bounded_unknown_rows += usize::from(row.status.is_unknown());
         report.lossy_adapter_only_rows += usize::from(row.status.is_lossy_adapter_only());
-        report.domain_failure_rows += usize::from(matches!(
-            row.status,
-            CertifiedCandidateStatus::DomainFailure { .. }
-                | CertifiedCandidateStatus::InvalidBallRadius
-        ));
+        report.replay_failure_rows += usize::from(row.status.is_replay_failure());
     }
     report
 }
 
-/// Refresh all counters after interval replay replaces one or more point decisions.
+/// Refresh every counter after interval replay replaces point decisions.
+/// Move the row buffer into the new summary without cloning its receipts.
 pub(crate) fn recompute_report_counts(report: &mut CandidateCertificationReport) {
-    report.certified_satisfied_rows = report
-        .rows
-        .iter()
-        .filter(|row| row.status.is_certified_satisfied())
-        .count();
-    report.certified_violation_rows = report
-        .rows
-        .iter()
-        .filter(|row| row.status.is_certified_violation())
-        .count();
-    report.bounded_unknown_rows = report
-        .rows
-        .iter()
-        .filter(|row| row.status.is_unknown())
-        .count();
-    report.lossy_adapter_only_rows = report
-        .rows
-        .iter()
-        .filter(|row| row.status.is_lossy_adapter_only())
-        .count();
-    report.domain_failure_rows = report
-        .rows
-        .iter()
-        .filter(|row| {
-            matches!(
-                row.status,
-                CertifiedCandidateStatus::DomainFailure { .. }
-                    | CertifiedCandidateStatus::InvalidBallRadius
-            )
-        })
-        .count();
+    *report = report_from_rows(std::mem::take(&mut report.rows));
 }

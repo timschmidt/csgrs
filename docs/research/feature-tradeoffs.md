@@ -14,6 +14,19 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Typed replay failures and retained evidence (30 December 2026)
+
+Keep the typed cause, checked affine storage and current-row checks.
+The [eight-row probe](rustdoc-audit.part-6.md#typed-replay-failures-and-retained-evidence-30-december-2026)
+shows why the row names use fixed-length storage. Keeping growable names
+cost eight extra bytes per row. Compacting only the symbolic label left
+that increase in place. The chosen layout restores the previous row
+sizes on this host. A missing binding now takes 25 allocation requests
+instead of 61 in point certification. The development probe grew by
+4,072 bytes across text, data and BSS. Recheck long batches and masks
+where scanning current evidence replaces a constant-time query. Track
+unhandled report allocations separately from checked evaluator storage.
+
 ### Guarded root equations and borrowed traversal (30 December 2026)
 
 Keep the domain proofs and iterative borrowed walks to prevent false

@@ -91,7 +91,7 @@ fn mixed_degree_boxes_enclose_each_active_affine_row_in_source_coordinates() {
                     expected == Status::Violation
                 );
                 let row = &proof.rows[1];
-                assert_eq!(row.name, "half-space");
+                assert_eq!(row.name.as_ref(), "half-space");
                 assert_eq!(row.kind, ConstraintKind::GreaterOrEqual);
                 assert_eq!(row.signed_residual, Some(Real::from(2 * cy - 3 * cx)));
                 match (&row.status, &expected) {

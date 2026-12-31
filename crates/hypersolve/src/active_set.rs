@@ -11,12 +11,12 @@ use std::collections::HashMap;
 use hyperreal::{CertifiedRealSign, Real, RealSign, RealSignCertificate};
 
 use crate::analysis::ProblemAnalysis;
-use crate::certification::CandidateCertificationConfig;
+use crate::certification::{CandidateCertificationConfig, normalize_residual};
 use crate::direct::{
     DirectAffineSystemReport, DirectAffineSystemStatus, DirectQuadraticSolution, DirectSolveError,
     solve_direct_affine_system, solve_direct_univariate_quadratic_equalities,
 };
-use crate::eval::EvaluationContext;
+use crate::eval::{EvalError, EvaluationContext};
 use crate::model::ConstraintKind;
 use crate::symbolic::SymbolId;
 
@@ -69,9 +69,10 @@ pub enum ActiveSetRowStatus {
         min_precision: i32,
     },
     /// Residual evaluation failed before active-set classification.
-    DomainFailure {
-        /// Compact diagnostic for the expression/domain failure.
-        message: String,
+    ReplayFailure {
+        /// Original error, including missing bindings, scalar failures
+        /// and unavailable traversal storage. No sign was established.
+        error: EvalError,
     },
 }
 
@@ -113,7 +114,7 @@ pub struct ActiveSetAuditRow {
     /// Source constraint index.
     pub constraint_index: usize,
     /// Constraint name copied for diagnostics.
-    pub name: String,
+    pub name: Box<str>,
     /// Constraint kind used to normalize the residual.
     pub kind: ConstraintKind,
     /// Active flag supplied by the caller/problem.
@@ -138,7 +139,7 @@ pub struct ActiveSetAuditReport {
     /// Rows whose sign could not be certified.
     pub unknown_rows: usize,
     /// Rows that failed during exact residual replay.
-    pub domain_failure_rows: usize,
+    pub replay_failure_rows: usize,
 }
 
 /// Exact active-set update action for one row.
@@ -156,7 +157,7 @@ pub enum ActiveSetUpdateAction {
     /// Exact replay could not decide the row.
     Unknown,
     /// Residual evaluation failed before update classification.
-    DomainFailure,
+    ReplayFailure,
 }
 
 /// Proposed active-state update for one constraint row.
@@ -165,7 +166,7 @@ pub struct ActiveSetUpdateRow {
     /// Source constraint index.
     pub constraint_index: usize,
     /// Constraint name copied for diagnostics.
-    pub name: String,
+    pub name: Box<str>,
     /// Constraint kind used by the audit.
     pub kind: ConstraintKind,
     /// Active flag supplied by the current model.
@@ -185,7 +186,7 @@ pub struct ActiveSetUpdateReport {
     pub audit: ActiveSetAuditReport,
     /// One proposed update per source constraint.
     pub rows: Vec<ActiveSetUpdateRow>,
-    /// Complete proposed mask when no row rejected or remained unknown.
+    /// Complete proposed mask when every row received a definite, non-rejecting decision.
     pub proposed_active_mask: Option<Vec<bool>>,
     /// Number of rows proposed for activation.
     pub activate_rows: usize,
@@ -197,8 +198,8 @@ pub struct ActiveSetUpdateReport {
     pub rejected_rows: usize,
     /// Number of rows with undecided sign evidence.
     pub unknown_rows: usize,
-    /// Number of rows with domain/evaluation failures.
-    pub domain_failure_rows: usize,
+    /// Number of rows with replay failures.
+    pub replay_failure_rows: usize,
 }
 
 /// Final status for an exact active-set update loop.
@@ -211,7 +212,7 @@ pub enum ActiveSetLoopStatus {
     /// Exact replay left at least one row undecided.
     Unknown,
     /// Residual evaluation failed for at least one row.
-    DomainFailure,
+    ReplayFailure,
     /// The loop used the configured iteration budget before stabilizing.
     IterationLimit,
     /// The supplied initial mask did not match the constraint count.
@@ -273,8 +274,8 @@ pub enum ActiveSetAffineRegenerationStatus {
     RejectedCandidate,
     /// Exact replay left at least one row undecided.
     Unknown,
-    /// Exact replay hit an expression/domain failure.
-    DomainFailure,
+    /// Exact replay hit an evaluation failure.
+    ReplayFailure,
 }
 
 /// Exact affine candidate regeneration report.
@@ -343,9 +344,9 @@ pub enum ActiveSetQuadraticRegenerationStatus {
     /// At least one generated candidate reached exact replay but left a row
     /// undecided, and none certified.
     Unknown,
-    /// At least one generated candidate hit an expression/domain failure, and
+    /// At least one generated candidate hit an evaluation failure, and
     /// none certified.
-    DomainFailure,
+    ReplayFailure,
 }
 
 /// Status for one regenerated nonlinear active-set candidate.
@@ -358,7 +359,7 @@ pub enum ActiveSetQuadraticCandidateStatus {
     /// Exact replay did not decide at least one row.
     Unknown,
     /// Residual evaluation failed for at least one row.
-    DomainFailure,
+    ReplayFailure,
 }
 
 /// One root binding used by a regenerated nonlinear active-set candidate.
@@ -403,22 +404,55 @@ pub struct ActiveSetQuadraticRegenerationReport {
 }
 
 impl ActiveSetUpdateReport {
-    /// Returns true when the policy produced a complete next active mask.
+    /// Require one proposed flag per current audit row, justified by
+    /// the matching update action and source status. Two empty tables
+    /// and an empty mask are complete. This checks the retained evidence
+    /// without evaluating the problem again.
     pub fn has_complete_mask(&self) -> bool {
-        self.proposed_active_mask.is_some()
+        let Some(mask) = &self.proposed_active_mask else {
+            return false;
+        };
+        mask.len() == self.rows.len()
+            && mask.len() == self.audit.rows.len()
+            && self
+                .rows
+                .iter()
+                .zip(&self.audit.rows)
+                .zip(mask)
+                .enumerate()
+                .all(|(index, ((update, audit), &bit))| {
+                    let (action, flag) = update_decision(audit);
+                    audit.constraint_index == index
+                        && update.constraint_index == index
+                        && update.current_active == audit.active
+                        && update.kind == audit.kind
+                        && update.audit_status == audit.status
+                        && update.action == action
+                        && update.proposed_active == flag
+                        && flag == Some(bit)
+                })
     }
 }
 
 impl ActiveSetAuditReport {
-    /// Returns true for a nonempty audit when every row is certified consistent.
+    /// Require a nonempty audit with consistent totals and a certified
+    /// status in every current row. Repeat replay after editing bindings.
     pub fn all_consistent(&self) -> bool {
-        !self.rows.is_empty() && self.consistent_rows == self.rows.len()
+        !self.rows.is_empty()
+            && self.consistent_rows == self.rows.len()
+            && self.mask_mismatch_rows == 0
+            && self.violation_rows == 0
+            && self.unknown_rows == 0
+            && self.replay_failure_rows == 0
+            && self.rows.iter().all(|row| row.status.is_consistent())
     }
 
-    /// Reports a proved mask mismatch or residual violation. Inspect
-    /// [`Self::domain_failure_rows`] for errors that prevented residual replay.
+    /// Look for a retained mask mismatch or residual violation, even
+    /// after row replacement. A failed evaluation proves neither.
     pub fn has_certified_problem(&self) -> bool {
-        self.mask_mismatch_rows > 0 || self.violation_rows > 0
+        self.rows
+            .iter()
+            .any(|row| row.status.is_mask_mismatch() || row.status.is_violation())
     }
 }
 
@@ -466,8 +500,8 @@ pub fn run_active_set_update_loop(
         let next_mask = update.proposed_active_mask.clone();
         let status = if update.rejected_rows > 0 {
             Some(ActiveSetLoopStatus::RejectedCandidate)
-        } else if update.domain_failure_rows > 0 {
-            Some(ActiveSetLoopStatus::DomainFailure)
+        } else if update.replay_failure_rows > 0 {
+            Some(ActiveSetLoopStatus::ReplayFailure)
         } else if update.unknown_rows > 0 {
             Some(ActiveSetLoopStatus::Unknown)
         } else if update.audit.all_consistent() {
@@ -563,8 +597,8 @@ pub fn regenerate_active_set_affine_candidate(
     let audit = audit_valid_active_mask(analysis, &candidate, active_mask, config);
     let status = if audit.violation_rows > 0 {
         ActiveSetAffineRegenerationStatus::RejectedCandidate
-    } else if audit.domain_failure_rows > 0 {
-        ActiveSetAffineRegenerationStatus::DomainFailure
+    } else if audit.replay_failure_rows > 0 {
+        ActiveSetAffineRegenerationStatus::ReplayFailure
     } else if audit.unknown_rows > 0 {
         ActiveSetAffineRegenerationStatus::Unknown
     } else if audit.all_consistent() {
@@ -688,8 +722,8 @@ pub fn regenerate_active_set_quadratic_candidates(
             audit_valid_active_mask(analysis, &candidate, active_mask, config.certification);
         let status = if audit.all_consistent() {
             ActiveSetQuadraticCandidateStatus::Certified
-        } else if audit.domain_failure_rows > 0 {
-            ActiveSetQuadraticCandidateStatus::DomainFailure
+        } else if audit.replay_failure_rows > 0 {
+            ActiveSetQuadraticCandidateStatus::ReplayFailure
         } else if audit.unknown_rows > 0 {
             ActiveSetQuadraticCandidateStatus::Unknown
         } else {
@@ -714,9 +748,9 @@ pub fn regenerate_active_set_quadratic_candidates(
         ActiveSetQuadraticRegenerationStatus::Unknown
     } else if candidates
         .iter()
-        .any(|candidate| candidate.status == ActiveSetQuadraticCandidateStatus::DomainFailure)
+        .any(|candidate| candidate.status == ActiveSetQuadraticCandidateStatus::ReplayFailure)
     {
-        ActiveSetQuadraticRegenerationStatus::DomainFailure
+        ActiveSetQuadraticRegenerationStatus::ReplayFailure
     } else {
         ActiveSetQuadraticRegenerationStatus::RejectedCandidate
     };
@@ -808,7 +842,7 @@ fn audit_valid_active_mask(
                     classify_active_set_row(constraint.kind, active, &signed_residual, config);
                 ActiveSetAuditRow {
                     constraint_index,
-                    name: constraint.name.clone(),
+                    name: constraint.name.as_str().into(),
                     kind: constraint.kind,
                     active,
                     signed_residual: Some(signed_residual),
@@ -817,13 +851,11 @@ fn audit_valid_active_mask(
             }
             Err(error) => ActiveSetAuditRow {
                 constraint_index,
-                name: constraint.name.clone(),
+                name: constraint.name.as_str().into(),
                 kind: constraint.kind,
                 active,
                 signed_residual: None,
-                status: ActiveSetRowStatus::DomainFailure {
-                    message: format!("{error:?}"),
-                },
+                status: ActiveSetRowStatus::ReplayFailure { error },
             },
         };
         rows.push(row);
@@ -836,9 +868,9 @@ fn audit_valid_active_mask(
         .count();
     let violation_rows = rows.iter().filter(|row| row.status.is_violation()).count();
     let unknown_rows = rows.iter().filter(|row| row.status.is_unknown()).count();
-    let domain_failure_rows = rows
+    let replay_failure_rows = rows
         .iter()
-        .filter(|row| matches!(row.status, ActiveSetRowStatus::DomainFailure { .. }))
+        .filter(|row| matches!(row.status, ActiveSetRowStatus::ReplayFailure { .. }))
         .count();
 
     ActiveSetAuditReport {
@@ -847,7 +879,7 @@ fn audit_valid_active_mask(
         mask_mismatch_rows,
         violation_rows,
         unknown_rows,
-        domain_failure_rows,
+        replay_failure_rows,
     }
 }
 
@@ -889,9 +921,9 @@ fn active_set_update_report_from_audit(audit: ActiveSetAuditReport) -> ActiveSet
         .iter()
         .filter(|row| row.action == ActiveSetUpdateAction::Unknown)
         .count();
-    let domain_failure_rows = rows
+    let replay_failure_rows = rows
         .iter()
-        .filter(|row| row.action == ActiveSetUpdateAction::DomainFailure)
+        .filter(|row| row.action == ActiveSetUpdateAction::ReplayFailure)
         .count();
     let proposed_active_mask = rows
         .iter()
@@ -907,13 +939,13 @@ fn active_set_update_report_from_audit(audit: ActiveSetAuditReport) -> ActiveSet
         keep_rows,
         rejected_rows,
         unknown_rows,
-        domain_failure_rows,
+        replay_failure_rows,
     }
 }
 
-/// Translate one replay outcome into an action while retaining its source row and sign evidence.
-fn active_set_update_row(row: &ActiveSetAuditRow) -> ActiveSetUpdateRow {
-    let (action, proposed_active) = match &row.status {
+/// Select the only permitted action and next flag for a retained row.
+fn update_decision(row: &ActiveSetAuditRow) -> (ActiveSetUpdateAction, Option<bool>) {
+    match &row.status {
         ActiveSetRowStatus::RequiredActiveSatisfied { .. }
         | ActiveSetRowStatus::ActiveBinding { .. }
         | ActiveSetRowStatus::InactiveStrictlySatisfied { .. } => {
@@ -930,8 +962,13 @@ fn active_set_update_row(row: &ActiveSetAuditRow) -> ActiveSetUpdateRow {
             (ActiveSetUpdateAction::RejectCandidate, None)
         }
         ActiveSetRowStatus::BoundedUnknown { .. } => (ActiveSetUpdateAction::Unknown, None),
-        ActiveSetRowStatus::DomainFailure { .. } => (ActiveSetUpdateAction::DomainFailure, None),
-    };
+        ActiveSetRowStatus::ReplayFailure { .. } => (ActiveSetUpdateAction::ReplayFailure, None),
+    }
+}
+
+/// Translate one replay outcome into an action while retaining its source row and sign evidence.
+fn active_set_update_row(row: &ActiveSetAuditRow) -> ActiveSetUpdateRow {
+    let (action, proposed_active) = update_decision(row);
 
     ActiveSetUpdateRow {
         constraint_index: row.constraint_index,
@@ -983,14 +1020,6 @@ fn classify_active_set_row(
                 ActiveSetRowStatus::InactiveStrictlySatisfied { certificate }
             }
         },
-    }
-}
-
-/// Negate lower-bound residuals so that a positive sign violates either inequality convention.
-fn normalize_residual(value: Real, kind: ConstraintKind) -> Real {
-    match kind {
-        ConstraintKind::Equality | ConstraintKind::LessOrEqual | ConstraintKind::Soft => value,
-        ConstraintKind::GreaterOrEqual | ConstraintKind::GreaterThan => -value,
     }
 }
 

@@ -53,7 +53,13 @@ impl SymbolRef {
     /// Preserve the diagnostic label when copying an occurrence into a
     /// compiled graph or a missing-binding error. Report failed reservation.
     pub(crate) fn try_copy(&self) -> Result<Self, TryReserveError> {
-        let name = if let Some(name) = &self.name {
+        Self::copy_label(self.id, self.name.as_deref())
+    }
+
+    /// Copy a borrowed label into an exact-length buffer. A missing
+    /// label stays absent, distinct from a present empty string.
+    pub(crate) fn copy_label(id: SymbolId, name: Option<&str>) -> Result<Self, TryReserveError> {
+        let name = if let Some(name) = name {
             let mut copy = String::new();
             copy.try_reserve_exact(name.len())?;
             copy.push_str(name);
@@ -61,7 +67,7 @@ impl SymbolRef {
         } else {
             None
         };
-        Ok(Self::new(self.id, name))
+        Ok(Self::new(id, name))
     }
 }
 
@@ -597,7 +603,7 @@ fn pow_degree(value: ExprDegree, exponent: i64) -> ExprDegree {
 /// Failure to evaluate an expression or an extracted residual at the supplied bindings.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ExprEvalError {
-    /// A pending operation or a missing symbol's diagnostic label could not be stored.
+    /// A pending operation, affine binding table or diagnostic label could not be stored.
     StorageUnavailable,
     /// A symbol lookup failed during evaluation.
     UnboundSymbol(

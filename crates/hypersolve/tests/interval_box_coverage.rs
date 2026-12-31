@@ -132,7 +132,7 @@ fn only_a_whole_box_violation_decides_a_mixed_report() {
                     assert_eq!(replay.rows.len(), 2);
                     for (index, row) in replay.rows.iter().enumerate() {
                         assert_eq!(row.constraint_index, index + 1);
-                        assert_eq!(row.name, problem.constraints[index + 1].name);
+                        assert_eq!(row.name.as_ref(), problem.constraints[index + 1].name);
                     }
                 }
             }
