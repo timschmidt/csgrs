@@ -353,8 +353,8 @@ fn bench_cold_complex_mul_for<F>(
 
 /// Register five varying-input product rows and two native diagnostic samples.
 ///
-/// Native rows use s and qr; external rows construct local adapter contexts with
-/// argument 128. Each measured row reconstructs its own sequence from zero in
+/// Native rows use s and qr. Only the two floating adapters request 128 bits.
+/// Each measured row reconstructs its own sequence from zero in
 /// SmallInput setup, then performs one multiplication per routine invocation.
 /// External products borrow rhs while the native product consumes both carriers;
 /// the harness does not establish matching allocation, arithmetic or certainty costs.
@@ -425,7 +425,7 @@ fn bench_complex_mul_cold(c: &mut Criterion) {
         )
     });
 
-    let symbolica_ctx = symbolica_engine::Ctx::new(128);
+    let symbolica_ctx = symbolica_engine::Ctx;
     group.bench_function("symbolica/varying", |b| {
         let sequence = Cell::new(0_u64);
         b.iter_batched(
@@ -448,7 +448,7 @@ fn bench_complex_mul_cold(c: &mut Criterion) {
 /// Expand 21 comparison rows for a local engine module, group and label.
 ///
 /// The engine identifier must supply Ctx and Complex adapters with the invoked
-/// constructors/arithmetic methods. Creates one context with argument 128 and
+/// constructors/arithmetic methods. Evaluates the context expression once and
 /// retains the same four float-origin fixture shapes as the native family. Group
 /// and label expressions are used repeatedly as written, not evaluated once by
 /// this macro; current callers pass stable variables. Expands a statement block,
@@ -464,10 +464,10 @@ fn bench_complex_mul_cold(c: &mut Criterion) {
 /// internal adapter cloning still contributes to timing. Native explicit operand
 /// clones and native error checks therefore need not match this work. There are no
 /// trace hooks here. Numeric meaning, precision, failures and initialization remain
-/// adapter-dependent; passing 128 alone does not establish a common exact contract.
+/// adapter-dependent.
 macro_rules! bench_external_complex_operations {
-    ($engine:ident, $group:expr, $label:expr) => {{
-        let ctx = $engine::Ctx::new(128);
+    ($engine:ident, $context:expr, $group:expr, $label:expr) => {{
+        let ctx = $context;
         let lhs_cases = [
             $engine::Complex::new(&ctx, 3.0, 4.0),
             $engine::Complex::new(&ctx, 1.0e-9, -1.0e-9),
@@ -583,14 +583,19 @@ macro_rules! bench_external_complex_operations {
 
 /// Instantiate the external-row macro for the local numerica_engine adapter.
 ///
-/// This adapter uses Symbolica's Float backend with requested precision 128, not a
-/// separate Numerica crate. Float-origin inputs and rounded arithmetic have no native
+/// Symbolica re-exports Numerica's Float. Imports request 128 bits.
+/// Float-origin inputs and rounded arithmetic have no native
 /// exactness/checked-result equivalence asserted by this wrapper.
 fn bench_numerica_complex_operations(
     group: &mut BenchmarkGroup<'_, criterion::measurement::WallTime>,
     label: &str,
 ) {
-    bench_external_complex_operations!(numerica_engine, group, label);
+    bench_external_complex_operations!(
+        numerica_engine,
+        numerica_engine::Ctx::new(128),
+        group,
+        label
+    );
 }
 
 /// Instantiate the external-row macro for Rug's GMP/MPFR adapter at requested precision 128.
@@ -602,18 +607,18 @@ fn bench_gmp_complex_operations(
     group: &mut BenchmarkGroup<'_, criterion::measurement::WallTime>,
     label: &str,
 ) {
-    bench_external_complex_operations!(gmp_engine, group, label);
+    bench_external_complex_operations!(gmp_engine, gmp_engine::Ctx::new(128), group, label);
 }
 
 /// Instantiate the external-row macro for the local Symbolica Atom adapter.
 ///
-/// Ctx stores 128, but its complex path uses Atom::num(f64) ingress and Atom
-/// arithmetic without consuming that field as a precision setting. The label does
+/// The stateless context imports components through Atom::num(f64) and combines
+/// them using Atom arithmetic. The label does
 /// not certify a 128-bit evaluation or native Real equivalence. Initialization and
 /// license handling occur in the driver; this wrapper does not validate results.
 fn bench_symbolica_complex_operations(
     group: &mut BenchmarkGroup<'_, criterion::measurement::WallTime>,
     label: &str,
 ) {
-    bench_external_complex_operations!(symbolica_engine, group, label);
+    bench_external_complex_operations!(symbolica_engine, symbolica_engine::Ctx, group, label);
 }

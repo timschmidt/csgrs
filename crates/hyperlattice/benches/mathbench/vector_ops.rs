@@ -733,8 +733,7 @@ fn bench_gmp_vector_operations(
 
 /// Register the 25 dense-vector comparison rows using the local Symbolica Atom adapter.
 ///
-/// Stores context argument 128, but vector construction/arithmetic use Atom::num(f64)
-/// and Atom operations rather than that field as a precision setting. Inputs remain
+/// The stateless context uses Atom::num(f64) and Atom operations. Inputs remain
 /// float-origin; this does not certify a 128-bit evaluation or native Real equality.
 /// Initialization/license behavior is owned by the driver and dependency.
 ///
@@ -749,7 +748,7 @@ fn bench_symbolica_vector_operations(
     group: &mut BenchmarkGroup<'_, criterion::measurement::WallTime>,
     label: &str,
 ) {
-    let ctx = symbolica_engine::Ctx::new(128);
+    let ctx = symbolica_engine::Ctx;
     let lhs3_cases = sample_vec3_cases()
         .map(|value| symbolica_engine::Vec3::new(&ctx, value.x, value.y, value.z));
     let rhs3_cases = sample_vec3_b_cases()

@@ -94,9 +94,8 @@ fn trace_blas_vec4_normalize(label: &str, lhs_cases: [SampleVec4; 4]) {
 /// normalization is diagnostic only, without a timing row. Tracing may reuse
 /// retained evidence later consumed by measured work. Native Results are unwrapped.
 ///
-/// Numerica labels use Symbolica Float and GMP uses Rug/MPFR, both with context
-/// argument 128; the Atom adapter stores that argument without using it as a
-/// numeric precision setting here. There are no external trace hooks, numeric
+/// Numerica Float and Rug/MPFR import components at 128 bits. Atom constructs
+/// expressions without a precision setting. There are no external trace hooks, numeric
 /// equality/accuracy assertions, certainty receipts or total-work bounds. Matching
 /// operation labels do not establish equal inputs, cloning cost or output evaluation.
 fn bench_vectors(c: &mut Criterion) {
@@ -183,7 +182,7 @@ fn bench_vectors(c: &mut Criterion) {
         b.iter(|| black_box(next_case(&gmp_lhs_cases, &cursor).clone()).normalize(&gmp_ctx))
     });
 
-    let symbolica_ctx = symbolica_engine::Ctx::new(128);
+    let symbolica_ctx = symbolica_engine::Ctx;
     let symbolica_lhs_cases = lhs_cases
         .map(|value| symbolica_engine::Vec3::new(&symbolica_ctx, value.x, value.y, value.z));
     let symbolica_rhs_cases = rhs_cases
@@ -297,6 +296,37 @@ fn bench_blas_matrix3(
     });
 }
 
+/// Borrow exactly four transformed vectors in fixture order.
+///
+/// A short or oversized result invalidates this fixed workload. Borrowing keeps
+/// all outputs alive until the consumer has finished without cloning scalars.
+fn four_vectors<T>(output: &[T]) -> [&T; 4] {
+    let batch: &[T; 4] = output
+        .try_into()
+        .expect("expected four transformed vectors");
+    batch.each_ref()
+}
+
+/// Query every sign in batch order, then every zero status in the same order.
+///
+/// Each row is one complete vector. Preserve unresolved facts in the measured
+/// output. These rows measure structural queries without asking for refinement.
+fn consume_batch_facts<const N: usize>(rows: [&[Real; N]; 4]) {
+    let signs = rows.map(|row| row.each_ref().map(|x| x.structural_facts().sign));
+    let zeros = rows.map(|row| row.each_ref().map(Real::zero_status));
+    black_box((signs, zeros));
+}
+
+/// Require a finite lossy export from the selected coordinate of a fixed fixture.
+///
+/// Failure invalidates the benchmark. A finite value carries no accuracy bound
+/// and is never fed back into an exact decision.
+fn approximate_coordinate(x: &Real) -> f64 {
+    x.to_f64_lossy()
+        .filter(|value| value.is_finite())
+        .expect("expected a finite transformed coordinate")
+}
+
 /// Registers thirty-five Mat3 timing rows and offers twenty-three native trace hooks.
 ///
 /// Four binary-native baseline rows and four per external adapter rotate through
@@ -305,8 +335,8 @@ fn bench_blas_matrix3(
 /// matrices use authored tenths and the vector long decimal ratios, rather than
 /// converting the full floating-case corpus. Symbolic matrix/vector entries use
 /// pi, e and rational coefficients. No cross-backend input/evaluation equivalence
-/// follows from labels. Numerica/Symbolica Float and Rug/MPFR contexts request 128;
-/// the Atom adapter does not use its stored 128 as a precision setting here.
+/// follows from labels. Numerica Float and Rug/MPFR request 128-bit imports.
+/// The Atom adapter constructs expressions without a precision setting.
 ///
 /// Ordinary iter measures selection for cycling rows, explicit operand clones,
 /// operations, requested consumers and destruction. Native determinants borrow,
@@ -319,18 +349,17 @@ fn bench_blas_matrix3(
 /// | Native transform consumer | Requests after constructing the output |
 /// | --- | --- |
 /// | Plain single/batch | No explicit float conversion or fact query |
-/// | Single one-coord/all-coord approx | One / all three coordinates as optional lossy f64 |
+/// | Single one-coord/all-coord approx | One / all three coordinates as finite lossy f64 |
 /// | Batch one-coord approx | Coordinate zero of output vector zero only |
-/// | Rational batch all-coord approx | All twelve coordinates of four vectors |
-/// | Symbolic batch all-coord approx | Nine coordinates of the first three vectors only |
-/// | Either batch structural facts | Sign and zero status for the first nine coordinates only |
+/// | Batch all-coord approx | All twelve coordinates of four vectors |
+/// | Batch structural facts | Sign and zero status for all twelve coordinates |
 /// | Rational single sign/zero facts | Sign and zero status for all three coordinates |
 /// | Symbolic single sign refinement | refine_sign_until(0) for each of three coordinates |
 ///
-/// Approximation/sign Options are black-boxed without requiring Some; structural
-/// facts may remain unknown. Query names and trace collection are diagnostics, not
-/// assertions that unrelated coordinates avoided computation or that a particular
-/// dispatch route ran. Native inverse Results are unwrapped. Four binary hooks visit
+/// Approximation requires finite output and sign refinement requires a resolved
+/// sign. Failure panics. Structural queries can return unknown. These diagnostics
+/// do not establish demand isolation or a particular dispatch route.
+/// Native inverse Results are unwrapped. Four binary hooks visit
 /// all four cases; nineteen fixed rational/symbolic hooks mirror their consumers
 /// before timing. No external hooks, correctness/dispatch-count assertions, policy
 /// receipts, cancellation signals or total-work/memory limits are added here.
@@ -394,7 +423,7 @@ fn bench_matrix3(c: &mut Criterion) {
                     black_box(rational_lhs.clone())
                         .transform_vec3_batch(black_box(&rational_vec3_batch)),
                 );
-                black_box(transformed[0][0].to_f64_lossy());
+                black_box(approximate_coordinate(&four_vectors(&transformed)[0][0]));
             },
         );
         trace_dispatch_row(
@@ -404,20 +433,11 @@ fn bench_matrix3(c: &mut Criterion) {
                     black_box(rational_lhs.clone())
                         .transform_vec3_batch(black_box(&rational_vec3_batch)),
                 );
-                black_box((
-                    transformed[0][0].to_f64_lossy(),
-                    transformed[0][1].to_f64_lossy(),
-                    transformed[0][2].to_f64_lossy(),
-                    transformed[1][0].to_f64_lossy(),
-                    transformed[1][1].to_f64_lossy(),
-                    transformed[1][2].to_f64_lossy(),
-                    transformed[2][0].to_f64_lossy(),
-                    transformed[2][1].to_f64_lossy(),
-                    transformed[2][2].to_f64_lossy(),
-                    transformed[3][0].to_f64_lossy(),
-                    transformed[3][1].to_f64_lossy(),
-                    transformed[3][2].to_f64_lossy(),
-                ));
+                black_box(four_vectors(&transformed).map(|vector| {
+                    vector
+                        .to_f64_array_lossy()
+                        .expect("expected a finite transformed vector")
+                }));
             },
         );
         // Request one component; compare traces separately to assess approximation work.
@@ -426,7 +446,7 @@ fn bench_matrix3(c: &mut Criterion) {
             || {
                 let transformed =
                     black_box(black_box(rational_lhs.clone()) * black_box(rational_vector.clone()));
-                black_box(transformed[0].to_f64_lossy());
+                black_box(approximate_coordinate(&transformed[0]));
             },
         );
         trace_dispatch_row(
@@ -434,11 +454,11 @@ fn bench_matrix3(c: &mut Criterion) {
             || {
                 let transformed =
                     black_box(black_box(rational_lhs.clone()) * black_box(rational_vector.clone()));
-                black_box((
-                    transformed[0].to_f64_lossy(),
-                    transformed[1].to_f64_lossy(),
-                    transformed[2].to_f64_lossy(),
-                ));
+                black_box(
+                    transformed
+                        .to_f64_array_lossy()
+                        .expect("expected a finite transformed vector"),
+                );
             },
         );
         // Exercise symbolic transform construction without asserting its dispatch path.
@@ -452,7 +472,7 @@ fn bench_matrix3(c: &mut Criterion) {
                 let transformed = black_box(
                     black_box(symbolic_mat3.clone()) * black_box(symbolic_vector.clone()),
                 );
-                black_box(transformed[0].to_f64_lossy());
+                black_box(approximate_coordinate(&transformed[0]));
             },
         );
         trace_dispatch_row(
@@ -461,11 +481,11 @@ fn bench_matrix3(c: &mut Criterion) {
                 let transformed = black_box(
                     black_box(symbolic_mat3.clone()) * black_box(symbolic_vector.clone()),
                 );
-                black_box((
-                    transformed[0].to_f64_lossy(),
-                    transformed[1].to_f64_lossy(),
-                    transformed[2].to_f64_lossy(),
-                ));
+                black_box(
+                    transformed
+                        .to_f64_array_lossy()
+                        .expect("expected a finite transformed vector"),
+                );
             },
         );
         // Build all four symbolic output vectors, then request selected coordinates.
@@ -485,7 +505,7 @@ fn bench_matrix3(c: &mut Criterion) {
                     black_box(symbolic_mat3.clone())
                         .transform_vec3_batch(black_box(&symbolic_vec3_batch)),
                 );
-                black_box(transformed[0][0].to_f64_lossy());
+                black_box(approximate_coordinate(&four_vectors(&transformed)[0][0]));
             },
         );
         trace_dispatch_row(
@@ -495,20 +515,14 @@ fn bench_matrix3(c: &mut Criterion) {
                     black_box(symbolic_mat3.clone())
                         .transform_vec3_batch(black_box(&symbolic_vec3_batch)),
                 );
-                black_box((
-                    transformed[0][0].to_f64_lossy(),
-                    transformed[0][1].to_f64_lossy(),
-                    transformed[0][2].to_f64_lossy(),
-                    transformed[1][0].to_f64_lossy(),
-                    transformed[1][1].to_f64_lossy(),
-                    transformed[1][2].to_f64_lossy(),
-                    transformed[2][0].to_f64_lossy(),
-                    transformed[2][1].to_f64_lossy(),
-                    transformed[2][2].to_f64_lossy(),
-                ));
+                black_box(four_vectors(&transformed).map(|vector| {
+                    vector
+                        .to_f64_array_lossy()
+                        .expect("expected a finite transformed vector")
+                }));
             },
         );
-        // Build the batch, then query sign/zero facts on its first three vectors.
+        // Query every sign, then every zero status across the four vectors.
         trace_dispatch_row(
             "matrix3/hyperreal-rational/mat3 transform vec3 batch structural facts",
             || {
@@ -516,26 +530,7 @@ fn bench_matrix3(c: &mut Criterion) {
                     black_box(rational_lhs.clone())
                         .transform_vec3_batch(black_box(&rational_vec3_batch)),
                 );
-                let _ = black_box((
-                    transformed[0][0].structural_facts().sign,
-                    transformed[0][1].structural_facts().sign,
-                    transformed[0][2].structural_facts().sign,
-                    transformed[1][0].structural_facts().sign,
-                    transformed[1][1].structural_facts().sign,
-                    transformed[1][2].structural_facts().sign,
-                    transformed[2][0].structural_facts().sign,
-                    transformed[2][1].structural_facts().sign,
-                    transformed[2][2].structural_facts().sign,
-                    transformed[0][0].zero_status(),
-                    transformed[0][1].zero_status(),
-                    transformed[0][2].zero_status(),
-                    transformed[1][0].zero_status(),
-                    transformed[1][1].zero_status(),
-                    transformed[1][2].zero_status(),
-                    transformed[2][0].zero_status(),
-                    transformed[2][1].zero_status(),
-                    transformed[2][2].zero_status(),
-                ));
+                consume_batch_facts(four_vectors(&transformed).map(|vector| &vector.0));
             },
         );
         // Query symbolic sign/zero facts without explicitly requesting float output.
@@ -546,26 +541,7 @@ fn bench_matrix3(c: &mut Criterion) {
                     black_box(symbolic_mat3.clone())
                         .transform_vec3_batch(black_box(&symbolic_vec3_batch)),
                 );
-                let _ = black_box((
-                    transformed[0][0].structural_facts().sign,
-                    transformed[0][1].structural_facts().sign,
-                    transformed[0][2].structural_facts().sign,
-                    transformed[1][0].structural_facts().sign,
-                    transformed[1][1].structural_facts().sign,
-                    transformed[1][2].structural_facts().sign,
-                    transformed[2][0].structural_facts().sign,
-                    transformed[2][1].structural_facts().sign,
-                    transformed[2][2].structural_facts().sign,
-                    transformed[0][0].zero_status(),
-                    transformed[0][1].zero_status(),
-                    transformed[0][2].zero_status(),
-                    transformed[1][0].zero_status(),
-                    transformed[1][1].zero_status(),
-                    transformed[1][2].zero_status(),
-                    transformed[2][0].zero_status(),
-                    transformed[2][1].zero_status(),
-                    transformed[2][2].zero_status(),
-                ));
+                consume_batch_facts(four_vectors(&transformed).map(|vector| &vector.0));
             },
         );
         // Construct the transform, then query facts without explicit float conversion.
@@ -591,11 +567,10 @@ fn bench_matrix3(c: &mut Criterion) {
                 let transformed = black_box(
                     black_box(symbolic_mat3.clone()) * black_box(symbolic_vector.clone()),
                 );
-                black_box((
-                    transformed[0].refine_sign_until(0),
-                    transformed[1].refine_sign_until(0),
-                    transformed[2].refine_sign_until(0),
-                ));
+                black_box(transformed.0.each_ref().map(|x| {
+                    x.refine_sign_until(0)
+                        .expect("expected a resolved fixture sign")
+                }));
             },
         );
         group.bench_function("hyperreal-rational/mat3 determinant", |b| {
@@ -628,7 +603,7 @@ fn bench_matrix3(c: &mut Criterion) {
                         black_box(rational_lhs.clone())
                             .transform_vec3_batch(black_box(&rational_vec3_batch)),
                     );
-                    black_box(transformed[0][0].to_f64_lossy())
+                    black_box(approximate_coordinate(&four_vectors(&transformed)[0][0]))
                 })
             },
         );
@@ -640,20 +615,11 @@ fn bench_matrix3(c: &mut Criterion) {
                         black_box(rational_lhs.clone())
                             .transform_vec3_batch(black_box(&rational_vec3_batch)),
                     );
-                    black_box((
-                        transformed[0][0].to_f64_lossy(),
-                        transformed[0][1].to_f64_lossy(),
-                        transformed[0][2].to_f64_lossy(),
-                        transformed[1][0].to_f64_lossy(),
-                        transformed[1][1].to_f64_lossy(),
-                        transformed[1][2].to_f64_lossy(),
-                        transformed[2][0].to_f64_lossy(),
-                        transformed[2][1].to_f64_lossy(),
-                        transformed[2][2].to_f64_lossy(),
-                        transformed[3][0].to_f64_lossy(),
-                        transformed[3][1].to_f64_lossy(),
-                        transformed[3][2].to_f64_lossy(),
-                    ))
+                    black_box(four_vectors(&transformed).map(|vector| {
+                        vector
+                            .to_f64_array_lossy()
+                            .expect("expected a finite transformed vector")
+                    }))
                 })
             },
         );
@@ -682,7 +648,7 @@ fn bench_matrix3(c: &mut Criterion) {
                     let transformed = black_box(
                         black_box(rational_lhs.clone()) * black_box(rational_vector.clone()),
                     );
-                    black_box(transformed[0].to_f64_lossy())
+                    black_box(approximate_coordinate(&transformed[0]))
                 })
             },
         );
@@ -693,11 +659,11 @@ fn bench_matrix3(c: &mut Criterion) {
                     let transformed = black_box(
                         black_box(rational_lhs.clone()) * black_box(rational_vector.clone()),
                     );
-                    black_box((
-                        transformed[0].to_f64_lossy(),
-                        transformed[1].to_f64_lossy(),
-                        transformed[2].to_f64_lossy(),
-                    ))
+                    black_box(
+                        transformed
+                            .to_f64_array_lossy()
+                            .expect("expected a finite transformed vector"),
+                    )
                 })
             },
         );
@@ -708,11 +674,10 @@ fn bench_matrix3(c: &mut Criterion) {
                     let transformed = black_box(
                         black_box(symbolic_mat3.clone()) * black_box(symbolic_vector.clone()),
                     );
-                    black_box((
-                        transformed[0].refine_sign_until(0),
-                        transformed[1].refine_sign_until(0),
-                        transformed[2].refine_sign_until(0),
-                    ))
+                    black_box(transformed.0.each_ref().map(|x| {
+                        x.refine_sign_until(0)
+                            .expect("expected a resolved fixture sign")
+                    }))
                 })
             },
         );
@@ -730,7 +695,7 @@ fn bench_matrix3(c: &mut Criterion) {
                     let transformed = black_box(
                         black_box(symbolic_mat3.clone()) * black_box(symbolic_vector.clone()),
                     );
-                    black_box(transformed[0].to_f64_lossy())
+                    black_box(approximate_coordinate(&transformed[0]))
                 })
             },
         );
@@ -741,11 +706,11 @@ fn bench_matrix3(c: &mut Criterion) {
                     let transformed = black_box(
                         black_box(symbolic_mat3.clone()) * black_box(symbolic_vector.clone()),
                     );
-                    black_box((
-                        transformed[0].to_f64_lossy(),
-                        transformed[1].to_f64_lossy(),
-                        transformed[2].to_f64_lossy(),
-                    ))
+                    black_box(
+                        transformed
+                            .to_f64_array_lossy()
+                            .expect("expected a finite transformed vector"),
+                    )
                 })
             },
         );
@@ -765,7 +730,7 @@ fn bench_matrix3(c: &mut Criterion) {
                         black_box(symbolic_mat3.clone())
                             .transform_vec3_batch(black_box(&symbolic_vec3_batch)),
                     );
-                    black_box(transformed[0][0].to_f64_lossy())
+                    black_box(approximate_coordinate(&four_vectors(&transformed)[0][0]))
                 })
             },
         );
@@ -777,17 +742,11 @@ fn bench_matrix3(c: &mut Criterion) {
                         black_box(symbolic_mat3.clone())
                             .transform_vec3_batch(black_box(&symbolic_vec3_batch)),
                     );
-                    black_box((
-                        transformed[0][0].to_f64_lossy(),
-                        transformed[0][1].to_f64_lossy(),
-                        transformed[0][2].to_f64_lossy(),
-                        transformed[1][0].to_f64_lossy(),
-                        transformed[1][1].to_f64_lossy(),
-                        transformed[1][2].to_f64_lossy(),
-                        transformed[2][0].to_f64_lossy(),
-                        transformed[2][1].to_f64_lossy(),
-                        transformed[2][2].to_f64_lossy(),
-                    ))
+                    black_box(four_vectors(&transformed).map(|vector| {
+                        vector
+                            .to_f64_array_lossy()
+                            .expect("expected a finite transformed vector")
+                    }))
                 })
             },
         );
@@ -799,26 +758,7 @@ fn bench_matrix3(c: &mut Criterion) {
                         black_box(rational_lhs.clone())
                             .transform_vec3_batch(black_box(&rational_vec3_batch)),
                     );
-                    black_box((
-                        transformed[0][0].structural_facts().sign,
-                        transformed[0][1].structural_facts().sign,
-                        transformed[0][2].structural_facts().sign,
-                        transformed[1][0].structural_facts().sign,
-                        transformed[1][1].structural_facts().sign,
-                        transformed[1][2].structural_facts().sign,
-                        transformed[2][0].structural_facts().sign,
-                        transformed[2][1].structural_facts().sign,
-                        transformed[2][2].structural_facts().sign,
-                        transformed[0][0].zero_status(),
-                        transformed[0][1].zero_status(),
-                        transformed[0][2].zero_status(),
-                        transformed[1][0].zero_status(),
-                        transformed[1][1].zero_status(),
-                        transformed[1][2].zero_status(),
-                        transformed[2][0].zero_status(),
-                        transformed[2][1].zero_status(),
-                        transformed[2][2].zero_status(),
-                    ))
+                    consume_batch_facts(four_vectors(&transformed).map(|vector| &vector.0))
                 })
             },
         );
@@ -830,26 +770,7 @@ fn bench_matrix3(c: &mut Criterion) {
                         black_box(symbolic_mat3.clone())
                             .transform_vec3_batch(black_box(&symbolic_vec3_batch)),
                     );
-                    black_box((
-                        transformed[0][0].structural_facts().sign,
-                        transformed[0][1].structural_facts().sign,
-                        transformed[0][2].structural_facts().sign,
-                        transformed[1][0].structural_facts().sign,
-                        transformed[1][1].structural_facts().sign,
-                        transformed[1][2].structural_facts().sign,
-                        transformed[2][0].structural_facts().sign,
-                        transformed[2][1].structural_facts().sign,
-                        transformed[2][2].structural_facts().sign,
-                        transformed[0][0].zero_status(),
-                        transformed[0][1].zero_status(),
-                        transformed[0][2].zero_status(),
-                        transformed[1][0].zero_status(),
-                        transformed[1][1].zero_status(),
-                        transformed[1][2].zero_status(),
-                        transformed[2][0].zero_status(),
-                        transformed[2][1].zero_status(),
-                        transformed[2][2].zero_status(),
-                    ))
+                    consume_batch_facts(four_vectors(&transformed).map(|vector| &vector.0))
                 })
             },
         );
@@ -922,7 +843,7 @@ fn bench_matrix3(c: &mut Criterion) {
         })
     });
 
-    let symbolica_ctx = symbolica_engine::Ctx::new(128);
+    let symbolica_ctx = symbolica_engine::Ctx;
     let symbolica_lhs_cases =
         lhs_cases.map(|value| symbolica_engine::Mat3::new(&symbolica_ctx, value.m));
     let symbolica_rhs_cases =
@@ -1133,20 +1054,21 @@ fn bench_blas_matrix4(
 /// and borrow four copies of one vector; each call constructs four outputs with
 /// matrix/final-column facts shared within that call, not a persistent batch cache.
 /// Fixtures and contexts are retained outside timing. Numerica/Symbolica Float and
-/// Rug/MPFR request precision 128; Atom methods do not use their stored 128 as a
-/// numeric precision setting. Output evaluation and cloning costs differ by engine.
+/// Rug/MPFR import at 128 bits. Atom has no precision setting. Output evaluation
+/// and cloning costs differ by engine.
 ///
 /// | Transform consumer | Explicit requests after construction |
 /// | --- | --- |
 /// | Plain single/batch/point/direction | No primitive-float conversion or fact query |
-/// | Single one-coord/all-coord approx | One / all four coordinates as optional lossy f64 |
+/// | Single one-coord/all-coord approx | One / all four coordinates as finite lossy f64 |
 /// | Batch one-coord/all-coord approx | First coordinate of first vector / all sixteen coordinates |
 /// | Single structural or sign/zero facts | Sign and zero status for all four coordinates |
 /// | Batch structural facts, including direction batches | Sign and zero status for all sixteen coordinates |
 /// | Symbolic single sign refinement | refine_sign_until(0) on all four coordinates |
 ///
-/// Approximation/sign Options and unknown structural facts are black-boxed without
-/// requiring success. Native inverse Results are unwrapped. Seven binary hooks
+/// Approximation requires finite output and sign refinement requires a resolved
+/// sign. Failure panics. Structural queries can return unknown.
+/// Native inverse Results are unwrapped. Seven binary hooks
 /// visit four cases each; forty-two fixed native hooks mirror their timing rows.
 /// These diagnostics assert neither demand isolation nor dispatch counts or
 /// numerical correctness, and add no policy receipt, cancellation signal or total
@@ -1238,7 +1160,7 @@ fn bench_matrix4(c: &mut Criterion) {
                     black_box(rational_lhs.clone())
                         .transform_vec4_batch(black_box(&rational_vec_batch)),
                 );
-                black_box(transformed[0][0].to_f64_lossy());
+                black_box(approximate_coordinate(&four_vectors(&transformed)[0][0]));
             },
         );
         trace_dispatch_row(
@@ -1248,24 +1170,11 @@ fn bench_matrix4(c: &mut Criterion) {
                     black_box(rational_lhs.clone())
                         .transform_vec4_batch(black_box(&rational_vec_batch)),
                 );
-                black_box((
-                    transformed[0][0].to_f64_lossy(),
-                    transformed[0][1].to_f64_lossy(),
-                    transformed[0][2].to_f64_lossy(),
-                    transformed[0][3].to_f64_lossy(),
-                    transformed[1][0].to_f64_lossy(),
-                    transformed[1][1].to_f64_lossy(),
-                    transformed[1][2].to_f64_lossy(),
-                    transformed[1][3].to_f64_lossy(),
-                    transformed[2][0].to_f64_lossy(),
-                    transformed[2][1].to_f64_lossy(),
-                    transformed[2][2].to_f64_lossy(),
-                    transformed[2][3].to_f64_lossy(),
-                    transformed[3][0].to_f64_lossy(),
-                    transformed[3][1].to_f64_lossy(),
-                    transformed[3][2].to_f64_lossy(),
-                    transformed[3][3].to_f64_lossy(),
-                ));
+                black_box(four_vectors(&transformed).map(|vector| {
+                    vector
+                        .to_f64_array_lossy()
+                        .expect("expected a finite transformed vector")
+                }));
             },
         );
         // Construct the batch, then request sign/zero facts without float conversion.
@@ -1276,40 +1185,7 @@ fn bench_matrix4(c: &mut Criterion) {
                     black_box(rational_lhs.clone())
                         .transform_vec4_batch(black_box(&rational_vec_batch)),
                 );
-                let _ = black_box((
-                    transformed[0][0].structural_facts().sign,
-                    transformed[0][1].structural_facts().sign,
-                    transformed[0][2].structural_facts().sign,
-                    transformed[0][3].structural_facts().sign,
-                    transformed[1][0].structural_facts().sign,
-                    transformed[1][1].structural_facts().sign,
-                    transformed[1][2].structural_facts().sign,
-                    transformed[1][3].structural_facts().sign,
-                    transformed[2][0].structural_facts().sign,
-                    transformed[2][1].structural_facts().sign,
-                    transformed[2][2].structural_facts().sign,
-                    transformed[2][3].structural_facts().sign,
-                    transformed[3][0].structural_facts().sign,
-                    transformed[3][1].structural_facts().sign,
-                    transformed[3][2].structural_facts().sign,
-                    transformed[3][3].structural_facts().sign,
-                    transformed[0][0].zero_status(),
-                    transformed[0][1].zero_status(),
-                    transformed[0][2].zero_status(),
-                    transformed[0][3].zero_status(),
-                    transformed[1][0].zero_status(),
-                    transformed[1][1].zero_status(),
-                    transformed[1][2].zero_status(),
-                    transformed[1][3].zero_status(),
-                    transformed[2][0].zero_status(),
-                    transformed[2][1].zero_status(),
-                    transformed[2][2].zero_status(),
-                    transformed[2][3].zero_status(),
-                    transformed[3][0].zero_status(),
-                    transformed[3][1].zero_status(),
-                    transformed[3][2].zero_status(),
-                    transformed[3][3].zero_status(),
-                ));
+                consume_batch_facts(four_vectors(&transformed).map(|vector| &vector.0));
             },
         );
         // Input weights are zero; the last column contributes nothing to these products.
@@ -1329,7 +1205,7 @@ fn bench_matrix4(c: &mut Criterion) {
                     black_box(rational_lhs.clone())
                         .transform_vec4_batch(black_box(&rational_direction_batch)),
                 );
-                black_box(transformed[0][0].to_f64_lossy());
+                black_box(approximate_coordinate(&four_vectors(&transformed)[0][0]));
             },
         );
         trace_dispatch_row(
@@ -1339,24 +1215,11 @@ fn bench_matrix4(c: &mut Criterion) {
                     black_box(rational_lhs.clone())
                         .transform_vec4_batch(black_box(&rational_direction_batch)),
                 );
-                black_box((
-                    transformed[0][0].to_f64_lossy(),
-                    transformed[0][1].to_f64_lossy(),
-                    transformed[0][2].to_f64_lossy(),
-                    transformed[0][3].to_f64_lossy(),
-                    transformed[1][0].to_f64_lossy(),
-                    transformed[1][1].to_f64_lossy(),
-                    transformed[1][2].to_f64_lossy(),
-                    transformed[1][3].to_f64_lossy(),
-                    transformed[2][0].to_f64_lossy(),
-                    transformed[2][1].to_f64_lossy(),
-                    transformed[2][2].to_f64_lossy(),
-                    transformed[2][3].to_f64_lossy(),
-                    transformed[3][0].to_f64_lossy(),
-                    transformed[3][1].to_f64_lossy(),
-                    transformed[3][2].to_f64_lossy(),
-                    transformed[3][3].to_f64_lossy(),
-                ));
+                black_box(four_vectors(&transformed).map(|vector| {
+                    vector
+                        .to_f64_array_lossy()
+                        .expect("expected a finite transformed vector")
+                }));
             },
         );
         // Query every direction-batch coordinate without explicitly requesting float output.
@@ -1367,40 +1230,7 @@ fn bench_matrix4(c: &mut Criterion) {
                     black_box(rational_lhs.clone())
                         .transform_vec4_batch(black_box(&rational_direction_batch)),
                 );
-                let _ = black_box((
-                    transformed[0][0].structural_facts().sign,
-                    transformed[0][1].structural_facts().sign,
-                    transformed[0][2].structural_facts().sign,
-                    transformed[0][3].structural_facts().sign,
-                    transformed[1][0].structural_facts().sign,
-                    transformed[1][1].structural_facts().sign,
-                    transformed[1][2].structural_facts().sign,
-                    transformed[1][3].structural_facts().sign,
-                    transformed[2][0].structural_facts().sign,
-                    transformed[2][1].structural_facts().sign,
-                    transformed[2][2].structural_facts().sign,
-                    transformed[2][3].structural_facts().sign,
-                    transformed[3][0].structural_facts().sign,
-                    transformed[3][1].structural_facts().sign,
-                    transformed[3][2].structural_facts().sign,
-                    transformed[3][3].structural_facts().sign,
-                    transformed[0][0].zero_status(),
-                    transformed[0][1].zero_status(),
-                    transformed[0][2].zero_status(),
-                    transformed[0][3].zero_status(),
-                    transformed[1][0].zero_status(),
-                    transformed[1][1].zero_status(),
-                    transformed[1][2].zero_status(),
-                    transformed[1][3].zero_status(),
-                    transformed[2][0].zero_status(),
-                    transformed[2][1].zero_status(),
-                    transformed[2][2].zero_status(),
-                    transformed[2][3].zero_status(),
-                    transformed[3][0].zero_status(),
-                    transformed[3][1].zero_status(),
-                    transformed[3][2].zero_status(),
-                    transformed[3][3].zero_status(),
-                ));
+                consume_batch_facts(four_vectors(&transformed).map(|vector| &vector.0));
             },
         );
         trace_dispatch_row(
@@ -1418,7 +1248,7 @@ fn bench_matrix4(c: &mut Criterion) {
                 let transformed = black_box(
                     black_box(rational_linear_lhs.clone()) * black_box(rational_vector.clone()),
                 );
-                black_box(transformed[0].to_f64_lossy());
+                black_box(approximate_coordinate(&transformed[0]));
             },
         );
         trace_dispatch_row(
@@ -1427,12 +1257,11 @@ fn bench_matrix4(c: &mut Criterion) {
                 let transformed = black_box(
                     black_box(rational_linear_lhs.clone()) * black_box(rational_vector.clone()),
                 );
-                black_box((
-                    transformed[0].to_f64_lossy(),
-                    transformed[1].to_f64_lossy(),
-                    transformed[2].to_f64_lossy(),
-                    transformed[3].to_f64_lossy(),
-                ));
+                black_box(
+                    transformed
+                        .to_f64_array_lossy()
+                        .expect("expected a finite transformed vector"),
+                );
             },
         );
         // Request structural facts without explicit float conversion or work assertions.
@@ -1477,7 +1306,7 @@ fn bench_matrix4(c: &mut Criterion) {
             || {
                 let transformed =
                     black_box(black_box(rational_lhs.clone()) * black_box(rational_vector.clone()));
-                black_box(transformed[0].to_f64_lossy());
+                black_box(approximate_coordinate(&transformed[0]));
             },
         );
         trace_dispatch_row(
@@ -1485,12 +1314,11 @@ fn bench_matrix4(c: &mut Criterion) {
             || {
                 let transformed =
                     black_box(black_box(rational_lhs.clone()) * black_box(rational_vector.clone()));
-                black_box((
-                    transformed[0].to_f64_lossy(),
-                    transformed[1].to_f64_lossy(),
-                    transformed[2].to_f64_lossy(),
-                    transformed[3].to_f64_lossy(),
-                ));
+                black_box(
+                    transformed
+                        .to_f64_array_lossy()
+                        .expect("expected a finite transformed vector"),
+                );
             },
         );
         // Exercise symbolic matrix/vector products without asserting a dispatch route.
@@ -1503,7 +1331,7 @@ fn bench_matrix4(c: &mut Criterion) {
                 let transformed = black_box(
                     black_box(symbolic_mat4.clone()) * black_box(symbolic_vector.clone()),
                 );
-                black_box(transformed[0].to_f64_lossy());
+                black_box(approximate_coordinate(&transformed[0]));
             },
         );
         trace_dispatch_row(
@@ -1512,12 +1340,11 @@ fn bench_matrix4(c: &mut Criterion) {
                 let transformed = black_box(
                     black_box(symbolic_mat4.clone()) * black_box(symbolic_vector.clone()),
                 );
-                black_box((
-                    transformed[0].to_f64_lossy(),
-                    transformed[1].to_f64_lossy(),
-                    transformed[2].to_f64_lossy(),
-                    transformed[3].to_f64_lossy(),
-                ));
+                black_box(
+                    transformed
+                        .to_f64_array_lossy()
+                        .expect("expected a finite transformed vector"),
+                );
             },
         );
         // Build the immediate symbolic batch, then request selected output coordinates.
@@ -1537,7 +1364,7 @@ fn bench_matrix4(c: &mut Criterion) {
                     black_box(symbolic_mat4.clone())
                         .transform_vec4_batch(black_box(&symbolic_vec_batch)),
                 );
-                black_box(transformed[0][0].to_f64_lossy());
+                black_box(approximate_coordinate(&four_vectors(&transformed)[0][0]));
             },
         );
         trace_dispatch_row(
@@ -1547,24 +1374,11 @@ fn bench_matrix4(c: &mut Criterion) {
                     black_box(symbolic_mat4.clone())
                         .transform_vec4_batch(black_box(&symbolic_vec_batch)),
                 );
-                black_box((
-                    transformed[0][0].to_f64_lossy(),
-                    transformed[0][1].to_f64_lossy(),
-                    transformed[0][2].to_f64_lossy(),
-                    transformed[0][3].to_f64_lossy(),
-                    transformed[1][0].to_f64_lossy(),
-                    transformed[1][1].to_f64_lossy(),
-                    transformed[1][2].to_f64_lossy(),
-                    transformed[1][3].to_f64_lossy(),
-                    transformed[2][0].to_f64_lossy(),
-                    transformed[2][1].to_f64_lossy(),
-                    transformed[2][2].to_f64_lossy(),
-                    transformed[2][3].to_f64_lossy(),
-                    transformed[3][0].to_f64_lossy(),
-                    transformed[3][1].to_f64_lossy(),
-                    transformed[3][2].to_f64_lossy(),
-                    transformed[3][3].to_f64_lossy(),
-                ));
+                black_box(four_vectors(&transformed).map(|vector| {
+                    vector
+                        .to_f64_array_lossy()
+                        .expect("expected a finite transformed vector")
+                }));
             },
         );
         // Share matrix facts within this immediate batch of zero-weight inputs.
@@ -1585,40 +1399,7 @@ fn bench_matrix4(c: &mut Criterion) {
                     black_box(symbolic_mat4.clone())
                         .transform_vec4_batch(black_box(&symbolic_direction_batch)),
                 );
-                let _ = black_box((
-                    transformed[0][0].structural_facts().sign,
-                    transformed[0][1].structural_facts().sign,
-                    transformed[0][2].structural_facts().sign,
-                    transformed[0][3].structural_facts().sign,
-                    transformed[1][0].structural_facts().sign,
-                    transformed[1][1].structural_facts().sign,
-                    transformed[1][2].structural_facts().sign,
-                    transformed[1][3].structural_facts().sign,
-                    transformed[2][0].structural_facts().sign,
-                    transformed[2][1].structural_facts().sign,
-                    transformed[2][2].structural_facts().sign,
-                    transformed[2][3].structural_facts().sign,
-                    transformed[3][0].structural_facts().sign,
-                    transformed[3][1].structural_facts().sign,
-                    transformed[3][2].structural_facts().sign,
-                    transformed[3][3].structural_facts().sign,
-                    transformed[0][0].zero_status(),
-                    transformed[0][1].zero_status(),
-                    transformed[0][2].zero_status(),
-                    transformed[0][3].zero_status(),
-                    transformed[1][0].zero_status(),
-                    transformed[1][1].zero_status(),
-                    transformed[1][2].zero_status(),
-                    transformed[1][3].zero_status(),
-                    transformed[2][0].zero_status(),
-                    transformed[2][1].zero_status(),
-                    transformed[2][2].zero_status(),
-                    transformed[2][3].zero_status(),
-                    transformed[3][0].zero_status(),
-                    transformed[3][1].zero_status(),
-                    transformed[3][2].zero_status(),
-                    transformed[3][3].zero_status(),
-                ));
+                consume_batch_facts(four_vectors(&transformed).map(|vector| &vector.0));
             },
         );
         // Construct the symbolic batch before requesting its sign/zero facts.
@@ -1629,40 +1410,7 @@ fn bench_matrix4(c: &mut Criterion) {
                     black_box(symbolic_mat4.clone())
                         .transform_vec4_batch(black_box(&symbolic_vec_batch)),
                 );
-                let _ = black_box((
-                    transformed[0][0].structural_facts().sign,
-                    transformed[0][1].structural_facts().sign,
-                    transformed[0][2].structural_facts().sign,
-                    transformed[0][3].structural_facts().sign,
-                    transformed[1][0].structural_facts().sign,
-                    transformed[1][1].structural_facts().sign,
-                    transformed[1][2].structural_facts().sign,
-                    transformed[1][3].structural_facts().sign,
-                    transformed[2][0].structural_facts().sign,
-                    transformed[2][1].structural_facts().sign,
-                    transformed[2][2].structural_facts().sign,
-                    transformed[2][3].structural_facts().sign,
-                    transformed[3][0].structural_facts().sign,
-                    transformed[3][1].structural_facts().sign,
-                    transformed[3][2].structural_facts().sign,
-                    transformed[3][3].structural_facts().sign,
-                    transformed[0][0].zero_status(),
-                    transformed[0][1].zero_status(),
-                    transformed[0][2].zero_status(),
-                    transformed[0][3].zero_status(),
-                    transformed[1][0].zero_status(),
-                    transformed[1][1].zero_status(),
-                    transformed[1][2].zero_status(),
-                    transformed[1][3].zero_status(),
-                    transformed[2][0].zero_status(),
-                    transformed[2][1].zero_status(),
-                    transformed[2][2].zero_status(),
-                    transformed[2][3].zero_status(),
-                    transformed[3][0].zero_status(),
-                    transformed[3][1].zero_status(),
-                    transformed[3][2].zero_status(),
-                    transformed[3][3].zero_status(),
-                ));
+                consume_batch_facts(four_vectors(&transformed).map(|vector| &vector.0));
             },
         );
         trace_dispatch_row(
@@ -1672,7 +1420,7 @@ fn bench_matrix4(c: &mut Criterion) {
                     black_box(symbolic_mat4.clone())
                         .transform_vec4_batch(black_box(&symbolic_direction_batch)),
                 );
-                black_box(transformed[0][0].to_f64_lossy());
+                black_box(approximate_coordinate(&four_vectors(&transformed)[0][0]));
             },
         );
         trace_dispatch_row(
@@ -1682,24 +1430,11 @@ fn bench_matrix4(c: &mut Criterion) {
                     black_box(symbolic_mat4.clone())
                         .transform_vec4_batch(black_box(&symbolic_direction_batch)),
                 );
-                black_box((
-                    transformed[0][0].to_f64_lossy(),
-                    transformed[0][1].to_f64_lossy(),
-                    transformed[0][2].to_f64_lossy(),
-                    transformed[0][3].to_f64_lossy(),
-                    transformed[1][0].to_f64_lossy(),
-                    transformed[1][1].to_f64_lossy(),
-                    transformed[1][2].to_f64_lossy(),
-                    transformed[1][3].to_f64_lossy(),
-                    transformed[2][0].to_f64_lossy(),
-                    transformed[2][1].to_f64_lossy(),
-                    transformed[2][2].to_f64_lossy(),
-                    transformed[2][3].to_f64_lossy(),
-                    transformed[3][0].to_f64_lossy(),
-                    transformed[3][1].to_f64_lossy(),
-                    transformed[3][2].to_f64_lossy(),
-                    transformed[3][3].to_f64_lossy(),
-                ));
+                black_box(four_vectors(&transformed).map(|vector| {
+                    vector
+                        .to_f64_array_lossy()
+                        .expect("expected a finite transformed vector")
+                }));
             },
         );
         trace_dispatch_row(
@@ -1708,12 +1443,10 @@ fn bench_matrix4(c: &mut Criterion) {
                 let transformed = black_box(
                     black_box(symbolic_mat4.clone()) * black_box(symbolic_vector.clone()),
                 );
-                black_box((
-                    transformed[0].refine_sign_until(0),
-                    transformed[1].refine_sign_until(0),
-                    transformed[2].refine_sign_until(0),
-                    transformed[3].refine_sign_until(0),
-                ));
+                black_box(transformed.0.each_ref().map(|x| {
+                    x.refine_sign_until(0)
+                        .expect("expected a resolved fixture sign")
+                }));
             },
         );
         // A zero final column removes its homogeneous contribution; this matrix is singular.
@@ -1731,7 +1464,7 @@ fn bench_matrix4(c: &mut Criterion) {
                 let transformed = black_box(
                     black_box(symbolic_linear_lhs.clone()) * black_box(symbolic_vector.clone()),
                 );
-                black_box(transformed[0].to_f64_lossy());
+                black_box(approximate_coordinate(&transformed[0]));
             },
         );
         trace_dispatch_row(
@@ -1740,12 +1473,11 @@ fn bench_matrix4(c: &mut Criterion) {
                 let transformed = black_box(
                     black_box(symbolic_linear_lhs.clone()) * black_box(symbolic_vector.clone()),
                 );
-                black_box((
-                    transformed[0].to_f64_lossy(),
-                    transformed[1].to_f64_lossy(),
-                    transformed[2].to_f64_lossy(),
-                    transformed[3].to_f64_lossy(),
-                ));
+                black_box(
+                    transformed
+                        .to_f64_array_lossy()
+                        .expect("expected a finite transformed vector"),
+                );
             },
         );
         trace_dispatch_row(
@@ -1833,7 +1565,7 @@ fn bench_matrix4(c: &mut Criterion) {
                 let transformed = black_box(
                     black_box(symbolic_mat4.clone()) * black_box(symbolic_direction.clone()),
                 );
-                black_box(transformed[0].to_f64_lossy());
+                black_box(approximate_coordinate(&transformed[0]));
             },
         );
         trace_dispatch_row(
@@ -1842,12 +1574,11 @@ fn bench_matrix4(c: &mut Criterion) {
                 let transformed = black_box(
                     black_box(symbolic_mat4.clone()) * black_box(symbolic_direction.clone()),
                 );
-                black_box((
-                    transformed[0].to_f64_lossy(),
-                    transformed[1].to_f64_lossy(),
-                    transformed[2].to_f64_lossy(),
-                    transformed[3].to_f64_lossy(),
-                ));
+                black_box(
+                    transformed
+                        .to_f64_array_lossy()
+                        .expect("expected a finite transformed vector"),
+                );
             },
         );
         group.bench_function("hyperreal-rational/mat4 determinant", |b| {
@@ -1880,7 +1611,7 @@ fn bench_matrix4(c: &mut Criterion) {
                         black_box(rational_lhs.clone())
                             .transform_vec4_batch(black_box(&rational_vec_batch)),
                     );
-                    black_box(transformed[0][0].to_f64_lossy())
+                    black_box(approximate_coordinate(&four_vectors(&transformed)[0][0]))
                 })
             },
         );
@@ -1892,40 +1623,7 @@ fn bench_matrix4(c: &mut Criterion) {
                         black_box(rational_lhs.clone())
                             .transform_vec4_batch(black_box(&rational_vec_batch)),
                     );
-                    black_box((
-                        transformed[0][0].structural_facts().sign,
-                        transformed[0][1].structural_facts().sign,
-                        transformed[0][2].structural_facts().sign,
-                        transformed[0][3].structural_facts().sign,
-                        transformed[1][0].structural_facts().sign,
-                        transformed[1][1].structural_facts().sign,
-                        transformed[1][2].structural_facts().sign,
-                        transformed[1][3].structural_facts().sign,
-                        transformed[2][0].structural_facts().sign,
-                        transformed[2][1].structural_facts().sign,
-                        transformed[2][2].structural_facts().sign,
-                        transformed[2][3].structural_facts().sign,
-                        transformed[3][0].structural_facts().sign,
-                        transformed[3][1].structural_facts().sign,
-                        transformed[3][2].structural_facts().sign,
-                        transformed[3][3].structural_facts().sign,
-                        transformed[0][0].zero_status(),
-                        transformed[0][1].zero_status(),
-                        transformed[0][2].zero_status(),
-                        transformed[0][3].zero_status(),
-                        transformed[1][0].zero_status(),
-                        transformed[1][1].zero_status(),
-                        transformed[1][2].zero_status(),
-                        transformed[1][3].zero_status(),
-                        transformed[2][0].zero_status(),
-                        transformed[2][1].zero_status(),
-                        transformed[2][2].zero_status(),
-                        transformed[2][3].zero_status(),
-                        transformed[3][0].zero_status(),
-                        transformed[3][1].zero_status(),
-                        transformed[3][2].zero_status(),
-                        transformed[3][3].zero_status(),
-                    ))
+                    consume_batch_facts(four_vectors(&transformed).map(|vector| &vector.0))
                 })
             },
         );
@@ -1937,24 +1635,11 @@ fn bench_matrix4(c: &mut Criterion) {
                         black_box(rational_lhs.clone())
                             .transform_vec4_batch(black_box(&rational_vec_batch)),
                     );
-                    black_box((
-                        transformed[0][0].to_f64_lossy(),
-                        transformed[0][1].to_f64_lossy(),
-                        transformed[0][2].to_f64_lossy(),
-                        transformed[0][3].to_f64_lossy(),
-                        transformed[1][0].to_f64_lossy(),
-                        transformed[1][1].to_f64_lossy(),
-                        transformed[1][2].to_f64_lossy(),
-                        transformed[1][3].to_f64_lossy(),
-                        transformed[2][0].to_f64_lossy(),
-                        transformed[2][1].to_f64_lossy(),
-                        transformed[2][2].to_f64_lossy(),
-                        transformed[2][3].to_f64_lossy(),
-                        transformed[3][0].to_f64_lossy(),
-                        transformed[3][1].to_f64_lossy(),
-                        transformed[3][2].to_f64_lossy(),
-                        transformed[3][3].to_f64_lossy(),
-                    ))
+                    black_box(four_vectors(&transformed).map(|vector| {
+                        vector
+                            .to_f64_array_lossy()
+                            .expect("expected a finite transformed vector")
+                    }))
                 })
             },
         );
@@ -1977,7 +1662,7 @@ fn bench_matrix4(c: &mut Criterion) {
                         black_box(rational_lhs.clone())
                             .transform_vec4_batch(black_box(&rational_direction_batch)),
                     );
-                    black_box(transformed[0][0].to_f64_lossy())
+                    black_box(approximate_coordinate(&four_vectors(&transformed)[0][0]))
                 })
             },
         );
@@ -1989,24 +1674,11 @@ fn bench_matrix4(c: &mut Criterion) {
                         black_box(rational_lhs.clone())
                             .transform_vec4_batch(black_box(&rational_direction_batch)),
                     );
-                    black_box((
-                        transformed[0][0].to_f64_lossy(),
-                        transformed[0][1].to_f64_lossy(),
-                        transformed[0][2].to_f64_lossy(),
-                        transformed[0][3].to_f64_lossy(),
-                        transformed[1][0].to_f64_lossy(),
-                        transformed[1][1].to_f64_lossy(),
-                        transformed[1][2].to_f64_lossy(),
-                        transformed[1][3].to_f64_lossy(),
-                        transformed[2][0].to_f64_lossy(),
-                        transformed[2][1].to_f64_lossy(),
-                        transformed[2][2].to_f64_lossy(),
-                        transformed[2][3].to_f64_lossy(),
-                        transformed[3][0].to_f64_lossy(),
-                        transformed[3][1].to_f64_lossy(),
-                        transformed[3][2].to_f64_lossy(),
-                        transformed[3][3].to_f64_lossy(),
-                    ))
+                    black_box(four_vectors(&transformed).map(|vector| {
+                        vector
+                            .to_f64_array_lossy()
+                            .expect("expected a finite transformed vector")
+                    }))
                 })
             },
         );
@@ -2019,40 +1691,7 @@ fn bench_matrix4(c: &mut Criterion) {
                         black_box(rational_lhs.clone())
                             .transform_vec4_batch(black_box(&rational_direction_batch)),
                     );
-                    black_box((
-                        transformed[0][0].structural_facts().sign,
-                        transformed[0][1].structural_facts().sign,
-                        transformed[0][2].structural_facts().sign,
-                        transformed[0][3].structural_facts().sign,
-                        transformed[1][0].structural_facts().sign,
-                        transformed[1][1].structural_facts().sign,
-                        transformed[1][2].structural_facts().sign,
-                        transformed[1][3].structural_facts().sign,
-                        transformed[2][0].structural_facts().sign,
-                        transformed[2][1].structural_facts().sign,
-                        transformed[2][2].structural_facts().sign,
-                        transformed[2][3].structural_facts().sign,
-                        transformed[3][0].structural_facts().sign,
-                        transformed[3][1].structural_facts().sign,
-                        transformed[3][2].structural_facts().sign,
-                        transformed[3][3].structural_facts().sign,
-                        transformed[0][0].zero_status(),
-                        transformed[0][1].zero_status(),
-                        transformed[0][2].zero_status(),
-                        transformed[0][3].zero_status(),
-                        transformed[1][0].zero_status(),
-                        transformed[1][1].zero_status(),
-                        transformed[1][2].zero_status(),
-                        transformed[1][3].zero_status(),
-                        transformed[2][0].zero_status(),
-                        transformed[2][1].zero_status(),
-                        transformed[2][2].zero_status(),
-                        transformed[2][3].zero_status(),
-                        transformed[3][0].zero_status(),
-                        transformed[3][1].zero_status(),
-                        transformed[3][2].zero_status(),
-                        transformed[3][3].zero_status(),
-                    ))
+                    consume_batch_facts(four_vectors(&transformed).map(|vector| &vector.0))
                 })
             },
         );
@@ -2073,7 +1712,7 @@ fn bench_matrix4(c: &mut Criterion) {
                     let transformed = black_box(
                         black_box(rational_linear_lhs.clone()) * black_box(rational_vector.clone()),
                     );
-                    black_box(transformed[0].to_f64_lossy())
+                    black_box(approximate_coordinate(&transformed[0]))
                 })
             },
         );
@@ -2084,12 +1723,11 @@ fn bench_matrix4(c: &mut Criterion) {
                     let transformed = black_box(
                         black_box(rational_linear_lhs.clone()) * black_box(rational_vector.clone()),
                     );
-                    black_box((
-                        transformed[0].to_f64_lossy(),
-                        transformed[1].to_f64_lossy(),
-                        transformed[2].to_f64_lossy(),
-                        transformed[3].to_f64_lossy(),
-                    ))
+                    black_box(
+                        transformed
+                            .to_f64_array_lossy()
+                            .expect("expected a finite transformed vector"),
+                    )
                 })
             },
         );
@@ -2140,7 +1778,7 @@ fn bench_matrix4(c: &mut Criterion) {
                     let transformed = black_box(
                         black_box(rational_lhs.clone()) * black_box(rational_vector.clone()),
                     );
-                    black_box(transformed[0].to_f64_lossy())
+                    black_box(approximate_coordinate(&transformed[0]))
                 })
             },
         );
@@ -2151,12 +1789,11 @@ fn bench_matrix4(c: &mut Criterion) {
                     let transformed = black_box(
                         black_box(rational_lhs.clone()) * black_box(rational_vector.clone()),
                     );
-                    black_box((
-                        transformed[0].to_f64_lossy(),
-                        transformed[1].to_f64_lossy(),
-                        transformed[2].to_f64_lossy(),
-                        transformed[3].to_f64_lossy(),
-                    ))
+                    black_box(
+                        transformed
+                            .to_f64_array_lossy()
+                            .expect("expected a finite transformed vector"),
+                    )
                 })
             },
         );
@@ -2178,7 +1815,7 @@ fn bench_matrix4(c: &mut Criterion) {
                     let transformed = black_box(
                         black_box(symbolic_linear_lhs.clone()) * black_box(symbolic_vector.clone()),
                     );
-                    black_box(transformed[0].to_f64_lossy())
+                    black_box(approximate_coordinate(&transformed[0]))
                 })
             },
         );
@@ -2189,12 +1826,11 @@ fn bench_matrix4(c: &mut Criterion) {
                     let transformed = black_box(
                         black_box(symbolic_linear_lhs.clone()) * black_box(symbolic_vector.clone()),
                     );
-                    black_box((
-                        transformed[0].to_f64_lossy(),
-                        transformed[1].to_f64_lossy(),
-                        transformed[2].to_f64_lossy(),
-                        transformed[3].to_f64_lossy(),
-                    ))
+                    black_box(
+                        transformed
+                            .to_f64_array_lossy()
+                            .expect("expected a finite transformed vector"),
+                    )
                 })
             },
         );
@@ -2205,12 +1841,10 @@ fn bench_matrix4(c: &mut Criterion) {
                     let transformed = black_box(
                         black_box(symbolic_mat4.clone()) * black_box(symbolic_vector.clone()),
                     );
-                    black_box((
-                        transformed[0].refine_sign_until(0),
-                        transformed[1].refine_sign_until(0),
-                        transformed[2].refine_sign_until(0),
-                        transformed[3].refine_sign_until(0),
-                    ))
+                    black_box(transformed.0.each_ref().map(|x| {
+                        x.refine_sign_until(0)
+                            .expect("expected a resolved fixture sign")
+                    }))
                 })
             },
         );
@@ -2227,7 +1861,7 @@ fn bench_matrix4(c: &mut Criterion) {
                     let transformed = black_box(
                         black_box(symbolic_mat4.clone()) * black_box(symbolic_vector.clone()),
                     );
-                    black_box(transformed[0].to_f64_lossy())
+                    black_box(approximate_coordinate(&transformed[0]))
                 })
             },
         );
@@ -2238,12 +1872,11 @@ fn bench_matrix4(c: &mut Criterion) {
                     let transformed = black_box(
                         black_box(symbolic_mat4.clone()) * black_box(symbolic_vector.clone()),
                     );
-                    black_box((
-                        transformed[0].to_f64_lossy(),
-                        transformed[1].to_f64_lossy(),
-                        transformed[2].to_f64_lossy(),
-                        transformed[3].to_f64_lossy(),
-                    ))
+                    black_box(
+                        transformed
+                            .to_f64_array_lossy()
+                            .expect("expected a finite transformed vector"),
+                    )
                 })
             },
         );
@@ -2263,40 +1896,7 @@ fn bench_matrix4(c: &mut Criterion) {
                         black_box(symbolic_mat4.clone())
                             .transform_vec4_batch(black_box(&symbolic_vec_batch)),
                     );
-                    black_box((
-                        transformed[0][0].structural_facts().sign,
-                        transformed[0][1].structural_facts().sign,
-                        transformed[0][2].structural_facts().sign,
-                        transformed[0][3].structural_facts().sign,
-                        transformed[1][0].structural_facts().sign,
-                        transformed[1][1].structural_facts().sign,
-                        transformed[1][2].structural_facts().sign,
-                        transformed[1][3].structural_facts().sign,
-                        transformed[2][0].structural_facts().sign,
-                        transformed[2][1].structural_facts().sign,
-                        transformed[2][2].structural_facts().sign,
-                        transformed[2][3].structural_facts().sign,
-                        transformed[3][0].structural_facts().sign,
-                        transformed[3][1].structural_facts().sign,
-                        transformed[3][2].structural_facts().sign,
-                        transformed[3][3].structural_facts().sign,
-                        transformed[0][0].zero_status(),
-                        transformed[0][1].zero_status(),
-                        transformed[0][2].zero_status(),
-                        transformed[0][3].zero_status(),
-                        transformed[1][0].zero_status(),
-                        transformed[1][1].zero_status(),
-                        transformed[1][2].zero_status(),
-                        transformed[1][3].zero_status(),
-                        transformed[2][0].zero_status(),
-                        transformed[2][1].zero_status(),
-                        transformed[2][2].zero_status(),
-                        transformed[2][3].zero_status(),
-                        transformed[3][0].zero_status(),
-                        transformed[3][1].zero_status(),
-                        transformed[3][2].zero_status(),
-                        transformed[3][3].zero_status(),
-                    ))
+                    consume_batch_facts(four_vectors(&transformed).map(|vector| &vector.0))
                 })
             },
         );
@@ -2308,7 +1908,7 @@ fn bench_matrix4(c: &mut Criterion) {
                         black_box(symbolic_mat4.clone())
                             .transform_vec4_batch(black_box(&symbolic_vec_batch)),
                     );
-                    black_box(transformed[0][0].to_f64_lossy())
+                    black_box(approximate_coordinate(&four_vectors(&transformed)[0][0]))
                 })
             },
         );
@@ -2320,24 +1920,11 @@ fn bench_matrix4(c: &mut Criterion) {
                         black_box(symbolic_mat4.clone())
                             .transform_vec4_batch(black_box(&symbolic_vec_batch)),
                     );
-                    black_box((
-                        transformed[0][0].to_f64_lossy(),
-                        transformed[0][1].to_f64_lossy(),
-                        transformed[0][2].to_f64_lossy(),
-                        transformed[0][3].to_f64_lossy(),
-                        transformed[1][0].to_f64_lossy(),
-                        transformed[1][1].to_f64_lossy(),
-                        transformed[1][2].to_f64_lossy(),
-                        transformed[1][3].to_f64_lossy(),
-                        transformed[2][0].to_f64_lossy(),
-                        transformed[2][1].to_f64_lossy(),
-                        transformed[2][2].to_f64_lossy(),
-                        transformed[2][3].to_f64_lossy(),
-                        transformed[3][0].to_f64_lossy(),
-                        transformed[3][1].to_f64_lossy(),
-                        transformed[3][2].to_f64_lossy(),
-                        transformed[3][3].to_f64_lossy(),
-                    ))
+                    black_box(four_vectors(&transformed).map(|vector| {
+                        vector
+                            .to_f64_array_lossy()
+                            .expect("expected a finite transformed vector")
+                    }))
                 })
             },
         );
@@ -2360,7 +1947,7 @@ fn bench_matrix4(c: &mut Criterion) {
                         black_box(symbolic_mat4.clone())
                             .transform_vec4_batch(black_box(&symbolic_direction_batch)),
                     );
-                    black_box(transformed[0][0].to_f64_lossy())
+                    black_box(approximate_coordinate(&four_vectors(&transformed)[0][0]))
                 })
             },
         );
@@ -2372,24 +1959,11 @@ fn bench_matrix4(c: &mut Criterion) {
                         black_box(symbolic_mat4.clone())
                             .transform_vec4_batch(black_box(&symbolic_direction_batch)),
                     );
-                    black_box((
-                        transformed[0][0].to_f64_lossy(),
-                        transformed[0][1].to_f64_lossy(),
-                        transformed[0][2].to_f64_lossy(),
-                        transformed[0][3].to_f64_lossy(),
-                        transformed[1][0].to_f64_lossy(),
-                        transformed[1][1].to_f64_lossy(),
-                        transformed[1][2].to_f64_lossy(),
-                        transformed[1][3].to_f64_lossy(),
-                        transformed[2][0].to_f64_lossy(),
-                        transformed[2][1].to_f64_lossy(),
-                        transformed[2][2].to_f64_lossy(),
-                        transformed[2][3].to_f64_lossy(),
-                        transformed[3][0].to_f64_lossy(),
-                        transformed[3][1].to_f64_lossy(),
-                        transformed[3][2].to_f64_lossy(),
-                        transformed[3][3].to_f64_lossy(),
-                    ))
+                    black_box(four_vectors(&transformed).map(|vector| {
+                        vector
+                            .to_f64_array_lossy()
+                            .expect("expected a finite transformed vector")
+                    }))
                 })
             },
         );
@@ -2402,40 +1976,7 @@ fn bench_matrix4(c: &mut Criterion) {
                         black_box(symbolic_mat4.clone())
                             .transform_vec4_batch(black_box(&symbolic_direction_batch)),
                     );
-                    black_box((
-                        transformed[0][0].structural_facts().sign,
-                        transformed[0][1].structural_facts().sign,
-                        transformed[0][2].structural_facts().sign,
-                        transformed[0][3].structural_facts().sign,
-                        transformed[1][0].structural_facts().sign,
-                        transformed[1][1].structural_facts().sign,
-                        transformed[1][2].structural_facts().sign,
-                        transformed[1][3].structural_facts().sign,
-                        transformed[2][0].structural_facts().sign,
-                        transformed[2][1].structural_facts().sign,
-                        transformed[2][2].structural_facts().sign,
-                        transformed[2][3].structural_facts().sign,
-                        transformed[3][0].structural_facts().sign,
-                        transformed[3][1].structural_facts().sign,
-                        transformed[3][2].structural_facts().sign,
-                        transformed[3][3].structural_facts().sign,
-                        transformed[0][0].zero_status(),
-                        transformed[0][1].zero_status(),
-                        transformed[0][2].zero_status(),
-                        transformed[0][3].zero_status(),
-                        transformed[1][0].zero_status(),
-                        transformed[1][1].zero_status(),
-                        transformed[1][2].zero_status(),
-                        transformed[1][3].zero_status(),
-                        transformed[2][0].zero_status(),
-                        transformed[2][1].zero_status(),
-                        transformed[2][2].zero_status(),
-                        transformed[2][3].zero_status(),
-                        transformed[3][0].zero_status(),
-                        transformed[3][1].zero_status(),
-                        transformed[3][2].zero_status(),
-                        transformed[3][3].zero_status(),
-                    ))
+                    consume_batch_facts(four_vectors(&transformed).map(|vector| &vector.0))
                 })
             },
         );
@@ -2471,7 +2012,7 @@ fn bench_matrix4(c: &mut Criterion) {
                     let transformed = black_box(
                         black_box(symbolic_mat4.clone()) * black_box(symbolic_direction.clone()),
                     );
-                    black_box(transformed[0].to_f64_lossy())
+                    black_box(approximate_coordinate(&transformed[0]))
                 })
             },
         );
@@ -2482,12 +2023,11 @@ fn bench_matrix4(c: &mut Criterion) {
                     let transformed = black_box(
                         black_box(symbolic_mat4.clone()) * black_box(symbolic_direction.clone()),
                     );
-                    black_box((
-                        transformed[0].to_f64_lossy(),
-                        transformed[1].to_f64_lossy(),
-                        transformed[2].to_f64_lossy(),
-                        transformed[3].to_f64_lossy(),
-                    ))
+                    black_box(
+                        transformed
+                            .to_f64_array_lossy()
+                            .expect("expected a finite transformed vector"),
+                    )
                 })
             },
         );
@@ -2616,7 +2156,7 @@ fn bench_matrix4(c: &mut Criterion) {
         })
     });
 
-    let symbolica_ctx = symbolica_engine::Ctx::new(128);
+    let symbolica_ctx = symbolica_engine::Ctx;
     let symbolica_lhs_cases =
         lhs_cases.map(|value| symbolica_engine::Mat4::new(&symbolica_ctx, value.m));
     let symbolica_rhs_cases =
@@ -2927,8 +2467,8 @@ fn bench_blas_scalar_trig(
 /// Fixture construction and external contexts precede timing. Ordinary iter clones
 /// native scalars but borrows external adapter inputs, including any adapter-internal
 /// work; result destruction is measured. No output float conversion is requested.
-/// Numerica labels use Symbolica Float and GMP uses Rug/MPFR at requested precision
-/// 128; the Atom adapter stores 128 without using it as a precision setting here.
+/// Numerica Float and Rug/MPFR import inputs at 128 bits. The Atom adapter
+/// constructs expressions without a precision setting.
 /// Its inverse formulas use log/radical expressions, including complex intermediates;
 /// native/adapter branch agreement, errors and accuracy are not checked. Numerica's
 /// atan uses atan2(x,1), while GMP uses its atan operation.
@@ -3103,7 +2643,7 @@ fn bench_scalar_trig(c: &mut Criterion) {
         });
     }
 
-    let symbolica_ctx = symbolica_engine::Ctx::new(128);
+    let symbolica_ctx = symbolica_engine::Ctx;
     for case in trig_cases() {
         let symbolica_value = symbolica_ctx.f(case.value);
         group.bench_function(format!("symbolica/{}/sin", case.name), |b| {

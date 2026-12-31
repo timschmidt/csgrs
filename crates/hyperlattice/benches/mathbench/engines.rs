@@ -1,12 +1,14 @@
 /// Floating comparison adapter behind mathbench's historical numerica labels.
 ///
-/// Uses Symbolica Float, not a separate Numerica dependency. Scalar calls borrow
-/// inputs; binary arithmetic clones the left operand internally. Composite types
+/// Symbolica re-exports Numerica's Rug-backed `Float`. Scalar calls borrow
+/// inputs and binary arithmetic clones the left operand internally. Composite types
 /// implement their formulas here for comparable benchmark rows, with ordinary
 /// rounded floating arithmetic rather than Hyperreal certificates or predicates.
 ///
-/// Ctx stores the requested precision for newly constructed scalars/constants;
-/// most operations delegate to the existing Float operands without consulting it.
+/// The 128 in `numerica128` specifies construction precision in bits. Numerica
+/// adjusts result precision by operation and operand. With 128-bit inputs the
+/// locked backend gives `sqrt(128)` 129 bits and `exp(128)` 121 bits. These
+/// storage sizes do not establish an error bound.
 /// Changing or mixing contexts does not explicitly round existing operands here.
 /// Float import starts from already-rounded f64 data, not exact authored decimals.
 /// No wrapper validates finiteness, domains, singularity or compatible precision,
@@ -18,27 +20,23 @@
 /// perspective-division specialization is applied. Mat4 inverse has no pivoting.
 /// Integer matrix/complex powers use a linear number of full multiplications.
 /// There is no cancellation input, precision refinement or total work/memory budget.
-mod numerica_engine {
+pub mod numerica_engine {
     use symbolica::domains::float::{Float, FloatLike, Real, SingleFloat};
 
     /// Requested precision for constructing this floating benchmark model's scalars.
     ///
     /// Clone copies the u32 setting; no numerical state or proof cache is stored.
-    /// The public field is mutable and is not validated by new. Arithmetic wrappers
-    /// usually operate at backend operand precision rather than resetting it here.
-    #[allow(dead_code)]
+    /// The backend chooses result precision independently of this setting.
     #[derive(Clone)]
     pub struct Ctx {
         /// Requested scalar-construction precision, passed through without validation.
-        pub _precision: u32,
+        precision: u32,
     }
 
     impl Ctx {
         /// Stores precision unchanged for later scalar construction; performs no validation.
         pub fn new(precision: u32) -> Self {
-            Self {
-                _precision: precision,
-            }
+            Self { precision }
         }
 
         /// Imports an already-rounded f64 through Float::with_val at the stored precision.
@@ -46,12 +44,12 @@ mod numerica_engine {
         /// Does not reconstruct an intended decimal/rational source or reject nonfinite
         /// inputs here; rounding and exceptional input handling belong to the backend.
         pub fn f(&self, value: f64) -> Float {
-            Float::with_val(self._precision, value)
+            Float::with_val(self.precision, value)
         }
 
         /// Constructs backend zero with Float::new at the stored precision.
         pub fn zero(&self) -> Float {
-            Float::new(self._precision)
+            Float::new(self.precision)
         }
 
         /// Obtains backend one from a newly constructed zero at the stored precision.
@@ -257,7 +255,6 @@ mod numerica_engine {
     ///
     /// Formulas are expanded into real operations here. No exact complex identity,
     /// zero-denominator check, cancellation signal or certainty receipt is added.
-    #[allow(dead_code)]
     #[derive(Clone)]
     pub struct Complex {
         /// Owned real component.
@@ -901,7 +898,6 @@ mod numerica_engine {
         }
     }
 
-    #[allow(dead_code)]
     impl Complex {
         /// Imports real and imaginary f64 parts separately through the context.
         pub fn new(ctx: &Ctx, re: f64, im: f64) -> Self {
@@ -1035,7 +1031,6 @@ mod numerica_engine {
 /// Constructors import already-rounded f64 data, not exact authored decimal sources.
 /// No wrapper validates finiteness, compatible precision or numerical domains, or
 /// translates backend outcomes into Hyperreal Problem/Result or certainty receipts.
-/// Scalar powi additionally panics when its u64 exponent cannot fit in u32.
 ///
 /// Composite arithmetic is implemented locally for benchmark rows. Vectors include
 /// all coordinates in Euclidean norms, including Vec4 w. Matrices use row-major
@@ -1047,28 +1042,25 @@ mod numerica_engine {
 /// These are numerical backend results, not exact-source certificates. Exceptional
 /// values/panics remain backend behavior. Requested precision is not a total-work,
 /// memory, refinement or cancellation contract, none of which this adapter supplies.
-mod gmp_engine {
+pub mod gmp_engine {
     use rug::{Float, float::Constant, ops::Pow};
 
     /// Requested construction precision for this Rug/MPFR benchmark adapter.
     ///
-    /// Clone copies the public mutable u32 setting. new stores it without validation;
+    /// Clone copies the construction precision. new stores it without validation and
     /// backend constructors receive it later. Arithmetic clones existing operands and
     /// does not explicitly reset them to this setting, so context changes do not convert
     /// already-created values. No numerical state or proof cache is stored here.
-    #[allow(dead_code)]
     #[derive(Clone)]
     pub struct Ctx {
         /// Requested precision passed to Rug Float constructors, without wrapper validation.
-        pub _precision: u32,
+        precision: u32,
     }
 
     impl Ctx {
         /// Stores precision unchanged; backend constructors, not this function, consume it.
         pub fn new(precision: u32) -> Self {
-            Self {
-                _precision: precision,
-            }
+            Self { precision }
         }
 
         /// Imports a supplied f64 with Float::with_val at the stored precision.
@@ -1076,12 +1068,12 @@ mod gmp_engine {
         /// The input is already a binary float, not an exact decimal-source specification.
         /// No finiteness check or typed import error is supplied by this wrapper.
         pub fn f(&self, value: f64) -> Float {
-            Float::with_val(self._precision, value)
+            Float::with_val(self.precision, value)
         }
 
         /// Constructs Rug Float zero with Float::new at the stored precision.
         pub fn zero(&self) -> Float {
-            Float::new(self._precision)
+            Float::new(self.precision)
         }
 
         /// Imports exactly representable f64 one through f at the stored precision.
@@ -1096,7 +1088,7 @@ mod gmp_engine {
 
         /// Constructs numerical pi from Rug Constant::Pi at the stored precision.
         pub fn pi(&self) -> Float {
-            Float::with_val(self._precision, Constant::Pi)
+            Float::with_val(self.precision, Constant::Pi)
         }
 
         /// Multiplies freshly constructed two by numerical pi; no symbolic tau is retained.
@@ -1141,15 +1133,11 @@ mod gmp_engine {
             lhs.clone().pow(rhs)
         }
 
-        /// Clones the scalar and calls Rug Pow after narrowing the u64 exponent to u32.
+        /// Raises a clone to the full unsigned exponent at the input's precision.
         ///
-        /// Panics with the benchmark-exponent invariant message when n exceeds u32::MAX.
-        /// No negative exponent or checked Result is accepted. This is a backend scalar
-        /// power call, distinct from this module's linear matrix/complex power loops.
+        /// Rug handles rounding and exponent-range limits, including overflow.
         pub fn powi(&self, value: &Float, n: u64) -> Float {
-            value
-                .clone()
-                .pow(u32::try_from(n).expect("benchmark exponent fits in u32"))
+            value.clone().pow(n)
         }
 
         /// Clones the input and calls its natural exponential; context precision is unused.
@@ -1289,7 +1277,6 @@ mod gmp_engine {
     ///
     /// Formulas are expanded into real operations here. No exact complex identity,
     /// zero-denominator check, cancellation signal or certainty receipt is added.
-    #[allow(dead_code)]
     #[derive(Clone)]
     pub struct Complex {
         /// Owned real component.
@@ -1933,7 +1920,6 @@ mod gmp_engine {
         }
     }
 
-    #[allow(dead_code)]
     impl Complex {
         /// Imports real and imaginary f64 parts separately through the context.
         pub fn new(ctx: &Ctx, re: f64, im: f64) -> Self {
@@ -2061,7 +2047,7 @@ mod gmp_engine {
 
 /// Symbolica Atom expression adapter for mathbench's symbolic comparison rows.
 ///
-/// Ctx stores a precision label but never reads it in an operation. f imports an
+/// This stateless adapter constructs expressions. Its `f` method imports an
 /// already-rounded f64 with Atom::num, and e/pi import the standard f64 constants;
 /// those methods do not construct exact transcendental constants. Backend Atom
 /// arithmetic may normalize or simplify expressions, but this wrapper requests no
@@ -2081,29 +2067,17 @@ mod gmp_engine {
 /// pairs use formal real/imaginary slots even when their Atoms are not real-valued.
 /// No policy receipt, cancellation, total-work, expression-size or memory bound is
 /// provided. Matrix/complex powers perform linear repeated full multiplications.
-mod symbolica_engine {
+pub mod symbolica_engine {
     use symbolica::atom::{Atom, AtomCore};
 
-    /// Benchmark interface context whose stored precision is unused by Atom operations.
+    /// Stateless receiver for constructing and combining Atom expressions.
     ///
-    /// new and Clone retain the public u32 label only. No method consults it to control
-    /// Atom construction, evaluation or simplification; changing it adds no accuracy
-    /// or resource guarantee. This is not an exact-real decision or evaluation context.
+    /// No working precision or evaluation target applies to these operations.
     #[derive(Clone)]
-    pub struct Ctx {
-        /// Stored interface label; no Atom operation reads or applies this value.
-        pub _precision: u32,
-    }
+    pub struct Ctx;
 
     impl Ctx {
-        /// Stores the precision label unchanged; it is not used by any Atom operation.
-        pub fn new(precision: u32) -> Self {
-            Self {
-                _precision: precision,
-            }
-        }
-
-        /// Passes an already-rounded f64 to Atom::num, ignoring the precision label.
+        /// Passes an already-rounded f64 to Atom::num.
         ///
         /// No decimal/rational source is reconstructed and no finite-input validation or
         /// Hyperreal import error is added. Numeric Atom construction follows the backend.
@@ -2111,12 +2085,12 @@ mod symbolica_engine {
             Atom::num(value)
         }
 
-        /// Constructs a fresh zero Atom with Atom::new, ignoring the precision label.
+        /// Constructs a fresh zero Atom with Atom::new.
         pub fn zero(&self) -> Atom {
             Atom::new()
         }
 
-        /// Constructs integer one with Atom::num(1), ignoring the precision label.
+        /// Constructs integer one with Atom::num(1).
         pub fn one(&self) -> Atom {
             Atom::num(1)
         }
@@ -2189,7 +2163,7 @@ mod symbolica_engine {
         /// Constructs log(value)/log(Atom::num(10.0)) by a change-of-base formula.
         ///
         /// No positive-real domain, logarithm-branch agreement or numerical accuracy is
-        /// checked, and the stored precision is unused.
+        /// checked.
         pub fn log10(&self, value: &Atom) -> Atom {
             let ten = self.f(10.0);
             self.div(&value.log(), &ten.log())
@@ -2382,7 +2356,6 @@ mod symbolica_engine {
     /// only negates the im slot, and norm_squared forms re^2+im^2 without conjugating
     /// Atoms. Their usual complex-number meanings require real-valued slots; this type
     /// does not establish that precondition or certify an evaluated result.
-    #[allow(dead_code)]
     #[derive(Clone)]
     pub struct Complex {
         /// Formal real-part slot; its Atom is not validated as real-valued.
@@ -3009,7 +2982,6 @@ mod symbolica_engine {
         }
     }
 
-    #[allow(dead_code)]
     impl Complex {
         /// Imports f64 values into the formal real and imaginary slots through ctx.f.
         pub fn new(ctx: &Ctx, re: f64, im: f64) -> Self {

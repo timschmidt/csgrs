@@ -297,19 +297,19 @@ This table groups raw cross-stack labels into Yap-aligned diagnostic buckets. It
 | `matrix3/hyperreal-rational/mat3 inverse` | 85 | 0 | 4 | 10 | 3 | 0 | 0 | 12 | 3 | 79 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 2 | 0 | 0 |
 | `matrix3/hyperreal-rational/mat3 mul mat3` | 68 | 0 | 3 | 0 | 20 | 0 | 0 | 9 | 20 | 65 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 5 | 0 | 0 |
 | `matrix3/hyperreal-rational/mat3 transform vec3` | 17 | 0 | 1 | 0 | 1 | 0 | 0 | 3 | 1 | 16 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| `matrix3/hyperreal-rational/mat3 transform vec3 all-coord approx` | 17 | 0 | 1 | 0 | 1 | 0 | 0 | 3 | 1 | 16 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `matrix3/hyperreal-rational/mat3 transform vec3 all-coord approx` | 18 | 0 | 2 | 0 | 1 | 0 | 0 | 3 | 1 | 16 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `matrix3/hyperreal-rational/mat3 transform vec3 batch` | 66 | 0 | 5 | 0 | 1 | 0 | 0 | 12 | 1 | 61 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| `matrix3/hyperreal-rational/mat3 transform vec3 batch all-coord approx` | 66 | 0 | 5 | 0 | 1 | 0 | 0 | 12 | 1 | 61 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `matrix3/hyperreal-rational/mat3 transform vec3 batch all-coord approx` | 70 | 0 | 9 | 0 | 1 | 0 | 0 | 12 | 1 | 61 | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `matrix3/hyperreal-rational/mat3 transform vec3 batch one-coord approx` | 66 | 0 | 5 | 0 | 1 | 0 | 0 | 12 | 1 | 61 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| `matrix3/hyperreal-rational/mat3 transform vec3 batch structural facts` | 84 | 0 | 5 | 0 | 19 | 0 | 0 | 21 | 10 | 70 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `matrix3/hyperreal-rational/mat3 transform vec3 batch structural facts` | 90 | 0 | 5 | 0 | 25 | 0 | 0 | 24 | 13 | 73 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `matrix3/hyperreal-rational/mat3 transform vec3 one-coord approx` | 17 | 0 | 1 | 0 | 1 | 0 | 0 | 3 | 1 | 16 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `matrix3/hyperreal-rational/mat3 transform vec3 sign/zero facts` | 23 | 0 | 1 | 0 | 7 | 0 | 0 | 6 | 4 | 19 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3` | 53 | 0 | 1 | 0 | 1 | 0 | 0 | 4 | 1 | 32 | 0 | 0 | 0 | 0 | 0 | 8 | 5 | 56 | 2 | 2 |
-| `matrix3/hyperreal-symbolic/mat3 transform vec3 all-coord approx` | 69 | 0 | 1 | 1 | 7 | 1 | 0 | 0 | 7 | 40 | 0 | 0 | 0 | 2 | 0 | 8 | 5 | 139 | 2 | 2 |
+| `matrix3/hyperreal-symbolic/mat3 transform vec3 all-coord approx` | 70 | 0 | 2 | 1 | 7 | 1 | 0 | 0 | 7 | 40 | 1 | 1 | 0 | 2 | 0 | 8 | 5 | 139 | 2 | 2 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch` | 190 | 0 | 5 | 0 | 1 | 0 | 0 | 0 | 1 | 105 | 0 | 0 | 0 | 0 | 0 | 24 | 20 | 216 | 8 | 8 |
-| `matrix3/hyperreal-symbolic/mat3 transform vec3 batch all-coord approx` | 244 | 0 | 5 | 3 | 19 | 3 | 0 | 0 | 19 | 135 | 0 | 0 | 0 | 6 | 0 | 27 | 20 | 468 | 8 | 8 |
+| `matrix3/hyperreal-symbolic/mat3 transform vec3 batch all-coord approx` | 266 | 0 | 9 | 4 | 25 | 4 | 0 | 0 | 25 | 145 | 4 | 4 | 0 | 8 | 0 | 28 | 20 | 552 | 8 | 8 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch one-coord approx` | 198 | 0 | 5 | 0 | 3 | 0 | 0 | 0 | 3 | 110 | 0 | 0 | 0 | 1 | 0 | 24 | 20 | 248 | 8 | 8 |
-| `matrix3/hyperreal-symbolic/mat3 transform vec3 batch structural facts` | 247 | 0 | 5 | 3 | 19 | 0 | 6 | 0 | 22 | 138 | 0 | 0 | 0 | 0 | 0 | 30 | 26 | 468 | 8 | 8 |
+| `matrix3/hyperreal-symbolic/mat3 transform vec3 batch structural facts` | 266 | 0 | 5 | 4 | 25 | 0 | 8 | 0 | 29 | 149 | 0 | 0 | 0 | 0 | 0 | 32 | 28 | 552 | 8 | 8 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 one-coord approx` | 62 | 0 | 1 | 0 | 3 | 0 | 0 | 0 | 3 | 38 | 0 | 0 | 0 | 1 | 0 | 8 | 5 | 90 | 2 | 2 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 sign refinement` | 66 | 0 | 1 | 1 | 7 | 1 | 0 | 0 | 7 | 37 | 0 | 0 | 0 | 2 | 0 | 7 | 5 | 138 | 2 | 2 |
 | `matrix3/hyperreal/mat3 determinant` | 132 | 0 | 20 | 0 | 48 | 0 | 0 | 56 | 60 | 132 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 4 | 0 | 0 |
@@ -323,37 +323,37 @@ This table groups raw cross-stack labels into Yap-aligned diagnostic buckets. It
 | `matrix4/hyperreal-rational/mat4 transform direction vec4 structural facts` | 38 | 0 | 2 | 0 | 16 | 1 | 0 | 11 | 10 | 31 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 3 | 0 | 0 |
 | `matrix4/hyperreal-rational/mat4 transform point vec4` | 339 | 0 | 1 | 0 | 148 | 39 | 0 | 99 | 36 | 291 | 0 | 0 | 0 | 0 | 0 | 21 | 0 | 134 | 16 | 16 |
 | `matrix4/hyperreal-rational/mat4 transform vec4` | 39 | 0 | 2 | 0 | 9 | 1 | 0 | 6 | 7 | 32 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 5 | 0 | 0 |
-| `matrix4/hyperreal-rational/mat4 transform vec4 all-coord approx` | 39 | 0 | 2 | 0 | 9 | 1 | 0 | 6 | 7 | 32 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 5 | 0 | 0 |
+| `matrix4/hyperreal-rational/mat4 transform vec4 all-coord approx` | 40 | 0 | 3 | 0 | 9 | 1 | 0 | 6 | 7 | 32 | 1 | 1 | 0 | 0 | 0 | 4 | 0 | 5 | 0 | 0 |
 | `matrix4/hyperreal-rational/mat4 transform vec4 batch` | 278 | 0 | 7 | 0 | 159 | 43 | 0 | 117 | 43 | 226 | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 20 | 0 | 0 |
-| `matrix4/hyperreal-rational/mat4 transform vec4 batch all-coord approx` | 278 | 0 | 7 | 0 | 159 | 43 | 0 | 117 | 43 | 226 | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 20 | 0 | 0 |
+| `matrix4/hyperreal-rational/mat4 transform vec4 batch all-coord approx` | 282 | 0 | 11 | 0 | 159 | 43 | 0 | 117 | 43 | 226 | 4 | 4 | 0 | 0 | 0 | 16 | 0 | 20 | 0 | 0 |
 | `matrix4/hyperreal-rational/mat4 transform vec4 batch direction` | 245 | 0 | 6 | 0 | 159 | 43 | 0 | 121 | 38 | 210 | 0 | 0 | 0 | 0 | 0 | 12 | 0 | 12 | 0 | 0 |
-| `matrix4/hyperreal-rational/mat4 transform vec4 batch direction all-coord approx` | 251 | 0 | 6 | 6 | 159 | 43 | 0 | 127 | 38 | 216 | 0 | 0 | 0 | 0 | 0 | 12 | 0 | 12 | 0 | 0 |
+| `matrix4/hyperreal-rational/mat4 transform vec4 batch direction all-coord approx` | 255 | 0 | 10 | 6 | 159 | 43 | 0 | 127 | 38 | 216 | 4 | 4 | 0 | 0 | 0 | 12 | 0 | 12 | 0 | 0 |
 | `matrix4/hyperreal-rational/mat4 transform vec4 batch direction one-coord approx` | 245 | 0 | 6 | 0 | 159 | 43 | 0 | 121 | 38 | 210 | 0 | 0 | 0 | 0 | 0 | 12 | 0 | 12 | 0 | 0 |
 | `matrix4/hyperreal-rational/mat4 transform vec4 batch direction structural facts` | 277 | 0 | 6 | 0 | 191 | 43 | 0 | 137 | 54 | 226 | 0 | 0 | 0 | 0 | 0 | 12 | 0 | 12 | 0 | 0 |
 | `matrix4/hyperreal-rational/mat4 transform vec4 batch one-coord approx` | 278 | 0 | 7 | 0 | 159 | 43 | 0 | 117 | 43 | 226 | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 20 | 0 | 0 |
 | `matrix4/hyperreal-rational/mat4 transform vec4 batch structural facts` | 310 | 0 | 7 | 0 | 191 | 43 | 0 | 133 | 59 | 242 | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 20 | 0 | 0 |
 | `matrix4/hyperreal-rational/mat4 transform vec4 no-translation` | 34 | 0 | 2 | 0 | 14 | 2 | 0 | 8 | 10 | 30 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 3 | 0 | 0 |
-| `matrix4/hyperreal-rational/mat4 transform vec4 no-translation all-coord approx` | 35 | 0 | 2 | 1 | 14 | 2 | 0 | 9 | 10 | 31 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 3 | 0 | 0 |
+| `matrix4/hyperreal-rational/mat4 transform vec4 no-translation all-coord approx` | 36 | 0 | 3 | 1 | 14 | 2 | 0 | 9 | 10 | 31 | 1 | 1 | 0 | 0 | 0 | 2 | 0 | 3 | 0 | 0 |
 | `matrix4/hyperreal-rational/mat4 transform vec4 no-translation one-coord approx` | 34 | 0 | 2 | 0 | 14 | 2 | 0 | 8 | 10 | 30 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 3 | 0 | 0 |
 | `matrix4/hyperreal-rational/mat4 transform vec4 no-translation structural facts` | 42 | 0 | 2 | 0 | 22 | 2 | 0 | 12 | 14 | 34 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 3 | 0 | 0 |
 | `matrix4/hyperreal-rational/mat4 transform vec4 one-coord approx` | 39 | 0 | 2 | 0 | 9 | 1 | 0 | 6 | 7 | 32 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 5 | 0 | 0 |
 | `matrix4/hyperreal-rational/mat4 transform vec4 sign/zero facts` | 47 | 0 | 2 | 0 | 17 | 1 | 0 | 10 | 11 | 36 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 5 | 0 | 0 |
 | `matrix4/hyperreal-symbolic/mat4 transform direction vec4` | 106 | 0 | 2 | 1 | 8 | 1 | 0 | 4 | 6 | 93 | 0 | 0 | 0 | 0 | 0 | 3 | 4 | 57 | 6 | 6 |
-| `matrix4/hyperreal-symbolic/mat4 transform direction vec4 all-coord approx` | 119 | 0 | 2 | 4 | 14 | 3 | 0 | 5 | 13 | 99 | 0 | 0 | 0 | 1 | 0 | 5 | 4 | 106 | 6 | 6 |
+| `matrix4/hyperreal-symbolic/mat4 transform direction vec4 all-coord approx` | 120 | 0 | 3 | 4 | 14 | 3 | 0 | 5 | 13 | 99 | 1 | 1 | 0 | 1 | 0 | 5 | 4 | 106 | 6 | 6 |
 | `matrix4/hyperreal-symbolic/mat4 transform direction vec4 one-coord approx` | 112 | 0 | 2 | 2 | 10 | 1 | 0 | 5 | 8 | 96 | 0 | 0 | 0 | 1 | 0 | 3 | 4 | 106 | 6 | 6 |
 | `matrix4/hyperreal-symbolic/mat4 transform direction vec4 structural facts` | 121 | 0 | 2 | 4 | 16 | 1 | 1 | 6 | 15 | 100 | 0 | 0 | 0 | 0 | 0 | 6 | 5 | 106 | 6 | 6 |
 | `matrix4/hyperreal-symbolic/mat4 transform vec4` | 176 | 0 | 2 | 0 | 9 | 1 | 0 | 11 | 7 | 140 | 0 | 0 | 0 | 0 | 0 | 19 | 7 | 117 | 10 | 10 |
-| `matrix4/hyperreal-symbolic/mat4 transform vec4 all-coord approx` | 192 | 0 | 2 | 2 | 17 | 3 | 0 | 4 | 15 | 146 | 0 | 0 | 0 | 2 | 0 | 17 | 7 | 200 | 10 | 10 |
+| `matrix4/hyperreal-symbolic/mat4 transform vec4 all-coord approx` | 193 | 0 | 3 | 2 | 17 | 3 | 0 | 4 | 15 | 146 | 1 | 1 | 0 | 2 | 0 | 17 | 7 | 200 | 10 | 10 |
 | `matrix4/hyperreal-symbolic/mat4 transform vec4 batch` | 788 | 0 | 6 | 14 | 156 | 42 | 1 | 83 | 65 | 598 | 0 | 0 | 0 | 0 | 0 | 66 | 29 | 440 | 40 | 40 |
-| `matrix4/hyperreal-symbolic/mat4 transform vec4 batch all-coord approx` | 899 | 0 | 6 | 29 | 188 | 50 | 1 | 90 | 97 | 669 | 0 | 0 | 0 | 8 | 0 | 78 | 29 | 792 | 40 | 40 |
+| `matrix4/hyperreal-symbolic/mat4 transform vec4 batch all-coord approx` | 903 | 0 | 10 | 29 | 188 | 50 | 1 | 90 | 97 | 669 | 4 | 4 | 0 | 8 | 0 | 78 | 29 | 792 | 40 | 40 |
 | `matrix4/hyperreal-symbolic/mat4 transform vec4 batch direction` | 586 | 0 | 6 | 24 | 156 | 42 | 0 | 95 | 65 | 488 | 0 | 0 | 0 | 0 | 0 | 30 | 16 | 236 | 24 | 24 |
-| `matrix4/hyperreal-symbolic/mat4 transform vec4 batch direction all-coord approx` | 619 | 0 | 6 | 37 | 180 | 50 | 0 | 94 | 93 | 493 | 0 | 0 | 0 | 4 | 0 | 34 | 16 | 424 | 24 | 24 |
+| `matrix4/hyperreal-symbolic/mat4 transform vec4 batch direction all-coord approx` | 623 | 0 | 10 | 37 | 180 | 50 | 0 | 94 | 93 | 493 | 4 | 4 | 0 | 4 | 0 | 34 | 16 | 424 | 24 | 24 |
 | `matrix4/hyperreal-symbolic/mat4 transform vec4 batch direction one-coord approx` | 573 | 0 | 6 | 26 | 158 | 42 | 0 | 91 | 67 | 472 | 0 | 0 | 0 | 1 | 0 | 26 | 16 | 277 | 24 | 24 |
 | `matrix4/hyperreal-symbolic/mat4 transform vec4 batch direction structural facts` | 626 | 0 | 6 | 36 | 188 | 42 | 4 | 97 | 101 | 496 | 0 | 0 | 0 | 0 | 0 | 38 | 20 | 425 | 24 | 24 |
 | `matrix4/hyperreal-symbolic/mat4 transform vec4 batch one-coord approx` | 802 | 0 | 6 | 21 | 158 | 42 | 1 | 90 | 67 | 609 | 0 | 0 | 0 | 1 | 0 | 66 | 29 | 470 | 40 | 40 |
 | `matrix4/hyperreal-symbolic/mat4 transform vec4 batch structural facts` | 907 | 0 | 6 | 29 | 188 | 42 | 9 | 90 | 105 | 677 | 0 | 0 | 0 | 0 | 0 | 86 | 37 | 792 | 40 | 40 |
 | `matrix4/hyperreal-symbolic/mat4 transform vec4 no-translation` | 92 | 0 | 2 | 0 | 9 | 1 | 0 | 7 | 7 | 65 | 0 | 0 | 0 | 0 | 0 | 11 | 6 | 87 | 4 | 4 |
-| `matrix4/hyperreal-symbolic/mat4 transform vec4 no-translation all-coord approx` | 113 | 0 | 2 | 2 | 17 | 3 | 0 | 3 | 15 | 76 | 0 | 0 | 0 | 2 | 0 | 12 | 6 | 172 | 4 | 4 |
+| `matrix4/hyperreal-symbolic/mat4 transform vec4 no-translation all-coord approx` | 114 | 0 | 3 | 2 | 17 | 3 | 0 | 3 | 15 | 76 | 1 | 1 | 0 | 2 | 0 | 12 | 6 | 172 | 4 | 4 |
 | `matrix4/hyperreal-symbolic/mat4 transform vec4 no-translation one-coord approx` | 99 | 0 | 2 | 0 | 11 | 1 | 0 | 3 | 9 | 69 | 0 | 0 | 0 | 1 | 0 | 10 | 6 | 118 | 4 | 4 |
 | `matrix4/hyperreal-symbolic/mat4 transform vec4 no-translation structural facts` | 110 | 0 | 2 | 2 | 17 | 1 | 2 | 3 | 17 | 73 | 0 | 0 | 0 | 0 | 0 | 12 | 8 | 170 | 4 | 4 |
 | `matrix4/hyperreal-symbolic/mat4 transform vec4 one-coord approx` | 177 | 0 | 2 | 0 | 11 | 1 | 0 | 4 | 9 | 138 | 0 | 0 | 0 | 1 | 0 | 15 | 7 | 142 | 10 | 10 |
@@ -2083,6 +2083,7 @@ This table groups raw cross-stack labels into Yap-aligned diagnostic buckets. It
 | `matrix3/hyperreal-rational/mat3 transform vec3` | `real` | `definitely_zero` | `rational-sign` | 1 |
 | `matrix3/hyperreal-rational/mat3 transform vec3` | `real` | `dot_product` | `dot3-exact-rational-shared-denom` | 3 |
 | `matrix3/hyperreal-rational/mat3 transform vec3 all-coord approx` | `hyperlattice_matrix` | `op` | `transform-vector-owned-owned` | 1 |
+| `matrix3/hyperreal-rational/mat3 transform vec3 all-coord approx` | `hyperlattice_vector` | `export` | `to-f64-array-lossy` | 1 |
 | `matrix3/hyperreal-rational/mat3 transform vec3 all-coord approx` | `rational` | `dot_product` | `word-sized` | 3 |
 | `matrix3/hyperreal-rational/mat3 transform vec3 all-coord approx` | `rational` | `word-reduction` | `power-of-five-denominator` | 3 |
 | `matrix3/hyperreal-rational/mat3 transform vec3 all-coord approx` | `rational` | `word-result` | `small-general-fraction` | 3 |
@@ -2099,6 +2100,7 @@ This table groups raw cross-stack labels into Yap-aligned diagnostic buckets. It
 | `matrix3/hyperreal-rational/mat3 transform vec3 batch` | `real` | `dot_product` | `dot3-exact-rational-shared-denom` | 12 |
 | `matrix3/hyperreal-rational/mat3 transform vec3 batch all-coord approx` | `hyperlattice_matrix` | `helper` | `transform-vector3-dense` | 4 |
 | `matrix3/hyperreal-rational/mat3 transform vec3 batch all-coord approx` | `hyperlattice_matrix` | `method` | `transform-vector-vec3-batch` | 1 |
+| `matrix3/hyperreal-rational/mat3 transform vec3 batch all-coord approx` | `hyperlattice_vector` | `export` | `to-f64-array-lossy` | 4 |
 | `matrix3/hyperreal-rational/mat3 transform vec3 batch all-coord approx` | `rational` | `dot_product` | `word-sized` | 12 |
 | `matrix3/hyperreal-rational/mat3 transform vec3 batch all-coord approx` | `rational` | `word-reduction` | `power-of-five-denominator` | 12 |
 | `matrix3/hyperreal-rational/mat3 transform vec3 batch all-coord approx` | `rational` | `word-result` | `small-general-fraction` | 12 |
@@ -2121,8 +2123,8 @@ This table groups raw cross-stack labels into Yap-aligned diagnostic buckets. It
 | `matrix3/hyperreal-rational/mat3 transform vec3 batch structural facts` | `real` | `constructor` | `rational` | 12 |
 | `matrix3/hyperreal-rational/mat3 transform vec3 batch structural facts` | `real` | `definitely_zero` | `rational-sign` | 1 |
 | `matrix3/hyperreal-rational/mat3 transform vec3 batch structural facts` | `real` | `dot_product` | `dot3-exact-rational-shared-denom` | 12 |
-| `matrix3/hyperreal-rational/mat3 transform vec3 batch structural facts` | `real` | `structural_facts` | `exact-rational` | 9 |
-| `matrix3/hyperreal-rational/mat3 transform vec3 batch structural facts` | `real` | `zero_status` | `symbolic-nonzero-scale` | 9 |
+| `matrix3/hyperreal-rational/mat3 transform vec3 batch structural facts` | `real` | `structural_facts` | `exact-rational` | 12 |
+| `matrix3/hyperreal-rational/mat3 transform vec3 batch structural facts` | `real` | `zero_status` | `symbolic-nonzero-scale` | 12 |
 | `matrix3/hyperreal-rational/mat3 transform vec3 one-coord approx` | `hyperlattice_matrix` | `op` | `transform-vector-owned-owned` | 1 |
 | `matrix3/hyperreal-rational/mat3 transform vec3 one-coord approx` | `rational` | `dot_product` | `word-sized` | 3 |
 | `matrix3/hyperreal-rational/mat3 transform vec3 one-coord approx` | `rational` | `word-reduction` | `power-of-five-denominator` | 3 |
@@ -2170,6 +2172,7 @@ This table groups raw cross-stack labels into Yap-aligned diagnostic buckets. It
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 all-coord approx` | `computable` | `sign_until` | `binary64-filter-sign` | 2 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 all-coord approx` | `computable` | `structural_facts` | `exact-sign-cache` | 1 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 all-coord approx` | `hyperlattice_matrix` | `op` | `transform-vector-owned-owned` | 1 |
+| `matrix3/hyperreal-symbolic/mat3 transform vec3 all-coord approx` | `hyperlattice_vector` | `export` | `to-f64-array-lossy` | 1 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 all-coord approx` | `rational` | `add` | `word-sized` | 3 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 all-coord approx` | `rational` | `arithmetic-reuse` | `first-observation` | 3 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 all-coord approx` | `rational` | `comparison` | `word-sized` | 1 |
@@ -2218,31 +2221,32 @@ This table groups raw cross-stack labels into Yap-aligned diagnostic buckets. It
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch all-coord approx` | `computable` | `constructor` | `cached-pi` | 16 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch all-coord approx` | `computable` | `constructor` | `rational-node` | 28 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch all-coord approx` | `computable` | `constructor` | `shared-constant-wrapper` | 20 |
-| `matrix3/hyperreal-symbolic/mat3 transform vec3 batch all-coord approx` | `computable` | `sign_until` | `binary64-filter-sign` | 6 |
-| `matrix3/hyperreal-symbolic/mat3 transform vec3 batch all-coord approx` | `computable` | `structural_facts` | `exact-sign-cache` | 3 |
+| `matrix3/hyperreal-symbolic/mat3 transform vec3 batch all-coord approx` | `computable` | `sign_until` | `binary64-filter-sign` | 8 |
+| `matrix3/hyperreal-symbolic/mat3 transform vec3 batch all-coord approx` | `computable` | `structural_facts` | `exact-sign-cache` | 4 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch all-coord approx` | `hyperlattice_matrix` | `helper` | `transform-vector3-dense` | 4 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch all-coord approx` | `hyperlattice_matrix` | `method` | `transform-vector-vec3-batch` | 1 |
+| `matrix3/hyperreal-symbolic/mat3 transform vec3 batch all-coord approx` | `hyperlattice_vector` | `export` | `to-f64-array-lossy` | 4 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch all-coord approx` | `rational` | `add` | `word-sized` | 8 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch all-coord approx` | `rational` | `arithmetic-reuse` | `first-observation` | 8 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch all-coord approx` | `rational` | `comparison` | `word-sized` | 4 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch all-coord approx` | `rational` | `div` | `word-sized` | 4 |
-| `matrix3/hyperreal-symbolic/mat3 transform vec3 batch all-coord approx` | `rational` | `linear` | `retained-sum` | 18 |
+| `matrix3/hyperreal-symbolic/mat3 transform vec3 batch all-coord approx` | `rational` | `linear` | `retained-sum` | 24 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch all-coord approx` | `rational` | `mul` | `retained-product` | 12 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch all-coord approx` | `rational` | `mul-div` | `proven-reduced-word-product` | 4 |
-| `matrix3/hyperreal-symbolic/mat3 transform vec3 batch all-coord approx` | `rational` | `neg` | `pooled-fraction` | 9 |
+| `matrix3/hyperreal-symbolic/mat3 transform vec3 batch all-coord approx` | `rational` | `neg` | `pooled-fraction` | 12 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch all-coord approx` | `rational` | `word-reduction` | `other-small-odd-denominator` | 8 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch all-coord approx` | `rational` | `word-result` | `cached-small-general-fraction` | 4 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch all-coord approx` | `rational` | `word-result` | `small-general-fraction` | 8 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch all-coord approx` | `rational_algorithm` | `gcd` | `binary-word` | 8 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch all-coord approx` | `real` | `add` | `generic-computable` | 20 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch all-coord approx` | `real` | `add` | `rhs-rational-const-offset` | 4 |
-| `matrix3/hyperreal-symbolic/mat3 transform vec3 batch all-coord approx` | `real` | `certified_sign_until` | `computable-refine` | 6 |
-| `matrix3/hyperreal-symbolic/mat3 transform vec3 batch all-coord approx` | `real` | `certified_sign_until` | `structural-facts` | 3 |
+| `matrix3/hyperreal-symbolic/mat3 transform vec3 batch all-coord approx` | `real` | `certified_sign_until` | `computable-refine` | 8 |
+| `matrix3/hyperreal-symbolic/mat3 transform vec3 batch all-coord approx` | `real` | `certified_sign_until` | `structural-facts` | 4 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch all-coord approx` | `real` | `constructor` | `rational` | 4 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch all-coord approx` | `real` | `definitely_zero` | `rational-sign` | 1 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch all-coord approx` | `real` | `dot_product` | `dot3-structural-real-tree` | 12 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch all-coord approx` | `real` | `mul` | `symbolic-class-table` | 8 |
-| `matrix3/hyperreal-symbolic/mat3 transform vec3 batch all-coord approx` | `real` | `structural_facts` | `scaled-computable` | 9 |
+| `matrix3/hyperreal-symbolic/mat3 transform vec3 batch all-coord approx` | `real` | `structural_facts` | `scaled-computable` | 12 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch one-coord approx` | `computable` | `constructor` | `cached-e-internal` | 4 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch one-coord approx` | `computable` | `constructor` | `cached-pi` | 16 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch one-coord approx` | `computable` | `constructor` | `rational-node` | 28 |
@@ -2274,19 +2278,19 @@ This table groups raw cross-stack labels into Yap-aligned diagnostic buckets. It
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch structural facts` | `computable` | `constructor` | `cached-pi` | 16 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch structural facts` | `computable` | `constructor` | `rational-node` | 28 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch structural facts` | `computable` | `constructor` | `shared-constant-wrapper` | 20 |
-| `matrix3/hyperreal-symbolic/mat3 transform vec3 batch structural facts` | `computable` | `structural_facts` | `exact-sign-cache` | 3 |
-| `matrix3/hyperreal-symbolic/mat3 transform vec3 batch structural facts` | `computable` | `zero_status` | `exact-sign-cache` | 3 |
-| `matrix3/hyperreal-symbolic/mat3 transform vec3 batch structural facts` | `computable` | `zero_status` | `unknown` | 6 |
+| `matrix3/hyperreal-symbolic/mat3 transform vec3 batch structural facts` | `computable` | `structural_facts` | `exact-sign-cache` | 4 |
+| `matrix3/hyperreal-symbolic/mat3 transform vec3 batch structural facts` | `computable` | `zero_status` | `exact-sign-cache` | 4 |
+| `matrix3/hyperreal-symbolic/mat3 transform vec3 batch structural facts` | `computable` | `zero_status` | `unknown` | 8 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch structural facts` | `hyperlattice_matrix` | `helper` | `transform-vector3-dense` | 4 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch structural facts` | `hyperlattice_matrix` | `method` | `transform-vector-vec3-batch` | 1 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch structural facts` | `rational` | `add` | `word-sized` | 8 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch structural facts` | `rational` | `arithmetic-reuse` | `first-observation` | 8 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch structural facts` | `rational` | `comparison` | `word-sized` | 4 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch structural facts` | `rational` | `div` | `word-sized` | 4 |
-| `matrix3/hyperreal-symbolic/mat3 transform vec3 batch structural facts` | `rational` | `linear` | `retained-sum` | 18 |
+| `matrix3/hyperreal-symbolic/mat3 transform vec3 batch structural facts` | `rational` | `linear` | `retained-sum` | 24 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch structural facts` | `rational` | `mul` | `retained-product` | 12 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch structural facts` | `rational` | `mul-div` | `proven-reduced-word-product` | 4 |
-| `matrix3/hyperreal-symbolic/mat3 transform vec3 batch structural facts` | `rational` | `neg` | `pooled-fraction` | 9 |
+| `matrix3/hyperreal-symbolic/mat3 transform vec3 batch structural facts` | `rational` | `neg` | `pooled-fraction` | 12 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch structural facts` | `rational` | `word-reduction` | `other-small-odd-denominator` | 8 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch structural facts` | `rational` | `word-result` | `cached-small-general-fraction` | 4 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch structural facts` | `rational` | `word-result` | `small-general-fraction` | 8 |
@@ -2297,8 +2301,8 @@ This table groups raw cross-stack labels into Yap-aligned diagnostic buckets. It
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch structural facts` | `real` | `definitely_zero` | `rational-sign` | 1 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch structural facts` | `real` | `dot_product` | `dot3-structural-real-tree` | 12 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 batch structural facts` | `real` | `mul` | `symbolic-class-table` | 8 |
-| `matrix3/hyperreal-symbolic/mat3 transform vec3 batch structural facts` | `real` | `structural_facts` | `scaled-computable` | 9 |
-| `matrix3/hyperreal-symbolic/mat3 transform vec3 batch structural facts` | `real` | `zero_status` | `scaled-computable` | 9 |
+| `matrix3/hyperreal-symbolic/mat3 transform vec3 batch structural facts` | `real` | `structural_facts` | `scaled-computable` | 12 |
+| `matrix3/hyperreal-symbolic/mat3 transform vec3 batch structural facts` | `real` | `zero_status` | `scaled-computable` | 12 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 one-coord approx` | `computable` | `constructor` | `cached-e-internal` | 1 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 one-coord approx` | `computable` | `constructor` | `cached-pi` | 4 |
 | `matrix3/hyperreal-symbolic/mat3 transform vec3 one-coord approx` | `computable` | `constructor` | `rational-node` | 7 |
@@ -2541,6 +2545,7 @@ This table groups raw cross-stack labels into Yap-aligned diagnostic buckets. It
 | `matrix4/hyperreal-rational/mat4 transform vec4` | `real` | `zero_one_or_minus_one` | `identity-facts` | 1 |
 | `matrix4/hyperreal-rational/mat4 transform vec4 all-coord approx` | `hyperlattice_matrix` | `helper` | `transform-vector-point` | 1 |
 | `matrix4/hyperreal-rational/mat4 transform vec4 all-coord approx` | `hyperlattice_matrix` | `op` | `transform-vector-owned-owned` | 1 |
+| `matrix4/hyperreal-rational/mat4 transform vec4 all-coord approx` | `hyperlattice_vector` | `export` | `to-f64-array-lossy` | 1 |
 | `matrix4/hyperreal-rational/mat4 transform vec4 all-coord approx` | `rational` | `dot_product` | `word-sized` | 4 |
 | `matrix4/hyperreal-rational/mat4 transform vec4 all-coord approx` | `rational` | `linear` | `retained-sum` | 3 |
 | `matrix4/hyperreal-rational/mat4 transform vec4 all-coord approx` | `rational` | `unit-shift` | `published-integer` | 1 |
@@ -2575,6 +2580,7 @@ This table groups raw cross-stack labels into Yap-aligned diagnostic buckets. It
 | `matrix4/hyperreal-rational/mat4 transform vec4 batch all-coord approx` | `hyperlattice_matrix` | `helper` | `transform-vector4-batch-point-all-nonzero` | 1 |
 | `matrix4/hyperreal-rational/mat4 transform vec4 batch all-coord approx` | `hyperlattice_matrix` | `helper` | `transform-vector4-point-all-nonzero` | 4 |
 | `matrix4/hyperreal-rational/mat4 transform vec4 batch all-coord approx` | `hyperlattice_matrix` | `method` | `transform-vector-vec4-batch` | 1 |
+| `matrix4/hyperreal-rational/mat4 transform vec4 batch all-coord approx` | `hyperlattice_vector` | `export` | `to-f64-array-lossy` | 4 |
 | `matrix4/hyperreal-rational/mat4 transform vec4 batch all-coord approx` | `rational` | `dot_product` | `word-sized` | 16 |
 | `matrix4/hyperreal-rational/mat4 transform vec4 batch all-coord approx` | `rational` | `linear` | `retained-sum` | 12 |
 | `matrix4/hyperreal-rational/mat4 transform vec4 batch all-coord approx` | `rational` | `unit-shift` | `published-integer` | 4 |
@@ -2609,6 +2615,7 @@ This table groups raw cross-stack labels into Yap-aligned diagnostic buckets. It
 | `matrix4/hyperreal-rational/mat4 transform vec4 batch direction` | `real` | `zero_status` | `zero-scale` | 1 |
 | `matrix4/hyperreal-rational/mat4 transform vec4 batch direction all-coord approx` | `hyperlattice_matrix` | `helper` | `transform-vector4-batch-direction` | 5 |
 | `matrix4/hyperreal-rational/mat4 transform vec4 batch direction all-coord approx` | `hyperlattice_matrix` | `method` | `transform-vector-vec4-batch` | 1 |
+| `matrix4/hyperreal-rational/mat4 transform vec4 batch direction all-coord approx` | `hyperlattice_vector` | `export` | `to-f64-array-lossy` | 4 |
 | `matrix4/hyperreal-rational/mat4 transform vec4 batch direction all-coord approx` | `rational` | `dot_product` | `word-sized` | 16 |
 | `matrix4/hyperreal-rational/mat4 transform vec4 batch direction all-coord approx` | `rational` | `retained-facts` | `non-dyadic-hit` | 6 |
 | `matrix4/hyperreal-rational/mat4 transform vec4 batch direction all-coord approx` | `rational` | `word-reduction` | `power-of-seven-denominator` | 16 |
@@ -2715,6 +2722,7 @@ This table groups raw cross-stack labels into Yap-aligned diagnostic buckets. It
 | `matrix4/hyperreal-rational/mat4 transform vec4 no-translation` | `real` | `zero_one_or_minus_one` | `identity-facts` | 1 |
 | `matrix4/hyperreal-rational/mat4 transform vec4 no-translation all-coord approx` | `hyperlattice_matrix` | `helper` | `transform-vector-point` | 1 |
 | `matrix4/hyperreal-rational/mat4 transform vec4 no-translation all-coord approx` | `hyperlattice_matrix` | `op` | `transform-vector-owned-owned` | 1 |
+| `matrix4/hyperreal-rational/mat4 transform vec4 no-translation all-coord approx` | `hyperlattice_vector` | `export` | `to-f64-array-lossy` | 1 |
 | `matrix4/hyperreal-rational/mat4 transform vec4 no-translation all-coord approx` | `rational` | `dot_product` | `all-zero` | 1 |
 | `matrix4/hyperreal-rational/mat4 transform vec4 no-translation all-coord approx` | `rational` | `dot_product` | `word-sized` | 3 |
 | `matrix4/hyperreal-rational/mat4 transform vec4 no-translation all-coord approx` | `rational` | `retained-facts` | `non-dyadic-hit` | 1 |
@@ -2834,6 +2842,7 @@ This table groups raw cross-stack labels into Yap-aligned diagnostic buckets. It
 | `matrix4/hyperreal-symbolic/mat4 transform direction vec4 all-coord approx` | `computable` | `structural_facts` | `exact-sign-cache` | 2 |
 | `matrix4/hyperreal-symbolic/mat4 transform direction vec4 all-coord approx` | `hyperlattice_matrix` | `helper` | `transform-vector-direction` | 1 |
 | `matrix4/hyperreal-symbolic/mat4 transform direction vec4 all-coord approx` | `hyperlattice_matrix` | `op` | `transform-vector-owned-owned` | 1 |
+| `matrix4/hyperreal-symbolic/mat4 transform direction vec4 all-coord approx` | `hyperlattice_vector` | `export` | `to-f64-array-lossy` | 1 |
 | `matrix4/hyperreal-symbolic/mat4 transform direction vec4 all-coord approx` | `rational` | `add` | `word-sized` | 6 |
 | `matrix4/hyperreal-symbolic/mat4 transform direction vec4 all-coord approx` | `rational` | `arithmetic-reuse` | `first-observation` | 6 |
 | `matrix4/hyperreal-symbolic/mat4 transform direction vec4 all-coord approx` | `rational` | `comparison` | `word-sized` | 5 |
@@ -2991,6 +3000,7 @@ This table groups raw cross-stack labels into Yap-aligned diagnostic buckets. It
 | `matrix4/hyperreal-symbolic/mat4 transform vec4 all-coord approx` | `computable` | `structural_facts` | `exact-sign-cache` | 2 |
 | `matrix4/hyperreal-symbolic/mat4 transform vec4 all-coord approx` | `hyperlattice_matrix` | `helper` | `transform-vector-full` | 1 |
 | `matrix4/hyperreal-symbolic/mat4 transform vec4 all-coord approx` | `hyperlattice_matrix` | `op` | `transform-vector-owned-owned` | 1 |
+| `matrix4/hyperreal-symbolic/mat4 transform vec4 all-coord approx` | `hyperlattice_vector` | `export` | `to-f64-array-lossy` | 1 |
 | `matrix4/hyperreal-symbolic/mat4 transform vec4 all-coord approx` | `rational` | `add` | `word-sized` | 11 |
 | `matrix4/hyperreal-symbolic/mat4 transform vec4 all-coord approx` | `rational` | `arithmetic-reuse` | `first-observation` | 11 |
 | `matrix4/hyperreal-symbolic/mat4 transform vec4 all-coord approx` | `rational` | `comparison` | `word-sized` | 7 |
@@ -3075,6 +3085,7 @@ This table groups raw cross-stack labels into Yap-aligned diagnostic buckets. It
 | `matrix4/hyperreal-symbolic/mat4 transform vec4 batch all-coord approx` | `hyperlattice_matrix` | `helper` | `transform-vector4-batch-unknown` | 1 |
 | `matrix4/hyperreal-symbolic/mat4 transform vec4 batch all-coord approx` | `hyperlattice_matrix` | `helper` | `transform-vector4-full` | 4 |
 | `matrix4/hyperreal-symbolic/mat4 transform vec4 batch all-coord approx` | `hyperlattice_matrix` | `method` | `transform-vector-vec4-batch` | 1 |
+| `matrix4/hyperreal-symbolic/mat4 transform vec4 batch all-coord approx` | `hyperlattice_vector` | `export` | `to-f64-array-lossy` | 4 |
 | `matrix4/hyperreal-symbolic/mat4 transform vec4 batch all-coord approx` | `rational` | `add` | `word-sized` | 40 |
 | `matrix4/hyperreal-symbolic/mat4 transform vec4 batch all-coord approx` | `rational` | `arithmetic-reuse` | `first-observation` | 44 |
 | `matrix4/hyperreal-symbolic/mat4 transform vec4 batch all-coord approx` | `rational` | `comparison` | `word-sized` | 28 |
@@ -3167,6 +3178,7 @@ This table groups raw cross-stack labels into Yap-aligned diagnostic buckets. It
 | `matrix4/hyperreal-symbolic/mat4 transform vec4 batch direction all-coord approx` | `computable` | `structural_facts` | `exact-sign-cache` | 22 |
 | `matrix4/hyperreal-symbolic/mat4 transform vec4 batch direction all-coord approx` | `hyperlattice_matrix` | `helper` | `transform-vector4-batch-direction` | 5 |
 | `matrix4/hyperreal-symbolic/mat4 transform vec4 batch direction all-coord approx` | `hyperlattice_matrix` | `method` | `transform-vector-vec4-batch` | 1 |
+| `matrix4/hyperreal-symbolic/mat4 transform vec4 batch direction all-coord approx` | `hyperlattice_vector` | `export` | `to-f64-array-lossy` | 4 |
 | `matrix4/hyperreal-symbolic/mat4 transform vec4 batch direction all-coord approx` | `rational` | `add` | `word-sized` | 24 |
 | `matrix4/hyperreal-symbolic/mat4 transform vec4 batch direction all-coord approx` | `rational` | `arithmetic-reuse` | `first-observation` | 24 |
 | `matrix4/hyperreal-symbolic/mat4 transform vec4 batch direction all-coord approx` | `rational` | `comparison` | `word-sized` | 20 |
@@ -3432,6 +3444,7 @@ This table groups raw cross-stack labels into Yap-aligned diagnostic buckets. It
 | `matrix4/hyperreal-symbolic/mat4 transform vec4 no-translation all-coord approx` | `computable` | `structural_facts` | `exact-sign-cache` | 2 |
 | `matrix4/hyperreal-symbolic/mat4 transform vec4 no-translation all-coord approx` | `hyperlattice_matrix` | `helper` | `transform-vector-full` | 1 |
 | `matrix4/hyperreal-symbolic/mat4 transform vec4 no-translation all-coord approx` | `hyperlattice_matrix` | `op` | `transform-vector-owned-owned` | 1 |
+| `matrix4/hyperreal-symbolic/mat4 transform vec4 no-translation all-coord approx` | `hyperlattice_vector` | `export` | `to-f64-array-lossy` | 1 |
 | `matrix4/hyperreal-symbolic/mat4 transform vec4 no-translation all-coord approx` | `rational` | `add` | `word-sized` | 6 |
 | `matrix4/hyperreal-symbolic/mat4 transform vec4 no-translation all-coord approx` | `rational` | `arithmetic-reuse` | `first-observation` | 6 |
 | `matrix4/hyperreal-symbolic/mat4 transform vec4 no-translation all-coord approx` | `rational` | `comparison` | `word-sized` | 2 |

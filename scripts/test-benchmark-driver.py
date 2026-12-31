@@ -346,6 +346,29 @@ class MathbenchReports(unittest.TestCase):
             for size in (3, 4) for op in methods for model in ("from-f64", "rational")
         ])
 
+    def test_transform_batch_consumers_visit_every_vector(self):
+        """Check four vector exports and one extra sign and zero query per lane over construction."""
+        self.invoke("--dispatch-trace-only", "--trace-dispatch-filter",
+                    "transform vec3 batch,transform vec4 batch", mode="trace")
+        rows = (self.root / "dispatch_trace.md").read_text().splitlines()
+        for size, direction in ((3, ""), (4, ""), (4, " direction")):
+            for model in ("rational", "symbolic"):
+                name = (f"matrix{size}/hyperreal-{model}/mat{size} transform "
+                        f"vec{size} batch{direction}")
+
+                def events(suffix, engine, op):
+                    """Sum every dispatch route for one operation in this row."""
+                    prefix = f"| `{name}{suffix}` | `{engine}` | `{op}` |"
+                    return sum(int(row.split("|")[-2]) for row in rows if row.startswith(prefix))
+
+                for op in ("structural_facts", "zero_status"):
+                    with self.subTest(row=name, consumer=op):
+                        baseline = events("", "real", op)
+                        self.assertEqual(events(" structural facts", "real", op) - baseline, 4 * size)
+                with self.subTest(row=name, consumer="exports"):
+                    self.assertEqual(events(" all-coord approx", "hyperlattice_vector", "export"), 4)
+                    self.assertEqual(events(" one-coord approx", "hyperlattice_vector", "export"), 0)
+
     def test_matrix_profile_matches_real_events(self):
         """Compare per-call profile cells with independent passes and pinned raw path totals."""
         kernels = "direct_div_matrix_checked,known_lower_triangular_inverse"

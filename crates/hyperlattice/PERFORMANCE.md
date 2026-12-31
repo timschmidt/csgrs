@@ -14,13 +14,26 @@ prepared-matrix names in older sections may no longer exist. Consult the current
 [API guide](README.md) and generated Rustdoc for supported entry points; use the
 linked checkpoints for historical build, input, and measurement provenance.
 
-Cross-engine row names do not establish equal completed contracts. The current
-`numerica128` adapter uses SymbolicaFloat; GMP/MPFR uses Rug and `symbolica` uses
-symbolic expressions. Input construction, checked-domain handling, cancellation,
-ownership/setup costs, retained caches, and output materialization can differ.
+The `numerica128` rows use Numerica's Rug-backed `Float` through Symbolica.
+The 128 specifies import precision in bits. With the locked dependencies,
+`sqrt(128)` returns 129 bits and `exp(128)` returns 121. The direct Rug/MPFR
+adapter keeps 128 bits for both. These are storage precisions. The
+[adapter tests](tests/mathbench_engines.rs) check them independently of timing.
+The `symbolica` rows construct Atom expressions without a target precision.
+
+Input construction, checked-domain handling, cancellation, ownership and setup
+costs, retained caches, and output materialization can differ.
 Even a common primitive export does not by itself establish identical exact inputs,
 certainty, or error guarantees. Historical timing ratios are retained below, but
 do not certify interchangeable arithmetic or an end-to-end geometry speedup.
+
+The stored matrix transform timings predate finite export and sign refinement
+checks. The symbolic Mat3 batch labeled `all-coord approx` exported only
+nine of twelve coordinates. Both Mat3 batch `structural facts` rows queried
+only those first nine lanes. The corrected workloads visit all four vectors
+and preserve unknown structural facts. Compare fresh measurements from the
+same workload revision. The dispatch report counts whole-vector exports
+separately from individual scalar conversions.
 
 | Artifact | What it records | Limits when interpreting it |
 | --- | --- | --- |

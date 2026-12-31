@@ -19243,3 +19243,81 @@ digest `33193b330a63d27e7c72f3f1bde7bcadaf95686517a5196d26324b1bcc011ef6`).
 - Whole-file SHA-256 `crates/hyperlattice/examples/write_benchmarks_md.rs` `f89cbafbfbb58c5fb849d84a5a86b30b6bbd30723870a22f735c6114c4dedee0`
 - Whole-file SHA-256 `crates/hyperlattice/tests/gmp_benchmark_coverage.rs` `b816d46bdc505e3df32f4f1bbb44a7bec7381bb7c25ac126756f25b4247defa3`
 - Whole-file SHA-256 `crates/hyperlattice/tests/support/representation_products.rs` `682cc61762d6448d426b026f9ddf53bdc90cfb58d8901622cec9c6caa82b7bf9`
+
+## Hyperlattice comparison engines (31 December 2026)
+
+Reviewed three complete sources against parent
+`88e6c0e17f6259fcee66654555e22e104a0cc70c`. This covers 34 of 81
+Hyperlattice Rust files and 1,227 of 3,660 across the repository at
+recorded versions. The five other operation registrars received caller
+and documentation updates only. They remain in the review queue.
+
+### Benchmark contracts
+
+- The adapters own conversion, finite precision and expression
+  construction for comparison workloads (P1, P5, P6, P35–P37).
+  Symbolica re-exports Numerica's Rug-backed Float. With 128-bit
+  imports, the locked Numerica square root of 128 uses 129 bits and
+  its exponential uses 121. Direct Rug uses 128 for both. The tests
+  check storage precision separately from arithmetic answers.
+  The Atom adapter constructs expressions from binary floats. Removed
+  its unused precision argument and updated both macro schedules
+  and every direct caller. The modules are public within the benchmark
+  and integration test executables. No library exports changed.
+- The direct MPFR adapter panicked at unsigned exponent 2³². It now
+  passes all 64 bits to Rug. Tested zero with a wide exponent to
+  detect truncation, parity through the maximum exponent and retained
+  operand precision. Independent dyadic examples check inverses with
+  usable pivots, determinant signs, column order, fourth-lane weight,
+  the Euclidean dot and a complex square. External inversion still
+  assumes usable inputs. The four-dimensional adapters never swap rows.
+- Reviewed the 15 vector, 35 Mat3, 61 Mat4 and 180 trigonometric rows,
+  including their separate trace closures. Fixed authored ratios,
+  symbolic inputs and cycling binary inputs differ. In particular,
+  the binary range-reduction fixture loses the tiny addend to 1000π.
+  Direction inputs can acquire nonzero weight. The no-translation
+  fixtures have zero final columns and are singular.
+- The symbolic Mat3 batch exported nine of twelve coordinates. Both
+  Mat3 fact consumers also stopped at nine. Timed and trace consumers
+  now cover all four vectors, using the finite vector export for
+  all-coordinate requests. Structural queries keep unknowns and
+  request every sign before querying zero statuses. Explicit sign
+  refinement requires a resolved sign. The six batch families check
+  four vector exports and twelve or sixteen additional queries of
+  each kind against the construction baseline.
+
+### Checks and limits
+
+- The adapter-only edit left the full debug trace byte-identical.
+  After correcting consumers, only thirteen all-coordinate rows
+  and two Mat3 fact rows changed in debug and in the optimized
+  report against its checked-in predecessor. One-coordinate requests
+  remain scalar. All 1,604 Criterion names ran once in test mode
+  in the same order. Cycling inputs need further iterations for
+  full traversal. Historical timings predate the completion checks.
+  No speed, accuracy or common-workload equivalence is inferred.
+- Both modes rejected four injected faults in a disposable copy,
+  including a short batch, nonfinite coordinate, missing vector
+  export and unresolved sign. Twelve focused Rust tests passed.
+  An extra concurrent driver invocation hit Symbolica's process
+  limit. All thirteen final driver tests passed in isolation.
+- Workspace formatting, selected include formatting, affected Clippy
+  with trace off and on, Rust 1.95 compilation, and nightly all-feature
+  private library docs passed. Three private inventories checked
+  404 page visits and 78 generated method visits without errors.
+  The expanded harness documented all three registered tests.
+  The literal scan found 104,378 of 106,358 declarations and all
+  1,300 local declarations. The other items use 1,977 inner module
+  comments and three README inclusions. All 115 integration digests
+  matched. Budget, 114 archive and audit tests and scope checks passed.
+  The CORE report still matches archived observations including R9
+  and T5. No fresh CORE run or full CI suite was performed.
+
+Local evidence branch `rustdoc-engines-20261231` at
+`5f2ea7e5040d85d934047c4f6cb2f5a847d1aa42` retains
+`docs/evidence/2026-12-31-engines` (60 files, 923,093 bytes,
+digest `452adb5db55d84b1eda11ccae1c8c76bcd9225508c22c018d3811c3af2c01418`).
+
+- Whole-file SHA-256 `crates/hyperlattice/benches/mathbench/engines.rs` `a5404bec18c4a9d0c5cecc7b030cc155201f276021b247f86a9539168509f7f5`
+- Whole-file SHA-256 `crates/hyperlattice/benches/mathbench/comparisons.rs` `688e0ffaf746be6e0b5e099c7a3a8a70eaad17b62b47995854cef49bca975c84`
+- Whole-file SHA-256 `crates/hyperlattice/tests/mathbench_engines.rs` `76991e2b7fa9975e659ebd960d74ff5033361be94804f70b646e2b0adbba83aa`

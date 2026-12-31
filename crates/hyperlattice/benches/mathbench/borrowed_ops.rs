@@ -527,10 +527,9 @@ fn bench_borrowed_operations(c: &mut Criterion) {
 
 /// Registers sixty adapter rows sharing the native borrowed-operation row names.
 ///
-/// Evaluates the group and label expressions once, creates the selected engine
-/// context with argument 128, and retains four cases per operand family before
-/// timing. The engine identifier supplies the scalar, vector, matrix and complex
-/// methods; its wrapper documents the meaning of that context argument. The
+/// Evaluates the group, label and context expressions once and retains four
+/// cases per operand family before timing. The engine identifier supplies the
+/// scalar, vector, matrix and complex methods used with that context. The
 /// schedule has twenty scalar rows, fourteen vector rows, eighteen matrix rows,
 /// two matrix-vector products and six complex rows, without native trace hooks.
 ///
@@ -550,10 +549,10 @@ fn bench_borrowed_operations(c: &mut Criterion) {
 /// absent here; backend division behavior applies. Matching row names establish
 /// neither identical measured work nor a common exactness/completion contract.
 macro_rules! bench_external_borrowed_operations {
-    ($engine:ident, $group:expr, $label:expr) => {{
+    ($engine:ident, $context:expr, $group:expr, $label:expr) => {{
         let group = $group;
         let label = $label;
-        let ctx = $engine::Ctx::new(128);
+        let ctx = $context;
         let scalar_pairs = [
             (ctx.f(2.5), ctx.f(1.25)),
             (ctx.f(1.0e-12), ctx.f(-1.0e-12)),
@@ -907,15 +906,20 @@ macro_rules! bench_external_borrowed_operations {
 
 /// Instantiates the sixty-row adapter schedule using Symbolica's `Float` backend.
 ///
-/// The `numerica128` label denotes the local `numerica_engine`, not a separate
-/// Numerica dependency. Its context requests 128-bit precision for imported
-/// binary-float fixtures and arithmetic. The shared macro's borrowed ownership
+/// The `numerica128` label denotes Numerica's Float re-exported by Symbolica.
+/// Imports request 128 bits. Arithmetic can change the result precision.
+/// The shared macro's borrowed ownership
 /// semantics and ordinary timing apply, without native exactness certification.
 fn bench_numerica_borrowed_operations(
     group: &mut BenchmarkGroup<'_, criterion::measurement::WallTime>,
     label: &str,
 ) {
-    bench_external_borrowed_operations!(numerica_engine, group, label);
+    bench_external_borrowed_operations!(
+        numerica_engine,
+        numerica_engine::Ctx::new(128),
+        group,
+        label
+    );
 }
 
 /// Instantiates the sixty-row adapter schedule using Rug/MPFR at 128-bit precision.
@@ -927,18 +931,17 @@ fn bench_gmp_borrowed_operations(
     group: &mut BenchmarkGroup<'_, criterion::measurement::WallTime>,
     label: &str,
 ) {
-    bench_external_borrowed_operations!(gmp_engine, group, label);
+    bench_external_borrowed_operations!(gmp_engine, gmp_engine::Ctx::new(128), group, label);
 }
 
 /// Instantiates the sixty-row adapter schedule using Symbolica `Atom` expressions.
 ///
-/// The context stores the supplied 128 but these scalar, linear and complex
-/// operations do not use it as a precision setting. Fixtures enter through
+/// The stateless context builds expressions. Fixtures enter through
 /// `Atom::num` from binary floats. Borrowed adapter calls and clone variants follow
 /// the shared macro; no common 128-bit or native certification contract is asserted.
 fn bench_symbolica_borrowed_operations(
     group: &mut BenchmarkGroup<'_, criterion::measurement::WallTime>,
     label: &str,
 ) {
-    bench_external_borrowed_operations!(symbolica_engine, group, label);
+    bench_external_borrowed_operations!(symbolica_engine, symbolica_engine::Ctx, group, label);
 }

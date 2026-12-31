@@ -3058,7 +3058,7 @@ fn bench_matrix_operations_for<F>(
 /// GMP and Atom order, each adding thirty-nine rows under the inherited Criterion settings.
 ///
 /// The Numerica label uses Symbolica Float, GMP uses Rug/MPFR, and both request 128
-/// at construction; the Atom context stores 128 without using it. This wrapper closes
+/// bits at construction. Atom has no precision setting. This wrapper closes
 /// the group but asserts no shared numerical accuracy, output-materialization contract,
 /// certainty receipt or dispatch schedule across those differently implemented models.
 fn bench_matrix_operations(c: &mut Criterion) {
@@ -3200,8 +3200,8 @@ fn bench_targeted_matrix_forms(c: &mut Criterion) {
 
 /// Registers thirty-nine floating matrix rows under the historical Numerica comparison label.
 ///
-/// Uses the local Symbolica Float adapter with requested construction precision 128,
-/// not a separate Numerica library. Ordinary scalar/matrix adapter work supplies the
+/// Uses Numerica's Float through Symbolica with 128-bit imports.
+/// Ordinary scalar/matrix adapter work supplies the
 /// numerical behavior; shared row names do not establish equivalence to native exact
 /// operations or an independently certified accuracy contract.
 ///
@@ -3631,7 +3631,7 @@ fn bench_gmp_matrix_operations(
 
 /// Registers thirty-nine Atom matrix rows, constructing expressions without requesting numerical output.
 ///
-/// The local context stores 128 but never uses it to set precision. Fixtures import
+/// The stateless context has no precision setting. Fixtures import
 /// precomputed f64 values; they are not recovered exact decimal or symbolic-constant
 /// sources. Atom simplification may occur during construction, but these rows do not
 /// request evaluation to the accuracy of either floating adapter or the native model.
@@ -3657,7 +3657,7 @@ fn bench_symbolica_matrix_operations(
     group: &mut BenchmarkGroup<'_, criterion::measurement::WallTime>,
     label: &str,
 ) {
-    let ctx = symbolica_engine::Ctx::new(128);
+    let ctx = symbolica_engine::Ctx;
     let lhs3_cases = sample_mat3_cases().map(|value| symbolica_engine::Mat3::new(&ctx, value.m));
     let rhs3_cases = sample_mat3_b_cases().map(|value| symbolica_engine::Mat3::new(&ctx, value.m));
     let lhs4_cases = sample_mat4_cases().map(|value| symbolica_engine::Mat4::new(&ctx, value.m));

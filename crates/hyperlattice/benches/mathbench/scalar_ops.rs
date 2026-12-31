@@ -684,7 +684,7 @@ fn bench_scalar_operations(c: &mut Criterion) {
 /// makes the tiny case exactly 1/10¹² with root 1/10⁶; `s` instead preserves its
 /// binary-float value. Imported E is not the symbolic constant e.
 ///
-/// Inputs and three external contexts with argument 128 are created outside timing.
+/// Inputs and three external contexts are created outside timing.
 /// Each ordinary iteration clones a native scalar and unwraps its square root, or
 /// borrows an external input for the adapter's sqrt, then destroys the output.
 /// There is no cursor, trace hook, output conversion or exact-value assertion.
@@ -695,7 +695,7 @@ fn bench_scalar_sqrt_cases(c: &mut Criterion) {
     let mut group = c.benchmark_group("scalar_sqrt_cases");
     let numerica_ctx = numerica_engine::Ctx::new(128);
     let gmp_ctx = gmp_engine::Ctx::new(128);
-    let symbolica_ctx = symbolica_engine::Ctx::new(128);
+    let symbolica_ctx = symbolica_engine::Ctx;
 
     for (name, value) in [
         ("perfect_9", 9.0),
@@ -732,7 +732,7 @@ fn bench_scalar_sqrt_cases(c: &mut Criterion) {
 ///
 /// Each of half, negative 1e-12, twenty and negative twenty is paired with sinh,
 /// cosh and tanh for two native models and three adapters. Inputs and external
-/// contexts with argument 128 precede timing. Native `s` preserves binary-float
+/// contexts precede timing. Native `s` preserves binary-float
 /// values; `qr` authors displayed-decimal rationals. Ordinary iterations time
 /// operation selection, native clones or borrowed adapter calls, and destruction
 /// of the result. Native Results are unwrapped; no numeric oracle, trace hook,
@@ -746,7 +746,7 @@ fn bench_scalar_hyperbolic_cases(c: &mut Criterion) {
     let mut group = c.benchmark_group("scalar_hyperbolic_cases");
     let numerica_ctx = numerica_engine::Ctx::new(128);
     let gmp_ctx = gmp_engine::Ctx::new(128);
-    let symbolica_ctx = symbolica_engine::Ctx::new(128);
+    let symbolica_ctx = symbolica_engine::Ctx;
 
     for (name, value) in [
         ("half", 0.5),
@@ -903,8 +903,9 @@ fn bench_scalar_hyperbolic_f64_cases(c: &mut Criterion) {
 /// Registers five retained-input exp(128) rows and two native diagnostic hooks.
 ///
 /// Native inputs use exact binary 128 and the ratio 128/1, which denote the same
-/// integer. External contexts receive argument 128 and import that integer before
-/// timing. Ordinary iterations clone the native input and unwrap exp, or borrow
+/// integer. External adapters import that integer before timing. The locked
+/// Numerica backend returns a 121-bit result from this 128-bit input.
+/// Ordinary iterations clone the native input and unwrap exp, or borrow
 /// it for the adapter, then destroy the result. Each enabled/selected native trace
 /// hook constructs exp once before timing, allowing retained evidence to be reused.
 ///
@@ -920,7 +921,7 @@ fn bench_large_integer_exp(c: &mut Criterion) {
     let numerica = numerica_ctx.f(128.0);
     let gmp_ctx = gmp_engine::Ctx::new(128);
     let gmp = gmp_ctx.f(128.0);
-    let symbolica_ctx = symbolica_engine::Ctx::new(128);
+    let symbolica_ctx = symbolica_engine::Ctx;
     let symbolica = symbolica_ctx.f(128.0);
 
     trace_dispatch_row("scalar_large_integer_exp/hyperreal/exp_128", || {
@@ -953,8 +954,8 @@ fn bench_large_integer_exp(c: &mut Criterion) {
 
 /// Registers forty scalar rows through the local Symbolica Float adapter.
 ///
-/// The Numerica label uses `numerica_engine` and requests precision 128, not a
-/// separate Numerica crate. Four-case families parallel the native schedule but
+/// Symbolica re-exports Numerica's Float. Imports request 128 bits.
+/// Four-case families parallel the native schedule but
 /// import binary-float values; even the tiny perturbation of 1000 PI is already
 /// rounded away. Constants are constructed inside timing; other inputs are retained.
 /// Ordinary `iter` times selection, borrowed adapter calls (including internal
@@ -1302,8 +1303,8 @@ fn bench_gmp_scalar_operations(
 
 /// Registers forty scalar rows constructing Symbolica Atom expressions.
 ///
-/// Binary-float fixtures enter through `Atom::num` before timing; the stored 128
-/// context argument is not used as a numeric precision setting by these methods.
+/// Binary-float fixtures enter through `Atom::num` before timing.
+/// The stateless context has no numeric precision setting.
 /// The e/pi constant rows also import binary-float constants, and tau multiplies
 /// the imported pi by two, unlike the native symbolic constants. Ordinary `iter`
 /// times selection, borrowed adapter operations and destruction without requesting
@@ -1321,7 +1322,7 @@ fn bench_symbolica_scalar_operations(
     group: &mut BenchmarkGroup<'_, criterion::measurement::WallTime>,
     label: &str,
 ) {
-    let ctx = symbolica_engine::Ctx::new(128);
+    let ctx = symbolica_engine::Ctx;
     let arithmetic_cases = [
         (2.5, 1.25),
         (1.0e-12, -1.0e-12),
