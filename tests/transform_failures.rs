@@ -325,6 +325,10 @@ fn parts_retain_strict_failures_and_measure_exact_distances() {
     let undecided = |predicate| ValidationError::PredicateUndecided {
         predicate,
         policy: hyperlimit::PredicatePolicy::STRICT,
+        refinement: Some(hyperlimit::PredicateRefinement {
+            needed: hyperlimit::RefinementNeed::RealRefinement,
+            stage: hyperlimit::Escalation::Undecided,
+        }),
     };
     assert_eq!(
         mounting(vector.clone(), None).unwrap_err(),
@@ -390,6 +394,10 @@ fn mating_preserves_roll_and_normalization_failures() {
         ValidationError::PredicateUndecided {
             predicate: "projected attachment up vector",
             policy: hyperlimit::PredicatePolicy::STRICT,
+            refinement: Some(hyperlimit::PredicateRefinement {
+                needed: hyperlimit::RefinementNeed::RealRefinement,
+                stage: hyperlimit::Escalation::Undecided
+            }),
         }
     );
     let mut child = parent.clone();
@@ -520,7 +528,11 @@ fn blueprint_projection_uncertainty_is_atomic() {
             annotate(&mut view, &measure, "uncertain").err(),
             Some(ValidationError::PredicateUndecided {
                 predicate,
-                policy: hyperlimit::PredicatePolicy::STRICT
+                policy: hyperlimit::PredicatePolicy::STRICT,
+                refinement: Some(hyperlimit::PredicateRefinement {
+                    needed: hyperlimit::RefinementNeed::RealRefinement,
+                    stage: hyperlimit::Escalation::Undecided
+                }),
             })
         );
         assert_eq!(view.edges, saved);

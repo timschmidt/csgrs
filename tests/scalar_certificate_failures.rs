@@ -409,6 +409,7 @@ fn svg_import_retains_the_typed_scalar_failure() {
         error,
         IoError::Construction {
             format: "SVG",
+            line: None,
             source: ValidationError::Scalar(Problem::UnknownCertificate),
         },
     ));

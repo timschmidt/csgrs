@@ -1,4 +1,7 @@
 //! STL import and export for native Hypermesh triangle geometry.
+//!
+//! Both writers return [`IoError::Construction`] with the original mesh
+//! diagnostic when a triangle references a missing vertex.
 
 use crate::io::{
     IoError, decimal_f64, finite_f32, finite_f64, finite_triangle_normal, single_line_metadata,
@@ -84,28 +87,6 @@ pub fn to_stl_binary_artifact(
     })
 }
 
-/// Clones triangle coordinates in corner order, rejecting missing indices as text.
-/// This checks references only, not geometric nondegeneracy or mesh topology.
-fn triangle_points(mesh: &TriangleMesh, triangle: &Triangle) -> Result<[Point3; 3], IoError> {
-    let [a, b, c] = triangle.indices();
-    let point = |index| {
-        mesh.positions
-            .get(index)
-            .cloned()
-            .ok_or_else(|| IoError::Geometry {
-                format: "STL",
-                detail: format!("triangle references missing position {index}"),
-            })
-    };
-    Ok([point(a)?, point(b)?, point(c)?])
-}
-
-/// Computes the shared finite binary64 normal, retaining its STL-labeled failures.
-/// Cross-product underflow/overflow can fail even for an exact nondegenerate face.
-fn triangle_normal(points: &[Point3; 3]) -> Result<[f64; 3], IoError> {
-    finite_triangle_normal(points.each_ref(), "STL")
-}
-
 /// Checks the binary header's unsigned 32-bit face count before encoding or caching.
 /// This is a format limit, not a bound on allocation size or total conversion work.
 fn validate_binary_triangle_count(count: usize) -> Result<(), IoError> {
@@ -132,8 +113,10 @@ pub fn to_stl_ascii(mesh: &TriangleMesh, name: &str) -> Result<String, IoError> 
     let name = single_line_metadata(name, "STL", "solid name")?;
     let mut output = format!("solid {name}\n");
     for triangle in mesh.triangles.iter() {
-        let points = triangle_points(mesh, triangle)?;
-        let normal = triangle_normal(&points)?;
+        let points = mesh
+            .triangle_points(*triangle)
+            .map_err(|error| IoError::construction("STL", error))?;
+        let normal = finite_triangle_normal(points, "STL")?;
         output.push_str(&format!(
             "  facet normal {} {} {}\n",
             decimal_f64(normal[0]),
@@ -193,8 +176,10 @@ pub fn to_stl_binary(mesh: &TriangleMesh, name: &str) -> Result<Vec<u8>, IoError
         .triangles
         .iter()
         .map(|triangle| {
-            let points = triangle_points(mesh, triangle)?;
-            let normal = triangle_normal(&points)?;
+            let points = mesh
+                .triangle_points(*triangle)
+                .map_err(|error| IoError::construction("STL", error))?;
+            let normal = finite_triangle_normal(points, "STL")?;
             let point = |point: &Point3| {
                 Ok::<_, IoError>(Vertex::new([
                     finite_f32(&point.x, "STL", "vertex x")?,
@@ -202,7 +187,7 @@ pub fn to_stl_binary(mesh: &TriangleMesh, name: &str) -> Result<Vec<u8>, IoError
                     finite_f32(&point.z, "STL", "vertex z")?,
                 ]))
             };
-            let vertices = [point(&points[0])?, point(&points[1])?, point(&points[2])?];
+            let vertices = [point(points[0])?, point(points[1])?, point(points[2])?];
             let projected = vertices.each_ref().map(|vertex| {
                 Point3::new(
                     Real::try_from(vertex[0]).expect("finite_f32 established a finite value"),
@@ -216,10 +201,7 @@ pub fn to_stl_binary(mesh: &TriangleMesh, name: &str) -> Result<Vec<u8>, IoError
                 &projected[1],
                 &projected[2],
             )
-            .map_err(|error| IoError::Construction {
-                format: "STL",
-                source: error.into(),
-            })?
+            .map_err(|error| IoError::construction("STL", error))?
             .value
             {
                 return Err(IoError::Geometry {
@@ -313,10 +295,7 @@ fn from_stl_with_construction(
     let mesh = TriangleMesh::from_construction(positions, triangles, evidence);
     if !(mesh.positions.is_empty() && mesh.triangles.is_empty()) {
         mesh.validate_closed_pwn(&crate::GeometryContext::STRICT.mesh_context())
-            .map_err(|error| IoError::Construction {
-                format: "STL",
-                source: error.into(),
-            })?;
+            .map_err(|error| IoError::construction("STL", error))?;
     }
     Ok(mesh)
 }

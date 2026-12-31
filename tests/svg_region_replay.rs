@@ -260,6 +260,7 @@ fn svg_adapter_replays_empty_results_and_preserves_qualification() {
         export_svg(&qualified, &[], &[]),
         Err(csgrs::io::IoError::Construction {
             format: "SVG",
+            line: None,
             source: csgrs::errors::ValidationError::ExactCurve(hypercurve::ExactCurveError::Blocked(reason)),
         }) if reason.reason() == hypercurve::UncertaintyReason::Predicate
     ));

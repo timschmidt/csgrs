@@ -73,6 +73,7 @@ fn expect_source_error(
     );
     let IoError::Construction {
         format: "SVG",
+        line: None,
         source,
     } = error
     else {

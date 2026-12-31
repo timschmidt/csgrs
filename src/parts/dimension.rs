@@ -483,6 +483,10 @@ mod tests {
             Err(ValidationError::PredicateUndecided {
                 predicate: "dimension glyph bounds",
                 policy: hyperlimit::PredicatePolicy::STRICT,
+                refinement: Some(hyperlimit::PredicateRefinement {
+                    needed: hyperlimit::RefinementNeed::RealRefinement,
+                    stage: hyperlimit::Escalation::Undecided
+                }),
             })
         );
     }

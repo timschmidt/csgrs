@@ -50,7 +50,8 @@ pub fn from_vrml(bytes: &[u8]) -> Result<VrmlMeshImport, IoError> {
 /// Import a VRML scene with the selected mesh and triangulation policy.
 /// Undecided degeneracy checks return an error instead of omitting geometry.
 ///
-/// Requires a UTF-8 VRML V2.0 header. Geometry nodes are `IndexedFaceSet` with
+/// Requires a UTF-8 VRML V2.0 header, optionally preceded by one
+/// byte order mark. Geometry nodes are `IndexedFaceSet` with
 /// `Coordinate` data, under recursive `Transform`/`Group`/`Shape` nodes. Numeric
 /// text is parsed directly into exact scalars; axis-angle trigonometry remains
 /// in native scalar expressions. Transform order is `T C R SR S SR⁻¹ C⁻¹`.
@@ -65,12 +66,14 @@ pub fn from_vrml(bytes: &[u8]) -> Result<VrmlMeshImport, IoError> {
 /// nondegenerate fan triple are omitted; emitted triangles receive another native
 /// degeneracy check. A completely empty/omitted scene returns `IoError::Geometry`.
 ///
+/// Transform, predicate and triangulation failures expose their native
+/// causes through [`IoError::Construction`].
 /// Shared triangulation can fan nonplanar polygons. Success does not establish
 /// closed topology, manifoldness or faithful rendering. Local predicate certainty
 /// is returned separately from missing source history and inherited qualification.
-/// Parser/transform/native geometry failures here retain text diagnostics rather
-/// than typed nested causes. Parsing and flattening recurse, and subtree clones
-/// can expand storage; no total depth, allocation or work limit is declared.
+/// Syntax errors carry text diagnostics. Parsing and flattening recurse,
+/// and cloning reused subtrees can expand storage. The importer sets no
+/// total depth, allocation or work limit.
 pub fn from_vrml_with_context(
     bytes: &[u8],
     context: GeometryContext,
@@ -78,11 +81,8 @@ pub fn from_vrml_with_context(
     let decisions = GeometryDecisions::new(context);
     let text = std::str::from_utf8(bytes)
         .map_err(|error| malformed(format!("document is not UTF-8: {error}")))?;
-    let header = text
-        .lines()
-        .next()
-        .map(|line| line.trim_start_matches('\u{feff}').trim())
-        .unwrap_or_default();
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let header = text.lines().next().unwrap_or_default().trim();
     if !header.eq_ignore_ascii_case("#VRML V2.0 utf8") {
         return Err(IoError::Unsupported {
             format: "VRML",
@@ -115,10 +115,7 @@ pub fn from_vrml_with_context(
             &flattened.positions[c],
         )
         .map(|outcome| decisions.consume_mesh(outcome))
-        .map_err(|error| IoError::Geometry {
-            format: "VRML",
-            detail: error.to_string(),
-        })?;
+        .map_err(|error| IoError::construction("VRML", error))?;
         if !nondegenerate {
             flattened.ignored_degenerate_triangle_count = flattened
                 .ignored_degenerate_triangle_count
@@ -808,14 +805,11 @@ fn flatten_node(
                 })?;
             let base = flattened.positions.len();
             for position in positions {
-                flattened
-                    .positions
-                    .push(parent.transform_point3(position).map_err(|error| {
-                        IoError::Geometry {
-                            format: "VRML",
-                            detail: format!("scene transform failed: {error}"),
-                        }
-                    })?);
+                flattened.positions.push(
+                    parent
+                        .transform_point3(position)
+                        .map_err(|error| IoError::construction("VRML", error))?,
+                );
             }
             let mut face_indices = Vec::new();
             for polygon in polygons {
@@ -855,10 +849,7 @@ fn flatten_node(
                             points[index],
                             points[index + 1],
                         )
-                        .map_err(|error| IoError::Geometry {
-                            format: "VRML",
-                            detail: error.to_string(),
-                        })
+                        .map_err(|error| IoError::construction("VRML", error))
                         .map(|outcome| decisions.consume_mesh(outcome))?
                         {
                             nondegenerate = true;
@@ -939,7 +930,7 @@ fn transform_matrix(
         * &inverse_center)
 }
 
-/// Delegates exact axis-angle construction, retaining native failures as VRML geometry text.
+/// Delegates axis-angle construction and preserves the native scalar cause.
 /// Uses checked scalar/matrix rules rather than the selected triangulation policy.
 fn rotation_matrix(rotation: &Rotation) -> Result<Matrix4, IoError> {
     Matrix4::rotation_axis_angle(
@@ -950,10 +941,7 @@ fn rotation_matrix(rotation: &Rotation) -> Result<Matrix4, IoError> {
         ),
         rotation.angle.clone(),
     )
-    .map_err(|error| IoError::Geometry {
-        format: "VRML",
-        detail: format!("invalid axis-angle transform: {error}"),
-    })
+    .map_err(|error| IoError::construction("VRML", error))
 }
 
 /// Supplies the exact zero triple for absent center and translation fields.

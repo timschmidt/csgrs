@@ -62,10 +62,7 @@ fn indexed_geometry(mesh: &TriangleMesh) -> Result<IndexedTriangleMesh3D, IoErro
     }
     let buffers = mesh
         .to_exact_gpu_mesh_buffers()
-        .map_err(|error| IoError::Construction {
-            format: "glTF",
-            source: error.into(),
-        })?;
+        .map_err(|error| IoError::construction("glTF", error))?;
     let positions = buffers
         .vertices
         .iter()

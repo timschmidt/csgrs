@@ -3584,10 +3584,10 @@ fn retry_line_stroke(
         Ok(Ordering::Greater) => Ok(()),
         Err(refinement) if refinement.needed == hyperlimit::RefinementNeed::StorageUnavailable => {
             Err(failed(GeometryMaterializationError::Construction(
-                csgrs::errors::ValidationError::PredicateStorageUnavailable {
+                csgrs::errors::ValidationError::PredicateUndecided {
                     predicate,
                     policy: decisions.predicates,
-                    source: refinement,
+                    refinement: Some(refinement),
                 },
             )))
         }

@@ -569,6 +569,10 @@ fn undecided_path_reversal_is_reported_as_undecided() {
         ValidationError::PredicateUndecided {
             predicate: "sweep path reversal",
             policy: PredicatePolicy::STRICT,
+            refinement: Some(hyperlimit::PredicateRefinement {
+                needed: hyperlimit::RefinementNeed::RealRefinement,
+                stage: hyperlimit::Escalation::Undecided
+            }),
         }
     );
     assert_eq!(error.kind(), ValidationErrorKind::Undecided);
@@ -615,6 +619,10 @@ fn initial_tangent_orientation_is_decided_under_the_policy() {
         Err(ValidationError::PredicateUndecided {
             predicate: "sweep initial tangent orientation",
             policy: PredicatePolicy::STRICT,
+            refinement: Some(hyperlimit::PredicateRefinement {
+                needed: hyperlimit::RefinementNeed::RealRefinement,
+                stage: hyperlimit::Escalation::Undecided
+            }),
         })
     );
     let outcome = curve::sweep(&irregular_profile(), &path, GeometryContext::APPROXIMATE_512)

@@ -288,6 +288,7 @@ fn gerber_native_projection_failure() {
                 error,
                 IoError::Construction {
                     format: "Gerber",
+                    line: None,
                     source: ValidationError::ExactCurve(ExactCurveError::Invalid {
                         operation: CurveOperation2::Evaluation,
                         family: None,

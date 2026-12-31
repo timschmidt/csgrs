@@ -47,7 +47,9 @@ function describe(error: GeometryIoError): string {
     }
     case "construction": {
       const cause: GeometryValidationError = error.cause;
-      return `${format}: ${cause.code}: ${cause.message}`;
+      const line: number | undefined = error.line;
+      const location = line === undefined ? format : `${format} line ${line}`;
+      return `${location}: ${cause.code}: ${cause.message}`;
     }
     default:
       return unreachable(error);
@@ -108,6 +110,7 @@ try {
   ));
   const topology = caughtIo(() => MeshJs.fromSTL(open.toSTLBinary()));
   ensure(topology.code === "construction", "native validation failure required");
+  ensure(topology.line === undefined, "binary STL has no source line");
   const cause: GeometryValidationError = topology.cause;
   ensure(cause.code === "invalid_input", "native category must survive");
   console.log("TypeScript native STL pipeline and discriminated errors passed");

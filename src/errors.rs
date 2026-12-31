@@ -111,25 +111,28 @@ pub enum ValidationError {
     /// records consumption of the 512-bit approximation terminal.
     #[error("certified result required but the operation consumed the 512-bit approximation")]
     ApproximateOutcome,
-    /// A necessary predicate could not be decided under the selected policy.
-    #[error("{predicate} is undecided under {policy:?}")]
+    /// A required predicate could not return a decision. Inspect the
+    /// refinement before retrying. A refused reservation maps to
+    /// [`ValidationErrorKind::ResourceUnavailable`] under either policy.
+    #[error("{predicate} is undecided under {policy:?}{}", .refinement.map(|r| format!(": {r}")).unwrap_or_default())]
     PredicateUndecided {
         /// Name of the required decision that remained unresolved.
         predicate: &'static str,
         /// Predicate policy under which the decision was attempted.
         policy: hyperlimit::PredicatePolicy,
-    },
-    /// A required predicate could not reserve its working storage.
-    #[error("{predicate} could not reserve storage under {policy:?}: {source}")]
-    PredicateStorageUnavailable {
-        /// Decision for which the buffer was required.
-        predicate: &'static str,
-        /// Policy in effect when the reservation failed.
-        policy: hyperlimit::PredicatePolicy,
-        /// Classifier diagnostic, including the stage reached before failure.
+        /// Original classifier request and stage. Scalar guards and
+        /// exact representation checks may have no classifier request.
         #[source]
-        source: hyperlimit::PredicateRefinement,
+        refinement: Option<hyperlimit::PredicateRefinement>,
     },
+    /// Authored attribute rows could not be aligned with the native mesh.
+    #[cfg(feature = "attributed")]
+    #[error("{0}")]
+    AttributeAlignment(
+        /// Counts for the rejected metadata or normal array.
+        #[from]
+        crate::AttributeAlignmentError,
+    ),
     /// A geometry buffer length or byte size cannot be represented on this platform.
     #[error("geometry buffer capacity exceeds platform limits")]
     CapacityOverflow,
@@ -730,13 +733,12 @@ impl ValidationError {
             },
             Self::UnboundedTransform { .. } => ValidationErrorKind::Unbounded,
             Self::InvalidNumber(_) => ValidationErrorKind::InvalidInput,
-            Self::PredicateUndecided { .. } | Self::ApproximateOutcome => {
-                ValidationErrorKind::Undecided
-            },
+            Self::PredicateUndecided { refinement, .. } => predicate_error_kind(*refinement),
+            Self::ApproximateOutcome => ValidationErrorKind::Undecided,
+            #[cfg(feature = "attributed")]
+            Self::AttributeAlignment(_) => ValidationErrorKind::InvalidInput,
             Self::CapacityOverflow => ValidationErrorKind::ResourceExhausted,
-            Self::AllocationFailed { .. } | Self::PredicateStorageUnavailable { .. } => {
-                ValidationErrorKind::ResourceUnavailable
-            },
+            Self::AllocationFailed { .. } => ValidationErrorKind::ResourceUnavailable,
             #[cfg(feature = "image-io")]
             Self::OpenRasterBoundary { .. } | Self::DegenerateRasterContour => {
                 ValidationErrorKind::Geometry

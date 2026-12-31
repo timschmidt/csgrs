@@ -36,8 +36,9 @@ fn finite_color(color: &(Real, Real, Real)) -> Result<[f64; 3], IoError> {
 ///
 /// Validates units, XML metadata and color before projecting every stored vertex,
 /// including unused ones. Triangle references are checked afterward; their
-/// failures carry text diagnostics. Empty meshes are permitted. Neither closed
-/// topology nor nondegeneracy is checked, and source evidence is not serialized.
+/// failures retain the native index error in [`IoError::Construction`].
+/// Empty meshes are permitted. The writer omits source evidence and
+/// leaves closedness and nondegeneracy checks to the caller.
 fn serialize(
     mesh: &TriangleMesh,
     object_name: &str,
@@ -78,15 +79,8 @@ fn serialize(
     });
     for triangle in mesh.triangles.iter() {
         let [a, b, c] = triangle.indices();
-        if [a, b, c]
-            .into_iter()
-            .any(|index| index >= mesh.positions.len())
-        {
-            return Err(IoError::Geometry {
-                format: "AMF",
-                detail: "triangle references a missing position".into(),
-            });
-        }
+        mesh.triangle_points(*triangle)
+            .map_err(|error| IoError::construction("AMF", error))?;
         output.push_str(&format!(
             "<triangle><v1>{a}</v1><v2>{b}</v2><v3>{c}</v3></triangle>\n"
         ));
@@ -107,8 +101,9 @@ fn serialize(
 ///
 /// Accepted units are `meter`, `millimeter`, `micrometer`, `feet` and `inch`.
 /// The object description is XML-escaped. All stored vertices and triangle
-/// indices are emitted in one volume, including empty geometry; index bounds
-/// are checked, but closedness and nondegeneracy are not.
+/// indices are emitted in one volume, including empty geometry. Invalid
+/// indices return [`IoError::Construction`]. The caller checks closedness
+/// and nondegeneracy separately.
 pub fn to_amf(mesh: &TriangleMesh, object_name: &str, units: &str) -> Result<String, IoError> {
     serialize(mesh, object_name, units, None)
 }

@@ -182,7 +182,12 @@ fn ascii_scales_reimport_and_compose() {
 /// Downcasts both modeling and mesh causes instead of relying only on diagnostic text.
 fn assert_invalid(faces: &[Face], ascii: bool, expected: HypermeshError) {
     let error = stl::from_stl(&encode(faces, ascii)).unwrap_err();
-    let IoError::Construction { format, source } = &error else {
+    let IoError::Construction {
+        format,
+        line: None,
+        source,
+    } = &error
+    else {
         panic!("expected typed native construction failure, got {error:?}");
     };
     assert_eq!(*format, "STL");

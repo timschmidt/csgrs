@@ -315,7 +315,7 @@ fn projected_values_survive_cache_eviction_mutation_and_concurrent_use() {
     assert_fields(&output, &plane(-tiny, 0).1);
     Arc::make_mut(&mut changed.triangles)[0] = Triangle::new(0, 1, 9);
     assert!(
-        matches!(ply::to_ply(&changed, "cache"), Err(IoError::Construction {format:"PLY",source}) if source.kind() == ValidationErrorKind::InvalidInput)
+        matches!(ply::to_ply(&changed, "cache"), Err(IoError::Construction { format: "PLY", line: None, source }) if source.kind() == ValidationErrorKind::InvalidInput)
     );
     std::thread::scope(|scope| {
         for _ in 0..4 {
@@ -357,7 +357,7 @@ fn failures_remain_explicit_and_conversion_leaves_writers_untouched() {
     assert_eq!(sink, b"unchanged");
     let invalid = TriangleMesh::new(vec![], vec![Triangle::new(0, 1, 2)]);
     assert!(
-        matches!(ply::write_ply(&invalid, &mut sink, "invalid"), Err(IoError::Construction {format:"PLY",source}) if source.kind() == ValidationErrorKind::InvalidInput)
+        matches!(ply::write_ply(&invalid, &mut sink, "invalid"), Err(IoError::Construction { format: "PLY", line: None, source }) if source.kind() == ValidationErrorKind::InvalidInput)
     );
     assert_eq!(sink, b"unchanged");
     let empty_text = ply::to_ply(&solid::empty(), "empty").unwrap();

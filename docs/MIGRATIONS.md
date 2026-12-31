@@ -5,6 +5,30 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Mesh interchange diagnostics (2026-12-31)
+
+Match `ValidationError::PredicateUndecided { predicate, policy, refinement }`
+for modeling decisions. The separate `PredicateStorageUnavailable` variant
+is gone. Use `kind()` to distinguish `ResourceUnavailable` from `Undecided`.
+Inspect `Some(refinement)` for the stage and request. A guard without a
+classifier report carries `None`. Projection can try another component
+after an undecided comparison, but stops on a storage refusal.
+
+Match `IoError::Construction { format, line, source }` for native mesh,
+predicate and triangulation failures. OBJ face errors carry a one-based
+line number when available. Other adapters can return `None`. The WebAssembly
+construction error has an optional numeric `line`. Inspect the typed Rust
+source for the underlying failure, including `ValidationError::AttributeAlignment`
+for misaligned OBJ attributes. Local format checks can still return text
+diagnostics. The direct source of `IoError::StdIo` is the original
+`std::io::Error`.
+
+DXF export now returns the native out-of-bounds error for a missing
+triangle position instead of panicking. STL and AMF also retain that
+cause. Earlier metadata or coordinate checks can still fail first.
+VRML import accepts one leading UTF-8 byte order mark before the V2.0
+header and rejects repeated marks.
+
 ## Triangulation diagnostics (2026-12-31)
 
 Match `hypertri::Error::InvalidRingIndex` and `InvalidSimplex` to recover

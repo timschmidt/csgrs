@@ -1183,10 +1183,7 @@ impl GerberGrid {
 
 /// Preserve the scalar, predicate or curve failure at the Gerber boundary.
 fn gerber_construction(source: impl Into<crate::errors::ValidationError>) -> IoError {
-    IoError::Construction {
-        format: "Gerber",
-        source: source.into(),
-    }
+    IoError::construction("Gerber", source)
 }
 
 /// Emit the native material and owned holes together in each G36/G37 block.

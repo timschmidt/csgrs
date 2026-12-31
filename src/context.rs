@@ -328,9 +328,9 @@ impl GeometryDecisions {
 
     /// Consume a decided predicate and record its certainty, or report uncertainty.
     ///
-    /// Retain the caller label and policy on failure. Storage refusal keeps
-    /// the predicate diagnostic as its source. Other unknowns collapse to
-    /// `PredicateUndecided` without the refinement request.
+    /// On failure preserve the caller label, policy and classifier request.
+    /// A storage refusal stops the operation even if another geometric
+    /// witness might otherwise have been sufficient.
     pub(crate) fn decide<T>(
         &self,
         outcome: PredicateOutcome<T>,
@@ -345,25 +345,14 @@ impl GeometryDecisions {
                 }
                 Ok(value)
             },
-            PredicateOutcome::Unknown {
-                needed: needed @ hyperlimit::RefinementNeed::StorageUnavailable,
-                stage,
-            } => Err(ValidationError::PredicateStorageUnavailable {
-                predicate,
-                policy: self.context.predicate_policy(),
-                source: hyperlimit::PredicateRefinement { needed, stage },
-            }),
-            PredicateOutcome::Unknown { .. } => Err(ValidationError::PredicateUndecided {
-                predicate,
-                policy: self.context.predicate_policy(),
-            }),
+            PredicateOutcome::Unknown { needed, stage } => {
+                Err(ValidationError::PredicateUndecided {
+                    predicate,
+                    policy: self.context.predicate_policy(),
+                    refinement: Some(hyperlimit::PredicateRefinement { needed, stage }),
+                })
+            },
         }
-    }
-
-    /// Try an optional predicate, recording decided certainty and mapping unknown to
-    /// `None`. Absence is not a negative geometric classification.
-    pub(crate) fn probe<T>(&self, outcome: PredicateOutcome<T>) -> Option<T> {
-        self.decide(outcome, "optional geometry predicate").ok()
     }
 }
 
@@ -371,6 +360,31 @@ impl GeometryDecisions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Required comparisons must retain the request and stage for each
+    /// missing proof capability without consuming approximate certainty.
+    #[test]
+    fn required_predicate_preserves_refinement() {
+        use hyperlimit::{Escalation, PredicateRefinement, RefinementNeed};
+        for needed in [
+            RefinementNeed::Unsupported,
+            RefinementNeed::ExactArithmetic,
+            RefinementNeed::RealRefinement,
+        ] {
+            let request = PredicateRefinement {
+                needed,
+                stage: Escalation::Filter,
+            };
+            let decisions = GeometryDecisions::new(GeometryContext::STRICT);
+            let error = decisions
+                .decide(PredicateOutcome::<()>::unknown(needed, request.stage), "turn")
+                .unwrap_err();
+            assert_eq!(error.kind(), crate::errors::ValidationErrorKind::Undecided);
+            let cause = std::error::Error::source(&error).expect("missing refinement cause");
+            assert_eq!(cause.downcast_ref(), Some(&request));
+            assert_eq!(decisions.finish(()).certainty, GeometryCertainty::Certified);
+        }
+    }
 
     /// Storage refusal keeps its stage and policy even when approximation
     /// is permitted. The failed attempt cannot qualify a later success.
@@ -390,10 +404,10 @@ mod tests {
                 .unwrap_err();
             assert_eq!(
                 error,
-                ValidationError::PredicateStorageUnavailable {
+                ValidationError::PredicateUndecided {
                     predicate: "area",
                     policy: context.predicate_policy(),
-                    source,
+                    refinement: Some(source),
                 }
             );
             assert_eq!(

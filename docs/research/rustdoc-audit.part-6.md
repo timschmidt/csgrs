@@ -22291,3 +22291,82 @@ digest `ca9d25c6d5025d5a62967838832973464d617a0c15f218694295637be0fc9a23`).
 - Whole-file SHA-256 `tests/svg_sampled_primitive_admission.rs` `5165a80371928579a7ba44deb6fbc58c3aff86c5bfb50a75669cfa3c4b35afb8`
 - Whole-file SHA-256 `tests/svg_region_replay.rs` `fd9cc768cc56e51f4b477c438e5b5428264f4ca2a667de3afcc6474f50094680`
 - Whole-file SHA-256 `crates/hyperbrep/tests/retained_parameters.rs` `bada7d5a89aba988fb7723ff171aec1f3c4f14196f7f271dbbdebe1d4393b255`
+
+## Mesh interchange diagnostics (31 December 2026)
+
+Read the modeling context, attributed mesh, OBJ, DXF, VRML, STL, AMF,
+PLY, WebAssembly I/O errors and two mesh regression files line by line.
+For seven more files checked changes against the reviewed versions on
+`aa3264762` and carried forward unchanged sections. These cover modeling
+errors, shared I/O, SVG, scalar certificate failures and three SVG replay
+suites. Reviewed the other changed callers and tests only where affected.
+Explicit versions now match 1,457 of 3,665 Rust files.
+
+### Failure evidence and scope
+
+- On the parent a six-corner self-touching polygon lost Hypertri's
+  `NoEarFound` through OBJ and VRML. The adapters now retain that cause,
+  including OBJ face line 7. This fixture tests error propagation.
+  Matching local turns alone cannot certify a simple polygon.
+  A separate OBJ stream failure now exposes the original I/O error.
+- The parent lost both the classifier request and the planarity cause
+  for a symbolic zero from the sine double-angle identity. Modeling
+  decisions now keep the policy, request and stage. Scalar guards
+  without a classifier can carry no request. Projection searches stop
+  on storage refusal. The refusal test injects a predicate outcome
+  without inducing host allocation failure.
+- An invalid position index panicked in DXF export and lost its native
+  cause in STL and AMF. Both STL encodings and the other two writers
+  now use checked native references. Controls cover zero DXF extrusion,
+  zero VRML rotation axis and mismatched authored normals. Rust callers
+  and the WebAssembly error union use the revised construction error.
+- With the other changes applied, a leading UTF-8 byte order mark
+  passed the VRML header check but failed as a node. Consuming it once
+  before both stages preserves the expected coordinates and winding
+  under both policies. Tests reject duplicate marks and a wrong version.
+
+### Verification
+
+- Stable passed 176 integration tests across 13 changed targets plus
+  focused library checks and 13 Hypercircuit tests. Checked the combined
+  five mesh formats with attributes and each format in isolation.
+  Rust 1.95 passed 32 focused tests. Affected Clippy and private docs
+  passed with warnings denied. WebAssembly bindings and TypeScript
+  contracts passed. The binding build reported unused manifest dependencies
+  `csgrs-wasm-docs` and `doc-image-embed`. No manifest changed.
+- Nightly paired inventories covered 543 fields. Links and generated
+  members passed on public and private pages. Expanded tests had
+  documentation for 103 library and 176 integration cases. Raw hidden
+  pages lacked prose on 23 compiler-generated Eq checks among 332
+  derived methods. Verified their supplemental annotations separately.
+- The P37 scan found literal documentation on all 1,302 block-local
+  declarations and 104,636 of 106,637 parsed declarations. The other
+  items resolve to 1,998 inner module comments and three README
+  inclusions. All 115 integration digests, 15 Rustdoc test checks,
+  formatting and clean patch replay passed. The CORE report matched
+  archived observations and controls. No new upstream run or defect
+  is claimed. Full workflow validation was waived for this session.
+
+Local evidence branch `rustdoc-io-20261231` at
+`7a49f581930189a231d480e483b786421da7bbf8` retains
+`docs/evidence/2026-12-31-io` (85 files, 304,459 bytes,
+digest `dee9a8cf90c78219fd763f60d963977d1426f1025a09ffbcf25771cbc5dd0739`).
+
+- Whole-file SHA-256 `src/io/mod.rs` `97e016a62a2acac12e1cd73c24121b476561160cffb00c8f43fed8905ed9b7bb`
+- Whole-file SHA-256 `src/errors.rs` `14bcba246a55394aa47690f0bfa6a1ae1ba4353e124cae2ac29b6c5c4dce6dc5`
+- Whole-file SHA-256 `src/io/obj.rs` `300e0e4c2adac1d30b8cc0d1afdec48ccbe388f2e209471b86deeef980822035`
+- Whole-file SHA-256 `tests/obj_export_failures.rs` `4bececde5291205cdf66c2772171cc68c40ebb167c60b494d5ee06acd51ee781`
+- Whole-file SHA-256 `src/io/dxf.rs` `3bc12aa884fc7a132ef9ba87a24813b091025ecf272c7e4c767142047b2eac2b`
+- Whole-file SHA-256 `src/context.rs` `eb441e0a2030c141eb0090c4be80560bd6ebb76194bccb94e4cc24160c0062fd`
+- Whole-file SHA-256 `src/wasm/io_error_js.rs` `42e1c14de225d9c34d79582867dcf7fb4da56ee56e8d20236d44df6691f5b49c`
+- Whole-file SHA-256 `tests/mesh_io_failures.rs` `90820e374e9bbbc11a07b29f6f2e2edc1fc5d4a36cdd7ed173cecfc7ecd51fec`
+- Whole-file SHA-256 `src/io/stl.rs` `7b00a074626e26ff1549a413ce83514162eb3fc605d1a3bafd24e455b67cb020`
+- Whole-file SHA-256 `src/io/amf.rs` `aec5f03a135ab322f1ca7d7c0b87aef0da64986bc3799ca05c5440ef5c7c9bb9`
+- Whole-file SHA-256 `src/io/vrml.rs` `faea7c624fc16c45aefd390f2e0fe45039215ac38d077bece6e1d0661382da53`
+- Whole-file SHA-256 `src/io/ply.rs` `a345cd5f00209028de6f4fea50e6fbec97c61cfecf4c0aa98c4ca2698d8677ad`
+- Whole-file SHA-256 `src/attributed.rs` `cab8c4ec0d6872307af8314378785b6fd05ca528e93acb9c8dbe0df4139fbace`
+- Whole-file SHA-256 `src/io/svg.rs` `5d404510a3567fbad03e2cb76352bd1e3d07bd44bc19e3819d02713f2efc9f59`
+- Whole-file SHA-256 `tests/scalar_certificate_failures.rs` `f99aeaa1610d5b8eea170d9445a11bda50be4a887e8d954133dedafb11a71043`
+- Whole-file SHA-256 `tests/svg_polynomial_replay.rs` `9bee3ca1bcfd17b5b7f73f635d895fbd34c1dd148519d7044f34d0c21e28e09b`
+- Whole-file SHA-256 `tests/svg_region_replay.rs` `a14011fc3d6a6ba5ba3e1ebe5d0b70ae3a2e982c16517ff0e6208675914ef4f6`
+- Whole-file SHA-256 `tests/svg_selected_replay.rs` `ab6e7add7968f4f5f26ba6273e35522c4b40c1c1cd1fdec4675d60c6b32ab81c`

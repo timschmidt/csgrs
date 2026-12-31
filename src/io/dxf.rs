@@ -43,9 +43,9 @@ fn real(value: f64, field: &'static str) -> Result<Real, IoError> {
 /// The arbitrary-axis rule chooses world Y when both normalized X and Y
 /// magnitudes are strictly below 1/64, otherwise world Z. Comparisons use the
 /// selected policy, short-circuit X before Y, and contribute certainty; vector
-/// normalization uses the scalar layer's checked operation. An unresolved axis
-/// comparison is a textual geometry error, while normalization failures become
-/// textual malformed-input errors. Returns `(X, Y, normal)` with `Y = normal × X`.
+/// normalization uses the scalar layer's checked operation. Scalar and
+/// classifier failures retain their causes through [`IoError::Construction`].
+/// Returns `(X, Y, normal)` with `Y = normal × X`.
 fn ocs_basis(
     normal: dxf::Vector,
     decisions: &GeometryDecisions,
@@ -56,23 +56,21 @@ fn ocs_basis(
         real(normal.z, "normal z")?,
     )
     .normalize_checked()
-    .map_err(|error| IoError::MalformedInput(format!("invalid DXF OCS normal: {error}")))?;
-    let threshold = (Real::one() / Real::from(64_u8)).map_err(|_| IoError::Geometry {
-        format: "DXF",
-        detail: "could not construct OCS basis threshold".into(),
-    })?;
+    .map_err(|error| IoError::construction("DXF", error))?;
+    let threshold = (Real::one() / Real::from(64_u8))
+        .map_err(|error| IoError::construction("DXF", error))?;
     let component_is_small = |component: &Real| {
         decisions
-            .probe(hyperlimit::compare_reals(
-                &component.abs(),
-                &threshold,
-                decisions.predicate_policy(),
-            ))
+            .decide(
+                hyperlimit::compare_reals(
+                    &component.abs(),
+                    &threshold,
+                    decisions.predicate_policy(),
+                ),
+                "OCS reference-axis selection",
+            )
             .map(|ordering| ordering == Ordering::Less)
-            .ok_or_else(|| IoError::Geometry {
-                format: "DXF",
-                detail: "OCS reference-axis selection is indeterminate".into(),
-            })
+            .map_err(|error| IoError::construction("DXF", error))
     };
     let reference = if component_is_small(&normal.0[0])? && component_is_small(&normal.0[1])? {
         Vector3::y()
@@ -82,7 +80,7 @@ fn ocs_basis(
     let x_axis = reference
         .cross(&normal)
         .normalize_checked()
-        .map_err(|error| IoError::MalformedInput(format!("invalid DXF OCS basis: {error}")))?;
+        .map_err(|error| IoError::construction("DXF", error))?;
     let y_axis = normal.cross(&x_axis);
     Ok((x_axis, y_axis, normal))
 }
@@ -110,7 +108,7 @@ fn ocs_point(
 /// Requires at least three points. A collinear leading triple fails even if later
 /// points could define a plane. Shared triangulation may fan a nonplanar ring;
 /// success does not prove a simple polygon or a closed mesh. Native certainty is
-/// accumulated, but failures are converted to textual geometry diagnostics.
+/// accumulated. Native failures retain their typed sources.
 fn push_polygon(
     points: Vec<Point3>,
     decisions: &GeometryDecisions,
@@ -122,10 +120,7 @@ fn push_polygon(
         &points[2],
     )
     .map(|outcome| decisions.consume_mesh(outcome))
-    .map_err(|error| IoError::Geometry {
-        format: "DXF",
-        detail: error.to_string(),
-    })?;
+    .map_err(|error| IoError::construction("DXF", error))?;
     if !nondegenerate {
         return Err(IoError::Geometry {
             format: "DXF",
@@ -158,7 +153,9 @@ pub fn from_dxf(data: &[u8]) -> Result<TriangleMesh, IoError> {
 /// side polygons; orientation is not normalized for negative thickness.
 /// `3DFACE` uses world coordinates and omits its fourth corner only when equality
 /// with the third is decided under the selected policy. Degenerate leading
-/// triples fail before shared polygon triangulation.
+/// triples fail before shared polygon triangulation. Native normalization,
+/// predicate and triangulation errors retain their sources through
+/// [`IoError::Construction`].
 ///
 /// Entity vertices are appended without welding. Empty drawings are accepted;
 /// there is no whole-mesh closure validation. Local predicate certainty is
@@ -283,15 +280,15 @@ pub fn from_dxf_with_context(
                     points[2].z.clone(),
                 );
                 let same_as_third = decisions
-                    .probe(hyperlimit::point3_equal(
-                        &fourth_limit,
-                        &third_limit,
-                        decisions.predicate_policy(),
-                    ))
-                    .ok_or_else(|| IoError::Geometry {
-                        format: "DXF",
-                        detail: "3DFACE fourth-corner incidence is indeterminate".into(),
-                    })?;
+                    .decide(
+                        hyperlimit::point3_equal(
+                            &fourth_limit,
+                            &third_limit,
+                            decisions.predicate_policy(),
+                        ),
+                        "3DFACE fourth-corner incidence",
+                    )
+                    .map_err(|error| IoError::construction("DXF", error))?;
                 if !same_as_third {
                     points.push(fourth);
                 }
@@ -332,15 +329,14 @@ fn point_from_wcs(point: dxf::Point) -> Result<Point3, IoError> {
 ///
 /// Drawing timestamps use a fixed instant, with local fields in the host timezone.
 ///
-/// # Panics
-///
-/// Panics if any triangle references a missing position: indices are used
-/// directly before fallible coordinate conversion.
+/// A missing position produces [`IoError::Construction`] with the native
+/// index and vertex count before projecting any corner of that face.
 pub fn to_dxf(mesh: &TriangleMesh) -> Result<Vec<u8>, IoError> {
     let mut drawing = reproducible_drawing();
     for triangle in mesh.triangles.iter() {
-        let [a, b, c] = triangle.indices();
-        let points = [&mesh.positions[a], &mesh.positions[b], &mesh.positions[c]];
+        let points = mesh
+            .triangle_points(*triangle)
+            .map_err(|error| IoError::construction("DXF", error))?;
         let result = (|| {
             finite_triangle_normal(points, "DXF")?;
             let points = points
@@ -371,6 +367,26 @@ pub fn to_dxf(mesh: &TriangleMesh) -> Result<Vec<u8>, IoError> {
 /// Smoke coverage for sampled geometry at the DXF interchange boundary.
 mod tests {
     use super::*;
+
+    /// The zero extrusion vector fails normalization before choosing
+    /// a reference axis, independent of the caller's predicate policy.
+    #[test]
+    fn zero_extrusion_keeps_normalization_error() {
+        for context in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+            let result =
+                ocs_basis(dxf::Vector::new(0., 0., 0.), &GeometryDecisions::new(context));
+            assert!(matches!(
+                result,
+                Err(IoError::Construction {
+                    format: "DXF",
+                    line: None,
+                    source: crate::errors::ValidationError::Scalar(
+                        hyperreal::Problem::DivideByZero
+                    ),
+                })
+            ));
+        }
+    }
 
     #[test]
     /// Checks successful sampled-sphere export/import and triangle-count preservation.

@@ -94,6 +94,7 @@ fn invalid_native_selector_keeps_its_typed_cause_at_the_svg_adapter() {
     let error = import_svg(&document).unwrap_err();
     let IoError::Construction {
         format: "SVG",
+        line: None,
         source,
     } = error
     else {
@@ -122,6 +123,7 @@ fn svg_arrangement_failure_keeps_its_exact_budget_cause_at_the_adapter() {
             let error = import_svg(document).unwrap_err();
             let IoError::Construction {
                 format: "SVG",
+                line: None,
                 source,
             } = error
             else {

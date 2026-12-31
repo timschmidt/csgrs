@@ -721,6 +721,7 @@ fn gerber_repeat_capacity_is_typed() {
             import_gerber_with_context(data, context),
             Err(IoError::Construction {
                 format: "Gerber",
+                line: None,
                 source: ValidationError::CapacityOverflow
             }) | Err(IoError::SizeOverflow {
                 format: "Gerber",

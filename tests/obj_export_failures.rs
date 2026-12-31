@@ -18,7 +18,12 @@ fn malformed(index: usize) -> TriangleMesh {
 
 /// Checks the OBJ label, native index error, invalid-input category and typed source.
 fn assert_missing_position(error: IoError, index: usize) {
-    let IoError::Construction { format, source } = error else {
+    let IoError::Construction {
+        format,
+        line: None,
+        source,
+    } = error
+    else {
         panic!("expected an OBJ construction error, got {error:?}");
     };
     assert_eq!(format, "OBJ");
@@ -172,4 +177,45 @@ fn empty_and_solid_outputs_reimport_and_compose() {
             assert_unit_cube(&restored.try_union(&empty).unwrap());
         }
     }
+}
+
+/// Native ear selection fails on this self-touching ring. Keep the OBJ
+/// line number and the reason, even when normals are requested separately.
+#[test]
+fn face_failure_preserves_line_and_ear_selection_error() {
+    let document = b"v 2 1 0\nv 2 0 0\nv 1 1 0\nv 3 1 0\nv 3 2 0\nv 0 1 0\nf 1 2 3 4 5 6\n";
+    let check = |error: IoError| {
+        assert!(error.to_string().contains("line 7"));
+        assert!(matches!(
+            error,
+            IoError::Construction {
+                format: "OBJ",
+                line: Some(7),
+                ..
+            }
+        ));
+        let cause = error.source().expect("missing OBJ modeling cause");
+        let modeling = cause.downcast_ref::<ValidationError>().unwrap();
+        assert_eq!(modeling.kind(), ValidationErrorKind::Geometry);
+        assert_eq!(
+            modeling.source().unwrap().downcast_ref(),
+            Some(&hypertri::Error::NoEarFound)
+        );
+    };
+    for policy in [GeometryContext::STRICT, GeometryContext::APPROXIMATE_512] {
+        check(obj::from_obj_with_context(document.as_slice(), policy).unwrap_err());
+        #[cfg(feature = "attributed")]
+        check(obj::from_obj_attributed_with_context(document.as_slice(), policy).unwrap_err());
+    }
+}
+
+/// A reader failure preserves the concrete stream error, including its kind.
+#[test]
+fn invalid_utf8_preserves_stream_failure() {
+    let error = obj::from_obj(&b"v 0 0 0\n\xff\n"[..]).unwrap_err();
+    let cause = error.source().expect("missing stream cause");
+    assert_eq!(
+        cause.downcast_ref::<std::io::Error>().unwrap().kind(),
+        std::io::ErrorKind::InvalidData
+    );
 }

@@ -49,9 +49,9 @@ use hyperlattice::Real;
 #[derive(Debug, thiserror::Error)]
 pub enum IoError {
     /// Underlying stream/read/write failure; a writer may already have accepted bytes.
-    #[error(transparent)]
+    #[error("{0}")]
     StdIo(
-        /// Original standard I/O cause.
+        /// Original stream error, accessible through [`std::error::Error::source`].
         #[from]
         std::io::Error,
     ),
@@ -115,12 +115,14 @@ pub enum IoError {
     },
     /// A native modeling operation or validation failed at a format boundary.
     /// Inspect `source.kind()` for the category and its native cause for context.
-    /// Includes graphics construction during PLY/glTF export and vertex-reference
-    /// validation during OBJ export; no serialized geometry is returned on failure.
-    #[error("{format} construction failed: {source}")]
+    /// Includes polygon triangulation, graphics conversion and missing
+    /// vertex references. No completed geometry or output is returned.
+    #[error("{format}{} construction failed: {source}", .line.map(|n| format!(" line {n}")).unwrap_or_default())]
     Construction {
         /// Adapter at which the native failure was encountered.
         format: &'static str,
+        /// One-based source line when the importer can locate the operation.
+        line: Option<usize>,
         /// Typed modeling error retaining its native category and nested source.
         #[source]
         source: crate::errors::ValidationError,
@@ -153,6 +155,32 @@ pub enum IoError {
     ),
 }
 
+#[cfg(any(
+    feature = "obj-io",
+    feature = "dxf-io",
+    feature = "vrml-io",
+    feature = "amf-io",
+    feature = "stl-io",
+    feature = "svg-io",
+    feature = "ply-io",
+    feature = "gltf-io",
+    feature = "gerber-io"
+))]
+impl IoError {
+    /// Attach a format to a native diagnostic. A line-oriented parser
+    /// can add the source line when it binds the failure to a record.
+    fn construction(
+        format: &'static str,
+        source: impl Into<crate::errors::ValidationError>,
+    ) -> Self {
+        Self::Construction {
+            format,
+            line: None,
+            source: source.into(),
+        }
+    }
+}
+
 /// Converts one interchange face into triangles, using native planar earcut when needed.
 ///
 /// Rejects fewer than three entries or out-of-range indices. Three-entry faces
@@ -163,16 +191,18 @@ pub enum IoError {
 /// fan rather than rejecting or fitting the polygon to a plane.
 ///
 /// Planar faces use a Newell normal and cyclic coordinate projection. Strict
-/// dominant-axis ordering is a preference; if unresolved, the shared projection
+/// dominant-axis ordering is a preference. If undecided, the shared projection
 /// helper chooses a component classified nonzero under the supplied policy.
+/// A storage refusal stops both the ordering and component searches.
 /// Matching nonzero projected turns select a fan that retains collinear boundary
 /// vertices and may include zero-area triangles. This local turn test does not
 /// prove an arbitrary ring simple. Remaining faces use native earcut with no
 /// holes, restoring negative input winding when mapping indices back.
 ///
 /// The caller owns whole-mesh validity and resource bounds. Native mesh and
-/// triangulation certainty is accumulated in `decisions`, while failures here
-/// become string-valued `IoError::Geometry`, not retained native error sources.
+/// triangulation certainty accumulates in `decisions`. Kernel failures
+/// retain their causes through [`IoError::Construction`]. Local checks
+/// for missing indices, short faces and degeneracy use [`IoError::Geometry`].
 #[cfg(any(feature = "obj-io", feature = "dxf-io", feature = "vrml-io"))]
 pub(crate) fn triangulate_planar_face(
     positions: &[hyperlattice::Point3],
@@ -180,6 +210,13 @@ pub(crate) fn triangulate_planar_face(
     format: &'static str,
     decisions: &crate::context::GeometryDecisions,
 ) -> Result<Vec<hypermesh::Triangle>, IoError> {
+    use crate::errors::{ValidationError, ValidationErrorKind};
+    use hyperreal::RealSign;
+
+    let construction = |error: ValidationError| IoError::construction(format, error);
+    let sign = |value: &hyperlattice::Real, predicate| {
+        decisions.sign(value, predicate).map_err(construction)
+    };
     if face.len() < 3 || face.iter().any(|&index| index >= positions.len()) {
         return Err(IoError::Geometry {
             format,
@@ -201,10 +238,7 @@ pub(crate) fn triangulate_planar_face(
             points[index],
             points[index + 1],
         )
-        .map_err(|error| IoError::Geometry {
-            format,
-            detail: error.to_string(),
-        })
+        .map_err(|error| IoError::construction(format, error))
         .map(|outcome| decisions.consume_mesh(outcome))?
         {
             support = Some(index);
@@ -217,16 +251,9 @@ pub(crate) fn triangulate_planar_face(
     })?;
     let plane = hypermesh::Plane::from_points(points[0], points[support], points[support + 1]);
     let planar = points.iter().try_fold(true, |planar, point| {
-        match decisions.probe(hyperlimit::classify_real_sign(
-            &plane.expression_at_point(point),
-            decisions.predicate_policy(),
-        )) {
-            Some(hyperlimit::Sign::Zero) => Ok(planar),
-            Some(hyperlimit::Sign::Negative | hyperlimit::Sign::Positive) => Ok(false),
-            None => Err(IoError::Geometry {
-                format,
-                detail: "face planarity is indeterminate".into(),
-            }),
+        match sign(&plane.expression_at_point(point), "face planarity")? {
+            RealSign::Zero => Ok::<_, IoError>(planar),
+            RealSign::Negative | RealSign::Positive => Ok(false),
         }
     })?;
     if !planar {
@@ -252,38 +279,33 @@ pub(crate) fn triangulate_planar_face(
     // comparisons decide it keep their triangulation, but magnitudes too close
     // to order neither block the projection nor consume an approximate
     // terminal decision.
+    let strict = crate::context::GeometryDecisions::new(crate::GeometryContext::STRICT);
     let dominant = (1..normal.len()).try_fold(0, |axis, candidate| {
-        match hyperlimit::compare_reals(
+        let order = hyperlimit::compare_reals(
             &normal[candidate].clone().abs(),
             &normal[axis].clone().abs(),
-            hyperlimit::PredicatePolicy::STRICT,
-        ) {
-            hyperlimit::PredicateOutcome::Decided {
-                value: std::cmp::Ordering::Greater,
-                ..
-            } => Some(candidate),
-            hyperlimit::PredicateOutcome::Decided { .. } => Some(axis),
-            hyperlimit::PredicateOutcome::Unknown { .. } => None,
-        }
+            strict.predicate_policy(),
+        );
+        strict
+            .decide(order, "face projection axis order")
+            .map(|order| if order.is_gt() { candidate } else { axis })
     });
     let axis = match dominant {
-        Some(axis) => axis,
-        None => {
+        Ok(axis) => axis,
+        Err(error) if error.kind() == ValidationErrorKind::Undecided => {
             crate::solid::certified_projection_axis(
                 &normal,
                 "face projection normal",
                 decisions,
             )
-            .map_err(|error| IoError::Geometry {
-                format,
-                detail: format!("face projection normal is indeterminate: {error}"),
-            })?
+            .map_err(construction)?
             .ok_or_else(|| IoError::Geometry {
                 format,
                 detail: "face has a zero projection normal".into(),
             })?
             .0
         },
+        Err(error) => return Err(construction(error)),
     };
     let projected = points
         .iter()
@@ -302,18 +324,10 @@ pub(crate) fn triangulate_planar_face(
             &projected[(index + 2) % projected.len()],
         ];
         let determinant = (&b.x - &a.x) * (&c.y - &a.y) - (&b.y - &a.y) * (&c.x - &a.x);
-        let turn = decisions
-            .probe(hyperlimit::classify_real_sign(
-                &determinant,
-                decisions.predicate_policy(),
-            ))
-            .ok_or_else(|| IoError::Geometry {
-                format,
-                detail: "face orientation is indeterminate".into(),
-            })?;
+        let turn = sign(&determinant, "face orientation")?;
         match winding {
-            None if turn != hyperlimit::Sign::Zero => winding = Some(turn),
-            Some(expected) if turn != hyperlimit::Sign::Zero && turn != expected => {
+            None if turn != RealSign::Zero => winding = Some(turn),
+            Some(expected) if turn != RealSign::Zero && turn != expected => {
                 weakly_convex = false;
             },
             _ => {},
@@ -333,30 +347,18 @@ pub(crate) fn triangulate_planar_face(
             area + current.x.clone() * next.y.clone() - next.x.clone() * current.y.clone()
         },
     );
-    let reverse_output = match decisions.probe(hyperlimit::classify_real_sign(
-        &signed_area,
-        decisions.predicate_policy(),
-    )) {
-        Some(hyperlimit::Sign::Negative) => true,
-        Some(hyperlimit::Sign::Positive) => false,
-        Some(hyperlimit::Sign::Zero) => {
+    let reverse_output = match sign(&signed_area, "projected face winding")? {
+        RealSign::Negative => true,
+        RealSign::Positive => false,
+        RealSign::Zero => {
             return Err(IoError::Geometry {
                 format,
                 detail: "projected face has zero signed area".into(),
             });
         },
-        None => {
-            return Err(IoError::Geometry {
-                format,
-                detail: "projected face winding is indeterminate".into(),
-            });
-        },
     };
     hypertri::earcut(&decisions.triangulation_context(), &projected, &[])
-        .map_err(|error| IoError::Geometry {
-            format,
-            detail: format!("face triangulation failed: {error}"),
-        })
+        .map_err(|error| IoError::construction(format, error))
         .map(|outcome| {
             let indices = decisions.consume_triangulation(outcome);
             indices
@@ -561,5 +563,67 @@ mod tests {
         let huge = format!("1{}", "0".repeat(1000)).parse::<Real>().unwrap();
         assert!(finite_f64(&huge, "test", "coordinate").is_err());
         assert!(finite_f32(&huge, "test", "coordinate").is_err());
+    }
+}
+
+/// Exercise the shared polygon adapter on exact expressions outside the text grammars.
+#[cfg(all(test, any(feature = "obj-io", feature = "dxf-io", feature = "vrml-io")))]
+mod face_tests {
+    use super::*;
+    use crate::{
+        GeometryContext,
+        context::GeometryDecisions,
+        errors::{ValidationError, ValidationErrorKind},
+    };
+    use hyperlattice::{Point3, Real};
+    use std::error::Error;
+
+    /// A zero outside the admitted trigonometric normal form blocks the
+    /// fourth vertex after the first three establish the plane z = 0.
+    #[test]
+    fn required_planarity_preserves_classifier() {
+        let z = (Real::from(2) * Real::e()).sin()
+            - Real::from(2) * Real::e().sin() * Real::e().cos();
+        let points = [
+            Point3::origin(),
+            Point3::new(1.into(), 0.into(), 0.into()),
+            Point3::new(1.into(), 1.into(), 0.into()),
+            Point3::new(0.into(), 1.into(), z),
+        ];
+        let run = |ctx| {
+            let decisions = GeometryDecisions::new(ctx);
+            triangulate_planar_face(&points, &[0, 1, 2, 3], "test", &decisions)
+                .map(|triangles| decisions.finish(triangles))
+        };
+        let error = run(GeometryContext::STRICT).unwrap_err();
+        let cause = error
+            .source()
+            .expect("missing planarity cause")
+            .downcast_ref::<ValidationError>()
+            .unwrap();
+        assert_eq!(cause.kind(), ValidationErrorKind::Undecided);
+        let request = cause
+            .source()
+            .unwrap()
+            .downcast_ref::<hyperlimit::PredicateRefinement>()
+            .unwrap();
+        assert_eq!(request.needed, hyperlimit::RefinementNeed::RealRefinement);
+        assert_eq!(request.stage, hyperlimit::Escalation::Undecided);
+        assert!(matches!(
+            cause,
+            ValidationError::PredicateUndecided {
+                predicate: "face planarity",
+                policy: hyperlimit::PredicatePolicy::STRICT,
+                ..
+            }
+        ));
+        let retry = run(GeometryContext::APPROXIMATE_512).unwrap();
+        assert_eq!(
+            retry.certainty,
+            crate::GeometryCertainty::Approximate512Consumed
+        );
+        assert_eq!(retry.value.len(), 2);
+        assert_eq!(retry.value[0].indices(), [0, 1, 2]);
+        assert_eq!(retry.value[1].indices(), [0, 2, 3]);
     }
 }

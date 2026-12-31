@@ -1255,7 +1255,8 @@ fn triangulate_planar_ring(
 /// The projection is one-to-one exactly when the dropped component is nonzero,
 /// so any component the policy classifies as nonzero is sufficient; no comparison of
 /// magnitudes or normalization is needed. Components are tried in axis order,
-/// and an undecided component does not block a later component's classification.
+/// and a missing proof can defer to the next component. Storage refusal
+/// stops the search immediately.
 /// `Ok(None)` means every component was classified as zero. When none is
 /// classified nonzero and some are undecided, the last error is returned.
 /// Approximate classifications remain qualified through `decisions`; they do
@@ -1270,7 +1271,10 @@ pub(crate) fn certified_projection_axis(
         match decisions.sign(value, predicate) {
             Ok(RealSign::Zero) => {},
             Ok(sign) => return Ok(Some((axis, sign))),
-            Err(error) => blocker = Some(error),
+            Err(error) if error.kind() == crate::errors::ValidationErrorKind::Undecided => {
+                blocker = Some(error)
+            },
+            Err(error) => return Err(error),
         }
     }
     blocker.map_or(Ok(None), Err)
@@ -1279,7 +1283,7 @@ pub(crate) fn certified_projection_axis(
 /// Finds a planar support and projects onto an oriented coordinate plane.
 ///
 /// Requires at least three points. Searches pairs with the first point for a
-/// nondegenerate support, deferring failed decisions while a later pair may
+/// nondegenerate support, deferring only undecided predicates while a later pair may
 /// succeed. If none succeeds, returns the last blocker or `InvalidArguments`.
 /// Every point must then classify as coplanar under the supplied policy.
 ///
@@ -1311,7 +1315,13 @@ fn project_planar_ring(
                         break 'support;
                     }
                 },
-                Err(error) => blocker = Some(ValidationError::Mesh(error)),
+                Err(error) => {
+                    let error = ValidationError::Mesh(error);
+                    if error.kind() != crate::errors::ValidationErrorKind::Undecided {
+                        return Err(error);
+                    }
+                    blocker = Some(error);
+                },
             }
         }
     }

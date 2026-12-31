@@ -2994,6 +2994,7 @@ fn revolve_with_output(
                     return Err(ValidationError::PredicateUndecided {
                         predicate: "revolution full-turn count",
                         policy: decisions.predicate_policy(),
+                        refinement: None,
                     });
                 },
             }
@@ -3451,6 +3452,7 @@ const fn sweep_scalar_error(
             ValidationError::PredicateUndecided {
                 predicate,
                 policy: decisions.predicate_policy(),
+                refinement: None,
             }
         },
         hyperreal::Problem::DivideByZero => ValidationError::ScalarInvariant {
@@ -4687,6 +4689,7 @@ mod tests {
                     ValidationError::PredicateUndecided {
                         predicate: "sweep frame transport",
                         policy: context.predicate_policy(),
+                        refinement: None,
                     }
                 );
                 assert_eq!(error.kind(), crate::errors::ValidationErrorKind::Undecided);

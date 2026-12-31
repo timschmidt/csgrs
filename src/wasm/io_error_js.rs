@@ -37,7 +37,7 @@ export type GeometryIoError = Error & {
     | { readonly code: "size_overflow"; readonly limit: string }
     | { readonly code: "unsupported"; readonly detail: string }
     | { readonly code: "geometry"; readonly detail: string }
-    | { readonly code: "construction"; readonly cause: GeometryValidationError }
+    | { readonly code: "construction"; readonly line?: number; readonly cause: GeometryValidationError }
     | { readonly code: "dxf"; readonly cause: Error }
     | { readonly code: "gerber_parsing"; readonly detail: string }
     | { readonly code: "gerber_codegen"; readonly cause: Error }
@@ -113,7 +113,14 @@ pub(super) fn io_error(error: IoError, format: &'static str) -> JsValue {
             text_property(&exception, "detail", &detail);
             "geometry"
         },
-        IoError::Construction { format, source } => {
+        IoError::Construction {
+            format,
+            line,
+            source,
+        } => {
+            if let Some(line) = line {
+                property(&exception, "line", &JsValue::from_f64(line as f64));
+            }
             text_property(&exception, "format", format);
             property(&exception, "cause", &super::geometry_error(source));
             "construction"

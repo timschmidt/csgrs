@@ -162,7 +162,7 @@ fn obj_invalid_index_cause_and_context_survive_export() {
                 Some(&native)
             );
             assert!(
-                matches!(error, IoError::Construction { format: "OBJ", source } if source.kind() == ValidationErrorKind::InvalidInput)
+                matches!(error, IoError::Construction { format: "OBJ", line: None, source } if source.kind() == ValidationErrorKind::InvalidInput)
             );
         }
         assert_eq!(sink, b"unchanged");
@@ -391,6 +391,9 @@ fn writer_failures_stay_distinct_from_geometry_failures() {
         obj::write_obj(&source, &mut BrokenSink, "normal"),
         gltf::write_gltf_scene(&mut BrokenSink, "scene", &[scene]),
     ] {
+        let failure = result.as_ref().unwrap_err();
+        let source = failure.source().unwrap().downcast_ref::<io::Error>().unwrap();
+        assert_eq!(source.kind(), io::ErrorKind::BrokenPipe);
         assert!(
             matches!(result, Err(IoError::StdIo(error)) if error.kind() == io::ErrorKind::BrokenPipe)
         );

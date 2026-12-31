@@ -31,18 +31,9 @@ fn map_svg_error(error: SvgError) -> IoError {
             format: "SVG",
             detail,
         },
-        SvgError::Scalar(source) => IoError::Construction {
-            format: "SVG",
-            source: source.into(),
-        },
-        SvgError::Exact(source) => IoError::Construction {
-            format: "SVG",
-            source: source.into(),
-        },
-        SvgError::PolynomialTopology(source) => IoError::Construction {
-            format: "SVG",
-            source: source.into(),
-        },
+        SvgError::Scalar(source) => IoError::construction("SVG", source),
+        SvgError::Exact(source) => IoError::construction("SVG", source),
+        SvgError::PolynomialTopology(source) => IoError::construction("SVG", source),
         SvgError::SizeOverflow { limit } => IoError::SizeOverflow {
             format: "SVG",
             limit,
