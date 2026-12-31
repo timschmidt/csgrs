@@ -8834,14 +8834,22 @@ fn conservative_chord_envelopes_preserve_requested_refinement() {
                                     Axis2::X => (fine.min_x(), fine.max_x()),
                                     Axis2::Y => (fine.min_y(), fine.max_y()),
                                 };
-                                assert!(upper - lower < gap);
+                                assert!(
+                                    crate::test_support::real_order(&(upper - lower), &gap).is_lt()
+                                );
                                 // A separately requested tighter scalar enclosure must
                                 // lie inside the chord's conservative coordinate band.
                                 let [inner_lower, inner_upper] = exact
                                     .certified_rational_interval(-((gap_bits + 96) as i32))
                                     .unwrap();
-                                assert!(lower <= &Real::new(inner_lower));
-                                assert!(upper >= &Real::new(inner_upper));
+                                assert!(
+                                    crate::test_support::real_order(lower, &Real::new(inner_lower))
+                                        .is_le()
+                                );
+                                assert!(
+                                    crate::test_support::real_order(upper, &Real::new(inner_upper))
+                                        .is_ge()
+                                );
                             }
                         }
                     }
@@ -12577,7 +12585,10 @@ fn algebraic_cusp_semicircle_intersects_finite_axis_chords_exactly() {
                 ),
                 Some(RealSign::Zero)
             );
-            assert!(root.interval.lower <= value && value <= root.interval.upper);
+            assert!(
+                crate::test_support::real_order(&root.interval.lower, &value).is_le()
+                    && crate::test_support::real_order(&value, &root.interval.upper).is_le()
+            );
         }
         assert!(matches!(frame(), Classification::Decided(Some(_))));
         let (cusp_parameter, contact_point) = parameter_map.contact_evidence(contact);
@@ -45370,9 +45381,9 @@ fn represented_point_bounds_preserve_refinement_refusal_and_retry() {
     };
     assert_eq!(bounds.min_y(), &Real::from(3));
     assert_eq!(bounds.max_y(), &Real::from(3));
-    assert!(bounds.min_x() >= &Real::zero());
-    assert!(bounds.min_x() * bounds.min_x() < half);
-    assert!(bounds.max_x() * bounds.max_x() > half);
+    assert!(crate::test_support::real_order(bounds.min_x(), &Real::zero()).is_ge());
+    assert!(crate::test_support::real_order(&(bounds.min_x() * bounds.min_x()), &half).is_lt());
+    assert!(crate::test_support::real_order(&(bounds.max_x() * bounds.max_x()), &half).is_gt());
 }
 
 /// In the unit frame, the positive y radial belongs to the open upper half

@@ -959,16 +959,26 @@ mod tests {
                         length.clone(),
                     ),
                 ] {
-                    assert!(bounds.lower() < &exact);
-                    assert!(bounds.upper() > &exact);
+                    assert!(crate::test_support::real_order(bounds.lower(), &exact).is_lt());
+                    assert!(crate::test_support::real_order(bounds.upper(), &exact).is_gt());
                 }
             }
             let result = curve
                 .inverse_length_parameter_region(length.clone(), 4, 1)
                 .unwrap();
             let (low, high) = result.parameter_span();
-            assert!(low <= &t && &t <= high && high - low <= r!(1 / 2));
-            assert!(result.prefix_bounds_at_span_end().lower() >= &length);
+            assert!(
+                crate::test_support::real_order(low, &t).is_le()
+                    && crate::test_support::real_order(&t, high).is_le()
+                    && crate::test_support::real_order(&(high - low), &(r!(1 / 2))).is_le()
+            );
+            assert!(
+                crate::test_support::real_order(
+                    result.prefix_bounds_at_span_end().lower(),
+                    &length
+                )
+                .is_ge()
+            );
             assert_eq!(
                 *result.prefix_bounds_at_span_end(),
                 curve.refined_prefix_length_bounds(high.clone(), 1).unwrap()

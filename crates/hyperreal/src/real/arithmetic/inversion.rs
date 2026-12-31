@@ -50,8 +50,8 @@ impl Real {
         false
     }
 
-    /// Obtain an internal branch sign from certified_sign_until at
-    /// PARTIAL_CMP_MIN_PRECISION.
+    /// Obtain an internal branch sign from [`Self::certified_sign_until`] at
+    /// [`Self::DEFAULT_COMPARISON_FLOOR`].
     ///
     /// Known is projected to num::Sign, discarding its proof route. Unknown maps to
     /// Exhausted, not zero; that coarse category alone does not establish a consumed
@@ -59,7 +59,7 @@ impl Real {
     /// requested floor is -2048.
     #[inline]
     fn operation_sign(&self) -> Result<Sign, Problem> {
-        match self.certified_sign_until(Self::PARTIAL_CMP_MIN_PRECISION) {
+        match self.certified_sign_until(Self::DEFAULT_COMPARISON_FLOOR) {
             CertifiedRealSign::Known { sign, .. } => Ok(num_sign_from_real(sign)),
             CertifiedRealSign::Unknown { .. } => Err(Problem::Exhausted),
         }
@@ -74,7 +74,7 @@ impl Real {
     /// structural-only test.
     #[inline]
     fn operation_sign_if_known(&self) -> Option<Sign> {
-        self.certified_sign_until(Self::PARTIAL_CMP_MIN_PRECISION)
+        self.certified_sign_until(Self::DEFAULT_COMPARISON_FLOOR)
             .sign()
             .map(num_sign_from_real)
     }
@@ -95,7 +95,7 @@ impl Real {
             ZeroKnowledge::NonZero => return Ok(()),
             ZeroKnowledge::Unknown => {}
         }
-        match self.certified_sign_until(Self::PARTIAL_CMP_MIN_PRECISION) {
+        match self.certified_sign_until(Self::DEFAULT_COMPARISON_FLOOR) {
             CertifiedRealSign::Known {
                 sign: RealSign::Zero,
                 ..

@@ -1,13 +1,17 @@
 # CORE bug report
 
 Tested 28 December 2026 against [NYU-Courant-Institute/exactCorelib at e9b4e4af](https://github.com/NYU-Courant-Institute/exactCorelib/tree/e9b4e4af404e657d74741d0e1e6fb18ab19e0838/trunk).
-All source paths below are relative to `trunk`. Both programs below use
+All source paths below are relative to `trunk`. The programs use
 the upstream C++ API directly and require no Rust code or comparison adapter.
 
 On 29 and 30 December 2026 the serial and `quotient` runs reproduced
 all 52 individual outcomes at the same revision. The 30 December run
 also reproduced F1 and added a [separate resultant probe](#resultant-probe)
 for R9.
+
+On 31 December the [separate containment probe](#off-plane-containment)
+reproduced four false positives on the same revision (T5). The counts
+below exclude this probe.
 
 **Status at this revision.** On x86-64 Linux with GCC 14.2.0,
 the serial reproducer found 40 failed checks and passed four
@@ -686,5 +690,55 @@ int main() {
     check("derivative", CORE::res(P(3,f), P(2,d)), 108);
     check("proxy", CORE::disc(P(3,f)), 108);
     return failures != 0;
+}
+```
+
+## Off-plane containment
+
+**T5.** For the triangle with vertices (0,0,0), (6,0,0), (0,6,0),
+every contained point must have z = 0. On 31 December 2026, with GCC
+14.2.0 and the flags above, `isCoplanar` and `contains` returned the
+following pairs.
+
+| Query | Expected | Observed |
+| --- | --- | --- |
+| Interior control (1,1,0) | 1 1 | 1 1 |
+| (1,1,2) | 0 0 | 0 1 |
+| (1,1,−2) | 0 0 | 0 1 |
+| Closed segment joining those two points | 0 0 | 0 1 |
+| Triangle with vertices (1,1,2), (2,1,2), (1,2,2) | 0 0 | 0 1 |
+
+The segment intersects the triangle at one interior point. Its endpoints
+lie outside the plane. The other triangle lies entirely in z = 2.
+
+`ext/geom3d/triangle3d.cpp:39–57` compares three orientation signs
+without testing coplanarity. The segment and triangle overloads in
+`inc/CORE/geom3d/triangle3d.h:88–96` call that point predicate on
+each vertex. Please reject off-plane points before the orientation
+test, or document any required caller check for all three overloads.
+An independent finite-edge test is still needed for T1.
+
+Save the next block as `containment.cpp`. Reuse the Bash arrays from
+[Reproduction](#reproduction) in the same shell.
+
+```bash
+g++ "${flags[@]}" containment.cpp "${sources[@]}" -lmpfr -lgmp -o containment
+./containment
+```
+
+```cpp
+#include <iostream>
+#include <CORE/CORE.h>
+#include <CORE/geometry3d.h>
+
+int main() {
+    const Triangle3d t(Point3d(0,0,0), Point3d(6,0,0), Point3d(0,6,0));
+    const Point3d on(1,1,0), off(1,1,2), below(1,1,-2);
+    for (const auto& p : {on, off, below})
+        std::cout << t.isCoplanar(p) << " " << t.contains(p) << "\n";
+    const Segment3d segment(off, below);
+    const Triangle3d lifted(off, Point3d(2,1,2), Point3d(1,2,2));
+    std::cout << t.isCoplanar(segment) << " " << t.contains(segment) << "\n";
+    std::cout << t.isCoplanar(lifted) << " " << t.contains(lifted) << "\n";
 }
 ```

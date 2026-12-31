@@ -29,8 +29,18 @@ use crate::test_support::decided;
 
 /// Require both coordinate comparisons to decide exact equality.
 fn assert_point_eq(left: &Point2, right: &Point2) {
-    assert!(left.x().partial_cmp(right.x()) == Some(std::cmp::Ordering::Equal));
-    assert!(left.y().partial_cmp(right.y()) == Some(std::cmp::Ordering::Equal));
+    assert!(
+        left.x()
+            .certified_cmp_until(right.x(), Real::DEFAULT_COMPARISON_FLOOR)
+            .ordering()
+            == Some(std::cmp::Ordering::Equal)
+    );
+    assert!(
+        left.y()
+            .certified_cmp_until(right.y(), Real::DEFAULT_COMPARISON_FLOOR)
+            .ordering()
+            == Some(std::cmp::Ordering::Equal)
+    );
 }
 
 /// Check the midpoint control of the first linear interval after exact quadratic elevation.

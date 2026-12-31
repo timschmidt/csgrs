@@ -1836,7 +1836,19 @@ fn ray_clip_retry() {
                     let b = line
                         .evaluate_real(line.domain().represented_end().unwrap())
                         .unwrap();
-                    let side = if a.y < Real::zero() { -1 } else { 1 };
+                    let side = if (a.y)
+                        .certified_cmp_until(
+                            &Real::zero(),
+                            hyperreal::Real::DEFAULT_COMPARISON_FLOOR,
+                        )
+                        .ordering()
+                        .unwrap()
+                        .is_lt()
+                    {
+                        -1
+                    } else {
+                        1
+                    };
                     assert!([p(0, 4 * side, 0), p(0, side, 3)].contains(&a), "{a:?}");
                     assert!([p(0, 4 * side, 0), p(0, side, 3)].contains(&b), "{b:?}");
                     assert_ne!(a, b);

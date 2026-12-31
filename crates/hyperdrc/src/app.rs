@@ -1681,7 +1681,7 @@ fn run_checks(
                             gerber_copper.len() >= 2,
                             checks::local_copper_density_readiness(
                                 &gerber_copper,
-                                &local_copper_density_window(&rules.min_width),
+                                &local_copper_density_window(&rules.min_width)?,
                                 &rules.max_copper_imbalance_ratio,
                                 &rules.min_area,
                             ),
@@ -1699,7 +1699,7 @@ fn run_checks(
                             kicad_copper.len() >= 2,
                             checks::local_copper_density_readiness(
                                 &kicad_copper,
-                                &local_copper_density_window(&rules.min_width),
+                                &local_copper_density_window(&rules.min_width)?,
                                 &rules.max_copper_imbalance_ratio,
                                 &rules.min_area,
                             ),
@@ -5363,10 +5363,17 @@ fn layer_name(layer: &Layer) -> String {
 }
 
 /// Choose a density window of one hundred minimum widths with a floor of one.
-fn local_copper_density_window(min_width: &crate::Scalar) -> crate::Scalar {
+/// Propagate an undecided or denied comparison before starting the check.
+fn local_copper_density_window(
+    min_width: &crate::Scalar,
+) -> Result<crate::Scalar, crate::PcbGeometryUncertainty> {
     let window = min_width * crate::scalar::scalar("100");
     let one = crate::scalar::scalar("1");
-    if window >= one { window } else { one }
+    Ok(if crate::scalar::try_compare(&window, &one)?.is_ge() {
+        window
+    } else {
+        one
+    })
 }
 
 /// Report missing coverage before findings so an empty active set cannot imply a clean check.
@@ -5512,6 +5519,32 @@ pub(crate) mod tests {
         should_fail_on_findings, validate_board_outline_role, validate_layer_index,
         validate_layer_indexes, validate_silk_layer_roles, waiver_governance_selected,
     };
+
+    /// A rejected scalar comparison must stop density selection even
+    /// for an exact width. Retry outside the denied scope and check
+    /// below, at and above the one-unit lower limit.
+    #[test]
+    fn density_window_propagates_denial_before_selecting_a_size() {
+        use super::local_copper_density_window;
+        use crate::scalar::scalar;
+        let width = scalar("0.02");
+        let denied = hypercurve::evaluate_with_budget(
+            crate::PREDICATE_POLICY,
+            hypercurve::WorkBudget::ZERO,
+            || {
+                crate::test_support::deny_refinement();
+                assert!(local_copper_density_window(&width).is_err());
+            },
+        );
+        assert!(denied.result.is_err());
+        assert_eq!(local_copper_density_window(&width).unwrap(), scalar("2"));
+        for width in ["0.001", "0.01"] {
+            assert_eq!(
+                local_copper_density_window(&scalar(width)).unwrap(),
+                scalar("1")
+            );
+        }
+    }
 
     /// Minimal metric trace with one circular aperture and one draw.
     const VALID_GERBER: &str =

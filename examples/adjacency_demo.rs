@@ -36,7 +36,13 @@ fn main() {
     let weak_change = (&original - &weak.positions[0]).norm();
     let strong_change = (&original - &strong.positions[0]).norm();
 
-    assert!(strong_change > weak_change);
+    assert!(
+        (strong_change)
+            .certified_cmp_until(&weak_change, hyperreal::Real::DEFAULT_COMPARISON_FLOOR)
+            .ordering()
+            .unwrap()
+            .is_gt()
+    );
     println!("weak_change={weak_change} strong_change={strong_change}");
 }
 

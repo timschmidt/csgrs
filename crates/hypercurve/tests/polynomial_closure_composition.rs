@@ -477,8 +477,17 @@ fn similarity_certified_rational_images_trim_inside_regions() {
         let fragments = curve.trim_inside_region_with_parameters(&region).unwrap();
         assert_eq!(fragments.len(), 1);
         let (start, end) = fragments[0].represented_parameter_range().unwrap();
-        assert_eq!(start.partial_cmp(&q(-1, 2)), Some(Ordering::Equal));
-        assert_eq!(end.partial_cmp(&q(1, 2)), Some(Ordering::Equal));
+        assert_eq!(
+            start
+                .certified_cmp_until(&q(-1, 2), Real::DEFAULT_COMPARISON_FLOOR)
+                .ordering(),
+            Some(Ordering::Equal)
+        );
+        assert_eq!(
+            end.certified_cmp_until(&q(1, 2), Real::DEFAULT_COMPARISON_FLOOR)
+                .ordering(),
+            Some(Ordering::Equal)
+        );
     }
 }
 
@@ -515,8 +524,17 @@ fn affine_rational_images_trim_inside_regions() {
         let fragments = mapped.trim_inside_region_with_parameters(&region).unwrap();
         assert_eq!(fragments.len(), 1, "scale {scale}");
         let (start, end) = fragments[0].represented_parameter_range().unwrap();
-        assert_eq!(start.partial_cmp(&q(-1, 2)), Some(Ordering::Equal));
-        assert_eq!(end.partial_cmp(&q(1, 2)), Some(Ordering::Equal));
+        assert_eq!(
+            start
+                .certified_cmp_until(&q(-1, 2), Real::DEFAULT_COMPARISON_FLOOR)
+                .ordering(),
+            Some(Ordering::Equal)
+        );
+        assert_eq!(
+            end.certified_cmp_until(&q(1, 2), Real::DEFAULT_COMPARISON_FLOOR)
+                .ordering(),
+            Some(Ordering::Equal)
+        );
         // The vertical line through the image of x = 1/4, traversed upward.
         let side = Curve2::try_from(
             LineSeg2::try_new(

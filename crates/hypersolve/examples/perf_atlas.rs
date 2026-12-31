@@ -2968,11 +2968,13 @@ fn budgeted_isolation(u: &Univariate, units: usize, steps: usize) -> Result<(), 
     .result
     .map_err(|error| format!("{error:?}"))?;
     isolation_complete(report.status).map_err(|error| format!("{error:?}"))?;
-    if report
-        .intervals
-        .iter()
-        .all(|i| i.exact_root.is_some() || (&i.upper - &i.lower) <= width)
-    {
+    if report.intervals.iter().all(|i| {
+        i.exact_root.is_some()
+            || (&i.upper - &i.lower)
+                .certified_cmp_until(&width, Real::DEFAULT_COMPARISON_FLOOR)
+                .ordering()
+                .is_some_and(std::cmp::Ordering::is_le)
+    }) {
         Ok(())
     } else {
         Err("requested root width was not reached".into())

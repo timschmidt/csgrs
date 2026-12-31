@@ -2,6 +2,10 @@
 //! Fixtures compare source-constraint handles, exact residuals and replay statuses through
 //! the public API. Numerical solver fixtures also inspect their reported proposal backend.
 
+#[path = "../../hyperreal/tests/support/real_order.rs"]
+mod fixture_order;
+use fixture_order::real_order;
+
 use hyperreal::{Rational, Real, SymbolicDependencyMask};
 use hypersolve::jacobian::{symbolic_jacobian, symbolic_jacobian_with_analysis};
 use hypersolve::{
@@ -11247,8 +11251,8 @@ fn multivariate_quadratic_krawczyk_certifies_coupled_square_system() {
     assert_eq!(report.variables().len(), 2);
     assert!(report.variables().iter().all(|variable| {
         variable.step == Real::zero()
-            && variable.image_radius <= variable.radius
-            && variable.contraction_bound < Real::from(1)
+            && real_order(&variable.image_radius, &variable.radius).is_le()
+            && real_order(&variable.contraction_bound, &Real::from(1)).is_lt()
     }));
 
     let tiny_box = certify_multivariate_quadratic_krawczyk_box(

@@ -1,4 +1,8 @@
 //! Preparation counts distinguish arithmetic reuse from refinement budgets.
+#[path = "../../hyperreal/tests/support/real_order.rs"]
+mod fixture_order;
+use fixture_order::real_order;
+
 use hyperreal::Real;
 use hypersolve::work_budget::{
     CancellationToken, WorkBudget, WorkKind, with_budget, with_cancellable_budget,
@@ -89,7 +93,9 @@ impl OrderedFieldPolynomialContext<Real> for Field {
         if let Some(token) = self.cancel_on_sign.take() {
             token.cancel();
         }
-        x.partial_cmp(&Real::zero()).ok_or(Failure::Comparison)
+        x.certified_cmp_until(&Real::zero(), Real::DEFAULT_COMPARISON_FLOOR)
+            .ordering()
+            .ok_or(Failure::Comparison)
     }
     /// Declines the configured number of zeros and otherwise returns the field decision.
     fn sign_if_separated(&mut self, x: &Real) -> Result<Option<Ordering>, Self::Error> {
@@ -131,7 +137,7 @@ fn complete_isolation_prepares_one_chain_per_temporary_polynomial() {
             result
                 .intervals
                 .windows(2)
-                .all(|pair| pair[0].upper <= pair[1].lower)
+                .all(|pair| real_order(&pair[0].upper, &pair[1].lower).is_le())
         );
         let positive = Real::from(2).sqrt().unwrap();
         let expected = if lower == 1 {
@@ -150,7 +156,10 @@ fn complete_isolation_prepares_one_chain_per_temporary_polynomial() {
                 assert!(!evaluate(&original, &interval.lower).definitely_zero());
                 assert!(!evaluate(&original, &interval.upper).definitely_zero());
                 assert!(!expected.definitely_zero());
-                assert!(interval.lower < expected && expected < interval.upper);
+                assert!(
+                    real_order(&interval.lower, &expected).is_lt()
+                        && real_order(&expected, &interval.upper).is_lt()
+                );
             }
         }
         assert_eq!(
@@ -374,7 +383,10 @@ fn bernstein_keeps_points_and_nonpoint_intervals_in_subdivision_order() {
             assert_eq!(interval.upper, expected);
         } else {
             assert!(interval.exact_root.is_none());
-            assert!(interval.lower < expected && expected < interval.upper);
+            assert!(
+                real_order(&interval.lower, &expected).is_lt()
+                    && real_order(&expected, &interval.upper).is_lt()
+            );
         }
     }
 }
@@ -566,7 +578,7 @@ fn isolation_copy_failures() {
         for (root, n) in report.intervals.iter().zip([0, 1, 3]) {
             let x = (Real::from(n) / Real::from(4)).unwrap();
             assert_eq!(root.distinct_root_count, 1);
-            assert!(root.lower <= x && x <= root.upper);
+            assert!(real_order(&root.lower, &x).is_le() && real_order(&x, &root.upper).is_le());
             assert_eq!(evaluate(&input, &x), Real::zero());
         }
     }

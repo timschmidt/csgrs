@@ -2,6 +2,12 @@
 
 ## [0.14.0] - Unreleased
 
+### Structural equality and numerical order
+
+- Replace `Real` ordering operators with explicit certified comparisons.
+  Use `min_until` and `max_until` to select a borrowed operand only when
+  the order is known. See the [migration guide](../../docs/MIGRATIONS.md#compare-real-values-with-explicit-evidence-2026-12-31).
+
 ### Extreme precision grids
 
 - Plan the factorial series for e across the full signed precision range.

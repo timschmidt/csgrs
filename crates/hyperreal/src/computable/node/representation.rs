@@ -556,7 +556,7 @@ impl Computable {
     /// is returned by this Option interface.
     fn imported_domain_condition(&self, condition: ImportedDomainCondition) -> Option<bool> {
         // Native Real partial operations certify operand signs at this floor.
-        let floor = crate::Real::PARTIAL_CMP_MIN_PRECISION;
+        let floor = crate::Real::DEFAULT_COMPARISON_FLOOR;
         let (endpoint, inclusive, above) = match condition {
             ImportedDomainCondition::NonZero => {
                 return self

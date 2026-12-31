@@ -9,6 +9,10 @@
 /// Shared proved-zero control and unresolved identity used to challenge source validation.
 mod uncertainty;
 
+#[path = "../crates/hyperreal/tests/support/real_order.rs"]
+mod fixture_order;
+use fixture_order::real_order;
+
 use csgrs::{
     GeometryCertainty, GeometryContext, Real, TriangleMesh,
     adapter::RawTriangleMesh,
@@ -45,7 +49,10 @@ fn assert_box(mesh: &TriangleMesh, min: [i32; 3], max: [i32; 3]) {
         let coordinates = points.map(|p| [&p.x, &p.y, &p.z]);
         for point in coordinates {
             for axis in 0..3 {
-                assert!(point[axis] >= &lower[axis] && point[axis] <= &upper[axis]);
+                assert!(
+                    real_order(point[axis], &lower[axis]).is_ge()
+                        && real_order(point[axis], &upper[axis]).is_le()
+                );
             }
         }
         assert!((0..3).any(|axis| {

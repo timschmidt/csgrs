@@ -842,7 +842,8 @@ impl OrderedFieldPolynomialContext<Real> for CountedRationalField {
     /// Charge one slot and compare the coefficient with zero.
     fn sign(&mut self, v: &Real) -> Result<Ordering, Self::Error> {
         self.tick()?;
-        v.partial_cmp(&Real::zero())
+        v.certified_cmp_until(&Real::zero(), Real::DEFAULT_COMPARISON_FLOOR)
+            .ordering()
             .ok_or("undecided exact rational sign")
     }
     /// Use the same charged comparison as the authoritative rational sign.

@@ -415,12 +415,19 @@ fn concurrent_map_selections_preserve_each_conjugate() {
                     assert_eq!(report.status, AlgebraicRootRationalImageStatus::Transformed);
                     let image = report.representation.unwrap();
                     let radical = Real::from(2).sqrt().unwrap();
-                    let expected = if source.interval.lower > Real::zero() {
-                        Real::from(2) + radical
-                    } else {
-                        Real::from(2) - radical
-                    };
-                    assert!(image.interval.lower < expected && expected <= image.interval.upper);
+                    let expected =
+                        if crate::test_support::real_order(&source.interval.lower, &Real::zero())
+                            .is_gt()
+                        {
+                            Real::from(2) + radical
+                        } else {
+                            Real::from(2) - radical
+                        };
+                    assert!(
+                        crate::test_support::real_order(&image.interval.lower, &expected).is_lt()
+                            && crate::test_support::real_order(&expected, &image.interval.upper)
+                                .is_le()
+                    );
                     assert_eq!(
                         polynomial_vanishes_at_owned_root(
                             &image.polynomial_coefficients,

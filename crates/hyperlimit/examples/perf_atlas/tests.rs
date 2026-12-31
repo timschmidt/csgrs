@@ -143,7 +143,16 @@ fn feasibility_requires_the_planted_relation() {
         let Staged::Predicate(PredicateOutcome::Decided { value, .. }) = feasible.0 else {
             panic!("missing witness")
         };
-        assert!(value.witness.unwrap().x >= Real::one());
+        assert!(
+            value
+                .witness
+                .unwrap()
+                .x
+                .certified_cmp_until(&Real::one(), Real::DEFAULT_COMPARISON_FLOOR)
+                .ordering()
+                .unwrap()
+                .is_ge()
+        );
         let rejected = measured_feasibility(&[left.clone(), right.clone()], policy);
         assert!(!rejected.succeeded());
         assert_eq!(

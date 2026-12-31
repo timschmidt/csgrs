@@ -1,5 +1,9 @@
 //! Integer oracle shared by the finite line-route regression and its fuzz target.
 
+#[path = "../../../hyperreal/tests/support/real_order.rs"]
+mod fixture_order;
+use fixture_order::real_order;
+
 use hyperlimit::{Point2, PredicatePolicy};
 use hyperpath::{
     CornerLookaheadJoinClass, FeedPathElement, LinePathSegment, LookaheadFeedPlanningLimits,
@@ -281,7 +285,7 @@ fn statuses(
 
 /// Require the nonnegative square root of the independently computed squared speed.
 fn check_speed(speed: &Real, sq: i64) {
-    assert!(speed >= &Real::zero());
+    assert!(real_order(speed, &Real::zero()).is_ge());
     assert_eq!(speed * speed, Real::from(sq));
 }
 

@@ -3672,7 +3672,7 @@ impl Real {
             // unresolved x through its continuous half-angle expression.
             let value = self
                 .fold()
-                .try_atan2_until(x.fold(), Self::PARTIAL_CMP_MIN_PRECISION)
+                .try_atan2_until(x.fold(), Self::DEFAULT_COMPARISON_FLOOR)
                 .ok_or(Problem::Exhausted)?;
             return Ok(Self::irrational_from_computable(value));
         };
@@ -4193,7 +4193,7 @@ impl Real {
     /// yields None.
     fn compute_exp_ln_powi(value: Computable, exp: BigInt) -> Option<Computable> {
         match value
-            .sign_until(Self::PARTIAL_CMP_MIN_PRECISION)
+            .sign_until(Self::DEFAULT_COMPARISON_FLOOR)
             .map(num_sign_from_real)
         {
             None | Some(Sign::NoSign) => None,

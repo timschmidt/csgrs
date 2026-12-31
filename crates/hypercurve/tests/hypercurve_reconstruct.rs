@@ -351,7 +351,8 @@ fn finite_profile_recovery_regularizes_overlaps_before_publication() {
                 panic!("the rectangle has an exact area");
             };
             assert_eq!(
-                area.partial_cmp(&Real::from(24)),
+                area.certified_cmp_until(&Real::from(24), Real::DEFAULT_COMPARISON_FLOOR)
+                    .ordering(),
                 Some(std::cmp::Ordering::Equal)
             );
             for (x, expected) in [
@@ -422,7 +423,8 @@ fn finite_profile_recovery_preserves_nested_islands_and_cancels_filled_holes() {
             panic!("nested rectangles have an exact area");
         };
         assert_eq!(
-            area.partial_cmp(&Real::from(68)),
+            area.certified_cmp_until(&Real::from(68), Real::DEFAULT_COMPARISON_FLOOR)
+                .ordering(),
             Some(std::cmp::Ordering::Equal)
         );
         for (x, expected) in [
@@ -457,7 +459,8 @@ fn finite_profile_recovery_preserves_nested_islands_and_cancels_filled_holes() {
             panic!("the filled rectangle has an exact area");
         };
         assert_eq!(
-            area.partial_cmp(&Real::from(100)),
+            area.certified_cmp_until(&Real::from(100), Real::DEFAULT_COMPARISON_FLOOR)
+                .ordering(),
             Some(std::cmp::Ordering::Equal)
         );
         for x in [2, 4, 5, 6, 8] {

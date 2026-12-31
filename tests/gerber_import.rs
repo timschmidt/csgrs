@@ -1,6 +1,10 @@
 //! Source declarations, command boundaries and fixed-point fields at the Gerber reader.
 #![cfg(feature = "gerber-io")]
 
+#[path = "../crates/hyperreal/tests/support/real_order.rs"]
+mod fixture_order;
+use fixture_order::real_order;
+
 use csgrs::{
     GeometryCertainty, GeometryContext, Real,
     io::{
@@ -367,8 +371,8 @@ fn gerber_polygon_clearance_distinguishes_adjacent_diameters() {
         let h = Real::try_from(v).unwrap();
         &h * &h
     };
-    assert!(square(inside) < Real::from(2));
-    assert!(square(outside) > Real::from(2));
+    assert!(real_order(&square(inside), &Real::from(2)).is_lt());
+    assert!(real_order(&square(outside), &Real::from(2)).is_gt());
     malformed_aperture(&format!("P,2X4X0X{outside}"), "");
     for context in POLICIES {
         let source = format!("%MOMM*%%ADD10P,2X4X0X{inside}*%D10*M02*");
@@ -403,7 +407,7 @@ fn gerber_detects_clearance_lost_in_unit_conversion() {
     let fits = |scale: f64| {
         let d = Real::try_from(3.0 * scale).unwrap();
         let h = Real::try_from(2.1213203435596424 * scale).unwrap();
-        Real::from(2) * &h * &h < &d * &d
+        real_order(&(Real::from(2) * &h * &h), &(&d * &d)).is_lt()
     };
     assert!(fits(1.0));
     assert!(!fits(25.4));
@@ -670,7 +674,7 @@ fn gerber_converts_repeat_inches_before_translation() {
     let data = "%MOIN*%%FSLAX46Y46*%%ADD10R,1X1*%D10*%SRX2Y2I2.J3*%X0Y0D03*%SR*%M02*";
     repeated_boundary(data, 4, "63.5".parse().unwrap(), "76.2".parse().unwrap());
     let half = Real::try_from(12.7).unwrap();
-    assert!(half < "12.7".parse::<Real>().unwrap());
+    assert!(real_order(&half, &"12.7".parse::<Real>().unwrap()).is_lt());
     let previous = Point2::new(
         (Real::from(254) / Real::from(5)).unwrap() + half,
         "76.2".parse().unwrap(),
@@ -977,8 +981,8 @@ fn gerber_checks_source_clearance_on_flash() {
     let h = "2.12132034355964258";
     let decimal = h.parse::<Real>().unwrap();
     let projected = Real::try_from(h.parse::<f64>().unwrap()).unwrap();
-    assert!(Real::from(2) * &decimal * &decimal > Real::from(9));
-    assert!(Real::from(2) * &projected * &projected < Real::from(9));
+    assert!(real_order(&(Real::from(2) * &decimal * &decimal), &Real::from(9)).is_gt());
+    assert!(real_order(&(Real::from(2) * &projected * &projected), &Real::from(9)).is_lt());
     malformed_aperture(&format!("P,3X4X0X{h}"), "D10*X0Y0D03*");
 }
 

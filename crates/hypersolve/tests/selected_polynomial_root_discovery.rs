@@ -4,6 +4,10 @@
 #[allow(dead_code)]
 mod support;
 
+#[path = "../../hyperreal/tests/support/real_order.rs"]
+mod fixture_order;
+use fixture_order::real_order;
+
 use hyperreal::{Real, RealSign};
 use hypersolve::recursive_quadratic_field::RecursiveQuadraticField;
 use hypersolve::selected_polynomial_field::{SelectedPolynomialField, SelectedPolynomialValue};
@@ -188,7 +192,7 @@ fn selected_field_elliptic_contact_discovery_frontier() {
     let interval = report
         .intervals
         .iter()
-        .find(|interval| interval.upper < real(-1))
+        .find(|interval| real_order(&interval.upper, &real(-1)).is_lt())
         .expect("original left/down contact must be discovered");
     let field = decided(
         parent
@@ -320,8 +324,14 @@ fn complete_discovery_keeps_original_multiplicities_and_excludes_exact_roots() {
                 );
             } else {
                 assert!(index == 1 || index == 3);
-                assert!(root.lower > real(-2) && root.upper < real(2));
-                assert!(root.upper < real(0) || root.lower > real(0));
+                assert!(
+                    real_order(&root.lower, &real(-2)).is_gt()
+                        && real_order(&root.upper, &real(2)).is_lt()
+                );
+                assert!(
+                    real_order(&root.upper, &real(0)).is_lt()
+                        || real_order(&root.lower, &real(0)).is_gt()
+                );
                 let field = decided(
                     q.select(
                         polynomial.clone(),
@@ -439,7 +449,10 @@ fn complete_discovery_separates_near_roots_and_refuses_without_partial_success()
         if let Some(root) = &interval.exact_root {
             assert_eq!(root, &value);
         } else {
-            assert!(interval.lower <= value && value <= interval.upper);
+            assert!(
+                real_order(&interval.lower, &value).is_le()
+                    && real_order(&value, &interval.upper).is_le()
+            );
             let field = decided(
                 q.select(
                     polynomial.clone(),
@@ -458,7 +471,7 @@ fn complete_discovery_separates_near_roots_and_refuses_without_partial_success()
             );
         }
     }
-    assert!(expected.intervals[0].upper < expected.intervals[1].lower);
+    assert!(real_order(&expected.intervals[0].upper, &expected.intervals[1].lower).is_lt());
     for _ in 0..2 {
         for limit in [0, 1, 8] {
             let refusal = with_budget(
@@ -835,7 +848,7 @@ fn complete_discovery_enforces_local_depth_without_partial_roots_or_poisoning_re
     assert_eq!(exact.status, Status::Isolated);
     assert_eq!(exact.intervals.len(), 2);
     assert_eq!(exact.intervals[0].exact_root, Some(real(0)));
-    assert!(exact.intervals[1].lower > real(0));
+    assert!(real_order(&exact.intervals[1].lower, &real(0)).is_gt());
     let control = discover(
         &field,
         coefficients(&field, &[-2, 0, 1]),

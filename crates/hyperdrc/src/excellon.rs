@@ -2078,7 +2078,7 @@ mod tests {
             prop_assert!(report.drills[0].location[0].is_finite());
             prop_assert!(report.drills[0].location[1].is_finite());
             prop_assert!(report.drills[0].diameter.is_finite());
-            prop_assert!(report.drills[0].diameter > 0.0);
+            prop_assert!(crate::scalar::gt(&report.drills[0].diameter, &crate::Scalar::zero()));
         }
     }
 }

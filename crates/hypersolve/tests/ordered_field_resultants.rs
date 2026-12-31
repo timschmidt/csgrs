@@ -498,7 +498,10 @@ impl OrderedFieldPolynomialContext<Real> for Scalars {
         if self.fail {
             Err("coefficient authority")
         } else {
-            value.partial_cmp(&Real::zero()).ok_or("undecided")
+            value
+                .certified_cmp_until(&Real::zero(), Real::DEFAULT_COMPARISON_FLOOR)
+                .ordering()
+                .ok_or("undecided")
         }
     }
     /// Use the full scalar comparison for the separated-sign fixture hook.

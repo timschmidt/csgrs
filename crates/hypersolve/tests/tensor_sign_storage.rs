@@ -4,6 +4,10 @@
 #[path = "support/represented_roots.rs"]
 mod support;
 
+#[path = "../../hyperreal/tests/support/real_order.rs"]
+mod fixture_order;
+use fixture_order::real_order;
+
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
@@ -2076,8 +2080,8 @@ fn refusal_during_ownership_reversal() {
     ] {
         let image = image.unwrap();
         assert!(image.is_valid());
-        assert!(image.interval.upper <= -Real::one());
-        assert!(image.interval.lower >= Real::from(-2));
+        assert!(real_order(&image.interval.upper, &-Real::one()).is_le());
+        assert!(real_order(&image.interval.lower, &Real::from(-2)).is_ge());
         support::assert_selects_root_of(
             &image,
             &-Real::from(2).root_n(5).unwrap(),
@@ -2117,7 +2121,7 @@ fn refused_denominator_allows_in_batch_retry() {
             transform_algebraic_root_rational_image(&root, &numerator, &denominator, policy)
         );
         let image = retry.representation.unwrap();
-        assert!(image.interval.lower > Real::zero());
+        assert!(real_order(&image.interval.lower, &Real::zero()).is_gt());
         // For y = 1/(x−1), clearing the denominator of x⁵ = 2 gives (1+y)⁵−2y⁵ = 0.
         let expected = (Real::one() / (Real::from(2).root_n(5).unwrap() - Real::one())).unwrap();
         support::assert_selects_root_of(&image, &expected, &[1, 5, 10, 10, 5, -1]);
@@ -3954,9 +3958,24 @@ fn tensor_image_reports_refused_norm() {
     let bracket = root.interval;
     assert_eq!(bracket.distinct_root_count, 1);
     assert!(bracket.exact_root.is_none());
-    assert!(interval.lower <= bracket.lower && bracket.upper <= interval.upper);
-    assert!(Real::eval_poly(&root.polynomial_coefficients, &bracket.lower) < Real::zero());
-    assert!(Real::eval_poly(&root.polynomial_coefficients, &bracket.upper) > Real::zero());
+    assert!(
+        real_order(&interval.lower, &bracket.lower).is_le()
+            && real_order(&bracket.upper, &interval.upper).is_le()
+    );
+    assert!(
+        real_order(
+            &Real::eval_poly(&root.polynomial_coefficients, &bracket.lower),
+            &Real::zero()
+        )
+        .is_lt()
+    );
+    assert!(
+        real_order(
+            &Real::eval_poly(&root.polynomial_coefficients, &bracket.upper),
+            &Real::zero()
+        )
+        .is_gt()
+    );
 }
 
 /// At x² = 2, (z − x)² and (y − x)² each need nine entries. Their sum
@@ -4233,7 +4252,10 @@ fn independent_axis_image_stops_before_norm() {
     let root = image.representation.unwrap();
     assert!(root.has_valid_local_evidence());
     assert_eq!(root.polynomial_coefficients, ints(&[-2, 0, 0, 0, 0, 0, 1]));
-    assert!(root.interval.lower >= interval.lower && root.interval.upper <= interval.upper);
+    assert!(
+        real_order(&root.interval.lower, &interval.lower).is_ge()
+            && real_order(&root.interval.upper, &interval.upper).is_le()
+    );
 }
 
 /// Refuse both rows of each last-axis operation on 2 + 3t + 5t².
@@ -5158,7 +5180,7 @@ fn selected_image_source_refinement_refusal() {
         assert_eq!(q.status, RationalImage::Transformed);
         // Eliminate z = x² between z³ = 2 and (y − z)² = z.
         for image in [p.representation.unwrap(), q.representation.unwrap()] {
-            assert!(image.interval.lower >= Real::from(2));
+            assert!(real_order(&image.interval.lower, &Real::from(2)).is_ge());
             support::assert_selects_root_of(&image, &expected, &[2, -12, -18, -4, 0, 0, 1]);
         }
     }
@@ -10206,12 +10228,23 @@ fn sampled_tensor_image_retry() {
             ints(&[-4, -24, 12, -4, -6, 0, 1])
         );
         assert!(root.has_valid_local_evidence());
-        assert!(interval.lower <= root.interval.lower && root.interval.upper <= interval.upper);
         assert!(
-            Real::eval_poly(&root.polynomial_coefficients, &root.interval.lower) < Real::zero()
+            real_order(&interval.lower, &root.interval.lower).is_le()
+                && real_order(&root.interval.upper, &interval.upper).is_le()
         );
         assert!(
-            Real::eval_poly(&root.polynomial_coefficients, &root.interval.upper) > Real::zero()
+            real_order(
+                &Real::eval_poly(&root.polynomial_coefficients, &root.interval.lower),
+                &Real::zero()
+            )
+            .is_lt()
+        );
+        assert!(
+            real_order(
+                &Real::eval_poly(&root.polynomial_coefficients, &root.interval.upper),
+                &Real::zero()
+            )
+            .is_gt()
         );
     }
 }

@@ -93,7 +93,18 @@ fn main() {
     let actual = ratio(1, 12) + &y_radius * &y_radius * ratio(1, 3);
     assert_eq!(bound, ratio(393, 3072));
     assert_eq!(actual, ratio(265, 3072));
-    assert!(actual < y_radius && y_radius < bound);
+    assert!(
+        (actual)
+            .certified_cmp_until(&y_radius, hyperreal::Real::DEFAULT_COMPARISON_FLOOR)
+            .ordering()
+            .unwrap()
+            .is_lt()
+            && (y_radius)
+                .certified_cmp_until(&bound, hyperreal::Real::DEFAULT_COMPARISON_FLOOR)
+                .ordering()
+                .unwrap()
+                .is_lt()
+    );
     assert_eq!(tighter.variables().len(), 1);
     println!(
         "The y image fits inside radius {y_radius}. Its maximum displacement is {actual}, but the bound is {bound}."

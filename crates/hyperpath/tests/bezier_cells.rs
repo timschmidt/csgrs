@@ -1,7 +1,11 @@
 //! Analytic face integrals and contact witnesses for exact Bézier arrangements.
 
+#[path = "../../hyperreal/tests/support/real_order.rs"]
+mod fixture_order;
 #[path = "support/routing_inputs.rs"]
 mod routing_inputs;
+use fixture_order::real_order;
+
 use hyperlimit::{Point2, PredicatePolicy};
 use hyperpath::{
     BezierParameter, CubicBezier, CurveArrangementCellFaceClass as Face, CurveArrangementCellGraph,
@@ -3253,7 +3257,7 @@ fn mixed_stationary_returns_partition_the_retraced_corner() {
                     let envelope = &report.fragment_envelopes[i + 1];
                     assert_eq!(envelope.fragment, Fragment::Cubic(i));
                     assert_eq!(envelope.source, Source::Cubic(0));
-                    let (lo, hi) = if visits[i].1 < visits[i + 1].1 {
+                    let (lo, hi) = if real_order(&visits[i].1, &(visits[i + 1].1)).is_lt() {
                         (&visits[i].1, &visits[i + 1].1)
                     } else {
                         (&visits[i + 1].1, &visits[i].1)

@@ -2266,7 +2266,12 @@ fn project_weight_triple(weights: [&Real; 3]) -> CurveResult<[f64; 3]> {
         return Ok(values);
     }
     let [a, b, c] = weights.map(Real::abs);
-    let pivot = a.max(&b).max(&c);
+    let pivot = a
+        .max_until(&b, Real::DEFAULT_COMPARISON_FLOOR)
+        .unwrap_or(&a);
+    let pivot = pivot
+        .max_until(&c, Real::DEFAULT_COMPARISON_FLOOR)
+        .unwrap_or(pivot);
     let [a, b, c] = weights.map(|w| w / pivot);
     let ratios = [a?, b?, c?];
     for (value, ratio) in values.iter_mut().zip(&ratios) {

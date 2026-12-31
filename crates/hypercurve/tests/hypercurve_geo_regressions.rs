@@ -96,7 +96,16 @@ fn line_relation(first: LineSeg2, second: LineSeg2) -> LineLineIntersection {
         .unwrap()
         .into_certified();
     let replay = |segment: &LineSeg2, t: &Real, point: &Point2| {
-        assert!((&Real::zero()..=&Real::one()).contains(&t));
+        assert!(
+            t.certified_cmp_until(&Real::zero(), Real::DEFAULT_COMPARISON_FLOOR)
+                .ordering()
+                .unwrap()
+                .is_ge()
+                && t.certified_cmp_until(&Real::one(), Real::DEFAULT_COMPARISON_FLOOR)
+                    .ordering()
+                    .unwrap()
+                    .is_le()
+        );
         assert_eq!(&segment.point_at(t.clone()).unwrap(), point);
     };
     match &result {

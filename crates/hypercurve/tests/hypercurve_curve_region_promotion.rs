@@ -9575,7 +9575,8 @@ fn compound_fill_retains_signed_multiplicity_and_reversal_identity() {
                         .into_value()
                         .unwrap();
                     assert_eq!(
-                        area.partial_cmp(&Real::from(16)),
+                        area.certified_cmp_until(&Real::from(16), Real::DEFAULT_COMPARISON_FLOOR)
+                            .ordering(),
                         Some(std::cmp::Ordering::Equal)
                     );
                     let grown = certified(
@@ -9820,7 +9821,8 @@ fn authored_region_sides_are_certified_before_offset_and_boolean_reentry() {
                         .into_value()
                         .unwrap();
                     assert_eq!(
-                        area.partial_cmp(&Real::from(16)),
+                        area.certified_cmp_until(&Real::from(16), Real::DEFAULT_COMPARISON_FLOOR)
+                            .ordering(),
                         Some(std::cmp::Ordering::Equal)
                     );
                     for (point, expected) in

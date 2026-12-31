@@ -3,6 +3,10 @@
 #[path = "support/represented_roots.rs"]
 mod represented_roots;
 
+#[path = "../../hyperreal/tests/support/real_order.rs"]
+mod fixture_order;
+use fixture_order::real_order;
+
 use hyperreal::Real;
 use hypersolve::work_budget::{WorkBudget, WorkKind, with_budget};
 use hypersolve::{
@@ -159,7 +163,10 @@ fn extract_deep_numerator() {
             assert_eq!(report.status, RootIsolationStatus::Isolated);
             assert_eq!(report.intervals.len(), 1);
             let bracket = &report.intervals[0];
-            assert!(bracket.lower < q(1, 3) && q(1, 3) < bracket.upper);
+            assert!(
+                real_order(&bracket.lower, &q(1, 3)).is_lt()
+                    && real_order(&q(1, 3), &bracket.upper).is_lt()
+            );
         }
         let Expr::Sub(left, _) = expression else {
             unreachable!()

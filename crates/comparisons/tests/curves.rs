@@ -2,6 +2,10 @@
 //! and the pinned native oracle. Point parameters and contact witnesses stay
 //! exact. Only metric and coordinate observations use binary64.
 
+#[path = "../../hyperreal/tests/support/real_order.rs"]
+mod fixture_order;
+pub(crate) use fixture_order::real_order;
+
 use exactcore_hyper_comparison::lines::{
     Line2IntersectionProjection, line2_intersection_projection, line2_orientation,
     segment2_contains, segment2_reported_dimension,
@@ -174,8 +178,14 @@ fn finite_line_intersection_topology_and_witnesses_match() {
                 kind,
                 IntersectionKind::Crossing | IntersectionKind::Endpoint
             ));
-            assert!(a_param >= Real::zero() && a_param <= Real::one());
-            assert!(b_param >= Real::zero() && b_param <= Real::one());
+            assert!(
+                real_order(&a_param, &Real::zero()).is_ge()
+                    && real_order(&a_param, &Real::one()).is_le()
+            );
+            assert!(
+                real_order(&b_param, &Real::zero()).is_ge()
+                    && real_order(&b_param, &Real::one()).is_le()
+            );
             assert_eq!(first.point_at(a_param).unwrap(), point);
             assert_eq!(second.point_at(b_param).unwrap(), point);
             let Line2IntersectionProjection::Point(core) =

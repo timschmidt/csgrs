@@ -1461,7 +1461,7 @@ mod tests {
             AlgebraicRootMobiusTransformStatus::Transformed
         );
         let transformed = report.representation.expect("refined reflected root");
-        assert!(transformed.interval.upper < real(-1));
+        assert!(crate::test_support::real_order(&transformed.interval.upper, &real(-1)).is_lt());
         assert!(matches!(
             refine_isolated_univariate_polynomial_interval(
                 &transformed.polynomial_coefficients,
@@ -2171,8 +2171,16 @@ mod tests {
             let transformed = report.representation.as_ref().unwrap();
             let left = (real(a * lower + b) / real(c * lower + d)).unwrap();
             let right = (real(a * upper + b) / real(c * upper + d)).unwrap();
-            let expected_lower = if left < right { left.clone() } else { right.clone() };
-            let expected_upper = if left < right { right } else { left };
+            let expected_lower = if crate::test_support::real_order(&left, &right).is_lt() {
+                left.clone()
+            } else {
+                right.clone()
+            };
+            let expected_upper = if crate::test_support::real_order(&left, &right).is_lt() {
+                right
+            } else {
+                left
+            };
             prop_assert_eq!(&transformed.interval.lower, &expected_lower);
             prop_assert_eq!(&transformed.interval.upper, &expected_upper);
             let image_sturm = crate::UnivariateSturmSequence::from_coefficients(

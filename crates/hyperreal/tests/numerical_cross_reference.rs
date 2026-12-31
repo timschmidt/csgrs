@@ -113,7 +113,7 @@ fn core_compare_nested_radical_identity_is_certified_exactly() {
 
         assert_eq!(
             expanded
-                .certified_eq_until(&nested, Real::PARTIAL_CMP_MIN_PRECISION)
+                .certified_eq_until(&nested, Real::DEFAULT_COMPARISON_FLOOR)
                 .as_bool(),
             Some(true)
         );

@@ -2223,13 +2223,19 @@ fn bench_real_collection_and_conversion_api(c: &mut Criterion) {
     let other = real(-3.5);
     let g_other = gmp(-3.5);
     pair!(
-        "min",
-        value.min(&other).clone(),
+        "min_until",
+        value
+            .min_until(&other, Real::DEFAULT_COMPARISON_FLOOR)
+            .unwrap()
+            .clone(),
         g_value.clone().min(&g_other)
     );
     pair!(
-        "max",
-        value.max(&other).clone(),
+        "max_until",
+        value
+            .max_until(&other, Real::DEFAULT_COMPARISON_FLOOR)
+            .unwrap()
+            .clone(),
         g_value.clone().max(&g_other)
     );
 

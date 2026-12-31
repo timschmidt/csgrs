@@ -187,7 +187,16 @@ fn planted_factors_preserve_degree_and_contact() {
             if touching {
                 assert_eq!(at_contact.exact_rational(), Some(Rational::zero()));
             } else {
-                assert!(at_contact >= Real::one());
+                assert!(
+                    (at_contact)
+                        .certified_cmp_until(
+                            &Real::one(),
+                            hyperreal::Real::DEFAULT_COMPARISON_FLOOR
+                        )
+                        .ordering()
+                        .unwrap()
+                        .is_ge()
+                );
             }
         }
     }
@@ -206,8 +215,25 @@ fn monic_draw_preserves_signed_roots_and_rootless_status() {
     if let Some(point) = &interval.exact_root {
         assert_eq!(point.exact_rational(), int(-1).exact_rational());
     } else {
-        assert!(interval.lower >= int(-2) && interval.lower < int(-1));
-        assert!(interval.upper >= int(-1));
+        assert!(
+            (interval.lower)
+                .certified_cmp_until(&int(-2), hyperreal::Real::DEFAULT_COMPARISON_FLOOR)
+                .ordering()
+                .unwrap()
+                .is_ge()
+                && (interval.lower)
+                    .certified_cmp_until(&int(-1), hyperreal::Real::DEFAULT_COMPARISON_FLOOR)
+                    .ordering()
+                    .unwrap()
+                    .is_lt()
+        );
+        assert!(
+            (interval.upper)
+                .certified_cmp_until(&int(-1), hyperreal::Real::DEFAULT_COMPARISON_FLOOR)
+                .ordering()
+                .unwrap()
+                .is_ge()
+        );
     }
 }
 

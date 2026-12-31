@@ -612,7 +612,12 @@ fn selected_parallel_trim_replays_through_a_reflected_algebraic_similarity() {
     );
     let distance = curve.analytic_parallel().unwrap().parallel().distance();
     assert_eq!(
-        distance.partial_cmp(&(scale / Real::from(4)).unwrap()),
+        distance
+            .certified_cmp_until(
+                &(scale / Real::from(4)).unwrap(),
+                Real::DEFAULT_COMPARISON_FLOOR
+            )
+            .ordering(),
         Some(std::cmp::Ordering::Equal)
     );
 }

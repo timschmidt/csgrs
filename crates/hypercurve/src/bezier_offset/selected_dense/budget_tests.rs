@@ -195,7 +195,10 @@ fn dense_projection_distinguishes_a_box_crossing_from_a_selected_root() {
         ),
     );
     let midpoint = ((&root.interval.lower + &root.interval.upper) / Real::from(2)).unwrap();
-    assert!(root.interval.lower < midpoint && midpoint < root.interval.upper);
+    assert!(
+        crate::test_support::real_order(&root.interval.lower, &midpoint).is_lt()
+            && crate::test_support::real_order(&midpoint, &root.interval.upper).is_lt()
+    );
     assert_ne!(
         Real::eval_poly(&root.polynomial_coefficients, &midpoint),
         Real::zero()
@@ -208,8 +211,9 @@ fn dense_projection_distinguishes_a_box_crossing_from_a_selected_root() {
         panic!("the initial box contains the linear zero")
     };
     assert!(
-        crossing.candidate.interval.lower < midpoint
-            && midpoint < crossing.candidate.interval.upper
+        crate::test_support::real_order(&crossing.candidate.interval.lower, &midpoint).is_lt()
+            && crate::test_support::real_order(&midpoint, &crossing.candidate.interval.upper)
+                .is_lt()
     );
     let mut refinement = BezierParameterRefinement2::new(&candidate, &CurveContext::STRICT);
     let Classification::Decided(Some(BezierDenseCandidateBoxIncidence2::Disjoint(excluded))) =
@@ -224,8 +228,9 @@ fn dense_projection_distinguishes_a_box_crossing_from_a_selected_root() {
         panic!("the refined box excludes the linear zero")
     };
     assert!(
-        excluded.candidate.interval.upper < midpoint
-            || excluded.candidate.interval.lower > midpoint
+        crate::test_support::real_order(&excluded.candidate.interval.upper, &midpoint).is_lt()
+            || crate::test_support::real_order(&excluded.candidate.interval.lower, &midpoint)
+                .is_gt()
     );
 }
 
@@ -382,8 +387,20 @@ fn dense_projection_refused_candidate_rows() {
     else {
         panic!("a narrower positive source bracket separates both target faces")
     };
-    assert!(certificate.candidate.interval.lower < certificate.sources[0].interval.lower);
-    assert!(certificate.sources[0].interval.upper < certificate.candidate.interval.upper);
+    assert!(
+        crate::test_support::real_order(
+            &certificate.candidate.interval.lower,
+            &certificate.sources[0].interval.lower
+        )
+        .is_lt()
+    );
+    assert!(
+        crate::test_support::real_order(
+            &certificate.sources[0].interval.upper,
+            &certificate.candidate.interval.upper
+        )
+        .is_lt()
+    );
     let degree = || {
         selected_dense_last_axis_active_degree(&relation, &sources, &CurveContext::STRICT).unwrap()
     };
@@ -495,11 +512,14 @@ fn dense_projection_guide_refusal_and_retry() {
         assert_equation(root.polynomial().coefficients(), &[-1, 0, 1]);
         let lower = root.interval().start();
         let upper = root.interval().end();
-        assert!(lower < &Real::from(x) && &Real::from(x) < upper);
+        assert!(
+            crate::test_support::real_order(lower, &Real::from(x)).is_lt()
+                && crate::test_support::real_order(&Real::from(x), upper).is_lt()
+        );
         assert!(if x < 0 {
-            upper < &Real::zero()
+            crate::test_support::real_order(upper, &Real::zero()).is_lt()
         } else {
-            lower > &Real::zero()
+            crate::test_support::real_order(lower, &Real::zero()).is_gt()
         });
     }
     assert!(matches!(

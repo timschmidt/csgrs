@@ -4,6 +4,10 @@
 #[path = "support/replay.rs"]
 mod replay;
 
+#[cfg(feature = "dispatch-trace")]
+#[path = "../../hyperreal/tests/support/real_order.rs"]
+mod fixture_order;
+
 use hypercurve::*;
 use hypersolve::BivariatePolynomial;
 use std::cmp::Ordering;
@@ -408,6 +412,8 @@ fn nested_identity_images_use_linear_successful_sign_dispatch() {
 #[test]
 #[cfg(feature = "dispatch-trace")]
 fn nested_identity_image_bounds_and_comparisons_use_linear_sign_dispatch() {
+    use fixture_order::real_order;
+
     let (source, _) = source_and_independent_circle_point();
     let identity = RationalMap2::new(
         [polynomial(&[&[0], &[1]]), polynomial(&[&[0, 1]])],
@@ -444,9 +450,12 @@ fn nested_identity_image_bounds_and_comparisons_use_linear_sign_dispatch() {
                 .unwrap();
             let bounds = count(&|| {
                 let (lower, upper) = query.bounds().unwrap();
-                assert!(lower <= expected_bounds.1 && expected_bounds.0 <= upper);
-                assert!(residual(&lower) <= Real::zero());
-                assert!(residual(&upper) >= Real::zero());
+                assert!(
+                    real_order(&lower, &expected_bounds.1).is_le()
+                        && real_order(&expected_bounds.0, &upper).is_le()
+                );
+                assert!(real_order(&residual(&lower), &Real::zero()).is_le());
+                assert!(real_order(&residual(&upper), &Real::zero()).is_ge());
             });
             let comparison = count(&|| {
                 assert_eq!(query.compare(&expected).unwrap(), Ordering::Equal);

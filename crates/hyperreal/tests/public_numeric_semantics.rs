@@ -104,13 +104,17 @@ fn near_integer_is_a_total_adjacent_integer_choice() {
         }
     }
 
-    for (value, floor, ceil) in [
-        (Real::pi(), 3_i64, 4_i64),
-        (-Real::pi(), -4, -3),
-        (Real::from(2_i32).sqrt().unwrap(), 1, 2),
-        (Real::from(2_i32).sqrt().unwrap().exp().unwrap(), 4, 5),
+    for (make, floor, ceil) in [
+        (Real::pi as fn() -> Real, 3_i64, 4_i64),
+        (|| -Real::pi(), -4, -3),
+        (|| Real::from(2_i32).sqrt().unwrap(), 1, 2),
+        (|| Real::from(2_i32).sqrt().unwrap().exp().unwrap(), 4, 5),
     ] {
-        let choice = value.near_integer();
+        let choice = make().near_integer();
+        assert!(choice == BigInt::from(floor) || choice == BigInt::from(ceil));
+        let warmed = make();
+        let _ = warmed.to_string();
+        let choice = warmed.near_integer();
         assert!(choice == BigInt::from(floor) || choice == BigInt::from(ceil));
     }
 
@@ -152,8 +156,20 @@ fn euclidean_remainder_is_nonnegative_and_reconstructs_input() {
     for numerator in -20_i64..=20 {
         let value = r(numerator, 4);
         let remainder = value.rem_euclid_certified(&modulus).unwrap();
-        assert!(remainder >= Real::zero());
-        assert!(remainder < modulus);
+        assert!(
+            remainder
+                .certified_cmp_until(&Real::zero(), Real::DEFAULT_COMPARISON_FLOOR)
+                .ordering()
+                .unwrap()
+                .is_ge()
+        );
+        assert!(
+            remainder
+                .certified_cmp_until(&modulus, Real::DEFAULT_COMPARISON_FLOOR)
+                .ordering()
+                .unwrap()
+                .is_lt()
+        );
 
         let quotient = ((value.clone() - remainder.clone()) / modulus.clone()).unwrap();
         assert!(quotient.is_integer());
@@ -331,8 +347,14 @@ fn public_aliases_and_structural_accessors_are_consistent() {
     assert_eq!(Real::sum_owned([Real::one(), Real::from(2)]), Real::from(3));
     let values = [Real::one(), Real::from(2)];
     assert_eq!(Real::sum_refs(values.iter()), Real::from(3));
-    assert_eq!(Real::from(1).min(&Real::from(2)), &Real::from(1));
-    assert_eq!(Real::from(1).max(&Real::from(2)), &Real::from(2));
+    assert_eq!(
+        Real::from(1).min_until(&Real::from(2), Real::DEFAULT_COMPARISON_FLOOR),
+        Some(&Real::from(1))
+    );
+    assert_eq!(
+        Real::from(1).max_until(&Real::from(2), Real::DEFAULT_COMPARISON_FLOOR),
+        Some(&Real::from(2))
+    );
     assert_eq!(
         Real::lbeta(&Real::from(2), &Real::from(3)),
         Real::ln_beta(&Real::from(2), &Real::from(3))

@@ -87,10 +87,12 @@ bypasses the polls. A short pulse between polls can go unseen.
 ## Other operations and limits
 
 - [Comparisons](arithmetic/comparison.rs) use structural equality for `==`.
-  Semantic ordering can prove equality across different representations.
-  In this case `partial_cmp` can return `Some(Equal)` while `==` is false.
-  Use the [certified queries](arithmetic/facts.rs) to keep the proof route
-  and distinguish missing evidence from a proved difference.
+  [Certified ordering](arithmetic/facts.rs) can prove equality across
+  distinct representations, so `Real` has no `PartialOrd` implementation.
+  Use `certified_cmp_until` or `certified_eq_until` to keep the proof
+  route and distinguish missing evidence from a proved difference.
+  `min_until` and `max_until` borrow the left operand on a proved tie.
+  Neither selects an operand when the comparison is unresolved.
 - [Product sums and linear algebra](arithmetic/linear_algebra.rs) share
   rational reducers. `sum_products` checks lengths before using known-zero
   lanes. `hypot2` and `hypot3` use dot products before taking a root.

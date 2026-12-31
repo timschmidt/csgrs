@@ -98,7 +98,8 @@ fn plane_construction_expression_and_classification_match() {
         );
         let expression_sign = match plane
             .expression_at_point(&query)
-            .partial_cmp(&Real::zero())
+            .certified_cmp_until(&Real::zero(), Real::DEFAULT_COMPARISON_FLOOR)
+            .ordering()
             .unwrap()
         {
             Ordering::Less => -1,
@@ -134,7 +135,8 @@ fn inverted_plane_matches_reversed_core_support_orientation() {
 }
 
 #[test]
-/// Compare triangle vertices, support incidence, boundary and relative interior on five fixed queries.
+/// Compare triangle vertices, support incidence, boundary and relative interior on six fixed
+/// queries, including both sides of the support plane.
 fn convex_triangle_structure_and_point_topology_match() {
     let polygon = triangle(p(0, 0, 0), p(6, 0, 0), p(0, 6, 0), 0);
     assert_eq!(polygon.vertex_count(), 3);
@@ -150,6 +152,7 @@ fn convex_triangle_structure_and_point_topology_match() {
         ([0, 0, 0], true, false, true),
         ([5, 5, 0], false, false, false),
         ([1, 1, 2], false, false, false),
+        ([1, 1, -2], false, false, false),
     ];
     for ([x, y, z], expected_contains, expected_inside, expected_edge) in cases {
         let query = p(x, y, z);
@@ -335,7 +338,7 @@ proptest! {
 }
 
 #[test]
-#[ignore = "known exactCorelib Triangle3d::contains omits its documented coplanarity precondition"]
+#[ignore = "CORE T5: Triangle3d::contains accepts off-plane points"]
 /// Retain the off-plane counterexample to the external oracle’s membership rule.
 fn off_plane_triangle_point_containment_matches() {
     let polygon = triangle(p(0, 0, 0), p(6, 0, 0), p(0, 6, 0), 0);

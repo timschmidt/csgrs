@@ -5,6 +5,27 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Compare Real values with explicit evidence (2026-12-31)
+
+`Real` keeps structural `==`. It no longer implements `PartialOrd` for
+pairs of reals or for either order with `f64`. Previously ln(529) and
+2 ln(23) could compare numerically equal while `==` returned false.
+
+- Replace ordering operators and `partial_cmp` with
+  `a.certified_cmp_until(&b, floor)`. Match `CertifiedRealOrdering::Known`
+  for the ordering and its certificate. Propagate `Unknown` or retry with
+  finer precision. Never pass a guessed tie to a sort comparator.
+- Import a float with `Real::try_from` first. Nonfinite input is a
+  conversion failure. A finite float retains its exact binary value.
+- Use `Real::DEFAULT_COMPARISON_FLOOR` in place of
+  `Real::PARTIAL_CMP_MIN_PRECISION` to retain the −2048 floor.
+  Callers with a predicate policy should keep using its decision
+  and certainty handling. The floor does not bound total work or memory.
+- Replace `a.min(&b)` and `a.max(&b)` with `a.min_until(&b, floor)` and
+  `a.max_until(&b, floor)`. Both return `Option<&Real>`. A proved tie
+  selects `a`. Previously an undecided order also selected `a`.
+  It now returns `None`.
+
 ## Evaluate cone rulings at selected distances (2026-12-31)
 
 Pass the joint UV directly to `Surface::point_at`, `partials_at`

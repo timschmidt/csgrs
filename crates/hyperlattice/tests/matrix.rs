@@ -1458,8 +1458,8 @@ fn every_signed_row_layout_distinguishes_selection_from_inversion() {
         let rows = codes.map(|c| axes[c]);
         let matrix = Matrix4::from_signed_rows(rows);
         for i in 0..4 {
-            for j in 0..4 {
-                assert_eq!(matrix[i][j], r(if columns[i] == j { signs[i] } else { 0 }));
+            for (j, entry) in matrix[i].iter().enumerate() {
+                assert_eq!(*entry, r(if columns[i] == j { signs[i] } else { 0 }));
             }
         }
         let expected = Vector4::new(std::array::from_fn(|i| r(entries[columns[i]] * signs[i])));

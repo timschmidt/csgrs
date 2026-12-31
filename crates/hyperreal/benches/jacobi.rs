@@ -113,8 +113,20 @@ fn main() {
                                 .into_iter()
                                 .zip(&expected)
                                 .all(|([lo, hi], expected)| {
-                                    Real::new(lo.clone()) <= *expected
-                                        && *expected <= Real::new(hi.clone())
+                                    Real::new(lo.clone())
+                                        .certified_cmp_until(
+                                            expected,
+                                            Real::DEFAULT_COMPARISON_FLOOR,
+                                        )
+                                        .ordering()
+                                        .is_some_and(std::cmp::Ordering::is_le)
+                                        && expected
+                                            .certified_cmp_until(
+                                                &Real::new(hi.clone()),
+                                                Real::DEFAULT_COMPARISON_FLOOR,
+                                            )
+                                            .ordering()
+                                            .is_some_and(std::cmp::Ordering::is_le)
                                         && hi - lo < tolerance
                                 })
                         }

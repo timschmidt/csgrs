@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 951 Rust files match explicit versions and 2,700
+At this checkpoint 958 Rust files match explicit versions and 2,694
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66830,8 +66830,9 @@ investigate selected angular fields without a scalar view and long
 chains of reassembled cuts. Finish the measurement and wire modules.
 After the [extreme precision fixes](rustdoc-audit.part-6.md#extreme-precision-grids-31-december-2026),
 check nonzero fine-grid storage, guard refinement and cancellation
-during factorial planning. Review Real comparison callers where
-semantic ordering and structural equality disagree.
+during factorial planning. After [certified scalar order](rustdoc-audit.part-6.md#certified-scalar-order-31-december-2026),
+finish reviewing the migrated callers, especially fallback and
+uncertainty handling in the geometry adapters.
 Beyond [sparse angle coefficients](rustdoc-audit.part-6.md#sparse-angle-coefficients-31-december-2026),
 check shared graphs beyond the scan limit, other Laurent products and
 common denominator growth. Investigate sharing a proof across both

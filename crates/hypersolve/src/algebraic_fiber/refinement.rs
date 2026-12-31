@@ -385,11 +385,20 @@ mod tests {
                     assert_eq!(second.status, AlgebraicFiberRootIsolationStatus::Isolated);
                     assert_eq!(second.certainty, Certainty::Exact);
                     let refined = &second.intervals[0];
-                    assert!(refined.lower >= first.intervals[0].lower);
-                    assert!(refined.upper <= first.intervals[0].upper);
                     assert!(
-                        &refined.upper - &refined.lower
-                            < &first.intervals[0].upper - &first.intervals[0].lower
+                        crate::test_support::real_order(&refined.lower, &first.intervals[0].lower)
+                            .is_ge()
+                    );
+                    assert!(
+                        crate::test_support::real_order(&refined.upper, &first.intervals[0].upper)
+                            .is_le()
+                    );
+                    assert!(
+                        crate::test_support::real_order(
+                            &(&refined.upper - &refined.lower),
+                            &(&first.intervals[0].upper - &first.intervals[0].lower)
+                        )
+                        .is_lt()
                     );
                     let replay = count_bivariate_fiber_roots_at_algebraic_parameter_closed(
                         &polynomial,

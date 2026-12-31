@@ -3511,7 +3511,13 @@ mod tests {
             }
             assert_eq!(&u * &u + &v * &v, Real::one());
             assert_eq!(&u * &y, &v * &x);
-            assert!(&u * &x + &v * &y > zero);
+            assert!(
+                (&u * &x + &v * &y)
+                    .certified_cmp_until(&zero, Real::DEFAULT_COMPARISON_FLOOR)
+                    .ordering()
+                    .unwrap()
+                    .is_gt()
+            );
             if (a, b) == (-4, 3) {
                 assert_eq!(u, Real::new(Rational::fraction(-4, 5).unwrap()));
                 assert_eq!(v, Real::new(Rational::fraction(3, 5).unwrap()));

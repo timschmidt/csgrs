@@ -175,15 +175,15 @@ pub struct OrderedFieldRootIsolationReport {
 }
 
 /// A range endpoint or discovered root, retained in subdivision order across deflation.
-struct Boundary {
+pub(crate) struct Boundary {
     /// Exact parameter in the original closed search range.
-    value: Real,
+    pub(crate) value: Real,
     /// Whether to emit this boundary as a singleton for the original polynomial.
-    exact_root: bool,
+    pub(crate) exact_root: bool,
 }
 
 /// Builds the point selector for one distinct represented root, regardless of multiplicity.
-fn exact_interval(root: &Real) -> IsolatedRootInterval {
+pub(crate) fn exact_interval(root: &Real) -> IsolatedRootInterval {
     IsolatedRootInterval {
         lower: root.clone(),
         upper: root.clone(),
@@ -747,7 +747,10 @@ where
             0,
         ));
     }
-    match lower.partial_cmp(upper) {
+    match lower
+        .certified_cmp_until(upper, Real::DEFAULT_COMPARISON_FLOOR)
+        .ordering()
+    {
         Some(Ordering::Less) => {}
         Some(_) => {
             return Ok(report(
@@ -1191,7 +1194,10 @@ mod tests {
 
         /// Compares the exact field value with zero.
         fn sign(&mut self, value: &Real) -> Result<Ordering, Self::Error> {
-            value.partial_cmp(&Real::zero()).ok_or(())
+            value
+                .certified_cmp_until(&Real::zero(), Real::DEFAULT_COMPARISON_FLOOR)
+                .ordering()
+                .ok_or(())
         }
 
         /// Delegates to the exact sign available for these fixtures.
@@ -1277,8 +1283,14 @@ mod tests {
             }
             /// Uses coefficient signs and the quadratic norm when the two terms oppose.
             fn sign(&mut self, value: &Quadratic) -> Result<Ordering, ()> {
-                let a = value.0[0].partial_cmp(&Real::zero()).ok_or(())?;
-                let b = value.0[1].partial_cmp(&Real::zero()).ok_or(())?;
+                let a = value.0[0]
+                    .certified_cmp_until(&Real::zero(), Real::DEFAULT_COMPARISON_FLOOR)
+                    .ordering()
+                    .ok_or(())?;
+                let b = value.0[1]
+                    .certified_cmp_until(&Real::zero(), Real::DEFAULT_COMPARISON_FLOOR)
+                    .ordering()
+                    .ok_or(())?;
                 if b == Ordering::Equal {
                     return Ok(a);
                 }
@@ -1286,7 +1298,10 @@ mod tests {
                     return Ok(b);
                 }
                 let norm = &value.0[0] * &value.0[0] - Real::from(2) * &value.0[1] * &value.0[1];
-                let sign = norm.partial_cmp(&Real::zero()).ok_or(())?;
+                let sign = norm
+                    .certified_cmp_until(&Real::zero(), Real::DEFAULT_COMPARISON_FLOOR)
+                    .ordering()
+                    .ok_or(())?;
                 Ok(if a == Ordering::Less {
                     sign.reverse()
                 } else {
@@ -1435,8 +1450,12 @@ mod tests {
                         .unwrap();
                 assert!(remainder[1..].iter().all(|value| value.definitely_zero()));
                 assert_eq!(
-                    remainder[0].partial_cmp(&Real::zero()),
-                    Real::from(residual).partial_cmp(&Real::zero())
+                    remainder[0]
+                        .certified_cmp_until(&Real::zero(), Real::DEFAULT_COMPARISON_FLOOR)
+                        .ordering(),
+                    Real::from(residual)
+                        .certified_cmp_until(&Real::zero(), Real::DEFAULT_COMPARISON_FLOOR)
+                        .ordering()
                 );
             }
         }
@@ -1489,7 +1508,10 @@ mod tests {
             }
             /// Compares the exact field value with zero.
             fn sign(&mut self, value: &Real) -> Result<Ordering, ()> {
-                value.partial_cmp(&Real::zero()).ok_or(())
+                value
+                    .certified_cmp_until(&Real::zero(), Real::DEFAULT_COMPARISON_FLOOR)
+                    .ordering()
+                    .ok_or(())
             }
             /// Delegates to the exact sign available for these fixtures.
             fn sign_if_separated(&mut self, value: &Real) -> Result<Option<Ordering>, ()> {
@@ -1550,8 +1572,12 @@ mod tests {
                 .unwrap();
                 assert_eq!(remainder.len(), 3);
                 assert_eq!(
-                    remainder[0].partial_cmp(&Real::zero()),
-                    residual.partial_cmp(&Real::zero()),
+                    remainder[0]
+                        .certified_cmp_until(&Real::zero(), Real::DEFAULT_COMPARISON_FLOOR)
+                        .ordering(),
+                    residual
+                        .certified_cmp_until(&Real::zero(), Real::DEFAULT_COMPARISON_FLOOR)
+                        .ordering(),
                 );
                 assert!(
                     remainder[1..]
@@ -1951,7 +1977,11 @@ mod tests {
 
         /// Compares the exact field value with zero.
         fn sign(&mut self, value: &DepthTracked) -> Result<Ordering, Self::Error> {
-            value.value.partial_cmp(&Real::zero()).ok_or(())
+            value
+                .value
+                .certified_cmp_until(&Real::zero(), Real::DEFAULT_COMPARISON_FLOOR)
+                .ordering()
+                .ok_or(())
         }
 
         /// Normalizes underlying values through the rational context while retaining their recorded depths.
@@ -2081,7 +2111,10 @@ mod tests {
         assert_eq!(report.status, OrderedFieldRootIsolationStatus::Isolated);
         assert_eq!(report.intervals.len(), 2);
         assert!(report.subdivision_steps > 16);
-        assert!(report.intervals[0].upper < report.intervals[1].lower);
+        assert!(
+            crate::test_support::real_order(&report.intervals[0].upper, &report.intervals[1].lower)
+                .is_lt()
+        );
         for (interval, root) in report
             .intervals
             .iter()
@@ -2089,8 +2122,14 @@ mod tests {
         {
             assert_eq!(interval.distinct_root_count, 1);
             assert!(interval.exact_root.is_none());
-            assert!(interval.lower < root && root < interval.upper);
-            assert!(&interval.upper - &interval.lower < radius);
+            assert!(
+                crate::test_support::real_order(&interval.lower, &root).is_lt()
+                    && crate::test_support::real_order(&root, &interval.upper).is_lt()
+            );
+            assert!(
+                crate::test_support::real_order(&(&interval.upper - &interval.lower), &radius)
+                    .is_lt()
+            );
         }
     }
 
@@ -2189,20 +2228,22 @@ mod tests {
                     .unwrap();
                 if direction > 0 {
                     assert!(
-                        interval.lower > center,
+                        crate::test_support::real_order(&interval.lower, &center).is_gt(),
                         "the removed root must be outside the closed isolator"
                     );
                 } else {
                     assert!(
-                        interval.upper < center,
+                        crate::test_support::real_order(&interval.upper, &center).is_lt(),
                         "the removed root must be outside the closed isolator"
                     );
                 }
                 let lower_sign = Real::eval_poly(&polynomial, &interval.lower)
-                    .partial_cmp(&Real::zero())
+                    .certified_cmp_until(&Real::zero(), Real::DEFAULT_COMPARISON_FLOOR)
+                    .ordering()
                     .unwrap();
                 let upper_sign = Real::eval_poly(&polynomial, &interval.upper)
-                    .partial_cmp(&Real::zero())
+                    .certified_cmp_until(&Real::zero(), Real::DEFAULT_COMPARISON_FLOOR)
+                    .ordering()
                     .unwrap();
                 assert!(matches!(
                     (lower_sign, upper_sign),

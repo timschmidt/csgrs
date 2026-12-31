@@ -13,7 +13,7 @@ fn authored_via_contains_points_between_its_circle_and_report_chords() {
     .unwrap();
     let x = scalar("0.999");
     let y = scalar("0.03");
-    assert!(&x * &x + &y * &y < Scalar::one());
+    assert!(crate::scalar::lt(&(&x * &x + &y * &y), &Scalar::one()));
     assert_eq!(board.copper.len(), 2);
     assert_eq!(board.copper[0].layer, "F.Cu");
     assert_eq!(board.copper[1].layer, "B.Cu");

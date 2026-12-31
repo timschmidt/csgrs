@@ -256,9 +256,15 @@ fn incremental_endpoint_bounds_preserve_refusal_and_retry() {
         assert_ne!(coarse, fine);
         assert_eq!(fine.min_y(), &Real::zero());
         assert_eq!(fine.max_y(), &Real::zero());
-        assert!(fine.min_x() > &Real::zero());
-        assert!(fine.min_x() * fine.min_x() < fraction(1, 2));
-        assert!(fine.max_x() * fine.max_x() > fraction(1, 2));
+        assert!(crate::test_support::real_order(fine.min_x(), &Real::zero()).is_gt());
+        assert!(
+            crate::test_support::real_order(&(fine.min_x() * fine.min_x()), &fraction(1, 2))
+                .is_lt()
+        );
+        assert!(
+            crate::test_support::real_order(&(fine.max_x() * fine.max_x()), &fraction(1, 2))
+                .is_gt()
+        );
 
         // The same endpoint path must stop on a refused Sturm row even
         // when it could still publish a conservative box from the input.

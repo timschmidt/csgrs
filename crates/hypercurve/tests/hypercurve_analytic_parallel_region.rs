@@ -84,7 +84,11 @@ fn line_parallel_fragment(
 
 /// Require scalar comparison to decide equality, including for different representations.
 fn assert_real_equal(left: &Real, right: &Real) {
-    assert_eq!(left.partial_cmp(right), Some(std::cmp::Ordering::Equal));
+    assert_eq!(
+        left.certified_cmp_until(right, Real::DEFAULT_COMPARISON_FLOOR)
+            .ordering(),
+        Some(std::cmp::Ordering::Equal)
+    );
 }
 
 /// Find the curve starting at the given point on the sole reconstructed loop.

@@ -1,5 +1,9 @@
 //! Shared exact scalar fixtures and reference interval kernels for solver unit tests.
 
+#[path = "../../hyperreal/tests/support/real_order.rs"]
+mod fixture_order;
+pub(crate) use fixture_order::real_order;
+
 use hyperreal::Real;
 
 /// Return exactly 2⁻³⁰⁰⁰ through two cancelling geometric expressions involving π and √2.

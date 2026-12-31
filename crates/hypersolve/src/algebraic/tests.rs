@@ -698,7 +698,13 @@ fn algebraic_root_refinement_supports_exact_real_coefficient_fields() {
         report.right_refinements[0].status,
         IsolatedRootRefinementStatus::Refined | IsolatedRootRefinementStatus::ExactRoot
     ));
-    assert!(report.refined_left.interval.upper < report.refined_right.interval.lower);
+    assert!(
+        crate::test_support::real_order(
+            &report.refined_left.interval.upper,
+            &report.refined_right.interval.lower
+        )
+        .is_lt()
+    );
 }
 
 /// Refining overlapping selections for √2 and √3 must establish their strict order.
@@ -756,7 +762,13 @@ fn algebraic_root_refinement_comparison_orders_overlapping_intervals() {
     assert_eq!(refined.comparison.ordering, Some(Ordering::Less));
     assert!(!refined.left_refinements.is_empty());
     assert!(!refined.right_refinements.is_empty());
-    assert!(refined.refined_left.interval.upper < refined.refined_right.interval.lower);
+    assert!(
+        crate::test_support::real_order(
+            &refined.refined_left.interval.upper,
+            &refined.refined_right.interval.lower
+        )
+        .is_lt()
+    );
 }
 
 /// When the initial intervals overlap, a constructed difference can establish the order of
@@ -813,7 +825,9 @@ fn algebraic_root_difference_comparison_orders_constructed_overlap() {
         AlgebraicRootArithmeticStatus::ComputedRepresentation
     );
     let difference_root = difference.result_representation.as_ref().unwrap();
-    assert!(difference_root.interval.upper < Real::zero());
+    assert!(
+        crate::test_support::real_order(&difference_root.interval.upper, &Real::zero()).is_lt()
+    );
 }
 
 /// Direct order or representation identity completes difference comparison with zero
@@ -2487,7 +2501,7 @@ fn decreasing_affine_transform_excludes_a_foreign_source_endpoint_root() {
         AlgebraicRootAffineTransformStatus::Transformed
     );
     let transformed = report.representation.expect("refined reflected root");
-    assert!(transformed.interval.upper < real(-1));
+    assert!(crate::test_support::real_order(&transformed.interval.upper, &real(-1)).is_lt());
     assert!(matches!(
         refine_isolated_univariate_polynomial_interval(
             &transformed.polynomial_coefficients,
@@ -3265,11 +3279,11 @@ proptest! {
         if let Some(n) = owned.first() {
             let expected = (real(-n) / real(quadratic)).unwrap();
             let interval = &representation.interval;
-            prop_assert!(real(-upper) <= interval.lower && interval.upper <= real(-lower));
+            prop_assert!(crate::test_support::real_order(&real(-upper), &interval.lower).is_le() && crate::test_support::real_order(&interval.upper, &real(-lower)).is_le());
             if let Some(point) = representation.exact_point_witness() {
                 prop_assert_eq!(point, &expected);
             } else {
-                prop_assert!(interval.lower < expected && expected <= interval.upper);
+                prop_assert!(crate::test_support::real_order(&interval.lower, &expected).is_lt() && crate::test_support::real_order(&expected, &interval.upper).is_le());
             }
             prop_assert!(crate::algebraic_fiber::AlgebraicField::new(representation).is_ok());
         } else {

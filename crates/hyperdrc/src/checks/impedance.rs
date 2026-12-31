@@ -477,7 +477,8 @@ mod tests {
         assert_eq!(estimate.dielectric_height, scalar("0.18"));
         assert_eq!(estimate.dielectric_constant, scalar("4.2"));
         assert!(
-            estimate.impedance_ohms >= scalar("48") && estimate.impedance_ohms <= scalar("58"),
+            crate::scalar::ge(&estimate.impedance_ohms, &scalar("48"))
+                && crate::scalar::le(&estimate.impedance_ohms, &scalar("58")),
             "estimated impedance {} should stay in a plausible FR-4 range",
             estimate.impedance_ohms
         );
@@ -541,7 +542,8 @@ mod tests {
         assert_eq!(estimate.trace_width, scalar("0.17"));
         assert_eq!(estimate.dielectric_height, scalar("0.36"));
         assert!(
-            estimate.impedance_ohms >= scalar("48") && estimate.impedance_ohms <= scalar("54"),
+            crate::scalar::ge(&estimate.impedance_ohms, &scalar("48"))
+                && crate::scalar::le(&estimate.impedance_ohms, &scalar("54")),
             "estimated stripline impedance {} should stay in a plausible FR-4 range",
             estimate.impedance_ohms
         );
@@ -638,7 +640,8 @@ mod tests {
         );
         assert_eq!(estimate.pair_gap, scalar("0.18"));
         assert!(
-            estimate.impedance_ohms >= scalar("82") && estimate.impedance_ohms <= scalar("92"),
+            crate::scalar::ge(&estimate.impedance_ohms, &scalar("82"))
+                && crate::scalar::le(&estimate.impedance_ohms, &scalar("92")),
             "estimated differential impedance {} should stay in a plausible USB range",
             estimate.impedance_ohms
         );
@@ -695,7 +698,8 @@ mod tests {
         );
         assert_eq!(estimate.dielectric_height, scalar("0.18"));
         assert!(
-            estimate.impedance_ohms >= scalar("96") && estimate.impedance_ohms <= scalar("105"),
+            crate::scalar::ge(&estimate.impedance_ohms, &scalar("96"))
+                && crate::scalar::le(&estimate.impedance_ohms, &scalar("105")),
             "estimated differential stripline impedance {} should stay plausible",
             estimate.impedance_ohms
         );

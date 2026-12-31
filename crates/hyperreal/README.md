@@ -11,7 +11,7 @@ routing, packing, voxel, and design-readiness crates.
 The crate does not try to be a complete computer algebra system. Its job is to
 preserve exact or refinement-ready structure until a caller can make a
 certified decision—or report that the available evidence is insufficient.
-Version `0.14.0` is the release this README describes.
+This README describes the unreleased `0.14.0` API.
 
 ## Why exact-aware real arithmetic?
 
@@ -149,13 +149,20 @@ the input as a decimal measurement.
 | --- | --- |
 | Constants | `Real::zero`, `one`, `integer`, `pi`, `tau`, `e` |
 | Lift an exact value | `Real::new`, integer and finite-float `From`/`TryFrom` implementations |
-| Aggregate | owned or borrowed `Iterator::product::<Real>()`, `sum_owned`, `sum_refs`, `mean`, `sample_stddev`, `min`, `max` |
+| Aggregate | owned or borrowed `Iterator::product::<Real>()`, `sum_owned`, `sum_refs`, `mean`, `sample_stddev`, `min_until`, `max_until` |
 | Common transforms | `abs`, `inverse`, `inverse_ref`, `to_radians`, `to_degrees` |
 | Integer operations | total `near_integer`; certified directional `floor_certified`, `ceil_certified`, `round_certified`, `trunc_certified`, `fract_certified`, `rem_euclid_certified` |
 
 `Real` implements arithmetic operators while retaining recognized exact,
-symbolic, and computable forms. `PartialEq` is structural and is deliberately
-not a complete proof of mathematical equality. When a caller specifically
+symbolic, and computable forms. `==` checks structural equality. For
+numerical order use `a.certified_cmp_until(&b, floor)` and handle both
+`Known` and `Unknown`. For example, ln(529) and 2 ln(23) can compare
+equal even though their definitions differ. `min_until` and `max_until`
+return the first operand on a proved tie and `None` on uncertainty.
+`Real::DEFAULT_COMPARISON_FLOOR` is −2048. A precision floor limits
+outer refinement requests, with no total time or memory guarantee.
+
+When a caller specifically
 needs to recognize opposite rational scales over one shared symbolic basis,
 `is_structural_negation_of` certifies that relation without allocating a
 temporary negated `Real`; `false` remains inconclusive for general identities.

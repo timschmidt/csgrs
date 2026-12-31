@@ -439,7 +439,9 @@ fn off_origin_square_root_coefficients_follow_the_binomial_recurrence() {
             assert_eq!(request.powers, [(SymbolId(7), degree)]);
         }
         assert_eq!(
-            term.coefficient().partial_cmp(&expected),
+            term.coefficient()
+                .certified_cmp_until(&expected, Real::DEFAULT_COMPARISON_FLOOR)
+                .ordering(),
             Some(std::cmp::Ordering::Equal)
         );
         let k = degree as i32;

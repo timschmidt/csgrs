@@ -2002,7 +2002,11 @@ fn injective_source_loop(
                     .iter()
                     .chain(&known.second)
                     .zip(domain.first.iter().chain(&domain.second))
-                    .all(|(a, b)| a.partial_cmp(b) == Some(std::cmp::Ordering::Equal));
+                    .all(|(a, b)| {
+                        a.certified_cmp_until(b, Real::DEFAULT_COMPARISON_FLOOR)
+                            .ordering()
+                            == Some(std::cmp::Ordering::Equal)
+                    });
                 if !branch.same_image_maps(image) || !same_domain {
                     return Ok(None);
                 }

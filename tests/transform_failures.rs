@@ -637,10 +637,18 @@ fn blueprint_label_uses_unshifted_direction() {
     let first = ys.next().unwrap();
     let (mut low, mut high) = (first, first);
     for y in ys {
-        if y.partial_cmp(low).unwrap().is_lt() {
+        if y.certified_cmp_until(low, Real::DEFAULT_COMPARISON_FLOOR)
+            .ordering()
+            .unwrap()
+            .is_lt()
+        {
             low = y;
         }
-        if y.partial_cmp(high).unwrap().is_gt() {
+        if y.certified_cmp_until(high, Real::DEFAULT_COMPARISON_FLOOR)
+            .ordering()
+            .unwrap()
+            .is_gt()
+        {
             high = y;
         }
     }

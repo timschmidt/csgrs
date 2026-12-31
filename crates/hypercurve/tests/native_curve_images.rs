@@ -222,7 +222,8 @@ fn source_line_fit_cannot_certify_a_nonmonotone_trim() {
     let x = middle.coordinates().unwrap().x();
     assert_eq!(x, &q(2_662_517, 6_250_000));
     assert_eq!(
-        x.partial_cmp(&q(109, 256)),
+        x.certified_cmp_until(&q(109, 256), Real::DEFAULT_COMPARISON_FLOOR)
+            .ordering(),
         Some(std::cmp::Ordering::Greater)
     );
     let trim = curve

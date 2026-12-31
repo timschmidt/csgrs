@@ -1184,19 +1184,28 @@ mod tests {
                 .certified_rational_interval(-700)
                 .unwrap()
                 .map(Real::new);
-            assert!(lower > r!(2) + r!(2).powi_i64(-641).unwrap());
-            assert!(lower <= r!(2) + &gap && upper >= r!(2) + &gap);
+            assert!(
+                crate::test_support::real_order(&lower, &(r!(2) + r!(2).powi_i64(-641).unwrap()))
+                    .is_gt()
+            );
+            assert!(
+                crate::test_support::real_order(&lower, &(r!(2) + &gap)).is_le()
+                    && crate::test_support::real_order(&upper, &(r!(2) + &gap)).is_ge()
+            );
             let [lower, upper] = bounds
                 .min_y()
                 .certified_rational_interval(-700)
                 .unwrap()
                 .map(Real::new);
             assert!(
-                upper < -r!(2).powi_i64(-641).unwrap(),
+                crate::test_support::real_order(&upper, &-r!(2).powi_i64(-641).unwrap()).is_lt(),
                 "minimum {:?}",
                 bounds.min_y()
             );
-            assert!(lower <= -&gap && upper >= -&gap);
+            assert!(
+                crate::test_support::real_order(&lower, &-&gap).is_le()
+                    && crate::test_support::real_order(&upper, &-&gap).is_ge()
+            );
         };
         check(&bounds);
         // The first scan warmed every curve box. Only the final pair of

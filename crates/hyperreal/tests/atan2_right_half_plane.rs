@@ -12,7 +12,7 @@ fn opaque_zero() -> Real {
 fn positive_x_does_not_require_a_y_sign() {
     let y = opaque_zero();
     assert_eq!(
-        y.certified_sign_until(Real::PARTIAL_CMP_MIN_PRECISION)
+        y.certified_sign_until(Real::DEFAULT_COMPARISON_FLOOR)
             .sign(),
         None
     );
@@ -38,7 +38,7 @@ fn unresolved_y_on_the_left_or_origin_keeps_typed_exhaustion() {
         opaque_zero() - "1e-1000".parse::<Real>().unwrap(),
     ] {
         assert_eq!(
-            y.certified_sign_until(Real::PARTIAL_CMP_MIN_PRECISION)
+            y.certified_sign_until(Real::DEFAULT_COMPARISON_FLOOR)
                 .sign(),
             None
         );
@@ -147,7 +147,7 @@ fn original_small_offsets_keep_certified_left_quadrants() {
     for sign in [-1, 1] {
         let y = opaque_zero() + Real::from(sign) * "1e-320".parse::<Real>().unwrap();
         assert_eq!(
-            y.certified_sign_until(Real::PARTIAL_CMP_MIN_PRECISION)
+            y.certified_sign_until(Real::DEFAULT_COMPARISON_FLOOR)
                 .sign(),
             Some(if sign > 0 {
                 hyperreal::RealSign::Positive

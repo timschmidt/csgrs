@@ -64,7 +64,11 @@ fn decided<T>(classification: impl IntoCertifiedClassification<T>) -> T {
 
 /// Require the bounded scalar comparison to prove equality, including across representations.
 fn assert_real_eq(left: &Real, right: &Real) {
-    assert_eq!(left.partial_cmp(right), Some(std::cmp::Ordering::Equal));
+    assert_eq!(
+        left.certified_cmp_until(right, Real::DEFAULT_COMPARISON_FLOOR)
+            .ordering(),
+        Some(std::cmp::Ordering::Equal)
+    );
 }
 
 /// Check a numerical reference after binary64 projection. This cannot establish symbolic

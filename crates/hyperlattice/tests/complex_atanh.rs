@@ -215,7 +215,7 @@ fn unknown_signs_are_not_silently_classified_as_cuts() {
         - Real::one();
     assert_eq!(zero.immediate_sign(), None);
     assert_eq!(
-        zero.certified_sign_until(Real::PARTIAL_CMP_MIN_PRECISION)
+        zero.certified_sign_until(Real::DEFAULT_COMPARISON_FLOOR)
             .sign(),
         None
     );

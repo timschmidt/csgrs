@@ -1,5 +1,9 @@
 //! Replay published univariate root and resultant specimens using exact rational expectations.
 
+#[path = "../../hyperreal/tests/support/real_order.rs"]
+mod fixture_order;
+use fixture_order::real_order;
+
 use hyperlimit::PredicatePolicy;
 use hyperreal::Real;
 use hypersolve::{
@@ -74,24 +78,27 @@ fn evaluate(coefficients: &[Real], point: &Real) -> Real {
 /// right-hand sign. Exact witnesses must also belong to the cell they certify.
 fn check_simple_roots(coefficients: &[Real], intervals: &[IsolatedRootInterval]) {
     for pair in intervals.windows(2) {
-        assert!(pair[0].upper <= pair[1].lower);
+        assert!(real_order(&pair[0].upper, &pair[1].lower).is_le());
         if pair[1].lower == pair[1].upper {
-            assert!(pair[0].upper < pair[1].lower);
+            assert!(real_order(&pair[0].upper, &pair[1].lower).is_lt());
         }
     }
     for cell in intervals {
         assert_eq!(cell.distinct_root_count, 1);
-        assert!(cell.lower <= cell.upper);
+        assert!(real_order(&cell.lower, &cell.upper).is_le());
         if let Some(point) = &cell.exact_root {
-            assert!(point <= &cell.upper);
-            assert!(point > &cell.lower || cell.lower == cell.upper && point == &cell.lower);
+            assert!(real_order(point, &cell.upper).is_le());
+            assert!(
+                real_order(point, &cell.lower).is_gt()
+                    || cell.lower == cell.upper && point == &cell.lower
+            );
             assert_eq!(evaluate(coefficients, point), Real::zero());
         }
         let at_upper = evaluate(coefficients, &cell.upper);
         if at_upper == Real::zero() {
             continue;
         }
-        assert!(cell.lower < cell.upper);
+        assert!(real_order(&cell.lower, &cell.upper).is_lt());
         let mut at_lower = evaluate(coefficients, &cell.lower);
         if at_lower == Real::zero() {
             at_lower = coefficients.iter().enumerate().skip(1).rev().fold(
@@ -102,7 +109,7 @@ fn check_simple_roots(coefficients: &[Real], intervals: &[IsolatedRootInterval])
             );
         }
         assert!(
-            at_lower * at_upper < Real::zero(),
+            real_order(&(at_lower * at_upper), &Real::zero()).is_lt(),
             "missing sign crossing in {cell:?}"
         );
     }
@@ -163,7 +170,7 @@ fn logcf_degree_30_orthogonal_families_isolate_every_simple_root() {
             report
                 .intervals
                 .windows(2)
-                .all(|pair| pair[0].upper <= pair[1].lower),
+                .all(|pair| real_order(&pair[0].upper, &pair[1].lower).is_le()),
             "{name}: {:?}",
             report.intervals
         );
@@ -209,7 +216,10 @@ fn mignotte_cluster_isolates_both_nearby_roots_exactly() {
     let clustered = report
         .intervals
         .iter()
-        .filter(|interval| interval.lower >= real(0) && interval.upper <= cluster_ceiling)
+        .filter(|interval| {
+            real_order(&interval.lower, &real(0)).is_ge()
+                && real_order(&interval.upper, &cluster_ceiling).is_le()
+        })
         .count();
     assert_eq!(clustered, 2, "clustered intervals: {:?}", report.intervals);
 }
@@ -246,8 +256,11 @@ fn increasing_multiplicity_wilkinson_reduces_to_all_distinct_roots() {
     assert_eq!(report.intervals.len(), 4);
     for (interval, root) in report.intervals.iter().zip((1..=4).map(real)) {
         assert_eq!(interval.distinct_root_count, 1);
-        assert!(interval.lower <= root && root <= interval.upper);
-        assert!(interval.lower < root || interval.lower == interval.upper);
+        assert!(
+            real_order(&interval.lower, &root).is_le()
+                && real_order(&root, &interval.upper).is_le()
+        );
+        assert!(real_order(&interval.lower, &root).is_lt() || interval.lower == interval.upper);
         if let Some(point) = &interval.exact_root {
             assert_eq!(point, &root);
         }
@@ -301,8 +314,8 @@ fn sparse_degree_50_polynomial_isolates_sub_attounit_root_pair() {
         .intervals
         .iter()
         .filter(|interval| {
-            interval.lower > center.clone() - radius.clone()
-                && interval.upper < center.clone() + radius.clone()
+            real_order(&interval.lower, &(center.clone() - radius.clone())).is_gt()
+                && real_order(&interval.upper, &(center.clone() + radius.clone())).is_lt()
         })
         .collect::<Vec<_>>();
     assert_eq!(
@@ -311,13 +324,25 @@ fn sparse_degree_50_polynomial_isolates_sub_attounit_root_pair() {
         "clustered intervals: {:?}",
         report.intervals
     );
-    assert!(clustered[0].upper <= clustered[1].lower);
+    assert!(real_order(&clustered[0].upper, &clustered[1].lower).is_le());
     // The isolators may be wider than the mathematical separation bound.
     // Check the two sub-attounit sign changes directly on the source.
     let delta = "1/1000000000000000000".parse::<Real>().unwrap();
-    assert!(evaluate(&coefficients, &(&center - &delta)) < Real::zero());
-    assert!(evaluate(&coefficients, &center) > Real::zero());
-    assert!(evaluate(&coefficients, &(&center + &delta)) < Real::zero());
+    assert!(
+        real_order(
+            &(evaluate(&coefficients, &(&center - &delta))),
+            &Real::zero()
+        )
+        .is_lt()
+    );
+    assert!(real_order(&evaluate(&coefficients, &center), &Real::zero()).is_gt());
+    assert!(
+        real_order(
+            &(evaluate(&coefficients, &(&center + &delta))),
+            &Real::zero()
+        )
+        .is_lt()
+    );
 }
 
 /// Locate six simple real roots with the original wide rational coefficients.
@@ -369,7 +394,7 @@ fn wide_rational_degree_8_polynomial_isolates_six_real_roots() {
         report
             .intervals
             .windows(2)
-            .all(|pair| pair[0].upper <= pair[1].lower)
+            .all(|pair| real_order(&pair[0].upper, &pair[1].lower).is_le())
     );
 }
 
@@ -566,12 +591,12 @@ fn wilkinson_degree_20_derivative_isolates_all_interlacing_roots() {
     // Clip each reported cell to that gap and prove it still contains a root.
     for (cell, left) in report.intervals.iter().zip(1..20) {
         let clipped = IsolatedRootInterval {
-            lower: if cell.lower < real(left) {
+            lower: if real_order(&cell.lower, &real(left)).is_lt() {
                 real(left)
             } else {
                 cell.lower.clone()
             },
-            upper: if cell.upper > real(left + 1) {
+            upper: if real_order(&cell.upper, &(real(left + 1))).is_gt() {
                 real(left + 1)
             } else {
                 cell.upper.clone()
@@ -583,6 +608,9 @@ fn wilkinson_degree_20_derivative_isolates_all_interlacing_roots() {
     let midpoint = (real(21) / real(2)).expect("2 is nonzero");
     assert_eq!(evaluate(&derivative, &midpoint), Real::zero());
     let middle = &report.intervals[9];
-    assert!(middle.lower <= midpoint && midpoint <= middle.upper);
-    assert!(middle.lower < midpoint || middle.lower == middle.upper);
+    assert!(
+        real_order(&middle.lower, &midpoint).is_le()
+            && real_order(&midpoint, &middle.upper).is_le()
+    );
+    assert!(real_order(&middle.lower, &midpoint).is_lt() || middle.lower == middle.upper);
 }

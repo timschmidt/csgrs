@@ -7,7 +7,11 @@
 //! affine transport are additional probes. They cannot establish set equality.
 //! A blocked operation or an uncertified strict receipt fails the case.
 
+#[path = "../../hyperreal/tests/support/real_order.rs"]
+mod fixture_order;
 mod support;
+use fixture_order::real_order;
+
 use hypercurve::{
     BooleanOp, CircularArc2, CubicBezier2, Curve2, CurveCornerMode2, CurveCornerNoSolution2,
     CurveCornerSolutions2, CurveFillet2, CurvePath2, CurvePoint2, CurveRegion2,
@@ -72,7 +76,7 @@ fn family_edge(family: u8, start: Point2, end: Point2, outward: i16, weight: &Re
                 bulge
             };
             // A positive bulge traces a CCW arc to the right of its directed chord.
-            let bulge = if end.x() > start.x() {
+            let bulge = if real_order(end.x(), start.x()).is_gt() {
                 Real::zero() - bulge
             } else {
                 bulge
@@ -484,7 +488,7 @@ fn exercise(
                     1 => OffsetCornerStyle2::Bevel,
                     _ => OffsetCornerStyle2::Miter { limit: integer(4) },
                 };
-                let outward = distance > Real::zero();
+                let outward = real_order(&distance, &Real::zero()).is_gt();
                 let result = required(
                     &label,
                     support::under(&STRICT, || source.offset(distance, &style)),

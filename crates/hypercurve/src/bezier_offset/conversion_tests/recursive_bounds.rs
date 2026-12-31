@@ -50,8 +50,11 @@ fn recursive_projective_bounds_reuse_positive_denominator_certificate() {
         (bounds.min().x(), expected.x(), bounds.max().x()),
         (bounds.min().y(), expected.y(), bounds.max().y()),
     ] {
-        assert!(lower <= value && value <= upper);
-        assert!(upper - lower <= max_width);
+        assert!(
+            crate::test_support::real_order(lower, value).is_le()
+                && crate::test_support::real_order(value, upper).is_le()
+        );
+        assert!(crate::test_support::real_order(&(upper - lower), &max_width).is_le());
     }
     #[cfg(feature = "dispatch-trace")]
     assert_eq!(
@@ -135,11 +138,11 @@ fn recursive_projective_bounds_enclose_scaled_nested_radicals() {
                 // Compare against the exact coordinate, not another
                 // representation's potentially wider dyadic certificate.
                 assert!(
-                    intervals[axis][0] <= &expected[axis],
+                    crate::test_support::real_order(intervals[axis][0], &expected[axis]).is_le(),
                     "axis {axis}, steps {steps}"
                 );
                 assert!(
-                    &expected[axis] <= intervals[axis][1],
+                    crate::test_support::real_order(&expected[axis], intervals[axis][1]).is_le(),
                     "axis {axis}, steps {steps}"
                 );
                 let lower = intervals[axis][0].exact_rational_ref().unwrap();
@@ -211,10 +214,16 @@ fn recursive_projective_bounds_keep_unwitnessed_source_fallback() {
         let Classification::Decided(bounds) = point.bounds_refined(steps) else {
             panic!("a missing scalar witness must retain selected-root refinement");
         };
-        assert!(bounds.min().x() >= &Real::zero());
-        assert!(bounds.max().x() <= &Real::one());
-        assert!(bounds.min().x().clone().powi_i64(3).unwrap() <= half);
-        assert!(bounds.max().x().clone().powi_i64(3).unwrap() >= half);
+        assert!(crate::test_support::real_order(bounds.min().x(), &Real::zero()).is_ge());
+        assert!(crate::test_support::real_order(bounds.max().x(), &Real::one()).is_le());
+        assert!(
+            crate::test_support::real_order(&bounds.min().x().clone().powi_i64(3).unwrap(), &half)
+                .is_le()
+        );
+        assert!(
+            crate::test_support::real_order(&bounds.max().x().clone().powi_i64(3).unwrap(), &half)
+                .is_ge()
+        );
         assert_eq!(bounds.min().y(), &Real::from(-1_i8));
         assert_eq!(bounds.max().y(), &Real::from(-1_i8));
     }

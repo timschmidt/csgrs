@@ -2426,7 +2426,7 @@ fn selected_fiber_fallback_partitions_at_a_deflated_rational_root() {
             .iter()
             .find(|interval| interval.exact_root.is_none())
             .expect("irrational double-root isolator");
-        assert!(algebraic.lower >= half);
+        assert!(crate::test_support::real_order(&algebraic.lower, &half).is_ge());
         assert!(report.sturm_sequence_length > 1);
         assert!(report.subdivision_steps > 1);
     }
@@ -2495,6 +2495,13 @@ fn selected_fiber_repeated_and_rational_roots_complete() {
                 );
                 assert_eq!(report.status, AlgebraicFiberRootIsolationStatus::Isolated);
                 assert_eq!(report.intervals.len(), 4);
+                // The traversal must retain the order after each deflation,
+                // including the two rational cuts around the double root.
+                for pair in report.intervals.windows(2) {
+                    assert!(
+                        crate::test_support::real_order(&pair[0].upper, &pair[1].lower).is_le()
+                    );
+                }
                 for root in &report.intervals {
                     if let Some(value) = &root.exact_root {
                         assert_eq!(&root.lower, value);
@@ -2516,12 +2523,17 @@ fn selected_fiber_repeated_and_rational_roots_complete() {
                 for value in [rational(1, 4), rational(1, 2), rational(3, 4)] {
                     assert!(report.intervals.iter().any(|root| {
                         root.exact_root.as_ref() == Some(&value)
-                            || root.lower < value && value < root.upper
+                            || crate::test_support::real_order(&root.lower, &value).is_lt()
+                                && crate::test_support::real_order(&value, &root.upper).is_lt()
                     }));
                 }
                 let irrational = &report.intervals[2];
-                assert!(irrational.lower >= rational(1, 2));
-                assert!(irrational.upper <= rational(3, 4));
+                assert!(
+                    crate::test_support::real_order(&irrational.lower, &rational(1, 2)).is_ge()
+                );
+                assert!(
+                    crate::test_support::real_order(&irrational.upper, &rational(3, 4)).is_le()
+                );
                 assert_eq!(irrational.distinct_root_count, 1);
                 assert!(report.sturm_sequence_length > 1);
                 assert!(report.subdivision_steps > 0);
@@ -2808,8 +2820,12 @@ fn rational_subresultants_replay_degree_41_fillet_contact_in_both_orientations()
             assert_eq!(report.status, AlgebraicFiberRootIsolationStatus::Isolated);
             assert_eq!(report.intervals.len(), 1);
             assert_eq!(report.intervals[0].distinct_root_count, 1);
-            assert!(report.intervals[0].lower >= Real::zero());
-            assert!(report.intervals[0].upper <= Real::one());
+            assert!(
+                crate::test_support::real_order(&report.intervals[0].lower, &Real::zero()).is_ge()
+            );
+            assert!(
+                crate::test_support::real_order(&report.intervals[0].upper, &Real::one()).is_le()
+            );
             assert_eq!(report.sturm_sequence_length, 8);
             assert_eq!(report.certainty, Certainty::Exact);
             // Incidence and the branch predicate share one root in this

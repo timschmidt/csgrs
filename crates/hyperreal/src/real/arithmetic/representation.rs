@@ -285,12 +285,11 @@ impl Clone for Real {
 
 /// Native construction, representation reuse, exact arithmetic helpers and qualified decisions.
 impl Real {
-    /// Refinement floor used by the `PartialOrd` implementation.
-    ///
-    /// Comparisons return certified order or None, with refinement requests
-    /// limited by this binary precision floor. It is not a total-work, time or
-    /// memory bound. Native partial-operation admission also uses this floor.
-    pub const PARTIAL_CMP_MIN_PRECISION: i32 = -2048;
+    /// Default binary precision floor for scalar comparisons and native
+    /// domain checks. Use it with [`Self::certified_cmp_until`] when the
+    /// caller has no more specific floor. Cached evidence may be finer.
+    /// This limits outer refinement requests, not total work or memory.
+    pub const DEFAULT_COMPARISON_FLOOR: i32 = -2048;
     /// Binary precision floor for integer boundary/sign decisions; not a total-work limit.
     const CERTIFIED_INTEGER_COMPARE_TOLERANCE: i32 = -1024;
 
@@ -842,33 +841,6 @@ impl Real {
     pub fn e() -> Real {
         crate::trace_dispatch!("real", "constructor", "cached-e");
         constants::e()
-    }
-
-    /// Returns the smaller value according to certified partial ordering.
-    ///
-    /// If refinement cannot decide the order at the standard partial-order
-    /// precision, this keeps `self`, matching the conservative behavior of
-    /// [`PartialOrd`] callers that treat incomparability as no improvement.
-    /// Equality also keeps self; this returns an operand reference, not a proof
-    /// that it is the mathematical minimum when the order remains unresolved.
-    pub fn min<'r>(&'r self, other: &'r Real) -> &'r Real {
-        match self.partial_cmp(other) {
-            Some(Ordering::Greater) => other,
-            _ => self,
-        }
-    }
-
-    /// Returns the larger value according to certified partial ordering.
-    ///
-    /// If refinement cannot decide the order at the standard partial-order
-    /// precision, this keeps `self`, matching the conservative behavior of
-    /// [`PartialOrd`] callers that treat incomparability as no improvement.
-    /// Equality also keeps self; an unresolved result is not a proved maximum.
-    pub fn max<'r>(&'r self, other: &'r Real) -> &'r Real {
-        match self.partial_cmp(other) {
-            Some(Ordering::Less) => other,
-            _ => self,
-        }
     }
 
     /// Returns true for every constructed hyperreal value.

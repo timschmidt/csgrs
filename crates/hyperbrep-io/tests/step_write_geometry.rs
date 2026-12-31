@@ -87,10 +87,14 @@ fn check_graph(output: &FacetedStep<'_>, scale: &Real) {
                 .normal_at(&hypercurve::Point2::new(Real::zero(), Real::zero()).into())
                 .unwrap();
             let signed = normal.dot(authored.try_coordinates().unwrap());
-            assert!(match face.source.orientation() {
-                Orientation::Forward => signed > Real::zero(),
-                Orientation::Reversed => signed < Real::zero(),
-            });
+            let order = signed.certified_cmp_until(&Real::zero(), Real::DEFAULT_COMPARISON_FLOOR);
+            assert_eq!(
+                order.ordering(),
+                Some(match face.source.orientation() {
+                    Orientation::Forward => std::cmp::Ordering::Greater,
+                    Orientation::Reversed => std::cmp::Ordering::Less,
+                })
+            );
             assert_eq!(
                 argument(&file, face.entity, 3).kind(),
                 ValueKind::Enumeration("T")

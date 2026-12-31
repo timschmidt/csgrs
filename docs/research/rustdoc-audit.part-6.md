@@ -17825,3 +17825,159 @@ digest `05b3239d05d1cb5aa57660dc868d3bbd30ce00e4b6cd4908de5148d58dfc7172`).
 - Whole-file SHA-256 `crates/hyperreal/tests/jacobi.rs` `acf55dded309209c0f681515b0bf275a03c1584b47367589c7f12586238fa1b2`
 - Whole-file SHA-256 `crates/hyperreal/tests/legendre_integrals.rs` `ffa12e1e3487bd69548eb253815c5db0f7c8b35dea295240604411607e34ad12`
 - Whole-file SHA-256 `crates/hyperreal/tests/computable_inverse.rs` `97551095f3b3bc6774e002bb5356a96005908358853525601a414b72d2b7908e`
+
+## Certified scalar order (31 December 2026)
+
+### Decisions and witnesses
+
+Reproduced the [comparison witness](#open-comparison-witness) on
+`f383e52830ed267f995352a57f20cf2a1046be2e`. For ln(529) and
+2 ln(23), structural equality was false while PartialOrd returned
+Some(Equal). The certified query proved the tie at −64 using
+DifferenceStructuralFacts. A lower rational bound from the −2200
+enclosure of π gave a second failure. At −2048 the old minimum chose
+π over the bound and the old maximum chose the bound over π.
+Irrationality excludes equality.
+
+Hyperreal owns these scalar decisions under P1–P6 and P8–P11.
+Structural equality still compares retained representations.
+The [migration](../MIGRATIONS.md#compare-real-values-with-explicit-evidence-2026-12-31)
+removes PartialOrd between reals and both mixed float directions.
+Three compile-fail examples guard those removals. Numerical comparisons
+carry a proof or an unknown result. The extrema queries borrow the
+first operand on a proved tie and decline on unknown order. Regression
+tests check both operand orders, refusal at the default floor and
+successful selection by reference at −2304. Precision alone cannot
+bound total work. Test fixtures that demand a known order fail on
+unknown even for non-strict comparisons.
+
+In HyperSolve, sorting the selected fiber cuts and the final intervals
+could turn inconclusive comparisons into ties. Preserve the endpoint
+flags and insert each deflated midpoint between its partition bounds.
+Restart with cleared output. Left-first traversal emits each exact
+cut before its right partition, including empty partitions, then
+handles the last endpoint. A constant residual leaves only exact
+cuts. The mixed-root test now checks consecutive interval bounds
+as well as the positions of 1/4, 1/2, sqrt(1/2) and 3/4 across both
+axes and policies. The ordered-field endpoint gate still requests
+complete fallback for unknown order.
+
+The shared Hypercurve chart requires proved matching domains.
+A display rescaling pivot may be smaller than the largest magnitude,
+with range, sign and denominator checks still required. Hyperdrc
+propagates comparison failure when choosing the density window.
+The zero-budget regression exercises denial and retry at width
+0.02 and checks the floor at 0.001 and 0.01.
+
+### Review and regression coverage under P35 and P37
+
+Read five Hyperreal files covering representation and scale comparisons,
+sign and domain facts, primitive range and symbolic dependency
+summaries, the shared test comparator and public numeric semantics.
+Checked which facts can be unknown, how structural and numerical
+evidence differ, and where an exponent band alone cannot decide
+float conversion. The near-integer test now actually exercises
+separate unformatted and formatted inputs for both signs of π,
+sqrt(2) and exp(sqrt(2)), alongside the shifted π case.
+
+Read both Hyperlattice modules for complex atanh and rectangular
+Jacobi continuation. Traced the cut checks, logarithm choices, angle
+quadrants, complementary and reciprocal parameters, shared inverse
+and optional vertical epsilon term. The atanh probe took a difference
+of equal logarithms before adding one. Both endpoint signs
+then returned Infinity. A ratio of those logarithms and a reassociated
+sum remained unresolved at −64. Scalar and complex calls agreed on
+UnknownZero for the positive expression and Exhausted for the negative
+one. Mathematical equivalence alone cannot trigger a structural shortcut.
+
+Renewed 26 earlier whole-file reviews by matching the parent bytes
+to their recorded hashes and reading all changes. Checked signed
+turns and tolerance boundaries, Bézier and spline bounds, replay
+and projection fixtures, schedule comparisons, ordered-field
+predicates and root isolation assertions. The 33 entries cover
+35,415 lines including unchanged lines credited earlier. The
+remaining migrated callers retain their individual review obligations.
+
+### Checks and limits
+
+Stable 1.100 passed 1,289 Hyperreal unit tests with four existing
+stress tests ignored, 57 integration tests, 56 doctests and three
+focused no-default tests. The revised 16-test integration suite
+passed again. Rust 1.95 passed four focused tests. Hyperlattice
+passed 123 tests including 12 for Jacobi epsilon. HyperSolve passed 390 focused unit tests and 75
+integration tests. Six downstream integration suites and three
+library subsets passed 232 tests. Three atlas examples, Taylor
+recurrence and Legendre integrals passed another 59. The default and
+all-feature rational image checks passed 7 and 12 tests. Another
+60 Hyperdrc tests, three Hyperpath fixtures and two Hypercircuit
+routing cases passed.
+
+Workspace all-target checks passed with default and all features,
+as did strict Clippy on the 11 affected workspace packages, formatting,
+and private all-feature library docs for 26 packages. Cargo flagged
+doc-image-embed and csgrs-wasm-docs in ordinary builds. Their uses
+are gated on doc in the root and WASM sources. Seven fuzz packages
+compiled, the last using a temporary offline lock for Hyperlattice.
+No fuzz campaign, full CI, Verus run or performance comparison.
+
+Nightly checked 547 fields, 141 public and 806 private pages, 176
+public and 464 private derived methods. The JSON inventory separates
+316 derived members without literal docs. Expanded tests matched
+1,293 unit and 57 integration cases. Eight focused unit tests ran.
+Hyperlattice private docs passed checks
+on 168 fields, 236 derived methods and 496 pages. Inspected the three
+complex methods and the private complementary fields on both toolchains.
+The source inventory counted 104,298 literal docs among 106,277
+declarations, 1,976 inner docs, three README inclusions and 1,301
+documented block locals. All 115 integration hashes matched. These
+checks do not establish repository-wide semantic coverage.
+
+### CORE follow-up
+
+The [T5 reproducer](../../crates/comparisons/CORE_BUG_REPORT.md#off-plane-containment)
+on e9b4e4af returned true for containment of two off-plane points,
+their segment and a parallel triangle despite false coplanarity.
+An interior point passed the control. The ignored upstream assertion
+failed as expected when run explicitly. The active comparison now
+covers both sides of the plane. Standalone checks, strict Clippy
+and 122 tests passed with 12 known cases ignored. The 40 historical
+failures, four controls and R9 remain separate from T5.
+
+Local evidence branch `rustdoc-comparison-20261231` at
+`bdff51953b7d9abfc355495a25ccc9241672b488` retains
+`docs/evidence/2026-12-31-comparison` (132 files, 1,087,890 bytes,
+digest `ae7fa492b49f1a583cec456d40d8f2ae0b8b3d6c7304a6b9dc4b077b79568430`).
+
+- Whole-file SHA-256 `crates/hyperbrep/examples/perf_atlas.rs` `fe13da09bd28a42475638700156a21ebacb82da0ddb980a5e02a9e8738f07a59`
+- Whole-file SHA-256 `crates/hyperbrep/tests/tensor_graph_solids.rs` `51e3c9b0fd6d7e84c5d40e97c05290b2bd10c24adcb9c7647aa3ca725e3bef28`
+- Whole-file SHA-256 `crates/hypercurve/benches/bezier_region.rs` `89cbc12ae47866e0d025b59a9c993c08b6ae827f0062f151d819979675fda7f3`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_metric.rs` `33f756dcca0eed28451fbf782f157ebb2921beda3c2a011f6b6ac566db575dfd`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/budget_tests.rs` `b3115ae98f695b98b7d588260cdac2ccfd4f1f85ec96844004a2fec379a06b41`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/recursive_bounds.rs` `4f842db4700ce93f07fa55990752dca8444129c7b7e6392b506b131cb6879349`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_retained_measure.rs` `4717dcfae9fb55f52ec83f50f1a4bc8f8becdb5d0f151190114cb6b2b8e5f631`
+- Whole-file SHA-256 `crates/hypercurve/src/test_support.rs` `b17236f410f8937f51af0dcb616e54efdff61463a251a37a5d313a616a990b5c`
+- Whole-file SHA-256 `crates/hypercurve/tests/native_curve_images.rs` `be547498a7070d8c8c8fbe7a8065c4d8c6a70b1de51d6b05ca01e44b02a58a80`
+- Whole-file SHA-256 `crates/hypercurve/tests/rational_point_images.rs` `98991a9142eee66ee57d4af04107dc2b1d875f026ae14d543d0743cb90b29ce3`
+- Whole-file SHA-256 `crates/hypercurve/tests/svg_parallel_replay.rs` `1e6b69ecd7ae0b8af23663021921a43c773dcbde930592de05979cc27525cff7`
+- Whole-file SHA-256 `crates/hyperpath/tests/support/schedule_equivalence.rs` `b7185f54c58a9b128d452307b5d9291bddcc902aec11736814d717a62ae68976`
+- Whole-file SHA-256 `crates/hypersolve/examples/perf_atlas.rs` `0ed47e36ae9daf687fd0f80718e2a153fae04465d158defa2680fd05e2c42d81`
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_mobius.rs` `83b04d0cd5fd78dfd41946f83590f47d329c3192602d9946284004d9811bd6a0`
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_rational_image/budget_tests.rs` `d6600e903c17d92b4ae39cbd6ae8f10257822713cbb76bc9febb63a0e910a812`
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_rational_image/tests.rs` `fbaf614d4e00745d11b58722cc5c50e17ba614dd1659c70c0e1fe4d9288a9b69`
+- Whole-file SHA-256 `crates/hypersolve/src/ordered_field_roots.rs` `609823e69a4062002bdcef12a818c807dafc6c858a11f29545b12a21dea00ece`
+- Whole-file SHA-256 `crates/hypersolve/src/root_isolation.rs` `c1896ba6c7a8c20b4d30f3e1ecf87eb7f80854aab52f8d589d22978333eedd80`
+- Whole-file SHA-256 `crates/hypersolve/tests/algebraic_value_evidence.rs` `56546a5527dafe87a2325dabee36d803f18746e5d982e7162e674e83738a105a`
+- Whole-file SHA-256 `crates/hypersolve/tests/ordered_field_resultant.rs` `cb0099f96d0c7aa47cc45132c6c9b8f891009588deabb494996ef4b2f7fc3147`
+- Whole-file SHA-256 `crates/hypersolve/tests/ordered_field_resultants.rs` `3d5803614e11b1f377ca24a62a8dea2133a09515c60601fbb1c113e55aa72ea3`
+- Whole-file SHA-256 `crates/hypersolve/tests/ordered_field_sturm_reuse.rs` `bf043509e9fcff390e60864607e58bef7a4952284dc2d88d7081453e2215313f`
+- Whole-file SHA-256 `crates/hypersolve/tests/program_taylor_recurrence.rs` `32f037bba284b7bbf3c6e5338affb293605bd3f1cb054ea378808c00b4e5fed6`
+- Whole-file SHA-256 `crates/hypersolve/tests/recursive_polynomial_substitution.rs` `3b201d42dbc0d45f6be6a77b0f0243cd5bb0beb95097523b3b1848a64d12aba0`
+- Whole-file SHA-256 `crates/hypersolve/tests/root_isolation_depth.rs` `36f2026a370bd8ccb2cb6ebcc93db75a928906d4c8069cb3815bd86893e04893`
+- Whole-file SHA-256 `crates/hypersolve/tests/selected_polynomial_root_discovery.rs` `c19728e828351887889f63c0ec798e23d637fef385c3d7efd90090a1d2f11b56`
+- Whole-file SHA-256 `crates/hyperreal/src/real/arithmetic/comparison.rs` `326c480583be6037ac956d2ce350886ff7be4f71689722efffd60c4bded72a2a`
+- Whole-file SHA-256 `crates/hyperreal/src/structural.rs` `82272158a8fdb3b0490e418f47751d1aefb460a41269edc2deed20b96ddcc4e6`
+- Whole-file SHA-256 `crates/hyperreal/src/real/arithmetic/structural_helpers.rs` `1ebada721984484578a28d155b05726801e3b1eb4edb135bebcfda7bc98fc8d3`
+- Whole-file SHA-256 `crates/hyperreal/tests/support/real_order.rs` `fb64b12e0ae22923da8a7333661d5070f2c3a6bdef2e5f1ce94a756a37a3b518`
+- Whole-file SHA-256 `crates/hyperreal/tests/public_numeric_semantics.rs` `8f08f05b1f4edf0c6cd8bf08557b9dad466e87a30116b8a9859b371603132c4e`
+- Whole-file SHA-256 `crates/hyperlattice/src/complex/elementary.rs` `0b01a8c1648230ae378be48fff6d5b8541ecef8fa7995f5fc42f8035eab71564`
+- Whole-file SHA-256 `crates/hyperlattice/src/complex/jacobi.rs` `72168bed5366948801a56f8d9c2b2bb8a8188b20f0096d78660240f34e1b55bb`

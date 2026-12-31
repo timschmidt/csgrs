@@ -23,7 +23,9 @@ fn assert_within(value: &Real, expected: &Real) {
     let tolerance = (Real::one() / scale).unwrap();
     let difference = (value.clone() - expected.clone()).abs();
     assert_eq!(
-        difference.partial_cmp(&tolerance),
+        difference
+            .certified_cmp_until(&tolerance, Real::DEFAULT_COMPARISON_FLOOR)
+            .ordering(),
         Some(std::cmp::Ordering::Less),
         "{:?} vs {:?}",
         value.to_f64_lossy(),
@@ -2146,7 +2148,13 @@ fn model_bounds_enclose_the_tensor_face_interior() {
     );
     let bounds = model.bounds().unwrap().unwrap();
     assert!(
-        bounds.maxs.z >= Real::from(5),
+        bounds
+            .maxs
+            .z
+            .certified_cmp_until(&Real::from(5), Real::DEFAULT_COMPARISON_FLOOR)
+            .ordering()
+            .unwrap()
+            .is_ge(),
         "cap center above upper bound {:?}",
         bounds.maxs.z
     );

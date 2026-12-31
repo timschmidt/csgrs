@@ -5265,7 +5265,14 @@ mod tests {
                 .unwrap_or_else(|error| panic!("{name} bounds failed: {error}"))
                 .expect("nonempty rack bounds");
             assert!(
-                bounds.mins.y < -Real::one(),
+                (bounds.mins.y)
+                    .certified_cmp_until(
+                        &-Real::one(),
+                        hyperreal::Real::DEFAULT_COMPARISON_FLOOR
+                    )
+                    .ordering()
+                    .unwrap()
+                    .is_lt(),
                 "{name} must include backing below its tooth-root line"
             );
         }

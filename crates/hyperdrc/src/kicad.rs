@@ -382,7 +382,11 @@ fn drill_diameter_scalar(drill: &Sexp) -> Option<Scalar> {
     if drill.atom_at(1) == Some("oval") || drill.atom_at(1) == Some("rect") {
         let width = SourceScalar::parse(SourceUnit::KiCadMillimeter, drill.atom_at(2)?)?.value;
         let height = SourceScalar::parse(SourceUnit::KiCadMillimeter, drill.atom_at(3)?)?.value;
-        return Some(if width >= height { width } else { height });
+        return Some(if crate::scalar::compare(&width, &height)?.is_ge() {
+            width
+        } else {
+            height
+        });
     }
 
     Some(SourceScalar::parse(SourceUnit::KiCadMillimeter, drill.atom_at(1)?)?.value)

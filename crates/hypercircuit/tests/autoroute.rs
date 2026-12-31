@@ -1350,7 +1350,13 @@ fn negotiated_router_rips_up_conflicts_and_emits_hyperpath_geometry() {
         .quality_report(&problem.problem);
     assert_eq!(quality.status, RoutingQualityStatus::Complete);
     assert_eq!(quality.terminal_mst_length(), Some(&Real::from(12)));
-    assert!(quality.routed_length.as_ref().unwrap() >= quality.terminal_mst_length().unwrap());
+    assert!(
+        real_order(
+            quality.routed_length.as_ref().unwrap(),
+            quality.terminal_mst_length().unwrap()
+        )
+        .is_ge()
+    );
     assert_eq!(quality.vias, route.vias().len());
     let routed = report.apply_to(&layout).unwrap();
     assert!(routed.validate(&circuit).is_valid());
@@ -2011,7 +2017,13 @@ fn octilinear_router_accounts_for_crossing_diagonal_cells_and_reports_exact_qual
         quality.routed_length,
         Some(Real::from(6) * Real::from(2).sqrt().unwrap())
     );
-    assert!(quality.routed_length.as_ref().unwrap() >= quality.terminal_mst_length().unwrap());
+    assert!(
+        real_order(
+            quality.routed_length.as_ref().unwrap(),
+            quality.terminal_mst_length().unwrap()
+        )
+        .is_ge()
+    );
     let routed = report.apply_to(&layout).unwrap();
     assert!(routed.validate(&circuit).is_valid());
     #[cfg(feature = "geometry")]

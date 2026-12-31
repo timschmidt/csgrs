@@ -1,5 +1,9 @@
 //! Exact value, sign and domain evidence under both root-evaluation policies.
 
+#[path = "../../hyperreal/tests/support/real_order.rs"]
+mod fixture_order;
+use fixture_order::real_order;
+
 use hyperreal::Real;
 use hypersolve::{
     AlgebraicRootAffineTransformStatus, AlgebraicRootArithmeticOp, AlgebraicRootArithmeticStatus,
@@ -524,7 +528,7 @@ fn mobius_unseparated_foreign_pole_does_not_certify_zero() {
         .unwrap();
     let r = Real::new(lower);
     let two = int(2);
-    assert!(&r * &r < two && r > int(1));
+    assert!(real_order(&(&r * &r), &two).is_lt() && real_order(&r, &int(1)).is_gt());
     let quadratic = [int(1), &two * &r, &r * &r - &two];
     let symbolic =
         represented_roots::unchecked_root(ints(&[-2, 0, 1]), int(1), represented_roots::sqrt(3));

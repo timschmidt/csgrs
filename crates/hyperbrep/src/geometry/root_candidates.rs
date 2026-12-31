@@ -179,7 +179,7 @@ fn factor_samples(
     for rational in rationals.iter() {
         let numerator = i128::try_from(rational.numerator()).ok()?;
         let denominator = i128::try_from(rational.denominator()).ok()?;
-        let signed = if Real::new(rational.clone()) < Real::zero() {
+        let signed = if rational.is_negative() {
             -numerator
         } else {
             numerator

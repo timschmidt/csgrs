@@ -255,13 +255,15 @@ fn geometry_2d_benchmarks(criterion: &mut Criterion) {
             let offset = &query - &a;
             let projection = direction.dot(&offset);
             if projection
-                .partial_cmp(&Real::zero())
+                .certified_cmp_until(&Real::zero(), Real::DEFAULT_COMPARISON_FLOOR)
+                .ordering()
                 .expect("integer projection sign")
                 != Ordering::Greater
             {
                 offset.norm()
             } else if projection
-                .partial_cmp(&direction.norm_squared())
+                .certified_cmp_until(&direction.norm_squared(), Real::DEFAULT_COMPARISON_FLOOR)
+                .ordering()
                 .expect("integer projection extent")
                 != Ordering::Less
             {
@@ -321,13 +323,15 @@ fn geometry_3d_benchmarks(criterion: &mut Criterion) {
             let offset = &c - &a;
             let projection = direction.dot(&offset);
             if projection
-                .partial_cmp(&Real::zero())
+                .certified_cmp_until(&Real::zero(), Real::DEFAULT_COMPARISON_FLOOR)
+                .ordering()
                 .expect("integer projection sign")
                 != Ordering::Greater
             {
                 offset.norm()
             } else if projection
-                .partial_cmp(&direction.norm_squared())
+                .certified_cmp_until(&direction.norm_squared(), Real::DEFAULT_COMPARISON_FLOOR)
+                .ordering()
                 .expect("integer projection extent")
                 != Ordering::Less
             {

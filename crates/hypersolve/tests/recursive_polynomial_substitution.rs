@@ -6,6 +6,10 @@
 /// Shared constructors, exact sign context and algebraic source fixtures.
 mod support;
 
+#[path = "../../hyperreal/tests/support/real_order.rs"]
+mod fixture_order;
+use fixture_order::real_order;
+
 use hyperreal::{Real, RealSign};
 use hypersolve::BivariatePolynomial;
 use hypersolve::classification::Classification;
@@ -286,7 +290,7 @@ fn composed_circle_contact_is_consumed_by_retained_field_root_isolation() {
     assert_eq!(report.intervals.len(), 1);
     let root = &report.intervals[0];
     assert_eq!(root.distinct_root_count, 1);
-    assert!(root.lower > real(2) && root.upper < real(3));
+    assert!(real_order(&root.lower, &real(2)).is_gt() && real_order(&root.upper, &real(3)).is_lt());
     assert!(root.exact_root.is_none());
     // The original distance relation supplies the independent endpoint signs.
     for (t, sign) in [

@@ -630,7 +630,24 @@ fn benchmark_conic(policy: &PredicatePolicy) -> Result<(), Box<dyn Error>> {
     }
     let elapsed = started.elapsed();
     let area = last_area.expect("nonzero conic sample count");
-    assert!(area > r!(37823 / 10000) && area < r!(37824 / 10000));
+    assert!(
+        (area)
+            .certified_cmp_until(
+                &(r!(37823 / 10000)),
+                hyperreal::Real::DEFAULT_COMPARISON_FLOOR
+            )
+            .ordering()
+            .unwrap()
+            .is_gt()
+            && (area)
+                .certified_cmp_until(
+                    &(r!(37824 / 10000)),
+                    hyperreal::Real::DEFAULT_COMPARISON_FLOOR
+                )
+                .ordering()
+                .unwrap()
+                .is_lt()
+    );
     println!(
         "bezier_conic_region_exact_area: {iterations} iterations in {elapsed:?} ({:?}/iter), checksum={conic_checksum}",
         elapsed / iterations

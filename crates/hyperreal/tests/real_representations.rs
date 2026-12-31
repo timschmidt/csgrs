@@ -87,15 +87,27 @@ fn every_public_kind_and_private_optimized_certificate_crosses_scalar_dispatch()
         assert_eq!(case.value.immediate_sign(), Some(RealSign::Positive));
         assert!(case.value.certified_rational_interval(-160).is_some());
         assert_eq!(
-            case.value.partial_cmp(&Real::zero()),
+            case.value
+                .certified_cmp_until(&Real::zero(), Real::DEFAULT_COMPARISON_FLOOR)
+                .ordering(),
             Some(Ordering::Greater)
         );
-        assert_eq!(case.value.partial_cmp(&0.0), Some(Ordering::Greater));
-        assert_eq!(0.0_f64.partial_cmp(&case.value), Some(Ordering::Less));
+        let zero = Real::try_from(0.0_f64).unwrap();
+        assert_eq!(
+            case.value
+                .certified_cmp_until(&zero, Real::DEFAULT_COMPARISON_FLOOR)
+                .ordering(),
+            Some(Ordering::Greater)
+        );
+        assert_eq!(
+            zero.certified_cmp_until(&case.value, Real::DEFAULT_COMPARISON_FLOOR)
+                .ordering(),
+            Some(Ordering::Less)
+        );
         assert_ne!(case.value, 0.0);
         assert_ne!(0.0, case.value);
         assert_ne!(case.value, f64::NAN);
-        assert_eq!(case.value.partial_cmp(&f64::NAN), None);
+        assert!(Real::try_from(f64::NAN).is_err());
 
         check_identity(&(-(-case.value.clone())), &case.value, case.certificate);
         check_identity(&(&case.value + Real::zero()), &case.value, case.certificate);

@@ -142,8 +142,8 @@ pub enum RealEqualityCertificate {
 /// Source of a certified ordering decision between two `Real` values.
 ///
 /// The certificate describes how the sign of `left - right` was proved.
-/// `PartialOrd` uses this same scalar predicate and returns `None` when its
-/// bounded exact-real proof budget cannot certify an ordering.
+/// A proof of equality can hold across structurally different operands.
+/// An undecided comparison has no certificate. See [`CertifiedRealOrdering`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum RealOrderingCertificate {

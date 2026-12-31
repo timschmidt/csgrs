@@ -105,7 +105,7 @@ impl Complex {
     /// Real evaluation at x validates the parameter before the real-axis
     /// shortcut. If the imaginary component is definitely zero, its triplet is
     /// returned directly. Otherwise the sign of m is certified at
-    /// [`Real::PARTIAL_CMP_MIN_PRECISION`]; m=0 uses sin/cos continued with
+    /// [`Real::DEFAULT_COMPARISON_FLOOR`]; m=0 uses sin/cos continued with
     /// sinh/cosh and dn=1. Nonzero m uses the
     /// [addition formulas](https://dlmf.nist.gov/22.8) with complementary real data,
     /// sharing one inverse across all six output components. Scalar identities
@@ -123,7 +123,7 @@ impl Complex {
             return Ok((Self::from(sn), Self::from(cn), Self::from(dn)));
         }
         let sign = parameter
-            .certified_sign_until(Real::PARTIAL_CMP_MIN_PRECISION)
+            .certified_sign_until(Real::DEFAULT_COMPARISON_FLOOR)
             .sign()
             .ok_or(Problem::Exhausted)?;
         if sign == RealSign::Zero {
@@ -191,7 +191,7 @@ impl Complex {
         // Preserve parameter validation before the zero-parameter identity.
         (Real::one() - parameter).ln()?;
         let sign = parameter
-            .certified_sign_until(Real::PARTIAL_CMP_MIN_PRECISION)
+            .certified_sign_until(Real::DEFAULT_COMPARISON_FLOOR)
             .sign()
             .ok_or(Problem::Exhausted)?;
         if sign == RealSign::Zero {

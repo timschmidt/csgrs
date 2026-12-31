@@ -20,7 +20,7 @@ impl Complex {
     ///
     /// Axis checks precede sign refinement: definitely-zero imaginary part delegates
     /// to real atanh, then definitely-zero real part gives i*atan(y). Otherwise query
-    /// the imaginary sign at [`Real::PARTIAL_CMP_MIN_PRECISION`]. A certified zero
+    /// the imaginary sign at [`Real::DEFAULT_COMPARISON_FLOOR`]. A certified zero
     /// delegates to the real path. If the sign is unresolved, a proved positive
     /// 1-x^2 still admits the input inside the cut-free real strip; otherwise return
     /// [`Problem::Exhausted`]. Subsequent scalar log/division/atan2 failures propagate.
@@ -44,7 +44,7 @@ impl Complex {
         }
         let imaginary_sign = self
             .im
-            .certified_sign_until(Real::PARTIAL_CMP_MIN_PRECISION)
+            .certified_sign_until(Real::DEFAULT_COMPARISON_FLOOR)
             .sign();
         match imaginary_sign {
             Some(RealSign::Zero) => return Ok(Self::from(self.re.atanh()?)),
@@ -52,7 +52,7 @@ impl Complex {
             None => {
                 let margin = Real::one() - &self.re * &self.re;
                 if margin
-                    .certified_sign_until(Real::PARTIAL_CMP_MIN_PRECISION)
+                    .certified_sign_until(Real::DEFAULT_COMPARISON_FLOOR)
                     .sign()
                     != Some(RealSign::Positive)
                 {

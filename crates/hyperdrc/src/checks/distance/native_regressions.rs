@@ -41,8 +41,11 @@ fn point_clearance_uses_the_authored_circle() {
     let threshold = scalar("0.00075");
     let norm_squared = &point[0] * &point[0] + &point[1] * &point[1];
     let inner_radius = Scalar::one() - &threshold;
-    assert!(norm_squared < Scalar::one());
-    assert!(norm_squared > &inner_radius * &inner_radius);
+    assert!(crate::scalar::lt(&norm_squared, &Scalar::one()));
+    assert!(crate::scalar::gt(
+        &norm_squared,
+        &(&inner_radius * &inner_radius)
+    ));
     assert!(
         point_region_boundary_within(&point, &polygons_to_profile(polygons.0, None), &threshold)
             .unwrap()

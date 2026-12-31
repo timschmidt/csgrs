@@ -367,12 +367,12 @@ pub fn partial_height_profile_contacts_keep_boundary_and_overlap_distinct() {
         builder::extrude_curve_region(&rectangle((-2).into(), 0.into()), 0.into(), 3.into())
             .unwrap();
     let gap: Real = "1e-12".parse().unwrap();
-    for left in [gap.clone(), Real::zero(), -&gap] {
+    for (left, overlaps) in [(gap.clone(), false), (Real::zero(), false), (-&gap, true)] {
         let second =
             builder::extrude_curve_region(&rectangle(left.clone(), 2.into()), 1.into(), 2.into())
                 .unwrap();
         let difference = boolean::difference(&first, &second).unwrap();
-        let expected = if left < Real::zero() {
+        let expected = if overlaps {
             Real::from(12) - Real::from(2) * &gap
         } else {
             Real::from(12)
@@ -381,7 +381,7 @@ pub fn partial_height_profile_contacts_keep_boundary_and_overlap_distinct() {
         let point = Point3::new(-(&gap * q(1, 2)), 1.into(), q(3, 2));
         assert_eq!(
             location(difference.model(), &point),
-            if left < Real::zero() {
+            if overlaps {
                 SolidPointLocation::Outside
             } else {
                 SolidPointLocation::Inside
@@ -389,7 +389,7 @@ pub fn partial_height_profile_contacts_keep_boundary_and_overlap_distinct() {
         );
         let union = boolean::union(&first, &second).unwrap();
         let expected = Real::from(12) + (Real::from(2) - &left) * Real::from(2)
-            - if left < Real::zero() {
+            - if overlaps {
                 Real::from(2) * &gap
             } else {
                 Real::zero()

@@ -1,5 +1,9 @@
 //! Shared unit-test helpers.
 
+#[path = "../../hyperreal/tests/support/real_order.rs"]
+mod fixture_order;
+pub(crate) use fixture_order::real_order;
+
 #[path = "../tests/support/scalars.rs"]
 mod scalars;
 pub(crate) use scalars::terminally_unresolved_zero;

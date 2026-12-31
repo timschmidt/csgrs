@@ -53,9 +53,27 @@ fn quarter_arc_decomposes_to_one_exact_conic() {
     let third = (r(1) / r(3)).unwrap();
     let point = decomposition.point_at(&third).unwrap();
     assert_eq!(point, Point2::new(q(4, 5), q(3, 5)));
-    assert_eq!(point.x().partial_cmp(point.y()), Some(Ordering::Greater));
-    assert_eq!(point.x().partial_cmp(&r(1)), Some(Ordering::Less));
-    assert_eq!(point.y().partial_cmp(&r(0)), Some(Ordering::Greater));
+    assert_eq!(
+        point
+            .x()
+            .certified_cmp_until(point.y(), Real::DEFAULT_COMPARISON_FLOOR)
+            .ordering(),
+        Some(Ordering::Greater)
+    );
+    assert_eq!(
+        point
+            .x()
+            .certified_cmp_until(&r(1), Real::DEFAULT_COMPARISON_FLOOR)
+            .ordering(),
+        Some(Ordering::Less)
+    );
+    assert_eq!(
+        point
+            .y()
+            .certified_cmp_until(&r(0), Real::DEFAULT_COMPARISON_FLOOR)
+            .ordering(),
+        Some(Ordering::Greater)
+    );
 }
 
 /// The center constructor can retain an undecided end radius. Endpoint

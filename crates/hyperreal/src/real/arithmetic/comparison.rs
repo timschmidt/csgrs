@@ -66,30 +66,60 @@ impl Real {
     }
 }
 
+/// Select a borrowed operand only when its numerical order is proved.
+impl Real {
+    /// Return the smaller operand, keeping `self` on a proved tie.
+    /// Return `None` if [`Self::certified_cmp_until`] cannot decide at the
+    /// requested binary floor. Use that query directly for the certificate.
+    /// The floor does not bound total work or memory.
+    pub fn min_until<'a>(&'a self, other: &'a Self, min_precision: i32) -> Option<&'a Self> {
+        match self.certified_cmp_until(other, min_precision).ordering()? {
+            Ordering::Greater => Some(other),
+            _ => Some(self),
+        }
+    }
+
+    /// Return the larger operand, keeping `self` on a proved tie.
+    /// Return `None` if [`Self::certified_cmp_until`] cannot decide at the
+    /// requested binary floor. Use that query directly for the certificate.
+    /// The floor does not bound total work or memory.
+    pub fn max_until<'a>(&'a self, other: &'a Self, min_precision: i32) -> Option<&'a Self> {
+        match self.certified_cmp_until(other, min_precision).ordering()? {
+            Ordering::Less => Some(other),
+            _ => Some(self),
+        }
+    }
+}
+
 /// Conservative representation equality: equal rational scales and matching symbolic bases.
 /// Named bases compare their class parameters; opaque bases compare retained graph
 /// structure. Independently built three-term dot products match when their exact
 /// weights and coefficient graphs match lane by lane. A failed match leaves
 /// semantic equality open. Use [`Real::certified_eq_until`] for a qualified
-/// semantic decision.
+/// semantic decision. For order use [`Real::certified_cmp_until`].
+/// Numerical equality can hold across distinct representations. Projecting
+/// it to `Some(Equal)` in `PartialOrd` would conflict with structural `==`.
+/// Import a finite float with [`Real::try_from`] before ordering it.
+///
+/// ```compile_fail
+/// use hyperreal::Real;
+/// fn ordered<T: PartialOrd>() {}
+/// ordered::<Real>();
+/// ```
+///
+/// ```compile_fail
+/// use hyperreal::Real;
+/// let _ = Real::pi() < 4.0_f64;
+/// ```
+///
+/// ```compile_fail
+/// use hyperreal::Real;
+/// let _ = 3.0_f64 < Real::pi();
+/// ```
 impl PartialEq for Real {
     /// Compare scales first, then basis identity; do not run numerical refinement.
     fn eq(&self, other: &Self) -> bool {
         self.rational == other.rational && self.same_symbolic_basis(other)
-    }
-}
-
-/// Project certified scalar ordering to Option using Real::PARTIAL_CMP_MIN_PRECISION.
-/// None retains an unresolved comparison, but the trait discards the certificate
-/// and failure detail. The precision floor is not a total-work bound. This path
-/// can prove semantic equality that the structural PartialEq test does not recognize.
-/// For such representations, Some(Equal) therefore does not imply `==`; callers
-/// cannot rely on that usual PartialOrd/PartialEq consistency rule.
-impl PartialOrd for Real {
-    /// Run the certified decision cascade at the default floor and retain only its ordering.
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        self.certified_cmp_until(other, Self::PARTIAL_CMP_MIN_PRECISION)
-            .ordering()
     }
 }
 
@@ -108,26 +138,6 @@ impl PartialEq<Real> for f64 {
     /// Delegate to the Real-left implementation, including its nonfinite rejection.
     fn eq(&self, other: &Real) -> bool {
         other == self
-    }
-}
-
-/// Compare a Real with the exact finite binary float value; reject nonfinite inputs as None.
-impl PartialOrd<f64> for Real {
-    /// Import the float exactly, then use the default certified Real ordering projection.
-    fn partial_cmp(&self, other: &f64) -> Option<Ordering> {
-        Real::try_from(*other)
-            .ok()
-            .and_then(|other| self.partial_cmp(&other))
-    }
-}
-
-/// Float-left ordering after exact import, with the same precision floor and None outcomes.
-impl PartialOrd<Real> for f64 {
-    /// Preserve operand order while mapping invalid floats and unresolved decisions to None.
-    fn partial_cmp(&self, other: &Real) -> Option<Ordering> {
-        Real::try_from(*self)
-            .ok()
-            .and_then(|this| this.partial_cmp(other))
     }
 }
 

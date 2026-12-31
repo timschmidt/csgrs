@@ -3829,7 +3829,8 @@ fn path_overlap_orientation_feeds_canonical_region_boolean_side_logic() {
                 .into_value()
                 .expect("the polygon Boolean has a represented area");
             assert_eq!(
-                area.partial_cmp(&expected_area),
+                area.certified_cmp_until(&expected_area, Real::DEFAULT_COMPARISON_FLOOR)
+                    .ordering(),
                 Some(std::cmp::Ordering::Equal),
                 "{operation:?}, reversed second={second_is_reversed}"
             );

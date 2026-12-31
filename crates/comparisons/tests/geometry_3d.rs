@@ -106,14 +106,16 @@ fn segment_distance_hyper(a: &Point3, b: &Point3, query: &Point3) -> f64 {
     let projection = direction.dot(&offset);
     let length_squared = direction.norm_squared();
     if projection
-        .partial_cmp(&Real::zero())
+        .certified_cmp_until(&Real::zero(), Real::DEFAULT_COMPARISON_FLOOR)
+        .ordering()
         .expect("integer projection sign")
         != Ordering::Greater
     {
         return point_distance_hyper(a, query);
     }
     if projection
-        .partial_cmp(&length_squared)
+        .certified_cmp_until(&length_squared, Real::DEFAULT_COMPARISON_FLOOR)
+        .ordering()
         .expect("integer projection extent")
         != Ordering::Less
     {

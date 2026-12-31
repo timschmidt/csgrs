@@ -110,8 +110,8 @@ fn selected_image_storage_ratio() {
             image.polynomial_coefficients,
             [-1, 0, 0, 0, 0, 0, 0, 32].map(Real::from)
         );
-        assert!(image.interval.lower > Real::zero());
-        assert!(image.interval.upper <= Real::one());
+        assert!(crate::test_support::real_order(&image.interval.lower, &Real::zero()).is_gt());
+        assert!(crate::test_support::real_order(&image.interval.upper, &Real::one()).is_le());
     }
 }
 
@@ -651,7 +651,10 @@ fn selected_fiber_queries_replay_construction_certainty() {
             refined_root.finite_projection_interval(0, attempt)
         });
         let (lower, midpoint, upper) = crate::tests::decided(projected.value.unwrap());
-        assert!(lower <= midpoint && midpoint <= upper);
+        assert!(
+            crate::test_support::real_order(&lower, &midpoint).is_le()
+                && crate::test_support::real_order(&midpoint, &upper).is_le()
+        );
         assert_eq!(projected.certainty, expected);
     }
 }

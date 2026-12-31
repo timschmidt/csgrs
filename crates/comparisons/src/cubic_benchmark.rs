@@ -105,12 +105,17 @@ pub fn isolation(policy: PredicatePolicy) -> impl Fn() -> UnivariateRootIsolatio
                 assert_eq!(witness, &roots[i]);
             }
             for (j, root) in roots.iter().enumerate() {
-                let above = if interval.exact_root.is_some() {
-                    root >= &interval.lower
-                } else {
-                    root > &interval.lower
+                let order = |bound: &Real| {
+                    root.certified_cmp_until(bound, Real::DEFAULT_COMPARISON_FLOOR)
+                        .ordering()
+                        .expect("the cubic fixture has ordered rational endpoints")
                 };
-                assert_eq!(above && root <= &interval.upper, i == j);
+                let above = if interval.exact_root.is_some() {
+                    order(&interval.lower).is_ge()
+                } else {
+                    order(&interval.lower).is_gt()
+                };
+                assert_eq!(above && order(&interval.upper).is_le(), i == j);
             }
         }
         report

@@ -44,8 +44,8 @@ use crate::integer_interpolation::{
     rational_polynomial_remainder_modulo, reserved_row,
 };
 use crate::ordered_field_roots::{
-    OrderedFieldPolynomialContext, OrderedFieldRootIsolationConfig,
-    OrderedFieldRootIsolationStatus, isolate_ordered_field_polynomial_roots,
+    Boundary, OrderedFieldPolynomialContext, OrderedFieldRootIsolationConfig,
+    OrderedFieldRootIsolationStatus, exact_interval, isolate_ordered_field_polynomial_roots,
 };
 use crate::policy_division::strict_exact_zero_for_storage;
 use crate::represented_root::copy_represented_root;
@@ -1070,7 +1070,9 @@ pub fn count_bivariate_fiber_roots_at_algebraic_parameter_closed(
 /// encountered at endpoints or subdivision points are deflated exactly and
 /// retained as represented witnesses. A local-field Sturm sequence is reserved
 /// for inseparable or repeated roots that do not reach a unit Bernstein
-/// variation. No primitive element or floating approximation is constructed.
+/// variation. After deflation, retain each exact cut between its original
+/// neighbors. Left-first traversal emits intervals in parameter order without
+/// a separate scalar sort. No primitive element or floating approximation is constructed.
 #[allow(clippy::too_many_arguments)]
 pub fn isolate_bivariate_fiber_roots_at_algebraic_parameter(
     polynomial: &BivariatePolynomial,
@@ -1159,14 +1161,15 @@ pub fn isolate_bivariate_fiber_roots_at_algebraic_parameter(
         }
     };
 
-    let mut exact_roots = Vec::new();
+    let mut boundaries = Vec::new();
     for endpoint in [fiber_lower, fiber_upper] {
         match deflate_local_polynomial_at_point(fiber, endpoint, &mut field) {
             Ok((deflated, had_root)) => {
                 fiber = deflated;
-                if had_root {
-                    exact_roots.push(endpoint.clone());
-                }
+                boundaries.push(Boundary {
+                    value: endpoint.clone(),
+                    exact_root: had_root,
+                });
             }
             Err(error) => {
                 return fiber_root_isolation_error_report_with_progress(
@@ -1196,10 +1199,16 @@ pub fn isolate_bivariate_fiber_roots_at_algebraic_parameter(
 
     let mut subdivision_steps = bernstein_subdivision_steps;
     let mut sturm_sequence_length = 0_usize;
-    let mut isolated = Vec::new();
+    let mut intervals = Vec::new();
     loop {
+        intervals.clear();
         if fiber.len() == 1 {
-            isolated.clear();
+            intervals.extend(
+                boundaries
+                    .iter()
+                    .filter(|b| b.exact_root)
+                    .map(|b| exact_interval(&b.value)),
+            );
             break;
         }
         // The Sturm sequence retains the unchanged source as its first row.
@@ -1224,20 +1233,9 @@ pub fn isolate_bivariate_fiber_roots_at_algebraic_parameter(
                 Err(error) => Err(error),
             }
         };
-        exact_roots.sort_by(|left, right| left.partial_cmp(right).unwrap_or(Ordering::Equal));
-        exact_roots.dedup();
-        let mut boundaries = Vec::with_capacity(exact_roots.len() + 2);
-        boundaries.push(fiber_lower.clone());
-        boundaries.extend(
-            exact_roots
-                .iter()
-                .filter(|root| *root > fiber_lower && *root < fiber_upper)
-                .cloned(),
-        );
-        boundaries.push(fiber_upper.clone());
         let boundary_variation_values = match boundaries
             .iter()
-            .map(|boundary| boundary_variations(boundary, &mut field))
+            .map(|boundary| boundary_variations(&boundary.value, &mut field))
             .collect::<Result<Vec<_>, _>>()
         {
             Ok(variations) => variations,
@@ -1255,16 +1253,24 @@ pub fn isolate_bivariate_fiber_roots_at_algebraic_parameter(
             .zip(boundary_variation_values.windows(2))
             .rev()
             .map(|(bounds, variations)| IsolationNode {
-                lower: bounds[0].clone(),
-                upper: bounds[1].clone(),
+                lower: bounds[0].value.clone(),
+                upper: bounds[1].value.clone(),
                 lower_variations: variations[0],
                 upper_variations: variations[1],
                 depth: 0,
             })
             .collect::<Vec<_>>();
-        isolated.clear();
         let mut rational_root = None;
+        // Pop each depth-zero partition before its descendants. Both
+        // children finish before the next partition, even on empty ranges.
+        let mut next_boundary = 0;
         while let Some(mut node) = stack.pop() {
+            if node.depth == 0 {
+                if boundaries[next_boundary].exact_root {
+                    intervals.push(exact_interval(&node.lower));
+                }
+                next_boundary += 1;
+            }
             let count = match node.lower_variations.checked_sub(node.upper_variations) {
                 Some(count) => count,
                 None => {
@@ -1288,8 +1294,10 @@ pub fn isolate_bivariate_fiber_roots_at_algebraic_parameter(
             let mut refinement_steps = 0_usize;
             while count == 1
                 && (refinement_steps < target_refinements
-                    || exact_roots.contains(&node.lower)
-                    || exact_roots.contains(&node.upper))
+                    || (boundaries[next_boundary - 1].exact_root
+                        && node.lower == boundaries[next_boundary - 1].value)
+                    || (boundaries[next_boundary].exact_root
+                        && node.upper == boundaries[next_boundary].value))
             {
                 // Deflation removed represented roots from this Sturm
                 // sequence, but the returned isolator belongs to the original
@@ -1398,7 +1406,7 @@ pub fn isolate_bivariate_fiber_roots_at_algebraic_parameter(
                 break;
             }
             if retained_count == 1 {
-                isolated.push(IsolatedRootInterval {
+                intervals.push(IsolatedRootInterval {
                     lower: node.lower,
                     upper: node.upper,
                     exact_root: None,
@@ -1487,6 +1495,9 @@ pub fn isolate_bivariate_fiber_roots_at_algebraic_parameter(
         }
 
         let Some(root) = rational_root else {
+            if let Some(last) = boundaries.last().filter(|b| b.exact_root) {
+                intervals.push(exact_interval(&last.value));
+            }
             break;
         };
         // The sequence remains borrowed throughout subdivision, so defer this
@@ -1511,24 +1522,17 @@ pub fn isolate_bivariate_fiber_roots_at_algebraic_parameter(
                 );
             }
         }
-        if !exact_roots.contains(&root) {
-            exact_roots.push(root);
-        }
+        // Every bisection point lies strictly inside its partition.
+        // Deflation removes all copies. Its position and uniqueness are
+        // therefore known even for symbolically represented endpoints.
+        boundaries.insert(
+            next_boundary,
+            Boundary {
+                value: root,
+                exact_root: true,
+            },
+        );
     }
-
-    let mut intervals = isolated;
-    intervals.extend(exact_roots.into_iter().map(|root| IsolatedRootInterval {
-        lower: root.clone(),
-        upper: root.clone(),
-        exact_root: Some(root),
-        distinct_root_count: 1,
-    }));
-    intervals.sort_by(|first, second| {
-        first
-            .lower
-            .partial_cmp(&second.lower)
-            .unwrap_or(Ordering::Equal)
-    });
     AlgebraicFiberRootIsolationReport {
         status: if intervals.is_empty() {
             AlgebraicFiberRootIsolationStatus::NoRoots

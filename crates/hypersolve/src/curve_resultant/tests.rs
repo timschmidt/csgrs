@@ -1254,7 +1254,8 @@ fn bivariate_rational_component_extracts_two_linear_quadratic_factors() {
         };
         let mut images = [image(&first_report), image(&second_report)];
         images.sort_by(|left, right| {
-            left.partial_cmp(right)
+            left.certified_cmp_until(right, Real::DEFAULT_COMPARISON_FLOOR)
+                .ordering()
                 .expect("rational component images are ordered")
         });
         assert_eq!(images, [retained.clone(), real(1) - retained]);
@@ -1371,7 +1372,8 @@ fn bivariate_rational_component_extracts_repeated_cubic_factor() {
                 .expect("each cubic factor retains the exact residual");
         }
         images.sort_by(|left, right| {
-            left.partial_cmp(right)
+            left.certified_cmp_until(right, Real::DEFAULT_COMPARISON_FLOOR)
+                .ordering()
                 .expect("rational component images are ordered")
         });
         assert_eq!(

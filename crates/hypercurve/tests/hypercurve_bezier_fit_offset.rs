@@ -91,7 +91,11 @@ fn exact_parameter(parameter: &BezierParameter2) -> &Real {
 
 /// Require the scalar ordering predicate to prove equality.
 fn assert_real_eq(left: &Real, right: &Real) {
-    assert_eq!(left.partial_cmp(right), Some(Ordering::Equal));
+    assert_eq!(
+        left.certified_cmp_until(right, Real::DEFAULT_COMPARISON_FLOOR)
+            .ordering(),
+        Some(Ordering::Equal)
+    );
 }
 
 /// Collinear increasing controls trace the entire directed segment. Its unit left parallel
@@ -738,12 +742,12 @@ fn cubic_pythagorean_hodograph_parallel_materializes_exact_rational_bezier() {
     assert_eq!(exact.source_degree(), 3);
     assert_eq!(exact.rational_degree(), 5);
     assert_eq!(exact.speed_polynomial(), &[r(1), r(0), r(1)]);
-    assert!(
-        exact
-            .curve()
-            .weights()
-            .all(|weight| weight.partial_cmp(&r(0)).is_some_and(|order| order.is_gt()))
-    );
+    assert!(exact.curve().weights().all(|weight| {
+        weight
+            .certified_cmp_until(&r(0), Real::DEFAULT_COMPARISON_FLOOR)
+            .ordering()
+            .is_some_and(|order| order.is_gt())
+    }));
 
     for parameter in [r(0), q(1, 2), r(1)] {
         let analytic = match crate::support::under_classified_result(&policy(), || {
@@ -1821,7 +1825,11 @@ fn levien_candidate_matches_parallel_endpoints_tangents_and_midpoint() {
         let cross = exact.dx() * fitted.dy() - exact.dy() * fitted.dx();
         let dot = exact.dx() * fitted.dx() + exact.dy() * fitted.dy();
         assert_real_eq(&cross, &Real::zero());
-        assert_eq!(dot.partial_cmp(&Real::zero()), Some(Ordering::Greater));
+        assert_eq!(
+            dot.certified_cmp_until(&Real::zero(), Real::DEFAULT_COMPARISON_FLOOR)
+                .ordering(),
+            Some(Ordering::Greater)
+        );
     }
     let options = crate::support::under_value(&policy(), || {
         BezierParallelVerificationOptions::try_new(q(1, 20), 14)
@@ -2245,8 +2253,20 @@ fn saved_negative_offset_interpolates_both_ends() {
                 .unwrap()
                 .into_certified();
             for point in [endpoint, &exact] {
-                assert_eq!(point.x().partial_cmp(&x), Some(Ordering::Equal));
-                assert_eq!(point.y().partial_cmp(&y), Some(Ordering::Equal));
+                assert_eq!(
+                    point
+                        .x()
+                        .certified_cmp_until(&x, Real::DEFAULT_COMPARISON_FLOOR)
+                        .ordering(),
+                    Some(Ordering::Equal)
+                );
+                assert_eq!(
+                    point
+                        .y()
+                        .certified_cmp_until(&y, Real::DEFAULT_COMPARISON_FLOOR)
+                        .ordering(),
+                    Some(Ordering::Equal)
+                );
             }
         }
     }
@@ -2281,7 +2301,7 @@ proptest! {
         );
         let parallel = source.parallel_left(distance.clone()).unwrap();
         let length_squared = &distance * &distance;
-        let side = distance.partial_cmp(&Real::zero()).unwrap();
+        let side = distance.certified_cmp_until(&Real::zero(), Real::DEFAULT_COMPARISON_FLOOR).ordering().unwrap();
         for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
             let candidate = support::under(&policy, || {
                 source.blend2d_offset_left_candidate(distance.clone())
@@ -2292,16 +2312,16 @@ proptest! {
             ] {
                 let exact = support::under(&policy, || parallel.point_at(&parameter))
                     .unwrap().into_certified();
-                prop_assert_eq!(endpoint.x().partial_cmp(exact.x()), Some(Ordering::Equal));
-                prop_assert_eq!(endpoint.y().partial_cmp(exact.y()), Some(Ordering::Equal));
+                prop_assert_eq!(endpoint.x().certified_cmp_until(exact.x(), Real::DEFAULT_COMPARISON_FLOOR).ordering(), Some(Ordering::Equal));
+                prop_assert_eq!(endpoint.y().certified_cmp_until(exact.y(), Real::DEFAULT_COMPARISON_FLOOR).ordering(), Some(Ordering::Equal));
                 let x = endpoint.x() - base.x();
                 let y = endpoint.y() - base.y();
                 let dot = &run * &x + &tangent_y * &y;
                 let cross = &run * &y - &tangent_y * &x;
-                prop_assert_eq!(dot.partial_cmp(&Real::zero()), Some(Ordering::Equal));
-                prop_assert_eq!(cross.partial_cmp(&Real::zero()), Some(side));
+                prop_assert_eq!(dot.certified_cmp_until(&Real::zero(), Real::DEFAULT_COMPARISON_FLOOR).ordering(), Some(Ordering::Equal));
+                prop_assert_eq!(cross.certified_cmp_until(&Real::zero(), Real::DEFAULT_COMPARISON_FLOOR).ordering(), Some(side));
                 let squared = &x * &x + &y * &y;
-                prop_assert_eq!(squared.partial_cmp(&length_squared), Some(Ordering::Equal));
+                prop_assert_eq!(squared.certified_cmp_until(&length_squared, Real::DEFAULT_COMPARISON_FLOOR).ordering(), Some(Ordering::Equal));
             }
         }
     }

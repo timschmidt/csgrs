@@ -1657,7 +1657,11 @@ mod tests {
                     let b = &profile[(i + 1) % n];
                     let c = &profile[(i + 2) % n];
                     let cross = (&b.x - &a.x) * (&c.y - &b.y) - (&b.y - &a.y) * (&c.x - &b.x);
-                    cross < Real::zero()
+                    cross
+                        .certified_cmp_until(&Real::zero(), Real::DEFAULT_COMPARISON_FLOOR)
+                        .ordering()
+                        .unwrap()
+                        .is_lt()
                 });
                 assert_eq!(reflex, star, "n={n}");
             }

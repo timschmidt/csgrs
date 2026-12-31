@@ -1914,18 +1914,65 @@ mod tests {
         assert_eq!(discriminant.sqrt().unwrap(), Real::from(2_i8));
     }
 
-    /// Check partial ordering on integers and on π versus a nearby rational.
+    /// ln(529) = 2 ln(23) by the integer power law. The bases differ
+    /// structurally. Both operand orders must certify the tie and select
+    /// the left reference without changing either representation.
     #[test]
-    fn partial_ord_uses_certified_real_comparison() {
+    fn logarithm_identity_is_a_numerical_tie_between_distinct_definitions() {
+        let left = Real::from(529).ln().unwrap();
+        let right = Real::from(2) * Real::from(23).ln().unwrap();
+        assert_ne!(left, right);
+        for (a, b) in [(&left, &right), (&right, &left)] {
+            assert_eq!(
+                a.certified_cmp_until(b, -64),
+                CertifiedRealOrdering::Known {
+                    ordering: Ordering::Equal,
+                    certificate: RealOrderingCertificate::DifferenceStructuralFacts,
+                }
+            );
+            assert_eq!(a.certified_eq_until(b, -64).as_bool(), Some(true));
+            assert!(std::ptr::eq(a.min_until(b, -64).unwrap(), a));
+            assert!(std::ptr::eq(a.max_until(b, -64).unwrap(), a));
+        }
+    }
+
+    /// A lower rational endpoint cannot equal irrational π. A cold
+    /// comparison can still run out of precision. Neither extremum may
+    /// commit to an operand until refinement separates the two.
+    #[test]
+    fn unresolved_extrema_decline_then_select_the_proved_operand() {
+        let [lower, _] = Real::pi().certified_rational_interval(-2200).unwrap();
+        let lower = Real::new(lower);
+        let pi = Real::pi();
+        for (a, b) in [(&pi, &lower), (&lower, &pi)] {
+            assert!(a.min_until(b, Real::DEFAULT_COMPARISON_FLOOR).is_none());
+            assert!(a.max_until(b, Real::DEFAULT_COMPARISON_FLOOR).is_none());
+        }
+        for (a, b) in [(&pi, &lower), (&lower, &pi)] {
+            assert!(std::ptr::eq(a.min_until(b, -2304).unwrap(), &lower));
+            assert!(std::ptr::eq(a.max_until(b, -2304).unwrap(), &pi));
+        }
+    }
+
+    /// Check the default comparison floor on integers and on π versus a nearby rational.
+    #[test]
+    fn default_floor_decides_rationals_and_separates_near_pi() {
         use core::cmp::Ordering;
 
         assert_eq!(
-            Real::from(1).partial_cmp(&Real::from(2)),
+            Real::from(1)
+                .certified_cmp_until(&Real::from(2), Real::DEFAULT_COMPARISON_FLOOR)
+                .ordering(),
             Some(Ordering::Less)
         );
 
         let near_pi = Real::new(Rational::fraction(103_993, 33_102).unwrap());
-        assert_eq!(Real::pi().partial_cmp(&near_pi), Some(Ordering::Greater));
+        assert_eq!(
+            Real::pi()
+                .certified_cmp_until(&near_pi, Real::DEFAULT_COMPARISON_FLOOR)
+                .ordering(),
+            Some(Ordering::Greater)
+        );
     }
 
     /// Require the general power operation to return exactly 32 for four raised to five
@@ -4819,11 +4866,17 @@ mod tests {
             };
             assert_eq!(
                 left.compare_first_parameter(right),
-                left_first.partial_cmp(right_first).unwrap()
+                left_first
+                    .certified_cmp_until(right_first, Real::DEFAULT_COMPARISON_FLOOR)
+                    .ordering()
+                    .unwrap()
             );
             assert_eq!(
                 left.compare_second_parameter(right),
-                left_second.partial_cmp(right_second).unwrap()
+                left_second
+                    .certified_cmp_until(right_second, Real::DEFAULT_COMPARISON_FLOOR)
+                    .ordering()
+                    .unwrap()
             );
         }
     }
@@ -5108,11 +5161,17 @@ mod tests {
             };
             assert_eq!(
                 left.compare_first_parameter(right),
-                left_first.partial_cmp(right_first).unwrap()
+                left_first
+                    .certified_cmp_until(right_first, Real::DEFAULT_COMPARISON_FLOOR)
+                    .ordering()
+                    .unwrap()
             );
             assert_eq!(
                 left.compare_second_parameter(right),
-                left_second.partial_cmp(right_second).unwrap()
+                left_second
+                    .certified_cmp_until(right_second, Real::DEFAULT_COMPARISON_FLOOR)
+                    .ordering()
+                    .unwrap()
             );
         }
     }

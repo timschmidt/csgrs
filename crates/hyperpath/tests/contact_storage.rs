@@ -1,8 +1,12 @@
 //! Refuse individual split and graph reservations, then retry the
 //! original inputs. The thread-local allocator affects only this binary.
 
+#[path = "../../hyperreal/tests/support/real_order.rs"]
+mod fixture_order;
 #[path = "support/routing_inputs.rs"]
 pub mod routing_inputs;
+use fixture_order::real_order;
+
 use routing_inputs::{p, r, rq};
 
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -1405,8 +1409,11 @@ fn contact_solver_matrix() {
             .interval;
         let residual = |z: &hyperreal::Real| r(4) * z * z * z - r(27);
         assert_eq!(x.distinct_root_count, 1);
-        assert!(r(0) < x.lower && x.upper < r(3));
-        assert!(residual(&x.lower) < r(0) && residual(&x.upper) > r(0));
+        assert!(real_order(&r(0), &x.lower).is_lt() && real_order(&x.upper, &r(3)).is_lt());
+        assert!(
+            real_order(&residual(&x.lower), &r(0)).is_lt()
+                && real_order(&residual(&x.upper), &r(0)).is_gt()
+        );
     }
 }
 
@@ -1432,7 +1439,10 @@ fn contact_solver_analysis() {
             assert_eq!(boundary.value, r(value));
             assert_eq!(boundary.roots.len(), 3);
             let bracket = &boundary.roots[1].parameter.interval;
-            assert!(r(0) < bracket.lower && bracket.upper < r(1));
+            assert!(
+                real_order(&r(0), &bracket.lower).is_lt()
+                    && real_order(&bracket.upper, &r(1)).is_lt()
+            );
         }
         assert_eq!(
             retry.algebraic_overlap_breakpoint_sequences[0].breakpoints,

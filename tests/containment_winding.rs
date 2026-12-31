@@ -1,6 +1,10 @@
 //! Strict interior of the regularized nonzero-winding set, with an independent
 //! rectilinear oracle. Query coordinates are integer multiples of one half; box faces are integers.
 //! Selected query matrices, boundary/volume checks and canonical-empty assertions have distinct scope.
+#[path = "../crates/hyperreal/tests/support/real_order.rs"]
+mod fixture_order;
+use fixture_order::real_order;
+
 use csgrs::solid::SolidExt;
 use csgrs::{GeometryCertainty, GeometryContext, Real, TriangleMesh, solid};
 use hypermesh::{BooleanOp, BooleanProgram, MeshCertainty, Point3, Triangle};
@@ -495,9 +499,9 @@ fn assert_unit_box_boundary(output: &TriangleMesh) {
             [&p.x, &p.y, &p.z]
         }
         assert!([a, b, c].into_iter().all(|p| {
-            coords(p)
-                .into_iter()
-                .all(|v| *v >= Real::from(-1) && *v <= Real::one())
+            coords(p).into_iter().all(|v| {
+                real_order(v, &Real::from(-1)).is_ge() && real_order(v, &Real::one()).is_le()
+            })
         }));
         assert!((0..3).any(|axis| [-1, 1].into_iter().any(|edge| {
             [a, b, c]

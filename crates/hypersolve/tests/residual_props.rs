@@ -1,4 +1,8 @@
 //! Generated residual, certification, sketch and solver cases with bounded integer inputs.
+#[path = "../../hyperreal/tests/support/real_order.rs"]
+mod fixture_order;
+use fixture_order::real_order;
+
 use hyperreal::{Real, RealSign};
 use hypersolve::{
     BatchCandidateStatus, CertifiedCandidateStatus, Constraint, ConvergenceReason, DomainCheckKind,
@@ -6522,22 +6526,22 @@ proptest! {
         prop_assert_eq!(report.degree, Some(2));
         prop_assert_eq!(&report.multiplicity, &Some(hypersolve::RootMultiplicityStatus::SquareFree));
         let mut intervals = [&report.intervals[0], &report.intervals[1]];
-        if intervals[0].lower > intervals[1].lower {
+        if real_order(&intervals[0].lower, &intervals[1].lower).is_gt() {
             intervals.swap(0, 1);
         }
-        prop_assert!(intervals[0].upper <= intervals[1].lower);
+        prop_assert!(real_order(&intervals[0].upper, &intervals[1].lower).is_le());
         let roots = [Real::from(first.min(second)), Real::from(first.max(second))];
         for (i, interval) in intervals.into_iter().enumerate() {
             let root = &roots[i];
             let other = &roots[1 - i];
             // Positive-width isolators own (lower, upper].
-            prop_assert!(other <= &interval.lower || &interval.upper < other);
+            prop_assert!(real_order(other, &interval.lower).is_le() || real_order(&interval.upper, other).is_lt());
             prop_assert_eq!(interval.distinct_root_count, 1);
             if let Some(exact) = &interval.exact_root {
                 prop_assert_eq!(exact, root);
-                prop_assert!(&interval.lower <= root && root <= &interval.upper);
+                prop_assert!(real_order(&interval.lower, root).is_le() && real_order(root, &interval.upper).is_le());
             } else {
-                prop_assert!(&interval.lower < root && root < &interval.upper);
+                prop_assert!(real_order(&interval.lower, root).is_lt() && real_order(root, &interval.upper).is_lt());
             }
         }
     }
@@ -6699,8 +6703,8 @@ proptest! {
         prop_assert_eq!(report.variables().len(), 2);
         let all_variables_bounded = report.variables().iter().all(|variable| {
             variable.step == Real::zero()
-                && variable.image_radius <= variable.radius
-                && variable.contraction_bound < Real::from(1)
+                && real_order(&variable.image_radius, &variable.radius).is_le()
+                && real_order(&variable.contraction_bound, &Real::from(1)).is_lt()
         });
         prop_assert!(all_variables_bounded);
     }

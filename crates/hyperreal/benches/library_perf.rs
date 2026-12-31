@@ -1820,7 +1820,7 @@ fn bench_real_stable_scalar_substrate(c: &mut Criterion) {
             |(expanded, nested)| {
                 black_box(
                     expanded
-                        .certified_eq_until(&nested, Real::PARTIAL_CMP_MIN_PRECISION)
+                        .certified_eq_until(&nested, Real::DEFAULT_COMPARISON_FLOOR)
                         .as_bool(),
                 )
             },

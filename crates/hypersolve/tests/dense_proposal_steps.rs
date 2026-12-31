@@ -1,5 +1,9 @@
 //! Dense solver regressions for free directions, bounded updates and numerical stopping tests.
 
+#[path = "../../hyperreal/tests/support/real_order.rs"]
+mod fixture_order;
+use fixture_order::real_order;
+
 use hyperreal::Real;
 use hypersolve::{
     Constraint, ConvergenceReason, Expr, Problem, ProposalEngineKind, SolverConfig, SolverState,
@@ -337,7 +341,7 @@ fn overflowing_trial_can_reach_a_finite_exact_bound() {
         let target = &start + &start;
         let mut problem = Problem::default();
         problem.add_variable("x", start.clone());
-        if start > Real::zero() {
+        if real_order(&start, &Real::zero()).is_gt() {
             problem.variables[0].upper = Some(bound);
         } else {
             problem.variables[0].lower = Some(bound);
@@ -1061,7 +1065,11 @@ fn substitution_seeds_from_provably_equal_anchors() {
         ((&a + &b) * (&a - &b), Real::from(-1)),
     ] {
         assert_ne!(left, right);
-        assert_eq!(left.partial_cmp(&right), Some(std::cmp::Ordering::Equal));
+        assert_eq!(
+            left.certified_cmp_until(&right, Real::DEFAULT_COMPARISON_FLOOR)
+                .ordering(),
+            Some(std::cmp::Ordering::Equal)
+        );
         let report = solve_damped_least_squares(SolverState {
             problem: anchored_chain(left, right),
             config: SolverConfig {
@@ -1080,7 +1088,9 @@ fn substitution_seeds_from_provably_equal_anchors() {
         assert_eq!(report.residuals.len(), 2);
         for row in report.residuals {
             assert_eq!(
-                row.value.partial_cmp(&Real::zero()),
+                row.value
+                    .certified_cmp_until(&Real::zero(), Real::DEFAULT_COMPARISON_FLOOR)
+                    .ordering(),
                 Some(std::cmp::Ordering::Equal)
             );
         }

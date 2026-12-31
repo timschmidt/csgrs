@@ -5,6 +5,10 @@
 /// Shared fixture that keeps a known zero unresolved at the finite decision terminal.
 mod uncertainty;
 
+#[path = "../crates/hyperreal/tests/support/real_order.rs"]
+mod fixture_order;
+use fixture_order::real_order;
+
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use csgrs::{
     GeometryCertainty, GeometryContext, Real, TriangleMesh,
@@ -38,7 +42,10 @@ fn assert_box(mesh: &TriangleMesh, min: [i32; 3], max: [i32; 3]) {
         let coordinates = points.map(|point| [&point.x, &point.y, &point.z]);
         for point in coordinates {
             for axis in 0..3 {
-                assert!(point[axis] >= &lower[axis] && point[axis] <= &upper[axis]);
+                assert!(
+                    real_order(point[axis], &lower[axis]).is_ge()
+                        && real_order(point[axis], &upper[axis]).is_le()
+                );
             }
         }
         assert!((0..3).any(|axis| {
@@ -213,8 +220,8 @@ fn mixed_scene_preserves_node_and_mesh_indices_and_continues_modeling() {
                         let point = &imported.mesh.positions[index];
                         [&point.x, &point.y, &point.z].iter().enumerate().all(
                             |(axis, value)| {
-                                **value >= Real::from(min[axis])
-                                    && **value <= Real::from(max[axis])
+                                real_order(value, &Real::from(min[axis])).is_ge()
+                                    && real_order(value, &Real::from(max[axis])).is_le()
                             },
                         )
                     })

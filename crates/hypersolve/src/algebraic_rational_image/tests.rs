@@ -974,7 +974,7 @@ fn check_unreduced_denominator(k: i64, policy: PredicatePolicy) {
         Ok(true)
     );
     let foreign = fraction(4 + 2 * k, 35);
-    assert!(image.interval.lower > foreign);
+    assert!(crate::test_support::real_order(&image.interval.lower, &foreign).is_gt());
 
     if k == 0 {
         // Initial Horner bounds [1/9,1/6] contain 4/35. Even with a
@@ -1151,7 +1151,10 @@ fn rational_map_norm_preserves_scale_across_a_degree_drop() {
                 assert_eq!(&norm[i] * &expected[4], &expected[i] * &norm[4]);
             }
             assert_eq!(image.interval_index, source.interval_index);
-            assert!(image.interval.lower < value && value < image.interval.upper);
+            assert!(
+                crate::test_support::real_order(&image.interval.lower, &value).is_lt()
+                    && crate::test_support::real_order(&value, &image.interval.upper).is_lt()
+            );
             assert_eq!(
                 crate::root_isolation::prove_one_owned_root(
                     &expected,

@@ -4672,7 +4672,7 @@ mod tests {
             let bound = power_of_two_fujiwara_bound(&polynomial)
                 .expect("generated integer polynomial has a bound");
             for root in roots {
-                prop_assert!(real(i64::from(root)).abs() < bound);
+                prop_assert!(crate::test_support::real_order(&real(i64::from(root)).abs(), &bound).is_lt());
             }
         }
     }
@@ -5347,7 +5347,9 @@ mod tests {
             reports[0]
                 .intervals
                 .windows(2)
-                .all(|pair| pair[0].upper < pair[1].lower)
+                .all(
+                    |pair| crate::test_support::real_order(&pair[0].upper, &pair[1].lower).is_lt()
+                )
         );
         assert_eq!(
             reports[0].multiplicity,
@@ -5589,8 +5591,8 @@ mod tests {
         assert_eq!(report.refinement_steps, 4);
         let refined = report.refined_interval.expect("refined interval");
         assert_eq!(refined.distinct_root_count, 1);
-        assert!(refined.lower >= real(1));
-        assert!(refined.upper <= real(2));
+        assert!(crate::test_support::real_order(&refined.lower, &real(1)).is_ge());
+        assert!(crate::test_support::real_order(&refined.upper, &real(2)).is_le());
     }
 
     /// Exercise malformed polynomial, interval and root-count evidence at the refinement boundary.
@@ -5853,8 +5855,8 @@ mod tests {
             prop_assert_eq!(report.status, IsolatedRootRefinementStatus::Refined);
             prop_assert_eq!(report.refinement_steps, 8);
             let refined = report.refined_interval.expect("generated interval refines");
-            prop_assert!(refined.lower < root);
-            prop_assert!(root < refined.upper);
+            prop_assert!(crate::test_support::real_order(&refined.lower, &root).is_lt());
+            prop_assert!(crate::test_support::real_order(&root, &refined.upper).is_lt());
             prop_assert_eq!(
                 &refined.upper - &refined.lower,
                 Real::from(HyperRational::fraction(3, 256).expect("positive denominator")),
@@ -5909,8 +5911,8 @@ mod tests {
                 if let Some(exact_root) = refined.exact_root {
                     prop_assert_eq!(exact_root, real(*root));
                 } else {
-                    prop_assert!(refined.lower < real(*root));
-                    prop_assert!(real(*root) < refined.upper);
+                    prop_assert!(crate::test_support::real_order(&refined.lower, &real(*root)).is_lt());
+                    prop_assert!(crate::test_support::real_order(&real(*root), &refined.upper).is_lt());
                 }
             } else {
                 prop_assert_eq!(
