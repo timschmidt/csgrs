@@ -14,6 +14,18 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Domain preflight and representation checks (30 December 2026)
+
+Keep checked traversal and report growth, typed operand failures and
+complete predicate receipts. The [release probe](rustdoc-audit.part-6.md#domain-preflight-and-representation-checks-30-december-2026)
+completed a previously aborting depth case. Materializing paths only at
+checked operands cut requests on the 16-row benchmark from 1,110 to
+262. A status now includes the operand when available. The status grew
+from 24 to 56 bytes while each enclosing check shrank from 136 to 120.
+The development probe grew eight bytes across text, data and BSS.
+Revisit repeated evaluation and path bytes for many nested restrictions,
+keeping operand order, distinct occurrences and typed errors.
+
 ### Typed replay failures and retained evidence (30 December 2026)
 
 Keep the typed cause, checked affine storage and current-row checks.

@@ -633,6 +633,11 @@ The opt-in `qr-coordinates` feature constructs exact unpivoted QR frames from a 
   changing the problem or the candidate.
 - `certify_candidate_domains` preflights division, powers, square root,
   logarithm, inverse circular functions, and inverse hyperbolic functions.
+  Handle `DomainReportStorageError` before inspecting the report. Each
+  `DomainCheckStatus::Evaluated` keeps the operand and the comparison
+  outcome, including certainty or an unresolved predicate request.
+  `EvaluationFailure` keeps the original expression error. A valid domain
+  report alone cannot establish residual satisfaction.
 - `certify_interval_box_candidate` takes the radius vector and preserves
   every entry. All radii need certified nonnegative signs. Repeated symbols
   use the final value. Missing radii fix their coordinates. Use `status()`

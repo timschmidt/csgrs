@@ -2,8 +2,8 @@
 use hyperreal::{Real, RealSign};
 use hypersolve::{
     BatchCandidateStatus, CertifiedCandidateStatus, Constraint, ConvergenceReason, DomainCheckKind,
-    DomainCheckStatus, DraggedParameterWeight, EqualitySubstitution, EqualitySubstitutionProblem,
-    Expr, FailedConstraintRemovalStatus, FailedConstraintStatus, IntervalBoxCertificationPackage,
+    DraggedParameterWeight, EqualitySubstitution, EqualitySubstitutionProblem, Expr,
+    FailedConstraintRemovalStatus, FailedConstraintStatus, IntervalBoxCertificationPackage,
     IntervalBoxCertificationStatus, MultivariateQuadraticKrawczykStatus, Problem,
     ProposalEngineKind, ProposalEnginePrecision, ProposalEngineReport, RootIsolationStatus,
     SketchArcEndpoint, SketchArcLengthSweep, SketchArcPointSweep, SketchArcTangencyBranch,
@@ -6755,21 +6755,15 @@ proptest! {
             &problem,
             &context_from_problem(&problem),
             hyperlimit::PredicatePolicy::APPROXIMATE_512,
-        );
+        ).unwrap();
 
         prop_assert_eq!(report.checks.len(), 1);
         prop_assert_eq!(report.checks[0].kind, DomainCheckKind::SqrtOperandNonNegative);
         if value < 0 {
-            prop_assert_eq!(
-                &report.checks[0].status,
-                &DomainCheckStatus::CertifiedInvalid
-            );
+            prop_assert!(report.checks[0].status.is_certified_invalid());
             prop_assert!(report.has_certified_invalid_domain());
         } else {
-            prop_assert_eq!(
-                &report.checks[0].status,
-                &DomainCheckStatus::CertifiedValid
-            );
+            prop_assert!(report.checks[0].status.is_certified_valid());
             prop_assert!(report.all_checks_certified_valid());
         }
     }
@@ -6847,7 +6841,7 @@ proptest! {
             &problem,
             &context_from_problem(&problem),
             hyperlimit::PredicatePolicy::APPROXIMATE_512,
-        );
+        ).unwrap();
 
         prop_assert_eq!(report.checks.len(), 7);
         let division_status = &report.checks[0].status;
@@ -6858,53 +6852,53 @@ proptest! {
         let acosh_status = &report.checks[5].status;
         let atanh_status = &report.checks[6].status;
         prop_assert_eq!(
-            *division_status == DomainCheckStatus::CertifiedValid,
+            division_status.is_certified_valid(),
             denominator != 0
         );
         prop_assert_eq!(
-            *division_status == DomainCheckStatus::CertifiedInvalid,
+            division_status.is_certified_invalid(),
             denominator == 0
         );
         prop_assert_eq!(
-            *log_status == DomainCheckStatus::CertifiedValid,
+            log_status.is_certified_valid(),
             log_operand > 0
         );
         prop_assert_eq!(
-            *log_status == DomainCheckStatus::CertifiedInvalid,
+            log_status.is_certified_invalid(),
             log_operand <= 0
         );
-        prop_assert_eq!(*ln_status == DomainCheckStatus::CertifiedValid, log_operand > 0);
-        prop_assert_eq!(*ln_status == DomainCheckStatus::CertifiedInvalid, log_operand <= 0);
+        prop_assert_eq!(ln_status.is_certified_valid(), log_operand > 0);
+        prop_assert_eq!(ln_status.is_certified_invalid(), log_operand <= 0);
         prop_assert_eq!(
-            *asin_status == DomainCheckStatus::CertifiedValid,
+            asin_status.is_certified_valid(),
             (-1..=1).contains(&unit_operand)
         );
         prop_assert_eq!(
-            *asin_status == DomainCheckStatus::CertifiedInvalid,
+            asin_status.is_certified_invalid(),
             !(-1..=1).contains(&unit_operand)
         );
         prop_assert_eq!(
-            *acos_status == DomainCheckStatus::CertifiedValid,
+            acos_status.is_certified_valid(),
             (-1..=1).contains(&unit_operand)
         );
         prop_assert_eq!(
-            *acos_status == DomainCheckStatus::CertifiedInvalid,
+            acos_status.is_certified_invalid(),
             !(-1..=1).contains(&unit_operand)
         );
         prop_assert_eq!(
-            *acosh_status == DomainCheckStatus::CertifiedValid,
+            acosh_status.is_certified_valid(),
             unit_operand >= 1
         );
         prop_assert_eq!(
-            *acosh_status == DomainCheckStatus::CertifiedInvalid,
+            acosh_status.is_certified_invalid(),
             unit_operand < 1
         );
         prop_assert_eq!(
-            *atanh_status == DomainCheckStatus::CertifiedValid,
+            atanh_status.is_certified_valid(),
             unit_operand > -1 && unit_operand < 1
         );
         prop_assert_eq!(
-            *atanh_status == DomainCheckStatus::CertifiedInvalid,
+            atanh_status.is_certified_invalid(),
             unit_operand <= -1 || unit_operand >= 1
         );
     }

@@ -59,16 +59,16 @@ impl SymbolRef {
     /// Copy a borrowed label into an exact-length buffer. A missing
     /// label stays absent, distinct from a present empty string.
     pub(crate) fn copy_label(id: SymbolId, name: Option<&str>) -> Result<Self, TryReserveError> {
-        let name = if let Some(name) = name {
-            let mut copy = String::new();
-            copy.try_reserve_exact(name.len())?;
-            copy.push_str(name);
-            Some(copy)
-        } else {
-            None
-        };
-        Ok(Self::new(id, name))
+        Ok(Self::new(id, name.map(copy_diagnostic_label).transpose()?))
     }
+}
+
+/// Retain an owned symbol or constraint label without an unchecked allocation.
+pub(crate) fn copy_diagnostic_label(name: &str) -> Result<String, TryReserveError> {
+    let mut copy = String::new();
+    copy.try_reserve_exact(name.len())?;
+    copy.push_str(name);
+    Ok(copy)
 }
 
 /// Conservative degree classification for a solver expression.

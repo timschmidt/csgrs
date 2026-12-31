@@ -584,11 +584,14 @@ fn trace_domain_certification() -> TraceRow {
             "sqrt plus logarithm",
             x.clone().sqrt() + x.ln(),
         ));
-        black_box(certify_candidate_domains(
-            &problem,
-            &context_from_problem(&problem),
-            hyperlimit::PredicatePolicy::APPROXIMATE_512,
-        ));
+        black_box(
+            certify_candidate_domains(
+                &problem,
+                &context_from_problem(&problem),
+                hyperlimit::PredicatePolicy::APPROXIMATE_512,
+            )
+            .unwrap(),
+        );
     })
 }
 

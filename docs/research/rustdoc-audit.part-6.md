@@ -15488,3 +15488,117 @@ Local evidence branch `rustdoc-certification-20261230` at
 `bb7fd16ee6043025b4f5adf55c96ed5a1bcca732` retains
 `docs/evidence/2026-12-30-certification` (157 files, 675,585 bytes,
 digest `74bee14498b4a53ed7afcd0766f9be5e42e233b2921a5314f16848519d852392`).
+
+## Domain preflight and representation checks (30 December 2026)
+
+### Reproduced failures
+
+Four release domain tests passed at `b23efdc33`. A right spine of 2,048
+subtractions above a radical and division overflowed a 256 KiB stack
+during preflight. The test dismantles the tree iteratively after the
+query. Refusing the 40-byte report label aborted a separate process.
+A missing-symbol copy refusal yielded a formatted storage error and
+retry lost the symbol label. Strict undecided comparisons also lost
+their refinement request. P6, P8–P9 and P35–P37 apply to the original
+active expressions, diagnostics and policy receipts.
+
+The representation test accepted π² as the recipe for π. The public
+kind agreed and the check matched the prefix of `PiPow`. Replacing the
+same input now fails the inventory test. All 22 intended recipes passed
+after restoration. Tests, fuzz replay and benchmarks share those fixed
+recipes and check entire diagnostic tags. The tags are diagnostic text,
+not a stable interchange format. The inventory samples the expected
+classes and cannot detect every possible new private variant.
+
+### Implementation and review
+
+Hypersolve walks borrowed nodes with a checked ancestor stack. It
+materializes paths only for checked operands, retaining left-to-right
+postorder and the original indices across inactive constraints. The
+completed operand carries the full predicate outcome. A failed operand
+retains its expression error and later checks continue. Report or
+traversal storage refusal stops the attempt before publication.
+Regressions cover stack spill, check buffer, path and label denial,
+retry, nested guards, exact dispatch and strict policy transitions.
+
+Reviewed the domain walker, public reports and errors, shared stack
+and label changes, solver and depth witnesses, scalar recipes,
+test and fuzz consumers, representation benchmark, registry, decoder,
+and guide tests. Checked changed versions against prior whole-file
+reviews where available. The crate root, certification and dispatch
+benchmarks, storage harness, smoke and residual properties received
+targeted review only.
+
+- Whole-file SHA-256 `crates/hypersolve/src/domain_certification.rs` `9fa8ca0c36adab451473ff8a02c961204dbd79431907b53e257131c7f63fa379`
+- Whole-file SHA-256 `crates/hypersolve/src/domain_certification/tests.rs` `412a7a7f98b0a9b23de85c895d1d26faa1d6ab86717721f29f09428beabf93aa`
+- Whole-file SHA-256 `crates/hypersolve/src/solver_contract_tests.rs` `0be37c3eab3ff6143bc8c4f6b28a566f85f846c2f46f57056013df0f18af9053`
+- Whole-file SHA-256 `crates/hypersolve/src/symbolic/traversal.rs` `e4f9ea6e86172dbff4e416c90ea44cf3176ab3200f710060e6b3ea470d50accc`
+- Whole-file SHA-256 `crates/hypersolve/src/symbolic.rs` `5b326c45c89f07f4911e49658c0e75a103a1f4bdb69bf0062ff8dd1fc205e249`
+- Whole-file SHA-256 `crates/hypersolve/tests/root_isolation_depth.rs` `e5affa35e4ab988e164e9edbf479cb53e4779e9927b46744d5903a6100390fec`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/hyperreal_representations.rs` `c77bac3792e4caf4c50ea0977cd7fbc3a3b340b16c1d28f64412b8d9c3c27358`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/hyperreal_representations.rs` `2c0dccf7402a32c8e5f45b6d9af5126c19c7ec7ea955e3ddd753ab9aa4446013`
+- Whole-file SHA-256 `crates/hypersolve/tests/real_representations.rs` `b98881ef08041cc0853b65a7dd8f0bf9f27ad12d2adaa1f9f40d851588156834`
+- Whole-file SHA-256 `crates/hypersolve/tests/support/real_cases.rs` `bca6ed2cb9577c3e7a741d28d30498d687fb15d75cd9829b1850edfc8b600db7`
+- Whole-file SHA-256 `crates/hypersolve/benches/representations.rs` `2447b7c0909ce43d4f153f46f8fcc80806404b756f8ca98f770e75ebb931db19`
+- Whole-file SHA-256 `crates/hypersolve/tests/retained_fuzz_registry.rs` `3456bced6208ce7c4b867deed7acdc7f3859593235310bd39f47e9c10f5d1e7b`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/mod.rs` `c7dac4feb7f010d8a2352f5a1205d776ef19cb6f9562182ce1f64ddb6f508298`
+- Whole-file SHA-256 `crates/hypersolve/tests/readme.rs` `16a5f199a6ed5c74f2f0ecb0a41efa411090de0b090659ec468b891a8f17005d`
+
+### Checks and limits
+
+Stable passed 755 all-feature library tests, 41 doctests and seven
+selected library tests without default features. The final eight
+all-feature integration suites passed 775 tests including the
+README checks. The six representation tests also passed with default
+features disabled. Formatting and Clippy with warnings denied passed
+for the affected library, tests and three benches.
+
+Across the final versions, release and nightly each passed seven
+focused unit tests, nine depth tests, 380 storage tests, six
+representation tests and 14 registry tests. A shared target reused
+the five-test representation binary on the first release rerun.
+Rebuilt in the verified source root and confirmed the new test ran.
+WASI passed nine depth tests, 379 storage tests and six representation
+tests. Only `sturm_word_temporaries` was host-only in those suites.
+Checked all 69 fuzz binaries and exercised the empty representation
+packet. All 22 representation benchmark cases ran in test mode.
+Dispatch publication checks passed. No full CI or fuzz campaign ran.
+
+Public and private nightly Hypersolve docs passed with warnings denied.
+Checked 1,098 and 2,474 pages for links and 1,363 and 1,674 derived
+methods. Checked 2,338 library fields, 2,342 in the unit view, selected
+rendered pages, expanded tests and the representation driver. Direct
+benchmark Rustdoc missed development dependencies. Using the compiler's
+dependency arguments produced private inventories and field checks
+for all three affected benches. The repository scan found literal
+docs for 1,300 block locals and 104,116 of 106,053 declarations. The
+other sites used 1,934 module docs and three README inclusions.
+Inventory counts alone do not establish semantic coverage.
+
+### Release measurements
+
+On the 16-row fixture, ten-sample Criterion runs estimated 90.52 µs
+before and 45.16 µs after. The separate allocator probe measured
+66,256 versus 35,248 requested bytes and 22,509 versus 20,368 bytes
+of peak live heap. For one guard under 128 subtractions, peak live
+heap fell from 100,659 to 3,305 bytes. All seven fixtures under both
+policies returned to zero net bytes after drop. Full dispatch traces
+matched. The report comparison required the new typed errors and
+exact receipts for the same operands, paths, decisions and counters.
+
+In six alternating rounds on CPU 8 the median time fell on every
+fixture. Changes for cases without evaluation errors ranged from
+−94.49% to −19.60%. The development probe grew from 2,982,368 to
+2,982,376 bytes across text, data and BSS. No shipped binary or
+general performance guarantee follows. Deeply nested guards can
+still require quadratic path storage and repeated operand work.
+Scalar allocations and recursive destruction remain separate risks.
+
+Checked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against archived results for 20 IDs with 40 failures and four controls,
+plus the separate R7 and R9 observations. No new upstream run or finding.
+
+Local evidence branch `rustdoc-domain-20261230` at
+`cd9fc4c41773b4242e3d3ce9f4b519699422b003` retains
+`docs/evidence/2026-12-30-domain` (110 files, 315,782 bytes,
+digest `dde460e2bd226317a8fdf7874dac7e1cff3c333d7052ccf65f97cd048199a5a7`).

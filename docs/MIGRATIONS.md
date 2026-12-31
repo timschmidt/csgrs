@@ -5,6 +5,26 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Inspect domain preflight receipts (2026-12-30)
+
+Handle the `Result` from `certify_candidate_domains`. On
+`DomainReportStorageError`, use `constraint_index` to locate the source
+row and `Error::source` to inspect the reservation failure. Retry the
+whole preflight when space is available. There is no partial report.
+
+In a completed report, match `DomainCheckStatus::Evaluated { operand,
+outcome }`. The value previously stored in `DomainCheck::operand` now
+accompanies the `PredicateOutcome<bool>`. Inspect the decision's
+certainty and stage or the unresolved comparison's need and stage.
+Use `is_certified_valid()` or `is_certified_invalid()` when a proof is
+required. An approximate answer satisfies neither query.
+
+Match `DomainCheckStatus::EvaluationFailure(error)` for an operand that
+could not be evaluated. For a missing binding, match
+`ExprEvalError::UnboundSymbol(symbol)` to access its ID and optional
+label. The same error type distinguishes failed evaluator storage from
+a scalar domain error. Other checks remain available.
+
 ## Handle typed replay failures (2026-12-30)
 
 Match `ReplayFailure { error }` on `CertifiedCandidateStatus` and

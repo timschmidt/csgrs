@@ -64,7 +64,7 @@ fn numerical_proposal_domain_and_alpha_reports_preserve_their_distinct_claims() 
     // numerical finite difference or the proposed solution into an exact proof.
     let proposed = Real::from(3) + Real::try_from(step[0]).unwrap();
     context.bind(SymbolId(0), proposed);
-    let domain = certify_candidate_domains(&problem, &context, PredicatePolicy::STRICT);
+    let domain = certify_candidate_domains(&problem, &context, PredicatePolicy::STRICT).unwrap();
     assert_eq!(domain.checks.len(), 2);
     assert_eq!(
         domain
@@ -136,7 +136,7 @@ fn numerical_proposal_domain_and_alpha_reports_preserve_their_distinct_claims() 
                 derivative_request: None
             }
         );
-        let domain = certify_candidate_domains(&qualified, &context, policy);
+        let domain = certify_candidate_domains(&qualified, &context, policy).unwrap();
         assert_eq!(domain.checks.len(), 1);
         assert!(!domain.all_checks_certified_valid());
         assert!(!domain.has_certified_invalid_domain());
@@ -144,15 +144,22 @@ fn numerical_proposal_domain_and_alpha_reports_preserve_their_distinct_claims() 
             domain.approximate_checks(),
             usize::from(policy == PredicatePolicy::APPROXIMATE_512)
         );
+        let DomainCheckStatus::Evaluated { outcome, .. } = &domain.checks[0].status else {
+            panic!("expected the exact symbolic operand")
+        };
         assert_eq!(
-            domain.checks[0].status,
+            *outcome,
             if policy == PredicatePolicy::STRICT {
-                DomainCheckStatus::Unknown
+                hyperlimit::PredicateOutcome::unknown(
+                    hyperlimit::RefinementNeed::RealRefinement,
+                    hyperlimit::Escalation::Undecided,
+                )
             } else {
-                DomainCheckStatus::Approximate {
-                    valid: true,
-                    stage: hyperlimit::Escalation::Refined,
-                }
+                hyperlimit::PredicateOutcome::decided(
+                    true,
+                    hyperlimit::Certainty::Approximate,
+                    hyperlimit::Escalation::Refined,
+                )
             }
         );
         // Alpha and domain reports qualify different claims. Consuming their

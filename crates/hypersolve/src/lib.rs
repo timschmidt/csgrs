@@ -937,6 +937,8 @@ pub use domain_certification::DomainCheckKind;
 /// Separates established domain facts from failed or unresolved checks.
 ///
 pub use domain_certification::DomainCheckStatus;
+/// Identifies the source row where domain preflight could not store its work.
+pub use domain_certification::DomainReportStorageError;
 /// Checks active expression domains independently of residual satisfaction.
 ///
 pub use domain_certification::certify_candidate_domains;

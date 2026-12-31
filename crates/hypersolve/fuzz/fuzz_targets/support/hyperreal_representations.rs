@@ -3,14 +3,15 @@
 use std::collections::HashMap;
 
 use hyperlimit::{PredicateOutcome, PredicatePolicy, Sign};
-use hyperreal::{
-    CertifiedRealEquality, CertifiedRealSign, Rational, Real, RealSign, StructuralKind,
-};
+use hyperreal::{CertifiedRealEquality, CertifiedRealSign, Real, RealSign, StructuralKind};
 use hypersolve::{
     Constraint, Expr, Problem, SparseResidualTerm, SymbolId, certify_candidate,
     certify_candidate_domains, classify_real_sign_predicate, context_from_problem,
     evaluate_residuals, replay_dense_linear_residuals, replay_sparse_linear_residuals,
 };
+
+#[path = "../../../tests/support/real_cases.rs"]
+mod real_cases;
 
 /// Policy for dense replay, positive-domain checks and sign classification.
 const APPROX: PredicatePolicy = PredicatePolicy::APPROXIMATE_512;
@@ -48,19 +49,17 @@ pub(super) fn check(data: &[u8]) {
         expression_opcode: byte(4),
     };
 
-    let finite = representative_values();
+    let finite = real_cases::representation_cases();
     assert_eq!(finite.len(), 22, "update the finite Real fuzz inventory");
     let scale = Real::from(i64::from(input.candidate_scale % 7) + 1);
 
     // Every execution visits every optimized finite class. This makes a short
     // sanitizer run meaningful and prevents corpus minimization from deleting
     // a representation family altogether.
-    for (certificate, expected_kind, value) in &finite {
-        assert_eq!(value.detailed_facts().symbolic.kind, *expected_kind);
-        assert!(
-            format!("{value:?}").contains(&format!("class: {certificate}")),
-            "representation recipe drifted"
-        );
+    for case in &finite {
+        let value = &case.value;
+        assert_eq!(value.detailed_facts().symbolic.kind, case.public_kind);
+        assert!(case.matches_certificate(), "representation recipe drifted");
         assert!(value.certified_rational_interval(MIN_PRECISION).is_some());
         exercise_solver_pipeline(value, &scale);
         exercise_positive_domains(value);
@@ -70,9 +69,9 @@ pub(super) fn check(data: &[u8]) {
     // stride. All 22 strides cover the ordered 22×22 matrix without paying
     // for all 484 high-precision pairs in each execution.
     let finite_stride = usize::from(input.representation_stride) % finite.len();
-    for (index, (_, _, left)) in finite.iter().enumerate() {
-        let right = &finite[(index + finite_stride) % finite.len()].2;
-        exercise_pair(left, right, input.expression_opcode);
+    for (index, case) in finite.iter().enumerate() {
+        let right = &finite[(index + finite_stride) % finite.len()].value;
+        exercise_pair(&case.value, right, input.expression_opcode);
     }
 
     // The finite certificate enum is exhaustively inventoried above. Generic
@@ -81,7 +80,7 @@ pub(super) fn check(data: &[u8]) {
     let opaque = opaque_graph_values(input.graph_depth, input.graph_opcode);
     let mut all_values = finite
         .iter()
-        .map(|(_, _, value)| value.clone())
+        .map(|case| case.value.clone())
         .collect::<Vec<_>>();
     all_values.extend(opaque.iter().cloned());
     let stride = usize::from(input.representation_stride) % all_values.len();
@@ -168,7 +167,7 @@ fn exercise_positive_domains(value: &Real) {
             + (Expr::int(1) / Expr::symbol(symbol, "positive")),
     ));
     let context = context_from_problem(&problem);
-    let domains = certify_candidate_domains(&problem, &context, APPROX);
+    let domains = certify_candidate_domains(&problem, &context, APPROX).unwrap();
     assert!(domains.all_checks_certified_valid());
     assert!(matches!(
         classify_real_sign_predicate(value, APPROX),
@@ -264,103 +263,6 @@ fn compatible_enclosures(left: &Real, right: &Real) -> bool {
     left_lower <= right_upper && right_lower <= left_upper
 }
 
-/// Build an exact rational scalar from the small fixture integers. The denominator must be nonzero.
-fn fraction(numerator: i64, denominator: u64) -> Real {
-    Real::new(Rational::fraction(numerator, denominator).expect("nonzero denominator"))
-}
-
-/// Construct one positive example for each of the 22 expected debug class names,
-/// paired with its coarser public structural kind.
-fn representative_values() -> Vec<(&'static str, StructuralKind, Real)> {
-    let pi = Real::pi();
-    let e = Real::e();
-    let pi_squared = &pi * &pi;
-    let sqrt_two = Real::from(2).sqrt().expect("positive radicand");
-    let ln_two = Real::from(2).ln().expect("positive logarithm input");
-    let ln_three = Real::from(3).ln().expect("positive logarithm input");
-
-    vec![
-        ("One", StructuralKind::ExactRational, fraction(3, 2)),
-        ("Pi", StructuralKind::PiLike, pi.clone()),
-        ("PiPow", StructuralKind::PiLike, pi_squared.clone()),
-        (
-            "PiInv",
-            StructuralKind::PiLike,
-            pi.clone().inverse().expect("pi is nonzero"),
-        ),
-        ("PiExp", StructuralKind::ExpLike, &pi * &e),
-        (
-            "PiInvExp",
-            StructuralKind::ExpLike,
-            (&e / &pi).expect("pi is nonzero"),
-        ),
-        ("PiSqrt", StructuralKind::SqrtLike, &pi * &sqrt_two),
-        (
-            "ConstProduct",
-            StructuralKind::ProductConstant,
-            &pi_squared * &e,
-        ),
-        (
-            "ConstOffset",
-            StructuralKind::ProductConstant,
-            &pi - Real::from(3),
-        ),
-        (
-            "ConstProductSqrt",
-            StructuralKind::ProductConstant,
-            &(&pi_squared * &e) * &sqrt_two,
-        ),
-        ("Sqrt", StructuralKind::SqrtLike, sqrt_two),
-        (
-            "Exp",
-            StructuralKind::ExpLike,
-            Real::from(2).exp().expect("finite exponential"),
-        ),
-        ("Ln", StructuralKind::LogLike, ln_three.clone()),
-        (
-            "LnAffine",
-            StructuralKind::LogLike,
-            (Real::from(2) * &e).ln().expect("positive logarithm input"),
-        ),
-        ("LnProduct", StructuralKind::LogLike, &ln_two * &ln_three),
-        (
-            "Log10",
-            StructuralKind::LogLike,
-            Real::from(2).log10().expect("positive input"),
-        ),
-        (
-            "Log2",
-            StructuralKind::LogLike,
-            Real::from(3).log2().expect("positive input"),
-        ),
-        (
-            "Pow10",
-            StructuralKind::ExpLike,
-            fraction(1, 7)
-                .exp10()
-                .expect("finite rational base-ten power"),
-        ),
-        (
-            "Pow2",
-            StructuralKind::ExpLike,
-            fraction(1, 7)
-                .exp2()
-                .expect("finite rational base-two power"),
-        ),
-        ("SinPi", StructuralKind::TrigExact, fraction(1, 5).sin_pi()),
-        (
-            "TanPi",
-            StructuralKind::TrigExact,
-            fraction(1, 5).tan_pi().expect("π/5 has finite tangent"),
-        ),
-        (
-            "Irrational",
-            StructuralKind::ComputableOpaque,
-            Real::one().sin(),
-        ),
-    ]
-}
-
 /// Build opaque sine, cosine, their Pythagorean residual, and a shared graph
 /// with one to twelve selected operation levels.
 fn opaque_graph_values(depth_seed: u8, opcode_seed: u8) -> Vec<Real> {
@@ -392,6 +294,13 @@ fn opaque_graph_values(depth_seed: u8, opcode_seed: u8) -> Vec<Real> {
         })
     );
     values
+}
+
+/// Replay the shortest fuzz input, including its default expression and
+/// every positive-domain preflight, through the retained test harness.
+#[test]
+fn empty_packet_exercises_the_full_inventory() {
+    check(&[]);
 }
 
 /// A rational endpoint of the enclosure of √2 overlaps it at the

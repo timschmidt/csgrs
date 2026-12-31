@@ -1,24 +1,24 @@
-//! Exhaustive Hyperreal representation coverage at Hypersolve's public boundary.
+//! Fixed Hyperreal basis classes and generated opaque graphs at the solver boundary.
 //!
 //! Hyperreal exposes eight public structural kinds, while its optimized
 //! finite `Real` representation currently has 22 certificate classes. This
-//! suite keeps a fail-closed constructor inventory and sends every class
+//! suite checks each expected constructor label and sends each representative
 //! through symbolic analysis, exact evaluation, candidate/domain proof,
 //! Jacobian construction, direct solving, and dense/sparse exact replay.
 
 use std::collections::HashMap;
 
 use hyperlimit::{PredicateOutcome, PredicatePolicy, Sign};
-use hyperreal::{CertifiedRealSign, Rational, Real, RealSign, StructuralKind};
+use hyperreal::{CertifiedRealSign, Real, RealSign, StructuralKind};
 use hypersolve::jacobian::{symbolic_jacobian, symbolic_jacobian_with_analysis};
 use hypersolve::predicates::StructuralPredicateBackend;
 use hypersolve::{
-    BareissError, Classification, Constraint, ConstraintKind, DomainCheckStatus, EvaluationContext,
-    Expr, ExprDegree, PredicateBackend, Problem, SparseBareissError, SparseResidualReplayError,
-    SparseResidualTerm, SymbolId, certify_candidate, certify_candidate_domains,
-    classify_real_sign_predicate, compare_real_predicate, context_from_problem,
-    determinant_bareiss, evaluate_residuals, replay_dense_linear_residuals,
-    replay_sparse_linear_residuals, solve_dense_linear_system_bareiss, solve_direct_affine_system,
+    BareissError, Classification, Constraint, ConstraintKind, EvaluationContext, Expr, ExprDegree,
+    PredicateBackend, Problem, SparseBareissError, SparseResidualReplayError, SparseResidualTerm,
+    SymbolId, certify_candidate, certify_candidate_domains, classify_real_sign_predicate,
+    compare_real_predicate, context_from_problem, determinant_bareiss, evaluate_residuals,
+    replay_dense_linear_residuals, replay_sparse_linear_residuals,
+    solve_dense_linear_system_bareiss, solve_direct_affine_system,
     solve_sparse_linear_system_bareiss, solve_sparse_linear_system_bareiss_pattern_preserving,
 };
 
@@ -29,150 +29,9 @@ const APPROX: PredicatePolicy = PredicatePolicy::APPROXIMATE_512;
 /// Binary refinement floor for bounded scalar proofs and residual replay.
 const MIN_PRECISION: i32 = -512;
 
-/// One positive scalar exercised through symbolic, direct and replay consumers.
-#[derive(Clone)]
-struct RepresentationCase {
-    /// Private class name checked against the scalar diagnostic.
-    certificate: &'static str,
-    /// Public category expected from symbolic analysis of this recipe.
-    public_kind: StructuralKind,
-    /// Exact nonzero coefficient used in the linear and nonlinear fixtures.
-    value: Real,
-}
-
-/// Construct a fixed exact test ratio, requiring a nonzero denominator.
-fn fraction(numerator: i64, denominator: u64) -> Real {
-    Real::new(Rational::fraction(numerator, denominator).expect("nonzero denominator"))
-}
-
-/// Build representatives for the 22 finite certificate classes from exact scalar operations.
-fn representation_cases() -> Vec<RepresentationCase> {
-    let pi = Real::pi();
-    let e = Real::e();
-    let pi_squared = &pi * &pi;
-    let sqrt_two = Real::from(2).sqrt().expect("positive radicand");
-    let ln_two = Real::from(2).ln().expect("positive logarithm input");
-    let ln_three = Real::from(3).ln().expect("positive logarithm input");
-
-    vec![
-        RepresentationCase {
-            certificate: "One",
-            public_kind: StructuralKind::ExactRational,
-            value: fraction(3, 2),
-        },
-        RepresentationCase {
-            certificate: "Pi",
-            public_kind: StructuralKind::PiLike,
-            value: pi.clone(),
-        },
-        RepresentationCase {
-            certificate: "PiPow",
-            public_kind: StructuralKind::PiLike,
-            value: pi_squared.clone(),
-        },
-        RepresentationCase {
-            certificate: "PiInv",
-            public_kind: StructuralKind::PiLike,
-            value: pi.clone().inverse().expect("pi is nonzero"),
-        },
-        RepresentationCase {
-            certificate: "PiExp",
-            public_kind: StructuralKind::ExpLike,
-            value: &pi * &e,
-        },
-        RepresentationCase {
-            certificate: "PiInvExp",
-            public_kind: StructuralKind::ExpLike,
-            value: (&e / &pi).expect("pi is nonzero"),
-        },
-        RepresentationCase {
-            certificate: "PiSqrt",
-            public_kind: StructuralKind::SqrtLike,
-            value: &pi * &sqrt_two,
-        },
-        RepresentationCase {
-            certificate: "ConstProduct",
-            public_kind: StructuralKind::ProductConstant,
-            value: &pi_squared * &e,
-        },
-        RepresentationCase {
-            certificate: "ConstOffset",
-            public_kind: StructuralKind::ProductConstant,
-            value: &pi - Real::from(3),
-        },
-        RepresentationCase {
-            certificate: "ConstProductSqrt",
-            public_kind: StructuralKind::ProductConstant,
-            value: &(&pi_squared * &e) * &sqrt_two,
-        },
-        RepresentationCase {
-            certificate: "Sqrt",
-            public_kind: StructuralKind::SqrtLike,
-            value: sqrt_two,
-        },
-        RepresentationCase {
-            certificate: "Exp",
-            public_kind: StructuralKind::ExpLike,
-            value: Real::from(2).exp().expect("finite exponential"),
-        },
-        RepresentationCase {
-            certificate: "Ln",
-            public_kind: StructuralKind::LogLike,
-            value: ln_three.clone(),
-        },
-        RepresentationCase {
-            certificate: "LnAffine",
-            public_kind: StructuralKind::LogLike,
-            value: (Real::from(2) * &e).ln().expect("positive logarithm input"),
-        },
-        RepresentationCase {
-            certificate: "LnProduct",
-            public_kind: StructuralKind::LogLike,
-            value: &ln_two * &ln_three,
-        },
-        RepresentationCase {
-            certificate: "Log10",
-            public_kind: StructuralKind::LogLike,
-            value: Real::from(2).log10().expect("positive logarithm input"),
-        },
-        RepresentationCase {
-            certificate: "Log2",
-            public_kind: StructuralKind::LogLike,
-            value: Real::from(3).log2().expect("positive logarithm input"),
-        },
-        RepresentationCase {
-            certificate: "Pow10",
-            public_kind: StructuralKind::ExpLike,
-            value: fraction(1, 7)
-                .exp10()
-                .expect("finite rational base-ten power"),
-        },
-        RepresentationCase {
-            certificate: "Pow2",
-            public_kind: StructuralKind::ExpLike,
-            value: fraction(1, 7)
-                .exp2()
-                .expect("finite rational base-two power"),
-        },
-        RepresentationCase {
-            certificate: "SinPi",
-            public_kind: StructuralKind::TrigExact,
-            value: fraction(1, 5).sin_pi(),
-        },
-        RepresentationCase {
-            certificate: "TanPi",
-            public_kind: StructuralKind::TrigExact,
-            value: fraction(1, 5)
-                .tan_pi()
-                .expect("one fifth of a turn is not a tangent pole"),
-        },
-        RepresentationCase {
-            certificate: "Irrational",
-            public_kind: StructuralKind::ComputableOpaque,
-            value: Real::one().sin(),
-        },
-    ]
-}
+#[path = "support/real_cases.rs"]
+mod real_cases;
+use real_cases::representation_cases;
 
 /// Assign each public structural kind a slot in the coverage mask.
 fn structural_kind_index(kind: StructuralKind) -> usize {
@@ -236,6 +95,7 @@ fn finite_real_certificate_inventory_is_current() {
     );
 
     let mut observed_kinds = [false; 8];
+    let mut names = std::collections::BTreeSet::new();
     for case in cases {
         let facts = case.value.detailed_facts();
         assert_eq!(
@@ -243,15 +103,33 @@ fn finite_real_certificate_inventory_is_current() {
             "{} recipe drifted",
             case.certificate
         );
-        let debug = format!("{:?}", case.value);
         assert!(
-            debug.contains(&format!("class: {}", case.certificate)),
-            "{} recipe no longer constructs its named private certificate: {debug}",
-            case.certificate
+            names.insert(case.certificate),
+            "duplicate certificate recipe"
+        );
+        assert!(
+            case.matches_certificate(),
+            "{} recipe has a different private class: {:?}",
+            case.certificate,
+            case.value
         );
         observed_kinds[structural_kind_index(facts.symbolic.kind)] = true;
     }
     assert_eq!(observed_kinds, [true; 8], "missing public Real kind");
+}
+
+/// π² belongs to the same public kind as π. Its longer tag must
+/// reject the shorter recipe label even when both values are positive.
+#[test]
+fn a_shared_prefix_cannot_certify_a_recipe() {
+    let mut cases = representation_cases();
+    let pi = cases
+        .iter_mut()
+        .find(|case| case.certificate == "Pi")
+        .unwrap();
+    pi.value = Real::pi() * Real::pi();
+    assert_eq!(pi.value.detailed_facts().symbolic.kind, pi.public_kind);
+    assert!(!pi.matches_certificate());
 }
 
 /// Exercise each coefficient through analysis, predicates, Jacobians, solve and replay.
@@ -452,7 +330,7 @@ fn every_real_certificate_crosses_solver_analysis_and_proof_surfaces() {
                 + (Expr::int(1) / Expr::symbol(domain_symbol, "positive")),
         ));
         let domain_context = context_from_problem(&domain_problem);
-        let domain = certify_candidate_domains(&domain_problem, &domain_context, APPROX);
+        let domain = certify_candidate_domains(&domain_problem, &domain_context, APPROX).unwrap();
         assert_eq!(domain.checks.len(), 3, "{context_label}");
         assert!(
             domain.all_checks_certified_valid(),
@@ -462,7 +340,7 @@ fn every_real_certificate_crosses_solver_analysis_and_proof_surfaces() {
             domain
                 .checks
                 .iter()
-                .all(|check| check.status == DomainCheckStatus::CertifiedValid)
+                .all(|check| check.status.is_certified_valid())
         );
     }
 

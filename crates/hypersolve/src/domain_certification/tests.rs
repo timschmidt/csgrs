@@ -1,7 +1,9 @@
 //! Domain preflight across exact boundaries, qualified comparisons and nested operand failures.
 
 use super::*;
+use crate::SymbolId;
 use crate::{Constraint, Expr, context_from_problem};
+use hyperlimit::{Escalation, RefinementNeed};
 
 /// Pair an operation at its domain boundary with its independent mathematical validity.
 /// The symbolic zero controls terminal fallback and tiny perturbations test its resolution.
@@ -58,10 +60,10 @@ fn approximate_domain_answers_retain_receipts_through_policy_transitions() {
             hyperreal::dispatch_trace::reset();
             #[cfg(feature = "dispatch-trace")]
             let report = hyperreal::dispatch_trace::with_recording(|| {
-                certify_candidate_domains(&problem, &context, policy)
+                certify_candidate_domains(&problem, &context, policy).unwrap()
             });
             #[cfg(not(feature = "dispatch-trace"))]
-            let report = certify_candidate_domains(&problem, &context, policy);
+            let report = certify_candidate_domains(&problem, &context, policy).unwrap();
             #[cfg(feature = "dispatch-trace")]
             {
                 let trace = hyperreal::dispatch_trace::take_trace();
@@ -84,7 +86,16 @@ fn approximate_domain_answers_retain_receipts_through_policy_transitions() {
             assert!(!report.all_checks_certified_valid());
             assert!(!report.has_certified_invalid_domain());
             if policy == PredicatePolicy::STRICT {
-                assert_eq!(report.checks[0].status, DomainCheckStatus::Unknown);
+                assert!(matches!(
+                    report.checks[0].status,
+                    DomainCheckStatus::Evaluated {
+                        outcome: PredicateOutcome::Unknown {
+                            needed: RefinementNeed::RealRefinement,
+                            stage: Escalation::Undecided
+                        },
+                        ..
+                    }
+                ));
                 assert_eq!(report.unknown_checks, 1);
                 assert_eq!(report.approximate_checks(), 0);
             } else {
@@ -93,13 +104,12 @@ fn approximate_domain_answers_retain_receipts_through_policy_transitions() {
                 } else {
                     mathematical_validity
                 };
-                assert_eq!(
+                assert!(matches!(
                     report.checks[0].status,
-                    DomainCheckStatus::Approximate {
-                        valid: approximate_validity,
-                        stage: Escalation::Refined,
-                    }
-                );
+                    DomainCheckStatus::Evaluated {
+                        outcome: PredicateOutcome::Decided { value, certainty: Certainty::Approximate, stage: Escalation::Refined }, ..
+                    } if value == approximate_validity
+                ));
                 assert_eq!(report.unknown_checks, 0);
                 assert_eq!(report.approximate_checks(), 1);
             }
@@ -117,16 +127,11 @@ fn exact_domain_boundaries_remain_certified_under_both_policies() {
         let mut problem = Problem::default();
         problem.add_constraint(Constraint::equality("exact boundary", expression));
         for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-            let report = certify_candidate_domains(&problem, &EvaluationContext::default(), policy);
+            let report =
+                certify_candidate_domains(&problem, &EvaluationContext::default(), policy).unwrap();
             assert_eq!(report.checks.len(), 1);
-            assert_eq!(
-                report.checks[0].status,
-                if valid {
-                    DomainCheckStatus::CertifiedValid
-                } else {
-                    DomainCheckStatus::CertifiedInvalid
-                }
-            );
+            assert_eq!(report.checks[0].status.is_certified_valid(), valid);
+            assert_eq!(report.checks[0].status.is_certified_invalid(), !valid);
             assert_eq!(report.all_checks_certified_valid(), valid);
             assert_eq!(report.has_certified_invalid_domain(), !valid);
             assert_eq!(report.certified_valid_checks, usize::from(valid));
@@ -166,7 +171,7 @@ fn nested_domain_reports_keep_source_order_failures_and_qualifications() {
     let generation = context.generation();
     let bindings = context.bindings().clone();
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-        let report = certify_candidate_domains(&problem, &context, policy);
+        let report = certify_candidate_domains(&problem, &context, policy).unwrap();
         assert_eq!(report.active_constraint_count, 4);
         assert_eq!(report.checks.len(), 5);
         assert_eq!(report.certified_valid_checks, 1);
@@ -198,14 +203,16 @@ fn nested_domain_reports_keep_source_order_failures_and_qualifications() {
         );
         assert_eq!(
             report.checks[1].status,
-            DomainCheckStatus::UnboundSymbol {
-                symbol: SymbolId(9)
-            }
+            DomainCheckStatus::EvaluationFailure(ExprEvalError::UnboundSymbol(
+                crate::SymbolRef::new(SymbolId(9), Some("missing".into()))
+            ))
         );
-        assert!(matches!(
+        assert_eq!(
             report.checks[3].status,
-            DomainCheckStatus::EvaluationFailure { .. }
-        ));
+            DomainCheckStatus::EvaluationFailure(ExprEvalError::Hyperreal(
+                hyperreal::Problem::DivideByZero
+            ))
+        );
         assert_eq!(context.generation(), generation);
         assert_eq!(context.bindings(), &bindings);
     }
@@ -218,23 +225,30 @@ fn domain_summary_requires_current_proof_rows() {
     let mut problem = Problem::default();
     problem.add_constraint(Constraint::equality("sqrt", Expr::int(4).sqrt()));
     let context = EvaluationContext::default();
-    let mut report = certify_candidate_domains(&problem, &context, PredicatePolicy::STRICT);
+    let mut report =
+        certify_candidate_domains(&problem, &context, PredicatePolicy::STRICT).unwrap();
     assert!(report.all_checks_certified_valid());
     let original = report.checks[0].clone();
     let mut uncertain = Problem::default();
     uncertain.add_constraint(Constraint::equality("tiny", boundary(11, false).0));
     for policy in [PredicatePolicy::APPROXIMATE_512, PredicatePolicy::STRICT] {
-        let fresh = certify_candidate_domains(&uncertain, &context, policy);
+        let fresh = certify_candidate_domains(&uncertain, &context, policy).unwrap();
         report.checks[0] = fresh.checks[0].clone();
         assert_eq!(report.approximate_checks(), fresh.approximate_checks());
         assert!(!report.all_checks_certified_valid());
         assert!(!report.has_certified_invalid_domain());
     }
-    report.checks[0].status = DomainCheckStatus::CertifiedInvalid;
+    let DomainCheckStatus::Evaluated { outcome, .. } = &mut report.checks[0].status else {
+        panic!("expected an evaluated operand")
+    };
+    *outcome = PredicateOutcome::decided(false, Certainty::Exact, Escalation::Refined);
     assert!(report.has_certified_invalid_domain());
     assert!(!report.all_checks_certified_valid());
     report.certified_invalid_checks = 1;
-    report.checks[0].status = DomainCheckStatus::Unknown;
+    report.checks[0].status = DomainCheckStatus::Evaluated {
+        operand: Real::one(),
+        outcome: PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided),
+    };
     assert!(!report.has_certified_invalid_domain());
     report.checks[0] = original;
     assert!(!report.has_certified_invalid_domain());
@@ -245,4 +259,58 @@ fn domain_summary_requires_current_proof_rows() {
     report.certified_valid_checks = 0;
     assert!(!report.all_checks_certified_valid());
     assert!(!report.has_certified_invalid_domain());
+}
+
+/// Follow each branch through both kinds of power and the enclosing
+/// division. All five rational comparisons must keep their proof receipts.
+#[test]
+fn nested_guard_paths_and_operands() {
+    let mut problem = Problem::default();
+    let left = Expr::int(4).sqrt().powi(0);
+    let right = (-Expr::int(-2)).powi(-1);
+    problem.add_constraint(Constraint::equality("mixed", (left / right).sqrt()));
+    let context = EvaluationContext::default();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let run = || certify_candidate_domains(&problem, &context, policy).unwrap();
+        #[cfg(feature = "dispatch-trace")]
+        hyperreal::dispatch_trace::reset();
+        #[cfg(feature = "dispatch-trace")]
+        let report = hyperreal::dispatch_trace::with_recording(run);
+        #[cfg(not(feature = "dispatch-trace"))]
+        let report = run();
+        #[cfg(feature = "dispatch-trace")]
+        {
+            let trace = hyperreal::dispatch_trace::take_trace();
+            assert_eq!(trace.operation_count("hyperlimit", "compare_reals"), 5);
+            assert_eq!(
+                trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                5
+            );
+        }
+        assert!(report.all_checks_certified_valid());
+        use DomainCheckKind::*;
+        let expected = [
+            ("$.arg.left.base.arg", SqrtOperandNonNegative, Real::from(4)),
+            ("$.arg.left.base", ZeroPowerBaseNonZero, Real::from(2)),
+            ("$.arg.right.base", NegativePowerBaseNonZero, Real::from(2)),
+            (
+                "$.arg.right",
+                DivisionDenominatorNonZero,
+                Real::new(hyperreal::Rational::fraction(1, 2).unwrap()),
+            ),
+            ("$.arg", SqrtOperandNonNegative, Real::from(2)),
+        ];
+        assert_eq!(report.checks.len(), expected.len());
+        for (check, (path, kind, value)) in report.checks.iter().zip(expected) {
+            assert_eq!(check.expression_path, path);
+            assert_eq!(check.kind, kind);
+            assert_eq!(
+                check.status,
+                DomainCheckStatus::Evaluated {
+                    operand: value,
+                    outcome: PredicateOutcome::decided(true, Certainty::Exact, Escalation::Exact)
+                }
+            );
+        }
+    }
 }

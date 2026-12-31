@@ -12797,7 +12797,8 @@ fn candidate_domain_certification_reports_valid_invalid_and_nested_domains() {
         &problem,
         &context_from_problem(&problem),
         hyperlimit::PredicatePolicy::APPROXIMATE_512,
-    );
+    )
+    .unwrap();
 
     assert_eq!(report.active_constraint_count, 4);
     assert_eq!(report.checks.len(), 5);
@@ -12807,12 +12808,12 @@ fn candidate_domain_certification_reports_valid_invalid_and_nested_domains() {
     assert!(report.checks.iter().any(|check| {
         check.kind == DomainCheckKind::SqrtOperandNonNegative
             && check.constraint_name == "sqrt invalid"
-            && check.status == DomainCheckStatus::CertifiedInvalid
+            && check.status.is_certified_invalid()
     }));
     assert!(report.checks.iter().any(|check| {
         check.kind == DomainCheckKind::DivisionDenominatorNonZero
             && check.constraint_name == "division invalid"
-            && check.status == DomainCheckStatus::CertifiedInvalid
+            && check.status.is_certified_invalid()
     }));
 }
 
@@ -12831,21 +12832,19 @@ fn candidate_domain_certification_reports_negative_power_and_unbound_symbols() {
         &problem,
         &context_from_problem(&problem),
         hyperlimit::PredicatePolicy::APPROXIMATE_512,
-    );
+    )
+    .unwrap();
 
     assert_eq!(report.checks.len(), 2);
     assert_eq!(report.certified_invalid_checks, 1);
     assert_eq!(report.evaluation_failure_checks, 1);
-    assert!(matches!(
-        report.checks[0].status,
-        DomainCheckStatus::CertifiedInvalid
-    ));
-    assert!(matches!(
+    assert!(report.checks[0].status.is_certified_invalid());
+    assert_eq!(
         report.checks[1].status,
-        DomainCheckStatus::UnboundSymbol {
-            symbol: SymbolId(9)
-        }
-    ));
+        DomainCheckStatus::EvaluationFailure(hypersolve::ExprEvalError::UnboundSymbol(
+            hypersolve::SymbolRef::new(SymbolId(9), Some("z".into()))
+        ))
+    );
 }
 
 /// Replay domains after simplification for zero powers, zero numerators and zero products
@@ -12872,7 +12871,8 @@ fn candidate_domain_certification_reports_zero_power_and_simplified_zero_divisio
         &problem,
         &context_from_problem(&problem),
         hyperlimit::PredicatePolicy::APPROXIMATE_512,
-    );
+    )
+    .unwrap();
     let analysis = problem.analyze();
 
     assert_eq!(report.checks.len(), 3);
@@ -12886,12 +12886,11 @@ fn candidate_domain_certification_reports_zero_power_and_simplified_zero_divisio
             .is_err()
     );
     assert!(report.checks.iter().any(|check| {
-        check.kind == DomainCheckKind::ZeroPowerBaseNonZero
-            && check.status == DomainCheckStatus::CertifiedInvalid
+        check.kind == DomainCheckKind::ZeroPowerBaseNonZero && check.status.is_certified_invalid()
     }));
     assert!(report.checks.iter().any(|check| {
         check.kind == DomainCheckKind::DivisionDenominatorNonZero
-            && check.status == DomainCheckStatus::CertifiedInvalid
+            && check.status.is_certified_invalid()
     }));
 }
 
@@ -12929,30 +12928,29 @@ fn candidate_domain_certification_reports_inverse_function_boundaries() {
         &problem,
         &context_from_problem(&problem),
         hyperlimit::PredicatePolicy::APPROXIMATE_512,
-    );
+    )
+    .unwrap();
 
     assert_eq!(report.checks.len(), 5);
     assert_eq!(report.certified_valid_checks, 2);
     assert_eq!(report.certified_invalid_checks, 3);
     assert!(report.checks.iter().any(|check| {
-        check.kind == DomainCheckKind::LnOperandPositive
-            && check.status == DomainCheckStatus::CertifiedInvalid
+        check.kind == DomainCheckKind::LnOperandPositive && check.status.is_certified_invalid()
     }));
     assert!(report.checks.iter().any(|check| {
         check.kind == DomainCheckKind::AsinOperandInClosedUnitInterval
-            && check.status == DomainCheckStatus::CertifiedInvalid
+            && check.status.is_certified_invalid()
     }));
     assert!(report.checks.iter().any(|check| {
         check.kind == DomainCheckKind::AcosOperandInClosedUnitInterval
-            && check.status == DomainCheckStatus::CertifiedValid
+            && check.status.is_certified_valid()
     }));
     assert!(report.checks.iter().any(|check| {
-        check.kind == DomainCheckKind::AcoshOperandAtLeastOne
-            && check.status == DomainCheckStatus::CertifiedValid
+        check.kind == DomainCheckKind::AcoshOperandAtLeastOne && check.status.is_certified_valid()
     }));
     assert!(report.checks.iter().any(|check| {
         check.kind == DomainCheckKind::AtanhOperandInOpenUnitInterval
-            && check.status == DomainCheckStatus::CertifiedInvalid
+            && check.status.is_certified_invalid()
     }));
 }
 

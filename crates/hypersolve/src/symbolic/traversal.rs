@@ -45,6 +45,15 @@ impl<T> ExpressionStack<T> {
         }
     }
 
+    /// Read the live entries from root to leaf, including any spilled
+    /// suffix. This lets diagnostics materialize only the paths they emit.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &T> {
+        self.prefix[..self.used]
+            .iter()
+            .map(|slot| slot.as_ref().expect("occupied stack prefix"))
+            .chain(&self.suffix)
+    }
+
     /// Recover the newest operation, draining the suffix before the prefix.
     pub(crate) fn pop(&mut self) -> Option<T> {
         if let Some(value) = self.suffix.pop() {

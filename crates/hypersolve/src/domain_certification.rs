@@ -8,13 +8,14 @@
 //! complete residual still requires its symbol bindings and arithmetic.
 
 use std::cmp::Ordering;
+use std::collections::TryReserveError;
 
-use hyperlimit::{Certainty, Escalation, PredicateOutcome, PredicatePolicy, compare_reals};
+use hyperlimit::{Certainty, PredicateOutcome, PredicatePolicy, compare_reals};
 use hyperreal::Real;
 
 use crate::eval::EvaluationContext;
-use crate::model::Problem;
-use crate::symbolic::{Expr, ExprEvalError, SymbolId};
+use crate::model::{Constraint, Problem};
+use crate::symbolic::{Expr, ExprEvalError, ExpressionStack, copy_diagnostic_label};
 
 /// Mathematical-domain condition checked for one expression node.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -42,56 +43,68 @@ pub enum DomainCheckKind {
     AtanhOperandInOpenUnitInterval,
 }
 
-/// Proof status for one domain check.
-#[derive(Clone, Debug, Eq, PartialEq)]
+/// The evidence from one operand occurrence. Only a successful evaluation
+/// supplies a value to compare. The comparison can still be undecided.
+#[derive(Clone, Debug, PartialEq)]
 pub enum DomainCheckStatus {
-    /// The domain condition was proved exactly under the supplied policy.
-    CertifiedValid,
-    /// The domain condition was proved false.
-    CertifiedInvalid,
-    /// A policy-authorized approximation decided the domain condition.
-    ///
-    /// This retains `Certainty::Approximate`; it is not a validity or
-    /// invalidity proof and does not contribute to the certified counters.
-    Approximate {
-        /// Whether the approximate decision accepts the domain condition.
-        valid: bool,
-        /// Predicate stage that supplied the approximate decision.
-        stage: Escalation,
+    /// Keep the exact operand together with the decision about its domain.
+    Evaluated {
+        /// Value at the supplied bindings, before applying the enclosing operation.
+        operand: Real,
+        /// Acceptance, certainty and stage, or the original refinement request.
+        outcome: PredicateOutcome<bool>,
     },
-    /// The comparison remained unresolved under the supplied policy.
-    Unknown,
-    /// A required candidate symbol was not bound.
-    UnboundSymbol {
-        /// Missing solver symbol.
-        symbol: SymbolId,
-    },
-    /// Operand evaluation failed before its domain predicate could be checked.
-    EvaluationFailure {
-        /// Compact diagnostic for the lower-level arithmetic failure.
-        message: String,
-    },
+    /// No comparison ran for this occurrence. Later checks still run.
+    EvaluationFailure(
+        /// Original missing symbol (including its label), scalar or storage error.
+        ExprEvalError,
+    ),
 }
 
 impl DomainCheckStatus {
-    /// Returns whether this status proves the checked domain condition.
+    /// Test only certified decisions, excluding both qualified outcomes
+    /// and failures to obtain a decision.
+    const fn proves(&self, expected: bool) -> bool {
+        matches!(self, Self::Evaluated {
+            outcome: PredicateOutcome::Decided {
+                value, certainty: Certainty::Exact | Certainty::Filtered, ..
+            }, ..
+        } if *value == expected)
+    }
+
+    /// Return whether the operand is proved to satisfy the condition.
     pub const fn is_certified_valid(&self) -> bool {
-        matches!(self, Self::CertifiedValid)
+        self.proves(true)
     }
 
-    /// Returns whether this status proves a domain violation.
+    /// Return whether the operand is proved to violate the condition.
     pub const fn is_certified_invalid(&self) -> bool {
-        matches!(self, Self::CertifiedInvalid)
+        self.proves(false)
     }
 
-    /// Returns whether this status leaves the domain condition unresolved.
+    /// Return whether the comparison requested refinement or another capability.
     pub const fn is_unknown(&self) -> bool {
-        matches!(self, Self::Unknown)
+        matches!(
+            self,
+            Self::Evaluated {
+                outcome: PredicateOutcome::Unknown { .. },
+                ..
+            }
+        )
     }
 
-    /// Returns whether this status retains a policy-authorized approximation.
+    /// Return whether the decision consumed a policy-authorized approximation.
     pub const fn is_approximate(&self) -> bool {
-        matches!(self, Self::Approximate { .. })
+        matches!(
+            self,
+            Self::Evaluated {
+                outcome: PredicateOutcome::Decided {
+                    certainty: Certainty::Approximate,
+                    ..
+                },
+                ..
+            }
+        )
     }
 }
 
@@ -106,9 +119,7 @@ pub struct DomainCheck {
     pub expression_path: String,
     /// Checked domain condition.
     pub kind: DomainCheckKind,
-    /// Operand value when it could be evaluated exactly.
-    pub operand: Option<Real>,
-    /// Proof status for the domain condition.
+    /// The operand and comparison receipt, or the reason evaluation failed.
     pub status: DomainCheckStatus,
 }
 
@@ -167,17 +178,52 @@ impl CandidateDomainReport {
     }
 }
 
-/// Certify mathematical-domain preconditions for active residual expressions.
+/// Domain preflight could not retain its traversal or report. Retry the
+/// original problem and bindings with enough storage. No partial report escapes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DomainReportStorageError {
+    /// Index in the source constraint table, including inactive rows.
+    pub constraint_index: usize,
+    /// Reservation failure for the traversal, path, label or check table.
+    source: TryReserveError,
+}
+
+impl std::fmt::Display for DomainReportStorageError {
+    /// Identify the constraint whose preflight stopped.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "cannot store domain checks for constraint {}",
+            self.constraint_index
+        )
+    }
+}
+
+impl std::error::Error for DomainReportStorageError {
+    /// Keep the original allocation or capacity error accessible.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.source)
+    }
+}
+
+/// Check every restricted operand in active source order, visiting children
+/// left to right before their parent. Unrestricted rows contribute to the
+/// active count but emit no checks. A missing binding in an unrestricted
+/// expression can still prevent [candidate replay](crate::certify_candidate).
 ///
-/// This is a preflight certification pass. It does not replace
-/// [`crate::certify_candidate`]; it explains whether candidate evaluation is in
-/// domain before residual signs are interpreted. Rows with no domain-sensitive
-/// operations emit no checks.
+/// Each operand is evaluated independently. A failed operand contributes
+/// [its error](DomainCheckStatus::EvaluationFailure) and preflight continues.
+/// If traversal or report storage fails, return [DomainReportStorageError]
+/// without publishing the accumulated checks.
+///
+/// Borrowed expression depth uses an explicit stack. Nested guards may
+/// require quadratic path storage and repeated evaluation. Scalar internals
+/// and destruction of the owned tree have separate resource requirements.
 pub fn certify_candidate_domains(
     problem: &Problem,
     context: &EvaluationContext,
     policy: PredicatePolicy,
-) -> CandidateDomainReport {
+) -> Result<CandidateDomainReport, DomainReportStorageError> {
     let mut checks = Vec::new();
     let mut active_constraint_count = 0;
     for (constraint_index, constraint) in problem.constraints.iter().enumerate() {
@@ -185,327 +231,172 @@ pub fn certify_candidate_domains(
             continue;
         }
         active_constraint_count += 1;
-        collect_domain_checks(
-            &constraint.residual,
-            "$",
-            constraint_index,
-            &constraint.name,
-            context,
-            policy,
-            &mut checks,
-        );
+        collect_domain_checks(constraint, constraint_index, context, policy, &mut checks).map_err(
+            |source| DomainReportStorageError {
+                constraint_index,
+                source,
+            },
+        )?;
     }
-    let certified_valid_checks = checks
-        .iter()
-        .filter(|check| check.status.is_certified_valid())
-        .count();
-    let certified_invalid_checks = checks
-        .iter()
-        .filter(|check| check.status.is_certified_invalid())
-        .count();
-    let unknown_checks = checks
-        .iter()
-        .filter(|check| check.status.is_unknown())
-        .count();
-    let evaluation_failure_checks = checks
-        .iter()
-        .filter(|check| {
-            matches!(
-                check.status,
-                DomainCheckStatus::UnboundSymbol { .. }
-                    | DomainCheckStatus::EvaluationFailure { .. }
-            )
-        })
-        .count();
-    CandidateDomainReport {
+    let mut report = CandidateDomainReport {
         checks,
         active_constraint_count,
-        certified_valid_checks,
-        certified_invalid_checks,
-        unknown_checks,
-        evaluation_failure_checks,
-    }
-}
-
-/// Visit children left to right before checking the enclosing operation. Paths identify operand occurrences, including repeated subexpressions.
-fn collect_domain_checks(
-    expression: &Expr,
-    path: &str,
-    constraint_index: usize,
-    constraint_name: &str,
-    context: &EvaluationContext,
-    policy: PredicatePolicy,
-    checks: &mut Vec<DomainCheck>,
-) {
-    match expression {
-        Expr::Constant(_) | Expr::Symbol(_) => {}
-        Expr::Add(left, right)
-        | Expr::Sub(left, right)
-        | Expr::Mul(left, right)
-        | Expr::Div(left, right) => {
-            collect_domain_checks(
-                left,
-                &format!("{path}.left"),
-                constraint_index,
-                constraint_name,
-                context,
-                policy,
-                checks,
-            );
-            collect_domain_checks(
-                right,
-                &format!("{path}.right"),
-                constraint_index,
-                constraint_name,
-                context,
-                policy,
-                checks,
-            );
-            if let Expr::Div(_, denominator) = expression {
-                push_value_check(
-                    denominator,
-                    &format!("{path}.right"),
-                    constraint_index,
-                    constraint_name,
-                    DomainCheckKind::DivisionDenominatorNonZero,
-                    context,
-                    policy,
-                    checks,
-                );
-            }
-        }
-        Expr::Neg(value) | Expr::Sin(value) | Expr::Cos(value) => {
-            collect_domain_checks(
-                value,
-                &format!("{path}.arg"),
-                constraint_index,
-                constraint_name,
-                context,
-                policy,
-                checks,
-            );
-        }
-        Expr::PowI(value, exponent) => {
-            collect_domain_checks(
-                value,
-                &format!("{path}.base"),
-                constraint_index,
-                constraint_name,
-                context,
-                policy,
-                checks,
-            );
-            if *exponent <= 0 {
-                push_value_check(
-                    value,
-                    &format!("{path}.base"),
-                    constraint_index,
-                    constraint_name,
-                    if *exponent < 0 {
-                        DomainCheckKind::NegativePowerBaseNonZero
-                    } else {
-                        DomainCheckKind::ZeroPowerBaseNonZero
-                    },
-                    context,
-                    policy,
-                    checks,
-                );
-            }
-        }
-        Expr::Sqrt(value) => {
-            collect_domain_checks(
-                value,
-                &format!("{path}.arg"),
-                constraint_index,
-                constraint_name,
-                context,
-                policy,
-                checks,
-            );
-            push_value_check(
-                value,
-                &format!("{path}.arg"),
-                constraint_index,
-                constraint_name,
-                DomainCheckKind::SqrtOperandNonNegative,
-                context,
-                policy,
-                checks,
-            );
-        }
-        Expr::Log10(value) => {
-            collect_domain_checks(
-                value,
-                &format!("{path}.arg"),
-                constraint_index,
-                constraint_name,
-                context,
-                policy,
-                checks,
-            );
-            push_value_check(
-                value,
-                &format!("{path}.arg"),
-                constraint_index,
-                constraint_name,
-                DomainCheckKind::Log10OperandPositive,
-                context,
-                policy,
-                checks,
-            );
-        }
-        Expr::Ln(value) => {
-            collect_domain_checks(
-                value,
-                &format!("{path}.arg"),
-                constraint_index,
-                constraint_name,
-                context,
-                policy,
-                checks,
-            );
-            push_value_check(
-                value,
-                &format!("{path}.arg"),
-                constraint_index,
-                constraint_name,
-                DomainCheckKind::LnOperandPositive,
-                context,
-                policy,
-                checks,
-            );
-        }
-        Expr::Asin(value) => {
-            collect_domain_checks(
-                value,
-                &format!("{path}.arg"),
-                constraint_index,
-                constraint_name,
-                context,
-                policy,
-                checks,
-            );
-            push_value_check(
-                value,
-                &format!("{path}.arg"),
-                constraint_index,
-                constraint_name,
-                DomainCheckKind::AsinOperandInClosedUnitInterval,
-                context,
-                policy,
-                checks,
-            );
-        }
-        Expr::Acos(value) => {
-            collect_domain_checks(
-                value,
-                &format!("{path}.arg"),
-                constraint_index,
-                constraint_name,
-                context,
-                policy,
-                checks,
-            );
-            push_value_check(
-                value,
-                &format!("{path}.arg"),
-                constraint_index,
-                constraint_name,
-                DomainCheckKind::AcosOperandInClosedUnitInterval,
-                context,
-                policy,
-                checks,
-            );
-        }
-        Expr::Acosh(value) => {
-            collect_domain_checks(
-                value,
-                &format!("{path}.arg"),
-                constraint_index,
-                constraint_name,
-                context,
-                policy,
-                checks,
-            );
-            push_value_check(
-                value,
-                &format!("{path}.arg"),
-                constraint_index,
-                constraint_name,
-                DomainCheckKind::AcoshOperandAtLeastOne,
-                context,
-                policy,
-                checks,
-            );
-        }
-        Expr::Atanh(value) => {
-            collect_domain_checks(
-                value,
-                &format!("{path}.arg"),
-                constraint_index,
-                constraint_name,
-                context,
-                policy,
-                checks,
-            );
-            push_value_check(
-                value,
-                &format!("{path}.arg"),
-                constraint_index,
-                constraint_name,
-                DomainCheckKind::AtanhOperandInOpenUnitInterval,
-                context,
-                policy,
-                checks,
-            );
-        }
-    }
-}
-
-/// Replay the operand once at the supplied bindings and record either its value and domain decision or its evaluation failure.
-#[allow(clippy::too_many_arguments)]
-fn push_value_check(
-    operand_expression: &Expr,
-    path: &str,
-    constraint_index: usize,
-    constraint_name: &str,
-    kind: DomainCheckKind,
-    context: &EvaluationContext,
-    policy: PredicatePolicy,
-    checks: &mut Vec<DomainCheck>,
-) {
-    let (operand, status) = match operand_expression.eval_real(context.bindings()) {
-        Ok(value) => {
-            let status = classify_domain_value(&value, kind, policy);
-            (Some(value), status)
-        }
-        Err(ExprEvalError::UnboundSymbol(symbol)) => {
-            (None, DomainCheckStatus::UnboundSymbol { symbol: symbol.id })
-        }
-        Err(error) => (
-            None,
-            DomainCheckStatus::EvaluationFailure {
-                message: format!("{error:?}"),
-            },
-        ),
+        certified_valid_checks: 0,
+        certified_invalid_checks: 0,
+        unknown_checks: 0,
+        evaluation_failure_checks: 0,
     };
-    checks.push(DomainCheck {
-        constraint_index,
-        constraint_name: constraint_name.to_string(),
-        expression_path: path.to_string(),
-        kind,
-        operand,
-        status,
-    });
+    for check in &report.checks {
+        report.certified_valid_checks += usize::from(check.status.is_certified_valid());
+        report.certified_invalid_checks += usize::from(check.status.is_certified_invalid());
+        report.unknown_checks += usize::from(check.status.is_unknown());
+        report.evaluation_failure_checks += usize::from(matches!(
+            check.status,
+            DomainCheckStatus::EvaluationFailure(_)
+        ));
+    }
+    Ok(report)
 }
 
-/// Apply the domain condition for this operation and preserve the predicate stage of an approximate decision.
+/// A suspended parent's current operand, also used to spell diagnostic paths.
+#[derive(Clone, Copy)]
+enum Edge {
+    /// First operand of a binary operation.
+    Left,
+    /// Second operand, including a denominator.
+    Right,
+    /// Operand of an integer power.
+    Base,
+    /// Operand of any other unary operation.
+    Argument,
+}
+
+impl Edge {
+    /// Append this occurrence to its parent's path using the report grammar.
+    fn suffix(self) -> &'static str {
+        match self {
+            Self::Left => ".left",
+            Self::Right => ".right",
+            Self::Base => ".base",
+            Self::Argument => ".arg",
+        }
+    }
+}
+
+/// Spell the path to a checked child once, after it has been visited.
+/// An unrepresentable length makes the exact reservation fail.
+fn operand_path(
+    pending: &ExpressionStack<(&Expr, Edge)>,
+    last: Edge,
+) -> Result<String, TryReserveError> {
+    let length = pending
+        .iter()
+        .fold(1 + last.suffix().len(), |n, (_, edge)| {
+            n.saturating_add(edge.suffix().len())
+        });
+    let mut path = String::new();
+    path.try_reserve_exact(length)?;
+    path.push('$');
+    for (_, edge) in pending.iter() {
+        path.push_str(edge.suffix());
+    }
+    path.push_str(last.suffix());
+    Ok(path)
+}
+
+/// Only the last operand can be restricted in the current expression grammar.
+/// Match every operation so a new one requires a domain decision here.
+fn restriction(parent: &Expr) -> Option<DomainCheckKind> {
+    use DomainCheckKind::*;
+    match parent {
+        Expr::Div(..) => Some(DivisionDenominatorNonZero),
+        Expr::PowI(_, 0) => Some(ZeroPowerBaseNonZero),
+        Expr::PowI(_, exponent) if *exponent < 0 => Some(NegativePowerBaseNonZero),
+        Expr::Sqrt(_) => Some(SqrtOperandNonNegative),
+        Expr::Log10(_) => Some(Log10OperandPositive),
+        Expr::Ln(_) => Some(LnOperandPositive),
+        Expr::Asin(_) => Some(AsinOperandInClosedUnitInterval),
+        Expr::Acos(_) => Some(AcosOperandInClosedUnitInterval),
+        Expr::Acosh(_) => Some(AcoshOperandAtLeastOne),
+        Expr::Atanh(_) => Some(AtanhOperandInOpenUnitInterval),
+        Expr::Constant(_)
+        | Expr::Symbol(_)
+        | Expr::Neg(_)
+        | Expr::Sin(_)
+        | Expr::Cos(_)
+        | Expr::PowI(..)
+        | Expr::Add(..)
+        | Expr::Sub(..)
+        | Expr::Mul(..) => None,
+    }
+}
+
+/// Keep one frame per ancestor. On ascent, the completed node is still
+/// available by reference for checking its parent's restriction.
+fn collect_domain_checks(
+    constraint: &Constraint,
+    constraint_index: usize,
+    context: &EvaluationContext,
+    policy: PredicatePolicy,
+    checks: &mut Vec<DomainCheck>,
+) -> Result<(), TryReserveError> {
+    let mut pending = ExpressionStack::new();
+    let mut node = &constraint.residual;
+    loop {
+        while let (Some(first), second) = node.inputs() {
+            let edge = if second.is_some() {
+                Edge::Left
+            } else if matches!(node, Expr::PowI(..)) {
+                Edge::Base
+            } else {
+                Edge::Argument
+            };
+            pending.push((node, edge))?;
+            node = first;
+        }
+        loop {
+            let Some((parent, edge)) = pending.pop() else {
+                return Ok(());
+            };
+            if let Edge::Left = edge {
+                pending.push((parent, Edge::Right))?;
+                node = parent
+                    .inputs()
+                    .1
+                    .expect("binary parent has a right operand");
+                break;
+            }
+            if let Some(kind) = restriction(parent) {
+                checks.try_reserve(1)?;
+                let expression_path = operand_path(&pending, edge)?;
+                let constraint_name = copy_diagnostic_label(&constraint.name)?;
+                let status = match node.eval_real(context.bindings()) {
+                    Ok(operand) => DomainCheckStatus::Evaluated {
+                        outcome: classify_domain_value(&operand, kind, policy),
+                        operand,
+                    },
+                    Err(error) => DomainCheckStatus::EvaluationFailure(error),
+                };
+                checks.push(DomainCheck {
+                    constraint_index,
+                    constraint_name,
+                    expression_path,
+                    kind,
+                    status,
+                });
+            }
+            node = parent;
+        }
+    }
+}
+
+/// Compare against the exact boundary and keep the complete predicate receipt.
 fn classify_domain_value(
     value: &Real,
     kind: DomainCheckKind,
     policy: PredicatePolicy,
-) -> DomainCheckStatus {
-    let outcome = match kind {
+) -> PredicateOutcome<bool> {
+    match kind {
         DomainCheckKind::DivisionDenominatorNonZero
         | DomainCheckKind::NegativePowerBaseNonZero
         | DomainCheckKind::ZeroPowerBaseNonZero => {
@@ -535,19 +426,6 @@ fn classify_domain_value(
         DomainCheckKind::AtanhOperandInOpenUnitInterval => {
             classify_open_unit_interval(value, policy)
         }
-    };
-    match outcome {
-        PredicateOutcome::Decided {
-            value,
-            certainty: Certainty::Approximate,
-            stage,
-        } => DomainCheckStatus::Approximate {
-            valid: value,
-            stage,
-        },
-        PredicateOutcome::Decided { value: true, .. } => DomainCheckStatus::CertifiedValid,
-        PredicateOutcome::Decided { value: false, .. } => DomainCheckStatus::CertifiedInvalid,
-        PredicateOutcome::Unknown { .. } => DomainCheckStatus::Unknown,
     }
 }
 

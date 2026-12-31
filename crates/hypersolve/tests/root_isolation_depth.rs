@@ -351,3 +351,37 @@ fn borrowed_traversal_dispatch() {
         }
     }
 }
+
+/// Preflight must visit the deepest divisor before its enclosing
+/// square root. Read the paths before dismantling the owned spine.
+#[test]
+fn deep_domain_preflight() {
+    use hypersolve::{DomainCheckKind, EvaluationContext, certify_candidate_domains};
+    on_small_stack(|| {
+        let mut problem = Problem::default();
+        problem.add_constraint(Constraint::equality(
+            "deep guards",
+            nested((Expr::int(1) / Expr::int(4)).sqrt()),
+        ));
+        let prefix = format!("${}.arg", ".right".repeat(2048));
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let report =
+                certify_candidate_domains(&problem, &EvaluationContext::default(), policy).unwrap();
+            assert!(report.all_checks_certified_valid());
+            let [divisor, sqrt] = report.checks.as_slice() else {
+                panic!("expected a denominator and a radical");
+            };
+            assert_eq!(divisor.expression_path, format!("{prefix}.right"));
+            assert_eq!(divisor.kind, DomainCheckKind::DivisionDenominatorNonZero);
+            assert!(
+                matches!(&divisor.status, hypersolve::DomainCheckStatus::Evaluated { operand, .. } if *operand == int(4))
+            );
+            assert_eq!(sqrt.expression_path, prefix);
+            assert_eq!(sqrt.kind, DomainCheckKind::SqrtOperandNonNegative);
+            assert!(
+                matches!(&sqrt.status, hypersolve::DomainCheckStatus::Evaluated { operand, .. } if *operand == q(1, 4))
+            );
+        }
+        dismantle(problem.constraints.pop().unwrap().residual);
+    });
+}

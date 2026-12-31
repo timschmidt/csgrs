@@ -2,12 +2,12 @@
 //!
 //! Each timed iteration analyzes and replays three scalar constraints, solves
 //! a two-row diagonal system, and replays a known candidate through its sparse
-//! rows. The labels identify inputs. The timed code consumes the reports
-//! without checking their certainty or asserting an internal representation.
+//! rows. Setup checks each input label and structural kind. The timed
+//! code consumes the reports without checking their certainty.
 
 use criterion::Criterion;
 use hyperlimit::PredicatePolicy;
-use hyperreal::{Rational, Real};
+use hyperreal::Real;
 use hypersolve::{
     Constraint, Expr, Problem, SparseResidualTerm, SymbolId, certify_candidate,
     context_from_problem, replay_sparse_linear_residuals, solve_dense_linear_system_bareiss,
@@ -24,64 +24,8 @@ const APPROX: PredicatePolicy = PredicatePolicy::APPROXIMATE_512;
 /// Binary refinement floor passed to the dense solve and separate sparse replay.
 const MIN_PRECISION: i32 = -256;
 
-/// Build an exact rational input. The fixed benchmark denominators are nonzero.
-fn fraction(numerator: i64, denominator: u64) -> Real {
-    Real::new(Rational::fraction(numerator, denominator).expect("nonzero denominator"))
-}
-
-/// Build the nonzero coefficients once, including rational, algebraic,
-/// named-constant and transcendental expressions. Clones retain shared scalar state.
-fn representation_values() -> Vec<(&'static str, Real)> {
-    let pi = Real::pi();
-    let e = Real::e();
-    let pi_squared = &pi * &pi;
-    let sqrt_two = Real::from(2).sqrt().expect("positive radicand");
-    let ln_two = Real::from(2).ln().expect("positive logarithm input");
-    let ln_three = Real::from(3).ln().expect("positive logarithm input");
-
-    vec![
-        ("One", fraction(3, 2)),
-        ("Pi", pi.clone()),
-        ("PiPow", pi_squared.clone()),
-        ("PiInv", pi.clone().inverse().expect("pi is nonzero")),
-        ("PiExp", &pi * &e),
-        ("PiInvExp", (&e / &pi).expect("pi is nonzero")),
-        ("PiSqrt", &pi * &sqrt_two),
-        ("ConstProduct", &pi_squared * &e),
-        ("ConstOffset", &pi - Real::from(3)),
-        ("ConstProductSqrt", &(&pi_squared * &e) * &sqrt_two),
-        ("Sqrt", sqrt_two),
-        ("Exp", Real::from(2).exp().expect("finite exponential")),
-        ("Ln", ln_three.clone()),
-        (
-            "LnAffine",
-            (Real::from(2) * &e).ln().expect("positive logarithm input"),
-        ),
-        ("LnProduct", &ln_two * &ln_three),
-        ("Log10", Real::from(2).log10().expect("positive input")),
-        ("Log2", Real::from(3).log2().expect("positive input")),
-        (
-            "Pow10",
-            fraction(1, 7)
-                .exp10()
-                .expect("finite rational base-ten power"),
-        ),
-        (
-            "Pow2",
-            fraction(1, 7)
-                .exp2()
-                .expect("finite rational base-two power"),
-        ),
-        ("SinPi", fraction(1, 5).sin_pi()),
-        (
-            "TanPi",
-            fraction(1, 5)
-                .tan_pi()
-                .expect("one fifth of a turn is not a tangent pole"),
-        ),
-        ("Irrational", Real::one().sin()),
-    ]
-}
+#[path = "../tests/support/real_cases.rs"]
+mod real_cases;
 
 /// Bind x to the coefficient and constrain x − value, its square and its sine
 /// to zero. Each timed analysis uses this same problem and initial assignment.
@@ -101,7 +45,7 @@ fn representation_problem(value: &Real) -> Problem {
 /// problem analysis, residual evaluation, certification and both linear paths
 /// are timed together. Construction or evaluation errors fail the benchmark.
 fn bench_real_representations(c: &mut Criterion) {
-    let values = representation_values();
+    let values = real_cases::representation_cases();
     assert_eq!(values.len(), 22, "update the Real representation benchmark");
 
     let mut group = c.benchmark_group("real_representations/full_solver_boundary");
@@ -110,7 +54,11 @@ fn bench_real_representations(c: &mut Criterion) {
         .warm_up_time(Duration::from_millis(150))
         .measurement_time(Duration::from_millis(500));
 
-    for (name, value) in values {
+    for case in values {
+        assert!(case.matches_certificate(), "representation recipe drifted");
+        assert_eq!(case.value.detailed_facts().symbolic.kind, case.public_kind);
+        let name = case.certificate;
+        let value = case.value;
         let problem = representation_problem(&value);
         let context = context_from_problem(&problem);
         let matrix = vec![

@@ -8354,6 +8354,7 @@ fn certification(c: &mut Criterion) {
                 &domain_context,
                 hyperlimit::PredicatePolicy::APPROXIMATE_512,
             )
+            .unwrap()
         })
     });
     c.bench_function("simplify_unary_endpoint_expression", |b| {

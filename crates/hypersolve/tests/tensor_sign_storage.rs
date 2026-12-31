@@ -10867,3 +10867,91 @@ fn krawczyk_binding_table_refusal() {
         assert!(quadratic().certified_unique_root());
     }
 }
+
+/// Refuse the ancestor stack, check table, path and source label in turn.
+/// A failure on the second checked constraint must discard the first proof.
+#[test]
+fn domain_report_storage() {
+    use hypersolve::{Constraint, EvaluationContext, Expr, Problem, certify_candidate_domains};
+    use std::error::Error;
+    let context = EvaluationContext::default();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let mut problem = Problem::default();
+        let mut skipped = Constraint::equality("inactive", Expr::int(-1).sqrt());
+        skipped.active = false;
+        problem.add_constraint(skipped);
+        let deep = (0..32).fold(Expr::int(4).sqrt(), |v, _| -v);
+        problem.add_constraint(Constraint::equality("deep", deep));
+        let run = || certify_candidate_domains(&problem, &context, policy);
+        REFUSAL.set(Some((0, 0)));
+        let failure = run().unwrap_err();
+        assert_eq!(REFUSAL.take(), None);
+        assert_eq!(failure.constraint_index, 1);
+        assert!(
+            failure
+                .source()
+                .unwrap()
+                .is::<std::collections::TryReserveError>()
+        );
+        assert!(run().unwrap().all_checks_certified_valid());
+
+        problem.constraints[1] = Constraint::equality("prior row", Expr::int(4).sqrt());
+        let label = "domain report name using distinct length";
+        problem.add_constraint(Constraint::equality(label, Expr::int(4).sqrt()));
+        let run = || certify_candidate_domains(&problem, &context, policy);
+        REFUSAL.set(Some((0, 0)));
+        let table = run().unwrap_err();
+        assert_eq!(REFUSAL.take(), None);
+        assert_eq!(table.constraint_index, 1);
+        let path = refuse_matching_row::<u8, _>("$.arg".len(), 1, run).unwrap_err();
+        assert_eq!(path.constraint_index, 2);
+        let name = refuse_row::<u8, _>(label.len(), run).unwrap_err();
+        assert_eq!(name.constraint_index, 2);
+        let retry = run().unwrap();
+        assert_eq!(retry.active_constraint_count, 2);
+        assert_eq!(retry.checks.len(), 2);
+        assert!(retry.all_checks_certified_valid());
+        assert_eq!(retry.checks[1].constraint_name, label);
+        assert_eq!(retry.checks[1].expression_path, "$.arg");
+    }
+}
+
+/// A missing occurrence's label belongs to the operand error. Refusal leaves
+/// the containing report usable and retry recovers the complete occurrence.
+#[test]
+fn domain_operand_storage() {
+    use hypersolve::{
+        Constraint, DomainCheckStatus, EvaluationContext, Expr, ExprEvalError, Problem, SymbolId,
+        SymbolRef, certify_candidate_domains,
+    };
+    let id = SymbolId(42);
+    let label = "missing domain symbol with distinct length";
+    let mut problem = Problem::default();
+    problem.add_constraint(Constraint::equality("root", Expr::symbol(id, label).sqrt()));
+    problem.add_constraint(Constraint::equality("next", Expr::int(1).ln()));
+    let mut context = EvaluationContext::default();
+    let run = || certify_candidate_domains(&problem, &context, PredicatePolicy::STRICT).unwrap();
+    let report = refuse_row::<u8, _>(label.len(), run);
+    assert_eq!(report.evaluation_failure_checks, 1);
+    assert_eq!(report.certified_valid_checks, 1);
+    assert_eq!(report.unknown_checks, 0);
+    assert!(!report.has_certified_invalid_domain());
+    assert!(!report.all_checks_certified_valid());
+    assert_eq!(
+        report.checks[0].status,
+        DomainCheckStatus::EvaluationFailure(ExprEvalError::StorageUnavailable)
+    );
+    assert_eq!(
+        run().checks[0].status,
+        DomainCheckStatus::EvaluationFailure(ExprEvalError::UnboundSymbol(SymbolRef::new(
+            id,
+            Some(label.into())
+        )))
+    );
+    context.bind(id, Real::one());
+    assert!(
+        certify_candidate_domains(&problem, &context, PredicatePolicy::STRICT)
+            .unwrap()
+            .all_checks_certified_valid()
+    );
+}
