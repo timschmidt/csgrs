@@ -31,10 +31,16 @@ The Boolean suite is split by purpose:
   It compares all four shared roots to separate operations and the unbounded
   complement to the reversed union boundary. Materialized nonempty roots are
   reused in a unary union. Empty roots must materialize with no positions.
-- `boolean_box_oracle` checks one through four boxes against an independent
-  integer-cell volume oracle. It checks the signed volume of every requested
-  boundary and requires certified completion for raw and retained-native
-  views, including all four roots of the shared program.
+  Mode 3 compares a fresh pair decoded after the initial operands and
+  optional shell. With three initial operands and an extra shell, the
+  48-byte input leaves three bytes for the last polyhedron. The decoder
+  supplies zeros for its remaining five bytes.
+- `boolean_box_oracle` checks one through four integer boxes. For every
+  requested root it compares signed volume with occupied grid cells and
+  checks the oriented boundary against a weighted sum of at most fifteen
+  box intersections. This catches misplaced faces even when volumes agree.
+  It also checks bounded exterior, empty boundaries and certified receipts
+  for raw and retained-native views, including the shared four-root program.
 - `boolean_input_validation` mutates valid closed meshes into empty,
   out-of-range, degenerate, open, and non-PWN inputs and requires the public
   APIs to return the documented error.
@@ -115,10 +121,11 @@ edge-contact, vertex-contact, and face-tangent containment Boolean fixtures and
 exercise the shared four-operation program. The transform seed
 `boolean_transformations/max_api_selector` checks the distinct-path comparison
 at selector byte 255. From the crate directory, run the fast regressions for
-the pipeline, transform and translated-box targets, or replay all 45,936 distinct translated-box calls in release mode.
+both box targets, the pipeline and transforms, or replay all 45,936 distinct
+translated-box calls in release mode.
 
 ```sh
-cargo test --manifest-path fuzz/Cargo.toml --bin boolean_pipeline --bin boolean_transformations --bin boolean_hyperreal_representations
+cargo test --manifest-path fuzz/Cargo.toml --bin boolean_pipeline --bin boolean_box_oracle --bin boolean_transformations --bin boolean_hyperreal_representations
 cargo test --release --manifest-path fuzz/Cargo.toml --bin boolean_hyperreal_representations -- --ignored
 ```
 

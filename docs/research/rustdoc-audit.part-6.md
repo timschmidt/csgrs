@@ -20000,3 +20000,72 @@ digest `bb25b275ff588f1e9be61e33d8669acb6591b4a26528a65bbe53361e395142a0`).
 - Whole-file SHA-256 `crates/hypermesh/fuzz/fuzz_targets/support/mod.rs` `ec65c8021c65deb4714246792b9271b20a2bacab08b5830421bb85e16488b6d5`
 - Whole-file SHA-256 `crates/hypermesh/fuzz/fuzz_targets/support/planar_edges.rs` `53d2773889c8c9536f20fcb01213aed6e62f3229845c2bffe070fec6b93f9a76`
 - Whole-file SHA-256 `crates/hypermesh/fuzz/fuzz_targets/support/rational_boundary.rs` `0099648acfdfd1c2a88aeaeeba829f8819bcda7036e7bc9cb565907b77c0961e`
+
+## Hypermesh integer box boundaries (31 December 2026)
+
+On `9f224eb12`, reviewed all four files below for P8, P9, P19, P21,
+P35 and P37. Traced the nine pipeline modes through mesh construction,
+raw and retained views, variadic and shared roots, complement rejection,
+bounded materialization and reuse. Checked the generator's zero padding
+in mode 3 with 12 fixed inputs. Followed the two box targets through
+their distinct volume expectations, local rational coordinates,
+projected edge multiplicities, exterior truth and terminal receipts.
+Read the translated-column generator and checked its expanded tests.
+
+### Missing acceptance witness
+
+The integer target accepted a deliberate translation of all four roots
+by six in x beyond all source boxes. The nested cubes had sides five,
+three, one and one, with coincident unit cubes. All triangle checks and
+signed volumes still passed. Replayed that mutation against the patched
+target and observed the new union boundary assertion fail. The error
+was in the acceptance check. No production Boolean failure was observed.
+
+Extended the common translated-box comparison to one through four boxes
+and updated its callers. Expand the result indicator over nonempty subset
+intersections. A subset of size k contributes (−1)^(k−1) to union and
+(−2)^(k−1) to parity. Difference keeps only union terms containing the
+first operand. Intersection uses only the full subset. By linearity,
+each of the up to 15 terms contributes oriented rectangles. Regularization
+removes zero-volume contacts. Checked all 120 operation and membership
+combinations in a separate probe. This comparison permits subdivision
+and does not certify source IDs. Retained the independent cell volumes.
+
+Permanent tests reject the displaced roots of volumes 125, 1, 98 and 98.
+They also check all four multiplicities of coincident boxes, both single
+views, the shared program, bounded emptiness and incorrect exterior flags.
+Hypermesh now has 10 of 84 Rust files at recorded versions, the repository
+1,287 of 3,661.
+
+### Checks
+
+- Formatting, Clippy on the fuzz bins and tests, all driver builds,
+  23 stable tests and 19 corpus checks passed. Stopped an initial
+  all-bin test command when it launched a driver and ran the five
+  unit targets explicitly. The separate exhaustive mesh mutation
+  qualification remained ignored. Replayed three contact seeds, the
+  nested case and 576 fixed integer inputs. No fuzz campaign claim.
+- Release passed 22 tests across the three reviewed drivers, including
+  all 45,936 translated calls. Seven scalar kinds cover 729 shifts
+  each and the opaque kind one disjoint shift. Each uses eight single
+  calls and one shared program. Nightly repeated the 13 fast tests.
+- In driver and test mode, checked 14 fields per mode, links across
+  192 pages and documentation for all 22 expanded tests. Of nine
+  derived methods in each mode, the hidden BoxCheckError Eq assertion
+  lacks inline prose. Verified the separate generated notes in both.
+- Literal documentation covered 104,429 of 106,416 parsed declarations
+  and all 1,302 locals. Classified 1,984 inner comments and three README
+  inclusions. All 115 integration digests matched. CORE serial, R9, C3
+  and T5 records agreed with archived observations. No new upstream run.
+  Budget, 114 audit and archive tests and scope checks passed. Full
+  workflows were waived.
+
+Local evidence branch `rustdoc-boxes-20261231` at
+`69c79cb20364de9ff8439649645d89dbe90bbcbe` retains
+`docs/evidence/2026-12-31-boxes` (54 files, 197,379 bytes,
+digest `aad151d709d60435178dee23e4fbd0fc378218c43a6029663c75baf9c901e710`).
+
+- Whole-file SHA-256 `crates/hypermesh/fuzz/fuzz_targets/boolean_box_oracle.rs` `4567c6400cdf9cc2c8cf102057109a9b54cae10974250f5fd0b72d37d5706f2e`
+- Whole-file SHA-256 `crates/hypermesh/fuzz/fuzz_targets/boolean_pipeline.rs` `517c5c1ded3facbb01a13f62c04f9601fc837988219200f8654dcf5920a0fe8b`
+- Whole-file SHA-256 `crates/hypermesh/fuzz/fuzz_targets/support/translated_box_boundary.rs` `176fd9e2ef674d552703faf4222d076643dafa314e2b5eef755cd5647f370791`
+- Whole-file SHA-256 `crates/hypermesh/fuzz/fuzz_targets/boolean_hyperreal_representations.rs` `7c91cdd70cf80fcbdd8e25406c1f207b9328114b41824127fc512aff9e791d21`

@@ -1,10 +1,14 @@
 //! Compare oriented polygonal boundaries in the common translation frame of
-//! two axis-aligned boxes. Each coordinate must have an exact rational proof.
+//! one to four axis-aligned boxes. Each coordinate needs a rational proof.
+//! The integer fixture uses zero translation.
 
 use crate::planar_edges::PlanarEdges;
 
 use hypermesh::{BooleanMeshResult, BooleanOp, Point3, Real};
 use hyperreal::Rational;
+
+/// Low and high corners of a positive-volume box in the local integer frame.
+pub(super) type Bounds = ([i64; 3], [i64; 3]);
 
 /// Undo the common translation without rounding. Decline the whole chart if
 /// any output coordinate lacks a rational normal form in this frame.
@@ -60,19 +64,39 @@ impl EdgeChanges {
     }
 }
 
-/// Compare each face plane as a compact oriented planar chain. The boundary
-/// of the expected solid follows by linearity from the indicator functions of
-/// the two boxes and their intersection. On each line, endpoint changes fix
-/// the edge multiplicities because they vanish beyond the finite segments.
-/// On each plane, those edges fix the signed face multiplicities for the same
-/// reason. Coplanar retriangulation and edge subdivision preserve the test.
-/// Mesh validity and provenance are separate checks.
+/// Coefficient of a nonempty subset intersection in the result indicator.
+/// Union expands 1 − ∏(1 − xᵢ), difference expands x₀ times the product of (1 − xᵢ)
+/// over the remaining operands, and parity expands (1 − ∏(1 − 2xᵢ))/2.
+/// Operand zero occupies the low bit. At most four boxes give magnitude ≤ 8.
+fn coefficient(op: BooleanOp, subset: u32, all: u32) -> i64 {
+    let degree = subset.count_ones();
+    match op {
+        BooleanOp::Intersection => i64::from(subset == all),
+        BooleanOp::Difference if subset & 1 == 0 => 0,
+        BooleanOp::Union | BooleanOp::Difference => (-1_i64).pow(degree - 1),
+        BooleanOp::SymmetricDifference => (-2_i64).pow(degree - 1),
+    }
+}
+
+/// Compare a validated, nondegenerate row to the bounded result on one to
+/// four boxes. The indicator expansion gives at most fifteen intersections.
+/// Linearity gives the oriented boundary even when operands coincide.
+/// Lower-dimensional intersections make no contribution after regularization.
+///
+/// Endpoint changes fix edge multiplicities on each line because they vanish
+/// beyond the finite segments. Those edges fix signed face multiplicities
+/// on each plane for the same reason. Retriangulation and subdivision are
+/// immaterial. Check mesh validity, canonical emptiness and provenance separately.
 pub(super) fn matches(
     vertices: &[[Rational; 3]],
     row: &BooleanMeshResult,
     op: BooleanOp,
-    shift: [i64; 3],
+    boxes: &[Bounds],
 ) -> bool {
+    assert!((1..=4).contains(&boxes.len()));
+    if row.exterior_inside {
+        return false;
+    }
     let mut changes = EdgeChanges::default();
     for triangle in &row.triangles {
         let [a, b, c] = triangle.map(|index| &vertices[index as usize]);
@@ -83,19 +107,23 @@ pub(super) fn matches(
             changes.planes[axis].add_edge(axis, start, end, 1);
         }
     }
-    let (left, right, intersection) = match op {
-        BooleanOp::Union => (1, 1, -1),
-        BooleanOp::Intersection => (0, 0, 1),
-        BooleanOp::Difference => (1, 0, -1),
-        BooleanOp::SymmetricDifference => (1, 1, -2),
-    };
-    let high = shift.map(|n| n + 3);
-    changes.add_box([0; 3], [3; 3], -left);
-    changes.add_box(shift, high, -right);
-    changes.add_box(
-        shift.map(|n| n.max(0)),
-        high.map(|n| n.min(3)),
-        -intersection,
-    );
+    let all = (1_u32 << boxes.len()) - 1;
+    for subset in 1..=all {
+        let weight = coefficient(op, subset, all);
+        if weight == 0 {
+            continue;
+        }
+        let (mut low, mut high) = boxes[subset.trailing_zeros() as usize];
+        let mut rest = subset & (subset - 1);
+        while rest != 0 {
+            let (min, max) = boxes[rest.trailing_zeros() as usize];
+            for axis in 0..3 {
+                low[axis] = low[axis].max(min[axis]);
+                high[axis] = high[axis].min(max[axis]);
+            }
+            rest &= rest - 1;
+        }
+        changes.add_box(low, high, -weight);
+    }
     changes.planes.iter().all(PlanarEdges::is_balanced)
 }

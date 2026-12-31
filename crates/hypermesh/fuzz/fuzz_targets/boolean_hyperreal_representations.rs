@@ -41,6 +41,11 @@ fn translated_box(base: &Real, offset: [i64; 3], extent: i64) -> TriangleMesh {
     support::box_from_coordinates(coordinate)
 }
 
+/// Bound both side-three cubes after removing the shared scalar translation.
+fn local_boxes(shift: [i64; 3]) -> [translated_box_boundary::Bounds; 2] {
+    [([0; 3], [3; 3]), (shift, shift.map(|x| x + 3))]
+}
+
 /// Compute material volume from the three overlap lengths, independently of
 /// the output mesh. Face, edge and point contacts have zero overlap volume.
 fn expected_volume(op: hypermesh::BooleanOp, shift: [i64; 3]) -> i64 {
@@ -89,11 +94,12 @@ fn check_roots(
     );
     let vertices = translated_box_boundary::local_vertices(&batch.vertices, base)
         .ok_or(BoxCheckError::UnverifiedLocalChart)?;
+    let boxes = local_boxes(shift);
     for (root, (row, &op)) in batch.results.iter().zip(ops).enumerate() {
         let expected = expected_volume(op, shift);
         if row.exterior_inside
             || row.triangles.is_empty() != (expected == 0)
-            || !translated_box_boundary::matches(&vertices, row, op, shift)
+            || !translated_box_boundary::matches(&vertices, row, op, &boxes)
         {
             return Err(BoxCheckError::Boundary(root));
         }
@@ -317,7 +323,7 @@ mod tests {
             &vertices,
             &row,
             BooleanOp::Difference,
-            [4, 0, 0]
+            &local_boxes([4, 0, 0])
         ));
         // Moving the midpoint off the cube face keeps the IDs but changes the geometry.
         vertices[m as usize][2] = Rational::new(4);
@@ -325,7 +331,7 @@ mod tests {
             &vertices,
             &row,
             BooleanOp::Difference,
-            [4, 0, 0]
+            &local_boxes([4, 0, 0])
         ));
     }
 

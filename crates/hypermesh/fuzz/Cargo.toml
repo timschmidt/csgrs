@@ -42,7 +42,7 @@ doc = false
 [[bin]]
 name = "boolean_box_oracle"
 path = "fuzz_targets/boolean_box_oracle.rs"
-test = false
+test = true
 doc = false
 
 [[bin]]
