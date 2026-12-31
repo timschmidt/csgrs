@@ -14,6 +14,18 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Taylor projections and bivariate bindings (30 December 2026)
+
+Keep fallible coefficient groups, noise rankings, query rows and graph
+bindings. Across [56 paired cases](rustdoc-audit.part-6.md#taylor-projections-and-bivariate-bindings-30-december-2026)
+no allocation count or measured peak grew. At order 64 the affine map
+saved 7,112 peak bytes. The nested query took 10.2% less time at order
+16 and 5.5% more at order one on the repeat run. Compiling 64 quotients
+saved four requests and took 3.5% longer. Development text, data and BSS
+together shrank 4,112 bytes for the noise example and grew 12 bytes for
+the quotient probe. Recheck short joins and small graphs when changing
+polynomial construction or table reservations.
+
 ### Reachability history and endpoint transport (30 December 2026)
 
 Keep fallible partition and prefix storage and charge nested native

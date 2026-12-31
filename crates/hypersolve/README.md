@@ -302,6 +302,10 @@ serialized derived coefficients or flags are not proof. This is an image of a
 function, not an ODE coordinate-change certificate or nonlinear model arithmetic.
 The graph/native budgets apply with the existing scalar/payload exclusions;
 entry checks are stage-local, not a total live-memory bound.
+When storage for monomial groups, coefficients or projections is refused,
+the affine operation returns `TaylorError::Expression` carrying
+`ExpressionError::StorageUnavailable` inside `TaylorAffineError::Taylor`.
+Keep a shared source handle and the map recipe for retry.
 
 `taylor-noise` adds `TaylorNoiseModel` over an existing `TaylorAffineModel`.
 It retains at most a requested number of shared monomial columns, ranked by
@@ -317,6 +321,8 @@ Replay the original Taylor definition/request, affine map and capacity. Graph
 and native budgets cover selection and queries, with the existing exact-scalar
 and heap-byte exclusions. See the Hyperdynamics `taylor_noise` example for a
 field-image consumer; no ODE noise-propagation guarantee is implied.
+Noise ranking, residual and query tables use the same storage diagnostic.
+A failed observation leaves the selected columns available for another query.
 
 Enable `taylor-polynomial` for `TaylorPolynomialModel` output maps over an
 existing shared Taylor model. Validated `ExpressionProgram` maps may use constants,
@@ -324,7 +330,10 @@ inputs, negation, addition, subtraction and multiplication. Products retain exac
 coefficients and account for every truncated monomial and residual cross-product;
 generated models accept further maps without new differentiation. Subdomain
 queries return `TaylorRange`, the existing Cartesian image carrier, preserving
-empty/unit products. Replay the original source/request and each map definition.
+empty/unit products. Queries borrow the retained powers. Refusal of a query
+table returns the original graph storage error inside `TaylorPolynomialError`.
+The model remains available for retry. Replay the original source/request
+and each map definition.
 Division and transcendental maps go through `apply` under `taylor-composition`,
 and `taylor-combination` below combines independently centered models. Use `taylor-affine` when composing linear maps
 against the original residual coordinates is the intended operation.

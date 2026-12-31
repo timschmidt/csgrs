@@ -60,6 +60,9 @@ impl TaylorNoiseColumn {
 /// inherited exact-Real payload/refinement, heap-byte and in-scalar cancellation
 /// exclusions remain. Shared source storage is retained, not counted as a copy.
 /// Explicit clones are caller-owned work, outside construction/query budgets.
+/// Refusal of ranking, residual or projection tables returns
+/// [`ExpressionError::StorageUnavailable`] through [`TaylorError::Expression`].
+/// A failed query leaves the selected columns and source available for retry.
 #[derive(Clone, Debug)]
 pub struct TaylorNoiseModel {
     /// Original affine certificate used for exact coefficients and independent projection.
@@ -121,7 +124,10 @@ impl TaylorNoiseModel {
         let shifts = model::shifts(&request.domain, &request.center, graph, arithmetic)?;
         let one = DyadicInterval::point(1.into(), 0)?;
         let mut constant = 0;
-        let mut candidates = Vec::new();
+        // Every nonempty affine source has exactly one constant.
+        let count = terms - 1;
+        let capacity = capacity.min(count);
+        let mut candidates = graph_row(count.min(graph.remaining_work()))?;
         for (index, term) in source.terms.iter().enumerate() {
             graph.charge(1)?;
             if term.powers().is_empty() {
@@ -129,7 +135,7 @@ impl TaylorNoiseModel {
                 continue;
             }
             let (_, domain) = model::contribution(
-                &term.monomial,
+                term.powers(),
                 &one,
                 &shifts,
                 source.source.source().definition(),
@@ -155,7 +161,7 @@ impl TaylorNoiseModel {
         }
         // Fallible exact comparisons share both budgets. Never use a guessed
         // ordering or an infallible sort closure when comparison can exhaust.
-        let mut selected: Vec<usize> = Vec::new();
+        let mut selected: Vec<usize> = graph_row(capacity.min(graph.remaining_work()))?;
         if capacity != 0 {
             for (index, candidate) in candidates.iter().enumerate() {
                 graph.charge(1)?;
@@ -177,22 +183,26 @@ impl TaylorNoiseModel {
                     // Include element moves in structural work before mutation.
                     graph.charge(selected.len() - position)?;
                     graph.charge(1)?;
+                    // The last entry would be truncated. Evict it before
+                    // insertion so a full table never needs a spare slot.
+                    if selected.len() == capacity {
+                        selected.pop();
+                    }
                     selected.insert(position, index);
-                    selected.truncate(capacity);
                 }
             }
         }
-        let mut columns = Vec::new();
+        let mut columns = graph_row(selected.len().min(graph.remaining_work()))?;
         for index in selected {
             graph.charge(1)?;
             columns.push(candidates[index].take().expect("selected once"));
         }
-        let mut discarded_remainder = Vec::new();
+        let mut discarded_remainder = graph_row(outputs.min(graph.remaining_work()))?;
         for _ in &source.remainder {
             graph.charge(1)?;
             discarded_remainder.push(model::zero()?);
         }
-        let mut discarded = Vec::new();
+        let mut discarded = graph_row((count - columns.len()).min(graph.remaining_work()))?;
         for candidate in candidates {
             graph.charge(1)?;
             let Some(candidate) = candidate else { continue };
@@ -208,7 +218,7 @@ impl TaylorNoiseModel {
             }
             discarded.push(candidate.term);
         }
-        let mut remainder = Vec::new();
+        let mut remainder = graph_row(outputs.min(graph.remaining_work()))?;
         for (original, omitted) in source.remainder.iter().zip(&discarded_remainder) {
             graph.charge(1)?;
             remainder.push(original.add(omitted, arithmetic)?);
@@ -265,14 +275,16 @@ impl TaylorNoiseModel {
         graph.check_entries(&[entries, map.rows.len(), self.source.map.rows.len()])?;
         graph.charge(map.rows.len())?;
         if self.source.range.is_empty() {
+            let bounds = model::filled_row(map.rows.len(), DyadicInterval::empty())?;
             graph.charge(0)?;
             return Ok(TaylorAffineRange {
-                bounds: vec![DyadicInterval::empty(); map.rows.len()],
+                bounds,
                 empty: true,
             });
         }
         let precision = self.source.source.request().precision;
-        let mut bounds = Vec::new();
+        let mut bounds = graph_row(map.rows.len())?;
+        let mut weights = Vec::new();
         for (output, row) in map.rows.iter().enumerate() {
             graph.charge(row.coefficients.len())?;
             let constant = Real::sum_products(
@@ -299,13 +311,7 @@ impl TaylorNoiseModel {
                     continue;
                 }
                 graph.charge(row.coefficients.len())?;
-                let weights: Vec<_> = self
-                    .source
-                    .map
-                    .rows
-                    .iter()
-                    .map(|source_row| source_row.coefficients[column].clone())
-                    .collect();
+                self.source.map.column(column, &mut weights)?;
                 let coefficient = Real::sum_products(&row.coefficients, &weights)
                     .map_err(TaylorAffineError::Scalar)?;
                 let weight = DyadicInterval::from_real(&coefficient, precision, arithmetic)?;

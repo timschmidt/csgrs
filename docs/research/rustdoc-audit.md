@@ -66713,17 +66713,22 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Reachability history and endpoint transport](rustdoc-audit.part-6.md#reachability-history-and-endpoint-transport-30-december-2026)
 
+## Taylor projections and bivariate bindings (30 December 2026)
+
+[Taylor projections and bivariate bindings](rustdoc-audit.part-6.md#taylor-projections-and-bivariate-bindings-30-december-2026)
+
 ## Next work
 
-At this checkpoint 621 Rust files match explicit versions and 2,997
+At this checkpoint 630 Rust files match explicit versions and 2,988
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
-Follow Hypersolve's affine noise and polynomial combination tables,
-dyadic and matrix storage, and wide derivative lookups. Revisit
+Follow polynomial construction through `TaylorPolynomialTerms` insertions,
+expansion and shifts, `model_over_image`, `append_join`, output vectors and
+shared owners. Check retained join history, recursive query and drop
+depth, boxed derivative rules and wide derivative lookups. Revisit
 aggregate accounting across nested QR, Taylor and adaptive histories.
-Check Hypersolve's bivariate binding
-and output vectors and local boxed derivative rules. Revisit named
-symbol copying and primitive estimate initialization on wide inputs.
+Check named symbol copying and primitive estimate initialization on
+wide inputs.
 Review the remaining Hypercurve
 `rational_bezier_general.rs` consumers and open path compositions.
 Check the fallback for private scalar owners, boxed fractions and

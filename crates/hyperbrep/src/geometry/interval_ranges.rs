@@ -143,8 +143,9 @@ impl SurfaceRangeBox<'_> {
 /// homogeneous-control cache is never populated by this operation: a cold source
 /// uses a temporary weighted grid. A warm source lends its existing rows.
 /// Refusal of the temporary grid, coefficient tables or conversion scratch
-/// propagates through [`SurfaceRangeError::Geometry`]. Polynomial expansion
-/// inside Hypersolve can still allocate independently.
+/// propagates through [`SurfaceRangeError::Geometry`]. Refused binding, node
+/// or output storage in the quotient compiler returns
+/// [`SurfaceRangeError::Expression`] with [`ExpressionError::StorageUnavailable`].
 ///
 /// Only [`SurfaceKind::RationalBezier`] is accepted. Even a clamped, single-span
 /// NURBS patch returns [`SurfaceRangeError::UnsupportedSurface`] with its own kind.

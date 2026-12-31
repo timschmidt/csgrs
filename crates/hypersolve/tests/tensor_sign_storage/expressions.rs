@@ -217,5 +217,41 @@ fn duplicate_and_missing_bindings_follow_source_order() {
     );
 }
 
+/// Interrupt binding, graph and output storage for an empty list and for
+/// nine ragged numerators. Reuse the same denominator on each retry.
+#[test]
+fn bivariate_tables() {
+    use hypersolve::BivariatePolynomial;
+    let axes = [SymbolId(7), SymbolId(2)];
+    let weight = BivariatePolynomial::new(vec![vec![0.into(), 1.into()]]);
+    let rows: Vec<_> = (0..9)
+        .map(|n| BivariatePolynomial::new(vec![vec![], vec![], vec![n.into()]]))
+        .collect();
+    for count in [0, rows.len()] {
+        let program = interrupt_each(|| {
+            |b: &mut ExpressionBudget| {
+                ExpressionProgram::from_bivariate_quotients(&rows[..count], &weight, axes, b)
+            }
+        });
+        assert_eq!(program.definition().variables, axes);
+        // At (u,v) = (2,4), each n*u²/v equals n, including n = 0.
+        assert_eq!(
+            program
+                .eval_real(&[2.into(), 4.into()], &mut budget())
+                .unwrap(),
+            (0..count)
+                .map(|n| hyperreal::Real::from(n as i32))
+                .collect::<Vec<_>>()
+        );
+        if count > 0 {
+            let guard = program.definition().outputs[0];
+            assert!(matches!(
+                program.eval_real(&[2.into(),0.into()], &mut budget()),
+                Err(ExpressionError::Scalar { node, .. }) if node == guard
+            ));
+        }
+    }
+}
+
 /// Verify graph storage through each source-bound transformation and primitive view.
 mod adapters;

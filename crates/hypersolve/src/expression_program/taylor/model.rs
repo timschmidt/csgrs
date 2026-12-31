@@ -268,7 +268,7 @@ impl TaylorModel {
                 DyadicInterval::from_real(&term.coefficient, self.request.precision, arithmetic)?;
             let request = &self.requests[term.request];
             let (_, contribution) = contribution(
-                request,
+                &request.powers,
                 &coefficient,
                 &shifts,
                 source,
@@ -551,7 +551,7 @@ impl ExpressionProgram {
                     DyadicInterval::from_real(&term.coefficient, request.precision, arithmetic)?;
                 let bound = regularity.values()[entry].sub(&center, arithmetic)?;
                 let (monomial, contribution) = contribution(
-                    spec,
+                    &spec.powers,
                     &bound,
                     &shifts,
                     source,
@@ -637,7 +637,7 @@ impl ExpressionProgram {
                     Partials::Natural(bounds) => bounds[outputs + index].clone(),
                 };
                 let (monomial, contribution) = contribution(
-                    spec,
+                    &spec.powers,
                     &bound,
                     &shifts,
                     source,
@@ -821,7 +821,7 @@ fn shifts(
 }
 /// Bound a sparse centered monomial and its signed product. A proved zero factor gives exact zero without forming the monomial.
 fn contribution(
-    request: &CoefficientRequest,
+    powers: &[(SymbolId, usize)],
     coefficient: &DyadicInterval,
     shifts: &[DyadicInterval],
     source: &ExpressionDefinition,
@@ -833,7 +833,7 @@ fn contribution(
         return Ok((None, zero()?));
     }
     let mut monomial = DyadicInterval::point(1.into(), 0)?;
-    for &(variable, exponent) in &request.powers {
+    for &(variable, exponent) in powers {
         graph.charge(source.variables.len())?;
         let slot = source
             .variables

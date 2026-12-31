@@ -126,6 +126,17 @@ fn construction_budget_boundaries_cancellation_and_retry_are_explicit() {
     ));
     assert_eq!(cancelled.remaining_work(), 1_000_000);
     assert_eq!(build(&mut budget()).unwrap().definition(), definition);
+    #[cfg(feature = "dispatch-trace")]
+    {
+        // Copying this complete coefficient grid needs no scalar decisions.
+        use hyperreal::dispatch_trace;
+        dispatch_trace::reset();
+        let repeated = dispatch_trace::with_recording(|| build(&mut budget()).unwrap());
+        let trace = dispatch_trace::take_trace();
+        assert_eq!(repeated.definition(), definition);
+        assert!(trace.dispatch.is_empty(), "{trace:?}");
+        assert_eq!(trace.rational, Default::default());
+    }
     assert!(matches!(
         ExpressionProgram::from_bivariate_quotients(&[], &w, [SymbolId(9); 2], &mut budget()),
         Err(ExpressionError::DuplicateVariable(SymbolId(9)))
@@ -175,7 +186,8 @@ fn bivariate_quotients_preserve_axis_order_and_independent_derivatives() {
     );
 }
 
-/// Evaluate the degree-34 radical quotient and its two analytic partials at (1,1) by strict comparison.
+/// Check the bidegree-(34,3) numerator on the diagonal and both analytic
+/// partials of the guarded quotient at (1,1) by strict comparison.
 #[test]
 fn high_degree_algebraic_coefficients_retain_independent_values_and_derivatives() {
     // P=sqrt(2)*u^34*v^3+3, W=1+v. This is outside a low-degree catalog.
@@ -193,6 +205,21 @@ fn high_degree_algebraic_coefficients_retain_independent_values_and_derivatives(
     let jacobian = program
         .jacobian(&[SymbolId(8), SymbolId(3)], &mut budget())
         .unwrap();
+    // Scaling both axes exposes total degree 37, even though the
+    // first variable alone occurs to degree 34.
+    let diagonal = program
+        .eval_real(&[2.into(), 2.into()], &mut budget())
+        .unwrap();
+    let reference = (Real::from(1_i64 << 37) * &alpha + Real::from(3)) / Real::from(3);
+    assert_eq!(
+        hyperlimit::compare_reals(
+            &diagonal[0],
+            &reference.unwrap(),
+            hyperlimit::PredicatePolicy::STRICT
+        )
+        .value(),
+        Some(std::cmp::Ordering::Equal)
+    );
     let values = jacobian
         .program()
         .eval_real(&[1.into(), 1.into()], &mut budget())

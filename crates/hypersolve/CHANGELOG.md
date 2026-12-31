@@ -2,6 +2,15 @@
 
 ## [0.4.0] - Unreleased
 
+- Bivariate quotient compilation reports refused binding and output
+  storage, including a binding failure with no requested outputs.
+
+- Polynomial, composition and join queries borrow the retained monomials
+  and report refused output and parameter tables.
+
+- Taylor affine and noise operations report table storage refusal.
+  A full ranking can replace a weaker column without an extra slot.
+
 - Centered Taylor models, subdomain queries and ODE series report table
   storage failures. Dense partials use degree ranges to locate convolution
   pairs. Short derivative paths share traversal storage across requests.

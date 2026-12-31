@@ -179,3 +179,400 @@ fn qr() {
         [4, -4, 4].map(Real::from)
     );
 }
+
+/// Recover the original coefficient and residual coordinates after each interrupted map.
+#[cfg(feature = "taylor-affine")]
+mod taylor {
+    use super::{budget, graph_error, interrupt_each, source};
+    use hyperinterval::{DyadicBudget, DyadicInterval};
+    use hyperreal::Real;
+    #[cfg(feature = "taylor-noise")]
+    use hypersolve::expression_program::TaylorNoiseModel;
+    use hypersolve::expression_program::{
+        ExpressionBudget, TaylorAffineMap, TaylorAffineModel, TaylorAffineRow, TaylorModel,
+        TaylorRequest,
+    };
+    use std::sync::Arc;
+
+    /// Keep the dyadic work limit independent of graph refusals and cancellation.
+    fn scalar() -> DyadicBudget {
+        DyadicBudget::new(1024, 10_000_000)
+    }
+
+    /// Small exact integer endpoints avoid allocating scalar payloads.
+    fn interval(a: i32, b: i32) -> DyadicInterval {
+        DyadicInterval::new(a.into(), b.into(), 0).unwrap()
+    }
+
+    /// Expand (x+y, −x−y, z) about zero with an extra unused binding.
+    fn model(order: usize, domain: DyadicInterval) -> Arc<TaylorModel> {
+        Arc::new(
+            source()
+                .taylor_model(
+                    TaylorRequest {
+                        center: vec![interval(0, 0); 4],
+                        domain: vec![domain; 4],
+                        order,
+                        precision: -16,
+                    },
+                    &mut budget(),
+                    &mut scalar(),
+                )
+                .unwrap(),
+        )
+    }
+
+    /// Map the original rows to (2x+2y+z+3, x+y).
+    fn map() -> TaylorAffineMap {
+        TaylorAffineMap {
+            input_count: 3,
+            rows: vec![
+                TaylorAffineRow {
+                    coefficients: vec![1.into(), (-1).into(), 1.into()],
+                    offset: 3.into(),
+                },
+                TaylorAffineRow {
+                    coefficients: vec![1.into(), 0.into(), 0.into()],
+                    offset: 0.into(),
+                },
+            ],
+        }
+    }
+
+    /// Remove twice the second output from the first to isolate z+3.
+    fn difference() -> TaylorAffineMap {
+        TaylorAffineMap {
+            input_count: 2,
+            rows: vec![TaylorAffineRow {
+                coefficients: vec![1.into(), (-2).into()],
+                offset: 0.into(),
+            }],
+        }
+    }
+
+    /// Recover sorted monomials, compose weights and enclose again on a singleton.
+    #[test]
+    fn affine_tables() {
+        let original = model(1, interval(-1, 1));
+        let affine = interrupt_each(|| {
+            let input = map();
+            let original = original.clone();
+            move |b: &mut ExpressionBudget| {
+                TaylorAffineModel::new(original, input, b, &mut scalar()).map_err(graph_error)
+            }
+        });
+        assert!(Arc::ptr_eq(affine.source(), &original));
+        assert_eq!(affine.terms().len(), 4);
+        for (term, id) in affine.terms()[1..].iter().zip([1, 5, 9]) {
+            assert_eq!(term.powers(), [(hypersolve::SymbolId(id), 1)]);
+        }
+        let projected = interrupt_each(|| {
+            let input = difference();
+            let affine = &affine;
+            move |b: &mut ExpressionBudget| {
+                affine
+                    .transform(input, b, &mut scalar())
+                    .map_err(graph_error)
+            }
+        });
+        assert!(Arc::ptr_eq(projected.source(), &original));
+        assert_eq!(
+            projected.map().rows[0].coefficients,
+            [-1, -1, 1].map(Real::from)
+        );
+        assert_eq!(projected.range().bounds(), [interval(2, 4)]);
+        let point = [1, 0, 1, -1].map(|n| interval(n, n));
+        let range = interrupt_each(|| {
+            |b: &mut ExpressionBudget| {
+                projected
+                    .enclose_on(&point, b, &mut scalar())
+                    .map_err(graph_error)
+            }
+        });
+        assert_eq!(range.bounds(), [interval(2, 2)]);
+    }
+
+    /// Cross the 32-key lookup threshold, then match the other output's
+    /// repeated powers using that index. The exact difference is x³³.
+    #[test]
+    fn indexed_groups() {
+        use hypersolve::{Expr, SymbolId, expression_program::ExpressionProgram};
+        let id = SymbolId(7);
+        let power = Expr::anonymous_symbol(id).powi(33);
+        let program = ExpressionProgram::compile(
+            &[Expr::int(3) * power.clone(), power],
+            &[id],
+            &mut budget(),
+        )
+        .unwrap();
+        let original = Arc::new(
+            program
+                .taylor_model(
+                    TaylorRequest {
+                        center: vec![interval(0, 0)],
+                        domain: vec![interval(-1, 1)],
+                        order: 33,
+                        precision: -16,
+                    },
+                    &mut ExpressionBudget::new(1_000_000, 10_000_000),
+                    &mut scalar(),
+                )
+                .unwrap(),
+        );
+        let affine = interrupt_each(|| {
+            let input = difference();
+            let original = original.clone();
+            move |b: &mut ExpressionBudget| {
+                TaylorAffineModel::new(original, input, b, &mut scalar()).map_err(graph_error)
+            }
+        });
+        assert_eq!(affine.terms().len(), 34);
+        assert!(affine.terms()[0].powers().is_empty());
+        for (degree, term) in affine.terms().iter().enumerate() {
+            if degree > 0 {
+                assert_eq!(term.powers(), [(id, degree)]);
+            }
+            assert_eq!(term.coefficients(), [Real::from(u8::from(degree == 33))]);
+        }
+        assert_eq!(affine.remainder(), [interval(0, 0)]);
+        assert_eq!(affine.range().bounds(), [interval(-1, 1)]);
+    }
+
+    /// Cancel the two opposite rows and retain z in the original coordinates.
+    #[cfg(feature = "taylor-polynomial")]
+    fn projection() -> hypersolve::expression_program::TaylorPolynomialModel {
+        use hypersolve::{
+            Expr, SymbolId,
+            expression_program::{ExpressionProgram, TaylorPolynomialModel},
+        };
+        let variables = [10, 11, 12].map(SymbolId);
+        let [x, y, z] = variables.map(Expr::anonymous_symbol);
+        let program = ExpressionProgram::compile(&[x + y + z], &variables, &mut budget()).unwrap();
+        TaylorPolynomialModel::new(
+            model(1, interval(-1, 1)),
+            program,
+            &mut budget(),
+            &mut scalar(),
+        )
+        .unwrap()
+    }
+
+    /// Check a nonempty singleton and a vacuous subbox after interrupting
+    /// every table allocation. The retained full image must stay available.
+    #[cfg(feature = "taylor-polynomial")]
+    fn verify_queries(
+        model: &hypersolve::expression_program::TaylorPolynomialModel,
+        expected: &[i32],
+    ) {
+        for domain in [interval(1, 1), DyadicInterval::empty()] {
+            let query = [
+                interval(0, 0),
+                interval(-1, -1),
+                interval(0, 0),
+                domain.clone(),
+            ];
+            let result = interrupt_each(|| {
+                |b: &mut ExpressionBudget| {
+                    model
+                        .enclose_on(&query, b, &mut scalar())
+                        .map_err(graph_error)
+                }
+            });
+            assert_eq!(result.is_empty(), domain.is_empty());
+            assert_eq!(result.bounds().len(), expected.len());
+            // Integer dyadic queries need no fresh Hyperreal decisions.
+            #[cfg(feature = "dispatch-trace")]
+            {
+                use hyperreal::dispatch_trace;
+                dispatch_trace::reset();
+                let repeated = dispatch_trace::with_recording(|| {
+                    model
+                        .enclose_on(&query, &mut budget(), &mut scalar())
+                        .unwrap()
+                });
+                let trace = dispatch_trace::take_trace();
+                assert_eq!(repeated.bounds(), result.bounds());
+                assert_eq!(repeated.is_empty(), result.is_empty());
+                assert!(trace.dispatch.is_empty(), "{trace:?}");
+                assert_eq!(trace.rational, Default::default());
+            }
+            for (value, &n) in result.bounds().iter().zip(expected) {
+                assert_eq!(
+                    value,
+                    &if domain.is_empty() {
+                        DyadicInterval::empty()
+                    } else {
+                        interval(n, n)
+                    }
+                );
+            }
+            assert_eq!(
+                model.range(),
+                expected
+                    .iter()
+                    .map(|&n| interval(-n, n))
+                    .collect::<Vec<_>>()
+            );
+        }
+    }
+
+    /// A raw map must keep its exact cancellation on the restricted box.
+    #[cfg(feature = "taylor-polynomial")]
+    #[test]
+    fn polynomial_queries() {
+        verify_queries(&projection(), &[1]);
+    }
+
+    /// Double the argument, reusing the symbol of the last source binding.
+    #[cfg(feature = "taylor-composition")]
+    fn double() -> Arc<TaylorModel> {
+        use hypersolve::{Expr, SymbolId, expression_program::ExpressionProgram};
+        let z = SymbolId(1);
+        let p = ExpressionProgram::compile(
+            &[Expr::int(2) * Expr::anonymous_symbol(z)],
+            &[z],
+            &mut budget(),
+        )
+        .unwrap();
+        Arc::new(
+            p.taylor_model(
+                TaylorRequest {
+                    center: vec![interval(0, 0)],
+                    domain: vec![interval(-1, 1)],
+                    order: 1,
+                    precision: -16,
+                },
+                &mut budget(),
+                &mut scalar(),
+            )
+            .unwrap(),
+        )
+    }
+
+    /// Reuse the certified image as the input to a second model.
+    #[cfg(feature = "taylor-composition")]
+    #[test]
+    fn composed_queries() {
+        let stage = projection()
+            .compose(double(), &mut budget(), &mut scalar())
+            .unwrap();
+        verify_queries(&stage, &[2]);
+    }
+
+    /// Project the operand parameter by symbol and append its certified
+    /// row to the preceding image, including a generated operand's history.
+    #[cfg(feature = "taylor-combination")]
+    #[test]
+    fn joined_queries() {
+        let left = projection();
+        let joined = left.join(double(), &mut budget(), &mut scalar()).unwrap();
+        verify_queries(&joined, &[1, 2]);
+        let nested = left.join(joined, &mut budget(), &mut scalar()).unwrap();
+        verify_queries(&nested, &[1, 1, 2]);
+    }
+
+    /// A later wider term evicts the first candidate even at full capacity.
+    /// The two equal widths retain canonical order when both fit.
+    #[cfg(feature = "taylor-noise")]
+    #[test]
+    fn noise_tables() {
+        let affine = Arc::new(
+            TaylorAffineModel::new(
+                model(1, interval(-1, 1)),
+                map(),
+                &mut budget(),
+                &mut scalar(),
+            )
+            .unwrap(),
+        );
+        for (capacity, expected) in [
+            (0, &[][..]),
+            (1, &[2][..]),
+            (2, &[2, 3][..]),
+            (usize::MAX, &[2, 3, 1][..]),
+        ] {
+            let noise = interrupt_each(|| {
+                |b: &mut ExpressionBudget| {
+                    TaylorNoiseModel::new(affine.clone(), capacity, b, &mut scalar())
+                        .map_err(graph_error)
+                }
+            });
+            assert!(Arc::ptr_eq(noise.source(), &affine));
+            assert!(
+                noise
+                    .columns()
+                    .iter()
+                    .map(|c| c.term_index())
+                    .eq(expected.iter().copied())
+            );
+            assert!(
+                noise
+                    .discarded_terms()
+                    .iter()
+                    .copied()
+                    .eq((1..=3).filter(|i| !expected.contains(i)))
+            );
+            let query = difference();
+            let range = interrupt_each(|| {
+                |b: &mut ExpressionBudget| {
+                    noise.enclose(&query, b, &mut scalar()).map_err(graph_error)
+                }
+            });
+            let radius = 1 + 4 * (2 - capacity.min(2) as i32);
+            assert_eq!(range.bounds(), [interval(3 - radius, 3 + radius)]);
+        }
+    }
+
+    /// Both mapped rows use the first original residual. It must cancel
+    /// before projection even when no monomial has been retained.
+    #[cfg(feature = "taylor-noise")]
+    #[test]
+    fn residual_columns() {
+        let mut duplicate = map();
+        duplicate.rows[0].coefficients = vec![2.into(), 0.into(), 0.into()];
+        let affine = Arc::new(
+            TaylorAffineModel::new(
+                model(0, interval(-1, 1)),
+                duplicate,
+                &mut budget(),
+                &mut scalar(),
+            )
+            .unwrap(),
+        );
+        assert_ne!(affine.remainder()[0], interval(0, 0));
+        let noise = TaylorNoiseModel::new(affine, 0, &mut budget(), &mut scalar()).unwrap();
+        let query = difference();
+        let range = interrupt_each(|| {
+            |b: &mut ExpressionBudget| noise.enclose(&query, b, &mut scalar()).map_err(graph_error)
+        });
+        assert_eq!(range.bounds(), [interval(3, 3)]);
+    }
+
+    /// Empty products still require a correctly sized output table.
+    #[test]
+    fn empty_rows() {
+        let original = model(1, DyadicInterval::empty());
+        let affine = interrupt_each(|| {
+            let input = map();
+            let original = original.clone();
+            move |b: &mut ExpressionBudget| {
+                TaylorAffineModel::new(original, input, b, &mut scalar()).map_err(graph_error)
+            }
+        });
+        assert!(affine.range().is_empty());
+        assert_eq!(affine.range().bounds(), vec![DyadicInterval::empty(); 2]);
+        #[cfg(feature = "taylor-noise")]
+        {
+            let noise =
+                TaylorNoiseModel::new(Arc::new(affine), 1, &mut budget(), &mut scalar()).unwrap();
+            let query = difference();
+            let range = interrupt_each(|| {
+                |b: &mut ExpressionBudget| {
+                    noise.enclose(&query, b, &mut scalar()).map_err(graph_error)
+                }
+            });
+            assert!(range.is_empty());
+            assert_eq!(range.bounds(), [DyadicInterval::empty()]);
+        }
+    }
+}

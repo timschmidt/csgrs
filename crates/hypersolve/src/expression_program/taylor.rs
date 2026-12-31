@@ -25,8 +25,10 @@ pub use model::TaylorRequest;
 ///
 pub use model::TaylorTerm;
 use num::BigInt;
+#[cfg(feature = "taylor-polynomial")]
+use std::collections::BTreeMap;
 #[cfg(feature = "taylor-affine")]
-use std::{collections::BTreeMap, sync::Arc};
+use std::sync::Arc;
 use std::{
     collections::{HashMap, TryReserveError},
     fmt,
@@ -358,12 +360,12 @@ impl ExpressionProgram {
         })
     }
 }
-/// Short derivative paths and small request lists can scan contiguous
+/// Short derivative paths, monomial groups and small request lists can scan contiguous
 /// entries. Once a list grows, index its keys without changing emission order.
 enum Memo<K> {
     /// Search recently computed entries first for short partial paths.
     Short(
-        /// Distinct keys in insertion order paired with generated node indices.
+        /// Distinct keys in insertion order paired with node or group indices.
         Vec<(K, usize)>,
     ),
     /// Promote larger sets once to bound the cost of scanning for a match.
@@ -380,7 +382,7 @@ impl<K: Eq + std::hash::Hash + Copy> Memo<K> {
             Self::Indexed(index) => index.len(),
         }
     }
-    /// Lookup by request contents or by the original node and symbol.
+    /// Look up a request, sparse power list or original node and symbol.
     fn get(&self, key: K) -> Option<usize> {
         match self {
             Self::Short(rows) => rows.iter().rev().find(|row| row.0 == key).map(|row| row.1),

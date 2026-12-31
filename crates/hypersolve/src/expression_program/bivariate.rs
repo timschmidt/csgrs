@@ -12,7 +12,8 @@ impl ExpressionProgram {
     /// The binding order is the polynomial's first axis, then its second axis.
     /// Coefficient rows may be ragged; empty rows and grids are zero. Exact
     /// coefficients and explicit division guards are retained, including for a
-    /// zero numerator. No cancellation, sign test or scalar demotion is applied.
+    /// zero numerator. Construction applies no factor cancellation, sign test
+    /// or scalar demotion.
     /// This constructs a definition, not evidence that the denominator is nonzero
     /// on any domain. Evaluation and regularity certification remain separate.
     ///
@@ -20,7 +21,9 @@ impl ExpressionProgram {
     /// and validation. Entry checks precede graph allocation; scalar payload
     /// cloning/destruction, arithmetic, coefficient growth and total heap bytes
     /// retain the expression budget's exclusions. Cancellation is checked during
-    /// construction and before publication. Failure stores no global state.
+    /// construction and before publication. Refused binding, node or output
+    /// storage returns [`ExpressionError::StorageUnavailable`]. The borrowed
+    /// coefficient grids remain available for retry.
     pub fn from_bivariate_quotients(
         numerators: &[BivariatePolynomial],
         denominator: &BivariatePolynomial,
@@ -35,7 +38,7 @@ impl ExpressionProgram {
         }
         let mut builder = Builder {
             definition: ExpressionDefinition {
-                variables: variables.to_vec(),
+                variables: super::copy_row(&variables)?,
                 nodes: Vec::new(),
                 outputs: Vec::new(),
             },
@@ -45,6 +48,8 @@ impl ExpressionProgram {
         let u = builder.push(ExpressionNode::Variable(SymbolRef::new(variables[0], None)))?;
         let v = builder.push(ExpressionNode::Variable(SymbolRef::new(variables[1], None)))?;
         let weight = append_bivariate(&mut builder, denominator, [u, v])?;
+        builder.definition.outputs =
+            super::graph_row(numerators.len().min(builder.budget.remaining_work()))?;
         for numerator in numerators {
             let numerator = append_bivariate(&mut builder, numerator, [u, v])?;
             let quotient = builder.push(ExpressionNode::Binary {

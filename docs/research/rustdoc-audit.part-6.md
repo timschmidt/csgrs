@@ -14342,3 +14342,151 @@ Local evidence branch `rustdoc-reachability-20261230` at
 `e8df6309d8bacf785d260206c3921d3149ffa1d8` retains
 `docs/evidence/2026-12-30-reachability` (119 files, 666,676 bytes,
 digest `be9630a1f635d3196e79922c06e915579739c75898413ca17ef89a00490f6f1c`).
+
+## Taylor projections and bivariate bindings (30 December 2026)
+
+### Reproduction and changes
+
+At `f1808e225` the selected Taylor and dynamics baseline passed 124
+tests. Four new isolated allocator tests aborted on 144, 608, 96 and
+144 byte requests in affine grouping, noise selection, residual
+projection and the empty query. Three more aborted on 16 byte power
+copies during polynomial, composition and join queries. Bivariate
+compilation aborted on an eight byte binding even with zero outputs.
+Fixing only that copy exposed a 32 byte output allocation failure.
+The owning layer is Hypersolve's expression program, including the
+quotient compiler used by Hyperbrep (P4–P6, P8–P10, P30, P35–P37).
+
+Affine grouping now indexes borrowed sparse powers with the existing
+short and hashed memo. It reserves a lower bound from the terms per
+source output, capped by the stage's entry and work limits. The
+translation group exists even for a map with zero inputs on a
+nonempty domain. Source order determines coefficient placement and
+canonical power order determines projection. Map composition and
+residual projection reuse scratch space across coefficient columns.
+Noise ranking keeps its tie order and work charge,
+evicting the weakest entry before inserting into a full ranking.
+Refused table storage propagates through `TaylorAffineError::Taylor`
+and `TaylorError::Expression` to `ExpressionError::StorageUnavailable`.
+
+The regression projects `(2x+2y+z+3,x+y)` along `(1,-2)`. The answer
+depends only on `z+3`. Coverage includes the indexed path at order 33,
+different capacities, duplicate residuals and empty inputs. The added
+noise dispatch counts also pass on the parent. Polynomial queries now
+borrow the retained powers and reserve parameter and result rows
+fallibly. Nonuniform point queries and empty subboxes exercise raw,
+composed and nested joined models. These changes leave polynomial
+construction, shared owner allocation, scalar payloads and the cost
+of recursively consuming or dropping long histories open for review.
+
+The bivariate builder copies both axes fallibly and reserves output
+slots after building the common denominator, bounded by remaining
+work. Each output pays its existing charge before insertion. Tests
+interrupt allocations and work, retry with the retained inputs and
+check empty output and nine ragged numerators, binding order and
+the denominator guard. The mixed radical fixture has bidegree
+`(34,3)` and total degree 37. At `(2,2)` the guarded quotient must
+equal `(2^37 sqrt(2) + 3)/3` by strict comparison.
+
+### Whole-file review
+
+These 21 versions cover 9,747 lines. Matching explicit digests now
+include the Hypersolve expression program root and its source tree,
+the `program_*.rs` integration tests and the `taylor_*.rs` benches.
+This records source review for those paths. Expanded configurations
+were checked separately as described below.
+
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/taylor/model/affine.rs` `d90c7ea626def3fe4e692df2a1afe77401dce479f2db062427d4a0cf8a02b89e`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/taylor/model/affine/noise.rs` `e07b2d285004e86562cf3c6ec5129142650b9cd56453eab0efd5a5b84b7e82b9`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/taylor/model/polynomial.rs` `9c93a8ba94870fe3da6d9f496630d42b3f1626ae3e86202dbb2dd7959bbc28d1`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/taylor/model/polynomial/combination.rs` `89e6a699ce05062037b102848734a609405d77feb08e0dbdbe6cb01fd9650fec`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/taylor/model/polynomial/composition.rs` `a522c2438a604116af8391664bc15d2718ac592f27e440420ed14170e65f18b6`
+- Whole-file SHA-256 `crates/hypersolve/tests/program_taylor_noise.rs` `2332cc9080307a211af0d1641185bafebff682129e8d45218acf35c320477fa4`
+- Whole-file SHA-256 `crates/hypersolve/tests/program_taylor_affine.rs` `58e068aa25c0e0a3640e3d0b7a1c4db38c852eb094c1cbad65c9118597724071`
+- Whole-file SHA-256 `crates/hypersolve/tests/program_taylor_polynomial.rs` `dd692542abe92a88f2a7a8ba187cc837007cdaef62574b21634b9d368d95111e`
+- Whole-file SHA-256 `crates/hypersolve/tests/program_taylor_combination.rs` `0449045d852ba2d777bf49786daf77d0fb6a6c065508840c5b3e630c56c70449`
+- Whole-file SHA-256 `crates/hypersolve/tests/program_taylor_composition.rs` `0ab29649dd9697d10ba797d0f17aa5d7cd197d05e61d7a99a82a817289b2449b`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/expressions.rs` `3b4e7dffb9e39a861e80b4eb63e997dd298382efdf0e5fc1386608094acbbcdf`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/adapters.rs` `fd632b5a507aedf9885015be7a05fc3e32b9ecaaa963597ad423740b6b4b931a`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/taylor.rs` `add6636e76243f4a51d350d00cdf3899b4c32ca5cd22071aae702638c261ce2e`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/taylor/model.rs` `5e7c50a89491853447114aeb0ee7812fe98808672d9d626744b931474965f798`
+- Whole-file SHA-256 `crates/hypersolve/benches/taylor_noise.rs` `44853366fe1160017e28ce35f62f9386834ab461a53aaf15312d91c5322ee4f2`
+- Whole-file SHA-256 `crates/hypersolve/benches/taylor_combination.rs` `52886efd852899898b96877d688818643a0dad4b13bb74cb52bf9a80166db41e`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/bivariate.rs` `c6c4279cb80ec636569244925c04bf5c06a025e0f591ddcc2fbf5375b29c2791`
+- Whole-file SHA-256 `crates/hypersolve/tests/bivariate_expression.rs` `e096d438a2ceef9dcbfd297c18c538356fa2ca40a589d45f12dfe16ee3869ab8`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/dyadic/matrix.rs` `672e48156b39a89944eb5e712f73fafc31471ab578cb39f262dc4bf5ec8b03f2`
+- Whole-file SHA-256 `crates/hypersolve/tests/jacobian_matrix.rs` `9f02705bf5c490da84f7da7c2acdf54f501f17eedbea9755267fada21a48d681`
+- Whole-file SHA-256 `crates/hyperbrep/src/geometry/interval_ranges.rs` `55715365a4aae1a3278c1740313e380723f3ab787f2b6c0c5c030787243ce531`
+
+### Checks and limits
+
+The stable Taylor run passed 1,415 tests across 47 harnesses including
+feature subsets, doctests, Hyperdynamics and certified flow. Checked
+the validated consumer and ran the affine, noise and flow examples.
+The dispatch rerun passed 384 tests. Release passed 461 tests and
+24 benchmark smoke cases. The later quotient run passed 394 tests,
+including 363 storage tests, six quotient tests, seven matrix tests,
+one reduced-feature storage case and 17 Hyperbrep interval range tests.
+All five reduced-feature quotient tests passed separately. Ran the
+surface range example. Formatting and warnings-denied Clippy passed
+for the affected scopes. Counts overlap across configurations.
+
+WASI passed 105 direct solver tests with 12 fresh replay records
+across four parents. The 21 expression storage cases passed on both
+WASI and native. Hyperdynamics passed 248 direct WASI tests, 21
+fresh replay cases and three native checks. The separate Taylor
+runs preceded the independent bivariate change.
+
+Nightly public and private Hypersolve Rustdoc passed with 2,310
+fields, 1,359 and 1,667 derived methods and 1,098 and 2,456 linked
+pages respectively. Expanded test inventories matched the listings.
+The Taylor run passed 458 tests across eleven harnesses and the
+quotient, matrix and storage rerun passed 376. Hyperbrep private
+docs built with interval ranges. The repository scan counted
+1,300 of 1,300 block locals and 103,940 of 105,845 declarations
+with literal documentation. The other declarations resolved to
+1,902 inner module records and three README inclusions. All 115
+integration hashes matched after updating the tradeoff entry.
+These checks leave full repository review and feature coverage open.
+
+### Paired release measurements
+
+On an Intel Xeon E5-2680 v2 with Rust 1.100.0, compared 35 affine,
+composition and noise cases, 16 polynomial queries and five quotient
+graphs. Debug records of results, remaining budgets and dispatch
+matched across each pair. Two allocation runs agreed on each side.
+No measured request count, cumulative bytes, peak or retained bytes
+increased. Each result released its measured storage on drop.
+Six alternating pairs per case on CPU 8 gave the following changes
+in median time. The first run covered Taylor only. Both runs used
+a shared host. The last three columns give repeatable allocation
+differences from the parent, in requests and bytes.
+
+| Case | First | Repeat | Requests | Peak | Retained |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Affine order 64 | −4.7% | −3.8% | −9 | −7,112 | −10,056 |
+| Nested query order 1 | +5.1% | +5.5% | −3 | −360 | −72 |
+| Nested query order 16 | −10.7% | −10.2% | −78 | −360 | −72 |
+| Empty quotient list | — | +3.7% | 0 | 0 | 0 |
+| Nine quotients | — | −0.1% | −2 | −56 | −56 |
+| 64 quotients | — | +3.5% | −4 | 0 | 0 |
+
+The median across case changes was −1.3% in the first run and
+about −1.5% across the expanded run. The order-16 composition
+query fell 11.6% and 10.6% respectively. The nested query used
+29 requests at each measured order. Combined development text,
+data and BSS changed by −4,112, −4,084, zero and +12 bytes for
+the noise example, affine, query and quotient probes respectively.
+File lengths changed by −6,440, −7,784, −992 and +2,576 bytes.
+The probes establish neither a general speedup nor a total resource
+bound, serialized equality or shipped binary size.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+still agrees with the archived 20 issue IDs, 40 failures, four
+controls and the R7 split of three failures and five passes.
+No new CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-terms-20261230` at
+`3efd216551d548dfa9761c2e07e3e140a940853c` retains
+`docs/evidence/2026-12-30-terms` (160 files, 813,436 bytes,
+digest `c0f8bd0bda3a6dd9cfd74c51ab90d27f2ad1d6dab8ca51f25c3ee5ed97b44b39`).

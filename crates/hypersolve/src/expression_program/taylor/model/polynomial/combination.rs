@@ -278,8 +278,13 @@ impl TaylorPolynomialModel {
         graph.check_entries(&[join.slots.len(), join.arity()])?;
         graph.charge(join.slots.len())?;
         // The query lies in the receiving domain, which lies in the operand's.
-        let query: Vec<_> = join.slots.iter().map(|&s| domain[s].clone()).collect();
+        let mut query = graph_row(join.slots.len())?;
+        query.extend(join.slots.iter().map(|&s| domain[s].clone()));
         let natural = join.operand.enclose_on(&query, graph, arithmetic)?;
+        drop(query);
+        previous
+            .try_reserve_exact(natural.len().min(graph.remaining_work()))
+            .map_err(ExpressionError::from)?;
         for (offset, (value, natural)) in
             stage.outputs[join.inputs..].iter().zip(natural).enumerate()
         {

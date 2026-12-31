@@ -142,6 +142,47 @@ fn dominant_shared_noise_cancels_and_omitted_terms_are_charged() {
         answer.bounds()
     );
 }
+/// Count exact dot products when reprojecting the shared quadratic.
+/// Noise observations combine one constant and each retained column.
+/// A full transform also composes the original weights and offset.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn projection_dispatch_follows_the_retained_columns() {
+    use hyperreal::dispatch_trace;
+    let original = polynomial(0, d(-1, 1, 0));
+    let difference = map(&[&[1, -1]], 2);
+    for (capacity, dots, radius) in [(0, 1, 17), (1, 2, 1), (2, 3, 1)] {
+        dispatch_trace::reset();
+        let answer = dispatch_trace::with_recording(|| {
+            TaylorNoiseModel::new(original.clone(), capacity, &mut graph(), &mut scalar())
+                .unwrap()
+                .enclose(&difference, &mut graph(), &mut scalar())
+                .unwrap()
+        });
+        let trace = dispatch_trace::take_trace();
+        assert_eq!(answer.bounds(), [d(-radius, radius, 0)]);
+        assert_eq!(trace.operation_count("real", "dot_product"), dots);
+        assert_eq!(trace.path_count("rational", "dot_product", "all-zero"), 1);
+        assert_eq!(
+            trace.path_count("rational", "dot_product", "word-sized"),
+            dots - 1
+        );
+        assert_eq!(trace.rational.temporary_rationals, dots + 1);
+    }
+    dispatch_trace::reset();
+    let composed = dispatch_trace::with_recording(|| {
+        original
+            .transform(difference, &mut graph(), &mut scalar())
+            .unwrap()
+    });
+    let trace = dispatch_trace::take_trace();
+    assert_eq!(composed.range().bounds(), [d(-1, 1, 0)]);
+    assert_eq!(trace.operation_count("real", "dot_product"), 6);
+    assert_eq!(trace.path_count("rational", "dot_product", "all-zero"), 2);
+    assert_eq!(trace.path_count("rational", "dot_product", "word-sized"), 4);
+    assert_eq!(trace.rational.temporary_rationals, 11);
+}
+
 /// At four centers and capacities zero through three, enclose 25 exact observations on the grid i/8.
 #[test]
 fn exact_point_oracles_cover_shifted_asymmetric_domains_and_every_capacity() {

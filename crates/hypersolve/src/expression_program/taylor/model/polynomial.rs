@@ -346,6 +346,9 @@ impl TaylorPolynomialModel {
     }
     /// Enclose a certified subdomain using retained global residuals and grids.
     /// The source domain is validated even for constant or zero-output maps.
+    /// Refused query tables return [`ExpressionError::StorageUnavailable`]
+    /// through [`TaylorError::Expression`]. No partial range is returned.
+    /// The retained stages and their certified full image remain available.
     pub fn enclose_on(
         &self,
         domain: &[DyadicInterval],
@@ -366,7 +369,7 @@ impl TaylorPolynomialModel {
             graph.check_entries(&[shifts.len(), previous.len(), outputs, outputs])?;
             if empty {
                 graph.charge(outputs)?;
-                previous = vec![DyadicInterval::empty(); outputs];
+                previous = super::filled_row(outputs, DyadicInterval::empty())?;
                 continue;
             }
             #[cfg(feature = "taylor-combination")]
@@ -382,8 +385,8 @@ impl TaylorPolynomialModel {
             let independent = if let Some(model) = model {
                 // The full-range inclusion was proved at composition. Intersect
                 // query enclosures with that retained domain before evaluation.
-                let mut inputs = Vec::new();
                 graph.check_entries(&[shifts.len(), previous.len(), outputs, previous.len()])?;
+                let mut inputs = graph_row(previous.len().min(graph.remaining_work()))?;
                 for (slot, (input, domain)) in
                     previous.iter().zip(&model.request.domain).enumerate()
                 {
@@ -405,7 +408,7 @@ impl TaylorPolynomialModel {
                     arithmetic,
                 )?
             };
-            let mut result = Vec::new();
+            let mut result = graph_row(outputs.min(graph.remaining_work()))?;
             for (output, (value, natural)) in stage.outputs.iter().zip(independent).enumerate() {
                 graph.charge(1)?;
                 let polynomial = bound(&value.terms, &shifts, &self.source, graph, arithmetic)?;
@@ -736,14 +739,10 @@ fn bound(
         graph.charge(1)?;
         graph.charge(powers.len())?;
         graph.check_entries(&[powers.len(), shifts.len()])?;
-        let request = CoefficientRequest {
-            output: 0,
-            powers: powers.clone(),
-        };
         let coefficient =
             DyadicInterval::from_real(coefficient, source.request.precision, arithmetic)?;
         let (_, value) = super::contribution(
-            &request,
+            powers,
             &coefficient,
             shifts,
             source.source.definition(),

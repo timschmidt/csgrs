@@ -1,5 +1,7 @@
 //! Exact output maps over a shared Taylor source and its original residual coordinates.
 use super::super::*;
+use crate::expression_program::graph_row;
+use crate::root_isolation::copy_row;
 use hyperinterval::{DyadicBudget, DyadicInterval};
 
 /// One exact affine output row. Replay data, not an enclosure certificate.
@@ -85,6 +87,15 @@ impl From<hyperinterval::IntervalError> for TaylorAffineError {
     }
 }
 impl TaylorAffineMap {
+    /// Gather one validated coefficient column for an exact dot product.
+    /// Reuse the scratch row across columns without retaining earlier scalars.
+    fn column(&self, column: usize, scratch: &mut Vec<Real>) -> Result<(), ExpressionError> {
+        scratch.clear();
+        scratch.try_reserve_exact(self.rows.len())?;
+        scratch.extend(self.rows.iter().map(|row| row.coefficients[column].clone()));
+        Ok(())
+    }
+
     /// Check the declared shape, charge for inspecting each row, and return the total weight and offset slots.
     fn validate(
         &self,
@@ -126,6 +137,18 @@ pub struct TaylorAffineTerm {
     coefficients: Vec<Real>,
 }
 impl TaylorAffineTerm {
+    /// Start with one zero per source output, including absent monomials.
+    /// The enclosing map replaces this row with its exact image.
+    fn group(powers: &[(SymbolId, usize)], inputs: usize) -> Result<Self, ExpressionError> {
+        Ok(Self {
+            monomial: CoefficientRequest {
+                output: 0,
+                powers: copy_row(powers)?,
+            },
+            coefficients: model::filled_row(inputs, Real::zero())?,
+        })
+    }
+
     /// Sparse powers of original source variables; empty denotes the constant.
     pub fn powers(&self) -> &[(SymbolId, usize)] {
         &self.monomial.powers
@@ -170,6 +193,9 @@ impl TaylorAffineRange {
 /// payload/heap-byte lifecycle keep TaylorModel's documented exclusions.
 /// Entry checks bound individual structural stages, not total live entries or
 /// bytes across the retained source and nested enclosure routines.
+/// Refusal of group, coefficient, map or projection storage returns
+/// [`ExpressionError::StorageUnavailable`] through [`TaylorError::Expression`].
+/// Keep a shared source handle and the map recipe for a fresh attempt.
 #[derive(Clone, Debug)]
 pub struct TaylorAffineModel {
     /// Source certificate that owns the centered coefficients and residual identities.
@@ -210,25 +236,45 @@ impl TaylorAffineModel {
             // monomials across output rows rather than boxing each output first.
             graph.check_entries(&[map_entries, inputs, 1])?;
             graph.charge(inputs + 1)?;
-            let mut groups = BTreeMap::from([(Vec::new(), vec![Real::zero(); inputs])]);
+            // Each power list occurs at most once per source output. Reserve
+            // the resulting lower bound, capped by the current stage limits.
+            // Only the translation group has already been charged.
+            let minimum = result.source.terms().len().div_ceil(inputs.max(1)).max(1);
+            let slots = (graph.max_entries - map_entries) / (inputs + 1);
+            let mut groups = graph_row(
+                minimum
+                    .min(slots)
+                    .min(graph.remaining_work().saturating_add(1)),
+            )?;
+            groups.push(TaylorAffineTerm::group(&[], inputs)?);
+            let mut index = Memo::Short(Vec::new());
             let mut group_entries = inputs + 1;
             for term in result.source.terms() {
                 let request = &result.source.coefficient_requests()[term.request_index()];
-                graph.charge(request.powers.len())?;
+                let powers = request.powers.as_slice();
+                graph.charge(powers.len())?;
                 graph.charge(1)?;
-                if !groups.contains_key(&request.powers) {
+                let slot = if powers.is_empty() {
+                    0
+                } else if let Some(slot) = index.get(powers) {
+                    slot
+                } else {
                     group_entries = group_entries
                         .checked_add(inputs)
-                        .and_then(|n| n.checked_add(request.powers.len()))
+                        .and_then(|n| n.checked_add(powers.len()))
                         .and_then(|n| n.checked_add(1))
                         .ok_or(ExpressionError::SizeExhausted)?;
                     graph.check_entries(&[map_entries, group_entries])?;
                     graph.charge(inputs)?;
-                    groups.insert(request.powers.clone(), vec![Real::zero(); inputs]);
-                }
-                groups.get_mut(&request.powers).expect("inserted group")[request.output] =
-                    term.coefficient().clone();
+                    let slot = groups.len();
+                    index.insert(powers, slot)?;
+                    groups.try_reserve(1).map_err(ExpressionError::from)?;
+                    groups.push(TaylorAffineTerm::group(powers, inputs)?);
+                    slot
+                };
+                groups[slot].coefficients[request.output] = term.coefficient().clone();
             }
+            drop(index);
             let output_entries = groups
                 .len()
                 .checked_mul(result.map.rows.len())
@@ -240,26 +286,28 @@ impl TaylorAffineModel {
                 result.map.rows.len(),
                 result.map.rows.len(),
             ])?;
-            for (powers, values) in groups {
+            // Distinct keys make this order independent of index promotion.
+            groups.sort_unstable_by(|a, b| a.powers().cmp(b.powers()));
+            for term in &mut groups {
                 graph.charge(1)?;
-                let mut coefficients = Vec::new();
+                let mut coefficients =
+                    graph_row(result.map.rows.len().min(graph.remaining_work()))?;
                 for row in &result.map.rows {
                     graph.charge(inputs)?;
                     graph.charge(1)?;
-                    let coefficient = Real::sum_products(&row.coefficients, &values)
+                    let coefficient = Real::sum_products(&row.coefficients, &term.coefficients)
                         .map_err(TaylorAffineError::Scalar)?;
-                    let coefficient = if powers.is_empty() {
+                    let coefficient = if term.powers().is_empty() {
                         coefficient + &row.offset
                     } else {
                         coefficient
                     };
                     coefficients.push(coefficient);
                 }
-                result.terms.push(TaylorAffineTerm {
-                    monomial: CoefficientRequest { output: 0, powers },
-                    coefficients,
-                });
+                term.coefficients = coefficients;
             }
+            result.terms = groups;
+            result.remainder = graph_row(result.map.rows.len().min(graph.remaining_work()))?;
             for row in &result.map.rows {
                 graph.charge(1)?;
                 result.remainder.push(bound_row(
@@ -316,20 +364,17 @@ impl TaylorAffineModel {
             .ok_or(ExpressionError::SizeExhausted)?;
         graph.check_entries(&[entries, composed, self.map.rows.len(), self.map.rows.len()])?;
         graph.charge(self.map.rows.len())?;
-        let offsets: Vec<_> = self.map.rows.iter().map(|row| row.offset.clone()).collect();
-        let mut rows = Vec::new();
+        let mut offsets = graph_row(self.map.rows.len())?;
+        offsets.extend(self.map.rows.iter().map(|row| row.offset.clone()));
+        let mut rows = graph_row(outputs.min(graph.remaining_work()))?;
+        let mut values = Vec::new();
         for row in next.rows {
             graph.charge(1)?;
-            let mut coefficients = Vec::new();
+            let mut coefficients = graph_row(inputs.min(graph.remaining_work()))?;
             for column in 0..inputs {
                 graph.charge(self.map.rows.len())?;
                 graph.charge(1)?;
-                let values: Vec<_> = self
-                    .map
-                    .rows
-                    .iter()
-                    .map(|old| old.coefficients[column].clone())
-                    .collect();
+                self.map.column(column, &mut values)?;
                 coefficients.push(
                     Real::sum_products(&row.coefficients, &values)
                         .map_err(TaylorAffineError::Scalar)?,
@@ -344,6 +389,7 @@ impl TaylorAffineModel {
                 offset,
             });
         }
+        drop(values);
         drop(offsets);
         Self::new(
             self.source.clone(),
@@ -370,15 +416,16 @@ impl TaylorAffineModel {
         graph.charge(self.map.rows.len())?;
         graph.charge(domain.len())?;
         if domain.iter().any(DyadicInterval::is_empty) {
+            let bounds = model::filled_row(self.map.rows.len(), DyadicInterval::empty())?;
             graph.charge(0)?;
             return Ok(TaylorAffineRange {
-                bounds: vec![DyadicInterval::empty(); self.map.rows.len()],
+                bounds,
                 empty: true,
             });
         }
         let shifts = model::shifts(domain, &self.source.request().center, graph, arithmetic)?;
         let precision = self.source.request().precision;
-        let mut bounds = Vec::new();
+        let mut bounds = graph_row(self.map.rows.len().min(graph.remaining_work()))?;
         for (output, row) in self.map.rows.iter().enumerate() {
             graph.charge(1)?;
             let mut polynomial = model::zero()?;
@@ -387,7 +434,7 @@ impl TaylorAffineModel {
                 let coefficient =
                     DyadicInterval::from_real(&term.coefficients[output], precision, arithmetic)?;
                 let (_, contribution) = model::contribution(
-                    &term.monomial,
+                    term.powers(),
                     &coefficient,
                     &shifts,
                     self.source.source().definition(),
