@@ -13260,3 +13260,156 @@ Local evidence branch `rustdoc-curve-storage-20261230` at
 `0d7a7746c90fbe9d41687e54e47f4f13939a6c55` retains
 `docs/evidence/2026-12-30-curve-storage` (137 files, 447,210 bytes,
 digest `2efdb440a2c204b5d2c14a55b34c9ed9c735e9580f6554ec6b40e169230b0c2f`).
+
+## Expression graph validation (30 December 2026)
+
+### Contract and regressions
+
+Hypersolve owns flat definitions, ordered binding and derivative
+columns. P4–P6, P8–P10, P17–P20, P26–P27, P30 and P35–P38
+apply to validation, replay and consumption. The parent could publish
+a program after cancellation during its last allocation. Its ordered
+maps, growing vectors and shared owners also had infallible allocation
+paths. The failing publication case is retained in the allocator
+sweep, including the empty definition.
+
+- Validate each binding in input order. Scan up to two slots
+  directly. For larger lists a fallible hash table answers lookups. No iteration order determines a slot or diagnostic.
+  Requested Jacobian columns still charge a complete source binding
+  scan per distinct identifier. Check duplicate and unbound errors
+  at exact work boundaries.
+- A single reference-counted allocation stores the consumed definition
+  and a slot for each node. The unpublished owner is unique while
+  validation writes those indices. A charge precedes every slot write,
+  so an insufficient remaining work count cannot overrun a short
+  allocation. Poll again before returning the owner. Source clones
+  share it, including names, unreachable nodes and output multiplicity.
+- Tree import, point and dyadic traversal reserve stack growth before
+  scheduling children. Push right before left to evaluate left first.
+  Keep per-edge and per-root use counts so the last use moves a value.
+  Flat graph rows, labels, derivative imports and owners propagate
+  `ExpressionError::StorageUnavailable`. The curve and surface adapters
+  preserve that cause. Configured work, entry limits and cancellation
+  remain separate. See the [migration](../MIGRATIONS.md#handle-expression-graph-storage-refusal-2026-12-30).
+- Withhold each allocation, then separately cancel at each ordinal,
+  for empty and named graphs, a growing addition tree, repeated
+  outputs, reordered partials, no columns, a nonempty dyadic zero box
+  and an empty product. Verify retry with exact values and guards.
+  The sweeps isolate graph allocation. The fixed local derivative
+  templates still build boxed expressions. Scalar payloads, interval
+  arithmetic and other adapters have their own limits.
+
+### Dispatch and replay
+
+The parent failed the frozen Jacobian trace. Rebuilt `8d07a1ff8`,
+which passed its original fixture. Its graph and Jacobian modules,
+compiled with the current expression and scalar dependencies, reproduced
+the parent's current trace. The differences from November are confined
+to rational dispatch and temporary rational counts. The full fixture
+now requires the parent trace exactly, including 55 paths for STRICT
+and 48 for APPROXIMATE_512. No exclusions or ranges were added.
+Repeated original, parent, control and final processes preserved both
+21,307-byte rows of source, derivative graph, values and certainty
+receipts. Each policy used 2,691 graph units. Both candidate traces
+matched the parent byte for byte.
+
+WASI Preview 1 refused both native 128 KiB thread requests. Keep
+the original conformance diagnostics and native worker tests. The
+same test bodies now run directly as well. Verified both direct cases
+with the guest stack pointer initially at 131,072 bytes, including
+20,000 negations, 128 shared squarings, output values, derivative
+size limits and iterative input cleanup. Four all-feature suites
+passed 35 direct WASI checks. Two native worker cases matched their
+guest capability failures. Three native parents received five matching
+records from four fresh WASI calls.
+
+### Measured costs
+
+On x86-64 Linux the four Horner degrees 1, 8, 32 and 128 evaluate
+to degree + 1 at one, with derivative degree × (degree + 1) / 2.
+An early version increased peak storage while retaining import stacks
+during validation. The retained version releases them first and fills
+the shared slots directly. The debug degree-128 measurements below
+compare completed operations with the parent. The allocator counts
+successful requests including resizes at the full new size, excluding
+stack, initialization, allocator overhead and foreign memory.
+
+| Operation | Fewer requests | Fewer requested bytes | Lower peak live bytes | Fewer live bytes with output |
+| --- | ---: | ---: | ---: | ---: |
+| Compile | 12 | 32,888 | 8,424 | 24 |
+| Replay including definition clone | 11 | 32,872 | 16,552 | 24 |
+| Evaluate | 2 | 24 | 0 | 0 |
+| Build Jacobian | 1,546 | 115,696 | 12,528 | 48 |
+
+All 16 measurements returned to the starting live byte count after
+drop. Across six alternating process pairs the instrumented
+debug median time ratios ranged from 0.758 to 1.190. Optimized
+ratios ranged from 0.559 to 1.123. At degree 128, compilation
+took 12.3% longer and evaluation took 2.1% longer. Replay took
+9.6% less time and Jacobian construction took 14.7% less.
+An earlier version used a hash table even for unary and binary
+templates. Its optimized compilation ratio was 1.265 at degree
+128. Timings include instrumentation and destruction on a shared
+host. These measurements give no general speed guarantee.
+See the [development sizes](feature-tradeoffs.md#expression-graph-validation-30-december-2026).
+
+### Reviewed files
+
+The 18 records cover 6,792 lines including six revisits. Confirmed
+earlier digests and checked the exact accessor replacements in the
+two Taylor modules, the documentation-only curve change and the
+formatted deep fixture bodies against their original closures.
+The parent allocator harness received only a module registration
+and has no new whole-file record.
+
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program.rs` `b92f01b0a4c5de262e215990b95543084dc3b573a6b8b96801f8720b2941016e`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/jacobian.rs` `d298b3c226ac0d3b5ad2edfcd23b0d589863b0a3cdad870228cd1195021dbab4`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/dyadic.rs` `26e4db37a7659fb62bd69610b2e582d3dd9c29915be3033028ddcc624db248ff`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/dyadic/regularity.rs` `0f198233f07f13ccaf813f409c141810ca2a486f7d26b2eeb0847c5986889671`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/expressions.rs` `8c9a3a508ecfd7f7d3bf24899a296e6f54c3b992bc6b9c5de954cf6abbfaacbe`
+- Whole-file SHA-256 `crates/hypersolve/tests/support/jacobian_trace.rs` `b98c523b9c34a9b1d362d0c9f97f14839454a02080f15a45f93f74962bb28025`
+- Whole-file SHA-256 `crates/hypersolve/tests/program_jacobian_trace.rs` `7cc86b5237116b5a3b0b796cf22b7bd03b18f3a4cf8e202c4d961380034c5083`
+- Whole-file SHA-256 `crates/hypersolve/examples/owned_program.rs` `f13404808628fb68860d3ca2359aa560c5eab2b8cc6aec61cb20a156ab041e30`
+- Whole-file SHA-256 `crates/hypersolve/examples/enclosed_program.rs` `d5eb1c1efa334fe11fd14e837a43db95462b5b0cf000e9432f79e95428cd29a8`
+- Whole-file SHA-256 `crates/hypersolve/benches/expression_program.rs` `7a4156cc6f4997e9550e1e6388e28ea6e40834d085f9528a3f96b73a825df200`
+- Whole-file SHA-256 `crates/hypercurve/src/interval_ranges.rs` `250e2c3ec22b6ee023b74cc63ed59d8373602328a10bfb3b53cce5014ac4b609`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/taylor/model/polynomial.rs` `abb77b915511b8b275768b9fd9fe3253c22e16a55b0822a16d3836b910b290bc`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/taylor/model/recurrence.rs` `c6ffa5336432a5b4995aceefef3265fe5d525b60b20a7e2aafd11d4977f51691`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/composition.rs` `1af75c008e2c0c79f3ec6ae72be21f10fb00038ad0484f6ffe00b8eb74a6a1ce`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/proposal.rs` `cd479c2eb4ca18e396179df412c366f72069a75126b10c918598adc7cc0df001`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/coordinates.rs` `d268074d427c22cd22ccf61838dada6369e14908a4d33911a95929956686c948`
+- Whole-file SHA-256 `crates/hypersolve/tests/expression_program.rs` `85fc52c5e8ce38ac3c5bc4761468c17f48d255f3cf209988102bf5d7f6a486c6`
+- Whole-file SHA-256 `crates/hypersolve/tests/program_jacobian.rs` `384538592e61d16baadd808e4567dc72e7fd970323eb8e0f4de970d98f568339`
+
+### Checks and limits
+
+Hypersolve passed 186 all-feature integration checks on stable
+and nightly, including six allocation tests. The final release
+selections passed 46 checks. Both oscillator examples and all
+12 benchmark smoke cases passed. The interval-program WASI
+selection included the six allocation tests.
+With expression-program alone, 23 stable checks passed. Downstream
+checks passed in Hypercurve (17), Hyperbrep (18) and Hypersdf (35).
+
+All-feature Hypersolve Clippy for all targets, Hypercurve library
+Clippy, formatting and seven conformance reader tests passed.
+Public and private warnings-denied Rustdoc checked 2,307 Hypersolve
+fields and 3,451 Hypercurve fields. Derived methods and links passed
+on 1,098 public and 2,446 private solver pages and 603 public and
+4,194 private curve pages. With expression-program alone, checked
+2,103 fields and links on 1,029 public and 2,315 private pages.
+Nightly expansion matched 747 solver library tests and 528 integration
+registrations across 23 targets. Of 105,708 parsed declarations,
+103,804 had literal docs, 1,901 used inner module docs and three
+included READMEs. All 1,297 block-local declarations, 115 integration
+digests and patch replay passed. Full CI was waived.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matches the archived 20 serial issue IDs, 40 failing checks, four
+controls and the R7 split of three failures and five passes. No new
+CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-graph-validation-20261230` at
+`ad526dfc8de7354820c3bdadba1a63779ba39fb4` retains
+`docs/evidence/2026-12-30-graph-validation` (165 files, 1,125,399 bytes,
+digest `d9899998ac122653fdd67717ca76bb59d416d4e50b24d10032473f36d239a13e`).

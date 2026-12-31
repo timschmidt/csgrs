@@ -10547,3 +10547,8 @@ mod projection;
 /// Stop at each allocation during axis extraction, root exclusion and GCD recovery.
 #[path = "tensor_sign_storage/axis_factors.rs"]
 mod axis_factors;
+
+/// Check validation, compilation and differentiation under graph storage pressure.
+#[cfg(feature = "expression-program")]
+#[path = "tensor_sign_storage/expressions.rs"]
+mod expressions;

@@ -132,8 +132,10 @@ impl CurveRangeBox<'_> {
 /// The native adapter reserves each uncached column and each definition
 /// vector fallibly. A refused column retains the projection reason and a
 /// refused definition returns [`CurveError::StorageUnavailable`], both via
-/// [`CurveRangeError::Source`]. This guarantee excludes scalar payloads
-/// and the solver's internal allocation during validation and differentiation.
+/// [`CurveRangeError::Source`]. The solver reports a refused flat graph
+/// table or shared owner as [`ExpressionError::StorageUnavailable`] inside
+/// [`CurveRangeError::Expression`]. Scalar payloads and local boxed
+/// differentiation templates retain their own allocation behavior.
 /// The budget does not bound coefficient growth or total heap bytes.
 /// Cancellation cannot interrupt native scalar work or basis conversion; it is
 /// checked before and after conversion and before publishing the prepared result.

@@ -381,37 +381,39 @@ fn empty_outputs_are_valid_and_still_validate_argument_count() {
 fn deep_source_compiles_evaluates_and_drops_on_a_small_stack() {
     std::thread::Builder::new()
         .stack_size(128 * 1024)
-        .spawn(|| {
-            let mut source = variable(0);
-            for _ in 0..20_000 {
-                source = Expr::Neg(Box::new(source));
-            }
-            let rejected = ExpressionProgram::compile(
-                std::slice::from_ref(&source),
-                &[SymbolId(0)],
-                &mut ExpressionBudget::new(20, 100),
-            );
-            let result = ExpressionProgram::compile(
-                std::slice::from_ref(&source),
-                &[SymbolId(0)],
-                &mut budget(),
-            );
-            // Caller-owned Expr has recursive drop. Dismantle it iteratively before
-            // assertions, including if import fails; graph cleanup is already flat.
-            while let Expr::Neg(inner) = source {
-                source = *inner;
-            }
-            assert!(matches!(rejected, Err(ExpressionError::SizeExhausted)));
-            let program = result.unwrap();
-            assert_eq!(program.definition().nodes.len(), 20_001);
-            assert_eq!(
-                program.eval_real(&[Real::from(17)], &mut budget()).unwrap(),
-                [Real::from(17)]
-            );
-        })
+        .spawn(deep_import_and_evaluation)
         .unwrap()
         .join()
         .unwrap();
+}
+
+/// Import and evaluate all 20,000 nested negations on the calling thread.
+/// This also exercises the complete workload on single-threaded WASI.
+#[test]
+fn deep_import_and_evaluation() {
+    let mut source = variable(0);
+    for _ in 0..20_000 {
+        source = Expr::Neg(Box::new(source));
+    }
+    let rejected = ExpressionProgram::compile(
+        std::slice::from_ref(&source),
+        &[SymbolId(0)],
+        &mut ExpressionBudget::new(20, 100),
+    );
+    let result =
+        ExpressionProgram::compile(std::slice::from_ref(&source), &[SymbolId(0)], &mut budget());
+    // Caller-owned Expr has recursive drop. Dismantle it iteratively before
+    // assertions, including if import fails; graph cleanup is already flat.
+    while let Expr::Neg(inner) = source {
+        source = *inner;
+    }
+    assert!(matches!(rejected, Err(ExpressionError::SizeExhausted)));
+    let program = result.unwrap();
+    assert_eq!(program.definition().nodes.len(), 20_001);
+    assert_eq!(
+        program.eval_real(&[Real::from(17)], &mut budget()).unwrap(),
+        [Real::from(17)]
+    );
 }
 
 /// Accept a replay record in either libtest layout and reject an empty, foreign-labelled or duplicated record.

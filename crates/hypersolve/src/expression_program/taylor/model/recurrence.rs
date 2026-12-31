@@ -616,7 +616,7 @@ impl<F: Field> Recurrence<'_, F> {
                     self.constant(value)?
                 }
                 ExpressionNode::Variable(reference) => {
-                    let slot = program.slots[index].expect("validated binding");
+                    let slot = program.slots()[index].expect("validated binding");
                     match inputs {
                         Inputs::Centered { variables, points } => {
                             let mut value = self.constant(points[slot].clone())?;

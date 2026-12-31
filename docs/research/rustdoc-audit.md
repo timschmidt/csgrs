@@ -66685,15 +66685,21 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Curve storage and replay](rustdoc-audit.part-6.md#curve-storage-and-replay-30-december-2026)
 
+## Expression graph validation (30 December 2026)
+
+[Expression graph validation](rustdoc-audit.part-6.md#expression-graph-validation-30-december-2026)
+
 ## Next work
 
-At this checkpoint 522 Rust files match explicit versions and 3,091
+At this checkpoint 534 Rust files match explicit versions and 3,080
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
-Follow Hypercurve's range definition into Hypersolve's
-`src/expression_program.rs`. Check slot growth, ordered maps and
-shared ownership in `from_definition` and differentiation, including
-allocation failures, work limits and retry. Review the remaining
+Follow graph storage through Hypersolve's `expression_program/composition.rs`,
+`proposal.rs`, `affine.rs` and `coordinates.rs`. Check maps, retained
+associations, traversal schedules, argument and output tables,
+source copies and publication under refusal and cancellation.
+Measure wide binding lists, unused sources and the local boxed
+`Expr` rules separately. Review the remaining Hypercurve
 `rational_bezier_general.rs` consumers and open path compositions.
 Check the fallback for private scalar owners, boxed fractions and
 multiword limbs separately from the [folded cubic](rustdoc-audit.part-6.md#rational-shifts-and-square-factors-30-december-2026).

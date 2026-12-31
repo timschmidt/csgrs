@@ -4,14 +4,23 @@
 //! [`Expr`] operation and its domain guards. The `interval-program` feature adds
 //! certified dyadic images with complete-domain checks. Source-bound Jacobian
 //! construction has graph limits; trajectory certification remains separate.
-//! Graph limits are distinct from scalar arithmetic limits.
+//! Compilation, validation, source-bound differentiation and point and
+//! dyadic traversal report [`ExpressionError::StorageUnavailable`] for
+//! refused flat graph tables, binding labels and graph owners. Scalar
+//! payloads, local boxed differentiation templates and caller-owned
+//! expression trees have separate allocation behavior.
 //!
 //! Definitions are data, not evidence. After deserialization, call
 //! [`ExpressionProgram::from_definition`] to validate references and bindings.
 //! Scalar deserialization uses Hyperreal's validation; it is outside the graph
 //! budget, as are scalar cloning, arithmetic, equality and destruction.
 
-use std::{collections::BTreeMap, fmt, sync::Arc};
+use crate::integer_interpolation::reserved_row;
+use std::{
+    collections::{HashMap, TryReserveError},
+    fmt,
+};
+use triomphe::{Arc, HeaderSlice};
 
 use hyperreal::{Problem, Real};
 
@@ -140,8 +149,8 @@ pub struct ExpressionDefinition {
 /// traversal task, or initialized cache entry. `max_entries` bounds the sum of
 /// definition variables, nodes and outputs; temporary graph storage is linear
 /// in that sum. Neither limit bounds heap bytes, scalar arithmetic, coefficient
-/// growth, scalar cloning/destruction, serialization, or elapsed time. Map
-/// lookups have logarithmic cost; a unit is not a CPU instruction.
+/// growth, scalar cloning/destruction, serialization, or elapsed time. A
+/// binding lookup charges one record regardless of hash table probes.
 ///
 /// Cancellation is checked before each charge and before publication.
 /// It cannot interrupt scalar operations. Failed charges spend no work; work
@@ -266,6 +275,9 @@ pub enum ExpressionError {
     ),
     /// The configured definition-entry limit was exceeded.
     SizeExhausted,
+    /// A graph table, shared definition, column list or symbol label could
+    /// not be reserved. A larger work allowance need not resolve this.
+    StorageUnavailable,
     /// The next graph work charge could not be admitted.
     WorkExhausted,
     /// Cooperative cancellation was observed.
@@ -309,6 +321,13 @@ pub enum ExpressionError {
     },
 }
 
+impl From<TryReserveError> for ExpressionError {
+    /// Keep allocation and layout refusal separate from configured graph limits.
+    fn from(_: TryReserveError) -> Self {
+        Self::StorageUnavailable
+    }
+}
+
 impl fmt::Display for ExpressionError {
     /// Format the diagnostic variant and its payload with the expression-program prefix.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -338,15 +357,80 @@ impl std::error::Error for ExpressionError {
 /// mutable evaluation context or serialized validity flag is trusted.
 #[derive(Clone, Debug)]
 pub struct ExpressionProgram {
-    /// Immutable replay data shared by clones and derived programs.
-    definition: Arc<ExpressionDefinition>,
-    /// Per-node argument index for variables, with `None` for every other node.
-    slots: Arc<[Option<usize>]>,
+    /// One immutable owner keeps each node's argument slot beside its
+    /// validated source. Nonvariable nodes have no slot.
+    data: Arc<HeaderSlice<ExpressionDefinition, [Option<usize>]>>,
+}
+
+/// Schedule the parent after both children. Reserve the complete stack
+/// extension before mutation, then push the right child first for LIFO.
+#[inline]
+fn schedule<T>(
+    tasks: &mut Vec<(T, bool)>,
+    parent: T,
+    left: Option<T>,
+    right: Option<T>,
+) -> Result<(), ExpressionError> {
+    tasks.try_reserve(1 + usize::from(left.is_some()) + usize::from(right.is_some()))?;
+    tasks.push((parent, true));
+    if let Some(right) = right {
+        tasks.push((right, false));
+    }
+    if let Some(left) = left {
+        tasks.push((left, false));
+    }
+    Ok(())
+}
+
+/// Validate identifiers in caller order. Derivative columns must also
+/// belong to the source. Charge a full scan even on an early match.
+/// Unary and binary templates need at most two slots. Scan these short
+/// tables directly. Larger sets use a fallible index, never its iteration order.
+fn bindings(
+    variables: &[SymbolId],
+    source: Option<&[SymbolId]>,
+    budget: &mut ExpressionBudget,
+) -> Result<Option<HashMap<SymbolId, usize>>, ExpressionError> {
+    let mut slots = (variables.len() > 2).then(HashMap::new);
+    for (slot, &id) in variables.iter().enumerate() {
+        budget.charge(1)?;
+        let duplicate = if let Some(index) = &mut slots {
+            index.try_reserve(1)?;
+            index.insert(id, slot).is_some()
+        } else {
+            variables[..slot].contains(&id)
+        };
+        if duplicate {
+            return Err(ExpressionError::DuplicateVariable(id));
+        }
+        if let Some(source) = source {
+            budget.charge(source.len())?;
+            if !source.contains(&id) {
+                return Err(ExpressionError::UnboundVariable(id));
+            }
+        }
+    }
+    Ok(slots)
+}
+
+/// Copy an optional diagnostic name without losing it on allocation refusal.
+fn copy_symbol(reference: &SymbolRef) -> Result<ExpressionNode, ExpressionError> {
+    let name = if let Some(name) = &reference.name {
+        let mut copy = String::new();
+        copy.try_reserve_exact(name.len())?;
+        copy.push_str(name);
+        Some(copy)
+    } else {
+        None
+    };
+    Ok(ExpressionNode::Variable(SymbolRef::new(reference.id, name)))
 }
 
 impl ExpressionProgram {
-    /// Validate a flat definition before owning it as an executable program.
-    /// Unused nodes are validated too, but are not evaluated.
+    /// Validate all nodes, including unused ones, before publishing the program.
+    /// Bindings, slots and the shared owner use fallible storage. A stop
+    /// during construction drops the unpublished owner.
+    /// The caller's definition is consumed even on failure.
     pub fn from_definition(
         definition: ExpressionDefinition,
         budget: &mut ExpressionBudget,
@@ -357,30 +441,32 @@ impl ExpressionProgram {
             definition.nodes.len(),
             definition.outputs.len(),
         ])?;
-        let mut variables = BTreeMap::new();
-        for (slot, id) in definition.variables.iter().enumerate() {
-            budget.charge(1)?;
-            if variables.insert(*id, slot).is_some() {
-                return Err(ExpressionError::DuplicateVariable(*id));
-            }
-        }
-        let mut slots = Vec::new();
+        let variables = bindings(&definition.variables, None, budget)?;
+        // Every slot requires at least one more charge. An insufficient
+        // budget stops the loop before indexing beyond the allocated tail.
+        let count = definition.nodes.len().min(budget.remaining_work());
+        let mut data = Arc::try_from_header_and_iter(definition, std::iter::repeat_n(None, count))
+            .map_err(|_| ExpressionError::StorageUnavailable)?;
+        let owner = Arc::get_mut(&mut data).expect("unpublished definition has one owner");
+        let definition = &owner.header;
         for (index, node) in definition.nodes.iter().enumerate() {
             budget.charge(1)?;
-            let slot = match node {
-                ExpressionNode::Variable(reference) => Some(
-                    *variables
-                        .get(&reference.id)
-                        .ok_or(ExpressionError::UnboundVariable(reference.id))?,
-                ),
-                _ => None,
-            };
+            if let ExpressionNode::Variable(reference) = node {
+                let slot = match &variables {
+                    Some(index) => index.get(&reference.id).copied(),
+                    None => definition
+                        .variables
+                        .iter()
+                        .position(|&id| id == reference.id),
+                };
+                owner.slice[index] =
+                    Some(slot.ok_or(ExpressionError::UnboundVariable(reference.id))?);
+            }
             for input in node.inputs().into_iter().flatten() {
                 if input >= index {
                     return Err(ExpressionError::InvalidReference { node: index, input });
                 }
             }
-            slots.push(slot);
         }
         for (output, &node) in definition.outputs.iter().enumerate() {
             budget.charge(1)?;
@@ -388,11 +474,9 @@ impl ExpressionProgram {
                 return Err(ExpressionError::InvalidOutput { output, node });
             }
         }
+        drop(variables);
         budget.charge(0)?;
-        Ok(Self {
-            definition: Arc::new(definition),
-            slots: slots.into(),
-        })
+        Ok(Self { data })
     }
 
     /// Import borrowed trees without recursive traversal or simplification.
@@ -408,46 +492,54 @@ impl ExpressionProgram {
         budget.charge(0)?;
         budget.entries(&[variables.len(), sources.len()])?;
         budget.charge(variables.len())?;
+        let mut identifiers = reserved_row(variables.len())?;
+        identifiers.extend_from_slice(variables);
         let mut definition = ExpressionDefinition {
-            variables: variables.to_vec(),
+            variables: identifiers,
             nodes: Vec::new(),
             outputs: Vec::new(),
         };
         let mut visited = 0_usize;
+        let mut tasks = Vec::new();
+        let mut results = Vec::new();
         for source in sources {
             budget.charge(1)?;
-            let mut tasks = vec![(source, false)];
-            let mut results = Vec::new();
+            tasks.try_reserve(1)?;
+            tasks.push((source, false));
             while let Some((expression, ready)) = tasks.pop() {
                 budget.charge(1)?;
                 if !ready {
                     // Bound before growing stacks or cloning source payloads.
                     budget.entries(&[variables.len(), sources.len(), visited, 1])?;
                     visited += 1;
-                    tasks.push((expression, true));
                     let (left, right) = expression_inputs(expression);
-                    if let Some(right) = right {
-                        tasks.push((right, false));
-                    }
-                    if let Some(left) = left {
-                        tasks.push((left, false));
-                    }
+                    schedule(&mut tasks, expression, left, right)?;
                 } else {
-                    let node = import_node(expression, &mut results);
+                    definition.nodes.try_reserve(1)?;
+                    let node = import_node(expression, &mut results)?;
+                    results.try_reserve(1)?;
                     results.push(definition.nodes.len());
                     definition.nodes.push(node);
                 }
             }
+            definition.outputs.try_reserve(1)?;
             definition
                 .outputs
                 .push(results.pop().expect("one root per imported tree"));
         }
+        // Release the traversal stacks before allocating the immutable program.
+        drop((tasks, results));
         Self::from_definition(definition, budget)
     }
 
     /// Full immutable source identity; cheap program clones share this data.
     pub fn definition(&self) -> &ExpressionDefinition {
-        &self.definition
+        &self.data.header
+    }
+
+    /// Variable bindings indexed by node, in the same order as the shared definition.
+    fn slots(&self) -> &[Option<usize>] {
+        &self.data.slice
     }
 
     /// Evaluate selected outputs in order, with left operands before right.
@@ -463,7 +555,7 @@ impl ExpressionProgram {
         budget: &mut ExpressionBudget,
     ) -> Result<Vec<Real>, ExpressionError> {
         budget.charge(0)?;
-        let source = &self.definition;
+        let source = self.definition();
         if values.len() != source.variables.len() {
             return Err(ExpressionError::BindingCount {
                 expected: source.variables.len(),
@@ -477,11 +569,14 @@ impl ExpressionProgram {
         ])?;
         let mut uses = self.operand_uses(budget)?;
         budget.charge(source.nodes.len())?;
-        let mut cache: Vec<Option<Real>> = vec![None; source.nodes.len()];
+        let mut cache: Vec<Option<Real>> = reserved_row(source.nodes.len())?;
+        cache.resize_with(source.nodes.len(), || None);
         let mut outputs = Vec::new();
+        let mut tasks = Vec::new();
         for &root in &source.outputs {
             budget.charge(1)?;
-            let mut tasks = vec![(root, false)];
+            tasks.try_reserve(1)?;
+            tasks.push((root, false));
             while let Some((index, ready)) = tasks.pop() {
                 budget.charge(1)?;
                 if cache[index].is_some() {
@@ -489,20 +584,14 @@ impl ExpressionProgram {
                 }
                 let node = &source.nodes[index];
                 if !ready {
-                    tasks.push((index, true));
                     let [left, right] = node.inputs();
-                    if let Some(right) = right {
-                        tasks.push((right, false));
-                    }
-                    if let Some(left) = left {
-                        tasks.push((left, false));
-                    }
+                    schedule(&mut tasks, index, left, right)?;
                     continue;
                 }
                 let value = match node {
                     ExpressionNode::Constant(value) => value.clone(),
                     ExpressionNode::Variable(_) => {
-                        values[self.slots[index].expect("validated binding")].clone()
+                        values[self.slots()[index].expect("validated binding")].clone()
                     }
                     ExpressionNode::Unary { operation, input } => operation
                         .eval(consume_operand(&mut cache, &mut uses, *input))
@@ -526,6 +615,7 @@ impl ExpressionProgram {
                 };
                 cache[index] = Some(value);
             }
+            outputs.try_reserve(1)?;
             outputs.push(consume_operand(&mut cache, &mut uses, root));
         }
         budget.charge(0)?;
@@ -537,17 +627,21 @@ impl ExpressionProgram {
     /// These counts permit moving a scalar on its final use, preserving
     /// Hyperreal’s unique-ownership dispatch on unshared operands.
     fn operand_uses(&self, budget: &mut ExpressionBudget) -> Result<Vec<usize>, ExpressionError> {
-        let source = &self.definition;
+        let source = self.definition();
         budget.charge(source.nodes.len())?;
-        let mut uses = vec![0_usize; source.nodes.len()];
+        let mut uses = reserved_row(source.nodes.len())?;
+        uses.resize(source.nodes.len(), 0_usize);
         budget.charge(source.nodes.len())?;
-        let mut expanded = vec![false; source.nodes.len()];
+        let mut expanded = reserved_row(source.nodes.len())?;
+        expanded.resize(source.nodes.len(), false);
+        let mut tasks = Vec::new();
         for &root in &source.outputs {
             budget.charge(1)?;
             uses[root] = uses[root]
                 .checked_add(1)
                 .ok_or(ExpressionError::SizeExhausted)?;
-            let mut tasks = vec![root];
+            tasks.try_reserve(1)?;
+            tasks.push(root);
             while let Some(index) = tasks.pop() {
                 budget.charge(1)?;
                 if expanded[index] {
@@ -558,6 +652,7 @@ impl ExpressionProgram {
                     uses[input] = uses[input]
                         .checked_add(1)
                         .ok_or(ExpressionError::SizeExhausted)?;
+                    tasks.try_reserve(1)?;
                     tasks.push(input);
                 }
             }
@@ -611,10 +706,13 @@ fn expression_inputs(expression: &Expr) -> (Option<&Expr>, Option<&Expr>) {
 
 /// Pop already imported operands from the result stack and preserve the source operation.
 /// The right child of a binary expression is on top after left-first traversal.
-fn import_node(expression: &Expr, results: &mut Vec<usize>) -> ExpressionNode {
+fn import_node(
+    expression: &Expr,
+    results: &mut Vec<usize>,
+) -> Result<ExpressionNode, ExpressionError> {
     match expression {
-        Expr::Constant(value) => return ExpressionNode::Constant(value.clone()),
-        Expr::Symbol(reference) => return ExpressionNode::Variable(reference.clone()),
+        Expr::Constant(value) => return Ok(ExpressionNode::Constant(value.clone())),
+        Expr::Symbol(reference) => return copy_symbol(reference),
         _ => {}
     }
     let last = results.pop().expect("postorder operand");
@@ -626,11 +724,11 @@ fn import_node(expression: &Expr, results: &mut Vec<usize>) -> ExpressionNode {
         _ => None,
     };
     if let Some(operation) = binary {
-        return ExpressionNode::Binary {
+        return Ok(ExpressionNode::Binary {
             operation,
             left: results.pop().expect("left postorder operand"),
             right: last,
-        };
+        });
     }
     let operation = match expression {
         Expr::Neg(_) => UnaryOperation::Neg,
@@ -646,10 +744,10 @@ fn import_node(expression: &Expr, results: &mut Vec<usize>) -> ExpressionNode {
         Expr::Atanh(_) => UnaryOperation::Atanh,
         _ => unreachable!("leaves and binary operators handled above"),
     };
-    ExpressionNode::Unary {
+    Ok(ExpressionNode::Unary {
         operation,
         input: last,
-    }
+    })
 }
 
 impl BinaryOperation {

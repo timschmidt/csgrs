@@ -152,7 +152,7 @@ impl ExpressionProgram {
             }
         }
         budget.charge(outer.nodes.len())?;
-        let nonvariables = self.slots.iter().filter(|slot| slot.is_none()).count();
+        let nonvariables = self.slots().iter().filter(|slot| slot.is_none()).count();
         let nodes = input
             .nodes
             .len()
@@ -184,7 +184,7 @@ impl ExpressionProgram {
         let mut mapping = Vec::new();
         for (index, node) in outer.nodes.iter().enumerate() {
             budget.charge(2)?;
-            if let Some(slot) = self.slots[index] {
+            if let Some(slot) = self.slots()[index] {
                 mapping.push(input.outputs[bindings[slot]]);
                 continue;
             }

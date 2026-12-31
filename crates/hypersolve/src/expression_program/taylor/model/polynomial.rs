@@ -527,7 +527,7 @@ impl Context<'_> {
             }
             let value = match node {
                 ExpressionNode::Variable(_) => {
-                    inputs[map.slots[index].expect("validated binding")].clone()
+                    inputs[map.slots()[index].expect("validated binding")].clone()
                 }
                 ExpressionNode::Constant(c) => {
                     let mut terms = BTreeMap::new();

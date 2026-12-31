@@ -1,6 +1,7 @@
 //! Prepared primitive estimates for exploring an exact expression graph.
 //! Only the retained source can supply input to a subsequent proof.
 use super::*;
+use std::sync::Arc;
 
 /// Failure of a primitive proposal, not a domain or nonexistence proof for its source.
 #[derive(Clone, Debug)]
@@ -211,7 +212,7 @@ impl FloatProposalProgram {
                     self.data.constants[node].expect("prepared constant")
                 }
                 ExpressionNode::Variable(_) => {
-                    arguments[self.source().slots[node].expect("validated binding")]
+                    arguments[self.source().slots()[node].expect("validated binding")]
                 }
                 ExpressionNode::Unary { operation, input } => {
                     estimate_unary(operation, values[input], node, budget)?

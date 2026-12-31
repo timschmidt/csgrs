@@ -14,6 +14,21 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Expression graph validation (30 December 2026)
+
+Keep fallible graph tables and the single shared definition and
+binding allocation. [Graph measurements](rustdoc-audit.part-6.md#expression-graph-validation-30-december-2026)
+on x86-64 Linux covered four Horner degrees. The degree-128 graph
+saved 8,424 peak live bytes during compilation, 16,552 during
+replay and 12,528 during differentiation. Scalar evaluation used
+two fewer requests at the same peak. The development oscillator
+example saved 12,276 bytes in combined text, data and BSS
+and 13,856 bytes on disk in debug builds. In release builds its
+combined size stayed flat and the file grew by 1,936 bytes. At
+degree 128 the optimized median compile time rose 12.3% while
+replay fell 9.6%. Recheck wide binding tables and deeper graphs
+when extending storage handling through composition.
+
 ### Curve storage and replay (30 December 2026)
 
 Keep fallible range and line staging for typed refusal and retry.

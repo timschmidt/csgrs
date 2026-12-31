@@ -1,7 +1,10 @@
 //! Certified finite affine coordinate changes of vector-valued programs.
 use super::{jacobian::Builder, *};
 use hyperlimit::{Certainty, PredicateOutcome, PredicatePolicy, Sign, classify_real_sign};
-use std::collections::BTreeSet;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 /// Replay data for `x = origin + to_source*y` and `y' = from_source*f(x)`.
 /// All matrices are square in `variables` order. Other bindings are unchanged.

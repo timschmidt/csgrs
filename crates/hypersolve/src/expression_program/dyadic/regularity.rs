@@ -87,7 +87,8 @@ impl JacobianProgram {
             original.nodes.len(),
             values.len(),
         ])?;
-        let mut arguments = Vec::new();
+        let mut arguments =
+            crate::integer_interpolation::reserved_row(values.len().min(graph.remaining_work()))?;
         for (slot, value) in values.iter().enumerate() {
             graph.charge(1)?;
             arguments.push(value.checked_pow(1, arithmetic).map_err(|source| {
@@ -100,7 +101,9 @@ impl JacobianProgram {
             self.program()
                 .eval_dyadic(values, precision, graph, arithmetic)?
         } else {
-            let mut active = Vec::new();
+            let mut active = crate::integer_interpolation::reserved_row(
+                original.nodes.len().min(graph.remaining_work()),
+            )?;
             for node in &original.nodes {
                 graph.charge(1)?;
                 let depends = match node {

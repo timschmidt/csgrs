@@ -1,4 +1,5 @@
 //! Enclose demanded expression nodes over a Cartesian product of dyadic intervals.
+use crate::integer_interpolation::reserved_row;
 use hyperinterval::{DomainCoverage, DyadicBudget, DyadicInterval, IntervalError, RangeEnclosure};
 use hyperreal::Real;
 
@@ -48,7 +49,7 @@ impl ExpressionProgram {
         arithmetic_budget: &mut DyadicBudget,
     ) -> Result<Vec<DyadicInterval>, ExpressionError> {
         graph_budget.charge(0)?;
-        let source = &self.definition;
+        let source = self.definition();
         if values.len() != source.variables.len() {
             return Err(ExpressionError::BindingCount {
                 expected: source.variables.len(),
@@ -63,7 +64,8 @@ impl ExpressionProgram {
         graph_budget.charge(values.len())?;
         if values.iter().any(DyadicInterval::is_empty) {
             graph_budget.charge(source.outputs.len())?;
-            let outputs = vec![DyadicInterval::empty(); source.outputs.len()];
+            let mut outputs = reserved_row(source.outputs.len())?;
+            outputs.resize_with(source.outputs.len(), DyadicInterval::empty);
             graph_budget.charge(0)?;
             return Ok(outputs);
         }
@@ -89,7 +91,7 @@ impl ExpressionProgram {
         regularity: Option<&[bool]>,
     ) -> Result<Vec<DyadicInterval>, ExpressionError> {
         budget.charge(0)?;
-        let source = &self.definition;
+        let source = self.definition();
         if values.len() != source.variables.len() {
             return Err(ExpressionError::BindingCount {
                 expected: source.variables.len(),
@@ -103,11 +105,14 @@ impl ExpressionProgram {
         ])?;
         let mut uses = self.operand_uses(budget)?;
         budget.charge(source.nodes.len())?;
-        let mut cache: Vec<Option<DyadicInterval>> = vec![None; source.nodes.len()];
+        let mut cache: Vec<Option<DyadicInterval>> = reserved_row(source.nodes.len())?;
+        cache.resize_with(source.nodes.len(), || None);
         let mut outputs = Vec::new();
+        let mut tasks = Vec::new();
         for &root in &source.outputs {
             budget.charge(1)?;
-            let mut tasks = vec![(root, false)];
+            tasks.try_reserve(1)?;
+            tasks.push((root, false));
             while let Some((index, ready)) = tasks.pop() {
                 budget.charge(1)?;
                 if cache[index].is_some() {
@@ -115,14 +120,8 @@ impl ExpressionProgram {
                 }
                 let node = &source.nodes[index];
                 if !ready {
-                    tasks.push((index, true));
                     let [left, right] = node.inputs();
-                    if let Some(right) = right {
-                        tasks.push((right, false));
-                    }
-                    if let Some(left) = left {
-                        tasks.push((left, false));
-                    }
+                    super::schedule(&mut tasks, index, left, right)?;
                     continue;
                 }
                 let value = match node {
@@ -130,7 +129,7 @@ impl ExpressionProgram {
                         .constant(value)
                         .map_err(|error| DyadicArithmetic::copy_error(index, error))?,
                     ExpressionNode::Variable(_) => arithmetic
-                        .copy(&values[self.slots[index].expect("validated binding")])
+                        .copy(&values[self.slots()[index].expect("validated binding")])
                         .map_err(|error| DyadicArithmetic::copy_error(index, error))?,
                     ExpressionNode::Unary { operation, input } => {
                         let value =
@@ -174,6 +173,7 @@ impl ExpressionProgram {
                 };
                 cache[index] = Some(value);
             }
+            outputs.try_reserve(1)?;
             outputs.push(
                 consume_dyadic_operand(&mut cache, &mut uses, root, arithmetic)
                     .map_err(|error| DyadicArithmetic::copy_error(root, error))?,

@@ -1,5 +1,6 @@
 //! Source-bound differentiation through bounded local Expr templates.
-use std::{collections::BTreeSet, sync::Arc};
+use crate::integer_interpolation::reserved_row;
+use triomphe::Arc;
 
 use hyperreal::Real;
 
@@ -79,7 +80,10 @@ impl ExpressionProgram {
     /// including i64 exponent boundaries. Scalar cloning and arithmetic inside
     /// those templates remain outside total-work/heap accounting, as with
     /// `compile`. Cancellation is cooperative between charged stages. Work
-    /// already spent is not refunded; failed attempts retain no derived cache.
+    /// already spent is not refunded. Flat graph tables, names and owners
+    /// report storage refusal before publication. The fixed local boxed
+    /// `Expr` templates and scalar payloads retain their own allocation
+    /// behavior. Failed attempts retain no derived cache.
     pub fn jacobian(
         &self,
         variables: &[SymbolId],
@@ -94,20 +98,11 @@ impl ExpressionProgram {
             .and_then(|n| n.checked_add(source.outputs.len()))
             .ok_or(ExpressionError::SizeExhausted)?;
         budget.entries(&[source.variables.len(), source.nodes.len(), outputs])?;
-        let mut seen = BTreeSet::new();
-        for variable in variables {
-            budget.charge(1)?;
-            if !seen.insert(*variable) {
-                return Err(ExpressionError::DuplicateVariable(*variable));
-            }
-            // Charge the complete binding scan, independent of early matches.
-            budget.charge(source.variables.len())?;
-            if !source.variables.contains(variable) {
-                return Err(ExpressionError::UnboundVariable(*variable));
-            }
-        }
+        super::bindings(variables, Some(&source.variables), budget)?;
         budget.charge(variables.len())?;
-        let variables: Arc<[SymbolId]> = variables.into();
+        let variables: Arc<[SymbolId]> = Arc::try_from_header_and_slice((), variables)
+            .map_err(|_| ExpressionError::StorageUnavailable)?
+            .into();
         if variables.is_empty() || source.outputs.is_empty() {
             budget.charge(0)?;
             return Ok(JacobianProgram {
@@ -119,13 +114,21 @@ impl ExpressionProgram {
         let uses = self.operand_uses(budget)?;
         budget.charge(source.variables.len() + source.outputs.len())?;
         let mut definition = ExpressionDefinition {
-            variables: source.variables.clone(),
+            variables: reserved_row(source.variables.len())?,
             nodes: Vec::new(),
-            outputs: source.outputs.clone(),
+            outputs: reserved_row(
+                outputs.min(source.outputs.len().saturating_add(budget.remaining_work())),
+            )?,
         };
+        definition.variables.extend_from_slice(&source.variables);
+        definition.outputs.extend_from_slice(&source.outputs);
         for node in &source.nodes {
             budget.charge(1)?;
-            definition.nodes.push(node.clone());
+            definition.nodes.try_reserve(1)?;
+            definition.nodes.push(match node {
+                ExpressionNode::Variable(reference) => super::copy_symbol(reference)?,
+                _ => node.clone(),
+            });
         }
         let mut builder = Builder {
             definition,
@@ -134,9 +137,12 @@ impl ExpressionProgram {
         };
         let zero = builder.push(ExpressionNode::Constant(Real::zero()))?;
         let one = builder.push(ExpressionNode::Constant(Real::one()))?;
+        let mut derivatives = Vec::new();
         for variable in variables.iter() {
             builder.budget.charge(source.nodes.len())?;
-            let mut derivatives = vec![zero; source.nodes.len()];
+            derivatives.clear();
+            derivatives.try_reserve_exact(source.nodes.len())?;
+            derivatives.resize(source.nodes.len(), zero);
             for (index, node) in source.nodes.iter().enumerate() {
                 builder.budget.charge(1)?;
                 if uses[index] == 0 {
@@ -232,6 +238,7 @@ impl Builder<'_> {
         ])?;
         self.budget.charge(1)?;
         let index = self.definition.nodes.len();
+        self.definition.nodes.try_reserve(1)?;
         self.definition.nodes.push(node);
         Ok(index)
     }
@@ -268,10 +275,11 @@ impl Builder<'_> {
     ) -> Result<usize, ExpressionError> {
         self.budget.charge(1)?;
         let derivative = template.derivative(SymbolId(variable));
-        let template_variables: Vec<_> = (0..inputs.len()).map(|i| SymbolId(i as u32)).collect();
-        let program = ExpressionProgram::compile(&[derivative], &template_variables, self.budget)?;
+        let parameters = [SymbolId(0), SymbolId(1)];
+        let program =
+            ExpressionProgram::compile(&[derivative], &parameters[..inputs.len()], self.budget)?;
         let source = program.definition();
-        let mut imported = Vec::new();
+        let mut imported = reserved_row(source.nodes.len().min(self.budget.remaining_work()))?;
         for node in &source.nodes {
             self.budget.charge(1)?;
             let index = match node {

@@ -214,60 +214,61 @@ fn jacobian_preserves_unreachable_nodes_without_activating_their_guards() {
 fn shared_source_graphs_expand_linearly_and_deep_graphs_use_a_small_stack() {
     std::thread::Builder::new()
         .stack_size(128 * 1024)
-        .spawn(|| {
-            let mut definition = ExpressionDefinition {
-                variables: vec![SymbolId(0)],
-                nodes: vec![ExpressionNode::Variable(SymbolRef::new(SymbolId(0), None))],
-                outputs: vec![],
-            };
-            for index in 0..128 {
-                definition.nodes.push(ExpressionNode::Binary {
-                    operation: BinaryOperation::Mul,
-                    left: index,
-                    right: index,
-                });
-            }
-            definition.outputs = vec![128, 128];
-            let source = ExpressionProgram::from_definition(definition, &mut budget()).unwrap();
-            let jacobian = source.jacobian(&[SymbolId(0)], &mut budget()).unwrap();
-            assert!(
-                jacobian.program().definition().nodes.len() <= 5 * source.definition().nodes.len()
-            );
-            let slope = Real::from(2).powi_i64(128).unwrap();
-            assert_eq!(
-                jacobian
-                    .program()
-                    .eval_real(&[Real::one()], &mut budget())
-                    .unwrap(),
-                [Real::one(), Real::one(), slope.clone(), slope]
-            );
-            let mut definition = ExpressionDefinition {
-                variables: vec![SymbolId(0)],
-                nodes: vec![ExpressionNode::Variable(SymbolRef::new(SymbolId(0), None))],
-                outputs: vec![20_000],
-            };
-            for input in 0..20_000 {
-                definition.nodes.push(ExpressionNode::Unary {
-                    operation: UnaryOperation::Neg,
-                    input,
-                });
-            }
-            let source = ExpressionProgram::from_definition(definition, &mut budget()).unwrap();
-            let jacobian = source.jacobian(&[SymbolId(0)], &mut budget()).unwrap();
-            assert!(
-                jacobian.program().definition().nodes.len() <= 3 * source.definition().nodes.len()
-            );
-            assert_eq!(
-                jacobian
-                    .program()
-                    .eval_real(&[17.into()], &mut budget())
-                    .unwrap(),
-                [17.into(), Real::one()]
-            );
-        })
+        .spawn(deep_derivatives_and_shared_powers)
         .unwrap()
         .join()
         .unwrap();
+}
+
+/// Check sharing and both derivative size bounds without requiring a worker thread.
+/// This also exercises the complete workload on single-threaded WASI.
+#[test]
+fn deep_derivatives_and_shared_powers() {
+    let mut definition = ExpressionDefinition {
+        variables: vec![SymbolId(0)],
+        nodes: vec![ExpressionNode::Variable(SymbolRef::new(SymbolId(0), None))],
+        outputs: vec![],
+    };
+    for index in 0..128 {
+        definition.nodes.push(ExpressionNode::Binary {
+            operation: BinaryOperation::Mul,
+            left: index,
+            right: index,
+        });
+    }
+    definition.outputs = vec![128, 128];
+    let source = ExpressionProgram::from_definition(definition, &mut budget()).unwrap();
+    let jacobian = source.jacobian(&[SymbolId(0)], &mut budget()).unwrap();
+    assert!(jacobian.program().definition().nodes.len() <= 5 * source.definition().nodes.len());
+    let slope = Real::from(2).powi_i64(128).unwrap();
+    assert_eq!(
+        jacobian
+            .program()
+            .eval_real(&[Real::one()], &mut budget())
+            .unwrap(),
+        [Real::one(), Real::one(), slope.clone(), slope]
+    );
+    let mut definition = ExpressionDefinition {
+        variables: vec![SymbolId(0)],
+        nodes: vec![ExpressionNode::Variable(SymbolRef::new(SymbolId(0), None))],
+        outputs: vec![20_000],
+    };
+    for input in 0..20_000 {
+        definition.nodes.push(ExpressionNode::Unary {
+            operation: UnaryOperation::Neg,
+            input,
+        });
+    }
+    let source = ExpressionProgram::from_definition(definition, &mut budget()).unwrap();
+    let jacobian = source.jacobian(&[SymbolId(0)], &mut budget()).unwrap();
+    assert!(jacobian.program().definition().nodes.len() <= 3 * source.definition().nodes.len());
+    assert_eq!(
+        jacobian
+            .program()
+            .eval_real(&[17.into()], &mut budget())
+            .unwrap(),
+        [17.into(), Real::one()]
+    );
 }
 
 /// Exercise column selection, empty roots, graph limits, cancellation and reconstruction from retained source data.

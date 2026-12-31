@@ -5,6 +5,17 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Handle expression graph storage refusal (2026-12-30)
+
+Match `ExpressionError::StorageUnavailable` when a flat graph cannot
+reserve a table, symbol label or shared owner. Check the same cause
+inside `CurveRangeError::Expression` and `SurfaceRangeError::Expression`.
+An entry overflow still reports `SizeExhausted`. Extra work units
+cannot guarantee storage. Retry with available memory and a fresh
+budget. Keep replay data if retrying `from_definition`, which consumes
+its input. Scalar payloads and boxed local differentiation rules
+remain outside the graph storage guarantee.
+
 ## Propagate univariate elimination stops (2026-12-30)
 
 Handle `UnivariateResultantError::WorkDenied(denial)` and
