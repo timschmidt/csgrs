@@ -311,4 +311,212 @@ mod radical_eighth_angle_tests {
             Some(RealSign::Positive)
         );
     }
+
+    /// Retain the principal arctangent of a small signed ratio as a leaf.
+    /// Keep the original argument even when it is a familiar angle.
+    fn atan_ratio(n: i64, d: u64) -> Computable {
+        raw(Approximation::AtanRational(
+            Rational::fraction(n, d).unwrap(),
+        ))
+    }
+
+    /// Assert the two signed coordinates against integer numerators with
+    /// a common positive denominator. Neither projection may sample the angle.
+    fn assert_rotation(angle: Computable, sine: i32, cosine: i32, denominator: i32) {
+        for (recipe, numerator) in [
+            (Approximation::PrescaledSin(angle.clone()), sine),
+            (Approximation::PrescaledCos(angle.clone()), cosine),
+        ] {
+            let residual = add(mul(number(denominator), raw(recipe)), number(-numerator));
+            assert_eq!(residual.radical_tower_sign(), Some(RealSign::Zero));
+        }
+        assert!(angle.cached().is_none());
+    }
+
+    /// Rotate the 3-4-5 triangle by either orientation of the 5-12-13
+    /// triangle. A reciprocal pair instead lands on the vertical axis.
+    #[test]
+    fn atan_sum_triangles_and_vertical_axes() {
+        for sign in [-1, 1] {
+            let a = atan_ratio(3 * sign, 4);
+            let b = atan_ratio(5 * sign, 12);
+            let s = sign as i32;
+            assert_rotation(add(a.clone(), b.clone()), 56 * s, 33, 65);
+            assert_rotation(add(a, neg(b)), 16 * s, 63, 65);
+            assert_rotation(add(atan_ratio(2 * sign, 1), atan_ratio(sign, 2)), s, 0, 1);
+        }
+    }
+
+    /// atan(2)+atan(3) = 3π/4 since the product direction is (-5,5).
+    /// Reconstruct the half angle and its reflection across the real axis.
+    /// Adding a full turn before halving must negate both coordinates.
+    #[test]
+    fn atan_sum_carries_winding_through_halving() {
+        for direction in [-1, 1] {
+            for winding in [-1, 0, 1] {
+                let base = add(atan_ratio(2 * direction, 1), atan_ratio(3 * direction, 1));
+                let turn = mul(
+                    number(2 * winding),
+                    raw(Approximation::Constant(SharedConstant::Pi)),
+                );
+                let angle = raw(Approximation::Offset(add(base, turn), -1));
+                let sign = if winding == 0 { 1 } else { -1 };
+                for (value, expected, scale) in [
+                    (
+                        raw(Approximation::PrescaledSin(angle.clone())),
+                        sine(3, 8),
+                        sign * direction as i32,
+                    ),
+                    (
+                        raw(Approximation::PrescaledCos(angle.clone())),
+                        sine(1, 8),
+                        sign,
+                    ),
+                ] {
+                    let difference = add(value, mul(number(-scale), expected));
+                    assert_eq!(difference.radical_tower_sign(), Some(RealSign::Zero));
+                }
+                assert!(angle.cached().is_none());
+            }
+        }
+    }
+
+    /// Four times atan(1/5) minus atan(1/239) equals π/4.
+    /// Keep unequal dyadic weights and a signed term until the last step.
+    #[test]
+    fn atan_sum_machin_and_repeated_terms() {
+        let a = atan_ratio(1, 5);
+        let b = atan_ratio(1, 239);
+        let eighth = add(add(a.clone(), a), neg(raw(Approximation::Offset(b, -1))));
+        for (recipe, n) in [
+            (Approximation::PrescaledSin(eighth.clone()), 1),
+            (Approximation::PrescaledCos(eighth), 3),
+        ] {
+            let difference = add(raw(recipe), neg(sine(n, 8)));
+            assert_eq!(difference.radical_tower_sign(), Some(RealSign::Zero));
+        }
+        // 4 atan(1) lands on the negative horizontal axis.
+        assert_rotation(mul(number(4), atan_ratio(1, 1)), 0, -1, 1);
+    }
+
+    /// Use a power of two so the unwrapped angle crosses many full turns.
+    /// At 256 weight bits the residual determines the sign. One extra bit
+    /// across the two terms must decline without changing either child.
+    #[test]
+    fn atan_sum_weight_and_coefficient_limits() {
+        let a = atan_ratio(1, 1);
+        let b = atan_ratio(-1, 1);
+        for shift in [254, 255] {
+            let many = raw(Approximation::Offset(a.clone(), shift));
+            let angle = add(many.clone(), b.clone());
+            let sine = raw(Approximation::PrescaledSin(angle));
+            let sign = if shift == 254 {
+                Some(RealSign::Negative)
+            } else {
+                None
+            };
+            assert_eq!(sine.radical_tower_sign(), sign);
+            assert_eq!(sine.radical_tower_sign(), sign);
+            assert_rotation(many, 0, 1, 1);
+        }
+        let wide = raw(Approximation::AtanRational(Rational::from_bigint(
+            BigInt::one() << 1600_usize,
+        )));
+        // tan(2a − π/2) = (2^3200 − 1)/2^1601 exceeds the 4096-bit cap.
+        let doubled = mul(number(2), wide.clone());
+        assert!(AtanRotation::from_angle(&doubled).is_none());
+        assert_eq!(
+            raw(Approximation::PrescaledSin(doubled)).radical_tower_sign(),
+            None
+        );
+        assert_eq!(
+            raw(Approximation::PrescaledSin(wide)).radical_tower_sign(),
+            Some(RealSign::Positive)
+        );
+    }
+
+    /// Opposite large shifts leave −atan(3/4) after one negation.
+    /// A single extreme weight or two same-direction shifts must be
+    /// refused before either angle reader can construct that power of two.
+    #[test]
+    fn atan_sum_shift_admission_precedes_laurent_expansion() {
+        let a = atan_ratio(3, 4);
+        for shift in [i32::MAX, i32::MIN] {
+            let large = raw(Approximation::Offset(a.clone(), shift));
+            for bad in [
+                large.clone(),
+                raw(Approximation::Offset(large.clone(), shift)),
+            ] {
+                assert!(AtanRotation::bounded_argument(&bad).is_none());
+                for recipe in [
+                    Approximation::PrescaledSin(bad.clone()),
+                    Approximation::PrescaledCos(bad),
+                ] {
+                    let value = raw(recipe);
+                    assert_eq!(value.radical_tower_sign(), None);
+                    assert!(value.cached().is_none());
+                }
+            }
+            let opposite = raw(Approximation::Offset(neg(large), shift.saturating_neg()));
+            let cancelled = if shift == i32::MIN {
+                raw(Approximation::Offset(opposite, 1))
+            } else {
+                opposite
+            };
+            assert_rotation(cancelled, -3, 4, 5);
+        }
+    }
+
+    /// AtanRational(1/5) and IntegralAtan(5) have the same operand.
+    /// Combine them before testing weights so 1/3 + 2/3 still projects.
+    /// A separate non-dyadic weight cannot inherit the successful result.
+    #[test]
+    fn atan_sum_collects_equivalent_recipes_before_subdivision() {
+        let third = raw(Approximation::Ratio(Rational::fraction(1, 3).unwrap()));
+        let integral = raw(Approximation::IntegralAtan(BigInt::from(5)));
+        let term = mul(third.clone(), atan_ratio(1, 5));
+        let angle = add(term.clone(), mul(mul(number(2), third), integral));
+        let sine = raw(Approximation::PrescaledSin(angle));
+        let root = raw(Approximation::Sqrt(number(26)));
+        let residual = add(mul(sine, root), number(-1));
+        assert_eq!(residual.radical_tower_sign(), Some(RealSign::Zero));
+        let other = add(term, atan_ratio(3, 4));
+        assert_eq!(
+            raw(Approximation::PrescaledCos(other)).radical_tower_sign(),
+            None
+        );
+    }
+
+    /// Count the paired complex products for both coordinates of one
+    /// shared argument and a repeated query. A cached decline on a
+    /// non-dyadic operand must not poison the original rotation.
+    #[test]
+    #[cfg(feature = "dispatch-trace")]
+    fn atan_sum_shared_rotation_cost() {
+        use crate::dispatch_trace as trace;
+        let angle = add(atan_ratio(3, 4), atan_ratio(5, 12));
+        let third = raw(Approximation::Ratio(Rational::fraction(1, 3).unwrap()));
+        let unsupported = raw(Approximation::PrescaledCos(mul(third, angle.clone())));
+        let half = raw(Approximation::Offset(angle, -1));
+        let sine = raw(Approximation::PrescaledSin(half.clone()));
+        let cosine = raw(Approximation::PrescaledCos(half.clone()));
+        let zero = add(mul(number(7), sine), mul(number(-4), cosine));
+        for _ in 0..2 {
+            trace::reset();
+            trace::with_recording(|| {
+                assert_eq!(unsupported.radical_tower_sign(), None);
+                assert_eq!(zero.radical_tower_sign(), Some(RealSign::Zero));
+            });
+            let paths = trace::take_trace();
+            assert_eq!(
+                paths.path_count("rational", "complex-product", "paired-word-sized"),
+                2
+            );
+            assert_eq!(
+                paths.path_count("rational", "complex-product", "paired-general-fallback"),
+                0
+            );
+            assert!(half.cached().is_none());
+        }
+    }
 }

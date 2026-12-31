@@ -2,6 +2,14 @@
 
 ## [0.14.0] - Unreleased
 
+### Arctangent rotations
+
+- Extend `Real::radical_tower_sign` to sine and cosine of recognized
+  dyadic sums of rational arctangents and quarter turns. Keep full
+  turns when selecting half-angle signs. Reject excessively shifted
+  single arctangents before expanding their weights. Compound inputs
+  can still build large coefficients before the local guards apply.
+
 ### Certified enclosures
 
 - Add `Real::to_f64_rounded` for checked nearest-even binary64 projection.

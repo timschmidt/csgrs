@@ -14,6 +14,20 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Rational arctangent rotations (31 December 2026)
+
+Keep the [rotation proof](rustdoc-audit.part-6.md#rational-arctangent-rotations-31-december-2026).
+It resolves the two-angle point equality and ordering checks exactly,
+including after replay. Binary accumulation uses at most 256 weight
+bits per recognized angle. The shared two-coordinate regression still
+takes two paired products per query. Its public release probe requested
+9,276 heap bytes initially and 9,084 on repeat. For the single atan
+shifted by ±1,048,576, checking the exponent before expansion reduced
+the debug probe's requested bytes from 131,512 to 88 per decline.
+These probes start with a built graph and exclude stack and process
+costs. Compound shifts can still expand before admission. Reassess
+sharing between coordinates and total work at the next phase review.
+
 ### Signed arctangent half angles (31 December 2026)
 
 Keep the [signed radical projection](rustdoc-audit.part-6.md#signed-arctangent-half-angles-31-december-2026).

@@ -116,12 +116,21 @@ impl Real {
     ///
     /// This extends [`Self::quadratic_tower_sign`] to several independent or
     /// nested radicals, including retained `sin(π/8)` and `sin(3π/8)`.
-    /// Sine and cosine leaves also admit recognized angles
-    /// `(k π/2 ± atan(q)) / 2ⁿ` for integral k, rational q and 0 ≤ n ≤ 10.
-    /// The arctangent is principal. Each halving uses the signed quadrant
-    /// of the unwrapped angle to select the root. Recognition requires the
-    /// retained angle to reduce to this form within the Laurent reader's
-    /// guards. The independent generator and coefficient limits still apply.
+    /// Sine and cosine leaves also admit recognized sums
+    /// `(k π/2 + Σ mᵢ atan(qᵢ)) / 2ⁿ` with integral k and mᵢ, rational
+    /// qᵢ and 0 ≤ n ≤ 10. Each arctangent is principal. The projection
+    /// carries signed quarter turns through addition and halving, so a
+    /// full turn before division by two reverses both coordinates.
+    ///
+    /// The retained Laurent form must expose at least one arctangent
+    /// after collection. With the least common dyadic scale cleared,
+    /// the absolute arctangent weights have at most 256 bits in total.
+    /// Input and composed tangents each have at most 4,096 canonical
+    /// numerator plus denominator bits. The Laurent reader and the
+    /// radical tower can decline earlier under their own limits.
+    /// Shifts and negations on a single arctangent are checked before
+    /// expanding its binary weight. Compound angles can still allocate
+    /// large intermediate coefficients before these checks.
     /// A decline returns `None` and leaves the symbolic representation intact.
     ///
     /// As with [`Self::quadratic_tower_sign`], zero/rational cases return directly and the
@@ -143,6 +152,13 @@ impl Real {
     /// let x = Real::from(5) * angle?.sin();
     /// let residual = x + Real::from(5).sqrt()?;
     /// assert_eq!(residual.radical_tower_sign(), Some(RealSign::Zero));
+    ///
+    /// // Rotate (4,3)/5 by (12,5)/13. Halving this angle gives (7,4)/√65.
+    /// let first = (Real::from(3) / Real::from(4))?.atan()?;
+    /// let second = (Real::from(5) / Real::from(12))?.atan()?;
+    /// let half = ((first + second) / Real::from(2))?;
+    /// let y = Real::from(65).sqrt()? * half.sin();
+    /// assert_eq!((y - Real::from(4)).radical_tower_sign(), Some(RealSign::Zero));
     /// # Ok::<(), hyperreal::Problem>(())
     /// ```
     pub fn radical_tower_sign(&self) -> Option<RealSign> {

@@ -234,7 +234,8 @@ mod ring_trig_relations_tests {
     #[test]
     /// Decline irrational hypotenuse, rational translation, doubled atan and oversized-square forms.
     /// Matching functions of a negative square root must also decline without root-sign
-    /// publication. These cases distinguish domain rejection from missing exact rules.
+    /// publication. The inputs exercise different causes of refusal, but
+    /// the optional result does not identify which cause applied.
     fn unsupported_and_oversized_trig_projections_do_not_guess() {
         for a in [
             angle(1, 1),
@@ -255,6 +256,25 @@ mod ring_trig_relations_tests {
             value.internal.facts.exact_sign(),
             ExactSignCache::Invalid
         ));
+    }
+
+    /// The rational ring projection declines the doubled angle. The
+    /// radical stage can still certify sin(2 atan(3/4)) = 2·3·4/5².
+    /// Preserve both the earlier decline and the later signed residual.
+    #[test]
+    fn doubled_atan_reaches_radical_proof_after_ring_declines() {
+        let sine = function(false, mul(rational(2, 1), angle(3, 4)));
+        assert_eq!(sine.bounded_relation_rational(), None);
+        for delta in [-1, 0, 1] {
+            let residual = add(mul(rational(25, 1), sine.clone()), rational(delta - 24, 1));
+            let expected = match delta {
+                -1 => RealSign::Negative,
+                0 => RealSign::Zero,
+                _ => RealSign::Positive,
+            };
+            assert_eq!(residual.radical_tower_sign(), Some(expected));
+            assert!(residual.cached().is_none());
+        }
     }
 
     #[test]

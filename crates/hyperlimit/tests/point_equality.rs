@@ -110,3 +110,83 @@ fn original_unit_circle_points_now_have_certified_equality_and_order() {
         ));
     }
 }
+
+/// Rotate (4,3)/5 by the direction (12,5)/13. The result is (33,56)/65,
+/// so its first-quadrant half angle has direction (7,4)/√65. Require
+/// exact point equality and compare the ordinate after a 2⁻⁶⁰⁰ change.
+/// Rebuild for each policy, including a serialized replay when enabled.
+#[test]
+fn atan_sum_point_equality_and_order() {
+    use core::cmp::Ordering;
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let first = (Real::from(3) / Real::from(4)).unwrap().atan().unwrap();
+        let second = (Real::from(5) / Real::from(12)).unwrap().atan().unwrap();
+        let a = ((first + second) / Real::from(2)).unwrap();
+        let length = Real::from(65).sqrt().unwrap();
+        let point = Point2::new(&length * a.clone().cos(), length * a.sin());
+        let check = |point: &Point2| {
+            let target = Point2::new(Real::from(7), Real::from(4));
+            let equality = hyperlimit::point2_equal(point, &target, policy);
+            assert!(
+                matches!(
+                    equality,
+                    PredicateOutcome::Decided {
+                        value: true,
+                        certainty: Certainty::Exact,
+                        ..
+                    }
+                ),
+                "{equality:?}"
+            );
+            let tiny = Real::from(2).powi_i64(-600).unwrap();
+            for (dy, expected) in [
+                (-&tiny, Ordering::Greater),
+                (Real::zero(), Ordering::Equal),
+                (tiny, Ordering::Less),
+            ] {
+                let other = Point2::new(target.x.clone(), &target.y + dy);
+                let order = hyperlimit::compare_point2_lexicographic(point, &other, policy);
+                assert!(
+                    matches!(
+                        order,
+                        PredicateOutcome::Decided {
+                            value,
+                            certainty: Certainty::Exact,
+                            ..
+                        } if value == expected
+                    ),
+                    "{order:?}"
+                );
+            }
+        };
+        let verify = |point: &Point2| {
+            #[cfg(feature = "dispatch-trace")]
+            {
+                use hyperreal::dispatch_trace as trace;
+                trace::reset();
+                trace::with_recording(|| check(point));
+                let paths = trace::take_trace();
+                assert_eq!(
+                    paths.path_count("hyperlimit", "resolve_real_sign_direct", "radical-tower"),
+                    8
+                );
+                assert_eq!(
+                    paths.path_count("hyperlimit", "approximate_real_sign", "decided"),
+                    0
+                );
+            }
+            #[cfg(not(feature = "dispatch-trace"))]
+            check(point);
+        };
+        #[cfg(feature = "serde")]
+        let encoded = serde_json::to_vec(&point).unwrap();
+        verify(&point);
+        #[cfg(feature = "serde")]
+        {
+            assert_eq!(encoded, serde_json::to_vec(&point).unwrap());
+            let decoded = serde_json::from_slice(&encoded).unwrap();
+            verify(&decoded);
+            assert_eq!(encoded, serde_json::to_vec(&decoded).unwrap());
+        }
+    }
+}

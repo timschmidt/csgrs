@@ -305,10 +305,9 @@ impl RadicalTower {
         }
     }
 
-    /// Project a sine or cosine at (k π/2 ± atan(q)) / 2ⁿ for integral k
-    /// and rational q. The existing Laurent reader must prove the angle
-    /// recipe, including a zero constant term. It has its own depth and
-    /// node guards and assumes all operands are defined.
+    /// Project a sine or cosine of a dyadic sum of quarter turns and
+    /// principal arctangents with rational arguments. [`AtanRotation`]
+    /// retains every turn before subdivision and guards the weighted sum.
     ///
     /// Only the last step needs a sine. Earlier steps take signed cosine
     /// roots. Limit the number of halvings even if roots collapse or repeat.
@@ -318,28 +317,15 @@ impl RadicalTower {
         argument: &Computable,
         sine: bool,
     ) -> Option<RadicalElement> {
-        let form = argument.pi_atan_laurent_form(64)?;
-        if form.atan.is_zero() || !form.constant.is_zero() {
-            return None;
-        }
-        let depth = form.atan.dyadic_denominator_shift()?;
-        if depth > RADICAL_TOWER_MAX_GENERATORS as u64 {
-            return None;
-        }
-        let full = form.scaled(Rational::new(1 << depth));
-        let reflected = full.atan.sign() == Sign::Minus;
-        let turns = &full.pi * Rational::new(2);
-        let mut quadrant = BigInt::from_biguint(turns.sign(), turns.integer_magnitude()?.clone());
-        let (swap, sin_sign, cos_sign, operand) = full.quarter_turn_parts()?;
-        let q = operand.exact_rational()?;
-        if q.numerator().bits() + q.denominator().bits() > RADICAL_TOWER_MAX_COEFFICIENT_BITS {
-            return None;
-        }
+        let (rotation, depth) = AtanRotation::from_angle(argument)?;
+        let (swap, sin_sign, cos_sign) = quarter_turn_signs(&rotation.pi_multiple, false)?;
+        let mut quadrant = (rotation.pi_multiple * Rational::new(2)).to_big_integer()?;
+        let q = rotation.tangent;
 
         // In quarter turns the signed atan term lies strictly between
-        // −1 and 1. Its sign therefore determines floor(k ± 2 atan(q)/π).
+        // −1 and 1. Its sign therefore determines floor(k + 2 atan(q)/π).
         // Floor division by 2 at each halving works for negative turns too.
-        if !q.is_zero() && ((q.sign() == Sign::Minus) != reflected) {
+        if q.sign() == Sign::Minus {
             quadrant -= 1;
         }
 
@@ -429,7 +415,7 @@ fn rational_square_root(value: &Rational) -> Option<Rational> {
 /// inverse, binary shifts, square roots (including NthRoot index two), and rational
 /// three-term combinations. Zero weights still require coefficient reduction.
 /// Retained sine leaves admit π/8 and 3π/8. Sine and cosine can also
-/// use signed half angles of a quarter turn plus a rational arctangent.
+/// use signed half angles of quarter turns and rational arctangent sums.
 /// The π-multiple and Laurent readers have separate traversal guards.
 ///
 /// The node guard counts completed memo entries, not pending stack depth or total
@@ -501,30 +487,32 @@ fn radical_tower_sign_of(value: &Computable) -> Option<RealSign> {
             Approximation::Constant(SharedConstant::Sqrt3) => {
                 tower.square_root(RadicalElement::Rational(Rational::new(3)))?
             }
-            Approximation::PrescaledSin(argument)
-                if let Some(angle) = argument.pi_rational_multiple() =>
-            {
-                let root_sign = if angle == Rational::fraction(1, 8).expect("eight is nonzero") {
-                    -1
-                } else if angle == Rational::fraction(3, 8).expect("eight is nonzero") {
-                    1
+            Approximation::PrescaledSin(argument) | Approximation::PrescaledCos(argument) => {
+                let sine = matches!(
+                    current.internal.approximation,
+                    Approximation::PrescaledSin(_)
+                );
+                let argument = AtanRotation::bounded_argument(argument)?;
+                if sine && let Some(angle) = argument.pi_rational_multiple() {
+                    let root_sign = if angle == Rational::fraction(1, 8).expect("eight is nonzero")
+                    {
+                        -1
+                    } else if angle == Rational::fraction(3, 8).expect("eight is nonzero") {
+                        1
+                    } else {
+                        return None;
+                    };
+                    // Both angles lie in (0, pi/2), so the half-angle identity
+                    // selects the principal root of (2 +/- sqrt(2))/4. This is a
+                    // proof projection only: the retained SinPi value is intact.
+                    let root = tower.square_root(RadicalElement::Rational(Rational::new(2)))?;
+                    let radicand = RadicalElement::Rational(Rational::new(2))
+                        .add(root.scale(&Rational::from(root_sign)))
+                        .scale(&Rational::fraction(1, 4).expect("four is nonzero"));
+                    tower.square_root(radicand)?
                 } else {
-                    return None;
-                };
-                // Both angles lie in (0, pi/2), so the half-angle identity
-                // selects the principal root of (2 +/- sqrt(2))/4. This is a
-                // proof projection only: the retained SinPi value is intact.
-                let root = tower.square_root(RadicalElement::Rational(Rational::new(2)))?;
-                let radicand = RadicalElement::Rational(Rational::new(2))
-                    .add(root.scale(&Rational::from(root_sign)))
-                    .scale(&Rational::fraction(1, 4).expect("four is nonzero"));
-                tower.square_root(radicand)?
-            }
-            Approximation::PrescaledSin(argument) => {
-                tower.divided_atan_coordinate(argument, true)?
-            }
-            Approximation::PrescaledCos(argument) => {
-                tower.divided_atan_coordinate(argument, false)?
+                    tower.divided_atan_coordinate(&argument, sine)?
+                }
             }
             Approximation::Negate(value) => child(value)?.neg(),
             Approximation::Offset(value, shift) => {

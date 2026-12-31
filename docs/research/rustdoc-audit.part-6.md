@@ -17450,3 +17450,130 @@ digest `d0bafe15376cfcf9b97c0edf63bb6f707f437c6370ab781dae0fea3db215628e`).
 - Whole-file SHA-256 `crates/hyperbrep/tests/support/cone_continuation.rs` `b7ffc67c5f5e61177074ab3b7816872f3ce1bb25ba7fee3fce36ece22c3d9ab8`
 - Whole-file SHA-256 `crates/hyperlimit/src/resolve.rs` `ea57568ea940f6a9e1835ca7cfae09f2c27105f18733b191454aec35a1b9c84e`
 - Whole-file SHA-256 `crates/hyperreal/src/real/arithmetic/quadratic_tower_sign_retention_tests.rs` `439beef70dd4528d3fe3b386e122e6cb4f971c00184d36b4641fb8ff31cfb687`
+
+## Rational arctangent rotations (31 December 2026)
+
+### Reproduction and ownership
+
+At `66e8a8b7c1e789c830ace14c714614f4e9f3c1fb` all 86 focused tests
+passed. Three added scalar cases returned `None` for sums, winding and
+repeated angles. The public point regression on that parent returned
+`Unknown` at strict equality. Hyperreal owns the exact projection and
+its limits. Hyperlimit consumes the sign through the existing resolver
+(P1–P6, P8–P11, P17–P20, P26 and P30). No change to the stored graph,
+serialization, public signatures or order of proof methods.
+
+Write `a = (atan(3/4) + atan(5/12)) / 2`. Multiplying the two triangle
+directions gives `(33,56)/65`. Both angles are acute, so the half-angle
+identities give `√65 (cos a, sin a) = (7,4)`. The public test requires
+exact equality and exact lexicographic order at y offsets −2⁻⁶⁰⁰, zero
+and +2⁻⁶⁰⁰ under STRICT and APPROXIMATE_512. Each policy takes eight
+direct radical proofs and zero approximate decisions, both before and
+after JSON replay. The test checks stable bytes separately. The existing
+unrelated undecided equality remains covered.
+
+### Proof and limits
+
+For a defined graph, collect principal atan terms by operand in the
+retained Laurent form. Require at least one surviving term, no constant
+translation and only an optional rational multiple of π besides those
+terms. Clear the least common dyadic scale in quarter-turn units to get
+`(k π/2 + Σ mᵢ atan(qᵢ)) / 2ⁿ`. Use binary doubling and addition.
+Each partial sum retains an integral quarter-turn count and a principal
+residual. For two residuals the direction is
+`x + iy = (1 + ia)(1 + ib)` using their rational tangents a and b.
+The residual sum lies in (−π, π). For x positive take y/x. Otherwise y
+is nonzero, so carry a quarter turn with its sign and take −x/y. This
+also covers vertical directions. Keeping full turns permits signed
+floor division for negative quadrants and preserves the selected
+square root through successive halvings.
+
+The local limits are 64 levels, 512 Laurent visits, n ≤ 10, 256 total
+bits in the absolute integer atan weights per angle and 4,096 bits
+in each canonical tangent's numerator and denominator combined.
+The tower independently checks generators and coefficients. For one
+atan wrapped in shifts and negations, sum shifts in i64 before either
+angle reader. Reject net shifts outside [−10,255]. Tests exercise both
+i32 extremes, doubled shifts and cancellation across a negation.
+This protects that shape only. Compound shifts, turn counts, arithmetic
+temporaries and comparisons can still be expensive. No stop polling or
+aggregate work bound. A decline gives no diagnosis and leaves subsequent
+methods available. General algebraic tangents remain open.
+
+### Review and measurements
+
+Read 16 files (4,644 lines), including three changed versions of
+previously reviewed files. Checked the node inclusion order, rotation
+reader, radical projection, public sign method and executable example.
+The raw regressions cover signed triangle pairs, vertical and horizontal
+axes, reflection and winding, Machin's identity, 256 versus 257 weight
+bits, tangent growth and merging thirds across reciprocal-integer and
+rational recipes. A declined third does not affect the shared angle.
+The earlier ring reader still declines a doubled atan. The later
+radical reader proves the residual against 24/25 and both nearby signs.
+
+Reviewed the π anchors and parity checks at ±1, ±√3 and ±1/√3,
+the 126 angle forms and concurrent reads, rational quarter-turn
+relations, unit-circle and complementary identities, argument
+congruence, inverse guards, cancellation, retry and mixed 32-atom
+cases. Corrected two test descriptions about declines and reciprocal
+use. Checked signed reciprocal-integer facts including zero refusal
+in the reader, independent range enclosures, direct and deferred
+inputs near the half threshold, and trigonometric range proofs
+across replay, poles and extreme offsets.
+
+- Independent integer rotations on six pairs of right triangles checked
+  288 signed coordinates. For smaller weights and windings −1, 0 and 1,
+  another 576 half-angle coordinates matched both sign and squared value.
+- For `7 sin a − 4 cos a` the raw trace counts two paired word-sized
+  products and no wide fallback per query, including a repeat. The
+  public release probe requested 9,276 heap bytes initially and 9,084 on
+  each repeat. Declines on sine and cosine of e + 1 requested 1,000 and
+  568 bytes respectively, then zero on repeat. The debug cosine probe
+  for atan(1/5) shifted by ±1,048,576 requested 131,512 bytes per decline
+  before the unary guard and 88 after it. These measurements cover
+  prebuilt query inputs only. They do not establish lifetime memory or
+  speed bounds.
+
+### Validation
+
+- Stable ran 1,772 passing tests across the library, doctest, integration
+  and reduced-feature selections. Four pre-existing Hyperreal allocation
+  tests requiring over two billion bits stayed ignored. Rust 1.95 and
+  nightly each passed 94 focused scalar and four point tests. Formatting
+  and affected Clippy checks passed.
+- Release Hypercurve and Hyperbrep passed 133 tests across 11 targets.
+  WASI passed all four point tests and three selected cone tests.
+- Nightly public and private all-feature Rustdoc passed with warnings
+  denied. Checked fields, derived output and links on 141 public and
+  804 private-build Hyperreal pages and 628 and 1,023 Hyperlimit pages.
+  Expanded test coverage was 1,279/1,279 and 4/4 respectively.
+- The repository scan found 1,301/1,301 documented block locals and
+  104,270/106,227 declarations with literal docs. The rest resolve to
+  1,954 inner comments and three README inclusions. Checked 115 integration
+  hashes. The CORE report still matches 40 archived failures, four
+  controls and five R9 rows. No new CORE run or finding. Full workflows
+  remain waived. The inventory and the whole-file review counts are
+  separate.
+
+Local evidence branch `rustdoc-angles-20261231` at
+`dc6bdb23d5f6a0e9cc7b2033cdd7ddbcb8153134` retains
+`docs/evidence/2026-12-31-angles` (110 files, 453,489 bytes,
+digest `aad17da32595f410685deba9d6f14145058b6386ab5a2d7b4a1abe2c01d02a39`).
+
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node.rs` `850996373560c7bae6071939c2624a15859985c65ccf52b4c162a510f8e422ff`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/atan_rotation.rs` `6a9ff94a7e5339111e4ac80926705b201dcfad28c01491f3fa6af467f1013714`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/radical_eighth_angle_tests.rs` `0452b7b71a146845671fa27d37342841896c12128a8a90ca5dc1bd9475fd6350`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/radical_tower.rs` `0d6c0d91dfdc5399f3253f8baca9b8e5b424fe7e657a8bf46b5a72d3d730b735`
+- Whole-file SHA-256 `crates/hyperreal/src/real/arithmetic/quadratic_tower_sign.rs` `a196ad8b35dc8ef854b55fec683a89f765655454738520357b8935bb4bd2aaaa`
+- Whole-file SHA-256 `crates/hyperlimit/tests/point_equality.rs` `acf27547c6c45fcfd22b1bc85fcd982fad168b7aa24871b4fdb22ef2f70d62af`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/atan_pi_anchors.rs` `dff2065492a5d916025a12dae6a707058d9155f904e102668b09e16f43a2bb00`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/atan_pi_anchor_tests.rs` `496664947e48da285f2d57416017c5aa6b190bc3810f44819ae3ba3ab1fbd884`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/ring_trig_relations.rs` `4147a09db5367e7e95faa12608e6f26e07e03666a1441713c65764e652120638`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/ring_trig_relations_tests.rs` `cd6f4a8264d500263638601e6076c3460224e865dbd0facd3f4226cdfb5e6a6a`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/ring_trig_congruence.rs` `5035a3068d0941996a003567f8e09119e54ee4ff202d163e85fec1e133ec6471`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/ring_trig_congruence_tests.rs` `02c7c2d802344559403dd252a84c611c3e33a4234a472420e338cc49d711b2fd`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/atan_range_tests.rs` `52d54d236318b69475de00e1bf08d21818decdaf747b9e63018b114b0cd29856`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/integral_atan_range_tests.rs` `d58b5604c1a22d97f02d59de70b85d539d825d57856e11b4b592df1bd0d804ad`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/integral_atan_facts_tests.rs` `8f743f93b922ca41b123e87d50e4f1001b3249a1d464384ebadd17e826e44dd5`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/trig_range_proof_tests.rs` `7a1e9a3efd1b189b6f116a2641cdb2108416518a1f8c11f22a9c2a956f9beb95`

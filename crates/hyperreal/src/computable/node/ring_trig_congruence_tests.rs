@@ -92,7 +92,8 @@ mod ring_trig_congruence_tests {
 
     #[test]
     /// Prove equal nested cos(sin(argument)) values and sine values after division by three.
-    /// Both cases use the same query-local argument equality and admitted inverse proof.
+    /// Both cases use query-local argument equality. Only the second
+    /// requires admission of the reciprocal of three.
     fn nested_functions_and_quotients_reuse_the_same_proof_scope() {
         let (a, b) = arguments();
         let first = function(true, function(false, a));
