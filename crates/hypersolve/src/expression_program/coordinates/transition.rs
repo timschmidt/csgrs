@@ -104,6 +104,8 @@ impl CoordinateProgram {
     /// Structural source equality permits independently reconstructed definitions;
     /// allocation identity is not required. Equality of arbitrary mathematical
     /// functions is not inferred. No chart is selected or declared optimal here.
+    /// Storage refusal for matrix rows, graph tables or the shared transition
+    /// retains [`ExpressionError::StorageUnavailable`] inside the coordinate error.
     pub fn transition_to(
         &self,
         target: &Self,
@@ -132,37 +134,40 @@ impl CoordinateProgram {
         budget.check_entries(&[square, n, n, n, n])?;
         let a = self.change();
         let b = target.change();
-        let mut delta = Vec::with_capacity(n);
+        let mut delta = graph_row(n)?;
         for (old, new) in a.origin.iter().zip(&b.origin) {
             budget.charge(1)?;
             delta.push(old - new);
         }
-        let mut matrix = Vec::with_capacity(n);
-        let mut origin = Vec::with_capacity(n);
+        let mut matrix = graph_row(n)?;
+        let mut origin = graph_row(n)?;
+        let mut axis = graph_row(n)?;
         for row in &b.from_source {
             budget.charge(n)?;
             origin.push(Real::sum_products(row, &delta)?);
             budget.charge(1)?;
-            let mut values = Vec::with_capacity(n);
+            let mut values = graph_row(n)?;
             for column in 0..n {
                 budget.charge(n)?;
-                let axis: Vec<_> = a.to_source.iter().map(|r| r[column].clone()).collect();
+                read_column(&mut axis, &a.to_source, column);
                 budget.charge(n)?;
                 values.push(Real::sum_products(row, &axis)?);
             }
             matrix.push(values);
         }
+        drop(axis);
+        drop(delta);
         budget.charge(n)?;
         let mut builder = Builder {
             definition: ExpressionDefinition {
-                variables: a.variables.clone(),
+                variables: copy_row(&a.variables).map_err(ExpressionError::from)?,
                 nodes: Vec::new(),
-                outputs: Vec::new(),
+                outputs: graph_row(n)?,
             },
             outputs: n,
             budget,
         };
-        let mut inputs = Vec::with_capacity(n);
+        let mut inputs = graph_row(n)?;
         for &variable in &a.variables {
             inputs.push(builder.push(ExpressionNode::Variable(SymbolRef::new(variable, None)))?);
         }
@@ -173,13 +178,13 @@ impl CoordinateProgram {
         }
         let program = ExpressionProgram::from_definition(builder.definition, builder.budget)?;
         budget.charge(1)?;
-        let transition = CoordinateTransition(Arc::new(TransitionData {
+        let transition = CoordinateTransition(shared(TransitionData {
             from: self.clone(),
             to: target.clone(),
             matrix,
             origin,
             program,
-        }));
+        })?);
         budget.charge(0)?;
         Ok(transition)
     }

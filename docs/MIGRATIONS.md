@@ -16,6 +16,14 @@ budget. Keep replay data if retrying `from_definition`, which consumes
 its input. Scalar payloads and boxed local differentiation rules
 remain outside the graph storage guarantee.
 
+Composition, affine reparameterization, coordinate changes, QR,
+chart transitions and primitive proposal preparation and estimation
+also report this cause. Follow the adapter error's `source()` chain.
+Keep a replayable copy of any consumed parameterization, chart or
+basis request needed for retry. Reuse the original validated source
+with a fresh budget. No partial map, factorization or estimate is
+returned on storage refusal.
+
 ## Propagate univariate elimination stops (2026-12-30)
 
 Handle `UnivariateResultantError::WorkDenied(denial)` and

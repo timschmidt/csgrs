@@ -216,3 +216,6 @@ fn duplicate_and_missing_bindings_follow_source_order() {
         matches!(program.jacobian(&[first,first,SymbolId(0)], &mut budget()),Err(ExpressionError::DuplicateVariable(id)) if id==first)
     );
 }
+
+/// Verify graph storage through each source-bound transformation and primitive view.
+mod adapters;

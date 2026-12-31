@@ -14,6 +14,21 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Expression composition and coordinate storage (30 December 2026)
+
+Keep fallible graph storage through composition, parameter substitution,
+coordinate changes, QR, transitions and primitive estimates.
+[Paired workloads](rustdoc-audit.part-6.md#expression-composition-and-coordinate-storage-30-december-2026)
+on x86-64 Linux showed no increase in requests, peak live bytes or
+retained bytes across 29 cases. At width 16, QR saved 528 requests
+and 393,760 requested bytes. At width 128, preparing primitive
+estimates took 68.8% less time, while estimating took 15.3% longer
+and parameter substitution took 22.2% longer. The optimized oscillator
+example shrank by 4,080 combined text, data and BSS bytes and 3,136
+bytes on disk. Revisit symbol copies and value initialization with
+the field consumers. These results describe instrumented development
+workloads on one host.
+
 ### Expression graph validation (30 December 2026)
 
 Keep fallible graph tables and the single shared definition and

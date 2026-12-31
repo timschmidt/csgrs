@@ -1,10 +1,13 @@
 //! Certified finite affine coordinate changes of vector-valued programs.
 use super::{jacobian::Builder, *};
 use hyperlimit::{Certainty, PredicateOutcome, PredicatePolicy, Sign, classify_real_sign};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
-};
+
+/// Overwrite a reserved row with one column of a shape-checked matrix.
+/// Reuse its storage across successive dot products.
+fn read_column(axis: &mut Vec<Real>, matrix: &[Vec<Real>], column: usize) {
+    axis.clear();
+    axis.extend(matrix.iter().map(|row| row[column].clone()));
+}
 
 /// Replay data for `x = origin + to_source*y` and `y' = from_source*f(x)`.
 /// All matrices are square in `variables` order. Other bindings are unchanged.
@@ -85,6 +88,15 @@ impl From<ExpressionError> for CoordinateError {
         Self::Expression(e)
     }
 }
+/// Retain replay data and strict proofs beside the substitution map.
+#[derive(Debug)]
+struct ChartData {
+    /// Replay inputs in the caller's selected order.
+    change: CoordinateChange,
+    /// Certified zero residuals for B*A minus identity in row-major order.
+    inverse_evidence: Vec<PredicateOutcome<Sign>>,
+}
+
 /// Source-bound exact chart and derivative program. No executable proof is deserialized.
 ///
 /// In finite dimension B*A=I proves invertibility. The retained STRICT predicate
@@ -94,14 +106,11 @@ impl From<ExpressionError> for CoordinateError {
 pub struct CoordinateProgram {
     /// Original DAG supplying bindings and vector outputs.
     source: ExpressionProgram,
-    /// Certified chart shared across clones.
-    change: Arc<CoordinateChange>,
+    /// Shared chart and proofs followed by the transformed index
+    /// of each source node before output mixing.
+    data: Arc<HeaderSlice<ChartData, [usize]>>,
     /// DAG evaluating the transformed derivative in the original binding order.
     program: ExpressionProgram,
-    /// Transformed node index for each original node, before output mixing.
-    mapping: Arc<[usize]>,
-    /// One certified zero residual for each row-major entry of B*A minus identity.
-    inverse_evidence: Arc<[PredicateOutcome<Sign>]>,
 }
 impl CoordinateProgram {
     /// Original complete source and binding metadata.
@@ -110,7 +119,7 @@ impl CoordinateProgram {
     }
     /// Exact retained chart and inverse proposal, validated at construction.
     pub fn change(&self) -> &CoordinateChange {
-        &self.change
+        &self.data.header.change
     }
     /// Transformed derivative program in original binding/output order.
     pub fn program(&self) -> &ExpressionProgram {
@@ -118,11 +127,11 @@ impl CoordinateProgram {
     }
     /// Generated node implementing the original node before output mixing.
     pub fn transformed_node(&self, source_node: usize) -> Option<usize> {
-        self.mapping.get(source_node).copied()
+        self.data.slice.get(source_node).copied()
     }
     /// Row-major proofs that B*A minus identity is exactly zero.
     pub fn inverse_evidence(&self) -> &[PredicateOutcome<Sign>] {
-        &self.inverse_evidence
+        &self.data.header.inverse_evidence
     }
 }
 /// Report the observed length and location of a dimension mismatch.
@@ -156,6 +165,9 @@ impl ExpressionProgram {
     /// arithmetic/refinement and predicate internals, heap bytes, serialization and
     /// cancellation inside one scalar/predicate stage remain outside those bounds.
     /// An undecided inverse is typed, never silently treated as invertible.
+    /// A refused row, graph table, label or chart owner returns
+    /// [`ExpressionError::StorageUnavailable`] via [`CoordinateError::Expression`].
+    /// No partial inverse evidence is published.
     pub fn change_coordinates(
         &self,
         change: CoordinateChange,
@@ -204,23 +216,14 @@ impl ExpressionProgram {
                 shape(field, Some(row), values.len(), n)?;
             }
         }
-        let mut seen = BTreeSet::new();
-        for variable in &change.variables {
-            budget.charge(1)?;
-            if !seen.insert(*variable) {
-                return Err(ExpressionError::DuplicateVariable(*variable).into());
-            }
-            budget.charge(source.variables.len())?;
-            if !source.variables.contains(variable) {
-                return Err(ExpressionError::UnboundVariable(*variable).into());
-            }
-        }
-        let mut inverse_evidence = Vec::new();
+        let slots = bindings(&change.variables, Some(&source.variables), budget)?;
+        let mut inverse_evidence = graph_row(square.min(budget.remaining_work()))?;
+        let mut axis = graph_row(n)?;
         for (row, values) in change.from_source.iter().enumerate() {
             budget.charge(1)?;
             for column in 0..n {
                 budget.charge(n)?;
-                let axis: Vec<_> = change.to_source.iter().map(|r| r[column].clone()).collect();
+                read_column(&mut axis, &change.to_source, column);
                 budget.charge(n)?;
                 let residual = Real::sum_products(values, &axis)
                     .map_err(CoordinateError::Scalar)?
@@ -254,23 +257,24 @@ impl ExpressionProgram {
                 }
             }
         }
+        drop(axis);
         budget.charge(source.variables.len())?;
         let mut builder = Builder {
             definition: ExpressionDefinition {
-                variables: source.variables.clone(),
+                variables: copy_row(&source.variables).map_err(ExpressionError::from)?,
                 nodes: Vec::new(),
-                outputs: Vec::new(),
+                outputs: graph_row(n)?,
             },
             outputs: n,
             budget,
         };
-        let mut coordinates = Vec::new();
+        let mut coordinates = graph_row(n)?;
         for &variable in &change.variables {
             coordinates
                 .push(builder.push(ExpressionNode::Variable(SymbolRef::new(variable, None)))?);
         }
-        let mut replacements = BTreeMap::new();
-        for (row, &variable) in change.variables.iter().enumerate() {
+        let mut replacements = graph_row(n)?;
+        for row in 0..n {
             builder.budget.charge(1)?;
             let root = affine_row(
                 &mut builder,
@@ -278,52 +282,47 @@ impl ExpressionProgram {
                 &coordinates,
                 &change.origin[row],
             )?;
-            replacements.insert(variable, root);
+            replacements.push(root);
         }
-        let mut mapping = Vec::new();
+        drop(coordinates);
+        let mut mapping = graph_row(source.nodes.len().min(builder.budget.remaining_work()))?;
         for node in &source.nodes {
             builder.budget.charge(1)?;
             if let ExpressionNode::Variable(reference) = node
-                && let Some(&root) = replacements.get(&reference.id)
+                && let Some(slot) = binding_slot(&slots, &change.variables, reference.id)
             {
-                mapping.push(root);
+                mapping.push(replacements[slot]);
                 continue;
             }
-            let node = match node {
-                ExpressionNode::Constant(_) | ExpressionNode::Variable(_) => node.clone(),
-                ExpressionNode::Unary { operation, input } => ExpressionNode::Unary {
-                    operation: *operation,
-                    input: mapping[*input],
-                },
-                ExpressionNode::Binary {
-                    operation,
-                    left,
-                    right,
-                } => ExpressionNode::Binary {
-                    operation: *operation,
-                    left: mapping[*left],
-                    right: mapping[*right],
-                },
-            };
+            let node = node.copied(Some(&mapping))?;
             mapping.push(builder.push(node)?);
         }
+        drop(slots);
         builder.budget.charge(n)?;
-        let roots: Vec<_> = source.outputs.iter().map(|&root| mapping[root]).collect();
+        let mut roots = replacements;
+        roots.clear();
+        roots.extend(source.outputs.iter().map(|&root| mapping[root]));
         for row in &change.from_source {
             builder.budget.charge(1)?;
             let root = affine_row(&mut builder, row, &roots, &Real::zero())?;
             builder.definition.outputs.push(root);
         }
+        drop(roots);
         let program = Self::from_definition(builder.definition, builder.budget)?;
         budget.charge(source.nodes.len())?;
         budget.charge(square)?;
         budget.charge(3)?;
         let result = CoordinateProgram {
             source: self.clone(),
-            change: Arc::new(change),
+            data: Arc::try_from_header_and_slice(
+                ChartData {
+                    change,
+                    inverse_evidence,
+                },
+                &mapping,
+            )
+            .map_err(|_| ExpressionError::StorageUnavailable)?,
             program,
-            mapping: mapping.into(),
-            inverse_evidence: inverse_evidence.into(),
         };
         budget.charge(0)?;
         Ok(result)

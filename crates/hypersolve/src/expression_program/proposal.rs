@@ -1,7 +1,6 @@
 //! Prepared primitive estimates for exploring an exact expression graph.
 //! Only the retained source can supply input to a subsequent proof.
 use super::*;
-use std::sync::Arc;
 
 /// Failure of a primitive proposal, not a domain or nonexistence proof for its source.
 #[derive(Clone, Debug)]
@@ -87,6 +86,8 @@ impl ExpressionProgram {
     /// evaluated. Constant projection uses Hyperreal's explicit lossy edge and can
     /// refine or populate primitive caches outside the graph work/heap contract.
     /// Graph cancellation is checked between charges and before publication.
+    /// Failed schedule, projection table or owner reservations return
+    /// [`ExpressionError::StorageUnavailable`] inside [`FloatProposalError::Expression`].
     /// Each demanded constant's [abort signal](Real::abort_signal) is checked
     /// before and after projection. An observed request returns
     /// [`ExpressionError::Scalar`] with [`Problem::Cancelled`] and the source
@@ -105,43 +106,44 @@ impl ExpressionProgram {
             nodes.checked_mul(5).ok_or(ExpressionError::SizeExhausted)?,
         ])?;
         budget.charge(nodes.checked_mul(2).ok_or(ExpressionError::SizeExhausted)?)?;
-        let mut seen = vec![false; nodes];
-        let mut constants = vec![None; nodes];
+        let mut seen = graph_row(nodes)?;
+        seen.resize(nodes, false);
+        let mut constants = graph_row(nodes)?;
+        constants.resize(nodes, None);
         let mut order = Vec::new();
+        let mut tasks = Vec::new();
         for &root in &source.outputs {
             budget.charge(1)?;
-            let mut tasks = vec![(root, false)];
+            tasks.try_reserve_exact(1).map_err(ExpressionError::from)?;
+            tasks.push((root, false));
             while let Some((node, ready)) = tasks.pop() {
                 budget.charge(1)?;
                 if seen[node] {
                     continue;
                 }
                 if !ready {
-                    tasks.push((node, true));
                     let [left, right] = source.nodes[node].inputs();
-                    if let Some(right) = right {
-                        tasks.push((right, false));
-                    }
-                    if let Some(left) = left {
-                        tasks.push((left, false));
-                    }
+                    schedule(&mut tasks, node, left, right)?;
                     continue;
                 }
                 budget.charge(1)?;
                 if let ExpressionNode::Constant(value) = &source.nodes[node] {
                     constants[node] = Some(project_constant(value, node)?);
                 }
+                order.try_reserve(1).map_err(ExpressionError::from)?;
                 order.push(node);
                 seen[node] = true;
             }
         }
         budget.charge(1)?;
+        drop(tasks);
+        drop(seen);
         let result = FloatProposalProgram {
-            data: Arc::new(ProposalData {
+            data: shared(ProposalData {
                 source: self.clone(),
                 order,
                 constants,
-            }),
+            })?,
         };
         budget.charge(0)?;
         Ok(result)
@@ -177,6 +179,8 @@ impl FloatProposalProgram {
     /// All native intermediates must be finite; underflow to zero is permitted.
     /// Full-width integer powers use bounded binary exponentiation, with graph
     /// admission per iteration. This is not a CPU-instruction or total-heap bound.
+    /// Refused value or output storage returns [`ExpressionError::StorageUnavailable`]
+    /// through the proposal error without returning a partial estimate.
     pub fn estimate(
         &self,
         arguments: &[f64],
@@ -204,7 +208,8 @@ impl FloatProposalProgram {
             }
         }
         budget.charge(source.nodes.len())?;
-        let mut values = vec![0.0; source.nodes.len()];
+        let mut values = graph_row(source.nodes.len())?;
+        values.resize(source.nodes.len(), 0.0);
         for &node in &self.data.order {
             budget.charge(1)?;
             let value = match source.nodes[node] {
@@ -236,7 +241,8 @@ impl FloatProposalProgram {
             values[node] = finite(value, node)?;
         }
         budget.charge(source.outputs.len())?;
-        let result = source.outputs.iter().map(|&node| values[node]).collect();
+        let mut result = graph_row(source.outputs.len())?;
+        result.extend(source.outputs.iter().map(|&node| values[node]));
         budget.charge(0)?;
         Ok(result)
     }

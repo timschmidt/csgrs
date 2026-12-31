@@ -66689,17 +66689,24 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Expression graph validation](rustdoc-audit.part-6.md#expression-graph-validation-30-december-2026)
 
+## Expression composition and coordinate storage (30 December 2026)
+
+[Expression composition and coordinate storage](rustdoc-audit.part-6.md#expression-composition-and-coordinate-storage-30-december-2026)
+
 ## Next work
 
-At this checkpoint 534 Rust files match explicit versions and 3,080
+At this checkpoint 546 Rust files match explicit versions and 3,070
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
-Follow graph storage through Hypersolve's `expression_program/composition.rs`,
-`proposal.rs`, `affine.rs` and `coordinates.rs`. Check maps, retained
-associations, traversal schedules, argument and output tables,
-source copies and publication under refusal and cancellation.
-Measure wide binding lists, unused sources and the local boxed
-`Expr` rules separately. Review the remaining Hypercurve
+Follow graph storage into Hyperdynamics `field.rs`, `field/coordinates.rs`,
+`field/coordinates/qr.rs`, `field/clock.rs` and `field/proposal.rs`.
+Check state and binding copies, identity and field publication,
+matrix and translation rows, argument preparation, result movement,
+and the empty and unit cases under refusal, cancellation and retry.
+Keep scalar internals separate. Check Hypersolve's bivariate binding
+and output vectors and local boxed derivative rules. Revisit named
+symbol copying and primitive estimate initialization on wide inputs.
+Review the remaining Hypercurve
 `rational_bezier_general.rs` consumers and open path compositions.
 Check the fallback for private scalar owners, boxed fractions and
 multiword limbs separately from the [folded cubic](rustdoc-audit.part-6.md#rational-shifts-and-square-factors-30-december-2026).

@@ -1,8 +1,9 @@
 //! Strict partial-function composition with retained inner output guards.
 use super::{
-    ExpressionBudget, ExpressionDefinition, ExpressionError, ExpressionNode, ExpressionProgram,
+    Arc, ExpressionBudget, ExpressionDefinition, ExpressionError, ExpressionProgram, HeaderSlice,
+    copy_row, graph_row,
 };
-use std::{fmt, sync::Arc};
+use std::fmt;
 
 /// Invalid composition bindings or an original graph/resource diagnostic.
 #[derive(Clone, Debug)]
@@ -73,12 +74,11 @@ pub struct CompositionProgram {
     outer: ExpressionProgram,
     /// Original argument program whose complete output domain constrains the composition.
     inner: ExpressionProgram,
-    /// Inner output selected for each outer binding slot, shared across clones.
-    bindings: Arc<[usize]>,
+    /// The header maps every outer node, including substitutions and
+    /// unused nodes. The tail stores selections in outer binding order.
+    association: Arc<HeaderSlice<Vec<usize>, [usize]>>,
     /// Validated executable with the original inner nodes and guard outputs first.
     program: ExpressionProgram,
-    /// Executable node index for each outer node, including substitutions and unreachable nodes.
-    outer_mapping: Arc<[usize]>,
 }
 impl CompositionProgram {
     /// Original outer source; its identifiers are scoped independently of the inner source.
@@ -91,7 +91,7 @@ impl CompositionProgram {
     }
     /// Inner output indices in outer binding-slot order; repetition is permitted.
     pub fn bindings(&self) -> &[usize] {
-        &self.bindings
+        &self.association.slice
     }
     /// Guard-preserving executable: every inner output, then every composed output.
     /// Its argument order is exactly the inner source's binding order.
@@ -109,7 +109,7 @@ impl CompositionProgram {
     /// operation's scalar/domain diagnostic in the generated program.
     /// An index outside the original outer node table returns `None`.
     pub fn outer_node(&self, node: usize) -> Option<usize> {
-        self.outer_mapping.get(node).copied()
+        self.association.header.get(node).copied()
     }
 }
 
@@ -128,7 +128,9 @@ impl ExpressionProgram {
     /// composition mappings at construction stages, not total retained input
     /// storage, scalar payloads or heap bytes. Scalar cloning/destruction retain
     /// `ExpressionBudget`'s exclusions. Cancellation is checked between charges
-    /// and before publication. Failure mutates neither source and retains no cache.
+    /// and before publication. Refused graph rows, labels or association
+    /// storage propagate [`ExpressionError::StorageUnavailable`] through
+    /// [`CompositionError::Expression`]. Neither source is mutated.
     #[inline]
     pub fn compose(
         &self,
@@ -173,15 +175,18 @@ impl ExpressionProgram {
         budget.charge(input.variables.len())?;
         budget.charge(input.outputs.len())?;
         let mut definition = ExpressionDefinition {
-            variables: input.variables.clone(),
-            nodes: Vec::new(),
-            outputs: input.outputs.clone(),
+            variables: copy_row(&input.variables).map_err(ExpressionError::from)?,
+            nodes: graph_row(nodes.min(budget.remaining_work()))?,
+            outputs: graph_row(
+                outputs.min(input.outputs.len().saturating_add(budget.remaining_work())),
+            )?,
         };
+        definition.outputs.extend_from_slice(&input.outputs);
         for node in &input.nodes {
             budget.charge(1)?;
-            definition.nodes.push(node.clone());
+            definition.nodes.push(node.copied(None)?);
         }
-        let mut mapping = Vec::new();
+        let mut mapping = graph_row(outer.nodes.len().min(budget.remaining_work() / 2))?;
         for (index, node) in outer.nodes.iter().enumerate() {
             budget.charge(2)?;
             if let Some(slot) = self.slots()[index] {
@@ -189,23 +194,7 @@ impl ExpressionProgram {
                 continue;
             }
             budget.charge(1)?;
-            let mapped = match node {
-                ExpressionNode::Constant(_) => node.clone(),
-                ExpressionNode::Variable(_) => unreachable!("validated variable binding"),
-                ExpressionNode::Unary { operation, input } => ExpressionNode::Unary {
-                    operation: *operation,
-                    input: mapping[*input],
-                },
-                ExpressionNode::Binary {
-                    operation,
-                    left,
-                    right,
-                } => ExpressionNode::Binary {
-                    operation: *operation,
-                    left: mapping[*left],
-                    right: mapping[*right],
-                },
-            };
+            let mapped = node.copied(Some(&mapping))?;
             mapping.push(definition.nodes.len());
             definition.nodes.push(mapped);
         }
@@ -220,9 +209,9 @@ impl ExpressionProgram {
         let result = CompositionProgram {
             outer: self.clone(),
             inner: inner.clone(),
-            bindings: bindings.into(),
+            association: Arc::try_from_header_and_slice(mapping, bindings)
+                .map_err(|_| ExpressionError::StorageUnavailable)?,
             program,
-            outer_mapping: mapping.into(),
         };
         budget.charge(0)?;
         Ok(result)

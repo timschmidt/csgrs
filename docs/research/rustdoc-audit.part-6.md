@@ -13413,3 +13413,166 @@ Local evidence branch `rustdoc-graph-validation-20261230` at
 `ad526dfc8de7354820c3bdadba1a63779ba39fb4` retains
 `docs/evidence/2026-12-30-graph-validation` (165 files, 1,125,399 bytes,
 digest `d9899998ac122653fdd67717ca76bb59d416d4e50b24d10032473f36d239a13e`).
+
+## Expression composition and coordinate storage (30 December 2026)
+
+### Failure and scope
+
+Hypersolve owns variable substitution, the transformed node maps,
+coordinate evidence and the finite primitive schedule. P4–P6,
+P8–P10, P17–P20, P26–P27, P30 and P35–P37 apply. On
+`bb1c11f68`, rejecting the first allocation aborted six separate
+processes. These included composition, affine parameter change,
+primitive preparation, chart admission, transition and QR. All six
+now run in the [allocator tests](../../crates/hypersolve/tests/tensor_sign_storage/adapters.rs).
+Each counts its allocations, refuses each one, requests cancellation
+at each one separately and checks a successful retry against exact
+expectations. Proposal estimation also has its own sweep. The nested
+errors must expose the graph diagnostic through `source()`.
+
+The QR test initializes the scalar reciprocal before the sweep.
+An observation run measured 41 requests on the first call and 38
+on subsequent calls. Priming only the square root still gave 41.
+Priming the reciprocal removed the first-use difference. The test
+uses a fresh source and chart with small integers and counts requests
+dynamically. No graph allocation is exempted. Scalar payloads,
+arithmetic and predicate internals, primitive projections and boxed
+derivative rules have separate allocation behavior.
+
+### Preserved behavior
+
+- Reuse validated binding slots in caller order. The short search
+  and hash lookup agree on variable order. Copy each diagnostic name
+  fallibly. For a remapped operation use the already generated operand
+  indices. Keep the entire inner guard prefix even if an outer input
+  is repeated or ignored. Carry the parameter change or chart with
+  its immutable node correspondence.
+- Reuse column storage for exact product sums. Preserve row and
+  column order for inverse checks, positive QR norms and reconstruction.
+  The strict inverse proof still covers each entry of the product.
+  Keep the original chart pair in a transition. Retain separate
+  failures for an incompatible source, bad inverse, undecided sign,
+  exhaustion, cancellation and [storage refusal](../MIGRATIONS.md#handle-expression-graph-storage-refusal-2026-12-30).
+- Reserve the primitive traversal stack before scheduling both
+  children. Visit left first, evaluate shared nodes once and keep
+  unreachable guards dormant. Estimates establish no exact claim.
+  Release traversal storage before sharing the schedule.
+- The [two-policy regression](../../crates/hypersolve/tests/program_adapter_trace.rs)
+  covers a translated shear, rotated frame, transport, input change,
+  composition, primitive estimates and exact signs. At (2,3) the
+  transformed field gives (4,4), the composed outputs (26,10)
+  and the transported point (26/5,−18/5). Two fresh processes per
+  version matched the parent's two 13,416-byte records of definitions,
+  values and receipts. Each policy spent 1,318 graph units. The
+  fixture requires every count on 33 STRICT and 28 APPROXIMATE_512
+  dispatch paths. An intermediate initializer constructed a zero
+  per row, adding one zero and one temporary rational per policy.
+  Restored one construction per matrix. The test runs in a separate
+  binary to isolate shared rational state.
+
+### Cost and boundaries
+
+On x86-64 Linux, optimized paired probes used sparse, descending
+named bindings with two occurrences per output. Widths 1, 4, 16
+and 128 covered reversed composition, affine substitution, primitive
+preparation, evaluation and preparation with only one reachable
+variable out of 21 times the width. The first three widths also
+covered exact identity charts, QR and transitions. Checked completed
+values and proof counts before measuring. Each of 29 cases gave
+identical allocation counts in two runs per version. All returned
+to their starting live bytes on drop. None increased requests,
+requested bytes, peak or retained live bytes in the final comparison.
+The first implementation increased some peaks. Releasing traversal
+and column storage earlier, packing the node map with the chart
+and changing initial reservations removed those increases.
+
+| Operation | Width | Fewer requests | Fewer requested bytes | Lower peak live bytes | Fewer retained bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Compose | 128 | 16 | 33,568 | 1,024 | 0 |
+| Affine parameter change | 128 | 14 | 6,200 | 1,024 | 24 |
+| Prepare estimates | 128 | 254 | 10,168 | 16 | 8 |
+| Estimate | 128 | 0 | 0 | 0 | 0 |
+| Admit coordinates | 16 | 273 | 197,888 | 1,400 | 16 |
+| QR | 16 | 528 | 393,760 | 296 | 48 |
+| Transition | 16 | 257 | 195,992 | 768 | 56 |
+
+Six alternating process pairs on one CPU gave median time ratios
+of 0.312–1.222. Inlining the reservation and copy helpers reduced
+the observed width-128 composition ratio from 1.179 to 1.093.
+At that width, affine substitution and estimation took 22.2% and
+15.3% longer. Timings include instrumentation and destruction.
+Allocation traffic counts each resize at its new size and excludes
+stack, allocator overhead and setup. Chart and QR inputs include
+their request copies. These are shared-host development measurements.
+See [development sizes](feature-tradeoffs.md#expression-composition-and-coordinate-storage-30-december-2026).
+
+Hyperdynamics retains the original chart errors and strict proofs.
+Its state copies, shared field owners and enclosure rows still have
+infallible allocations. The graph change does not cover those calls.
+
+### Review records
+
+The 18 Rust files cover 5,131 lines. Six revisit previous versions.
+Rechecked the Jacobian copy site and allocator registration against
+the previously reviewed files. The other records include chart
+construction and transport, mathematical controls, proposal limits,
+the test harness additions and the new dispatch fixture driver.
+
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program.rs` `3547024767f727f107e588fb552068b45620f488bf5ccdf943b1b4d4fb4bc2af`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/affine.rs` `bd7ca67a22f520eb7eb59575800bcfeef3cba62d519fac33a5991aca9641728b`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/composition.rs` `045538630c32b1f039b8634a74b5aded208353b3d33db7478c8d88bd0f9edebe`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/coordinates.rs` `bc4e96030d3bdb940963b27c78883b5ec73727e27a1065400c3d76ee0acaf464`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/coordinates/qr.rs` `c244c1ad2ff8d53e3193d2e7d3c16a12d5ee20af1b1cc1d3e7b785109d291e8e`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/coordinates/transition.rs` `0296e01918aac0aedaec263cb4d06b57e79ceb9edeedc4541db6ab8748ea77c1`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/proposal.rs` `dd0e3afa215ce11395dec238f097f557b6d62d8bea699971be83595562cba6b1`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/jacobian.rs` `ab68a6f5e5bb595144926dedef96646d50b4ae30b34b0794d27af3f9fd726bd2`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/expressions.rs` `a99668041dee6b41fb8d51ccbd69afc6a5ca6bb64d4330fd21eb3aee8ecb4d1a`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/adapters.rs` `1df249202be5f2b10efb36135304db1c00101fcaa0fc9be9e00c31a836de67e3`
+- Whole-file SHA-256 `crates/hypersolve/tests/program_adapter_trace.rs` `0d42750ea2f58b9f4fe2ac212c3e76f267154bac0f0594d0491994341172856b`
+- Whole-file SHA-256 `crates/hypersolve/tests/program_affine.rs` `0187d5354af2c6d8381e280e04e33570eb0db3b810bc1c305627df34ffa453a6`
+- Whole-file SHA-256 `crates/hypersolve/tests/program_qr_coordinates.rs` `ccbaa8a73cffadf8bdc87da003fe947a800c076c14694af9794068a5363b5e73`
+- Whole-file SHA-256 `crates/hypersolve/tests/program_coordinate_transition.rs` `321a9cb52f842b303d7003ba58ed8e3f45fb376dd39bb497e40c959317984923`
+- Whole-file SHA-256 `crates/hypersolve/tests/program_float_proposal.rs` `64ee0521aafb69ed4bbb11de879f711a753de2532cffd15692627e5ff3050dd9`
+- Whole-file SHA-256 `crates/hyperdynamics/src/field/coordinates.rs` `c79d9262d0726f5d4205d3ebc110a07b279368244caa241d1356e74178854aee`
+- Whole-file SHA-256 `crates/hyperdynamics/src/field/coordinates/qr.rs` `e5d2f3896d8edc1abb3f13a12a74375437d66e051165156ddfd46c702bb2b3db`
+- Whole-file SHA-256 `crates/hyperdynamics/src/field/coordinates/transition.rs` `dda1c82d33f8990e197bb023c5a509fadfb9c1bc0d1aaeaafd284bb52a767adb`
+
+The two fixture rows retain 26 zero constructions each, with
+107 and 85 temporary rationals in the recorded policy order.
+The second run reuses scalar state from the first.
+
+- Whole-file SHA-256 `crates/hypersolve/tests/support/adapter_trace.txt` `93adf4aa0cbaa359e863456b101fbf42a9287f332a24f8c908e6fd29271481a3`
+
+### Checks and limits
+
+Stable and nightly each passed 193 all-feature solver integration
+checks, including 12 allocator cases. Stable also passed 36 checks
+over five individual feature selections. Optimized selections passed
+47. WASI Preview 1 passed 34 direct and 12 allocation checks. Two
+native parents verified three fresh guest invocations. Both solver
+examples, 86 Hyperdynamics tests, 35 Hypersdf tests and 12 benchmark
+smoke cases each in Hypersolve and Hyperdynamics passed. Formatting,
+solver Clippy for all targets with all features and five focused
+configurations passed. Full CI was waived.
+
+Warnings-denied public and private Rustdoc, derived methods, fields
+and links passed. The all-feature solver had 2,305 fields and
+1,098 public and 2,451 private pages. The expression, coordinate,
+transition, QR and proposal subset had 2,160 fields and 1,049 and
+2,352 pages. Hyperdynamics had 416 fields and 140 and 198 pages.
+Nightly expansion matched 747 solver library and 535 integration
+test registrations across 24 integration targets. The source scan
+found 103,821 literal docs among 105,725 parsed declarations. The
+other 1,904 used inner module docs (1,901) or included READMEs (3).
+All 1,297 block-local declarations, 115 integration digests and
+the staged patch replay passed.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+still agrees with the archived 20 issue IDs, 40 failures, four
+controls and the R7 split of three failures and five passes.
+No new CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-expression-composition-20261230` at
+`9d9dd6d1f303fd8b94f2a3a41fc655c18aee761e` retains
+`docs/evidence/2026-12-30-expression-composition` (168 files, 1,048,387 bytes,
+digest `26d8c279ba4ca84fedc5bf3e29e43610e9ccc51a96b38ad2ea721ca96406cc15`).

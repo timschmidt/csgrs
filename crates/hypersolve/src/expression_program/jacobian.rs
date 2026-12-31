@@ -125,10 +125,7 @@ impl ExpressionProgram {
         for node in &source.nodes {
             budget.charge(1)?;
             definition.nodes.try_reserve(1)?;
-            definition.nodes.push(match node {
-                ExpressionNode::Variable(reference) => super::copy_symbol(reference)?,
-                _ => node.clone(),
-            });
+            definition.nodes.push(node.copied(None)?);
         }
         let mut builder = Builder {
             definition,

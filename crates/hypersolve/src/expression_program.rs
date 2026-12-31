@@ -4,9 +4,11 @@
 //! [`Expr`] operation and its domain guards. The `interval-program` feature adds
 //! certified dyadic images with complete-domain checks. Source-bound Jacobian
 //! construction has graph limits; trajectory certification remains separate.
-//! Compilation, validation, source-bound differentiation and point and
-//! dyadic traversal report [`ExpressionError::StorageUnavailable`] for
-//! refused flat graph tables, binding labels and graph owners. Scalar
+//! Compilation, validation, differentiation, composition, affine and
+//! coordinate changes, primitive proposals and point and dyadic traversal
+//! report [`ExpressionError::StorageUnavailable`] for refused graph tables,
+//! symbol labels and shared owners. Scalar and predicate internals,
+//! including primitive projection, have separate limits. Scalar
 //! payloads, local boxed differentiation templates and caller-owned
 //! expression trees have separate allocation behavior.
 //!
@@ -15,7 +17,7 @@
 //! Scalar deserialization uses Hyperreal's validation; it is outside the graph
 //! budget, as are scalar cloning, arithmetic, equality and destruction.
 
-use crate::integer_interpolation::reserved_row;
+use crate::{integer_interpolation::reserved_row, root_isolation::copy_row};
 use std::{
     collections::{HashMap, TryReserveError},
     fmt,
@@ -413,7 +415,37 @@ fn bindings(
     Ok(slots)
 }
 
+/// Locate a validated binding. Only the short lists omitted by
+/// [`bindings`] need a linear search.
+fn binding_slot(
+    index: &Option<HashMap<SymbolId, usize>>,
+    variables: &[SymbolId],
+    id: SymbolId,
+) -> Option<usize> {
+    match index {
+        Some(slots) => slots.get(&id).copied(),
+        None => variables.iter().position(|&variable| variable == id),
+    }
+}
+
+/// Reserve a graph row with an expression diagnostic that adapters can wrap.
+#[inline]
+fn graph_row<T>(length: usize) -> Result<Vec<T>, ExpressionError> {
+    Ok(reserved_row(length)?)
+}
+
+/// Publish a completed association only after securing its shared owner.
+#[cfg(any(
+    feature = "coordinate-transition",
+    feature = "qr-coordinates",
+    feature = "float-proposal-program"
+))]
+fn shared<T>(data: T) -> Result<Arc<T>, ExpressionError> {
+    Arc::try_new(data).map_err(|_| ExpressionError::StorageUnavailable)
+}
+
 /// Copy an optional diagnostic name without losing it on allocation refusal.
+#[inline]
 fn copy_symbol(reference: &SymbolRef) -> Result<ExpressionNode, ExpressionError> {
     let name = if let Some(name) = &reference.name {
         let mut copy = String::new();
@@ -452,13 +484,7 @@ impl ExpressionProgram {
         for (index, node) in definition.nodes.iter().enumerate() {
             budget.charge(1)?;
             if let ExpressionNode::Variable(reference) = node {
-                let slot = match &variables {
-                    Some(index) => index.get(&reference.id).copied(),
-                    None => definition
-                        .variables
-                        .iter()
-                        .position(|&id| id == reference.id),
-                };
+                let slot = binding_slot(&variables, &definition.variables, reference.id);
                 owner.slice[index] =
                     Some(slot.ok_or(ExpressionError::UnboundVariable(reference.id))?);
             }
@@ -675,6 +701,31 @@ fn consume_operand(cache: &mut [Option<Real>], uses: &mut [usize], index: usize)
 }
 
 impl ExpressionNode {
+    /// Copy one validated node, optionally translating its earlier operands
+    /// through a topologically ordered source map. Preserve symbol spelling
+    /// even on unused branches. Scalar payloads retain their own limits.
+    #[inline]
+    fn copied(&self, mapping: Option<&[usize]>) -> Result<Self, ExpressionError> {
+        let index = |i: usize| mapping.map_or(i, |m| m[i]);
+        Ok(match self {
+            Self::Constant(_) => self.clone(),
+            Self::Variable(reference) => copy_symbol(reference)?,
+            Self::Unary { operation, input } => Self::Unary {
+                operation: *operation,
+                input: index(*input),
+            },
+            Self::Binary {
+                operation,
+                left,
+                right,
+            } => Self::Binary {
+                operation: *operation,
+                left: index(*left),
+                right: index(*right),
+            },
+        })
+    }
+
     /// Return child indices in operand order, leaving unused positions empty.
     fn inputs(&self) -> [Option<usize>; 2] {
         match self {

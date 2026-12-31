@@ -157,6 +157,9 @@ impl ExpressionProgram {
     /// inverse admission reuse `change_coordinates`; reconstruction checks and the
     /// final cancellation check precede publication. No term is rounded or dropped.
     /// This builds a chart, not an ODE proof or an adaptive frame-selection rule.
+    /// Refused matrix, receipt, graph or owner storage propagates
+    /// [`ExpressionError::StorageUnavailable`] through the coordinate diagnostic.
+    /// Retry with a fresh budget and the original request.
     pub fn qr_coordinates(
         &self,
         request: QrCoordinateRequest,
@@ -174,13 +177,20 @@ impl ExpressionProgram {
         let square = n.checked_mul(n).ok_or(ExpressionError::SizeExhausted)?;
         budget.check_entries(&[square, square, square, square, n, n, n, n])?;
         budget.charge(square)?;
-        let mut upper = vec![vec![Real::zero(); n]; n];
-        let mut columns: Vec<Vec<Real>> = Vec::with_capacity(n);
-        let mut squared_norms = Vec::with_capacity(n);
-        let mut norm_evidence = Vec::with_capacity(n);
+        let zero = Real::zero();
+        let mut upper = graph_row(n)?;
+        for _ in 0..n {
+            let mut row = graph_row(n)?;
+            row.resize(n, zero.clone());
+            upper.push(row);
+        }
+        let mut columns: Vec<Vec<Real>> = graph_row(n)?;
+        let mut squared_norms = graph_row(n)?;
+        let mut norm_evidence = graph_row(n)?;
         for column in 0..n {
             budget.charge(n)?;
-            let mut residual: Vec<_> = request.basis.iter().map(|r| r[column].clone()).collect();
+            let mut residual = graph_row(n)?;
+            read_column(&mut residual, &request.basis, column);
             for (previous, q) in columns.iter().enumerate() {
                 budget.charge(n)?;
                 let coefficient = Real::sum_products(q, &residual)?;
@@ -226,29 +236,33 @@ impl ExpressionProgram {
             columns.push(residual);
         }
         budget.charge(square)?;
-        let matrix: Vec<Vec<Real>> = (0..n)
-            .map(|row| columns.iter().map(|column| column[row].clone()).collect())
-            .collect();
+        let mut matrix = graph_row(n)?;
+        for row in 0..n {
+            let mut values = graph_row(n)?;
+            read_column(&mut values, &columns, row);
+            matrix.push(values);
+        }
         budget.charge(n)?;
         budget.charge(n)?;
         let coordinates = self.change_coordinates(
             CoordinateChange {
-                variables: request.variables.clone(),
+                variables: copy_row(&request.variables).map_err(ExpressionError::from)?,
                 to_source: matrix,
                 from_source: columns,
-                origin: request.origin.clone(),
+                origin: copy_row(&request.origin).map_err(ExpressionError::from)?,
             },
             budget,
         )?;
         budget.check_entries(&[square, square, n, n])?;
-        let mut reconstruction_evidence = Vec::with_capacity(square);
+        let mut reconstruction_evidence = graph_row(square.min(budget.remaining_work()))?;
+        let mut axis = graph_row(n)?;
         for (row, values) in coordinates.change().to_source.iter().enumerate() {
             budget.charge(1)?;
-            for column in 0..n {
+            for (column, expected) in request.basis[row].iter().enumerate() {
                 budget.charge(n)?;
-                let axis: Vec<_> = upper.iter().map(|r| r[column].clone()).collect();
+                read_column(&mut axis, &upper, column);
                 budget.charge(n)?;
-                let residual = Real::sum_products(values, &axis)? - &request.basis[row][column];
+                let residual = Real::sum_products(values, &axis)? - expected;
                 budget.charge(1)?;
                 let outcome = classify_real_sign(&residual, PredicatePolicy::STRICT);
                 match outcome {
@@ -279,14 +293,15 @@ impl ExpressionProgram {
             }
         }
         budget.charge(1)?;
-        let result = QrCoordinateProgram(Arc::new(QrData {
+        drop(axis);
+        let result = QrCoordinateProgram(shared(QrData {
             request,
             coordinates,
             upper,
             squared_norms,
             norm_evidence,
             reconstruction_evidence,
-        }));
+        })?);
         budget.charge(0)?;
         Ok(result)
     }

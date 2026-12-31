@@ -1,11 +1,10 @@
 //! Source-bound affine parameter changes, retaining graph sharing and guards.
 use super::{
-    BinaryOperation, ExpressionBudget, ExpressionDefinition, ExpressionError, ExpressionNode,
-    ExpressionProgram,
+    Arc, BinaryOperation, ExpressionBudget, ExpressionDefinition, ExpressionError, ExpressionNode,
+    ExpressionProgram, HeaderSlice, copy_row, reserved_row,
 };
 use crate::SymbolId;
 use hyperreal::Real;
-use std::sync::Arc;
 
 /// Exact affine parameter change for a vector-valued derivative program.
 ///
@@ -30,12 +29,11 @@ pub struct AffineParameterization {
 pub struct AffineProgram {
     /// Original validated graph retained for replay.
     source: ExpressionProgram,
-    /// Selected binding, scale and offset defining the change of parameter.
-    parameterization: Arc<AffineParameterization>,
+    /// The parameter change and each original node's index before
+    /// output scaling share one immutable allocation.
+    association: Arc<HeaderSlice<AffineParameterization, [usize]>>,
     /// Executable transformed graph with output scaling applied.
     program: ExpressionProgram,
-    /// Transformed node for each original node before output scaling.
-    mapping: Arc<[usize]>,
 }
 impl AffineProgram {
     /// Original complete source, including unused nodes and variable metadata.
@@ -44,7 +42,7 @@ impl AffineProgram {
     }
     /// Exact input/output transformation.
     pub fn parameterization(&self) -> &AffineParameterization {
-        &self.parameterization
+        &self.association.header
     }
     /// Validated transformed graph, in the original binding and output order.
     pub fn program(&self) -> &ExpressionProgram {
@@ -54,7 +52,7 @@ impl AffineProgram {
     /// Repeated references to the selected variable share one affine expression.
     /// An index outside the original node table returns `None`.
     pub fn transformed_node(&self, source_node: usize) -> Option<usize> {
-        self.mapping.get(source_node).copied()
+        self.association.slice.get(source_node).copied()
     }
 }
 
@@ -68,6 +66,8 @@ impl ExpressionProgram {
     /// validation and publication. Existing scalar payload/ingress and total-heap
     /// exclusions remain; cancellation is checked at charged stages. A variable
     /// missing from the source binding table produces an unbound-variable error.
+    /// Refused graph storage returns [`ExpressionError::StorageUnavailable`].
+    /// A failed attempt consumes the parameterization and leaves the source intact.
     pub fn reparameterize(
         &self,
         parameterization: AffineParameterization,
@@ -99,14 +99,19 @@ impl ExpressionProgram {
                 .ok_or(ExpressionError::SizeExhausted)?,
         )?;
         let mut definition = ExpressionDefinition {
-            variables: source.variables.clone(),
-            nodes: vec![
-                ExpressionNode::Constant(parameterization.offset.clone()),
-                ExpressionNode::Constant(parameterization.scale.clone()),
-            ],
-            outputs: Vec::new(),
+            variables: copy_row(&source.variables)?,
+            // Two constants, then at most two initial source records before
+            // the first growth. Avoid reserving a full row of repeated substitutions.
+            nodes: reserved_row(2 + source.nodes.len().min(2).min(budget.remaining_work()))?,
+            outputs: reserved_row(source.outputs.len().min(budget.remaining_work() / 2))?,
         };
-        let mut mapping = Vec::new();
+        definition
+            .nodes
+            .push(ExpressionNode::Constant(parameterization.offset.clone()));
+        definition
+            .nodes
+            .push(ExpressionNode::Constant(parameterization.scale.clone()));
+        let mut mapping = reserved_row(source.nodes.len().min(budget.remaining_work() / 2))?;
         let mut parameter = None;
         for node in &source.nodes {
             budget.charge(2)?;
@@ -118,7 +123,8 @@ impl ExpressionProgram {
                     None => {
                         budget.charge(3)?;
                         let variable = definition.nodes.len();
-                        definition.nodes.push(node.clone());
+                        definition.nodes.try_reserve(3)?;
+                        definition.nodes.push(node.copied(None)?);
                         definition.nodes.push(ExpressionNode::Binary {
                             operation: BinaryOperation::Mul,
                             left: 1,
@@ -137,27 +143,14 @@ impl ExpressionProgram {
                 mapping.push(index);
                 continue;
             }
-            let transformed = match node {
-                ExpressionNode::Constant(_) | ExpressionNode::Variable(_) => node.clone(),
-                ExpressionNode::Unary { operation, input } => ExpressionNode::Unary {
-                    operation: *operation,
-                    input: mapping[*input],
-                },
-                ExpressionNode::Binary {
-                    operation,
-                    left,
-                    right,
-                } => ExpressionNode::Binary {
-                    operation: *operation,
-                    left: mapping[*left],
-                    right: mapping[*right],
-                },
-            };
+            definition.nodes.try_reserve(1)?;
+            let transformed = node.copied(Some(&mapping))?;
             mapping.push(definition.nodes.len());
             definition.nodes.push(transformed);
         }
         for &root in &source.outputs {
             budget.charge(2)?;
+            definition.nodes.try_reserve(1)?;
             definition.outputs.push(definition.nodes.len());
             definition.nodes.push(ExpressionNode::Binary {
                 operation: BinaryOperation::Mul,
@@ -174,9 +167,9 @@ impl ExpressionProgram {
         )?;
         let result = AffineProgram {
             source: self.clone(),
-            parameterization: Arc::new(parameterization),
+            association: Arc::try_from_header_and_slice(parameterization, &mapping)
+                .map_err(|_| ExpressionError::StorageUnavailable)?,
             program,
-            mapping: mapping.into(),
         };
         budget.charge(0)?;
         Ok(result)
