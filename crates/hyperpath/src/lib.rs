@@ -224,9 +224,10 @@ pub use pcb::{
     PcbPadFacts, PcbRectPad, PcbRoundedRectPad, PcbRoundedRectPadFacts, PcbTrace, PcbTraceFacts,
     PcbViaStack, RectPadCheck, RectPadError, TraceClearanceReport, TraceLayer, TraceWidthClass,
     ViaAnnularRingReport, ViaAspectRatioReport, ViaDrillIntent, ViaDrillPolicyClass,
-    ViaDrillPolicyReport, ViaFabricationAcceptance, ViaFabricationError, ViaFabricationPolicy,
-    ViaFabricationReport, ViaLayerSpanRelation, ViaLayerSpanReport, ViaLayerTransitionClass,
-    ViaLayerTransitionReport, ViaTransitionPolicyReport, certify_via_fabrication_policy,
+    ViaDrillPolicyReport, ViaError, ViaFabricationAcceptance, ViaFabricationError,
+    ViaFabricationField, ViaFabricationPolicy, ViaFabricationReport, ViaLayerError,
+    ViaLayerSpanRelation, ViaLayerSpanReport, ViaLayerTransitionClass, ViaLayerTransitionReport,
+    ViaTransitionPolicyReport, certify_via_fabrication_policy,
     check_cardinal_rect_pad_board_clearance, check_circular_pad_board_clearance,
     check_rect_pad_board_clearance, check_rounded_rect_pad_board_clearance,
     check_trace_board_clearance, check_trace_cardinal_rect_pad_clearance, check_trace_clearance,
@@ -347,7 +348,7 @@ pub use specctra::{
     specctra_grid_via_record,
 };
 /// Retain centerline and width facts together for tool or trace clearance.
-pub use swept::{SweptLineSegment, SweptLineSegmentFacts};
+pub use swept::{DiameterError, SweptLineSegment, SweptLineSegmentFacts};
 /// Test endpoint continuity and forward alignment with exact vector relations.
 pub use tangent::{
     G1ChainCertificationReport, G1JoinProblem, TangentAlignment, TangentAlignmentProblem,

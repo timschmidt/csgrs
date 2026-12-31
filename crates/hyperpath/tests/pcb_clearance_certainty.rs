@@ -31,7 +31,10 @@ fn swept_width_requires_proof() {
     for policy in POLICIES {
         assert_eq!(
             SweptLineSegment::new(horizontal(0), width.clone(), policy).unwrap_err(),
-            "swept path width sign is unresolved"
+            hyperpath::DiameterError::Unresolved {
+                needed: hyperlimit::RefinementNeed::RealRefinement,
+                stage: hyperlimit::Escalation::Undecided
+            }
         );
         assert_eq!(
             SweptLineSegment::new(horizontal(0), Real::zero(), policy)

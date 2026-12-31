@@ -5,6 +5,36 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperpath wire and via admission (2026-12-31)
+
+Match `DiameterError` from `SweptLineSegment::new` and
+`PcbCircularPad::new`. A negative diameter fails the domain check.
+`Unresolved { needed, stage }` preserves the outstanding proof request.
+All three `PcbViaStack` constructors return `ViaError`. Match
+`ReversedLayerSpan`, `Land(error)` or `Drill(error)` in place of strings.
+In `SpecctraImportError` and `SpecctraParseError`, match `Width(error)`
+for straight or circular wires and `Via(error)` for vias. These replace
+`NegativeWidth`, `NegativeDiameter`, `ReversedLayerSpan` and the generic
+`PredicateUnresolved` for dimension signs.
+
+Match `ViaLayerError::EmptyBoard` or `OutsideBoard` from
+`classify_layer_transition`. Fabrication wraps these in
+`ViaFabricationError::Layer`. Its `PolicySignUnresolved` variant now
+carries the affected `ViaFabricationField`, refinement need and stage.
+
+In Hypercircuit, `PcbRoute::to_hyperpath` returns `DiameterError` for a
+failed straight sweep and `PcbVia::to_hyperpath` returns `ViaError`.
+Match both the identity and the cause in the routing adapter's
+`InvalidExistingRoute` and `InvalidExistingVia` variants. For geometry
+construction during negotiated routing or ts-circuit import, match
+`WireWidth` and `Via`. The underlying typed errors are also available
+through `Error::source()`.
+
+When equally scoped rules compete, an undecided comparison between
+weaker bounds can now yield a certified audit if a stronger bound
+covers both. Keep handling `UnknownRuleOrdering` for unresolved input
+signs and unproved maxima.
+
 ## Hyperpath rectangular pad validation (2026-12-31)
 
 Match `RectPadError` from `PcbRectPad::new`, `PcbCardinalRectPad::new`,

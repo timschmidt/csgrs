@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,531 Rust files match explicit versions and 2,146
+At this checkpoint 1,544 Rust files match explicit versions and 2,133
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66849,10 +66849,10 @@ continue Hypertri shape and certainty handling through location, flips
 and edits. Trace the proofs supplied to the collinearity index from
 surface arrangement. Check closest-point constructions, SDF cell
 composition and how predicate-only reports project scalar failures.
-After [Hyperpath pad decisions](rustdoc-audit.part-6.md#hyperpath-pad-decisions-31-december-2026),
-check via and drill errors including the string match in fabrication,
-and trace retained rules through routing and Specctra. Check optional
-extrema for polygonal board margins, axial and rounded rectangle gaps
+After [Hyperpath wire and via admission](rustdoc-audit.part-6.md#hyperpath-wire-and-via-admission-31-december-2026),
+check rule validation and diagnostics for undecided signs and unproved
+maxima. Revisit curve-only width validation across layout handoffs.
+Check optional extrema for polygonal board margins, axial and rounded rectangle gaps
 and ambiguous projections with independent separation bounds.
 Review the remaining path primitive tests, tangent join evidence and the
 cost of repeated coordinate orders in axis queries. Check solver diagnostics for

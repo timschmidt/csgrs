@@ -7,12 +7,15 @@
 
 use std::cmp::Ordering;
 
-use hyperlimit::{PredicatePolicy, Sign, classify_real_sign, compare_reals};
+use hyperlimit::{
+    Escalation, PredicateOutcome, PredicatePolicy, RefinementNeed, Sign, classify_real_sign,
+    compare_reals,
+};
 use hyperreal::Real;
 
 use crate::pcb::{
     PcbViaStack, ViaAnnularRingReport, ViaDrillIntent, ViaDrillPolicyClass, ViaDrillPolicyReport,
-    ViaLayerTransitionClass, ViaLayerTransitionReport,
+    ViaLayerError, ViaLayerTransitionClass, ViaLayerTransitionReport,
 };
 
 /// Exact via-fabrication envelope for a board and process capability.
@@ -136,13 +139,41 @@ pub struct ViaFabricationReport {
     pub acceptance: ViaFabricationAcceptance,
 }
 
+/// Process input whose domain needs a certified sign.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ViaFabricationField {
+    /// Board thickness must be strictly positive.
+    BoardThickness,
+    /// Maximum thickness to drill diameter ratio must be strictly positive.
+    MaximumAspectRatio,
+    /// Minimum radial copper allowance may be zero.
+    MinimumAnnularRing,
+}
+
+impl ViaFabricationField {
+    /// Preserve the predicate stopping point and name the input needing refinement.
+    fn decision<T>(self, outcome: PredicateOutcome<T>) -> Result<T, ViaFabricationError> {
+        match outcome {
+            PredicateOutcome::Decided { value, .. } => Ok(value),
+            PredicateOutcome::Unknown { needed, stage } => {
+                Err(ViaFabricationError::PolicySignUnresolved {
+                    field: self,
+                    needed,
+                    stage,
+                })
+            }
+        }
+    }
+}
+
 /// Errors while constructing via fabrication-envelope reports.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ViaFabricationError {
-    /// The board layer count was zero.
-    InvalidBoardLayerCount,
-    /// The via span was outside the board layer count.
-    ViaOutsideBoardStackup,
+    /// The retained via cannot be placed in the declared stack.
+    Layer(
+        /// Failed board count or layer index guard.
+        ViaLayerError,
+    ),
     /// Board thickness must be strictly positive.
     NonPositiveBoardThickness,
     /// Maximum aspect ratio must be strictly positive.
@@ -150,7 +181,14 @@ pub enum ViaFabricationError {
     /// Minimum annular ring must be nonnegative.
     NegativeAnnularRing,
     /// A thickness, aspect-ratio limit or minimum ring could not be certified in its input domain.
-    PolicySignUnresolved,
+    PolicySignUnresolved {
+        /// Process limit whose input domain is undecided.
+        field: ViaFabricationField,
+        /// Capability needed to certify the input.
+        needed: RefinementNeed,
+        /// Stage at which the predicate stopped.
+        stage: Escalation,
+    },
 }
 
 /// Certify one retained via stack against a fabrication policy.
@@ -174,13 +212,7 @@ pub fn certify_via_fabrication_policy(
     validate_policy(policy, predicate_policy)?;
     let transition = via
         .classify_layer_transition(policy.board_layer_count)
-        .map_err(|error| match error {
-            "board layer count must be positive" => ViaFabricationError::InvalidBoardLayerCount,
-            "via layer span exceeds board layer count" => {
-                ViaFabricationError::ViaOutsideBoardStackup
-            }
-            _ => ViaFabricationError::ViaOutsideBoardStackup,
-        })?;
+        .map_err(ViaFabricationError::Layer)?;
     let transition_policy = ViaTransitionPolicyReport {
         allowed: transition_allowed(transition.class, policy),
         transition,
@@ -204,30 +236,28 @@ fn validate_policy(
     predicate_policy: PredicatePolicy,
 ) -> Result<(), ViaFabricationError> {
     if policy.board_layer_count == 0 {
-        return Err(ViaFabricationError::InvalidBoardLayerCount);
+        return Err(ViaFabricationError::Layer(ViaLayerError::EmptyBoard));
     }
-    if compare_reals(&policy.board_thickness, &Real::zero(), predicate_policy)
-        .value()
-        .ok_or(ViaFabricationError::PolicySignUnresolved)?
-        != Ordering::Greater
+    if ViaFabricationField::BoardThickness.decision(compare_reals(
+        &policy.board_thickness,
+        &Real::zero(),
+        predicate_policy,
+    ))? != Ordering::Greater
     {
         return Err(ViaFabricationError::NonPositiveBoardThickness);
     }
-    if compare_reals(
+    if ViaFabricationField::MaximumAspectRatio.decision(compare_reals(
         &policy.maximum_aspect_ratio,
         &Real::zero(),
         predicate_policy,
-    )
-    .value()
-    .ok_or(ViaFabricationError::PolicySignUnresolved)?
-        != Ordering::Greater
+    ))? != Ordering::Greater
     {
         return Err(ViaFabricationError::NonPositiveAspectRatio);
     }
-    if classify_real_sign(&policy.minimum_annular_ring, predicate_policy)
-        .value()
-        .ok_or(ViaFabricationError::PolicySignUnresolved)?
-        == Sign::Negative
+    if ViaFabricationField::MinimumAnnularRing.decision(classify_real_sign(
+        &policy.minimum_annular_ring,
+        predicate_policy,
+    ))? == Sign::Negative
     {
         return Err(ViaFabricationError::NegativeAnnularRing);
     }

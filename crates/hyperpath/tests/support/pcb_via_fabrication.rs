@@ -60,7 +60,12 @@ pub(super) fn check(data: &[u8]) {
 
     let result = certify_via_fabrication_policy(&via, &policy, PredicatePolicy::STRICT);
     if end >= board_layers {
-        assert_eq!(result, Err(ViaFabricationError::ViaOutsideBoardStackup));
+        assert_eq!(
+            result,
+            Err(ViaFabricationError::Layer(
+                hyperpath::ViaLayerError::OutsideBoard
+            ))
+        );
         return;
     }
     let report = result.expect("ordered span on a nonempty board");

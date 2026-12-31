@@ -81,7 +81,8 @@ fn main() -> Result<(), String> {
     .map_err(|error| format!("offset failed: {error:?}"))?;
     assert_eq!(offset.segment.start(), &Point2::new(0.into(), 2.into()));
 
-    let swept = SweptLineSegment::new(centerline, Real::from(1), PredicatePolicy::STRICT)?;
+    let swept = SweptLineSegment::new(centerline, Real::from(1), PredicatePolicy::STRICT)
+        .map_err(|error| format!("wire sweep failed: {error:?}"))?;
     let _trace = PcbTrace::new(NetId(1), TraceLayer(0), swept, PredicatePolicy::STRICT);
     Ok(())
 }
@@ -270,6 +271,11 @@ the planner or certifier with the original geometry and intended limits.
   `import_specctra_text_route` returns traces, vias and circular arcs
   with numeric identifiers and exact coordinates. It validates keepout
   geometry but does not check the route against keepouts or apply rules.
+- When a wire or via fails admission, inspect `Width(DiameterError)` or
+  `Via(ViaError)` on the import or parse error. A via checks the layer
+  order first, then the copper land and finally the drill. Zero is a
+  valid diameter. Check board fit with `classify_layer_transition` and
+  process limits with `certify_via_fabrication_policy`.
 - `PcbConstraintSet::push` and `ToolpathConstraintSet::push` retain
   domain-owned constraints.
 - Solver helpers cover center clearance, differential-pair skew, length

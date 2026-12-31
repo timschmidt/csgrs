@@ -26,7 +26,7 @@ use crate::pcb_shared::{
     segment_segment_distance_squared, update_minimum_distance,
 };
 use crate::segment::{Axis, LinePathSegment, real_sign_with_policy};
-use crate::swept::SweptLineSegment;
+use crate::swept::{DiameterError, SweptLineSegment, diameter_is_zero};
 
 mod drill_policy;
 mod rect_validation;
@@ -49,6 +49,9 @@ pub use drill_policy::ViaFabricationAcceptance;
 /// Identify invalid fabrication inputs separately from a rejected via.
 ///
 pub use drill_policy::ViaFabricationError;
+/// Locate the unresolved scalar in the supplied process limits.
+///
+pub use drill_policy::ViaFabricationField;
 /// Supply stackup dimensions, process limits and permitted drill transitions.
 ///
 pub use drill_policy::ViaFabricationPolicy;
@@ -831,6 +834,65 @@ const fn inclusive_layer_count(start: TraceLayer, end: TraceLayer) -> u32 {
     (end.0 - start.0) as u32 + 1
 }
 
+/// First failed via construction guard in layer, land and drill order.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ViaError {
+    /// The first layer index exceeds the last.
+    ReversedLayerSpan,
+    /// The copper land could not be admitted.
+    Land(
+        /// Sign outcome for the full copper diameter.
+        DiameterError,
+    ),
+    /// The hole could not be admitted, regardless of plating intent.
+    Drill(
+        /// Sign outcome for the full drill diameter.
+        DiameterError,
+    ),
+}
+
+impl std::fmt::Display for ViaError {
+    /// Name the rejected via component and any underlying sign failure.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ReversedLayerSpan => f.write_str("via start layer exceeds end layer"),
+            Self::Land(error) => write!(f, "via land {error}"),
+            Self::Drill(error) => write!(f, "via drill {error}"),
+        }
+    }
+}
+
+impl std::error::Error for ViaError {
+    /// Expose the scalar failure when construction reached a diameter check.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::ReversedLayerSpan => None,
+            Self::Land(error) | Self::Drill(error) => Some(error),
+        }
+    }
+}
+
+/// A retained interval cannot be classified against the supplied board.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ViaLayerError {
+    /// The board contains no copper layers.
+    EmptyBoard,
+    /// The inclusive end index reaches or exceeds the board layer count.
+    OutsideBoard,
+}
+
+impl std::fmt::Display for ViaLayerError {
+    /// Distinguish an empty board from an out-of-bounds layer index.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::EmptyBoard => "board layer count must be positive",
+            Self::OutsideBoard => "via layer span exceeds board layer count",
+        })
+    }
+}
+
+impl std::error::Error for ViaLayerError {}
+
 impl PcbViaStack {
     /// Retain a circular land over an ordered inclusive span with no drill data.
     /// Reject reversed layers or a negative or unresolved diameter. Board
@@ -842,11 +904,12 @@ impl PcbViaStack {
         center: Point2,
         land_diameter: Real,
         policy: PredicatePolicy,
-    ) -> Result<Self, &'static str> {
+    ) -> Result<Self, ViaError> {
         if start_layer > end_layer {
-            return Err("via start layer must not be above end layer");
+            return Err(ViaError::ReversedLayerSpan);
         }
-        let pad = PcbCircularPad::new(net, start_layer, center, land_diameter, policy)?;
+        let pad = PcbCircularPad::new(net, start_layer, center, land_diameter, policy)
+            .map_err(ViaError::Land)?;
         Ok(Self {
             net,
             start_layer,
@@ -868,7 +931,7 @@ impl PcbViaStack {
         land_diameter: Real,
         drill_diameter: Real,
         policy: PredicatePolicy,
-    ) -> Result<Self, &'static str> {
+    ) -> Result<Self, ViaError> {
         Self::with_drill_intent(
             net,
             start_layer,
@@ -894,15 +957,9 @@ impl PcbViaStack {
         drill_diameter: Real,
         drill_intent: ViaDrillIntent,
         policy: PredicatePolicy,
-    ) -> Result<Self, &'static str> {
+    ) -> Result<Self, ViaError> {
         let mut via = Self::new(net, start_layer, end_layer, center, land_diameter, policy)?;
-        match real_sign_with_policy(&drill_diameter, policy.certified_only()) {
-            Some(hyperreal::RealSign::Zero | hyperreal::RealSign::Positive) => {}
-            Some(hyperreal::RealSign::Negative) => {
-                return Err("via drill diameter must be nonnegative");
-            }
-            None => return Err("via drill diameter sign is unresolved"),
-        }
+        diameter_is_zero(&drill_diameter, policy).map_err(ViaError::Drill)?;
         via.drill_diameter = Some(drill_diameter);
         via.drill_intent = drill_intent;
         Ok(via)
@@ -940,13 +997,13 @@ impl PcbViaStack {
     pub fn classify_layer_transition(
         &self,
         board_layer_count: u16,
-    ) -> Result<ViaLayerTransitionReport, &'static str> {
+    ) -> Result<ViaLayerTransitionReport, ViaLayerError> {
         if board_layer_count == 0 {
-            return Err("board layer count must be positive");
+            return Err(ViaLayerError::EmptyBoard);
         }
         let last_layer = board_layer_count - 1;
         if self.end_layer.0 > last_layer {
-            return Err("via layer span exceeds board layer count");
+            return Err(ViaLayerError::OutsideBoard);
         }
         let class = if self.start_layer == self.end_layer {
             ViaLayerTransitionClass::SingleLayerLand
@@ -1139,14 +1196,11 @@ impl PcbCircularPad {
         center: Point2,
         diameter: Real,
         policy: PredicatePolicy,
-    ) -> Result<Self, &'static str> {
-        let diameter_class = match real_sign_with_policy(&diameter, policy.certified_only()) {
-            Some(hyperreal::RealSign::Negative) => {
-                return Err("pad diameter must be nonnegative");
-            }
-            Some(hyperreal::RealSign::Zero) => TraceWidthClass::Zero,
-            Some(hyperreal::RealSign::Positive) => TraceWidthClass::Positive,
-            None => return Err("pad diameter sign is unresolved"),
+    ) -> Result<Self, DiameterError> {
+        let diameter_class = if diameter_is_zero(&diameter, policy)? {
+            TraceWidthClass::Zero
+        } else {
+            TraceWidthClass::Positive
         };
         let facts = PcbPadFacts {
             exact: Real::exact_set_facts([&center.x, &center.y, &diameter]),

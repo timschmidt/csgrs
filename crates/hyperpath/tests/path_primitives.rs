@@ -343,7 +343,10 @@ fn strict_policy_rejects_unresolved_scalar_construction_guards() {
             undecidable_zero.clone(),
         )
         .unwrap_err(),
-        "swept path width sign is unresolved"
+        hyperpath::DiameterError::Unresolved {
+            needed: hyperlimit::RefinementNeed::RealRefinement,
+            stage: hyperlimit::Escalation::Undecided
+        }
     );
     assert_eq!(
         offset_axis_aligned_segment(
@@ -6608,7 +6611,7 @@ fn pcb_trace_pad_clearance_reports_copper_overlap() {
 fn pcb_pad_rejects_negative_diameter() {
     let error = strict_new!(PcbCircularPad; NetId(1), TraceLayer(0), p(0, 0), r(-1))
         .expect_err("negative pad diameter must be rejected");
-    assert_eq!(error, "pad diameter must be nonnegative");
+    assert_eq!(error, hyperpath::DiameterError::Negative);
 }
 
 /// Apply the via land gap only when the trace layer belongs to the inclusive span.
@@ -6678,7 +6681,7 @@ fn pcb_trace_via_drill_clearance_reports_drill_cutting_copper() {
 fn pcb_via_rejects_reversed_layer_span() {
     let error = strict_new!(PcbViaStack; NetId(1), TraceLayer(3), TraceLayer(2), p(0, 0), r(1))
         .expect_err("reversed via layer span must be rejected");
-    assert_eq!(error, "via start layer must not be above end layer");
+    assert_eq!(error, hyperpath::ViaError::ReversedLayerSpan);
 }
 
 /// Classify through, blind, buried and single-layer spans on a four-layer board. Reject
@@ -6716,11 +6719,11 @@ fn pcb_via_classifies_layer_transitions_against_board_stackup() {
     );
     assert_eq!(
         through.classify_layer_transition(0).unwrap_err(),
-        "board layer count must be positive"
+        hyperpath::ViaLayerError::EmptyBoard
     );
     assert_eq!(
         outside.classify_layer_transition(4).unwrap_err(),
-        "via layer span exceeds board layer count"
+        hyperpath::ViaLayerError::OutsideBoard
     );
 }
 
@@ -6853,7 +6856,10 @@ fn pcb_via_annular_ring_reports_missing_and_invalid_inputs() {
         without_drill.certify_annular_ring(&r(-1), PredicatePolicy::STRICT),
         ViaAnnularRingReport::UnknownNoDrill
     );
-    assert_eq!(negative_drill, "via drill diameter must be nonnegative");
+    assert_eq!(
+        negative_drill,
+        hyperpath::ViaError::Drill(hyperpath::DiameterError::Negative)
+    );
 }
 
 /// Only the plated hole gets a ring verdict. Preserve distinct reports for a missing
@@ -7027,7 +7033,7 @@ fn pcb_via_fabrication_policy_reports_unknown_and_invalid_inputs() {
         strict_drilled_via!(NetId(1), TraceLayer(0), TraceLayer(4), p(0, 0), r(20), r(4)).unwrap();
     assert_eq!(
         certify_via_fabrication_policy(&outside, &policy, PredicatePolicy::STRICT).unwrap_err(),
-        ViaFabricationError::ViaOutsideBoardStackup
+        ViaFabricationError::Layer(hyperpath::ViaLayerError::OutsideBoard)
     );
     assert_eq!(
         certify_via_fabrication_policy(
@@ -7036,7 +7042,7 @@ fn pcb_via_fabrication_policy_reports_unknown_and_invalid_inputs() {
             PredicatePolicy::STRICT
         )
         .unwrap_err(),
-        ViaFabricationError::InvalidBoardLayerCount
+        ViaFabricationError::Layer(hyperpath::ViaLayerError::EmptyBoard)
     );
     assert_eq!(
         certify_via_fabrication_policy(
@@ -8243,7 +8249,7 @@ fn pcb_oriented_rect_pad_board_clearance_uses_rotated_corner_extrema() {
 fn swept_segment_rejects_negative_width() {
     let error = strict_new!(SweptLineSegment; strict_segment!(p(0, 0), p(1, 0)), r(-1))
         .expect_err("negative trace/cutter width must be rejected");
-    assert_eq!(error, "swept path width must be nonnegative");
+    assert_eq!(error, hyperpath::DiameterError::Negative);
 }
 
 /// A distance of three moves the eastward segment to y = 3 on the left and y = −3 on the
@@ -11533,7 +11539,10 @@ fn specctra_route_import_rejects_invalid_grid_and_negative_width() {
     .expect_err("negative trace width must be rejected");
 
     assert_eq!(invalid_grid, SpecctraImportError::InvalidGrid);
-    assert_eq!(negative_width, SpecctraImportError::NegativeWidth);
+    assert_eq!(
+        negative_width,
+        SpecctraImportError::Width(hyperpath::DiameterError::Negative)
+    );
 }
 
 /// Import a nonplated via on layers one through four from tenths. Verify the signed
@@ -11604,8 +11613,16 @@ fn specctra_grid_via_import_rejects_invalid_geometry() {
     .and_then(|record| import_specctra_via_record(&record, PredicatePolicy::STRICT))
     .unwrap_err();
 
-    assert_eq!(reversed, SpecctraImportError::ReversedLayerSpan);
-    assert_eq!(negative_drill, SpecctraImportError::NegativeDiameter);
+    assert_eq!(
+        reversed,
+        SpecctraImportError::Via(hyperpath::ViaError::ReversedLayerSpan)
+    );
+    assert_eq!(
+        negative_drill,
+        SpecctraImportError::Via(hyperpath::ViaError::Drill(
+            hyperpath::DiameterError::Negative
+        ))
+    );
 }
 
 /// Round-trip two wires with different denominators and signed coordinates, then check
@@ -12446,7 +12463,7 @@ fn specctra_grid_route_text_rejects_malformed_and_invalid_routes() {
             PredicatePolicy::STRICT,
         )
         .unwrap_err(),
-        SpecctraParseError::NegativeWidth
+        SpecctraParseError::Width(hyperpath::DiameterError::Negative)
     );
     assert_eq!(
         import_specctra_text_route(
@@ -12454,7 +12471,7 @@ fn specctra_grid_route_text_rejects_malformed_and_invalid_routes() {
             PredicatePolicy::STRICT,
         )
         .unwrap_err(),
-        SpecctraParseError::ReversedLayerSpan
+        SpecctraParseError::Via(hyperpath::ViaError::ReversedLayerSpan)
     );
     assert_eq!(
         import_specctra_text_route(
@@ -12462,7 +12479,9 @@ fn specctra_grid_route_text_rejects_malformed_and_invalid_routes() {
             PredicatePolicy::STRICT,
         )
         .unwrap_err(),
-        SpecctraParseError::NegativeDiameter
+        SpecctraParseError::Via(hyperpath::ViaError::Drill(
+            hyperpath::DiameterError::Negative
+        ))
     );
     assert_eq!(
         parse_specctra_grid_route_records(
@@ -12541,7 +12560,7 @@ fn specctra_grid_route_text_rejects_malformed_and_invalid_routes() {
             PredicatePolicy::STRICT,
         )
         .unwrap_err(),
-        SpecctraParseError::NegativeWidth
+        SpecctraParseError::Width(hyperpath::DiameterError::Negative)
     );
     assert_eq!(
         parse_specctra_grid_route_records("(routes (keepout (circle 0 0 1) (grid 0)))")

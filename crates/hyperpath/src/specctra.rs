@@ -10,17 +10,17 @@
 //! records before geometry import. The boundary follows Yap, "Towards Exact
 //! Geometric Computation," *Computational Geometry* 7.1-2 (1997).
 
-use hyperlimit::{Point2, PredicatePolicy, Sign, classify_real_sign};
+use hyperlimit::{Point2, PredicatePolicy};
 use hyperreal::{Rational, Real};
 use std::fmt::Write;
 
 use crate::arc::{ArcDirection, ExplicitCircularArc};
 use crate::bezier::CubicBezier;
-use crate::pcb::{NetId, PcbTrace, PcbViaStack, TraceLayer, ViaDrillIntent};
+use crate::pcb::{NetId, PcbTrace, PcbViaStack, TraceLayer, ViaDrillIntent, ViaError};
 use crate::routing::{MeanderError, MeanderKeepout, MeanderObstacle, validate_meander_keepouts};
 use crate::segment::LinePathSegment;
 use crate::specctra_syntax::{Token, tokenize, write_atom};
-use crate::swept::SweptLineSegment;
+use crate::swept::{DiameterError, SweptLineSegment, diameter_is_zero};
 
 mod rule_audit;
 
@@ -464,23 +464,27 @@ impl SpecctraRoute {
 pub enum SpecctraImportError {
     /// Source grid denominator was zero or otherwise invalid.
     InvalidGrid,
-    /// Trace width was exactly negative.
-    NegativeWidth,
-    /// Via land or drill diameter was exactly negative.
-    NegativeDiameter,
+    /// The full width of a straight or circular wire failed admission.
+    Width(
+        /// Certified negativity or an outstanding sign proof.
+        DiameterError,
+    ),
+    /// The via failed a layer or diameter check.
+    Via(
+        /// First rejected component in construction order.
+        ViaError,
+    ),
     /// Circular keepout radius was exactly negative.
     NegativeRadius,
     /// Rectangular keepout bounds were not exactly ordered.
     InvalidKeepoutBounds,
     /// Polygon keepout vertices did not form a simple orthogonal loop.
     InvalidKeepoutPolygon,
-    /// Via start layer was above its end layer.
-    ReversedLayerSpan,
     /// Circular arc route geometry failed exact construction.
     InvalidArcGeometry,
     /// Route rule clearance or width was exactly negative.
     NegativeRuleValue,
-    /// The workspace predicate policy could not certify an imported scalar sign.
+    /// Endpoint ordering or keepout validation needed an unresolved predicate.
     PredicateUnresolved,
 }
 
@@ -493,18 +497,22 @@ pub enum SpecctraParseError {
     InvalidInteger,
     /// Source grid denominator was zero or otherwise invalid.
     InvalidGrid,
-    /// Trace width was exactly negative after exact fixed-grid lowering.
-    NegativeWidth,
-    /// Via land or drill diameter was exactly negative after exact fixed-grid lowering.
-    NegativeDiameter,
+    /// The full width of a straight or circular wire failed admission.
+    Width(
+        /// Certified negativity or an outstanding sign proof.
+        DiameterError,
+    ),
+    /// The via failed a layer or diameter check.
+    Via(
+        /// First rejected component in construction order.
+        ViaError,
+    ),
     /// Circular keepout radius was exactly negative after exact fixed-grid lowering.
     NegativeRadius,
     /// Rectangular keepout bounds were not exactly ordered after exact lowering.
     InvalidKeepoutBounds,
     /// Polygon keepout vertices did not form a simple orthogonal loop.
     InvalidKeepoutPolygon,
-    /// Via start layer was above its end layer.
-    ReversedLayerSpan,
     /// Circular arc route geometry failed exact construction.
     InvalidArcGeometry,
     /// Route-level net alias was empty, malformed, or duplicated.
@@ -515,7 +523,7 @@ pub enum SpecctraParseError {
     InvalidDrillIntent,
     /// Route rule clearance or width was exactly negative after exact lowering.
     NegativeRuleValue,
-    /// The workspace predicate policy could not certify a lowered scalar sign.
+    /// Endpoint ordering or keepout validation needed an unresolved predicate.
     PredicateUnresolved,
 }
 
@@ -524,12 +532,11 @@ impl From<SpecctraImportError> for SpecctraParseError {
     fn from(error: SpecctraImportError) -> Self {
         match error {
             SpecctraImportError::InvalidGrid => Self::InvalidGrid,
-            SpecctraImportError::NegativeWidth => Self::NegativeWidth,
-            SpecctraImportError::NegativeDiameter => Self::NegativeDiameter,
+            SpecctraImportError::Width(error) => Self::Width(error),
+            SpecctraImportError::Via(error) => Self::Via(error),
             SpecctraImportError::NegativeRadius => Self::NegativeRadius,
             SpecctraImportError::InvalidKeepoutBounds => Self::InvalidKeepoutBounds,
             SpecctraImportError::InvalidKeepoutPolygon => Self::InvalidKeepoutPolygon,
-            SpecctraImportError::ReversedLayerSpan => Self::ReversedLayerSpan,
             SpecctraImportError::InvalidArcGeometry => Self::InvalidArcGeometry,
             SpecctraImportError::NegativeRuleValue => Self::NegativeRuleValue,
             SpecctraImportError::PredicateUnresolved => Self::PredicateUnresolved,
@@ -718,20 +725,16 @@ pub fn specctra_grid_route_rule_record(
 }
 
 /// Order the endpoints and certify nonnegative width under the supplied policy.
-/// An unresolved guard yields [`SpecctraImportError::PredicateUnresolved`].
+/// Unordered endpoints give [`SpecctraImportError::PredicateUnresolved`].
+/// Width failures retain the sign outcome in [`SpecctraImportError::Width`].
 pub fn import_specctra_trace_record(
     record: &SpecctraTraceRecord,
     policy: PredicatePolicy,
 ) -> Result<PcbTrace, SpecctraImportError> {
     let centerline = LinePathSegment::new(record.start.clone(), record.end.clone(), policy)
         .map_err(|_| SpecctraImportError::PredicateUnresolved)?;
-    let swept =
-        SweptLineSegment::new(centerline, record.width.clone(), policy).map_err(|message| {
-            match message {
-                "swept path width must be nonnegative" => SpecctraImportError::NegativeWidth,
-                _ => SpecctraImportError::PredicateUnresolved,
-            }
-        })?;
+    let swept = SweptLineSegment::new(centerline, record.width.clone(), policy)
+        .map_err(SpecctraImportError::Width)?;
     Ok(PcbTrace::new(record.net, record.layer, swept, policy))
 }
 
@@ -752,16 +755,7 @@ pub fn import_specctra_via_record(
         record.drill_intent,
         policy,
     )
-    .map_err(|message| match message {
-        "via start layer must not be above end layer" => SpecctraImportError::ReversedLayerSpan,
-        "pad diameter must be nonnegative" | "via drill diameter must be nonnegative" => {
-            SpecctraImportError::NegativeDiameter
-        }
-        "pad diameter sign is unresolved" | "via drill diameter sign is unresolved" => {
-            SpecctraImportError::PredicateUnresolved
-        }
-        _ => SpecctraImportError::PredicateUnresolved,
-    })
+    .map_err(SpecctraImportError::Via)
 }
 
 /// Certify a nonnegative width and retain the arc with its existing endpoint
@@ -771,11 +765,7 @@ pub fn import_specctra_arc_wire_record(
     record: &SpecctraArcWireRecord,
     policy: PredicatePolicy,
 ) -> Result<SpecctraRouteArc, SpecctraImportError> {
-    match classify_real_sign(&record.width, policy.certified_only()).value() {
-        Some(Sign::Negative) => return Err(SpecctraImportError::NegativeWidth),
-        Some(Sign::Zero | Sign::Positive) => {}
-        None => return Err(SpecctraImportError::PredicateUnresolved),
-    }
+    diameter_is_zero(&record.width, policy).map_err(SpecctraImportError::Width)?;
     Ok(SpecctraRouteArc {
         net: record.net,
         layer: record.layer,
@@ -815,26 +805,29 @@ pub fn import_specctra_keepout_record(record: &SpecctraKeepoutRecord) -> Meander
     record.keepout.clone()
 }
 
-/// Validate the lifted polygon with the routing keepout checker and translate its shape errors
-/// for import.
+/// Check the lifted polygon with the routing predicates. Preserve an
+/// undecided comparison even when the caller allows terminal approximation.
 fn validate_imported_keepout(
     keepout: &MeanderKeepout,
     policy: PredicatePolicy,
 ) -> Result<(), SpecctraImportError> {
-    validate_meander_keepouts(std::slice::from_ref(keepout), policy).map_err(|error| match error {
-        MeanderError::NegativeObstacleRadius => SpecctraImportError::NegativeRadius,
-        MeanderError::InvalidObstacleBounds => SpecctraImportError::InvalidKeepoutBounds,
-        MeanderError::InvalidObstaclePolygon => SpecctraImportError::InvalidKeepoutPolygon,
-        _ => SpecctraImportError::InvalidKeepoutPolygon,
-    })
+    validate_meander_keepouts(std::slice::from_ref(keepout), policy.certified_only()).map_err(
+        |error| match error {
+            MeanderError::NegativeObstacleRadius => SpecctraImportError::NegativeRadius,
+            MeanderError::InvalidObstacleBounds => SpecctraImportError::InvalidKeepoutBounds,
+            MeanderError::PredicateUnresolved | MeanderError::ObstacleDecisionUnknown => {
+                SpecctraImportError::PredicateUnresolved
+            }
+            _ => SpecctraImportError::InvalidKeepoutPolygon,
+        },
+    )
 }
 
 /// Serialize fixed-grid route records into a small DSN/SES-style S-expression.
 ///
-/// This is intentionally a canonical subset rather than a complete Specctra
-/// writer. It preserves integer grid tokens exactly, providing a stable
-/// fixture/export boundary for Lee/Hightower-style autorouter candidates before
-/// they are lowered into exact `PcbTrace` geometry.
+/// Write integer values in decimal without checking the grid denominator,
+/// width or endpoint order. Use [`import_specctra_text_route`] to validate
+/// and admit the resulting wires.
 pub fn serialize_specctra_grid_trace_records(records: &[SpecctraGridTraceRecord]) -> String {
     let mut output = String::from("(routes");
     for record in records {
@@ -1813,4 +1806,32 @@ fn set_once<T>(slot: &mut Option<T>, value: T) -> Result<(), SpecctraParseError>
         return Err(SpecctraParseError::InvalidSyntax);
     }
     Ok(())
+}
+
+/// Exercise the validation boundary with exact coordinates beyond the integer grid.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    include!("../../hypersolve/tests/support/hidden_positive.rs");
+
+    /// A narrow rectangle has positive area even when a sign proof runs out of precision.
+    #[test]
+    fn undecided_keepout_area_preserves_the_missing_proof() {
+        let h = hidden_positive();
+        let polygon = MeanderKeepout::OrthogonalPolygon {
+            vertices: vec![
+                Point2::new(Real::zero(), Real::zero()),
+                Point2::new(Real::one(), Real::zero()),
+                Point2::new(Real::one(), h.clone()),
+                Point2::new(Real::zero(), h),
+            ],
+        };
+        for policy in [PredicatePolicy::APPROXIMATE_512, PredicatePolicy::STRICT] {
+            assert_eq!(
+                validate_imported_keepout(&polygon, policy),
+                Err(SpecctraImportError::PredicateUnresolved)
+            );
+        }
+    }
 }

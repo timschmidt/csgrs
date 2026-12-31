@@ -240,10 +240,15 @@ pub enum TscircuitRoutingError {
         /// Original line construction failure.
         hyperpath::LinePathSegmentError,
     ),
-    /// HyperPath rejected a returned wire width or via geometry.
-    Hyperpath(
-        /// Static diagnostic from the sweep or via constructor.
-        &'static str,
+    /// The full width of a straight wire failed admission.
+    WireWidth(
+        /// Original sweep diameter failure.
+        hyperpath::DiameterError,
+    ),
+    /// A via failed its layer or diameter checks.
+    Via(
+        /// Original construction failure with the affected via component.
+        hyperpath::ViaError,
     ),
     /// The HyperPath candidate could not be restored to semantic identities.
     Semantic(
@@ -284,7 +289,8 @@ impl Display for TscircuitRoutingError {
             Self::UnknownLayer(layer) => write!(formatter, "unknown returned layer: {layer}"),
             Self::InvalidRoute(route) => write!(formatter, "invalid returned route: {route}"),
             Self::Centerline(error) => write!(formatter, "wire centerline: {error}"),
-            Self::Hyperpath(error) => write!(formatter, "HyperPath rejected route: {error}"),
+            Self::WireWidth(error) => write!(formatter, "wire width: {error}"),
+            Self::Via(error) => write!(formatter, "via construction: {error}"),
             Self::Semantic(error) => {
                 write!(formatter, "semantic route restoration failed: {error}")
             }
@@ -297,6 +303,8 @@ impl std::error::Error for TscircuitRoutingError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::BoardBoundary(source) => Some(source),
+            Self::WireWidth(source) => Some(source),
+            Self::Via(source) => Some(source),
             Self::Centerline(source) => Some(source),
             Self::Semantic(source) => Some(source.as_ref()),
             Self::Scalar { source, .. } => Some(source),
@@ -538,7 +546,7 @@ impl TscircuitRoutingImportReport {
                                     wire.width.clone(),
                                     crate::PREDICATE_POLICY,
                                 )
-                                .map_err(TscircuitRoutingError::Hyperpath)?;
+                                .map_err(TscircuitRoutingError::WireWidth)?;
                                 route_geometry.push(PcbTrace::new(
                                     routing_net,
                                     wire.layer,
@@ -590,7 +598,7 @@ impl TscircuitRoutingImportReport {
                                 drill_intent(options.via_plating),
                                 crate::PREDICATE_POLICY,
                             )
-                            .map_err(TscircuitRoutingError::Hyperpath)?,
+                            .map_err(TscircuitRoutingError::Via)?,
                         );
                         previous = Some(Endpoint {
                             point: center,

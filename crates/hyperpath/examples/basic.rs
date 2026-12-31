@@ -25,7 +25,8 @@ fn main() -> Result<(), String> {
     .map_err(|error| format!("offset failed: {error:?}"))?;
     assert_eq!(offset.segment.start(), &Point2::new(0.into(), 2.into()));
 
-    let swept = SweptLineSegment::new(centerline, Real::from(1), PredicatePolicy::STRICT)?;
+    let swept = SweptLineSegment::new(centerline, Real::from(1), PredicatePolicy::STRICT)
+        .map_err(|error| format!("wire sweep failed: {error:?}"))?;
     let _trace = PcbTrace::new(NetId(1), TraceLayer(0), swept, PredicatePolicy::STRICT);
     Ok(())
 }

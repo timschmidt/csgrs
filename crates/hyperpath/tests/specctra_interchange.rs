@@ -84,9 +84,19 @@ fn arc_import_requires_a_certified_width_sign() {
         for (width, error) in [
             (
                 -hidden_positive(),
-                Some(SpecctraImportError::PredicateUnresolved),
+                Some(SpecctraImportError::Width(
+                    hyperpath::DiameterError::Unresolved {
+                        needed: hyperlimit::RefinementNeed::RealRefinement,
+                        stage: hyperlimit::Escalation::Undecided,
+                    },
+                )),
             ),
-            (Real::from(-1), Some(SpecctraImportError::NegativeWidth)),
+            (
+                Real::from(-1),
+                Some(SpecctraImportError::Width(
+                    hyperpath::DiameterError::Negative,
+                )),
+            ),
             (Real::zero(), None),
         ] {
             let record = SpecctraArcWireRecord {
@@ -359,4 +369,200 @@ fn metadata_lists_can_be_empty_or_contain_other_lists() {
             name: "R(A)".into()
         }]
     );
+}
+
+/// The land and drill are independent input dimensions, including on the text path.
+#[test]
+fn via_import_identifies_the_rejected_dimension() {
+    use hyperpath::{
+        SpecctraViaRecord, ViaDrillIntent, import_specctra_text_route, import_specctra_via_record,
+    };
+    for policy in POLICIES {
+        let reject = |land_diameter, drill_diameter| {
+            let record = SpecctraViaRecord {
+                net: NetId(1),
+                start_layer: TraceLayer(0),
+                end_layer: TraceLayer(1),
+                center: point(4, 3),
+                land_diameter,
+                drill_diameter,
+                drill_intent: ViaDrillIntent::Plated,
+            };
+            let error = import_specctra_via_record(&record, policy).unwrap_err();
+            assert_eq!(
+                SpecctraRoute::from_trace_via_and_arc_records(&[], &[record], &[], policy)
+                    .unwrap_err(),
+                error
+            );
+            error
+        };
+        let text_error = |land, drill| {
+            let text = format!(
+                "(routes (via (net 1) (layers 0 1) (at 4 3) (land {land}) (drill {drill}) (grid 1)))"
+            );
+            import_specctra_text_route(&text, policy).unwrap_err()
+        };
+        let land = reject(Real::from(-1), Real::one());
+        let drill = reject(Real::one(), Real::from(-1));
+        assert_eq!(text_error(-1, 1), SpecctraParseError::from(land));
+        assert_eq!(text_error(1, -1), SpecctraParseError::from(drill));
+        assert_eq!(
+            land,
+            SpecctraImportError::Via(hyperpath::ViaError::Land(
+                hyperpath::DiameterError::Negative
+            ))
+        );
+        assert_eq!(
+            drill,
+            SpecctraImportError::Via(hyperpath::ViaError::Drill(
+                hyperpath::DiameterError::Negative
+            ))
+        );
+        assert_ne!(
+            reject(-hidden_positive(), Real::one()),
+            reject(Real::one(), -hidden_positive())
+        );
+    }
+}
+
+/// Two close lower bounds can be unordered even though a third dominates both.
+/// Retain all equally scoped sources and check the resulting copper gap exactly.
+#[test]
+fn dominated_rule_ties_do_not_hide_a_certified_maximum() {
+    use hyperpath::{SpecctraRouteRuleAuditError, audit_specctra_route_rule_widths};
+    let traces = [(1, 0), (2, 4)].map(|(net, y)| SpecctraTraceRecord {
+        net: NetId(net),
+        layer: TraceLayer(0),
+        start: point(0, y),
+        end: point(10, y),
+        width: Real::from(2),
+    });
+    let arc = SpecctraArcWireRecord {
+        net: NetId(1),
+        layer: TraceLayer(0),
+        width: Real::from(2),
+        arc: ExplicitCircularArc::new(
+            point(0, 0),
+            Real::one(),
+            point(1, 0),
+            point(0, 1),
+            ArcDirection::Ccw,
+            PredicatePolicy::STRICT,
+        )
+        .unwrap(),
+    };
+    for policy in POLICIES {
+        for by_width in [true, false] {
+            let candidates =
+                [Real::one(), Real::one() + hidden_positive(), Real::from(2)].map(|v| {
+                    SpecctraRouteRuleRecord {
+                        net: None,
+                        layer: Some(TraceLayer(0)),
+                        width: if by_width { v.clone() } else { Real::from(2) },
+                        clearance: if by_width { Real::from(2) } else { v },
+                    }
+                });
+            assert_eq!(
+                audit_specctra_route_rule_widths(&traces, &[], &candidates[..2], policy)
+                    .unwrap_err(),
+                SpecctraRouteRuleAuditError::UnknownRuleOrdering
+            );
+            for order in [
+                [0, 1, 2],
+                [0, 2, 1],
+                [1, 0, 2],
+                [1, 2, 0],
+                [2, 0, 1],
+                [2, 1, 0],
+            ] {
+                let mut rules = order.map(|i| candidates[i].clone()).to_vec();
+                rules.insert(
+                    1,
+                    SpecctraRouteRuleRecord {
+                        net: None,
+                        layer: None,
+                        width: Real::from(99),
+                        clearance: Real::from(99),
+                    },
+                );
+                let widths = audit_specctra_route_rule_widths(
+                    &traces,
+                    std::slice::from_ref(&arc),
+                    &rules,
+                    policy,
+                )
+                .unwrap();
+                assert_eq!(widths.items.len(), 3);
+                for item in widths.items {
+                    assert_eq!(item.selected_rule_indices, [0, 2, 3]);
+                    assert_eq!(item.effective_width, Some(Real::from(2)));
+                    assert_eq!(item.effective_clearance, Some(Real::from(2)));
+                    assert_eq!(
+                        item.width_status,
+                        hyperpath::SpecctraRouteRuleWidthStatus::Certified
+                    );
+                }
+                let report = audit_specctra_trace_rule_clearances(&traces, &rules, policy).unwrap();
+                assert_eq!(report.pairs[0].required_clearance, Some(Real::from(2)));
+                assert_eq!(
+                    report.pairs[0].status,
+                    SpecctraRouteRuleTraceClearanceStatus::CertifiedClear
+                );
+            }
+        }
+    }
+}
+
+/// Pin ordinary rational construction, process validation and two orderable rules.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn rational_via_and_rule_dispatch() {
+    use hyperpath::{
+        ViaFabricationAcceptance, ViaFabricationPolicy, audit_specctra_route_rule_widths,
+        certify_via_fabrication_policy, import_specctra_text_route, import_specctra_trace_record,
+    };
+    use hyperreal::dispatch_trace;
+    for policy in POLICIES {
+        let input = "(routes (via (net 1) (layers 0 1) (at 4 3) (land 3) (drill 1) (intent plated) (grid 1)))";
+        let limits = ViaFabricationPolicy::through_only(2, Real::one(), Real::one(), Real::one());
+        let trace = SpecctraTraceRecord {
+            net: NetId(1),
+            layer: TraceLayer(0),
+            start: hyperlimit::Point2::new(Real::zero(), Real::zero()),
+            end: hyperlimit::Point2::new(Real::one(), Real::zero()),
+            width: Real::from(2),
+        };
+        let rules = [1, 2].map(|n| SpecctraRouteRuleRecord {
+            net: None,
+            layer: None,
+            width: Real::from(n),
+            clearance: Real::from(n),
+        });
+        dispatch_trace::reset();
+        dispatch_trace::with_recording(|| {
+            let route = import_specctra_text_route(input, policy).unwrap();
+            let report = certify_via_fabrication_policy(&route.vias()[0], &limits, policy).unwrap();
+            assert_eq!(report.acceptance, ViaFabricationAcceptance::Accepted);
+            import_specctra_trace_record(&trace, policy).unwrap();
+            let audit = audit_specctra_route_rule_widths(&[trace], &[], &rules, policy).unwrap();
+            assert_eq!(audit.items[0].effective_width, Some(Real::from(2)));
+        });
+        let counted = dispatch_trace::take_trace();
+        assert_eq!(
+            counted.path_count("hyperlimit", "compare_reals", "exact-rational"),
+            10
+        );
+        assert_eq!(
+            counted.path_count(
+                "hyperlimit",
+                "resolve_real_sign_direct",
+                "structural-real-facts"
+            ),
+            11
+        );
+        assert_eq!(
+            counted.operation_count("hyperlimit", "approximate_real_sign"),
+            0
+        );
+    }
 }

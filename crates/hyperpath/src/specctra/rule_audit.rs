@@ -232,8 +232,10 @@ pub enum SpecctraRouteRuleAuditError {
 /// net-only rules override layer-only rules, and layer-only rules override
 /// global rules. If several selected rules share the same scope class, the
 /// effective width and clearance are the exact maxima of those selected
-/// values. This function does not perform clearance DRC; it retains the
-/// effective clearance for downstream pairwise route predicates.
+/// values. An undecided comparison between two weaker rules is harmless
+/// when a later bound provably dominates both. An unproved maximum yields
+/// [`SpecctraRouteRuleAuditError::UnknownRuleOrdering`]. The report retains
+/// the effective clearance for subsequent pairwise checks.
 pub fn audit_specctra_route_rule_widths(
     traces: &[SpecctraTraceRecord],
     arcs: &[SpecctraArcWireRecord],
@@ -304,8 +306,7 @@ pub fn audit_specctra_trace_rule_clearances(
                 pairs.push(unruled_pair(first_index, second_index));
                 continue;
             };
-            let required_clearance =
-                max_real_option(Some(first_clearance), second_clearance, policy)?;
+            let required_clearance = pair_maximum(first_clearance, second_clearance, policy)?;
             let clearance_report = check_trace_clearance(
                 &lowered_traces[first_index],
                 &lowered_traces[second_index],
@@ -382,25 +383,23 @@ fn audit_item(
         });
     };
 
-    let mut selected_rule_indices = Vec::new();
-    let mut effective_clearance = None;
-    let mut effective_width = None;
-    for (rule_index, rule) in rules.iter().enumerate() {
-        if matching_scope(rule, net, layer) == Some(selected_scope) {
-            selected_rule_indices.push(rule_index);
-            effective_clearance = Some(max_real_option(
-                effective_clearance,
-                rule.clearance.clone(),
-                policy,
-            )?);
-            effective_width = Some(max_real_option(
-                effective_width,
-                rule.width.clone(),
-                policy,
-            )?);
-        }
+    let mut selected = rules
+        .iter()
+        .enumerate()
+        .filter(|(_, rule)| matching_scope(rule, net, layer) == Some(selected_scope));
+    let (index, first) = selected
+        .next()
+        .expect("selected scope implies at least one rule");
+    let mut selected_rule_indices = vec![index];
+    let mut clearance = RuleMaximum::new(&first.clearance);
+    let mut minimum_width = RuleMaximum::new(&first.width);
+    for (rule_index, rule) in selected {
+        selected_rule_indices.push(rule_index);
+        clearance.include(&rule.clearance, policy);
+        minimum_width.include(&rule.width, policy);
     }
-    let effective_width = effective_width.expect("selected scope implies at least one rule");
+    let effective_clearance = Some(clearance.finish(policy)?);
+    let effective_width = minimum_width.finish(policy)?;
     let width_status = match compare_reals(&width, &effective_width, policy).value() {
         Some(Ordering::Less) => SpecctraRouteRuleWidthStatus::Violation,
         Some(Ordering::Equal | Ordering::Greater) => SpecctraRouteRuleWidthStatus::Certified,
@@ -440,15 +439,55 @@ fn matching_scope(
     }
 }
 
-/// Keep the first candidate on certified equality and report an error when the maximum cannot be selected.
-fn max_real_option(
-    current: Option<Real>,
+/// A tentative lower bound dominates all processed rules except those
+/// explicitly deferred. Replacing it with a greater value preserves that invariant.
+struct RuleMaximum<'a> {
+    /// First strongest bound among the comparable candidates.
+    leader: &'a Real,
+    /// Bounds still requiring a proof against the final leader.
+    deferred: Vec<&'a Real>,
+}
+
+impl<'a> RuleMaximum<'a> {
+    /// The first matching source needs no comparison or scratch allocation.
+    fn new(leader: &'a Real) -> Self {
+        Self {
+            leader,
+            deferred: Vec::new(),
+        }
+    }
+
+    /// Preserve source order on equality. Defer only unordered comparisons
+    /// so a stronger rule can settle the maximum without ordering weaker ones.
+    fn include(&mut self, value: &'a Real, policy: PredicatePolicy) {
+        match compare_reals(self.leader, value, policy).value() {
+            Some(Ordering::Less) => self.leader = value,
+            Some(Ordering::Greater | Ordering::Equal) => {}
+            None => self.deferred.push(value),
+        }
+    }
+
+    /// Publish the bound only after proving it covers every deferred value.
+    /// Each source needs at most two comparisons per dimension.
+    fn finish(self, policy: PredicatePolicy) -> Result<Real, SpecctraRouteRuleAuditError> {
+        for value in self.deferred {
+            if !matches!(
+                compare_reals(self.leader, value, policy).value(),
+                Some(Ordering::Greater | Ordering::Equal)
+            ) {
+                return Err(SpecctraRouteRuleAuditError::UnknownRuleOrdering);
+            }
+        }
+        Ok(self.leader.clone())
+    }
+}
+
+/// A pair has no further candidates to resolve a tie, so require a certified order immediately.
+fn pair_maximum(
+    current: Real,
     candidate: Real,
     policy: PredicatePolicy,
 ) -> Result<Real, SpecctraRouteRuleAuditError> {
-    let Some(current) = current else {
-        return Ok(candidate);
-    };
     match compare_reals(&current, &candidate, policy)
         .value()
         .ok_or(SpecctraRouteRuleAuditError::UnknownRuleOrdering)?

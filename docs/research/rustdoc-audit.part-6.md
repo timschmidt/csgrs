@@ -23148,3 +23148,96 @@ digest `056903bb3d71e3f8c6f6bc57b0dc366c777d6404a2a75b6002b13f2dee3d0c4a`).
 - Whole-file SHA-256 `crates/hyperpath/tests/support/pcb_rounded_rect_pad.rs` `cc764df57265d26eeced9152d2c69feb3dee2be6c42a9c7196f25cf6af5a21d8`
 - Whole-file SHA-256 `crates/hyperpath/tests/support/pcb_via_fabrication.rs` `15aab66150545a6491a2682213b8d16692164db29d93c39343076f12e19da828`
 - Whole-file SHA-256 `crates/hyperpath/src/lib.rs` `76c0d39f41558fb0ac036511d5682e3d8c524aa1d684610ca81c4c757b08c6e2`
+
+## Hyperpath wire and via admission (31 December 2026)
+
+Reviewed the Specctra record, syntax and rule layers, the via and sweep
+construction changes, the runnable quick start, fixture consumers,
+five fuzz drivers and the Specctra benchmark against
+`4c6c4c3cc0fd29faf1e2376d38878bc0f72dd701`. Rechecked changes to
+previously reviewed PCB, drill, export and test sources. Only the affected
+portions of `path_primitives.rs` and Hypercircuit are covered here.
+Hyperlimit owns the sign and ordering proofs. Hyperpath admits nonnegative
+diameters and ordered layer intervals and checks process limits. Hypercircuit
+owns route identities and candidate emission (P4, P6, P8–P11, P30, P35–P37).
+
+The parent passed 26 replay and interchange cases and 59 selected primitive
+tests. Three additional integration tests failed. Via import collapsed land and drill
+errors, unresolved process limits lost the input field, and an undecided
+comparison of two lower bounds masked a stronger third rule.
+
+- [Typed failures](../MIGRATIONS.md#hyperpath-wire-and-via-admission-2026-12-31)
+  retain the affected component and any sign predicate's stopping stage
+  and refinement need. Text and record import preserve the via failure.
+  Hypercircuit retains the constructor cause through the routing adapter,
+  negotiated router and ts-circuit error sources. Layout lowering checks
+  straight sweeps. Curved widths still need their separate layout checks.
+- For each selected scope and dimension, the leading value dominates
+  every processed bound except those explicitly deferred. A certified
+  increase preserves that relation by transitivity. Each deferred bound
+  needs proof against the final leader before publication. Scratch space
+  for deferred references is linear in the number of undecided comparisons.
+  Tested all six permutations with both width and clearance, a weaker
+  scope, arc and trace inputs, exact spacing equality and an unresolved
+  maximum control. A separate parent replay classified a thin rectangle
+  outside the integer grid as invalid. The private keepout check now
+  reports the undecided area predicate.
+- A fresh checkout and the parent produced identical dispatch rows for
+  ordinary rational wire, via, process and rule inputs under both policies.
+  Each run recorded ten exact comparisons and eleven structural sign
+  decisions. This comparison excludes the newly completing rule cases.
+
+An external consumer replayed 1,200 grid records per policy. The integer
+oracle predicted 480 reversed spans, 90 negative lands, 105 negative
+drills and 525 admitted vias. Board counts zero through five gave 525
+empty-board and 1,400 out-of-range errors, 40 accepted and 1,185 rejected
+reports per policy. All matched. Three fresh debug runs including the
+oracle took 139–143 ms with peak RSS of 5,280–5,304 KiB on this host.
+The 196 benchmark smoke cases checked completion. No speedup claim.
+
+Passed 756 all-feature Hyperpath tests including doctests, 55 focused
+default cases and 58 cases each on Rust 1.95 and WASI. The README parity
+check caught the stale example. The updated quick start passes that check
+and runs. Passed 84 Hypercircuit autoroute, 62 layout, ten layout module,
+seven curved workflow, 43 library and 42 HyperDRC cases. Passed formatting,
+Hyperpath all-target Clippy, focused Hypercircuit and five fuzz Clippy
+checks and both affected private library doc builds. Replayed 260 fixed
+inputs per affected fuzz target. Full workflows were waived. The
+[CORE report](../../crates/comparisons/CORE_BUG_REPORT.md) still matches
+the archived probes. No new upstream run or finding.
+
+Nightly verified 1,376 private and 600 public Hyperpath pages, 1,268
+fields and 1,263 private and 1,089 public derived methods. Checked
+expanded documentation for 24 unit, 11 PCB replay, 13 interchange,
+five via, 29 clearance and 449 primitive tests, the benchmark and 22
+fuzz driver introductions and signatures. Raw hidden unit pages lack
+direct prose for 66 compiler-generated Eq checks. Verified the separate
+supplementary notes. The repository scan found 104,823 literal declarations
+out of 106,828 and resolved 2,002 inner modules and three included READMEs.
+All 1,303 block-local declarations and 115 integration digests passed.
+Whole-file records cover 58 of 118 Hyperpath Rust files.
+
+Local evidence branch `rustdoc-via-20261231` at
+`b10dc75bc7e37e30430b23e8529004a116f61ff9` retains
+`docs/evidence/2026-12-31-via` (103 files, 450,834 bytes,
+digest `6d77beae4996332796a88fc35fc8ac53479d00f943f11bb3e0063780051b6a60`).
+
+- Whole-file SHA-256 `crates/hyperpath/src/specctra.rs` `ef71cdab4b73cce8345e63d196e3b9e5c2c3cdf45d69e15e097823f6ab99e531`
+- Whole-file SHA-256 `crates/hyperpath/src/specctra_syntax.rs` `c88f305dbc2d9728064ee4674656e7cb30fda671a9c33d7fee4c1d7b55e69362`
+- Whole-file SHA-256 `crates/hyperpath/src/specctra/rule_audit.rs` `1d6631e1b71bbc86c94af9d3527099a7d945505042f6b742a73050451b01c0b9`
+- Whole-file SHA-256 `crates/hyperpath/tests/via_fabrication_certainty.rs` `8150ceed82b8408b94bca311fe8e1dc791a1830f80ca05c406a4b1b6ceb44a97`
+- Whole-file SHA-256 `crates/hyperpath/tests/specctra_interchange.rs` `92092623ff41a6b6518c82499e5df6cd6aa6385ee2127627149c92521ebb6eda`
+- Whole-file SHA-256 `crates/hyperpath/src/pcb.rs` `26d2fe7d55ade32d9998d608a6507bef89f63338c9ad159bbd287b17bff5add9`
+- Whole-file SHA-256 `crates/hyperpath/src/lib.rs` `69cccb59546dafd3bd526d23b9c371551dd1bf27cfff3b5e51e4e62c47b47930`
+- Whole-file SHA-256 `crates/hyperpath/src/pcb/drill_policy.rs` `15c8a81d1835efec3b502c1653d780df8187c9b83516ac62e2ab6a54eecdf7b1`
+- Whole-file SHA-256 `crates/hyperpath/src/swept.rs` `d3f0660b1240d96473d378408d65779f4c6537a9718cd87122d35e9fdfced092`
+- Whole-file SHA-256 `crates/hyperpath/examples/basic.rs` `1825b644207e777b8c3835e36bbcfa851b0cd765cfd368c9def07952600cb1bd`
+- Whole-file SHA-256 `crates/hyperpath/tests/pcb_clearance_certainty.rs` `74a59beabdc2dc237ec4e1d1f42cd1efc4668f9907fbf1fbc1ff6fbc4e057138`
+- Whole-file SHA-256 `crates/hyperpath/tests/support/pcb_via_fabrication.rs` `f07725f467f1a8612a4927fd4cd2e5bd7233f921d6a8b336f7ad2d77cb4f03e4`
+- Whole-file SHA-256 `crates/hyperpath/tests/readme.rs` `114b7d8f49b6959da02e1af1ff3f657e6a34eb402e8a032c36ea21400a64a0e8`
+- Whole-file SHA-256 `crates/hyperpath/benches/path_predicates/specctra.rs` `26e89fbe11258065b1176f5f549ab7e16ae9b5d67633fd3d063ee69e72ab1b77`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/fuzz_targets/pcb_via_fabrication.rs` `66186639c6b87977a1ac4f7fbd07ff6fa118305cb008adced8cf3e4daa4a02f9`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/fuzz_targets/specctra_route_rule_audit.rs` `d705f4f9c4ef89e9a4fafa7c7899644223793ac89c90fdababd6b5a970acf233`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/fuzz_targets/specctra_route_rules.rs` `2c69c1b1dc676b42772ce1c6b89d3d1ce8865fbc7c6b20e966b0d6957cdffaf4`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/fuzz_targets/specctra_route_text.rs` `b8f5de0232dcb612a51cdf175d1601eb4f4e82edf4bb1fa446ea2a6dc988fd95`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/fuzz_targets/specctra_trace_rule_clearance.rs` `eed40d738ddf4093faca9b496033991c8b7d4426d79f25e5b7f00c60cf77fb27`

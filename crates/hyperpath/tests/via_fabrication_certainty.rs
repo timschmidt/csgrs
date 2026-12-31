@@ -102,8 +102,18 @@ fn via_diameters_require_certified_nonnegative_values() {
                 policy,
             )
         };
-        assert!(drilled(negative.clone(), Real::one()).is_err());
-        assert!(drilled(Real::one(), negative.clone()).is_err());
+        let error = hyperpath::DiameterError::Unresolved {
+            needed: hyperlimit::RefinementNeed::RealRefinement,
+            stage: hyperlimit::Escalation::Undecided,
+        };
+        assert_eq!(
+            drilled(negative.clone(), Real::one()).unwrap_err(),
+            hyperpath::ViaError::Land(error)
+        );
+        assert_eq!(
+            drilled(Real::one(), negative.clone()).unwrap_err(),
+            hyperpath::ViaError::Drill(error)
+        );
         assert!(drilled(Real::zero(), Real::zero()).is_ok());
     }
 }
@@ -133,20 +143,39 @@ fn fabrication_requires_a_certified_aspect_margin() {
 /// Unproved process inputs require their own outcome even when the actual via has ample copper.
 #[test]
 fn fabrication_separates_unresolved_policy_signs_from_invalid_limits() {
-    use hyperpath::ViaFabricationError;
+    use hyperpath::{ViaFabricationError, ViaFabricationField};
     let plated = via(Real::from(3));
     let tiny = hidden_positive();
     let one = Real::one();
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-        for (thickness, ring, ratio) in [
-            (tiny.clone(), one.clone(), one.clone()),
-            (one.clone(), -tiny.clone(), one.clone()),
-            (one.clone(), one.clone(), tiny.clone()),
+        for (thickness, ring, ratio, field) in [
+            (
+                tiny.clone(),
+                one.clone(),
+                one.clone(),
+                ViaFabricationField::BoardThickness,
+            ),
+            (
+                one.clone(),
+                -tiny.clone(),
+                one.clone(),
+                ViaFabricationField::MinimumAnnularRing,
+            ),
+            (
+                one.clone(),
+                one.clone(),
+                tiny.clone(),
+                ViaFabricationField::MaximumAspectRatio,
+            ),
         ] {
             let rule = ViaFabricationPolicy::through_only(2, thickness, ring, ratio);
             assert_eq!(
                 certify_via_fabrication_policy(&plated, &rule, policy).unwrap_err(),
-                ViaFabricationError::PolicySignUnresolved
+                ViaFabricationError::PolicySignUnresolved {
+                    field,
+                    needed: hyperlimit::RefinementNeed::RealRefinement,
+                    stage: hyperlimit::Escalation::Undecided
+                }
             );
         }
     }

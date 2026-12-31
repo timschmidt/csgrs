@@ -154,6 +154,16 @@ pub enum NegotiatedRouterError {
         /// Original handoff diagnostic.
         RoutingAdapterError,
     ),
+    /// The full width of a straight wire failed admission.
+    WireWidth(
+        /// Original sweep diameter failure.
+        hyperpath::DiameterError,
+    ),
+    /// A via failed its layer or diameter checks.
+    Via(
+        /// Original construction failure with the affected via component.
+        hyperpath::ViaError,
+    ),
     /// A positive bound or physical dimension was invalid.
     InvalidPolicy,
     /// A required grid, clearance, measurement or emission decision remained open.
@@ -200,6 +210,8 @@ impl Display for NegotiatedRouterError {
             Self::InvalidProblem(error) => {
                 write!(formatter, "invalid PCB routing problem: {error:?}")
             }
+            Self::WireWidth(error) => write!(formatter, "wire width: {error}"),
+            Self::Via(error) => write!(formatter, "via construction: {error}"),
             Self::InvalidPolicy => formatter.write_str("invalid negotiated routing policy"),
             Self::IndeterminatePredicate => {
                 formatter.write_str("an exact negotiated-routing predicate remained indeterminate")
@@ -242,10 +254,12 @@ impl Display for NegotiatedRouterError {
 }
 
 impl std::error::Error for NegotiatedRouterError {
-    /// Expose the failed routing handoff or the original board geometry diagnostic.
+    /// Expose the routing handoff, boundary or emitted geometry failure.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::InvalidBoardBoundary(source) => Some(source),
+            Self::WireWidth(source) => Some(source),
+            Self::Via(source) => Some(source),
             Self::InvalidProblem(source) => Some(source),
             _ => None,
         }
@@ -5962,7 +5976,7 @@ fn lower_routes(
                                 via_drill_intent(via_style.plating),
                                 crate::PREDICATE_POLICY,
                             )
-                            .map_err(|_| NegotiatedRouterError::InvalidPolicy)?,
+                            .map_err(NegotiatedRouterError::Via)?,
                         );
                     }
                     planar_start = index;
@@ -6052,7 +6066,7 @@ fn emit_planar_spans(
             )
             .map_err(|_| NegotiatedRouterError::IndeterminatePredicate)?;
             let swept = SweptLineSegment::new(segment, width.clone(), crate::PREDICATE_POLICY)
-                .map_err(|_| NegotiatedRouterError::InvalidPolicy)?;
+                .map_err(NegotiatedRouterError::WireWidth)?;
             output.push(PcbTrace::new(
                 routing_net,
                 context.grid.layers[nodes[start].layer],

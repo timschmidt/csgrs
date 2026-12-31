@@ -34,11 +34,10 @@ impl Token<'_> {
 
 /// Tokenize a DSN/SES-style S-expression subset.
 ///
-/// Supported syntax is deliberately small but no longer whitespace-only:
-/// parentheses are structural, `;` starts a line comment outside quoted
-/// strings, and quoted strings may contain spaces plus `\\`, `\"`, `\n`, `\r`,
-/// and `\t` escapes. Unterminated strings or dangling escapes are syntax
-/// errors, because accepting partial source atoms would weaken provenance.
+/// Outside quotes, parentheses delimit lists, whitespace separates atoms and
+/// `;` starts a comment through the next line feed or end of input. A bare
+/// backslash is literal. Quoted strings decode `\\`, `\"`, `\n`, `\r` and `\t`.
+/// Unknown escapes and unterminated strings fail the entire scan.
 pub(crate) fn tokenize(input: &str) -> Result<Vec<Token<'_>>, SpecctraParseError> {
     let mut lexer = Lexer::new(input);
     lexer.tokenize()

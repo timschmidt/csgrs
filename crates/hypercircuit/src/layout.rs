@@ -1124,7 +1124,10 @@ impl PcbRoute {
     /// Order survives within each family. Keep the source for mixed traversal
     /// and route identity. A rejected line sweep returns its construction error.
     /// Curve widths and segment junctions need separate layout validation.
-    pub fn to_hyperpath(&self, net: RoutingNetId) -> Result<SpecctraRoute, &'static str> {
+    pub fn to_hyperpath(
+        &self,
+        net: RoutingNetId,
+    ) -> Result<SpecctraRoute, hyperpath::DiameterError> {
         let mut traces = Vec::new();
         let mut arcs = Vec::new();
         let mut beziers = Vec::new();
@@ -1214,7 +1217,7 @@ impl PcbVia {
     /// Build a via stack using the supplied alias, span, geometry and plating.
     /// Forward construction failures. Retain the source for the via identity,
     /// mask treatments and validation against the actual board stackup.
-    pub fn to_hyperpath(&self, net: RoutingNetId) -> Result<PcbViaStack, &'static str> {
+    pub fn to_hyperpath(&self, net: RoutingNetId) -> Result<PcbViaStack, hyperpath::ViaError> {
         let intent = match self.plating {
             Plating::Plated => ViaDrillIntent::Plated,
             Plating::NonPlated => ViaDrillIntent::NonPlated,

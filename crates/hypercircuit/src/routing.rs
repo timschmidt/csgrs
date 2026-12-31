@@ -288,11 +288,15 @@ pub enum RoutingAdapterError {
     InvalidExistingRoute(
         /// Source route whose conversion failed.
         RouteId,
+        /// Failure to certify the straight sweep width.
+        hyperpath::DiameterError,
     ),
     /// Existing semantic via could not become an exact hyperpath via.
     InvalidExistingVia(
         /// Authored or derived via whose conversion failed.
         ViaId,
+        /// First rejected layer or dimension guard.
+        hyperpath::ViaError,
     ),
     /// Candidate route used a numeric net not declared by this problem.
     UnknownCandidateNet(
@@ -353,11 +357,11 @@ impl std::fmt::Display for RoutingAdapterError {
                 "cannot order widths for class {} at {stage:?}, needs {needed:?}",
                 class.as_str()
             ),
-            Self::InvalidExistingRoute(route) => {
-                write!(formatter, "existing route {} is invalid", route.as_str())
+            Self::InvalidExistingRoute(route, error) => {
+                write!(formatter, "cannot lower route {}: {error}", route.as_str())
             }
-            Self::InvalidExistingVia(via) => {
-                write!(formatter, "existing via {} is invalid", via.as_str())
+            Self::InvalidExistingVia(via, error) => {
+                write!(formatter, "cannot lower via {}: {error}", via.as_str())
             }
             Self::UnknownCandidateNet(net) => {
                 write!(formatter, "candidate uses unknown routing net {}", net.0)
@@ -383,6 +387,8 @@ impl std::error::Error for RoutingAdapterError {
             Self::Dimension(issue) => Some(issue),
             Self::RouteGeometry(issue) => Some(issue),
             Self::Stitching(error) => Some(error),
+            Self::InvalidExistingRoute(_, source) => Some(source),
+            Self::InvalidExistingVia(_, source) => Some(source),
             _ => None,
         }
     }
@@ -469,9 +475,9 @@ impl RoutingProblemReport {
             let net = aliases
                 .get(&route.net)
                 .ok_or_else(|| RoutingAdapterError::MissingNetAlias(route.net.clone()))?;
-            let lowered = route
-                .to_hyperpath(net)
-                .map_err(|_| RoutingAdapterError::InvalidExistingRoute(route.id.clone()))?;
+            let lowered = route.to_hyperpath(net).map_err(|error| {
+                RoutingAdapterError::InvalidExistingRoute(route.id.clone(), error)
+            })?;
             traces.extend(lowered.traces().iter().cloned());
             arcs.extend(lowered.arcs().iter().cloned());
             beziers.extend(lowered.beziers().iter().cloned());
@@ -485,8 +491,9 @@ impl RoutingProblemReport {
                 .get(&via.net)
                 .ok_or_else(|| RoutingAdapterError::MissingNetAlias(via.net.clone()))?;
             vias.push(
-                via.to_hyperpath(net)
-                    .map_err(|_| RoutingAdapterError::InvalidExistingVia(via.id.clone()))?,
+                via.to_hyperpath(net).map_err(|error| {
+                    RoutingAdapterError::InvalidExistingVia(via.id.clone(), error)
+                })?,
             );
         }
 

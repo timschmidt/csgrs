@@ -231,6 +231,50 @@ fn representative_board_validates_and_lowers_routes_to_hyperpath() {
     assert!(layout.vias[0].to_hyperpath(route_alias).is_ok());
 }
 
+/// Preserve the failed dimension through layout lowering and routing error sources.
+#[test]
+fn route_and_via_lowering_retain_the_constructor_failure() {
+    use hypercircuit::{NegotiatedRouterError, RoutingAdapterError, TscircuitRoutingError};
+    use hyperpath::{DiameterError, ViaError};
+    use std::error::Error;
+
+    let (_, mut layout) = fixture();
+    let alias = hyperpath::NetId(1);
+    let route = &mut layout.routes[0];
+    route.width = Real::from(-1);
+    let width = route.to_hyperpath(alias).unwrap_err();
+    assert_eq!(width, DiameterError::Negative);
+    let via = &mut layout.vias[0];
+    via.drill_diameter = Real::from(-1);
+    let hole = via.to_hyperpath(alias).unwrap_err();
+    assert_eq!(hole, ViaError::Drill(DiameterError::Negative));
+
+    let route_error = RoutingAdapterError::InvalidExistingRoute(route.id.clone(), width);
+    let via_error = RoutingAdapterError::InvalidExistingVia(via.id.clone(), hole);
+    for error in [
+        &route_error as &dyn Error,
+        &NegotiatedRouterError::WireWidth(width),
+        &TscircuitRoutingError::WireWidth(width),
+    ] {
+        assert_eq!(
+            error.source().unwrap().downcast_ref::<DiameterError>(),
+            Some(&width)
+        );
+    }
+    for error in [
+        &via_error as &dyn Error,
+        &NegotiatedRouterError::Via(hole),
+        &TscircuitRoutingError::Via(hole),
+    ] {
+        let source = error.source().unwrap();
+        assert_eq!(source.downcast_ref::<ViaError>(), Some(&hole));
+        assert_eq!(
+            source.source().unwrap().downcast_ref::<DiameterError>(),
+            Some(&DiameterError::Negative)
+        );
+    }
+}
+
 /// Check the owning footprint and model index on a blank model URI and collapsed Z scale.
 #[test]
 fn invalid_package_model_reports_its_independent_record() {
