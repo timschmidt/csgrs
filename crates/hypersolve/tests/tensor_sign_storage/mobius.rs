@@ -1,4 +1,4 @@
-//! A failed homogeneous expansion cannot establish a degree or select a root.
+//! Refusals in homogeneous expansion, pole exclusion and root selection must permit retry.
 
 use super::*;
 use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
@@ -98,4 +98,59 @@ fn composition_preserves_denial() {
     });
     assert!(denied.result.is_err());
     assert_eq!(identity(&p), Ok(Some(p.clone())));
+}
+
+/// Deny the private pole selector in each consumer and the last
+/// quartic proof row during separation. Retry on the original inputs.
+#[test]
+fn pole_and_binary_separation_storage() {
+    use hypersolve::{
+        AlgebraicRootArithmeticOp::{Divide, Subtract},
+        AlgebraicRootBinaryTransformStatus as Binary, AlgebraicRootRepresentation,
+        transform_algebraic_roots_binary,
+    };
+    let left = support::root(&[-2, 0, 1], Real::one(), Real::from(8));
+    let right = support::root(&[-3, 0, 1], Real::one(), Real::from(8));
+    let divisor = support::root(&[-3, 0, 1], Real::from(-1), Real::from(3));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let reciprocal = || {
+            transform_algebraic_root_mobius(
+                &divisor,
+                Real::zero(),
+                Real::one(),
+                Real::one(),
+                Real::zero(),
+                policy,
+            )
+        };
+        let quotient = || transform_algebraic_roots_binary(&left, &divisor, Divide, policy);
+        let difference = || transform_algebraic_roots_binary(&left, &right, Subtract, policy);
+        let failure = refuse_row::<AlgebraicRootRepresentation, _>(1, reciprocal);
+        assert_eq!(failure.status, Status::StorageUnavailable);
+        assert!(failure.representation.is_none());
+        for failure in [
+            refuse_row::<AlgebraicRootRepresentation, _>(1, quotient),
+            refuse_row::<Real, _>(3, quotient),
+            refuse_final_row::<Real, _>(5, difference),
+        ] {
+            assert_eq!(failure.status, Binary::StorageUnavailable);
+            assert!(failure.representation.is_none());
+        }
+        assert_eq!(reciprocal().status, Status::Transformed);
+        assert_eq!(quotient().status, Binary::Transformed);
+        assert_eq!(difference().status, Binary::Transformed);
+        #[cfg(feature = "dispatch-trace")]
+        {
+            for (trace, comparisons) in [
+                (check_quotient_dispatch(reciprocal, 2, 22, 3), 25),
+                (check_quotient_dispatch(quotient, 13, 39, 17), 42),
+                (check_quotient_dispatch(difference, 14, 50, 11), 55),
+            ] {
+                assert_eq!(
+                    trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                    comparisons
+                );
+            }
+        }
+    }
 }

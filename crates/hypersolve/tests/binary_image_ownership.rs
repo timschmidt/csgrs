@@ -179,6 +179,11 @@ fn reciprocal_retry_preserves_selection_in_subsequent_images() {
     }
 }
 
+/// Put roots at both ends so the half-open interval selects only the upper one.
+fn partition(a: i64) -> AlgebraicRootRepresentation {
+    root(&[a * (a - 1), 1 - 2 * a, 1], int(a - 1), int(a))
+}
+
 /// In (a−1,a] and (b−1,b], both upper endpoints are selected. Two
 /// nonpositive operands attain the product minimum there, including
 /// 0 × 0 where multiplying the two excluded roots would yield 1.
@@ -186,7 +191,6 @@ fn reciprocal_retry_preserves_selection_in_subsequent_images() {
 /// minimum at the same corner.
 #[test]
 fn signed_partitions_attain_the_product_and_quotient_minima() {
-    let partition = |a: i64| root(&[a * (a - 1), 1 - 2 * a, 1], int(a - 1), int(a));
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let check = |a, b, op, expected| {
             let report = transform_algebraic_roots_binary(&partition(a), &partition(b), op, policy);
@@ -218,4 +222,177 @@ fn competing_minimum_requires_source_incidence() {
     let left = root(&[2, 1], int(-3), int(-1));
     let right = point_isolator(&[1, 3, 2], int(-1));
     check_image(&left, &right, Multiply, int(2));
+}
+
+/// Each partition (a−1,a] selects a even though its excluded endpoint
+/// produces further resultant roots. Division must separate
+/// the excluded zero endpoint from a selected zero divisor.
+#[test]
+fn signed_partitions_separate_every_admitted_image() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for a in -3..=3 {
+            for b in -3..=3 {
+                let (left, right) = (partition(a), partition(b));
+                for operation in [Add, Subtract, Multiply, Divide] {
+                    let report = transform_algebraic_roots_binary(&left, &right, operation, policy);
+                    if operation == Divide && b == 0 {
+                        assert_eq!(
+                            report.status,
+                            AlgebraicRootBinaryTransformStatus::DenominatorMayContainZero
+                        );
+                        assert!(report.representation.is_none());
+                        continue;
+                    }
+                    let expected = match operation {
+                        Add => int(a + b),
+                        Subtract => int(a - b),
+                        Multiply => int(a * b),
+                        Divide => q(a * b.signum(), b.unsigned_abs()),
+                        _ => unreachable!(),
+                    };
+                    assert_eq!(
+                        report.status,
+                        AlgebraicRootBinaryTransformStatus::Transformed,
+                        "{a} {operation:?} {b}"
+                    );
+                    let image = report.representation.unwrap();
+                    assert_selects(&image, &expected);
+                    assert_eq!(image.exact_point_witness(), Some(&expected));
+                }
+            }
+        }
+    }
+}
+
+/// Both signs of √3−√2 lie in the raw difference box. Squaring the
+/// selected negative difference must isolate 5−2√6, not its conjugate.
+#[test]
+fn broad_difference_feeds_another_image() {
+    use represented_roots::{assert_selects_root_of, sqrt};
+    let mut left = root(&[-2, 0, 1], int(1), int(8));
+    left.symbol = SymbolId(42);
+    left.constraint_index = 17;
+    left.interval_index = 9;
+    let right = root(&[-3, 0, 1], int(1), int(8));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let arithmetic =
+            arithmetic_algebraic_root_representations(&left, Some(&right), Subtract, policy);
+        assert_eq!(
+            arithmetic.status,
+            AlgebraicRootArithmeticStatus::ComputedRepresentation
+        );
+        let image = arithmetic.result_representation.unwrap();
+        assert_eq!(
+            (image.symbol, image.constraint_index, image.interval_index),
+            (SymbolId(42), 17, 9)
+        );
+        assert_selects_root_of(&image, &(sqrt(2) - sqrt(3)), &[1, 0, -10, 0, 1]);
+        let square =
+            transform_algebraic_root_polynomial_image(&image, &[int(0), int(0), int(1)], policy);
+        assert_eq!(
+            square.status,
+            AlgebraicRootPolynomialImageStatus::Transformed
+        );
+        assert_selects_root_of(
+            &square.representation.unwrap(),
+            &(int(5) - int(2) * sqrt(6)),
+            &[1, -10, 1],
+        );
+    }
+}
+
+/// A pole inside the original box must be excluded before elimination.
+/// With no refinement units there is no promotion and no quotient.
+#[test]
+fn quotient_separates_a_foreign_pole_before_promotion() {
+    let numerator = represented_roots::sqrt2();
+    let divisor = root(&[-3, 0, 1], int(-1), int(3));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let run = || transform_algebraic_roots_binary(&numerator, &divisor, Divide, policy);
+        let attempt = with_budget(WorkBudget::ZERO, || {
+            let report = run();
+            assert_eq!(
+                report.status,
+                AlgebraicRootBinaryTransformStatus::BudgetExhausted
+            );
+            assert!(report.representation.is_none());
+        });
+        assert_eq!(attempt.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        assert_eq!(attempt.usage.promotions, 0);
+        let retry = run();
+        assert_eq!(
+            retry.status,
+            AlgebraicRootBinaryTransformStatus::Transformed
+        );
+        represented_roots::assert_selects_root_of(
+            &retry.representation.unwrap(),
+            &q(2, 3).sqrt().unwrap(),
+            &[-2, 0, 3],
+        );
+    }
+}
+
+/// Check denial at either source and both image bisections. The
+/// resultant must survive multiple rounds without a second promotion.
+#[test]
+fn separation_charges_each_bisection_and_retries() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for (power, steps) in [(3, 18), (20, 50), (90, 128)] {
+            let upper = int(2).powi_i64(power).unwrap();
+            let left = root(&[-2, 0, 1], int(1), upper.clone());
+            let right = root(&[-3, 0, 1], int(1), upper);
+            let run = || transform_algebraic_roots_binary(&left, &right, Subtract, policy);
+            let denied = || {
+                let report = run();
+                assert_eq!(
+                    report.status,
+                    AlgebraicRootBinaryTransformStatus::BudgetExhausted
+                );
+                assert!(report.representation.is_none());
+            };
+            for refinements in [0, 8, steps - 2, steps - 1] {
+                let attempt = with_budget(
+                    WorkBudget {
+                        promotions: 1,
+                        refinements,
+                    },
+                    denied,
+                );
+                assert_eq!(attempt.result.unwrap_err().kind(), WorkKind::RootRefinement);
+                assert_eq!(attempt.usage.refinements, refinements);
+                assert_eq!(attempt.usage.promotions, 1);
+            }
+            let token = CancellationToken::new();
+            token.cancel();
+            let cancelled = with_cancellable_budget(WorkBudget::UNLIMITED, &token, denied);
+            assert_eq!(cancelled.result.unwrap_err().kind(), WorkKind::Cancellation);
+            let retry = with_budget(
+                WorkBudget {
+                    promotions: 1,
+                    refinements: steps,
+                },
+                run,
+            );
+            assert_eq!(retry.usage.promotions, 1);
+            assert_eq!(retry.usage.refinements, steps);
+            let report = retry.result.unwrap();
+            if power == 90 {
+                assert_eq!(
+                    report.status,
+                    AlgebraicRootBinaryTransformStatus::NonIsolatingImageInterval
+                );
+                assert!(report.representation.is_none());
+            } else {
+                assert_eq!(
+                    report.status,
+                    AlgebraicRootBinaryTransformStatus::Transformed
+                );
+                represented_roots::assert_selects_root_of(
+                    &report.representation.unwrap(),
+                    &(represented_roots::sqrt(2) - represented_roots::sqrt(3)),
+                    &[1, 0, -10, 0, 1],
+                );
+            }
+        }
+    }
 }

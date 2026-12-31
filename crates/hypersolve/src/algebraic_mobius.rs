@@ -92,7 +92,10 @@ pub struct AlgebraicRootMobiusTransformReport {
 /// The transform is accepted only when the source evidence is valid,
 /// `a*d - b*c != 0`, and `c*x + d` is certified nonzero at the selected root.
 /// A conservative interval that contains a foreign pole is boundedly refined
-/// until one pole-free branch remains. The source must carry a valid isolation
+/// for at most eight rounds of eight bisections. Pole exclusion and
+/// endpoint reversal each reserve a private selector when needed.
+/// A refused reservation leaves the source available for retry.
+/// The source must carry a valid isolation
 /// count. Strict local payload validation checks its stored claim and any
 /// point witness. An unwitnessed interval requires a count from the isolator.
 /// With a negative determinant, a point maps directly and a proper interval
@@ -369,7 +372,7 @@ fn transform_mobius_after_denominator_refinement(
             Some("denominator vanishes at the selected algebraic root".to_owned()),
         ),
         Ok(false) => {
-            let refined = match refine_root_away_from_mobius_denominator(
+            let refined = match refine_away_from_linear_pole(
                 root,
                 &denominator_scale,
                 &denominator_offset,
@@ -401,7 +404,7 @@ fn transform_mobius_after_denominator_refinement(
                 ),
             };
             transform_algebraic_root_mobius(
-                &refined,
+                &refined[0],
                 numerator_scale,
                 numerator_offset,
                 denominator_scale,
@@ -578,14 +581,19 @@ fn transform_exact_point_mobius(
 }
 
 /// Narrow and revalidate the source until the closed denominator range excludes
-/// zero. Unchanged bounds, failed checks and the bounded round limit give None.
-fn refine_root_away_from_mobius_denominator(
+/// zero. Both independent division and Möbius substitution need this
+/// proof before inverting the endpoints. Preserve refinement failures.
+/// Stagnation, failed revalidation or the round limit leave the proof
+/// undecided. Reserve a private copy so a failed attempt can be retried.
+pub(crate) fn refine_away_from_linear_pole(
     root: &AlgebraicRootRepresentation,
     denominator_scale: &Real,
     denominator_offset: &Real,
     policy: PredicatePolicy,
-) -> Result<Box<AlgebraicRootRepresentation>, IsolatedRootRefinementStatus> {
-    let mut refined_root = Box::new(root.clone());
+) -> Result<Box<[AlgebraicRootRepresentation; 1]>, IsolatedRootRefinementStatus> {
+    let mut owner = crate::algebraic::copy_boxed_selector(root)
+        .map_err(|_| IsolatedRootRefinementStatus::StorageUnavailable)?;
+    let refined_root = &mut owner[0];
     for _ in 0..ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS {
         let refinement = refine_isolated_univariate_polynomial_interval(
             &refined_root.polynomial_coefficients,
@@ -609,7 +617,7 @@ fn refine_root_away_from_mobius_denominator(
             return Err(IsolatedRootRefinementStatus::Undecided);
         }
         refined_root.interval = interval;
-        refined_root.validation = validate_algebraic_root_representation(&refined_root, policy);
+        refined_root.validation = validate_algebraic_root_representation(refined_root, policy);
         if !refined_root.is_valid() {
             return Err(IsolatedRootRefinementStatus::Undecided);
         }
@@ -619,7 +627,7 @@ fn refine_root_away_from_mobius_denominator(
             denominator_offset,
             policy,
         ) {
-            DenominatorIntervalStatus::ExcludesZero => return Ok(refined_root),
+            DenominatorIntervalStatus::ExcludesZero => return Ok(owner),
             DenominatorIntervalStatus::MayContainZero => {}
             DenominatorIntervalStatus::Undecided => {
                 return Err(IsolatedRootRefinementStatus::Undecided);

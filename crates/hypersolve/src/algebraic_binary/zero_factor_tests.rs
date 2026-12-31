@@ -195,8 +195,8 @@ fn division_admits_only_the_reduced_degree_bound() {
     }
 }
 
-/// Keep a divisor enclosure touching zero blocked and reject stale degree or point evidence
-/// even when a zero factor is visible.
+/// A witnessed [0,1] owns both roots of x(x−1). Refuse that recount,
+/// an actual zero divisor and stale degree or point evidence.
 #[test]
 fn division_keeps_zero_interval_and_invalid_payload_guards() {
     let left = point(carrier(&[0], 1), 0);

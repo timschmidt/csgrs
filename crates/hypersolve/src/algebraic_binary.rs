@@ -3,8 +3,10 @@
 //! The Sylvester resultant lists candidates from all pairs of conjugates.
 //! The source isolators bound the selected image. Sturm counting separates
 //! the candidates, with a source incidence check when a lower endpoint
-//! competes with another root. Equal polynomials can share elimination
-//! work while selecting different real roots.
+//! competes with another root. If several candidates remain, tighten
+//! the two source isolators and reuse the same resultant.
+//! Equal polynomials can share elimination work while selecting
+//! different real roots.
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
@@ -25,12 +27,18 @@ use crate::integer_interpolation::{
 };
 use crate::resultant::resultant_exact_rational_polynomials_value;
 use crate::root_isolation::{
-    IntervalOwnership, IsolatedRootInterval, IsolatedRootRefinementStatus, RootIsolationConfig,
-    SturmError, refine_interval_with_selection, sign_at, square_free_part,
+    ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS, ALGEBRAIC_IMAGE_REFINEMENT_STEPS, IntervalOwnership,
+    IsolatedRootInterval, IsolatedRootRefinementReport, IsolatedRootRefinementStatus,
+    RootIsolationConfig, SturmError, refine_interval_with_ownership,
+    refine_interval_with_selection, refine_isolated_univariate_polynomial_interval, sign_at,
+    square_free_part,
 };
 
 /// Maximum degree product used for the bounded interpolation of an independent binary image.
 const MAX_BINARY_RESULTANT_DEGREE: usize = 9;
+
+/// Maximum bisections after the resultant count has isolated the selected root.
+const BINARY_IMAGE_STEPS: usize = 2;
 
 /// Status for constructing a binary arithmetic image of two algebraic roots.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -42,14 +50,15 @@ pub enum AlgebraicRootBinaryTransformStatus {
     InvalidEvidence,
     /// Unary negation was passed to the binary constructor.
     UnsupportedOperation,
-    /// The closed divisor bounds touch or straddle zero, or their signs
+    /// Even after any refinement the closed bounds meet zero, or their signs
     /// are unresolved. This does not establish a pole at the selected root.
     DenominatorMayContainZero,
     /// At least one source coefficient lacks a stored rational value.
     UnsupportedCoefficient,
     /// The reduced degree product is zero, overflows or exceeds nine.
     UnsupportedDegree,
-    /// The owned interval failed the distinct-root count after selection.
+    /// A source recount failed to isolate a single root or the last
+    /// image bounds still failed to separate the selected resultant root.
     NonIsolatingImageInterval,
     /// The resultant polynomial or certified interval failed representation
     /// validation.
@@ -85,7 +94,9 @@ pub struct AlgebraicRootBinaryTransformReport {
 /// checks the recorded evidence, including any witness, and relies on
 /// upstream isolation for the unit count. Coefficients must carry exact
 /// rationals. Both policies use only certified decisions. Division requires
-/// the entire closed divisor interval to exclude zero.
+/// a closed divisor interval away from zero. If necessary, try up to
+/// eight rounds of eight bisections before elimination to prove this.
+/// An excluded endpoint at zero need not block a quotient.
 ///
 /// For source equations `P` and `Q`, the candidate equations in `y` are
 ///
@@ -105,11 +116,18 @@ pub struct AlgebraicRootBinaryTransformReport {
 /// included upper root the new minimum. If the lower bound is a root
 /// alongside other candidates, prove whether the selected inputs attain
 /// it. An attained minimum gives a point witness. Otherwise exclude it
-/// and require one remaining root. An inconclusive proof gives
+/// and count the remaining roots. An inconclusive proof gives
 /// [`AlgebraicRootBinaryTransformStatus::Undecided`].
 ///
-/// Elimination charges one promotion. Refinement allows up to two
-/// bisections. These limits do not bound coefficient growth, allocation
+/// If the count still fails to isolate one root, contract the source
+/// intervals and try the closed image bounds again. The first contraction
+/// replays the source root counts or uses an already validated witness.
+/// A non-unit source count stops selection. Original inputs are unchanged.
+///
+/// Elimination charges one promotion. Up to eight further rounds each
+/// allow eight bisections per source. A separated image allows two more
+/// bisections. Every bisection consumes a root refinement in an active
+/// work scope. These limits do not bound coefficient growth, allocation
 /// or total work. A refused proof row or observed exhaustion leaves no
 /// consumable image.
 ///
@@ -181,18 +199,50 @@ pub fn transform_algebraic_roots_binary(
             ),
         );
     }
-    if operation == AlgebraicRootArithmeticOp::Divide
+    let refined_divisor;
+    let right = if operation == AlgebraicRootArithmeticOp::Divide
         && interval_contains_zero(&right.interval, policy).unwrap_or(true)
     {
-        return binary_report(
-            operation,
-            AlgebraicRootBinaryTransformStatus::DenominatorMayContainZero,
-            None,
-            Some(
-                "independent division requires divisor interval evidence away from zero".to_owned(),
-            ),
-        );
-    }
+        let unproved = || {
+            binary_report(
+                operation,
+                AlgebraicRootBinaryTransformStatus::DenominatorMayContainZero,
+                None,
+                Some(
+                    "independent division requires divisor interval evidence away from zero"
+                        .to_owned(),
+                ),
+            )
+        };
+        if !has_exact_coefficients(&right.polynomial_coefficients)
+            || right
+                .exact_point_witness()
+                .and_then(Real::exact_rational_ref)
+                .is_some_and(|q| q.is_zero())
+        {
+            return unproved();
+        }
+        refined_divisor = match crate::algebraic_mobius::refine_away_from_linear_pole(
+            right,
+            &Real::one(),
+            &Real::zero(),
+            policy,
+        ) {
+            Ok(root) => root,
+            Err(IsolatedRootRefinementStatus::StorageUnavailable) => {
+                return binary_report(
+                    operation,
+                    AlgebraicRootBinaryTransformStatus::StorageUnavailable,
+                    None,
+                    None,
+                );
+            }
+            Err(_) => return unproved(),
+        };
+        &refined_divisor[0]
+    } else {
+        right
+    };
     if !has_exact_coefficients(&left.polynomial_coefficients)
         || !has_exact_coefficients(&right.polynomial_coefficients)
     {
@@ -340,7 +390,7 @@ pub fn transform_algebraic_roots_binary(
             RootIsolationConfig {
                 policy,
                 max_interval_width: None,
-                max_refinement_steps: 2,
+                max_refinement_steps: BINARY_IMAGE_STEPS,
             },
             IntervalOwnership::Closed,
             Some(&|| {
@@ -371,6 +421,26 @@ pub fn transform_algebraic_roots_binary(
         // containment, polynomial-vanishing and uniqueness obligations.
         drop(refinement);
         refine(&image_interval)
+    } else {
+        refinement
+    };
+    let refinement = if refinement.status == IsolatedRootRefinementStatus::NonUnitIsolation {
+        drop(refinement);
+        let Some(report) = separate_binary_image(
+            (&left.interval, &left_polynomial),
+            (&right.interval, &right_polynomial),
+            &polynomial_coefficients,
+            operation,
+            policy,
+        ) else {
+            return binary_report(
+                operation,
+                AlgebraicRootBinaryTransformStatus::Undecided,
+                None,
+                Some("could not enclose the refined binary image".to_owned()),
+            );
+        };
+        report
     } else {
         refinement
     };
@@ -429,6 +499,75 @@ pub fn transform_algebraic_roots_binary(
         Some(representation),
         None,
     )
+}
+
+/// Separate conjugates by narrowing the selected sources, never by
+/// choosing an arbitrary child of a multi-root image. The source
+/// equations here have only lost repeated factors and excluded poles.
+/// A contracted endpoint need not coincide with the original corner,
+/// so count both ends of every new image. Only a certified singleton
+/// may bypass that count. A missing enclosure leaves the result open.
+fn separate_binary_image(
+    (left, p): (&IsolatedRootInterval, &[Real]),
+    (right, q): (&IsolatedRootInterval, &[Real]),
+    resultant: &[Real],
+    operation: AlgebraicRootArithmeticOp,
+    policy: PredicatePolicy,
+) -> Option<IsolatedRootRefinementReport> {
+    let mut sources = [left.clone(), right.clone()];
+    for round in 1..=ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS {
+        for (source, equation) in sources.iter_mut().zip([p, q]) {
+            if let Some(point) = &source.exact_root {
+                // A replayed witness determines the value even inside
+                // a wider interval. Later rounds already hold a singleton.
+                if round == 1 {
+                    source.lower = point.clone();
+                    source.upper = point.clone();
+                }
+                continue;
+            }
+            // A bare singleton needs an explicit candidate for the
+            // refiner to check against the equation before using it.
+            if round == 1
+                && compare_reals(&source.lower, &source.upper, policy).value()? == Ordering::Equal
+            {
+                source.exact_root = Some(source.lower.clone());
+            }
+            let refined = refine_isolated_univariate_polynomial_interval(
+                equation,
+                source,
+                RootIsolationConfig {
+                    policy,
+                    max_interval_width: None,
+                    max_refinement_steps: ALGEBRAIC_IMAGE_REFINEMENT_STEPS,
+                },
+            );
+            let Some(next) = refined.refined_interval else {
+                return Some(refined);
+            };
+            *source = next;
+        }
+        let [a, b] = &sources;
+        let mut image = binary_image_interval(a, b, operation, policy)?;
+        image.exact_root = certified_binary_point_witness(a, b, &image, operation, policy);
+        let refined = refine_interval_with_ownership(
+            resultant,
+            &image,
+            RootIsolationConfig {
+                policy,
+                max_interval_width: None,
+                max_refinement_steps: BINARY_IMAGE_STEPS,
+            },
+            IntervalOwnership::Closed,
+        );
+        if refined.status != IsolatedRootRefinementStatus::NonUnitIsolation
+            || round == ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS
+            || (a.exact_root.is_some() && b.exact_root.is_some())
+        {
+            return Some(refined);
+        }
+    }
+    unreachable!("the image refinement schedule includes at least one round")
 }
 
 /// Interpolate the eliminant from exact integer samples of the operation-specific resultant and discard a constant carrier.

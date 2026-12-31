@@ -14,6 +14,19 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Separating independent algebraic images (30 December 2026)
+
+Keep bounded source refinement and shared pole exclusion. The
+[signed grid](rustdoc-audit.part-6.md#separating-independent-algebraic-images-30-december-2026)
+gained 316 exact selections in two policies. All 14 zero divisors
+remained guarded. The 16 matched probes retained identical allocation
+counts, bytes and dispatch. The development probe grew by 8,188 bytes
+across text, data and BSS. The new radical differences with upper
+bounds 8 and 2²⁰ used 2,920 and 3,352 bytes of peak live heap growth.
+Revisit the fixed schedule for close conjugates and wide inputs.
+No shipped size or aggregate memory claim follows.
+
+
 ### Domain preflight and representation checks (30 December 2026)
 
 Keep checked traversal and report growth, typed operand failures and

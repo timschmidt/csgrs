@@ -757,8 +757,8 @@ fn binary_constructs_product_of_independent_cubic_roots() {
     assert_eq!(comparison.comparison.ordering, Some(Ordering::Equal));
 }
 
-/// When a binary image enclosure cannot select one resultant root, it must not publish a
-/// representation.
+/// The left source claims one root despite enclosing both signs of √2.
+/// A failed recount must leave the sum unselected.
 #[test]
 fn binary_rejects_nonisolating_image_interval() {
     let wide = AlgebraicRootRepresentation {
@@ -870,7 +870,7 @@ fn binary_interval_division_reuses_policy_nonzero_endpoints() {
     );
 }
 
-/// A divisor enclosure meeting zero must withhold the quotient and its represented output.
+/// A divisor enclosure containing both signs of √3 cannot be narrowed to justify division.
 #[test]
 fn binary_refuses_division_when_denominator_interval_may_contain_zero() {
     let denominator = AlgebraicRootRepresentation {

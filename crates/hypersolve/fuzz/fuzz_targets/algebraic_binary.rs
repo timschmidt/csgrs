@@ -1,6 +1,6 @@
 //! Check arithmetic on positive roots of x² − a and x² − b selected in (1, 8].
-//! The broad intervals can also contain other resultant roots. Require a
-//! non-isolating diagnostic in those cases and verify every isolated image.
+//! Require exact selection even when the broad starting box contains
+//! competing conjugates. Verify the selected value and a defining factor.
 //!
 //! The adapter requires 3 bytes for `[u8; 3]`. The locked array decoder then replaces the
 //! last element from the next byte, filling missing bytes with zero.

@@ -2413,12 +2413,10 @@ fn same_rational_quadratic_square_report(
 
 /// Lowers independent add/subtract/multiply/divide to resultant-backed construction.
 ///
-/// This is the first bounded algebraic-number arithmetic slice for two
-/// non-rational operands.  The helper delegates to
-/// [`crate::transform_algebraic_roots_binary`], which uses Sylvester
-/// resultants, Sturm isolation, and standard real-root isolation.
-/// Division is accepted only when the binary construction package certifies
-/// the divisor interval away from zero without a primitive-float shortcut.
+/// Independent unwitnessed selections use [`crate::transform_algebraic_roots_binary`].
+/// It can narrow a divisor around its selected root to exclude zero,
+/// then contract both sources to separate competing resultant roots.
+/// A failed separation leaves the arithmetic value undecided.
 fn arithmetic_with_independent_representations(
     left: &AlgebraicRootRepresentation,
     right: Option<&AlgebraicRootRepresentation>,
@@ -2857,8 +2855,8 @@ pub(crate) fn refine_reversed_algebraic_root_ownership(
     policy: PredicatePolicy,
 ) -> Result<Box<[AlgebraicRootRepresentation; 1]>, IsolatedRootRefinementStatus> {
     crate::work_budget::check_work().map_err(|_| IsolatedRootRefinementStatus::BudgetExhausted)?;
-    let mut owner = copy_reversal_selector(root)
-        .map_err(|_| IsolatedRootRefinementStatus::StorageUnavailable)?;
+    let mut owner =
+        copy_boxed_selector(root).map_err(|_| IsolatedRootRefinementStatus::StorageUnavailable)?;
     let refined_root = &mut owner[0];
     for round in 0..=ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS {
         if refined_root.interval.exact_root.is_some()
@@ -2901,9 +2899,9 @@ pub(crate) fn refine_reversed_algebraic_root_ownership(
 
 /// Keep the selector off recursive transform frames. A single reserved
 /// slot makes both the owner and its contents fallible on stable Rust.
-/// Release the copy scratch before starting the endpoint proof.
+/// Release the copy scratch before starting an endpoint or pole proof.
 #[inline(never)]
-fn copy_reversal_selector(
+pub(crate) fn copy_boxed_selector(
     root: &AlgebraicRootRepresentation,
 ) -> Result<Box<[AlgebraicRootRepresentation; 1]>, TryReserveError> {
     let mut owner = reserved_row(1)?;

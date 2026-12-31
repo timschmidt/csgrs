@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Consume refined binary images (2026-12-30)
+
+`transform_algebraic_roots_binary` can now return `Transformed`
+when the starting bounds include competing resultant roots. For
+division, a divisor selected in `(0, 1]` can also succeed once the
+solver proves closed bounds away from zero. Use the returned
+representation on success. A zero in the original enclosure alone
+does not prove division by zero.
+
+Allow for root refinements before the promotion for division and
+after it for all four operations. Retry on `BudgetExhausted` with a
+fresh work scope. `NonIsolatingImageInterval` can mean that a source
+recount failed or that the internal round limit left several
+candidates. Increasing the external budget cannot change that limit.
+
 ## Inspect domain preflight receipts (2026-12-30)
 
 Handle the `Result` from `certify_candidate_domains`. On

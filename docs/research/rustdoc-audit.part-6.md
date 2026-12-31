@@ -15602,3 +15602,112 @@ Local evidence branch `rustdoc-domain-20261230` at
 `cd9fc4c41773b4242e3d3ce9f4b519699422b003` retains
 `docs/evidence/2026-12-30-domain` (110 files, 315,782 bytes,
 digest `dde460e2bd226317a8fdf7874dac7e1cff3c333d7052ccf65f97cd048199a5a7`).
+
+## Separating independent algebraic images (30 December 2026)
+
+### Reproduced failures
+
+At `3583d3172`, Hypersolve's binary resultant could list multiple
+real candidates in the arithmetic enclosure even when each source
+selected one root. Under P6, P8, P9 and P35–P37 the source selections
+determine the intended value. The regression first reproduced the
+refusal of −3 + −3 and an undecided arithmetic report for √2 − √3
+with both positive roots isolated in (1,8]. The initial correction
+still refused −3 divided by the root of x(x−1) in (0,1].
+
+For each integer a from −3 through 3, use (a−1,a] on
+(x−a+1)(x−a). Across all ordered pairs, four operations and both
+policies the parent produced 62 correct selections, 302 nonisolating
+results and 28 divisor refusals. The new grid verifies 378 exact
+point witnesses and 14 refusals for selected zero. All 62 prior
+successes remain correct. The retained radical workload now requires
+all 900 operation and radicand combinations to succeed under each
+policy. The oracle checks a defining factor, containment and unique
+selection. Squaring the negative difference checks 5−2√6 and the
+first image retains the left operand's identifiers.
+
+### Implementation and review
+
+Reuse the resultant when its first count fails to select one
+candidate. Narrow each source using its own equation or validated
+witness. Count both ends of the new image because a reversal can
+attain its minimum. Recounting a source with two owned roots still
+fails. Before division the linear pole refiner can separately prove
+a closed divisor interval away from zero. Its private selector and
+equation now use checked reservations in both consumers.
+
+Divisor separation and subsequent source contraction each allow
+eight rounds of eight bisections per active source. A separated image
+allows two bisections. With upper bounds 8 and 2²⁰, subtraction used
+one promotion and 18 and 50 refinement units respectively. With
+2⁹⁰ the fixture still reports `NonIsolatingImageInterval` after 128
+source bisections. A budget of 127 reports exhaustion. Tests cover
+early and late denial, cancellation, refused selector and proof rows,
+fresh retry and exact dispatch counts. These bounds do not control
+scalar storage, total work or arbitrary separation. The reduced degree
+product must still be at most nine.
+
+Reviewed nine complete files (5,774 lines), including the binary
+constructor, endpoint and zero-factor tests, Möbius substitution,
+generated tests, storage probes, independent oracle and fuzz driver.
+In `algebraic.rs` the review covered the independent consumer and
+selector copy paths only. No whole-file credit for that caller.
+
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_binary.rs` `b22db3539a1d0abd41c181989eb6d4ac5400b19fdeb7ac5124a86723185fa4bf`
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_binary/tests.rs` `e9f4201590da46a0aa21ba7c80dcb6f2514cf31c708562bfb1a8646514da456a`
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_binary/zero_factor_tests.rs` `9207c85fdf45e5611986fa074a16f6f91613d6899cdf2bf1e265bdff71b27f8b`
+- Whole-file SHA-256 `crates/hypersolve/tests/binary_image_ownership.rs` `3aeaea155a5db414f6b5ad0660bc14e79adbeb907e6bd0ca5308eeae0dc3f378`
+- Whole-file SHA-256 `crates/hypersolve/tests/support/represented_roots.rs` `c3bf0fde97f283d746fc59ed2575a771fbfb8e6a9ad4d339918354c2ab494ed7`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/algebraic_binary.rs` `2cc4630852623d2efe06df356d59187158594393e7f5afc8fbc897f439c3ea46`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/algebraic_binary.rs` `95d3965e503456601ac6d089ac8f8e556c5a33584b743fa5dc60d88a64824297`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/mobius.rs` `541bafc56a218f2ec92f66dd2c7e6376c3d090bb41a62bfede90b489a303a0bb`
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_mobius.rs` `cec7bcd1e5e370a97c10b2082392943901068779724d6bbdf6dd6ebd19394d9d`
+
+### Checks and limits
+
+Stable passed 755 all-feature unit tests, 585 integrations across ten
+suites, 41 doctests and 97 integrations without default features.
+Formatting and Hypersolve all-feature library and test Clippy passed
+with warnings denied. Cargo rejected the initial release test filters
+before dispatch. The corrected run passed 56 units and all 585
+integrations. Hypercurve passed 12 relation and sign units and 42
+Bézier and polynomial integrations. All Hypersolve fuzz binaries
+checked and the binary driver's private JSON passed 11 field checks.
+
+Nightly verified documentation on all 755 unit tests and 409 tests
+across three integration binaries. It ran 56 units and those 409
+integrations. Release WASI under Node passed all 14 ownership and
+380 applicable storage tests. Only `sturm_word_temporaries` was host
+only. Public and private Rustdoc passed with warnings denied, 2,338
+local field checks, 1,363 and 1,674 derived method checks and no link
+errors on 1,098 and 2,476 pages respectively.
+
+The source inventory found 1,300 of 1,300 documented block locals
+and 104,124 literal docs in 106,061 declarations. The remaining
+1,934 module bodies and three included READMEs supply their own
+documentation. The automated checks do not establish full semantic
+coverage. Full CI was waived.
+
+### Release measurements
+
+Six alternating samples on CPU 8 used 256 calls each after eight
+warmups, with report destruction. On eight already successful cases
+per policy, reports, dispatch snapshots and allocation records matched
+the parent exactly. Median time changes ranged from −4.55% to −0.59%.
+These local probes do not establish a general speedup. The development
+probe grew from 3,182,336 to 3,190,524 bytes across text, data and BSS.
+
+For the new difference with upper bound 8, median time was 89.69 to
+89.90 µs across policies and peak live heap growth was 2,920 bytes.
+At 2²⁰ the medians were 156.80 and 156.99 µs with 3,352 bytes peak
+growth. The measured heap deltas returned to zero after report drop.
+There is no matching completed parent workload for those differences.
+
+Checked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against the archived 20 IDs with 40 failures and four controls, plus
+R7 and R9. No new upstream run or finding.
+
+Local evidence branch `rustdoc-box-20261230` at
+`5c2fef24bfe571b2f0685a58612734d0b9d3fb80` retains
+`docs/evidence/2026-12-30-box` (76 files, 393,977 bytes,
+digest `fcba2af0ba234d6a1fd0d8650fea19a9f41c798d4b3785e5c73b20a4240ffc35`).
