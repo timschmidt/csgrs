@@ -14,6 +14,8 @@ pub(crate) struct PlanarEdges {
     counts: HashMap<([Rational; 3], Option<Rational>), i64>,
 }
 
+/// Accumulate exact directed edge weights for one choice of projection.
+/// Fixture totals at every key must fit in an i64.
 impl PlanarEdges {
     /// Whether every oriented line cancels. Compact planar face chains with
     /// the same boundary have identical signed face multiplicities.

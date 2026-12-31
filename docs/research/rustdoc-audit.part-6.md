@@ -19910,3 +19910,93 @@ digest `c3c81a71a90d32bdf18c2e2a2e6aeb7efb35beedd1789179a5d59af745218eb1`).
 - Whole-file SHA-256 `crates/hyperlattice/tests/matrix_api_surface_coverage.rs` `0cf32d0c70a0fcb4107e9e04988a6d7d40f59659ddf131f725d1431dba363926`
 - Whole-file SHA-256 `crates/hyperlattice/benches/mathbench/matrix_ops.rs` `8c30e1c464c3c27186953b1731611adc0a3be4f1062debef5b4ff7383368493f`
 - Whole-file SHA-256 `crates/hyperlattice/tests/adversarial_props.rs` `13542e13097082d45541f03106f5f24f99e516ff8cd3efeecb3da75733030d30`
+
+## Matrix classification and transformed boundaries (31 December 2026)
+
+At `16e7002de`, checked Hyperlattice structural recognition, exact
+arithmetic and failure reporting through the Hypermesh transform and
+Boolean fixtures (P1, P3, P4, P6, P8, P9, P19, P21, P35, P37).
+
+### Review basis
+
+- Reconciled the 15 matrix core reviews in part 1 with their source
+  revisions from `0f2c988d0` through `5ea7a9c24`. The ranges covered
+  every nonblank line. Checked intervening edits outside those ranges
+  and continuity across the documentation commits. The archived line
+  map assigns 12,194 final lines to verbatim earlier text, 873 to the
+  reviewed intervening changes and 29 to this edit.
+- Reread the first 2,138 parent lines and examined the intervening
+  changes and consumers, including structural masks, signed selectors,
+  BLAS result handling, powers, elimination, frame products, triangular
+  dispatch and batches. Refreshed both previously reviewed matrix
+  test files from matching parent hashes. Read the transformed Boolean
+  target and all three shared modules recorded below, including scalar
+  decoding, winding, plane projection and directed edge multiplicities.
+- All 82 Hyperlattice Rust files now match explicit review versions.
+  Hypermesh has 6 of 84 and the repository has 1,283 of 3,661.
+  Version matches do not establish coverage of generated members.
+
+### Regression evidence
+
+- Both matrix sizes reported Projective for zero, ±2I and an identity
+  with a last-row entry sin²(e) + cos²(e) − 1 of unknown cheap status.
+  The zero matrix has no finite image. Both nonzero scales normalize
+  to identity and exact reduction proves the symbolic entry zero.
+  Renamed the fallback to General and changed all callers. Preserved
+  predicate order. Tested determinants, point outcomes and the old
+  facts snapshot after mutation. Corrected dense cube scan descriptions.
+- A Rust 1.95 consumer enumerated all 512 binary 3×3 and 65,536 binary
+  4×4 matrices. Checked masks, shape flags, classes, one vector product,
+  permutation determinants and inverse results. Explicit row sums
+  recovered identity on 174 and 22,560 invertible inputs respectively.
+  All 43,314 singular inputs returned DivideByZero.
+- The fixture now chooses winding from the authored family and sign.
+  Checked determinants for 96 plans across eight scalar representations.
+  The perspective family has weight z + 32 in [23,41] on these inputs
+  and determinant ±32. General alone guarantees neither property.
+- On the parent, two disjoint unit cubes four units apart kept equal
+  signed volumes after reflection, shear, perspective and intersection
+  with a containing box. Their images differ by X ↦ X − (1−Z)/8.
+  Retained the example. Rational comparisons now also check exterior
+  truth and exact oriented boundaries across subdivisions, and require
+  certified receipts without consumed approximation. This compares
+  paths sharing a kernel and does not independently certify provenance.
+
+### Checks
+
+- Formatting and focused Clippy passed. Stable passed 161 default and
+  172 all-feature checks including doctests, 20 downstream policy
+  tests and 191 Criterion smoke cases. Both debug dispatch reports
+  matched the parent byte for byte. Rust 1.95 passed 103 focused tests.
+- Stable passed the matrix replay, four transformation and five pipeline
+  tests. Nightly repeated the matrix and transformation tests. Ran three
+  fixed matrix inputs, the saved transformation seed and 432 rational
+  cases across family pairs, operations and path selectors. No fuzz
+  campaign or timing claim.
+- Nightly checked 136 expanded Hyperlattice tests and five fuzz tests
+  for documentation, plus rendered variants, links, fields and derived
+  members. Checked 32 benchmark methods and one matrix and five mesh
+  methods in each fuzz mode. Both library configurations passed 168
+  field checks, 107 and 109 public and 232 and 236 ordinary private
+  derived checks. Hidden inventories retain 140 and 142 raw derived
+  gaps including 15 rendered Eq signatures each without inline prose.
+  Separate generated notes verified.
+- Literal documentation covered 104,422 of 106,408 parsed declarations
+  and all 1,302 locals. Classified 1,983 inner comments and three README
+  inclusions. All 115 integration digests matched. Checked CORE serial,
+  R9, C3 and T5 observations against archived evidence. No new upstream
+  run. Budget, 114 audit and archive tests and scope checks passed.
+  Full workflows were waived.
+
+Local evidence branch `rustdoc-facts-20261231` at
+`b6b7747d1d1501ef7c9dbdfd66e8fd528faca64f` retains
+`docs/evidence/2026-12-31-facts` (73 files, 650,083 bytes,
+digest `bb25b275ff588f1e9be61e33d8669acb6591b4a26528a65bbe53361e395142a0`).
+
+- Whole-file SHA-256 `crates/hyperlattice/src/matrix/core.rs` `d466a02c657e737d815b5618da8c37d26ae2110fe6bc352917cff72419b074f4`
+- Whole-file SHA-256 `crates/hyperlattice/tests/matrix.rs` `59d5fc077d79b3c60fd4645b38dd374c7a1fd58e5b819857c96df558424fb571`
+- Whole-file SHA-256 `crates/hyperlattice/fuzz/fuzz_targets/matrix_ops.rs` `18f540364058520f241d558ffb9d324951225d3cd775292db7100fbf93d1f49b`
+- Whole-file SHA-256 `crates/hypermesh/fuzz/fuzz_targets/boolean_transformations.rs` `a7dc959d171857b2c460464163a9f3159506cf64800bfd9db0c473cb2ba92081`
+- Whole-file SHA-256 `crates/hypermesh/fuzz/fuzz_targets/support/mod.rs` `ec65c8021c65deb4714246792b9271b20a2bacab08b5830421bb85e16488b6d5`
+- Whole-file SHA-256 `crates/hypermesh/fuzz/fuzz_targets/support/planar_edges.rs` `53d2773889c8c9536f20fcb01213aed6e62f3229845c2bffe070fec6b93f9a76`
+- Whole-file SHA-256 `crates/hypermesh/fuzz/fuzz_targets/support/rational_boundary.rs` `0099648acfdfd1c2a88aeaeeba829f8819bcda7036e7bc9cb565907b77c0961e`

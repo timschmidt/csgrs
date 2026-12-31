@@ -52,10 +52,11 @@ The Boolean suite is split by purpose:
   separate check compares signed world-coordinate volume with the expected
   volume using rational equality or certified enclosure containment.
 - `boolean_transformations` applies transforms to neither input, the left input,
-  the right input, or both inputs before the Boolean. It exhaustively selects
-  Hyperlattice's identity, signed-permutation, affine-translation,
-  affine-diagonal-linear, general-affine, and projective transform classes,
-  including orientation-preserving and orientation-reversing representatives.
+  the right input, or both inputs before the Boolean. Each input selects
+  one of six families, covering identity, signed permutation, translation,
+  diagonal affine, general affine, and a projective map with weight z + 32.
+  The last map exercises Hyperlattice’s `General` fallback. Its authored
+  determinant and positive weights determine the winding correction.
   The left and right transform classes and Hyperreal kinds are selected
   independently, giving the full class-by-class and kind-by-kind Cartesian
   products when both operands are transformed. Identity and signed
@@ -65,7 +66,10 @@ The Boolean suite is split by purpose:
   facts, canonical Boolean programs, closure, and exact volume agreement. All combinations may overlap.
   For rational transformed inputs the target requires certified convex checks
   and Boolean receipts and compares the signed sixfold volume of the selected
-  root on two distinct paths. For symbolic transforms it checks one native
+  root on two distinct paths. It also compares exterior truth and exact
+  oriented boundaries across different triangulations. A regression pairs
+  two disjoint projective images with equal volume.
+  For symbolic transforms it checks one native
   operation, the batch boundary and propagation of terminal use. It accepts
   undecided predicates in those cases. A reported point at infinity or scalar
   construction failure on these bounded operands fails the fixture. A fixed

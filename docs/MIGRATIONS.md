@@ -5,6 +5,16 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperlattice transform classification (2026-12-31)
+
+Replace `Matrix3TransformKind::Projective` and
+`Matrix4TransformKind::Projective` with the corresponding `General`
+variants, including in exhaustive matches. The recognition order is
+unchanged. This fallback can include a singular matrix, an affine map
+with a nonunit homogeneous scale, or an entry whose zero status is
+unknown. Use the matrix and the input domain to establish finite images
+and orientation. A signed permutation can also move the weight coordinate.
+
 ## Hyperlattice direction prescaling (2026-12-31)
 
 For a spatial direction `v` of type `Vector3`, call

@@ -4,6 +4,9 @@
 
 ### Breaking
 
+- Both transform-kind enums now call the fallback `General`. See the
+  [classification migration](../../docs/MIGRATIONS.md#hyperlattice-transform-classification-2026-12-31).
+
 - `Matrix4::div_diagonal_direction_vector` takes three spatial scales and
   a `Vector3`. The result retains its homogeneous weight. See the
   [direction migration](../../docs/MIGRATIONS.md#hyperlattice-direction-prescaling-2026-12-31).

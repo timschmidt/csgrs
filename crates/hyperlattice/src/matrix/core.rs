@@ -405,12 +405,8 @@ fn matrix4_exact_rational_uniform_scale(matrix: &[[Real; 4]; 4], is_diagonal: bo
 /// is a recognition failure, not a proof that the values differ.
 #[inline]
 fn exact_rational_diagonal_entries_equal<const N: usize>(entries: [&Real; N]) -> bool {
-    // Conservative uniform-scale detection is deliberately exact-rational only:
-    // it never asks symbolic `Real` values to prove equality and therefore
-    // cannot force approximation or deep graph walks from a structural-facts
-    // query. This keeps the object fact cheap, in the spirit of the
-    // the exact object-structure policy: missing a uniform-scale fact is a performance miss, while a
-    // false fact would be a correctness bug.
+    // Compare exposed rationals only. A missed uniform scale costs a
+    // shortcut, while a false match could reuse the wrong reciprocal.
     let Some(first) = entries[0].exact_rational_ref() else {
         return false;
     };
@@ -664,10 +660,10 @@ impl MatrixDeterminantScheduleHint {
 
 /// Conservative homogeneous 2D transform kind for a [`Matrix3`].
 ///
-/// The kind is a scheduling fact, not a proof of geometric intent. It is
-/// derived from exact structural facts already collected during matrix
-/// classification. Object packages expose cheap structure, while topology and
-/// scalar algebra remain separate decisions.
+/// [`Matrix3::structural_facts`] selects the first recognized shape in
+/// declaration order. Affine recognition requires a known bottom row
+/// `[0, 0, 1]` under cheap scalar tests. No division or matrix rescaling
+/// takes place. A missing zero or one proof can lead to [`Self::General`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Matrix3TransformKind {
     /// Structurally the identity transform.
@@ -678,16 +674,19 @@ pub enum Matrix3TransformKind {
     AffineDiagonalLinear,
     /// Affine transform with bottom row `[0, 0, 1]`.
     Affine,
-    /// No affine transform structure was certified.
-    Projective,
+    /// No canonical affine row was recognized. This includes singular
+    /// matrices and affine maps written with a nonunit homogeneous scale.
+    General,
 }
 
 /// Conservative homogeneous 3D transform kind for a [`Matrix4`].
 ///
-/// This groups the public affine, diagonal-linear, translation, and
-/// signed-permutation facts into one stable dispatch key. It intentionally
-/// remains advisory: exact determinant signs, incidence predicates, and
-/// topology decisions still belong to exact scalar/predicate kernels.
+/// [`Matrix4::structural_facts`] selects the first recognized shape in
+/// declaration order. A signed permutation can move the weight coordinate,
+/// so use [`Matrix4StructuralFacts::is_affine`] to check for a recognized
+/// bottom row `[0, 0, 0, 1]`. These tests use the stored entries directly.
+/// For example, `2 * I` has kind [`Self::General`] even though Cartesian
+/// normalization gives the identity on finite points.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Matrix4TransformKind {
     /// Structurally the identity transform.
@@ -700,8 +699,10 @@ pub enum Matrix4TransformKind {
     AffineDiagonalLinear,
     /// Affine transform with bottom row `[0, 0, 0, 1]`.
     Affine,
-    /// No affine or signed-permutation transform structure was certified.
-    Projective,
+    /// Neither a canonical affine row nor a signed permutation was
+    /// recognized. The matrix may still induce an affine map after
+    /// normalization, or fail to give finite points at all.
+    General,
 }
 
 /// Conservative structural snapshot for a [`Matrix3`].
@@ -1230,7 +1231,7 @@ struct Matrix4Facts {
 
 /// Prioritizes identity, translation, diagonal affine, affine, then fallback.
 ///
-/// Consumes supplied structural flags without scalar queries. `Projective` is the
+/// Consumes supplied structural flags without scalar queries. `General` is the
 /// fallback label and does not itself certify non-affinity or invertibility.
 #[inline]
 fn matrix3_transform_kind(
@@ -1248,13 +1249,13 @@ fn matrix3_transform_kind(
     } else if is_affine {
         Matrix3TransformKind::Affine
     } else {
-        Matrix3TransformKind::Projective
+        Matrix3TransformKind::General
     }
 }
 
 /// Prioritizes identity, signed permutation, translation, diagonal affine, affine.
 ///
-/// Returns `Projective` if none qualifies. Supplied flags are trusted; this label
+/// Returns `General` if none qualifies. Supplied flags are trusted; this label
 /// is not a nonsingularity proof or a proof that affine structure is impossible.
 #[inline]
 fn matrix4_transform_kind(
@@ -1275,7 +1276,7 @@ fn matrix4_transform_kind(
     } else if is_affine {
         Matrix4TransformKind::Affine
     } else {
-        Matrix4TransformKind::Projective
+        Matrix4TransformKind::General
     }
 }
 
@@ -1738,8 +1739,9 @@ where
 
 /// Dispatches nonnegative 3×3 powers to borrowed square/cube or binary squaring.
 ///
-/// For two and three, checks every base entry for known nonzero status before
-/// choosing a dense dot-product kernel. A cube rechecks the newly computed square
+/// For two and three, the dense dot-product kernel requires every base
+/// entry to be known nonzero. The scan stops at the first zero or unknown.
+/// A cube rechecks the newly computed square
 /// before its final multiplication: a dense base can have a sparse or zero square.
 /// Other exponents use [`matrix_power_with`] with the ordinary owned kernel.
 /// Dense recognition does not require rational entries or imply invertibility.
@@ -1772,8 +1774,9 @@ fn matrix_power3(base: [[Real; 3]; 3], exponent: u32) -> [[Real; 3]; 3] {
 
 /// Dispatches nonnegative 4×4 powers to borrowed square/cube or binary squaring.
 ///
-/// Known-nonzero entries select the dense square path. Cubing rechecks both operands
-/// after squaring instead of inheriting density from the base. Other exponents use
+/// Known-nonzero entries select the dense square path. For a dense base,
+/// cubing checks the square first and rescans the base only if every entry
+/// of the square is known nonzero. Other exponents use
 /// [`matrix_power_with`]; negative powers must be inverted by the caller first.
 #[inline]
 fn matrix_power4(base: [[Real; 4]; 4], exponent: u32) -> [[Real; 4]; 4] {

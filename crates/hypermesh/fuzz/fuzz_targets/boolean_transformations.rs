@@ -1,6 +1,7 @@
 //! Exercise transformed convex operands through the surface Boolean. Rational
-//! cases compare two distinct call paths. Symbolic cases check the selected
-//! operation and its reported qualifications when construction succeeds.
+//! cases compare oriented boundaries, exterior truth and signed volume across
+//! two call paths. Symbolic cases check the selected operation and its
+//! reported qualifications when construction succeeds.
 #![cfg_attr(all(doc, not(test)), doc = include_str!("../../../../fuzz/driver.md"))]
 #![cfg_attr(
     all(doc, not(test)),
@@ -8,6 +9,10 @@
 )]
 #![cfg_attr(not(test), no_main)]
 
+#[path = "support/planar_edges.rs"]
+mod planar_edges;
+#[path = "support/rational_boundary.rs"]
+mod rational_boundary;
 /// Byte decoding, finite convex source generators and boundary checks.
 mod support;
 
@@ -49,12 +54,14 @@ fn value_translation(value: Real) -> Matrix4 {
 }
 
 /// Select one of six matrix classes and place the chosen scalar in a known entry.
-/// Generated projective maps have scale z + 32, positive throughout these
-/// bounded source meshes. Reflection controls apply to the linear part.
+/// Supply one of the eight nonzero fixture values. The last family has
+/// weight z + 32 in [23, 41] and determinant ±32. Its General tag alone
+/// implies neither fact. Only families 1, 3, 4 and 5 can reflect.
 fn transform_plan(family: u8, control: u8, value: &Real) -> TransformPlan {
-    let reverses_orientation = control & 1 != 0;
+    let family = family % 6;
+    let reverses_orientation = matches!(family, 1 | 3..=5) && control & 1 != 0;
     let (matrix, expected, value_entry): (Matrix4, Matrix4TransformKind, Option<(usize, usize)>) =
-        match family % 6 {
+        match family {
             0 => (Matrix4::identity(), Matrix4TransformKind::Identity, None),
             1 => {
                 let matrix = if reverses_orientation {
@@ -108,7 +115,7 @@ fn transform_plan(family: u8, control: u8, value: &Real) -> TransformPlan {
                         [Real::zero(), Real::zero(), Real::one(), Real::zero()],
                         [Real::zero(), Real::zero(), Real::one(), r(32)],
                     ]),
-                    Matrix4TransformKind::Projective,
+                    Matrix4TransformKind::General,
                     Some((0, 1)),
                 )
             }
@@ -132,14 +139,7 @@ fn transform_plan(family: u8, control: u8, value: &Real) -> TransformPlan {
 
     TransformPlan {
         stages,
-        reverses_orientation: matches!(expected, Matrix4TransformKind::SignedPermutation)
-            && reverses_orientation
-            || matches!(
-                expected,
-                Matrix4TransformKind::AffineDiagonalLinear
-                    | Matrix4TransformKind::Affine
-                    | Matrix4TransformKind::Projective
-            ) && reverses_orientation,
+        reverses_orientation,
     }
 }
 
@@ -243,6 +243,13 @@ fn run_boolean(
     };
     let outcome = boolean(&CONTEXT, views, program)?;
     assert_eq!(outcome.certainty, MeshCertainty::Certified);
+    assert!(
+        !outcome
+            .value
+            .construction_evidence()
+            .approximate_512_consumed()
+    );
+    assert!(outcome.value.results.iter().all(|row| !row.exterior_inside));
     assert_eq!(
         outcome.value.results.len(),
         if path == BooleanPath::NativeFourRoots {
@@ -272,7 +279,9 @@ fn run_symbolic_boolean(meshes: &[TriangleMesh; 2], op: BooleanOp) -> Result<(),
 }
 
 /// Decode one fixed-width input. Only an applied nonrational coefficient
-/// selects the symbolic case. Rational operands exercise two different paths.
+/// selects the symbolic case. Rational operands exercise two paths.
+/// Boundary comparison tolerates subdivision and reindexing. It does
+/// not compare source identifiers or prove either path independently.
 fn check_transformed_boolean(data: [u8; 48]) {
     let mut bytes = Bytes::new(&data);
     let application = bytes.next() % 4;
@@ -323,6 +332,10 @@ fn check_transformed_boolean(data: [u8; 48]) {
         Ok((soup, output)) => {
             let alternate = run_boolean(&meshes, op, alternate_path)
                 .unwrap_or_else(|error| panic!("alternate exact Boolean API failed: {error:?}"));
+            assert!(
+                rational_boundary::matches(&soup, output, &alternate.0, alternate.1, false),
+                "oriented boundaries differ for {op:?} on {path:?} and {alternate_path:?}"
+            );
             assert_eq!(
                 signed_volume_numerator(&soup.vertices, &soup.results[output]),
                 signed_volume_numerator(&alternate.0.vertices, &alternate.0.results[alternate.1]),
@@ -377,4 +390,57 @@ fn disjoint_symbolic_projective_boxes_have_an_empty_intersection() {
     assert!(!intersection.exterior_inside);
     assert!(outcome.value.vertices.is_empty());
     validate_batch(&outcome.value);
+}
+
+/// Two unit cubes four units apart have disjoint images under
+/// (x,y,z) ↦ (−x + 3y/2, y, z)/(z+32). Moving the source by four in x
+/// sends the image coordinate X to X − (1−Z)/8. This shear and translation
+/// preserves volume. The containing box keeps each intersection unchanged.
+#[test]
+fn equal_volume_projective_images_have_distinct_boundaries() {
+    let plan = transform_plan(5, 1, &(&r(3) / &r(2)).unwrap());
+    let images = [0, 4].map(|x| {
+        let cube = support::box_mesh([x, 0, 0], [x + 1, 1, 1]);
+        let image = transform_mesh(cube, &plan);
+        let operands = [image, support::box_mesh([-1; 3], [1; 3])];
+        let (single, i) =
+            run_boolean(&operands, BooleanOp::Intersection, BooleanPath::Raw).unwrap();
+        let (many, j) = run_boolean(
+            &operands,
+            BooleanOp::Intersection,
+            BooleanPath::NativeFourRoots,
+        )
+        .unwrap();
+        assert!(!single.results[i].triangles.is_empty());
+        assert!(rational_boundary::matches(&single, i, &many, j, false));
+        single
+    });
+    let volumes = images
+        .each_ref()
+        .map(|b| signed_volume_numerator(&b.vertices, &b.results[0]));
+    assert_eq!(volumes[0], volumes[1]);
+    assert!(!rational_boundary::matches(
+        &images[0], 0, &images[1], 0, false
+    ));
+}
+
+/// Check every family on both signs and all retained scalar fixtures.
+/// With z in [−9,9] the generated last row yields positive point weights.
+/// A reflection flips the determinant sign regardless of the shear.
+#[test]
+fn generated_transform_winding_follows_the_authored_determinant() {
+    for value in representative_hyperreal_values() {
+        for family in 0..6 {
+            for control in [0, 1] {
+                let plan = transform_plan(family, control, &value);
+                let determinant = plan.stages.iter().fold(r(1), |d, m| d * m.determinant());
+                let exact = determinant.exact_rational().unwrap();
+                assert!(!exact.is_zero());
+                assert_eq!(plan.reverses_orientation, exact.is_negative());
+                if family == 5 {
+                    assert_eq!(determinant, r(if control == 0 { 32 } else { -32 }));
+                }
+            }
+        }
+    }
 }

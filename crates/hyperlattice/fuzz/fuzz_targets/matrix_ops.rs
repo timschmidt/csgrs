@@ -482,7 +482,7 @@ fn assert_matrix3_fact_helpers(matrix: &Matrix3, facts: Matrix3StructuralFacts) 
         Matrix3TransformKind::AffineTranslation => assert!(facts.is_affine_translation),
         Matrix3TransformKind::AffineDiagonalLinear => assert!(facts.is_affine),
         Matrix3TransformKind::Affine => assert!(facts.is_affine),
-        Matrix3TransformKind::Projective => assert!(!facts.is_affine),
+        Matrix3TransformKind::General => assert!(!facts.is_affine),
     }
 }
 
@@ -500,7 +500,7 @@ fn assert_matrix4_fact_helpers(matrix: &Matrix4, facts: Matrix4StructuralFacts) 
             assert!(facts.linear_is_diagonal);
         }
         Matrix4TransformKind::Affine => assert!(facts.is_affine),
-        Matrix4TransformKind::Projective => {
+        Matrix4TransformKind::General => {
             assert!(!facts.is_affine);
             assert!(facts.signed_permutation.is_none());
         }

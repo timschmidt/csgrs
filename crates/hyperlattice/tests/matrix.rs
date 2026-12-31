@@ -425,11 +425,11 @@ fn matrix_structural_facts_expose_sparse_masks_and_shape_flags() {
 /// permutation fixtures. These examples test classification, not arbitrary-map
 /// invertibility or topological validity.
 #[test]
-fn matrix_structural_facts_expose_transform_kind_provenance() {
+fn matrix_structural_facts_select_recognized_transform_shapes() {
     let projective3 = Matrix3::new([[r(1), r(0), r(0)], [r(0), r(1), r(0)], [r(1), r(0), r(1)]]);
     assert_eq!(
         projective3.structural_facts().transform_kind,
-        Matrix3TransformKind::Projective
+        Matrix3TransformKind::General
     );
 
     let affine3 = Matrix3::new([
@@ -467,8 +467,61 @@ fn matrix_structural_facts_expose_transform_kind_provenance() {
     ]);
     assert_eq!(
         projective4.structural_facts().transform_kind,
-        Matrix4TransformKind::Projective
+        Matrix4TransformKind::General
     );
+}
+
+/// A general classification can describe an identity after normalization,
+/// a map with no finite image, or an exact identity with an unproved zero.
+/// The tag alone cannot decide invertibility or point validity.
+#[test]
+fn general_transform_kind_leaves_geometric_questions_open() {
+    let point = Point3::new(r(1), r(2), r(3));
+    for scale in [2, -2, 0] {
+        let a = Matrix3::uniform_scale(r(scale));
+        let b = Matrix4::uniform_scale(r(scale));
+        assert_eq!(
+            a.structural_facts().transform_kind,
+            Matrix3TransformKind::General
+        );
+        assert_eq!(
+            b.structural_facts().transform_kind,
+            Matrix4TransformKind::General
+        );
+        assert_eq!(a.determinant(), r(scale.pow(3)));
+        assert_eq!(b.determinant(), r(scale.pow(4)));
+        if scale == 0 {
+            assert_eq!(b.transform_point3(&point), Err(Problem::DivideByZero));
+        } else {
+            assert_eq!(b.transform_point3(&point).unwrap(), point);
+        }
+    }
+
+    let sine = Real::e().sin();
+    let cosine = Real::e().cos();
+    let zero = &sine * &sine + &cosine * &cosine - Real::one();
+    assert_eq!(zero.zero_status(), ZeroKnowledge::Unknown);
+    let mut a = Matrix3::identity();
+    let mut b = Matrix4::identity();
+    a[2][0] = zero.clone();
+    b[3][0] = zero.clone();
+    let old_a = a.structural_facts();
+    let old_b = b.structural_facts();
+    assert_eq!(old_a.transform_kind, Matrix3TransformKind::General);
+    assert_eq!(old_b.transform_kind, Matrix4TransformKind::General);
+    assert!(zero.exact_rational_normal_form().unwrap().is_zero());
+    a[2][0] = r(0);
+    b[3][0] = r(0);
+    assert_eq!(
+        a.structural_facts().transform_kind,
+        Matrix3TransformKind::Identity
+    );
+    assert_eq!(
+        b.structural_facts().transform_kind,
+        Matrix4TransformKind::Identity
+    );
+    assert_eq!(old_a.entry_known_zero(2, 0), Some(false));
+    assert_eq!(old_b.entry_known_zero(3, 0), Some(false));
 }
 
 /// Checks a zero row in 3D matrix storage and a zero column in 4D storage.

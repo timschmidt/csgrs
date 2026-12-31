@@ -27,6 +27,7 @@ pub struct Bytes<'a> {
     offset: usize,
 }
 
+/// Decode in order with no wraparound or implicit restart.
 impl<'a> Bytes<'a> {
     /// Start at the first byte of the supplied input.
     pub const fn new(data: &'a [u8]) -> Self {
@@ -117,6 +118,8 @@ pub fn box_mesh(min: [i64; 3], max: [i64; 3]) -> TriangleMesh {
 /// Construct the eight corners and twelve outward triangles of an axis-aligned
 /// box. Ask for low or high x, y and z independently at each corner so symbolic
 /// generators retain their authored coordinate expressions and evaluation order.
+/// The callback must return consistent, strictly ordered endpoints per axis.
+/// The constructor uses them directly without testing separation.
 pub fn box_from_coordinates(coordinate: impl Fn(usize, bool) -> Real) -> TriangleMesh {
     TriangleMesh::new(
         vec![

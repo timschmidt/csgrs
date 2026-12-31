@@ -17,6 +17,8 @@ struct FaceDifferences {
     directions: HashMap<[Rational; 3], PlanarEdges>,
 }
 
+/// Compare the two finite oriented face chains by subtracting their
+/// projected boundaries on each supporting plane.
 impl FaceDifferences {
     /// Add a structurally checked row. This fixture requires nondegenerate
     /// triangles and exactly rational world coordinates throughout.
@@ -53,6 +55,9 @@ impl FaceDifferences {
 /// Compare two selected sets, optionally taking the complement of the right
 /// operand. Complementation flips both the exterior truth and all windings.
 /// Each directed edge check applies to the exact plane carrying its face.
+/// Requires valid row and vertex indices, rational vertices throughout
+/// both arenas, and nondegenerate faces. Invalid fixtures can panic.
+/// Source identifiers and triangle order do not participate.
 pub(super) fn matches(
     left: &BooleanMeshBatch,
     li: usize,

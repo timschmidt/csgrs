@@ -246,6 +246,12 @@ Both matrix types provide `new`, `zero`, `identity`, `transpose`, `determinant`,
 | Transform values | `transform_vec3`, `transform_vec4`, `transform_point3`, `transform_direction3` and corresponding batch methods |
 | Inspect scheduling | `exact_facts`, `structural_facts` and its `determinant_schedule_hint` |
 
+The `transform_kind` field describes recognized matrix structure.
+`General` means the classifier found no specialized form. For example,
+twice the identity receives this tag and leaves finite points unchanged
+after normalization. The zero matrix also receives it and produces no
+finite points. Check the result of `transform_point3` for the input at hand.
+
 Batch transforms return `BlasResult<Vec<_>>`. Empty input succeeds. If
 a result or workspace reservation fails, the call returns a typed
 error without a partial batch. This check covers the batch buffers
