@@ -1,5 +1,5 @@
 diff --git a/crates/alumina-clock/src/lib.rs b/crates/alumina-clock/src/lib.rs
-index a17f515..02934b6 100644
+index a17f515..4412ad7 100644
 --- a/crates/alumina-clock/src/lib.rs
 +++ b/crates/alumina-clock/src/lib.rs
 @@ -449,13 +449,13 @@ pub struct ClockUiEstimate {
@@ -67,3 +67,85 @@ index a17f515..02934b6 100644
          u64::try_from(latest).map_err(|_| ClockEstimateError::Range)
      }
  }
+@@ -1133,6 +1141,81 @@ mod tests {
+         assert!(inverse.uncertainty_ns <= 2_000_000);
+     }
+
++    /// Recover a zero-drift clock whose processing fills the entire exchange.
++    /// The device runs at an integer number of cycles per microsecond.
++    fn exact_clock(mhz: u64, offset: u64) -> ClockEstimator {
++        let mut estimator = ClockEstimator::new(ClockEstimationPolicy {
++            maximum_drift_ppm: 0,
++            maximum_device_processing_cycles: mhz,
++            minimum_samples: 1,
++            ..policy()
++        })
++        .unwrap();
++        let mut sample = response(1, 1_000_000, 1_000 * mhz + offset, 1_001 * mhz + offset);
++        sample.frequency_hz = mhz * 1_000_000;
++        estimator
++            .observe(ClockObservation {
++                response: sample,
++                ui_receive_ns: 1_001_000,
++            })
++            .unwrap();
++        estimator
++    }
++
++    /// A fractional singleton spans two adjacent nanoseconds. Apply the
++    /// uncertainty gate to the outward enclosure, including on retry.
++    #[test]
++    fn inverse_encloses_fractional_edges_before_testing_uncertainty() {
++        let clock = exact_clock(3, 0);
++        let estimate = |end, limit| {
++            clock.estimate_ui_for_cycle_interval(
++                1_001_000,
++                DeviceCycle(3_004),
++                DeviceCycle(end),
++                limit,
++            )
++        };
++        assert_eq!(estimate(3_005, 166), Err(ClockEstimateError::Uncertainty));
++        let span = estimate(3_005, 167).unwrap();
++        assert_eq!(
++            (
++                span.earliest_ui_ns,
++                span.midpoint_ui_ns,
++                span.latest_ui_ns,
++                span.uncertainty_ns
++            ),
++            (1_001_333, 1_001_500, 1_001_667, 167)
++        );
++        let point = estimate(3_004, 1).unwrap();
++        assert_eq!(
++            (point.earliest_ui_ns, point.latest_ui_ns),
++            (1_001_333, 1_001_334)
++        );
++    }
++
++    /// Intersect with nonnegative browser time before rounding and reject
++    /// an upper edge whose ceiling exceeds the timestamp representation.
++    #[test]
++    fn inverse_checks_both_time_limits() {
++        let clock = exact_clock(2_000, 1);
++        let estimate = |end| {
++            clock.estimate_ui_for_cycle_interval(
++                1_001_000,
++                DeviceCycle(0),
++                DeviceCycle(end),
++                u64::MAX,
++            )
++        };
++        assert_eq!(estimate(0), Err(ClockEstimateError::Range));
++        let clipped = estimate(2).unwrap();
++        assert_eq!((clipped.earliest_ui_ns, clipped.latest_ui_ns), (0, 1));
++        let edge = DeviceCycle(u64::MAX / 10 * 9 + 5);
++        assert_eq!(
++            exact_clock(900, 0).estimate_ui_for_cycle_interval(1_001_000, edge, edge, u64::MAX),
++            Err(ClockEstimateError::Range)
++        );
++    }
++
+     #[test]
+     fn inverse_cycle_mapping_rejects_reversed_or_overwide_evidence() {
+         let mut estimator = ClockEstimator::new(policy()).unwrap();

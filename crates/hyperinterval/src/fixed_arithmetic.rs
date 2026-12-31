@@ -59,8 +59,10 @@ macro_rules! arithmetic {
 
             /// Smallest outward lattice enclosure of an exact i64 ratio.
             ///
-            /// A zero denominator returns `ContainsZero`; unrepresentable
-            /// endpoints return `Overflow`. All intermediate products fit i128.
+            /// Reject an invalid scale before testing the denominator for zero
+            /// ([`IntervalError::ContainsZero`]). An unrepresentable floor or
+            /// ceiling returns [`IntervalError::Overflow`]. Widening to i128
+            /// permits either input to be the signed i64 minimum.
             pub fn from_ratio(numerator: i64, denominator: i64) -> Result<Self, IntervalError> {
                 let scale = Self::scale()?;
                 if denominator == 0 {
@@ -225,7 +227,10 @@ macro_rules! arithmetic {
                 }
             }
 
-            /// Tight outward-rounded product hull using i128 intermediates.
+            /// Multiply two independently chosen members. Round the least and
+            /// greatest corner products outward to the input grid. Either empty
+            /// input gives empty. An endpoint outside storage returns `Overflow`.
+            /// Use [`Self::square`] when both factors denote the same member.
             pub fn checked_mul(&self, other: &Self) -> Result<Self, IntervalError> {
                 let scale = Self::scale()?;
                 match (self.bounds(), other.bounds()) {
@@ -380,7 +385,10 @@ macro_rules! arithmetic {
                 })
             }
 
-            /// Tight zero-aware square enclosure.
+            /// Square each member and round the extrema outward. An interval
+            /// crossing zero has minimum zero even if both endpoints square
+            /// to positive values. Empty stays empty. A rounded upper bound
+            /// beyond the signed maximum returns [`IntervalError::Overflow`].
             pub fn square(&self) -> Result<Self, IntervalError> {
                 let scale = Self::scale()?;
                 match self.bounds() {
@@ -433,8 +441,12 @@ macro_rules! arithmetic {
 
             /// Tight outward affine image `coefficient * self + offset`.
             ///
-            /// The coefficient and offset are lattice numerators. Accumulation
-            /// happens before rounding/narrowing, preserving cancellation.
+            /// Both arguments are lattice numerators. With `S = 2^FRAC`, the
+            /// output numerator for input numerator `x` before rounding is
+            /// `(x * coefficient + offset * S) / S`. Select the two extrema
+            /// before rounding down and up. Only the final enclosure must fit
+            /// the signed grid. Otherwise return [`IntervalError::Overflow`].
+            /// Empty stays empty, including for a zero coefficient.
             pub fn affine(
                 &self,
                 coefficient: $endpoint,

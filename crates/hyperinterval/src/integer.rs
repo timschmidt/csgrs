@@ -43,6 +43,21 @@ endpoints!(
 /// scalar order. Serde encodes null for empty and an ordered pair otherwise,
 /// rebuilding through checked construction on import.
 ///
+/// Multiplication and affine maps return the smallest integer range
+/// containing all attained values. Later operations see every integer
+/// between its bounds. For example, doubling 63 and 64 then subtracting
+/// one gives 125 and 127. The returned hull includes 126 as well.
+///
+/// ```
+/// use hyperinterval::{IntegerRange, IntervalError};
+/// let x = IntegerRange::<i8>::new(63, 64)?;
+/// assert_eq!(x.scale(2), Err(IntervalError::Overflow));
+/// let hull = x.affine(2, -1)?;
+/// assert_eq!(hull.bounds(), Some((125, 127)));
+/// assert_eq!(hull.intersection(&IntegerRange::point(126)).bounds(), Some((126, 126)));
+/// # Ok::<(), IntervalError>(())
+/// ```
+///
 /// Downstream endpoint implementations cannot assert certified semantics:
 ///
 /// ```compile_fail
@@ -99,8 +114,9 @@ impl<I: IntegerEndpoint> IntegerRange<I> {
 
     /// Converts endpoints exactly to another primitive width or signedness.
     ///
-    /// Widening is lossless. A narrowing or signedness change that cannot
-    /// represent either endpoint returns `Overflow`, never saturation.
+    /// Empty maps to empty. A nonempty conversion requires both endpoints
+    /// to fit. Even a wider unsigned type rejects a negative lower bound
+    /// with [`IntervalError::Overflow`].
     pub fn convert<J: IntegerEndpoint + TryFrom<I>>(
         &self,
     ) -> Result<IntegerRange<J>, IntervalError> {

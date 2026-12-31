@@ -270,6 +270,10 @@ mod fixed {
             FixedInterval::<i64, 64>::from_ratio(1, 1),
             Err(IntervalError::InvalidScale)
         );
+        assert_eq!(
+            FixedInterval::<i64, 64>::from_ratio(1, 0),
+            Err(IntervalError::InvalidScale)
+        );
     }
 
     /// Check typed overflow at the signed limits alongside representable reciprocal, power
@@ -299,6 +303,10 @@ mod fixed {
             Q::point(1).unwrap().reciprocal(),
             Err(IntervalError::Overflow)
         );
+        let unit = 1 << 30;
+        let both = Q::new(-unit, unit).unwrap();
+        assert_eq!(both.checked_mul(&both), Ok(both));
+        assert_eq!(both.square(), Q::new(0, unit));
         let negative_one = Q::point(-(1 << 30)).unwrap();
         assert_eq!(negative_one.reciprocal().unwrap(), negative_one);
         assert_eq!(negative_one.checked_pow(1).unwrap(), negative_one);
@@ -382,6 +390,7 @@ mod fixed {
             i64::MAX - 1,
             i64::MAX,
         ];
+        let mut affine_pairs = std::collections::BTreeSet::new();
         for a in values {
             for b in values {
                 let (a, b) = (a.min(b), a.max(b));
@@ -396,6 +405,16 @@ mod fixed {
                 );
                 for c in values {
                     for d in values {
+                        // The affine coefficient and offset vary independently. Only
+                        // order the pair when it supplies the second interval.
+                        affine_pairs.insert((c, d));
+                        check(
+                            x.affine(c, d),
+                            &[
+                                (i128::from(a) * i128::from(c) + i128::from(d) * SCALE, SCALE),
+                                (i128::from(b) * i128::from(c) + i128::from(d) * SCALE, SCALE),
+                            ],
+                        );
                         let (c, d) = (c.min(d), c.max(d));
                         let y = I::new(c, d).unwrap();
                         let pairs = [(a, c), (a, d), (b, c), (b, d)];
@@ -419,17 +438,11 @@ mod fixed {
                                 &pairs.map(|(p, q)| (i128::from(p) * SCALE, i128::from(q))),
                             );
                         }
-                        check(
-                            x.affine(c, d),
-                            &[
-                                (i128::from(a) * i128::from(c) + i128::from(d) * SCALE, SCALE),
-                                (i128::from(b) * i128::from(c) + i128::from(d) * SCALE, SCALE),
-                            ],
-                        );
                     }
                 }
             }
         }
+        assert_eq!(affine_pairs.len(), values.len().pow(2));
     }
 
     /// Compare coarse bounds with adjacent lattice points and round-trip exact fine bounds.

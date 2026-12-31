@@ -92,6 +92,8 @@ fn signed_extremes_and_error_precedence() {
 }
 
 /// Check both bounding integers and their inward neighbors against exact GMP ratios.
+/// Require every combination of numerator and denominator sign and parity
+/// in the full-width stream separately from the fixed boundary matrix.
 #[cfg(not(target_env = "msvc"))]
 #[test]
 fn full_width_gmp_inequalities_and_adjacent_lattice_points() {
@@ -130,12 +132,21 @@ fn full_width_gmp_inequalities_and_adjacent_lattice_points() {
         }
     }
     let mut state = 0x9e37_79b9_7f4a_7c15_243f_6a88_85a3_08d3_u128;
+    let mut covered = [[false; 4]; 4];
     for _ in 0..4096 {
         state ^= state << 13;
         state ^= state >> 7;
         state ^= state << 17;
         let n = state as i128;
         state = state.wrapping_mul(0xda94_2042_e4dd_58b5_9e37_79b9_7f4a_7c15);
-        check(n, state as i128);
+        // The odd multiplier preserves every trailing zero. Retain the original
+        // pairs and also draw the divisor's low bits from the opposite half.
+        for d in [state as i128, state.rotate_left(64) as i128] {
+            assert_ne!(d, 0);
+            check(n, d);
+            let class = |v: i128| 2 * usize::from(v < 0) + (v & 1) as usize;
+            covered[class(n)][class(d)] = true;
+        }
     }
+    assert_eq!(covered, [[true; 4]; 4]);
 }

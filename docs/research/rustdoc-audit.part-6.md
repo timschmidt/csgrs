@@ -18543,3 +18543,107 @@ digest `5924dfb8763a2a019b12eb6589ca42ce79cc53fccb0dd6e51116e57f853ce1ba`).
 - Whole-file SHA-256 `crates/hyperinterval/conformance/alumina-measurements/wasm/src/lib.rs` `6c0c21d8701d7bb9f3e27f7d51d79b28d5661edbb8bd442619cc9a3921c90146`
 - Whole-file SHA-256 `crates/hyperinterval/conformance/alumina-measurements/tests/allocations.rs` `c59b069e2462565413976b2c60582a7786ccaa98c9254fe8de5e9ba26c7ac0f3`
 - Whole-file SHA-256 `crates/hyperinterval/conformance/alumina-measurements/tests/measurements.rs` `bdf5a93595ab79e0a8b58cb083d46364d6ac48257503b0d69083cd6f349daa6e`
+
+## Integer and fixed grids and inverse clock edges (31 December 2026)
+
+### Review and regressions
+
+Reviewed the 23 Rust sources below against
+`78c084e388066cdc9665a65f3f35da16c9a814b2` and the resulting
+versions. Hyperinterval owns the primitive hulls, integer quotient
+neighbors and set operations. The firmware estimator owns selection
+of the inverse edges and the radius gate. The qualification clients
+own the independent comparisons (P1, P5, P6, P10, P11, P35–P38).
+
+- Expanded the shared bounds and generated arithmetic documentation.
+  Executable examples contrast the attainable affine image with its
+  integer hull and use cancellation before narrowing on a Q2.30 grid.
+  Tests also distinguish crossing-zero squares from independent
+  products and require invalid scale to precede zero denominator.
+  CSGRS production arithmetic is unchanged.
+- Sorting the second operand before using its endpoints as affine
+  parameters reduced 81 coefficient and translation pairs to 45.
+  The Q31.32 matrix now requires all 81. The fixed fuzz driver checks
+  the unsorted parameters at both widths against attainable rational
+  extrema and their adjacent lattice points. An odd multiplier
+  preserved the original quotient stream's low bit. Retained all
+  4,096 original pairs, added 4,096 with the divisor halves exchanged
+  and required all 16 combinations of signs and parities.
+- Replacing every checksum in a valid 300-row timing transcript with
+  zero passed the original checker. The runner now derives the five
+  expected checksums from the four fixture pairs using Python fractions
+  and outward Q2.30 rounding. The mock Cargo regression rejects the
+  uniform corruption. The direct endpoint comparisons remain required.
+
+### Downstream clock
+
+The [clock audit and patch](firmware-clock-interval-audit.md#inverse-clock-regression)
+record the original failure, corrected directions and independent
+time-domain checks. The three existing cases and new drift case failed
+on unmodified firmware. At 3 MHz the estimator admitted a 166 ns
+limit for a span requiring 167 ns. Two new owner tests also failed
+before the repair. The local firmware branch `csgrs-clock-20261231`
+at `5d721bb863175111ad00e299efd9db98c667b792` contains the fix and
+owner tests. Reapplying the documented patch reproduced that tree.
+The 100 ppm test round-trips two wire observations and checks 153
+spans using opposite edges of the intersected offsets, including
+rejection, retry and freshness. These checks address the retained
+affine envelope. Hardware and deployment qualification remain open.
+
+### Validation
+
+- Ten Hyperinterval suites passed 45 cases each in debug and release
+  and 45 on Rust 1.95. The Rust 1.88 subset passed 42. Passed 27
+  all-feature doctests and 27 across three reduced configurations
+  on 1.88, including private docs and Thumb compilation for each.
+  Workspace formatting and targeted Clippy passed. Three fixed
+  palettes ran 6,561 inputs each through the two fuzz drivers.
+- Eight Python harness checks, 329 stable WASI tests, nine required
+  native completions and five fresh replays passed. The guest ran
+  both enhanced matrices and the allocation test for integer division.
+- Firmware passed ten clock tests on both compilers, 87 FOC tests
+  on 1.88, clock Clippy, private docs and Thumb compilation. Interface
+  client `375063868491181e385666db5f253a7e134ce839` passed 87 tests.
+  Five runner tests passed. Both clock client runs passed all seven
+  cases. The independent Q30 implementation passed all three
+  comparisons. Both 300-row sample sets passed validation. No speed
+  comparison, browser run or full CI qualification in this pass.
+- Checked 56 public and 219 private Hyperinterval pages for links,
+  57 fields and 65 public and 158 private derived methods. Verified
+  expanded inventories for 45 interval and seven client tests,
+  the client probe and all 21 fuzz targets. The eight hidden Eq
+  methods have separate supplementary documentation.
+- The scan counted 104,333 literal docs among 106,312 declarations,
+  1,976 inner module comments, three README inclusions and 1,298
+  documented locals. All 115 integration digests matched. The CORE
+  report matched archived evidence for 40 failures, four controls,
+  R9 and T5. No new upstream run.
+
+Local evidence branch `rustdoc-grid-20261231` at
+`bc6427f621060b7a8d2ee2d18e76c7ee9dae1e9a` retains
+`docs/evidence/2026-12-31-grid` (121 files, 303,284 bytes,
+digest `4a8440f0f7e1835ae266e47ecacb1227f1e96c96052a78bb36d7cbda32f52b5b`).
+
+- Whole-file SHA-256 `crates/hyperinterval/src/fixed.rs` `f3311cdccedef3d0139edf56422bbcd8d1180663d9752220b3014b262b1e2c26`
+- Whole-file SHA-256 `crates/hyperinterval/src/fixed_arithmetic.rs` `ee6b1e23796dd2aed754e775716d3ad0fed25c60df3a98f86dc98c28932673d7`
+- Whole-file SHA-256 `crates/hyperinterval/src/integer.rs` `46cb08edd97fa46189efde801ea3ff11489df46cda5f2d5294ef19eef81036be`
+- Whole-file SHA-256 `crates/hyperinterval/src/integer_arithmetic.rs` `d8c23d14f9acda9a1d042e7ad983fecf8c963e6a03b457f5903e3ce6ff253355`
+- Whole-file SHA-256 `crates/hyperinterval/src/integer_quotient.rs` `ae04274386351bf567fc8096e0d0e8fd6a530999d8930733329a2d5d6608f8ce`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/fixed_hull_oracle.rs` `8be51dbe8650ded9243f5a7a099b08b5e6a8d3c376a37b70e73f1f38942780d4`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/integer_affine_oracle.rs` `9af434e9d4c248523256aba8fe6dda08565cd25aadfa64e32218ac11dfabbef7`
+- Whole-file SHA-256 `crates/hyperinterval/tests/fixed_additive.rs` `d6017b5302a8b789d69a5547826236331265579dc1f05c06a7430ad64acac2f2`
+- Whole-file SHA-256 `crates/hyperinterval/tests/fixed_midpoint.rs` `03444a80fad917874a57199f880c60f97233685a8d4cead454f1a46be98482a2`
+- Whole-file SHA-256 `crates/hyperinterval/tests/integer_affine.rs` `0099ff55388c549e50ea57fa370270b79af16b3b8cd4ab58a2f94ab226966d83`
+- Whole-file SHA-256 `crates/hyperinterval/tests/integer_division.rs` `488e80c0f3f7f1cd035af456f717ebf2dfa84a824559852cf025464c82e39f83`
+- Whole-file SHA-256 `crates/hyperinterval/tests/integer_division_no_alloc.rs` `f7d558e017049860dea32669330b5a68e20c8e262a8ed0c278b1e0968f364073`
+- Whole-file SHA-256 `crates/hyperinterval/tests/integer_midpoint.rs` `2cebe98da4f355c34727b1992d6e35cedde997cb7176abc3fe45e2894fdb239f`
+- Whole-file SHA-256 `crates/hyperinterval/tests/integer_quotient.rs` `bb8a383e24f42b0377ce3a59df75f90c33b09ff0702108c2daab3a490e8972ae`
+- Whole-file SHA-256 `crates/hyperinterval/tests/integer_scale.rs` `e696981ff0be6268b32e13b70fab88d92192772575f73dc54b7cc54a19c66dc6`
+- Whole-file SHA-256 `crates/hyperinterval/tests/arithmetic.rs` `b7084770f259ca6c161077495c1fc9ec1410b627e15175e1a65401a825bb6d30`
+- Whole-file SHA-256 `crates/hyperinterval/tests/conformance.rs` `71f563bf69e1d2a806388e03d340583e6a0f7885f1fe3598de72f1cb006618b7`
+- Whole-file SHA-256 `crates/hyperinterval/fuzz/fuzz_targets/fixed_arithmetic.rs` `7f0dbd366077a3d4a43e69cc188b9a2360a9e57fc71be5e5f5e092d4f624643a`
+- Whole-file SHA-256 `crates/hyperinterval/fuzz/fuzz_targets/integer_affine.rs` `caa26422f24c7edcc0751da7632ca9e9ccc9bc1df6f8c64803ad94858f2faa47`
+- Whole-file SHA-256 `crates/hyperinterval/conformance/fixed_cost.rs` `fb2fd7ce40ce975eea48b797ea3738f7e30a565bc6929036b8fa5e65993d6d40`
+- Whole-file SHA-256 `crates/hyperinterval/conformance/alumina_clock.rs` `6efc824f8498ac8582471e1b40acad4308b0ac4b44852d0ab56d96b2939ce920`
+- Whole-file SHA-256 `crates/hyperinterval/conformance/alumina_q30.rs` `c4cd10dd0e5ca53ec0ca91a5a3686f7b958168a6dd0068a013a9177a1234d94c`
+- Whole-file SHA-256 `crates/hyperinterval/src/bounds.rs` `5380b84751258249c088ec8f36d42de843ba0c37bf0912d5072c40520041f1dc`

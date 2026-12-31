@@ -108,7 +108,7 @@ is zero. Cycles 3,004 through 3,005 give real edges 1,001,333⅓ and
 1,001,666⅔ ns. The unmodified estimator returns [1,001,334, 1,001,666]
 and admits a 166 ns limit. For cycle 3,004 alone it reports `Inconsistent`.
 
-The [candidate firmware patch](alumina-clock-inverse.patch) floors the
+The [firmware patch](alumina-clock-inverse.patch) floors the
 lower edge, clips it at zero and takes the ceiling of the upper edge.
 A strictly negative upper numerator fails with `Range` before division,
 since rounding −½ ns up would admit zero. Checked conversion also rejects
@@ -118,7 +118,7 @@ midpoint 1,001,500 and radius 167 ns. Retrying after `Uncertainty` at
 
 From the CSGRS root, set `FIRMWARE` to a local Git checkout containing
 the revision below. This example uses a disposable copy of each repository.
-Inspect the first failure for all three clock assertions and three passing
+Inspect the first failure for all four clock tests and three passing
 Q30 cases. The second run must pass both suites.
 
 ```sh
@@ -141,10 +141,22 @@ python3 "$client" --firmware "$fw" --clock --output "$scratch/after"
 
 The [client](../../crates/hyperinterval/conformance/alumina_clock.rs)
 round-trips each heartbeat through the wire codec and checks 3,927 ordered
-point/span cases by integer inequalities at seven rates. The original
-fails all three clock tests on Rust 1.88. The isolated patch passes on
-1.88 and 1.95 with clock source SHA-256
-`a6430993e549f2dda5cb3ad4f708262f69e90f4b699533a47fd881946c7a87cd`.
-These cases isolate rounding with a known affine map. They leave general
-drift and observation uncertainty, controller deployment and hardware
-qualification open. The patch has only been applied in scratch copies.
+point/span cases by integer inequalities at seven rates. A fourth test uses
+3 MHz with 100 ppm drift. Two observations give scaled offsets
+[−13,003,000, 3,000,000] and [−3,009,000, 13,006,000] in units of
+10⁻⁷ cycles. Their intersection takes its lower edge from the second
+observation and its upper edge from the first. For 153 ordered cycle
+intervals, the client checks the adjacent nanosecond inequalities at
+both rates, the midpoint, the uncertainty gate and a retry. It also
+checks sample count, probe identity and staleness. Tightness refers to
+the retained rectangular rate and offset envelope. Correlations between
+rate and offset can narrow the set of feasible clocks.
+
+All four clock tests failed before the patch on Rust 1.88. The local
+Alumina Firmware branch `csgrs-clock-20261231` at
+`5d721bb863175111ad00e299efd9db98c667b792` includes two firmware
+regression tests. Its clock source SHA-256 is
+`5e6b25c04ab45fd8d8075e5493a2d9cf967eb0855f0910c3985292069ea2afcf`.
+Both external suites and all ten firmware clock tests passed on Rust
+1.88 and 1.95. The Thumb check covers compilation. Controller deployment,
+hardware timing and general drift qualification remain open.

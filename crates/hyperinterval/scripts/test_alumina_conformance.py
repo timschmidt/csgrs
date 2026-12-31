@@ -14,7 +14,7 @@ RUNNER = Path(__file__).with_name("alumina_conformance.py").resolve()
 CASES = ("q30_boundary_cartesian_matrix_matches", "q30_extreme_ratio_matrix_matches",
          "q30_deterministic_random_matrix_matches")
 CLOCK = ("fractional_edges_require_the_outward_radius", "inverse_bounds_are_tight_for_points_and_spans",
-         "inverse_bounds_respect_the_time_domain")
+         "inverse_bounds_respect_the_time_domain", "drift_intersection_rounds_both_inverse_edges_outward")
 
 
 def tests(names):
@@ -28,11 +28,18 @@ def tests(names):
 def samples():
     """Generate the fixed five-operation, alternating paired CSV schedule."""
     rows = ["operation,sample,backend,elapsed_ns,completed_operations,checksum"]
-    for index, operation in enumerate(["add", "subtract", "multiply", "divide", "square"]):
+    # Pin the observed release CSV separately from the runner's ratio oracle.
+    for operation, checksum in [
+        ("add", 7782270735778562048),
+        ("subtract", 5476370556255158272),
+        ("multiply", 1008825010376130560),
+        ("divide", 768649520060809216),
+        ("square", 648526042922745856),
+    ]:
         for sample in range(30):
             for slot in range(2):
                 backend = ("legacy", "shared")[(sample + slot) % 2]
-                rows.append(f"{operation},{sample},{backend},1000,65536,{index}")
+                rows.append(f"{operation},{sample},{backend},1000,65536,{checksum}")
     return rows
 
 
@@ -125,7 +132,8 @@ class Client(unittest.TestCase):
             ("order", [rows[0], rows[2], rows[1], *rows[3:]]),
             ("time", rows[:-1] + [rows[-1].replace("1000", "nan")]),
             ("calls", rows[:-1] + [rows[-1].replace("65536", "1")]),
-            ("checksum", rows[:-1] + [rows[-1][:-1] + "0"]),
+            ("checksum", rows[:-1] + [rows[-1][:-1] + "1"]),
+            ("uniform", [rows[0]] + [row.rsplit(",", 1)[0] + ",0" for row in rows[1:]]),
         ]:
             with self.subTest(label=label):
                 run, output = self.invoke(label, rows=data)

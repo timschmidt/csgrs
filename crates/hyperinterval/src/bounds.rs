@@ -28,7 +28,8 @@ impl<T: PartialOrd> Bounds<T> {
         feature = "dyadic",
         feature = "float-enclosure"
     ))]
-    /// Check endpoint order within the admitted domain and reject reversed input.
+    /// Reject `lower > upper` within the admitted total order. Callers using
+    /// partial comparisons must exclude unordered inputs before this check.
     pub(crate) fn new(lower: T, upper: T) -> Result<Self, IntervalError> {
         if lower > upper {
             Err(IntervalError::ReversedEndpoints)

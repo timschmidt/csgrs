@@ -29,13 +29,17 @@ Keep the firmware checkout stable. A commit ID alone cannot describe local
 edits or establish that the implementations are independent.
 
 Add `--clock` for firmware with the inverse clock API. This runs the Q30
-comparisons and three additional tests in `alumina_clock.rs`. They check
+comparisons and four additional tests in `alumina_clock.rs`. They check
 outward rounding against exact products, uncertainty rejection and retry,
-and the representable time domain. The runner records the SHA-256 of
+and the representable time domain. With 100 ppm drift, two decoded
+heartbeats constrain opposite ends of the offset interval. The test checks
+both inverse edges against exact products, retries at the required radius
+and rejects a stale estimate. The runner records the SHA-256 of
 `crates/alumina-clock/src/lib.rs` at startup in `firmware_clock_sha256` so
 an uncommitted patch can be distinguished from the same HEAD. Both suites
 must pass before sampling. The [clock audit](../../../docs/research/firmware-clock-interval-audit.md#inverse-clock-regression)
-includes a failing firmware revision and an isolated repair procedure.
+includes a failing revision, the tested firmware branch and the patch
+with its regression tests.
 When firmware depends on a sibling `csgrs`, run the client from that same
 checkout. Two paths to Hyperinterval can collide in the generated lockfile.
 
@@ -46,8 +50,11 @@ endpoints. It is not a full FOC, embedded-cycle or HIL benchmark. Raw samples
 stay in the chosen output directory; do not compare a successful row with an
 overflow/invalid row. The runner reuses the generated lockfile for the
 probe. It checks all 300 rows in order, including alternating backends,
-positive elapsed nanoseconds, 65,536 operations per row and a consistent
-endpoint checksum per operation. Failed runs can leave partial evidence.
+positive elapsed nanoseconds and 65,536 operations per row. It derives
+each expected checksum independently from exact fractions for the four
+fixtures, including outward rounding onto the Q2.30 grid. This detects a
+consistently wrong sum across both backends. Checksums can collide, so
+the endpoint comparisons remain necessary. Failed runs can leave partial evidence.
 Check the runner status before using the samples.
 
 ### Fixed-point Cartesian images

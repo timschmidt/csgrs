@@ -1,6 +1,7 @@
 //! Decode four little-endian signed lattice endpoints and check exact interval hulls.
 //! The first 16 bytes exercise Q2.30. Inputs of at least 32 bytes also exercise
-//! Q31.32 from the same prefix. Shorter-than-16-byte inputs are rejected.
+//! Q31.32 from the same prefix. The final pair also supplies an unsorted
+//! affine coefficient and offset. Shorter-than-16-byte inputs are rejected.
 #![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
 #![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(bytes: &[u8]) -> Corpus`")]
 #![no_main]
@@ -23,8 +24,13 @@ macro_rules! fixed_cases {
             /// Interval carrier with this harness's signed storage and binary scale.
             type I = FixedInterval<$endpoint, $frac>;
             let (a, b) = (a.min(b), a.max(b));
-            let (c, d) = (c.min(d), c.max(d));
+            let (factor, offset) = (i128::from(c), i128::from(d));
             let x = I::new(a, b).unwrap();
+            check(
+                x.affine(c, d),
+                &[a, b].map(|p| (i128::from(p) * factor + offset * SCALE, SCALE)),
+            );
+            let (c, d) = (c.min(d), c.max(d));
             let y = I::new(c, d).unwrap();
             assert_eq!(x.min_image(&y).bounds(), Some((a.min(c), b.min(d))));
             assert_eq!(x.max_image(&y).bounds(), Some((a.max(c), b.max(d))));

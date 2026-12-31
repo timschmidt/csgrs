@@ -45,6 +45,22 @@ impl FixedEndpoint for i64 {
 /// original scale and then call `rescale`, which also checks endpoint overflow.
 /// Hyperlimit, not this carrier, owns any final scalar predicate decision.
 ///
+/// A fixed-point affine map takes both its coefficient and its translation
+/// in grid units. It narrows only after adding the translation. On a Q2.30
+/// grid the product 1.5 × 1.5 exceeds the positive limit, but subtracting
+/// one in the same operation gives the representable singleton 1.25.
+///
+/// ```
+/// use hyperinterval::{FixedInterval, IntervalError};
+/// let unit = 1_i32 << 30;
+/// let one_and_half = unit + unit / 2;
+/// let x = FixedInterval::<i32, 30>::point(one_and_half)?;
+/// assert_eq!(x.checked_mul(&x), Err(IntervalError::Overflow));
+/// let image = x.affine(one_and_half, -unit)?;
+/// assert_eq!(image.rescale::<2>()?.bounds(), Some((5, 5)));
+/// # Ok::<(), IntervalError>(())
+/// ```
+///
 /// Only qualified endpoint widths can instantiate the carrier:
 ///
 /// ```compile_fail

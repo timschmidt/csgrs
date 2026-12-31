@@ -1,6 +1,7 @@
 //! Check the firmware's inverse affine clock through its public wire and estimator APIs.
 //! A zero-drift sample spans exactly the device processing time. This fixes the
 //! offset, so cross multiplication can check both real-valued edges independently.
+//! A separate two-sample fixture checks the intersection under rate uncertainty.
 
 use alumina_clock::{
     BootId, ClockEstimateError, ClockEstimationPolicy, ClockEstimator, ClockFlags,
@@ -26,17 +27,37 @@ fn clock(mhz: u64, offset: u64) -> ClockEstimator {
         minimum_samples: 1,
     })
     .unwrap();
+    model
+        .observe(observation(
+            mhz,
+            1,
+            SEND,
+            1_000 * mhz + offset,
+            1_001 * mhz + offset,
+        ))
+        .unwrap();
+    model
+}
+
+/// Round-trip a one-microsecond exchange with the supplied device timestamps.
+fn observation(
+    mhz: u64,
+    probe_id: u64,
+    send: u64,
+    receive: u64,
+    transmit: u64,
+) -> ClockObservation {
     let response = ClockHeartbeatResponse {
         flags: ClockFlags(
             ClockFlags::MONOTONIC | ClockFlags::SHARED_BETWEEN_CORES | ClockFlags::DEADLINE_HEALTHY,
         ),
         counter_bits: 64,
         source: ClockSource::EmbassyMonotonic,
-        probe_id: 1,
-        ui_send_ns: SEND,
+        probe_id,
+        ui_send_ns: send,
         boot_id: BootId::new([1; 16]).unwrap(),
-        receive_cycle: DeviceCycle(1_000 * mhz + offset),
-        transmit_cycle: DeviceCycle(1_001 * mhz + offset),
+        receive_cycle: DeviceCycle(receive),
+        transmit_cycle: DeviceCycle(transmit),
         frequency_hz: mhz * 1_000_000,
         minimum_lead_cycles: 1,
         maximum_schedule_horizon_cycles: 100_000,
@@ -49,13 +70,77 @@ fn clock(mhz: u64, offset: u64) -> ClockEstimator {
     let wire = response.encode().unwrap();
     let decoded = ClockHeartbeatResponse::decode(&wire).unwrap();
     assert_eq!(decoded, response);
+    ClockObservation {
+        response: decoded,
+        ui_receive_ns: send + 1_000,
+    }
+}
+
+/// At 3 MHz with 100 ppm drift, the rate bounds in cycles per 10^7 ns
+/// are 29,997 and 30,003. The first heartbeat supplies the upper offset,
+/// the second the lower. Check the retained envelope, not a best-fit clock.
+#[test]
+fn drift_intersection_rounds_both_inverse_edges_outward() {
+    let mut model = ClockEstimator::new(ClockEstimationPolicy {
+        maximum_round_trip_ns: 1_000,
+        maximum_device_processing_cycles: 3,
+        maximum_drift_ppm: 100,
+        maximum_sample_age_ns: 50_000,
+        maximum_schedule_horizon_ns: 1_000_000,
+        minimum_schedule_lead_ns: 1_000,
+        minimum_samples: 2,
+    })
+    .unwrap();
     model
-        .observe(ClockObservation {
-            response: decoded,
-            ui_receive_ns: NOW,
-        })
+        .observe(observation(3, 1, SEND, 3_000, 3_002))
         .unwrap();
     model
+        .observe(observation(3, 2, SEND + 2_000, 3_007, 3_009))
+        .unwrap();
+    let now = NOW + 2_000;
+    // In units of 10^-7 cycles the offset intervals are
+    // [-13_003_000, 3_000_000] and [-3_009_000, 13_006_000].
+    for first in 3_000..=3_016 {
+        for last in first..=3_016 {
+            let estimate = |limit| {
+                model.estimate_ui_for_cycle_interval(
+                    now,
+                    DeviceCycle(first),
+                    DeviceCycle(last),
+                    limit,
+                )
+            };
+            let result = estimate(u64::MAX).unwrap();
+            let lo = result.earliest_ui_ns;
+            let hi = result.latest_ui_ns;
+            let left = first * 10_000_000 - 3_000_000;
+            let right = last * 10_000_000 + 3_009_000;
+            assert!(lo * 30_003 <= left && left < (lo + 1) * 30_003);
+            assert!(right <= hi * 29_997 && hi * 29_997 < right + 29_997);
+            let mid = (lo + hi) / 2;
+            let radius = hi - mid;
+            assert_eq!(
+                (result.midpoint_ui_ns, result.uncertainty_ns),
+                (mid, radius)
+            );
+            assert_eq!((result.accepted_samples, result.latest_probe_id), (2, 2));
+            assert_eq!(
+                (result.earliest_cycle.0, result.latest_cycle.0),
+                (first, last)
+            );
+            assert_eq!(estimate(radius - 1), Err(ClockEstimateError::Uncertainty));
+            assert_eq!(estimate(radius), Ok(result));
+        }
+    }
+    assert_eq!(
+        model.estimate_ui_for_cycle_interval(
+            now + 50_001,
+            DeviceCycle(3_000),
+            DeviceCycle(3_000),
+            u64::MAX
+        ),
+        Err(ClockEstimateError::Stale)
+    );
 }
 
 /// At 3 MHz the true edges are 1,001,333⅓ and 1,001,666⅔ ns.

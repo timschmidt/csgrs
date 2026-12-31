@@ -3,8 +3,11 @@
 
 import argparse
 import csv
+from fractions import Fraction
 import hashlib
 import json
+import math
+import operator
 from pathlib import Path
 import re
 import subprocess
@@ -22,10 +25,30 @@ def check_tests(transcript, *, clock=False):
                         "q30_deterministic_random_matrix_matches"}]
     if clock:
         expected.append({"fractional_edges_require_the_outward_radius", "inverse_bounds_are_tight_for_points_and_spans",
-                         "inverse_bounds_respect_the_time_domain"})
+                         "inverse_bounds_respect_the_time_domain", "drift_intersection_rounds_both_inverse_edges_outward"})
     runs = re.split(r"(?=^running \d+ tests?$)", transcript, flags=re.MULTILINE)[1:]
     if len(runs) != len(expected) or not all(any(completed(run, suite) for run in runs) for suite in expected):
         raise ValueError("incomplete Q30 or clock tests" if clock else "incomplete Q30 differential tests")
+
+
+def expected_checksum(operation):
+    """Compute the timed fixtures' exact Q2.30 hulls independently in eighths."""
+    mask = (1 << 64) - 1
+    checksum = 0
+    for a, b, c, d in [(1, 2, 4, 6), (-2, -1, -6, -4), (-2, 2, 4, 6), (4, 4, 8, 8)]:
+        x, y = (Fraction(a, 8), Fraction(b, 8)), (Fraction(c, 8), Fraction(d, 8))
+        if operation == "square":
+            images = [p * p for p in x]
+            if a <= 0 <= b:
+                images.append(0)
+        else:
+            apply = {"add": operator.add, "subtract": operator.sub,
+                     "multiply": operator.mul, "divide": operator.truediv}[operation]
+            images = [apply(p, q) for p in x for q in y]
+        lower = math.floor(min(images) * (1 << 30)) & mask
+        upper = math.ceil(max(images) * (1 << 30)) & mask
+        checksum += ((lower << 17) | (lower >> 47)) ^ upper
+    return (checksum * 16_384) & mask
 
 
 def check_samples(path):
@@ -36,7 +59,7 @@ def check_samples(path):
                                 "completed_operations", "checksum"]:
             raise ValueError("missing fixed_cost header")
         for operation in ("add", "subtract", "multiply", "divide", "square"):
-            checksum = None
+            checksum = expected_checksum(operation)
             for sample in range(30):
                 order = ("legacy", "shared") if sample % 2 == 0 else ("shared", "legacy")
                 for backend in order:
@@ -46,9 +69,7 @@ def check_samples(path):
                             or row[4] != "65536" or not re.fullmatch("[0-9]+", row[5])
                             or int(row[5]) >= 2**64):
                         raise ValueError(f"invalid sample for {operation} {sample} {backend}")
-                    if checksum is None:
-                        checksum = int(row[5])
-                    elif checksum != int(row[5]):
+                    if checksum != int(row[5]):
                         raise ValueError(f"checksum mismatch for {operation} {sample} {backend}")
         if next(rows, None) is not None:
             raise ValueError("unexpected trailing fixed_cost data")
