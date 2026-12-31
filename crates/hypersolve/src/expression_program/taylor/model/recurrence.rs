@@ -20,33 +20,37 @@
 //! cancellation stop exact evaluation at the source node that observed them.
 use super::*;
 use crate::expression_program::dyadic::unary_image;
+use crate::{integer_interpolation::array_row, root_isolation::copy_row};
 use hyperinterval::IntervalError;
 use hyperreal::Problem;
+use std::ops::Range;
 
 /// Every normalized partial up to one total degree, per output.
 pub(super) struct Bounds<V> {
     /// Layout shared by all output series.
     indices: Indices,
     /// One dense series handle per requested output. Repeated roots share the same series.
-    outputs: Vec<Arc<Vec<V>>>,
+    outputs: Vec<Shared<Vec<V>>>,
     /// Order of differentiation axes used by the dense exponent vectors.
     variables: Vec<SymbolId>,
+    /// Reusable dense key for converting one canonical sparse request.
+    key: Vec<usize>,
 }
 impl<V> Bounds<V> {
     /// The requested normalized partial (an enclosure on the whole domain box,
     /// or the exact value at the center). The request must name an existing
     /// output and variables and degree present in this table.
-    pub(super) fn coefficient(&self, request: &CoefficientRequest) -> &V {
-        let mut exponents = vec![0; self.variables.len()];
+    pub(super) fn coefficient(&mut self, request: &CoefficientRequest) -> &V {
+        self.key.fill(0);
         for &(variable, power) in &request.powers {
             let slot = self
                 .variables
                 .iter()
                 .position(|&v| v == variable)
                 .expect("used variable");
-            exponents[slot] = power;
+            self.key[slot] = power;
         }
-        &self.outputs[request.output][self.indices.lookup[&exponents]]
+        &self.outputs[request.output][self.indices.slot(&self.key)]
     }
 }
 
@@ -54,9 +58,8 @@ impl<V> Bounds<V> {
 struct Indices {
     /// Coordinate powers for each coefficient, ordered by total degree with the constant first.
     exponents: Vec<Vec<usize>>,
-    /// Resolve an exponent vector to its position in a dense series. The map
-    /// owns a second copy of each power vector and has the same coordinate count.
-    lookup: BTreeMap<Vec<usize>, usize>,
+    /// Within each total degree, powers are in descending lexicographic order.
+    degrees: Vec<Range<usize>>,
     /// For each exponent vector α, store the positions of every pair β and α − β with β ≤ α.
     pairs: Vec<Vec<(usize, usize)>>,
 }
@@ -67,43 +70,57 @@ impl Indices {
     fn new(dimensions: usize, degree: usize, graph: &mut ExpressionBudget) -> Result<Self, Stop> {
         graph.check_entries(&[dimensions])?;
         let mut stored_powers = dimensions;
-        let mut exponents = vec![vec![0; dimensions]];
-        let mut frontier = vec![0];
+        let mut exponents = array_row([filled_row(dimensions, 0usize)?])?;
+        let mut degrees = graph_row(1)?;
+        degrees.push(0..1);
         for _ in 0..degree {
-            if frontier.is_empty() {
+            if dimensions == 0 {
                 break;
             }
-            let mut next = Vec::new();
-            for parent in frontier {
+            let start = exponents.len();
+            // Append axes in increasing order, never below the parent's last
+            // axis. Every child has a unique parent (remove its last axis).
+            // This orders axis lists lexicographically, hence power vectors
+            // in reverse lexicographic order within each fixed degree.
+            for parent in degrees.last().expect("constant degree").clone() {
                 let lowest = exponents[parent].iter().rposition(|&e| e > 0).unwrap_or(0);
                 for slot in lowest..dimensions {
                     graph.check_entries(&[stored_powers, dimensions])?;
-                    graph.charge(dimensions.max(1))?;
+                    graph.charge(dimensions)?;
                     stored_powers += dimensions;
-                    let mut child = exponents[parent].clone();
+                    let mut child = copy_row(&exponents[parent])?;
                     child[slot] += 1;
-                    next.push(exponents.len());
+                    exponents.try_reserve(1)?;
                     exponents.push(child);
                 }
             }
-            frontier = next;
+            degrees.try_reserve(1)?;
+            degrees.push(start..exponents.len());
         }
-        let mut lookup = BTreeMap::new();
-        for (index, exponent) in exponents.iter().enumerate() {
+        // Keep one indexing charge per monomial before enumerating pairs.
+        for _ in &exponents {
             graph.charge(1)?;
-            lookup.insert(exponent.clone(), index);
         }
-        let mut pairs = Vec::new();
+        let mut table = Self {
+            pairs: graph_row(exponents.len())?,
+            exponents,
+            degrees,
+        };
         let mut retained_pairs = 0;
-        for alpha in &exponents {
+        let mut beta = filled_row(dimensions, 0usize)?;
+        let mut gamma = filled_row(dimensions, 0usize)?;
+        for alpha in &table.exponents {
             let mut list = Vec::new();
-            let mut beta = vec![0; dimensions];
+            beta.fill(0);
             loop {
                 graph.check_entries(&[list.len(), dimensions])?;
                 graph.check_entries(&[retained_pairs, 1])?;
                 graph.charge(dimensions.max(1))?;
-                let gamma: Vec<_> = alpha.iter().zip(&beta).map(|(a, b)| a - b).collect();
-                list.push((lookup[&beta], lookup[&gamma]));
+                for ((g, a), b) in gamma.iter_mut().zip(alpha).zip(&beta) {
+                    *g = a - b;
+                }
+                list.try_reserve(1)?;
+                list.push((table.slot(&beta), table.slot(&gamma)));
                 retained_pairs += 1;
                 let Some(slot) = (0..dimensions).find(|&slot| beta[slot] < alpha[slot]) else {
                     break;
@@ -111,13 +128,18 @@ impl Indices {
                 beta[slot] += 1;
                 beta[..slot].fill(0);
             }
-            pairs.push(list);
+            table.pairs.push(list);
         }
-        Ok(Self {
-            exponents,
-            lookup,
-            pairs,
-        })
+        Ok(table)
+    }
+    /// Locate an admitted multi-index without copying its powers into a second map.
+    fn slot(&self, powers: &[usize]) -> usize {
+        let degree: usize = powers.iter().sum();
+        let band = self.degrees[degree].clone();
+        band.start
+            + self.exponents[band]
+                .binary_search_by(|row| powers.cmp(row))
+                .expect("all powers through the requested degree")
     }
     /// Number of coefficients in one series, including the constant.
     fn len(&self) -> usize {
@@ -152,6 +174,12 @@ impl From<IntervalError> for Stop {
             | IntervalError::UnsupportedBranch => Self::Unavailable,
             error => Self::Error(error.into()),
         }
+    }
+}
+impl From<TryReserveError> for Stop {
+    /// Refused table storage must stop construction even if a formula exists.
+    fn from(error: TryReserveError) -> Self {
+        ExpressionError::from(error).into()
     }
 }
 impl From<ExpressionError> for Stop {
@@ -334,7 +362,12 @@ impl Field for Exact<'_> {
     }
     /// Construct an exact rational integer.
     fn integer(&mut self, value: BigInt) -> Result<Real, Stop> {
-        Ok(Real::new(Rational::from_bigint(value)))
+        // Unit perturbations need no new rational owner.
+        Ok(Real::new(if num::One::is_one(&value) {
+            Rational::one()
+        } else {
+            Rational::from_bigint(value)
+        }))
     }
     /// Retain the source real as an exact coefficient.
     fn real(&mut self, value: &Real) -> Result<Real, Stop> {
@@ -438,7 +471,8 @@ fn solve<F: Field>(
     Ok(Some(Bounds {
         indices,
         outputs,
-        variables: variables.to_vec(),
+        variables: copy_row(variables)?,
+        key: filled_row(variables.len(), 0)?,
     }))
 }
 
@@ -484,7 +518,10 @@ pub(crate) fn ode(
     };
     let lanes = initial.len();
     field.graph().charge(lanes)?;
-    let mut x: Vec<Vec<DyadicInterval>> = initial.iter().map(|v| vec![v.clone()]).collect();
+    let mut x = graph_row(lanes)?;
+    for value in initial {
+        x.push(array_row([value.clone()])?);
+    }
     if lanes == 0 {
         return Ok(Some(x));
     }
@@ -505,19 +542,19 @@ pub(crate) fn ode(
                 .checked_mul(k)
                 .ok_or(ExpressionError::SizeExhausted)?;
             field.graph().check_entries(&[slot_entries])?;
-            let mut series = Vec::new();
+            let mut series = graph_row(slots.len().min(field.graph().remaining_work() / k))?;
             for slot in slots {
                 field.graph().charge(k)?;
                 series.push(match slot {
                     None => {
-                        let mut time = vec![field.integer(0.into())?; k];
+                        let mut time = filled_row(k, field.integer(0.into())?)?;
                         time[0] = start.clone();
                         if k > 1 {
                             time[1] = field.integer(1.into())?;
                         }
                         time
                     }
-                    Some(lane) => x[*lane].clone(),
+                    Some(lane) => copy_row(&x[*lane])?,
                 });
             }
             let mut recurrence = Recurrence {
@@ -530,7 +567,7 @@ pub(crate) fn ode(
             };
             let outputs = recurrence.run(program, Inputs::Series(&series))?;
             let order = recurrence.field.integer(k.into())?;
-            let mut next = Vec::new();
+            let mut next = graph_row(lanes)?;
             for output in &outputs {
                 recurrence.charge(1)?;
                 next.push(recurrence.field.div(&output[k - 1], &order)?);
@@ -540,6 +577,7 @@ pub(crate) fn ode(
         match step {
             Ok(next) => {
                 for (lane, value) in next.into_iter().enumerate() {
+                    x[lane].try_reserve(1)?;
                     x[lane].push(value);
                 }
             }
@@ -578,14 +616,14 @@ impl<F: Field> Recurrence<'_, F> {
         &mut self,
         program: &ExpressionProgram,
         inputs: Inputs<'_, F::Value>,
-    ) -> Result<Vec<Arc<Vec<F::Value>>>, Stop> {
+    ) -> Result<Vec<Shared<Vec<F::Value>>>, Stop> {
         let source = program.definition();
         let count = source.nodes.len();
         self.field
             .graph()
             .check_entries(&[count, self.indices.len()])?;
         self.charge(count)?;
-        let mut reached = vec![false; count];
+        let mut reached = filled_row(count, false)?;
         for &root in &source.outputs {
             reached[root] = true;
         }
@@ -603,7 +641,7 @@ impl<F: Field> Recurrence<'_, F> {
             .checked_mul(self.indices.len())
             .ok_or(ExpressionError::SizeExhausted)?;
         self.field.graph().check_entries(&[coefficient_slots])?;
-        let mut series: Vec<Option<Arc<Vec<F::Value>>>> = vec![None; count];
+        let mut series: Vec<Option<Shared<Vec<F::Value>>>> = filled_row(count, None)?;
         for index in 0..count {
             self.charge(1)?;
             if !reached[index] {
@@ -624,17 +662,15 @@ impl<F: Field> Recurrence<'_, F> {
                                 .iter()
                                 .position(|&v| v == reference.id)
                                 .expect("reached variable is used");
-                            let mut exponent = vec![0; variables.len()];
-                            exponent[dimension] = 1;
-                            // Degree-zero series (order-zero coefficients) have no unit slot.
-                            if let Some(&slot) = self.indices.lookup.get(&exponent) {
-                                value[slot] = self.one()?;
+                            // Degree one lists unit vectors in axis order.
+                            if self.indices.len() > 1 {
+                                value[1 + dimension] = self.one()?;
                             }
                             value
                         }
                         Inputs::Series(series) => {
                             self.charge(self.indices.len())?;
-                            series[slot].clone()
+                            copy_row(&series[slot])?
                         }
                     }
                 }
@@ -657,13 +693,13 @@ impl<F: Field> Recurrence<'_, F> {
                     }
                 }
             };
-            series[index] = Some(Arc::new(value));
+            series[index] = Some(shared(value)?);
         }
-        Ok(source
-            .outputs
-            .iter()
-            .map(|&root| series[root].clone().expect("reached output"))
-            .collect())
+        let mut outputs = graph_row(source.outputs.len())?;
+        for &root in &source.outputs {
+            outputs.push(series[root].clone().expect("reached output"));
+        }
+        Ok(outputs)
     }
     /// Evaluate the primitive on the base coefficient first. A one-entry series
     /// needs only that image, even at an endpoint where the derivative is singular.
@@ -671,13 +707,13 @@ impl<F: Field> Recurrence<'_, F> {
         let base = self.field.image(operation, &u[0])?;
         if self.indices.len() == 1 {
             self.charge(1)?;
-            return Ok(vec![base]);
+            return Ok(array_row([base])?);
         }
         // Every branch keeps the primitive's own image, which also enforces
         // its domain guard, as the degree-zero coefficient.
         let w = match operation {
             UnaryOperation::Neg => {
-                let mut w = Vec::new();
+                let mut w = graph_row(u.len())?;
                 for value in u {
                     self.charge(1)?;
                     w.push(self.field.neg(value)?);
@@ -706,7 +742,7 @@ impl<F: Field> Recurrence<'_, F> {
                 let mut h = self.div(&one, u)?;
                 if operation == UnaryOperation::Log10 {
                     let ln10 = self.field.ln10()?;
-                    let mut scaled = Vec::new();
+                    let mut scaled = graph_row(h.len())?;
                     for value in &h {
                         self.charge(1)?;
                         scaled.push(self.field.div(value, &ln10)?);
@@ -752,7 +788,7 @@ impl<F: Field> Recurrence<'_, F> {
     fn constant(&mut self, value: F::Value) -> Result<Vec<F::Value>, Stop> {
         let count = self.indices.len();
         self.charge(count)?;
-        let mut series = vec![self.zero()?; count];
+        let mut series = filled_row(count, self.zero()?)?;
         series[0] = value;
         Ok(series)
     }
@@ -763,7 +799,7 @@ impl<F: Field> Recurrence<'_, F> {
         right: &[F::Value],
         operation: Operation<F>,
     ) -> Result<Vec<F::Value>, Stop> {
-        let mut series = Vec::new();
+        let mut series = graph_row(self.indices.len())?;
         for (left, right) in left.iter().zip(right) {
             self.charge(1)?;
             series.push(operation(&mut self.field, left, right)?);
@@ -794,7 +830,7 @@ impl<F: Field> Recurrence<'_, F> {
     }
     /// Compute each product coefficient by convolution of all partitions of its exponent.
     fn mul(&mut self, left: &[F::Value], right: &[F::Value]) -> Result<Vec<F::Value>, Stop> {
-        let mut series = Vec::new();
+        let mut series = graph_row(self.indices.len())?;
         for alpha in 0..self.indices.len() {
             series.push(self.convolve(alpha, left, right, |_, _| true)?);
         }
@@ -806,12 +842,12 @@ impl<F: Field> Recurrence<'_, F> {
     /// would, compounds the dependency between numerator and denominator.
     fn compose_power(&mut self, u: &[F::Value], exponent: i64) -> Result<Vec<F::Value>, Stop> {
         let count = self.indices.len();
-        let mut shifted = u.to_vec();
+        let mut shifted = copy_row(u)?;
         shifted[0] = self.zero()?;
         let base = self.field.image(UnaryOperation::PowI(exponent), &u[0])?;
         let mut sum = self.constant(base)?;
         let degree: usize = self.indices.exponents[count - 1].iter().sum();
-        let mut term = shifted.clone();
+        let mut term = copy_row(&shifted)?;
         let mut binomial = BigInt::from(1);
         for m in 1..=degree {
             let m = i64::try_from(m).map_err(|_| Stop::Error(TaylorError::DegreeOverflow))?;
@@ -848,7 +884,7 @@ impl<F: Field> Recurrence<'_, F> {
     }
     /// w = u / v: v_0 w_alpha = u_alpha - sum_{beta != 0} v_beta w_{alpha-beta}.
     fn div(&mut self, u: &[F::Value], v: &[F::Value]) -> Result<Vec<F::Value>, Stop> {
-        let mut w = Vec::new();
+        let mut w = graph_row(u.len())?;
         for (alpha, value) in u.iter().enumerate() {
             let tail = self.convolve(alpha, v, &w, |beta, _| beta != 0)?;
             let numerator = self.field.sub(value, &tail)?;
@@ -859,7 +895,8 @@ impl<F: Field> Recurrence<'_, F> {
     /// w = sqrt(u): 2 w_0 w_alpha = u_alpha - sum_{beta, gamma != 0} w_beta w_gamma.
     fn sqrt(&mut self, u: &[F::Value], base: F::Value) -> Result<Vec<F::Value>, Stop> {
         let two = self.field.add(&base, &base)?;
-        let mut w = vec![base];
+        let mut w = graph_row(self.indices.len())?;
+        w.push(base);
         for (alpha, value) in u.iter().enumerate().skip(1) {
             let inner = self.convolve(alpha, &w, &w, |beta, gamma| beta != 0 && gamma != 0)?;
             let numerator = self.field.sub(value, &inner)?;
@@ -900,7 +937,8 @@ impl<F: Field> Recurrence<'_, F> {
         h: &[F::Value],
         base: F::Value,
     ) -> Result<Vec<F::Value>, Stop> {
-        let mut w = vec![base];
+        let mut w = graph_row(self.indices.len())?;
+        w.push(base);
         for alpha in 1..self.indices.len() {
             let axis = self.indices.axis(alpha);
             w.push(self.derivative_sum(alpha, axis, u, h)?);
@@ -914,8 +952,10 @@ impl<F: Field> Recurrence<'_, F> {
         sin: F::Value,
         cos: F::Value,
     ) -> Result<(Series<F>, Series<F>), Stop> {
-        let mut s = vec![sin];
-        let mut c = vec![cos];
+        let mut s = graph_row(self.indices.len())?;
+        s.push(sin);
+        let mut c = graph_row(self.indices.len())?;
+        c.push(cos);
         for alpha in 1..self.indices.len() {
             let axis = self.indices.axis(alpha);
             let next = self.derivative_sum(alpha, axis, u, &c)?;
@@ -960,6 +1000,44 @@ mod tests {
         ));
     }
 
+    /// Enumerate a full Cartesian grid independently, filter by total
+    /// degree and check every ordered split, including the empty product.
+    /// Axis zero must advance first to preserve the order of scalar sums.
+    #[test]
+    fn mixed_power_indices_and_ordered_splits() {
+        for dimensions in 0..=4 {
+            let table = Indices::new(dimensions, 4, &mut ExpressionBudget::new(10_000, 100_000))
+                .unwrap_or_else(|_| panic!("degree four fits"));
+            let mut grid: Vec<Vec<usize>> = (0..5usize.pow(dimensions as u32))
+                .map(|n| {
+                    (0..dimensions)
+                        .map(|i| n / 5usize.pow(i as u32) % 5)
+                        .collect()
+                })
+                .filter(|row: &Vec<usize>| row.iter().sum::<usize>() <= 4)
+                .collect();
+            grid.sort_unstable_by_key(|row| {
+                (row.iter().sum::<usize>(), std::cmp::Reverse(row.clone()))
+            });
+            assert_eq!(table.exponents, grid);
+            for (i, alpha) in grid.iter().enumerate() {
+                assert_eq!(table.slot(alpha), i);
+                let mut expected = Vec::new();
+                for (j, beta) in grid.iter().enumerate() {
+                    for (k, gamma) in grid.iter().enumerate() {
+                        if (0..dimensions).all(|axis| beta[axis] + gamma[axis] == alpha[axis]) {
+                            expected.push((j, k));
+                        }
+                    }
+                }
+                expected.sort_unstable_by(|(a, _), (b, _)| {
+                    grid[*a].iter().rev().cmp(grid[*b].iter().rev())
+                });
+                assert_eq!(table.pairs[i], expected);
+            }
+        }
+    }
+
     /// The constant and eight degree-one monomials store eight powers each.
     /// Degree zero alone still needs one full exponent vector.
     #[test]
@@ -984,7 +1062,7 @@ mod tests {
                 entries
             );
             for (index, powers) in indices.exponents.iter().enumerate() {
-                assert_eq!(indices.lookup.get(powers), Some(&index));
+                assert_eq!(indices.slot(powers), index);
             }
         }
     }

@@ -1,8 +1,17 @@
 //! Exact centered coefficients with an explicit finite Taylor remainder.
 use super::*;
 use crate::expression_program::{BinaryOperation, RegularJacobianEnclosure, UnaryOperation};
+use crate::expression_program::{graph_row, shared};
 use hyperinterval::{DomainCoverage, DyadicBudget, DyadicInterval, SignSet};
-use std::collections::BTreeSet;
+use std::collections::HashSet;
+
+/// Reserve an entire row before cloning the initial value. Individual
+/// scalar payloads keep their own allocation behavior.
+fn filled_row<T: Clone>(length: usize, value: T) -> Result<Vec<T>, ExpressionError> {
+    let mut row = graph_row(length)?;
+    row.resize(length, value);
+    Ok(row)
+}
 
 /// Exact center, finite Cartesian domain and requested polynomial degree.
 /// Reconstruct the model from this input and its original source for replay.
@@ -127,7 +136,7 @@ pub struct TaylorModel {
     /// Remainder selection supplied at construction, including on an empty box.
     remainder_form: TaylorRemainder,
     /// Shared list of output-specific normalized partials, including omitted powers.
-    requests: Arc<[CoefficientRequest]>,
+    requests: Shared<[CoefficientRequest]>,
     /// Full-domain Jacobian and source enclosures on a nonempty box.
     regularity: Option<RegularJacobianEnclosure>,
     /// Centered polynomial coefficients grouped by original output and degree.
@@ -202,6 +211,7 @@ impl TaylorModel {
     }
     /// Reuse the model on a certified subdomain, retaining the original global remainder.
     /// No extrapolation or new source-regularity assumption is permitted.
+    /// Failure to store the shifts or image rows preserves the model for retry.
     pub fn enclose_on(
         &self,
         domain: &[DyadicInterval],
@@ -238,11 +248,10 @@ impl TaylorModel {
                     .checked_mul(2)
                     .ok_or(ExpressionError::SizeExhausted)?,
             )?;
+            let polynomial = filled_row(source.outputs.len(), DyadicInterval::empty())?;
+            let image = filled_row(source.outputs.len(), DyadicInterval::empty())?;
             graph.charge(0)?;
-            return Ok((
-                vec![DyadicInterval::empty(); source.outputs.len()],
-                vec![DyadicInterval::empty(); source.outputs.len()],
-            ));
+            return Ok((polynomial, image));
         }
         for (slot, (value, original)) in domain.iter().zip(&self.request.domain).enumerate() {
             graph.charge(1)?;
@@ -252,7 +261,7 @@ impl TaylorModel {
         }
         let shifts = shifts(domain, &self.request.center, graph, arithmetic)?;
         graph.charge(source.outputs.len())?;
-        let mut polynomial = vec![zero()?; source.outputs.len()];
+        let mut polynomial = filled_row(source.outputs.len(), zero()?)?;
         for term in &self.terms {
             graph.charge(1)?;
             let coefficient =
@@ -274,7 +283,7 @@ impl TaylorModel {
             .regularity
             .as_ref()
             .expect("nonempty subdomain of a nonempty model");
-        let mut image = Vec::new();
+        let mut image = graph_row(source.outputs.len().min(graph.remaining_work()))?;
         for (output, (value, remainder)) in polynomial.iter().zip(&self.remainder).enumerate() {
             graph.charge(1)?;
             let enclosed = value
@@ -294,8 +303,11 @@ impl ExpressionProgram {
     ///
     /// Only variables reached by an original output generate its sparse monomials.
     /// Original guards still participate in this dependency analysis and regularity
-    /// proof. Orders zero through n form the polynomial; order n+1 bounds the
-    /// integral remainder. A finite graph/native arithmetic limit may stop the build.
+    /// proof. Each output's requests start with the constant and follow
+    /// increasing total degree. Within a degree the expanded symbol lists
+    /// are lexicographically ordered by ID. Orders zero through n form the
+    /// polynomial and order n+1 bounds the integral remainder. A finite
+    /// graph or native arithmetic limit may stop the build.
     /// The graph entry limit applies separately to all coordinate powers in a
     /// dense exponent table, all ordered monomial splits in a convolution table,
     /// and all coefficients retained for reachable source nodes. Repeated
@@ -304,6 +316,9 @@ impl ExpressionProgram {
     /// [`ExpressionError::Scalar`] inside [`TaylorError::Expression`], with
     /// the original source node and scalar cause. Other recurrence refusals
     /// can still use the generated coefficient formulas.
+    /// Refusing storage for sparse requests, recurrence tables or result
+    /// rows returns [`ExpressionError::StorageUnavailable`] inside
+    /// [`TaylorError::Expression`]. It never selects a formula fallback.
     /// Scalar point arithmetic/refinement, scalar payloads and total heap bytes
     /// retain the existing accounting exclusions. There is no persistent failed cache.
     pub fn taylor_model(
@@ -367,15 +382,15 @@ impl ExpressionProgram {
             )?;
             let model = TaylorModel {
                 source: self.clone(),
-                requests: Arc::from([]),
+                requests: shared_requests(Vec::new())?,
                 request,
                 remainder_form,
                 regularity: None,
                 terms: Vec::new(),
                 remainder_terms: Vec::new(),
-                remainder: vec![DyadicInterval::empty(); outputs],
-                polynomial_image: vec![DyadicInterval::empty(); outputs],
-                image: vec![DyadicInterval::empty(); outputs],
+                remainder: filled_row(outputs, DyadicInterval::empty())?,
+                polynomial_image: filled_row(outputs, DyadicInterval::empty())?,
+                image: filled_row(outputs, DyadicInterval::empty())?,
                 empty: true,
             };
             graph.charge(0)?;
@@ -417,15 +432,17 @@ impl ExpressionProgram {
         }
         let mut requests = Vec::new();
         let mut degrees = Vec::new();
-        let mut used = BTreeSet::new();
+        let mut used = HashSet::new();
         let mut powers = 0usize;
+        let mut omitted_count = 0;
         for (output, &root) in source.outputs.iter().enumerate() {
             let variables = dependencies(source, root, graph)?;
             for &variable in &variables {
                 graph.charge(1)?;
+                used.try_reserve(1)?;
                 used.insert(variable);
             }
-            generate(
+            omitted_count += generate(
                 output,
                 &variables,
                 request.order,
@@ -436,7 +453,7 @@ impl ExpressionProgram {
             )?;
         }
         graph.charge(used.len())?;
-        let variables: Vec<_> = used.into_iter().collect();
+        let variables = ordered_symbols(used)?;
         let regularity = self.jacobian(&variables, graph)?.enclose_regular(
             &request.domain,
             request.precision,
@@ -445,7 +462,7 @@ impl ExpressionProgram {
         )?;
         // The generated formulas are built only if a recurrence is unavailable.
         let mut program = None;
-        let mut center = Vec::new();
+        let mut center = graph_row(dimensions.min(graph.remaining_work()))?;
         for value in &request.center {
             graph.charge(1)?;
             let rational = value.to_rational(arithmetic)?;
@@ -462,7 +479,7 @@ impl ExpressionProgram {
         } else {
             request.order
         };
-        let (exact, mut formulas) =
+        let (mut exact, mut formulas) =
             match recurrence::exact(self, &variables, &center, exact_degree, graph)? {
                 Some(exact) => (Some(exact), Vec::new().into_iter()),
                 None => {
@@ -489,13 +506,14 @@ impl ExpressionProgram {
         let shifts = shifts(&request.domain, &request.center, graph, arithmetic)?;
         graph.check_entries(&[requests.len(), powers, outputs])?;
         graph.charge(outputs)?;
-        let mut terms = Vec::new();
-        let mut omitted = Vec::new();
+        let retained = degrees.len() - omitted_count;
+        let mut terms = graph_row(retained.min(graph.remaining_work()))?;
+        let mut omitted = graph_row(omitted_count.min(graph.remaining_work()))?;
         for (index, degree) in degrees.into_iter().enumerate() {
             graph.charge(1)?;
             let formula = formulas.next();
             if degree <= request.order {
-                let coefficient = match &exact {
+                let coefficient = match &mut exact {
                     Some(exact) => exact.coefficient(&requests[index]).clone(),
                     None => formula.expect("one generated value per request"),
                 };
@@ -508,7 +526,7 @@ impl ExpressionProgram {
             }
         }
         let mut remainder_terms = Vec::new();
-        let mut remainder = vec![zero()?; outputs];
+        let mut remainder = filled_row(outputs, zero()?)?;
         let first_order = request.order == 1 && !variables.is_empty();
         let mut lagrange = remainder_form == TaylorRemainder::Lagrange
             || (remainder_form == TaylorRemainder::Adaptive && !first_order);
@@ -542,6 +560,7 @@ impl ExpressionProgram {
                     arithmetic,
                 )?;
                 remainder[spec.output] = remainder[spec.output].add(&contribution, arithmetic)?;
+                remainder_terms.try_reserve(1)?;
                 remainder_terms.push(TaylorRemainderTerm {
                     request: term.request,
                     kind: TaylorRemainder::MeanValue,
@@ -554,7 +573,7 @@ impl ExpressionProgram {
         let mut model = TaylorModel {
             source: self.clone(),
             request,
-            requests: requests.into(),
+            requests: shared_requests(requests)?,
             remainder_form,
             regularity: Some(regularity),
             terms,
@@ -586,7 +605,7 @@ impl ExpressionProgram {
             // Interval Taylor-mode recurrences avoid the expression swell of
             // repeatedly differentiated partial formulas. Natural evaluation of
             // those formulas remains the bound when a recurrence is unavailable.
-            let partials = match recurrence::bounds(
+            let mut partials = match recurrence::bounds(
                 self,
                 &variables,
                 &model.request,
@@ -606,11 +625,14 @@ impl ExpressionProgram {
                         )?,
                 ),
             };
-            let mut lagrange_remainder = vec![zero()?; outputs];
+            let mut lagrange_remainder = filled_row(outputs, zero()?)?;
+            model
+                .remainder_terms
+                .try_reserve_exact(omitted.len().min(graph.remaining_work()))?;
             for &index in &omitted {
                 graph.charge(1)?;
                 let spec = &model.requests[index];
-                let bound = match &partials {
+                let bound = match &mut partials {
                     Partials::Recurrence(recurrence) => recurrence.coefficient(spec).clone(),
                     Partials::Natural(bounds) => bounds[outputs + index].clone(),
                 };
@@ -639,7 +661,7 @@ impl ExpressionProgram {
                 .any(|t| t.kind == TaylorRemainder::MeanValue)
             {
                 // Both forms enclose the same remainder over the whole domain.
-                let mut both = Vec::new();
+                let mut both = graph_row(outputs.min(graph.remaining_work()))?;
                 for (output, (mean, integral)) in
                     model.remainder.iter().zip(&lagrange_remainder).enumerate()
                 {
@@ -695,6 +717,8 @@ impl ExpressionProgram {
     /// exponent coordinates and convolution pairs. Repeated outputs reference
     /// the same node series, while each output lane has its own result row. Step
     /// `k` stores `k(k + 1)/2` pairs. Emitting a result entry consumes work.
+    /// Refused binding, recurrence or result storage propagates as
+    /// [`ExpressionError::StorageUnavailable`] inside [`TaylorError::Expression`].
     /// Scalar storage and total heap bytes have separate costs. A failed
     /// request publishes no partial table.
     #[allow(clippy::too_many_arguments)]
@@ -726,7 +750,7 @@ impl ExpressionProgram {
             return Err(shape(None));
         }
         graph.check_entries(&[bindings.len(), initial.len()])?;
-        let mut slots = Vec::new();
+        let mut slots = graph_row(bindings.len().min(graph.remaining_work()))?;
         for binding in bindings {
             graph.charge(1)?;
             slots.push(match *binding {
@@ -788,14 +812,12 @@ fn shifts(
     arithmetic: &mut DyadicBudget,
 ) -> Result<Vec<DyadicInterval>, TaylorError> {
     graph.check_entries(&[domain.len()])?;
-    domain
-        .iter()
-        .zip(center)
-        .map(|(value, center)| {
-            graph.charge(1)?;
-            Ok(value.sub(center, arithmetic)?)
-        })
-        .collect()
+    let mut result = graph_row(domain.len().min(graph.remaining_work()))?;
+    for (value, center) in domain.iter().zip(center) {
+        graph.charge(1)?;
+        result.push(value.sub(center, arithmetic)?);
+    }
+    Ok(result)
 }
 /// Bound a sparse centered monomial and its signed product. A proved zero factor gives exact zero without forming the monomial.
 fn contribution(
@@ -860,6 +882,14 @@ fn general_monomial_power(
         image.range.hull(arithmetic)?.finite_range(arithmetic)?,
     ))
 }
+/// Restore canonical axis order before enumerating powers or Jacobian columns.
+fn ordered_symbols(used: HashSet<SymbolId>) -> Result<Vec<SymbolId>, ExpressionError> {
+    let mut symbols = graph_row(used.len())?;
+    symbols.extend(used);
+    symbols.sort_unstable();
+    Ok(symbols)
+}
+
 /// Collect sorted distinct variable identifiers reachable from the validated output root.
 fn dependencies(
     source: &ExpressionDefinition,
@@ -868,9 +898,10 @@ fn dependencies(
 ) -> Result<Vec<SymbolId>, ExpressionError> {
     graph.check_entries(&[source.nodes.len(), 1])?;
     graph.charge(source.nodes.len() + 1)?;
-    let mut seen = vec![false; source.nodes.len()];
-    let mut tasks = vec![root];
-    let mut variables = BTreeSet::new();
+    let mut seen = filled_row(source.nodes.len(), false)?;
+    let mut tasks = graph_row(1)?;
+    tasks.push(root);
+    let mut variables = HashSet::new();
     while let Some(index) = tasks.pop() {
         graph.charge(1)?;
         if seen[index] {
@@ -881,12 +912,14 @@ fn dependencies(
         if let ExpressionNode::Variable(reference) = node {
             graph.check_entries(&[seen.len(), tasks.len(), variables.len(), 1])?;
             graph.charge(1)?;
+            variables.try_reserve(1)?;
             variables.insert(reference.id);
         }
         let inputs = node.inputs();
         let count = inputs.iter().flatten().count();
         graph.check_entries(&[seen.len(), tasks.len(), variables.len(), count])?;
         graph.charge(count)?;
+        tasks.try_reserve(count)?;
         if let Some(right) = inputs[1] {
             tasks.push(right);
         }
@@ -895,9 +928,10 @@ fn dependencies(
         }
     }
     graph.charge(variables.len())?;
-    Ok(variables.into_iter().collect())
+    ordered_symbols(variables)
 }
-/// Append all sparse powers for this output in total-degree order through the first omitted degree. A constant output needs only its zero-degree request.
+/// Append powers in total-degree order and return the number of omitted
+/// terms. A constant output needs only its zero-degree request.
 fn generate(
     output: usize,
     variables: &[SymbolId],
@@ -906,22 +940,26 @@ fn generate(
     degrees: &mut Vec<usize>,
     powers: &mut usize,
     graph: &mut ExpressionBudget,
-) -> Result<(), TaylorError> {
+) -> Result<usize, TaylorError> {
     graph.check_entries(&[requests.len(), degrees.len(), *powers, 3])?;
     graph.charge(3)?;
-    let mut frontier = vec![requests.len()];
+    let mut frontier = requests.len()..requests.len() + 1;
+    requests.try_reserve(1)?;
+    degrees.try_reserve(1)?;
     requests.push(CoefficientRequest {
         output,
         powers: Vec::new(),
     });
     degrees.push(0);
     if variables.is_empty() {
-        return Ok(());
+        return Ok(0);
     }
     let last = order.checked_add(1).ok_or(TaylorError::DegreeOverflow)?;
     for degree in 1..=last {
-        let mut next = Vec::new();
-        for parent in frontier.iter().copied() {
+        // Each degree occupies one contiguous range. Account for its
+        // logical frontier even though no separate index vector is needed.
+        let next = requests.len();
+        for parent in frontier.clone() {
             let lower = requests[parent].powers.last().map(|&(v, _)| v);
             for &variable in variables {
                 graph.charge(1)?;
@@ -942,7 +980,7 @@ fn generate(
                     degrees.len(),
                     total,
                     frontier.len(),
-                    next.len(),
+                    requests.len() - next,
                     3,
                 ])?;
                 graph.charge(
@@ -950,13 +988,15 @@ fn generate(
                         .checked_add(3)
                         .ok_or(ExpressionError::SizeExhausted)?,
                 )?;
-                let mut monomial = requests[parent].powers.clone();
+                let mut monomial = graph_row(length)?;
+                monomial.extend_from_slice(&requests[parent].powers);
                 if grow == 0 {
                     monomial.last_mut().expect("last variable").1 += 1;
                 } else {
                     monomial.push((variable, 1));
                 }
-                next.push(requests.len());
+                requests.try_reserve(1)?;
+                degrees.try_reserve(1)?;
                 requests.push(CoefficientRequest {
                     output,
                     powers: monomial,
@@ -965,9 +1005,9 @@ fn generate(
                 *powers = total;
             }
         }
-        frontier = next;
+        frontier = next..requests.len();
     }
-    Ok(())
+    Ok(frontier.len())
 }
 
 mod recurrence;

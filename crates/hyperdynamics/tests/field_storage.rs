@@ -850,3 +850,105 @@ fn sensitivity_storage() {
         Some(&[[request().end]])
     );
 }
+
+/// A linear time field exercises both coefficient tables, the omitted
+/// degree and subdomain reuse without local derivative templates.
+#[cfg(feature = "taylor-model")]
+#[test]
+fn centered_model() {
+    use hyperdynamics::field::taylor::FieldTaylorRequest;
+    let field = ExpressionField::<1>::from_definition(definition(1), &mut budget()).unwrap();
+    let time = DyadicInterval::new((-1).into(), 1.into(), 0).unwrap();
+    let state = BoxN::new([zero()]).unwrap();
+    let model = interrupt(|| {
+        let request = FieldTaylorRequest {
+            time: time.clone(),
+            state: state.clone(),
+            order: 2,
+        };
+        let field = &field;
+        move |b: &mut EnclosureBudget| field.taylor_model(request, b)
+    });
+    assert_eq!(model.identity(), field.identity());
+    assert_eq!(model.image().lanes(), Some(&[time]));
+    let proof = model.model().unwrap();
+    assert_eq!(proof.terms().len(), 3);
+    assert_eq!(
+        proof.coefficient_requests()[3].powers,
+        [(field.identity().time(), 3)]
+    );
+    assert_eq!(proof.remainder(), &[zero()]);
+    let image = interrupt(|| |b: &mut EnclosureBudget| model.enclose_on(&zero(), &state, b));
+    assert_eq!(image.lanes(), Some(&[zero()]));
+}
+
+/// The initial column is part of the ODE result even when degree zero
+/// bypasses all source evaluations. Retry from the unmodified lanes.
+#[cfg(feature = "taylor-model")]
+#[test]
+fn ode_initial_lanes() {
+    use hypersolve::expression_program::{
+        ExpressionBudget, ExpressionProgram, OdeBinding, TaylorError,
+    };
+    let graph = || ExpressionBudget::new(1000, 10000);
+    let program = ExpressionProgram::from_definition(definition(1).source, &mut graph()).unwrap();
+    let one = DyadicInterval::point(1.into(), 0).unwrap();
+    let (stop, retry) = refuse_last(Layout::new::<DyadicInterval>(), || {
+        program.ode_taylor_coefficients(
+            &[OdeBinding::Time, OdeBinding::State(0)],
+            &zero(),
+            std::slice::from_ref(&one),
+            0,
+            -64,
+            &mut graph(),
+            &mut hyperinterval::DyadicBudget::new(0, 0),
+        )
+    });
+    assert!(matches!(
+        stop,
+        Err(TaylorError::Expression(ExpressionError::StorageUnavailable))
+    ));
+    assert_eq!(retry.unwrap().unwrap(), [vec![one]]);
+}
+
+/// Six independent identity outputs require 42 distinct first partials.
+/// Exercise storage and cancellation across index growth, then verify
+/// every time and state column against the identity Jacobian.
+#[cfg(feature = "taylor-flow")]
+#[test]
+fn indexed_partials() {
+    use hypersolve::expression_program::ExpressionBudget;
+    let mut input = definition(6);
+    input.source.nodes = input
+        .state
+        .iter()
+        .map(|&id| ExpressionNode::Variable(SymbolRef::new(id, None)))
+        .collect();
+    input.source.outputs = (0..6).collect();
+    let field = ExpressionField::<6>::from_definition(input, &mut budget()).unwrap();
+    let program = interrupt(|| |b: &mut EnclosureBudget| field.flow_taylor(1, b));
+    let partials = program.stages()[1].derivatives().unwrap();
+    assert_eq!(partials.requests().len(), 42);
+    let values = partials
+        .program()
+        .eval_real(
+            &vec![hyperreal::Real::zero(); 7],
+            &mut ExpressionBudget::new(10000, 10000),
+        )
+        .unwrap();
+    for (i, request) in partials.requests().iter().enumerate() {
+        let row = i / 7;
+        let col = i % 7;
+        let variable = if col == 0 {
+            field.identity().time()
+        } else {
+            field.identity().state()[col - 1]
+        };
+        assert_eq!(request.output, row);
+        assert_eq!(request.powers, [(variable, 1)]);
+        assert_eq!(
+            values[partials.coefficient_output(i).unwrap()],
+            hyperreal::Real::from(i32::from(col == row + 1))
+        );
+    }
+}

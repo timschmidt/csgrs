@@ -248,11 +248,18 @@ impl<const N: usize> Measure for ClockEvolution<N> {
 }
 
 impl<const N: usize, S> Measure for FlowSensitivity<N, S> {
-    /// Count retained derivative steps and series terms, with bits from the whole-horizon matrix.
+    /// Count derivative steps and the largest number of nonconstant terms
+    /// retained by any step. Every series starts with the identity. A zero
+    /// term can end it early. With no steps the depth is zero. Read bits
+    /// from the whole-horizon derivative matrix.
     fn measure(&self) -> Option<perf_atlas::Shape> {
         shape(
             self.steps().len(),
-            self.options().terms,
+            self.steps()
+                .iter()
+                .map(|step| step.terms().len() - 1)
+                .max()
+                .unwrap_or(0),
             self.end_matrix()?.measure()?.bits,
         )
     }

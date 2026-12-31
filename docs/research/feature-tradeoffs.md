@@ -14,6 +14,19 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Taylor model tables and derivative lookups (30 December 2026)
+
+Keep fallible model and recurrence tables, degree ranges and shared
+derivative traversal storage. Across [25 paired cases](rustdoc-audit.part-6.md#taylor-model-tables-and-derivative-lookups-30-december-2026)
+no allocation count or peak increased. The order-eight bivariate
+model saved 1,652 requests and 13,760 peak bytes. Its median time
+fell 34.0%. Preparing order four took 17.6% less time. Four-step
+sensitivity took 3.3% longer with unchanged allocation counts.
+Optimized development examples `taylor_orders` and `flow_sensitivity`
+each grew by eight combined text, data and BSS bytes and by 2,808
+and 5,200 bytes on disk respectively. Recheck the lookup threshold
+with wider fields and the cost of long sensitivity histories.
+
 ### Taylor storage and sensitivity (30 December 2026)
 
 Keep the typed storage failures, fallible derivative tables, borrowed

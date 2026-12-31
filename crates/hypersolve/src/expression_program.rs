@@ -438,7 +438,8 @@ fn graph_row<T>(length: usize) -> Result<Vec<T>, ExpressionError> {
 #[cfg(any(
     feature = "coordinate-transition",
     feature = "qr-coordinates",
-    feature = "float-proposal-program"
+    feature = "float-proposal-program",
+    feature = "taylor-model"
 ))]
 fn shared<T>(data: T) -> Result<Arc<T>, ExpressionError> {
     Arc::try_new(data).map_err(|_| ExpressionError::StorageUnavailable)

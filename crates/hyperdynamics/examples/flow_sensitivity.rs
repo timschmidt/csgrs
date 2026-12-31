@@ -55,8 +55,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &mut budget,
     )?;
     // Release angle 1/2 ± 2^-12 rad, speed 0 ± 2^-12 rad/s, for one second in
-    // 256 steps of 2^-8 s, the default step limit. Larger steps stay sound but
-    // widen every enclosure.
+    // steps capped at 2^-8 s. Reaching the horizon in the default allowance
+    // of 256 segments requires every step to succeed at that duration.
     let request = EvolutionRequest {
         start: DyadicInterval::point(0.into(), 0)?,
         end: DyadicInterval::point(1.into(), 0)?,

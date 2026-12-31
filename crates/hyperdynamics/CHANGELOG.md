@@ -2,6 +2,9 @@
 
 ## 0.1.0 (unreleased)
 
+- The performance atlas reports the maximum nonconstant sensitivity
+  terms actually retained per step. A zero-duration run has depth zero.
+
 - Taylor programs, step contributions, adaptive histories and sensitivity
   tables report storage refusal. Endpoint and path terms stay paired.
   An adaptive step advances only after its accepted index is stored.

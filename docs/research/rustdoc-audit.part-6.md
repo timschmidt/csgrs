@@ -14031,3 +14031,158 @@ Local evidence branch `rustdoc-taylor-storage-20261230` at
 `e0b21204ac23eb46cf896f678d1575bb02490910` retains
 `docs/evidence/2026-12-30-taylor-storage` (132 files, 728,731 bytes,
 digest `a9f5a54ccc484b2de0b4f859be6cb17b84fef1142a4e0b5979f5de0a03ff206a`).
+
+## Taylor model tables and derivative lookups (30 December 2026)
+
+### Reproduction and changes
+
+On `6d25bfa57`, two isolated Hyperdynamics storage tests exited
+134. For a centered order-two model of a time field on [-1, 1],
+refusing one byte for dependency visitation aborted construction.
+A degree-zero ODE recurrence aborted on 72 bytes for the initial
+column. After the table changes, an additional 104-byte refusal
+traced to building the exact unit from a big integer. The exact
+backend now uses the rational unit in the same Real constructor.
+Sizes are local observations. The regressions select requests by
+allocation sequence or type layout.
+
+Hypersolve owns sparse requests, traversal, degree ranges, convolution
+splits, recurrence rows and image tables (P4–P6, P8–P10, P30,
+P35–P37). Reserve before growth, share completed requests and rows
+fallibly, and propagate storage refusal through the existing error
+chain. Only the eligible domain failures select formula fallback
+or an unavailable ODE recurrence. The graph charges still cover
+logical frontiers and dense entries. General scalar payloads, boxed
+local rules, affine and polynomial paths and total heap bounds need
+separate checks.
+
+Dependencies are sorted before use. Within each degree, extending
+nondecreasing axis lists preserves descending lexicographic order of
+the dense powers. Removing the last axis gives each child one parent.
+The recurrence searches that degree's range and keeps axis zero
+fastest in the ordered sums. An independent Cartesian enumeration
+checks all powers through degree four in zero to four dimensions,
+then compares every ordered split against pairwise sums. The
+degree-six bivariate limit remains 210 splits, rejected at 209.
+Derivative tasks reuse a drained stack. The first 32 memo entries
+use a reverse scan. A larger table reserves space before taking
+them. Lookup order never defines node or output order.
+
+The storage harness interrupts every allocation in centered construction,
+subdomain evaluation and the six-state identity field's 42 partials,
+checking refusal, cancellation and successful retry. Assertions include
+the source identity, cubic omitted request, exact image, zero remainder,
+time column and full state Jacobian. The degree-zero ODE case retries
+from the original lane. A separate coefficient test repeats five of
+36 requests across promotion and checks the node list and output mapping.
+
+The performance atlas reported depth eight for two constant-field
+steps retaining one nonconstant term each. The report now takes the
+largest retained count excluding the identity. Zero terms and no steps
+give depth zero. The first correction exposed a rejected identity on
+a zero-duration run. The atlas requires an end matrix for the whole
+horizon and checks identity for all five sources. The example also
+documents the default allowance of 256 integration segments.
+
+### Local measurements
+
+Six alternating release pairs on CPU 8 compare completed calls with
+the parent. All 25 dispatch and Debug records, including remaining
+budgets, matched byte for byte. In two allocation runs per version
+no measured request count, requested bytes, peak or retained bytes
+increased. Residual bytes after drop were zero. The table gives
+changes in medians and allocation counts for selected cases.
+
+| Case | Time | Requests | Peak bytes | Retained bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Prepare order four | −17.6% | −18 | 0 | 0 |
+| Prepare rotation order four | −12.0% | −66 | −88 | 0 |
+| Bivariate product and sum, order eight | −34.0% | −1,652 | −13,760 | −6,080 |
+| Four recurrence steps | −1.9% | −160 | −5,072 | −4,544 |
+| Four adaptive steps | −2.9% | −312 | −14,160 | −13,632 |
+| Sensitivity over four steps | +3.3% | 0 | 0 | 0 |
+
+Development binary sizes are split out in the
+[tradeoff ledger](feature-tradeoffs.md#taylor-model-tables-and-derivative-lookups-30-december-2026).
+These samples establish neither universal speedups nor shipped binary
+sizes or native serialization equality.
+
+### Reviewed files
+
+The 32 versions cover 12,387 lines. Sixteen lacked a matching parent
+record. For revisits the earlier whole-file digest and the intervening
+edits were checked. The review includes the storage and replay harnesses,
+benchmark inputs and assertions, examples, reachability policy and
+coordinate generators, and their fuzz entry points. Building the fuzz
+targets provides no claim about fuzz campaign coverage.
+
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/taylor/model.rs` `22160e2014785f146ecbec4659443dcf03355502ae16d6188b64ee4741a03637`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/taylor/model/recurrence.rs` `fbe694c05380d9d0e7b408fb0b90db791f9c1332c708106816384a13c31a451c`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/taylor.rs` `923ab117232221ff50efad1d8f105bdbfe8eae4c49012be3cc133a00e009c602`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program.rs` `847f4193bb92b676552df1e9905d6c8f6b2a2a83d331db63220406912e0b315d`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/field_storage.rs` `33d6b95c078355a1b7422f5cdb8d82ac67b6281f67767c8ed1c11bdb705cea83`
+- Whole-file SHA-256 `crates/hypersolve/tests/program_coefficients.rs` `4b7b69abd35240370c500f012c95874ccf11369d2823344a23984f2f48906702`
+- Whole-file SHA-256 `crates/hypersolve/tests/program_taylor_model.rs` `9a8f55ac461e5ac51d78bbd925b587bee6c779441fb97f41744e09ef6445e0c3`
+- Whole-file SHA-256 `crates/hypersolve/tests/program_taylor_mean_value.rs` `ca4a2f03271b9166ade0eca518479943d2d4d44baa31ffea5c87bc8785503c93`
+- Whole-file SHA-256 `crates/hypersolve/tests/program_taylor_recurrence.rs` `6a8d585a1e9b205c6644580f1aacedf34778e9f12470c25923c39da565d4092a`
+- Whole-file SHA-256 `crates/hypersolve/tests/program_taylor_ode.rs` `61ae10c39aef10f26b3b1e13b9b92344ec12f38d4b2dfceaf152a4bcb6a2dc41`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/field_taylor_model.rs` `4845df2b8da5f4f982a7092664d1d4ee06157f99f3f0804cb3a972e261bd97df`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/field_taylor_recurrence.rs` `01d98b50f763d417eb77e602da0d37ff93428b7cf858c30956c4bd90a50529e2`
+- Whole-file SHA-256 `crates/hypersolve/benches/taylor_model_orders.rs` `390922ec984bbab24b036a23860abd0a1cb071cf898aafa45bcd63d459aa0159`
+- Whole-file SHA-256 `crates/hypersolve/tests/support/replay_comparison.rs` `8807a7cf233a65f519ef122d943773c0aaadc12945234c091cf568767fc685d2`
+- Whole-file SHA-256 `crates/hypersolve/tests/support/replay_binary.rs` `1c129f6f497fecbcd1b51c7470077ae782b3037455d6db5e3412a3d2eef3c76a`
+- Whole-file SHA-256 `crates/hypersolve/tests/support/replay_record.rs` `de4277e295925a0c22a12eb253f2a50a96500e4b9447046cdf9a14c412b3d5ff`
+- Whole-file SHA-256 `crates/hyperdynamics/benches/taylor_flow.rs` `0a877c2995053ee0a921d4df149d6867cc143de549d198c864d58ccdad8f3dd3`
+- Whole-file SHA-256 `crates/hyperdynamics/benches/taylor_evolution.rs` `fed9c66aef3be5026eca7481b856f4c3c48a171ae177ac3c93a18ccc331cf824`
+- Whole-file SHA-256 `crates/hyperdynamics/benches/adaptive_taylor.rs` `869e17477454b588467c1ee9c31814ca84c2a17c988edc259cc1086b40393bf1`
+- Whole-file SHA-256 `crates/hyperdynamics/examples/perf_atlas.rs` `6a41cd8e302d6c593630146a42ca9223c85e3b0987f4ddcce095f6949892ba28`
+- Whole-file SHA-256 `crates/hyperdynamics/examples/perf_atlas/report.rs` `ce6132eefaeac009d9c5c6fd51a2b9e1bc570dc09e9f36b6e3d765ff11cc6686`
+- Whole-file SHA-256 `crates/hyperdynamics/examples/flow_sensitivity.rs` `85e626081512d8041f211ee1375e4b84c26ce2dfe5bf34d1817916ed431cfc48`
+- Whole-file SHA-256 `crates/hyperdynamics/examples/expression_field.rs` `e8da41fccc6d55fb28f2afbdaa9c017538ab798c3e7271197697afbced3c80b3`
+- Whole-file SHA-256 `crates/hyperdynamics/examples/rk_proposal.rs` `a117ce128164cc048af434e88f8adf6c84861f0dec5f7b438020f21ad0142779`
+- Whole-file SHA-256 `crates/hyperdynamics/examples/reachability.rs` `f7fc850c3657c7993ba526ee13a862ce0b241c860489f0a5aca066ecf1063e7a`
+- Whole-file SHA-256 `crates/hyperdynamics/examples/coordinates.rs` `18c21aedb08d054870e1d8ac86d10789ff81f703ce75ad11ed98372277873d28`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/support/reachability_policy.rs` `a733e359bb47fc283785b571f1b1374898d2afcc56e60b0f079be86cabf6930a`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/support/coordinate_change.rs` `c8ed0a4ba77fd4d15b226bf9591961c56530924dd37643d9d0b58d050766f799`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/support/exponential_oracle.rs` `7530fea4e22d3e8c724c466958e1b81d6f72abe52bd3027fb816b20325f10390`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/reachability_policy.rs` `d80dd3e78fda96c238f96f50682d6c55c8279193756a90eb7170f926662e064a`
+- Whole-file SHA-256 `crates/hyperdynamics/fuzz/fuzz_targets/coordinate_change.rs` `ccf23c501acbf45f2ad23c6e4db1b3649979a67d5f62cadb43c9c694bac8b405`
+- Whole-file SHA-256 `crates/hyperdynamics/fuzz/fuzz_targets/reachability_policy.rs` `2886306b6eccb794ee99b0646536644d17b6e53d70128005ad9cd47c62612d90`
+
+### Checks and limits
+
+The archived stable run passed 584 tests across 78 summaries, nightly
+159 across 16 and release 297 across 35. Release also produced 86
+successful benchmark cases. The final examples supersede the earlier
+atlas inventory and passed 13 tests each on nightly, stable and release.
+These counts overlap. The checks include the focused solver suites,
+dynamics integrations, feature subsets, doctests, certified physics
+flow, validated dynamics and fuzz builds. Expanded test inventories
+were checked for ten solver suites, six dynamics suites and two examples.
+
+The rebuilt dynamics comparison passed 242 direct WASI tests, 21
+fresh WASI replay cases and three native-only tests. For the solver,
+91 direct tests passed and 12 fresh child records matched across four
+native parents. Formatting and warnings-denied Clippy passed for both
+owners including all targets and features and focused selections.
+All-feature public and private Rustdoc checks passed.
+
+| Crate | Fields | Public pages | Private build pages | Public methods | Private build methods |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Hyperdynamics | 416 | 140 | 198 | 266 | 300 |
+| Hypersolve | 2,310 | 1,098 | 2,456 | 1,359 | 1,667 |
+
+Literal docs covered 103,901 of 105,806 parsed declarations. The
+others had 1,902 inner module docs and three included READMEs.
+All 1,300 block-local declarations, 115 integration digests and
+staged patch replay passed. Full workflows waived.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+still agrees with the archived 20 issue IDs, 40 failures, four
+controls and the R7 split of three failures and five passes.
+No new CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-taylor-frontier-20261230` at
+`fd6ffaf0ff7efefa90be1fe870424263ae0e3ad5` retains
+`docs/evidence/2026-12-30-taylor-frontier` (116 files, 502,902 bytes,
+digest `a718c4f820945fbc3933795fdcba02f92448c78429e17a369b2105dde58865a7`).

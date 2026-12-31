@@ -25,10 +25,11 @@ pub use model::TaylorRequest;
 ///
 pub use model::TaylorTerm;
 use num::BigInt;
+#[cfg(feature = "taylor-affine")]
+use std::{collections::BTreeMap, sync::Arc};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{HashMap, TryReserveError},
     fmt,
-    sync::Arc,
 };
 use triomphe::Arc as Shared;
 
@@ -146,6 +147,22 @@ impl From<ExpressionError> for TaylorError {
     }
 }
 
+impl From<TryReserveError> for TaylorError {
+    /// Preserve the graph storage diagnostic through the model layer.
+    fn from(error: TryReserveError) -> Self {
+        ExpressionError::from(error).into()
+    }
+}
+
+/// Publish a complete ordered request list for a model or its derivative program.
+fn shared_requests(
+    requests: Vec<CoefficientRequest>,
+) -> Result<Shared<[CoefficientRequest]>, ExpressionError> {
+    Ok(Shared::try_from_header_and_vec((), requests)
+        .map_err(|_| ExpressionError::StorageUnavailable)?
+        .into())
+}
+
 /// Immutable association of an exact source and requested normalized partials.
 ///
 /// The executable retains every original output first, then one coefficient per
@@ -255,9 +272,7 @@ impl ExpressionProgram {
                 powers: super::copy_row(&request.powers).map_err(ExpressionError::from)?,
             });
         }
-        let requests: Shared<[CoefficientRequest]> = Shared::try_from_header_and_vec((), copied)
-            .map_err(|_| ExpressionError::StorageUnavailable)?
-            .into();
+        let requests = shared_requests(copied)?;
         if requests.is_empty() {
             budget.charge(0)?;
             return Ok(CoefficientProgram {
@@ -271,11 +286,11 @@ impl ExpressionProgram {
         let one = builder.push(ExpressionNode::Constant(Real::one()))?;
         // Both tables are lookup-only. Traversal and emission follow source
         // operands and request order, independent of bucket order.
-        let mut memo = HashMap::new();
-        let mut normalized = HashMap::new();
+        let mut derivatives = Derivatives::default();
+        let mut normalized = Memo::Short(Vec::new());
         for request in requests.iter() {
             builder.budget.charge(1)?;
-            let value = if let Some(&value) = normalized.get(request) {
+            let value = if let Some(value) = normalized.get(request) {
                 value
             } else {
                 let mut root = source.outputs[request.output];
@@ -288,7 +303,7 @@ impl ExpressionProgram {
                             variable,
                             zero,
                             one,
-                            &mut memo,
+                            &mut derivatives,
                             requests
                                 .len()
                                 .checked_add(powers)
@@ -325,11 +340,10 @@ impl ExpressionProgram {
                     powers,
                     normalized.len(),
                     1,
-                    memo.len(),
+                    derivatives.memo.len(),
                 ])?;
                 builder.budget.charge(1)?;
-                normalized.try_reserve(1).map_err(ExpressionError::from)?;
-                normalized.insert(request, value);
+                normalized.insert(request, value)?;
                 value
             };
             builder.budget.charge(1)?;
@@ -344,6 +358,77 @@ impl ExpressionProgram {
         })
     }
 }
+/// Short derivative paths and small request lists can scan contiguous
+/// entries. Once a list grows, index its keys without changing emission order.
+enum Memo<K> {
+    /// Search recently computed entries first for short partial paths.
+    Short(
+        /// Distinct keys in insertion order paired with generated node indices.
+        Vec<(K, usize)>,
+    ),
+    /// Promote larger sets once to bound the cost of scanning for a match.
+    Indexed(
+        /// All earlier associations plus new entries, used only for lookup.
+        HashMap<K, usize>,
+    ),
+}
+impl<K: Eq + std::hash::Hash + Copy> Memo<K> {
+    /// Number of distinct records charged to the graph workspace.
+    fn len(&self) -> usize {
+        match self {
+            Self::Short(rows) => rows.len(),
+            Self::Indexed(index) => index.len(),
+        }
+    }
+    /// Lookup by request contents or by the original node and symbol.
+    fn get(&self, key: K) -> Option<usize> {
+        match self {
+            Self::Short(rows) => rows.iter().rev().find(|row| row.0 == key).map(|row| row.1),
+            Self::Indexed(index) => index.get(&key).copied(),
+        }
+    }
+    /// Record a previously unseen key after graph admission. Reserve the
+    /// complete replacement before moving any entries during promotion.
+    fn insert(&mut self, key: K, value: usize) -> Result<(), ExpressionError> {
+        match self {
+            Self::Short(rows) if rows.len() < 32 => {
+                rows.try_reserve(1)?;
+                rows.push((key, value));
+            }
+            Self::Short(rows) => {
+                let mut index = HashMap::new();
+                index.try_reserve(rows.len() + 1)?;
+                index.extend(rows.drain(..));
+                index.insert(key, value);
+                *self = Self::Indexed(index);
+            }
+            Self::Indexed(index) => {
+                index.try_reserve(1)?;
+                index.insert(key, value);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Workspace for one construction. Every successful derivative drains
+/// the stack. The next one reuses its capacity and all proved node indices.
+struct Derivatives {
+    /// Generated derivative of a node with respect to one bound symbol.
+    memo: Memo<(usize, SymbolId)>,
+    /// Pending postorder visits with a flag for the return from children.
+    tasks: Vec<(usize, bool)>,
+}
+impl Default for Derivatives {
+    /// A new construction starts with no allocated rows or retained proofs.
+    fn default() -> Self {
+        Self {
+            memo: Memo::Short(Vec::new()),
+            tasks: Vec::new(),
+        }
+    }
+}
+
 /// Append the derivative of one graph root with respect to a bound symbol.
 /// Visit operands left first using an explicit postorder stack. Memo entries
 /// hold node indices and can also refer to earlier generated derivatives.
@@ -355,16 +440,17 @@ fn derive(
     variable: SymbolId,
     zero: usize,
     one: usize,
-    memo: &mut HashMap<(usize, SymbolId), usize>,
+    workspace: &mut Derivatives,
     retained: usize,
 ) -> Result<usize, ExpressionError> {
+    let Derivatives { memo, tasks } = workspace;
     builder.budget.check_entries(&[retained, memo.len(), 1])?;
     builder.budget.charge(1)?;
-    let mut tasks = super::graph_row(1)?;
+    tasks.try_reserve(1)?;
     tasks.push((root, false));
     while let Some((index, ready)) = tasks.pop() {
         builder.budget.charge(1)?;
-        if memo.contains_key(&(index, variable)) {
+        if !ready && memo.get((index, variable)).is_some() {
             continue;
         }
         let node = &builder.definition.nodes[index];
@@ -375,7 +461,7 @@ fn derive(
                 .budget
                 .check_entries(&[retained, memo.len(), tasks.len(), count])?;
             builder.budget.charge(count)?;
-            super::schedule(&mut tasks, index, children[0], children[1])?;
+            super::schedule(tasks, index, children[0], children[1])?;
             continue;
         }
         // Demand scheduling differs from the complete-column Jacobian loop.
@@ -397,7 +483,9 @@ fn derive(
                 let arity = if operands[1].is_some() { 2 } else { 1 };
                 let mut terms = [zero; 2];
                 for column in 0..arity {
-                    let derivative = memo[&(inputs[column], variable)];
+                    let derivative = memo
+                        .get((inputs[column], variable))
+                        .expect("completed child");
                     if derivative == zero {
                         continue;
                     }
@@ -432,10 +520,9 @@ fn derive(
             .budget
             .check_entries(&[retained, memo.len(), tasks.len(), 1])?;
         builder.budget.charge(1)?;
-        memo.try_reserve(1)?;
-        memo.insert((index, variable), value);
+        memo.insert((index, variable), value)?;
     }
-    Ok(memo[&(root, variable)])
+    Ok(memo.get((root, variable)).expect("completed derivative"))
 }
 
 impl From<hyperinterval::IntervalError> for TaylorError {

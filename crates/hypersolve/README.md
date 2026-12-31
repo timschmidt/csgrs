@@ -229,6 +229,13 @@ current primitive grammar's open analytic domains, which can be stricter than
 value evaluation. Empty products remain explicit. Structural/native arithmetic
 budgets retain the scalar-refinement and heap-byte exclusions above.
 
+If the model cannot reserve its request, recurrence or image tables,
+it returns `TaylorError::Expression(ExpressionError::StorageUnavailable)`.
+The same applies to ODE coefficient tables, including the initial column.
+A refused allocation stops construction. A domain obstruction can still
+select the formula path for a centered model or yield `Ok(None)` for an
+ODE recurrence.
+
 At order one, `taylor_model_with` also accepts `TaylorRemainder::MeanValue`
 to bound the variation of the Jacobian from its center value. Read each
 remainder term’s `kind()` when interpreting its coefficient bound. Use

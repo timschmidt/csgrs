@@ -390,3 +390,37 @@ fn editing_a_coefficient_graph_keeps_the_certified_source_independent() {
         [Real::from(3), Real::one()]
     );
 }
+
+/// Request 36 distinct first derivatives, then repeat early and late
+/// keys after the short lookup tables have grown. A repeated request
+/// adds only its output and keeps the same source and derivative nodes.
+#[test]
+fn indexed_requests_reuse_early_and_late_partials() {
+    let ids: Vec<_> = (0..6).map(SymbolId).collect();
+    let outputs: Vec<_> = ids.iter().copied().map(Expr::anonymous_symbol).collect();
+    let source = ExpressionProgram::compile(&outputs, &ids, &mut budget()).unwrap();
+    let mut requests = Vec::new();
+    for output in 0..6 {
+        for &id in &ids {
+            requests.push(CoefficientRequest {
+                output,
+                powers: vec![(id, 1)],
+            });
+        }
+    }
+    let original = source.coefficients(&requests, &mut budget()).unwrap();
+    for i in [0, 1, 31, 32, 35] {
+        requests.push(requests[i].clone());
+    }
+    let repeated = source.coefficients(&requests, &mut budget()).unwrap();
+    let before = original.program().definition();
+    let after = repeated.program().definition();
+    assert_eq!(before.nodes, after.nodes);
+    assert_eq!(&after.outputs[..before.outputs.len()], before.outputs);
+    for (index, original_index) in (36..).zip([0, 1, 31, 32, 35]) {
+        assert_eq!(
+            after.outputs[repeated.coefficient_output(index).unwrap()],
+            before.outputs[original.coefficient_output(original_index).unwrap()]
+        );
+    }
+}

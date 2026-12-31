@@ -14,7 +14,8 @@
 //! Sweep and fuzz failures carry preparation, proposal or proof diagnostics.
 //! Resource shapes describe the returned result. Counts depend on the operation
 //! (graph nodes, box lanes, matrix entries, segments, windows, cells or noise
-//! columns). Depth describes graph depth, trajectory order or subdivision depth.
+//! columns). Depth describes graph depth, trajectory order, subdivision depth
+//! or the most nonconstant sensitivity terms retained in any one step.
 //! Bit counts measure stored constant payloads or endpoint mantissas. Reports
 //! with a shape retain the measured result in one box until the reader runs.
 #[path = "perf_atlas/report.rs"]
@@ -1087,42 +1088,39 @@ fn sensitivity<const N: usize>(
     let opts = options(steps, step);
     let options = SensitivityOptions { terms };
     let build = budget;
-    /// Retain the source and evaluate its sensitivity, checking the horizon status of that same source.
+    /// Require the derivative for the whole horizon, including a zero-duration
+    /// identity. Report the original stop if only a prefix was available.
     macro_rules! timed {
-        ($source:expr, $completed:pat) => {{
+        ($source:expr) => {{
             let source = Arc::new($source);
             measured(
                 move || source.sensitivity(options, &mut budget()),
                 |r| {
                     let sensitivity = checked(r.as_ref())?;
-                    done!(sensitivity.source().status(), $completed)
+                    sensitivity
+                        .end_matrix()
+                        .map(|_| ())
+                        .ok_or_else(|| format!("{:?}", sensitivity.source().status()))
                 },
             )
         }};
     }
     Ok(match method {
-        Method::Picard => timed!(
-            field::<N>(spec)?.integrate(request, opts, &mut build()),
-            EvolutionStatus::Completed
-        ),
-        Method::Taylor(order) => timed!(
-            program::<N>(spec, order)?.integrate(request, opts, &mut build()),
-            FlowTaylorEvolutionStatus::Completed
-        ),
-        Method::Qr(order, proposals) => timed!(
-            identity_chart::<N>(spec)?.integrate_qr(
-                request,
-                QrEvolutionOptions {
-                    window: time(1, step + 2),
-                    maximum_windows: steps.div_ceil(4) as usize + 4,
-                    taylor_order: (order > 0).then_some(order),
-                    native: opts,
-                    proposals,
-                },
-                &mut build()
-            ),
-            QrEvolutionStatus::Completed
-        ),
+        Method::Picard => timed!(field::<N>(spec)?.integrate(request, opts, &mut build())),
+        Method::Taylor(order) => {
+            timed!(program::<N>(spec, order)?.integrate(request, opts, &mut build()))
+        }
+        Method::Qr(order, proposals) => timed!(identity_chart::<N>(spec)?.integrate_qr(
+            request,
+            QrEvolutionOptions {
+                window: time(1, step + 2),
+                maximum_windows: steps.div_ceil(4) as usize + 4,
+                taylor_order: (order > 0).then_some(order),
+                native: opts,
+                proposals,
+            },
+            &mut build()
+        )),
         Method::Adaptive(maximum_order, limit) => timed!(
             field::<N>(spec)?
                 .adaptive_taylor(AdaptiveTaylorOptions {
@@ -1132,27 +1130,23 @@ fn sensitivity<const N: usize>(
                     maximum_quality_halvings: 16,
                     native: opts,
                 })
-                .integrate(request, &mut build()),
-            AdaptiveTaylorStatus::Completed
+                .integrate(request, &mut build())
         ),
-        Method::Noise(order, noise) => timed!(
-            program::<N>(spec, order)?.integrate_noise(
-                Arc::new(FlowNoiseState::new(
-                    time(0, 0),
-                    request.initial,
-                    &mut build()
-                )?),
-                request.end,
-                FlowNoiseEvolutionOptions {
-                    maximum_noise: noise,
-                    remainder: Default::default(),
-                    native: opts,
-                    ..FlowNoiseEvolutionOptions::default()
-                },
+        Method::Noise(order, noise) => timed!(program::<N>(spec, order)?.integrate_noise(
+            Arc::new(FlowNoiseState::new(
+                time(0, 0),
+                request.initial,
                 &mut build()
-            ),
-            FlowNoiseEvolutionStatus::Completed
-        ),
+            )?),
+            request.end,
+            FlowNoiseEvolutionOptions {
+                maximum_noise: noise,
+                remainder: Default::default(),
+                native: opts,
+                ..FlowNoiseEvolutionOptions::default()
+            },
+            &mut build()
+        )),
     })
 }
 
@@ -1585,7 +1579,7 @@ fn run_atlas(atlas: &mut Atlas) {
         "evolution",
         "initial-state sensitivity by horizon",
         "horizon (multiples of the Picard step cap)",
-        "EvolutionReport::sensitivity with 8 series terms, over a completed first-order Picard evolution of n step caps from a near-point box (width 2^-20). The evolution is built outside the timer; each call derives every segment's Peano–Baker terms, tail and composed derivative. Stopped sources are marked as failures.",
+        "EvolutionReport::sensitivity with up to 8 nonconstant series terms, over a completed first-order Picard evolution of n step caps from a near-point box (width 2^-20). The evolution is built outside the timer; each call derives every segment's Peano–Baker terms, tail and composed derivative. Stopped sources are marked as failures.",
     );
     for spec in evolving {
         atlas.sweep(
@@ -1610,7 +1604,7 @@ fn run_atlas(atlas: &mut Atlas) {
         "evolution",
         "initial-state sensitivity by series terms",
         "Peano–Baker terms per segment",
-        "EvolutionReport::sensitivity over 16 Picard step caps, by the number of nonconstant series terms per segment. Zero terms keep identity plus the certified tail.",
+        "EvolutionReport::sensitivity over 16 Picard step caps, by the requested cap on nonconstant series terms per segment. Depth records the largest count actually retained. Zero terms keep identity plus the certified tail.",
     );
     for spec in evolving {
         atlas.sweep(
@@ -1635,7 +1629,7 @@ fn run_atlas(atlas: &mut Atlas) {
         "evolution",
         "initial-state sensitivity by source method",
         "horizon (multiples of the source step cap)",
-        "sensitivity with 8 series terms over completed Picard, order-4 Taylor, adaptive Taylor (orders 1..=6, endpoint remainder limit 2^-20), order-3 QR-frame and order-4 affine-noise (at most 2 columns, default rounding and cutoff) evolutions of n step caps from a box of width 2^-6, as in the QR integrate sweep. Each source is built outside the timer; every method derives from the Picard proofs its segments retain, and QR adds two chart products per segment plus one exact transition per frame change.",
+        "sensitivity with up to 8 nonconstant series terms over completed Picard, order-4 Taylor, adaptive Taylor (orders 1..=6, endpoint remainder limit 2^-20), order-3 QR-frame and order-4 affine-noise (at most 2 columns, default rounding and cutoff) evolutions of n step caps from a box of width 2^-6, as in the QR integrate sweep. Each source is built outside the timer; every method derives from the Picard proofs its segments retain, and QR adds two chart products per segment plus one exact transition per frame change.",
     );
     for (label, method) in [
         ("Picard", Method::Picard),
@@ -2433,6 +2427,55 @@ mod tests {
         let shape = derivative.shape().unwrap();
         assert_eq!((shape.nodes, shape.depth), (1, 4));
         assert!(shape.bits > 0);
+    }
+
+    /// A constant field has a zero Jacobian. Each step stores the identity
+    /// and at most one nonconstant term, even under a much higher cap.
+    #[test]
+    fn sensitivity_depth_counts_the_retained_series() {
+        let spec = Spec::new("constant", vec![Expr::int(2)], vec![0.0], -3, -6);
+        for (steps, terms, depth) in [(2, 8, 1), (2, 0, 0), (0, 8, 0)] {
+            let result = call(&job(
+                &spec,
+                Op::Sensitivity {
+                    method: Method::Picard,
+                    steps,
+                    terms,
+                    width: -6,
+                },
+            ));
+            assert!(result.succeeded(), "{:?}", result.reason());
+            let shape = result.shape().unwrap();
+            assert_eq!((shape.nodes, shape.depth), (steps, depth));
+            assert_eq!(shape.bits, 1);
+        }
+    }
+
+    /// Every supported source yields the identity derivative at time
+    /// zero without constructing a segment or a sensitivity series.
+    #[test]
+    fn sensitivity_identity_has_no_series_for_any_source() {
+        let spec = Spec::decay();
+        for method in [
+            Method::Picard,
+            Method::Taylor(2),
+            Method::Adaptive(3, -10),
+            Method::Qr(2, QrProposalPolicy::EveryWindow),
+            Method::Noise(2, 1),
+        ] {
+            let result = call(&job(
+                &spec,
+                Op::Sensitivity {
+                    method,
+                    steps: 0,
+                    terms: 8,
+                    width: -6,
+                },
+            ));
+            assert!(result.succeeded(), "{:?}", result.reason());
+            let shape = result.shape().unwrap();
+            assert_eq!((shape.nodes, shape.depth, shape.bits), (0, 0, 1));
+        }
     }
 
     /// Empty Cartesian carriers retain no lane or matrix-entry payloads.

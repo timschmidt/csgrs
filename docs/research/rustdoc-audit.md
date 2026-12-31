@@ -66705,15 +66705,19 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Taylor storage and sensitivity](rustdoc-audit.part-6.md#taylor-storage-and-sensitivity-30-december-2026)
 
+## Taylor model tables and derivative lookups (30 December 2026)
+
+[Taylor model tables and derivative lookups](rustdoc-audit.part-6.md#taylor-model-tables-and-derivative-lookups-30-december-2026)
+
 ## Next work
 
-At this checkpoint 586 Rust files match explicit versions and 3,032
+At this checkpoint 602 Rust files match explicit versions and 3,016
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
-Measure short derivative lookups and higher-dimensional preparation.
-Follow nested Taylor model requests, frontier growth, recurrence,
-affine history and wide scalar storage. Read the remaining bodies in
-the replay suites changed for single-thread execution. Check Hypersolve's bivariate binding
+Follow reachability and chart transport, remaining replay suites,
+affine and polynomial Taylor tables, noise histories, boxed local
+rules and wide scalar storage. Check wider derivative lookup workloads.
+Check Hypersolve's bivariate binding
 and output vectors and local boxed derivative rules. Revisit named
 symbol copying and primitive estimate initialization on wide inputs.
 Review the remaining Hypercurve

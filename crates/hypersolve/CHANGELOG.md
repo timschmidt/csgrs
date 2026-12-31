@@ -2,6 +2,10 @@
 
 ## [0.4.0] - Unreleased
 
+- Centered Taylor models, subdomain queries and ODE series report table
+  storage failures. Dense partials use degree ranges to locate convolution
+  pairs. Short derivative paths share traversal storage across requests.
+
 - `ExpressionProgram::copy_definition` makes a budgeted editable copy.
   Coefficient construction now reports storage refusal for the sparse
   requests, graph, traversal stack and derivative lookup tables.
