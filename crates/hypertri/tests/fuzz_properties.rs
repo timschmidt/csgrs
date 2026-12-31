@@ -91,7 +91,8 @@ proptest! {
     })]
 
     #[test]
-    /// Check spatial insertion keeps the distinct input sites in order and emits valid indices.
+    /// Require certified construction and validation under both policies,
+    /// preserving every distinct integer site and bounding all face indices.
     fn fuzz_spatial_delaunay_remains_exact_and_index_preserving(
         coordinates in prop::collection::vec((-30i32..30, -30i32..30), 5..20),
     ) {
@@ -104,19 +105,20 @@ proptest! {
             .into_iter()
             .map(|(x, y)| p(x, y))
             .collect::<Vec<_>>();
-        let triangulation = hypertri::cdt::delaunay_spatial(&APPROX, &points)
-            .unwrap()
-            .value;
-
-        triangulation.validate(&APPROX).unwrap();
-        prop_assert_eq!(triangulation.points(), points.as_slice());
-        prop_assert!(
-            triangulation
-                .triangles()
-                .iter()
-                .flatten()
-                .all(|&index| index < points.len())
-        );
+        for context in [TriangulationContext::new(PredicatePolicy::STRICT), APPROX] {
+            let result = hypertri::cdt::delaunay_spatial(&context, &points).unwrap();
+            prop_assert_eq!(result.certainty, hypertri::TriangulationCertainty::Certified);
+            let triangulation = result.value;
+            prop_assert_eq!(triangulation.validate(&context).unwrap().certainty, result.certainty);
+            prop_assert_eq!(triangulation.points(), points.as_slice());
+            prop_assert!(
+                triangulation
+                    .triangles()
+                    .iter()
+                    .flatten()
+                    .all(|&index| index < points.len())
+            );
+        }
     }
 
     #[test]
@@ -307,7 +309,7 @@ proptest! {
 
     #[test]
     /// Require the prescribed rectangle diagonal through both constrained entry points.
-    fn fuzz_cdt_recovers_opposite_rectangle_diagonal_by_flips(
+    fn fuzz_cdt_recovers_requested_rectangle_diagonal(
         x in -100i32..100,
         y in -100i32..100,
         width in 1i32..100,

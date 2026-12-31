@@ -373,7 +373,9 @@ fn serialized_certificate_tags_make_the_private_inventory_drift_detecting() {
 }
 
 #[test]
-/// Require the qualified closure comparison for a repeated symbolic endpoint.
+/// A symbolic duplicate needs the terminal comparison. Earcut can
+/// remove a closing endpoint. Point-set insertion rejects duplicates
+/// even when spatial scheduling is enabled.
 fn unresolved_opaque_terminal_form_still_crosses_policy_boundary() {
     let sine = Real::e().sin();
     let cosine = Real::e().cos();
@@ -404,6 +406,42 @@ fn unresolved_opaque_terminal_form_still_crosses_policy_boundary() {
         assert_triangle_indices(&outcome.value, vertices.len(), 2);
     }
 
-    #[cfg(not(feature = "earcut"))]
-    let _ = (&vertices, STRICT, APPROX);
+    #[cfg(feature = "cdt")]
+    for build in [hypertri::cdt::delaunay, hypertri::cdt::delaunay_spatial] {
+        for context in [STRICT, APPROX, STRICT] {
+            let error = build(&context, &vertices).unwrap_err();
+            if context.predicate_policy() == PredicatePolicy::STRICT {
+                assert!(matches!(
+                    error,
+                    hypertri::Error::PredicateUndecided {
+                        predicate: "point2_equal",
+                        ..
+                    }
+                ));
+            } else {
+                assert_eq!(
+                    error,
+                    hypertri::Error::InvalidInput {
+                        reason: "duplicate points are not supported"
+                    }
+                );
+            }
+        }
+    }
+    #[cfg(not(any(feature = "earcut", feature = "cdt")))]
+    {
+        assert!(
+            hyperlimit::point2_equal(&vertices[0], &vertices[4], STRICT.predicate_policy())
+                .value()
+                .is_none()
+        );
+        assert!(matches!(
+            hyperlimit::point2_equal(&vertices[0], &vertices[4], APPROX.predicate_policy()),
+            hyperlimit::PredicateOutcome::Decided {
+                value: true,
+                certainty: hyperlimit::Certainty::Approximate,
+                ..
+            }
+        ));
+    }
 }

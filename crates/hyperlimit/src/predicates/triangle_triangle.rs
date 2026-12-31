@@ -1077,7 +1077,8 @@ mod tests {
         );
     }
 
-    /// Exercise unresolved degeneracy, plane, edge, and projected contact paths.
+    /// Distinguish proved projected separation from unresolved
+    /// degeneracy, plane, edge and projected contact decisions.
     ///
     /// The fixtures mostly call internal strict helpers and assert Unknown without
     /// requiring a specific need/stage. One helper call deliberately supplies
@@ -1205,15 +1206,37 @@ mod tests {
             Real::from(-1),
             Real::from(0),
         );
+        // The first endpoint has undecided side relative to x = 0.
+        // Both endpoints lie on y = -1, below the entire triangle.
+        let xy = |p: &Point3| crate::geometry::Point2::new(p.x.clone(), p.y.clone());
         assert!(matches!(
-            coplanar_segment_intersects_triangle(
-                [&outside_start, &outside_end],
-                [&planar[0], &planar[1], &planar[2]],
-                PredicatePolicy::STRICT,
-                &mut DecisionTrace::default(),
+            crate::orient2(
+                &xy(&planar[2]),
+                &xy(&planar[0]),
+                &xy(&outside_start),
+                PredicatePolicy::STRICT
             ),
-            Err(UnknownDecision { .. })
+            PredicateOutcome::Unknown {
+                needed: RefinementNeed::RealRefinement,
+                ..
+            }
         ));
+        let mut trace = DecisionTrace::default();
+        for segment in [
+            [&outside_start, &outside_end],
+            [&outside_end, &outside_start],
+        ] {
+            assert!(matches!(
+                coplanar_segment_intersects_triangle(
+                    segment,
+                    [&planar[0], &planar[1], &planar[2]],
+                    PredicatePolicy::STRICT,
+                    &mut trace,
+                ),
+                Ok(false)
+            ));
+            assert_ne!(trace.certainty, Certainty::Approximate);
+        }
 
         let shared_shift = terminal_zero();
         let coplanar_unknown = [

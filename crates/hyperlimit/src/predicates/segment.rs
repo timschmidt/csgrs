@@ -594,10 +594,11 @@ pub fn classify_segment3_intersection_with_policy(
 
 /// Classify closed planar segments from four ordered orientations and endpoint incidence.
 ///
-/// All four signs are obtained before selecting the all-collinear, proper-crossing,
-/// or endpoint-touch/disjoint branch. Collinear reversed endpoints can be Identical;
-/// point segments are included. Accumulates consumed receipts and stops on an
-/// encountered Unknown. The collinear branch stores at most four borrowed
+/// If one line has an undecided turn, two strictly matching signs on the
+/// other line still prove Disjoint. Otherwise the first missing sign propagates.
+/// A storage refusal always stops the search. Collinear reversed endpoints
+/// can be Identical. Point segments are included. The result combines the
+/// consumed receipts. The collinear branch stores at most four borrowed
 /// endpoints inline. Scalar operations may allocate. The result labels
 /// contact without constructing intersection geometry.
 pub fn classify_segment_intersection_with_policy(
@@ -617,7 +618,8 @@ pub fn classify_segment_intersection_with_policy(
 /// contact at an endpoint also requires distinguishing a shared singleton
 /// from a touch. Without a confirmed collapse, use four orientations.
 /// The policy governs all predicate decisions, including any additional
-/// equality check. An unresolved decision propagates.
+/// equality check. An unresolved required decision propagates. A strictly
+/// separating line suffices even when the opposite test is undecided.
 pub fn classify_segment_intersection_with_policy_and_facts(
     a: &Point2,
     b: &Point2,
@@ -659,7 +661,8 @@ fn classify_segment_intersection_impl(
 ///
 /// Array order is `(a,b,c)`, `(a,b,d)`, `(c,d,a)`, `(c,d,b)`. Each accepted decided
 /// outcome must describe that current tuple; only policy acceptance of certainty
-/// is checked. Unknown/disallowed entries are recomputed in order. Collinear and
+/// is checked. Unknown/disallowed entries are recomputed as needed in order.
+/// A strict separating pair suffices if the other pair is undecided. Collinear and
 /// endpoint checks then use coordinate comparisons, combining consumed receipts.
 /// Claimed signs, stages, and source identities are not independently validated.
 pub fn classify_segment_intersection_with_known_orientations_and_policy(
@@ -673,12 +676,14 @@ pub fn classify_segment_intersection_with_known_orientations_and_policy(
     classify_segment_intersection_from_orientations(a, b, c, d, Some(orientations), policy)
 }
 
-/// Resolve four signs in tuple order, then classify collinearity, crossing, or endpoint contact.
+/// Resolve each pair in tuple order. After a missing sign, only strict
+/// separation by the other line can complete the classification.
 ///
 /// Accepted retained outcomes bypass determinant evaluation. All-zero signs invoke
 /// collinear endpoint collection; two opposite sign pairs give Proper. Remaining
 /// zero-sign endpoints are checked in order until contact is found, after which
-/// later endpoint checks are skipped. Unknown preserves its reason/stage.
+/// later endpoint checks are skipped. Return the first unresolved sign
+/// with its original reason and stage unless a storage failure intervenes.
 fn classify_segment_intersection_from_orientations(
     a: &Point2,
     b: &Point2,
@@ -692,19 +697,36 @@ fn classify_segment_intersection_from_orientations(
     // Resolve the four orientations in this order, reusing policy-admissible
     // caller outcomes when supplied; later interval decisions use the same policy.
     let triples = [(a, b, c), (a, b, d), (c, d, a), (c, d, b)];
-    let mut signs = [Sign::Zero; 4];
-    for (index, (first, second, point)) in triples.into_iter().enumerate() {
+    let mut turn = |index: usize| {
+        let (first, second, point) = triples[index];
         let outcome =
             match retained.and_then(|retained| reusable_orientation(retained[index], policy)) {
                 Some(outcome) => outcome,
                 None => orient2d_with_policy(first, second, point, policy),
             };
-        signs[index] = match decided(outcome, &mut trace) {
-            Ok(sign) => sign,
-            Err(unknown) => return unknown.into_outcome(),
-        };
+        decided(outcome, &mut trace)
+    };
+    let mut pair = |i| -> Result<_, UnknownDecision> { Ok([turn(i)?, turn(i + 1)?]) };
+    let first = pair(0);
+    if let Err(error) = first
+        && error.needed == RefinementNeed::StorageUnavailable
+    {
+        return error.into_outcome();
     }
-    let [o1, o2, o3, o4] = signs;
+    let (o1, o2, o3, o4) = match (first, pair(2)) {
+        (Ok([a, b]), Ok([c, d])) => (a, b, c, d),
+        (_, Err(error)) if error.needed == RefinementNeed::StorageUnavailable => {
+            return error.into_outcome();
+        }
+        (Ok([x, y]), Err(_)) | (Err(_), Ok([x, y])) if x == y && x != Sign::Zero => {
+            return PredicateOutcome::decided(
+                SegmentIntersection::Disjoint,
+                trace.certainty,
+                trace.stage,
+            );
+        }
+        (Err(error), _) | (_, Err(error)) => return error.into_outcome(),
+    };
 
     if o1 == Sign::Zero && o2 == Sign::Zero && o3 == Sign::Zero && o4 == Sign::Zero {
         return match classify_collinear_segments(a, b, c, d, policy, &mut trace) {
@@ -2532,21 +2554,42 @@ mod tests {
         ));
     }
 
-    /// Require Unknown for selected later orientation, normal, collinear, and parameter decisions.
-    ///
-    /// Despite the name, assertions do not constrain the reported escalation stage.
+    /// Distinguish a redundant late orientation from a required one.
+    /// Require Unknown for unresolved normal, collinear and parameter tests.
     #[test]
     fn strict_segment_classifiers_propagate_each_late_uncertainty_stage() {
+        let strict = PredicatePolicy::STRICT;
         let unresolved_d = Point2::new(terminal_zero(), real(1));
         assert!(matches!(
+            orient2d_with_policy(&p2(0, 1), &unresolved_d, &p2(0, 0), strict),
+            PredicateOutcome::Unknown { .. }
+        ));
+        assert_eq!(
             classify_segment_intersection_with_policy(
                 &p2(0, 0),
                 &p2(4, 0),
                 &p2(0, 1),
                 &unresolved_d,
-                PredicatePolicy::STRICT,
+                strict,
+            )
+            .value(),
+            Some(SegmentIntersection::Disjoint)
+        );
+        // With opposite heights the contact at the origin depends on
+        // the third turn. No strict pair separates the segments.
+        let straddling_d = Point2::new(unresolved_d.x, real(-1));
+        assert!(matches!(
+            classify_segment_intersection_with_policy(
+                &p2(0, 0),
+                &p2(4, 0),
+                &p2(0, 1),
+                &straddling_d,
+                strict,
             ),
-            PredicateOutcome::Unknown { .. }
+            PredicateOutcome::Unknown {
+                needed: RefinementNeed::RealRefinement,
+                ..
+            }
         ));
 
         let normal_unknown_end = Point3::new(real(0), real(1), &Real::from(1) + &terminal_zero());
@@ -3069,6 +3112,46 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// One endpoint lies on the extension of the other segment. The
+    /// opposite line strictly separates both endpoints, independently
+    /// of the unresolved turn. Moving the contact into the segment
+    /// makes the missing turn essential.
+    #[test]
+    fn symbolic_extension_separation_survives_reversal_and_swap() {
+        let strict = PredicatePolicy::STRICT;
+        let a = p2(0, 0);
+        let b = p2(2, 2);
+        let c = Point2::new(real(3) + terminal_zero(), real(3));
+        let d = p2(1, 0);
+        let inside = Point2::new(real(1) + terminal_zero(), real(1));
+        for (u, v) in [(&a, &b), (&b, &a)] {
+            for (x, y) in [(&c, &d), (&d, &c)] {
+                for (p, q, r, s) in [(u, v, x, y), (x, y, u, v)] {
+                    for policy in [strict, APPROX, strict] {
+                        let result = classify_segment_intersection_with_policy(p, q, r, s, policy);
+                        assert_eq!(result.value(), Some(SegmentIntersection::Disjoint));
+                        if policy == strict {
+                            assert!(!matches!(
+                                result,
+                                PredicateOutcome::Decided {
+                                    certainty: Certainty::Approximate,
+                                    ..
+                                }
+                            ));
+                        }
+                    }
+                }
+            }
+            assert!(matches!(
+                classify_segment_intersection_with_policy(u, v, &inside, &d, strict),
+                PredicateOutcome::Unknown {
+                    needed: RefinementNeed::RealRefinement,
+                    ..
+                }
+            ));
         }
     }
 }

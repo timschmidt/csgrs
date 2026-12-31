@@ -236,8 +236,10 @@ impl ConstrainedTriangulation {
 ///
 /// Distinct collinear sites retain their indices and give no faces. For
 /// more than four sites, insert in caller order and enlarge the temporary
-/// enclosing triangle until hull coverage succeeds. There is no fixed retry
-/// bound. A failed face, cavity or hull reservation returns
+/// enclosing triangle until hull coverage succeeds. Certified coordinate
+/// intervals can enclose sites whose extrema cannot be ordered. If the
+/// face walk cannot decide a turn, scan the circumdisks directly. There
+/// is no fixed retry bound. A failed face, cavity or hull reservation returns
 /// [`Error::ReservationFailed`] immediately, including during a hull retry.
 /// Coincident sites and undecided required predicates return errors.
 /// Check the outcome's certainty before using the result as certified
@@ -297,8 +299,8 @@ fn delaunay_from_validated_owned(
 /// function can choose different valid diagonals than [`delaunay`]. Callers
 /// that require the historical insertion-order tie topology should use
 /// [`delaunay`]. The same collinear, duplicate, retry and certainty rules
-/// apply. If a coordinate comparison for the schedule is undecided,
-/// construction stops before insertion. The schedule uses one index
+/// apply. If a median comparison is undecided, that round uses
+/// caller order. The schedule uses one index
 /// per site. A refused permutation returns [`Error::ReservationFailed`].
 pub fn delaunay_spatial(
     context: &TriangulationContext,
@@ -938,7 +940,7 @@ impl Index<usize> for EnclosedSites<'_> {
 
 /// Repeat the same permutation (caller order if absent) with doubled seed
 /// scale until finite faces cover the convex hull. A failed reservation or
-/// predicate stops the operation. There is no attempt or total-work limit.
+/// required predicate stops the operation. There is no attempt or total-work limit.
 fn incremental_delaunay(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
@@ -1061,8 +1063,9 @@ fn incremental_delaunay_attempt(
 }
 
 /// Group caller indices by the capped trailing-zero count of a deterministic hash.
-/// Traverse the highest levels first and partition each round spatially. Coordinate
-/// comparisons can fail before any site is inserted.
+/// Traverse the highest levels first and partition each round spatially.
+/// Restore caller order within a round if a coordinate comparison is
+/// undecided. The schedule never supplies a geometric ordering proof.
 fn brio_insertion_order(evaluator: &PredicateEvaluator, points: &[Point2]) -> Result<Vec<usize>> {
     // A minimum first-round population avoids spending exact spatial-sort
     // comparisons on many tiny buckets. Above that floor, splitmix-assigned
@@ -1101,7 +1104,15 @@ fn brio_insertion_order(evaluator: &PredicateEvaluator, points: &[Point2]) -> Re
     }
     let mut start = 0;
     for &end in rounds.iter().rev() {
-        spatial_median_order(evaluator, points, &mut order[start..end], false)?;
+        let round = &mut order[start..end];
+        if let Err(error) = spatial_median_order(evaluator, points, round, false) {
+            if !error.is_deferrable_predicate() {
+                return Err(error);
+            }
+            // Quickselect only swaps indices. Undo even a partial partition
+            // without allocating another permutation or comparing coordinates.
+            round.sort_unstable();
+        }
         start = end;
     }
     Ok(order)
@@ -1374,7 +1385,8 @@ fn neighbor_edge_hash(from: usize, to: usize) -> usize {
 
 /// Walk from the last face across the first negatively oriented side of each positive
 /// face. Return a containing face including its boundary, or `None` on an empty mesh, hull
-/// exit or revisit. Unavailable turns propagate.
+/// exit, revisit or undecided turn. Both callers can search exhaustively
+/// without relying on this walk. Storage failures still propagate.
 fn locate_triangle(
     evaluator: &PredicateEvaluator,
     points: &(impl Index<usize, Output = Point2> + ?Sized),
@@ -1400,9 +1412,13 @@ fn locate_triangle(
         .into_iter()
         .enumerate()
         {
-            if predicates::orient2(evaluator, &points[from], &points[to], &points[point])?
-                == Sign::Negative
-            {
+            let side =
+                match predicates::orient2(evaluator, &points[from], &points[to], &points[point]) {
+                    Ok(side) => side,
+                    Err(error) if error.is_deferrable_predicate() => return Ok(None),
+                    Err(error) => return Err(error),
+                };
+            if side == Sign::Negative {
                 crossed_edge = true;
                 let Some(neighbor) = neighbors[current][edge_index] else {
                     return Ok(None);
@@ -1454,21 +1470,26 @@ fn add_cavity_edge(edges: &mut Vec<Edge>, edge: Edge) -> Result<()> {
     Ok(())
 }
 
-/// Center a temporary triangle on the site bounds. For a positive seed scale, use the
-/// longer span times that scale plus one as the base offset. Construction needs ordered
-/// extrema and exact division by two.
+/// Center a temporary triangle on the site bounds. For the insertion
+/// scales (at least 64), either the longer span or the sum of both
+/// nonnegative spans gives a sufficient size. If an extremum comparison
+/// is undecided, enclose the sites without choosing extreme indices.
 fn super_triangle(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
     scale: &Real,
 ) -> Result<[Point2; 3]> {
-    let bounds = Bounds::from_points(evaluator, points)?;
+    let bounds = match Bounds::from_points(evaluator, points) {
+        Err(error) if error.is_deferrable_predicate() => Bounds::enclose(points).ok_or(error)?,
+        result => result?,
+    };
     let dx = PredicateEvaluator::sub(&bounds.max_x, &bounds.min_x);
     let dy = PredicateEvaluator::sub(&bounds.max_y, &bounds.min_y);
-    let span = if evaluator.cmp(&dx, &dy)? == std::cmp::Ordering::Less {
-        dy
-    } else {
-        dx
+    let span = match evaluator.cmp(&dx, &dy) {
+        Ok(std::cmp::Ordering::Less) => dy,
+        Ok(_) => dx,
+        Err(error) if error.is_deferrable_predicate() => PredicateEvaluator::add(&dx, &dy),
+        Err(error) => return Err(error),
     };
     let one = PredicateEvaluator::from_i64(1);
     let two = PredicateEvaluator::from_i64(2);
@@ -1495,20 +1516,52 @@ fn super_triangle(
     ])
 }
 
-/// Coordinate extrema used to position and size one enclosing triangle.
+/// Coordinate bounds used only to position and size one enclosing triangle.
 #[derive(Clone, Debug)]
 struct Bounds {
-    /// Least horizontal coordinate under the operation policy.
+    /// Lower horizontal bound.
     min_x: Real,
-    /// Greatest horizontal coordinate under the operation policy.
+    /// Upper horizontal bound.
     max_x: Real,
-    /// Least vertical coordinate under the operation policy.
+    /// Lower vertical bound.
     min_y: Real,
-    /// Greatest vertical coordinate under the operation policy.
+    /// Upper vertical bound.
     max_y: Real,
 }
 
 impl Bounds {
+    /// Union certified rational intervals in one pass. The precision
+    /// exponent applies to each unscaled computable basis. Width affects
+    /// only the seed size. No interval endpoint replaces an input site.
+    /// An empty slice or missing enclosure leaves the original error live.
+    fn enclose(points: &[Point2]) -> Option<Self> {
+        /// A coarse enclosure suffices even for a much smaller site cloud.
+        const PRECISION: i32 = -32;
+        let (first, rest) = points.split_first()?;
+        let [mut min_x, mut max_x] = first.x.certified_rational_interval(PRECISION)?;
+        let [mut min_y, mut max_y] = first.y.certified_rational_interval(PRECISION)?;
+        for point in rest {
+            for (value, min, max) in [
+                (&point.x, &mut min_x, &mut max_x),
+                (&point.y, &mut min_y, &mut max_y),
+            ] {
+                let [lo, hi] = value.certified_rational_interval(PRECISION)?;
+                if lo < *min {
+                    *min = lo;
+                }
+                if hi > *max {
+                    *max = hi;
+                }
+            }
+        }
+        Some(Self {
+            min_x: min_x.into(),
+            max_x: max_x.into(),
+            min_y: min_y.into(),
+            max_y: max_y.into(),
+        })
+    }
+
     /// Scan a nonempty slice in caller order. Ties keep the earlier coordinate. Abort on
     /// an empty slice or an undecided comparison.
     fn from_points(evaluator: &PredicateEvaluator, points: &[Point2]) -> Result<Self> {
@@ -2987,4 +3040,7 @@ mod tests {
             }
         );
     }
+
+    /// Regression cases for symbolic comparisons during incremental insertion.
+    mod spatial;
 }

@@ -22598,3 +22598,88 @@ digest `d430a3d292641096090ea15f782348449103f00b32d68b58b8038057c9e097a4`).
 - Whole-file SHA-256 `crates/hypertri/tests/planar_storage.rs` `fbf4c631c1536cfa11440bfecbb0e63545c2c0d65e53c93d05ab25a615167276`
 - Whole-file SHA-256 `crates/hypertri/src/collinear.rs` `74862ef12c3ec50289d79e24d297ca9b1cf560eb2a02a5d814b4ac54e977953d`
 - Whole-file SHA-256 `crates/hypertri/src/cdt.rs` `bb3faa64ffff68466be7157d779c376d18341736a0c4765d305ba7518302ed77`
+
+## Spatial insertion and segment separation (31 December 2026)
+
+Reviewed Hypertri's spatial regressions, corefinement cells, generated
+properties, scalar fixtures, Delaunay and dispatch benchmarks, report
+callback and report example. Refreshed the CDT driver and Hyperlimit
+segment and triangle-pair reviews against their recorded versions.
+Hypertri now has 39 of 54 current file versions and Hyperlimit 73 of
+73. This work covers P4, P6, P8, P9, P19, P30 and P37.
+
+- On `66edba55d16a5f8241902baceb76de9b9c73e28f`, the two insertion
+  schedules on 129 five- or six-site inputs stopped 87 times on an
+  orientation and eight times on ordering. Of 163 completed meshes,
+  162 stopped at a segment predicate during strict validation. The
+  inputs use a sine addition identity for zero in one coordinate.
+  Four reduced builder tests and one segment test reproduced the
+  failures. Changing only the walk recovered all 87 orientation cases.
+- An undecided turn can abandon the adjacency walk. Bowyer–Watson
+  then scans all active circumdisks and topology insertion checks
+  faces directly. An undecided spatial partition restores just that
+  hash round to caller order by sorting its indices in place. This
+  ordering never proves a geometric comparison. Other rounds retain
+  their median schedule. Consumed terminal decisions still qualify
+  the operation.
+- If extremum selection fails, a linear pass unions certified rational
+  enclosures, requesting exponent −32 for each computable basis.
+  Width affects only the temporary seed. The sum of the two spans
+  bounds either one when their order is undecided. Input coordinates
+  stay exact. A missing interval preserves the original comparison
+  failure. Tests cover interruption and retry, a required unresolved
+  in-circle sign, symbolic duplicates and strict policy after a
+  permissive call. There is no cumulative resource or retry bound.
+- Hyperlimit can now prove closed segments disjoint when both endpoints
+  lie strictly on one side of the opposite line, even if a turn on
+  the other support is undecided. Otherwise the first missing sign
+  propagates. A storage refusal takes precedence. Both reversals and
+  operand exchange are covered. The earlier planar and projected
+  separation inputs retain direct checks of their unresolved turns.
+  Straddling and tangent contacts still require a proof.
+- A separate CDT consumer certified construction and validation in
+  all 258 cases. Integer enumeration of every noncollinear triple and
+  its circumdisk independently checked complete face sets and positive
+  winding. All 163 previous successes retained their ordered faces.
+  These results apply to this finite grid.
+- Stable passed 336 Hypertri and 594 Hyperlimit all-feature tests,
+  library and test Clippy with warnings denied, and private Rustdoc.
+  Three CDT feature selections passed 495 test executions, Clippy
+  and private docs. The no-feature scalar controls passed. Rust 1.95
+  passed 283 tests and WASI passed 243. WASI ignored one expected
+  panic in the triangle-index helper, which passed natively.
+  Downstream checks passed 201 tests across Hypermesh, Hypercurve,
+  Hypergraphics, Hyperpath and modeling I/O.
+- Nightly checked 195 Hypertri and 267 Hyperlimit fields and public
+  and private links. Expanded checks covered 201 and 339 library tests,
+  50 integration tests and two report example tests. Raw hidden pages
+  lack prose for 38 of 302 Hypertri and 26 of 367 Hyperlimit generated
+  members, all compiler Eq checks. Supplemental annotations verified
+  separately. Direct nightly `cargo rustdoc --bench delaunay` omitted
+  the library and development dependencies. Using Cargo's benchmark
+  compiler arguments, both benchmark inventories and links passed.
+  Six Criterion smoke workloads and the dispatch executable ran.
+  No performance comparison is claimed.
+- Literal documentation covered 1,303 of 1,303 block-local declarations
+  and 104,674 of 106,675 parsed declarations. The remainder use 1,998
+  inner module comments and three README inclusions. All 115 integration
+  digests, 15 Rustdoc test checks, formatting and patch replay passed.
+  The CORE report matched archived observations and controls. No fresh
+  upstream run or new defect is claimed. Full workflow checks were waived.
+
+Local evidence branch `rustdoc-spatial-20261231` at
+`2b321e49b08dcfdcea6fd6b1e20e11677d341680` retains
+`docs/evidence/2026-12-31-spatial` (100 files, 608,710 bytes,
+digest `dbcf02340d8ab39851193ed75103ac8b4384a92a6a6d0e579c0ea4f78c36e9c0`).
+
+- Whole-file SHA-256 `crates/hypertri/src/cdt.rs` `f3fd021099d2ac4429b81b2fd1f6d395d2be5febb1a0f498c0a95d351c2caf90`
+- Whole-file SHA-256 `crates/hypertri/src/cdt/tests/spatial.rs` `f50da23f485da88bd90199a08baebe4ed93fac9afb4b4b5b22318c5b099ecd21`
+- Whole-file SHA-256 `crates/hyperlimit/src/predicates/segment.rs` `980bd99bbce6e6d3f349434bf434067f2d061653b5727dc23f5b92085fe25883`
+- Whole-file SHA-256 `crates/hypertri/benches/delaunay.rs` `5dcd660efe20419310d4dee3363b2384c3f08244c211cdfc5724a0fac575d961`
+- Whole-file SHA-256 `crates/hypertri/benches/support/benchmark_report.rs` `1c48f116d7a7720fcedadb70b98e883d978becd00bc3b03de762e0f168689b59`
+- Whole-file SHA-256 `crates/hypertri/examples/write_benchmarks_md.rs` `e511d6c9f12d89e2256597c3cb294369fd40fc7f5a79720086f3da29d797c9a9`
+- Whole-file SHA-256 `crates/hyperlimit/src/predicates/triangle_triangle.rs` `c27ad5ff79a1e70f4e5e77c3871733ede2622e05c572850bd3c2e8d68ae82c90`
+- Whole-file SHA-256 `crates/hypertri/tests/fuzz_properties.rs` `30a64362e72df322962c71b13a505fe60b9a15a0cee0aabd6a39c2731a79b5db`
+- Whole-file SHA-256 `crates/hypertri/tests/real_representations.rs` `69c012092999becb46bb851fd84e255ada3e5caf1190c902beed691b1ef2e673`
+- Whole-file SHA-256 `crates/hypertri/tests/corefinement_cells.rs` `30ad3815107e62fdf658dda7f519bcb951748ffe302d47e62963cef7efb9132e`
+- Whole-file SHA-256 `crates/hypertri/benches/dispatch_trace.rs` `8526952d7a9ca900d7a20170aeb1333e1c58a3b4f6f1f6b5e38c69e75372f412`
