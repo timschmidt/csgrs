@@ -544,6 +544,8 @@ fn refused_triple_roots() {
 fn refused_line_graph() {
     let source = contour(&[(0, 0), (4, 0), (0, 4)]);
     let run = || source.straight_skeleton();
+    row::<EdgeEventCandidate2, _>(3, run);
+    growing::<EdgeEventCandidate2, _>(run);
     checked_row::<StraightSkeletonNode2, _>(3, 0, run);
     checked_row::<usize, _>(1, 0, run);
     growing::<StraightSkeletonNode2, _>(run);
@@ -585,6 +587,16 @@ fn refused_split_graph() {
         (0, 8),
     ]);
     let run = || source.straight_skeleton();
+    // Populate the small rational pool before matching the queue layout.
+    // A cold inverse can request the same 88 bytes on x86-64. The typed
+    // workspace check in row also targets the queue independently.
+    assert_eq!(run().unwrap().stage(), StraightSkeletonStage2::Complete);
+    row::<GeneralLineEvent2, _>(1, run);
+    row::<ActiveWavefrontCycle2, _>(1, run);
+    growing::<GeneralLineEvent2, _>(run);
+    growing::<(usize, StableSplitCandidate2), _>(run);
+    #[cfg(feature = "dispatch-trace")]
+    count_dispatch(185, 346, run);
     checked_row::<StraightSkeletonNode2, _>(16, 0, run);
     checked_row::<StraightSkeletonArc2, _>(16, 0, run);
     checked_row::<usize, _>(5, 0, run);
@@ -593,4 +605,107 @@ fn refused_split_graph() {
     let graph = result.skeleton().unwrap();
     assert_eq!((graph.nodes().len(), graph.arcs().len()), (14, 13));
     assert_eq!(graph.maximum_time(), &r(1));
+}
+
+/// A failed bound is a storage error. In particular, it supplies no
+/// evidence that a contour's self-contact is geometrically undecided.
+#[test]
+fn refused_validation_bounds() {
+    let source = contour(&[(0, 0), (4, 0), (0, 4)]);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let run = || source.straight_skeleton();
+        let expected = evaluate_under(policy, run).certified().unwrap().unwrap();
+        assert_eq!(expected.stage(), StraightSkeletonStage2::Complete);
+        let refused = evaluate_under(policy, || Point2::refuse_storage(0, run))
+            .certified()
+            .unwrap();
+        assert_storage_blocker(refused, CurveOperation2::StraightSkeleton);
+        assert_eq!(
+            evaluate_under(policy, run).certified().unwrap().unwrap(),
+            expected
+        );
+    }
+    for reason in [
+        UncertaintyReason::StorageUnavailable,
+        UncertaintyReason::BudgetExhausted,
+    ] {
+        let failure = self_contact_blocker(Classification::Uncertain(reason)).unwrap_err();
+        assert_eq!(failure, storage::proof_error(reason));
+    }
+    assert_eq!(
+        self_contact_blocker(Classification::Uncertain(UncertaintyReason::RealSign)).unwrap(),
+        Some(StraightSkeletonBlocker2::UncertainSelfContact)
+    );
+}
+
+/// The input and its self-contact checks have already succeeded when
+/// the builders reserve their first event rows. Observe cancellation
+/// inside the search before the public result wrapper can intervene.
+#[test]
+fn cancelled_line_search() {
+    let triangle = contour(&[(0, 0), (4, 0), (0, 4)]);
+    let lines = triangle
+        .segments()
+        .iter()
+        .map(|segment| match segment {
+            Segment2::Line(line) => line,
+            _ => unreachable!(),
+        })
+        .collect::<Vec<_>>();
+    let supports = moving_line_supports(&lines, RealSign::Positive).unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for general in [false, true] {
+            let token = CancellationToken::new();
+            let run = || {
+                if general {
+                    build_general_line_straight_skeleton(
+                        &supports,
+                        &lines,
+                        RealSign::Positive,
+                        &policy,
+                    )
+                } else {
+                    build_convex_straight_skeleton(&supports, &lines, &policy)
+                }
+            };
+            let attempt = evaluate_with_cancellable_budget(
+                policy.predicate_policy(),
+                WorkBudget::UNLIMITED,
+                &token,
+                || {
+                    let result = if general {
+                        interrupt_workspace_for::<GeneralLineEvent2, _>(
+                            1,
+                            0,
+                            Some(token.clone()),
+                            run,
+                        )
+                    } else {
+                        interrupt_workspace_for::<EdgeEventCandidate2, _>(
+                            3,
+                            0,
+                            Some(token.clone()),
+                            run,
+                        )
+                    };
+                    assert!(matches!(
+                        result,
+                        Err(crate::CurveError::UncertainFiniteCurveProjection {
+                            reason: UncertaintyReason::BudgetExhausted
+                        })
+                    ));
+                },
+            );
+            assert_eq!(attempt.result.unwrap_err().kind(), WorkKind::Cancellation);
+            let (graph, groups, ties) = evaluate_under(policy.predicate_policy(), run)
+                .certified()
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                (graph.nodes().len(), graph.arcs().len(), groups, ties),
+                (4, 3, 1, 1)
+            );
+        }
+    }
 }

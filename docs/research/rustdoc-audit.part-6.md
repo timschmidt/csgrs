@@ -16585,3 +16585,155 @@ digest `2b475fbb2e219f88d9cddcad031ee66a7b05b4fdcf8a1c7dcdb052bb2ee3e9a1`).
 - Whole-file SHA-256 `crates/hypercurve/tests/straight_skeleton_combs.rs` `9f88ec2e2d86e02f8aa9a376a6e04cab440a7a9c6b35cc2e231c1f0507ec25f4`
 - Whole-file SHA-256 `crates/hypercurve/tests/support/skeleton_comb.rs` `06b499101773e2a91a5a7b6d012076ea013af9a8aa113350c7c649d486f6d6e6`
 - Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_dispatch_trace.rs` `72dafa5ba362835f3c46adc59622c840b6ab26ff17fea291ed4a846f19fbea0a`
+
+## Line event storage and cyclic collapses (31 December 2026)
+
+### Domain and evidence of failure
+
+Hypercurve owns admission, candidate selection, adjacency and graph
+construction for oriented finite line contours. P6, P8–P11, P17–P20
+and P35–P37 require exact event and source identity, policy and
+certainty propagation, distinct failures and evidence from consumers.
+This pass updates three earlier reviews and adds three whole-file
+reviews. The six versions below contain 9,840 lines. Earlier reviews
+carry forward for unchanged sections.
+
+On `4c35a1220` all 98 skeleton unit tests passed. Refusing the
+triangle candidate row or the first active cycle in separate processes
+aborted 192- and 48-byte requests. The first tie also missed the
+checked growth hook. The one-slot event row shares an 88-byte layout
+with a rational pool entry on this host. A backtrace showed a cold
+inverse trying to publish the latter. Refusing that optional cache
+installation still allowed exact completion. A warmed queue refusal aborted the 88-byte request. Warm the contour before
+probing the layout and target the queue separately by type. The
+earlier split interruption test missed the new discovery-order field
+in the row type. The final test targets the complete tuple.
+
+Refusing the first shared point on the triangle hit a validation
+bound before the first trajectory. The original result was
+`InputValidation` with `UncertainSelfContact`. The dispatcher now
+preserves resource failure for the pair, line and mixed self-contact
+routes. The same distinction applies to the arc check, two-edge
+trajectory list and bubble candidate lists. A geometric unknown
+still blocks validation. A separate test refuses the affine point
+owner and recovers (1,1) on retry for x = t and y = t at time one.
+
+### Event selection and adjacency
+
+- Each line trajectory evaluates through checked point storage. The
+  first retained candidate supplies the minimum. A strict improvement
+  reuses its slot, a tie appends in encounter order and an undecided
+  time leaves the group intact. Checked growth covers relocation and
+  stable source records. Sorting uses the original position as the
+  last key. Relocation still checks later matches after ambiguity
+  because a predicate can remain undecided.
+- An active cycle pairs each outgoing support with the node where its
+  preceding vertex started. Within that cycle the source indices are
+  unique. Splits copy a target into distinct children. Subsequent
+  operations remove positions or partition a single cycle. A support
+  number by itself cannot identify an occurrence across children.
+- The two line builders share `line_builders/collapse.rs`. A checked
+  row marks positions before adding any arcs. The first candidate of
+  each contiguous run determines its node. A terminal suffix meeting
+  the prefix through position zero reuses the prefix node. An entire
+  ring has just one run. Disjoint runs still compare exact positions
+  and clocks. Each survivor either retains the old start or follows a
+  removed run whose node supplies its start. Those two cases exhaust
+  cyclic adjacency. This eliminates the pair maps and the convex
+  fallback search. Process cycles in descending order so removals
+  preserve unprocessed indices.
+- For all 498 nonempty masks on three through eight positions an
+  independent backward walk checks run membership, point labels,
+  times, every directed bisector and the remaining starts. These
+  synthetic cycles test topology only. Geometric tests cover the
+  measured triangle, rectangle, reflex, bridge, cross and comb cases.
+  The comb checks 185 Hyperlimit events and 346 zero constructions
+  under each policy. The triangle still checks 24 and 83 respectively.
+- Cancel at the first candidate allocation and inspect the private
+  builder's error before the caller checks publication. Both builders
+  recover the full triangle on retry. Polls in the search, terminal
+  pairing, relocation and collapse loops observe shared denial without
+  charging units. Scalar allocation, mixed adjacency and every nested
+  comparison are outside this storage and polling claim.
+
+### Cancellation harness
+
+The host counts requested heap growth during a cancellable two-arc
+fillet and stroke attempt. Its final counter still includes the
+token. Timing alone does not locate the interrupted step. The WASI
+fixture cancels at publication, checks that the weak path reference
+expires and verifies the source conics and determinants. The first
+WASI build failed twice with E0277 because the old caller used `From`
+for rational quadratics. Both configurations now use one path builder
+and checked chart conversion. The host test moved six lines. After
+accounting for both source line fields its discovery record matched
+byte for byte. The guest and host expanded tests were read separately.
+
+### Measured behavior
+
+The local examples compare 46 warmed cases, including two repeated
+triangle queries per policy. Complete debug results and dispatch
+snapshots matched and both policies certified the calls. The
+production sections matched the measured sources after excluding
+test modules and the added field documentation. Retained and final
+net bytes matched. The one-gap comb dropped from 113 to 98 requests
+and 7,312 to 6,032 peak live bytes. The cross dropped from 479 to 452
+requests and 22,024 to 20,488 peak bytes.
+
+At all nine sizes through 512 edges, the cold comb processes preserved
+the stage, counts, last event time and retained bytes with the result
+and after its disposal. At 512 edges requests fell from 3,041,561 to
+3,038,424, cumulative requested bytes from 359,023,976 to 358,418,056
+and peak growth from 1,491,720 to 1,490,456 bytes. The first three
+strict worker exits added 154,848, 2,480 and 832 net live bytes. The
+next five added zero. This repeats the earlier retention pattern.
+A failed optional rational pool installation was observed separately.
+Its contribution to early retained storage has not been measured.
+
+The repeat after builds used 16 alternating pairs per policy on each
+of CPUs 8 and 9. Median paired time ratios were 0.960–0.980 for
+rectangle construction, 1.003–1.009 for the one-gap comb, 1.008–1.011
+for the cross and 1.003–1.006 for the bridge. The view probe recorded
+0.932–0.941 for triangle trajectories, 1.064–1.076 for local triangle
+events, 1.057–1.075 for triangle splice events and 1.034–1.070 for
+smooth circle events. GNU size totals for the view, contact and line
+development probes fell by 8,204, 4,100 and 4,088 bytes. These are
+fixture observations. Shipped sizes and a total resource envelope
+remain unmeasured.
+
+### Checks and retained evidence
+
+- Stable all features passed 125 focused units, 53 integration tests
+  and 22 doctests. No default features passed 104 units and 22
+  integrations. Release passed 125 units and 27 integrations, the
+  benchmark and its shell checks. Nightly passed 178 tests and ran
+  the benchmark. WASI passed 52 tests with one host-only threaded
+  case excluded and the cancellation fixture replaced by its guest
+  branch. The corrected caller passed separately on stable, nightly
+  and release hosts and both WASI builds. Focused Clippy denied
+  warnings. The fuzzer replayed 24 fixed inputs.
+- The first private inventory caught an undocumented tuple field.
+  A stale inventory directory prevented pairing on the first retry.
+  Fresh warning-denied Rustdoc checked 3,452 fields, 603 public and
+  4,205 private pages and 671 public and 2,317 private derived methods.
+  Nightly checked 3,475 fields, 3,947 documented unit tests, eight
+  integration targets and the benchmark. Formatting and 115 registered
+  digests passed. The scanner counted 1,301 documented block locals
+  and 104,204 literal docs among 106,155 declarations. A separate pass
+  resolved 1,948 inner docs and three README inclusions.
+- Reconciled the CORE report against archived sources, 20 serial
+  IDs, 40 failed checks, four controls, R7 and the five R9 rows.
+  No new C++ run or upstream finding. The toolchains were unchanged.
+  Full workflows remain waived.
+
+Local evidence branch `rustdoc-candidates-20261231` at
+`aad8c025c83b1f696346abf1385387cb0b15f321` retains
+`docs/evidence/2026-12-31-candidates` (148 files, 761,937 bytes,
+digest `e7d2e3a06bb39ff32807b6ef36f2379fac7d7d41a1ef0d5a49681d0207a2727f`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton.rs` `9bd016808c146093d323998bf8b02c83b483a5f44e5e672bdddfcfd4d3abb415`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/line_builders.rs` `79885be5fd67d9e3bcfdf109f92ee96af1f69234b8f043c0a0cda790d1462630`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/line_builders/collapse.rs` `ede14828d412f896ece769fb28553eeccb9b629456e91022089de05820e614cd`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/tests/workspaces.rs` `d55cf8cc6771bd533700ef2844b5728e4da06ea6fbd4abe7a10255b33f5fa08c`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/line_builders/collapse/tests.rs` `d5603127152e6607204febef77111e8b053edd134c5334eeecc9783760d02aa0`
+- Whole-file SHA-256 `crates/hypercurve/tests/cancellation_release.rs` `b1236b3284435583514ff6a89ccc662e0529211281ca68c3fc50c226b0c88ab1`

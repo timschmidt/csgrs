@@ -1004,8 +1004,10 @@ struct VertexTrajectory2 {
 
 impl VertexTrajectory2 {
     /// Evaluate the untrimmed affine path at absolute wavefront time.
-    fn point_at(&self, time: &Real) -> Point2 {
-        Point2::new(
+    /// A refused coordinate owner stops scheduling before any candidate
+    /// can carry this point. The caller checks the active time interval.
+    fn point_at(&self, time: &Real) -> CurveResult<Point2> {
+        Point2::try_new(
             &self.origin_x + &self.velocity_x * time,
             &self.origin_y + &self.velocity_y * time,
         )
@@ -1307,6 +1309,21 @@ fn apply_recorded_splice_topology_transition(
     Ok(Ok(generated_support))
 }
 
+/// Decide whether the skeleton may start. Only geometric uncertainty
+/// belongs in input validation. Keep the original resource reason if
+/// the self-contact scan could not reserve its bounds or finish work.
+fn self_contact_blocker(
+    contact: Classification<bool>,
+) -> CurveResult<Option<StraightSkeletonBlocker2>> {
+    Ok(
+        match require_slots(crate::policy::optional_predicate(contact))? {
+            Some(false) => None,
+            Some(true) => Some(StraightSkeletonBlocker2::SelfContact),
+            None => Some(StraightSkeletonBlocker2::UncertainSelfContact),
+        },
+    )
+}
+
 impl Contour2 {
     /// Validate stored radii and both endpoint incidences before using circular
     /// carriers. Return the first unresolved source edge, or propagate an invalid radius.
@@ -1323,6 +1340,9 @@ impl Contour2 {
                         policy,
                     ))?
             {
+                if reason.is_resource_failure() {
+                    return Err(storage::proof_error(reason));
+                }
                 return Ok(Some((index, reason)));
             }
         }
@@ -2074,7 +2094,9 @@ impl Contour2 {
     /// turn is a self-contact and an undecided cover leaves the graph blocked.
     /// A denied work scope or cancellation blocks the query before
     /// construction or publication, including an empty result.
-    /// A refused workspace or result row returns a storage blocker.
+    /// Refusing a self-contact bound, line trajectory point, candidate
+    /// list or graph row returns a storage blocker. An undecided geometric
+    /// self-contact instead leaves the graph at input validation.
     pub fn straight_skeleton(&self) -> crate::ExactCurveResult<StraightSkeletonResult2> {
         crate::policy::curve_result_with_work(|| {
             self.straight_skeleton_with_policy(&crate::policy::principal_context())
@@ -2124,15 +2146,11 @@ impl Contour2 {
                 return Ok(evidence);
             }
             if let [first, second] = self.segments() {
-                let reason = match crate::self_intersect::validated_closed_pair_has_self_contact(
-                    first, second, policy,
-                )? {
-                    Classification::Decided(false) => None,
-                    Classification::Decided(true) => Some(StraightSkeletonBlocker2::SelfContact),
-                    Classification::Uncertain(_) => {
-                        Some(StraightSkeletonBlocker2::UncertainSelfContact)
-                    }
-                };
+                let reason = self_contact_blocker(
+                    crate::self_intersect::validated_closed_pair_has_self_contact(
+                        first, second, policy,
+                    )?,
+                )?;
                 if let Some(reason) = reason {
                     return Ok(blocked(StraightSkeletonStage2::InputValidation, reason));
                 }
@@ -2159,20 +2177,8 @@ impl Contour2 {
             }
         }
 
-        match self.has_self_contacts_with_policy(policy)? {
-            Classification::Decided(false) => {}
-            Classification::Decided(true) => {
-                return Ok(blocked(
-                    StraightSkeletonStage2::InputValidation,
-                    StraightSkeletonBlocker2::SelfContact,
-                ));
-            }
-            Classification::Uncertain(_) => {
-                return Ok(blocked(
-                    StraightSkeletonStage2::InputValidation,
-                    StraightSkeletonBlocker2::UncertainSelfContact,
-                ));
-            }
+        if let Some(reason) = self_contact_blocker(self.has_self_contacts_with_policy(policy)?)? {
+            return Ok(blocked(StraightSkeletonStage2::InputValidation, reason));
         }
 
         let Some(area) = self.signed_area_with_policy(policy)? else {
@@ -2389,6 +2395,9 @@ impl Contour2 {
         )?;
         let trajectories = match self.straight_skeleton_vertex_trajectories_with_policy(policy)? {
             Classification::Decided(trajectories) => trajectories,
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Err(storage::proof_error(reason));
+            }
             Classification::Uncertain(_) => {
                 return Ok(Some(StraightSkeletonResult2 {
                     stage: StraightSkeletonStage2::WavefrontPreparation,
@@ -2462,22 +2471,12 @@ impl Contour2 {
             }
             _ => return Ok(None),
         };
-        match self_contact {
-            Classification::Decided(false) => {}
-            Classification::Decided(true) => {
-                return Ok(Some(blocked_shape_preserving_evidence(
-                    self.segments().len(),
-                    StraightSkeletonStage2::InputValidation,
-                    StraightSkeletonBlocker2::SelfContact,
-                )));
-            }
-            Classification::Uncertain(_) => {
-                return Ok(Some(blocked_shape_preserving_evidence(
-                    self.segments().len(),
-                    StraightSkeletonStage2::InputValidation,
-                    StraightSkeletonBlocker2::UncertainSelfContact,
-                )));
-            }
+        if let Some(reason) = self_contact_blocker(self_contact)? {
+            return Ok(Some(blocked_shape_preserving_evidence(
+                self.segments().len(),
+                StraightSkeletonStage2::InputValidation,
+                reason,
+            )));
         }
         let Some(area) = self.signed_area_with_policy(policy)? else {
             return Ok(Some(blocked_shape_preserving_evidence(
@@ -2900,6 +2899,9 @@ fn certified_single_bubble_reduction(
     }
     let local_events = match contour.straight_skeleton_local_arc_events_with_policy(policy)? {
         Classification::Decided(events) => events,
+        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+            return Err(storage::proof_error(reason));
+        }
         Classification::Uncertain(_) => {
             return Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation));
         }
@@ -2943,6 +2945,9 @@ fn certified_single_bubble_reduction(
 
     let splices = match contour.straight_skeleton_splice_events_with_policy(policy)? {
         Classification::Decided(events) => events,
+        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+            return Err(storage::proof_error(reason));
+        }
         Classification::Uncertain(_) => {
             return Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation));
         }

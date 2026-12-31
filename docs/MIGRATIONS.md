@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Handle storage refusal during skeleton admission (2026-12-31)
+
+A refused self-contact bound now returns a `StorageUnavailable`
+error for `StraightSkeleton`. Use `UncertainSelfContact` only for
+an unresolved geometric test. The error can also occur when creating
+a line trajectory point, retaining tied candidates or recording a
+collapse. Retry with the original contour once storage is available.
+No public signature changed.
+
+The WASI cancellation fixture now uses the same `TryFrom` conversion
+as the host for both rational quadratic arcs. The chart and path must
+be constructed successfully before checking their release.
+
 ## Require completion for skeleton combs (2026-12-31)
 
 A split can finish one child with a terminal ridge while the other

@@ -1,4 +1,7 @@
-//! Heap retention after cancellation. Threaded tests stop an active stroke.
+//! Requested heap growth during cancellation of a fillet and stroke attempt.
+//! The host counter includes the test harness and all worker threads. The
+//! deadline may arrive during construction, filleting or stroking. The
+//! receipt identifies cancellation without pinpointing the interrupted step.
 //! Single-threaded WASI checks disposal of the source path at publication.
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicIsize, Ordering};
@@ -73,6 +76,14 @@ fn stroke_source_arcs() -> [RationalQuadraticBezier2; 2] {
     ]
 }
 
+/// Build the same directed two-arc path on the host and WASI. Both
+/// conversions allocate exact curve charts. A refused chart or invalid
+/// path must fail the fixture before it can count as a cancellation.
+fn stroke_source_path() -> CurvePath2 {
+    let [first, second] = stroke_source_arcs();
+    CurvePath2::try_new(vec![first.try_into().unwrap(), second.try_into().unwrap()]).unwrap()
+}
+
 /// Strokes the first trim-only radius-1/2 fillet solution with bevel joins and round caps.
 #[cfg(not(all(
     target_arch = "wasm32",
@@ -82,9 +93,7 @@ fn stroke_source_arcs() -> [RationalQuadraticBezier2; 2] {
 )))]
 fn filleted_arc_bevel_stroke() -> hypercurve::ExactCurveResult<hypercurve::CurveRegion2> {
     use hypercurve::{CurveCornerMode2, CurveFillet2, CurveRegion2, OffsetCap, OffsetCornerStyle2};
-    let [first, second] = stroke_source_arcs();
-    let path =
-        CurvePath2::try_new(vec![first.try_into().unwrap(), second.try_into().unwrap()]).unwrap();
+    let path = stroke_source_path();
     let filleted = path
         .fillet_vertex(
             1,
@@ -103,9 +112,11 @@ fn filleted_arc_bevel_stroke() -> hypercurve::ExactCurveResult<hypercurve::Curve
     )
 }
 
-/// Starts an unlimited-work strict worker with a 256 MiB stack and requests cancellation
+/// Starts a strict worker with an unlimited work budget and a 256 MiB stack. Cancel
 /// after `running_for`. Requires a typed cancellation on join. Returns process-wide live
-/// heap growth just before cancellation, peak growth and growth after the worker exits.
+/// heap growth just before cancellation, peak growth and growth after
+/// the worker exits. The caller still owns the cancellation token when
+/// measuring retention. Stack space and allocator overhead are excluded.
 #[cfg(not(all(
     target_arch = "wasm32",
     target_os = "wasi",
@@ -142,7 +153,7 @@ fn cancelled_attempt(running_for: std::time::Duration) -> (isize, isize, isize) 
     (running, peak, retained)
 }
 
-/// Requires six one-second attempts to reach cancellation with live heap allocations.
+/// Each of six attempts must show positive live growth after a one-second wait.
 /// After four warm-ups each of the last two must retain less than 1% of its peak growth.
 #[cfg(not(all(
     target_arch = "wasm32",
@@ -199,8 +210,7 @@ fn cancelled_path_publication_releases_owned_geometry() {
         WorkBudget::UNLIMITED,
         &token,
         || {
-            let [first, second] = stroke_source_arcs();
-            let path = Arc::new(CurvePath2::try_new(vec![first.into(), second.into()]).unwrap());
+            let path = Arc::new(stroke_source_path());
             assert_eq!(path.curves().len(), 2);
             witness = Some(Arc::downgrade(&path));
             live = LIVE_BYTES.load(Ordering::Relaxed);

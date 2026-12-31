@@ -14,6 +14,23 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Line event storage and cyclic collapses (31 December 2026)
+
+Keep the [checked event groups and shared line collapse](rustdoc-audit.part-6.md#line-event-storage-and-cyclic-collapses-31-december-2026).
+Three allocator refusals previously aborted the process. A fourth
+refusal lost its cause during admission. All 46 warmed comparisons
+preserved results and dispatch. Every measured comb used fewer
+requests and less peak live storage, saving 605,920 requested bytes
+and 1,264 peak bytes at 512 edges. The three development image totals
+fell by 8,204, 4,100 and 4,088 bytes.
+
+In the quiet repeat, rectangle construction took 2.0–4.0% less time
+and triangle trajectories took 5.9–6.8% less. The cross and bridge
+took 0.3–1.1% longer. Local triangle events took 6.4–7.6% longer and
+triangle splice queries took 5.7–7.5% longer. Recheck these small
+query costs, smooth circle events and comb scaling against the same
+completed graphs when working on the mixed scheduler.
+
 ### Simultaneous split ridges and graph storage (31 December 2026)
 
 Keep the [terminal ridge and storage checks](rustdoc-audit.part-6.md#simultaneous-split-ridges-and-graph-storage-31-december-2026).

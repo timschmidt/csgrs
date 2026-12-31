@@ -66777,9 +66777,13 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Simultaneous split ridges and graph storage (31 December 2026)](rustdoc-audit.part-6.md#simultaneous-split-ridges-and-graph-storage-31-december-2026)
 
+## Line event storage and cyclic collapses (31 December 2026)
+
+[Line event storage and cyclic collapses (31 December 2026)](rustdoc-audit.part-6.md#line-event-storage-and-cyclic-collapses-31-december-2026)
+
 ## Next work
 
-At this checkpoint 871 Rust files match explicit versions and 2,771
+At this checkpoint 874 Rust files match explicit versions and 2,770
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66791,12 +66795,12 @@ Check generated code and retained stage access for warm unary maps.
 The [box experiment](rustdoc-audit.part-6.md#native-curve-views-and-skeleton-work-limits-31-december-2026)
 did not recover the lost time. Check shared root result lists and
 diagnostic storage separately from scalar allocation.
-Check skeleton adjacency maps, candidate growth in
-`retain_earliest_general_line_event`, vertex trajectory `point_at`
-and inner work polls in the line and mixed schedules. Trace the early
-worker retention and high allocation traffic on large combs. Revisit
-triangle and cap trajectories, ring, cap and sector event timings and
-bubble splice cost.
+Check mixed skeleton adjacency maps, cycle copies, stable edges,
+candidate storage and shared work inside multi-cycle scans. Revisit
+the inner relocation and terminal scans on large line cycles. Trace
+the initial worker retention and high request traffic on large combs.
+Recheck local and splice costs on triangles and event timings on
+the ring, cap, sector and bubble against the latest comparisons.
 Check the retained primitive shortcuts in region consumers under denial. Review the nonrational source bounds that
 still prevent further certified image separation.
 Keep degree, work and memory bounds distinct.
