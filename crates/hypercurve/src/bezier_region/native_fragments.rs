@@ -3,6 +3,10 @@
 use super::*;
 
 /// Exact subcurve substitution, shared by image publication and integration.
+/// Clone an already materialized span. For a retained Bezier or rational
+/// fiber, substitute both represented endpoints and then apply reversal.
+/// A missing source or scalar view yields a decided absence. Propagate
+/// uncertain root or denominator decisions and construction errors.
 /// The selected roots and their caches remain owned by the original fragment.
 pub(crate) fn represented_native_subcurve(
     fragment: &BezierSplitFragment2,

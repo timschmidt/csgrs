@@ -66761,9 +66761,13 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Unary images and rational map storage](rustdoc-audit.part-6.md#unary-images-and-rational-map-storage-31-december-2026)
 
+## Native curve views and skeleton work limits (31 December 2026)
+
+[Native curve views and skeleton work limits (31 December 2026)](rustdoc-audit.part-6.md#native-curve-views-and-skeleton-work-limits-31-december-2026)
+
 ## Next work
 
-At this checkpoint 841 Rust files match explicit versions and 2,788
+At this checkpoint 846 Rust files match explicit versions and 2,783
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66771,9 +66775,13 @@ the iterative walk. Check recursive clone, drop, simplification and
 differentiation, addressable large powers, repeated extraction after
 GCD, storage for coefficient tables, candidate bindings and reports,
 and repeated operand evaluation for nested domain checks.
-Measure the ordinary unary map slowdown, especially warm reductions,
-and check shared root result lists and diagnostic storage separately
-from scalar allocation. Review the nonrational source bounds that
+Check generated code and retained stage access for warm unary maps.
+The [box experiment](rustdoc-audit.part-6.md#native-curve-views-and-skeleton-work-limits-31-december-2026)
+did not recover the lost time. Check shared root result lists and
+diagnostic storage separately from scalar allocation.
+Check the remaining straight-skeleton support, trajectory, event
+and graph allocations, inner work checks and the local arc predictor.
+Check the retained primitive shortcuts in region consumers under denial. Review the nonrational source bounds that
 still prevent further certified image separation.
 Keep degree, work and memory bounds distinct.
 Check wide derivative lookups, boxed symbolic inputs and large scalar

@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Handle work refusal in native views and skeleton queries (2026-12-31)
+
+`Curve2::native_image` and `Curve2::native_segment` can return a
+`NativeTopology` blocker even for a stored line or arc. Path and
+contour skeleton queries, including trajectory and event queries,
+can return a `StraightSkeleton` blocker before producing a report.
+Handle the outer error before inspecting the report's own blocker.
+
+After denial or cancellation, inspect the enclosing work receipt for
+the cause of `BudgetExhausted`. Retry in a fresh scope with sufficient
+work and a live token. A refused reservation for the path's segment
+row returns `StorageUnavailable`. Retry that operation when storage
+is available. Neither failure establishes a missing primitive image
+or an empty event set.
+
 ## Budget unary images and retry refused map storage (2026-12-31)
 
 Polynomial and rational images can refine a rational source beyond

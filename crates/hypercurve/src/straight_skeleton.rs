@@ -1529,19 +1529,25 @@ impl Contour2 {
     /// inward normal. Distinct parallel moving lines have no such junction.
     /// If the policy cannot establish coincidence or separation, the
     /// comparison yields a scalar-sign blocker.
+    /// A denied work scope or cancellation blocks the query before
+    /// construction or publication, including an empty result.
     pub fn straight_skeleton_vertex_trajectories(
         &self,
     ) -> crate::ExactCurveResult<Vec<StraightSkeletonVertexTrajectory2>> {
-        self.straight_skeleton_vertex_trajectories_with_policy(&crate::policy::principal_context())
-            .map_err(|cause| {
-                crate::ExactCurveError::invalid_unattributed(
-                    crate::CurveOperation2::StraightSkeleton,
-                    cause,
-                )
-            })
-            .and_then(|value| {
-                crate::ExactCurveError::decided(crate::CurveOperation2::StraightSkeleton, value)
-            })
+        crate::policy::classify_result_with_work(|| {
+            self.straight_skeleton_vertex_trajectories_with_policy(
+                &crate::policy::principal_context(),
+            )
+        })
+        .map_err(|cause| {
+            crate::ExactCurveError::invalid_unattributed(
+                crate::CurveOperation2::StraightSkeleton,
+                cause,
+            )
+        })
+        .and_then(|value| {
+            crate::ExactCurveError::decided(crate::CurveOperation2::StraightSkeleton, value)
+        })
     }
 
     /// [`Self::straight_skeleton_vertex_trajectories`] under an explicit predicate policy.
@@ -1589,19 +1595,23 @@ impl Contour2 {
     /// shrinking arc with positive remaining radius, two nonconvex endpoints
     /// and at least one nonsmooth junction. Meeting at the center yields a
     /// vanish candidate. Global contacts can precede a predicted local event.
+    /// A denied work scope or cancellation blocks the query before
+    /// construction or publication, including an empty result.
     pub fn straight_skeleton_local_arc_events(
         &self,
     ) -> crate::ExactCurveResult<Vec<StraightSkeletonLocalArcEvent2>> {
-        self.straight_skeleton_local_arc_events_with_policy(&crate::policy::principal_context())
-            .map_err(|cause| {
-                crate::ExactCurveError::invalid_unattributed(
-                    crate::CurveOperation2::StraightSkeleton,
-                    cause,
-                )
-            })
-            .and_then(|value| {
-                crate::ExactCurveError::decided(crate::CurveOperation2::StraightSkeleton, value)
-            })
+        crate::policy::classify_result_with_work(|| {
+            self.straight_skeleton_local_arc_events_with_policy(&crate::policy::principal_context())
+        })
+        .map_err(|cause| {
+            crate::ExactCurveError::invalid_unattributed(
+                crate::CurveOperation2::StraightSkeleton,
+                cause,
+            )
+        })
+        .and_then(|value| {
+            crate::ExactCurveError::decided(crate::CurveOperation2::StraightSkeleton, value)
+        })
     }
 
     /// [`Self::straight_skeleton_local_arc_events`] under an explicit predicate policy.
@@ -1777,19 +1787,23 @@ impl Contour2 {
     /// supports while every circular radius remains positive. Event validity
     /// against earlier local or global contacts is decided by the combined
     /// event queue, not by this per-class predictor.
+    /// A denied work scope or cancellation blocks the query before
+    /// construction or publication, including an empty result.
     pub fn straight_skeleton_splice_events(
         &self,
     ) -> crate::ExactCurveResult<Vec<StraightSkeletonSpliceEvent2>> {
-        self.straight_skeleton_splice_events_with_policy(&crate::policy::principal_context())
-            .map_err(|cause| {
-                crate::ExactCurveError::invalid_unattributed(
-                    crate::CurveOperation2::StraightSkeleton,
-                    cause,
-                )
-            })
-            .and_then(|value| {
-                crate::ExactCurveError::decided(crate::CurveOperation2::StraightSkeleton, value)
-            })
+        crate::policy::classify_result_with_work(|| {
+            self.straight_skeleton_splice_events_with_policy(&crate::policy::principal_context())
+        })
+        .map_err(|cause| {
+            crate::ExactCurveError::invalid_unattributed(
+                crate::CurveOperation2::StraightSkeleton,
+                cause,
+            )
+        })
+        .and_then(|value| {
+            crate::ExactCurveError::decided(crate::CurveOperation2::StraightSkeleton, value)
+        })
     }
 
     /// [`Self::straight_skeleton_splice_events`] under an explicit predicate policy.
@@ -1943,19 +1957,25 @@ impl Contour2 {
     /// target edge (both edges for a squeeze). A smooth circle has no such
     /// contacts before or at collapse. A simple two-edge cycle has no
     /// nonincident target. A repeated circle cover is invalid.
+    /// A denied work scope or cancellation blocks the query before
+    /// construction or publication, including an empty result.
     pub fn straight_skeleton_global_contact_events(
         &self,
     ) -> crate::ExactCurveResult<Vec<StraightSkeletonGlobalContactEvent2>> {
-        self.straight_skeleton_global_contact_events_with_policy(&crate::policy::principal_context())
-            .map_err(|cause| {
-                crate::ExactCurveError::invalid_unattributed(
-                    crate::CurveOperation2::StraightSkeleton,
-                    cause,
-                )
-            })
-            .and_then(|value| {
-                crate::ExactCurveError::decided(crate::CurveOperation2::StraightSkeleton, value)
-            })
+        crate::policy::classify_result_with_work(|| {
+            self.straight_skeleton_global_contact_events_with_policy(
+                &crate::policy::principal_context(),
+            )
+        })
+        .map_err(|cause| {
+            crate::ExactCurveError::invalid_unattributed(
+                crate::CurveOperation2::StraightSkeleton,
+                cause,
+            )
+        })
+        .and_then(|value| {
+            crate::ExactCurveError::decided(crate::CurveOperation2::StraightSkeleton, value)
+        })
     }
 
     /// [`Self::straight_skeleton_global_contact_events`] under an explicit predicate policy.
@@ -2253,14 +2273,18 @@ impl Contour2 {
     /// completed graph with no nodes or arcs and a final time equal to its radius.
     /// Subdivision preserves that result for a single traversal. A proved repeated
     /// turn is a self-contact and an undecided cover leaves the graph blocked.
+    /// A denied work scope or cancellation blocks the query before
+    /// construction or publication, including an empty result.
     pub fn straight_skeleton(&self) -> crate::ExactCurveResult<StraightSkeletonResult2> {
-        self.straight_skeleton_with_policy(&crate::policy::principal_context())
-            .map_err(|cause| {
-                crate::ExactCurveError::invalid_unattributed(
-                    crate::CurveOperation2::StraightSkeleton,
-                    cause,
-                )
-            })
+        crate::policy::curve_result_with_work(|| {
+            self.straight_skeleton_with_policy(&crate::policy::principal_context())
+        })
+        .map_err(|cause| {
+            crate::ExactCurveError::invalid_unattributed(
+                crate::CurveOperation2::StraightSkeleton,
+                cause,
+            )
+        })
     }
 
     /// [`Self::straight_skeleton`] under an explicit predicate policy.

@@ -24,14 +24,17 @@ impl CurvePath2 {
     /// between adjacent spans is a disconnected-path error. Inspect
     /// [`StraightSkeletonResult2::blocker`] when a required reduction or
     /// wavefront event cannot be resolved.
+    /// The temporary segment row reserves one slot per edge. Reservation
+    /// failure returns a storage blocker before the contour is constructed.
+    /// A denied work scope or cancellation blocks the query before
+    /// construction or publication, including an empty result.
     pub fn straight_skeleton(&self) -> crate::ExactCurveResult<StraightSkeletonResult2> {
-        self.straight_skeleton_with_policy(&crate::policy::principal_context())
-            .map_err(|cause| {
-                ExactCurveError::invalid_unattributed(
-                    crate::CurveOperation2::StraightSkeleton,
-                    cause,
-                )
-            })
+        crate::policy::curve_result_with_work(|| {
+            self.straight_skeleton_with_policy(&crate::policy::principal_context())
+        })
+        .map_err(|cause| {
+            ExactCurveError::invalid_unattributed(crate::CurveOperation2::StraightSkeleton, cause)
+        })
     }
 
     /// Reduce edges in source order, then validate contour closure and schedule its events.
@@ -40,8 +43,10 @@ impl CurvePath2 {
         policy: &CurveContext,
     ) -> CurveResult<StraightSkeletonResult2> {
         let source_edge_count = self.curves().len();
-        let mut segments = Vec::with_capacity(source_edge_count);
+        let mut segments =
+            crate::storage::require_slots(crate::storage::workspace(source_edge_count))?;
         for (curve_index, curve) in self.curves().iter().enumerate() {
+            crate::policy::check_curve_work()?;
             let family = curve.family();
             let blocked = |blocker| {
                 blocked_shape_preserving_evidence(
@@ -366,5 +371,151 @@ fn cold_line_projection() {
             .unwrap();
             after_denial(|| assert_eq!(query(), exhausted));
         }
+    }
+}
+
+/// Require the public scheduler and each event query to preserve an enclosing
+/// refusal, even when all three source edges are already native lines.
+#[test]
+fn skeleton_queries_observe_shared_work() {
+    use crate::test_support::{after_denial, triangle_path};
+    use crate::{
+        CancellationToken, PredicatePolicy, WorkBudget, WorkKind, evaluate_with_cancellable_budget,
+    };
+
+    let path = triangle_path(0, 4);
+    let contour = Contour2::try_new(
+        path.curves()
+            .iter()
+            .map(|edge| edge.native_segment().unwrap().into_segment())
+            .collect(),
+    )
+    .unwrap();
+    let denied = || {
+        let errors = [
+            path.straight_skeleton().err(),
+            contour.straight_skeleton().err(),
+            contour.straight_skeleton_vertex_trajectories().err(),
+            contour.straight_skeleton_local_arc_events().err(),
+            contour.straight_skeleton_splice_events().err(),
+            contour.straight_skeleton_global_contact_events().err(),
+        ];
+        assert_eq!(
+            errors.map(|error| matches!(error, Some(ExactCurveError::Blocked(b))
+            if b.operation() == crate::CurveOperation2::StraightSkeleton
+                && b.family().is_none() && b.reason() == UncertaintyReason::BudgetExhausted)),
+            [true; 6]
+        );
+    };
+    after_denial(denied);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let token = CancellationToken::new();
+        let attempt =
+            evaluate_with_cancellable_budget(policy, WorkBudget::UNLIMITED, &token, || {
+                token.cancel();
+                denied();
+            });
+        assert_eq!(attempt.result.unwrap_err().kind(), WorkKind::Cancellation);
+        crate::evaluate_under(policy, || {
+            #[cfg(feature = "dispatch-trace")]
+            {
+                use hyperreal::dispatch_trace;
+                // Pin the predicate calls on the same triangle through
+                // both entry points and the four separate predictions.
+                dispatch_trace::reset();
+                dispatch_trace::with_recording(|| {
+                    path.straight_skeleton().unwrap();
+                    assert_eq!(dispatch_trace::take_trace().layer_count("hyperlimit"), 24);
+                    contour.straight_skeleton().unwrap();
+                    assert_eq!(dispatch_trace::take_trace().layer_count("hyperlimit"), 24);
+                    contour.straight_skeleton_vertex_trajectories().unwrap();
+                    assert_eq!(dispatch_trace::take_trace().layer_count("hyperlimit"), 4);
+                    contour.straight_skeleton_local_arc_events().unwrap();
+                    assert_eq!(dispatch_trace::take_trace().layer_count("hyperlimit"), 4);
+                    contour.straight_skeleton_splice_events().unwrap();
+                    assert_eq!(dispatch_trace::take_trace().layer_count("hyperlimit"), 4);
+                    contour.straight_skeleton_global_contact_events().unwrap();
+                    assert_eq!(dispatch_trace::take_trace().layer_count("hyperlimit"), 25);
+                });
+            }
+            assert_eq!(
+                contour
+                    .straight_skeleton_vertex_trajectories()
+                    .unwrap()
+                    .len(),
+                3
+            );
+            assert!(
+                contour
+                    .straight_skeleton_local_arc_events()
+                    .unwrap()
+                    .is_empty()
+            );
+            assert_eq!(
+                contour.straight_skeleton().unwrap().stage(),
+                StraightSkeletonStage2::Complete
+            );
+        })
+        .certified()
+        .unwrap();
+    }
+}
+
+/// Refuse the actual primitive row, then interrupt its reservation. Neither
+/// attempt may publish a partial contour or poison a fresh triangle schedule.
+#[test]
+fn skeleton_path_reservation_is_fallible() {
+    use crate::bezier_offset::refuse_matching_row;
+    use crate::{
+        CancellationToken, PredicatePolicy, WorkBudget, WorkKind, evaluate_with_cancellable_budget,
+    };
+
+    let path = crate::test_support::triangle_path(0, 4);
+    let run = || path.straight_skeleton();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        crate::evaluate_under(policy, || {
+            assert!(matches!(refuse_matching_row::<Segment2, _>(3, 0, run),
+                Err(ExactCurveError::Blocked(b)) if b.operation() == crate::CurveOperation2::StraightSkeleton
+                && b.family().is_none() && b.reason() == UncertaintyReason::StorageUnavailable));
+        }).certified().unwrap();
+        let token = CancellationToken::new();
+        let attempt = evaluate_with_cancellable_budget(
+            policy,
+            WorkBudget::UNLIMITED,
+            &token,
+            || {
+                assert!(
+                    matches!(crate::storage::interrupt_workspace_for::<Segment2, _>(3, 0, Some(token.clone()), run),
+                Err(ExactCurveError::Blocked(b)) if b.operation() == crate::CurveOperation2::StraightSkeleton
+                && b.family().is_none() && b.reason() == UncertaintyReason::BudgetExhausted)
+                );
+            },
+        );
+        assert_eq!(attempt.result.unwrap_err().kind(), WorkKind::Cancellation);
+        let result = crate::evaluate_under(policy, run)
+            .certified()
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.stage(), StraightSkeletonStage2::Complete);
+        assert_eq!(result.source_edge_count(), 3);
+        assert_eq!(result.blocker(), None);
+        let graph = result.skeleton().unwrap();
+        assert_eq!(graph.nodes().len(), 4);
+        assert_eq!(graph.arcs().len(), 3);
+        // The incenter is (r, r), with r = (4 + 4 - 4√2) / 2.
+        let two = crate::Real::from(2);
+        let radius = crate::Real::from(4) - two.clone() * two.sqrt().unwrap();
+        let equals_radius = |value| {
+            hyperlimit::compare_reals(value, &radius, PredicatePolicy::STRICT).value()
+                == Some(std::cmp::Ordering::Equal)
+        };
+        assert!(equals_radius(graph.maximum_time()));
+        let center = graph
+            .nodes()
+            .iter()
+            .find(|node| equals_radius(node.time()))
+            .unwrap();
+        assert!(equals_radius(center.point().x()));
+        assert!(equals_radius(center.point().y()));
     }
 }

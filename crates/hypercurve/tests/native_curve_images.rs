@@ -282,3 +282,103 @@ fn native_monotone_polynomial_and_single_span_nurbs_images_remain_oriented() {
         line_image(&curve.reversed().unwrap(), p(4, 0), p(0, 0));
     }
 }
+
+/// Inspect both views inside the scope so its outer receipt cannot mask a
+/// successful publication after refusal. Retry the same warmed source charts.
+#[test]
+fn native_views_observe_shared_work() {
+    use hypercurve::{
+        CancellationToken, CurveOperation2, WorkBudget, WorkKind, WorkUsage, evaluate_with_budget,
+        evaluate_with_cancellable_budget,
+    };
+
+    let stored = Curve2::try_from(LineSeg2::try_new(p(-2, 3), p(6, 3)).unwrap()).unwrap();
+    let reversed = stored
+        .restrict_source(CurveParameterRange2::try_new(q(1, 4).into(), q(3, 4).into()).unwrap())
+        .unwrap()
+        .reversed()
+        .unwrap();
+    let check = |_cold: bool| {
+        #[cfg(feature = "dispatch-trace")]
+        {
+            use hyperreal::dispatch_trace;
+            for (source, admissions) in [(&stored, 0), (&reversed, 1)] {
+                dispatch_trace::reset();
+                dispatch_trace::with_recording(|| {
+                    source.native_image().unwrap();
+                    source.native_segment().unwrap();
+                });
+                let trace = dispatch_trace::take_trace();
+                assert_eq!(
+                    trace.path_count("hypercurve", "line-endpoint-admission", "distinct-rational"),
+                    2 * admissions
+                );
+                assert_eq!(trace.layer_count("hypercurve"), 2 * admissions);
+                // First use resolves the selected endpoints. The stored
+                // line and subsequent views reuse their existing proofs.
+                let signs = u64::from(_cold) * 8 * admissions;
+                assert_eq!(
+                    trace.path_count(
+                        "hyperlimit",
+                        "resolve_real_sign_direct",
+                        "structural-real-facts"
+                    ),
+                    signs
+                );
+                assert_eq!(trace.layer_count("hyperlimit"), signs);
+            }
+        }
+        let borrowed = stored.native_image().unwrap();
+        assert!(std::ptr::eq(
+            borrowed.geometry(),
+            stored.geometry().unwrap()
+        ));
+        line_image(&stored, p(-2, 3), p(6, 3));
+        let recovered = reversed.native_image().unwrap();
+        assert!(std::ptr::eq(recovered.source(), &reversed));
+        let CurveGeometry2::Line(line) = recovered.into_geometry() else {
+            panic!("expected the selected line");
+        };
+        assert_eq!(line.start(), &p(4, 3));
+        assert_eq!(line.end(), &p(0, 3));
+        line_image(&reversed, p(4, 3), p(0, 3));
+    };
+    let denied = || {
+        for curve in [&stored, &reversed] {
+            let blocked = |error| {
+                matches!(error, Some(ExactCurveError::Blocked(b))
+                if b.operation() == CurveOperation2::NativeTopology
+                && b.family() == Some(curve.family())
+                && b.reason() == UncertaintyReason::BudgetExhausted)
+            };
+            assert_eq!(
+                [
+                    blocked(curve.native_image().err()),
+                    blocked(curve.native_segment().err())
+                ],
+                [true; 2]
+            );
+        }
+    };
+    check(true);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let exhausted = evaluate_with_budget(policy, WorkBudget::ZERO, || {
+            hypersolve::work_budget::consume(WorkKind::RootRefinement, 1).unwrap_err();
+            denied();
+        });
+        assert_eq!(
+            exhausted.result.unwrap_err().kind(),
+            WorkKind::RootRefinement
+        );
+        let token = CancellationToken::new();
+        let cancelled =
+            evaluate_with_cancellable_budget(policy, WorkBudget::UNLIMITED, &token, || {
+                token.cancel();
+                denied();
+            });
+        assert_eq!(cancelled.result.unwrap_err().kind(), WorkKind::Cancellation);
+        let retry = evaluate_with_budget(policy, WorkBudget::ZERO, || check(false));
+        assert_eq!(retry.usage, WorkUsage::default());
+        retry.result.unwrap().certified().unwrap();
+    }
+}

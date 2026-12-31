@@ -15969,3 +15969,129 @@ Local evidence branch `rustdoc-unary-20261231` at
 `0bc4db3da4554b817a2dc4e9fb940a304d2eae70` retains
 `docs/evidence/2026-12-31-unary` (102 files, 464,183 bytes,
 digest `6eddfaea219ac73c42a5ab3a308f516ea6db2d499866172ab44e4ac7f7a314b2`).
+
+## Native curve views and skeleton work limits (31 December 2026)
+
+### What failed at `b19fb9baa`
+
+After a denied root refinement, both native views could still return
+a stored line. On the triangle (0,0), (4,0), (0,4), neither public
+skeleton schedule nor any of the four contour predictions propagated
+the required refusal. The regressions inspect the inner results before
+the enclosing receipt masks them. Refusing the path's 144-byte row of
+three segments separately aborted the parent process. These are
+Hypercurve publication and allocation errors under P6, P8–P11,
+P17–P20 and P35–P37.
+
+### Source and proof boundaries
+
+Reviewed five complete files (1,560 lines) and the changes to the
+five public contour methods in `straight_skeleton.rs`. The prior
+[whole-file review](rustdoc-integration-status.json) covers the rest of
+that file. Removing exactly the five guards and their documentation
+reproduced every other non-whitespace character of the recorded parent.
+Examined relevant work, policy, storage, error and downstream code
+without crediting additional whole files.
+
+- `curve_native_image.rs` borrows stored geometry. Otherwise a strict
+  oriented segment proof takes priority. Only an unsupported proof
+  permits recovery of a single represented Bezier. Taking ownership
+  can clone a borrowed carrier. The source keeps the parameter chart.
+- `curve_native_segment.rs` checks complete traversal, including
+  retained ranges and circular chart seams. A support fit alone cannot
+  certify a simple traversal. Both views use the same strict callback,
+  check active work on entry and before publishing success, and keep
+  the affected family on a native-topology blocker.
+- `bezier_region/native_fragments.rs` distinguishes missing scalar
+  endpoints from uncertain decisions. Affine substitution precedes
+  reversal. A cubic selector without a represented scalar still has
+  no such image. The selected-root witnesses remain with the source.
+- `tests/native_curve_images.rs` checks identity of borrowed geometry
+  and recovery of the reversed middle half from (4,3) to (0,3).
+  Under both policies, a fresh zero budget suffices without charges.
+  The two views together make eight structural sign calls on initial
+  recovery, zero on reuse and two rational line admissions on each
+  pair of recoveries. The parent release probe passes the initial
+  counts before failing the denial check.
+- `straight_skeleton/path.rs` reserves one checked segment per edge
+  and polls at each edge. Refusal returns an unattributed storage
+  blocker. Cancellation at reservation preserves the outer cause.
+  The same path then yields four nodes, three arcs and one incenter
+  at (r,r) at time r = 4−2√2. Strict comparison checks the value
+  across expression forms. Both public schedules and the four
+  predictions poll work around construction. The triangle takes
+  24 Hyperlimit calls through either schedule and 4, 4, 4 and 25
+  through the trajectory, local, splice and global queries.
+
+The contour scheduler still allocates unchecked support and trajectory
+rows, local prediction flags and an input line row. Splice and global
+prediction also collect vectors. The checked path row does not provide
+a total memory budget. The graph can still report a
+geometric blocker. See the [caller guidance](../MIGRATIONS.md#handle-work-refusal-in-native-views-and-skeleton-queries-2026-12-31).
+
+### Cost and separate solver experiment
+
+The release probe compared ten completed queries under both policies
+on CPUs 8 and 9. Each comparison used 16 alternating pairs after eight
+warm calls per batch. Debug renderings, dispatch snapshots and allocator
+measurements matched byte for byte. The stored line needed no allocation.
+The reversed restriction needed one 24-byte allocation per view. The path
+made 413 requests for 36,272 bytes, with 8,176 peak incremental live bytes,
+1,960 retained and zero net after drop. These are requested heap bytes
+in a warmed process. The probe does not measure stack or process RSS.
+
+Deferring the family lookup until a work scope is active cut the stored
+borrow median to 21 ns from 35–36 ns in the first guarded build.
+The parent took 15 ns. Copying a segment rose from 50–51 to 58–59 ns.
+The reversed image and segment took 0.906–0.919 and 0.890–0.894 times
+their parent times respectively. The two triangle schedules took
+0.973–0.980 times the parent. Local prediction rose 2.3–3.7%.
+All ratios are paired medians. The development probe grew from
+16,638,389 to 16,646,597 bytes by GNU size. No shipped-size claim.
+
+Separately, repeated the [unary probe](#unary-images-and-rational-map-storage-31-december-2026)
+on its two revisions. Over 24 alternating pairs per policy and CPU,
+warm map calls took 4.6–5.5% longer. Swapped only the two checked box
+changes between revisions in disposable builds. Pooling both policies
+within each CPU, checked storage changed warmed time by factors of
+0.987–0.988 with the earlier refinement code and 1.031–1.033 with
+the newer code. All four ordinary traces and allocation reports agreed.
+Keeping the box helper out of line on the new revision added 1.0–2.1%
+to warmed medians. No solver edit retained. These experiments show
+interaction between builds without isolating an instruction-level cause.
+The unchecked variants cannot handle the original refusals.
+
+### Checks and limits
+
+Stable all-feature runs passed 78 focused unit tests, 46 integration
+tests, 22 doctests and focused Clippy with warnings denied. The
+no-default build passed 18 checks and the release build passed 92.
+Nightly repeated the 124 unit and integration cases. WASI passed
+45 integration tests. The host also ran concurrent cancellation,
+excluded on the single-threaded guest. Seven Hyperbrep edge and affine
+image tests and two Hypercircuit panel tests passed. Counts overlap.
+
+Public and private Rustdoc passed with warnings denied. Checked 3,451
+fields, 671 derived methods on 239 public pages and 2,315 on 993 private
+pages. Links passed across 603 public and 4,194 private pages. Expanded
+checks covered 3,919 unit tests and 46 integration tests. The source
+scan found literal documentation on 1,301 local declarations and
+104,140 of 106,077 parsed items. Inner module docs account for 1,934 more
+and README inclusions for three. All 115 integration digests matched.
+These inventories do not establish semantic coverage. Full CI was waived.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md) matches
+the archived 20 serial IDs, 40 failures, four controls and the separate
+R7 and R9 evidence. No new upstream finding or run.
+
+Local evidence branch `rustdoc-map-20261231` at
+`816e2970b56abfcecd611f16c441a761ba039f30` retains
+`docs/evidence/2026-12-31-map` (140 files, 611,997 bytes,
+digest `fe69bc04e61bab88fd18081b990f55820e9b5ef94c5ba5cb50a2cd879f14b3c6`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/curve_native_image.rs` `3c475c8d8153a9b7377ecfe1662013395250fa10b005ce385cdffbd1c292cf75`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_region/native_fragments.rs` `4abb28be93b8defd62637288209a99cedd43a054c94ba7337b3bde2de78d6fe9`
+- Whole-file SHA-256 `crates/hypercurve/src/curve_native_segment.rs` `a2daa7f9ff7b48b8dbde94075a39a14e363333cc8d7aa651687006334009b5db`
+- Whole-file SHA-256 `crates/hypercurve/tests/native_curve_images.rs` `c4d963ba5bbae9019e104ebe9750eb5a703f86b7e49cbf68822d64c0be1faf22`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/path.rs` `9e7549213921c877059156d5789088adcd81d4b767b293a0af222b2dc08f0dc6`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton.rs` `ed92c8af409b5249e865b9bcb33388381823fb36955b99d9e38fb1ad7a722195`

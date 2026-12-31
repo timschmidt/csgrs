@@ -3,7 +3,6 @@
 use crate::bezier_region::{
     materialized_native_subcurve_segment, native_endpoint, retained_native_fragment_segment,
 };
-use crate::policy::resolve_certified_operation;
 use crate::{
     BezierSplitFragment2, BezierSubcurve2, Classification, Curve2, CurveContext, CurveGeometry2,
     CurveOperation2, CurveResult, ExactCurveError, ExactCurveResult, Segment2, UncertaintyReason,
@@ -58,11 +57,10 @@ impl Curve2 {
     /// blocker, not evidence that the curve is nonlinear. Unresolved decisions
     /// remain typed errors. A validated restriction of one native circular arc
     /// can cross rational chart seams. Other multi-span fits remain unsupported.
+    /// Denied work or cancellation blocks publication even for a stored
+    /// primitive. Polling does not itself consume refinement units.
     pub fn native_segment(&self) -> ExactCurveResult<CurveNativeSegment2<'_>> {
-        let segment = resolve_certified_operation(&CurveContext::STRICT, |policy| {
-            self.native_segment_raw(policy)
-        })?
-        .into_value();
+        let segment = self.native_view_with_work(|policy| self.native_segment_raw(policy))?;
         Ok(CurveNativeSegment2 {
             source: self,
             segment,
@@ -95,13 +93,13 @@ impl Curve2 {
                 )?;
                 self.restricted_circle_segment(arc, reversed, policy)
             } else {
-                return Err(self.native_segment_blocker(UncertaintyReason::Unsupported));
+                return Err(self.native_image_blocker(UncertaintyReason::Unsupported));
             }
         } else {
             let spans = self
                 .native_bezier_fragments_for_operation(policy, CurveOperation2::NativeTopology)?;
             let [span] = spans else {
-                return Err(self.native_segment_blocker(UncertaintyReason::Unsupported));
+                return Err(self.native_image_blocker(UncertaintyReason::Unsupported));
             };
             certified_native_span_segment(span.native_curve(), policy)
         };
@@ -109,7 +107,7 @@ impl Curve2 {
             ExactCurveError::invalid(CurveOperation2::NativeTopology, self.family(), cause)
         })? {
             Classification::Decided(segment) => Ok(segment),
-            Classification::Uncertain(reason) => Err(self.native_segment_blocker(reason)),
+            Classification::Uncertain(reason) => Err(self.native_image_blocker(reason)),
         }
     }
 
@@ -134,11 +132,6 @@ impl Curve2 {
         )?
         .with_retained_circular_conic(arc.retained_circular_conic().cloned());
         Ok(Classification::Decided(Segment2::Arc(image)))
-    }
-
-    /// Attach the source family and native-topology operation to an unmet proof.
-    fn native_segment_blocker(&self, reason: UncertaintyReason) -> ExactCurveError {
-        ExactCurveError::blocked(CurveOperation2::NativeTopology, self.family(), reason)
     }
 }
 

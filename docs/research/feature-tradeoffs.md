@@ -14,6 +14,27 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Native curve views and skeleton work limits (31 December 2026)
+
+Keep the [checked native views and skeleton queries](rustdoc-audit.part-6.md#native-curve-views-and-skeleton-work-limits-31-december-2026).
+They prevent publication after work denial and let callers handle a
+refused path segment row. The release probe preserved all 20 outputs,
+dispatch traces and measured allocation counts and sizes. Checking for
+an active scope first reduced the overhead on stored geometry. Borrowing
+still took 21 ns versus 15 ns and copying a segment took 58–59 ns versus
+50–51 ns across two CPUs and two policies. Local arc prediction took
+2.3–3.7% longer by paired medians. The reversed line restriction and
+the two triangle schedules took less time. The development probe grew
+by 8,208 bytes. Revisit the stored cases and the local predictor when
+checking the remaining scheduler allocations. These fixtures do not
+bound larger graphs or measure shipped size.
+
+The same audit repeated the previous unary measurements. Isolating
+the checked boxes gave different effects with and without the longer
+refinement schedule. Keeping the box helper out of line cost another
+1.0–2.1% on warm maps. Discard that experiment. Check code generation
+and stage access together before changing reuse.
+
 ### Unary images and rational map storage (31 December 2026)
 
 Keep the [new exact selections and checked owners](rustdoc-audit.part-6.md#unary-images-and-rational-map-storage-31-december-2026).

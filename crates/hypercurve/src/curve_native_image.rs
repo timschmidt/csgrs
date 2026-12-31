@@ -3,7 +3,6 @@
 use std::borrow::Cow;
 
 use crate::bezier_region::represented_native_subcurve;
-use crate::policy::resolve_certified_operation;
 use crate::{
     Classification, Curve2, CurveContext, CurveGeometry2, CurveOperation2, ExactCurveError,
     ExactCurveResult, Segment2, UncertaintyReason,
@@ -36,7 +35,8 @@ impl<'a> CurveNativeImage2<'a> {
         &self.geometry
     }
 
-    /// Takes the native image in its own chart, leaving the source unchanged.
+    /// Move recovered geometry or clone a borrowed carrier. Keep the source
+    /// separately if later operations need its chart or selected roots.
     pub fn into_geometry(self) -> CurveGeometry2 {
         self.geometry.into_owned()
     }
@@ -57,56 +57,80 @@ impl Curve2 {
     /// including any interior turns. A multi-span spline needs a separate
     /// whole-image proof. Unsupported views and unresolved proof work remain typed;
     /// the query is strict even inside an approximate ambient scope.
+    /// A denied or cancelled work scope blocks even a stored image. The
+    /// boundary checks consume no work units. Recovery can require refinement.
     pub fn native_image(&self) -> ExactCurveResult<CurveNativeImage2<'_>> {
-        if let Some(geometry) = self.geometry() {
-            return Ok(CurveNativeImage2 {
-                source: self,
-                geometry: Cow::Borrowed(geometry),
-            });
-        }
-        let geometry = resolve_certified_operation(&CurveContext::STRICT, |policy| {
-            match self.native_segment() {
-                Ok(image) => {
-                    return Ok(match image.into_segment() {
-                        Segment2::Line(line) => CurveGeometry2::Line(line),
-                        Segment2::Arc(arc) => CurveGeometry2::CircularArc(arc),
-                    });
-                }
-                Err(ExactCurveError::Blocked(blocker))
-                    if blocker.reason() == UncertaintyReason::Unsupported => {}
-                Err(error) => return Err(error),
-            }
-            let fragment = if let Some(fragment) = self.retained_fragment() {
-                fragment
-            } else if let Some(spans) =
-                self.restricted_source_spans(policy, CurveOperation2::NativeTopology)?
-            {
-                let [span] = spans else {
-                    return Err(self.native_image_blocker(UncertaintyReason::Unsupported));
-                };
-                &span.fragment
-            } else {
-                return Err(self.native_image_blocker(UncertaintyReason::Unsupported));
+        self.native_view_with_work(|policy| {
+            let geometry = match self.geometry() {
+                Some(stored) => Cow::Borrowed(stored),
+                None => Cow::Owned(self.recover_native_geometry(policy)?),
             };
-            match represented_native_subcurve(fragment, policy).map_err(|cause| {
-                ExactCurveError::invalid(CurveOperation2::NativeTopology, self.family(), cause)
-            })? {
-                Classification::Decided(Some(curve)) => Ok(CurveGeometry2::from_bezier(curve)),
-                Classification::Decided(None) => {
-                    Err(self.native_image_blocker(UncertaintyReason::Unsupported))
-                }
-                Classification::Uncertain(reason) => Err(self.native_image_blocker(reason)),
-            }
-        })?
-        .into_value();
-        Ok(CurveNativeImage2 {
-            source: self,
-            geometry: Cow::Owned(geometry),
+            Ok(CurveNativeImage2 {
+                source: self,
+                geometry,
+            })
         })
     }
 
+    /// Recover an owned image in a strict pass. Only a missing segment
+    /// proof permits trying a Bezier span. Preserve all other diagnostics.
+    fn recover_native_geometry(&self, policy: &CurveContext) -> ExactCurveResult<CurveGeometry2> {
+        match self.native_segment() {
+            Ok(image) => {
+                return Ok(match image.into_segment() {
+                    Segment2::Line(line) => CurveGeometry2::Line(line),
+                    Segment2::Arc(arc) => CurveGeometry2::CircularArc(arc),
+                });
+            }
+            Err(ExactCurveError::Blocked(blocker))
+                if blocker.reason() == UncertaintyReason::Unsupported => {}
+            Err(error) => return Err(error),
+        }
+        let fragment = if let Some(fragment) = self.retained_fragment() {
+            fragment
+        } else if let Some(spans) =
+            self.restricted_source_spans(policy, CurveOperation2::NativeTopology)?
+        {
+            let [span] = spans else {
+                return Err(self.native_image_blocker(UncertaintyReason::Unsupported));
+            };
+            &span.fragment
+        } else {
+            return Err(self.native_image_blocker(UncertaintyReason::Unsupported));
+        };
+        match represented_native_subcurve(fragment, policy).map_err(|cause| {
+            ExactCurveError::invalid(CurveOperation2::NativeTopology, self.family(), cause)
+        })? {
+            Classification::Decided(Some(curve)) => Ok(CurveGeometry2::from_bezier(curve)),
+            Classification::Decided(None) => {
+                Err(self.native_image_blocker(UncertaintyReason::Unsupported))
+            }
+            Classification::Uncertain(reason) => Err(self.native_image_blocker(reason)),
+        }
+    }
+
     /// Attribute a missing or undecided image certificate to this curve family.
-    fn native_image_blocker(&self, reason: UncertaintyReason) -> ExactCurveError {
+    pub(super) fn native_image_blocker(&self, reason: UncertaintyReason) -> ExactCurveError {
         ExactCurveError::blocked(CurveOperation2::NativeTopology, self.family(), reason)
+    }
+
+    /// Run a strict native proof. Only an active work scope needs the
+    /// operation and family for a possible denial. A nested scope inside
+    /// the proof owns its own receipt and cannot outlive the callback.
+    #[inline]
+    pub(super) fn native_view_with_work<T>(
+        &self,
+        prove: impl FnOnce(&CurveContext) -> ExactCurveResult<T>,
+    ) -> ExactCurveResult<T> {
+        let evaluate = || prove(&CurveContext::STRICT);
+        if hypersolve::work_budget::is_active() {
+            crate::curve::curve_operation_with_work(
+                CurveOperation2::NativeTopology,
+                Some(self.family()),
+                evaluate,
+            )
+        } else {
+            evaluate()
+        }
     }
 }
