@@ -612,11 +612,14 @@ fn triangular_diagonal_and_uniform_known_shape_apis_cover_both_sizes() {
         .div_diagonal_vector(diagonal4.clone(), &unknown)
         .unwrap();
     let _ = Matrix4::diagonal([r(2), r(3), r(5), r(7)])
-        .div_diagonal_vector(diagonal4.clone(), &unknown)
+        .div_diagonal_vector(diagonal4, &unknown)
         .unwrap();
-    let _ = dense4()
-        .div_diagonal_direction_vector(diagonal4, &direction)
-        .unwrap();
+    // The prescaled direction is (1,1,1,0). Sum the first three columns.
+    assert_eq!(
+        dense4()
+            .div_diagonal_direction_vector([r(2), r(3), r(5)], &Vector3::new([r(2), r(3), r(5)])),
+        Ok(Vector4::new([r(7), r(8), r(9), r(3)]))
+    );
     assert_eq!(
         Matrix4::uniform_scale(r(3)) * Matrix4::uniform_scale_inverse(r(3)).unwrap(),
         Matrix4::identity()

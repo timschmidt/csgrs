@@ -263,6 +263,12 @@ diagonal scale, ordinary division can refine a scale's nonzero proof.
 Use `left.div_matrix_checked(right)` to require that proof at each
 guard. A zero dividend still requires an invertible divisor.
 
+`Matrix4::div_diagonal_direction_vector` divides a `Vector3` by three
+nonzero scales, then applies the matrix with input weight zero. It returns
+a `Vector4` because a projective last row can change the weight. Use
+`div_diagonal_vector` for a homogeneous input. That method needs the
+fourth scale only when the weight is not known to be zero.
+
 `Matrix4::from_affine(A, t)` builds the forward map for any linear block.
 `Matrix4::frame_dot_products(A, t)` takes dot products of the displacement
 from `t` with the columns of `A`. These give inverse coordinates exactly

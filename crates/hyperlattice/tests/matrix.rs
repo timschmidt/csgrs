@@ -7,7 +7,8 @@
 //! absolute tolerance 1e-12, after adopting sampled coordinates as exact inputs.
 //!
 //! Unknown cheap zero knowledge is distinct from mathematical singularity. The
-//! shared singular-error assertion accepts either DivideByZero or UnknownZero.
+//! integer singular fixtures require DivideByZero. Checked inversion of the
+//! unresolved sine difference requires UnknownZero.
 //! Triangular shape tests cover cancellation and retry during exact reduction
 //! and trace the order of guards. They establish no cancellation latency,
 //! general symbolic equality or performance bound. Advisory schedule labels
@@ -22,17 +23,6 @@ use hyperlattice::{
     Point3, Problem, Real, RealSign, SignedAxis4, SignedPermutation4, SymbolicDependencyMask,
     UnitVector3, Vector3, Vector4, ZeroKnowledge,
 };
-
-/// Accepts either a proved zero divisor or an unresolved zero-status error.
-///
-/// This shared assertion does not require the implementation to prove singularity;
-/// it rejects successful geometry and all other error variants.
-fn assert_singular_error<T: std::fmt::Debug>(result: Result<T, Problem>) {
-    assert!(matches!(
-        result,
-        Err(Problem::DivideByZero | Problem::UnknownZero)
-    ));
-}
 
 /// Checks determinant one, inverse/product composition and zero/one power identities.
 ///
@@ -818,7 +808,7 @@ fn matrix4_translated_diagonal_affine_preserves_point_direction_semantics() {
 /// including a mixed batch containing both negative-weight and ordinary points.
 /// These assertions check values, not which internal dispatch path was selected.
 #[test]
-fn matrix4_negative_homogeneous_weight_stays_on_generic_projective_path() {
+fn matrix4_negative_weight_subtracts_the_translation_column() {
     let transform = Matrix4::new([
         [r(2), r(0), r(0), r(100)],
         [r(0), r(3), r(0), r(200)],
@@ -1088,27 +1078,30 @@ fn matrix_display_forwards_real_formatting() {
 
 /// Exercises singular rejection across inverse schedules, powers and division.
 ///
-/// The shared helper permits either DivideByZero or UnknownZero. Scalar division
-/// by exact zero is checked separately, while an invertible fixture exercises
-/// checked/inactive-signal inverse composition and minus-one power agreement.
+/// Two identical integer rows force a zero determinant. Require DivideByZero
+/// for that matrix and for scalar division by zero. Check the invertible control
+/// by composition and by comparing the inverse with the minus-one power.
 #[test]
 fn checked_matrix_inverse_rejects_singular_matrices() {
     let singular = Matrix3::new([[r(1), r(2), r(3)], [r(1), r(2), r(3)], [r(0), r(0), r(1)]]);
     let invertible = Matrix3::new([[r(1), r(2), r(3)], [r(0), r(1), r(4)], [r(5), r(6), r(0)]]);
     let signal = abort_signal();
 
-    assert_singular_error(singular.clone().inverse());
+    assert_eq!(singular.clone().inverse(), Err(Problem::DivideByZero));
     assert_eq!(
         singular.clone().inverse_checked_with_abort(&signal),
         Err(Problem::DivideByZero)
     );
-    assert_singular_error(singular.clone().powi(-1));
-    assert_singular_error(Matrix3::identity() / singular.clone());
+    assert_eq!(singular.clone().powi(-1), Err(Problem::DivideByZero));
+    assert_eq!(
+        Matrix3::identity() / singular.clone(),
+        Err(Problem::DivideByZero)
+    );
     assert_eq!(
         Matrix3::identity() / Real::zero(),
         Err(Problem::DivideByZero)
     );
-    assert_singular_error(singular.inverse_checked());
+    assert_eq!(singular.inverse_checked(), Err(Problem::DivideByZero));
     assert_eq!(
         invertible.clone() * invertible.clone().inverse_checked().unwrap(),
         Matrix3::identity()
@@ -1630,8 +1623,7 @@ fn matrix4_known_diagonal_div_vector_matches_matrix_division() {
 
 /// Checks fused w=0 action against a materialized quotient for an invertible diagonal divisor.
 ///
-/// The nonaffine numerator exercises a nonzero output weight; this fixture does not
-/// cover the fused method's acceptance of a singular fourth divisor.
+/// The nonaffine numerator exercises a nonzero output weight.
 #[test]
 fn matrix4_known_diagonal_div_vector_direction_matches_matrix_division() {
     let numerator = Matrix4::new([
@@ -1650,10 +1642,8 @@ fn matrix4_known_diagonal_div_vector_direction_matches_matrix_division() {
     );
 }
 
-/// Checks the explicit direction-only entry point against materialized division on a w=0 input.
-///
-/// All four divisor entries are nonzero here. Agreement does not test the unchecked
-/// input-weight precondition or ignored fourth-divisor cases.
+/// Compare spatial prescaling with a full quotient acting on the w=0 embedding.
+/// The fourth divisor of the materialized quotient is immaterial to that action.
 #[test]
 fn matrix4_known_diagonal_div_vector_direction_only_matches_matrix_division() {
     let numerator = Matrix4::new([
@@ -1664,14 +1654,108 @@ fn matrix4_known_diagonal_div_vector_direction_only_matches_matrix_division() {
     ]);
     let diagonal = [r(2), r(3), r(5), r(7)];
     let vector = Vector4::new([r(5), r(7), r(11), r(0)]);
-    let divisor = Matrix4::diagonal(diagonal.clone());
-
+    let divisor = Matrix4::diagonal(diagonal);
+    let direction = Vector3::new([r(5), r(7), r(11)]);
     assert_eq!(
         numerator
-            .div_diagonal_direction_vector(diagonal, &vector)
+            .div_diagonal_direction_vector([r(2), r(3), r(5)], &direction)
             .unwrap(),
         (numerator / divisor).unwrap() * vector
     );
+}
+
+/// Spatial division uses only the first three columns. The last row still
+/// maps (1,2,3,0) to weight 14. A zero fourth divisor prevents full division
+/// and non-direction action, even when the input weight is unresolved.
+#[test]
+fn diagonal_direction_action_does_not_require_a_full_quotient() {
+    let matrix = Matrix4::new(
+        [[1, 0, 0, 11], [0, 1, 0, -13], [0, 0, 1, 17], [1, 2, 3, 4]].map(|row| row.map(r)),
+    );
+    let xyz = Vector3::new([r(2), r(6), r(15)]);
+    let expected = Vector4::new([r(1), r(2), r(3), r(14)]);
+    assert_eq!(
+        matrix
+            .div_diagonal_direction_vector([r(2), r(3), r(5)], &xyz)
+            .unwrap(),
+        expected
+    );
+    let direction = Vector4::new([r(2), r(6), r(15), r(0)]);
+    for fourth in [r(0), unknown_zero(), r(-7)] {
+        assert_eq!(
+            matrix
+                .div_diagonal_vector([r(2), r(3), r(5), fourth], &direction)
+                .unwrap(),
+            expected
+        );
+    }
+    let singular = [r(2), r(3), r(5), r(0)];
+    assert_eq!(
+        matrix.clone().div_diagonal(singular.clone()),
+        Err(Problem::DivideByZero)
+    );
+    for weight in [r(1), r(-1), r(3), unknown_zero()] {
+        let input = Vector4::new([r(2), r(6), r(15), weight]);
+        assert_eq!(
+            matrix.div_diagonal_vector(singular.clone(), &input),
+            Err(Problem::DivideByZero)
+        );
+    }
+}
+
+/// A zero input coordinate never licenses division by a zero spatial scale.
+#[test]
+fn diagonal_direction_requires_all_three_spatial_divisors() {
+    for axis in 0..3 {
+        let mut scales = [r(2), r(3), r(5)];
+        scales[axis] = r(0);
+        let [a, b, c] = scales.clone();
+        assert_eq!(
+            Matrix4::identity().div_diagonal_direction_vector(scales.clone(), &Vector3::zero()),
+            Err(Problem::DivideByZero)
+        );
+        assert_eq!(
+            Matrix4::identity().div_diagonal_vector([a, b, c, r(1)], &Vector4::zero()),
+            Err(Problem::DivideByZero)
+        );
+        assert_eq!(
+            Matrix3::identity().div_diagonal_vector(scales, &Vector3::zero()),
+            Err(Problem::DivideByZero)
+        );
+    }
+}
+
+/// Check the spatial reciprocal count and distinguish the diagonal
+/// shortcut from the four-row action of a projective bottom row.
+#[cfg(feature = "hyperreal-dispatch-trace")]
+#[test]
+fn diagonal_direction_prescaling_dispatch() {
+    use hyperreal::dispatch_trace as trace;
+    let mut matrix = Matrix4::identity();
+    let direction = Vector3::new([r(2), r(6), r(15)]);
+    for (weight, path) in [
+        (0, "transform-vector4-direction-diagonal-facts"),
+        (1, "transform-vector4-batch-direction"),
+    ] {
+        matrix[3][0] = r(weight);
+        let scales = [r(2), r(3), r(5)];
+        trace::reset();
+        let output =
+            trace::with_recording(|| matrix.div_diagonal_direction_vector(scales, &direction));
+        let counts = trace::take_trace();
+        assert_eq!(output, Ok(Vector4::new([r(1), r(2), r(3), r(weight)])));
+        assert_eq!(counts.operation_count("real", "inverse"), 3);
+        assert_eq!(
+            counts.path_count(
+                "hyperlattice_matrix",
+                "method",
+                "div-diagonal4-vector-direction-only"
+            ),
+            1
+        );
+        assert_eq!(counts.path_count("hyperlattice_matrix", "helper", path), 1);
+        assert_eq!(counts.layer_count("hyperlattice_matrix"), 2);
+    }
 }
 
 /// Compares fused diagonal division/point application with a materialized quotient at unit w scale.
@@ -1968,8 +2052,7 @@ fn matrix4_known_lower_triangular_inverse_matches_matrix_inverse() {
 
 /// Checks singular triangular rejection through named, ordinary checked and inactive-signal inverses.
 ///
-/// The shared assertion permits either DivideByZero or UnknownZero; it does not
-/// require a complete singularity proof.
+/// The diagonal product vanishes exactly. All three calls must report DivideByZero.
 #[test]
 fn matrix4_known_upper_triangular_inverse_checked_rejects_singular_divisor() {
     let matrix = Matrix4::new([
@@ -1979,15 +2062,20 @@ fn matrix4_known_upper_triangular_inverse_checked_rejects_singular_divisor() {
         [r(0), r(0), r(0), r(29)],
     ]);
 
-    assert_singular_error(matrix.clone().upper_triangular_inverse_checked());
-    assert_singular_error(matrix.clone().inverse_checked());
-    assert_singular_error(matrix.inverse_checked_with_abort(&abort_signal()));
+    assert_eq!(
+        matrix.clone().upper_triangular_inverse_checked(),
+        Err(Problem::DivideByZero)
+    );
+    assert_eq!(matrix.clone().inverse_checked(), Err(Problem::DivideByZero));
+    assert_eq!(
+        matrix.inverse_checked_with_abort(&abort_signal()),
+        Err(Problem::DivideByZero)
+    );
 }
 
 /// Checks singular triangular rejection through named, ordinary checked and inactive-signal inverses.
 ///
-/// The shared assertion permits either DivideByZero or UnknownZero; it does not
-/// require a complete singularity proof.
+/// The diagonal product vanishes exactly. All three calls must report DivideByZero.
 #[test]
 fn matrix4_known_lower_triangular_inverse_checked_rejects_singular_divisor() {
     let matrix = Matrix4::new([
@@ -1997,9 +2085,15 @@ fn matrix4_known_lower_triangular_inverse_checked_rejects_singular_divisor() {
         [r(7), r(17), r(23), r(29)],
     ]);
 
-    assert_singular_error(matrix.clone().lower_triangular_inverse_checked());
-    assert_singular_error(matrix.clone().inverse_checked());
-    assert_singular_error(matrix.inverse_checked_with_abort(&abort_signal()));
+    assert_eq!(
+        matrix.clone().lower_triangular_inverse_checked(),
+        Err(Problem::DivideByZero)
+    );
+    assert_eq!(matrix.clone().inverse_checked(), Err(Problem::DivideByZero));
+    assert_eq!(
+        matrix.inverse_checked_with_abort(&abort_signal()),
+        Err(Problem::DivideByZero)
+    );
 }
 
 /// Compares known and ordinary upper-triangular division with multiplication by a computed inverse.
@@ -2179,28 +2273,38 @@ fn matrix3_known_lower_triangular_inverse_matches_matrix_inverse() {
 
 /// Checks singular triangular rejection through named, ordinary checked and inactive-signal inverses.
 ///
-/// The shared assertion permits either DivideByZero or UnknownZero; it does not
-/// require a complete singularity proof.
+/// The diagonal product vanishes exactly. All three calls must report DivideByZero.
 #[test]
 fn matrix3_known_upper_triangular_inverse_checked_rejects_singular_divisor() {
     let matrix = Matrix3::new([[r(2), r(3), r(5)], [r(0), r(0), r(11)], [r(0), r(0), r(13)]]);
 
-    assert_singular_error(matrix.clone().upper_triangular_inverse_checked());
-    assert_singular_error(matrix.clone().inverse_checked());
-    assert_singular_error(matrix.inverse_checked_with_abort(&abort_signal()));
+    assert_eq!(
+        matrix.clone().upper_triangular_inverse_checked(),
+        Err(Problem::DivideByZero)
+    );
+    assert_eq!(matrix.clone().inverse_checked(), Err(Problem::DivideByZero));
+    assert_eq!(
+        matrix.inverse_checked_with_abort(&abort_signal()),
+        Err(Problem::DivideByZero)
+    );
 }
 
 /// Checks singular triangular rejection through named, ordinary checked and inactive-signal inverses.
 ///
-/// The shared assertion permits either DivideByZero or UnknownZero; it does not
-/// require a complete singularity proof.
+/// The diagonal product vanishes exactly. All three calls must report DivideByZero.
 #[test]
 fn matrix3_known_lower_triangular_inverse_checked_rejects_singular_divisor() {
     let matrix = Matrix3::new([[r(2), r(0), r(0)], [r(3), r(11), r(0)], [r(5), r(13), r(0)]]);
 
-    assert_singular_error(matrix.clone().lower_triangular_inverse_checked());
-    assert_singular_error(matrix.clone().inverse_checked());
-    assert_singular_error(matrix.inverse_checked_with_abort(&abort_signal()));
+    assert_eq!(
+        matrix.clone().lower_triangular_inverse_checked(),
+        Err(Problem::DivideByZero)
+    );
+    assert_eq!(matrix.clone().inverse_checked(), Err(Problem::DivideByZero));
+    assert_eq!(
+        matrix.inverse_checked_with_abort(&abort_signal()),
+        Err(Problem::DivideByZero)
+    );
 }
 
 /// Compares named and ordinary upper-triangular division with multiplication by the computed inverse.
@@ -2401,20 +2505,58 @@ fn checked_matrix_scalar_division_accepts_abort_signal() {
     );
 }
 
-/// Checks ordinary cofactor inversion can construct a result with an unknown diagonal.
+/// Bound the inverse when the top-left entry u is an unresolved sine difference.
 ///
-/// On this fixture the current dispatcher uses a scaled adjugate, not pivot search.
-/// The test name does not establish pivot behavior, and success alone does not
-/// independently verify the inverse.
+/// The determinant is 1+u. The mean value theorem gives -2⁻⁶⁰ < u < 0
+/// because cosine lies strictly between zero and one on the argument interval.
+/// Thus s = 1/(1+u) satisfies 0 < s−1 < 2⁻⁵⁹. Check the signed ranges of
+/// all nine entries against the cofactor formula using certified enclosures.
+/// These ranges distinguish s from one without asserting symbolic equality.
 #[test]
-fn ordinary_matrix_inverse_prefers_known_nonzero_pivots() {
+fn ordinary_inverse_scales_the_adjugate_with_an_unresolved_entry() {
     let matrix = Matrix3::new([
         [unknown_zero(), r(0), r(1)],
         [r(1), r(1), r(0)],
         [r(0), r(1), r(1)],
     ]);
 
-    assert!(matrix.inverse().is_ok());
+    assert_eq!(matrix[0][0].zero_status(), ZeroKnowledge::Unknown);
+    #[cfg(feature = "hyperreal-dispatch-trace")]
+    let inverse = {
+        use hyperreal::dispatch_trace as trace;
+        trace::reset();
+        let inverse = trace::with_recording(|| matrix.inverse()).unwrap();
+        let counts = trace::take_trace();
+        assert_eq!(
+            counts.path_count("hyperlattice_matrix", "helper", "matrix3-scaled-adjugate"),
+            1
+        );
+        assert_eq!(
+            counts.path_count("hyperlattice_matrix", "helper", "mul-sub-pruned"),
+            9
+        );
+        assert_eq!(counts.operation_count("real", "inverse"), 1);
+        inverse
+    };
+    #[cfg(not(feature = "hyperreal-dispatch-trace"))]
+    let inverse = matrix.inverse().unwrap();
+
+    // Each pair (k, sign) represents sign * (k + (s-1)).
+    let entries = [
+        [(1, 1), (1, 1), (1, -1)],
+        [(1, -1), (0, -1), (1, 1)],
+        [(1, 1), (0, 1), (0, -1)],
+    ];
+    for (i, row) in entries.into_iter().enumerate() {
+        for (j, (k, sign)) in row.into_iter().enumerate() {
+            let [lo, hi] = inverse[i][j].certified_rational_interval(-90).unwrap();
+            assert!(lo <= hi);
+            let (lo, hi) = if sign > 0 { (lo, hi) } else { (-hi, -lo) };
+            let base = hyperlattice::Rational::from(k);
+            assert!(lo > base);
+            assert!(hi < base + hyperlattice::Rational::fraction(1, 1 << 59).unwrap());
+        }
+    }
 }
 
 /// Checks exact permutation coordinates plus rational, sign and nonzero facts on fractional data.
@@ -2461,11 +2603,9 @@ fn hyperreal_matrix_transform_identity_preserves_facts() {
 }
 
 /// Checks diagonal scales, a collapsed z lane and homogeneous one with exact values and facts.
-///
-/// Despite the test name, this fixture has no nonzero spatial translation.
 #[test]
-fn hyperreal_matrix_transform_diagonal_and_translation_semantics() {
-    let scale_translate = Matrix4::new([
+fn hyperreal_matrix_diagonal_transform_collapses_z_and_preserves_weight() {
+    let diagonal_scale = Matrix4::new([
         [frac(-3, 2), frac(0, 1), frac(0, 1), frac(0, 1)],
         [frac(0, 1), frac(4, 1), frac(0, 1), frac(0, 1)],
         [frac(0, 1), frac(0, 1), frac(0, 1), frac(0, 1)],
@@ -2473,7 +2613,7 @@ fn hyperreal_matrix_transform_diagonal_and_translation_semantics() {
     ]);
     let input = Vector4::new([frac(2, 3), frac(-1, 2), frac(-9, 1), frac(1, 1)]);
 
-    let output = scale_translate * input;
+    let output = diagonal_scale * input;
 
     assert_eq!(
         output,

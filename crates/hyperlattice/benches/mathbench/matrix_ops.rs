@@ -55,8 +55,8 @@
 /// preserve these integer preconditions, but an arbitrary callback need not do so.
 ///
 /// Transform rows return all homogeneous lanes without perspective division. Generic
-/// and assumed point/direction routes are distinct calls. The direction-only diagonal
-/// quotient omits the fourth divisor under the direction contract. Each
+/// and assumed point/direction routes are distinct calls. The direction-only row
+/// starts with three scales and a spatial vector prepared before timing. Each
 /// public batch call prepares the transform inside timing and returns
 /// four outputs. The caller supplies the assumed zero or unit weight.
 ///
@@ -277,6 +277,9 @@ fn bench_matrix_operations_for<F>(
         make_scalar(11.0),
         make_scalar(0.0),
     ]);
+    let spatial_direction = Vector3::new(std::array::from_fn(|i| {
+        translated_diagonal_direction[i].clone()
+    }));
     let translated_diagonal_point = Vector4::new([
         make_scalar(5.0),
         make_scalar(7.0),
@@ -1926,8 +1929,8 @@ fn bench_matrix_operations_for<F>(
             black_box(
                 black_box(&lhs4_cases[0])
                     .div_diagonal_direction_vector(
-                        black_box(diagonal_values4.clone()),
-                        black_box(&translated_diagonal_direction),
+                        black_box(diagonal_values3.clone()),
+                        black_box(&spatial_direction),
                     )
                     .unwrap(),
             );
@@ -3056,8 +3059,8 @@ fn bench_matrix_operations_for<F>(
                 black_box(
                     black_box(&lhs4_cases[0])
                         .div_diagonal_direction_vector(
-                            black_box(diagonal_values4.clone()),
-                            black_box(&translated_diagonal_direction),
+                            black_box(diagonal_values3.clone()),
+                            black_box(&spatial_direction),
                         )
                         .unwrap(),
                 )

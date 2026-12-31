@@ -2,7 +2,8 @@
 //!
 //! Each property requests 256 Proptest cases. Rational-only generators support exact
 //! structural comparisons; a separate generator adds π, e and sqrt(2) for fact checks.
-//! Matrix generators enforce nonzero integer diagonals and upper-triangular shape.
+//! Triangular generators enforce nonzero integer diagonals. A separate singular
+//! fixture repeats a row and requires a definite zero-divisor error.
 //! The suite's conditional errors and composition identities are scoped to those
 //! strategies, not all Real representations or arbitrary matrix support.
 
@@ -210,9 +211,8 @@ proptest! {
         );
     }
 
-    /// Generates equal first two rows in `[-8,8]` and accepts DivideByZero or UnknownZero from checked inversion.
-    ///
-    /// This demands rejection, not a definite-zero classification in every generated case.
+    /// Equal integer rows in `[-8,8]` give an exactly zero determinant.
+    /// Checked inversion must distinguish this from an unresolved symbolic divisor.
     #[test]
     fn singular_matrix3_duplicate_rows_are_rejected_by_checked_inverse(a in -8_i32..=8, b in -8_i32..=8, c in -8_i32..=8) {
         let singular = Matrix3::new([
@@ -221,9 +221,6 @@ proptest! {
             [scalar_i(0), scalar_i(0), scalar_i(1)],
         ]);
 
-        prop_assert!(matches!(
-            singular.inverse_checked(),
-            Err(Problem::DivideByZero | Problem::UnknownZero)
-        ));
+        prop_assert_eq!(singular.inverse_checked(), Err(Problem::DivideByZero));
     }
 }

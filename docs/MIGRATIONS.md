@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperlattice direction prescaling (2026-12-31)
+
+For a spatial direction `v` of type `Vector3`, call
+`matrix.div_diagonal_direction_vector([a, b, c], &v)?`.
+The previous call accepted a fourth divisor and a fourth input
+coordinate but ignored both. The result remains a `Vector4` with the
+weight from the matrix's last row.
+
+For an existing `Vector4` whose weight matters, call
+`matrix.div_diagonal_vector([a, b, c, d], &v)?` instead. Only a known
+zero weight can skip division by `d`. To obtain the full matrix
+quotient, use `matrix.div_diagonal([a, b, c, d])?`, which requires
+all four scales to be invertible.
+
 ## Hyperlattice matrix batch storage (2026-12-31)
 
 Handle `BlasResult<Vec<_>>` at each call to `Matrix3::transform_vec3_batch`

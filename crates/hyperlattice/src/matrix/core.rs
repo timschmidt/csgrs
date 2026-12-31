@@ -12677,26 +12677,37 @@ impl Matrix4 {
         }
     }
 
-    /// Applies `self*(rhs.x/d0, rhs.y/d1, rhs.z/d2, 0)` for an assumed direction.
+    /// Divides a spatial direction by three scales, then applies this matrix.
     ///
-    /// The caller supplies the w=0 interpretation. The method does not inspect rhs.w,
-    /// and always replaces it with zero; a supplied point is therefore not transformed
-    /// as a point. The fourth divisor is unused and may be zero or unresolved. This
-    /// is a restricted direction action, not evidence of an invertible full divisor.
+    /// For `diagonal = [a, b, c]` and `rhs = (x, y, z)`, returns
+    /// `self * (x/a, y/b, z/c, 0)`. The last column contributes nothing.
+    /// All four output coordinates are retained without perspective division.
+    /// A projective last row can therefore give the result a nonzero weight.
+    /// Use [`Self::div_diagonal_vector`] for a homogeneous input with its own weight.
     ///
-    /// Constructs d0, d1 and d2 reciprocals separately in that order, even for equal
-    /// scales or zero vector coordinates, and propagates the first scalar failure.
-    /// Three cached prescalings precede the direction transform. The matrix's last
-    /// column is omitted; all four output rows remain relevant, so a nonaffine matrix
-    /// may produce nonzero output weight. No Cartesian normalization is performed.
+    /// Takes the three scalar reciprocals separately in order, even for equal
+    /// scales or zero input coordinates. The first scalar error propagates.
+    /// No separate work limit or cancellation flag is supplied.
+    ///
+    /// ```
+    /// use hyperlattice::{Matrix4, Real, Vector3, Vector4};
+    ///
+    /// let matrix = Matrix4::new([
+    ///     [1, 0, 0, 11], [0, 1, 0, -13], [0, 0, 1, 17], [1, 2, 3, 4],
+    /// ].map(|row| row.map(Real::from)));
+    /// let direction = Vector3::new([2, 6, 15].map(Real::from));
+    /// let result = matrix.div_diagonal_direction_vector([2, 3, 5].map(Real::from), &direction)?;
+    /// assert_eq!(result, Vector4::new([1, 2, 3, 14].map(Real::from)));
+    /// # Ok::<(), hyperlattice::Problem>(())
+    /// ```
     #[inline]
     pub fn div_diagonal_direction_vector(
         &self,
-        diagonal: [Real; 4],
-        rhs: &Vector4,
+        diagonal: [Real; 3],
+        rhs: &Vector3,
     ) -> BlasResult<Vector4> {
         trace_matrix!("method", "div-diagonal4-vector-direction-only");
-        let [d0, d1, d2, _d3] = diagonal;
+        let [d0, d1, d2] = diagonal;
         let inv0 = d0.inverse()?;
         let inv1 = d1.inverse()?;
         let inv2 = d2.inverse()?;

@@ -4,6 +4,10 @@
 
 ### Breaking
 
+- `Matrix4::div_diagonal_direction_vector` takes three spatial scales and
+  a `Vector3`. The result retains its homogeneous weight. See the
+  [direction migration](../../docs/MIGRATIONS.md#hyperlattice-direction-prescaling-2026-12-31).
+
 - Matrix vector and direction batches now return `BlasResult<Vec<_>>`.
   Propagate storage errors as described in the
   [batch migration](../../docs/MIGRATIONS.md#hyperlattice-matrix-batch-storage-2026-12-31).

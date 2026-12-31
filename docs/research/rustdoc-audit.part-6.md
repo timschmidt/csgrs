@@ -19839,3 +19839,74 @@ digest `b3efb4deceb2d5625008936853bd54a062bfb8eab4e16d39f594b1347ddd9311`).
 - Whole-file SHA-256 `crates/hyperlattice/benches/mathbench/comparisons.rs` `c77225c868335243c8bbd912ac40af664099a32bc2d59c7d279fbf7bd35cb3d6`
 - Whole-file SHA-256 `crates/hyperlattice/benches/regression_sentinels.rs` `f82d2016096dc3181bc0b36d872212cd53588dd44b03e9e09c7a2a3828acca88`
 - Whole-file SHA-256 `crates/hyperlattice/fuzz/fuzz_targets/matrix_ops.rs` `bc8dd1d7c7321e23be5e5d17fbbc37e7b6f50f79610d4aaa3648ac45ff80d4ff`
+
+## Hyperlattice spatial direction prescaling (31 December 2026)
+
+Parent `be78e1dfa754f87c4d70b13e66feeaa6459836db`.
+Hyperlattice owns the homogeneous action, structural dispatch and
+divisor diagnostics (P1, P3, P6, P35, P37). Read the complete matrix
+integration target and refreshed the adversarial properties, API test
+and benchmark revisions. Verified the previous three digests. Reviewed
+the fused division methods and selected transform, determinant, shape
+and adjugate paths in `src/matrix/core.rs`. That file remains open.
+Explicit versions match 81 of 82 Hyperlattice Rust files and 1,278
+of 3,661 Rust files across the repository.
+
+### Domain and regression evidence
+
+- On the parent, supplying weights 0, 1, −1 and 3 to the direction-only
+  method gave the same output (1,2,3,14) despite a zero fourth scale.
+  Both fourth inputs were ignored. The homogeneous method rejected
+  all three nonzero weights. Changed the direction-only method to take
+  three scales and a spatial vector. Kept all four output lanes, the
+  three reciprocal calls and their order. Updated all callers and the
+  migration guide. The general homogeneous method still accepts a
+  singular fourth scale for a known direction.
+- Checked the fourth-row dot product independently, each zero spatial
+  divisor on zero input, and propagation of a zero fourth divisor for
+  unknown, negative and unit weights. Pinned diagonal and projective
+  dispatch. A separate Rust 1.95 consumer verified 15,625 combinations
+  of scales and spatial factors in [−2,2]. A fourth scale and a
+  homogeneous input separately produced E0308.
+- The parent returned DivideByZero for all 16 assertions that allowed
+  UnknownZero and for all 4,913 repeated-row fixtures in the generated
+  range. Tightened the integration and property tests. Retained the
+  distinct unknown, cancelled and mismatched triangular fixtures.
+- Replaced misleading descriptions of pivot search, translation and
+  negative weight routing. For the unresolved sine difference u,
+  verified both adjugate identities as polynomials and checked certified
+  rational bounds on all nine inverse entries. Traced one scaled
+  adjugate, nine pruned minors and one scalar inverse. The bounds
+  distinguish the near-unit factors from one. The sampled helix tests
+  remain binary64 consistency checks.
+
+### Checks
+
+- Formatting and focused Clippy passed. Stable passed 160 default and
+  171 all-feature checks including doctests. Rust 1.95 passed 102
+  focused tests. Both debug dispatch reports matched the parent
+  byte for byte. Criterion test mode passed 18 cases. No timing claim.
+- Nightly passed all 135 selected expanded tests with documentation.
+  Checked links and fields in the test and benchmark targets, 32
+  derived benchmark methods and the public and private signatures
+  under both feature sets. Library checks covered 168 fields each,
+  107 and 109 public and 232 and 236 ordinary private derived methods.
+  Hidden inventories retain 140 and 142 raw derived gaps including
+  15 rendered Eq signatures per configuration without inline prose.
+  Separate generated notes verified.
+- Literal documentation covered 104,419 of 106,403 parsed declarations
+  and all 1,302 locals. Classified 1,981 inner comments and three
+  README inclusions. All 115 integration digests matched after updating
+  the migration guide record. CORE's report agreed with archived serial,
+  R9, C3 and T5 evidence. No new upstream run. Budget, 114 audit and
+  archive tests and scope checks passed. Full workflows were waived.
+
+Local evidence branch `rustdoc-matrix-tests-20261231` at
+`bcb433cc0edf8a17b0ca5ea3edc2c4e6e136888f` retains
+`docs/evidence/2026-12-31-matrix-tests` (59 files, 495,568 bytes,
+digest `c3c81a71a90d32bdf18c2e2a2e6aeb7efb35beedd1789179a5d59af745218eb1`).
+
+- Whole-file SHA-256 `crates/hyperlattice/tests/matrix.rs` `9a22486dd710957fe597979dec0a4d9f79ef6e051d0df61b265e54d4faf96b2c`
+- Whole-file SHA-256 `crates/hyperlattice/tests/matrix_api_surface_coverage.rs` `0cf32d0c70a0fcb4107e9e04988a6d7d40f59659ddf131f725d1431dba363926`
+- Whole-file SHA-256 `crates/hyperlattice/benches/mathbench/matrix_ops.rs` `8c30e1c464c3c27186953b1731611adc0a3be4f1062debef5b4ff7383368493f`
+- Whole-file SHA-256 `crates/hyperlattice/tests/adversarial_props.rs` `13542e13097082d45541f03106f5f24f99e516ff8cd3efeecb3da75733030d30`
