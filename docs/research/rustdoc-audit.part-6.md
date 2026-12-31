@@ -22370,3 +22370,74 @@ digest `dee9a8cf90c78219fd763f60d963977d1426f1025a09ffbcf25771cbc5dd0739`).
 - Whole-file SHA-256 `tests/svg_polynomial_replay.rs` `9bee3ca1bcfd17b5b7f73f635d895fbd34c1dd148519d7044f34d0c21e28e09b`
 - Whole-file SHA-256 `tests/svg_region_replay.rs` `a14011fc3d6a6ba5ba3e1ebe5d0b70ae3a2e982c16517ff0e6208675914ef4f6`
 - Whole-file SHA-256 `tests/svg_selected_replay.rs` `ab6e7add7968f4f5f26ba6273e35522c4b40c1c1cd1fdec4675d60c6b32ab81c`
+
+## Optional rectangle comparisons (31 December 2026)
+
+Reviewed Hypertri's ear clipping, constrained point-set topology, error
+type, checked simple-ring tests and Earcut differential suite line by
+line. These add four current file versions and refresh the error type.
+Explicit versions match 24 of 52 Hypertri files and 1,461 of 3,665 Rust
+files repository-wide. Other consumers received focused checks only.
+
+### Failure and correction
+
+- On `ab9723d54` a square shell enclosing a square hole failed strict
+  triangulation at `compare_reals`. One corner uses the exact zero
+  sin(e+1) − sin(e) cos(1) − cos(e) sin(1). The classifier requested
+  further real refinement to recognize equal x coordinates. General
+  clipping can establish the needed turns without that equality.
+- The optional rectangle test now defers an undecided comparison to
+  bridge selection and clipping. It keeps the same evaluator. A strict,
+  terminal-enabled, strict sequence returned certified general clipping,
+  qualified rectangle dispatch, then certified general clipping. The
+  witness checks both public Earcut calls, the runtime selector when
+  enabled and all eight faces against independent integer determinants,
+  directed material boundaries and opposite interior edge pairs.
+- The earlier two-hole test supplied two counterclockwise holes. Retained
+  that case and checked all four winding pairs under both policies,
+  including every boundary edge in its original index space.
+- The parent already propagated a refused symbolic ring-area buffer.
+  No swallowed allocation failure was observed there. One-shot refusals
+  now cover plain and reporting Earcut, both area calls of checked ring
+  clipping and the apex path. Each preserved the classifier source and
+  allowed a fresh certified retry. Optional turn, ordering, visibility,
+  ear and enclosing-prefix decisions now distinguish missing predicate
+  proofs from storage refusal. The guard test injects all four requests.
+  It does not establish that every classifier allocates.
+
+### Verification
+
+- Stable passed 316 Hypertri tests with all features, including examples
+  and doctests. Also checked the base build, Earcut and CDT separately,
+  each algorithm with runtime selection, Clippy with warnings denied
+  and private Rustdoc. Rust 1.95 passed 44 focused tests. WASI passed 76
+  tests including both allocation and symbolic comparison regressions.
+- Downstream tests passed for Hypergraphics, Hypermesh, Hypercurve and
+  modeling I/O. A separate offline Cargo project used local Hypergraphics
+  and Hypertri dependencies. It lifted the symbolic fixture, checked the
+  receipt and all eight source sites and ran two strict orientation queries
+  on each face after each construction in the policy sequence.
+- Nightly checked 195 library fields, public exports, links and derived
+  members. Expanded builds covered 184 library tests, 13 simple-ring
+  tests and seven differential tests. The refusal helper's derived Clone
+  method passed on the integration page. Raw hidden library pages lack
+  prose on 38 generated Eq checks among 302 derived methods. Verified
+  the supplemental annotations separately.
+- The P37 inventory found literal documentation on 1,302 of 1,302
+  block-local declarations and 104,642 of 106,643 parsed declarations.
+  The other items resolve to 1,998 inner module comments and three
+  README inclusions. All 115 integration digests, 15 Rustdoc test checks,
+  formatting and clean patch replay passed. The CORE report matched
+  archived observations and controls. No new upstream run or defect is
+  claimed. Full workflow verification was waived for this session.
+
+Local evidence branch `rustdoc-ear-20261231` at
+`83b684e04eba987bb09f0d9dfae7b4497a0a7a28` retains
+`docs/evidence/2026-12-31-ear` (76 files, 224,267 bytes,
+digest `6a4ded95e50236ecb5cdd431e272e8a8e4973c2fa53e5b6683f6d15e47e100ef`).
+
+- Whole-file SHA-256 `crates/hypertri/src/earcut.rs` `551105b9c9b8e15266cf9ef5a3466cc596c56d415d4b492b248cdaf25c84764e`
+- Whole-file SHA-256 `crates/hypertri/tests/simple_ring.rs` `3a822dd1af2bdc2d462c3bad5fd87f621055c7ed6f7b67cd9f4b6e66fc9a72fd`
+- Whole-file SHA-256 `crates/hypertri/src/cdt/topology.rs` `b28d9ecdfedf85dda40683370f8111e3f4a5dbf814a446281c13cddda15bb447`
+- Whole-file SHA-256 `crates/hypertri/src/error.rs` `eecf947a044ca6815343769c4ed039d281eb55c716626f33a4181dbf9d4e4523`
+- Whole-file SHA-256 `crates/hypertri/tests/earcutr_differential.rs` `248f2ecb734e323b98e1576cfb21290d3495665a4b6d0d84de5fd435d1fb408e`

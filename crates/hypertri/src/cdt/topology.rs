@@ -117,7 +117,8 @@ fn triangulate_from_enclosing_prefix_triangle(
     let proof_evaluator = PredicateEvaluator::new(&proof_context);
     let (seed, first_edge) = match prove_enclosing_prefix_triangle(&proof_evaluator, points) {
         Ok(Some(proof)) => proof,
-        Ok(None) | Err(Error::PredicateUndecided { .. }) => return Ok(None),
+        Ok(None) => return Ok(None),
+        Err(error) if error.is_deferrable_predicate() => return Ok(None),
         Err(error) => return Err(error),
     };
 

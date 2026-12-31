@@ -61,6 +61,28 @@ pub enum Error {
     },
 }
 
+#[cfg(any(feature = "earcut", feature = "cdt"))]
+impl Error {
+    /// An independent witness may replace an unresolved optional predicate.
+    /// A failed reservation must reach the caller even during a search.
+    pub(crate) fn is_deferrable_predicate(&self) -> bool {
+        use hyperlimit::{PredicateRefinement, RefinementNeed};
+        matches!(
+            self,
+            Self::PredicateUndecided {
+                refinement: None
+                    | Some(PredicateRefinement {
+                        needed: RefinementNeed::RealRefinement
+                            | RefinementNeed::ExactArithmetic
+                            | RefinementNeed::Unsupported,
+                        ..
+                    }),
+                ..
+            }
+        )
+    }
+}
+
 impl fmt::Display for Error {
     /// Describe the failed input, decision, construction or resource request.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

@@ -9,8 +9,9 @@
 mod test_uncertainty;
 
 use hypertri::{
-    Error, Point2, PredicatePolicy, Real, Sign, TriangulationCertainty, TriangulationContext,
-    triangulate_simple_ring, triangulate_simple_ring_around,
+    Error, Point2, PredicatePolicy, Real, Sign, TriangleIndices, TriangulationCertainty,
+    TriangulationContext, TriangulationOutcome, triangulate_simple_ring,
+    triangulate_simple_ring_around,
 };
 
 /// Require a certified geometric decision at every consumed predicate.
@@ -590,5 +591,60 @@ fn apex_ring_keeps_exact_near_collinearity_at_every_apex() {
                 );
             }
         }
+    }
+}
+
+/// Reject a symbolic shoelace allocation once per call without exhausting
+/// the host. The checked path measures area for validation and clipping.
+#[path = "../../hypermesh/src/test_allocation.rs"]
+mod test_allocation;
+
+/// Both policies must preserve the storage diagnostic. A fresh retry on
+/// the same rectangle must tile it using the original indices.
+#[test]
+fn symbolic_area_refusal_stops_clipping() {
+    let mut ring = points(&[(0, 0), (1, 0), (1, 1), (0, 1)]);
+    ring[1].x = Real::pi();
+    ring[2].x = Real::pi();
+    let layout = std::alloc::Layout::array::<[Real; 2]>(ring.len()).unwrap();
+    let request = hyperlimit::PredicateRefinement {
+        needed: hyperlimit::RefinementNeed::StorageUnavailable,
+        stage: hyperlimit::Escalation::Undecided,
+    };
+    for context in [STRICT, APPROX] {
+        let check =
+            |skip, clip: &dyn Fn() -> hypertri::Result<TriangulationOutcome<TriangleIndices>>| {
+                let expected = clip().unwrap();
+                assert_eq!(expected.certainty, TriangulationCertainty::Certified);
+                assert_authored_boundary(4, &expected.value);
+                assert_eq!(expected.value.len(), 6);
+                let sets = triangle_sets(&expected.value, |i| i);
+                assert!(sets == [[0, 1, 2], [0, 2, 3]] || sets == [[0, 1, 3], [1, 2, 3]]);
+                let error = test_allocation::refuse(Some(layout), skip, clip).unwrap_err();
+                assert_eq!(
+                    error,
+                    Error::PredicateUndecided {
+                        predicate: "RingView::area_sign",
+                        refinement: Some(request),
+                    }
+                );
+                assert_eq!(
+                    std::error::Error::source(&error).unwrap().downcast_ref(),
+                    Some(&request)
+                );
+                assert_eq!(clip().unwrap(), expected);
+            };
+        check(0, &|| hypertri::earcut(&context, &ring, &[]));
+        check(0, &|| {
+            hypertri::earcut_report(&context, &ring, &[]).map(|out| out.map(|r| r.triangles))
+        });
+        for skip in [0, 1] {
+            check(skip, &|| {
+                triangulate_simple_ring(&context, &ring).map(|out| out.map(|r| r.triangles))
+            });
+        }
+        check(0, &|| {
+            triangulate_simple_ring_around(&context, &ring, 0).map(|out| out.map(|r| r.triangles))
+        });
     }
 }

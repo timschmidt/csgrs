@@ -18,7 +18,7 @@ use crate::predicates;
 use crate::types::Sign;
 use crate::types::{ExactPoint, Point2, TriangleIndices};
 
-/// Non-certifying diagnostics for the exact earcut hot loop.
+/// Non-certifying diagnostics for the earcut hot loop.
 ///
 /// Ear and containment visits can exceed the addressable vertex count. These
 /// cumulative work counters use checked 64-bit arithmetic on every target;
@@ -41,7 +41,7 @@ pub struct EarcutDiagnostics {
     pub prepared_reflex_updates: usize,
     /// Number of containment candidates rejected by an exact triangle AABB.
     pub containment_bbox_rejects: u64,
-    /// Number of non-triangle vertices tested with exact triangle containment.
+    /// Number of containment tests under the selected predicate policy.
     pub containment_tests: u64,
     /// Triangles produced by the rectangle path or by clipping, crossing repair and
     /// recursive splits. Subsequent subdivision at collinear input sites can increase
@@ -334,6 +334,10 @@ fn validated_simple_ring(
 /// edges at source vertices. The checked simple-ring APIs additionally validate
 /// the winding and directed boundary incidence of the completed faces.
 ///
+/// For a single hole, an unresolved rectangle comparison leaves both
+/// walks available for general clipping. An undecided required predicate
+/// still fails. A refused symbolic area buffer propagates through
+/// [`Error::PredicateUndecided`] with [`hyperlimit::RefinementNeed::StorageUnavailable`].
 /// Failed reservations for polygon walks, candidate lists, triangles and
 /// edge incidence return [`Error::ReservationFailed`] without a partial result.
 /// This does not bound total work or cover allocations inside predicates.
@@ -392,16 +396,21 @@ fn triangulate_report_inner(
     }
 
     let holes = normalized_holes(evaluator, vertices, rings.holes(), winding)?;
-    if holes.len() == 1
-        && let Some(triangles) =
-            triangulate_rectangular_annulus(evaluator, vertices, &ring, &holes[0])?
-        && triangles_match_input_boundary(evaluator, vertices, &rings, &triangles)?
-    {
-        diagnostics.emitted_triangles = triangles.len() / 3;
-        return Ok(EarcutReport {
-            triangles,
-            diagnostics,
-        });
+    if let [hole] = holes.as_slice() {
+        let candidate = match triangulate_rectangular_annulus(evaluator, vertices, &ring, hole) {
+            Ok(candidate) => candidate,
+            Err(error) if error.is_deferrable_predicate() => None,
+            Err(error) => return Err(error),
+        };
+        if let Some(triangles) = candidate
+            && triangles_match_input_boundary(evaluator, vertices, &rings, &triangles)?
+        {
+            diagnostics.emitted_triangles = triangles.len() / 3;
+            return Ok(EarcutReport {
+                triangles,
+                diagnostics,
+            });
+        }
     }
     if !holes.is_empty() {
         ring = bridge_holes(evaluator, vertices, ring, &holes)?;
@@ -638,7 +647,8 @@ struct AxisAlignedRectangle {
 }
 
 /// For strictly nested axis-aligned rectangles, connect corresponding corners to tile four
-/// strips. A failed shape match returns no candidate.
+/// strips. A failed shape match returns no candidate. Propagate an
+/// unresolved comparison so the caller can distinguish it from a refusal.
 fn triangulate_rectangular_annulus(
     evaluator: &PredicateEvaluator,
     vertices: &[Point2],
@@ -868,7 +878,7 @@ fn find_visible_bridge(
                     });
                 }
                 Ok(false) => {}
-                Err(error @ Error::PredicateUndecided { .. }) => {
+                Err(error) if error.is_deferrable_predicate() => {
                     undecided.get_or_insert(error);
                 }
                 Err(error) => return Err(error),
@@ -1006,7 +1016,8 @@ fn prioritize_positions_by_xy(
                     insert_at = candidate_at;
                     break;
                 }
-                Ok(_) | Err(Error::PredicateUndecided { .. }) => {}
+                Ok(_) => {}
+                Err(error) if error.is_deferrable_predicate() => {}
                 Err(error) => return Err(error),
             }
         }
@@ -1033,7 +1044,8 @@ fn prioritize_positions_by_distance_then_xy(
                     insert_at = candidate_at;
                     break;
                 }
-                Ok(_) | Err(Error::PredicateUndecided { .. }) => {}
+                Ok(_) => {}
+                Err(error) if error.is_deferrable_predicate() => {}
                 Err(error) => return Err(error),
             }
         }
@@ -1119,19 +1131,19 @@ fn filter_ring(
             let duplicate = points_equal(evaluator, &vertices[curr], &vertices[next])?
                 || points_equal(evaluator, &vertices[prev], &vertices[curr])?;
             // Collinearity only permits an optional simplification here.
-            // If it is unresolved, keep the vertex for certified ear search.
-            let certified_collinear = match predicates::orient2(
+            // If it is unresolved, keep the vertex for ear search.
+            let collinear = match predicates::orient2(
                 evaluator,
                 &vertices[prev],
                 &vertices[curr],
                 &vertices[next],
             ) {
                 Ok(sign) => sign == Sign::Zero,
-                Err(Error::PredicateUndecided { .. }) => false,
+                Err(error) if error.is_deferrable_predicate() => false,
                 Err(error) => return Err(error),
             };
 
-            if duplicate || (certified_collinear && ring.len() > 3) {
+            if duplicate || (collinear && ring.len() > 3) {
                 ring.remove(i);
                 changed = true;
             } else {
@@ -1218,7 +1230,7 @@ fn clip_ring_with_splits(
             diagnostics,
         ) {
             Ok(value) => value,
-            Err(error @ Error::PredicateUndecided { .. }) => {
+            Err(error) if error.is_deferrable_predicate() => {
                 undecided.get_or_insert(error);
                 false
             }
@@ -1459,9 +1471,9 @@ fn split_or_fail(
     };
 
     // Earcut's final fallback splits a difficult polygon by a valid internal
-    // diagonal and resumes ear clipping on each side. The validity tests here
-    // are exact: the diagonal must not cross the boundary, and its midpoint
-    // must lie inside the represented region.
+    // diagonal and resumes ear clipping on each side. Under the selected
+    // policy the diagonal must clear the boundary and its midpoint must
+    // lie inside the represented region.
     let (mut left, mut right) = split_ring(&ring, first, second)?;
     left = filter_ring(evaluator, vertices, left)?;
     right = filter_ring(evaluator, vertices, right)?;
@@ -1577,13 +1589,8 @@ fn is_ear(
     let next = ring[(cursor + 1) % len];
 
     // Every simple polygon with more than three vertices has at least two ears.
-    // The exact predicate here is the convexity gate; containment below rejects
-    // ears that would cover another vertex.
-    //
-    // Structural-dispatch note: the loop uses two exact object facts before
-    // the full containment predicate: the local reflex/convex turn and the
-    // candidate triangle AABB. Both are certified facts rather than
-    // floating-point heuristics.
+    // The local turn and final containment test use the selected policy.
+    // Only the preliminary bounding box always requires a strict proof.
     debug_assert_eq!(ring.len(), prepared_convex.len());
     match prepared_convex[cursor] {
         LocalConvexity::Convex => {}
@@ -1711,7 +1718,7 @@ fn local_vertex_convexity(
         } else {
             LocalConvexity::NonConvex
         }),
-        Err(Error::PredicateUndecided { .. }) => Ok(LocalConvexity::Unresolved),
+        Err(error) if error.is_deferrable_predicate() => Ok(LocalConvexity::Unresolved),
         Err(error) => Err(error),
     }
 }
@@ -1721,9 +1728,8 @@ fn local_vertex_convexity(
 fn point_may_be_in_triangle_bbox(a: &Point2, b: &Point2, c: &Point2, point: &Point2) -> bool {
     // This is only a rejection filter. Exact coordinate comparisons prove that
     // a point outside the triangle's axis-aligned bounding box cannot be inside
-    // the triangle, while points inside the box still go through the exact
-    // orientation-based containment predicate. An unknown box also reaches that
-    // final predicate; it is not a failed topology decision. Do not consume an
+    // the triangle. An inside or unknown result still requires the
+    // policy-controlled containment predicate. Do not consume an
     // approximate filter when the final predicate may have a certified proof.
     !matches!(
         hyperlimit::point_in_triangle2_aabb(a, b, c, point, hyperlimit::PredicatePolicy::STRICT),
@@ -2050,28 +2056,70 @@ mod tests {
         );
     }
 
-    /// Clip two holes and require the expected number of in-range indices.
+    /// Each small integer fixture lists its exterior counterclockwise and
+    /// holes clockwise in `boundary`. Positive faces with exactly these
+    /// uncancelled directed edges tile the material with multiplicity one.
+    fn assert_integer_tiling(sites: &[(i32, i32)], triangles: &[usize], boundary: &[[usize; 4]]) {
+        let (faces, remainder) = triangles.as_chunks::<3>();
+        assert!(remainder.is_empty());
+        let mut edges = std::collections::BTreeSet::new();
+        for &[a, b, c] in faces {
+            let [(x, y), (u, v), (r, s)] = [a, b, c].map(|i| sites[i]);
+            assert!((u - x) * (s - y) > (v - y) * (r - x));
+            for edge in [(a, b), (b, c), (c, a)] {
+                assert!(edges.insert(edge));
+            }
+        }
+        for &[a, b, c, d] in boundary {
+            for (from, to) in [(a, b), (b, c), (c, d), (d, a)] {
+                assert!(edges.remove(&(from, to)));
+                assert!(!edges.contains(&(to, from)));
+            }
+        }
+        assert!(edges.iter().all(|&(a, b)| edges.contains(&(b, a))));
+    }
+
+    /// Clip two holes in all four winding combinations. Both holes
+    /// must have clockwise output boundaries in the original indices.
     #[test]
     fn triangulates_multiple_holes_with_mixed_winding() {
-        let vertices = vec![
-            exact_point(0, 0),
-            exact_point(12, 0),
-            exact_point(12, 8),
-            exact_point(0, 8),
-            exact_point(1, 1),
-            exact_point(3, 1),
-            exact_point(3, 3),
-            exact_point(1, 3),
-            exact_point(8, 5),
-            exact_point(10, 5),
-            exact_point(10, 7),
-            exact_point(8, 7),
-        ];
-
-        let triangles = triangulate(&APPROX, &vertices, &[4, 8]).unwrap().value;
-
-        assert_eq!(triangles.len(), 42);
-        assert!(triangles.iter().all(|&index| index < vertices.len()));
+        let strict = TriangulationContext::new(hyperlimit::PredicatePolicy::STRICT);
+        for first in [false, true] {
+            for second in [false, true] {
+                let mut sites = [
+                    (0, 0),
+                    (12, 0),
+                    (12, 8),
+                    (0, 8),
+                    (1, 1),
+                    (3, 1),
+                    (3, 3),
+                    (1, 3),
+                    (8, 5),
+                    (10, 5),
+                    (10, 7),
+                    (8, 7),
+                ];
+                let mut boundary = [[0, 1, 2, 3], [7, 6, 5, 4], [11, 10, 9, 8]];
+                if first {
+                    sites[4..8].reverse();
+                    boundary[1].reverse();
+                }
+                if second {
+                    sites[8..].reverse();
+                    boundary[2].reverse();
+                }
+                let vertices = sites.map(|(x, y)| exact_point(x, y));
+                for context in [strict, APPROX] {
+                    let outcome = triangulate(&context, &vertices, &[4, 8]).unwrap();
+                    assert_eq!(outcome.certainty, crate::TriangulationCertainty::Certified);
+                    let triangles = outcome.value;
+                    assert_eq!(triangles.len(), 42);
+                    assert!(triangles.iter().all(|&index| index < vertices.len()));
+                    assert_integer_tiling(&sites, &triangles, &boundary);
+                }
+            }
+        }
     }
 
     /// Require two incident triangles on each non-boundary edge between aligned holes.
@@ -2963,5 +3011,91 @@ mod tests {
                 reason: "hole indices must be strictly increasing interior starts"
             }
         );
+    }
+
+    /// Only unresolved mathematical choices permit a different witness.
+    /// The evaluator retains the classifier request in both cases.
+    #[test]
+    fn optional_predicates_cannot_defer_storage_refusal() {
+        use hyperlimit::{Escalation, PredicateOutcome, RefinementNeed};
+        for (needed, may_defer) in [
+            (RefinementNeed::RealRefinement, true),
+            (RefinementNeed::ExactArithmetic, true),
+            (RefinementNeed::Unsupported, true),
+            (RefinementNeed::StorageUnavailable, false),
+        ] {
+            let unknown = PredicateOutcome::<()>::unknown(needed, Escalation::Undecided);
+            let error = evaluator().decide(unknown, "turn").unwrap_err();
+            assert_eq!(error.is_deferrable_predicate(), may_defer);
+        }
+        assert!(!Error::NoEarFound.is_deferrable_predicate());
+    }
+
+    /// A symbolic zero blocks the rectangle proof in strict mode. Check
+    /// the material to the left of every boundary edge and cancellation
+    /// of the interior edges against the known integer coordinates.
+    #[test]
+    fn unresolved_rectangle_still_clips() {
+        let sine = Real::e().sin();
+        let cosine = Real::e().cos();
+        let zero =
+            crate::test_uncertainty::terminal_zero(&sine * &sine + &cosine * &cosine - Real::one());
+        let sites = [
+            (-10, -10),
+            (10, -10),
+            (10, 10),
+            (-10, 10),
+            (0, 0),
+            (0, 2),
+            (2, 2),
+            (2, 0),
+        ];
+        let mut vertices = sites.map(|(x, y)| exact_point(x, y));
+        vertices[4].x = zero;
+        let strict = TriangulationContext::new(hyperlimit::PredicatePolicy::STRICT);
+        assert!(matches!(
+            axis_aligned_rectangle(&PredicateEvaluator::new(&strict), &vertices, &[4, 5, 6, 7]),
+            Err(Error::PredicateUndecided {
+                predicate: "compare_reals",
+                ..
+            })
+        ));
+        for context in [strict, APPROX, strict] {
+            let result = crate::earcut_report(&context, &vertices, &[4]).unwrap();
+            if context == strict {
+                assert_eq!(result.certainty, crate::TriangulationCertainty::Certified);
+                assert!(result.value.diagnostics.ear_tests > 0);
+            } else {
+                assert_eq!(
+                    result.certainty,
+                    crate::TriangulationCertainty::Approximate512Consumed
+                );
+                assert_eq!(result.value.diagnostics.ear_tests, 0);
+            }
+            let triangles = &result.value.triangles;
+            assert_eq!(triangles.len(), 24);
+            assert_eq!(
+                crate::earcut(&context, &vertices, &[4]).unwrap(),
+                result.clone().map(|r| r.triangles)
+            );
+            assert_integer_tiling(&sites, triangles, &[[0, 1, 2, 3], [4, 5, 6, 7]]);
+            #[cfg(feature = "runtime-select")]
+            {
+                let input = crate::PolygonInput::new(vertices.to_vec(), vec![4]);
+                let selected = crate::triangulate_polygon_with_report(
+                    &context,
+                    &input,
+                    crate::TriangulationOptions::default(),
+                )
+                .unwrap();
+                assert_eq!(selected.certainty, result.certainty);
+                let (indices, report) = selected.value;
+                assert_eq!(
+                    report.algorithm,
+                    crate::PolygonTriangulationAlgorithm::Earcut
+                );
+                assert_eq!(&indices, triangles);
+            }
+        }
     }
 }
