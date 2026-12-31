@@ -9,8 +9,8 @@
 use std::cmp::Ordering;
 
 use hyperlimit::{
-    Aabb2Facts, Point2, PredicateOutcome, PredicatePolicy, Segment2Facts, Sign, aabb2_facts,
-    classify_real_sign, compare_reals, point2_equal, segment2_facts,
+    Aabb2Facts, Certainty, Escalation, Point2, PredicateOutcome, PredicatePolicy, Segment2Facts,
+    Sign, aabb2_facts, classify_real_sign, compare_reals, point2_equal, segment2_facts,
 };
 use hyperreal::{Problem, Real, RealExactSetFacts, RealSign, SymbolicDependencyMask};
 
@@ -66,6 +66,10 @@ pub struct LinePathSegmentFacts {
     pub endpoint_exact: RealExactSetFacts,
     /// Symbolic families present in endpoint coordinates.
     pub symbolic_dependencies: SymbolicDependencyMask,
+    /// Certified comparisons of start against end in x and y order.
+    /// Reversing traversal reverses both comparisons. A collapsed
+    /// segment has two ties, even if structural degeneracy is unknown.
+    pub endpoint_order: [Ordering; 2],
     /// Constant y selects X, including coincident endpoints. Otherwise
     /// constant x selects Y. A diagonal has no axis.
     pub axis_aligned: Option<Axis>,
@@ -81,7 +85,7 @@ pub struct LinePathSegmentFacts {
 ///
 /// Construction certifies coordinate orders for the box. Derived equality
 /// compares the stored representations, traversal and metadata. Use
-/// [`Self::exact_endpoint_equal`] for a policy-dependent geometric comparison.
+/// [`Self::same_endpoints`] for a policy-dependent geometric comparison.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LinePathSegment {
     /// First endpoint in the declared traversal.
@@ -107,8 +111,15 @@ impl LinePathSegment {
         policy: PredicatePolicy,
     ) -> Result<Self, LinePathSegmentError> {
         let policy = policy.certified_only();
-        let (bounds_min, bounds_max) = bounds_for_points(&start, &end, policy)?;
-        let facts = line_segment_facts(&start, &end, &bounds_min, &bounds_max, policy);
+        let (bounds_min, bounds_max, endpoint_order) = bounds_for_points(&start, &end, policy)?;
+        let facts = line_segment_facts(
+            &start,
+            &end,
+            &bounds_min,
+            &bounds_max,
+            endpoint_order,
+            policy,
+        );
         Ok(Self {
             start,
             end,
@@ -231,27 +242,65 @@ impl LinePathSegment {
         }
     }
 
-    /// Compare unordered endpoint pairs under the supplied policy.
+    /// Decide whether the two segments have the same unordered endpoints.
     ///
-    /// Evaluates all four point comparisons. A matching pairing suffices
-    /// for equality. Proving inequality requires a mismatch in each pairing.
-    /// The result carries the evidence used by the Boolean combination.
-    /// Only a certified decision establishes equality or inequality. An
-    /// approximate terminal can decide a comparison that strict evaluation
-    /// leaves unresolved even when both segments have certified bounds.
-    pub fn exact_endpoint_equal(
-        &self,
-        other: &Self,
-        policy: PredicatePolicy,
-    ) -> PredicateOutcome<bool> {
-        let same_direction = point2_equal(&self.start, &other.start, policy)
-            .and(point2_equal(&self.end, &other.end, policy));
-        let reverse_direction = point2_equal(&self.start, &other.end, policy).and(point2_equal(
-            &self.end,
+    /// Check the direct and reversed pairings with certified point predicates.
+    /// A match needs both points. A single mismatch rules out a pairing, as
+    /// do incompatible coordinate orders established during construction.
+    /// A reversal must reverse both orders together. Compatible orders alone
+    /// never establish equality.
+    ///
+    /// If neither pairing settles the question, strict evaluation returns
+    /// the remaining uncertainty. A permissive policy may retry unresolved
+    /// points in a viable pairing. Keep the returned certainty: an approximate
+    /// match cannot establish geometric identity or justify merging sites.
+    pub fn same_endpoints(&self, other: &Self, policy: PredicatePolicy) -> PredicateOutcome<bool> {
+        let strict = policy.certified_only();
+        let compare = |first, last| {
+            let start = point2_equal(&self.start, first, strict);
+            let end = point2_equal(&self.end, last, strict);
+            (start, end)
+        };
+        let direct = compare(&other.start, &other.end);
+        let reverse = compare(&other.end, &other.start);
+        let proof = direct.0.and(direct.1).or(reverse.0.and(reverse.1));
+        if let PredicateOutcome::Decided { .. } = proof {
+            return proof;
+        }
+
+        // A point comparison can be inconclusive even when each segment
+        // has a certified order at a much smaller scale than the terminal.
+        let pairing = |(start, end): (PredicateOutcome<bool>, PredicateOutcome<bool>),
+                       order,
+                       first,
+                       last| {
+            let result = start.and(end);
+            if let PredicateOutcome::Decided { .. } = result {
+                return result;
+            }
+            if self.facts.endpoint_order != order {
+                return PredicateOutcome::decided(false, Certainty::Filtered, Escalation::Filter);
+            }
+            if strict == policy {
+                return result;
+            }
+            let retry = |outcome, a, b| match outcome {
+                PredicateOutcome::Unknown { .. } => point2_equal(a, b, policy),
+                decided => decided,
+            };
+            retry(start, &self.start, first).and(retry(end, &self.end, last))
+        };
+        let order = other.facts.endpoint_order;
+        let same = pairing(direct, order, &other.start, &other.end);
+        if same.value() == Some(true) {
+            return same;
+        }
+        same.or(pairing(
+            reverse,
+            order.map(Ordering::reverse),
+            &other.end,
             &other.start,
-            policy,
-        ));
-        same_direction.or(reverse_direction)
+        ))
     }
 }
 
@@ -262,6 +311,7 @@ fn line_segment_facts(
     end: &Point2,
     bounds_min: &Point2,
     bounds_max: &Point2,
+    endpoint_order: [Ordering; 2],
     policy: PredicatePolicy,
 ) -> LinePathSegmentFacts {
     let segment = segment2_facts(start, end);
@@ -283,6 +333,7 @@ fn line_segment_facts(
         segment,
         endpoint_exact,
         symbolic_dependencies,
+        endpoint_order,
         axis_aligned,
         known_degenerate: segment.known_degenerate(),
         bounds: aabb2_facts(bounds_min, bounds_max),
@@ -294,7 +345,7 @@ fn bounds_for_points(
     first: &Point2,
     second: &Point2,
     policy: PredicatePolicy,
-) -> Result<(Point2, Point2), LinePathSegmentError> {
+) -> Result<(Point2, Point2, [Ordering; 2]), LinePathSegmentError> {
     let x_order = compare_reals(&first.x, &second.x, policy)
         .value()
         .ok_or(LinePathSegmentError::PredicateUnresolved)?;
@@ -303,7 +354,11 @@ fn bounds_for_points(
         .ok_or(LinePathSegmentError::PredicateUnresolved)?;
     let (min_x, max_x) = ordered_pair(&first.x, &second.x, x_order);
     let (min_y, max_y) = ordered_pair(&first.y, &second.y, y_order);
-    Ok((Point2::new(min_x, min_y), Point2::new(max_x, max_y)))
+    Ok((
+        Point2::new(min_x, min_y),
+        Point2::new(max_x, max_y),
+        [x_order, y_order],
+    ))
 }
 
 /// Clones the coordinates in increasing order according to the supplied proof.

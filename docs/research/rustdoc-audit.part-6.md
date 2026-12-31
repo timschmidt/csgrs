@@ -22868,3 +22868,97 @@ digest `ea067055acae420673082cd2c302fc528104180c92d238e2dd83aa5bd4c6b782`).
 - Whole-file SHA-256 `crates/hypertri/benches/support/retained_cases.rs` `2d92adb93d7dc4fd216b4fcc468edeac7fadc470a8f5b6896ad34c5808361216`
 - Whole-file SHA-256 `crates/hypertri/tests/retained_cases.rs` `dc2b0a20b2f48236457d123a7c66398a40eef234a402e14051bd0be458fb5958`
 - Whole-file SHA-256 `crates/hypertri/benches/delaunay.rs` `98c567b41935101a3674f480044245befd1cd16934827520a216f9d49c681a9f`
+
+## Hyperpath endpoint orders (31 December 2026)
+
+Reviewed the versions below against
+`d378ad0a49762adee684eec1b1b5f93269ba6988`. Hyperlimit owns point
+comparisons. Hyperpath owns the unordered pairings of two closed
+segments and the coordinate orders certified when constructing their
+bounds (P4, P6, P8–P11, P35–P37). Traced the benchmark, retained
+fixture, memory and differential callers through the pinned CORE
+adapter. Only the affected portion of `path_primitives.rs` was reviewed.
+
+The parent passed its logarithm identity test. It returned Unknown
+under strict evaluation and approximate equality under permissive
+evaluation for three provably different endpoint pairs. The fixtures
+use a displacement of 2⁻²⁰⁴⁸ obscured by a sine addition identity.
+They cover a singleton against a nonzero segment, a vertical against
+a diagonal, and opposite slopes. An independent dispatch test found
+a terminal comparison despite a certified mismatch at the other end.
+
+`same_endpoints` replaces `exact_endpoint_equal` at all Rust call sites.
+The method checks both pairings with certified point predicates in
+the original order. A direct match requires the same order on each
+axis. Reversal requires both orders to reverse, with ties preserved.
+The immutable segment now retains these comparisons. An incompatible
+order proves a mismatch in an unresolved pairing. The converse does
+not establish a match. Only unresolved point comparisons in viable
+pairings can use the caller's terminal. The comparison remains fallible
+through Unknown and a permissive decision can still be approximate.
+
+The new controls require certified rejection through reversals and
+operand swaps, no terminal on a decided mismatch, and two rational x
+exclusions plus two full rational comparisons for either traversal of
+the diagonal. A compatible pair with distinct near ends remains Unknown
+under strict evaluation even after a permissive tie. The standalone
+consumer exercised all 81 pairs of nine small displacements with a
+symbolic translation, then reused the operands across three policy
+queries. It observed 192 certified mismatches, 34 unresolved answers
+and 17 approximate matches. Those matches include opposite directions
+with a common start and different ends. They cannot authorize merging.
+
+The comparison suite checked both policies and CORE against sorted
+integer endpoints for 6,561 directed pairs, including singleton pairs.
+The existing binary64 collision fixture also requires an exact receipt.
+Nightly host layout remained 504 bytes for a segment and 120 for its
+facts. All 196 Hyperpath and 21 comparison benchmark smoke rows passed.
+No matched speed, allocation or portable layout claim follows.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md#singleton-segments-off-the-line)
+now includes S3. A direct C++ run at `e9b4e4af` found three false hits
+across the disjoint singleton cases. At y = 1 the affected operand order
+switches between 2D and 3D. The regression checks the raw codes and
+requires certified Hyperlimit decisions in both orders and policies.
+The source, result table and expected dimensions matched. Rebuilt
+T5–T7 as well. The geometry suites passed 22 planar and 19 spatial
+cases. Running their seven ignored checks separately reproduced the
+known disagreements on L1, L2, C3, P1 and T3. The new endpoint results
+do not change those discrepancies.
+
+Stable all-feature Hyperpath passed 740 tests including doctests.
+The default endpoint suite passed four tests. Rust 1.95 and WASI
+each passed all six with tracing. Also passed 84 Hypercircuit routing
+and 41 HyperDRC track tests, nine comparison path tests, benchmark
+witnesses and the native adapter checks. Focused Clippy, formatting
+and stable private docs passed. The numeric bracket regression caught
+an unquoted interval in the new test documentation before correction.
+
+Nightly Hyperpath private and public checks covered 1,366 and 591
+pages, 1,247 local fields and 1,236 and 1,071 derived methods. Verified
+rendered contracts, expanded tests and benchmark inventories with
+Cargo dependencies. Hidden test pages still lack prose for 60 compiler
+Eq checks in Hyperpath and three in the comparison crate. Verified
+separate supplementary notes. The scans resolved 1,999 module and
+three README declarations beyond the 104,728 literal items in 106,730
+parsed declarations. All 1,303 block-local and 115 integration checks
+passed. Whole-file digests cover 21 of 115 Hyperpath and 8 of 48
+comparison Rust files. Full workflows were waived.
+
+Local evidence branch `rustdoc-path-20261231` at
+`34bd1f5697d1b8bcfe701ca54beda8ec36d47978` retains
+`docs/evidence/2026-12-31-path` (117 files, 357,938 bytes,
+digest `8a76bbef479ebc0e65ba91d3a301821e4e4bbc776cf8a506503cbdf178c49e8c`).
+
+- Whole-file SHA-256 `crates/hyperpath/src/segment.rs` `d968733c8d0210f38d44a70ba7354aa06396a2d32bb078d9bd1f434c5e316540`
+- Whole-file SHA-256 `crates/comparisons/tests/paths.rs` `4da000debf7ed4f7b2dfa52f7068ff9973b1904e536bb24c0e68d5be8df0bc2a`
+- Whole-file SHA-256 `crates/comparisons/src/path_benchmark.rs` `00e637cd137f510749b4926ff3a83c2a85e6b27b86f502a38a42008572fea5c5`
+- Whole-file SHA-256 `crates/hyperpath/tests/segment_endpoints.rs` `1f6d0ad408a415800fa22d04eeabf26c2327a0c57c7f52c35b42094b1ecaffbe`
+- Whole-file SHA-256 `crates/comparisons/benches/paths.rs` `523225cb59c36f346fc5573215b2f05609694ab92644044726ff5893293981ec`
+- Whole-file SHA-256 `crates/hyperpath/benches/path_predicates.rs` `01ba2e4c5f5375318a4d204dd9ab9e25c21e6e55065cf2a79f0a365990a7dfe8`
+- Whole-file SHA-256 `crates/hyperpath/benches/path_predicates/mod.rs` `b92ef1fa12a04ac16dee61794e49d3fb5843e346c4f0d89da5c2a336bd4094a1`
+- Whole-file SHA-256 `crates/hyperpath/benches/path_predicates/lines.rs` `89516393a6e106b9f62c8e009484fbbe1cac348e839c32876479fc92b3fe4de3`
+- Whole-file SHA-256 `crates/hyperpath/tests/path_benchmarks.rs` `c93206877f0ce03aa0f49a6859310a0cfff0f9f68d1706e2592d49b59a4521fe`
+- Whole-file SHA-256 `crates/comparisons/src/lines.rs` `f3c7fa42266b08940ed6fd78deee528e9eff4b9ceff94aedc059eca8f809d635`
+- Whole-file SHA-256 `crates/comparisons/src/spatial.rs` `618bf8495aa4c82f5627f51b03315ec5943a56e2eac4ede72fd7236a23e243c2`
+- Whole-file SHA-256 `crates/comparisons/tests/singleton_segments.rs` `ba71baee1bdb9fd629c757211d6d17b81c65b511c9d7900cb66f607be74ab9b3`

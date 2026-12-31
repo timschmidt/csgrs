@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperpath segment endpoint comparison (2026-12-31)
+
+Replace `LinePathSegment::exact_endpoint_equal` with `same_endpoints`.
+The method compares unordered endpoint pairs and returns a
+`PredicateOutcome<bool>`. Keep its certainty when using the result.
+An approximate match cannot establish endpoint identity. Incompatible
+coordinate orders can now certify a mismatch even when individual
+point comparisons are unresolved.
+
+`LinePathSegmentFacts::endpoint_order` holds the certified start-to-end
+comparisons in x and y. Read these from `segment.facts()`. A detached
+copy has no binding to a segment.
+
 ## Hypertri N-dimensional validation (2026-12-31)
 
 Replace `DelaunayTriangulationD` with `TriangulationD::new(tds)?`. The

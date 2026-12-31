@@ -25,7 +25,11 @@ pub(super) fn register(c: &mut impl Cases) {
                 black_box(segment_end.clone()),
             )
         },
-        |v| assert_eq!((v.start(), v.end()), (&p(0, 0), &p(1000, 250))),
+        |v| {
+            assert_eq!((v.start(), v.end()), (&p(0, 0), &p(1000, 250)));
+            assert_eq!(v.facts().endpoint_order, [std::cmp::Ordering::Less; 2]);
+            assert_eq!((v.bounds_min(), v.bounds_max()), (v.start(), v.end()));
+        },
     );
 
     let tangent_segment = strict_segment!(p(0, 0), p(1000, 250));

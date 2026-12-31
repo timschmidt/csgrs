@@ -120,8 +120,10 @@ them carry no import provenance.
 ### Path primitives and evaluation
 
 - `LinePathSegment::{new, start, end, facts, bounds_min, bounds_max,
-  length_squared, axis_length, start_tangent, end_tangent,
-  compare_points_along}` is the basic exact segment carrier.
+  length_squared, euclidean_length, axis_length, start_tangent, end_tangent,
+  compare_points_along}` covers directed straight paths. Use `same_endpoints`
+  to compare the endpoints in either direction. Check its certainty before
+  treating a match as proof. An approximate tie can hide distinct sites.
 - `CircularArc` covers cardinal-center arcs; `ExplicitCircularArc` covers
   exact endpoints, center, direction, sweep, classification, intersections,
   overlap, and tangent reports.

@@ -116,8 +116,9 @@ pub fn segment2_contains(coordinates: [i64; 6]) -> Result<bool, OracleError> {
 
 /// Observe the closed segment intersection code for AB and CD. With
 /// nonzero lengths, −1 means disjoint, 0 a single point and 1 a positive
-/// overlap. CORE accepts collapsed segments and can report 1 for a single
-/// point. This query preserves that defect for differential tests.
+/// overlap. With a singleton, CORE can report 1 for a single point
+/// or even a disjoint pair. Reversing the operands can change the
+/// answer. This query preserves the native code for differential tests.
 pub fn segment2_reported_dimension(coordinates: [i64; 8]) -> Result<i32, OracleError> {
     // SAFETY: selector 1 borrows exactly 8 coordinates through return.
     let status = unsafe { ec_segment2_relation(1, coordinates.len(), coordinates.as_ptr()) };

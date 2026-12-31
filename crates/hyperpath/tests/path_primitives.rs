@@ -276,7 +276,7 @@ fn line_segment_bounds_and_endpoint_identity_honor_predicate_policy() {
     let first = strict_segment!(Point2::new(left_x, r(0)), Point2::new(r(10), r(0)));
     let second = strict_segment!(Point2::new(right_x, r(0)), Point2::new(r(10), r(0)));
     assert!(matches!(
-        first.exact_endpoint_equal(&second, PredicatePolicy::APPROXIMATE_512),
+        first.same_endpoints(&second, PredicatePolicy::APPROXIMATE_512),
         PredicateOutcome::Decided {
             value: true,
             certainty: Certainty::Approximate,
@@ -284,7 +284,7 @@ fn line_segment_bounds_and_endpoint_identity_honor_predicate_policy() {
         }
     ));
     assert!(matches!(
-        first.exact_endpoint_equal(&second, PredicatePolicy::STRICT),
+        first.same_endpoints(&second, PredicatePolicy::STRICT),
         PredicateOutcome::Unknown { .. }
     ));
 }

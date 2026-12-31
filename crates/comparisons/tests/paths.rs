@@ -10,7 +10,7 @@ use exactcore_hyper_comparison::metrics::{
     point2_distance_projection,
 };
 use exactcore_hyper_comparison::real;
-use hyperlimit::{Point2, PredicatePolicy};
+use hyperlimit::{Certainty, Escalation, Point2, PredicateOutcome, PredicatePolicy};
 use hyperpath::{
     ArcDirection, CardinalPoint, CircularArc, ExplicitArcPointClassification,
     ExplicitCircleRelationClass, ExplicitCircularArc, LineExplicitArcIntersectionClass,
@@ -99,11 +99,43 @@ fn endpoint_equality_matches_core_segment_coincidence() {
         assert_eq!(second.start(), &p(x0, y0));
         assert_eq!(second.end(), &p(x1, y1));
         assert_eq!(
-            first.exact_endpoint_equal(&second, POLICY).value(),
-            Some(expected)
+            first.same_endpoints(&second, POLICY),
+            PredicateOutcome::decided(expected, Certainty::Exact, Escalation::Exact)
         );
         let coordinates = [0, 0, end, 3, x0, y0, x1, y1];
         assert_eq!(segment2_coincident(coordinates).unwrap(), expected);
+    }
+}
+
+/// Compare every pair of directed segments in the 3 × 3 integer grid,
+/// including all singleton and reversed segments. Sorted integer endpoints
+/// give the reference independently of either geometry implementation.
+#[test]
+fn endpoint_sets_on_the_integer_grid() {
+    let sites = [-1, 0, 1].map(|x| [-1, 0, 1].map(|y| [x, y])).concat();
+    let mut segments = Vec::new();
+    for &[x, y] in &sites {
+        for &[u, v] in &sites {
+            let mut key = [[x, y], [u, v]];
+            key.sort_unstable();
+            let segment = line(x, y, u, v);
+            assert_eq!(segment.facts().endpoint_order, [x.cmp(&u), y.cmp(&v)]);
+            segments.push(([x, y, u, v], key, segment));
+        }
+    }
+    for &([x, y, u, v], key, ref a) in &segments {
+        for &([r, s, t, w], other, ref b) in &segments {
+            let input = [x, y, u, v, r, s, t, w];
+            let expected = key == other;
+            assert_eq!(segment2_coincident(input).unwrap(), expected, "{input:?}");
+            for policy in [POLICY, PredicatePolicy::APPROXIMATE_512] {
+                assert_eq!(
+                    a.same_endpoints(b, policy),
+                    PredicateOutcome::decided(expected, Certainty::Exact, Escalation::Exact),
+                    "{input:?} {policy:?}"
+                );
+            }
+        }
     }
 }
 

@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,496 Rust files match explicit versions and 2,176
+At this checkpoint 1,507 Rust files match explicit versions and 2,167
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66849,10 +66849,11 @@ continue Hypertri shape and certainty handling through location, flips
 and edits. Trace the proofs supplied to the collinearity index from
 surface arrangement. Check closest-point constructions, SDF cell
 composition and how predicate-only reports project scalar failures.
-Audit Hyperpath endpoint comparison and its comparison
-harness callers, plus sign receipt handling in PCB and routing
-decisions. Check solver diagnostics for area refusals, point snapshot
-allocation and nested polygon copies. Continue polygon, surface
+After [Hyperpath endpoint orders](rustdoc-audit.part-6.md#hyperpath-endpoint-orders-31-december-2026),
+trace sign receipts through PCB and routing decisions. Review the remaining
+path primitives integration tests, tangent join evidence and the cost of
+repeated coordinate orders in axis queries. Check solver diagnostics for
+area refusals, point snapshot allocation and nested polygon copies. Continue polygon, surface
 arrangement and mesh reviews. Reconcile generated solver members separately.
 Beyond [sparse angle coefficients](rustdoc-audit.part-6.md#sparse-angle-coefficients-31-december-2026),
 check shared graphs beyond the scan limit, other Laurent products and

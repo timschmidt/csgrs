@@ -67,7 +67,8 @@ pub fn segment3_contains(coordinates: [i64; 9]) -> Result<bool, OracleError> {
 
 /// CORE intersection dimension for closed segments AB and CD. The intended codes are
 /// −1 for disjoint, 0 for a point and 1 for positive length. CORE also reports 1 for
-/// a singleton inside a segment and for equal singletons.
+/// a singleton inside a segment and for equal singletons. A singleton
+/// off the line can give 1 in one operand order and −1 in the other.
 pub fn segment3_reported_dimension(coordinates: [i64; 12]) -> Result<i32, OracleError> {
     // SAFETY: selector 1 reads exactly 12 live coordinates.
     let status = unsafe { ec_segment3_relation(1, coordinates.len(), coordinates.as_ptr()) };

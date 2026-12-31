@@ -53,11 +53,12 @@ pub fn line_axis_classification(policy: PredicatePolicy) -> impl Fn() -> Real {
     }
 }
 
-/// Endpoint sets agree after reversal.
+/// Require a certified match after reversing the traversal. The checked
+/// benchmark returns the Boolean only after validating its certainty.
 pub fn line_endpoint_equality(policy: PredicatePolicy) -> impl Fn() -> bool {
     let (a, b) = (line(-2, 3, 6, -3, policy), line(6, -3, -2, 3, policy));
     move || {
-        let equal = certified(a.exact_endpoint_equal(&b, policy));
+        let equal = certified(a.same_endpoints(&b, policy));
         assert!(equal);
         equal
     }

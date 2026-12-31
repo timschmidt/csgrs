@@ -18,7 +18,8 @@ false hit beyond an edge (T6) and a missed segment of intersection
 when the arguments were swapped (T7). Three [coplanar Boolean
 queries](#coplanar-triangle-queries) terminated with SIGSEGV (T8).
 The serial counts below exclude these probes, the [circle distance
-comparison](#circle-distance-conventions) (C3) and the student example
+comparison](#circle-distance-conventions) (C3), the [singleton segment
+probe](#singleton-segments-off-the-line) (S3) and the student example
 findings (X1–X2).
 
 **Status at this revision.** On x86-64 Linux with GCC 14.2.0,
@@ -801,6 +802,65 @@ int main() {
         std::cout << a.distance(b) << "\n";
     }
 }
+```
+
+## Singleton segments off the line
+
+**S3.** Swapping two closed segments can turn a disjoint pair into a
+reported positive-length overlap. On 31 December 2026 I tested the segment
+A from (0,0) to (4,0) and the singleton P at (2,y) on the pinned revision.
+The 3D test sets every z coordinate to zero. Each result column gives
+the receiver first in the call to `intersects`.
+
+| y | Expected dimension | 2D A,P | 2D P,A | 3D A,P | 3D P,A |
+| --- | --- | --- | --- | --- | --- |
+| 0 | 0 | 1 | 1 | 1 | 1 |
+| 1 | −1 | 1 | −1 | −1 | 1 |
+| 2 | −1 | 1 | −1 | −1 | −1 |
+| 3 | −1 | −1 | −1 | −1 | −1 |
+
+At y = 0 the intersection is one point, reproducing S1. At every
+positive y the singleton lies off the supporting line. The y = 1
+row shows the false hit in opposite operand orders in 2D and 3D.
+
+Both segment overloads call `intersects(s.toLine())` before testing
+collinear overlap. A singleton has no unique supporting line. Once
+the collinear branch is reached, the dot product of the vectors from
+the singleton to the two endpoints is y² − 4. This can be negative
+or zero even for a point off the line. See
+`ext/geom2d/segment2d.cpp:120–144` and
+`ext/geom3d/segment3d.cpp:142–166`. Please handle closed singletons
+before constructing either line. Two singletons need a point comparison.
+For one singleton, test membership on the other segment and return
+dimension 0 for a hit or −1 for a miss.
+
+Save this probe as `singletons.cpp` and reuse the Bash arrays from
+[Reproduction](#reproduction). The output columns follow the table,
+omitting the expected dimension.
+
+```cpp
+#include <iostream>
+#include <CORE/CORE.h>
+#include <CORE/geometry2d.h>
+#include <CORE/geometry3d.h>
+
+int main() {
+    const Segment2d a(Point2d(0,0), Point2d(4,0));
+    const Segment3d b(Point3d(0,0,0), Point3d(4,0,0));
+    for (int y : {0,1,2,3}) {
+        const Point2d p(2,y);
+        const Point3d q(2,y,0);
+        const Segment2d s(p,p);
+        const Segment3d t(q,q);
+        std::cout << y << " " << a.intersects(s) << " " << s.intersects(a)
+                  << " " << b.intersects(t) << " " << t.intersects(b) << "\n";
+    }
+}
+```
+
+```bash
+g++ "${flags[@]}" singletons.cpp "${sources[@]}" -lmpfr -lgmp -o singletons
+./singletons
 ```
 
 ## Triangle intersections
