@@ -48,6 +48,22 @@ class Evidence(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(SystemExit):
                 listing(text)
 
+    def test_dyadic_guest_coverage(self):
+        """Both guest portfolios must exercise coarse domains and every grid and power pair."""
+        scalar = runpy.run_path(str(Path(__file__).with_name("wasi-tests.py")))
+        for real in (False, True):
+            guest = scalar["required_guest_oracles"](real)
+            for suite, case in [
+                ("dyadic", "division_grid_and_power_vary_independently"),
+                ("inverse_functions", "coarse_sources_clip_to_the_closed_unit_domain"),
+                ("inverse_functions", "coarse_sources_outside_the_unit_domain_are_decided_by_sign"),
+                ("inverse_functions", "coarse_sources_retain_open_limits_without_expanding_the_grid"),
+            ]:
+                with self.subTest(real=real, case=case):
+                    remaining = [name for name in guest.get(suite, []) if name != case]
+                    with self.assertRaisesRegex(SystemExit, case):
+                        scalar["require_guest_oracles"](guest | {suite: remaining}, real)
+
     def test_real_bridge_guest_coverage(self):
         """A thread probe cannot replace the numerical checks in the WASI report."""
         scalar = runpy.run_path(str(Path(__file__).with_name("wasi-tests.py")))

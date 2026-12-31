@@ -78,6 +78,12 @@ def required_guest_oracles(supports_real):
             "reject_unresolved_grid_for_one_point",
             "reject_reversed_arguments_inside_one_cell",
         ],
+        "dyadic": ["division_grid_and_power_vary_independently"],
+        "inverse_functions": [
+            "coarse_sources_clip_to_the_closed_unit_domain",
+            "coarse_sources_outside_the_unit_domain_are_decided_by_sign",
+            "coarse_sources_retain_open_limits_without_expanding_the_grid",
+        ],
         "dyadic_bisection": ["both_children_match_integer_midpoint_and_preserve_the_source"],
         "widths": ["binary32_exact_width_order", "binary64_exact_width_order"],
         "dyadic_zero_grid": ["additive_zero_needs_only_the_result_mantissas"],

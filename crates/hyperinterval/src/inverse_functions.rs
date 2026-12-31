@@ -27,6 +27,8 @@ impl DyadicInterval {
     /// The real domain is `[-1, 1]`. A source extending beyond it reports partial
     /// coverage. A nonempty source disjoint from it gives `EmptyDomain`.
     /// An empty source yields an empty image with complete coverage.
+    /// With a positive stored exponent, every nonzero endpoint lies outside
+    /// the domain. Clipping uses the source signs before any grid alignment.
     /// Endpoint monotonicity and `2*atan(x/(1+sqrt(1-x*x)))` certify the image,
     /// including both endpoints. Bounds need not be tight. All arithmetic
     /// shares the supplied DyadicBudget; its accounting exclusions still apply.
@@ -104,7 +106,20 @@ impl DyadicInterval {
     /// endpoint from inside have an explicit unbounded limit and Partial
     /// coverage. No defined source member returns EmptyDomain; empty maps to
     /// empty/Complete. Finite bounds lie on the requested grid but need not be
-    /// tight. All arithmetic shares the caller's DyadicBudget.
+    /// tight. All arithmetic shares the caller's [`DyadicBudget`].
+    ///
+    /// With a positive stored exponent, clipping needs only the source signs.
+    /// Even when both poles are crossed the result describes the defined
+    /// part of the input. Keep its coverage when evaluating another function.
+    ///
+    /// ```
+    /// use hyperinterval::{DomainCoverage, DyadicBudget, DyadicInterval};
+    /// let source = DyadicInterval::new((-1).into(), 1.into(), i32::MAX)?;
+    /// let image = source.atanh(-32, &mut DyadicBudget::new(1, 32))?;
+    /// assert!(image.range.is_entire());
+    /// assert_eq!(image.domain, DomainCoverage::Partial);
+    /// # Ok::<(), hyperinterval::IntervalError>(())
+    /// ```
     pub fn atanh(
         &self,
         precision: i32,
@@ -181,6 +196,22 @@ fn restrict(
     function: Function,
     budget: &mut DyadicBudget,
 ) -> Result<FiniteImage, IntervalError> {
+    // On a grid with spacing >= 2 the only possible endpoint in [-1, 1]
+    // is zero. A positive stored exponent also excludes the canonical zero
+    // singleton, so any nonempty intersection loses some of the source.
+    if !matches!(function, Function::Acosh) && source.bounds().is_some_and(|(_, _, e)| e > 0) {
+        let signs = source.signs();
+        if !signs.contains_zero() {
+            return Err(IntervalError::EmptyDomain);
+        }
+        budget.reserve(1, 2, false)?;
+        let lower = -i8::from(signs.contains_negative());
+        let upper = i8::from(signs.contains_positive());
+        return Ok(RangeEnclosure {
+            range: DyadicInterval::new(lower.into(), upper.into(), 0)?,
+            domain: DomainCoverage::Partial,
+        });
+    }
     budget.reserve(1, 2, false)?;
     let one = DyadicInterval::point(1.into(), 0)?;
     let range = if matches!(function, Function::Acosh) {

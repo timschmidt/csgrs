@@ -39,6 +39,12 @@ mkdir -p /tmp/hyperinterval-conversions
 cargo +nightly fuzz run conversions --features rational /tmp/hyperinterval-conversions -- -runs=100000 -max_len=64 -max_total_time=30 -seed=20261125
 ```
 
+`dyadic_arithmetic` uses seven signed 16-bit words for four endpoints,
+two source grids and a shared selector. The selector gives the division
+grid by signed remainder modulo nine and the power by magnitude modulo
+eight. All 17 grids can occur with all eight powers. The deterministic
+test `division_grid_and_power_vary_independently` checks every selector.
+
 `atanh` draws dyadic endpoints around −1, 0 and 1 with up to 60 fractional
 bits. It checks both open domain limits, local coverage, empty-domain errors
 and every finite endpoint against directed MPFR bounds. The deterministic

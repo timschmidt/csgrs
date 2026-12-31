@@ -8,6 +8,9 @@
 use hyperinterval::{DyadicBudget, DyadicInterval, IntervalError};
 use libfuzzer_sys::fuzz_target;
 
+#[path = "../../tests/support/dyadic_choices.rs"]
+mod dyadic_choices;
+
 fuzz_target!(|data: [i16; 7]| {
     let [a, b, c, d, e, f, p] = data;
     let (a, b, c, d) = (
@@ -16,7 +19,8 @@ fuzz_target!(|data: [i16; 7]| {
         i128::from(c.min(d)),
         i128::from(c.max(d)),
     );
-    let (e, f, p) = (i32::from(e % 9), i32::from(f % 9), i32::from(p % 9));
+    let (e, f) = (i32::from(e % 9), i32::from(f % 9));
+    let (p, power) = dyadic_choices::grid_and_power(p);
     let x = DyadicInterval::new(a.into(), b.into(), e).unwrap();
     let y = DyadicInterval::new(c.into(), d.into(), f).unwrap();
     let mut budget = DyadicBudget::new(256, 10_000_000);
@@ -46,7 +50,6 @@ fuzz_target!(|data: [i16; 7]| {
         DyadicInterval::new(low_square.into(), (a * a).max(b * b).into(), 2 * e).unwrap()
     );
     // i16 endpoint powers through seven fit i128, independent of BigInt.
-    let power = p.unsigned_abs() % 8;
     let aa = a.pow(power);
     let bb = b.pow(power);
     let low_power = if power != 0 && power.is_multiple_of(2) && a <= 0 && b >= 0 {

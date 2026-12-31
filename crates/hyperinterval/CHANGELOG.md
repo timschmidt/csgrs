@@ -2,6 +2,10 @@
 
 ## 0.1.0 (unreleased)
 
+- Dyadic `asin`, `acos` and `atanh` now clip coarse sources to the unit
+  interval without shifting discarded endpoints to exponent zero.
+  This preserves both pole limits even at the largest stored exponent.
+
 - `IntervalSet2` now reads the empty and connected sets it writes with
   fixed, rational and qualified IEEE endpoints. Two-component replay
   still requires a strictly ordered dyadic pair.

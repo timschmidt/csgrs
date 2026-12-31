@@ -645,3 +645,19 @@ fn reversed_unit_grid_bounds_report_the_first_failed_obligation() {
         }
     }
 }
+
+/// Use the same seventh-word decoder as the arithmetic fuzz target.
+#[path = "support/dyadic_choices.rs"]
+mod dyadic_choices;
+
+/// Every signed quotient grid must admit every power, including both zeros.
+#[test]
+fn division_grid_and_power_vary_independently() {
+    let mut seen = [[false; 8]; 17];
+    for word in i16::MIN..=i16::MAX {
+        let (grid, power) = dyadic_choices::grid_and_power(word);
+        assert_eq!(grid, i32::from(word % 9));
+        seen[(grid + 8) as usize][power as usize] = true;
+    }
+    assert_eq!(seen, [[true; 8]; 17]);
+}

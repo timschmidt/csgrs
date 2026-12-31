@@ -18733,3 +18733,105 @@ digest `933ee3d42a3a112139f531875c13e7dd4ea0379356a9b4eb40cd8427fee9dd80`).
 - Whole-file SHA-256 `crates/hyperinterval/tests/dyadic_affine.rs` `a937dc6462cbcfe78cee0e19bf95c54581ac88247a640af7d69a0ee9d1261a1c`
 - Whole-file SHA-256 `crates/hyperinterval/tests/dyadic_product_exponents.rs` `ccaa09ebe89f98194a94c8b423ce94e7cc248588a1b9a4b68b887aaa5c238213`
 - Whole-file SHA-256 `crates/hyperinterval/tests/dyadic.rs` `1c672f432cd210197786a0bc66275965b2d7fda80fed8098b82759a80ec4faba`
+
+## Inverse domains and dyadic fuzz choices (31 December 2026)
+
+### Review and regressions
+
+Reviewed the 26 Hyperinterval versions below against
+`666257a3681d9aa4e9765b06e3641198f8d4bb02` and the resulting
+tree. Hyperinterval owns the domain intersection, outward images,
+local receipts and arithmetic limits. Its qualification drivers own
+the generator choices and required guest witnesses (P1, P5, P6, P11,
+P35, P37, P38). All 181 tracked Rust files under the crate now match
+whole-file reviews. This includes supporting sources. Feature and
+generated-member checks have the narrower scopes recorded below.
+
+- Three inverse-domain tests reproduced `SizeExhausted`. Aligning
+  discarded endpoints with ±1 could spend billions of bits. A
+  positive stored exponent puts every nonzero endpoint at least
+  two units from zero. Canonical zero has exponent zero. A connected
+  source on the coarser grid therefore either misses the domain or
+  contains zero and loses a nonempty part. Its signs select the
+  intersection with the closed unit interval. The existing open
+  limit checks handle `atanh`. The one-bit tests cover the entire
+  line, both rays, work refusal, retry and subsequent exponential.
+  The closed-domain tests require the cells at ±π/2 or π. Other
+  scales and the one-sided `acosh` domain use the existing path.
+- Reviewed monotone reductions, directed tails and refinement against
+  the retained exact arguments, admission of unreduced fractions and
+  cache-independent charges. Checked signed phase indices, interior
+  extrema and pole incidence against neighboring cells, reflection,
+  split images and work cutoffs. Reviewed fixed, IEEE and dyadic
+  measurements, order images, rational scaling and signed powers,
+  including overflow, exact replay, empty operands and reuse.
+- The arithmetic driver selected a power from an already reduced
+  quotient grid, allowing only 17 pairs. Computing both remainders
+  from the original word reaches all 136 pairs. The regression checks
+  all 65,536 words. Removing any of these four new witnesses from
+  either guest portfolio now fails conformance. The damaged inventory
+  test showed that the previous checker accepted all eight incomplete reports.
+
+### Checks
+
+- All 368 native library and integration tests and 29 doctests passed.
+  The overlapping fifteen suites passed 103 tests each in debug,
+  release and the 1.95 real portfolio, and 70 on 1.88 with primitive
+  features. Dyadic-only 1.88 passed 19 tests and five doctests,
+  private docs and a Thumb build check. Formatting and focused
+  Clippy passed. The order and power examples completed 2,949,120
+  and 737,280 chains respectively. No comparative performance claim.
+- WASI passed 336 tests, with nine native OS checks, five fresh
+  guest replays and 450 rational dispatch comparisons. Both final
+  inventories accepted the report and nine reader tests passed.
+  AArch64 under QEMU passed 44 tests including FPCR modes and
+  all eight inverse tests. No physical ARM run. The temporary
+  cross build needed m4 for GMP.
+- ASan exercised 729 fixed atanh inputs and 435 arithmetic inputs,
+  then seeded campaigns of 3,000 and 20,000 runs respectively.
+  Nine other drivers ran 1,123 fixed cases including lattice shapes
+  and solver certificates. No full fuzz qualification or CI sweep.
+- Checked 56 public and 219 private library pages, 65 and 158
+  derived methods, 103 expanded tests and 38 hidden harnesses.
+  Fourteen hidden Eq members have verified separate descriptions.
+  Neither cost probe has derived implementations. The AArch64
+  configuration passed 170 private library pages, 40 float harness
+  pages and 19 expanded tests. Its float inventory has no derived
+  implementations. Test annotations were checked in the expansion.
+- The source inventory found 104,347 literal docs among 106,327
+  declarations, 1,977 inner module comments, three README inclusions
+  and 1,299 documented locals. The 115 integration digests matched.
+  The CORE report agreed with 40 archived failures, four controls,
+  R9 and T5. No fresh upstream run.
+
+Local evidence branch `rustdoc-images-20261231` at
+`71a4e02c2864cd2b34885face28e4f45bcf800e0` retains
+`docs/evidence/2026-12-31-images` (106 files, 376,769 bytes,
+digest `0b6f4608d3a88ff072708d252a252718efb32dc17edda76bf336195a98f4aeea`).
+
+- Whole-file SHA-256 `crates/hyperinterval/src/arctangent.rs` `bc3e70cbaf3ff25c9e51674b8048911ee68a20edd21f7379dc8df4bef1798580`
+- Whole-file SHA-256 `crates/hyperinterval/src/exponential.rs` `793e752a6cdf8ac5879adf1a0a2505c26021751747e7cd660b197040182a78c8`
+- Whole-file SHA-256 `crates/hyperinterval/src/inverse_functions.rs` `85ebea3e4d461277ec1dc83f463c8df0404b1ea3406eed5aa84ff18493ed37ec`
+- Whole-file SHA-256 `crates/hyperinterval/src/logarithm.rs` `39383d80c9f2dd755188de0701b61e4d3ea912bfe39a4eba1d8889359264101d`
+- Whole-file SHA-256 `crates/hyperinterval/src/tangent.rs` `6db0f682f7274e0645a9053d9c2f4f00ab6dd73fd91b617bdcf2477317803ac9`
+- Whole-file SHA-256 `crates/hyperinterval/src/trigonometry.rs` `af53de2f1515fa255ab1095c532cbb10464022bac81a1ca3a0505678c7eada9a`
+- Whole-file SHA-256 `crates/hyperinterval/tests/monotone_ingress.rs` `6176b8df24b37d79a9669c4c6169b80893f9f417a72ca59b373fa4ef333b4c71`
+- Whole-file SHA-256 `crates/hyperinterval/tests/periodic_ingress.rs` `1892c809b2ba6a58d1cc2af260c8d22562eebd731a7a87465ec4dd37ee7c2e77`
+- Whole-file SHA-256 `crates/hyperinterval/tests/periodic_refinement.rs` `4cf4ec7e34ab5120868c8b60f7a005818f78c9c5253a419927a59c776619c741`
+- Whole-file SHA-256 `crates/hyperinterval/fuzz/fuzz_targets/atanh.rs` `f98566ca4e486a7a92e25b7b0fd2bc79852ab0d40e93080b5982f8b58d7ab798`
+- Whole-file SHA-256 `crates/hyperinterval/tests/midpoint_radius.rs` `bebebbbacbfadc15f654159e961ca2774b267c10ee5e7c4ee0a5d7392948e1da`
+- Whole-file SHA-256 `crates/hyperinterval/tests/order_images.rs` `c080c7e68b4cf10c782c19d00520c921acf670afdeb6d07a422e23aac49d9683`
+- Whole-file SHA-256 `crates/hyperinterval/tests/rational_powers.rs` `37f35c8fe65b1a5250ec19695e1737ee3488228c0c75d3051a4893549a096727`
+- Whole-file SHA-256 `crates/hyperinterval/tests/rational_scale.rs` `87acf7a36dacda06e40faaef00408514390a8105859c51fb097f892807573110`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/fpcr.rs` `ab8db65780727931371acf6d667b856dffc5d8bf5b418ff0c21defaf3f029792`
+- Whole-file SHA-256 `crates/hyperinterval/tests/widths.rs` `ad5273d7f0b910fbbe4e13c26e66ecfaf2a11c62a6311ea4f35ef9f72a6f7a71`
+- Whole-file SHA-256 `crates/hyperinterval/conformance/order_cost.rs` `debed32b633c1c04f72b35a586eae53e926343d9caa77649a337523f3d4cff5d`
+- Whole-file SHA-256 `crates/hyperinterval/conformance/rational_power_cost.rs` `8efd6ecec39fee4bb4c86e4f8ec6b585edbcd25e987ce1c6f4adb65692cbfce1`
+- Whole-file SHA-256 `crates/hyperinterval/fuzz/fuzz_targets/dyadic_arithmetic.rs` `4244725d33415bfed5591ae017794f1833cbd41944b09f84eea1185ab94261df`
+- Whole-file SHA-256 `crates/hyperinterval/fuzz/fuzz_targets/rational_powers.rs` `b80321953ba019b5bea8048e29ab9e3bffddb225e04987d7f34bf5dfc1a2033d`
+- Whole-file SHA-256 `crates/hyperinterval/fuzz/fuzz_targets/cartesian_shapes.rs` `b0430c7ff8872171e7aa7e03f28d445afb059836176db148950f2b3ae1cf6ae4`
+- Whole-file SHA-256 `crates/hyperinterval/fuzz/fuzz_targets/conic_box_certificates.rs` `897d0c54db29703ad51c9dd067a9029797c18dc1ebd7ea48fb90f566521f5331`
+- Whole-file SHA-256 `crates/hyperinterval/fuzz/fuzz_targets/krawczyk_certificates.rs` `2e1533c01fcb9fce2ff822fc540be1f3284db597004bd12c4779a090de16dcbc`
+- Whole-file SHA-256 `crates/hyperinterval/tests/inverse_functions.rs` `1354c88de30834a36158ec2de906ad816342dc2761effec7c346c58404fe65c6`
+- Whole-file SHA-256 `crates/hyperinterval/tests/dyadic.rs` `5020f593186c79bfbda1b86477c148b7d991484aa0f1ddad040314411db2098a`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/dyadic_choices.rs` `b6fc0fa7e01d2b24231603a2270a606957d5821601c6ccfb5ca45b02ab905550`

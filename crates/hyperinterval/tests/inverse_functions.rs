@@ -271,3 +271,81 @@ fn atanh_one_grid_step_either_side_of_each_pole() {
         }
     }
 }
+
+/// On a grid coarser than one, any nonzero endpoint lies outside
+/// the unit interval. A one-bit budget suffices for both atanh limits
+/// and for the exact zero at the finite end of either half-line.
+#[test]
+fn coarse_sources_retain_open_limits_without_expanding_the_grid() {
+    use hyperinterval::ExtendedInterval as E;
+
+    let zero = d(0, 0, 0);
+    for e in [1, 64, i32::MAX] {
+        for (source, expected) in [
+            (d(-3, 5, e), E::entire()),
+            (d(-3, 0, e), E::below(zero.clone()).unwrap()),
+            (d(0, 5, e), E::above(zero.clone()).unwrap()),
+        ] {
+            let run = |work| source.atanh(i32::MIN, &mut DyadicBudget::new(1, work));
+            let mut budget = DyadicBudget::new(1, 32);
+            let result = source.atanh(i32::MIN, &mut budget).unwrap();
+            assert_eq!(result.domain, DomainCoverage::Partial);
+            assert_eq!(result.range, expected);
+            let used = 32 - budget.remaining_work();
+            assert_eq!(run(used - 1), Err(IntervalError::WorkExhausted));
+            assert_eq!(run(used).unwrap(), result);
+            let next = result.range.exp(0, &mut DyadicBudget::new(8, 128)).unwrap();
+            assert_eq!(next.domain, DomainCoverage::Complete);
+            let expected = match expected.view() {
+                ExtendedIntervalView::Entire => E::above(zero.clone()).unwrap(),
+                ExtendedIntervalView::Below(_) => E::from_finite(d(0, 1, 0)),
+                ExtendedIntervalView::Above(_) => E::above(d(1, 1, 0)).unwrap(),
+                _ => unreachable!(),
+            };
+            assert_eq!(next.range, expected);
+        }
+    }
+}
+
+/// Clipping to the unit interval discards both huge endpoints before evaluation.
+/// At spacing 1/256 the image must cover the cells containing ±π/2 or π.
+#[test]
+fn coarse_sources_clip_to_the_closed_unit_domain() {
+    let coarse = d(-1, 1, i32::MAX);
+    let unit = d(-1, 1, 0);
+    for (function, required) in [
+        (
+            DyadicInterval::asin as fn(&DyadicInterval, i32, &mut DyadicBudget) -> _,
+            d(-403, 403, -8),
+        ),
+        (DyadicInterval::acos, d(0, 805, -8)),
+    ] {
+        let result = function(&coarse, -8, &mut budget()).unwrap();
+        assert_eq!(result.domain, DomainCoverage::Partial);
+        assert!(required.subset_of(&result.range, &mut budget()).unwrap());
+        let full = function(&unit, -8, &mut budget()).unwrap();
+        assert_eq!(full.domain, DomainCoverage::Complete);
+        assert_eq!(result.range, full.range);
+    }
+}
+
+/// A one-sided interval strictly beyond the domain is disjoint even at
+/// the largest exponent. No shifted copies of its endpoints are needed.
+#[test]
+fn coarse_sources_outside_the_unit_domain_are_decided_by_sign() {
+    for source in [d(-3, -1, i32::MAX), d(1, 3, i32::MAX)] {
+        let work = || DyadicBudget::new(1, 32);
+        assert_eq!(
+            source.asin(-8, &mut work()),
+            Err(IntervalError::EmptyDomain)
+        );
+        assert_eq!(
+            source.acos(-8, &mut work()),
+            Err(IntervalError::EmptyDomain)
+        );
+        assert_eq!(
+            source.atanh(-8, &mut work()),
+            Err(IntervalError::EmptyDomain)
+        );
+    }
+}

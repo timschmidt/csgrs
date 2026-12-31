@@ -100,8 +100,12 @@ Partial coverage.
 Dyadic `asin`, `acos`, `acosh` and `atanh` use the same shared work budget and
 retain Complete/Partial coverage for their real domains. The first three return
 finite outward enclosures; `atanh` retains explicit unbounded limits at -1 and 1.
-Inputs with no defined member return EmptyDomain. These composed enclosures are
-not promised tight. Exact zero special values and empty inputs are preserved.
+Nonempty inputs with no defined member return EmptyDomain. For `asin`, `acos`
+and `atanh`, a positive stored exponent lets the source signs determine the
+intersection with [-1, 1] without expanding discarded endpoints. Finite
+endpoint evaluation still needs its own share of the budget. The resulting
+bounds can be wider than the tight grid hull. Empty inputs return empty
+images with Complete coverage.
 
 Rational, dyadic and extended dyadic `sin`/`cos` return outward dyadic images
 with Complete local coverage. They certify phase reduction and include
