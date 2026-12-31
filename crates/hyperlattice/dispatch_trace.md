@@ -8,8 +8,12 @@ Each row summarizes a separate untimed pass. The `real` columns sum recorded pat
 
 | Matrix | Kernel | Input | Calls | `real` `add`/call | `real` `sub`/call | `real` `mul`/call | `real` `div`/call | `real` `inverse`/call | `real` `product_sum`/call | `real` `dot_product`/call | Rational reductions/call | GCDs/call | Temps/ctors/call | Peak operand bits | Common factors/call |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| `mat3` | `affine_div_matrix` | `from-f64` | 4 | 0.500 | 2.750 | 5 | 0 | 1.250 | 3 | 0 | 0 | 0 | 21 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
+| `mat3` | `affine_div_matrix` | `rational` | 4 | 0.500 | 2.750 | 5 | 0 | 1.250 | 3 | 0 | 0 | 0 | 22.75 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat3` | `affine_div_matrix_translation` | `from-f64` | 4 | 0 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 11.50 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat3` | `affine_div_matrix_translation` | `rational` | 4 | 0 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 10.50 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
+| `mat3` | `affine_inverse_checked` | `from-f64` | 4 | 1 | 3.500 | 6 | 0 | 1.500 | 0 | 0 | 0 | 0 | 27.75 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
+| `mat3` | `affine_inverse_checked` | `rational` | 4 | 1 | 3.500 | 6 | 0 | 1.500 | 0 | 0 | 0 | 0 | 29.25 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat3` | `direct_div_matrix_checked` | `from-f64` | 4 | 0 | 0 | 9 | 0 | 1 | 9 | 10 | 0 | 9 | 43.75 | 190 | none=5, pow2=0, <=8b=4, <=64b=0, >64b=0 |
 | `mat3` | `direct_div_matrix_checked` | `rational` | 4 | 0 | 0 | 9 | 0 | 1 | 9 | 10 | 0 | 0 | 31 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat3` | `direct_div_matrix_checked_abort` | `from-f64` | 4 | 0 | 0 | 9 | 0 | 1 | 9 | 10 | 0 | 9 | 44.75 | 190 | none=5, pow2=0, <=8b=4, <=64b=0, >64b=0 |
@@ -22,8 +26,6 @@ Each row summarizes a separate untimed pass. The `real` columns sum recorded pat
 | `mat3` | `direct_inverse_checked_abort` | `rational` | 4 | 0 | 0 | 9 | 0 | 1 | 9 | 1 | 0 | 0 | 23 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat3` | `div_matrix` | `from-f64` | 4 | 0 | 0 | 9 | 0 | 1 | 10.50 | 8.500 | 1 | 3.750 | 40.50 | 189 | none=3.250, pow2=0.250, <=8b=1.250, <=64b=0, >64b=0 |
 | `mat3` | `div_matrix` | `rational` | 4 | 0 | 0 | 9 | 0 | 1 | 10.50 | 8.500 | 0.500 | 1.250 | 34.75 | 236 | none=0.250, pow2=0.250, <=8b=0, <=64b=0, >64b=0.750 |
-| `mat3` | `div_matrix_affine` | `from-f64` | 4 | 0.500 | 2.750 | 5 | 0 | 1.250 | 3 | 0 | 0 | 0 | 21 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
-| `mat3` | `div_matrix_affine` | `rational` | 4 | 0.500 | 2.750 | 5 | 0 | 1.250 | 3 | 0 | 0 | 0 | 22.75 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat3` | `div_matrix_checked` | `from-f64` | 4 | 0 | 0 | 9 | 0 | 1 | 10.50 | 8.500 | 1 | 3.750 | 40.50 | 189 | none=3.250, pow2=0.250, <=8b=1.250, <=64b=0, >64b=0 |
 | `mat3` | `div_matrix_checked` | `rational` | 4 | 0 | 0 | 9 | 0 | 1 | 10.50 | 8.500 | 0.500 | 1.250 | 34.75 | 236 | none=0.250, pow2=0.250, <=8b=0, <=64b=0, >64b=0.750 |
 | `mat3` | `div_matrix_checked_abort` | `from-f64` | 4 | 0 | 0 | 9 | 0 | 1 | 10.50 | 8.500 | 1 | 3.750 | 41.50 | 189 | none=3.250, pow2=0.250, <=8b=1.250, <=64b=0, >64b=0 |
@@ -34,8 +36,6 @@ Each row summarizes a separate untimed pass. The `real` columns sum recorded pat
 | `mat3` | `inverse_checked` | `rational` | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat3` | `inverse_checked_abort` | `from-f64` | 4 | 0 | 0 | 9 | 0 | 1 | 0 | 0 | 0 | 4.500 | 26.50 | 164 | none=3.750, pow2=0, <=8b=0.750, <=64b=0, >64b=0 |
 | `mat3` | `inverse_checked_abort` | `rational` | 4 | 0 | 0 | 9 | 0 | 1 | 9 | 1 | 0 | 0 | 22 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
-| `mat3` | `inverse_checked_affine` | `from-f64` | 4 | 1 | 3.500 | 6 | 0 | 1.500 | 0 | 0 | 0 | 0 | 27.75 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
-| `mat3` | `inverse_checked_affine` | `rational` | 4 | 1 | 3.500 | 6 | 0 | 1.500 | 0 | 0 | 0 | 0 | 29.25 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat3` | `known_diagonal_div_matrix` | `from-f64` | 1 | 0 | 0 | 9 | 0 | 3 | 0 | 0 | 0 | 0 | 13 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat3` | `known_diagonal_div_matrix` | `rational` | 1 | 0 | 0 | 9 | 0 | 3 | 0 | 0 | 0 | 0 | 20 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat3` | `known_diagonal_div_vector` | `from-f64` | 1 | 0 | 0 | 3 | 0 | 3 | 0 | 3 | 0 | 0 | 9 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
@@ -64,12 +64,14 @@ Each row summarizes a separate untimed pass. The `real` columns sum recorded pat
 | `mat3` | `powi_negative` | `rational` | 4 | 0 | 0 | 0.500 | 0 | 0 | 1.500 | 7 | 2.250 | 9 | 22.25 | 210 | none=2.500, pow2=0.500, <=8b=1.500, <=64b=0, >64b=4.500 |
 | `mat3` | `transform_vec3` | `from-f64` | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 3.750 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat3` | `transform_vec3` | `rational` | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 3 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
-| `mat3` | `transform_vec3_batch` | `from-f64` | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 4.500 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
-| `mat3` | `transform_vec3_batch` | `rational` | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 3 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
+| `mat3` | `transform_vec3_batch` | `from-f64` | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 12 | 0 | 0 | 18 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
+| `mat3` | `transform_vec3_batch` | `rational` | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 12 | 0 | 0 | 12 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat3` | `transform_vec3_direct` | `from-f64` | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 3.750 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat3` | `transform_vec3_direct` | `rational` | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 3 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat3` | `uniform_scale_inverse` | `from-f64` | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 13 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat3` | `uniform_scale_inverse` | `rational` | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 13 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
+| `mat4` | `affine_div_matrix` | `from-f64` | 4 | 1.500 | 3 | 7.500 | 0 | 1 | 1.750 | 7.750 | 7 | 30.50 | 54.25 | 224 | none=10, pow2=5, <=8b=1.750, <=64b=2, >64b=12.50 |
+| `mat4` | `affine_div_matrix` | `rational` | 4 | 1.500 | 3 | 7.500 | 0 | 1 | 1.750 | 7.750 | 0 | 0 | 44.75 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat4` | `affine_div_matrix_checked` | `from-f64` | 4 | 1.500 | 3 | 7.500 | 0 | 1 | 1.750 | 7.750 | 7 | 30.50 | 53.50 | 224 | none=10, pow2=5, <=8b=1.750, <=64b=2, >64b=12.50 |
 | `mat4` | `affine_div_matrix_checked` | `rational` | 4 | 1.500 | 3 | 7.500 | 0 | 1 | 1.750 | 7.750 | 0 | 0 | 42.50 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat4` | `affine_div_matrix_checked_abort` | `from-f64` | 4 | 1.500 | 3 | 9.750 | 0 | 1.250 | 1.750 | 7.750 | 7 | 30.50 | 56.50 | 224 | none=10, pow2=5, <=8b=1.750, <=64b=2, >64b=12.50 |
@@ -80,12 +82,14 @@ Each row summarizes a separate untimed pass. The `real` columns sum recorded pat
 | `mat4` | `affine_div_matrix_translation_checked` | `rational` | 4 | 0 | 3 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 17.25 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat4` | `affine_div_matrix_translation_checked_abort` | `from-f64` | 4 | 0 | 3 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 17 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat4` | `affine_div_matrix_translation_checked_abort` | `rational` | 4 | 0 | 3 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 17.25 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
-| `mat4` | `diagonal_direction_batch` | `from-f64` | 4 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
-| `mat4` | `diagonal_direction_batch` | `rational` | 4 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
+| `mat4` | `affine_inverse_checked` | `from-f64` | 4 | 0 | 4.750 | 5 | 0 | 1 | 0 | 1.500 | 1.500 | 8.250 | 49 | 219 | none=5.250, pow2=0, <=8b=0.750, <=64b=0.750, >64b=1.500 |
+| `mat4` | `affine_inverse_checked` | `rational` | 4 | 0 | 4.750 | 5 | 0 | 1 | 0 | 1.500 | 0 | 0 | 44.25 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
+| `mat4` | `diagonal_direction_batch` | `from-f64` | 1 | 0 | 0 | 12 | 0 | 0 | 0 | 0 | 0 | 0 | 24 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
+| `mat4` | `diagonal_direction_batch` | `rational` | 1 | 0 | 0 | 12 | 0 | 0 | 0 | 0 | 0 | 0 | 24 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat4` | `diagonal_inverse` | `from-f64` | 1 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 27 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat4` | `diagonal_inverse` | `rational` | 1 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 27 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
-| `mat4` | `diagonal_point_batch` | `from-f64` | 4 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
-| `mat4` | `diagonal_point_batch` | `rational` | 4 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
+| `mat4` | `diagonal_point_batch` | `from-f64` | 1 | 0 | 0 | 12 | 0 | 0 | 0 | 0 | 0 | 0 | 24 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
+| `mat4` | `diagonal_point_batch` | `rational` | 1 | 0 | 0 | 12 | 0 | 0 | 0 | 0 | 0 | 0 | 24 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat4` | `direct_div_matrix_checked` | `from-f64` | 4 | 0 | 0 | 19 | 0 | 1 | 42 | 0 | 0 | 0 | 76.75 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat4` | `direct_div_matrix_checked` | `rational` | 4 | 0 | 0 | 19 | 0 | 1 | 42 | 0 | 0 | 0 | 76.75 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat4` | `direct_div_matrix_checked_abort` | `from-f64` | 4 | 0 | 0 | 19 | 0 | 1 | 42 | 0 | 0 | 0 | 77.75 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
@@ -102,26 +106,20 @@ Each row summarizes a separate untimed pass. The `real` columns sum recorded pat
 | `mat4` | `direct_powi_negative_one` | `rational` | 4 | 0 | 0 | 19 | 0 | 1 | 26 | 0 | 0 | 0 | 67 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat4` | `div_matrix` | `from-f64` | 4 | 0 | 0 | 16.75 | 0 | 1 | 44.25 | 0 | 7.750 | 7.750 | 95.75 | 193 | none=7.250, pow2=2.500, <=8b=4, <=64b=0.500, >64b=1.250 |
 | `mat4` | `div_matrix` | `rational` | 4 | 0 | 0 | 16.75 | 0 | 1 | 44.25 | 0 | 1 | 3 | 81.50 | 248 | none=0.500, pow2=0.500, <=8b=0, <=64b=0, >64b=2 |
-| `mat4` | `div_matrix_affine` | `from-f64` | 4 | 1.500 | 3 | 7.500 | 0 | 1 | 1.750 | 7.750 | 7 | 30.50 | 54.25 | 224 | none=10, pow2=5, <=8b=1.750, <=64b=2, >64b=12.50 |
-| `mat4` | `div_matrix_affine` | `rational` | 4 | 1.500 | 3 | 7.500 | 0 | 1 | 1.750 | 7.750 | 0 | 0 | 44.75 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat4` | `div_matrix_checked` | `from-f64` | 4 | 0 | 0 | 16.75 | 0 | 1 | 44.25 | 0 | 7.750 | 7.750 | 95.75 | 193 | none=7.250, pow2=2.500, <=8b=4, <=64b=0.500, >64b=1.250 |
 | `mat4` | `div_matrix_checked` | `rational` | 4 | 0 | 0 | 16.75 | 0 | 1 | 44.25 | 0 | 1 | 3 | 81.50 | 248 | none=0.500, pow2=0.500, <=8b=0, <=64b=0, >64b=2 |
 | `mat4` | `div_matrix_checked_abort` | `from-f64` | 4 | 0 | 0 | 16.75 | 0 | 1 | 44.25 | 0 | 7.750 | 7.750 | 96.75 | 193 | none=7.250, pow2=2.500, <=8b=4, <=64b=0.500, >64b=1.250 |
 | `mat4` | `div_matrix_checked_abort` | `rational` | 4 | 0 | 0 | 16.75 | 0 | 1 | 44.25 | 0 | 1 | 3 | 82.50 | 248 | none=0.500, pow2=0.500, <=8b=0, <=64b=0, >64b=2 |
-| `mat4` | `identity_direction_batch_assumed` | `from-f64` | 4 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
-| `mat4` | `identity_direction_batch_assumed` | `rational` | 4 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
+| `mat4` | `identity_direction_batch_assumed` | `from-f64` | 1 | 0 | 0 | 12 | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
+| `mat4` | `identity_direction_batch_assumed` | `rational` | 1 | 0 | 0 | 12 | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat4` | `identity_direction_transform` | `from-f64` | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat4` | `identity_direction_transform` | `rational` | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
-| `mat4` | `identity_direction_transform_direct` | `from-f64` | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
-| `mat4` | `identity_direction_transform_direct` | `rational` | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat4` | `identity_direction_transform_generic` | `from-f64` | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat4` | `identity_direction_transform_generic` | `rational` | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
-| `mat4` | `identity_point_batch_assumed` | `from-f64` | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
-| `mat4` | `identity_point_batch_assumed` | `rational` | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
+| `mat4` | `identity_point_batch_assumed` | `from-f64` | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
+| `mat4` | `identity_point_batch_assumed` | `rational` | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat4` | `identity_point_transform` | `from-f64` | 1 | 3 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat4` | `identity_point_transform` | `rational` | 1 | 3 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
-| `mat4` | `identity_point_transform_direct` | `from-f64` | 1 | 3 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
-| `mat4` | `identity_point_transform_direct` | `rational` | 1 | 3 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat4` | `identity_point_transform_generic` | `from-f64` | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat4` | `identity_point_transform_generic` | `rational` | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat4` | `inverse` | `from-f64` | 4 | 0 | 0 | 5.500 | 0 | 0.250 | 5.750 | 0 | 10.50 | 10.50 | 42.25 | 173 | none=4.250, pow2=0, <=8b=4, <=64b=0, >64b=2.250 |
@@ -130,8 +128,6 @@ Each row summarizes a separate untimed pass. The `real` columns sum recorded pat
 | `mat4` | `inverse_checked` | `rational` | 4 | 0 | 0 | 5.500 | 0 | 0.250 | 5.750 | 0 | 0 | 0 | 35.75 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat4` | `inverse_checked_abort` | `from-f64` | 4 | 0 | 0 | 5.500 | 0 | 0.250 | 5.750 | 0 | 10.50 | 10.50 | 42.50 | 173 | none=4.250, pow2=0, <=8b=4, <=64b=0, >64b=2.250 |
 | `mat4` | `inverse_checked_abort` | `rational` | 4 | 0 | 0 | 5.500 | 0 | 0.250 | 5.750 | 0 | 0 | 0 | 36 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
-| `mat4` | `inverse_checked_affine` | `from-f64` | 4 | 0 | 4.750 | 5 | 0 | 1 | 0 | 1.500 | 1.500 | 8.250 | 49 | 219 | none=5.250, pow2=0, <=8b=0.750, <=64b=0.750, >64b=1.500 |
-| `mat4` | `inverse_checked_affine` | `rational` | 4 | 0 | 4.750 | 5 | 0 | 1 | 0 | 1.500 | 0 | 0 | 44.25 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat4` | `known_diagonal_div_matrix` | `from-f64` | 1 | 0 | 0 | 16 | 0 | 4 | 0 | 0 | 0 | 0 | 31 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat4` | `known_diagonal_div_matrix` | `rational` | 1 | 0 | 0 | 16 | 0 | 4 | 0 | 0 | 0 | 0 | 24 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat4` | `known_diagonal_div_vector` | `from-f64` | 1 | 4 | 0 | 7 | 0 | 4 | 0 | 4 | 0 | 0 | 27 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
@@ -188,22 +184,18 @@ Each row summarizes a separate untimed pass. The `real` columns sum recorded pat
 | `mat4` | `powi_negative` | `rational` | 4 | 0 | 0 | 7 | 0 | 0.250 | 20.25 | 0 | 8 | 20 | 59.75 | 230 | none=10.25, pow2=0, <=8b=0.750, <=64b=0, >64b=9 |
 | `mat4` | `transform_vec4` | `from-f64` | 4 | 1 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 7.250 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat4` | `transform_vec4` | `rational` | 4 | 1 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 6.250 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
-| `mat4` | `translated_diagonal_direction_batch` | `from-f64` | 4 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 6.500 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
-| `mat4` | `translated_diagonal_direction_batch` | `rational` | 4 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
-| `mat4` | `translated_diagonal_direction_batch_assumed` | `from-f64` | 4 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
-| `mat4` | `translated_diagonal_direction_batch_assumed` | `rational` | 4 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
-| `mat4` | `translated_diagonal_direction_batch_public_assumed` | `from-f64` | 4 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
-| `mat4` | `translated_diagonal_direction_batch_public_assumed` | `rational` | 4 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
+| `mat4` | `translated_diagonal_direction_batch` | `from-f64` | 1 | 0 | 0 | 12 | 0 | 0 | 0 | 0 | 0 | 0 | 26 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
+| `mat4` | `translated_diagonal_direction_batch` | `rational` | 1 | 0 | 0 | 12 | 0 | 0 | 0 | 0 | 0 | 0 | 24 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
+| `mat4` | `translated_diagonal_direction_batch_assumed` | `from-f64` | 1 | 0 | 0 | 12 | 0 | 0 | 0 | 0 | 0 | 0 | 24 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
+| `mat4` | `translated_diagonal_direction_batch_assumed` | `rational` | 1 | 0 | 0 | 12 | 0 | 0 | 0 | 0 | 0 | 0 | 24 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat4` | `translated_diagonal_direction_transform` | `from-f64` | 1 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat4` | `translated_diagonal_direction_transform` | `rational` | 1 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat4` | `translated_diagonal_direction_transform_generic` | `from-f64` | 1 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat4` | `translated_diagonal_direction_transform_generic` | `rational` | 1 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
-| `mat4` | `translated_diagonal_point_batch` | `from-f64` | 4 | 3 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
-| `mat4` | `translated_diagonal_point_batch` | `rational` | 4 | 3 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
-| `mat4` | `translated_diagonal_point_batch_assumed` | `from-f64` | 4 | 3 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
-| `mat4` | `translated_diagonal_point_batch_assumed` | `rational` | 4 | 3 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
-| `mat4` | `translated_diagonal_point_batch_public_assumed` | `from-f64` | 4 | 3 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
-| `mat4` | `translated_diagonal_point_batch_public_assumed` | `rational` | 4 | 3 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
+| `mat4` | `translated_diagonal_point_batch` | `from-f64` | 1 | 12 | 0 | 12 | 0 | 0 | 0 | 0 | 0 | 0 | 28 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
+| `mat4` | `translated_diagonal_point_batch` | `rational` | 1 | 12 | 0 | 12 | 0 | 0 | 0 | 0 | 0 | 0 | 28 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
+| `mat4` | `translated_diagonal_point_batch_assumed` | `from-f64` | 1 | 12 | 0 | 12 | 0 | 0 | 0 | 0 | 0 | 0 | 36 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
+| `mat4` | `translated_diagonal_point_batch_assumed` | `rational` | 1 | 12 | 0 | 12 | 0 | 0 | 0 | 0 | 0 | 0 | 36 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat4` | `translated_diagonal_point_transform` | `from-f64` | 1 | 3 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat4` | `translated_diagonal_point_transform` | `rational` | 1 | 3 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
 | `mat4` | `translated_diagonal_point_transform_generic` | `from-f64` | 1 | 3 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | none=0, pow2=0, <=8b=0, <=64b=0, >64b=0 |
@@ -415,7 +407,7 @@ This table groups raw cross-stack labels into Yap-aligned diagnostic buckets. It
 | `matrix_forms/hyperreal/sparse_integer/mat4 powi_negative` | 601 | 0 | 73 | 13 | 289 | 38 | 0 | 196 | 199 | 520 | 0 | 0 | 0 | 0 | 0 | 41 | 0 | 33 | 0 | 0 |
 | `matrix_ops/hyperreal-rational/mat3 affine_div_matrix` | 954 | 0 | 40 | 30 | 705 | 176 | 0 | 490 | 205 | 810 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 21 | 0 | 0 |
 | `matrix_ops/hyperreal-rational/mat3 affine_div_matrix_translation` | 735 | 0 | 24 | 2 | 664 | 176 | 0 | 426 | 152 | 595 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 13 | 0 | 0 |
-| `matrix_ops/hyperreal-rational/mat3 affine_inverse` | 562 | 0 | 28 | 11 | 354 | 88 | 0 | 247 | 104 | 428 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 33 | 0 | 0 |
+| `matrix_ops/hyperreal-rational/mat3 affine_inverse_checked` | 562 | 0 | 28 | 11 | 354 | 88 | 0 | 247 | 104 | 428 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 33 | 0 | 0 |
 | `matrix_ops/hyperreal-rational/mat3 bitxor` | 513 | 0 | 32 | 4 | 108 | 0 | 0 | 83 | 108 | 377 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 9 | 6 | 24 |
 | `matrix_ops/hyperreal-rational/mat3 direct_div_matrix_checked` | 1304 | 0 | 100 | 104 | 536 | 88 | 0 | 460 | 320 | 1160 | 0 | 0 | 0 | 0 | 0 | 48 | 0 | 12 | 0 | 0 |
 | `matrix_ops/hyperreal-rational/mat3 direct_div_matrix_checked_abort` | 1312 | 0 | 104 | 104 | 536 | 88 | 0 | 460 | 320 | 1160 | 0 | 0 | 0 | 0 | 0 | 48 | 12 | 12 | 0 | 0 |
@@ -454,7 +446,7 @@ This table groups raw cross-stack labels into Yap-aligned diagnostic buckets. It
 | `matrix_ops/hyperreal-rational/mat4 affine_div_matrix_translation` | 1359 | 0 | 32 | 5 | 1232 | 328 | 0 | 800 | 296 | 1091 | 0 | 0 | 0 | 0 | 0 | 12 | 0 | 29 | 0 | 0 |
 | `matrix_ops/hyperreal-rational/mat4 affine_div_matrix_translation_checked` | 1363 | 0 | 36 | 5 | 1232 | 328 | 0 | 800 | 296 | 1091 | 0 | 0 | 0 | 0 | 0 | 12 | 0 | 29 | 0 | 0 |
 | `matrix_ops/hyperreal-rational/mat4 affine_div_matrix_translation_checked_abort` | 1363 | 0 | 36 | 5 | 1232 | 328 | 0 | 800 | 296 | 1091 | 0 | 0 | 0 | 0 | 0 | 12 | 12 | 29 | 0 | 0 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | 986 | 0 | 35 | 45 | 651 | 155 | 0 | 455 | 205 | 790 | 0 | 0 | 0 | 0 | 0 | 17 | 0 | 69 | 0 | 0 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | 986 | 0 | 35 | 45 | 651 | 155 | 0 | 455 | 205 | 790 | 0 | 0 | 0 | 0 | 0 | 17 | 0 | 69 | 0 | 0 |
 | `matrix_ops/hyperreal-rational/mat4 bitxor` | 1075 | 0 | 160 | 77 | 217 | 0 | 0 | 378 | 345 | 894 | 0 | 0 | 0 | 0 | 0 | 39 | 0 | 23 | 6 | 30 |
 | `matrix_ops/hyperreal-rational/mat4 diagonal_direction_batch` | 208 | 0 | 14 | 0 | 154 | 39 | 0 | 105 | 41 | 177 | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 8 | 0 | 0 |
 | `matrix_ops/hyperreal-rational/mat4 diagonal_inverse` | 166 | 0 | 2 | 0 | 156 | 38 | 0 | 91 | 45 | 123 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 15 | 0 | 0 |
@@ -471,11 +463,9 @@ This table groups raw cross-stack labels into Yap-aligned diagnostic buckets. It
 | `matrix_ops/hyperreal-rational/mat4 div_matrix_checked_abort` | 1876 | 0 | 230 | 200 | 348 | 38 | 0 | 659 | 304 | 1801 | 0 | 0 | 0 | 0 | 0 | 138 | 12 | 82 | 4 | 12 |
 | `matrix_ops/hyperreal-rational/mat4 identity_direction_batch_assumed` | 51 | 0 | 14 | 0 | 13 | 0 | 0 | 12 | 13 | 45 | 0 | 0 | 0 | 0 | 0 | 12 | 0 | 4 | 0 | 0 |
 | `matrix_ops/hyperreal-rational/mat4 identity_direction_transform` | 19 | 0 | 1 | 0 | 18 | 3 | 0 | 6 | 9 | 15 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| `matrix_ops/hyperreal-rational/mat4 identity_direction_transform_direct` | 19 | 0 | 1 | 0 | 18 | 3 | 0 | 6 | 9 | 15 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `matrix_ops/hyperreal-rational/mat4 identity_direction_transform_generic` | 30 | 0 | 3 | 0 | 27 | 5 | 0 | 10 | 12 | 22 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `matrix_ops/hyperreal-rational/mat4 identity_point_batch_assumed` | 192 | 0 | 3 | 0 | 189 | 53 | 0 | 121 | 48 | 150 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `matrix_ops/hyperreal-rational/mat4 identity_point_transform` | 28 | 0 | 4 | 0 | 12 | 1 | 0 | 5 | 9 | 23 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 |
-| `matrix_ops/hyperreal-rational/mat4 identity_point_transform_direct` | 28 | 0 | 4 | 0 | 12 | 1 | 0 | 5 | 9 | 23 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 |
 | `matrix_ops/hyperreal-rational/mat4 identity_point_transform_generic` | 30 | 0 | 3 | 0 | 27 | 5 | 0 | 10 | 12 | 22 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `matrix_ops/hyperreal-rational/mat4 inverse` | 1031 | 0 | 66 | 77 | 301 | 39 | 0 | 287 | 221 | 972 | 0 | 0 | 0 | 0 | 0 | 68 | 0 | 50 | 0 | 0 |
 | `matrix_ops/hyperreal-rational/mat4 inverse_checked` | 1033 | 0 | 67 | 77 | 302 | 39 | 0 | 287 | 223 | 972 | 0 | 0 | 0 | 0 | 0 | 68 | 0 | 50 | 0 | 0 |
@@ -512,18 +502,16 @@ This table groups raw cross-stack labels into Yap-aligned diagnostic buckets. It
 | `matrix_ops/hyperreal-rational/mat4 powi_negative_one` | 1039 | 0 | 74 | 77 | 301 | 39 | 0 | 287 | 221 | 972 | 0 | 0 | 0 | 0 | 0 | 68 | 0 | 50 | 0 | 0 |
 | `matrix_ops/hyperreal-rational/mat4 translated_diagonal_direction_batch` | 214 | 0 | 14 | 0 | 160 | 42 | 0 | 111 | 41 | 180 | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 8 | 0 | 0 |
 | `matrix_ops/hyperreal-rational/mat4 translated_diagonal_direction_batch_assumed` | 67 | 0 | 14 | 0 | 13 | 0 | 0 | 12 | 13 | 61 | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 8 | 0 | 0 |
-| `matrix_ops/hyperreal-rational/mat4 translated_diagonal_direction_batch_public_assumed` | 67 | 0 | 14 | 0 | 13 | 0 | 0 | 12 | 13 | 61 | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 8 | 0 | 0 |
 | `matrix_ops/hyperreal-rational/mat4 translated_diagonal_direction_transform` | 29 | 0 | 4 | 1 | 13 | 1 | 0 | 5 | 10 | 26 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 4 | 0 | 0 |
 | `matrix_ops/hyperreal-rational/mat4 translated_diagonal_direction_transform_generic` | 38 | 0 | 7 | 0 | 19 | 2 | 0 | 7 | 14 | 31 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 4 | 0 | 0 |
 | `matrix_ops/hyperreal-rational/mat4 translated_diagonal_point_batch` | 250 | 0 | 18 | 0 | 156 | 42 | 0 | 111 | 37 | 204 | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 4 | 0 | 0 |
 | `matrix_ops/hyperreal-rational/mat4 translated_diagonal_point_batch_assumed` | 239 | 0 | 15 | 0 | 144 | 38 | 0 | 103 | 33 | 196 | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 8 | 0 | 0 |
-| `matrix_ops/hyperreal-rational/mat4 translated_diagonal_point_batch_public_assumed` | 239 | 0 | 15 | 0 | 144 | 38 | 0 | 103 | 33 | 196 | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 8 | 0 | 0 |
 | `matrix_ops/hyperreal-rational/mat4 translated_diagonal_point_transform` | 37 | 0 | 4 | 0 | 12 | 1 | 0 | 5 | 9 | 32 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 3 | 0 | 0 |
 | `matrix_ops/hyperreal-rational/mat4 translated_diagonal_point_transform_generic` | 47 | 0 | 7 | 0 | 18 | 2 | 0 | 7 | 13 | 37 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 4 | 0 | 0 |
 | `matrix_ops/hyperreal-rational/mat4 uniform_scale_inverse` | 161 | 0 | 3 | 0 | 156 | 38 | 0 | 91 | 45 | 120 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 0 |
 | `matrix_ops/hyperreal/mat3 affine_div_matrix` | 930 | 0 | 40 | 8 | 705 | 176 | 0 | 473 | 205 | 786 | 0 | 0 | 0 | 0 | 0 | 12 | 0 | 20 | 0 | 0 |
 | `matrix_ops/hyperreal/mat3 affine_div_matrix_translation` | 734 | 0 | 24 | 0 | 664 | 176 | 0 | 426 | 152 | 594 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 12 | 0 | 0 |
-| `matrix_ops/hyperreal/mat3 affine_inverse` | 566 | 0 | 28 | 0 | 354 | 88 | 0 | 250 | 104 | 432 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 32 | 0 | 0 |
+| `matrix_ops/hyperreal/mat3 affine_inverse_checked` | 566 | 0 | 28 | 0 | 354 | 88 | 0 | 250 | 104 | 432 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 32 | 0 | 0 |
 | `matrix_ops/hyperreal/mat3 bitxor` | 419 | 0 | 32 | 0 | 108 | 0 | 0 | 157 | 108 | 283 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 28 | 9 | 0 |
 | `matrix_ops/hyperreal/mat3 direct_div_matrix_checked` | 1296 | 0 | 96 | 176 | 536 | 88 | 0 | 743 | 320 | 1152 | 0 | 0 | 0 | 0 | 0 | 36 | 0 | 63 | 0 | 36 |
 | `matrix_ops/hyperreal/mat3 direct_div_matrix_checked_abort` | 1304 | 0 | 100 | 176 | 536 | 88 | 0 | 743 | 320 | 1152 | 0 | 0 | 0 | 0 | 0 | 36 | 12 | 63 | 0 | 36 |
@@ -562,7 +550,7 @@ This table groups raw cross-stack labels into Yap-aligned diagnostic buckets. It
 | `matrix_ops/hyperreal/mat4 affine_div_matrix_translation` | 1354 | 0 | 32 | 0 | 1232 | 328 | 0 | 797 | 296 | 1086 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 28 | 0 | 0 |
 | `matrix_ops/hyperreal/mat4 affine_div_matrix_translation_checked` | 1358 | 0 | 36 | 0 | 1232 | 328 | 0 | 797 | 296 | 1086 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 28 | 0 | 0 |
 | `matrix_ops/hyperreal/mat4 affine_div_matrix_translation_checked_abort` | 1358 | 0 | 36 | 0 | 1232 | 328 | 0 | 797 | 296 | 1086 | 0 | 0 | 0 | 0 | 0 | 11 | 12 | 28 | 0 | 0 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | 1016 | 0 | 35 | 70 | 651 | 155 | 0 | 577 | 205 | 820 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 88 | 6 | 33 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | 1016 | 0 | 35 | 70 | 651 | 155 | 0 | 577 | 205 | 820 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 88 | 6 | 33 |
 | `matrix_ops/hyperreal/mat4 bitxor` | 859 | 0 | 160 | 0 | 217 | 0 | 0 | 443 | 345 | 678 | 0 | 0 | 0 | 0 | 0 | 39 | 0 | 47 | 30 | 0 |
 | `matrix_ops/hyperreal/mat4 diagonal_direction_batch` | 208 | 0 | 14 | 0 | 154 | 39 | 0 | 105 | 41 | 177 | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 8 | 0 | 0 |
 | `matrix_ops/hyperreal/mat4 diagonal_inverse` | 166 | 0 | 2 | 0 | 156 | 38 | 0 | 91 | 45 | 123 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 15 | 0 | 0 |
@@ -579,11 +567,9 @@ This table groups raw cross-stack labels into Yap-aligned diagnostic buckets. It
 | `matrix_ops/hyperreal/mat4 div_matrix_checked_abort` | 1712 | 0 | 230 | 202 | 348 | 38 | 0 | 890 | 285 | 1637 | 0 | 0 | 0 | 0 | 0 | 130 | 12 | 139 | 31 | 31 |
 | `matrix_ops/hyperreal/mat4 identity_direction_batch_assumed` | 51 | 0 | 14 | 0 | 13 | 0 | 0 | 12 | 13 | 45 | 0 | 0 | 0 | 0 | 0 | 12 | 0 | 4 | 0 | 0 |
 | `matrix_ops/hyperreal/mat4 identity_direction_transform` | 19 | 0 | 1 | 0 | 18 | 3 | 0 | 6 | 9 | 15 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| `matrix_ops/hyperreal/mat4 identity_direction_transform_direct` | 19 | 0 | 1 | 0 | 18 | 3 | 0 | 6 | 9 | 15 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `matrix_ops/hyperreal/mat4 identity_direction_transform_generic` | 30 | 0 | 3 | 0 | 27 | 5 | 0 | 10 | 12 | 22 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `matrix_ops/hyperreal/mat4 identity_point_batch_assumed` | 192 | 0 | 3 | 0 | 189 | 53 | 0 | 121 | 48 | 150 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `matrix_ops/hyperreal/mat4 identity_point_transform` | 28 | 0 | 4 | 0 | 12 | 1 | 0 | 5 | 9 | 23 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 |
-| `matrix_ops/hyperreal/mat4 identity_point_transform_direct` | 28 | 0 | 4 | 0 | 12 | 1 | 0 | 5 | 9 | 23 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 |
 | `matrix_ops/hyperreal/mat4 identity_point_transform_generic` | 30 | 0 | 3 | 0 | 27 | 5 | 0 | 10 | 12 | 22 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `matrix_ops/hyperreal/mat4 inverse` | 740 | 0 | 66 | 48 | 301 | 39 | 0 | 255 | 211 | 681 | 0 | 0 | 0 | 0 | 0 | 45 | 0 | 76 | 42 | 42 |
 | `matrix_ops/hyperreal/mat4 inverse_checked` | 742 | 0 | 67 | 48 | 302 | 39 | 0 | 255 | 213 | 681 | 0 | 0 | 0 | 0 | 0 | 45 | 0 | 76 | 42 | 42 |
@@ -620,12 +606,10 @@ This table groups raw cross-stack labels into Yap-aligned diagnostic buckets. It
 | `matrix_ops/hyperreal/mat4 powi_negative_one` | 748 | 0 | 74 | 48 | 301 | 39 | 0 | 255 | 211 | 681 | 0 | 0 | 0 | 0 | 0 | 45 | 0 | 76 | 42 | 42 |
 | `matrix_ops/hyperreal/mat4 translated_diagonal_direction_batch` | 214 | 0 | 14 | 0 | 160 | 42 | 0 | 111 | 41 | 180 | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 8 | 0 | 0 |
 | `matrix_ops/hyperreal/mat4 translated_diagonal_direction_batch_assumed` | 67 | 0 | 14 | 0 | 13 | 0 | 0 | 12 | 13 | 61 | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 8 | 0 | 0 |
-| `matrix_ops/hyperreal/mat4 translated_diagonal_direction_batch_public_assumed` | 67 | 0 | 14 | 0 | 13 | 0 | 0 | 12 | 13 | 61 | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 8 | 0 | 0 |
 | `matrix_ops/hyperreal/mat4 translated_diagonal_direction_transform` | 29 | 0 | 4 | 1 | 13 | 1 | 0 | 5 | 10 | 26 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 4 | 0 | 0 |
 | `matrix_ops/hyperreal/mat4 translated_diagonal_direction_transform_generic` | 38 | 0 | 7 | 0 | 19 | 2 | 0 | 7 | 14 | 31 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 4 | 0 | 0 |
 | `matrix_ops/hyperreal/mat4 translated_diagonal_point_batch` | 250 | 0 | 18 | 0 | 156 | 42 | 0 | 111 | 37 | 204 | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 4 | 0 | 0 |
 | `matrix_ops/hyperreal/mat4 translated_diagonal_point_batch_assumed` | 239 | 0 | 15 | 0 | 144 | 38 | 0 | 103 | 33 | 196 | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 8 | 0 | 0 |
-| `matrix_ops/hyperreal/mat4 translated_diagonal_point_batch_public_assumed` | 239 | 0 | 15 | 0 | 144 | 38 | 0 | 103 | 33 | 196 | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 8 | 0 | 0 |
 | `matrix_ops/hyperreal/mat4 translated_diagonal_point_transform` | 37 | 0 | 4 | 0 | 12 | 1 | 0 | 5 | 9 | 32 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 3 | 0 | 0 |
 | `matrix_ops/hyperreal/mat4 translated_diagonal_point_transform_generic` | 47 | 0 | 7 | 0 | 18 | 2 | 0 | 7 | 13 | 37 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 4 | 0 | 0 |
 | `matrix_ops/hyperreal/mat4 uniform_scale_inverse` | 161 | 0 | 3 | 0 | 156 | 38 | 0 | 91 | 45 | 120 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 0 |
@@ -5036,43 +5020,43 @@ This table groups raw cross-stack labels into Yap-aligned diagnostic buckets. It
 | `matrix_ops/hyperreal-rational/mat3 affine_div_matrix_translation` | `real` | `mul` | `exact-rational` | 8 |
 | `matrix_ops/hyperreal-rational/mat3 affine_div_matrix_translation` | `real` | `structural_facts` | `exact-rational` | 240 |
 | `matrix_ops/hyperreal-rational/mat3 affine_div_matrix_translation` | `real` | `sub` | `same-symbolic-basis` | 8 |
-| `matrix_ops/hyperreal-rational/mat3 affine_inverse` | `hyperlattice` | `real_kernel` | `mul-cached` | 8 |
-| `matrix_ops/hyperreal-rational/mat3 affine_inverse` | `hyperlattice` | `zero_guard` | `checked-nonzero` | 6 |
-| `matrix_ops/hyperreal-rational/mat3 affine_inverse` | `hyperlattice_matrix` | `helper` | `invert-matrix3-checked` | 4 |
-| `matrix_ops/hyperreal-rational/mat3 affine_inverse` | `hyperlattice_matrix` | `helper` | `invert-matrix3-checked-affine` | 4 |
-| `matrix_ops/hyperreal-rational/mat3 affine_inverse` | `hyperlattice_matrix` | `helper` | `invert-matrix3-checked-affine-linear-diagonal` | 2 |
-| `matrix_ops/hyperreal-rational/mat3 affine_inverse` | `hyperlattice_matrix` | `method` | `matrix3-inverse-checked` | 4 |
-| `matrix_ops/hyperreal-rational/mat3 affine_inverse` | `rational` | `add` | `word-sized` | 4 |
-| `matrix_ops/hyperreal-rational/mat3 affine_inverse` | `rational` | `arithmetic-reuse` | `first-observation` | 4 |
-| `matrix_ops/hyperreal-rational/mat3 affine_inverse` | `rational` | `inverse` | `retained` | 5 |
-| `matrix_ops/hyperreal-rational/mat3 affine_inverse` | `rational` | `mul` | `retained-product` | 10 |
-| `matrix_ops/hyperreal-rational/mat3 affine_inverse` | `rational` | `mul` | `retained-secondary-product` | 4 |
-| `matrix_ops/hyperreal-rational/mat3 affine_inverse` | `rational` | `mul` | `word-dyadic-general-cross-cancel` | 4 |
-| `matrix_ops/hyperreal-rational/mat3 affine_inverse` | `rational` | `mul` | `word-sized` | 8 |
-| `matrix_ops/hyperreal-rational/mat3 affine_inverse` | `rational` | `neg` | `pooled-fraction` | 8 |
-| `matrix_ops/hyperreal-rational/mat3 affine_inverse` | `rational` | `neg` | `retained` | 2 |
-| `matrix_ops/hyperreal-rational/mat3 affine_inverse` | `rational` | `retained-facts` | `non-dyadic-hit` | 11 |
-| `matrix_ops/hyperreal-rational/mat3 affine_inverse` | `rational` | `sub` | `word-sized` | 2 |
-| `matrix_ops/hyperreal-rational/mat3 affine_inverse` | `rational` | `word-reduction` | `mixed-357-smooth-denominator` | 1 |
-| `matrix_ops/hyperreal-rational/mat3 affine_inverse` | `rational` | `word-reduction` | `other-small-odd-denominator` | 6 |
-| `matrix_ops/hyperreal-rational/mat3 affine_inverse` | `rational` | `word-reduction` | `power-of-five-denominator` | 2 |
-| `matrix_ops/hyperreal-rational/mat3 affine_inverse` | `rational` | `word-reduction` | `power-of-seven-denominator` | 1 |
-| `matrix_ops/hyperreal-rational/mat3 affine_inverse` | `rational` | `word-result` | `cached-small-general-fraction` | 3 |
-| `matrix_ops/hyperreal-rational/mat3 affine_inverse` | `rational` | `word-result` | `small-general-fraction` | 11 |
-| `matrix_ops/hyperreal-rational/mat3 affine_inverse` | `real` | `add` | `same-symbolic-basis` | 4 |
-| `matrix_ops/hyperreal-rational/mat3 affine_inverse` | `real` | `constructor` | `one` | 4 |
-| `matrix_ops/hyperreal-rational/mat3 affine_inverse` | `real` | `constructor` | `rational` | 42 |
-| `matrix_ops/hyperreal-rational/mat3 affine_inverse` | `real` | `constructor` | `zero` | 24 |
-| `matrix_ops/hyperreal-rational/mat3 affine_inverse` | `real` | `definitely_one` | `identity-facts` | 48 |
-| `matrix_ops/hyperreal-rational/mat3 affine_inverse` | `real` | `definitely_zero` | `rational-sign` | 60 |
-| `matrix_ops/hyperreal-rational/mat3 affine_inverse` | `real` | `detailed_facts` | `exact-rational` | 84 |
-| `matrix_ops/hyperreal-rational/mat3 affine_inverse` | `real` | `exact_set_facts` | `scan` | 4 |
-| `matrix_ops/hyperreal-rational/mat3 affine_inverse` | `real` | `inverse` | `prechecked-one` | 6 |
-| `matrix_ops/hyperreal-rational/mat3 affine_inverse` | `real` | `mul` | `exact-rational` | 24 |
-| `matrix_ops/hyperreal-rational/mat3 affine_inverse` | `real` | `structural_facts` | `exact-rational` | 120 |
-| `matrix_ops/hyperreal-rational/mat3 affine_inverse` | `real` | `sub` | `same-symbolic-basis` | 14 |
-| `matrix_ops/hyperreal-rational/mat3 affine_inverse` | `real` | `zero_status` | `symbolic-nonzero-scale` | 10 |
-| `matrix_ops/hyperreal-rational/mat3 affine_inverse` | `real` | `zero_status` | `zero-scale` | 4 |
+| `matrix_ops/hyperreal-rational/mat3 affine_inverse_checked` | `hyperlattice` | `real_kernel` | `mul-cached` | 8 |
+| `matrix_ops/hyperreal-rational/mat3 affine_inverse_checked` | `hyperlattice` | `zero_guard` | `checked-nonzero` | 6 |
+| `matrix_ops/hyperreal-rational/mat3 affine_inverse_checked` | `hyperlattice_matrix` | `helper` | `invert-matrix3-checked` | 4 |
+| `matrix_ops/hyperreal-rational/mat3 affine_inverse_checked` | `hyperlattice_matrix` | `helper` | `invert-matrix3-checked-affine` | 4 |
+| `matrix_ops/hyperreal-rational/mat3 affine_inverse_checked` | `hyperlattice_matrix` | `helper` | `invert-matrix3-checked-affine-linear-diagonal` | 2 |
+| `matrix_ops/hyperreal-rational/mat3 affine_inverse_checked` | `hyperlattice_matrix` | `method` | `matrix3-inverse-checked` | 4 |
+| `matrix_ops/hyperreal-rational/mat3 affine_inverse_checked` | `rational` | `add` | `word-sized` | 4 |
+| `matrix_ops/hyperreal-rational/mat3 affine_inverse_checked` | `rational` | `arithmetic-reuse` | `first-observation` | 4 |
+| `matrix_ops/hyperreal-rational/mat3 affine_inverse_checked` | `rational` | `inverse` | `retained` | 5 |
+| `matrix_ops/hyperreal-rational/mat3 affine_inverse_checked` | `rational` | `mul` | `retained-product` | 10 |
+| `matrix_ops/hyperreal-rational/mat3 affine_inverse_checked` | `rational` | `mul` | `retained-secondary-product` | 4 |
+| `matrix_ops/hyperreal-rational/mat3 affine_inverse_checked` | `rational` | `mul` | `word-dyadic-general-cross-cancel` | 4 |
+| `matrix_ops/hyperreal-rational/mat3 affine_inverse_checked` | `rational` | `mul` | `word-sized` | 8 |
+| `matrix_ops/hyperreal-rational/mat3 affine_inverse_checked` | `rational` | `neg` | `pooled-fraction` | 8 |
+| `matrix_ops/hyperreal-rational/mat3 affine_inverse_checked` | `rational` | `neg` | `retained` | 2 |
+| `matrix_ops/hyperreal-rational/mat3 affine_inverse_checked` | `rational` | `retained-facts` | `non-dyadic-hit` | 11 |
+| `matrix_ops/hyperreal-rational/mat3 affine_inverse_checked` | `rational` | `sub` | `word-sized` | 2 |
+| `matrix_ops/hyperreal-rational/mat3 affine_inverse_checked` | `rational` | `word-reduction` | `mixed-357-smooth-denominator` | 1 |
+| `matrix_ops/hyperreal-rational/mat3 affine_inverse_checked` | `rational` | `word-reduction` | `other-small-odd-denominator` | 6 |
+| `matrix_ops/hyperreal-rational/mat3 affine_inverse_checked` | `rational` | `word-reduction` | `power-of-five-denominator` | 2 |
+| `matrix_ops/hyperreal-rational/mat3 affine_inverse_checked` | `rational` | `word-reduction` | `power-of-seven-denominator` | 1 |
+| `matrix_ops/hyperreal-rational/mat3 affine_inverse_checked` | `rational` | `word-result` | `cached-small-general-fraction` | 3 |
+| `matrix_ops/hyperreal-rational/mat3 affine_inverse_checked` | `rational` | `word-result` | `small-general-fraction` | 11 |
+| `matrix_ops/hyperreal-rational/mat3 affine_inverse_checked` | `real` | `add` | `same-symbolic-basis` | 4 |
+| `matrix_ops/hyperreal-rational/mat3 affine_inverse_checked` | `real` | `constructor` | `one` | 4 |
+| `matrix_ops/hyperreal-rational/mat3 affine_inverse_checked` | `real` | `constructor` | `rational` | 42 |
+| `matrix_ops/hyperreal-rational/mat3 affine_inverse_checked` | `real` | `constructor` | `zero` | 24 |
+| `matrix_ops/hyperreal-rational/mat3 affine_inverse_checked` | `real` | `definitely_one` | `identity-facts` | 48 |
+| `matrix_ops/hyperreal-rational/mat3 affine_inverse_checked` | `real` | `definitely_zero` | `rational-sign` | 60 |
+| `matrix_ops/hyperreal-rational/mat3 affine_inverse_checked` | `real` | `detailed_facts` | `exact-rational` | 84 |
+| `matrix_ops/hyperreal-rational/mat3 affine_inverse_checked` | `real` | `exact_set_facts` | `scan` | 4 |
+| `matrix_ops/hyperreal-rational/mat3 affine_inverse_checked` | `real` | `inverse` | `prechecked-one` | 6 |
+| `matrix_ops/hyperreal-rational/mat3 affine_inverse_checked` | `real` | `mul` | `exact-rational` | 24 |
+| `matrix_ops/hyperreal-rational/mat3 affine_inverse_checked` | `real` | `structural_facts` | `exact-rational` | 120 |
+| `matrix_ops/hyperreal-rational/mat3 affine_inverse_checked` | `real` | `sub` | `same-symbolic-basis` | 14 |
+| `matrix_ops/hyperreal-rational/mat3 affine_inverse_checked` | `real` | `zero_status` | `symbolic-nonzero-scale` | 10 |
+| `matrix_ops/hyperreal-rational/mat3 affine_inverse_checked` | `real` | `zero_status` | `zero-scale` | 4 |
 | `matrix_ops/hyperreal-rational/mat3 bitxor` | `hyperlattice_matrix` | `helper` | `matrix-power3-borrowed-cube` | 4 |
 | `matrix_ops/hyperreal-rational/mat3 bitxor` | `hyperlattice_matrix` | `helper` | `matrix-power3-dense-certified-cube` | 4 |
 | `matrix_ops/hyperreal-rational/mat3 bitxor` | `hyperlattice_matrix` | `helper` | `matrix-power3-fixed-mul` | 4 |
@@ -6106,51 +6090,51 @@ This table groups raw cross-stack labels into Yap-aligned diagnostic buckets. It
 | `matrix_ops/hyperreal-rational/mat4 affine_div_matrix_translation_checked_abort` | `real` | `zero_one_or_minus_one` | `identity-facts` | 32 |
 | `matrix_ops/hyperreal-rational/mat4 affine_div_matrix_translation_checked_abort` | `real` | `zero_status` | `symbolic-nonzero-scale` | 24 |
 | `matrix_ops/hyperreal-rational/mat4 affine_div_matrix_translation_checked_abort` | `real` | `zero_status` | `zero-scale` | 4 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `hyperlattice` | `real_kernel` | `mul-cached` | 10 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `hyperlattice` | `zero_guard` | `checked-nonzero` | 4 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `hyperlattice_matrix` | `helper` | `affine-translation-dot3-active-exact` | 6 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `hyperlattice_matrix` | `helper` | `invert-matrix3-checked` | 2 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `hyperlattice_matrix` | `helper` | `invert-matrix3-checked-dense-cofactor` | 2 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `hyperlattice_matrix` | `helper` | `invert-matrix3-dense-exact-rational-aggregate` | 2 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `hyperlattice_matrix` | `helper` | `invert-matrix4-checked-affine` | 3 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `hyperlattice_matrix` | `helper` | `invert-matrix4-checked-affine-translation` | 1 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `hyperlattice_matrix` | `helper` | `invert-matrix4-checked-upper-triangular` | 1 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `hyperlattice_matrix` | `method` | `matrix4-inverse-checked` | 4 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `rational` | `dot_product` | `word-sized` | 6 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `rational` | `inverse` | `retained` | 4 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `rational` | `matrix3-inverse` | `aggregate-cofactor` | 2 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `rational` | `mul` | `retained-product` | 5 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `rational` | `mul` | `retained-secondary-product` | 1 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `rational` | `mul` | `word-sized` | 18 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `rational` | `neg` | `pooled-fraction` | 6 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `rational` | `neg` | `retained` | 1 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `rational` | `product_sum` | `fixed-two-by-two-word-sized` | 18 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `rational` | `product_sum` | `word-sized` | 2 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `rational` | `retained-facts` | `dyadic-hit` | 18 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `rational` | `retained-facts` | `non-dyadic-hit` | 27 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `rational` | `sub` | `word-sized` | 1 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `rational` | `word-reduction` | `other-small-odd-denominator` | 24 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `rational` | `word-reduction` | `power-of-five-denominator` | 20 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `rational` | `word-reduction` | `power-of-seven-denominator` | 1 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `rational` | `word-result` | `cached-small-general-fraction` | 7 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `rational` | `word-result` | `small-general-fraction` | 38 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `real` | `constructor` | `one` | 7 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `real` | `constructor` | `rational` | 53 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `real` | `constructor` | `zero` | 42 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `real` | `definitely_one` | `identity-facts` | 80 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `real` | `definitely_zero` | `rational-sign` | 112 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `real` | `detailed_facts` | `exact-rational` | 151 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `real` | `dot_product` | `active-dot3-exact-rational` | 6 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `real` | `exact_set_facts` | `scan` | 4 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `real` | `inverse` | `prechecked-one` | 4 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `real` | `matrix3-inverse` | `exact-rational-aggregate` | 2 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `real` | `mul` | `exact-rational` | 20 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `real` | `structural_facts` | `exact-rational` | 215 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `real` | `sub` | `exact-rational-assign` | 10 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `real` | `sub` | `same-symbolic-basis` | 9 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `real` | `zero_one_or_minus_one` | `identity-facts` | 7 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `real` | `zero_status` | `symbolic-nonzero-scale` | 26 |
-| `matrix_ops/hyperreal-rational/mat4 affine_inverse` | `real` | `zero_status` | `zero-scale` | 4 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `hyperlattice` | `real_kernel` | `mul-cached` | 10 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `hyperlattice` | `zero_guard` | `checked-nonzero` | 4 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `hyperlattice_matrix` | `helper` | `affine-translation-dot3-active-exact` | 6 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `hyperlattice_matrix` | `helper` | `invert-matrix3-checked` | 2 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `hyperlattice_matrix` | `helper` | `invert-matrix3-checked-dense-cofactor` | 2 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `hyperlattice_matrix` | `helper` | `invert-matrix3-dense-exact-rational-aggregate` | 2 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `hyperlattice_matrix` | `helper` | `invert-matrix4-checked-affine` | 3 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `hyperlattice_matrix` | `helper` | `invert-matrix4-checked-affine-translation` | 1 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `hyperlattice_matrix` | `helper` | `invert-matrix4-checked-upper-triangular` | 1 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `hyperlattice_matrix` | `method` | `matrix4-inverse-checked` | 4 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `rational` | `dot_product` | `word-sized` | 6 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `rational` | `inverse` | `retained` | 4 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `rational` | `matrix3-inverse` | `aggregate-cofactor` | 2 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `rational` | `mul` | `retained-product` | 5 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `rational` | `mul` | `retained-secondary-product` | 1 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `rational` | `mul` | `word-sized` | 18 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `rational` | `neg` | `pooled-fraction` | 6 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `rational` | `neg` | `retained` | 1 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `rational` | `product_sum` | `fixed-two-by-two-word-sized` | 18 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `rational` | `product_sum` | `word-sized` | 2 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `rational` | `retained-facts` | `dyadic-hit` | 18 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `rational` | `retained-facts` | `non-dyadic-hit` | 27 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `rational` | `sub` | `word-sized` | 1 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `rational` | `word-reduction` | `other-small-odd-denominator` | 24 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `rational` | `word-reduction` | `power-of-five-denominator` | 20 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `rational` | `word-reduction` | `power-of-seven-denominator` | 1 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `rational` | `word-result` | `cached-small-general-fraction` | 7 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `rational` | `word-result` | `small-general-fraction` | 38 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `real` | `constructor` | `one` | 7 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `real` | `constructor` | `rational` | 53 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `real` | `constructor` | `zero` | 42 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `real` | `definitely_one` | `identity-facts` | 80 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `real` | `definitely_zero` | `rational-sign` | 112 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `real` | `detailed_facts` | `exact-rational` | 151 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `real` | `dot_product` | `active-dot3-exact-rational` | 6 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `real` | `exact_set_facts` | `scan` | 4 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `real` | `inverse` | `prechecked-one` | 4 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `real` | `matrix3-inverse` | `exact-rational-aggregate` | 2 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `real` | `mul` | `exact-rational` | 20 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `real` | `structural_facts` | `exact-rational` | 215 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `real` | `sub` | `exact-rational-assign` | 10 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `real` | `sub` | `same-symbolic-basis` | 9 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `real` | `zero_one_or_minus_one` | `identity-facts` | 7 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `real` | `zero_status` | `symbolic-nonzero-scale` | 26 |
+| `matrix_ops/hyperreal-rational/mat4 affine_inverse_checked` | `real` | `zero_status` | `zero-scale` | 4 |
 | `matrix_ops/hyperreal-rational/mat4 bitxor` | `hyperlattice` | `real_kernel` | `signed-product-sum-exact-rational` | 128 |
 | `matrix_ops/hyperreal-rational/mat4 bitxor` | `hyperlattice_matrix` | `helper` | `matrix-power4-borrowed-cube` | 4 |
 | `matrix_ops/hyperreal-rational/mat4 bitxor` | `hyperlattice_matrix` | `helper` | `matrix-power4-dense-certified-cube` | 3 |
@@ -6728,11 +6712,6 @@ This table groups raw cross-stack labels into Yap-aligned diagnostic buckets. It
 | `matrix_ops/hyperreal-rational/mat4 identity_direction_transform` | `real` | `definitely_zero` | `rational-sign` | 9 |
 | `matrix_ops/hyperreal-rational/mat4 identity_direction_transform` | `real` | `detailed_facts` | `exact-rational` | 3 |
 | `matrix_ops/hyperreal-rational/mat4 identity_direction_transform` | `real` | `structural_facts` | `exact-rational` | 3 |
-| `matrix_ops/hyperreal-rational/mat4 identity_direction_transform_direct` | `hyperlattice_matrix` | `method` | `transform-vector-vec4-direction-linear-identity` | 1 |
-| `matrix_ops/hyperreal-rational/mat4 identity_direction_transform_direct` | `real` | `definitely_one` | `identity-facts` | 3 |
-| `matrix_ops/hyperreal-rational/mat4 identity_direction_transform_direct` | `real` | `definitely_zero` | `rational-sign` | 9 |
-| `matrix_ops/hyperreal-rational/mat4 identity_direction_transform_direct` | `real` | `detailed_facts` | `exact-rational` | 3 |
-| `matrix_ops/hyperreal-rational/mat4 identity_direction_transform_direct` | `real` | `structural_facts` | `exact-rational` | 3 |
 | `matrix_ops/hyperreal-rational/mat4 identity_direction_transform_generic` | `hyperlattice_matrix` | `helper` | `transform-vector4-identity` | 1 |
 | `matrix_ops/hyperreal-rational/mat4 identity_direction_transform_generic` | `hyperlattice_matrix` | `method` | `transform-vector-vec4` | 1 |
 | `matrix_ops/hyperreal-rational/mat4 identity_direction_transform_generic` | `hyperlattice_matrix` | `op` | `transform-vector-ref-ref` | 1 |
@@ -6759,15 +6738,6 @@ This table groups raw cross-stack labels into Yap-aligned diagnostic buckets. It
 | `matrix_ops/hyperreal-rational/mat4 identity_point_transform` | `real` | `detailed_facts` | `exact-rational` | 1 |
 | `matrix_ops/hyperreal-rational/mat4 identity_point_transform` | `real` | `mul` | `exact-rational` | 3 |
 | `matrix_ops/hyperreal-rational/mat4 identity_point_transform` | `real` | `structural_facts` | `exact-rational` | 1 |
-| `matrix_ops/hyperreal-rational/mat4 identity_point_transform_direct` | `hyperlattice` | `real_kernel` | `mul-cached` | 3 |
-| `matrix_ops/hyperreal-rational/mat4 identity_point_transform_direct` | `hyperlattice_matrix` | `helper` | `transform-vector4-point-affine-linear-diagonal` | 1 |
-| `matrix_ops/hyperreal-rational/mat4 identity_point_transform_direct` | `real` | `add` | `same-symbolic-basis` | 3 |
-| `matrix_ops/hyperreal-rational/mat4 identity_point_transform_direct` | `real` | `constructor` | `rational` | 6 |
-| `matrix_ops/hyperreal-rational/mat4 identity_point_transform_direct` | `real` | `definitely_one` | `identity-facts` | 1 |
-| `matrix_ops/hyperreal-rational/mat4 identity_point_transform_direct` | `real` | `definitely_zero` | `rational-sign` | 9 |
-| `matrix_ops/hyperreal-rational/mat4 identity_point_transform_direct` | `real` | `detailed_facts` | `exact-rational` | 1 |
-| `matrix_ops/hyperreal-rational/mat4 identity_point_transform_direct` | `real` | `mul` | `exact-rational` | 3 |
-| `matrix_ops/hyperreal-rational/mat4 identity_point_transform_direct` | `real` | `structural_facts` | `exact-rational` | 1 |
 | `matrix_ops/hyperreal-rational/mat4 identity_point_transform_generic` | `hyperlattice_matrix` | `helper` | `transform-vector4-identity` | 1 |
 | `matrix_ops/hyperreal-rational/mat4 identity_point_transform_generic` | `hyperlattice_matrix` | `method` | `transform-vector-vec4` | 1 |
 | `matrix_ops/hyperreal-rational/mat4 identity_point_transform_generic` | `hyperlattice_matrix` | `op` | `transform-vector-ref-ref` | 1 |
@@ -7576,17 +7546,6 @@ This table groups raw cross-stack labels into Yap-aligned diagnostic buckets. It
 | `matrix_ops/hyperreal-rational/mat4 translated_diagonal_direction_batch_assumed` | `real` | `constructor` | `zero` | 4 |
 | `matrix_ops/hyperreal-rational/mat4 translated_diagonal_direction_batch_assumed` | `real` | `definitely_zero` | `rational-sign` | 9 |
 | `matrix_ops/hyperreal-rational/mat4 translated_diagonal_direction_batch_assumed` | `real` | `mul` | `exact-rational` | 12 |
-| `matrix_ops/hyperreal-rational/mat4 translated_diagonal_direction_batch_public_assumed` | `hyperlattice` | `real_kernel` | `mul-cached` | 12 |
-| `matrix_ops/hyperreal-rational/mat4 translated_diagonal_direction_batch_public_assumed` | `hyperlattice_matrix` | `helper` | `transform-vector4-direction-batch-diagonal-assumed` | 1 |
-| `matrix_ops/hyperreal-rational/mat4 translated_diagonal_direction_batch_public_assumed` | `hyperlattice_matrix` | `method` | `transform-vector-vec4-direction-batch` | 1 |
-| `matrix_ops/hyperreal-rational/mat4 translated_diagonal_direction_batch_public_assumed` | `rational` | `mul` | `retained-product` | 7 |
-| `matrix_ops/hyperreal-rational/mat4 translated_diagonal_direction_batch_public_assumed` | `rational` | `mul` | `retained-secondary-product` | 1 |
-| `matrix_ops/hyperreal-rational/mat4 translated_diagonal_direction_batch_public_assumed` | `rational` | `mul` | `word-sized` | 4 |
-| `matrix_ops/hyperreal-rational/mat4 translated_diagonal_direction_batch_public_assumed` | `rational` | `word-result` | `cached-small-integer` | 4 |
-| `matrix_ops/hyperreal-rational/mat4 translated_diagonal_direction_batch_public_assumed` | `real` | `constructor` | `rational` | 12 |
-| `matrix_ops/hyperreal-rational/mat4 translated_diagonal_direction_batch_public_assumed` | `real` | `constructor` | `zero` | 4 |
-| `matrix_ops/hyperreal-rational/mat4 translated_diagonal_direction_batch_public_assumed` | `real` | `definitely_zero` | `rational-sign` | 9 |
-| `matrix_ops/hyperreal-rational/mat4 translated_diagonal_direction_batch_public_assumed` | `real` | `mul` | `exact-rational` | 12 |
 | `matrix_ops/hyperreal-rational/mat4 translated_diagonal_direction_transform` | `hyperlattice` | `real_kernel` | `mul-cached` | 3 |
 | `matrix_ops/hyperreal-rational/mat4 translated_diagonal_direction_transform` | `hyperlattice_matrix` | `helper` | `transform-vector4-direction-diagonal-facts` | 1 |
 | `matrix_ops/hyperreal-rational/mat4 translated_diagonal_direction_transform` | `rational` | `mul` | `word-sized` | 3 |
@@ -7652,26 +7611,6 @@ This table groups raw cross-stack labels into Yap-aligned diagnostic buckets. It
 | `matrix_ops/hyperreal-rational/mat4 translated_diagonal_point_batch_assumed` | `real` | `structural_facts` | `exact-rational` | 53 |
 | `matrix_ops/hyperreal-rational/mat4 translated_diagonal_point_batch_assumed` | `real` | `zero_one_or_minus_one` | `identity-facts` | 1 |
 | `matrix_ops/hyperreal-rational/mat4 translated_diagonal_point_batch_assumed` | `real` | `zero_status` | `symbolic-nonzero-scale` | 3 |
-| `matrix_ops/hyperreal-rational/mat4 translated_diagonal_point_batch_public_assumed` | `hyperlattice` | `real_kernel` | `mul-cached` | 12 |
-| `matrix_ops/hyperreal-rational/mat4 translated_diagonal_point_batch_public_assumed` | `hyperlattice_matrix` | `helper` | `transform-vector4-point-batch-affine-linear-diagonal-assumed` | 1 |
-| `matrix_ops/hyperreal-rational/mat4 translated_diagonal_point_batch_public_assumed` | `hyperlattice_matrix` | `method` | `transform-vector-vec4-point-batch` | 1 |
-| `matrix_ops/hyperreal-rational/mat4 translated_diagonal_point_batch_public_assumed` | `hyperlattice_matrix` | `method` | `transform-vector4-point-batch-assumed` | 1 |
-| `matrix_ops/hyperreal-rational/mat4 translated_diagonal_point_batch_public_assumed` | `rational` | `linear` | `retained-sum` | 12 |
-| `matrix_ops/hyperreal-rational/mat4 translated_diagonal_point_batch_public_assumed` | `rational` | `mul` | `retained-product` | 7 |
-| `matrix_ops/hyperreal-rational/mat4 translated_diagonal_point_batch_public_assumed` | `rational` | `mul` | `retained-secondary-product` | 1 |
-| `matrix_ops/hyperreal-rational/mat4 translated_diagonal_point_batch_public_assumed` | `rational` | `mul` | `word-sized` | 4 |
-| `matrix_ops/hyperreal-rational/mat4 translated_diagonal_point_batch_public_assumed` | `rational` | `word-result` | `cached-small-integer` | 4 |
-| `matrix_ops/hyperreal-rational/mat4 translated_diagonal_point_batch_public_assumed` | `real` | `add` | `same-symbolic-basis` | 12 |
-| `matrix_ops/hyperreal-rational/mat4 translated_diagonal_point_batch_public_assumed` | `real` | `constructor` | `one` | 4 |
-| `matrix_ops/hyperreal-rational/mat4 translated_diagonal_point_batch_public_assumed` | `real` | `constructor` | `rational` | 24 |
-| `matrix_ops/hyperreal-rational/mat4 translated_diagonal_point_batch_public_assumed` | `real` | `definitely_one` | `identity-facts` | 20 |
-| `matrix_ops/hyperreal-rational/mat4 translated_diagonal_point_batch_public_assumed` | `real` | `definitely_zero` | `rational-sign` | 29 |
-| `matrix_ops/hyperreal-rational/mat4 translated_diagonal_point_batch_public_assumed` | `real` | `detailed_facts` | `exact-rational` | 37 |
-| `matrix_ops/hyperreal-rational/mat4 translated_diagonal_point_batch_public_assumed` | `real` | `exact_set_facts` | `scan` | 1 |
-| `matrix_ops/hyperreal-rational/mat4 translated_diagonal_point_batch_public_assumed` | `real` | `mul` | `exact-rational` | 12 |
-| `matrix_ops/hyperreal-rational/mat4 translated_diagonal_point_batch_public_assumed` | `real` | `structural_facts` | `exact-rational` | 53 |
-| `matrix_ops/hyperreal-rational/mat4 translated_diagonal_point_batch_public_assumed` | `real` | `zero_one_or_minus_one` | `identity-facts` | 1 |
-| `matrix_ops/hyperreal-rational/mat4 translated_diagonal_point_batch_public_assumed` | `real` | `zero_status` | `symbolic-nonzero-scale` | 3 |
 | `matrix_ops/hyperreal-rational/mat4 translated_diagonal_point_transform` | `hyperlattice` | `real_kernel` | `mul-cached` | 3 |
 | `matrix_ops/hyperreal-rational/mat4 translated_diagonal_point_transform` | `hyperlattice_matrix` | `helper` | `transform-vector4-point-affine-linear-diagonal` | 1 |
 | `matrix_ops/hyperreal-rational/mat4 translated_diagonal_point_transform` | `rational` | `linear` | `retained-sum` | 3 |
@@ -7772,40 +7711,40 @@ This table groups raw cross-stack labels into Yap-aligned diagnostic buckets. It
 | `matrix_ops/hyperreal/mat3 affine_div_matrix_translation` | `real` | `mul` | `exact-rational` | 8 |
 | `matrix_ops/hyperreal/mat3 affine_div_matrix_translation` | `real` | `structural_facts` | `exact-rational` | 240 |
 | `matrix_ops/hyperreal/mat3 affine_div_matrix_translation` | `real` | `sub` | `same-symbolic-basis` | 8 |
-| `matrix_ops/hyperreal/mat3 affine_inverse` | `hyperlattice` | `real_kernel` | `mul-cached` | 8 |
-| `matrix_ops/hyperreal/mat3 affine_inverse` | `hyperlattice` | `zero_guard` | `checked-nonzero` | 6 |
-| `matrix_ops/hyperreal/mat3 affine_inverse` | `hyperlattice_matrix` | `helper` | `invert-matrix3-checked` | 4 |
-| `matrix_ops/hyperreal/mat3 affine_inverse` | `hyperlattice_matrix` | `helper` | `invert-matrix3-checked-affine` | 4 |
-| `matrix_ops/hyperreal/mat3 affine_inverse` | `hyperlattice_matrix` | `helper` | `invert-matrix3-checked-affine-linear-diagonal` | 2 |
-| `matrix_ops/hyperreal/mat3 affine_inverse` | `hyperlattice_matrix` | `method` | `matrix3-inverse-checked` | 4 |
-| `matrix_ops/hyperreal/mat3 affine_inverse` | `rational` | `add` | `word-sized` | 4 |
-| `matrix_ops/hyperreal/mat3 affine_inverse` | `rational` | `arithmetic-reuse` | `first-observation` | 8 |
-| `matrix_ops/hyperreal/mat3 affine_inverse` | `rational` | `inverse` | `retained` | 4 |
-| `matrix_ops/hyperreal/mat3 affine_inverse` | `rational` | `mul` | `retained-product` | 6 |
-| `matrix_ops/hyperreal/mat3 affine_inverse` | `rational` | `mul` | `word-dyadic-general-cross-cancel` | 16 |
-| `matrix_ops/hyperreal/mat3 affine_inverse` | `rational` | `mul` | `word-sized` | 16 |
-| `matrix_ops/hyperreal/mat3 affine_inverse` | `rational` | `neg` | `pooled-fraction` | 1 |
-| `matrix_ops/hyperreal/mat3 affine_inverse` | `rational` | `neg` | `retained` | 7 |
-| `matrix_ops/hyperreal/mat3 affine_inverse` | `rational` | `sub` | `word-sized` | 2 |
-| `matrix_ops/hyperreal/mat3 affine_inverse` | `rational` | `word-reduction` | `other-wide-odd-denominator` | 3 |
-| `matrix_ops/hyperreal/mat3 affine_inverse` | `rational` | `word-reduction` | `other-word-odd-denominator` | 1 |
-| `matrix_ops/hyperreal/mat3 affine_inverse` | `rational` | `word-result` | `dyadic-fraction` | 2 |
-| `matrix_ops/hyperreal/mat3 affine_inverse` | `rational` | `word-result` | `small-general-fraction` | 5 |
-| `matrix_ops/hyperreal/mat3 affine_inverse` | `rational` | `word-result` | `wide-general-fraction` | 15 |
-| `matrix_ops/hyperreal/mat3 affine_inverse` | `real` | `add` | `same-symbolic-basis` | 4 |
-| `matrix_ops/hyperreal/mat3 affine_inverse` | `real` | `constructor` | `one` | 4 |
-| `matrix_ops/hyperreal/mat3 affine_inverse` | `real` | `constructor` | `rational` | 42 |
-| `matrix_ops/hyperreal/mat3 affine_inverse` | `real` | `constructor` | `zero` | 24 |
-| `matrix_ops/hyperreal/mat3 affine_inverse` | `real` | `definitely_one` | `identity-facts` | 48 |
-| `matrix_ops/hyperreal/mat3 affine_inverse` | `real` | `definitely_zero` | `rational-sign` | 60 |
-| `matrix_ops/hyperreal/mat3 affine_inverse` | `real` | `detailed_facts` | `exact-rational` | 84 |
-| `matrix_ops/hyperreal/mat3 affine_inverse` | `real` | `exact_set_facts` | `scan` | 4 |
-| `matrix_ops/hyperreal/mat3 affine_inverse` | `real` | `inverse` | `prechecked-one` | 6 |
-| `matrix_ops/hyperreal/mat3 affine_inverse` | `real` | `mul` | `exact-rational` | 24 |
-| `matrix_ops/hyperreal/mat3 affine_inverse` | `real` | `structural_facts` | `exact-rational` | 120 |
-| `matrix_ops/hyperreal/mat3 affine_inverse` | `real` | `sub` | `same-symbolic-basis` | 14 |
-| `matrix_ops/hyperreal/mat3 affine_inverse` | `real` | `zero_status` | `symbolic-nonzero-scale` | 10 |
-| `matrix_ops/hyperreal/mat3 affine_inverse` | `real` | `zero_status` | `zero-scale` | 4 |
+| `matrix_ops/hyperreal/mat3 affine_inverse_checked` | `hyperlattice` | `real_kernel` | `mul-cached` | 8 |
+| `matrix_ops/hyperreal/mat3 affine_inverse_checked` | `hyperlattice` | `zero_guard` | `checked-nonzero` | 6 |
+| `matrix_ops/hyperreal/mat3 affine_inverse_checked` | `hyperlattice_matrix` | `helper` | `invert-matrix3-checked` | 4 |
+| `matrix_ops/hyperreal/mat3 affine_inverse_checked` | `hyperlattice_matrix` | `helper` | `invert-matrix3-checked-affine` | 4 |
+| `matrix_ops/hyperreal/mat3 affine_inverse_checked` | `hyperlattice_matrix` | `helper` | `invert-matrix3-checked-affine-linear-diagonal` | 2 |
+| `matrix_ops/hyperreal/mat3 affine_inverse_checked` | `hyperlattice_matrix` | `method` | `matrix3-inverse-checked` | 4 |
+| `matrix_ops/hyperreal/mat3 affine_inverse_checked` | `rational` | `add` | `word-sized` | 4 |
+| `matrix_ops/hyperreal/mat3 affine_inverse_checked` | `rational` | `arithmetic-reuse` | `first-observation` | 8 |
+| `matrix_ops/hyperreal/mat3 affine_inverse_checked` | `rational` | `inverse` | `retained` | 4 |
+| `matrix_ops/hyperreal/mat3 affine_inverse_checked` | `rational` | `mul` | `retained-product` | 6 |
+| `matrix_ops/hyperreal/mat3 affine_inverse_checked` | `rational` | `mul` | `word-dyadic-general-cross-cancel` | 16 |
+| `matrix_ops/hyperreal/mat3 affine_inverse_checked` | `rational` | `mul` | `word-sized` | 16 |
+| `matrix_ops/hyperreal/mat3 affine_inverse_checked` | `rational` | `neg` | `pooled-fraction` | 1 |
+| `matrix_ops/hyperreal/mat3 affine_inverse_checked` | `rational` | `neg` | `retained` | 7 |
+| `matrix_ops/hyperreal/mat3 affine_inverse_checked` | `rational` | `sub` | `word-sized` | 2 |
+| `matrix_ops/hyperreal/mat3 affine_inverse_checked` | `rational` | `word-reduction` | `other-wide-odd-denominator` | 3 |
+| `matrix_ops/hyperreal/mat3 affine_inverse_checked` | `rational` | `word-reduction` | `other-word-odd-denominator` | 1 |
+| `matrix_ops/hyperreal/mat3 affine_inverse_checked` | `rational` | `word-result` | `dyadic-fraction` | 2 |
+| `matrix_ops/hyperreal/mat3 affine_inverse_checked` | `rational` | `word-result` | `small-general-fraction` | 5 |
+| `matrix_ops/hyperreal/mat3 affine_inverse_checked` | `rational` | `word-result` | `wide-general-fraction` | 15 |
+| `matrix_ops/hyperreal/mat3 affine_inverse_checked` | `real` | `add` | `same-symbolic-basis` | 4 |
+| `matrix_ops/hyperreal/mat3 affine_inverse_checked` | `real` | `constructor` | `one` | 4 |
+| `matrix_ops/hyperreal/mat3 affine_inverse_checked` | `real` | `constructor` | `rational` | 42 |
+| `matrix_ops/hyperreal/mat3 affine_inverse_checked` | `real` | `constructor` | `zero` | 24 |
+| `matrix_ops/hyperreal/mat3 affine_inverse_checked` | `real` | `definitely_one` | `identity-facts` | 48 |
+| `matrix_ops/hyperreal/mat3 affine_inverse_checked` | `real` | `definitely_zero` | `rational-sign` | 60 |
+| `matrix_ops/hyperreal/mat3 affine_inverse_checked` | `real` | `detailed_facts` | `exact-rational` | 84 |
+| `matrix_ops/hyperreal/mat3 affine_inverse_checked` | `real` | `exact_set_facts` | `scan` | 4 |
+| `matrix_ops/hyperreal/mat3 affine_inverse_checked` | `real` | `inverse` | `prechecked-one` | 6 |
+| `matrix_ops/hyperreal/mat3 affine_inverse_checked` | `real` | `mul` | `exact-rational` | 24 |
+| `matrix_ops/hyperreal/mat3 affine_inverse_checked` | `real` | `structural_facts` | `exact-rational` | 120 |
+| `matrix_ops/hyperreal/mat3 affine_inverse_checked` | `real` | `sub` | `same-symbolic-basis` | 14 |
+| `matrix_ops/hyperreal/mat3 affine_inverse_checked` | `real` | `zero_status` | `symbolic-nonzero-scale` | 10 |
+| `matrix_ops/hyperreal/mat3 affine_inverse_checked` | `real` | `zero_status` | `zero-scale` | 4 |
 | `matrix_ops/hyperreal/mat3 bitxor` | `hyperlattice_matrix` | `helper` | `matrix-power3-borrowed-cube` | 4 |
 | `matrix_ops/hyperreal/mat3 bitxor` | `hyperlattice_matrix` | `helper` | `matrix-power3-dense-certified-cube` | 4 |
 | `matrix_ops/hyperreal/mat3 bitxor` | `hyperlattice_matrix` | `helper` | `matrix-power3-fixed-mul` | 4 |
@@ -8803,55 +8742,55 @@ This table groups raw cross-stack labels into Yap-aligned diagnostic buckets. It
 | `matrix_ops/hyperreal/mat4 affine_div_matrix_translation_checked_abort` | `real` | `zero_one_or_minus_one` | `identity-facts` | 32 |
 | `matrix_ops/hyperreal/mat4 affine_div_matrix_translation_checked_abort` | `real` | `zero_status` | `symbolic-nonzero-scale` | 24 |
 | `matrix_ops/hyperreal/mat4 affine_div_matrix_translation_checked_abort` | `real` | `zero_status` | `zero-scale` | 4 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `hyperlattice` | `real_kernel` | `mul-cached` | 10 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `hyperlattice` | `zero_guard` | `checked-nonzero` | 4 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `hyperlattice_matrix` | `helper` | `affine-translation-dot3-active-exact` | 6 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `hyperlattice_matrix` | `helper` | `invert-matrix3-checked` | 2 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `hyperlattice_matrix` | `helper` | `invert-matrix3-checked-dense-cofactor` | 2 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `hyperlattice_matrix` | `helper` | `invert-matrix3-dense-exact-rational-aggregate` | 2 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `hyperlattice_matrix` | `helper` | `invert-matrix4-checked-affine` | 3 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `hyperlattice_matrix` | `helper` | `invert-matrix4-checked-affine-translation` | 1 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `hyperlattice_matrix` | `helper` | `invert-matrix4-checked-upper-triangular` | 1 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `hyperlattice_matrix` | `method` | `matrix4-inverse-checked` | 4 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `rational` | `dot_product` | `dyadic-stack-accumulator` | 2 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `rational` | `dot_product` | `dyadic-word-accumulator` | 18 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `rational` | `dot_product` | `equal-product-denominator` | 3 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `rational` | `dot_product` | `lcm-shared-denominator` | 3 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `rational` | `inverse` | `retained` | 4 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `rational` | `linear` | `retained-difference` | 1 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `rational` | `matrix3-inverse` | `aggregate-cofactor` | 2 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `rational` | `mul` | `dyadic-general-cross-cancel` | 18 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `rational` | `mul` | `retained-product` | 5 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `rational` | `mul` | `retained-secondary-product` | 1 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `rational` | `neg` | `pooled-fraction` | 1 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `rational` | `neg` | `retained` | 6 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `rational` | `product_sum` | `known-dyadic-two-factor` | 20 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `rational` | `retained-facts` | `dyadic-hit` | 54 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `rational` | `retained-facts` | `non-dyadic-hit` | 16 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `rational` | `word-result` | `dyadic-fraction` | 18 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `rational_algorithm` | `gcd` | `binary-fixed-256` | 12 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `rational_algorithm` | `gcd` | `euclidean-wide-word` | 18 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `rational_algorithm` | `gcd` | `identity-wide` | 3 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `rational_algorithm` | `multiplication-dyadic-general` | `backend-basecase` | 18 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `rational_algorithm` | `reduction-denominator` | `backend-single-limb` | 3 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `rational_algorithm` | `reduction-numerator` | `backend-single-limb` | 3 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `real` | `constructor` | `one` | 7 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `real` | `constructor` | `rational` | 53 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `real` | `constructor` | `zero` | 42 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `real` | `definitely_one` | `identity-facts` | 80 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `real` | `definitely_zero` | `rational-sign` | 112 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `real` | `detailed_facts` | `exact-rational` | 151 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `real` | `dot_product` | `active-dot3-exact-rational` | 6 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `real` | `exact_set_facts` | `scan` | 4 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `real` | `inverse` | `prechecked-one` | 4 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `real` | `matrix3-inverse` | `exact-dyadic-aggregate` | 2 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `real` | `mul` | `exact-rational` | 20 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `real` | `structural_facts` | `exact-rational` | 215 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `real` | `sub` | `exact-rational-assign` | 10 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `real` | `sub` | `same-symbolic-basis` | 9 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `real` | `zero_one_or_minus_one` | `identity-facts` | 7 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `real` | `zero_status` | `symbolic-nonzero-scale` | 26 |
-| `matrix_ops/hyperreal/mat4 affine_inverse` | `real` | `zero_status` | `zero-scale` | 4 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `hyperlattice` | `real_kernel` | `mul-cached` | 10 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `hyperlattice` | `zero_guard` | `checked-nonzero` | 4 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `hyperlattice_matrix` | `helper` | `affine-translation-dot3-active-exact` | 6 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `hyperlattice_matrix` | `helper` | `invert-matrix3-checked` | 2 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `hyperlattice_matrix` | `helper` | `invert-matrix3-checked-dense-cofactor` | 2 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `hyperlattice_matrix` | `helper` | `invert-matrix3-dense-exact-rational-aggregate` | 2 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `hyperlattice_matrix` | `helper` | `invert-matrix4-checked-affine` | 3 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `hyperlattice_matrix` | `helper` | `invert-matrix4-checked-affine-translation` | 1 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `hyperlattice_matrix` | `helper` | `invert-matrix4-checked-upper-triangular` | 1 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `hyperlattice_matrix` | `method` | `matrix4-inverse-checked` | 4 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `rational` | `dot_product` | `dyadic-stack-accumulator` | 2 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `rational` | `dot_product` | `dyadic-word-accumulator` | 18 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `rational` | `dot_product` | `equal-product-denominator` | 3 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `rational` | `dot_product` | `lcm-shared-denominator` | 3 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `rational` | `inverse` | `retained` | 4 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `rational` | `linear` | `retained-difference` | 1 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `rational` | `matrix3-inverse` | `aggregate-cofactor` | 2 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `rational` | `mul` | `dyadic-general-cross-cancel` | 18 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `rational` | `mul` | `retained-product` | 5 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `rational` | `mul` | `retained-secondary-product` | 1 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `rational` | `neg` | `pooled-fraction` | 1 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `rational` | `neg` | `retained` | 6 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `rational` | `product_sum` | `known-dyadic-two-factor` | 20 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `rational` | `retained-facts` | `dyadic-hit` | 54 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `rational` | `retained-facts` | `non-dyadic-hit` | 16 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `rational` | `word-result` | `dyadic-fraction` | 18 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `rational_algorithm` | `gcd` | `binary-fixed-256` | 12 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `rational_algorithm` | `gcd` | `euclidean-wide-word` | 18 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `rational_algorithm` | `gcd` | `identity-wide` | 3 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `rational_algorithm` | `multiplication-dyadic-general` | `backend-basecase` | 18 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `rational_algorithm` | `reduction-denominator` | `backend-single-limb` | 3 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `rational_algorithm` | `reduction-numerator` | `backend-single-limb` | 3 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `real` | `constructor` | `one` | 7 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `real` | `constructor` | `rational` | 53 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `real` | `constructor` | `zero` | 42 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `real` | `definitely_one` | `identity-facts` | 80 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `real` | `definitely_zero` | `rational-sign` | 112 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `real` | `detailed_facts` | `exact-rational` | 151 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `real` | `dot_product` | `active-dot3-exact-rational` | 6 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `real` | `exact_set_facts` | `scan` | 4 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `real` | `inverse` | `prechecked-one` | 4 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `real` | `matrix3-inverse` | `exact-dyadic-aggregate` | 2 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `real` | `mul` | `exact-rational` | 20 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `real` | `structural_facts` | `exact-rational` | 215 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `real` | `sub` | `exact-rational-assign` | 10 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `real` | `sub` | `same-symbolic-basis` | 9 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `real` | `zero_one_or_minus_one` | `identity-facts` | 7 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `real` | `zero_status` | `symbolic-nonzero-scale` | 26 |
+| `matrix_ops/hyperreal/mat4 affine_inverse_checked` | `real` | `zero_status` | `zero-scale` | 4 |
 | `matrix_ops/hyperreal/mat4 bitxor` | `hyperlattice` | `real_kernel` | `signed-product-sum-exact-rational` | 128 |
 | `matrix_ops/hyperreal/mat4 bitxor` | `hyperlattice_matrix` | `helper` | `matrix-power4-borrowed-cube` | 4 |
 | `matrix_ops/hyperreal/mat4 bitxor` | `hyperlattice_matrix` | `helper` | `matrix-power4-dense-certified-cube` | 3 |
@@ -9381,11 +9320,6 @@ This table groups raw cross-stack labels into Yap-aligned diagnostic buckets. It
 | `matrix_ops/hyperreal/mat4 identity_direction_transform` | `real` | `definitely_zero` | `rational-sign` | 9 |
 | `matrix_ops/hyperreal/mat4 identity_direction_transform` | `real` | `detailed_facts` | `exact-rational` | 3 |
 | `matrix_ops/hyperreal/mat4 identity_direction_transform` | `real` | `structural_facts` | `exact-rational` | 3 |
-| `matrix_ops/hyperreal/mat4 identity_direction_transform_direct` | `hyperlattice_matrix` | `method` | `transform-vector-vec4-direction-linear-identity` | 1 |
-| `matrix_ops/hyperreal/mat4 identity_direction_transform_direct` | `real` | `definitely_one` | `identity-facts` | 3 |
-| `matrix_ops/hyperreal/mat4 identity_direction_transform_direct` | `real` | `definitely_zero` | `rational-sign` | 9 |
-| `matrix_ops/hyperreal/mat4 identity_direction_transform_direct` | `real` | `detailed_facts` | `exact-rational` | 3 |
-| `matrix_ops/hyperreal/mat4 identity_direction_transform_direct` | `real` | `structural_facts` | `exact-rational` | 3 |
 | `matrix_ops/hyperreal/mat4 identity_direction_transform_generic` | `hyperlattice_matrix` | `helper` | `transform-vector4-identity` | 1 |
 | `matrix_ops/hyperreal/mat4 identity_direction_transform_generic` | `hyperlattice_matrix` | `method` | `transform-vector-vec4` | 1 |
 | `matrix_ops/hyperreal/mat4 identity_direction_transform_generic` | `hyperlattice_matrix` | `op` | `transform-vector-ref-ref` | 1 |
@@ -9412,15 +9346,6 @@ This table groups raw cross-stack labels into Yap-aligned diagnostic buckets. It
 | `matrix_ops/hyperreal/mat4 identity_point_transform` | `real` | `detailed_facts` | `exact-rational` | 1 |
 | `matrix_ops/hyperreal/mat4 identity_point_transform` | `real` | `mul` | `exact-rational` | 3 |
 | `matrix_ops/hyperreal/mat4 identity_point_transform` | `real` | `structural_facts` | `exact-rational` | 1 |
-| `matrix_ops/hyperreal/mat4 identity_point_transform_direct` | `hyperlattice` | `real_kernel` | `mul-cached` | 3 |
-| `matrix_ops/hyperreal/mat4 identity_point_transform_direct` | `hyperlattice_matrix` | `helper` | `transform-vector4-point-affine-linear-diagonal` | 1 |
-| `matrix_ops/hyperreal/mat4 identity_point_transform_direct` | `real` | `add` | `same-symbolic-basis` | 3 |
-| `matrix_ops/hyperreal/mat4 identity_point_transform_direct` | `real` | `constructor` | `rational` | 6 |
-| `matrix_ops/hyperreal/mat4 identity_point_transform_direct` | `real` | `definitely_one` | `identity-facts` | 1 |
-| `matrix_ops/hyperreal/mat4 identity_point_transform_direct` | `real` | `definitely_zero` | `rational-sign` | 9 |
-| `matrix_ops/hyperreal/mat4 identity_point_transform_direct` | `real` | `detailed_facts` | `exact-rational` | 1 |
-| `matrix_ops/hyperreal/mat4 identity_point_transform_direct` | `real` | `mul` | `exact-rational` | 3 |
-| `matrix_ops/hyperreal/mat4 identity_point_transform_direct` | `real` | `structural_facts` | `exact-rational` | 1 |
 | `matrix_ops/hyperreal/mat4 identity_point_transform_generic` | `hyperlattice_matrix` | `helper` | `transform-vector4-identity` | 1 |
 | `matrix_ops/hyperreal/mat4 identity_point_transform_generic` | `hyperlattice_matrix` | `method` | `transform-vector-vec4` | 1 |
 | `matrix_ops/hyperreal/mat4 identity_point_transform_generic` | `hyperlattice_matrix` | `op` | `transform-vector-ref-ref` | 1 |
@@ -10175,17 +10100,6 @@ This table groups raw cross-stack labels into Yap-aligned diagnostic buckets. It
 | `matrix_ops/hyperreal/mat4 translated_diagonal_direction_batch_assumed` | `real` | `constructor` | `zero` | 4 |
 | `matrix_ops/hyperreal/mat4 translated_diagonal_direction_batch_assumed` | `real` | `definitely_zero` | `rational-sign` | 9 |
 | `matrix_ops/hyperreal/mat4 translated_diagonal_direction_batch_assumed` | `real` | `mul` | `exact-rational` | 12 |
-| `matrix_ops/hyperreal/mat4 translated_diagonal_direction_batch_public_assumed` | `hyperlattice` | `real_kernel` | `mul-cached` | 12 |
-| `matrix_ops/hyperreal/mat4 translated_diagonal_direction_batch_public_assumed` | `hyperlattice_matrix` | `helper` | `transform-vector4-direction-batch-diagonal-assumed` | 1 |
-| `matrix_ops/hyperreal/mat4 translated_diagonal_direction_batch_public_assumed` | `hyperlattice_matrix` | `method` | `transform-vector-vec4-direction-batch` | 1 |
-| `matrix_ops/hyperreal/mat4 translated_diagonal_direction_batch_public_assumed` | `rational` | `mul` | `retained-product` | 7 |
-| `matrix_ops/hyperreal/mat4 translated_diagonal_direction_batch_public_assumed` | `rational` | `mul` | `retained-secondary-product` | 1 |
-| `matrix_ops/hyperreal/mat4 translated_diagonal_direction_batch_public_assumed` | `rational` | `mul` | `word-sized` | 4 |
-| `matrix_ops/hyperreal/mat4 translated_diagonal_direction_batch_public_assumed` | `rational` | `word-result` | `cached-small-integer` | 4 |
-| `matrix_ops/hyperreal/mat4 translated_diagonal_direction_batch_public_assumed` | `real` | `constructor` | `rational` | 12 |
-| `matrix_ops/hyperreal/mat4 translated_diagonal_direction_batch_public_assumed` | `real` | `constructor` | `zero` | 4 |
-| `matrix_ops/hyperreal/mat4 translated_diagonal_direction_batch_public_assumed` | `real` | `definitely_zero` | `rational-sign` | 9 |
-| `matrix_ops/hyperreal/mat4 translated_diagonal_direction_batch_public_assumed` | `real` | `mul` | `exact-rational` | 12 |
 | `matrix_ops/hyperreal/mat4 translated_diagonal_direction_transform` | `hyperlattice` | `real_kernel` | `mul-cached` | 3 |
 | `matrix_ops/hyperreal/mat4 translated_diagonal_direction_transform` | `hyperlattice_matrix` | `helper` | `transform-vector4-direction-diagonal-facts` | 1 |
 | `matrix_ops/hyperreal/mat4 translated_diagonal_direction_transform` | `rational` | `mul` | `word-sized` | 3 |
@@ -10251,26 +10165,6 @@ This table groups raw cross-stack labels into Yap-aligned diagnostic buckets. It
 | `matrix_ops/hyperreal/mat4 translated_diagonal_point_batch_assumed` | `real` | `structural_facts` | `exact-rational` | 53 |
 | `matrix_ops/hyperreal/mat4 translated_diagonal_point_batch_assumed` | `real` | `zero_one_or_minus_one` | `identity-facts` | 1 |
 | `matrix_ops/hyperreal/mat4 translated_diagonal_point_batch_assumed` | `real` | `zero_status` | `symbolic-nonzero-scale` | 3 |
-| `matrix_ops/hyperreal/mat4 translated_diagonal_point_batch_public_assumed` | `hyperlattice` | `real_kernel` | `mul-cached` | 12 |
-| `matrix_ops/hyperreal/mat4 translated_diagonal_point_batch_public_assumed` | `hyperlattice_matrix` | `helper` | `transform-vector4-point-batch-affine-linear-diagonal-assumed` | 1 |
-| `matrix_ops/hyperreal/mat4 translated_diagonal_point_batch_public_assumed` | `hyperlattice_matrix` | `method` | `transform-vector-vec4-point-batch` | 1 |
-| `matrix_ops/hyperreal/mat4 translated_diagonal_point_batch_public_assumed` | `hyperlattice_matrix` | `method` | `transform-vector4-point-batch-assumed` | 1 |
-| `matrix_ops/hyperreal/mat4 translated_diagonal_point_batch_public_assumed` | `rational` | `linear` | `retained-sum` | 12 |
-| `matrix_ops/hyperreal/mat4 translated_diagonal_point_batch_public_assumed` | `rational` | `mul` | `retained-product` | 7 |
-| `matrix_ops/hyperreal/mat4 translated_diagonal_point_batch_public_assumed` | `rational` | `mul` | `retained-secondary-product` | 1 |
-| `matrix_ops/hyperreal/mat4 translated_diagonal_point_batch_public_assumed` | `rational` | `mul` | `word-sized` | 4 |
-| `matrix_ops/hyperreal/mat4 translated_diagonal_point_batch_public_assumed` | `rational` | `word-result` | `cached-small-integer` | 4 |
-| `matrix_ops/hyperreal/mat4 translated_diagonal_point_batch_public_assumed` | `real` | `add` | `same-symbolic-basis` | 12 |
-| `matrix_ops/hyperreal/mat4 translated_diagonal_point_batch_public_assumed` | `real` | `constructor` | `one` | 4 |
-| `matrix_ops/hyperreal/mat4 translated_diagonal_point_batch_public_assumed` | `real` | `constructor` | `rational` | 24 |
-| `matrix_ops/hyperreal/mat4 translated_diagonal_point_batch_public_assumed` | `real` | `definitely_one` | `identity-facts` | 20 |
-| `matrix_ops/hyperreal/mat4 translated_diagonal_point_batch_public_assumed` | `real` | `definitely_zero` | `rational-sign` | 29 |
-| `matrix_ops/hyperreal/mat4 translated_diagonal_point_batch_public_assumed` | `real` | `detailed_facts` | `exact-rational` | 37 |
-| `matrix_ops/hyperreal/mat4 translated_diagonal_point_batch_public_assumed` | `real` | `exact_set_facts` | `scan` | 1 |
-| `matrix_ops/hyperreal/mat4 translated_diagonal_point_batch_public_assumed` | `real` | `mul` | `exact-rational` | 12 |
-| `matrix_ops/hyperreal/mat4 translated_diagonal_point_batch_public_assumed` | `real` | `structural_facts` | `exact-rational` | 53 |
-| `matrix_ops/hyperreal/mat4 translated_diagonal_point_batch_public_assumed` | `real` | `zero_one_or_minus_one` | `identity-facts` | 1 |
-| `matrix_ops/hyperreal/mat4 translated_diagonal_point_batch_public_assumed` | `real` | `zero_status` | `symbolic-nonzero-scale` | 3 |
 | `matrix_ops/hyperreal/mat4 translated_diagonal_point_transform` | `hyperlattice` | `real_kernel` | `mul-cached` | 3 |
 | `matrix_ops/hyperreal/mat4 translated_diagonal_point_transform` | `hyperlattice_matrix` | `helper` | `transform-vector4-point-affine-linear-diagonal` | 1 |
 | `matrix_ops/hyperreal/mat4 translated_diagonal_point_transform` | `rational` | `linear` | `retained-sum` | 3 |

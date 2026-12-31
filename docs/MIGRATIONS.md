@@ -5,6 +5,35 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperlattice benchmark measurements (2026-12-31)
+
+Update Criterion filters and stored-result consumers for `mathbench`.
+Only native rows exercise checked methods, cancellation signals and
+operator aliases. Historical adapter rows carrying those labels timed
+ordinary methods. Rerun measurements in a fresh `CRITERION_HOME`.
+
+| Historical filter | Current selection |
+| --- | --- |
+| Adapter `scalar_ops` reciprocal variants or `powi_negative_one` | `reciprocal` |
+| Adapter `scalar_ops` transcendental method ending in `_abort` | The unsuffixed method |
+| Adapter `scalar_ops` `zero_status` | `is_zero` for a Boolean. Native `zero_status` retains three outcomes. |
+| Adapter `vector_ops` `vec3 dot_abort` or `vec3 magnitude_abort` | `vec3 dot_dense` or `vec3 magnitude_dense` |
+| Adapter `vector_ops` checked normalization or scalar division | `vec3 normalize` or `vec3 div_scalar` |
+| `vector_ops` `vec4 dot` or `vec4 magnitude` | `vec4 dot_dense` or `vec4 magnitude_dense` on all backends |
+| Adapter `matrix_ops` checked or signal-aware method | Ordinary `inverse`, `powi`, `div_scalar` or `div_matrix` |
+| Adapter `matrix_ops` `bitxor` | `powi` for the cube |
+| Native `affine_inverse` or profile `inverse_checked_affine` | `affine_inverse_checked` |
+| Profile `div_matrix_affine` | `affine_div_matrix` |
+| Identity point or direction `_transform_direct` | `_transform` with the same prefix |
+| Translated diagonal point or direction `_batch_public_assumed` | `_batch_assumed` with the same prefix |
+
+The dense dot and magnitude measurements return scalars. Historical
+adapter Vec4 reductions and Vec3 magnitude included vector construction
+and zero padding. For matrix profiles, one four-vector batch counts as
+one method call. Older profiles divided by four for these batches
+except the signed permutation. The raw dispatch counts already covered
+the whole batch.
+
 ## Compare Real values with explicit evidence (2026-12-31)
 
 `Real` keeps structural `==`. It no longer implements `PartialOrd` for

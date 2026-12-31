@@ -19396,3 +19396,81 @@ digest `20fe94018ad018a8abe6ec763265cbd015df84c5ce36825b99e8c933c61b4674`).
 - Whole-file SHA-256 `crates/hyperlattice/tests/borrowed_ops.rs` `80ee37e4359610eb61b179a5e2468b818b5b6f1d4e94f8f7b6861de130f9501b`
 - Whole-file SHA-256 `crates/hyperlattice/tests/adversarial_scalar_semantics.rs` `a6c7fc01dcba7d34f7e9d953266c361015788a214b38397de879a8f13941f5d0`
 - Whole-file SHA-256 `crates/hyperlattice/tests/complex.rs` `cd8a5e9553872d5aaf6911a48008aca5d0c512ae5c87d6199bdbbc5cc246e64c`
+
+## Hyperlattice measurement identity (31 December 2026)
+
+Reviewed five complete files against parent
+`5df779b55b64b8c6d9c418627be37d60b134a2a7`, including a refresh of the
+report reader. Explicit versions cover 44 of 81 Hyperlattice files and
+1,237 of 3,660 Rust files across the repository.
+
+### Operation and storage contracts
+
+- Hyperlattice owns the measurement and report contracts (P35–P37).
+  Each registrar now shares one schedule across the three external
+  adapters. Ordinary operations had appeared under checked, abort and
+  operator names. The negative-one power called reciprocal. External
+  Boolean zero tests now have a separate row from native three-way
+  status. A pre-set signal exercises native dot cancellation at entry.
+  It gives no evidence about interruption during work.
+- Dense dot and magnitude rows require scalar output. Vec4 reductions
+  and Vec3 magnitude had timed adapter padding and vector construction.
+  Vector API adapters borrow retained operands. The separate comparison
+  retains the left clone. Native affine inverse profiles now name the
+  checked method. Each four-vector batch counts as one call, correcting
+  nine denominators to match the signed permutation. See the
+  [filter changes](../MIGRATIONS.md#hyperlattice-benchmark-measurements-2026-12-31).
+- Explicit backend membership covers 170 scalar, 128 vector and 319
+  matrix API cells. A first synthetic grid missed Criterion's 64-byte
+  directory truncation. The intermediate reader lost five of eleven
+  real medians. The reader now validates available full IDs and requires
+  them at the cap before publishing estimates. Shorter names can still
+  supply standalone estimates. Missing measurements leave blanks.
+  Invalid records and conflicting IDs fail without replacing the report.
+- Matrix tests (P6) require definite division by zero for dependent
+  rational rows and an unknown zero for an unresolved sine difference.
+  Independent rational Gauss–Jordan calculations supplied three literal
+  determinant and inverse expectations. Checks include ordinary and
+  checked paths in both dimensions, right division, clear signals,
+  swapped rows, a symbolic shear by π and sparse symbolic coordinates.
+  No arithmetic implementation changed.
+
+### Checks and limits
+
+- Driver tests reproduced 14 failing subcases on the parent and seven
+  on the intermediate reader. All 20 final tests passed. Verified unique
+  synthetic medians for all 1,331 cells in the five curated columns.
+  Separate symbolic matrix measurements are outside those columns.
+  All eleven fresh debug medians matched after refresh and a repeat
+  produced identical bytes. Ten samples each test publication only.
+- Criterion test mode ran 1,560 parent and 1,477 final registrations.
+  In order, 1,453 kept their names and 24 changed names. Removed 75
+  external duplicates and eight native duplicates. Test mode reaches
+  only the first input in a cycle. The parent optimized trace matched
+  its tracked copy. Debug and optimized comparisons separately preserved
+  retained raw events and profile totals under the name and unit changes.
+  All four removed native pairs per model had identical traces. Refreshed
+  the optimized report. Historical timing tables stand. No speed claim.
+- Passed 164 default and 137 trace-enabled Rust tests, formatting,
+  targeted Clippy in both modes, Rust 1.95 compilation and nightly
+  all-feature private library docs. Private inventories checked 408
+  page visits and 62 derived methods. All six expanded tests were
+  documented and passed on nightly. The scan found 104,391 of 106,371
+  literal declarations and all 1,301 locals documented. The remainder
+  use 1,977 inner comments and three README inclusions. Verified the
+  migration guide addition against its previous digest and refreshed
+  its record. All 115 integration digests matched. Budget, 114 audit
+  and archive tests and scope checks passed. The CORE report agrees
+  with 40 archived failures, four controls, R9 and T5. No fresh CORE
+  run or full CI suite was run.
+
+Local evidence branch `rustdoc-guards-20261231` at
+`197f89858bdde8055e162c7ee4c991977cf7bb79` retains
+`docs/evidence/2026-12-31-guards` (78 files, 1,278,826 bytes,
+digest `01f3f210afae931ad7431d98c63febeeacfb8b5d8ce9755c5e29dfe7ec3efff0`).
+
+- Whole-file SHA-256 `crates/hyperlattice/benches/mathbench/scalar_ops.rs` `4be57e9a5b08e8a089bf97613de0230c1a4f0290f86ff06327f582b10dcd87c5`
+- Whole-file SHA-256 `crates/hyperlattice/benches/mathbench/vector_ops.rs` `b9ea177cfcce15cb3410272c6090c16226027dde3df581d6d1aa3b7d46d6e4cc`
+- Whole-file SHA-256 `crates/hyperlattice/benches/mathbench/matrix_ops.rs` `ed56c4120117c724c309be71f2659450d18dc3d364ef7c862596e6ab34bc7d74`
+- Whole-file SHA-256 `crates/hyperlattice/benches/mathbench/report.rs` `cc64aa08e3f97852901790d821b9f582c15809a6a4657225d8583aea89870ef3`
+- Whole-file SHA-256 `crates/hyperlattice/tests/adversarial_matrix_invariants.rs` `ad85f2a362f57d51d82ec06e9bf4da24313f32a9c0e3105b4eb9240b1141d2b8`

@@ -660,13 +660,12 @@ fn bench_scalar_operations_for<F>(
     });
 }
 
-/// Registers and finishes the 200-row scalar comparison group.
+/// Register 170 scalar operations with the inherited Criterion settings.
 ///
-/// Two native input models and three external adapters each register forty
-/// rows under inherited Criterion settings. The adapters use ordinary
-/// operations for checked/abort names. Only native registration offers diagnostic
-/// trace hooks. Shared labels do not establish equal errors, cancellation behavior,
-/// input values, numeric precision or measured work; see the individual registrars.
+/// Each native converter supplies 40 rows and the three adapters supply 30
+/// each. Only native rows attach signals, exercise checked entry points,
+/// raise to a signed integer power or request three-way zero evidence.
+/// The adapters have separate Boolean zero tests. Trace hooks are native.
 fn bench_scalar_operations(c: &mut Criterion) {
     let mut group = c.benchmark_group("scalar_ops");
     bench_scalar_operations_for::<_>(&mut group, "hyperreal", s);
@@ -952,529 +951,200 @@ fn bench_large_integer_exp(c: &mut Criterion) {
     group.finish();
 }
 
-/// Registers forty scalar rows through the local Symbolica Float adapter.
+/// Register the 30 scalar operations implemented by each comparison adapter.
 ///
-/// Symbolica re-exports Numerica's Float. Imports request 128 bits.
-/// Four-case families parallel the native schedule but
-/// import binary-float values; even the tiny perturbation of 1000 PI is already
-/// rounded away. Constants are constructed inside timing; other inputs are retained.
-/// Ordinary `iter` times selection, borrowed adapter calls (including internal
-/// cloning/allocation) and output destruction, without native trace hooks.
+/// Import four cases per family from binary64 before timing. The small
+/// perturbation of 1000π has already rounded away. Ordinary `iter` includes
+/// case selection, borrowed calls, internal cloning and result destruction.
+/// The five constant rows construct their values inside timing.
 ///
-/// Reciprocal/checked/checked_abort all call the same reciprocal method; negative
-/// exponent -1 also calls reciprocal. Abort-suffixed transcendental rows use their
-/// ordinary methods without a signal. The zero_status row returns a Boolean
-/// from `is_zero`. Adapter log10 constructs ln(x)/ln(10) and atan uses atan2(x,1). No native
-/// guards, typed Results, policy receipts or numerical/dispatch assertions apply.
+/// Each adapter supplies one reciprocal and one unsigned fifth power.
+/// The Boolean `is_zero` query uses the adapter representation directly.
+/// No signal, checked guard, numerical oracle, primitive export or dispatch
+/// hook is installed. The converted arguments follow the same domain
+/// restrictions as the native fixtures. The backend owns failure behavior.
+macro_rules! bench_external_scalar_operations {
+    ($engine:ident, $context:expr, $group:expr, $label:expr) => {{
+        let group = $group;
+        let label = $label;
+        let ctx = $context;
+        let arithmetic_cases = [
+            (2.5, 1.25),
+            (1.0e-12, -1.0e-12),
+            (1.0e9, 1.0e-9),
+            (-2.75, 0.125),
+        ]
+        .map(|(lhs, rhs)| (ctx.f(lhs), ctx.f(rhs)));
+        let pow_cases = [
+            (2.5, 1.25),
+            (1.0e-12, 3.5),
+            (1.0e9, 0.25),
+            (std::f64::consts::E, std::f64::consts::FRAC_1_PI),
+        ]
+        .map(|(lhs, rhs)| (ctx.f(lhs), ctx.f(rhs)));
+        let reciprocal_cases =
+            [1.25, 1.0e-12, -1.0e12, std::f64::consts::PI].map(|value| ctx.f(value));
+        let positive_cases = [9.0, 1.0e-12, 1.0e12, std::f64::consts::E].map(|value| ctx.f(value));
+        let trig_cases = [
+            0.5,
+            std::f64::consts::PI / 7.0,
+            1.0e6,
+            1000.0 * std::f64::consts::PI + 1.0e-20,
+        ]
+        .map(|value| ctx.f(value));
+        let hyperbolic_cases = [0.5, -1.0e-12, 20.0, -20.0].map(|value| ctx.f(value));
+        let unit_interval_cases = [0.5, -0.999_999, 0.999_999, 1.0e-12].map(|value| ctx.f(value));
+        let acosh_cases =
+            [9.0, 1.0 + 1.0e-12, 1.0e6, std::f64::consts::E].map(|value| ctx.f(value));
+        let zero_status_cases = [ctx.f(2.5), ctx.zero(), ctx.f(1.0e-12), ctx.f(-1.0e12)];
+
+        group.bench_function(format!("{label}/zero"), |b| {
+            b.iter(|| black_box(ctx.zero()))
+        });
+        group.bench_function(format!("{label}/one"), |b| b.iter(|| black_box(ctx.one())));
+        group.bench_function(format!("{label}/e"), |b| b.iter(|| black_box(ctx.e())));
+        group.bench_function(format!("{label}/pi"), |b| b.iter(|| black_box(ctx.pi())));
+        group.bench_function(format!("{label}/tau"), |b| b.iter(|| black_box(ctx.tau())));
+        group.bench_function(format!("{label}/add"), |b| {
+            let cursor = Cell::new(0);
+            b.iter(|| {
+                let (lhs, rhs) = next_case(&arithmetic_cases, &cursor);
+                black_box(ctx.add(black_box(lhs), black_box(rhs)))
+            })
+        });
+        group.bench_function(format!("{label}/sub"), |b| {
+            let cursor = Cell::new(0);
+            b.iter(|| {
+                let (lhs, rhs) = next_case(&arithmetic_cases, &cursor);
+                black_box(ctx.sub(black_box(lhs), black_box(rhs)))
+            })
+        });
+        group.bench_function(format!("{label}/neg"), |b| {
+            let cursor = Cell::new(0);
+            b.iter(|| black_box(ctx.neg(black_box(next_case(&reciprocal_cases, &cursor)))))
+        });
+        group.bench_function(format!("{label}/mul"), |b| {
+            let cursor = Cell::new(0);
+            b.iter(|| {
+                let (lhs, rhs) = next_case(&arithmetic_cases, &cursor);
+                black_box(ctx.mul(black_box(lhs), black_box(rhs)))
+            })
+        });
+        group.bench_function(format!("{label}/div"), |b| {
+            let cursor = Cell::new(0);
+            b.iter(|| {
+                let (lhs, rhs) = next_case(&arithmetic_cases, &cursor);
+                black_box(ctx.div(black_box(lhs), black_box(rhs)))
+            })
+        });
+        group.bench_function(format!("{label}/reciprocal"), |b| {
+            let cursor = Cell::new(0);
+            b.iter(|| black_box(ctx.reciprocal(black_box(next_case(&reciprocal_cases, &cursor)))))
+        });
+        group.bench_function(format!("{label}/pow"), |b| {
+            let cursor = Cell::new(0);
+            b.iter(|| {
+                let (lhs, rhs) = next_case(&pow_cases, &cursor);
+                black_box(ctx.pow(black_box(lhs), black_box(rhs)))
+            })
+        });
+        group.bench_function(format!("{label}/powi"), |b| {
+            let cursor = Cell::new(0);
+            b.iter(|| black_box(ctx.powi(black_box(next_case(&reciprocal_cases, &cursor)), 5)))
+        });
+        group.bench_function(format!("{label}/exp"), |b| {
+            let cursor = Cell::new(0);
+            b.iter(|| black_box(ctx.exp(black_box(next_case(&unit_interval_cases, &cursor)))))
+        });
+        for name in ["ln", "log10", "sqrt"] {
+            group.bench_function(format!("{label}/{name}"), |b| {
+                let cursor = Cell::new(0);
+                b.iter(|| {
+                    let value = black_box(next_case(&positive_cases, &cursor));
+                    black_box(match name {
+                        "ln" => ctx.ln(value),
+                        "sqrt" => ctx.sqrt(value),
+                        "log10" => ctx.log10(value),
+                        _ => unreachable!(),
+                    })
+                })
+            });
+        }
+        for (name, values) in [
+            ("sin", &trig_cases[..]),
+            ("cos", &trig_cases[..]),
+            ("tan", &trig_cases[..]),
+            ("sinh", &hyperbolic_cases[..]),
+            ("cosh", &hyperbolic_cases[..]),
+            ("tanh", &hyperbolic_cases[..]),
+            ("asin", &unit_interval_cases[..]),
+            ("acos", &unit_interval_cases[..]),
+            ("atan", &trig_cases[..]),
+            ("asinh", &trig_cases[..]),
+            ("acosh", &acosh_cases[..]),
+            ("atanh", &unit_interval_cases[..]),
+        ] {
+            group.bench_function(format!("{label}/{name}"), |b| {
+                let cursor = Cell::new(0);
+                b.iter(|| {
+                    let value = black_box(next_case(values, &cursor));
+                    black_box(match name {
+                        "sin" => ctx.sin(value),
+                        "cos" => ctx.cos(value),
+                        "tan" => ctx.tan(value),
+                        "sinh" => ctx.sinh(value),
+                        "cosh" => ctx.cosh(value),
+                        "tanh" => ctx.tanh(value),
+                        "asin" => ctx.asin(value),
+                        "acos" => ctx.acos(value),
+                        "atan" => ctx.atan(value),
+                        "asinh" => ctx.asinh(value),
+                        "acosh" => ctx.acosh(value),
+                        "atanh" => ctx.atanh(value),
+                        _ => unreachable!(),
+                    })
+                })
+            });
+        }
+        group.bench_function(format!("{label}/is_zero"), |b| {
+            let cursor = Cell::new(0);
+            b.iter(|| black_box(ctx.is_zero(black_box(next_case(&zero_status_cases, &cursor)))))
+        });
+    }};
+}
+
+/// Time Numerica Float operations with 128-bit imports via Symbolica.
+/// Result precision can vary. The adapter forms log10 from a log quotient
+/// and atan from atan2 with a second argument of one.
 fn bench_numerica_scalar_operations(
     group: &mut BenchmarkGroup<'_, criterion::measurement::WallTime>,
     label: &str,
 ) {
-    let ctx = numerica_engine::Ctx::new(128);
-    let arithmetic_cases = [
-        (2.5, 1.25),
-        (1.0e-12, -1.0e-12),
-        (1.0e9, 1.0e-9),
-        (-2.75, 0.125),
-    ]
-    .map(|(lhs, rhs)| (ctx.f(lhs), ctx.f(rhs)));
-    let pow_cases = [
-        (2.5, 1.25),
-        (1.0e-12, 3.5),
-        (1.0e9, 0.25),
-        (std::f64::consts::E, std::f64::consts::FRAC_1_PI),
-    ]
-    .map(|(lhs, rhs)| (ctx.f(lhs), ctx.f(rhs)));
-    let reciprocal_cases = [1.25, 1.0e-12, -1.0e12, std::f64::consts::PI].map(|value| ctx.f(value));
-    let positive_cases = [9.0, 1.0e-12, 1.0e12, std::f64::consts::E].map(|value| ctx.f(value));
-    let trig_cases = [
-        0.5,
-        std::f64::consts::PI / 7.0,
-        1.0e6,
-        1000.0 * std::f64::consts::PI + 1.0e-20,
-    ]
-    .map(|value| ctx.f(value));
-    let hyperbolic_cases = [0.5, -1.0e-12, 20.0, -20.0].map(|value| ctx.f(value));
-    let unit_interval_cases = [0.5, -0.999_999, 0.999_999, 1.0e-12].map(|value| ctx.f(value));
-    let acosh_cases = [9.0, 1.0 + 1.0e-12, 1.0e6, std::f64::consts::E].map(|value| ctx.f(value));
-    let zero_status_cases = [ctx.f(2.5), ctx.zero(), ctx.f(1.0e-12), ctx.f(-1.0e12)];
-
-    group.bench_function(format!("{label}/zero"), |b| {
-        b.iter(|| black_box(ctx.zero()))
-    });
-    group.bench_function(format!("{label}/one"), |b| b.iter(|| black_box(ctx.one())));
-    group.bench_function(format!("{label}/e"), |b| b.iter(|| black_box(ctx.e())));
-    group.bench_function(format!("{label}/pi"), |b| b.iter(|| black_box(ctx.pi())));
-    group.bench_function(format!("{label}/tau"), |b| b.iter(|| black_box(ctx.tau())));
-    group.bench_function(format!("{label}/add"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| {
-            let (lhs, rhs) = next_case(&arithmetic_cases, &cursor);
-            black_box(ctx.add(black_box(lhs), black_box(rhs)))
-        })
-    });
-    group.bench_function(format!("{label}/sub"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| {
-            let (lhs, rhs) = next_case(&arithmetic_cases, &cursor);
-            black_box(ctx.sub(black_box(lhs), black_box(rhs)))
-        })
-    });
-    group.bench_function(format!("{label}/neg"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| black_box(ctx.neg(black_box(next_case(&reciprocal_cases, &cursor)))))
-    });
-    group.bench_function(format!("{label}/mul"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| {
-            let (lhs, rhs) = next_case(&arithmetic_cases, &cursor);
-            black_box(ctx.mul(black_box(lhs), black_box(rhs)))
-        })
-    });
-    group.bench_function(format!("{label}/div"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| {
-            let (lhs, rhs) = next_case(&arithmetic_cases, &cursor);
-            black_box(ctx.div(black_box(lhs), black_box(rhs)))
-        })
-    });
-    for name in [
-        "reciprocal",
-        "reciprocal_checked",
-        "reciprocal_checked_abort",
-    ] {
-        group.bench_function(format!("{label}/{name}"), |b| {
-            let cursor = Cell::new(0);
-            b.iter(|| black_box(ctx.reciprocal(black_box(next_case(&reciprocal_cases, &cursor)))))
-        });
-    }
-    group.bench_function(format!("{label}/pow"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| {
-            let (lhs, rhs) = next_case(&pow_cases, &cursor);
-            black_box(ctx.pow(black_box(lhs), black_box(rhs)))
-        })
-    });
-    group.bench_function(format!("{label}/powi"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| black_box(ctx.powi(black_box(next_case(&reciprocal_cases, &cursor)), 5)))
-    });
-    group.bench_function(format!("{label}/powi_negative_one"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| black_box(ctx.reciprocal(black_box(next_case(&reciprocal_cases, &cursor)))))
-    });
-    group.bench_function(format!("{label}/exp"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| black_box(ctx.exp(black_box(next_case(&unit_interval_cases, &cursor)))))
-    });
-    for name in ["ln", "log10", "log10_abort", "sqrt"] {
-        group.bench_function(format!("{label}/{name}"), |b| {
-            let cursor = Cell::new(0);
-            b.iter(|| {
-                let value = black_box(next_case(&positive_cases, &cursor));
-                black_box(match name {
-                    "ln" => ctx.ln(value),
-                    "sqrt" => ctx.sqrt(value),
-                    _ => ctx.log10(value),
-                })
-            })
-        });
-    }
-    for (name, values) in [
-        ("sin", &trig_cases[..]),
-        ("cos", &trig_cases[..]),
-        ("tan", &trig_cases[..]),
-        ("sinh", &hyperbolic_cases[..]),
-        ("cosh", &hyperbolic_cases[..]),
-        ("tanh", &hyperbolic_cases[..]),
-        ("asin", &unit_interval_cases[..]),
-        ("asin_abort", &unit_interval_cases[..]),
-        ("acos", &unit_interval_cases[..]),
-        ("acos_abort", &unit_interval_cases[..]),
-        ("atan", &trig_cases[..]),
-        ("atan_abort", &trig_cases[..]),
-        ("asinh", &trig_cases[..]),
-        ("asinh_abort", &trig_cases[..]),
-        ("acosh", &acosh_cases[..]),
-        ("acosh_abort", &acosh_cases[..]),
-        ("atanh", &unit_interval_cases[..]),
-        ("atanh_abort", &unit_interval_cases[..]),
-    ] {
-        group.bench_function(format!("{label}/{name}"), |b| {
-            let cursor = Cell::new(0);
-            b.iter(|| {
-                let value = black_box(next_case(values, &cursor));
-                black_box(match name {
-                    "sin" => ctx.sin(value),
-                    "cos" => ctx.cos(value),
-                    "tan" => ctx.tan(value),
-                    "sinh" => ctx.sinh(value),
-                    "cosh" => ctx.cosh(value),
-                    "tanh" => ctx.tanh(value),
-                    "asin" | "asin_abort" => ctx.asin(value),
-                    "acos" | "acos_abort" => ctx.acos(value),
-                    "atan" | "atan_abort" => ctx.atan(value),
-                    "asinh" | "asinh_abort" => ctx.asinh(value),
-                    "acosh" | "acosh_abort" => ctx.acosh(value),
-                    _ => ctx.atanh(value),
-                })
-            })
-        });
-    }
-    group.bench_function(format!("{label}/zero_status"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| black_box(ctx.is_zero(black_box(next_case(&zero_status_cases, &cursor)))))
-    });
+    bench_external_scalar_operations!(
+        numerica_engine,
+        numerica_engine::Ctx::new(128),
+        group,
+        label
+    );
 }
 
-/// Registers forty scalar rows through Rug/MPFR with requested precision 128.
-///
-/// Binary-float fixture families are retained outside timing; ordinary `iter`
-/// includes selection, borrowed adapter calls with their internal clones, and
-/// result destruction. Constant rows construct their values inside timing.
-/// Reciprocal/checked/checked_abort all use ordinary reciprocal, as does negative
-/// exponent -1. Other abort names call ordinary methods without cancellation flags.
-/// The zero_status row calls Boolean `is_zero`. GMP uses its native log10
-/// and atan adapter methods.
-///
-/// These labels do not provide native guards, typed Results, three-way zero facts,
-/// policy receipts or trace hooks. No numerical equality/accuracy or dispatch-count
-/// assertion establishes equivalence with the native or other external workloads.
+/// Time 128-bit Rug/MPFR operations, including direct log10 and atan.
+/// Internal scalar clones are part of the timed adapter work.
 fn bench_gmp_scalar_operations(
     group: &mut BenchmarkGroup<'_, criterion::measurement::WallTime>,
     label: &str,
 ) {
-    let ctx = gmp_engine::Ctx::new(128);
-    let arithmetic_cases = [
-        (2.5, 1.25),
-        (1.0e-12, -1.0e-12),
-        (1.0e9, 1.0e-9),
-        (-2.75, 0.125),
-    ]
-    .map(|(lhs, rhs)| (ctx.f(lhs), ctx.f(rhs)));
-    let pow_cases = [
-        (2.5, 1.25),
-        (1.0e-12, 3.5),
-        (1.0e9, 0.25),
-        (std::f64::consts::E, std::f64::consts::FRAC_1_PI),
-    ]
-    .map(|(lhs, rhs)| (ctx.f(lhs), ctx.f(rhs)));
-    let reciprocal_cases = [1.25, 1.0e-12, -1.0e12, std::f64::consts::PI].map(|value| ctx.f(value));
-    let positive_cases = [9.0, 1.0e-12, 1.0e12, std::f64::consts::E].map(|value| ctx.f(value));
-    let trig_cases = [
-        0.5,
-        std::f64::consts::PI / 7.0,
-        1.0e6,
-        1000.0 * std::f64::consts::PI + 1.0e-20,
-    ]
-    .map(|value| ctx.f(value));
-    let hyperbolic_cases = [0.5, -1.0e-12, 20.0, -20.0].map(|value| ctx.f(value));
-    let unit_interval_cases = [0.5, -0.999_999, 0.999_999, 1.0e-12].map(|value| ctx.f(value));
-    let acosh_cases = [9.0, 1.0 + 1.0e-12, 1.0e6, std::f64::consts::E].map(|value| ctx.f(value));
-    let zero_status_cases = [ctx.f(2.5), ctx.zero(), ctx.f(1.0e-12), ctx.f(-1.0e12)];
-
-    group.bench_function(format!("{label}/zero"), |b| {
-        b.iter(|| black_box(ctx.zero()))
-    });
-    group.bench_function(format!("{label}/one"), |b| b.iter(|| black_box(ctx.one())));
-    group.bench_function(format!("{label}/e"), |b| b.iter(|| black_box(ctx.e())));
-    group.bench_function(format!("{label}/pi"), |b| b.iter(|| black_box(ctx.pi())));
-    group.bench_function(format!("{label}/tau"), |b| b.iter(|| black_box(ctx.tau())));
-    group.bench_function(format!("{label}/add"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| {
-            let (lhs, rhs) = next_case(&arithmetic_cases, &cursor);
-            black_box(ctx.add(black_box(lhs), black_box(rhs)))
-        })
-    });
-    group.bench_function(format!("{label}/sub"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| {
-            let (lhs, rhs) = next_case(&arithmetic_cases, &cursor);
-            black_box(ctx.sub(black_box(lhs), black_box(rhs)))
-        })
-    });
-    group.bench_function(format!("{label}/neg"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| black_box(ctx.neg(black_box(next_case(&reciprocal_cases, &cursor)))))
-    });
-    group.bench_function(format!("{label}/mul"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| {
-            let (lhs, rhs) = next_case(&arithmetic_cases, &cursor);
-            black_box(ctx.mul(black_box(lhs), black_box(rhs)))
-        })
-    });
-    group.bench_function(format!("{label}/div"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| {
-            let (lhs, rhs) = next_case(&arithmetic_cases, &cursor);
-            black_box(ctx.div(black_box(lhs), black_box(rhs)))
-        })
-    });
-    for name in [
-        "reciprocal",
-        "reciprocal_checked",
-        "reciprocal_checked_abort",
-    ] {
-        group.bench_function(format!("{label}/{name}"), |b| {
-            let cursor = Cell::new(0);
-            b.iter(|| black_box(ctx.reciprocal(black_box(next_case(&reciprocal_cases, &cursor)))))
-        });
-    }
-    group.bench_function(format!("{label}/pow"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| {
-            let (lhs, rhs) = next_case(&pow_cases, &cursor);
-            black_box(ctx.pow(black_box(lhs), black_box(rhs)))
-        })
-    });
-    group.bench_function(format!("{label}/powi"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| black_box(ctx.powi(black_box(next_case(&reciprocal_cases, &cursor)), 5)))
-    });
-    group.bench_function(format!("{label}/powi_negative_one"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| black_box(ctx.reciprocal(black_box(next_case(&reciprocal_cases, &cursor)))))
-    });
-    group.bench_function(format!("{label}/exp"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| black_box(ctx.exp(black_box(next_case(&unit_interval_cases, &cursor)))))
-    });
-    for name in ["ln", "log10", "log10_abort", "sqrt"] {
-        group.bench_function(format!("{label}/{name}"), |b| {
-            let cursor = Cell::new(0);
-            b.iter(|| {
-                let value = black_box(next_case(&positive_cases, &cursor));
-                black_box(match name {
-                    "ln" => ctx.ln(value),
-                    "sqrt" => ctx.sqrt(value),
-                    _ => ctx.log10(value),
-                })
-            })
-        });
-    }
-    for (name, values) in [
-        ("sin", &trig_cases[..]),
-        ("cos", &trig_cases[..]),
-        ("tan", &trig_cases[..]),
-        ("sinh", &hyperbolic_cases[..]),
-        ("cosh", &hyperbolic_cases[..]),
-        ("tanh", &hyperbolic_cases[..]),
-        ("asin", &unit_interval_cases[..]),
-        ("asin_abort", &unit_interval_cases[..]),
-        ("acos", &unit_interval_cases[..]),
-        ("acos_abort", &unit_interval_cases[..]),
-        ("atan", &trig_cases[..]),
-        ("atan_abort", &trig_cases[..]),
-        ("asinh", &trig_cases[..]),
-        ("asinh_abort", &trig_cases[..]),
-        ("acosh", &acosh_cases[..]),
-        ("acosh_abort", &acosh_cases[..]),
-        ("atanh", &unit_interval_cases[..]),
-        ("atanh_abort", &unit_interval_cases[..]),
-    ] {
-        group.bench_function(format!("{label}/{name}"), |b| {
-            let cursor = Cell::new(0);
-            b.iter(|| {
-                let value = black_box(next_case(values, &cursor));
-                black_box(match name {
-                    "sin" => ctx.sin(value),
-                    "cos" => ctx.cos(value),
-                    "tan" => ctx.tan(value),
-                    "sinh" => ctx.sinh(value),
-                    "cosh" => ctx.cosh(value),
-                    "tanh" => ctx.tanh(value),
-                    "asin" | "asin_abort" => ctx.asin(value),
-                    "acos" | "acos_abort" => ctx.acos(value),
-                    "atan" | "atan_abort" => ctx.atan(value),
-                    "asinh" | "asinh_abort" => ctx.asinh(value),
-                    "acosh" | "acosh_abort" => ctx.acosh(value),
-                    _ => ctx.atanh(value),
-                })
-            })
-        });
-    }
-    group.bench_function(format!("{label}/zero_status"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| black_box(ctx.is_zero(black_box(next_case(&zero_status_cases, &cursor)))))
-    });
+    bench_external_scalar_operations!(gmp_engine, gmp_engine::Ctx::new(128), group, label);
 }
 
-/// Registers forty scalar rows constructing Symbolica Atom expressions.
-///
-/// Binary-float fixtures enter through `Atom::num` before timing.
-/// The stateless context has no numeric precision setting.
-/// The e/pi constant rows also import binary-float constants, and tau multiplies
-/// the imported pi by two, unlike the native symbolic constants. Ordinary `iter`
-/// times selection, borrowed adapter operations and destruction without requesting
-/// a numeric evaluation or common precision. Constant construction is timed.
-///
-/// Reciprocal/checked/checked_abort and exponent -1 use ordinary reciprocal.
-/// Abort-suffixed transcendental rows use ordinary methods without signals. The
-/// adapter constructs log10 as a log quotient, tan as sin/cos, hyperbolics through
-/// exponentials and inverse functions through log/radical formulas, including
-/// complex intermediates. Branch/value agreement is not asserted by these rows.
-/// The zero_status row compares with the zero Atom and returns a Boolean.
-/// The adapters return no native three-way zero evidence. No native guards,
-/// typed Results, certainty receipts, trace hooks or correctness assertions apply.
+/// Time Atom construction without a precision request. The constants e
+/// and π enter as floats and tau doubles the imported π. The adapter
+/// builds tan from sine and cosine, hyperbolics from exponentials and
+/// inverse functions from logarithms and radicals, sometimes with complex
+/// intermediates. The benchmark leaves branch and value agreement open.
 fn bench_symbolica_scalar_operations(
     group: &mut BenchmarkGroup<'_, criterion::measurement::WallTime>,
     label: &str,
 ) {
-    let ctx = symbolica_engine::Ctx;
-    let arithmetic_cases = [
-        (2.5, 1.25),
-        (1.0e-12, -1.0e-12),
-        (1.0e9, 1.0e-9),
-        (-2.75, 0.125),
-    ]
-    .map(|(lhs, rhs)| (ctx.f(lhs), ctx.f(rhs)));
-    let pow_cases = [
-        (2.5, 1.25),
-        (1.0e-12, 3.5),
-        (1.0e9, 0.25),
-        (std::f64::consts::E, std::f64::consts::FRAC_1_PI),
-    ]
-    .map(|(lhs, rhs)| (ctx.f(lhs), ctx.f(rhs)));
-    let reciprocal_cases = [1.25, 1.0e-12, -1.0e12, std::f64::consts::PI].map(|value| ctx.f(value));
-    let positive_cases = [9.0, 1.0e-12, 1.0e12, std::f64::consts::E].map(|value| ctx.f(value));
-    let trig_cases = [
-        0.5,
-        std::f64::consts::PI / 7.0,
-        1.0e6,
-        1000.0 * std::f64::consts::PI + 1.0e-20,
-    ]
-    .map(|value| ctx.f(value));
-    let hyperbolic_cases = [0.5, -1.0e-12, 20.0, -20.0].map(|value| ctx.f(value));
-    let unit_interval_cases = [0.5, -0.999_999, 0.999_999, 1.0e-12].map(|value| ctx.f(value));
-    let acosh_cases = [9.0, 1.0 + 1.0e-12, 1.0e6, std::f64::consts::E].map(|value| ctx.f(value));
-    let zero_status_cases = [ctx.f(2.5), ctx.zero(), ctx.f(1.0e-12), ctx.f(-1.0e12)];
-
-    group.bench_function(format!("{label}/zero"), |b| {
-        b.iter(|| black_box(ctx.zero()))
-    });
-    group.bench_function(format!("{label}/one"), |b| b.iter(|| black_box(ctx.one())));
-    group.bench_function(format!("{label}/e"), |b| b.iter(|| black_box(ctx.e())));
-    group.bench_function(format!("{label}/pi"), |b| b.iter(|| black_box(ctx.pi())));
-    group.bench_function(format!("{label}/tau"), |b| b.iter(|| black_box(ctx.tau())));
-    group.bench_function(format!("{label}/add"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| {
-            let (lhs, rhs) = next_case(&arithmetic_cases, &cursor);
-            black_box(ctx.add(black_box(lhs), black_box(rhs)))
-        })
-    });
-    group.bench_function(format!("{label}/sub"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| {
-            let (lhs, rhs) = next_case(&arithmetic_cases, &cursor);
-            black_box(ctx.sub(black_box(lhs), black_box(rhs)))
-        })
-    });
-    group.bench_function(format!("{label}/neg"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| black_box(ctx.neg(black_box(next_case(&reciprocal_cases, &cursor)))))
-    });
-    group.bench_function(format!("{label}/mul"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| {
-            let (lhs, rhs) = next_case(&arithmetic_cases, &cursor);
-            black_box(ctx.mul(black_box(lhs), black_box(rhs)))
-        })
-    });
-    group.bench_function(format!("{label}/div"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| {
-            let (lhs, rhs) = next_case(&arithmetic_cases, &cursor);
-            black_box(ctx.div(black_box(lhs), black_box(rhs)))
-        })
-    });
-    for name in [
-        "reciprocal",
-        "reciprocal_checked",
-        "reciprocal_checked_abort",
-    ] {
-        group.bench_function(format!("{label}/{name}"), |b| {
-            let cursor = Cell::new(0);
-            b.iter(|| black_box(ctx.reciprocal(black_box(next_case(&reciprocal_cases, &cursor)))))
-        });
-    }
-    group.bench_function(format!("{label}/pow"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| {
-            let (lhs, rhs) = next_case(&pow_cases, &cursor);
-            black_box(ctx.pow(black_box(lhs), black_box(rhs)))
-        })
-    });
-    group.bench_function(format!("{label}/powi"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| black_box(ctx.powi(black_box(next_case(&reciprocal_cases, &cursor)), 5)))
-    });
-    group.bench_function(format!("{label}/powi_negative_one"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| black_box(ctx.reciprocal(black_box(next_case(&reciprocal_cases, &cursor)))))
-    });
-    group.bench_function(format!("{label}/exp"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| black_box(ctx.exp(black_box(next_case(&unit_interval_cases, &cursor)))))
-    });
-    for name in ["ln", "log10", "log10_abort", "sqrt"] {
-        group.bench_function(format!("{label}/{name}"), |b| {
-            let cursor = Cell::new(0);
-            b.iter(|| {
-                let value = black_box(next_case(&positive_cases, &cursor));
-                black_box(match name {
-                    "ln" => ctx.ln(value),
-                    "sqrt" => ctx.sqrt(value),
-                    _ => ctx.log10(value),
-                })
-            })
-        });
-    }
-    for (name, values) in [
-        ("sin", &trig_cases[..]),
-        ("cos", &trig_cases[..]),
-        ("tan", &trig_cases[..]),
-        ("sinh", &hyperbolic_cases[..]),
-        ("cosh", &hyperbolic_cases[..]),
-        ("tanh", &hyperbolic_cases[..]),
-        ("asin", &unit_interval_cases[..]),
-        ("asin_abort", &unit_interval_cases[..]),
-        ("acos", &unit_interval_cases[..]),
-        ("acos_abort", &unit_interval_cases[..]),
-        ("atan", &trig_cases[..]),
-        ("atan_abort", &trig_cases[..]),
-        ("asinh", &trig_cases[..]),
-        ("asinh_abort", &trig_cases[..]),
-        ("acosh", &acosh_cases[..]),
-        ("acosh_abort", &acosh_cases[..]),
-        ("atanh", &unit_interval_cases[..]),
-        ("atanh_abort", &unit_interval_cases[..]),
-    ] {
-        group.bench_function(format!("{label}/{name}"), |b| {
-            let cursor = Cell::new(0);
-            b.iter(|| {
-                let value = black_box(next_case(values, &cursor));
-                black_box(match name {
-                    "sin" => ctx.sin(value),
-                    "cos" => ctx.cos(value),
-                    "tan" => ctx.tan(value),
-                    "sinh" => ctx.sinh(value),
-                    "cosh" => ctx.cosh(value),
-                    "tanh" => ctx.tanh(value),
-                    "asin" | "asin_abort" => ctx.asin(value),
-                    "acos" | "acos_abort" => ctx.acos(value),
-                    "atan" | "atan_abort" => ctx.atan(value),
-                    "asinh" | "asinh_abort" => ctx.asinh(value),
-                    "acosh" | "acosh_abort" => ctx.acosh(value),
-                    _ => ctx.atanh(value),
-                })
-            })
-        });
-    }
-    group.bench_function(format!("{label}/zero_status"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| black_box(ctx.is_zero(black_box(next_case(&zero_status_cases, &cursor)))))
-    });
+    bench_external_scalar_operations!(symbolica_engine, symbolica_engine::Ctx, group, label);
 }

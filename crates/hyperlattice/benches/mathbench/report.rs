@@ -10,27 +10,32 @@ struct BenchRow<S = &'static str> {
     group: &'static str,
     /// Backend-independent operation suffix in the Criterion registration.
     id: S,
+    /// Columns with a matching Criterion registration.
+    columns: Columns,
 }
 
-impl<S: AsRef<str>> BenchRow<S> {
-    /// Select the backend columns actually registered for this curated row.
-    ///
-    /// Only native scalars have mixed ownership, only the adapters borrow
-    /// an explicit operand clone, and checked complex methods are native.
-    /// Atom has no explicit hyperbolic f64 export. Exclude these cells before
-    /// reading estimates so old files cannot supply timings or block a refresh.
-    fn registered_for(&self, variant: &str) -> bool {
-        let native = matches!(variant, "hyperreal" | "hyperreal-rational");
-        let id = self.id.as_ref();
-        match self.group {
-            "borrowed_ops" if id.starts_with("scalar ") => match id.rsplit(' ').next() {
-                Some("refs") => true,
-                Some("refs_clone_lhs" | "refs_clone_rhs") => !native,
-                _ => native,
-            },
-            "complex_ops" => native || !id.split('_').any(|part| part == "checked"),
-            "scalar_hyperbolic_f64_cases" => variant != "symbolica",
-            _ => true,
+/// Backends that actually run a reported operation. Consult this before
+/// opening files so obsolete estimates cannot supply or invalidate cells.
+#[derive(Clone, Copy)]
+enum Columns {
+    /// Both native models and all three comparison adapters.
+    All,
+    /// Binary and authored Hyperreal models only.
+    Native,
+    /// Numerica, direct MPFR and Atom implementations only.
+    Adapters,
+    /// Both native models and both floating adapters export binary64.
+    WithFloatExport,
+}
+
+impl Columns {
+    /// Match one of the five driver labels to this row's measurement set.
+    fn includes(self, variant: &str) -> bool {
+        match variant {
+            "hyperreal" | "hyperreal-rational" => !matches!(self, Self::Adapters),
+            "numerica128" | "gmp_mpfr128" => !matches!(self, Self::Native),
+            "symbolica" => matches!(self, Self::All | Self::Adapters),
+            _ => false,
         }
     }
 }
@@ -39,42 +44,46 @@ impl<S: AsRef<str>> BenchRow<S> {
 ///
 /// Expands six trig cases into sin/cos, four unit cases into asin/acos/atanh,
 /// four real cases into atan/asinh, and four acosh cases into acosh. Titles use
-/// operation then case; lookup IDs use case_operation. Case values are not checked
+/// operation then case; lookup IDs use case/operation. Case values are not checked
 /// or evaluated here.
 fn scalar_trig_rows() -> Vec<BenchRow<String>> {
     let mut rows = Vec::new();
     for case in trig_cases() {
         for op in ["sin", "cos"] {
             rows.push(BenchRow {
+                columns: Columns::All,
                 title: format!("{op} {}", case.name),
                 group: "scalar_trig",
-                id: format!("{}_{}", case.name, op),
+                id: format!("{}/{}", case.name, op),
             });
         }
     }
     for case in inverse_unit_cases() {
         for op in ["asin", "acos", "atanh"] {
             rows.push(BenchRow {
+                columns: Columns::All,
                 title: format!("{op} {}", case.name),
                 group: "scalar_trig",
-                id: format!("{}_{}", case.name, op),
+                id: format!("{}/{}", case.name, op),
             });
         }
     }
     for case in inverse_real_cases() {
         for op in ["atan", "asinh"] {
             rows.push(BenchRow {
+                columns: Columns::All,
                 title: format!("{op} {}", case.name),
                 group: "scalar_trig",
-                id: format!("{}_{}", case.name, op),
+                id: format!("{}/{}", case.name, op),
             });
         }
     }
     for case in inverse_acosh_cases() {
         rows.push(BenchRow {
+            columns: Columns::All,
             title: format!("acosh {}", case.name),
             group: "scalar_trig",
-            id: format!("{}_acosh", case.name),
+            id: format!("{}/acosh", case.name),
         });
     }
     rows
@@ -90,6 +99,11 @@ fn scalar_hyperbolic_case_rows(group: &'static str) -> Vec<BenchRow<String>> {
     for case in ["half", "negative_tiny", "positive_20", "negative_20"] {
         for operation in ["sinh", "cosh", "tanh"] {
             rows.push(BenchRow {
+                columns: if group == "scalar_hyperbolic_f64_cases" {
+                    Columns::WithFloatExport
+                } else {
+                    Columns::All
+                },
                 title: format!("{operation} {case}"),
                 group,
                 id: format!("{operation}/{case}"),
@@ -107,16 +121,17 @@ fn scalar_hyperbolic_case_rows(group: &'static str) -> Vec<BenchRow<String>> {
 fn borrowed_op_rows() -> Vec<BenchRow<String>> {
     let mut rows = Vec::new();
     for op in ["add", "sub", "mul", "div"] {
-        for mode in [
-            "owned_ref",
-            "ref_owned",
-            "refs",
-            "owned_ref_with_clone",
-            "ref_owned_with_clone",
-            "refs_clone_lhs",
-            "refs_clone_rhs",
+        for (mode, columns) in [
+            ("owned_ref", Columns::Native),
+            ("ref_owned", Columns::Native),
+            ("refs", Columns::All),
+            ("owned_ref_with_clone", Columns::Native),
+            ("ref_owned_with_clone", Columns::Native),
+            ("refs_clone_lhs", Columns::Adapters),
+            ("refs_clone_rhs", Columns::Adapters),
         ] {
             rows.push(BenchRow {
+                columns,
                 title: format!("scalar {op} {mode}"),
                 group: "borrowed_ops",
                 id: format!("scalar {op} {mode}"),
@@ -126,6 +141,7 @@ fn borrowed_op_rows() -> Vec<BenchRow<String>> {
     for dim in ["vec3", "vec4"] {
         for op in ["add refs", "sub refs", "neg ref"] {
             rows.push(BenchRow {
+                columns: Columns::All,
                 title: format!("{dim} {op}"),
                 group: "borrowed_ops",
                 id: format!("{dim} {op}"),
@@ -138,6 +154,7 @@ fn borrowed_op_rows() -> Vec<BenchRow<String>> {
             "div_scalar_ref",
         ] {
             rows.push(BenchRow {
+                columns: Columns::All,
                 title: format!("{dim} {op}"),
                 group: "borrowed_ops",
                 id: format!("{dim} {op}"),
@@ -147,6 +164,7 @@ fn borrowed_op_rows() -> Vec<BenchRow<String>> {
     for dim in ["mat3", "mat4"] {
         for op in ["add refs", "sub refs", "mul refs", "div refs", "neg ref"] {
             rows.push(BenchRow {
+                columns: Columns::All,
                 title: format!("{dim} {op}"),
                 group: "borrowed_ops",
                 id: format!("{dim} {op}"),
@@ -159,6 +177,7 @@ fn borrowed_op_rows() -> Vec<BenchRow<String>> {
             "div_scalar_ref",
         ] {
             rows.push(BenchRow {
+                columns: Columns::All,
                 title: format!("{dim} {op}"),
                 group: "borrowed_ops",
                 id: format!("{dim} {op}"),
@@ -176,6 +195,7 @@ fn borrowed_op_rows() -> Vec<BenchRow<String>> {
         "complex div_real_ref",
     ] {
         rows.push(BenchRow {
+            columns: Columns::All,
             title: op.to_owned(),
             group: "borrowed_ops",
             id: op.to_owned(),
@@ -184,321 +204,93 @@ fn borrowed_op_rows() -> Vec<BenchRow<String>> {
     rows
 }
 
-/// Forty selected scalar rows, including exp_128 from a separate group.
-///
-/// Omits powi_negative_one and the dedicated sqrt-case group.
-/// This table alone cannot establish native API coverage.
-const SCALAR_OP_ROWS: &[BenchRow] = &[
-    BenchRow {
-        title: "zero",
-        group: "scalar_ops",
-        id: "zero",
-    },
-    BenchRow {
-        title: "one",
-        group: "scalar_ops",
-        id: "one",
-    },
-    BenchRow {
-        title: "e",
-        group: "scalar_ops",
-        id: "e",
-    },
-    BenchRow {
-        title: "pi",
-        group: "scalar_ops",
-        id: "pi",
-    },
-    BenchRow {
-        title: "tau",
-        group: "scalar_ops",
-        id: "tau",
-    },
-    BenchRow {
-        title: "add",
-        group: "scalar_ops",
-        id: "add",
-    },
-    BenchRow {
-        title: "sub",
-        group: "scalar_ops",
-        id: "sub",
-    },
-    BenchRow {
-        title: "neg",
-        group: "scalar_ops",
-        id: "neg",
-    },
-    BenchRow {
-        title: "mul",
-        group: "scalar_ops",
-        id: "mul",
-    },
-    BenchRow {
-        title: "div",
-        group: "scalar_ops",
-        id: "div",
-    },
-    BenchRow {
-        title: "reciprocal",
-        group: "scalar_ops",
-        id: "reciprocal",
-    },
-    BenchRow {
-        title: "reciprocal checked",
-        group: "scalar_ops",
-        id: "reciprocal_checked",
-    },
-    BenchRow {
-        title: "reciprocal checked abort",
-        group: "scalar_ops",
-        id: "reciprocal_checked_abort",
-    },
-    BenchRow {
-        title: "pow",
-        group: "scalar_ops",
-        id: "pow",
-    },
-    BenchRow {
-        title: "powi",
-        group: "scalar_ops",
-        id: "powi",
-    },
-    BenchRow {
-        title: "exp",
-        group: "scalar_ops",
-        id: "exp",
-    },
-    BenchRow {
-        title: "exp 128",
-        group: "scalar_large_integer_exp",
-        id: "exp_128",
-    },
-    BenchRow {
-        title: "ln",
-        group: "scalar_ops",
-        id: "ln",
-    },
-    BenchRow {
-        title: "log10",
-        group: "scalar_ops",
-        id: "log10",
-    },
-    BenchRow {
-        title: "log10 abort",
-        group: "scalar_ops",
-        id: "log10_abort",
-    },
-    BenchRow {
-        title: "sqrt",
-        group: "scalar_ops",
-        id: "sqrt",
-    },
-    BenchRow {
-        title: "sin",
-        group: "scalar_ops",
-        id: "sin",
-    },
-    BenchRow {
-        title: "cos",
-        group: "scalar_ops",
-        id: "cos",
-    },
-    BenchRow {
-        title: "tan",
-        group: "scalar_ops",
-        id: "tan",
-    },
-    BenchRow {
-        title: "sinh",
-        group: "scalar_ops",
-        id: "sinh",
-    },
-    BenchRow {
-        title: "cosh",
-        group: "scalar_ops",
-        id: "cosh",
-    },
-    BenchRow {
-        title: "tanh",
-        group: "scalar_ops",
-        id: "tanh",
-    },
-    BenchRow {
-        title: "asin",
-        group: "scalar_ops",
-        id: "asin",
-    },
-    BenchRow {
-        title: "asin abort",
-        group: "scalar_ops",
-        id: "asin_abort",
-    },
-    BenchRow {
-        title: "acos",
-        group: "scalar_ops",
-        id: "acos",
-    },
-    BenchRow {
-        title: "acos abort",
-        group: "scalar_ops",
-        id: "acos_abort",
-    },
-    BenchRow {
-        title: "atan",
-        group: "scalar_ops",
-        id: "atan",
-    },
-    BenchRow {
-        title: "atan abort",
-        group: "scalar_ops",
-        id: "atan_abort",
-    },
-    BenchRow {
-        title: "asinh",
-        group: "scalar_ops",
-        id: "asinh",
-    },
-    BenchRow {
-        title: "asinh abort",
-        group: "scalar_ops",
-        id: "asinh_abort",
-    },
-    BenchRow {
-        title: "acosh",
-        group: "scalar_ops",
-        id: "acosh",
-    },
-    BenchRow {
-        title: "acosh abort",
-        group: "scalar_ops",
-        id: "acosh_abort",
-    },
-    BenchRow {
-        title: "atanh",
-        group: "scalar_ops",
-        id: "atanh",
-    },
-    BenchRow {
-        title: "atanh abort",
-        group: "scalar_ops",
-        id: "atanh_abort",
-    },
-    BenchRow {
-        title: "zero status",
-        group: "scalar_ops",
-        id: "zero_status",
-    },
+/// Use the registration suffix as the lookup key. Expand underscores
+/// only in the displayed operation name. Keep backend membership explicit
+/// even when two methods differ by a single suffix.
+fn operation_rows(group: &'static str, operations: &[(&str, Columns)]) -> Vec<BenchRow<String>> {
+    operations
+        .iter()
+        .map(|&(id, columns)| BenchRow {
+            title: id.replace('_', " "),
+            group,
+            id: id.to_owned(),
+            columns,
+        })
+        .collect()
+}
+
+/// The 40 native operations and the adapters’ separate Boolean zero query.
+const SCALAR_OP_ROWS: &[(&str, Columns)] = &[
+    ("zero", Columns::All),
+    ("one", Columns::All),
+    ("e", Columns::All),
+    ("pi", Columns::All),
+    ("tau", Columns::All),
+    ("add", Columns::All),
+    ("sub", Columns::All),
+    ("neg", Columns::All),
+    ("mul", Columns::All),
+    ("div", Columns::All),
+    ("reciprocal", Columns::All),
+    ("reciprocal_checked", Columns::Native),
+    ("reciprocal_checked_abort", Columns::Native),
+    ("pow", Columns::All),
+    ("powi", Columns::All),
+    ("powi_negative_one", Columns::Native),
+    ("exp", Columns::All),
+    ("ln", Columns::All),
+    ("log10", Columns::All),
+    ("log10_abort", Columns::Native),
+    ("sqrt", Columns::All),
+    ("sin", Columns::All),
+    ("cos", Columns::All),
+    ("tan", Columns::All),
+    ("sinh", Columns::All),
+    ("cosh", Columns::All),
+    ("tanh", Columns::All),
+    ("asin", Columns::All),
+    ("asin_abort", Columns::Native),
+    ("acos", Columns::All),
+    ("acos_abort", Columns::Native),
+    ("atan", Columns::All),
+    ("atan_abort", Columns::Native),
+    ("asinh", Columns::All),
+    ("asinh_abort", Columns::Native),
+    ("acosh", Columns::All),
+    ("acosh_abort", Columns::Native),
+    ("atanh", Columns::All),
+    ("atanh_abort", Columns::Native),
+    ("zero_status", Columns::Native),
+    ("is_zero", Columns::Adapters),
 ];
 
-/// All twenty complex operations, including separate signed power cases.
-///
-/// Only native backends register the five checked methods.
-const COMPLEX_OP_ROWS: &[BenchRow] = &[
-    BenchRow {
-        title: "zero",
-        group: "complex_ops",
-        id: "zero",
-    },
-    BenchRow {
-        title: "one",
-        group: "complex_ops",
-        id: "one",
-    },
-    BenchRow {
-        title: "i",
-        group: "complex_ops",
-        id: "i",
-    },
-    BenchRow {
-        title: "conjugate",
-        group: "complex_ops",
-        id: "conjugate",
-    },
-    BenchRow {
-        title: "norm squared",
-        group: "complex_ops",
-        id: "norm_squared",
-    },
-    BenchRow {
-        title: "reciprocal",
-        group: "complex_ops",
-        id: "reciprocal",
-    },
-    BenchRow {
-        title: "reciprocal checked",
-        group: "complex_ops",
-        id: "reciprocal_checked",
-    },
-    BenchRow {
-        title: "powi",
-        group: "complex_ops",
-        id: "powi",
-    },
-    BenchRow {
-        title: "powi negative one",
-        group: "complex_ops",
-        id: "powi_negative_one",
-    },
-    BenchRow {
-        title: "powi checked",
-        group: "complex_ops",
-        id: "powi_checked",
-    },
-    BenchRow {
-        title: "powi checked negative one",
-        group: "complex_ops",
-        id: "powi_checked_negative_one",
-    },
-    BenchRow {
-        title: "div checked",
-        group: "complex_ops",
-        id: "div_checked",
-    },
-    BenchRow {
-        title: "div real checked",
-        group: "complex_ops",
-        id: "div_real_checked",
-    },
-    BenchRow {
-        title: "from scalar",
-        group: "complex_ops",
-        id: "from_scalar",
-    },
-    BenchRow {
-        title: "add",
-        group: "complex_ops",
-        id: "add",
-    },
-    BenchRow {
-        title: "sub",
-        group: "complex_ops",
-        id: "sub",
-    },
-    BenchRow {
-        title: "neg",
-        group: "complex_ops",
-        id: "neg",
-    },
-    BenchRow {
-        title: "mul",
-        group: "complex_ops",
-        id: "mul",
-    },
-    BenchRow {
-        title: "div",
-        group: "complex_ops",
-        id: "div",
-    },
-    BenchRow {
-        title: "div real",
-        group: "complex_ops",
-        id: "div_real",
-    },
+/// All 20 complex operations. Only native methods have checked variants.
+const COMPLEX_OP_ROWS: &[(&str, Columns)] = &[
+    ("zero", Columns::All),
+    ("one", Columns::All),
+    ("i", Columns::All),
+    ("conjugate", Columns::All),
+    ("norm_squared", Columns::All),
+    ("reciprocal", Columns::All),
+    ("reciprocal_checked", Columns::Native),
+    ("powi", Columns::All),
+    ("powi_negative_one", Columns::All),
+    ("powi_checked", Columns::Native),
+    ("powi_checked_negative_one", Columns::Native),
+    ("div_checked", Columns::Native),
+    ("div_real_checked", Columns::Native),
+    ("from_scalar", Columns::All),
+    ("add", Columns::All),
+    ("sub", Columns::All),
+    ("neg", Columns::All),
+    ("mul", Columns::All),
+    ("div", Columns::All),
+    ("div_real", Columns::All),
 ];
 
 /// Single varying-input complex multiplication row; the label is not a cold-cache proof.
 const COMPLEX_MUL_COLD_ROWS: &[BenchRow] = &[BenchRow {
+    columns: Columns::All,
     title: "varying inputs",
     group: "complex_mul_cold",
     id: "varying",
@@ -507,152 +299,61 @@ const COMPLEX_MUL_COLD_ROWS: &[BenchRow] = &[BenchRow {
 /// Three baseline Vec3 comparison rows from the separate vectors group.
 const VECTOR_COMPARISON_ROWS: &[BenchRow] = &[
     BenchRow {
+        columns: Columns::All,
         title: "vec3 dot",
         group: "vectors",
         id: "vec3 dot",
     },
     BenchRow {
+        columns: Columns::All,
         title: "vec3 magnitude",
         group: "vectors",
         id: "vec3 magnitude",
     },
     BenchRow {
+        columns: Columns::All,
         title: "vec3 normalize",
         group: "vectors",
         id: "vec3 normalize",
     },
 ];
 
-/// Twenty-five vector API rows, omitting the six native sparse/active-dot rows.
-///
-/// Keeps fifteen Vec3 and ten Vec4 names in presentation order; checked/abort
-/// names do not establish matching output types, guards or signals across engines.
-const VECTOR_OP_ROWS: &[BenchRow] = &[
-    BenchRow {
-        title: "vec3 new",
-        group: "vector_ops",
-        id: "vec3 new",
-    },
-    BenchRow {
-        title: "vec3 zero",
-        group: "vector_ops",
-        id: "vec3 zero",
-    },
-    BenchRow {
-        title: "vec3 dot abort",
-        group: "vector_ops",
-        id: "vec3 dot_abort",
-    },
-    BenchRow {
-        title: "vec3 magnitude abort",
-        group: "vector_ops",
-        id: "vec3 magnitude_abort",
-    },
-    BenchRow {
-        title: "vec3 normalize checked",
-        group: "vector_ops",
-        id: "vec3 normalize_checked",
-    },
-    BenchRow {
-        title: "vec3 normalize checked abort",
-        group: "vector_ops",
-        id: "vec3 normalize_checked_abort",
-    },
-    BenchRow {
-        title: "vec3 div scalar checked",
-        group: "vector_ops",
-        id: "vec3 div_scalar_checked",
-    },
-    BenchRow {
-        title: "vec3 div scalar checked abort",
-        group: "vector_ops",
-        id: "vec3 div_scalar_checked_abort",
-    },
-    BenchRow {
-        title: "vec3 add",
-        group: "vector_ops",
-        id: "vec3 add",
-    },
-    BenchRow {
-        title: "vec3 add scalar",
-        group: "vector_ops",
-        id: "vec3 add_scalar",
-    },
-    BenchRow {
-        title: "vec3 sub",
-        group: "vector_ops",
-        id: "vec3 sub",
-    },
-    BenchRow {
-        title: "vec3 sub scalar",
-        group: "vector_ops",
-        id: "vec3 sub_scalar",
-    },
-    BenchRow {
-        title: "vec3 neg",
-        group: "vector_ops",
-        id: "vec3 neg",
-    },
-    BenchRow {
-        title: "vec3 mul scalar",
-        group: "vector_ops",
-        id: "vec3 mul_scalar",
-    },
-    BenchRow {
-        title: "vec3 div scalar",
-        group: "vector_ops",
-        id: "vec3 div_scalar",
-    },
-    BenchRow {
-        title: "vec4 dot",
-        group: "vector_ops",
-        id: "vec4 dot",
-    },
-    BenchRow {
-        title: "vec4 magnitude",
-        group: "vector_ops",
-        id: "vec4 magnitude",
-    },
-    BenchRow {
-        title: "vec4 normalize",
-        group: "vector_ops",
-        id: "vec4 normalize",
-    },
-    BenchRow {
-        title: "vec4 add",
-        group: "vector_ops",
-        id: "vec4 add",
-    },
-    BenchRow {
-        title: "vec4 add scalar",
-        group: "vector_ops",
-        id: "vec4 add_scalar",
-    },
-    BenchRow {
-        title: "vec4 sub",
-        group: "vector_ops",
-        id: "vec4 sub",
-    },
-    BenchRow {
-        title: "vec4 sub scalar",
-        group: "vector_ops",
-        id: "vec4 sub_scalar",
-    },
-    BenchRow {
-        title: "vec4 neg",
-        group: "vector_ops",
-        id: "vec4 neg",
-    },
-    BenchRow {
-        title: "vec4 mul scalar",
-        group: "vector_ops",
-        id: "vec4 mul_scalar",
-    },
-    BenchRow {
-        title: "vec4 div scalar",
-        group: "vector_ops",
-        id: "vec4 div_scalar",
-    },
+/// All 31 native vector operations and three unguarded Vec3 adapter rows.
+const VECTOR_OP_ROWS: &[(&str, Columns)] = &[
+    ("vec3 new", Columns::All),
+    ("vec3 zero", Columns::All),
+    ("vec3 dot_dense", Columns::Adapters),
+    ("vec3 magnitude_dense", Columns::Adapters),
+    ("vec3 normalize", Columns::Adapters),
+    ("vec3 dot_abort", Columns::Native),
+    ("vec3 dot_sparse", Columns::Native),
+    ("vec3 dot_abort_sparse", Columns::Native),
+    ("vec3 dot_abort_dense", Columns::Native),
+    ("vec3 magnitude_abort", Columns::Native),
+    ("vec3 normalize_checked", Columns::Native),
+    ("vec3 normalize_checked_abort", Columns::Native),
+    ("vec3 div_scalar_checked", Columns::Native),
+    ("vec3 div_scalar_checked_abort", Columns::Native),
+    ("vec3 add", Columns::All),
+    ("vec3 add_scalar", Columns::All),
+    ("vec3 sub", Columns::All),
+    ("vec3 sub_scalar", Columns::All),
+    ("vec3 neg", Columns::All),
+    ("vec3 mul_scalar", Columns::All),
+    ("vec3 div_scalar", Columns::All),
+    ("vec4 dot_dense", Columns::All),
+    ("vec4 dot_sparse", Columns::Native),
+    ("vec4 dot_abort_sparse", Columns::Native),
+    ("vec4 dot_abort_dense", Columns::Native),
+    ("vec4 magnitude_dense", Columns::All),
+    ("vec4 normalize", Columns::All),
+    ("vec4 add", Columns::All),
+    ("vec4 add_scalar", Columns::All),
+    ("vec4 sub", Columns::All),
+    ("vec4 sub_scalar", Columns::All),
+    ("vec4 neg", Columns::All),
+    ("vec4 mul_scalar", Columns::All),
+    ("vec4 div_scalar", Columns::All),
 ];
 
 /// Eight baseline matrix comparisons: determinant, inverse, product and transform per size.
@@ -661,259 +362,224 @@ const VECTOR_OP_ROWS: &[BenchRow] = &[
 /// not inferred from this catalog or from matching backend labels.
 const MATRIX_COMPARISON_ROWS: &[BenchRow] = &[
     BenchRow {
+        columns: Columns::All,
         title: "mat3 determinant",
         group: "matrix3",
         id: "mat3 determinant",
     },
     BenchRow {
+        columns: Columns::All,
         title: "mat3 inverse",
         group: "matrix3",
         id: "mat3 inverse",
     },
     BenchRow {
+        columns: Columns::All,
         title: "mat3 mul mat3",
         group: "matrix3",
         id: "mat3 mul mat3",
     },
     BenchRow {
+        columns: Columns::All,
         title: "mat3 transform vec3",
         group: "matrix3",
         id: "mat3 transform vec3",
     },
     BenchRow {
+        columns: Columns::All,
         title: "mat4 determinant",
         group: "matrix4",
         id: "mat4 determinant",
     },
     BenchRow {
+        columns: Columns::All,
         title: "mat4 inverse",
         group: "matrix4",
         id: "mat4 inverse",
     },
     BenchRow {
+        columns: Columns::All,
         title: "mat4 mul mat4",
         group: "matrix4",
         id: "mat4 mul mat4",
     },
     BenchRow {
+        columns: Columns::All,
         title: "mat4 transform vec4",
         group: "matrix4",
         id: "mat4 transform vec4",
     },
 ];
 
-/// Curated matrix operations for 23 Mat3 and 16 Mat4 workloads.
-///
-/// Deliberately separate from baseline matrix comparisons; this static list is
-/// not an inventory of all current registrations or a qualification of their results.
-const MATRIX_OP_ROWS: &[BenchRow] = &[
-    BenchRow {
-        title: "mat3 new",
-        group: "matrix_ops",
-        id: "mat3 new",
-    },
-    BenchRow {
-        title: "mat3 zero",
-        group: "matrix_ops",
-        id: "mat3 zero",
-    },
-    BenchRow {
-        title: "mat3 identity",
-        group: "matrix_ops",
-        id: "mat3 identity",
-    },
-    BenchRow {
-        title: "mat3 transpose",
-        group: "matrix_ops",
-        id: "mat3 transpose",
-    },
-    BenchRow {
-        title: "mat3 inverse",
-        group: "matrix_ops",
-        id: "mat3 inverse",
-    },
-    BenchRow {
-        title: "mat3 inverse checked",
-        group: "matrix_ops",
-        id: "mat3 inverse_checked",
-    },
-    BenchRow {
-        title: "mat3 inverse checked abort",
-        group: "matrix_ops",
-        id: "mat3 inverse_checked_abort",
-    },
-    BenchRow {
-        title: "mat3 powi",
-        group: "matrix_ops",
-        id: "mat3 powi",
-    },
-    BenchRow {
-        title: "mat3 powi checked",
-        group: "matrix_ops",
-        id: "mat3 powi_checked",
-    },
-    BenchRow {
-        title: "mat3 powi checked abort",
-        group: "matrix_ops",
-        id: "mat3 powi_checked_abort",
-    },
-    BenchRow {
-        title: "mat3 div scalar checked",
-        group: "matrix_ops",
-        id: "mat3 div_scalar_checked",
-    },
-    BenchRow {
-        title: "mat3 div scalar checked abort",
-        group: "matrix_ops",
-        id: "mat3 div_scalar_checked_abort",
-    },
-    BenchRow {
-        title: "mat3 div matrix checked",
-        group: "matrix_ops",
-        id: "mat3 div_matrix_checked",
-    },
-    BenchRow {
-        title: "mat3 div matrix checked abort",
-        group: "matrix_ops",
-        id: "mat3 div_matrix_checked_abort",
-    },
-    BenchRow {
-        title: "mat3 add",
-        group: "matrix_ops",
-        id: "mat3 add",
-    },
-    BenchRow {
-        title: "mat3 add scalar",
-        group: "matrix_ops",
-        id: "mat3 add_scalar",
-    },
-    BenchRow {
-        title: "mat3 sub",
-        group: "matrix_ops",
-        id: "mat3 sub",
-    },
-    BenchRow {
-        title: "mat3 sub scalar",
-        group: "matrix_ops",
-        id: "mat3 sub_scalar",
-    },
-    BenchRow {
-        title: "mat3 neg",
-        group: "matrix_ops",
-        id: "mat3 neg",
-    },
-    BenchRow {
-        title: "mat3 mul scalar",
-        group: "matrix_ops",
-        id: "mat3 mul_scalar",
-    },
-    BenchRow {
-        title: "mat3 div scalar",
-        group: "matrix_ops",
-        id: "mat3 div_scalar",
-    },
-    BenchRow {
-        title: "mat3 div matrix",
-        group: "matrix_ops",
-        id: "mat3 div_matrix",
-    },
-    BenchRow {
-        title: "mat3 bitxor",
-        group: "matrix_ops",
-        id: "mat3 bitxor",
-    },
-    BenchRow {
-        title: "mat4 zero",
-        group: "matrix_ops",
-        id: "mat4 zero",
-    },
-    BenchRow {
-        title: "mat4 identity",
-        group: "matrix_ops",
-        id: "mat4 identity",
-    },
-    BenchRow {
-        title: "mat4 transpose",
-        group: "matrix_ops",
-        id: "mat4 transpose",
-    },
-    BenchRow {
-        title: "mat4 inverse",
-        group: "matrix_ops",
-        id: "mat4 inverse",
-    },
-    BenchRow {
-        title: "mat4 inverse checked",
-        group: "matrix_ops",
-        id: "mat4 inverse_checked",
-    },
-    BenchRow {
-        title: "mat4 powi",
-        group: "matrix_ops",
-        id: "mat4 powi",
-    },
-    BenchRow {
-        title: "mat4 powi checked",
-        group: "matrix_ops",
-        id: "mat4 powi_checked",
-    },
-    BenchRow {
-        title: "mat4 add",
-        group: "matrix_ops",
-        id: "mat4 add",
-    },
-    BenchRow {
-        title: "mat4 add scalar",
-        group: "matrix_ops",
-        id: "mat4 add_scalar",
-    },
-    BenchRow {
-        title: "mat4 sub",
-        group: "matrix_ops",
-        id: "mat4 sub",
-    },
-    BenchRow {
-        title: "mat4 sub scalar",
-        group: "matrix_ops",
-        id: "mat4 sub_scalar",
-    },
-    BenchRow {
-        title: "mat4 neg",
-        group: "matrix_ops",
-        id: "mat4 neg",
-    },
-    BenchRow {
-        title: "mat4 mul scalar",
-        group: "matrix_ops",
-        id: "mat4 mul_scalar",
-    },
-    BenchRow {
-        title: "mat4 div scalar",
-        group: "matrix_ops",
-        id: "mat4 div_scalar",
-    },
-    BenchRow {
-        title: "mat4 div matrix",
-        group: "matrix_ops",
-        id: "mat4 div_matrix",
-    },
-    BenchRow {
-        title: "mat4 bitxor",
-        group: "matrix_ops",
-        id: "mat4 bitxor",
-    },
+/// All 119 native matrix operations. Adapters cover 27 of these rows.
+const MATRIX_OP_ROWS: &[(&str, Columns)] = &[
+    ("mat3 new", Columns::All),
+    ("mat3 zero", Columns::All),
+    ("mat3 identity", Columns::All),
+    ("mat3 transpose", Columns::All),
+    ("mat3 inverse", Columns::All),
+    ("mat3 uniform_scale_inverse", Columns::Native),
+    ("mat3 known_uniform_scale_inverse", Columns::Native),
+    ("mat3 known_diagonal_inverse", Columns::Native),
+    ("mat3 known_upper_triangular_inverse", Columns::Native),
+    ("mat3 known_lower_triangular_inverse", Columns::Native),
+    (
+        "mat3 known_upper_triangular_inverse_checked",
+        Columns::Native,
+    ),
+    (
+        "mat3 known_lower_triangular_inverse_checked",
+        Columns::Native,
+    ),
+    ("mat3 known_diagonal_div_matrix", Columns::Native),
+    ("mat3 known_upper_triangular_div_matrix", Columns::Native),
+    ("mat3 known_lower_triangular_div_matrix", Columns::Native),
+    ("mat3 known_diagonal_div_vector", Columns::Native),
+    ("mat3 known_uniform_diagonal_div_vector", Columns::Native),
+    ("mat3 inverse_checked", Columns::Native),
+    ("mat3 inverse_checked_abort", Columns::Native),
+    ("mat3 powi", Columns::All),
+    ("mat3 powi_checked", Columns::Native),
+    ("mat3 powi_checked_abort", Columns::Native),
+    ("mat3 powi_negative", Columns::Native),
+    ("mat3 powi_negative_one", Columns::Native),
+    ("mat3 powi_checked_negative", Columns::Native),
+    ("mat3 div_scalar_checked", Columns::Native),
+    ("mat3 div_scalar_checked_abort", Columns::Native),
+    ("mat3 div_matrix_checked", Columns::Native),
+    ("mat3 div_matrix_checked_abort", Columns::Native),
+    ("mat3 direct_div_matrix_checked", Columns::Native),
+    ("mat3 direct_div_matrix_checked_abort", Columns::Native),
+    ("mat3 affine_div_matrix_translation", Columns::Native),
+    ("mat3 affine_div_matrix", Columns::Native),
+    ("mat3 affine_inverse_checked", Columns::Native),
+    ("mat3 add", Columns::All),
+    ("mat3 add_scalar", Columns::All),
+    ("mat3 sub", Columns::All),
+    ("mat3 sub_scalar", Columns::All),
+    ("mat3 neg", Columns::All),
+    ("mat3 mul_scalar", Columns::All),
+    ("mat3 div_scalar", Columns::All),
+    ("mat3 div_matrix", Columns::All),
+    ("mat3 bitxor", Columns::Native),
+    ("mat4 zero", Columns::All),
+    ("mat4 identity", Columns::All),
+    ("mat4 transpose", Columns::All),
+    ("mat4 inverse", Columns::All),
+    ("mat4 diagonal_inverse", Columns::Native),
+    ("mat4 known_translation_inverse", Columns::Native),
+    ("mat4 known_translation_div_matrix", Columns::Native),
+    ("mat4 known_orthonormal_inverse", Columns::Native),
+    ("mat4 known_orthonormal_div_matrix", Columns::Native),
+    ("mat4 known_signed_permutation_inverse", Columns::Native),
+    ("mat4 known_signed_permutation_div_matrix", Columns::Native),
+    ("mat4 known_signed_permutation_transform", Columns::Native),
+    ("mat4 known_signed_permutation_batch", Columns::Native),
+    ("mat4 uniform_scale_inverse", Columns::Native),
+    ("mat4 known_uniform_scale_inverse", Columns::Native),
+    ("mat4 known_diagonal_inverse", Columns::Native),
+    ("mat4 known_upper_triangular_inverse", Columns::Native),
+    ("mat4 known_lower_triangular_inverse", Columns::Native),
+    (
+        "mat4 known_upper_triangular_inverse_checked",
+        Columns::Native,
+    ),
+    (
+        "mat4 known_lower_triangular_inverse_checked",
+        Columns::Native,
+    ),
+    ("mat4 known_diagonal_div_matrix", Columns::Native),
+    ("mat4 known_upper_triangular_div_matrix", Columns::Native),
+    ("mat4 known_lower_triangular_div_matrix", Columns::Native),
+    ("mat4 known_diagonal_div_vector", Columns::Native),
+    ("mat4 known_uniform_diagonal_div_vector", Columns::Native),
+    ("mat4 known_diagonal_div_vector_direction", Columns::Native),
+    (
+        "mat4 known_uniform_diagonal_div_vector_direction",
+        Columns::Native,
+    ),
+    (
+        "mat4 known_diagonal_div_vector_direction_only",
+        Columns::Native,
+    ),
+    ("mat4 known_diagonal_div_vector_point", Columns::Native),
+    (
+        "mat4 known_uniform_diagonal_div_vector_point",
+        Columns::Native,
+    ),
+    ("mat4 inverse_checked", Columns::Native),
+    ("mat4 inverse_checked_abort", Columns::Native),
+    ("mat4 powi", Columns::All),
+    ("mat4 powi_checked", Columns::Native),
+    ("mat4 powi_checked_abort", Columns::Native),
+    ("mat4 powi_negative", Columns::Native),
+    ("mat4 powi_negative_one", Columns::Native),
+    ("mat4 powi_checked_negative", Columns::Native),
+    ("mat4 div_scalar_checked", Columns::Native),
+    ("mat4 div_scalar_checked_abort", Columns::Native),
+    ("mat4 add", Columns::All),
+    ("mat4 add_scalar", Columns::All),
+    ("mat4 sub", Columns::All),
+    ("mat4 sub_scalar", Columns::All),
+    ("mat4 neg", Columns::All),
+    ("mat4 mul_scalar", Columns::All),
+    ("mat4 div_scalar", Columns::All),
+    ("mat4 div_matrix", Columns::All),
+    ("mat4 affine_div_matrix_translation", Columns::Native),
+    ("mat4 affine_div_matrix_checked", Columns::Native),
+    ("mat4 affine_div_matrix_checked_abort", Columns::Native),
+    (
+        "mat4 affine_div_matrix_translation_checked",
+        Columns::Native,
+    ),
+    (
+        "mat4 affine_div_matrix_translation_checked_abort",
+        Columns::Native,
+    ),
+    ("mat4 div_matrix_checked", Columns::Native),
+    ("mat4 div_matrix_checked_abort", Columns::Native),
+    ("mat4 direct_div_matrix_checked", Columns::Native),
+    ("mat4 direct_div_matrix_checked_abort", Columns::Native),
+    ("mat4 direct_inverse", Columns::Native),
+    ("mat4 direct_inverse_checked", Columns::Native),
+    ("mat4 direct_inverse_checked_abort", Columns::Native),
+    ("mat4 direct_powi_negative", Columns::Native),
+    ("mat4 direct_powi_negative_one", Columns::Native),
+    (
+        "mat4 translated_diagonal_direction_transform",
+        Columns::Native,
+    ),
+    ("mat4 translated_diagonal_direction_batch", Columns::Native),
+    (
+        "mat4 translated_diagonal_direction_batch_assumed",
+        Columns::Native,
+    ),
+    ("mat4 identity_direction_transform", Columns::Native),
+    ("mat4 identity_point_transform", Columns::Native),
+    ("mat4 identity_direction_transform_generic", Columns::Native),
+    ("mat4 identity_point_transform_generic", Columns::Native),
+    (
+        "mat4 translated_diagonal_direction_transform_generic",
+        Columns::Native,
+    ),
+    (
+        "mat4 translated_diagonal_point_transform_generic",
+        Columns::Native,
+    ),
+    ("mat4 translated_diagonal_point_batch", Columns::Native),
+    (
+        "mat4 translated_diagonal_point_batch_assumed",
+        Columns::Native,
+    ),
+    ("mat4 identity_direction_batch_assumed", Columns::Native),
+    ("mat4 identity_point_batch_assumed", Columns::Native),
+    ("mat4 bitxor", Columns::Native),
 ];
 
-/// Read the median for one registered backend, group and operation.
-///
-/// The curated rows use a single Criterion function name per operation.
-/// Its slashes become underscores in the directory name and spaces remain
-/// literal. A missing file leaves the cell blank. Other I/O errors, malformed
-/// JSON and invalid medians abort the refresh with the offending path.
-fn estimate_value(root: &Path, group: &str, variant: &str, id: &str) -> io::Result<Option<f64>> {
-    let function = format!("{variant}_{}", id.replace('/', "_"));
-    let path = root.join(group).join(function).join("new/estimates.json");
-    let file = match fs::File::open(&path) {
+/// Read an optional Criterion record. Only a missing file is absent.
+/// Preserve the failing path for both filesystem and JSON errors.
+fn criterion_record(path: &Path) -> io::Result<Option<serde_json::Value>> {
+    let file = match fs::File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => {
@@ -923,13 +589,47 @@ fn estimate_value(root: &Path, group: &str, variant: &str, id: &str) -> io::Resu
             ));
         }
     };
-    let value: serde_json::Value =
-        serde_json::from_reader(io::BufReader::new(file)).map_err(|error| {
+    serde_json::from_reader(io::BufReader::new(file))
+        .map(Some)
+        .map_err(|error| {
             io::Error::new(
                 error.io_error_kind().unwrap_or(io::ErrorKind::InvalidData),
                 format!("{}: {error}", path.display()),
             )
-        })?;
+        })
+}
+
+/// Read a finite nonnegative median for a registered group, backend and operation.
+///
+/// Curated function names use ASCII and only slash needs escaping. Criterion
+/// replaces it with an underscore and caps each directory component at 64
+/// bytes. The selected names have distinct prefixes at that length. At the
+/// cap a stored full ID is required to disambiguate a possible truncation.
+/// For shorter paths an estimates file alone suffices, but any accompanying
+/// metadata must agree. Missing estimates leave a blank. Invalid records
+/// stop publication with the offending path.
+fn estimate_value(root: &Path, group: &str, variant: &str, id: &str) -> io::Result<Option<f64>> {
+    /// Maximum directory component length in the locked Criterion release.
+    const DIRECTORY_LIMIT: usize = 64;
+    let function = format!("{variant}/{id}");
+    let mut directory = function.replace('/', "_");
+    directory.truncate(DIRECTORY_LIMIT);
+    let sample = root.join(group).join(directory).join("new");
+    let path = sample.join("estimates.json");
+    let Some(value) = criterion_record(&path)? else {
+        return Ok(None);
+    };
+    let metadata = sample.join("benchmark.json");
+    let record = criterion_record(&metadata)?;
+    if record.is_some() || function.len() >= DIRECTORY_LIMIT {
+        let expected = format!("{group}/{function}");
+        if record.as_ref().and_then(|data| data["full_id"].as_str()) != Some(expected.as_str()) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("expected benchmark {expected} in {}", metadata.display()),
+            ));
+        }
+    }
     let median = value["median"]["point_estimate"]
         .as_f64()
         .filter(|ns| ns.is_finite() && *ns >= 0.0)
@@ -1029,7 +729,7 @@ fn render_table<S: AsRef<str>>(
     out.push_str("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n");
     for row in rows {
         let lookup = |variant| {
-            if row.registered_for(variant) {
+            if row.columns.includes(variant) {
                 estimate_value(root, row.group, variant, row.id.as_ref())
             } else {
                 Ok(None)
@@ -1066,7 +766,7 @@ fn render_benchmarks_md(root: &Path) -> io::Result<Option<String>> {
     let mut measured = false;
     let mut out = String::from(
         "## Benchmark Results\n\nStored Criterion median estimates. A dash marks a missing measurement, an unregistered operation or an unavailable ratio.\n\n\
-         Binary inputs retain the exact binary64 value. Authored inputs include displayed decimals, exact ratios and symbolic constants. The two native columns can represent different values. The 128 in floating adapter names specifies import precision. Symbolica builds expressions. Ratios compare recorded times without establishing equal work. In scalar, vector and matrix comparisons a native checked or abort-aware method can be paired with ordinary adapter arithmetic.\n\n",
+         Binary inputs retain the exact binary64 value. Authored inputs include displayed decimals, exact ratios and symbolic constants. The two native columns can represent different values. The 128 in floating adapter names specifies import precision. Symbolica builds expressions. Ratios compare recorded times without establishing equal work. Only native measurements exercise checked and signal-aware methods. The adapter Boolean zero test and the native three-way zero query are shown separately.\n\n",
     );
     out.push_str("### Real Operations\n\n#### Real Trigonometric And Inverse Comparisons\n\n");
     out.push_str(&render_table(root, &scalar_trig_rows(), &mut measured)?);
@@ -1083,19 +783,38 @@ fn render_benchmarks_md(root: &Path) -> io::Result<Option<String>> {
         &mut measured,
     )?);
     out.push_str("\n#### Real API Operations\n\n");
-    out.push_str(&render_table(root, SCALAR_OP_ROWS, &mut measured)?);
+    let mut scalars = operation_rows("scalar_ops", SCALAR_OP_ROWS);
+    scalars.push(BenchRow {
+        columns: Columns::All,
+        title: "exp 128".to_owned(),
+        group: "scalar_large_integer_exp",
+        id: "exp_128".to_owned(),
+    });
+    out.push_str(&render_table(root, &scalars, &mut measured)?);
     out.push_str("\n### Complex Operations\n\n");
-    out.push_str(&render_table(root, COMPLEX_OP_ROWS, &mut measured)?);
+    out.push_str(&render_table(
+        root,
+        &operation_rows("complex_ops", COMPLEX_OP_ROWS),
+        &mut measured,
+    )?);
     out.push_str("\n#### Complex Multiplication With Fresh Inputs\n\n");
     out.push_str(&render_table(root, COMPLEX_MUL_COLD_ROWS, &mut measured)?);
     out.push_str("\n### Vector Operations\n\n#### Vector Comparisons\n\n");
     out.push_str(&render_table(root, VECTOR_COMPARISON_ROWS, &mut measured)?);
     out.push_str("\n#### Vector API Operations\n\n");
-    out.push_str(&render_table(root, VECTOR_OP_ROWS, &mut measured)?);
+    out.push_str(&render_table(
+        root,
+        &operation_rows("vector_ops", VECTOR_OP_ROWS),
+        &mut measured,
+    )?);
     out.push_str("\n### Matrix Operations\n\n#### Matrix Comparisons\n\n");
     out.push_str(&render_table(root, MATRIX_COMPARISON_ROWS, &mut measured)?);
     out.push_str("\n#### Matrix API Operations\n\n");
-    out.push_str(&render_table(root, MATRIX_OP_ROWS, &mut measured)?);
+    out.push_str(&render_table(
+        root,
+        &operation_rows("matrix_ops", MATRIX_OP_ROWS),
+        &mut measured,
+    )?);
     out.push_str("\n### Borrowed API Operations\n\nNative mixed-ownership rows prepare the owned argument outside timing unless the name ends in `with_clone`. Adapter `refs_clone_lhs` and `refs_clone_rhs` rows time a clone and then borrow it.\n\n");
     out.push_str(&render_table(root, &borrowed_op_rows(), &mut measured)?);
     Ok(measured.then_some(out))

@@ -57,10 +57,22 @@ and the work performed before interpreting a timing ratio.
 
 The 128 in `numerica128` and `gmp_mpfr128` specifies import precision in
 bits. Result precision [depends on the operation and adapter](PERFORMANCE.md#reading-the-evidence).
-The `symbolica` rows build expressions. Scalar, vector and matrix rows
-can pair a native checked or abort-aware operation with ordinary adapter
-arithmetic. A dash in a refreshed table can mean a missing measurement,
-an unregistered operation or an unavailable ratio.
+The `symbolica` rows build expressions. Only native rows exercise
+checked or signal-aware methods. The adapter `is_zero` query returns
+a Boolean. Native `zero_status` can also report unknown. A dash in a
+refreshed table can mean a missing measurement, an unregistered operation
+or an unavailable ratio.
+
+In `vector_ops`, `dot_dense` and `magnitude_dense` return scalars.
+The adapters borrow the retained vectors. In the separate `vectors`
+group they clone the left Vec3 first. Native `dot_abort_dense` and
+`dot_abort_sparse` start with the flag already set. Other abort rows
+use a clear flag. The measurements make no cancellation latency guarantee.
+
+In matrix dispatch profiles, the call count measures method invocations.
+A four-vector batch makes one call. See the
+[benchmark migration](../../docs/MIGRATIONS.md#hyperlattice-benchmark-measurements-2026-12-31)
+for retired adapter labels, repeated transform rows and old profile units.
 
 In `borrowed_ops`, only native scalars consume mixed owned and borrowed
 arguments. The `owned_ref` and `ref_owned` timers exclude input preparation
@@ -85,15 +97,18 @@ For a fixed matrix divisor, use `direct_div_matrix_checked` or
 Historical tables and dispatch reports can contain matrix `reciprocal`
 rows. The [matrix migration](../../docs/MIGRATIONS.md#hyperlattice-matrix-inversion-2026-12-26)
 lists current filters. Refreshing the curated tables reads only the
-registered backend and operation paths. The complete catalog can also
-list retired cases from disk. Use an empty `CRITERION_HOME` directory
+registered backend and operation paths. Keep `new/benchmark.json`
+beside `new/estimates.json`. Criterion limits directory components to
+64 bytes. At that limit the report requires the complete benchmark ID.
+Conflicting metadata stops a refresh at any length. The complete catalog
+can also list retired cases from disk. Use an empty `CRITERION_HOME` directory
 for a run whose results must come from one revision.
 
 ## Operation Coverage
 
 - Real construction/constants, arithmetic, reciprocal, powers, exponentials, logarithms, square root, trigonometric and hyperbolic functions, inverse helpers, zero-status checks, and abort-aware variants.
 - Complex construction/constants, conjugate, norm squared, reciprocal, powers, checked division, scalar conversion, arithmetic, and real scalar division.
-- Vector construction, zero, dot product, magnitude, normalization, vector/vector arithmetic, vector/scalar arithmetic, scalar division, and checked/abort-aware variants for 3D and 4D vectors.
+- Vec3 construction and zero, Vec3 and Vec4 dot products, magnitude, normalization, addition, subtraction, negation and scalar arithmetic. Native rows include dot products with a signal in both dimensions and checked Vec3 normalization and scalar division.
 - Matrix construction, zero, identity, transpose, determinant, inverse, powers, matrix/matrix arithmetic, matrix/scalar arithmetic, matrix/vector transformation, scalar division, matrix division, and checked/abort-aware variants for 3x3 and 4x4 matrices.
 - Borrowed API operator coverage for scalar, vector, matrix, matrix/vector, and complex reference combinations.
 

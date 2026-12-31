@@ -467,7 +467,7 @@ class MathbenchReports(unittest.TestCase):
                          [f"`real` `{op}`/call" for op in operations])
 
     def test_matrix_inversion_rows_use_current_names_and_measures(self):
-        """Check both sizes and both guards with distinct medians for all five backends."""
+        """Check both sizes and all five columns, including retired adapter guard estimates."""
         variants = ["hyperreal", "hyperreal-rational", "numerica128", "gmp_mpfr128", "symbolica"]
         listing = self.invoke("--list", "matrix_(ops|forms)/", mode="trace").stdout.splitlines()
         registered = [line.removesuffix(": benchmark") for line in listing if line.startswith("matrix_")]
@@ -476,16 +476,140 @@ class MathbenchReports(unittest.TestCase):
         for start, op in enumerate(("mat3 inverse", "mat3 inverse_checked",
                                     "mat4 inverse", "mat4 inverse_checked"), 1):
             values = [10 * start + i for i in range(len(variants))]
-            for variant, value in zip(variants, values):
-                self.assertEqual(registered.count(f"matrix_ops/{variant}/{op}"), 1)
+            cells = []
+            for variant, value in zip(variants, values, strict=True):
+                active = not op.endswith("_checked") or variant in variants[:2]
+                self.assertEqual(registered.count(f"matrix_ops/{variant}/{op}"), int(active))
                 self.estimate(f"matrix_ops/{variant}_{op}", json.dumps({"median": {"point_estimate": value}}))
-            cells = " | ".join(f"{value}.00 ns" for value in values)
+                cells.append(f"{value}.00 ns" if active else "-")
+            cells = " | ".join(cells)
             expected.append(f"| `{op.replace('_', ' ')}` | {cells} |")
         self.invoke("--update-benchmarks-md")
         report = self.report.read_text()
         for row in expected:
             self.assertEqual(report.count(row), 1, row)
         self.assertNotRegex(report, r"mat[34] reciprocal")
+
+    def test_api_measurements_match_registered_methods(self):
+        """Route every live API ID to one cell and ignore malformed files in all other columns."""
+        variants = ["hyperreal", "hyperreal-rational", "numerica128", "gmp_mpfr128", "symbolica"]
+        groups = {"scalar_ops": ("Real", 40, 30), "vector_ops": ("Vector", 31, 22),
+                  "matrix_ops": ("Matrix", 119, 27)}
+        listing = self.invoke("--list", "^(scalar|vector|matrix)_ops/", mode="trace").stdout.splitlines()
+        registered = [tuple(line.removesuffix(": benchmark").split("/")) for line in listing
+                      if line.startswith(tuple(groups))]
+        self.assertEqual(len(registered), len(set(registered)))
+        for group, (_, native, external) in groups.items():
+            for variant in variants:
+                names = [op for g, v, op in registered if (g, v) == (group, variant)]
+                with self.subTest(group=group, variant=variant):
+                    if variant in variants[:2]:
+                        self.assertEqual(len(names), native)
+                        self.assertNotIn("is_zero", names)
+                    else:
+                        self.assertFalse([op for op in names if re.search(
+                            r"checked|abort|bitxor|^zero_status$|^powi_negative_one$", op)])
+                        self.assertEqual(len(names), external)
+                        if group == "scalar_ops":
+                            self.assertIn("is_zero", names)
+                        if group == "vector_ops":
+                            for size in (3, 4):
+                                for method in ("dot_dense", "magnitude_dense", "normalize"):
+                                    self.assertIn(f"vec{size} {method}", names)
+        for variant in variants:
+            for op in ("vec4 dot", "vec4 magnitude"):
+                self.estimate(f"vector_ops/{variant}_{op}", "retired")
+        refresh = self.invoke("--update-benchmarks-md", check=False)
+        self.assertEqual(refresh.returncode, 0, refresh.stderr)
+        self.assertFalse(self.report.exists())
+
+        values = {key: i for i, key in enumerate(registered, 1)}
+        expected = {}
+        for group, op in sorted({(g, op) for g, _, op in registered}):
+            cells = []
+            for variant in variants:
+                value = values.get((group, variant, op))
+                contents = json.dumps({"median": {"point_estimate": value}}) if value else "unregistered"
+                key = f"{group}/" + f"{variant}_{op}"[:64]
+                self.estimate(key, contents)
+                metadata = self.criterion / key / "new/benchmark.json"
+                metadata.write_text(json.dumps({"full_id": f"{group}/{variant}/{op}"}))
+                cells.append(f"{value}.00 ns" if value else "-")
+            expected[group, op.replace("_", " ")] = cells
+        self.invoke("--update-benchmarks-md")
+        report = self.report.read_text()
+        for group, (section, _, _) in groups.items():
+            table = report.split(f"#### {section} API Operations\n")[1].split("\n###")[0]
+            rows = [line.split("|") for line in table.splitlines() if line.startswith("| `")]
+            actual = [(cols[1].strip(" `"), [v.strip() for v in cols[2:7]]) for cols in rows]
+            if group == "scalar_ops":
+                expected[group, "exp 128"] = ["-"] * 5
+            self.assertCountEqual(actual, [(op, cells) for (g, op), cells in expected.items() if g == group])
+
+    def test_truncated_estimate_requires_the_complete_criterion_id(self):
+        """A shortened path alone cannot identify which operation produced the measurement."""
+        op = "mat4 translated_diagonal_direction_transform_generic"
+        full_id = f"matrix_ops/hyperreal-rational/{op}"
+        key = "matrix_ops/hyperreal-rational_mat4 translated_diagonal_direction_transform_"
+        self.estimate(key, '{"median":{"point_estimate":17}}')
+        self.report.write_text("preserve")
+        metadata = self.criterion / key / "new/benchmark.json"
+        for data in (None, "{", "{}", json.dumps({"full_id": full_id.replace("generic", "other")})):
+            with self.subTest(data=data):
+                if data is not None:
+                    metadata.write_text(data)
+                result = self.invoke("--update-benchmarks-md", check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(str(metadata), result.stderr)
+                self.assertEqual(self.report.read_text(), "preserve")
+        metadata.write_text(json.dumps({"full_id": full_id}))
+        self.invoke("--update-benchmarks-md")
+        self.assertIn(f"| `{op.replace('_', ' ')}` | - | 17.00 ns |", self.report.read_text())
+
+    def test_untruncated_estimate_cannot_contradict_criterion_metadata(self):
+        """A different full ID can normalize to exactly the same file name."""
+        key = "scalar_trig/hyperreal_0.1_sin"
+        self.estimate(key, '{"median":{"point_estimate":23}}')
+        metadata = self.criterion / key / "new/benchmark.json"
+        metadata.write_text(json.dumps({"full_id": "scalar_trig/hyperreal/0.1_sin"}))
+        result = self.invoke("--update-benchmarks-md", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(str(metadata), result.stderr)
+        self.assertFalse(self.report.exists())
+        metadata.write_text(json.dumps({"full_id": "scalar_trig/hyperreal/0.1/sin"}))
+        self.invoke("--update-benchmarks-md")
+        self.assertIn("| `sin 0.1` | 23.00 ns |", self.report.read_text())
+
+    def test_batch_profiles_count_invocations_and_identify_checked_inversion(self):
+        """Each four-vector batch makes one call. Compare event totals to an independent trace."""
+        self.invoke("--dispatch-trace-only", "--trace-dispatch-filter",
+                    "batch,affine_inverse,inverse_checked_affine,identity_direction_transform,"
+                    "identity_point_transform,div_matrix_affine,affine_div_matrix", mode="trace")
+        rows = (self.root / "dispatch_trace.md").read_text().splitlines()
+        self.assertFalse(any(re.search(r"_public_assumed|identity_(point|direction)_transform_direct|"
+                                       r"inverse_checked_affine|div_matrix_affine", r) for r in rows))
+        for variant, source in (("hyperreal", "from-f64"), ("hyperreal-rational", "rational")):
+            profiles = [r.split("|") for r in rows if r.startswith(("| `mat3`", "| `mat4`"))
+                        and f"| `{source}` |" in r]
+            for size in ("mat3", "mat4"):
+                for op in ("affine_inverse_checked", "affine_div_matrix"):
+                    name = f"matrix_ops/{variant}/{size} {op}"
+                    self.assertTrue(any(r.startswith(f"| `{name}` |") for r in rows), name)
+                    self.assertEqual(sum(cols[1].strip(" `") == size and cols[2].strip(" `") == op
+                                         for cols in profiles), 1)
+            batches = [cols for cols in profiles if "batch" in cols[2]]
+            self.assertEqual(len(batches), 10)
+            for cols in batches:
+                name = f"matrix_ops/{variant}/{cols[1].strip(' `')} {cols[2].strip(' `')}"
+                self.assertEqual(int(cols[4]), 1, name)
+                calls = [r for r in rows if r.startswith(f"| `{name}` | `hyperlattice_matrix` | `method` |")
+                         and ("`transform-vector-vec" in r or "`transform-signed-permutation" in r)]
+                self.assertEqual([int(r.split("|")[-2]) for r in calls], [1], name)
+                for index, operation in enumerate(("add", "sub", "mul", "div", "inverse",
+                                                   "product_sum", "dot_product"), 5):
+                    prefix = f"| `{name}` | `real` | `{operation}` |"
+                    total = sum(int(r.split("|")[-2]) for r in rows if r.startswith(prefix))
+                    self.assertEqual(Fraction(cols[index]), total, (name, operation))
 
     def test_shipped_catalog_refreshes_in_place(self):
         """The shipped markers enclose the historical tables and exclude both neighboring sections."""

@@ -1,4 +1,4 @@
-/// Registers 123 native matrix timing rows and two distinct diagnostic schedules.
+/// Registers 119 native matrix timing rows and two distinct diagnostic schedules.
 ///
 /// The supplied converter authors retained general, affine, translated-affine and
 /// fixed structured fixtures before any diagnostic or timing row runs. Copy/Fn does
@@ -12,20 +12,19 @@
 ///
 /// | Schedule per invocation | Mat3 | Mat4 | Selection |
 /// | --- | ---: | ---: | --- |
-/// | Criterion timing registrations | 43 | 80 | All labels; inherited Criterion settings |
-/// | Ordinary dispatch hooks | 35 | 73 | Trace enablement and name filter |
-/// | Matrix-profile hooks | 31 | 70 | Recognized label plus trace enablement/filter |
+/// | Criterion timing registrations | 43 | 76 | All labels; inherited Criterion settings |
+/// | Ordinary dispatch hooks | 35 | 69 | Trace enablement and name filter |
+/// | Matrix-profile hooks | 31 | 66 | Recognized label plus trace enablement/filter |
 ///
 /// Profile hooks run first, ordinary dispatch hooks next, then timing registration.
 /// Only label hyperreal maps to profile input from-f64 and hyperreal-rational to
 /// rational; another label omits profiles without changing the ordinary schedule.
 /// Those input strings are name-based metadata, not validation of converter semantics.
-/// Each selected diagnostic closure runs once, often looping over four cases. The
-/// profile calls argument is normalization metadata: most case loops report four,
-/// fixed calls report one, ordinary four-vector batches report four, but the known
-/// signed-permutation four-vector batch reports one. It is not a request to repeat
-/// the closure or a uniform count of scalar operations. Neither schedule asserts a
-/// path/count, and retained scalar caches are not reset between diagnostic passes
+/// Each selected diagnostic closure runs once. The profile denominator counts
+/// top-level invocations. Loops over four individual cases report four calls.
+/// A single transformation of four vectors reports one batch call, including
+/// its setup and output construction. Neither schedule asserts a path count.
+/// Retained scalar caches are not reset between diagnostic passes
 /// and timing. The same fixture can therefore arrive with previously acquired evidence.
 ///
 /// The schedules are not identical. Ten ordinary hooks have no timed counterpart:
@@ -33,8 +32,8 @@
 /// Mat4 affine inverse/division, untranslated diagonal direction/point batches, and
 /// the specialized translated-diagonal point transform. Conversely, twenty-five timed
 /// construction/transpose/elementwise/scalar-division rows have no ordinary hook.
-/// Profiles additionally include owned Mat3/Mat4 matrix-vector products and name affine
-/// inverse/division differently. Diagnostic presence does not imply a Criterion row.
+/// Profiles additionally include owned Mat3/Mat4 matrix-vector products.
+/// The affine inverse rows call `inverse_checked` in both dimensions.
 ///
 /// General/affine rows cycle four fixtures with cursor initialization outside iter;
 /// paired operands/scalars use the same index. Fixed known-structure rows use retained
@@ -56,10 +55,9 @@
 ///
 /// Transform rows return all homogeneous lanes without perspective division. Generic
 /// and assumed point/direction routes are distinct calls. The direction-only diagonal
-/// quotient omits the fourth divisor under the direction contract. Direct versus
-/// public-assumed batch labels call the same immediate public method with different
-/// placement of a borrowed matrix binding; no retained BatchTransform handle is built
-/// outside iter. Batch methods create four outputs per invocation, not a lazy proxy.
+/// quotient omits the fourth divisor under the direction contract. Each
+/// public batch call prepares the transform inside timing and returns
+/// four outputs. The caller supplies the assumed zero or unit weight.
 ///
 /// Ordinary iter includes cursor/index work where present, owned-operand clones,
 /// operations, Result unwrap and output destruction. Transpose and immediate transform
@@ -85,16 +83,20 @@ fn bench_matrix_operations_for<F>(
 {
     let lhs3_cases = sample_mat3_cases().map(|value| blas_mat3_with(value, make_scalar));
     let rhs3_cases = sample_mat3_b_cases().map(|value| blas_mat3_with(value, make_scalar));
-    let lhs3_affine_cases = sample_mat3_affine_cases().map(|value| blas_mat3_with(value, make_scalar));
-    let rhs3_affine_cases = sample_mat3_affine_b_cases().map(|value| blas_mat3_with(value, make_scalar));
+    let lhs3_affine_cases =
+        sample_mat3_affine_cases().map(|value| blas_mat3_with(value, make_scalar));
+    let rhs3_affine_cases =
+        sample_mat3_affine_b_cases().map(|value| blas_mat3_with(value, make_scalar));
     let lhs3_affine_translation_cases =
         sample_mat3_affine_translation_cases().map(|value| blas_mat3_with(value, make_scalar));
     let rhs3_affine_translation_cases =
         sample_mat3_affine_translation_b_cases().map(|value| blas_mat3_with(value, make_scalar));
     let lhs4_cases = sample_mat4_cases().map(|value| blas_mat4_with(value, make_scalar));
     let rhs4_cases = sample_mat4_b_cases().map(|value| blas_mat4_with(value, make_scalar));
-    let lhs4_affine_cases = sample_mat4_affine_cases().map(|value| blas_mat4_with(value, make_scalar));
-    let rhs4_affine_cases = sample_mat4_affine_b_cases().map(|value| blas_mat4_with(value, make_scalar));
+    let lhs4_affine_cases =
+        sample_mat4_affine_cases().map(|value| blas_mat4_with(value, make_scalar));
+    let rhs4_affine_cases =
+        sample_mat4_affine_b_cases().map(|value| blas_mat4_with(value, make_scalar));
     let lhs4_affine_translation_cases =
         sample_mat4_affine_translation_cases().map(|value| blas_mat4_with(value, make_scalar));
     let rhs4_affine_translation_cases =
@@ -117,35 +119,135 @@ fn bench_matrix_operations_for<F>(
         [make_scalar(7.0), make_scalar(11.0), make_scalar(13.0)],
     ]);
     let upper_triangular_matrix4 = Matrix4::new([
-        [make_scalar(2.0), make_scalar(3.0), make_scalar(5.0), make_scalar(7.0)],
-        [make_scalar(0.0), make_scalar(11.0), make_scalar(13.0), make_scalar(17.0)],
-        [make_scalar(0.0), make_scalar(0.0), make_scalar(19.0), make_scalar(23.0)],
-        [make_scalar(0.0), make_scalar(0.0), make_scalar(0.0), make_scalar(29.0)],
+        [
+            make_scalar(2.0),
+            make_scalar(3.0),
+            make_scalar(5.0),
+            make_scalar(7.0),
+        ],
+        [
+            make_scalar(0.0),
+            make_scalar(11.0),
+            make_scalar(13.0),
+            make_scalar(17.0),
+        ],
+        [
+            make_scalar(0.0),
+            make_scalar(0.0),
+            make_scalar(19.0),
+            make_scalar(23.0),
+        ],
+        [
+            make_scalar(0.0),
+            make_scalar(0.0),
+            make_scalar(0.0),
+            make_scalar(29.0),
+        ],
     ]);
     let lower_triangular_matrix4 = Matrix4::new([
-        [make_scalar(2.0), make_scalar(0.0), make_scalar(0.0), make_scalar(0.0)],
-        [make_scalar(3.0), make_scalar(11.0), make_scalar(0.0), make_scalar(0.0)],
-        [make_scalar(5.0), make_scalar(13.0), make_scalar(19.0), make_scalar(0.0)],
-        [make_scalar(7.0), make_scalar(17.0), make_scalar(23.0), make_scalar(29.0)],
+        [
+            make_scalar(2.0),
+            make_scalar(0.0),
+            make_scalar(0.0),
+            make_scalar(0.0),
+        ],
+        [
+            make_scalar(3.0),
+            make_scalar(11.0),
+            make_scalar(0.0),
+            make_scalar(0.0),
+        ],
+        [
+            make_scalar(5.0),
+            make_scalar(13.0),
+            make_scalar(19.0),
+            make_scalar(0.0),
+        ],
+        [
+            make_scalar(7.0),
+            make_scalar(17.0),
+            make_scalar(23.0),
+            make_scalar(29.0),
+        ],
     ]);
     let diagonal_values3 = [make_scalar(2.0), make_scalar(3.0), make_scalar(5.0)];
     let translated_diagonal_direction_matrix = Matrix4::new([
-        [make_scalar(2.0), make_scalar(0.0), make_scalar(0.0), make_scalar(100.0)],
-        [make_scalar(0.0), make_scalar(3.0), make_scalar(0.0), make_scalar(200.0)],
-        [make_scalar(0.0), make_scalar(0.0), make_scalar(4.0), make_scalar(300.0)],
-        [make_scalar(0.0), make_scalar(0.0), make_scalar(0.0), make_scalar(1.0)],
+        [
+            make_scalar(2.0),
+            make_scalar(0.0),
+            make_scalar(0.0),
+            make_scalar(100.0),
+        ],
+        [
+            make_scalar(0.0),
+            make_scalar(3.0),
+            make_scalar(0.0),
+            make_scalar(200.0),
+        ],
+        [
+            make_scalar(0.0),
+            make_scalar(0.0),
+            make_scalar(4.0),
+            make_scalar(300.0),
+        ],
+        [
+            make_scalar(0.0),
+            make_scalar(0.0),
+            make_scalar(0.0),
+            make_scalar(1.0),
+        ],
     ]);
     let diagonal_affine_matrix = Matrix4::new([
-        [make_scalar(2.0), make_scalar(0.0), make_scalar(0.0), make_scalar(0.0)],
-        [make_scalar(0.0), make_scalar(3.0), make_scalar(0.0), make_scalar(0.0)],
-        [make_scalar(0.0), make_scalar(0.0), make_scalar(4.0), make_scalar(0.0)],
-        [make_scalar(0.0), make_scalar(0.0), make_scalar(0.0), make_scalar(1.0)],
+        [
+            make_scalar(2.0),
+            make_scalar(0.0),
+            make_scalar(0.0),
+            make_scalar(0.0),
+        ],
+        [
+            make_scalar(0.0),
+            make_scalar(3.0),
+            make_scalar(0.0),
+            make_scalar(0.0),
+        ],
+        [
+            make_scalar(0.0),
+            make_scalar(0.0),
+            make_scalar(4.0),
+            make_scalar(0.0),
+        ],
+        [
+            make_scalar(0.0),
+            make_scalar(0.0),
+            make_scalar(0.0),
+            make_scalar(1.0),
+        ],
     ]);
     let uniform_scale_matrix4 = Matrix4::new([
-        [make_scalar(2.0), make_scalar(0.0), make_scalar(0.0), make_scalar(0.0)],
-        [make_scalar(0.0), make_scalar(2.0), make_scalar(0.0), make_scalar(0.0)],
-        [make_scalar(0.0), make_scalar(0.0), make_scalar(2.0), make_scalar(0.0)],
-        [make_scalar(0.0), make_scalar(0.0), make_scalar(0.0), make_scalar(2.0)],
+        [
+            make_scalar(2.0),
+            make_scalar(0.0),
+            make_scalar(0.0),
+            make_scalar(0.0),
+        ],
+        [
+            make_scalar(0.0),
+            make_scalar(2.0),
+            make_scalar(0.0),
+            make_scalar(0.0),
+        ],
+        [
+            make_scalar(0.0),
+            make_scalar(0.0),
+            make_scalar(2.0),
+            make_scalar(0.0),
+        ],
+        [
+            make_scalar(0.0),
+            make_scalar(0.0),
+            make_scalar(0.0),
+            make_scalar(2.0),
+        ],
     ]);
     let uniform_scale_value = make_scalar(2.0);
     let translation_values4 = [make_scalar(3.0), make_scalar(-5.0), make_scalar(7.0)];
@@ -181,16 +283,56 @@ fn bench_matrix_operations_for<F>(
         make_scalar(1.0),
     ]);
     let translated_diagonal_direction_batch = [
-        Vector4::new([make_scalar(5.0), make_scalar(7.0), make_scalar(11.0), make_scalar(0.0)]),
-        Vector4::new([make_scalar(13.0), make_scalar(17.0), make_scalar(19.0), make_scalar(0.0)]),
-        Vector4::new([make_scalar(23.0), make_scalar(29.0), make_scalar(31.0), make_scalar(0.0)]),
-        Vector4::new([make_scalar(37.0), make_scalar(41.0), make_scalar(43.0), make_scalar(0.0)]),
+        Vector4::new([
+            make_scalar(5.0),
+            make_scalar(7.0),
+            make_scalar(11.0),
+            make_scalar(0.0),
+        ]),
+        Vector4::new([
+            make_scalar(13.0),
+            make_scalar(17.0),
+            make_scalar(19.0),
+            make_scalar(0.0),
+        ]),
+        Vector4::new([
+            make_scalar(23.0),
+            make_scalar(29.0),
+            make_scalar(31.0),
+            make_scalar(0.0),
+        ]),
+        Vector4::new([
+            make_scalar(37.0),
+            make_scalar(41.0),
+            make_scalar(43.0),
+            make_scalar(0.0),
+        ]),
     ];
     let translated_diagonal_point_batch = [
-        Vector4::new([make_scalar(5.0), make_scalar(7.0), make_scalar(11.0), make_scalar(1.0)]),
-        Vector4::new([make_scalar(13.0), make_scalar(17.0), make_scalar(19.0), make_scalar(1.0)]),
-        Vector4::new([make_scalar(23.0), make_scalar(29.0), make_scalar(31.0), make_scalar(1.0)]),
-        Vector4::new([make_scalar(37.0), make_scalar(41.0), make_scalar(43.0), make_scalar(1.0)]),
+        Vector4::new([
+            make_scalar(5.0),
+            make_scalar(7.0),
+            make_scalar(11.0),
+            make_scalar(1.0),
+        ]),
+        Vector4::new([
+            make_scalar(13.0),
+            make_scalar(17.0),
+            make_scalar(19.0),
+            make_scalar(1.0),
+        ]),
+        Vector4::new([
+            make_scalar(23.0),
+            make_scalar(29.0),
+            make_scalar(31.0),
+            make_scalar(1.0),
+        ]),
+        Vector4::new([
+            make_scalar(37.0),
+            make_scalar(41.0),
+            make_scalar(43.0),
+            make_scalar(1.0),
+        ]),
     ];
     let scalar_cases = [
         make_scalar(2.0),
@@ -216,35 +358,54 @@ fn bench_matrix_operations_for<F>(
         });
         trace_matrix_profile_row("mat3", "known_uniform_scale_inverse", input, 1, || {
             black_box(
-                Matrix3::uniform_scale_inverse(black_box(uniform_scale_value.clone()))
-                    .unwrap(),
+                Matrix3::uniform_scale_inverse(black_box(uniform_scale_value.clone())).unwrap(),
             );
         });
         trace_matrix_profile_row("mat3", "known_diagonal_inverse", input, 1, || {
             black_box(Matrix3::diagonal_inverse(black_box(diagonal_values3.clone())).unwrap());
         });
         trace_matrix_profile_row("mat3", "known_upper_triangular_inverse", input, 1, || {
-            black_box(black_box(upper_triangular_matrix3.clone()).upper_triangular_inverse().unwrap());
+            black_box(
+                black_box(upper_triangular_matrix3.clone())
+                    .upper_triangular_inverse()
+                    .unwrap(),
+            );
         });
         trace_matrix_profile_row("mat3", "known_lower_triangular_inverse", input, 1, || {
-            black_box(black_box(lower_triangular_matrix3.clone()).lower_triangular_inverse().unwrap());
+            black_box(
+                black_box(lower_triangular_matrix3.clone())
+                    .lower_triangular_inverse()
+                    .unwrap(),
+            );
         });
         // Exercise the checked triangular entry points for profile comparison.
         // This registrar asserts neither their dispatch branch nor an asymptotic cost.
-        trace_matrix_profile_row("mat3", "known_upper_triangular_inverse_checked", input, 1, || {
-            black_box(
-                black_box(upper_triangular_matrix3.clone())
-                    .upper_triangular_inverse_checked()
-                    .unwrap(),
-            );
-        });
-        trace_matrix_profile_row("mat3", "known_lower_triangular_inverse_checked", input, 1, || {
-            black_box(
-                black_box(lower_triangular_matrix3.clone())
-                    .lower_triangular_inverse_checked()
-                    .unwrap(),
-            );
-        });
+        trace_matrix_profile_row(
+            "mat3",
+            "known_upper_triangular_inverse_checked",
+            input,
+            1,
+            || {
+                black_box(
+                    black_box(upper_triangular_matrix3.clone())
+                        .upper_triangular_inverse_checked()
+                        .unwrap(),
+                );
+            },
+        );
+        trace_matrix_profile_row(
+            "mat3",
+            "known_lower_triangular_inverse_checked",
+            input,
+            1,
+            || {
+                black_box(
+                    black_box(lower_triangular_matrix3.clone())
+                        .lower_triangular_inverse_checked()
+                        .unwrap(),
+                );
+            },
+        );
         trace_matrix_profile_row("mat3", "known_diagonal_div_matrix", input, 1, || {
             black_box(
                 black_box(lhs3_cases[0].clone())
@@ -262,20 +423,26 @@ fn bench_matrix_operations_for<F>(
                     .unwrap(),
             );
         });
-        trace_matrix_profile_row("mat3", "known_uniform_diagonal_div_vector", input, 1, || {
-            black_box(
-                black_box(&lhs3_cases[0])
-                    .div_diagonal_vector(
-                        black_box([
-                            uniform_scale_value.clone(),
-                            uniform_scale_value.clone(),
-                            uniform_scale_value.clone(),
-                        ]),
-                        black_box(&vector3_cases[0]),
-                    )
-                    .unwrap(),
-            );
-        });
+        trace_matrix_profile_row(
+            "mat3",
+            "known_uniform_diagonal_div_vector",
+            input,
+            1,
+            || {
+                black_box(
+                    black_box(&lhs3_cases[0])
+                        .div_diagonal_vector(
+                            black_box([
+                                uniform_scale_value.clone(),
+                                uniform_scale_value.clone(),
+                                uniform_scale_value.clone(),
+                            ]),
+                            black_box(&vector3_cases[0]),
+                        )
+                        .unwrap(),
+                );
+            },
+        );
         trace_matrix_profile_row("mat3", "inverse_checked", input, lhs3_cases.len(), || {
             for value in &lhs3_cases {
                 black_box(black_box(value.clone()).inverse_checked().unwrap());
@@ -304,15 +471,21 @@ fn bench_matrix_operations_for<F>(
                 );
             }
         });
-        trace_matrix_profile_row("mat3", "div_matrix_checked", input, lhs3_cases.len(), || {
-            for index in 0..lhs3_cases.len() {
-                black_box(
-                    black_box(lhs3_cases[index].clone())
-                        .div_matrix_checked(black_box(rhs3_cases[index].clone()))
-                        .unwrap(),
-                );
-            }
-        });
+        trace_matrix_profile_row(
+            "mat3",
+            "div_matrix_checked",
+            input,
+            lhs3_cases.len(),
+            || {
+                for index in 0..lhs3_cases.len() {
+                    black_box(
+                        black_box(lhs3_cases[index].clone())
+                            .div_matrix_checked(black_box(rhs3_cases[index].clone()))
+                            .unwrap(),
+                    );
+                }
+            },
+        );
         trace_matrix_profile_row(
             "mat3",
             "div_matrix_checked_abort",
@@ -395,7 +568,7 @@ fn bench_matrix_operations_for<F>(
         );
         trace_matrix_profile_row(
             "mat3",
-            "inverse_checked_affine",
+            "affine_inverse_checked",
             input,
             lhs3_affine_cases.len(),
             || {
@@ -406,7 +579,7 @@ fn bench_matrix_operations_for<F>(
         );
         trace_matrix_profile_row(
             "mat3",
-            "div_matrix_affine",
+            "affine_div_matrix",
             input,
             lhs3_affine_cases.len(),
             || {
@@ -447,18 +620,23 @@ fn bench_matrix_operations_for<F>(
         trace_matrix_profile_row("mat3", "transform_vec3", input, lhs3_cases.len(), || {
             for index in 0..lhs3_cases.len() {
                 black_box(
-                    black_box(lhs3_cases[index].clone())
-                        * black_box(vector3_cases[index].clone()),
+                    black_box(lhs3_cases[index].clone()) * black_box(vector3_cases[index].clone()),
                 );
             }
         });
-        trace_matrix_profile_row("mat3", "transform_vec3_direct", input, lhs3_cases.len(), || {
-            for index in 0..lhs3_cases.len() {
-                let matrix = black_box(&lhs3_cases[index]);
-                black_box(matrix.transform_vec3(black_box(&vector3_cases[index])));
-            }
-        });
-        trace_matrix_profile_row("mat3", "transform_vec3_batch", input, vector3_cases.len(), || {
+        trace_matrix_profile_row(
+            "mat3",
+            "transform_vec3_direct",
+            input,
+            lhs3_cases.len(),
+            || {
+                for index in 0..lhs3_cases.len() {
+                    let matrix = black_box(&lhs3_cases[index]);
+                    black_box(matrix.transform_vec3(black_box(&vector3_cases[index])));
+                }
+            },
+        );
+        trace_matrix_profile_row("mat3", "transform_vec3_batch", input, 1, || {
             let matrix = black_box(&lhs3_cases[0]);
             black_box(matrix.transform_vec3_batch(black_box(&vector3_cases)));
         });
@@ -512,58 +690,92 @@ fn bench_matrix_operations_for<F>(
         trace_matrix_profile_row("mat4", "known_signed_permutation_inverse", input, 1, || {
             black_box(Matrix4::signed_permutation_inverse(black_box(permutation4)));
         });
-        trace_matrix_profile_row("mat4", "known_signed_permutation_div_matrix", input, 1, || {
-            black_box(
-                black_box(lhs4_cases[0].clone())
-                    .div_signed_permutation(black_box(permutation4)),
-            );
-        });
-        trace_matrix_profile_row("mat4", "known_signed_permutation_transform", input, 1, || {
-            black_box(Matrix4::transform_signed_rows(
-                black_box(signed_permutation_rows4),
-                black_box(&vector4_cases[0]),
-            ));
-        });
+        trace_matrix_profile_row(
+            "mat4",
+            "known_signed_permutation_div_matrix",
+            input,
+            1,
+            || {
+                black_box(
+                    black_box(lhs4_cases[0].clone())
+                        .div_signed_permutation(black_box(permutation4)),
+                );
+            },
+        );
+        trace_matrix_profile_row(
+            "mat4",
+            "known_signed_permutation_transform",
+            input,
+            1,
+            || {
+                black_box(Matrix4::transform_signed_rows(
+                    black_box(signed_permutation_rows4),
+                    black_box(&vector4_cases[0]),
+                ));
+            },
+        );
         trace_matrix_profile_row("mat4", "known_signed_permutation_batch", input, 1, || {
-            black_box(Matrix4::transform_signed_rows_batch(
-                black_box(signed_permutation_rows4),
-                black_box(&translated_diagonal_point_batch),
-            ).unwrap());
+            black_box(
+                Matrix4::transform_signed_rows_batch(
+                    black_box(signed_permutation_rows4),
+                    black_box(&translated_diagonal_point_batch),
+                )
+                .unwrap(),
+            );
         });
         trace_matrix_profile_row("mat4", "uniform_scale_inverse", input, 1, || {
             black_box(black_box(uniform_scale_matrix4.clone()).inverse().unwrap());
         });
         trace_matrix_profile_row("mat4", "known_uniform_scale_inverse", input, 1, || {
             black_box(
-                Matrix4::uniform_scale_inverse(black_box(uniform_scale_value.clone()))
-                    .unwrap(),
+                Matrix4::uniform_scale_inverse(black_box(uniform_scale_value.clone())).unwrap(),
             );
         });
         trace_matrix_profile_row("mat4", "known_diagonal_inverse", input, 1, || {
             black_box(Matrix4::diagonal_inverse(black_box(diagonal_values4.clone())).unwrap());
         });
         trace_matrix_profile_row("mat4", "known_upper_triangular_inverse", input, 1, || {
-            black_box(black_box(upper_triangular_matrix4.clone()).upper_triangular_inverse().unwrap());
+            black_box(
+                black_box(upper_triangular_matrix4.clone())
+                    .upper_triangular_inverse()
+                    .unwrap(),
+            );
         });
         trace_matrix_profile_row("mat4", "known_lower_triangular_inverse", input, 1, || {
-            black_box(black_box(lower_triangular_matrix4.clone()).lower_triangular_inverse().unwrap());
+            black_box(
+                black_box(lower_triangular_matrix4.clone())
+                    .lower_triangular_inverse()
+                    .unwrap(),
+            );
         });
         // Exercise the checked triangular entry points for profile comparison.
         // This registrar asserts neither their dispatch branch nor an asymptotic cost.
-        trace_matrix_profile_row("mat4", "known_upper_triangular_inverse_checked", input, 1, || {
-            black_box(
-                black_box(upper_triangular_matrix4.clone())
-                    .upper_triangular_inverse_checked()
-                    .unwrap(),
-            );
-        });
-        trace_matrix_profile_row("mat4", "known_lower_triangular_inverse_checked", input, 1, || {
-            black_box(
-                black_box(lower_triangular_matrix4.clone())
-                    .lower_triangular_inverse_checked()
-                    .unwrap(),
-            );
-        });
+        trace_matrix_profile_row(
+            "mat4",
+            "known_upper_triangular_inverse_checked",
+            input,
+            1,
+            || {
+                black_box(
+                    black_box(upper_triangular_matrix4.clone())
+                        .upper_triangular_inverse_checked()
+                        .unwrap(),
+                );
+            },
+        );
+        trace_matrix_profile_row(
+            "mat4",
+            "known_lower_triangular_inverse_checked",
+            input,
+            1,
+            || {
+                black_box(
+                    black_box(lower_triangular_matrix4.clone())
+                        .lower_triangular_inverse_checked()
+                        .unwrap(),
+                );
+            },
+        );
         trace_matrix_profile_row("mat4", "known_diagonal_div_matrix", input, 1, || {
             black_box(
                 black_box(lhs4_cases[0].clone())
@@ -571,20 +783,32 @@ fn bench_matrix_operations_for<F>(
                     .unwrap(),
             );
         });
-        trace_matrix_profile_row("mat4", "known_upper_triangular_div_matrix", input, 1, || {
-            black_box(
-            black_box(lhs4_cases[0].clone())
-                .div_upper_triangular(black_box(upper_triangular_matrix4.clone()))
-                .unwrap(),
+        trace_matrix_profile_row(
+            "mat4",
+            "known_upper_triangular_div_matrix",
+            input,
+            1,
+            || {
+                black_box(
+                    black_box(lhs4_cases[0].clone())
+                        .div_upper_triangular(black_box(upper_triangular_matrix4.clone()))
+                        .unwrap(),
+                );
+            },
         );
-        });
-        trace_matrix_profile_row("mat4", "known_lower_triangular_div_matrix", input, 1, || {
-            black_box(
-            black_box(lhs4_cases[0].clone())
-                .div_lower_triangular(black_box(lower_triangular_matrix4.clone()))
-                .unwrap(),
+        trace_matrix_profile_row(
+            "mat4",
+            "known_lower_triangular_div_matrix",
+            input,
+            1,
+            || {
+                black_box(
+                    black_box(lhs4_cases[0].clone())
+                        .div_lower_triangular(black_box(lower_triangular_matrix4.clone()))
+                        .unwrap(),
+                );
+            },
         );
-        });
         trace_matrix_profile_row("mat4", "known_diagonal_div_vector", input, 1, || {
             black_box(
                 black_box(&lhs4_cases[0])
@@ -595,21 +819,27 @@ fn bench_matrix_operations_for<F>(
                     .unwrap(),
             );
         });
-        trace_matrix_profile_row("mat4", "known_uniform_diagonal_div_vector", input, 1, || {
-            black_box(
-                black_box(&lhs4_cases[0])
-                    .div_diagonal_vector(
-                        black_box([
-                            uniform_scale_value.clone(),
-                            uniform_scale_value.clone(),
-                            uniform_scale_value.clone(),
-                            uniform_scale_value.clone(),
-                        ]),
-                        black_box(&vector4_cases[0]),
-                    )
-                    .unwrap(),
-            );
-        });
+        trace_matrix_profile_row(
+            "mat4",
+            "known_uniform_diagonal_div_vector",
+            input,
+            1,
+            || {
+                black_box(
+                    black_box(&lhs4_cases[0])
+                        .div_diagonal_vector(
+                            black_box([
+                                uniform_scale_value.clone(),
+                                uniform_scale_value.clone(),
+                                uniform_scale_value.clone(),
+                                uniform_scale_value.clone(),
+                            ]),
+                            black_box(&vector4_cases[0]),
+                        )
+                        .unwrap(),
+                );
+            },
+        );
         trace_matrix_profile_row(
             "mat4",
             "known_diagonal_div_vector_direction",
@@ -657,21 +887,27 @@ fn bench_matrix_operations_for<F>(
                     .unwrap(),
             );
         });
-        trace_matrix_profile_row("mat4", "known_uniform_diagonal_div_vector_point", input, 1, || {
-            black_box(
-                black_box(&lhs4_cases[0])
-                    .div_diagonal_vector(
-                        black_box([
-                            uniform_scale_value.clone(),
-                            uniform_scale_value.clone(),
-                            uniform_scale_value.clone(),
-                            uniform_scale_value.clone(),
-                        ]),
-                        black_box(&translated_diagonal_point),
-                    )
-                    .unwrap(),
-            );
-        });
+        trace_matrix_profile_row(
+            "mat4",
+            "known_uniform_diagonal_div_vector_point",
+            input,
+            1,
+            || {
+                black_box(
+                    black_box(&lhs4_cases[0])
+                        .div_diagonal_vector(
+                            black_box([
+                                uniform_scale_value.clone(),
+                                uniform_scale_value.clone(),
+                                uniform_scale_value.clone(),
+                                uniform_scale_value.clone(),
+                            ]),
+                            black_box(&translated_diagonal_point),
+                        )
+                        .unwrap(),
+                );
+            },
+        );
         trace_matrix_profile_row("mat4", "inverse_checked", input, lhs4_cases.len(), || {
             for value in &lhs4_cases {
                 black_box(black_box(value.clone()).inverse_checked().unwrap());
@@ -700,15 +936,21 @@ fn bench_matrix_operations_for<F>(
                 );
             }
         });
-        trace_matrix_profile_row("mat4", "div_matrix_checked", input, lhs4_cases.len(), || {
-            for index in 0..lhs4_cases.len() {
-                black_box(
-                    black_box(lhs4_cases[index].clone())
-                        .div_matrix_checked(black_box(rhs4_cases[index].clone()))
-                        .unwrap(),
-                );
-            }
-        });
+        trace_matrix_profile_row(
+            "mat4",
+            "div_matrix_checked",
+            input,
+            lhs4_cases.len(),
+            || {
+                for index in 0..lhs4_cases.len() {
+                    black_box(
+                        black_box(lhs4_cases[index].clone())
+                            .div_matrix_checked(black_box(rhs4_cases[index].clone()))
+                            .unwrap(),
+                    );
+                }
+            },
+        );
         trace_matrix_profile_row(
             "mat4",
             "div_matrix_checked_abort",
@@ -789,12 +1031,18 @@ fn bench_matrix_operations_for<F>(
                 }
             },
         );
-        trace_matrix_profile_row("mat4", "direct_powi_negative", input, lhs4_cases.len(), || {
-            let divisor = black_box(rhs4_cases[0].clone());
-            for _ in 0..lhs4_cases.len() {
-                black_box(divisor.clone().powi(-2).unwrap());
-            }
-        });
+        trace_matrix_profile_row(
+            "mat4",
+            "direct_powi_negative",
+            input,
+            lhs4_cases.len(),
+            || {
+                let divisor = black_box(rhs4_cases[0].clone());
+                for _ in 0..lhs4_cases.len() {
+                    black_box(divisor.clone().powi(-2).unwrap());
+                }
+            },
+        );
         trace_matrix_profile_row(
             "mat4",
             "direct_powi_negative_one",
@@ -809,7 +1057,7 @@ fn bench_matrix_operations_for<F>(
         );
         trace_matrix_profile_row(
             "mat4",
-            "inverse_checked_affine",
+            "affine_inverse_checked",
             input,
             lhs4_affine_cases.len(),
             || {
@@ -820,13 +1068,14 @@ fn bench_matrix_operations_for<F>(
         );
         trace_matrix_profile_row(
             "mat4",
-            "div_matrix_affine",
+            "affine_div_matrix",
             input,
             lhs4_affine_cases.len(),
             || {
                 for index in 0..lhs4_affine_cases.len() {
                     black_box(
-                        (black_box(lhs4_affine_cases[index].clone()) / black_box(rhs4_affine_cases[index].clone()))
+                        (black_box(lhs4_affine_cases[index].clone())
+                            / black_box(rhs4_affine_cases[index].clone()))
                         .unwrap(),
                     );
                 }
@@ -889,9 +1138,9 @@ fn bench_matrix_operations_for<F>(
                 for index in 0..lhs4_affine_translation_cases.len() {
                     black_box(
                         black_box(lhs4_affine_translation_cases[index].clone())
-                            .div_matrix_checked(
-                                black_box(rhs4_affine_translation_cases[index].clone()),
-                            )
+                            .div_matrix_checked(black_box(
+                                rhs4_affine_translation_cases[index].clone(),
+                            ))
                             .unwrap(),
                     );
                 }
@@ -928,8 +1177,7 @@ fn bench_matrix_operations_for<F>(
         trace_matrix_profile_row("mat4", "transform_vec4", input, lhs4_cases.len(), || {
             for index in 0..lhs4_cases.len() {
                 black_box(
-                    black_box(lhs4_cases[index].clone())
-                        * black_box(vector4_cases[index].clone()),
+                    black_box(lhs4_cases[index].clone()) * black_box(vector4_cases[index].clone()),
                 );
             }
         });
@@ -969,24 +1217,21 @@ fn bench_matrix_operations_for<F>(
                     .transform_vec4_point(black_box(&translated_diagonal_point)),
             );
         });
-        trace_matrix_profile_row("mat4", "identity_direction_transform_direct", input, 1, || {
-            let matrix = black_box(&identity_matrix4);
-            black_box(matrix.transform_vec4_direction(black_box(&translated_diagonal_direction)));
-        });
-        trace_matrix_profile_row("mat4", "identity_point_transform_direct", input, 1, || {
-            let matrix = black_box(&identity_matrix4);
-            black_box(matrix.transform_vec4_point(black_box(&translated_diagonal_point)));
-        });
-        trace_matrix_profile_row("mat4", "identity_direction_transform_generic", input, 1, || {
-            black_box(
-                black_box(&identity_matrix4)
-                    .transform_vec4(black_box(&translated_diagonal_direction)),
-            );
-        });
+        trace_matrix_profile_row(
+            "mat4",
+            "identity_direction_transform_generic",
+            input,
+            1,
+            || {
+                black_box(
+                    black_box(&identity_matrix4)
+                        .transform_vec4(black_box(&translated_diagonal_direction)),
+                );
+            },
+        );
         trace_matrix_profile_row("mat4", "identity_point_transform_generic", input, 1, || {
             black_box(
-                black_box(&identity_matrix4)
-                    .transform_vec4(black_box(&translated_diagonal_point)),
+                black_box(&identity_matrix4).transform_vec4(black_box(&translated_diagonal_point)),
             );
         });
         trace_matrix_profile_row(
@@ -1017,106 +1262,64 @@ fn bench_matrix_operations_for<F>(
             "mat4",
             "translated_diagonal_direction_batch",
             input,
-            translated_diagonal_direction_batch.len(),
+            1,
             || {
                 let matrix = black_box(&translated_diagonal_direction_matrix);
-                black_box(matrix.transform_vec4_batch(black_box(&translated_diagonal_direction_batch)));
+                black_box(
+                    matrix.transform_vec4_batch(black_box(&translated_diagonal_direction_batch)),
+                );
             },
         );
-        trace_matrix_profile_row(
-            "mat4",
-            "translated_diagonal_point_batch",
-            input,
-            translated_diagonal_point_batch.len(),
-            || {
-                let matrix = black_box(&translated_diagonal_direction_matrix);
-                black_box(matrix.transform_vec4_batch(black_box(&translated_diagonal_point_batch)));
-            },
-        );
+        trace_matrix_profile_row("mat4", "translated_diagonal_point_batch", input, 1, || {
+            let matrix = black_box(&translated_diagonal_direction_matrix);
+            black_box(matrix.transform_vec4_batch(black_box(&translated_diagonal_point_batch)));
+        });
         trace_matrix_profile_row(
             "mat4",
             "translated_diagonal_direction_batch_assumed",
             input,
-            translated_diagonal_direction_batch.len(),
+            1,
             || {
                 let matrix = black_box(&translated_diagonal_direction_matrix);
-                black_box(matrix.transform_vec4_direction_batch(black_box(&translated_diagonal_direction_batch)));
-            },
-        );
-        trace_matrix_profile_row(
-            "mat4",
-            "translated_diagonal_direction_batch_public_assumed",
-            input,
-            translated_diagonal_direction_batch.len(),
-            || {
-                black_box(
-                    black_box(&translated_diagonal_direction_matrix)
-                        .transform_vec4_direction_batch(black_box(&translated_diagonal_direction_batch)),
-                );
+                black_box(matrix.transform_vec4_direction_batch(black_box(
+                    &translated_diagonal_direction_batch,
+                )));
             },
         );
         trace_matrix_profile_row(
             "mat4",
             "translated_diagonal_point_batch_assumed",
             input,
-            translated_diagonal_point_batch.len(),
+            1,
             || {
                 let matrix = black_box(&translated_diagonal_direction_matrix);
-                black_box(matrix.transform_vec4_point_batch(black_box(&translated_diagonal_point_batch)));
-            },
-        );
-        trace_matrix_profile_row(
-            "mat4",
-            "translated_diagonal_point_batch_public_assumed",
-            input,
-            translated_diagonal_point_batch.len(),
-            || {
                 black_box(
-                    black_box(&translated_diagonal_direction_matrix)
-                        .transform_vec4_point_batch(black_box(&translated_diagonal_point_batch)),
+                    matrix.transform_vec4_point_batch(black_box(&translated_diagonal_point_batch)),
                 );
             },
         );
-        trace_matrix_profile_row(
-            "mat4",
-            "diagonal_direction_batch",
-            input,
-            translated_diagonal_direction_batch.len(),
-            || {
-                let matrix = black_box(&diagonal_affine_matrix);
-                black_box(matrix.transform_vec4_batch(black_box(&translated_diagonal_direction_batch)));
-            },
-        );
-        trace_matrix_profile_row(
-            "mat4",
-            "diagonal_point_batch",
-            input,
-            translated_diagonal_point_batch.len(),
-            || {
-                let matrix = black_box(&diagonal_affine_matrix);
-                black_box(matrix.transform_vec4_batch(black_box(&translated_diagonal_point_batch)));
-            },
-        );
-        trace_matrix_profile_row(
-            "mat4",
-            "identity_direction_batch_assumed",
-            input,
-            translated_diagonal_direction_batch.len(),
-            || {
-                let matrix = black_box(&identity_matrix4);
-                black_box(matrix.transform_vec4_direction_batch(black_box(&translated_diagonal_direction_batch)));
-            },
-        );
-        trace_matrix_profile_row(
-            "mat4",
-            "identity_point_batch_assumed",
-            input,
-            translated_diagonal_point_batch.len(),
-            || {
-                let matrix = black_box(&identity_matrix4);
-                black_box(matrix.transform_vec4_point_batch(black_box(&translated_diagonal_point_batch)));
-            },
-        );
+        trace_matrix_profile_row("mat4", "diagonal_direction_batch", input, 1, || {
+            let matrix = black_box(&diagonal_affine_matrix);
+            black_box(matrix.transform_vec4_batch(black_box(&translated_diagonal_direction_batch)));
+        });
+        trace_matrix_profile_row("mat4", "diagonal_point_batch", input, 1, || {
+            let matrix = black_box(&diagonal_affine_matrix);
+            black_box(matrix.transform_vec4_batch(black_box(&translated_diagonal_point_batch)));
+        });
+        trace_matrix_profile_row("mat4", "identity_direction_batch_assumed", input, 1, || {
+            let matrix = black_box(&identity_matrix4);
+            black_box(
+                matrix.transform_vec4_direction_batch(black_box(
+                    &translated_diagonal_direction_batch,
+                )),
+            );
+        });
+        trace_matrix_profile_row("mat4", "identity_point_batch_assumed", input, 1, || {
+            let matrix = black_box(&identity_matrix4);
+            black_box(
+                matrix.transform_vec4_point_batch(black_box(&translated_diagonal_point_batch)),
+            );
+        });
         trace_matrix_profile_row("mat4", "powi_negative", input, lhs4_cases.len(), || {
             for value in &lhs4_cases {
                 black_box(black_box(value.clone()).powi(-2).unwrap());
@@ -1140,62 +1343,111 @@ fn bench_matrix_operations_for<F>(
             black_box(black_box(value.clone()).inverse().unwrap());
         }
     });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat3 uniform_scale_inverse"), || {
-        black_box(black_box(uniform_scale_matrix3.clone()).inverse().unwrap());
-    });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat3 known_uniform_scale_inverse"), || {
-        black_box(
-            Matrix3::uniform_scale_inverse(black_box(uniform_scale_value.clone())).unwrap(),
-        );
-    });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat3 known_diagonal_inverse"), || {
-        black_box(Matrix3::diagonal_inverse(black_box(diagonal_values3.clone())).unwrap());
-    });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat3 known_upper_triangular_inverse"), || {
-        black_box(black_box(upper_triangular_matrix3.clone()).upper_triangular_inverse().unwrap());
-    });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat3 known_lower_triangular_inverse"), || {
-        black_box(black_box(lower_triangular_matrix3.clone()).lower_triangular_inverse().unwrap());
-    });
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat3 uniform_scale_inverse"),
+        || {
+            black_box(black_box(uniform_scale_matrix3.clone()).inverse().unwrap());
+        },
+    );
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat3 known_uniform_scale_inverse"),
+        || {
+            black_box(
+                Matrix3::uniform_scale_inverse(black_box(uniform_scale_value.clone())).unwrap(),
+            );
+        },
+    );
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat3 known_diagonal_inverse"),
+        || {
+            black_box(Matrix3::diagonal_inverse(black_box(diagonal_values3.clone())).unwrap());
+        },
+    );
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat3 known_upper_triangular_inverse"),
+        || {
+            black_box(
+                black_box(upper_triangular_matrix3.clone())
+                    .upper_triangular_inverse()
+                    .unwrap(),
+            );
+        },
+    );
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat3 known_lower_triangular_inverse"),
+        || {
+            black_box(
+                black_box(lower_triangular_matrix3.clone())
+                    .lower_triangular_inverse()
+                    .unwrap(),
+            );
+        },
+    );
     // Capture checked triangular calls; matching dispatch requires separate evidence.
     // No equality of branches or count assertion is made by this registrar.
-    trace_dispatch_row(format!("matrix_ops/{label}/mat3 known_upper_triangular_inverse_checked"), || {
-        black_box(black_box(upper_triangular_matrix3.clone()).upper_triangular_inverse_checked().unwrap());
-    });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat3 known_lower_triangular_inverse_checked"), || {
-        black_box(black_box(lower_triangular_matrix3.clone()).lower_triangular_inverse_checked().unwrap());
-    });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat3 known_diagonal_div_matrix"), || {
-        black_box(
-            black_box(lhs3_cases[0].clone())
-                .div_diagonal(black_box(diagonal_values3.clone()))
-                .unwrap(),
-        );
-    });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat3 known_upper_triangular_div_matrix"), || {
-        black_box(
-            black_box(lhs3_cases[0].clone())
-                .div_upper_triangular(black_box(upper_triangular_matrix3.clone()))
-                .unwrap(),
-        );
-    });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat3 known_lower_triangular_div_matrix"), || {
-        black_box(
-            black_box(lhs3_cases[0].clone())
-                .div_lower_triangular(black_box(lower_triangular_matrix3.clone()))
-                .unwrap(),
-        );
-    });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat3 known_diagonal_div_vector"), || {
-        black_box(
-            black_box(&lhs3_cases[0])
-                .div_diagonal_vector(
-                    black_box(diagonal_values3.clone()),
-                    black_box(&vector3_cases[0]),
-                )
-                .unwrap(),
-        );
-    });
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat3 known_upper_triangular_inverse_checked"),
+        || {
+            black_box(
+                black_box(upper_triangular_matrix3.clone())
+                    .upper_triangular_inverse_checked()
+                    .unwrap(),
+            );
+        },
+    );
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat3 known_lower_triangular_inverse_checked"),
+        || {
+            black_box(
+                black_box(lower_triangular_matrix3.clone())
+                    .lower_triangular_inverse_checked()
+                    .unwrap(),
+            );
+        },
+    );
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat3 known_diagonal_div_matrix"),
+        || {
+            black_box(
+                black_box(lhs3_cases[0].clone())
+                    .div_diagonal(black_box(diagonal_values3.clone()))
+                    .unwrap(),
+            );
+        },
+    );
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat3 known_upper_triangular_div_matrix"),
+        || {
+            black_box(
+                black_box(lhs3_cases[0].clone())
+                    .div_upper_triangular(black_box(upper_triangular_matrix3.clone()))
+                    .unwrap(),
+            );
+        },
+    );
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat3 known_lower_triangular_div_matrix"),
+        || {
+            black_box(
+                black_box(lhs3_cases[0].clone())
+                    .div_lower_triangular(black_box(lower_triangular_matrix3.clone()))
+                    .unwrap(),
+            );
+        },
+    );
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat3 known_diagonal_div_vector"),
+        || {
+            black_box(
+                black_box(&lhs3_cases[0])
+                    .div_diagonal_vector(
+                        black_box(diagonal_values3.clone()),
+                        black_box(&vector3_cases[0]),
+                    )
+                    .unwrap(),
+            );
+        },
+    );
     trace_dispatch_row(
         format!("matrix_ops/{label}/mat3 known_uniform_diagonal_div_vector"),
         || {
@@ -1218,15 +1470,18 @@ fn bench_matrix_operations_for<F>(
             black_box(black_box(value.clone()).inverse_checked().unwrap());
         }
     });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat3 inverse_checked_abort"), || {
-        for value in &lhs3_cases {
-            black_box(
-                black_box(value.clone())
-                    .inverse_checked_with_abort(&signal)
-                    .unwrap(),
-            );
-        }
-    });
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat3 inverse_checked_abort"),
+        || {
+            for value in &lhs3_cases {
+                black_box(
+                    black_box(value.clone())
+                        .inverse_checked_with_abort(&signal)
+                        .unwrap(),
+                );
+            }
+        },
+    );
     trace_dispatch_row(format!("matrix_ops/{label}/mat3 powi"), || {
         for value in &lhs3_cases {
             black_box(black_box(value.clone()).powi(3).unwrap());
@@ -1237,59 +1492,74 @@ fn bench_matrix_operations_for<F>(
             black_box(black_box(value.clone()).powi_checked(3).unwrap());
         }
     });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat3 powi_checked_abort"), || {
-        for value in &lhs3_cases {
-            black_box(
-                black_box(value.clone())
-                    .powi_checked_with_abort(3, &signal)
-                    .unwrap(),
-            );
-        }
-    });
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat3 powi_checked_abort"),
+        || {
+            for value in &lhs3_cases {
+                black_box(
+                    black_box(value.clone())
+                        .powi_checked_with_abort(3, &signal)
+                        .unwrap(),
+                );
+            }
+        },
+    );
     trace_dispatch_row(format!("matrix_ops/{label}/mat3 powi_negative"), || {
         for value in &lhs3_cases {
             black_box(black_box(value.clone()).powi(-2).unwrap());
         }
     });
+    trace_dispatch_row(format!("matrix_ops/{label}/mat3 powi_negative_one"), || {
+        for value in &lhs3_cases {
+            black_box(black_box(value.clone()).powi(-1).unwrap());
+        }
+    });
     trace_dispatch_row(
-        format!("matrix_ops/{label}/mat3 powi_negative_one"),
+        format!("matrix_ops/{label}/mat3 powi_checked_negative"),
         || {
             for value in &lhs3_cases {
-                black_box(black_box(value.clone()).powi(-1).unwrap());
+                black_box(black_box(value.clone()).powi_checked(-2).unwrap());
             }
         },
     );
-    trace_dispatch_row(format!("matrix_ops/{label}/mat3 powi_checked_negative"), || {
-        for value in &lhs3_cases {
-            black_box(black_box(value.clone()).powi_checked(-2).unwrap());
-        }
-    });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat3 transform_vec3_direct"), || {
-        for index in 0..lhs3_cases.len() {
-            let matrix = black_box(&lhs3_cases[index]);
-            black_box(matrix.transform_vec3(black_box(&vector3_cases[index])));
-        }
-    });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat3 transform_vec3_batch"), || {
-        let matrix = black_box(&lhs3_cases[0]);
-        black_box(matrix.transform_vec3_batch(black_box(&vector3_cases)));
-    });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat3 div_matrix_checked"), || {
-        for index in 0..lhs3_cases.len() {
-            black_box(
-                black_box(lhs3_cases[index].clone())
-                    .div_matrix_checked(black_box(rhs3_cases[index].clone()))
-                    .unwrap(),
-            );
-        }
-    });
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat3 transform_vec3_direct"),
+        || {
+            for index in 0..lhs3_cases.len() {
+                let matrix = black_box(&lhs3_cases[index]);
+                black_box(matrix.transform_vec3(black_box(&vector3_cases[index])));
+            }
+        },
+    );
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat3 transform_vec3_batch"),
+        || {
+            let matrix = black_box(&lhs3_cases[0]);
+            black_box(matrix.transform_vec3_batch(black_box(&vector3_cases)));
+        },
+    );
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat3 div_matrix_checked"),
+        || {
+            for index in 0..lhs3_cases.len() {
+                black_box(
+                    black_box(lhs3_cases[index].clone())
+                        .div_matrix_checked(black_box(rhs3_cases[index].clone()))
+                        .unwrap(),
+                );
+            }
+        },
+    );
     trace_dispatch_row(
         format!("matrix_ops/{label}/mat3 div_matrix_checked_abort"),
         || {
             for index in 0..lhs3_cases.len() {
                 black_box(
                     black_box(lhs3_cases[index].clone())
-                        .div_matrix_checked_with_abort(black_box(rhs3_cases[index].clone()), &signal)
+                        .div_matrix_checked_with_abort(
+                            black_box(rhs3_cases[index].clone()),
+                            &signal,
+                        )
                         .unwrap(),
                 );
             }
@@ -1301,12 +1571,15 @@ fn bench_matrix_operations_for<F>(
             black_box(divisor.clone().inverse().unwrap());
         }
     });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat3 direct_inverse_checked"), || {
-        let divisor = black_box(rhs3_cases[0].clone());
-        for _ in 0..lhs3_cases.len() {
-            black_box(divisor.clone().inverse_checked().unwrap());
-        }
-    });
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat3 direct_inverse_checked"),
+        || {
+            let divisor = black_box(rhs3_cases[0].clone());
+            for _ in 0..lhs3_cases.len() {
+                black_box(divisor.clone().inverse_checked().unwrap());
+            }
+        },
+    );
     trace_dispatch_row(
         format!("matrix_ops/{label}/mat3 direct_inverse_checked_abort"),
         || {
@@ -1316,16 +1589,19 @@ fn bench_matrix_operations_for<F>(
             }
         },
     );
-    trace_dispatch_row(format!("matrix_ops/{label}/mat3 direct_div_matrix_checked"), || {
-        let divisor = black_box(rhs3_cases[0].clone());
-        for index in 0..lhs3_cases.len() {
-            black_box(
-                black_box(lhs3_cases[index].clone())
-                    .div_matrix_checked(black_box(divisor.clone()))
-                    .unwrap(),
-            );
-        }
-    });
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat3 direct_div_matrix_checked"),
+        || {
+            let divisor = black_box(rhs3_cases[0].clone());
+            for index in 0..lhs3_cases.len() {
+                black_box(
+                    black_box(lhs3_cases[index].clone())
+                        .div_matrix_checked(black_box(divisor.clone()))
+                        .unwrap(),
+                );
+            }
+        },
+    );
     trace_dispatch_row(
         format!("matrix_ops/{label}/mat3 direct_div_matrix_checked_abort"),
         || {
@@ -1347,29 +1623,35 @@ fn bench_matrix_operations_for<F>(
             );
         }
     });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat3 affine_inverse"), || {
-        for value in &lhs3_affine_cases {
-            black_box(black_box(value.clone()).inverse_checked().unwrap());
-        }
-    });
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat3 affine_inverse_checked"),
+        || {
+            for value in &lhs3_affine_cases {
+                black_box(black_box(value.clone()).inverse_checked().unwrap());
+            }
+        },
+    );
     trace_dispatch_row(format!("matrix_ops/{label}/mat3 affine_div_matrix"), || {
         for index in 0..lhs3_affine_cases.len() {
             black_box(
                 (black_box(lhs3_affine_cases[index].clone())
                     / black_box(rhs3_affine_cases[index].clone()))
-                    .unwrap(),
+                .unwrap(),
             );
         }
     });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat3 affine_div_matrix_translation"), || {
-        for index in 0..lhs3_affine_translation_cases.len() {
-            black_box(
-                (black_box(lhs3_affine_translation_cases[index].clone())
-                    / black_box(rhs3_affine_translation_cases[index].clone()))
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat3 affine_div_matrix_translation"),
+        || {
+            for index in 0..lhs3_affine_translation_cases.len() {
+                black_box(
+                    (black_box(lhs3_affine_translation_cases[index].clone())
+                        / black_box(rhs3_affine_translation_cases[index].clone()))
                     .unwrap(),
-            );
-        }
-    });
+                );
+            }
+        },
+    );
     trace_dispatch_row(format!("matrix_ops/{label}/mat3 bitxor"), || {
         for value in &lhs3_cases {
             black_box((black_box(value.clone()) ^ 3).unwrap());
@@ -1383,29 +1665,41 @@ fn bench_matrix_operations_for<F>(
     trace_dispatch_row(format!("matrix_ops/{label}/mat4 diagonal_inverse"), || {
         black_box(black_box(diagonal_affine_matrix.clone()).inverse().unwrap());
     });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat4 known_translation_inverse"), || {
-        black_box(Matrix4::affine_translation_inverse(black_box(
-            translation_values4.clone(),
-        )));
-    });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat4 known_translation_div_matrix"), || {
-        black_box(
-            black_box(lhs4_cases[0].clone())
-                .div_affine_translation(black_box(translation_values4.clone())),
-        );
-    });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat4 known_orthonormal_inverse"), || {
-        black_box(Matrix4::frame_dot_products(
-            black_box(orthonormal_linear4.clone()),
-            black_box(translation_values4.clone()),
-        ));
-    });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat4 known_orthonormal_div_matrix"), || {
-        black_box(black_box(lhs4_cases[0].clone()).mul_frame_dot_products(
-            black_box(orthonormal_linear4.clone()),
-            black_box(translation_values4.clone()),
-        ));
-    });
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat4 known_translation_inverse"),
+        || {
+            black_box(Matrix4::affine_translation_inverse(black_box(
+                translation_values4.clone(),
+            )));
+        },
+    );
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat4 known_translation_div_matrix"),
+        || {
+            black_box(
+                black_box(lhs4_cases[0].clone())
+                    .div_affine_translation(black_box(translation_values4.clone())),
+            );
+        },
+    );
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat4 known_orthonormal_inverse"),
+        || {
+            black_box(Matrix4::frame_dot_products(
+                black_box(orthonormal_linear4.clone()),
+                black_box(translation_values4.clone()),
+            ));
+        },
+    );
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat4 known_orthonormal_div_matrix"),
+        || {
+            black_box(black_box(lhs4_cases[0].clone()).mul_frame_dot_products(
+                black_box(orthonormal_linear4.clone()),
+                black_box(translation_values4.clone()),
+            ));
+        },
+    );
     trace_dispatch_row(
         format!("matrix_ops/{label}/mat4 known_signed_permutation_inverse"),
         || {
@@ -1416,8 +1710,7 @@ fn bench_matrix_operations_for<F>(
         format!("matrix_ops/{label}/mat4 known_signed_permutation_div_matrix"),
         || {
             black_box(
-                black_box(lhs4_cases[0].clone())
-                    .div_signed_permutation(black_box(permutation4)),
+                black_box(lhs4_cases[0].clone()).div_signed_permutation(black_box(permutation4)),
             );
         },
     );
@@ -1433,68 +1726,120 @@ fn bench_matrix_operations_for<F>(
     trace_dispatch_row(
         format!("matrix_ops/{label}/mat4 known_signed_permutation_batch"),
         || {
-            black_box(Matrix4::transform_signed_rows_batch(
-                black_box(signed_permutation_rows4),
-                black_box(&translated_diagonal_point_batch),
-            ).unwrap());
-        },
-    );
-    trace_dispatch_row(format!("matrix_ops/{label}/mat4 uniform_scale_inverse"), || {
-        black_box(black_box(uniform_scale_matrix4.clone()).inverse().unwrap());
-    });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat4 known_uniform_scale_inverse"), || {
-        black_box(
-            Matrix4::uniform_scale_inverse(black_box(uniform_scale_value.clone())).unwrap(),
-        );
-    });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat4 known_diagonal_inverse"), || {
-        black_box(Matrix4::diagonal_inverse(black_box(diagonal_values4.clone())).unwrap());
-    });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat4 known_upper_triangular_inverse"), || {
-        black_box(black_box(upper_triangular_matrix4.clone()).upper_triangular_inverse().unwrap());
-    });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat4 known_lower_triangular_inverse"), || {
-        black_box(black_box(lower_triangular_matrix4.clone()).lower_triangular_inverse().unwrap());
-    });
-    // Capture checked triangular calls; matching dispatch requires separate evidence.
-    // No equality of branches or count assertion is made by this registrar.
-    trace_dispatch_row(format!("matrix_ops/{label}/mat4 known_upper_triangular_inverse_checked"), || {
-        black_box(black_box(upper_triangular_matrix4.clone()).upper_triangular_inverse_checked().unwrap());
-    });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat4 known_lower_triangular_inverse_checked"), || {
-        black_box(black_box(lower_triangular_matrix4.clone()).lower_triangular_inverse_checked().unwrap());
-    });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat4 known_diagonal_div_matrix"), || {
-        black_box(
-            black_box(lhs4_cases[0].clone())
-                .div_diagonal(black_box(diagonal_values4.clone()))
-                .unwrap(),
-        );
-    });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat4 known_upper_triangular_div_matrix"), || {
-        black_box(
-            black_box(lhs4_cases[0].clone())
-                .div_upper_triangular(black_box(upper_triangular_matrix4.clone()))
-                .unwrap(),
-        );
-    });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat4 known_lower_triangular_div_matrix"), || {
-        black_box(
-            black_box(lhs4_cases[0].clone())
-                .div_lower_triangular(black_box(lower_triangular_matrix4.clone()))
-                .unwrap(),
-        );
-    });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat4 known_diagonal_div_vector"), || {
-        black_box(
-            black_box(&lhs4_cases[0])
-                .div_diagonal_vector(
-                    black_box(diagonal_values4.clone()),
-                    black_box(&vector4_cases[0]),
+            black_box(
+                Matrix4::transform_signed_rows_batch(
+                    black_box(signed_permutation_rows4),
+                    black_box(&translated_diagonal_point_batch),
                 )
                 .unwrap(),
-        );
-    });
+            );
+        },
+    );
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat4 uniform_scale_inverse"),
+        || {
+            black_box(black_box(uniform_scale_matrix4.clone()).inverse().unwrap());
+        },
+    );
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat4 known_uniform_scale_inverse"),
+        || {
+            black_box(
+                Matrix4::uniform_scale_inverse(black_box(uniform_scale_value.clone())).unwrap(),
+            );
+        },
+    );
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat4 known_diagonal_inverse"),
+        || {
+            black_box(Matrix4::diagonal_inverse(black_box(diagonal_values4.clone())).unwrap());
+        },
+    );
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat4 known_upper_triangular_inverse"),
+        || {
+            black_box(
+                black_box(upper_triangular_matrix4.clone())
+                    .upper_triangular_inverse()
+                    .unwrap(),
+            );
+        },
+    );
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat4 known_lower_triangular_inverse"),
+        || {
+            black_box(
+                black_box(lower_triangular_matrix4.clone())
+                    .lower_triangular_inverse()
+                    .unwrap(),
+            );
+        },
+    );
+    // Capture checked triangular calls; matching dispatch requires separate evidence.
+    // No equality of branches or count assertion is made by this registrar.
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat4 known_upper_triangular_inverse_checked"),
+        || {
+            black_box(
+                black_box(upper_triangular_matrix4.clone())
+                    .upper_triangular_inverse_checked()
+                    .unwrap(),
+            );
+        },
+    );
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat4 known_lower_triangular_inverse_checked"),
+        || {
+            black_box(
+                black_box(lower_triangular_matrix4.clone())
+                    .lower_triangular_inverse_checked()
+                    .unwrap(),
+            );
+        },
+    );
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat4 known_diagonal_div_matrix"),
+        || {
+            black_box(
+                black_box(lhs4_cases[0].clone())
+                    .div_diagonal(black_box(diagonal_values4.clone()))
+                    .unwrap(),
+            );
+        },
+    );
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat4 known_upper_triangular_div_matrix"),
+        || {
+            black_box(
+                black_box(lhs4_cases[0].clone())
+                    .div_upper_triangular(black_box(upper_triangular_matrix4.clone()))
+                    .unwrap(),
+            );
+        },
+    );
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat4 known_lower_triangular_div_matrix"),
+        || {
+            black_box(
+                black_box(lhs4_cases[0].clone())
+                    .div_lower_triangular(black_box(lower_triangular_matrix4.clone()))
+                    .unwrap(),
+            );
+        },
+    );
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat4 known_diagonal_div_vector"),
+        || {
+            black_box(
+                black_box(&lhs4_cases[0])
+                    .div_diagonal_vector(
+                        black_box(diagonal_values4.clone()),
+                        black_box(&vector4_cases[0]),
+                    )
+                    .unwrap(),
+            );
+        },
+    );
     trace_dispatch_row(
         format!("matrix_ops/{label}/mat4 known_uniform_diagonal_div_vector"),
         || {
@@ -1513,90 +1858,98 @@ fn bench_matrix_operations_for<F>(
             );
         },
     );
-    trace_dispatch_row(format!(
-        "matrix_ops/{label}/mat4 known_diagonal_div_vector_direction",
-    ), || {
-        black_box(
-            black_box(&lhs4_cases[0])
-                .div_diagonal_vector(
-                    black_box(diagonal_values4.clone()),
-                    black_box(&translated_diagonal_direction),
-                )
-                .unwrap(),
-        );
-    });
-    trace_dispatch_row(format!(
-        "matrix_ops/{label}/mat4 known_uniform_diagonal_div_vector_direction",
-    ), || {
-        black_box(
-            black_box(&lhs4_cases[0])
-                .div_diagonal_vector(
-                    black_box([
-                        uniform_scale_value.clone(),
-                        uniform_scale_value.clone(),
-                        uniform_scale_value.clone(),
-                        uniform_scale_value.clone(),
-                    ]),
-                    black_box(&translated_diagonal_direction),
-                )
-                .unwrap(),
-        );
-    });
-    trace_dispatch_row(format!(
-        "matrix_ops/{label}/mat4 known_diagonal_div_vector_direction_only",
-    ), || {
-        black_box(
-            black_box(&lhs4_cases[0])
-                .div_diagonal_direction_vector(
-                    black_box(diagonal_values4.clone()),
-                    black_box(&translated_diagonal_direction),
-                )
-                .unwrap(),
-        );
-    });
-    trace_dispatch_row(format!(
-        "matrix_ops/{label}/mat4 known_diagonal_div_vector_point",
-    ), || {
-        black_box(
-            black_box(&lhs4_cases[0])
-                .div_diagonal_vector(
-                    black_box(diagonal_values4.clone()),
-                    black_box(&translated_diagonal_point),
-                )
-                .unwrap(),
-        );
-    });
-    trace_dispatch_row(format!(
-        "matrix_ops/{label}/mat4 known_uniform_diagonal_div_vector_point",
-    ), || {
-        black_box(
-            black_box(&lhs4_cases[0])
-                .div_diagonal_vector(
-                    black_box([
-                        uniform_scale_value.clone(),
-                        uniform_scale_value.clone(),
-                        uniform_scale_value.clone(),
-                        uniform_scale_value.clone(),
-                    ]),
-                    black_box(&translated_diagonal_point),
-                )
-                .unwrap(),
-        );
-    });
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat4 known_diagonal_div_vector_direction",),
+        || {
+            black_box(
+                black_box(&lhs4_cases[0])
+                    .div_diagonal_vector(
+                        black_box(diagonal_values4.clone()),
+                        black_box(&translated_diagonal_direction),
+                    )
+                    .unwrap(),
+            );
+        },
+    );
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat4 known_uniform_diagonal_div_vector_direction",),
+        || {
+            black_box(
+                black_box(&lhs4_cases[0])
+                    .div_diagonal_vector(
+                        black_box([
+                            uniform_scale_value.clone(),
+                            uniform_scale_value.clone(),
+                            uniform_scale_value.clone(),
+                            uniform_scale_value.clone(),
+                        ]),
+                        black_box(&translated_diagonal_direction),
+                    )
+                    .unwrap(),
+            );
+        },
+    );
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat4 known_diagonal_div_vector_direction_only",),
+        || {
+            black_box(
+                black_box(&lhs4_cases[0])
+                    .div_diagonal_direction_vector(
+                        black_box(diagonal_values4.clone()),
+                        black_box(&translated_diagonal_direction),
+                    )
+                    .unwrap(),
+            );
+        },
+    );
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat4 known_diagonal_div_vector_point",),
+        || {
+            black_box(
+                black_box(&lhs4_cases[0])
+                    .div_diagonal_vector(
+                        black_box(diagonal_values4.clone()),
+                        black_box(&translated_diagonal_point),
+                    )
+                    .unwrap(),
+            );
+        },
+    );
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat4 known_uniform_diagonal_div_vector_point",),
+        || {
+            black_box(
+                black_box(&lhs4_cases[0])
+                    .div_diagonal_vector(
+                        black_box([
+                            uniform_scale_value.clone(),
+                            uniform_scale_value.clone(),
+                            uniform_scale_value.clone(),
+                            uniform_scale_value.clone(),
+                        ]),
+                        black_box(&translated_diagonal_point),
+                    )
+                    .unwrap(),
+            );
+        },
+    );
     trace_dispatch_row(format!("matrix_ops/{label}/mat4 inverse_checked"), || {
         for value in &lhs4_cases {
             black_box(black_box(value.clone()).inverse_checked().unwrap());
         }
     });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat4 inverse_checked_abort"), || {
-        for value in &lhs4_cases {
-            black_box(
-                black_box(value.clone())
-                    .inverse_checked_with_abort(&signal)
-                    .unwrap(),
-            );
-        }
-    });
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat4 inverse_checked_abort"),
+        || {
+            for value in &lhs4_cases {
+                black_box(
+                    black_box(value.clone())
+                        .inverse_checked_with_abort(&signal)
+                        .unwrap(),
+                );
+            }
+        },
+    );
     trace_dispatch_row(format!("matrix_ops/{label}/mat4 powi"), || {
         for value in &lhs4_cases {
             black_box(black_box(value.clone()).powi(3).unwrap());
@@ -1607,33 +1960,36 @@ fn bench_matrix_operations_for<F>(
             black_box(black_box(value.clone()).powi_checked(3).unwrap());
         }
     });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat4 powi_checked_abort"), || {
-        for value in &lhs4_cases {
-            black_box(
-                black_box(value.clone())
-                    .powi_checked_with_abort(3, &signal)
-                    .unwrap(),
-            );
-        }
-    });
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat4 powi_checked_abort"),
+        || {
+            for value in &lhs4_cases {
+                black_box(
+                    black_box(value.clone())
+                        .powi_checked_with_abort(3, &signal)
+                        .unwrap(),
+                );
+            }
+        },
+    );
     trace_dispatch_row(format!("matrix_ops/{label}/mat4 powi_negative"), || {
         for value in &lhs4_cases {
             black_box(black_box(value.clone()).powi(-2).unwrap());
         }
     });
+    trace_dispatch_row(format!("matrix_ops/{label}/mat4 powi_negative_one"), || {
+        for value in &lhs4_cases {
+            black_box(black_box(value.clone()).powi(-1).unwrap());
+        }
+    });
     trace_dispatch_row(
-        format!("matrix_ops/{label}/mat4 powi_negative_one"),
+        format!("matrix_ops/{label}/mat4 powi_checked_negative"),
         || {
             for value in &lhs4_cases {
-                black_box(black_box(value.clone()).powi(-1).unwrap());
+                black_box(black_box(value.clone()).powi_checked(-2).unwrap());
             }
         },
     );
-    trace_dispatch_row(format!("matrix_ops/{label}/mat4 powi_checked_negative"), || {
-        for value in &lhs4_cases {
-            black_box(black_box(value.clone()).powi_checked(-2).unwrap());
-        }
-    });
     trace_dispatch_row(
         format!("matrix_ops/{label}/mat4 div_matrix_checked"),
         || {
@@ -1652,22 +2008,28 @@ fn bench_matrix_operations_for<F>(
             for index in 0..lhs4_cases.len() {
                 black_box(
                     black_box(lhs4_cases[index].clone())
-                        .div_matrix_checked_with_abort(black_box(rhs4_cases[index].clone()), &signal)
+                        .div_matrix_checked_with_abort(
+                            black_box(rhs4_cases[index].clone()),
+                            &signal,
+                        )
                         .unwrap(),
                 );
             }
         },
     );
-    trace_dispatch_row(format!("matrix_ops/{label}/mat4 direct_div_matrix_checked"), || {
-        let divisor = black_box(rhs4_cases[0].clone());
-        for index in 0..lhs4_cases.len() {
-            black_box(
-                black_box(lhs4_cases[index].clone())
-                    .div_matrix_checked(black_box(divisor.clone()))
-                    .unwrap(),
-            );
-        }
-    });
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat4 direct_div_matrix_checked"),
+        || {
+            let divisor = black_box(rhs4_cases[0].clone());
+            for index in 0..lhs4_cases.len() {
+                black_box(
+                    black_box(lhs4_cases[index].clone())
+                        .div_matrix_checked(black_box(divisor.clone()))
+                        .unwrap(),
+                );
+            }
+        },
+    );
     trace_dispatch_row(
         format!("matrix_ops/{label}/mat4 direct_div_matrix_checked_abort"),
         || {
@@ -1687,12 +2049,15 @@ fn bench_matrix_operations_for<F>(
             black_box(divisor.clone().inverse().unwrap());
         }
     });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat4 direct_inverse_checked"), || {
-        let divisor = black_box(rhs4_cases[0].clone());
-        for _ in 0..lhs4_cases.len() {
-            black_box(divisor.clone().inverse_checked().unwrap());
-        }
-    });
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat4 direct_inverse_checked"),
+        || {
+            let divisor = black_box(rhs4_cases[0].clone());
+            for _ in 0..lhs4_cases.len() {
+                black_box(divisor.clone().inverse_checked().unwrap());
+            }
+        },
+    );
     trace_dispatch_row(
         format!("matrix_ops/{label}/mat4 direct_inverse_checked_abort"),
         || {
@@ -1702,12 +2067,15 @@ fn bench_matrix_operations_for<F>(
             }
         },
     );
-    trace_dispatch_row(format!("matrix_ops/{label}/mat4 direct_powi_negative"), || {
-        let divisor = black_box(rhs4_cases[0].clone());
-        for _ in 0..lhs4_cases.len() {
-            black_box(divisor.clone().powi(-2).unwrap());
-        }
-    });
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat4 direct_powi_negative"),
+        || {
+            let divisor = black_box(rhs4_cases[0].clone());
+            for _ in 0..lhs4_cases.len() {
+                black_box(divisor.clone().powi(-2).unwrap());
+            }
+        },
+    );
     trace_dispatch_row(
         format!("matrix_ops/{label}/mat4 direct_powi_negative_one"),
         || {
@@ -1725,29 +2093,35 @@ fn bench_matrix_operations_for<F>(
             );
         }
     });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat4 affine_inverse"), || {
-        for value in &lhs4_affine_cases {
-            black_box(black_box(value.clone()).inverse_checked().unwrap());
-        }
-    });
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat4 affine_inverse_checked"),
+        || {
+            for value in &lhs4_affine_cases {
+                black_box(black_box(value.clone()).inverse_checked().unwrap());
+            }
+        },
+    );
     trace_dispatch_row(format!("matrix_ops/{label}/mat4 affine_div_matrix"), || {
         for index in 0..lhs4_affine_cases.len() {
             black_box(
                 (black_box(lhs4_affine_cases[index].clone())
                     / black_box(rhs4_affine_cases[index].clone()))
-                    .unwrap(),
+                .unwrap(),
             );
         }
     });
-    trace_dispatch_row(format!("matrix_ops/{label}/mat4 affine_div_matrix_checked"), || {
-        for index in 0..lhs4_affine_cases.len() {
-            black_box(
-                black_box(lhs4_affine_cases[index].clone())
-                    .div_matrix_checked(black_box(rhs4_affine_cases[index].clone()))
-                    .unwrap(),
-            );
-        }
-    });
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat4 affine_div_matrix_checked"),
+        || {
+            for index in 0..lhs4_affine_cases.len() {
+                black_box(
+                    black_box(lhs4_affine_cases[index].clone())
+                        .div_matrix_checked(black_box(rhs4_affine_cases[index].clone()))
+                        .unwrap(),
+                );
+            }
+        },
+    );
     trace_dispatch_row(
         format!("matrix_ops/{label}/mat4 affine_div_matrix_checked_abort"),
         || {
@@ -1790,15 +2164,18 @@ fn bench_matrix_operations_for<F>(
             }
         },
     );
-    trace_dispatch_row(format!("matrix_ops/{label}/mat4 affine_div_matrix_translation"), || {
-        for index in 0..lhs4_affine_translation_cases.len() {
-            black_box(
-                (black_box(lhs4_affine_translation_cases[index].clone())
-                    / black_box(rhs4_affine_translation_cases[index].clone()))
+    trace_dispatch_row(
+        format!("matrix_ops/{label}/mat4 affine_div_matrix_translation"),
+        || {
+            for index in 0..lhs4_affine_translation_cases.len() {
+                black_box(
+                    (black_box(lhs4_affine_translation_cases[index].clone())
+                        / black_box(rhs4_affine_translation_cases[index].clone()))
                     .unwrap(),
-            );
-        }
-    });
+                );
+            }
+        },
+    );
     trace_dispatch_row(
         format!("matrix_ops/{label}/mat4 translated_diagonal_direction_transform"),
         || {
@@ -1836,20 +2213,6 @@ fn bench_matrix_operations_for<F>(
         },
     );
     trace_dispatch_row(
-        format!("matrix_ops/{label}/mat4 identity_direction_transform_direct"),
-        || {
-            let matrix = black_box(&identity_matrix4);
-            black_box(matrix.transform_vec4_direction(black_box(&translated_diagonal_direction)));
-        },
-    );
-    trace_dispatch_row(
-        format!("matrix_ops/{label}/mat4 identity_point_transform_direct"),
-        || {
-            let matrix = black_box(&identity_matrix4);
-            black_box(matrix.transform_vec4_point(black_box(&translated_diagonal_point)));
-        },
-    );
-    trace_dispatch_row(
         format!("matrix_ops/{label}/mat4 identity_direction_transform_generic"),
         || {
             black_box(
@@ -1862,8 +2225,7 @@ fn bench_matrix_operations_for<F>(
         format!("matrix_ops/{label}/mat4 identity_point_transform_generic"),
         || {
             black_box(
-                black_box(&identity_matrix4)
-                    .transform_vec4(black_box(&translated_diagonal_point)),
+                black_box(&identity_matrix4).transform_vec4(black_box(&translated_diagonal_point)),
             );
         },
     );
@@ -1903,15 +2265,10 @@ fn bench_matrix_operations_for<F>(
         format!("matrix_ops/{label}/mat4 translated_diagonal_direction_batch_assumed"),
         || {
             let matrix = black_box(&translated_diagonal_direction_matrix);
-            black_box(matrix.transform_vec4_direction_batch(black_box(&translated_diagonal_direction_batch)));
-        },
-    );
-    trace_dispatch_row(
-        format!("matrix_ops/{label}/mat4 translated_diagonal_direction_batch_public_assumed"),
-        || {
             black_box(
-                black_box(&translated_diagonal_direction_matrix)
-                    .transform_vec4_direction_batch(black_box(&translated_diagonal_direction_batch)),
+                matrix.transform_vec4_direction_batch(black_box(
+                    &translated_diagonal_direction_batch,
+                )),
             );
         },
     );
@@ -1919,15 +2276,8 @@ fn bench_matrix_operations_for<F>(
         format!("matrix_ops/{label}/mat4 translated_diagonal_point_batch_assumed"),
         || {
             let matrix = black_box(&translated_diagonal_direction_matrix);
-            black_box(matrix.transform_vec4_point_batch(black_box(&translated_diagonal_point_batch)));
-        },
-    );
-    trace_dispatch_row(
-        format!("matrix_ops/{label}/mat4 translated_diagonal_point_batch_public_assumed"),
-        || {
             black_box(
-                black_box(&translated_diagonal_direction_matrix)
-                    .transform_vec4_point_batch(black_box(&translated_diagonal_point_batch)),
+                matrix.transform_vec4_point_batch(black_box(&translated_diagonal_point_batch)),
             );
         },
     );
@@ -1949,14 +2299,20 @@ fn bench_matrix_operations_for<F>(
         format!("matrix_ops/{label}/mat4 identity_direction_batch_assumed"),
         || {
             let matrix = black_box(&identity_matrix4);
-            black_box(matrix.transform_vec4_direction_batch(black_box(&translated_diagonal_direction_batch)));
+            black_box(
+                matrix.transform_vec4_direction_batch(black_box(
+                    &translated_diagonal_direction_batch,
+                )),
+            );
         },
     );
     trace_dispatch_row(
         format!("matrix_ops/{label}/mat4 identity_point_batch_assumed"),
         || {
             let matrix = black_box(&identity_matrix4);
-            black_box(matrix.transform_vec4_point_batch(black_box(&translated_diagonal_point_batch)));
+            black_box(
+                matrix.transform_vec4_point_batch(black_box(&translated_diagonal_point_batch)),
+            );
         },
     );
     trace_dispatch_row(format!("matrix_ops/{label}/mat4 bitxor"), || {
@@ -1996,43 +2352,66 @@ fn bench_matrix_operations_for<F>(
     group.bench_function(format!("{label}/mat3 known_uniform_scale_inverse"), |b| {
         b.iter(|| {
             black_box(
-                Matrix3::uniform_scale_inverse(black_box(uniform_scale_value.clone()))
-                    .unwrap(),
+                Matrix3::uniform_scale_inverse(black_box(uniform_scale_value.clone())).unwrap(),
             )
         })
     });
-        group.bench_function(format!("{label}/mat3 known_diagonal_inverse"), |b| {
+    group.bench_function(format!("{label}/mat3 known_diagonal_inverse"), |b| {
+        b.iter(|| {
+            black_box(Matrix3::diagonal_inverse(black_box(diagonal_values3.clone())).unwrap())
+        })
+    });
+    group.bench_function(
+        format!("{label}/mat3 known_upper_triangular_inverse"),
+        |b| {
             b.iter(|| {
-                black_box(Matrix3::diagonal_inverse(black_box(diagonal_values3.clone())).unwrap())
+                black_box(
+                    black_box(upper_triangular_matrix3.clone())
+                        .upper_triangular_inverse()
+                        .unwrap(),
+                )
             })
-        });
-    group.bench_function(format!("{label}/mat3 known_upper_triangular_inverse"), |b| {
-        b.iter(|| black_box(black_box(upper_triangular_matrix3.clone()).upper_triangular_inverse().unwrap()))
-    });
-    group.bench_function(format!("{label}/mat3 known_lower_triangular_inverse"), |b| {
-        b.iter(|| black_box(black_box(lower_triangular_matrix3.clone()).lower_triangular_inverse().unwrap()))
-    });
+        },
+    );
+    group.bench_function(
+        format!("{label}/mat3 known_lower_triangular_inverse"),
+        |b| {
+            b.iter(|| {
+                black_box(
+                    black_box(lower_triangular_matrix3.clone())
+                        .lower_triangular_inverse()
+                        .unwrap(),
+                )
+            })
+        },
+    );
     // Bench checked triangular inverse variants to keep error-aware structural
     // dispatch observable at steady state.
     // Golub & Van Loan, *Matrix Computations* (4th ed.); Yap, 1997.
-    group.bench_function(format!("{label}/mat3 known_upper_triangular_inverse_checked"), |b| {
-        b.iter(|| {
-            black_box(
-                black_box(upper_triangular_matrix3.clone())
-                    .upper_triangular_inverse_checked()
-                    .unwrap(),
-            )
-        })
-    });
-    group.bench_function(format!("{label}/mat3 known_lower_triangular_inverse_checked"), |b| {
-        b.iter(|| {
-            black_box(
-                black_box(lower_triangular_matrix3.clone())
-                    .lower_triangular_inverse_checked()
-                    .unwrap(),
-            )
-        })
-    });
+    group.bench_function(
+        format!("{label}/mat3 known_upper_triangular_inverse_checked"),
+        |b| {
+            b.iter(|| {
+                black_box(
+                    black_box(upper_triangular_matrix3.clone())
+                        .upper_triangular_inverse_checked()
+                        .unwrap(),
+                )
+            })
+        },
+    );
+    group.bench_function(
+        format!("{label}/mat3 known_lower_triangular_inverse_checked"),
+        |b| {
+            b.iter(|| {
+                black_box(
+                    black_box(lower_triangular_matrix3.clone())
+                        .lower_triangular_inverse_checked()
+                        .unwrap(),
+                )
+            })
+        },
+    );
     group.bench_function(format!("{label}/mat3 known_diagonal_div_matrix"), |b| {
         b.iter(|| {
             black_box(
@@ -2042,24 +2421,30 @@ fn bench_matrix_operations_for<F>(
             )
         })
     });
-    group.bench_function(format!("{label}/mat3 known_upper_triangular_div_matrix"), |b| {
-        b.iter(|| {
-            black_box(
-                black_box(lhs3_cases[0].clone())
-                    .div_upper_triangular(black_box(upper_triangular_matrix3.clone()))
-                    .unwrap(),
-            )
-        })
-    });
-    group.bench_function(format!("{label}/mat3 known_lower_triangular_div_matrix"), |b| {
-        b.iter(|| {
-            black_box(
-                black_box(lhs3_cases[0].clone())
-                    .div_lower_triangular(black_box(lower_triangular_matrix3.clone()))
-                    .unwrap(),
-            )
-        })
-    });
+    group.bench_function(
+        format!("{label}/mat3 known_upper_triangular_div_matrix"),
+        |b| {
+            b.iter(|| {
+                black_box(
+                    black_box(lhs3_cases[0].clone())
+                        .div_upper_triangular(black_box(upper_triangular_matrix3.clone()))
+                        .unwrap(),
+                )
+            })
+        },
+    );
+    group.bench_function(
+        format!("{label}/mat3 known_lower_triangular_div_matrix"),
+        |b| {
+            b.iter(|| {
+                black_box(
+                    black_box(lhs3_cases[0].clone())
+                        .div_lower_triangular(black_box(lower_triangular_matrix3.clone()))
+                        .unwrap(),
+                )
+            })
+        },
+    );
     group.bench_function(format!("{label}/mat3 known_diagonal_div_vector"), |b| {
         b.iter(|| {
             black_box(
@@ -2072,22 +2457,25 @@ fn bench_matrix_operations_for<F>(
             )
         })
     });
-    group.bench_function(format!("{label}/mat3 known_uniform_diagonal_div_vector"), |b| {
-        b.iter(|| {
-            black_box(
-                black_box(&lhs3_cases[0])
-                    .div_diagonal_vector(
-                        black_box([
-                            uniform_scale_value.clone(),
-                            uniform_scale_value.clone(),
-                            uniform_scale_value.clone(),
-                        ]),
-                        black_box(&vector3_cases[0]),
-                    )
-                    .unwrap(),
-            )
-        })
-    });
+    group.bench_function(
+        format!("{label}/mat3 known_uniform_diagonal_div_vector"),
+        |b| {
+            b.iter(|| {
+                black_box(
+                    black_box(&lhs3_cases[0])
+                        .div_diagonal_vector(
+                            black_box([
+                                uniform_scale_value.clone(),
+                                uniform_scale_value.clone(),
+                                uniform_scale_value.clone(),
+                            ]),
+                            black_box(&vector3_cases[0]),
+                        )
+                        .unwrap(),
+                )
+            })
+        },
+    );
     group.bench_function(format!("{label}/mat3 inverse_checked"), |b| {
         let cursor = Cell::new(0);
         b.iter(|| {
@@ -2229,19 +2617,22 @@ fn bench_matrix_operations_for<F>(
             )
         })
     });
-    group.bench_function(format!("{label}/mat3 direct_div_matrix_checked_abort"), |b| {
-        let cursor = Cell::new(0);
-        let divisor = rhs3_cases[0].clone();
-        b.iter(|| {
-            let index = cursor.get();
-            cursor.set((index + 1) % lhs3_cases.len());
-            black_box(
-                black_box(lhs3_cases[index].clone())
-                    .div_matrix_checked_with_abort(black_box(divisor.clone()), &signal)
-                    .unwrap(),
-            )
-        })
-    });
+    group.bench_function(
+        format!("{label}/mat3 direct_div_matrix_checked_abort"),
+        |b| {
+            let cursor = Cell::new(0);
+            let divisor = rhs3_cases[0].clone();
+            b.iter(|| {
+                let index = cursor.get();
+                cursor.set((index + 1) % lhs3_cases.len());
+                black_box(
+                    black_box(lhs3_cases[index].clone())
+                        .div_matrix_checked_with_abort(black_box(divisor.clone()), &signal)
+                        .unwrap(),
+                )
+            })
+        },
+    );
     group.bench_function(format!("{label}/mat3 affine_div_matrix_translation"), |b| {
         let cursor = Cell::new(0);
         b.iter(|| {
@@ -2250,7 +2641,7 @@ fn bench_matrix_operations_for<F>(
             black_box(
                 (black_box(lhs3_affine_translation_cases[index].clone())
                     / black_box(rhs3_affine_translation_cases[index].clone()))
-                    .unwrap(),
+                .unwrap(),
             );
         })
     });
@@ -2260,12 +2651,13 @@ fn bench_matrix_operations_for<F>(
             let index = cursor.get();
             cursor.set((index + 1) % lhs3_affine_cases.len());
             black_box(
-                (black_box(lhs3_affine_cases[index].clone()) / black_box(rhs3_affine_cases[index].clone()))
-                    .unwrap(),
+                (black_box(lhs3_affine_cases[index].clone())
+                    / black_box(rhs3_affine_cases[index].clone()))
+                .unwrap(),
             );
         })
     });
-    group.bench_function(format!("{label}/mat3 affine_inverse"), |b| {
+    group.bench_function(format!("{label}/mat3 affine_inverse_checked"), |b| {
         let cursor = Cell::new(0);
         b.iter(|| {
             black_box(
@@ -2400,43 +2792,53 @@ fn bench_matrix_operations_for<F>(
             ))
         })
     });
-    group.bench_function(format!("{label}/mat4 known_signed_permutation_inverse"), |b| {
-        b.iter(|| {
-            black_box(Matrix4::signed_permutation_inverse(black_box(permutation4)))
-        })
-    });
-    group.bench_function(format!("{label}/mat4 known_signed_permutation_div_matrix"), |b| {
-        b.iter(|| {
-            black_box(
-                black_box(lhs4_cases[0].clone())
-                    .div_signed_permutation(black_box(permutation4)),
-            )
-        })
-    });
-    group.bench_function(format!("{label}/mat4 known_signed_permutation_transform"), |b| {
-        b.iter(|| {
-            black_box(Matrix4::transform_signed_rows(
-                black_box(signed_permutation_rows4),
-                black_box(&vector4_cases[0]),
-            ))
-        })
-    });
-    group.bench_function(format!("{label}/mat4 known_signed_permutation_batch"), |b| {
-        b.iter(|| {
-            black_box(Matrix4::transform_signed_rows_batch(
-                black_box(signed_permutation_rows4),
-                black_box(&translated_diagonal_point_batch),
-            ).unwrap())
-        })
-    });
+    group.bench_function(
+        format!("{label}/mat4 known_signed_permutation_inverse"),
+        |b| b.iter(|| black_box(Matrix4::signed_permutation_inverse(black_box(permutation4)))),
+    );
+    group.bench_function(
+        format!("{label}/mat4 known_signed_permutation_div_matrix"),
+        |b| {
+            b.iter(|| {
+                black_box(
+                    black_box(lhs4_cases[0].clone())
+                        .div_signed_permutation(black_box(permutation4)),
+                )
+            })
+        },
+    );
+    group.bench_function(
+        format!("{label}/mat4 known_signed_permutation_transform"),
+        |b| {
+            b.iter(|| {
+                black_box(Matrix4::transform_signed_rows(
+                    black_box(signed_permutation_rows4),
+                    black_box(&vector4_cases[0]),
+                ))
+            })
+        },
+    );
+    group.bench_function(
+        format!("{label}/mat4 known_signed_permutation_batch"),
+        |b| {
+            b.iter(|| {
+                black_box(
+                    Matrix4::transform_signed_rows_batch(
+                        black_box(signed_permutation_rows4),
+                        black_box(&translated_diagonal_point_batch),
+                    )
+                    .unwrap(),
+                )
+            })
+        },
+    );
     group.bench_function(format!("{label}/mat4 uniform_scale_inverse"), |b| {
         b.iter(|| black_box(black_box(uniform_scale_matrix4.clone()).inverse().unwrap()))
     });
     group.bench_function(format!("{label}/mat4 known_uniform_scale_inverse"), |b| {
         b.iter(|| {
             black_box(
-                Matrix4::uniform_scale_inverse(black_box(uniform_scale_value.clone()))
-                    .unwrap(),
+                Matrix4::uniform_scale_inverse(black_box(uniform_scale_value.clone())).unwrap(),
             )
         })
     });
@@ -2445,45 +2847,57 @@ fn bench_matrix_operations_for<F>(
             black_box(Matrix4::diagonal_inverse(black_box(diagonal_values4.clone())).unwrap())
         })
     });
-    group.bench_function(format!("{label}/mat4 known_upper_triangular_inverse"), |b| {
-        b.iter(|| {
-            black_box(
-                black_box(upper_triangular_matrix4.clone())
-                    .upper_triangular_inverse()
-                    .unwrap(),
-            )
-        })
-    });
-    group.bench_function(format!("{label}/mat4 known_lower_triangular_inverse"), |b| {
-        b.iter(|| {
-            black_box(
-                black_box(lower_triangular_matrix4.clone())
-                    .lower_triangular_inverse()
-                    .unwrap(),
-            )
-        })
-    });
+    group.bench_function(
+        format!("{label}/mat4 known_upper_triangular_inverse"),
+        |b| {
+            b.iter(|| {
+                black_box(
+                    black_box(upper_triangular_matrix4.clone())
+                        .upper_triangular_inverse()
+                        .unwrap(),
+                )
+            })
+        },
+    );
+    group.bench_function(
+        format!("{label}/mat4 known_lower_triangular_inverse"),
+        |b| {
+            b.iter(|| {
+                black_box(
+                    black_box(lower_triangular_matrix4.clone())
+                        .lower_triangular_inverse()
+                        .unwrap(),
+                )
+            })
+        },
+    );
     // Bench checked triangular inverse variants to keep error-aware structural
     // dispatch observable at steady state.
     // Golub & Van Loan, *Matrix Computations* (4th ed.); Yap, 1997.
-    group.bench_function(format!("{label}/mat4 known_upper_triangular_inverse_checked"), |b| {
-        b.iter(|| {
-            black_box(
-                black_box(upper_triangular_matrix4.clone())
-                    .upper_triangular_inverse_checked()
-                    .unwrap(),
-            )
-        })
-    });
-    group.bench_function(format!("{label}/mat4 known_lower_triangular_inverse_checked"), |b| {
-        b.iter(|| {
-            black_box(
-                black_box(lower_triangular_matrix4.clone())
-                    .lower_triangular_inverse_checked()
-                    .unwrap(),
-            )
-        })
-    });
+    group.bench_function(
+        format!("{label}/mat4 known_upper_triangular_inverse_checked"),
+        |b| {
+            b.iter(|| {
+                black_box(
+                    black_box(upper_triangular_matrix4.clone())
+                        .upper_triangular_inverse_checked()
+                        .unwrap(),
+                )
+            })
+        },
+    );
+    group.bench_function(
+        format!("{label}/mat4 known_lower_triangular_inverse_checked"),
+        |b| {
+            b.iter(|| {
+                black_box(
+                    black_box(lower_triangular_matrix4.clone())
+                        .lower_triangular_inverse_checked()
+                        .unwrap(),
+                )
+            })
+        },
+    );
     group.bench_function(format!("{label}/mat4 known_diagonal_div_matrix"), |b| {
         b.iter(|| {
             black_box(
@@ -2493,24 +2907,30 @@ fn bench_matrix_operations_for<F>(
             )
         })
     });
-    group.bench_function(format!("{label}/mat4 known_upper_triangular_div_matrix"), |b| {
-        b.iter(|| {
-            black_box(
-                black_box(lhs4_cases[0].clone())
-                    .div_upper_triangular(black_box(upper_triangular_matrix4.clone()))
-                    .unwrap(),
-            )
-        })
-    });
-    group.bench_function(format!("{label}/mat4 known_lower_triangular_div_matrix"), |b| {
-        b.iter(|| {
-            black_box(
-                black_box(lhs4_cases[0].clone())
-                    .div_lower_triangular(black_box(lower_triangular_matrix4.clone()))
-                    .unwrap(),
-            )
-        })
-    });
+    group.bench_function(
+        format!("{label}/mat4 known_upper_triangular_div_matrix"),
+        |b| {
+            b.iter(|| {
+                black_box(
+                    black_box(lhs4_cases[0].clone())
+                        .div_upper_triangular(black_box(upper_triangular_matrix4.clone()))
+                        .unwrap(),
+                )
+            })
+        },
+    );
+    group.bench_function(
+        format!("{label}/mat4 known_lower_triangular_div_matrix"),
+        |b| {
+            b.iter(|| {
+                black_box(
+                    black_box(lhs4_cases[0].clone())
+                        .div_lower_triangular(black_box(lower_triangular_matrix4.clone()))
+                        .unwrap(),
+                )
+            })
+        },
+    );
     group.bench_function(format!("{label}/mat4 known_diagonal_div_vector"), |b| {
         b.iter(|| {
             black_box(
@@ -2523,35 +2943,41 @@ fn bench_matrix_operations_for<F>(
             )
         })
     });
-    group.bench_function(format!("{label}/mat4 known_uniform_diagonal_div_vector"), |b| {
-        b.iter(|| {
-            black_box(
-                black_box(&lhs4_cases[0])
-                    .div_diagonal_vector(
-                        black_box([
-                            uniform_scale_value.clone(),
-                            uniform_scale_value.clone(),
-                            uniform_scale_value.clone(),
-                            uniform_scale_value.clone(),
-                        ]),
-                        black_box(&vector4_cases[0]),
-                    )
-                    .unwrap(),
-            )
-        })
-    });
-    group.bench_function(format!("{label}/mat4 known_diagonal_div_vector_direction"), |b| {
-        b.iter(|| {
-            black_box(
-                black_box(&lhs4_cases[0])
-                    .div_diagonal_vector(
-                        black_box(diagonal_values4.clone()),
-                        black_box(&translated_diagonal_direction),
-                    )
-                    .unwrap(),
-            )
-        })
-    });
+    group.bench_function(
+        format!("{label}/mat4 known_uniform_diagonal_div_vector"),
+        |b| {
+            b.iter(|| {
+                black_box(
+                    black_box(&lhs4_cases[0])
+                        .div_diagonal_vector(
+                            black_box([
+                                uniform_scale_value.clone(),
+                                uniform_scale_value.clone(),
+                                uniform_scale_value.clone(),
+                                uniform_scale_value.clone(),
+                            ]),
+                            black_box(&vector4_cases[0]),
+                        )
+                        .unwrap(),
+                )
+            })
+        },
+    );
+    group.bench_function(
+        format!("{label}/mat4 known_diagonal_div_vector_direction"),
+        |b| {
+            b.iter(|| {
+                black_box(
+                    black_box(&lhs4_cases[0])
+                        .div_diagonal_vector(
+                            black_box(diagonal_values4.clone()),
+                            black_box(&translated_diagonal_direction),
+                        )
+                        .unwrap(),
+                )
+            })
+        },
+    );
     group.bench_function(
         format!("{label}/mat4 known_uniform_diagonal_div_vector_direction"),
         |b| {
@@ -2572,47 +2998,56 @@ fn bench_matrix_operations_for<F>(
             })
         },
     );
-    group.bench_function(format!("{label}/mat4 known_diagonal_div_vector_direction_only"), |b| {
-        b.iter(|| {
-            black_box(
-                black_box(&lhs4_cases[0])
-                    .div_diagonal_direction_vector(
-                        black_box(diagonal_values4.clone()),
-                        black_box(&translated_diagonal_direction),
-                    )
-                    .unwrap(),
-            )
-        })
-    });
-    group.bench_function(format!("{label}/mat4 known_diagonal_div_vector_point"), |b| {
-        b.iter(|| {
-            black_box(
-                black_box(&lhs4_cases[0])
-                    .div_diagonal_vector(
-                        black_box(diagonal_values4.clone()),
-                        black_box(&translated_diagonal_point),
-                    )
-                    .unwrap(),
-            )
-        })
-    });
-    group.bench_function(format!("{label}/mat4 known_uniform_diagonal_div_vector_point"), |b| {
-        b.iter(|| {
-            black_box(
-                black_box(&lhs4_cases[0])
-                    .div_diagonal_vector(
-                        black_box([
-                            uniform_scale_value.clone(),
-                            uniform_scale_value.clone(),
-                            uniform_scale_value.clone(),
-                            uniform_scale_value.clone(),
-                        ]),
-                        black_box(&translated_diagonal_point),
-                    )
-                    .unwrap(),
-            )
-        })
-    });
+    group.bench_function(
+        format!("{label}/mat4 known_diagonal_div_vector_direction_only"),
+        |b| {
+            b.iter(|| {
+                black_box(
+                    black_box(&lhs4_cases[0])
+                        .div_diagonal_direction_vector(
+                            black_box(diagonal_values4.clone()),
+                            black_box(&translated_diagonal_direction),
+                        )
+                        .unwrap(),
+                )
+            })
+        },
+    );
+    group.bench_function(
+        format!("{label}/mat4 known_diagonal_div_vector_point"),
+        |b| {
+            b.iter(|| {
+                black_box(
+                    black_box(&lhs4_cases[0])
+                        .div_diagonal_vector(
+                            black_box(diagonal_values4.clone()),
+                            black_box(&translated_diagonal_point),
+                        )
+                        .unwrap(),
+                )
+            })
+        },
+    );
+    group.bench_function(
+        format!("{label}/mat4 known_uniform_diagonal_div_vector_point"),
+        |b| {
+            b.iter(|| {
+                black_box(
+                    black_box(&lhs4_cases[0])
+                        .div_diagonal_vector(
+                            black_box([
+                                uniform_scale_value.clone(),
+                                uniform_scale_value.clone(),
+                                uniform_scale_value.clone(),
+                                uniform_scale_value.clone(),
+                            ]),
+                            black_box(&translated_diagonal_point),
+                        )
+                        .unwrap(),
+                )
+            })
+        },
+    );
     group.bench_function(format!("{label}/mat4 inverse_checked"), |b| {
         let cursor = Cell::new(0);
         b.iter(|| {
@@ -2791,7 +3226,7 @@ fn bench_matrix_operations_for<F>(
             black_box(
                 (black_box(lhs4_affine_translation_cases[index].clone())
                     / black_box(rhs4_affine_translation_cases[index].clone()))
-                    .unwrap(),
+                .unwrap(),
             )
         })
     });
@@ -2807,33 +3242,39 @@ fn bench_matrix_operations_for<F>(
             )
         })
     });
-    group.bench_function(format!("{label}/mat4 affine_div_matrix_checked_abort"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| {
-            let index = cursor.get();
-            cursor.set((index + 1) % lhs4_affine_cases.len());
-            black_box(
-                black_box(lhs4_affine_cases[index].clone())
-                    .div_matrix_checked_with_abort(
-                        black_box(rhs4_affine_cases[index].clone()),
-                        &signal,
-                    )
-                    .unwrap(),
-            )
-        })
-    });
-    group.bench_function(format!("{label}/mat4 affine_div_matrix_translation_checked"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| {
-            let index = cursor.get();
-            cursor.set((index + 1) % lhs4_affine_translation_cases.len());
-            black_box(
-                black_box(lhs4_affine_translation_cases[index].clone())
-                    .div_matrix_checked(black_box(rhs4_affine_translation_cases[index].clone()))
-                    .unwrap(),
-            )
-        })
-    });
+    group.bench_function(
+        format!("{label}/mat4 affine_div_matrix_checked_abort"),
+        |b| {
+            let cursor = Cell::new(0);
+            b.iter(|| {
+                let index = cursor.get();
+                cursor.set((index + 1) % lhs4_affine_cases.len());
+                black_box(
+                    black_box(lhs4_affine_cases[index].clone())
+                        .div_matrix_checked_with_abort(
+                            black_box(rhs4_affine_cases[index].clone()),
+                            &signal,
+                        )
+                        .unwrap(),
+                )
+            })
+        },
+    );
+    group.bench_function(
+        format!("{label}/mat4 affine_div_matrix_translation_checked"),
+        |b| {
+            let cursor = Cell::new(0);
+            b.iter(|| {
+                let index = cursor.get();
+                cursor.set((index + 1) % lhs4_affine_translation_cases.len());
+                black_box(
+                    black_box(lhs4_affine_translation_cases[index].clone())
+                        .div_matrix_checked(black_box(rhs4_affine_translation_cases[index].clone()))
+                        .unwrap(),
+                )
+            })
+        },
+    );
     group.bench_function(
         format!("{label}/mat4 affine_div_matrix_translation_checked_abort"),
         |b| {
@@ -2889,19 +3330,22 @@ fn bench_matrix_operations_for<F>(
             )
         })
     });
-    group.bench_function(format!("{label}/mat4 direct_div_matrix_checked_abort"), |b| {
-        let cursor = Cell::new(0);
-        let divisor = rhs4_cases[0].clone();
-        b.iter(|| {
-            let index = cursor.get();
-            cursor.set((index + 1) % lhs4_cases.len());
-            black_box(
-                black_box(lhs4_cases[index].clone())
-                    .div_matrix_checked_with_abort(black_box(divisor.clone()), &signal)
-                    .unwrap(),
-            )
-        })
-    });
+    group.bench_function(
+        format!("{label}/mat4 direct_div_matrix_checked_abort"),
+        |b| {
+            let cursor = Cell::new(0);
+            let divisor = rhs4_cases[0].clone();
+            b.iter(|| {
+                let index = cursor.get();
+                cursor.set((index + 1) % lhs4_cases.len());
+                black_box(
+                    black_box(lhs4_cases[index].clone())
+                        .div_matrix_checked_with_abort(black_box(divisor.clone()), &signal)
+                        .unwrap(),
+                )
+            })
+        },
+    );
     group.bench_function(format!("{label}/mat4 direct_inverse"), |b| {
         let divisor = rhs4_cases[0].clone();
         b.iter(|| black_box(divisor.clone().inverse().unwrap()))
@@ -2933,67 +3377,59 @@ fn bench_matrix_operations_for<F>(
             })
         },
     );
-    group.bench_function(format!("{label}/mat4 translated_diagonal_direction_batch"), |b| {
-        let matrix = &translated_diagonal_direction_matrix;
-        b.iter(|| black_box(matrix.transform_vec4_batch(black_box(&translated_diagonal_direction_batch))))
-    });
-    group.bench_function(format!("{label}/mat4 translated_diagonal_direction_batch_assumed"), |b| {
-        let matrix = &translated_diagonal_direction_matrix;
-        b.iter(|| black_box(matrix.transform_vec4_direction_batch(black_box(&translated_diagonal_direction_batch))))
-    });
     group.bench_function(
-        format!("{label}/mat4 translated_diagonal_direction_batch_public_assumed"),
+        format!("{label}/mat4 translated_diagonal_direction_batch"),
         |b| {
+            let matrix = &translated_diagonal_direction_matrix;
             b.iter(|| {
                 black_box(
-                    translated_diagonal_direction_matrix
-                        .transform_vec4_direction_batch(black_box(&translated_diagonal_direction_batch)),
+                    matrix.transform_vec4_batch(black_box(&translated_diagonal_direction_batch)),
                 )
+            })
+        },
+    );
+    group.bench_function(
+        format!("{label}/mat4 translated_diagonal_direction_batch_assumed"),
+        |b| {
+            let matrix = &translated_diagonal_direction_matrix;
+            b.iter(|| {
+                black_box(matrix.transform_vec4_direction_batch(black_box(
+                    &translated_diagonal_direction_batch,
+                )))
             })
         },
     );
     group.bench_function(format!("{label}/mat4 identity_direction_transform"), |b| {
         b.iter(|| {
             black_box(
-                identity_matrix4.transform_vec4_direction(black_box(&translated_diagonal_direction)),
+                identity_matrix4
+                    .transform_vec4_direction(black_box(&translated_diagonal_direction)),
             )
-        })
-    });
-    group.bench_function(format!("{label}/mat4 identity_direction_transform_direct"), |b| {
-        let matrix = &identity_matrix4;
-        b.iter(|| {
-            black_box(matrix.transform_vec4_direction(black_box(
-                &translated_diagonal_direction,
-            )))
         })
     });
     group.bench_function(format!("{label}/mat4 identity_point_transform"), |b| {
         b.iter(|| {
-            black_box(identity_matrix4.transform_vec4_point(black_box(
-                &translated_diagonal_point,
-            )))
+            black_box(identity_matrix4.transform_vec4_point(black_box(&translated_diagonal_point)))
         })
     });
-    group.bench_function(format!("{label}/mat4 identity_point_transform_direct"), |b| {
-        let matrix = &identity_matrix4;
-        b.iter(|| black_box(matrix.transform_vec4_point(black_box(&translated_diagonal_point))))
-    });
-    group.bench_function(format!("{label}/mat4 identity_direction_transform_generic"), |b| {
-        b.iter(|| {
-            black_box(
-                identity_matrix4
-                    .transform_vec4(black_box(&translated_diagonal_direction)),
-            )
-        })
-    });
-    group.bench_function(format!("{label}/mat4 identity_point_transform_generic"), |b| {
-        b.iter(|| {
-            black_box(
-                identity_matrix4
-                    .transform_vec4(black_box(&translated_diagonal_point)),
-            )
-        })
-    });
+    group.bench_function(
+        format!("{label}/mat4 identity_direction_transform_generic"),
+        |b| {
+            b.iter(|| {
+                black_box(
+                    identity_matrix4.transform_vec4(black_box(&translated_diagonal_direction)),
+                )
+            })
+        },
+    );
+    group.bench_function(
+        format!("{label}/mat4 identity_point_transform_generic"),
+        |b| {
+            b.iter(|| {
+                black_box(identity_matrix4.transform_vec4(black_box(&translated_diagonal_point)))
+            })
+        },
+    );
     group.bench_function(
         format!("{label}/mat4 translated_diagonal_direction_transform_generic"),
         |b| {
@@ -3016,32 +3452,44 @@ fn bench_matrix_operations_for<F>(
             })
         },
     );
-    group.bench_function(format!("{label}/mat4 translated_diagonal_point_batch"), |b| {
-        let matrix = &translated_diagonal_direction_matrix;
-        b.iter(|| black_box(matrix.transform_vec4_batch(black_box(&translated_diagonal_point_batch))))
-    });
-    group.bench_function(format!("{label}/mat4 translated_diagonal_point_batch_assumed"), |b| {
-        let matrix = &translated_diagonal_direction_matrix;
-        b.iter(|| black_box(matrix.transform_vec4_point_batch(black_box(&translated_diagonal_point_batch))))
-    });
     group.bench_function(
-        format!("{label}/mat4 translated_diagonal_point_batch_public_assumed"),
+        format!("{label}/mat4 translated_diagonal_point_batch"),
         |b| {
+            let matrix = &translated_diagonal_direction_matrix;
+            b.iter(|| {
+                black_box(matrix.transform_vec4_batch(black_box(&translated_diagonal_point_batch)))
+            })
+        },
+    );
+    group.bench_function(
+        format!("{label}/mat4 translated_diagonal_point_batch_assumed"),
+        |b| {
+            let matrix = &translated_diagonal_direction_matrix;
             b.iter(|| {
                 black_box(
-                    translated_diagonal_direction_matrix
-                        .transform_vec4_point_batch(black_box(&translated_diagonal_point_batch)),
+                    matrix.transform_vec4_point_batch(black_box(&translated_diagonal_point_batch)),
                 )
             })
         },
     );
-    group.bench_function(format!("{label}/mat4 identity_direction_batch_assumed"), |b| {
-        let matrix = &identity_matrix4;
-        b.iter(|| black_box(matrix.transform_vec4_direction_batch(black_box(&translated_diagonal_direction_batch))))
-    });
+    group.bench_function(
+        format!("{label}/mat4 identity_direction_batch_assumed"),
+        |b| {
+            let matrix = &identity_matrix4;
+            b.iter(|| {
+                black_box(matrix.transform_vec4_direction_batch(black_box(
+                    &translated_diagonal_direction_batch,
+                )))
+            })
+        },
+    );
     group.bench_function(format!("{label}/mat4 identity_point_batch_assumed"), |b| {
         let matrix = &identity_matrix4;
-        b.iter(|| black_box(matrix.transform_vec4_point_batch(black_box(&translated_diagonal_point_batch))))
+        b.iter(|| {
+            black_box(
+                matrix.transform_vec4_point_batch(black_box(&translated_diagonal_point_batch)),
+            )
+        })
     });
     group.bench_function(format!("{label}/mat4 bitxor"), |b| {
         let cursor = Cell::new(0);
@@ -3055,7 +3503,7 @@ fn bench_matrix_operations_for<F>(
 /// then with qr (rational parsing of each float's displayed decimal string). The
 /// second model can therefore denote a different input; neither recovers an intended
 /// symbolic pi from a floating constant. External registrars follow in Numerica-label,
-/// GMP and Atom order, each adding thirty-nine rows under the inherited Criterion settings.
+/// GMP and Atom order, each adding 27 rows under the inherited Criterion settings.
 ///
 /// The Numerica label uses Symbolica Float, GMP uses Rug/MPFR, and both request 128
 /// bits at construction. Atom has no precision setting. This wrapper closes
@@ -3113,12 +3561,9 @@ fn bench_targeted_matrix_forms_for<F>(
         // This separate group records selected diagnostic work without asserting its counts.
         // The former 2026-05-09 timing/dispatch narrative is retained, with its unverified
         // current-revision status, in the Rustdoc audit ledger's matrix-helper record.
-        trace_dispatch_row(
-            format!("matrix_forms/{label}/{name}/mat3 inverse"),
-            || {
-                black_box(black_box(lhs3.clone()).inverse().unwrap());
-            },
-        );
+        trace_dispatch_row(format!("matrix_forms/{label}/{name}/mat3 inverse"), || {
+            black_box(black_box(lhs3.clone()).inverse().unwrap());
+        });
         trace_dispatch_row(
             format!("matrix_forms/{label}/{name}/mat3 powi_negative"),
             || {
@@ -3131,12 +3576,9 @@ fn bench_targeted_matrix_forms_for<F>(
                 black_box((black_box(lhs3.clone()) / black_box(rhs3.clone())).unwrap());
             },
         );
-        trace_dispatch_row(
-            format!("matrix_forms/{label}/{name}/mat4 inverse"),
-            || {
-                black_box(black_box(lhs4.clone()).inverse().unwrap());
-            },
-        );
+        trace_dispatch_row(format!("matrix_forms/{label}/{name}/mat4 inverse"), || {
+            black_box(black_box(lhs4.clone()).inverse().unwrap());
+        });
         trace_dispatch_row(
             format!("matrix_forms/{label}/{name}/mat4 powi_negative"),
             || {
@@ -3198,653 +3640,213 @@ fn bench_targeted_matrix_forms(c: &mut Criterion) {
     group.finish();
 }
 
-/// Registers thirty-nine floating matrix rows under the historical Numerica comparison label.
+/// Register 14 Mat3 and 13 Mat4 operations common to the three adapters.
 ///
-/// Uses Numerica's Float through Symbolica with 128-bit imports.
-/// Ordinary scalar/matrix adapter work supplies the
-/// numerical behavior; shared row names do not establish equivalence to native exact
-/// operations or an independently certified accuracy contract.
+/// Each dimension covers zero, identity, transpose, inverse, cube, right
+/// division, negation, addition, subtraction and four scalar operations.
+/// Mat3 also imports a rotating matrix during timing. Each cube calls
+/// `powi(3)` once. Adapter division forms the product with the right inverse.
+/// Four matrix pairs and four nonzero scalars are retained outside timing.
+/// Ordinary `iter` includes cursor advancement, adapter calls on borrowed
+/// inputs, internal cloning and destruction. Zero and identity are fresh.
 ///
-/// Registers twenty-three Mat3 rows and sixteen Mat4 rows. Mat3 has construction,
-/// zero, identity, transpose, three inverse labels, four cube labels, three scalar-
-/// division labels, three right-division labels and six elementwise/scalar operations.
-/// Mat4 has zero/identity/transpose, two inverse labels, three cube labels and eight
-/// other operations; it has no construction row here. Every power/bitxor label calls
-/// powi(3), and checked/abort variants call the same ordinary adapter methods without
-/// native guards, typed Results or cancellation signals. Matrix division is lhs times
-/// inverse(rhs); scalar division maps over every entry.
-///
-/// Retains four paired matrix cases and four scalar values outside timing. Scalars
-/// are imported from 2, 1e-9, -1e9 and floating PI. Each cycling row initializes its
-/// cursor outside iter, then measures selection/index advancement and borrowed adapter
-/// calls, including internal cloning and result destruction. The Mat3 new row instead
-/// imports a rotating raw case inside iter; zero/identity construct inside iter. There
-/// is no explicit output float conversion, numerical oracle, dispatch hook/count check,
-/// certainty receipt or total-work/memory limit. Adapter domain failures are not given
-/// an independent wrapper here; Mat4 inverse retains its no-pivoting restriction.
+/// Inputs must admit the backend operations, including nonzero pivots
+/// throughout the unpivoted Mat4 elimination. No native checks, operator
+/// aliases, signals, dispatch hooks, output conversion or accuracy test
+/// are included. A completed sample alone cannot certify the inverse.
+macro_rules! bench_external_matrix_operations {
+    ($engine:ident, $context:expr, $group:expr, $label:expr) => {{
+        let group = $group;
+        let label = $label;
+        let ctx = $context;
+        let lhs3_cases = sample_mat3_cases().map(|value| $engine::Mat3::new(&ctx, value.m));
+        let rhs3_cases = sample_mat3_b_cases().map(|value| $engine::Mat3::new(&ctx, value.m));
+        let lhs4_cases = sample_mat4_cases().map(|value| $engine::Mat4::new(&ctx, value.m));
+        let rhs4_cases = sample_mat4_b_cases().map(|value| $engine::Mat4::new(&ctx, value.m));
+        let scalar_cases = [2.0, 1.0e-9, -1.0e9, std::f64::consts::PI].map(|value| ctx.f(value));
+
+        group.bench_function(format!("{label}/mat3 new"), |b| {
+            let raw_cases = sample_mat3_cases();
+            let cursor = Cell::new(0);
+            b.iter(|| black_box($engine::Mat3::new(&ctx, next_case(&raw_cases, &cursor).m)))
+        });
+        group.bench_function(format!("{label}/mat3 zero"), |b| {
+            b.iter(|| black_box($engine::Mat3::zero(&ctx)))
+        });
+        group.bench_function(format!("{label}/mat3 identity"), |b| {
+            b.iter(|| black_box($engine::Mat3::identity(&ctx)))
+        });
+        group.bench_function(format!("{label}/mat3 transpose"), |b| {
+            let cursor = Cell::new(0);
+            b.iter(|| black_box(next_case(&lhs3_cases, &cursor).transpose()))
+        });
+        group.bench_function(format!("{label}/mat3 inverse"), |b| {
+            let cursor = Cell::new(0);
+            b.iter(|| black_box(next_case(&lhs3_cases, &cursor).inverse(&ctx)))
+        });
+        group.bench_function(format!("{label}/mat3 powi"), |b| {
+            let cursor = Cell::new(0);
+            b.iter(|| black_box(next_case(&lhs3_cases, &cursor).powi(3, &ctx)))
+        });
+        group.bench_function(format!("{label}/mat3 div_scalar"), |b| {
+            let cursor = Cell::new(0);
+            b.iter(|| {
+                let index = cursor.get();
+                cursor.set((index + 1) % lhs3_cases.len());
+                black_box(lhs3_cases[index].map_scalar(
+                    &scalar_cases[index],
+                    &ctx,
+                    $engine::Ctx::div,
+                ))
+            })
+        });
+        group.bench_function(format!("{label}/mat3 div_matrix"), |b| {
+            let cursor = Cell::new(0);
+            b.iter(|| {
+                let index = cursor.get();
+                cursor.set((index + 1) % lhs3_cases.len());
+                black_box(lhs3_cases[index].div_matrix(&rhs3_cases[index], &ctx))
+            })
+        });
+        for name in [
+            "add",
+            "add_scalar",
+            "sub",
+            "sub_scalar",
+            "neg",
+            "mul_scalar",
+        ] {
+            group.bench_function(format!("{label}/mat3 {name}"), |b| {
+                let cursor = Cell::new(0);
+                b.iter(|| {
+                    let index = cursor.get();
+                    cursor.set((index + 1) % lhs3_cases.len());
+                    black_box(match name {
+                        "add" => {
+                            lhs3_cases[index].combine(&rhs3_cases[index], &ctx, $engine::Ctx::add)
+                        }
+                        "add_scalar" => lhs3_cases[index].map_scalar(
+                            &scalar_cases[index],
+                            &ctx,
+                            $engine::Ctx::add,
+                        ),
+                        "sub" => {
+                            lhs3_cases[index].combine(&rhs3_cases[index], &ctx, $engine::Ctx::sub)
+                        }
+                        "sub_scalar" => lhs3_cases[index].map_scalar(
+                            &scalar_cases[index],
+                            &ctx,
+                            $engine::Ctx::sub,
+                        ),
+                        "neg" => lhs3_cases[index].neg(&ctx),
+                        "mul_scalar" => lhs3_cases[index].map_scalar(
+                            &scalar_cases[index],
+                            &ctx,
+                            $engine::Ctx::mul,
+                        ),
+                        _ => unreachable!(),
+                    })
+                })
+            });
+        }
+
+        group.bench_function(format!("{label}/mat4 zero"), |b| {
+            b.iter(|| black_box($engine::Mat4::zero(&ctx)))
+        });
+        group.bench_function(format!("{label}/mat4 identity"), |b| {
+            b.iter(|| black_box($engine::Mat4::identity(&ctx)))
+        });
+        group.bench_function(format!("{label}/mat4 transpose"), |b| {
+            let cursor = Cell::new(0);
+            b.iter(|| black_box(next_case(&lhs4_cases, &cursor).transpose()))
+        });
+        group.bench_function(format!("{label}/mat4 inverse"), |b| {
+            let cursor = Cell::new(0);
+            b.iter(|| black_box(next_case(&lhs4_cases, &cursor).inverse(&ctx)))
+        });
+        group.bench_function(format!("{label}/mat4 powi"), |b| {
+            let cursor = Cell::new(0);
+            b.iter(|| black_box(next_case(&lhs4_cases, &cursor).powi(3, &ctx)))
+        });
+        for name in [
+            "div_scalar",
+            "add",
+            "add_scalar",
+            "sub",
+            "sub_scalar",
+            "neg",
+            "mul_scalar",
+            "div_matrix",
+        ] {
+            group.bench_function(format!("{label}/mat4 {name}"), |b| {
+                let cursor = Cell::new(0);
+                b.iter(|| {
+                    let index = cursor.get();
+                    cursor.set((index + 1) % lhs4_cases.len());
+                    black_box(match name {
+                        "div_scalar" => lhs4_cases[index].map_scalar(
+                            &scalar_cases[index],
+                            &ctx,
+                            $engine::Ctx::div,
+                        ),
+                        "add" => {
+                            lhs4_cases[index].combine(&rhs4_cases[index], &ctx, $engine::Ctx::add)
+                        }
+                        "add_scalar" => lhs4_cases[index].map_scalar(
+                            &scalar_cases[index],
+                            &ctx,
+                            $engine::Ctx::add,
+                        ),
+                        "sub" => {
+                            lhs4_cases[index].combine(&rhs4_cases[index], &ctx, $engine::Ctx::sub)
+                        }
+                        "sub_scalar" => lhs4_cases[index].map_scalar(
+                            &scalar_cases[index],
+                            &ctx,
+                            $engine::Ctx::sub,
+                        ),
+                        "neg" => lhs4_cases[index].neg(&ctx),
+                        "mul_scalar" => lhs4_cases[index].map_scalar(
+                            &scalar_cases[index],
+                            &ctx,
+                            $engine::Ctx::mul,
+                        ),
+                        "div_matrix" => lhs4_cases[index].div_matrix(&rhs4_cases[index], &ctx),
+                        _ => unreachable!(),
+                    })
+                })
+            });
+        }
+    }};
+}
+
+/// Import binary64 entries into Numerica Float at 128 bits via Symbolica.
+/// Internal operations can change precision.
 fn bench_numerica_matrix_operations(
     group: &mut BenchmarkGroup<'_, criterion::measurement::WallTime>,
     label: &str,
 ) {
-    let ctx = numerica_engine::Ctx::new(128);
-    let lhs3_cases = sample_mat3_cases().map(|value| numerica_engine::Mat3::new(&ctx, value.m));
-    let rhs3_cases = sample_mat3_b_cases().map(|value| numerica_engine::Mat3::new(&ctx, value.m));
-    let lhs4_cases = sample_mat4_cases().map(|value| numerica_engine::Mat4::new(&ctx, value.m));
-    let rhs4_cases = sample_mat4_b_cases().map(|value| numerica_engine::Mat4::new(&ctx, value.m));
-    let scalar_cases = [2.0, 1.0e-9, -1.0e9, std::f64::consts::PI].map(|value| ctx.f(value));
-
-    group.bench_function(format!("{label}/mat3 new"), |b| {
-        let raw_cases = sample_mat3_cases();
-        let cursor = Cell::new(0);
-        b.iter(|| {
-            black_box(numerica_engine::Mat3::new(
-                &ctx,
-                next_case(&raw_cases, &cursor).m,
-            ))
-        })
-    });
-    group.bench_function(format!("{label}/mat3 zero"), |b| {
-        b.iter(|| black_box(numerica_engine::Mat3::zero(&ctx)))
-    });
-    group.bench_function(format!("{label}/mat3 identity"), |b| {
-        b.iter(|| black_box(numerica_engine::Mat3::identity(&ctx)))
-    });
-    group.bench_function(format!("{label}/mat3 transpose"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| black_box(next_case(&lhs3_cases, &cursor).transpose()))
-    });
-    for name in ["inverse", "inverse_checked", "inverse_checked_abort"] {
-        group.bench_function(format!("{label}/mat3 {name}"), |b| {
-            let cursor = Cell::new(0);
-            b.iter(|| black_box(next_case(&lhs3_cases, &cursor).inverse(&ctx)))
-        });
-    }
-    for name in ["powi", "powi_checked", "powi_checked_abort", "bitxor"] {
-        group.bench_function(format!("{label}/mat3 {name}"), |b| {
-            let cursor = Cell::new(0);
-            b.iter(|| black_box(next_case(&lhs3_cases, &cursor).powi(3, &ctx)))
-        });
-    }
-    for name in [
-        "div_scalar_checked",
-        "div_scalar_checked_abort",
-        "div_scalar",
-    ] {
-        group.bench_function(format!("{label}/mat3 {name}"), |b| {
-            let cursor = Cell::new(0);
-            b.iter(|| {
-                let index = cursor.get();
-                cursor.set((index + 1) % lhs3_cases.len());
-                black_box(lhs3_cases[index].map_scalar(
-                    &scalar_cases[index],
-                    &ctx,
-                    numerica_engine::Ctx::div,
-                ))
-            })
-        });
-    }
-    for name in [
-        "div_matrix_checked",
-        "div_matrix_checked_abort",
-        "div_matrix",
-    ] {
-        group.bench_function(format!("{label}/mat3 {name}"), |b| {
-            let cursor = Cell::new(0);
-            b.iter(|| {
-                let index = cursor.get();
-                cursor.set((index + 1) % lhs3_cases.len());
-                black_box(lhs3_cases[index].div_matrix(&rhs3_cases[index], &ctx))
-            })
-        });
-    }
-    for name in [
-        "add",
-        "add_scalar",
-        "sub",
-        "sub_scalar",
-        "neg",
-        "mul_scalar",
-    ] {
-        group.bench_function(format!("{label}/mat3 {name}"), |b| {
-            let cursor = Cell::new(0);
-            b.iter(|| {
-                let index = cursor.get();
-                cursor.set((index + 1) % lhs3_cases.len());
-                black_box(match name {
-                    "add" => lhs3_cases[index].combine(
-                        &rhs3_cases[index],
-                        &ctx,
-                        numerica_engine::Ctx::add,
-                    ),
-                    "add_scalar" => lhs3_cases[index].map_scalar(
-                        &scalar_cases[index],
-                        &ctx,
-                        numerica_engine::Ctx::add,
-                    ),
-                    "sub" => lhs3_cases[index].combine(
-                        &rhs3_cases[index],
-                        &ctx,
-                        numerica_engine::Ctx::sub,
-                    ),
-                    "sub_scalar" => lhs3_cases[index].map_scalar(
-                        &scalar_cases[index],
-                        &ctx,
-                        numerica_engine::Ctx::sub,
-                    ),
-                    "neg" => lhs3_cases[index].neg(&ctx),
-                    _ => lhs3_cases[index].map_scalar(
-                        &scalar_cases[index],
-                        &ctx,
-                        numerica_engine::Ctx::mul,
-                    ),
-                })
-            })
-        });
-    }
-
-    group.bench_function(format!("{label}/mat4 zero"), |b| {
-        b.iter(|| black_box(numerica_engine::Mat4::zero(&ctx)))
-    });
-    group.bench_function(format!("{label}/mat4 identity"), |b| {
-        b.iter(|| black_box(numerica_engine::Mat4::identity(&ctx)))
-    });
-    group.bench_function(format!("{label}/mat4 transpose"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| black_box(next_case(&lhs4_cases, &cursor).transpose()))
-    });
-    for name in ["inverse", "inverse_checked"] {
-        group.bench_function(format!("{label}/mat4 {name}"), |b| {
-            let cursor = Cell::new(0);
-            b.iter(|| black_box(next_case(&lhs4_cases, &cursor).inverse(&ctx)))
-        });
-    }
-    for name in ["powi", "powi_checked", "bitxor"] {
-        group.bench_function(format!("{label}/mat4 {name}"), |b| {
-            let cursor = Cell::new(0);
-            b.iter(|| black_box(next_case(&lhs4_cases, &cursor).powi(3, &ctx)))
-        });
-    }
-    for name in [
-        "div_scalar",
-        "add",
-        "add_scalar",
-        "sub",
-        "sub_scalar",
-        "neg",
-        "mul_scalar",
-        "div_matrix",
-    ] {
-        group.bench_function(format!("{label}/mat4 {name}"), |b| {
-            let cursor = Cell::new(0);
-            b.iter(|| {
-                let index = cursor.get();
-                cursor.set((index + 1) % lhs4_cases.len());
-                black_box(match name {
-                    "div_scalar" => lhs4_cases[index].map_scalar(
-                        &scalar_cases[index],
-                        &ctx,
-                        numerica_engine::Ctx::div,
-                    ),
-                    "add" => lhs4_cases[index].combine(
-                        &rhs4_cases[index],
-                        &ctx,
-                        numerica_engine::Ctx::add,
-                    ),
-                    "add_scalar" => lhs4_cases[index].map_scalar(
-                        &scalar_cases[index],
-                        &ctx,
-                        numerica_engine::Ctx::add,
-                    ),
-                    "sub" => lhs4_cases[index].combine(
-                        &rhs4_cases[index],
-                        &ctx,
-                        numerica_engine::Ctx::sub,
-                    ),
-                    "sub_scalar" => lhs4_cases[index].map_scalar(
-                        &scalar_cases[index],
-                        &ctx,
-                        numerica_engine::Ctx::sub,
-                    ),
-                    "neg" => lhs4_cases[index].neg(&ctx),
-                    "mul_scalar" => lhs4_cases[index].map_scalar(
-                        &scalar_cases[index],
-                        &ctx,
-                        numerica_engine::Ctx::mul,
-                    ),
-                    _ => lhs4_cases[index].div_matrix(&rhs4_cases[index], &ctx),
-                })
-            })
-        });
-    }
+    bench_external_matrix_operations!(
+        numerica_engine,
+        numerica_engine::Ctx::new(128),
+        group,
+        label
+    );
 }
 
-/// Registers thirty-nine matrix rows through the local Rug/MPFR adapter at requested precision 128.
-///
-/// Backend scalar operations clone their inputs internally, and composite adapter
-/// formulas add their own work. These costs remain inside the timed call; shared
-/// native/external row names do not establish identical guards or completed work.
-///
-/// Registers twenty-three Mat3 rows and sixteen Mat4 rows. Mat3 has construction,
-/// zero, identity, transpose, three inverse labels, four cube labels, three scalar-
-/// division labels, three right-division labels and six elementwise/scalar operations.
-/// Mat4 has zero/identity/transpose, two inverse labels, three cube labels and eight
-/// other operations; it has no construction row here. Every power/bitxor label calls
-/// powi(3), and checked/abort variants call the same ordinary adapter methods without
-/// native guards, typed Results or cancellation signals. Matrix division is lhs times
-/// inverse(rhs); scalar division maps over every entry.
-///
-/// Retains four paired matrix cases and four scalar values outside timing. Scalars
-/// are imported from 2, 1e-9, -1e9 and floating PI. Each cycling row initializes its
-/// cursor outside iter, then measures selection/index advancement and borrowed adapter
-/// calls, including internal cloning and result destruction. The Mat3 new row instead
-/// imports a rotating raw case inside iter; zero/identity construct inside iter. There
-/// is no explicit output float conversion, numerical oracle, dispatch hook/count check,
-/// certainty receipt or total-work/memory limit. Adapter domain failures are not given
-/// an independent wrapper here; Mat4 inverse retains its no-pivoting restriction.
+/// Use the Rug/MPFR adapter with 128-bit entries and timed scalar clones.
 fn bench_gmp_matrix_operations(
     group: &mut BenchmarkGroup<'_, criterion::measurement::WallTime>,
     label: &str,
 ) {
-    let ctx = gmp_engine::Ctx::new(128);
-    let lhs3_cases = sample_mat3_cases().map(|value| gmp_engine::Mat3::new(&ctx, value.m));
-    let rhs3_cases = sample_mat3_b_cases().map(|value| gmp_engine::Mat3::new(&ctx, value.m));
-    let lhs4_cases = sample_mat4_cases().map(|value| gmp_engine::Mat4::new(&ctx, value.m));
-    let rhs4_cases = sample_mat4_b_cases().map(|value| gmp_engine::Mat4::new(&ctx, value.m));
-    let scalar_cases = [2.0, 1.0e-9, -1.0e9, std::f64::consts::PI].map(|value| ctx.f(value));
-
-    group.bench_function(format!("{label}/mat3 new"), |b| {
-        let raw_cases = sample_mat3_cases();
-        let cursor = Cell::new(0);
-        b.iter(|| {
-            black_box(gmp_engine::Mat3::new(
-                &ctx,
-                next_case(&raw_cases, &cursor).m,
-            ))
-        })
-    });
-    group.bench_function(format!("{label}/mat3 zero"), |b| {
-        b.iter(|| black_box(gmp_engine::Mat3::zero(&ctx)))
-    });
-    group.bench_function(format!("{label}/mat3 identity"), |b| {
-        b.iter(|| black_box(gmp_engine::Mat3::identity(&ctx)))
-    });
-    group.bench_function(format!("{label}/mat3 transpose"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| black_box(next_case(&lhs3_cases, &cursor).transpose()))
-    });
-    for name in ["inverse", "inverse_checked", "inverse_checked_abort"] {
-        group.bench_function(format!("{label}/mat3 {name}"), |b| {
-            let cursor = Cell::new(0);
-            b.iter(|| black_box(next_case(&lhs3_cases, &cursor).inverse(&ctx)))
-        });
-    }
-    for name in ["powi", "powi_checked", "powi_checked_abort", "bitxor"] {
-        group.bench_function(format!("{label}/mat3 {name}"), |b| {
-            let cursor = Cell::new(0);
-            b.iter(|| black_box(next_case(&lhs3_cases, &cursor).powi(3, &ctx)))
-        });
-    }
-    for name in [
-        "div_scalar_checked",
-        "div_scalar_checked_abort",
-        "div_scalar",
-    ] {
-        group.bench_function(format!("{label}/mat3 {name}"), |b| {
-            let cursor = Cell::new(0);
-            b.iter(|| {
-                let index = cursor.get();
-                cursor.set((index + 1) % lhs3_cases.len());
-                black_box(lhs3_cases[index].map_scalar(
-                    &scalar_cases[index],
-                    &ctx,
-                    gmp_engine::Ctx::div,
-                ))
-            })
-        });
-    }
-    for name in [
-        "div_matrix_checked",
-        "div_matrix_checked_abort",
-        "div_matrix",
-    ] {
-        group.bench_function(format!("{label}/mat3 {name}"), |b| {
-            let cursor = Cell::new(0);
-            b.iter(|| {
-                let index = cursor.get();
-                cursor.set((index + 1) % lhs3_cases.len());
-                black_box(lhs3_cases[index].div_matrix(&rhs3_cases[index], &ctx))
-            })
-        });
-    }
-    for name in [
-        "add",
-        "add_scalar",
-        "sub",
-        "sub_scalar",
-        "neg",
-        "mul_scalar",
-    ] {
-        group.bench_function(format!("{label}/mat3 {name}"), |b| {
-            let cursor = Cell::new(0);
-            b.iter(|| {
-                let index = cursor.get();
-                cursor.set((index + 1) % lhs3_cases.len());
-                black_box(match name {
-                    "add" => {
-                        lhs3_cases[index].combine(&rhs3_cases[index], &ctx, gmp_engine::Ctx::add)
-                    }
-                    "add_scalar" => lhs3_cases[index].map_scalar(
-                        &scalar_cases[index],
-                        &ctx,
-                        gmp_engine::Ctx::add,
-                    ),
-                    "sub" => {
-                        lhs3_cases[index].combine(&rhs3_cases[index], &ctx, gmp_engine::Ctx::sub)
-                    }
-                    "sub_scalar" => lhs3_cases[index].map_scalar(
-                        &scalar_cases[index],
-                        &ctx,
-                        gmp_engine::Ctx::sub,
-                    ),
-                    "neg" => lhs3_cases[index].neg(&ctx),
-                    _ => lhs3_cases[index].map_scalar(
-                        &scalar_cases[index],
-                        &ctx,
-                        gmp_engine::Ctx::mul,
-                    ),
-                })
-            })
-        });
-    }
-
-    group.bench_function(format!("{label}/mat4 zero"), |b| {
-        b.iter(|| black_box(gmp_engine::Mat4::zero(&ctx)))
-    });
-    group.bench_function(format!("{label}/mat4 identity"), |b| {
-        b.iter(|| black_box(gmp_engine::Mat4::identity(&ctx)))
-    });
-    group.bench_function(format!("{label}/mat4 transpose"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| black_box(next_case(&lhs4_cases, &cursor).transpose()))
-    });
-    for name in ["inverse", "inverse_checked"] {
-        group.bench_function(format!("{label}/mat4 {name}"), |b| {
-            let cursor = Cell::new(0);
-            b.iter(|| black_box(next_case(&lhs4_cases, &cursor).inverse(&ctx)))
-        });
-    }
-    for name in ["powi", "powi_checked", "bitxor"] {
-        group.bench_function(format!("{label}/mat4 {name}"), |b| {
-            let cursor = Cell::new(0);
-            b.iter(|| black_box(next_case(&lhs4_cases, &cursor).powi(3, &ctx)))
-        });
-    }
-    for name in [
-        "div_scalar",
-        "add",
-        "add_scalar",
-        "sub",
-        "sub_scalar",
-        "neg",
-        "mul_scalar",
-        "div_matrix",
-    ] {
-        group.bench_function(format!("{label}/mat4 {name}"), |b| {
-            let cursor = Cell::new(0);
-            b.iter(|| {
-                let index = cursor.get();
-                cursor.set((index + 1) % lhs4_cases.len());
-                black_box(match name {
-                    "div_scalar" => lhs4_cases[index].map_scalar(
-                        &scalar_cases[index],
-                        &ctx,
-                        gmp_engine::Ctx::div,
-                    ),
-                    "add" => {
-                        lhs4_cases[index].combine(&rhs4_cases[index], &ctx, gmp_engine::Ctx::add)
-                    }
-                    "add_scalar" => lhs4_cases[index].map_scalar(
-                        &scalar_cases[index],
-                        &ctx,
-                        gmp_engine::Ctx::add,
-                    ),
-                    "sub" => {
-                        lhs4_cases[index].combine(&rhs4_cases[index], &ctx, gmp_engine::Ctx::sub)
-                    }
-                    "sub_scalar" => lhs4_cases[index].map_scalar(
-                        &scalar_cases[index],
-                        &ctx,
-                        gmp_engine::Ctx::sub,
-                    ),
-                    "neg" => lhs4_cases[index].neg(&ctx),
-                    "mul_scalar" => lhs4_cases[index].map_scalar(
-                        &scalar_cases[index],
-                        &ctx,
-                        gmp_engine::Ctx::mul,
-                    ),
-                    _ => lhs4_cases[index].div_matrix(&rhs4_cases[index], &ctx),
-                })
-            })
-        });
-    }
+    bench_external_matrix_operations!(gmp_engine, gmp_engine::Ctx::new(128), group, label);
 }
 
-/// Registers thirty-nine Atom matrix rows, constructing expressions without requesting numerical output.
-///
-/// The stateless context has no precision setting. Fixtures import
-/// precomputed f64 values; they are not recovered exact decimal or symbolic-constant
-/// sources. Atom simplification may occur during construction, but these rows do not
-/// request evaluation to the accuracy of either floating adapter or the native model.
-///
-/// Registers twenty-three Mat3 rows and sixteen Mat4 rows. Mat3 has construction,
-/// zero, identity, transpose, three inverse labels, four cube labels, three scalar-
-/// division labels, three right-division labels and six elementwise/scalar operations.
-/// Mat4 has zero/identity/transpose, two inverse labels, three cube labels and eight
-/// other operations; it has no construction row here. Every power/bitxor label calls
-/// powi(3), and checked/abort variants call the same ordinary adapter methods without
-/// native guards, typed Results or cancellation signals. Matrix division is lhs times
-/// inverse(rhs); scalar division maps over every entry.
-///
-/// Retains four paired matrix cases and four scalar values outside timing. Scalars
-/// are imported from 2, 1e-9, -1e9 and floating PI. Each cycling row initializes its
-/// cursor outside iter, then measures selection/index advancement and borrowed adapter
-/// calls, including internal cloning and result destruction. The Mat3 new row instead
-/// imports a rotating raw case inside iter; zero/identity construct inside iter. There
-/// is no explicit output float conversion, numerical oracle, dispatch hook/count check,
-/// certainty receipt or total-work/memory limit. Adapter domain failures are not given
-/// an independent wrapper here; Mat4 inverse retains its no-pivoting restriction.
+/// Build Atom expressions from binary64 entries. Simplification can occur
+/// without numerical evaluation or a target precision.
 fn bench_symbolica_matrix_operations(
     group: &mut BenchmarkGroup<'_, criterion::measurement::WallTime>,
     label: &str,
 ) {
-    let ctx = symbolica_engine::Ctx;
-    let lhs3_cases = sample_mat3_cases().map(|value| symbolica_engine::Mat3::new(&ctx, value.m));
-    let rhs3_cases = sample_mat3_b_cases().map(|value| symbolica_engine::Mat3::new(&ctx, value.m));
-    let lhs4_cases = sample_mat4_cases().map(|value| symbolica_engine::Mat4::new(&ctx, value.m));
-    let rhs4_cases = sample_mat4_b_cases().map(|value| symbolica_engine::Mat4::new(&ctx, value.m));
-    let scalar_cases = [2.0, 1.0e-9, -1.0e9, std::f64::consts::PI].map(|value| ctx.f(value));
-
-    group.bench_function(format!("{label}/mat3 new"), |b| {
-        let raw_cases = sample_mat3_cases();
-        let cursor = Cell::new(0);
-        b.iter(|| {
-            black_box(symbolica_engine::Mat3::new(
-                &ctx,
-                next_case(&raw_cases, &cursor).m,
-            ))
-        })
-    });
-    group.bench_function(format!("{label}/mat3 zero"), |b| {
-        b.iter(|| black_box(symbolica_engine::Mat3::zero(&ctx)))
-    });
-    group.bench_function(format!("{label}/mat3 identity"), |b| {
-        b.iter(|| black_box(symbolica_engine::Mat3::identity(&ctx)))
-    });
-    group.bench_function(format!("{label}/mat3 transpose"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| black_box(next_case(&lhs3_cases, &cursor).transpose()))
-    });
-    for name in ["inverse", "inverse_checked", "inverse_checked_abort"] {
-        group.bench_function(format!("{label}/mat3 {name}"), |b| {
-            let cursor = Cell::new(0);
-            b.iter(|| black_box(next_case(&lhs3_cases, &cursor).inverse(&ctx)))
-        });
-    }
-    for name in ["powi", "powi_checked", "powi_checked_abort", "bitxor"] {
-        group.bench_function(format!("{label}/mat3 {name}"), |b| {
-            let cursor = Cell::new(0);
-            b.iter(|| black_box(next_case(&lhs3_cases, &cursor).powi(3, &ctx)))
-        });
-    }
-    for name in [
-        "div_scalar_checked",
-        "div_scalar_checked_abort",
-        "div_scalar",
-    ] {
-        group.bench_function(format!("{label}/mat3 {name}"), |b| {
-            let cursor = Cell::new(0);
-            b.iter(|| {
-                let index = cursor.get();
-                cursor.set((index + 1) % lhs3_cases.len());
-                black_box(lhs3_cases[index].map_scalar(
-                    &scalar_cases[index],
-                    &ctx,
-                    symbolica_engine::Ctx::div,
-                ))
-            })
-        });
-    }
-    for name in [
-        "div_matrix_checked",
-        "div_matrix_checked_abort",
-        "div_matrix",
-    ] {
-        group.bench_function(format!("{label}/mat3 {name}"), |b| {
-            let cursor = Cell::new(0);
-            b.iter(|| {
-                let index = cursor.get();
-                cursor.set((index + 1) % lhs3_cases.len());
-                black_box(lhs3_cases[index].div_matrix(&rhs3_cases[index], &ctx))
-            })
-        });
-    }
-    for name in [
-        "add",
-        "add_scalar",
-        "sub",
-        "sub_scalar",
-        "neg",
-        "mul_scalar",
-    ] {
-        group.bench_function(format!("{label}/mat3 {name}"), |b| {
-            let cursor = Cell::new(0);
-            b.iter(|| {
-                let index = cursor.get();
-                cursor.set((index + 1) % lhs3_cases.len());
-                black_box(match name {
-                    "add" => lhs3_cases[index].combine(
-                        &rhs3_cases[index],
-                        &ctx,
-                        symbolica_engine::Ctx::add,
-                    ),
-                    "add_scalar" => lhs3_cases[index].map_scalar(
-                        &scalar_cases[index],
-                        &ctx,
-                        symbolica_engine::Ctx::add,
-                    ),
-                    "sub" => lhs3_cases[index].combine(
-                        &rhs3_cases[index],
-                        &ctx,
-                        symbolica_engine::Ctx::sub,
-                    ),
-                    "sub_scalar" => lhs3_cases[index].map_scalar(
-                        &scalar_cases[index],
-                        &ctx,
-                        symbolica_engine::Ctx::sub,
-                    ),
-                    "neg" => lhs3_cases[index].neg(&ctx),
-                    _ => lhs3_cases[index].map_scalar(
-                        &scalar_cases[index],
-                        &ctx,
-                        symbolica_engine::Ctx::mul,
-                    ),
-                })
-            })
-        });
-    }
-
-    group.bench_function(format!("{label}/mat4 zero"), |b| {
-        b.iter(|| black_box(symbolica_engine::Mat4::zero(&ctx)))
-    });
-    group.bench_function(format!("{label}/mat4 identity"), |b| {
-        b.iter(|| black_box(symbolica_engine::Mat4::identity(&ctx)))
-    });
-    group.bench_function(format!("{label}/mat4 transpose"), |b| {
-        let cursor = Cell::new(0);
-        b.iter(|| black_box(next_case(&lhs4_cases, &cursor).transpose()))
-    });
-    for name in ["inverse", "inverse_checked"] {
-        group.bench_function(format!("{label}/mat4 {name}"), |b| {
-            let cursor = Cell::new(0);
-            b.iter(|| black_box(next_case(&lhs4_cases, &cursor).inverse(&ctx)))
-        });
-    }
-    for name in ["powi", "powi_checked", "bitxor"] {
-        group.bench_function(format!("{label}/mat4 {name}"), |b| {
-            let cursor = Cell::new(0);
-            b.iter(|| black_box(next_case(&lhs4_cases, &cursor).powi(3, &ctx)))
-        });
-    }
-    for name in [
-        "div_scalar",
-        "add",
-        "add_scalar",
-        "sub",
-        "sub_scalar",
-        "neg",
-        "mul_scalar",
-        "div_matrix",
-    ] {
-        group.bench_function(format!("{label}/mat4 {name}"), |b| {
-            let cursor = Cell::new(0);
-            b.iter(|| {
-                let index = cursor.get();
-                cursor.set((index + 1) % lhs4_cases.len());
-                black_box(match name {
-                    "div_scalar" => lhs4_cases[index].map_scalar(
-                        &scalar_cases[index],
-                        &ctx,
-                        symbolica_engine::Ctx::div,
-                    ),
-                    "add" => lhs4_cases[index].combine(
-                        &rhs4_cases[index],
-                        &ctx,
-                        symbolica_engine::Ctx::add,
-                    ),
-                    "add_scalar" => lhs4_cases[index].map_scalar(
-                        &scalar_cases[index],
-                        &ctx,
-                        symbolica_engine::Ctx::add,
-                    ),
-                    "sub" => lhs4_cases[index].combine(
-                        &rhs4_cases[index],
-                        &ctx,
-                        symbolica_engine::Ctx::sub,
-                    ),
-                    "sub_scalar" => lhs4_cases[index].map_scalar(
-                        &scalar_cases[index],
-                        &ctx,
-                        symbolica_engine::Ctx::sub,
-                    ),
-                    "neg" => lhs4_cases[index].neg(&ctx),
-                    "mul_scalar" => lhs4_cases[index].map_scalar(
-                        &scalar_cases[index],
-                        &ctx,
-                        symbolica_engine::Ctx::mul,
-                    ),
-                    _ => lhs4_cases[index].div_matrix(&rhs4_cases[index], &ctx),
-                })
-            })
-        });
-    }
+    bench_external_matrix_operations!(symbolica_engine, symbolica_engine::Ctx, group, label);
 }
