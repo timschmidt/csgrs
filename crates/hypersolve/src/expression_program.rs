@@ -9,8 +9,7 @@
 //! report [`ExpressionError::StorageUnavailable`] for refused graph tables,
 //! symbol labels and shared owners. Scalar and predicate internals,
 //! including primitive projection, have separate limits. Scalar
-//! payloads, local boxed differentiation templates and caller-owned
-//! expression trees have separate allocation behavior.
+//! payloads and caller-owned expression trees have separate allocation behavior.
 //!
 //! Definitions are data, not evidence. After deserialization, call
 //! [`ExpressionProgram::from_definition`] to validate references and bindings.
@@ -516,6 +515,19 @@ impl ExpressionProgram {
         variables: &[SymbolId],
         budget: &mut ExpressionBudget,
     ) -> Result<Self, ExpressionError> {
+        Self::compile_trees(sources, variables, budget, expression_inputs, import_node)
+    }
+
+    /// Traverse owned expression trees or borrowed local partials under the
+    /// same entry and work policy. Each occurrence gets a fresh node after
+    /// its operands. Only the child lookup and node conversion differ.
+    fn compile_trees<'a, T: 'a>(
+        sources: &'a [T],
+        variables: &[SymbolId],
+        budget: &mut ExpressionBudget,
+        children: impl Fn(&'a T) -> (Option<&'a T>, Option<&'a T>),
+        import: impl Fn(&'a T, &mut Vec<usize>) -> Result<ExpressionNode, ExpressionError>,
+    ) -> Result<Self, ExpressionError> {
         budget.charge(0)?;
         budget.entries(&[variables.len(), sources.len()])?;
         budget.charge(variables.len())?;
@@ -539,11 +551,11 @@ impl ExpressionProgram {
                     // Bound before growing stacks or cloning source payloads.
                     budget.entries(&[variables.len(), sources.len(), visited, 1])?;
                     visited += 1;
-                    let (left, right) = expression_inputs(expression);
+                    let (left, right) = children(expression);
                     schedule(&mut tasks, expression, left, right)?;
                 } else {
                     definition.nodes.try_reserve(1)?;
-                    let node = import_node(expression, &mut results)?;
+                    let node = import(expression, &mut results)?;
                     results.try_reserve(1)?;
                     results.push(definition.nodes.len());
                     definition.nodes.push(node);

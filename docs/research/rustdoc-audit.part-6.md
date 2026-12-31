@@ -14490,3 +14490,142 @@ Local evidence branch `rustdoc-terms-20261230` at
 `3efd216551d548dfa9761c2e07e3e140a940853c` retains
 `docs/evidence/2026-12-30-terms` (160 files, 813,436 bytes,
 digest `c0f8bd0bda3a6dd9cfd74c51ab90d27f2ad1d6dab8ca51f25c3ee5ed97b44b39`).
+
+## Polynomial histories and local derivatives (30 December 2026)
+
+### Reproduction and changes
+
+At `d084a56af` the clean release baseline passed 395 tests. With only
+the new tests, six isolated processes aborted on refused allocations.
+The first four needed 16 bytes for the polynomial owner, four for a
+composition binding, 32 for join slots and 72 for the image center
+in apply. Product Jacobian construction and the second normalized
+coefficient of a square each needed a 48-byte derivative box.
+The first table fix exposed the same box through apply. After fixing
+the graph path, the square still aborted on a 104-byte rational owner
+for the divisor 2!.
+
+Hypersolve owns these storage and derivative paths under P1–P6,
+P8–P10, P30 and P35–P37. The regression tests interrupt the observed
+allocation sequence on the integer fixtures and check typed storage
+failure, cancellation and a successful retry. Polynomial errors retain
+the Taylor and expression causes through `StorageUnavailable`.
+A failed operation must leave the source and earlier evidence usable.
+
+Polynomial construction now groups terms by output, accumulates one
+row at a time and reuses power merge scratch. Small sorted tables
+accept ordered appends directly. Interleaved insertion can switch to a
+fallible index at 32 entries. Distinct keys return to canonical order
+before bounding. Addition follows encounter order, including terms
+that cancel exactly. The order-seven product regression checks all
+36 retained and 84 discarded keys, the enclosure [−2, 4] for the
+expanded square and nine exact point boxes. The two pure squares each
+range over [0, 1] and the mixed term over [−2, 2].
+
+Shared owners now cover polynomial values, histories, stages and
+generated certificates. Composition retains the supplied handle.
+The [migration](../MIGRATIONS.md#inspect-retained-taylor-certificates-2026-12-30)
+describes read-only `TaylorPolynomialTerms` and the borrowed
+`model_map` result. Callers use these interfaces directly.
+
+Local derivatives use borrowed formulas and the graph importer.
+The first attempt preserved result bytes but changed dispatch.
+Sharing the symbolic arithmetic simplifications restored the original
+predicate order. The local rule test checks graphs and remaining work
+against symbolic derivatives in 26 operand cases including both signed
+power boundaries. Machine-sized factorials use the integer rational
+constructor. Larger factors still use exact big integers. These tests
+leave scalar allocation, caller-owned expression trees and arbitrary
+join depth open.
+
+### Source review
+
+The evidence records 9,565 lines in 20 reviewed Rust files,
+including symbolic and Hyperdynamics consumers. Whole-file versions
+track the reviewed sources separately from generated documentation.
+
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/taylor/model/polynomial.rs` `2c796ab8fb65c276a8fd2347b287bc17d62f58ddf3906f883db5c8b100bf414d`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/taylor/model/polynomial/combination.rs` `40f03cf7b49691c37a8337f8506e11ecbd0035633fbdd21b5a3fc6a725b3700a`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/taylor/model/polynomial/composition.rs` `deb12f4f8aacf4b158224cfa0739ef64d87a7f3063b31092af688a0a12128d55`
+- Whole-file SHA-256 `crates/hypersolve/tests/program_taylor_polynomial.rs` `7d735cae67496840152de7f25d9d67ffde9c1534f905c0c8170f9c22e8c1f708`
+- Whole-file SHA-256 `crates/hypersolve/tests/program_taylor_combination.rs` `c9f4966021a1ab96218fb5e7c5bc19a7e213e6c6a5ba3acf46e84891a3f3b389`
+- Whole-file SHA-256 `crates/hypersolve/tests/program_taylor_composition.rs` `04a6786490a8cf322c7a69dcd217ce040f4e4bc20d9287d8f916cdeadba89fdf`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/adapters.rs` `24444b8bd7d082afa6a6d7a40605b35d7332281ec20470d2f75d1f76ded24782`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/taylor/model/polynomial/terms.rs` `65c2512283ec73de800c2c5a76601edbcd0348fdf9aaec7f1f03d5370f3664cd`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/taylor.rs` `b555cbae3b2da70f7fb09c50b9d9d76a7f5cb370df7b39f37a8e3852f34be3eb`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/taylor/model.rs` `1141f382cee55a132db4af7609efe59755bde7c0d09a5296e16c5ba4f2b36ef7`
+- Whole-file SHA-256 `crates/hyperdynamics/tests/field_taylor_polynomial.rs` `124c4ffbef75bf629ae981b7905d9c312485b28e754ebf04079d6c3601858596`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/expressions.rs` `b1748d61bd636d143bbfe24d14bfd498a060acc15f2ef90f68402f6fea6fd0dc`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program.rs` `40817c422979586a9d38fb1291246246d0463242ba67f99bb4c06a4f1a00e158`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/jacobian.rs` `df41358e9a53f0e7947e57720a3637e66c9729b4eef47e5d5bfd680c2e856dd8`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/jacobian/local.rs` `6fe21b869deb51c7a0517286f7935f82c88cb042d11dc36695b80f3fb060c6a8`
+- Whole-file SHA-256 `crates/hypersolve/tests/program_jacobian_trace.rs` `7cc86b5237116b5a3b0b796cf22b7bd03b18f3a4cf8e202c4d961380034c5083`
+- Whole-file SHA-256 `crates/hypersolve/tests/support/jacobian_trace.rs` `b98c523b9c34a9b1d362d0c9f97f14839454a02080f15a45f93f74962bb28025`
+- Whole-file SHA-256 `crates/hypersolve/src/symbolic.rs` `299b23705e7a936cc3dd894e198ec535b646721f7be16d1add58a9deaf2e5a36`
+- Whole-file SHA-256 `crates/hypersolve/tests/symbolic_power_boundary.rs` `2d43b90b71ae3c489b48196fdcc376ab3a4a137c46bd53bb9b79e09969c440df`
+- Whole-file SHA-256 `crates/hypersolve/tests/symbolic_inequality_jacobian.rs` `3c69f9160c38fa1485292518cc0b239707c4a88c1e5dff5d6e9b8c2af2a22c3c`
+
+### Checks and limits
+
+Stable passed 1,535 test executions in 46 harnesses including 749
+Hypersolve library tests, 370 storage tests, feature subsets, doctests,
+Hyperdynamics and certified flow. All-feature all-target Hypersolve
+Clippy denied warnings. The validated consumer check passed. Twelve
+more harnesses passed 92 tests across Hypercurve, Hyperbrep, Hypersdf,
+Hypercircuit and no-default-feature symbolic cases. Release passed 495
+tests in 18 harnesses and 18 benchmark smoke cases. Counts overlap.
+The owner waived full CI. No toolchain change was needed.
+
+Nightly all-feature public and private docs passed with warnings
+denied. Checks covered 2,322 fields, 1,361 public-build and 1,672
+private-build derived methods and 1,098 and 2,463 pages respectively
+with zero link errors. Fifteen expanded integration suites passed 488
+tests. Rendered checks covered the term and model accessors and the
+private formula, owner and accumulator. All 115 integration digests
+matched. The inventory found documentation on all 1,300 block-local
+items. Of 105,905 parsed declarations, 103,998 had literal comments,
+1,904 used inner docs and three used README files.
+
+Solver WASI passed 112 direct tests and five parent cases with 13
+fresh children and matching records. The native thread control and
+28 graph storage tests on each of host and guest passed. Dynamics
+passed 248 direct WASI tests, 21 fresh replay cases, one native
+thread test and two native platform tests.
+
+### Paired measurements
+
+On Rust 1.100.0, Xeon E5-2680 v2, CPU 8, the release probe compared
+construction, point query and drop on identity, square, composition,
+apply, join and nested join. The seventh case built and evaluated
+the second normalized coefficient of a square. Each used parameters
+1, 2, 8, 16 and 33. All 35 result, budget and dispatch records
+matched. The separate derivative probe matched both STRICT and
+APPROXIMATE_512 trace fixtures and 42,668 bytes of serialized
+definitions, values and certainty records.
+
+Two allocation runs agreed on each side. Requests, cumulative bytes,
+peak additional bytes and retained bytes never increased. The live
+delta after drop was zero throughout. At order 33 composition went
+from 198,945 requests to 14,425, from 14,080,291 cumulative bytes
+to 2,375,155, from 2,293,692 peak bytes to 1,649,612 and from
+2,274,020 retained bytes to 1,627,460. These figures exclude allocator
+overhead and the prepared inputs.
+
+Each timing run alternated six pairs. The median across per-case
+changes was −6.7% (−25.2% to −1.4%), then −1.7% (−58.4% to +34.3%)
+with concurrent builds and −7.3% (−24.9% to −0.7%) after they finished.
+The order-one identity took 34.3% longer under load and 2.5% less
+time on the last run. Development text, data and BSS grew by 8,200
+bytes for the query probe and shrank by 8,200 for the derivative
+probe. File sizes changed by +24,528 and −7,912 bytes respectively.
+No general speed, shipped size or total memory guarantee follows.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+still agrees with the archived 20 issue IDs, 40 failures, four
+controls and the R7 split of three failures and five passes.
+No new CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-history-20261230` at
+`d1deb1bf149006aa3723320064adeca4ecc38953` retains
+`docs/evidence/2026-12-30-history` (115 files, 1,108,533 bytes,
+digest `b6b11459162ca3910b9e7aa32263cd83fad0745e0ac0f160d6c4911f03e59b77`).

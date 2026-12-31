@@ -54,10 +54,10 @@ fn reciprocal_model_composes_without_redifferentiating_inner_source() {
         .compose(outer.clone(), &mut g(), &mut a())
         .unwrap();
     assert!(Arc::ptr_eq(result.source(), &inner));
-    assert!(Arc::ptr_eq(result.model_map(0).unwrap(), &outer));
-    assert_eq!(result.terms(0).unwrap().get(&vec![]), Some(&1.into()));
+    assert!(std::ptr::eq(result.model_map(0).unwrap(), outer.as_ref()));
+    assert_eq!(result.terms(0).unwrap().get(&[]), Some(&1.into()));
     assert_eq!(
-        result.terms(0).unwrap().get(&vec![(SymbolId(7), 1)]),
+        result.terms(0).unwrap().get(&[(SymbolId(7), 1)]),
         Some(&(-1).into())
     );
     assert_eq!(result.remainder(0), Some(&outer.remainder()[0]));
@@ -99,9 +99,7 @@ fn higher_outer_degree_is_charged_and_generated_models_compose_again() {
             .enumerate()
             .any(|(n, _)| squared
                 .product(0, n)
-                .is_some_and(
-                    |p| p.discarded_terms().get(&vec![(SymbolId(7), 2)]) == Some(&1.into())
-                ))
+                .is_some_and(|p| p.discarded_terms().get(&[(SymbolId(7), 2)]) == Some(&1.into())))
     );
     assert_eq!(
         squared.maps().next().unwrap().definition(),
@@ -119,7 +117,10 @@ fn higher_outer_degree_is_charged_and_generated_models_compose_again() {
         .compose(reciprocal.clone(), &mut g(), &mut a())
         .unwrap();
     assert_eq!(final_model.stage_count(), 2);
-    assert!(Arc::ptr_eq(final_model.model_map(1).unwrap(), &reciprocal));
+    assert!(std::ptr::eq(
+        final_model.model_map(1).unwrap(),
+        reciprocal.as_ref()
+    ));
     for (x, numerator, denominator) in [
         (d(0, 0, 0), 1, 1),
         (d(1, 1, -1), 4, 5),
@@ -153,7 +154,7 @@ fn nonlinear_inner_residual_and_algebraic_outer_coefficients_survive() {
         1,
     );
     let result = inner.compose(outer.clone(), &mut g(), &mut a()).unwrap();
-    assert!(Arc::ptr_eq(result.model_map(0).unwrap(), &outer));
+    assert!(std::ptr::eq(result.model_map(0).unwrap(), outer.as_ref()));
     // At x=0 the exact composite is sqrt(2). Positive endpoint squares are an
     // independent rational check, without a floating-point reference.
     let actual = result
@@ -172,7 +173,7 @@ fn nonlinear_inner_residual_and_algebraic_outer_coefficients_survive() {
         hyperlimit::PredicatePolicy::APPROXIMATE_512,
     ] {
         use hyperlimit::{Certainty, PredicateOutcome, Sign, classify_real_sign};
-        let difference = terms.get(&vec![]).unwrap().clone() - root.clone();
+        let difference = terms.get(&[]).unwrap().clone() - root.clone();
         assert!(matches!(
             classify_real_sign(&difference, policy),
             PredicateOutcome::Decided {
@@ -537,7 +538,7 @@ fn getters_preserve_proof_identity_without_new_predicate_dispatch() {
     dispatch_trace::reset();
     dispatch_trace::with_recording(|| {
         assert!(Arc::ptr_eq(result.source(), &inner));
-        assert!(Arc::ptr_eq(result.model_map(0).unwrap(), &outer));
+        assert!(std::ptr::eq(result.model_map(0).unwrap(), outer.as_ref()));
         assert!(result.model_map(1).is_none());
         assert!(result.polynomial_map(1).is_none());
         assert_eq!(result.maps().count(), 1);
@@ -611,9 +612,9 @@ fn mixed_terms_preserve_unsorted_binding_order_and_all_output_residuals() {
     let result = inner.compose(outer, &mut g(), &mut a()).unwrap();
     for (output, sign) in [(0, 1), (1, -1)] {
         let terms = result.terms(output).unwrap();
-        assert_eq!(terms.get(&vec![]), Some(&(2 * sign).into()));
-        assert_eq!(terms.get(&vec![(SymbolId(9), 1)]), Some(&(2 * sign).into()));
-        assert_eq!(terms.get(&vec![(SymbolId(2), 1)]), Some(&sign.into()));
+        assert_eq!(terms.get(&[]), Some(&(2 * sign).into()));
+        assert_eq!(terms.get(&[(SymbolId(9), 1)]), Some(&(2 * sign).into()));
+        assert_eq!(terms.get(&[(SymbolId(2), 1)]), Some(&sign.into()));
         assert_eq!(result.remainder(output), Some(&d(-1, 1, -4)));
     }
     assert_eq!(result.range(), &[d(21, 45, -4), d(-45, -21, -4)]);
@@ -659,22 +660,18 @@ fn outer_center_need_not_match_or_lie_inside_the_inner_image() {
             .clone()
             .compose(outer.clone(), &mut g(), &mut a())
             .unwrap();
-        assert!(Arc::ptr_eq(result.model_map(0).unwrap(), &outer));
+        assert!(std::ptr::eq(result.model_map(0).unwrap(), outer.as_ref()));
         assert_eq!(
-            result.terms(0).unwrap().get(&vec![]),
+            result.terms(0).unwrap().get(&[]),
             Some(&Real::from(constant))
         );
         assert_eq!(
-            result
-                .terms(0)
-                .unwrap()
-                .get(&vec![(SymbolId(7), 1)])
-                .cloned(),
+            result.terms(0).unwrap().get(&[(SymbolId(7), 1)]).cloned(),
             slope.map(Real::from)
         );
         // The exact value at x=0 is one, even though the retained polynomial
         // constant is different. The outer residual must remain authoritative.
-        assert_ne!(result.terms(0).unwrap().get(&vec![]), Some(&Real::one()));
+        assert_ne!(result.terms(0).unwrap().get(&[]), Some(&Real::one()));
         assert_eq!(
             result
                 .enclose_on(&[d(0, 0, 0)], &mut g(), &mut a())

@@ -457,9 +457,9 @@ impl Expr {
     /// occur in a factor built from operations defined on all real inputs.
     pub fn simplify(self) -> Self {
         match self {
-            Self::Add(left, right) => simplify_add(left.simplify(), right.simplify()),
-            Self::Sub(left, right) => simplify_sub(left.simplify(), right.simplify()),
-            Self::Mul(left, right) => simplify_mul(left.simplify(), right.simplify()),
+            Self::Add(left, right) => simplify_add(left.simplify(), right.simplify(), |a, b| a + b),
+            Self::Sub(left, right) => simplify_sub(left.simplify(), right.simplify(), |a, b| a - b),
+            Self::Mul(left, right) => simplify_mul(left.simplify(), right.simplify(), |a, b| a * b),
             Self::Div(left, right) => simplify_div(left.simplify(), right.simplify()),
             Self::Neg(value) => simplify_neg(value.simplify()),
             Self::PowI(value, exponent) => simplify_powi(value.simplify(), exponent),
@@ -684,42 +684,68 @@ impl Neg for Expr {
     }
 }
 
-/// Remove additive zeros and fold a pair of scalar leaves.
-fn simplify_add(left: Expr, right: Expr) -> Expr {
-    match (left, right) {
-        (left, Expr::Constant(value)) if value == Real::zero() => left,
-        (Expr::Constant(value), right) if value == Real::zero() => right,
-        (Expr::Constant(left), Expr::Constant(right)) => Expr::Constant(left + right),
-        (left, right) => Expr::Add(Box::new(left), Box::new(right)),
+/// Scalar leaves and domain checks needed by both symbolic trees and
+/// borrowed derivative rules. Other nodes stay with their owning grammar.
+pub(crate) trait Operand: Sized {
+    /// Borrow an exact scalar only for a literal leaf.
+    fn literal(&self) -> Option<&Real>;
+    /// Keep all guards when multiplication by zero would remove a subtree.
+    fn can_discard(&self) -> bool;
+    /// Embed a scalar result of an exact fold.
+    fn scalar(value: Real) -> Self;
+}
+impl Operand for Expr {
+    /// Constant expressions alone expose a scalar without evaluation.
+    fn literal(&self) -> Option<&Real> {
+        if let Self::Constant(value) = self {
+            Some(value)
+        } else {
+            None
+        }
+    }
+    /// Structural proof of totality on real bindings.
+    fn can_discard(&self) -> bool {
+        has_no_domain_obligations(self)
+    }
+    /// Store the exact folded value as a leaf.
+    fn scalar(value: Real) -> Self {
+        Self::Constant(value)
     }
 }
 
-/// Drop a zero subtrahend or subtract two scalar constants in operand order.
-fn simplify_sub(left: Expr, right: Expr) -> Expr {
-    match (left, right) {
-        (left, Expr::Constant(value)) if value == Real::zero() => left,
-        (Expr::Constant(left), Expr::Constant(right)) => Expr::Constant(left - right),
-        (left, right) => Expr::Sub(Box::new(left), Box::new(right)),
+/// Remove additive zeros or fold two scalar leaves before building a sum.
+pub(crate) fn simplify_add<T: Operand>(left: T, right: T, build: impl FnOnce(T, T) -> T) -> T {
+    match (left.literal(), right.literal()) {
+        (_, Some(value)) if *value == Real::zero() => left,
+        (Some(value), _) if *value == Real::zero() => right,
+        (Some(a), Some(b)) => T::scalar(a + b),
+        _ => build(left, right),
     }
 }
 
-/// Fold constant factors and unit factors. A zero annihilates another expression only after checking its domain obligations.
-fn simplify_mul(left: Expr, right: Expr) -> Expr {
-    match (left, right) {
-        (left, Expr::Constant(value))
-            if value == Real::zero() && has_no_domain_obligations(&left) =>
-        {
-            Expr::zero()
+/// Drop a zero subtrahend or subtract two literal leaves in operand order.
+pub(crate) fn simplify_sub<T: Operand>(left: T, right: T, build: impl FnOnce(T, T) -> T) -> T {
+    match (left.literal(), right.literal()) {
+        (_, Some(value)) if *value == Real::zero() => left,
+        (Some(a), Some(b)) => T::scalar(a - b),
+        _ => build(left, right),
+    }
+}
+
+/// Drop a zero product only when the other factor has no domain obligations.
+/// Preserve the original right-before-left zero and unit checks.
+pub(crate) fn simplify_mul<T: Operand>(left: T, right: T, build: impl FnOnce(T, T) -> T) -> T {
+    match (left.literal(), right.literal()) {
+        (_, Some(value)) if *value == Real::zero() && left.can_discard() => {
+            T::scalar(Real::new(Rational::new(0)))
         }
-        (Expr::Constant(value), right)
-            if value == Real::zero() && has_no_domain_obligations(&right) =>
-        {
-            Expr::zero()
+        (Some(value), _) if *value == Real::zero() && right.can_discard() => {
+            T::scalar(Real::new(Rational::new(0)))
         }
-        (left, Expr::Constant(value)) if value == Real::one() => left,
-        (Expr::Constant(value), right) if value == Real::one() => right,
-        (Expr::Constant(left), Expr::Constant(right)) => Expr::Constant(left * right),
-        (left, right) => Expr::Mul(Box::new(left), Box::new(right)),
+        (_, Some(value)) if *value == Real::one() => left,
+        (Some(value), _) if *value == Real::one() => right,
+        (Some(a), Some(b)) => T::scalar(a * b),
+        _ => build(left, right),
     }
 }
 

@@ -471,6 +471,173 @@ mod taylor {
         verify_queries(&nested, &[1, 1, 2]);
     }
 
+    /// Interrupt source expansion, multiplication, retained evidence and history
+    /// publication. Squaring the last row must discard exactly z² at order one.
+    #[cfg(feature = "taylor-polynomial")]
+    #[test]
+    fn polynomial_storage() {
+        use hypersolve::{
+            Expr, SymbolId,
+            expression_program::{ExpressionProgram, TaylorPolynomialModel},
+        };
+        let variables = [10, 11, 12].map(SymbolId);
+        let [x, y, z] = variables.map(Expr::anonymous_symbol);
+        let map = ExpressionProgram::compile(
+            &[x + y + z.clone(), z.clone() * z],
+            &variables,
+            &mut budget(),
+        )
+        .unwrap();
+        let original = model(1, interval(-1, 1));
+        let result = interrupt_each(|| {
+            |b: &mut ExpressionBudget| {
+                TaylorPolynomialModel::new(original.clone(), map.clone(), b, &mut scalar())
+                    .map_err(graph_error)
+            }
+        });
+        assert!(Arc::ptr_eq(result.source(), &original));
+        assert_eq!(
+            result.terms(0).unwrap().get(&[(SymbolId(1), 1)]),
+            Some(&Real::one())
+        );
+        let node = map.definition().outputs[1];
+        let product = result.product(0, node).unwrap();
+        assert_eq!(
+            product.discarded_terms().get(&[(SymbolId(1), 2)]),
+            Some(&Real::one())
+        );
+        assert_eq!(product.truncation(), &interval(0, 1));
+
+        let variables = [10, 11].map(SymbolId);
+        let [x, y] = variables.map(Expr::anonymous_symbol);
+        let next = ExpressionProgram::compile(&[x - y], &variables, &mut budget()).unwrap();
+        let transformed = interrupt_each(|| {
+            |b: &mut ExpressionBudget| {
+                result
+                    .transform(next.clone(), b, &mut scalar())
+                    .map_err(graph_error)
+            }
+        });
+        assert_eq!(transformed.stage_count(), 2);
+        assert!(std::ptr::eq(product, transformed.product(0, node).unwrap()));
+        let query = [
+            interval(1, 1),
+            interval(0, 0),
+            interval(0, 0),
+            interval(1, 1),
+        ];
+        assert!(
+            transformed
+                .enclose_on(&query, &mut budget(), &mut scalar())
+                .unwrap()
+                .bounds()[0]
+                .subset_of(&interval(0, 0), &mut scalar())
+                .unwrap()
+        );
+    }
+
+    /// Seven degrees in two variables give 36 keys. Degree order differs
+    /// from lexicographic order, forcing promotion and sorted publication.
+    #[cfg(feature = "taylor-polynomial")]
+    #[test]
+    fn indexed_polynomial_storage() {
+        use hypersolve::{
+            Expr, SymbolId,
+            expression_program::{ExpressionProgram, TaylorPolynomialModel},
+        };
+        let ids = [SymbolId(9), SymbolId(3)];
+        let [x, y] = ids.map(Expr::anonymous_symbol);
+        let p = ExpressionProgram::compile(&[x + y], &ids, &mut budget()).unwrap();
+        let original = Arc::new(
+            p.taylor_model(
+                TaylorRequest {
+                    center: vec![interval(0, 0); 2],
+                    domain: vec![interval(-1, 1); 2],
+                    order: 7,
+                    precision: -16,
+                },
+                &mut ExpressionBudget::new(100_000, 10_000_000),
+                &mut scalar(),
+            )
+            .unwrap(),
+        );
+        let identity =
+            ExpressionProgram::compile(&[Expr::anonymous_symbol(ids[0])], &ids[..1], &mut budget())
+                .unwrap();
+        let result = interrupt_each(|| {
+            |b: &mut ExpressionBudget| {
+                TaylorPolynomialModel::new(original.clone(), identity.clone(), b, &mut scalar())
+                    .map_err(graph_error)
+            }
+        });
+        let terms = result.terms(0).unwrap();
+        assert_eq!(terms.len(), 36);
+        assert!(terms.iter().map(|(p, _)| p).is_sorted());
+        for id in ids {
+            assert_eq!(terms.get(&[(id, 1)]), Some(&Real::one()));
+        }
+        assert_eq!(result.range(), [interval(-2, 2)]);
+    }
+
+    /// A supplied model still identifies its original source after interrupted substitution.
+    #[cfg(feature = "taylor-composition")]
+    #[test]
+    fn composition_storage() {
+        let inner = projection();
+        let outer = double();
+        let result = interrupt_each(|| {
+            |b: &mut ExpressionBudget| {
+                inner
+                    .compose(outer.clone(), b, &mut scalar())
+                    .map_err(graph_error)
+            }
+        });
+        assert_eq!(
+            result.model_map(1).unwrap().request().domain,
+            outer.request().domain
+        );
+        verify_queries(&result, &[2]);
+    }
+
+    /// Build a new outer certificate over the whole image and consume its polynomial.
+    #[cfg(feature = "taylor-composition")]
+    #[test]
+    fn apply_storage() {
+        let inner = projection();
+        let outer = double();
+        let result = interrupt_each(|| {
+            |b: &mut ExpressionBudget| {
+                inner
+                    .apply(outer.source(), 1, b, &mut scalar())
+                    .map_err(graph_error)
+            }
+        });
+        assert_eq!(result.model_map(1).unwrap().request().domain, inner.range());
+        verify_queries(&result, &[2]);
+    }
+
+    /// Refuse each allocation while re-expanding original and generated operands.
+    #[cfg(feature = "taylor-combination")]
+    #[test]
+    fn join_storage() {
+        let left = projection();
+        let right = double();
+        let joined = interrupt_each(|| {
+            |b: &mut ExpressionBudget| {
+                left.join(right.clone(), b, &mut scalar())
+                    .map_err(graph_error)
+            }
+        });
+        let result = interrupt_each(|| {
+            |b: &mut ExpressionBudget| {
+                left.join(joined.clone(), b, &mut scalar())
+                    .map_err(graph_error)
+            }
+        });
+        assert!(result.joined(1).is_some());
+        verify_queries(&result, &[1, 1, 2]);
+    }
+
     /// A later wider term evicts the first candidate even at full capacity.
     /// The two equal widths retain canonical order when both fit.
     #[cfg(feature = "taylor-noise")]

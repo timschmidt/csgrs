@@ -2,6 +2,12 @@
 
 ## [0.4.0] - Unreleased
 
+- Polynomial construction reports storage refusal for term tables, histories,
+  compositions and joins. Inspect `TaylorPolynomialTerms` by slice lookup or
+  ordered iteration. `model_map` borrows the retained Taylor certificate directly.
+- Jacobian and coefficient rules borrow local expressions during graph import.
+  Small factorial divisors use the scalar integer constructor.
+
 - Bivariate quotient compilation reports refused binding and output
   storage, including a binding failure with no requested outputs.
 

@@ -382,7 +382,7 @@ impl ExpressionProgram {
             )?;
             let model = TaylorModel {
                 source: self.clone(),
-                requests: shared_requests(Vec::new())?,
+                requests: shared_row(Vec::new())?,
                 request,
                 remainder_form,
                 regularity: None,
@@ -573,7 +573,7 @@ impl ExpressionProgram {
         let mut model = TaylorModel {
             source: self.clone(),
             request,
-            requests: shared_requests(requests)?,
+            requests: shared_row(requests)?,
             remainder_form,
             regularity: Some(regularity),
             terms,

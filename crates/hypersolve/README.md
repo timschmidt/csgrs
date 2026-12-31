@@ -205,8 +205,9 @@ It preserves all bindings, names and output guards, spending one structural
 unit per binding, node and output. Validate the edited definition with
 `ExpressionProgram::from_definition` before evaluation. The copy and the
 coefficient engine's graph, request and lookup tables can report
-`ExpressionError::StorageUnavailable`. Scalar payloads and boxed local
-derivative rules retain separate allocation costs.
+`ExpressionError::StorageUnavailable`. Jacobians and higher derivatives use
+the same local rules with borrowed operands. Exact scalar payloads and
+arbitrary-width factorial arithmetic retain separate allocation costs.
 
 `taylor-model` adds demanded normalized mixed partials through
 `ExpressionProgram::coefficients` and centered exact-coefficient models through
@@ -330,10 +331,12 @@ inputs, negation, addition, subtraction and multiplication. Products retain exac
 coefficients and account for every truncated monomial and residual cross-product;
 generated models accept further maps without new differentiation. Subdomain
 queries return `TaylorRange`, the existing Cartesian image carrier, preserving
-empty/unit products. Queries borrow the retained powers. Refusal of a query
-table returns the original graph storage error inside `TaylorPolynomialError`.
-The model remains available for retry. Replay the original source/request
-and each map definition.
+empty/unit products. Use `terms(output)` and `discarded_terms()` to inspect
+the exact sparse rows. Look up a key by slice with `get`, or use `iter` to
+visit all powers and coefficients in canonical order, including explicit zeros.
+Refused term, stage, image or query storage returns the graph storage error
+inside `TaylorPolynomialError`. Keep handles to consumed operands for retry.
+Replay the original source/request and each map definition.
 Division and transcendental maps go through `apply` under `taylor-composition`,
 and `taylor-combination` below combines independently centered models. Use `taylor-affine` when composing linear maps
 against the original residual coordinates is the intended operation.
@@ -376,8 +379,9 @@ sources while keeping their shared dependence on the parameters. For example,
 5.1e-7 on [-1/8, 1/8], where the difference of the two independent ranges has
 width 0.75. `joined` exposes each retained operand and `polynomial_map` its
 re-expansion graph. Replay both original definitions/requests and the ordered
-stages. Receiving center, domain and order stay authoritative; this does not
-choose a common center, subdivide domains or divide models.
+stages. Receiving center, domain and order stay authoritative. Nested operands
+can require native stack space proportional to the join depth during queries
+and destruction. Stage limits provide no stack bound.
 
 ### Exact coordinate programs
 

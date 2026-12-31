@@ -1,9 +1,9 @@
 //! Polynomial maps over existing centered polynomials and certified residuals.
 use super::*;
 
-/// Canonically ordered sparse powers of original source variables and exact coefficients.
-/// Zero coefficients may remain; no interval endpoint replaces a coefficient.
-pub type TaylorPolynomialTerms = BTreeMap<Vec<(crate::SymbolId, usize)>, Real>;
+mod terms;
+/// Read-only sparse coefficients for retained and discarded monomials.
+pub use terms::TaylorPolynomialTerms;
 
 /// Map validation or an original Taylor/native resource failure.
 #[derive(Clone, Debug)]
@@ -39,6 +39,12 @@ impl std::error::Error for TaylorPolynomialError {
             Self::Taylor(e) => Some(e),
             _ => None,
         }
+    }
+}
+impl From<TryReserveError> for TaylorPolynomialError {
+    /// Retain the same storage diagnostic as graph and Taylor reservations.
+    fn from(error: TryReserveError) -> Self {
+        ExpressionError::from(error).into()
     }
 }
 impl From<TaylorError> for TaylorPolynomialError {
@@ -114,14 +120,14 @@ struct Stage {
     map: ExpressionProgram,
     #[cfg(feature = "taylor-composition")]
     /// Original outer Taylor certificate for a composed stage.
-    model: Option<Arc<TaylorModel>>,
+    model: Option<composition::Outer>,
     #[cfg(feature = "taylor-combination")]
     /// Independent operand and parameter correspondence for a joined stage.
     join: Option<combination::Join>,
     /// Per-node shared proofs. Undemanded nodes have no value.
-    values: Vec<Option<Arc<Value>>>,
+    values: Vec<Option<Shared<Value>>>,
     /// Output-order row handles, empty when the source domain is empty.
-    outputs: Vec<Arc<Value>>,
+    outputs: Vec<Shared<Value>>,
 }
 impl Stage {
     /// Number of rows this stage passes to the next map.
@@ -159,17 +165,34 @@ impl Stage {
 /// nodes and stage handles; entry checks are stage limits, not total live heap
 /// bounds. Scalar coefficient arithmetic/refinement, payload sizes and in-scalar
 /// cancellation retain TaylorModel's exclusions. Enclosures use the supplied
-/// dyadic budget. Failures publish no model and do not mutate the source or input.
+/// dyadic budget. Refused term, graph, history and image storage returns
+/// [`ExpressionError::StorageUnavailable`] through [`TaylorError::Expression`].
+/// Failed construction publishes no model. Retain a handle to each consumed
+/// operand for retry. Nested joins retain their operands recursively. Querying
+/// and dropping deeply nested joins can still exhaust the native stack.
 #[derive(Clone, Debug)]
 pub struct TaylorPolynomialModel {
     /// Original certificate defining the common parameter system.
     source: Arc<TaylorModel>,
     /// Shared stage records in application order.
-    stages: Arc<[Arc<Stage>]>,
+    stages: Shared<[Shared<Stage>]>,
     /// Certified final row enclosures on the full source box.
-    range: Arc<[DyadicInterval]>,
+    range: Shared<[DyadicInterval]>,
 }
 impl TaylorPolynomialModel {
+    /// Start a tentative history only after checking cancellation.
+    fn start(
+        source: Arc<TaylorModel>,
+        graph: &mut ExpressionBudget,
+    ) -> Result<Self, TaylorPolynomialError> {
+        graph.charge(0)?;
+        Ok(Self {
+            source,
+            stages: shared_row(Vec::new())?,
+            range: shared_row(Vec::new())?,
+        })
+    }
+
     /// Transport an existing model through an exact polynomial map.
     pub fn new(
         source: Arc<TaylorModel>,
@@ -177,11 +200,7 @@ impl TaylorPolynomialModel {
         graph: &mut ExpressionBudget,
         arithmetic: &mut DyadicBudget,
     ) -> Result<Self, TaylorPolynomialError> {
-        let mut model = Self {
-            source,
-            stages: Arc::from([]),
-            range: Arc::from([]),
-        };
+        let mut model = Self::start(source, graph)?;
         model.append(map, graph, arithmetic)?;
         Ok(model)
     }
@@ -197,7 +216,7 @@ impl TaylorPolynomialModel {
         self.stages.iter().map(|s| {
             #[cfg(feature = "taylor-composition")]
             if let Some(model) = &s.model {
-                return model.source();
+                return model.certificate().source();
             }
             #[cfg(feature = "taylor-combination")]
             if let Some(combination::Join {
@@ -222,7 +241,8 @@ impl TaylorPolynomialModel {
     pub fn range(&self) -> &[DyadicInterval] {
         &self.range
     }
-    /// Final exact polynomial; absent for an invalid output or empty parameter product.
+    /// Borrow the final exact coefficients in original centered coordinates.
+    /// An invalid output or empty parameter product has no row.
     pub fn terms(&self, output: usize) -> Option<&TaylorPolynomialTerms> {
         self.stages.last()?.outputs.get(output).map(|v| &v.terms)
     }
@@ -290,8 +310,7 @@ impl TaylorPolynomialModel {
         // The demand counts and the value cache coexist throughout construction.
         context.reserve(uses.len())?;
         context.reserve(map.definition().outputs.len())?;
-        let mut values: Vec<Option<Arc<Value>>> = vec![None; uses.len()];
-        let mut inputs = Vec::new();
+        let mut values: Vec<Option<Shared<Value>>> = super::filled_row(uses.len(), None)?;
         if !self.is_empty() {
             context.shifts = super::shifts(
                 &self.source.request.domain,
@@ -301,47 +320,72 @@ impl TaylorPolynomialModel {
             )?;
             context.reserve(context.shifts.len())?;
             context.reserve(count)?;
-            if let Some(stage) = self.stages.last() {
+            let rows;
+            let inputs = if let Some(stage) = self.stages.last() {
                 context.graph.charge(count)?;
-                inputs.extend(stage.outputs.iter().cloned());
+                &stage.outputs
             } else {
-                inputs = context.rows(&self.source, count)?;
-            }
-            context.evaluate(&map, &uses, &inputs, &mut values)?;
+                rows = context.rows(&self.source, count)?;
+                &rows
+            };
+            context.evaluate(&map, &uses, inputs, &mut values)?;
         }
-        let outputs = if self.is_empty() {
-            Vec::new()
-        } else {
-            map.definition()
-                .outputs
-                .iter()
-                .map(|&i| {
-                    context.graph.charge(1)?;
-                    Ok(values[i].as_ref().expect("demanded output").clone())
-                })
-                .collect::<Result<Vec<_>, ExpressionError>>()?
-        };
-        context.graph.charge(history)?;
-        let mut stages = self.stages.to_vec();
-        stages.push(Arc::new(Stage {
-            map,
-            #[cfg(feature = "taylor-composition")]
-            model: None,
-            #[cfg(feature = "taylor-combination")]
-            join: None,
-            values,
-            outputs,
-        }));
-        self.stages = stages.into();
-        self.range = self
-            .enclose_on(
-                &self.source.request.domain,
-                context.graph,
-                context.arithmetic,
-            )?
-            .into_bounds()
-            .into();
-        context.graph.charge(0)?;
+        let mut outputs = Vec::new();
+        if !self.is_empty() {
+            outputs = graph_row(
+                map.definition()
+                    .outputs
+                    .len()
+                    .min(context.graph.remaining_work()),
+            )?;
+            for &i in &map.definition().outputs {
+                context.graph.charge(1)?;
+                outputs.push(values[i].as_ref().expect("demanded output").clone());
+            }
+        }
+        self.publish(
+            Stage {
+                map,
+                #[cfg(feature = "taylor-composition")]
+                model: None,
+                #[cfg(feature = "taylor-combination")]
+                join: None,
+                values,
+                outputs,
+            },
+            history,
+            graph,
+            arithmetic,
+        )
+    }
+
+    /// Extend the admitted history by one shared proof, then certify the new
+    /// image. Only a tentative model is modified until both steps succeed.
+    fn publish(
+        &mut self,
+        stage: Stage,
+        history: usize,
+        graph: &mut ExpressionBudget,
+        arithmetic: &mut DyadicBudget,
+    ) -> Result<(), TaylorPolynomialError> {
+        graph.charge(history)?;
+        let mut stages = graph_row(history)?;
+        stages.extend_from_slice(&self.stages);
+        stages.push(shared(stage)?);
+        self.stages = shared_row(stages)?;
+        self.update_range(graph, arithmetic)
+    }
+    /// Enclose the entire original box and retain all rows together.
+    fn update_range(
+        &mut self,
+        graph: &mut ExpressionBudget,
+        arithmetic: &mut DyadicBudget,
+    ) -> Result<(), TaylorPolynomialError> {
+        self.range = shared_row(
+            self.enclose_on(&self.source.request.domain, graph, arithmetic)?
+                .into_bounds(),
+        )?;
+        graph.charge(0)?;
         Ok(())
     }
     /// Enclose a certified subdomain using retained global residuals and grids.
@@ -379,9 +423,9 @@ impl TaylorPolynomialModel {
                 continue;
             }
             #[cfg(feature = "taylor-composition")]
-            let model = stage.model.as_ref();
+            let model = stage.model.as_ref().map(composition::Outer::certificate);
             #[cfg(not(feature = "taylor-composition"))]
-            let model: Option<&Arc<TaylorModel>> = None;
+            let model: Option<&TaylorModel> = None;
             let independent = if let Some(model) = model {
                 // The full-range inclusion was proved at composition. Intersect
                 // query enclosures with that retained domain before evaluation.
@@ -488,29 +532,35 @@ impl Context<'_> {
         &mut self,
         model: &TaylorModel,
         count: usize,
-    ) -> Result<Vec<Arc<Value>>, TaylorPolynomialError> {
-        let mut inputs = Vec::new();
-        #[allow(
-            clippy::needless_range_loop,
-            reason = "Clippy 1.100 extended this lint; the index loop is kept so generated code is unchanged"
-        )]
-        for output in 0..count {
+    ) -> Result<Vec<Shared<Value>>, TaylorPolynomialError> {
+        let mut inputs = graph_row(count.min(self.graph.remaining_work()))?;
+        for _ in 0..count {
             self.graph.charge(1)?;
             self.reserve(2)?;
-            inputs.push(Arc::new(Value {
-                terms: BTreeMap::new(),
-                remainder: model.remainder[output].clone(),
+        }
+        // Taylor construction emits all retained requests of each output
+        // together. Finish one row before taking the next output's terms.
+        let mut source = model.terms().iter().peekable();
+        for (output, remainder) in model.remainder.iter().enumerate() {
+            let mut terms = self.accumulator(if count == 1 { model.terms().len() } else { 1 })?;
+            while let Some(term) = source.next_if(|t| model.requests[t.request].output == output) {
+                self.graph.charge(1)?;
+                self.insert(
+                    &mut terms,
+                    &model.requests[term.request].powers,
+                    term.coefficient.clone(),
+                )?;
+            }
+            inputs.push(shared(Value {
+                terms: terms.finish()?,
+                remainder: remainder.clone(),
                 product: None,
-            }));
+            })?);
         }
-        for term in model.terms() {
-            self.graph.charge(1)?;
-            let request = &model.requests[term.request];
-            // No map node has shared these newly constructed rows yet.
-            let input =
-                Arc::get_mut(&mut inputs[request.output]).expect("new input row has one owner");
-            self.insert(&mut input.terms, &request.powers, term.coefficient.clone())?;
-        }
+        assert!(
+            source.next().is_none(),
+            "Taylor terms must be grouped by output"
+        );
         Ok(inputs)
     }
     /// Evaluate demanded polynomial-map nodes over retained input rows.
@@ -518,8 +568,8 @@ impl Context<'_> {
         &mut self,
         map: &ExpressionProgram,
         uses: &[usize],
-        inputs: &[Arc<Value>],
-        values: &mut [Option<Arc<Value>>],
+        inputs: &[Shared<Value>],
+        values: &mut [Option<Shared<Value>>],
     ) -> Result<(), TaylorPolynomialError> {
         // Child indices are strictly earlier. The demanded set preserves lazy
         // source semantics; no unused operation is invoked by this traversal.
@@ -533,21 +583,21 @@ impl Context<'_> {
                     inputs[map.slots()[index].expect("validated binding")].clone()
                 }
                 ExpressionNode::Constant(c) => {
-                    let mut terms = BTreeMap::new();
+                    let mut terms = self.accumulator(1)?;
                     self.insert(&mut terms, &[], c.clone())?;
                     self.reserve(2)?;
-                    Arc::new(Value {
-                        terms,
+                    shared(Value {
+                        terms: terms.finish()?,
                         remainder: zero()?,
                         product: None,
-                    })
+                    })?
                 }
                 ExpressionNode::Unary {
                     operation: UnaryOperation::Neg,
                     input,
                 } => {
                     let input = values[*input].as_ref().expect("earlier demanded input");
-                    Arc::new(self.linear(input, None, true)?)
+                    shared(self.linear(input, None, true)?)?
                 }
                 ExpressionNode::Binary {
                     operation,
@@ -556,12 +606,12 @@ impl Context<'_> {
                 } => {
                     let left = values[*left].as_ref().expect("earlier demanded left");
                     let right = values[*right].as_ref().expect("earlier demanded right");
-                    Arc::new(match operation {
+                    shared(match operation {
                         BinaryOperation::Add => self.linear(left, Some(right), false)?,
                         BinaryOperation::Sub => self.linear(left, Some(right), true)?,
                         BinaryOperation::Mul => self.multiply(left, right)?,
                         BinaryOperation::Div => unreachable!("validated polynomial map"),
-                    })
+                    })?
                 }
                 _ => unreachable!("validated polynomial map"),
             };
@@ -579,28 +629,6 @@ impl Context<'_> {
         self.graph.charge(count)?;
         Ok(())
     }
-    /// Combine an existing monomial exactly or charge for a new power key and coefficient.
-    fn insert(
-        &mut self,
-        terms: &mut TaylorPolynomialTerms,
-        powers: &[(crate::SymbolId, usize)],
-        coefficient: Real,
-    ) -> Result<(), TaylorPolynomialError> {
-        self.graph.charge(powers.len())?;
-        self.graph.charge(1)?;
-        if let Some(old) = terms.get_mut(powers) {
-            *old = old.clone() + coefficient;
-        } else {
-            self.reserve(
-                powers
-                    .len()
-                    .checked_add(2)
-                    .ok_or(ExpressionError::SizeExhausted)?,
-            )?;
-            terms.insert(powers.to_vec(), coefficient);
-        }
-        Ok(())
-    }
     /// Build the sum, difference or negation of retained polynomials and their interval residuals.
     fn linear(
         &mut self,
@@ -608,8 +636,9 @@ impl Context<'_> {
         right: Option<&Value>,
         negative: bool,
     ) -> Result<Value, TaylorPolynomialError> {
-        let mut terms = BTreeMap::new();
-        for (p, c) in &left.terms {
+        let mut terms =
+            self.accumulator(left.terms.len().max(right.map_or(0, |v| v.terms.len())))?;
+        for (p, c) in left.terms.iter() {
             self.insert(
                 &mut terms,
                 p,
@@ -621,7 +650,7 @@ impl Context<'_> {
             )?;
         }
         let remainder = if let Some(right) = right {
-            for (p, c) in &right.terms {
+            for (p, c) in right.terms.iter() {
                 self.insert(&mut terms, p, if negative { -c.clone() } else { c.clone() })?;
             }
             if negative {
@@ -634,21 +663,25 @@ impl Context<'_> {
         };
         self.reserve(2)?;
         Ok(Value {
-            terms,
+            terms: terms.finish()?,
             remainder,
             product: None,
         })
     }
     /// Convolve sparse coefficients by total degree and retain bounds for discarded monomials and all residual products.
     fn multiply(&mut self, left: &Value, right: &Value) -> Result<Value, TaylorPolynomialError> {
-        let mut terms = BTreeMap::new();
-        let mut discarded = BTreeMap::new();
-        for (p, a) in &left.terms {
-            for (q, b) in &right.terms {
+        // Every nonempty model row includes its constant, even when zero.
+        // Multiplying by it visits all retained keys of the other factor.
+        let mut terms = self.accumulator(left.terms.len().max(right.terms.len()))?;
+        let mut discarded = self.accumulator(0)?;
+        let mut powers = Vec::new();
+        for (p, a) in left.terms.iter() {
+            for (q, b) in right.terms.iter() {
                 self.graph.charge(1)?;
                 self.graph
                     .check_entries(&[self.entries, p.len(), q.len()])?;
-                let mut powers = Vec::new();
+                powers.clear();
+                powers.try_reserve_exact((p.len() + q.len()).min(self.graph.remaining_work()))?;
                 let (mut i, mut j, mut degree) = (0, 0, 0usize);
                 while i < p.len() || j < q.len() {
                     self.graph.charge(1)?;
@@ -684,7 +717,9 @@ impl Context<'_> {
                 self.insert(target, &powers, a * b)?;
             }
         }
+        drop(powers);
         self.reserve(7)?;
+        let discarded = discarded.finish()?;
         let truncation = bound(
             &discarded,
             &self.shifts,
@@ -714,7 +749,7 @@ impl Context<'_> {
             .add(&right_cross, self.arithmetic)?
             .add(&residual_product, self.arithmetic)?;
         Ok(Value {
-            terms,
+            terms: terms.finish()?,
             remainder,
             product: Some(TaylorPolynomialProduct {
                 discarded,
@@ -735,7 +770,7 @@ fn bound(
     arithmetic: &mut DyadicBudget,
 ) -> Result<DyadicInterval, TaylorPolynomialError> {
     let mut result = zero()?;
-    for (powers, coefficient) in terms {
+    for (powers, coefficient) in terms.iter() {
         graph.charge(1)?;
         graph.charge(powers.len())?;
         graph.check_entries(&[powers.len(), shifts.len()])?;

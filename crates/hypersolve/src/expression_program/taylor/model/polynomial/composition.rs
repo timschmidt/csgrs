@@ -1,6 +1,35 @@
 //! Substitute an already certified Taylor map through the existing polynomial engine.
 use super::*;
 
+/// Keep a caller's existing owner or allocate a generated certificate fallibly.
+pub(super) enum Outer {
+    /// Reuse the caller's exact certificate without copying any proof tables.
+    Supplied(
+        /// Shared input to the composition.
+        Arc<TaylorModel>,
+    ),
+    /// The program was expanded on the preceding image by `apply`.
+    Generated(
+        /// Newly certified outer model owned by the stage.
+        Shared<TaylorModel>,
+    ),
+}
+impl Outer {
+    /// Inspect the original domain and remainder regardless of ownership.
+    pub(super) fn certificate(&self) -> &TaylorModel {
+        match self {
+            Self::Supplied(model) => model,
+            Self::Generated(model) => model,
+        }
+    }
+}
+impl fmt::Debug for Outer {
+    /// Record the mathematical certificate independently of its owner.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.certificate().fmt(f)
+    }
+}
+
 impl TaylorModel {
     /// Compose a certified outer model with these ordered outputs.
     ///
@@ -20,12 +49,8 @@ impl TaylorModel {
         graph: &mut ExpressionBudget,
         arithmetic: &mut DyadicBudget,
     ) -> Result<TaylorPolynomialModel, TaylorPolynomialError> {
-        let mut model = TaylorPolynomialModel {
-            source: self,
-            stages: Arc::from([]),
-            range: Arc::from([]),
-        };
-        model.append_model(outer, graph, arithmetic)?;
+        let mut model = TaylorPolynomialModel::start(self, graph)?;
+        model.append_model(Outer::Supplied(outer), graph, arithmetic)?;
         Ok(model)
     }
 
@@ -57,7 +82,9 @@ impl TaylorModel {
             graph,
             arithmetic,
         )?;
-        self.compose(model, graph, arithmetic)
+        let mut result = TaylorPolynomialModel::start(self, graph)?;
+        result.append_model(model, graph, arithmetic)?;
+        Ok(result)
     }
 }
 /// Certify the supplied program on the ordered image box. Admit the center
@@ -70,7 +97,7 @@ fn model_over_image(
     precision: i32,
     graph: &mut ExpressionBudget,
     arithmetic: &mut DyadicBudget,
-) -> Result<Arc<TaylorModel>, TaylorPolynomialError> {
+) -> Result<Outer, TaylorPolynomialError> {
     graph.charge(0)?;
     let definition = outer.definition();
     if image.len() != definition.variables.len() {
@@ -83,7 +110,7 @@ fn model_over_image(
     graph.check_entries(&[image.len(), image.len(), definition.outputs.len()])?;
     // The admitted entry sum includes both vectors, so twice the arity fits.
     graph.charge(2 * image.len())?;
-    let mut center = Vec::with_capacity(image.len());
+    let mut center = graph_row(image.len())?;
     for value in image {
         graph.charge(0)?;
         center.push(if value.is_empty() {
@@ -95,11 +122,13 @@ fn model_over_image(
     graph.charge(0)?;
     let request = TaylorRequest {
         center,
-        domain: image.to_vec(),
+        domain: crate::root_isolation::copy_row(image)?,
         order,
         precision,
     };
-    Ok(Arc::new(outer.taylor_model(request, graph, arithmetic)?))
+    Ok(Outer::Generated(shared(
+        outer.taylor_model(request, graph, arithmetic)?,
+    )?))
 }
 impl TaylorPolynomialModel {
     /// Compose an exact outer program over this model's certified range.
@@ -119,7 +148,9 @@ impl TaylorPolynomialModel {
             graph,
             arithmetic,
         )?;
-        self.compose(model, graph, arithmetic)
+        let mut result = self.clone();
+        result.append_model(model, graph, arithmetic)?;
+        Ok(result)
     }
     /// Consume this generated model in another certified Taylor map.
     /// See [`TaylorModel::compose`] for domain, remainder and replay contracts.
@@ -132,13 +163,19 @@ impl TaylorPolynomialModel {
     ) -> Result<Self, TaylorPolynomialError> {
         graph.charge(0)?;
         let mut model = self.clone();
-        model.append_model(outer, graph, arithmetic)?;
+        model.append_model(Outer::Supplied(outer), graph, arithmetic)?;
         Ok(model)
     }
     /// Borrow the retained outer certificate at a zero-based stage index.
+    /// Composition preserves the caller's original certificate. For `apply`
+    /// the stage owns the model generated over the preceding image.
     /// Raw maps, joins and out-of-range indices return `None`.
-    pub fn model_map(&self, stage: usize) -> Option<&Arc<TaylorModel>> {
-        self.stages.get(stage)?.model.as_ref()
+    pub fn model_map(&self, stage: usize) -> Option<&TaylorModel> {
+        self.stages
+            .get(stage)?
+            .model
+            .as_ref()
+            .map(Outer::certificate)
     }
     /// Generated polynomial graph whose node indices identify `product` evidence.
     /// For raw polynomial stages this is the same definition returned by `maps`.
@@ -151,11 +188,12 @@ impl TaylorPolynomialModel {
     /// resulting stage. Callers own the tentative stage list until success.
     fn append_model(
         &mut self,
-        outer: Arc<TaylorModel>,
+        certificate: Outer,
         graph: &mut ExpressionBudget,
         arithmetic: &mut DyadicBudget,
     ) -> Result<(), TaylorPolynomialError> {
         graph.charge(0)?;
+        let outer = certificate.certificate();
         let image = if self.stages.is_empty() {
             self.source.image()
         } else {
@@ -176,7 +214,7 @@ impl TaylorPolynomialModel {
             }
         }
         let outputs = outer.source.definition().outputs.len();
-        let map = expansion(&outer, None, outputs, graph, arithmetic)?;
+        let map = expansion(outer, None, outputs, graph, arithmetic)?;
         self.append(map, graph, arithmetic)?;
         let mut context = Context {
             source: &self.source,
@@ -185,35 +223,26 @@ impl TaylorPolynomialModel {
             arithmetic,
             entries: self.stages.len(),
         };
-        let stages = Arc::get_mut(&mut self.stages).expect("append creates a new stage list");
-        let stage = Arc::get_mut(stages.last_mut().expect("appended stage"))
+        let stages = Shared::get_mut(&mut self.stages).expect("append creates a new stage list");
+        let stage = Shared::get_mut(stages.last_mut().expect("appended stage"))
             .expect("new last stage is uniquely owned");
         context.reserve(stage.outputs.len())?;
         for (output, remainder) in stage.outputs.iter_mut().zip(outer.remainder()) {
-            let mut terms = BTreeMap::new();
-            for (powers, coefficient) in &output.terms {
+            let mut terms = context.accumulator(output.terms.len())?;
+            for (powers, coefficient) in output.terms.iter() {
                 context.insert(&mut terms, powers, coefficient.clone())?;
             }
             let remainder = output.remainder.add(remainder, context.arithmetic)?;
             context.reserve(2)?;
-            *output = Arc::new(Value {
-                terms,
+            *output = shared(Value {
+                terms: terms.finish()?,
                 remainder,
                 product: None,
-            });
+            })?;
         }
         context.reserve(1)?;
-        stage.model = Some(outer);
-        self.range = self
-            .enclose_on(
-                &self.source.request.domain,
-                context.graph,
-                context.arithmetic,
-            )?
-            .into_bounds()
-            .into();
-        context.graph.charge(0)?;
-        Ok(())
+        stage.model = Some(certificate);
+        self.update_range(graph, arithmetic)
     }
 }
 
@@ -224,7 +253,7 @@ impl TaylorPolynomialModel {
 /// bounds emitted nodes and work. Exact center conversion uses the dyadic budget.
 pub(super) fn expansion(
     model: &TaylorModel,
-    rows: Option<&[Arc<Value>]>,
+    rows: Option<&[Shared<Value>]>,
     outputs: usize,
     graph: &mut ExpressionBudget,
     arithmetic: &mut DyadicBudget,
@@ -234,7 +263,7 @@ pub(super) fn expansion(
     graph.charge(source.variables.len())?;
     let mut builder = Builder {
         definition: ExpressionDefinition {
-            variables: source.variables.clone(),
+            variables: crate::root_isolation::copy_row(&source.variables)?,
             nodes: Vec::new(),
             outputs: Vec::new(),
         },
@@ -243,8 +272,14 @@ pub(super) fn expansion(
     };
     let zero = builder.push(ExpressionNode::Constant(Real::zero()))?;
     builder.budget.charge(outputs)?;
-    builder.definition.outputs = vec![zero; outputs];
-    let mut shifts = BTreeMap::new();
+    builder.definition.outputs = super::super::filled_row(outputs, zero)?;
+    let mut shifts = Memo::Short(graph_row(
+        source
+            .variables
+            .len()
+            .min(32)
+            .min(builder.budget.remaining_work()),
+    )?);
     for (&variable, center) in source.variables.iter().zip(&model.request.center) {
         builder.budget.charge(1)?;
         let input = builder.push(ExpressionNode::Variable(crate::SymbolRef::new(
@@ -259,7 +294,7 @@ pub(super) fn expansion(
             left: input,
             right: center,
         })?;
-        shifts.insert(variable, shifted);
+        shifts.insert(variable, shifted)?;
     }
     let mut term = |output: usize,
                     powers: &[(crate::SymbolId, usize)],
@@ -268,7 +303,7 @@ pub(super) fn expansion(
         builder.budget.charge(1)?;
         let mut value = builder.push(ExpressionNode::Constant(coefficient.clone()))?;
         for &(variable, mut exponent) in powers {
-            let mut power = shifts[&variable];
+            let mut power = shifts.get(variable).expect("source binding");
             // Exact graph exponentiation; each emitted multiply spends work and
             // will be certified by the existing polynomial remainder engine.
             while exponent != 0 {
@@ -307,7 +342,7 @@ pub(super) fn expansion(
         }
         Some(rows) => {
             for (output, row) in rows.iter().enumerate() {
-                for (powers, coefficient) in &row.terms {
+                for (powers, coefficient) in row.terms.iter() {
                     term(output, powers, coefficient)?;
                 }
             }

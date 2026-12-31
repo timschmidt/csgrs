@@ -33,7 +33,7 @@ fn definition() -> ExpressionDefinition {
 /// Count requests after setup, then refuse and cancel at each ordinal
 /// independently. Build owned inputs outside the armed allocator. Return
 /// the last successful retry on a fresh budget. Use only fixtures with
-/// no allocating scalar arithmetic or boxed template expansion.
+/// no allocating scalar arithmetic.
 fn interrupt_each<T, F>(prepare: impl Fn() -> F) -> T
 where
     F: FnOnce(&mut ExpressionBudget) -> Result<T, ExpressionError>,
@@ -255,3 +255,51 @@ fn bivariate_tables() {
 
 /// Verify graph storage through each source-bound transformation and primitive view.
 mod adapters;
+
+/// Both product-rule contributions use their original operand slots after retry.
+#[test]
+fn product_jacobian_storage() {
+    let ids = [SymbolId(1), SymbolId(0)];
+    let [x, y] = ids.map(Expr::anonymous_symbol);
+    let source = ExpressionProgram::compile(&[x * y], &ids, &mut budget()).unwrap();
+    let jac = interrupt_each(|| |b: &mut ExpressionBudget| source.jacobian(&ids, b));
+    assert_eq!(
+        jac.program()
+            .eval_real(&[3.into(), 5.into()], &mut budget())
+            .unwrap(),
+        [15, 5, 3].map(hyperreal::Real::from)
+    );
+}
+
+/// Differentiate a generated partial a second time and divide by two factorial.
+#[cfg(feature = "taylor-model")]
+#[test]
+fn power_coefficients_storage() {
+    use hypersolve::expression_program::{CoefficientRequest, TaylorError};
+    let x = SymbolId(10);
+    let source =
+        ExpressionProgram::compile(&[Expr::anonymous_symbol(x).powi(2)], &[x], &mut budget())
+            .unwrap();
+    let requests = [CoefficientRequest {
+        output: 0,
+        powers: vec![(x, 2)],
+    }];
+    let program = interrupt_each(|| {
+        |b: &mut ExpressionBudget| {
+            source
+                .coefficients(&requests, b)
+                .map_err(|error| match error {
+                    TaylorError::Expression(e) => e,
+                    other => panic!("unexpected coefficient failure {other:?}"),
+                })
+        }
+    });
+    let values = program
+        .program()
+        .eval_real(&[3.into()], &mut budget())
+        .unwrap();
+    assert_eq!(
+        values[program.coefficient_output(0).unwrap()],
+        hyperreal::Real::one()
+    );
+}

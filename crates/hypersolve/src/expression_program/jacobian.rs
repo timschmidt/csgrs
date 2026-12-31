@@ -1,4 +1,5 @@
-//! Source-bound differentiation through bounded local Expr templates.
+//! Source-bound differentiation through borrowed single-operator partials.
+mod local;
 use crate::integer_interpolation::reserved_row;
 use triomphe::Arc;
 
@@ -8,7 +9,7 @@ use super::{
     BinaryOperation, ExpressionBudget, ExpressionDefinition, ExpressionError, ExpressionNode,
     ExpressionProgram, UnaryOperation,
 };
-use crate::{Expr, SymbolId};
+use crate::SymbolId;
 
 /// An owned source and its generated symbolic partial derivatives.
 ///
@@ -66,10 +67,11 @@ impl JacobianProgram {
 impl ExpressionProgram {
     /// Build source-bound symbolic partials with bounded graph expansion.
     ///
-    /// Each reachable source node is visited once per requested variable. Small
-    /// local templates use the existing `Expr::derivative` rules, then substitute
-    /// original node references into a shared flat graph. No source expression
-    /// tree is reconstructed. Generated zero derivatives elide only derivative
+    /// Each reachable source node is visited once per requested variable.
+    /// Local rules borrow formal inputs and match the simplified
+    /// [symbolic derivatives](crate::Expr::derivative) of independent arguments.
+    /// The compiler substitutes original node references into a shared flat
+    /// graph. Generated zero derivatives elide only derivative
     /// work. Evaluation still checks every original output. Nodes unreachable
     /// from those outputs remain in the validated definition and contribute
     /// no derivative or domain constraint.
@@ -81,9 +83,8 @@ impl ExpressionProgram {
     /// those templates remain outside total-work/heap accounting, as with
     /// `compile`. Cancellation is cooperative between charged stages. Work
     /// already spent is not refunded. Flat graph tables, names and owners
-    /// report storage refusal before publication. The fixed local boxed
-    /// `Expr` templates and scalar payloads retain their own allocation
-    /// behavior. Failed attempts retain no derived cache.
+    /// report storage refusal before publication. Scalar payloads retain their
+    /// own allocation behavior. Failed attempts retain no derived cache.
     pub fn jacobian(
         &self,
         variables: &[SymbolId],
@@ -135,37 +136,22 @@ impl ExpressionProgram {
                             zero
                         }
                     }
-                    ExpressionNode::Unary { operation, input } => {
+                    ExpressionNode::Unary { input, .. } => {
                         let derivative = derivatives[*input];
                         if derivative == zero {
                             zero
                         } else {
-                            let template = unary(*operation, Expr::anonymous_symbol(SymbolId(0)));
-                            let partial = builder.partial(template, 0, &[*input], zero, one)?;
+                            let partial = builder.partial(index, 0, &[*input], zero, one)?;
                             builder.chain(partial, derivative, zero, one)?
                         }
                     }
-                    ExpressionNode::Binary {
-                        operation,
-                        left,
-                        right,
-                    } => {
+                    ExpressionNode::Binary { left, right, .. } => {
                         let mut terms = [zero; 2];
                         for (column, input) in [*left, *right].into_iter().enumerate() {
                             let derivative = derivatives[input];
                             if derivative != zero {
-                                let template = binary(
-                                    *operation,
-                                    Expr::anonymous_symbol(SymbolId(0)),
-                                    Expr::anonymous_symbol(SymbolId(1)),
-                                );
-                                let partial = builder.partial(
-                                    template,
-                                    column as u32,
-                                    &[*left, *right],
-                                    zero,
-                                    one,
-                                )?;
+                                let partial =
+                                    builder.partial(index, column, &[*left, *right], zero, one)?;
                                 terms[column] = builder.chain(partial, derivative, zero, one)?;
                             }
                         }
@@ -273,20 +259,17 @@ impl<'a> Builder<'a> {
             })
         }
     }
-    /// Differentiate a local operator template, compile it and import its nodes with operand references bound to the source graph.
+    /// Compile a local partial and import its nodes with operand references bound to the source graph.
     pub(super) fn partial(
         &mut self,
-        template: Expr,
-        variable: u32,
+        node: usize,
+        column: usize,
         inputs: &[usize],
         zero: usize,
         one: usize,
     ) -> Result<usize, ExpressionError> {
         self.budget.charge(1)?;
-        let derivative = template.derivative(SymbolId(variable));
-        let parameters = [SymbolId(0), SymbolId(1)];
-        let program =
-            ExpressionProgram::compile(&[derivative], &parameters[..inputs.len()], self.budget)?;
+        let program = local::partial(&self.definition.nodes[node], column, self.budget)?;
         let source = program.definition();
         let mut imported = reserved_row(source.nodes.len().min(self.budget.remaining_work()))?;
         for node in &source.nodes {
@@ -315,31 +298,5 @@ impl<'a> Builder<'a> {
             imported.push(index);
         }
         Ok(imported[source.outputs[0]])
-    }
-}
-
-/// Build the symbolic binary expression used by local differentiation and graph replay.
-pub(super) fn binary(operation: BinaryOperation, left: Expr, right: Expr) -> Expr {
-    match operation {
-        BinaryOperation::Add => left + right,
-        BinaryOperation::Sub => left - right,
-        BinaryOperation::Mul => left * right,
-        BinaryOperation::Div => left / right,
-    }
-}
-/// Build the symbolic unary expression with the original operation and integer exponent, where applicable.
-pub(super) fn unary(operation: UnaryOperation, value: Expr) -> Expr {
-    match operation {
-        UnaryOperation::Neg => -value,
-        UnaryOperation::PowI(n) => value.powi(n),
-        UnaryOperation::Sqrt => value.sqrt(),
-        UnaryOperation::Sin => value.sin(),
-        UnaryOperation::Cos => value.cos(),
-        UnaryOperation::Ln => value.ln(),
-        UnaryOperation::Log10 => value.log10(),
-        UnaryOperation::Asin => value.asin(),
-        UnaryOperation::Acos => value.acos(),
-        UnaryOperation::Acosh => value.acosh(),
-        UnaryOperation::Atanh => value.atanh(),
     }
 }

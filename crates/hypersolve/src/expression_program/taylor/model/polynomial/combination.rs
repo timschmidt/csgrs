@@ -96,11 +96,7 @@ impl TaylorModel {
         graph: &mut ExpressionBudget,
         arithmetic: &mut DyadicBudget,
     ) -> Result<TaylorPolynomialModel, TaylorPolynomialError> {
-        let mut model = TaylorPolynomialModel {
-            source: self,
-            stages: Arc::from([]),
-            range: Arc::from([]),
-        };
+        let mut model = TaylorPolynomialModel::start(self, graph)?;
         model.append_join(operand.into(), graph, arithmetic)?;
         Ok(model)
     }
@@ -108,7 +104,7 @@ impl TaylorModel {
 impl TaylorPolynomialModel {
     /// Append another certified model's outputs after these outputs.
     /// See [`TaylorModel::join`] for domain, remainder and replay contracts.
-    /// A failed attempt leaves this model and the operand unchanged.
+    /// Failure preserves this model. Retain a clone of the consumed operand for retry.
     pub fn join(
         &self,
         operand: impl Into<TaylorOperand>,
@@ -141,7 +137,7 @@ impl TaylorPolynomialModel {
         let base = operand.base();
         let variables = &base.source.definition().variables;
         graph.check_entries(&[variables.len(), parameters.len()])?;
-        let mut slots = Vec::new();
+        let mut slots = graph_row(variables.len().min(graph.remaining_work()))?;
         for (j, &variable) in variables.iter().enumerate() {
             graph.charge(parameters.len().max(1))?;
             let slot = parameters
@@ -181,7 +177,7 @@ impl TaylorPolynomialModel {
         context.reserve(uses.len())?;
         context.reserve(uses.len())?;
         context.reserve(total)?;
-        let mut values: Vec<Option<Arc<Value>>> = vec![None; uses.len()];
+        let mut values: Vec<Option<Shared<Value>>> = super::super::filled_row(uses.len(), None)?;
         let mut result = Vec::new();
         if !self.is_empty() {
             context.shifts = super::super::shifts(
@@ -194,17 +190,21 @@ impl TaylorPolynomialModel {
             result = match self.stages.last() {
                 Some(stage) => {
                     context.graph.charge(inputs)?;
-                    stage.outputs.clone()
+                    let mut prior = graph_row(
+                        total.min(inputs.saturating_add(context.graph.remaining_work())),
+                    )?;
+                    prior.extend_from_slice(&stage.outputs);
+                    prior
                 }
                 None => context.rows(&self.source, inputs)?,
             };
             // Each operand parameter x is c + (x - c) about the receiving center.
             context.reserve(slots.len())?;
-            let mut identity = Vec::new();
+            let mut identity = graph_row(slots.len().min(context.graph.remaining_work()))?;
             for &slot in &slots {
                 context.graph.charge(1)?;
                 let center = self.source.request.center[slot].to_rational(context.arithmetic)?;
-                let mut terms = BTreeMap::new();
+                let mut terms = context.accumulator(2)?;
                 context.insert(
                     &mut terms,
                     &[],
@@ -212,13 +212,14 @@ impl TaylorPolynomialModel {
                 )?;
                 context.insert(&mut terms, &[(parameters[slot], 1)], Real::one())?;
                 context.reserve(2)?;
-                identity.push(Arc::new(Value {
-                    terms,
+                identity.push(shared(Value {
+                    terms: terms.finish()?,
                     remainder: zero()?,
                     product: None,
-                }));
+                })?);
             }
             context.evaluate(&map, &uses, &identity, &mut values)?;
+            result.try_reserve_exact(outputs.min(context.graph.remaining_work()))?;
             for (output, &node) in map.definition().outputs.iter().enumerate() {
                 let remainder = match rows {
                     Some(values) => &values[output].remainder,
@@ -226,42 +227,34 @@ impl TaylorPolynomialModel {
                 };
                 context.graph.charge(1)?;
                 let value = values[node].as_ref().expect("demanded output");
-                let mut terms = BTreeMap::new();
-                for (powers, coefficient) in &value.terms {
+                let mut terms = context.accumulator(value.terms.len())?;
+                for (powers, coefficient) in value.terms.iter() {
                     context.insert(&mut terms, powers, coefficient.clone())?;
                 }
                 context.reserve(2)?;
-                result.push(Arc::new(Value {
-                    terms,
+                result.push(shared(Value {
+                    terms: terms.finish()?,
                     remainder: value.remainder.add(remainder, context.arithmetic)?,
                     product: None,
-                }));
+                })?);
             }
         }
-        context.graph.charge(history)?;
-        let mut stages = self.stages.to_vec();
-        stages.push(Arc::new(Stage {
-            map,
-            model: None,
-            join: Some(Join {
-                operand,
-                inputs,
-                slots,
-            }),
-            values,
-            outputs: result,
-        }));
-        self.stages = stages.into();
-        self.range = self
-            .enclose_on(
-                &self.source.request.domain,
-                context.graph,
-                context.arithmetic,
-            )?
-            .into_bounds()
-            .into();
-        context.graph.charge(0)?;
-        Ok(())
+        self.publish(
+            Stage {
+                map,
+                model: None,
+                join: Some(Join {
+                    operand,
+                    inputs,
+                    slots,
+                }),
+                values,
+                outputs: result,
+            },
+            history,
+            graph,
+            arithmetic,
+        )
     }
     /// Keep preceding rows and intersect each appended polynomial enclosure with the original operand on the matched query box.
     #[allow(clippy::too_many_arguments, reason = "private enclosure step")]

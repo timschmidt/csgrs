@@ -14,6 +14,19 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Polynomial histories and local derivatives (30 December 2026)
+
+Keep fallible term tables and history publication, borrowed local
+derivatives and shared scalar simplification. Across [35 paired cases](rustdoc-audit.part-6.md#polynomial-histories-and-local-derivatives-30-december-2026)
+the first run had a median change of −6.7%. A second run under
+load showed substantial timing variability. At order 33, composition
+saved 184,520 allocation requests and 644,080 peak bytes. Producing
+the second coefficient of a square saved 29 requests with unchanged
+peak storage. The development probe grew 8,200 bytes across text, data
+and BSS. The derivative probe shrank by the same amount.
+Recheck sparse multivariate products and deep joins when
+changing term storage or history traversal.
+
 ### Taylor projections and bivariate bindings (30 December 2026)
 
 Keep fallible coefficient groups, noise rankings, query rows and graph

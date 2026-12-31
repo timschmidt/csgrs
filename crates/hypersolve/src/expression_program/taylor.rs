@@ -25,8 +25,6 @@ pub use model::TaylorRequest;
 ///
 pub use model::TaylorTerm;
 use num::BigInt;
-#[cfg(feature = "taylor-polynomial")]
-use std::collections::BTreeMap;
 #[cfg(feature = "taylor-affine")]
 use std::sync::Arc;
 use std::{
@@ -156,11 +154,9 @@ impl From<TryReserveError> for TaylorError {
     }
 }
 
-/// Publish a complete ordered request list for a model or its derivative program.
-fn shared_requests(
-    requests: Vec<CoefficientRequest>,
-) -> Result<Shared<[CoefficientRequest]>, ExpressionError> {
-    Ok(Shared::try_from_header_and_vec((), requests)
+/// Share a completed row without publishing a partial certificate on failure.
+fn shared_row<T>(row: Vec<T>) -> Result<Shared<[T]>, ExpressionError> {
+    Ok(Shared::try_from_header_and_vec((), row)
         .map_err(|_| ExpressionError::StorageUnavailable)?
         .into())
 }
@@ -214,8 +210,8 @@ impl ExpressionProgram {
     /// Exact factorial/coefficient arithmetic and scalar payloads retain the
     /// existing accounting exclusions. These are not CPU or heap-byte bounds.
     /// Request and graph tables, traversal stacks and memo indices report
-    /// storage refusal through the expression error. Local boxed derivative
-    /// formulas and scalar arithmetic still have separate allocation costs.
+    /// storage refusal through the expression error. The local derivative rules borrow
+    /// their inputs. Scalar arithmetic has separate allocation costs.
     /// Cancellation is checked before publication. Failed attempts retain no
     /// derivative cache, so a larger-budget retry is independent.
     pub fn coefficients(
@@ -274,7 +270,7 @@ impl ExpressionProgram {
                 powers: super::copy_row(&request.powers).map_err(ExpressionError::from)?,
             });
         }
-        let requests = shared_requests(copied)?;
+        let requests = shared_row(copied)?;
         if requests.is_empty() {
             budget.charge(0)?;
             return Ok(CoefficientProgram {
@@ -327,8 +323,14 @@ impl ExpressionProgram {
                     if factorial == BigInt::from(1) {
                         root
                     } else {
+                        // Reuse the scalar layer's small integer storage when
+                        // possible. Larger products keep every factorial bit.
+                        let divisor = match i64::try_from(&factorial) {
+                            Ok(n) => Rational::new(n),
+                            Err(_) => Rational::from_bigint(factorial),
+                        };
                         let factor = builder.push(ExpressionNode::Constant(Real::from(
-                            Rational::from(1) / Rational::from_bigint(factorial),
+                            Rational::from(1) / divisor,
                         )))?;
                         builder.push(ExpressionNode::Binary {
                             operation: super::BinaryOperation::Mul,
@@ -467,7 +469,7 @@ fn derive(
             continue;
         }
         // Demand scheduling differs from the complete-column Jacobian loop.
-        // Reuse its construction primitives and Expr's local derivative rules;
+        // Reuse its construction primitives and borrowed local rules.
         // combine the nonzero operand contributions in original input order.
         let value = match node {
             ExpressionNode::Constant(_) => zero,
@@ -491,20 +493,7 @@ fn derive(
                     if derivative == zero {
                         continue;
                     }
-                    let template = match &builder.definition.nodes[index] {
-                        ExpressionNode::Unary { operation, .. } => super::jacobian::unary(
-                            *operation,
-                            crate::Expr::anonymous_symbol(SymbolId(0)),
-                        ),
-                        ExpressionNode::Binary { operation, .. } => super::jacobian::binary(
-                            *operation,
-                            crate::Expr::anonymous_symbol(SymbolId(0)),
-                            crate::Expr::anonymous_symbol(SymbolId(1)),
-                        ),
-                        _ => unreachable!("nonleaf already selected"),
-                    };
-                    let partial =
-                        builder.partial(template, column as u32, &inputs[..arity], zero, one)?;
+                    let partial = builder.partial(index, column, &inputs[..arity], zero, one)?;
                     terms[column] = builder.chain(partial, derivative, zero, one)?;
                 }
                 match terms {

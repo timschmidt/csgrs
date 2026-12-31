@@ -95,21 +95,21 @@ fn independent_center_is_reexpanded_exactly_and_truncated_into_the_remainder() {
     );
     // The receiving row passes through unchanged.
     assert_eq!(
-        joined.terms(0).unwrap().get(&vec![(SymbolId(7), 1)]),
+        joined.terms(0).unwrap().get(&[(SymbolId(7), 1)]),
         Some(&1.into())
     );
     assert_eq!(joined.remainder(0), Some(&d(0, 0, 0)));
     // 1 + 2(x-1) + (x-1)^2 = x^2: constant and linear parts cancel exactly, and
     // the degree-2 term exceeds the receiving order.
     let terms = joined.terms(1).unwrap();
-    assert!(terms.values().all(is_zero), "{terms:?}");
+    assert!(terms.iter().all(|(_, c)| is_zero(c)), "{terms:?}");
     assert_eq!(joined.remainder(1), Some(&d(0, 1, -4)));
     assert_eq!(joined.range(), &[d(-1, 1, -2), d(0, 1, -4)]);
     let polynomial = joined.polynomial_map(0).unwrap();
     assert!((0..polynomial.definition().nodes.len()).any(|n| {
         joined
             .product(0, n)
-            .is_some_and(|p| p.discarded_terms().get(&vec![(SymbolId(7), 2)]) == Some(&1.into()))
+            .is_some_and(|p| p.discarded_terms().get(&[(SymbolId(7), 2)]) == Some(&1.into()))
     }));
     // Rows of both sources feed later maps: v - u*u encloses zero.
     let difference = joined
@@ -126,7 +126,7 @@ fn independent_center_is_reexpanded_exactly_and_truncated_into_the_remainder() {
         .unwrap();
     assert_eq!(exact.remainder(1), Some(&d(0, 0, 0)));
     assert_eq!(
-        exact.terms(1).unwrap().get(&vec![(SymbolId(7), 2)]),
+        exact.terms(1).unwrap().get(&[(SymbolId(7), 2)]),
         Some(&1.into())
     );
     // About a nonzero receiving center 1/8: x^2 = 1/64 + (x-1/8)/4 + (x-1/8)^2.
@@ -145,7 +145,10 @@ fn independent_center_is_reexpanded_exactly_and_truncated_into_the_remainder() {
         (vec![(SymbolId(7), 1)], r(1, 4)),
         (vec![(SymbolId(7), 2)], r(1, 1)),
     ] {
-        assert!(is_zero(&(terms[&powers].clone() - expected)), "{terms:?}");
+        assert!(
+            is_zero(&(terms.get(&powers).unwrap().clone() - expected)),
+            "{terms:?}"
+        );
     }
     assert_eq!(shifted.remainder(1), Some(&d(0, 0, 0)));
 }
@@ -225,8 +228,8 @@ fn operands_bind_by_symbol_and_must_cover_the_receiving_domain() {
         .join(shifted.clone(), &mut g(), &mut a())
         .unwrap();
     let terms = joined.terms(1).unwrap();
-    assert_eq!(terms.get(&vec![]), Some(&1.into()));
-    assert_eq!(terms.get(&vec![(SymbolId(8), 1)]), Some(&1.into()));
+    assert_eq!(terms.get(&[]), Some(&1.into()));
+    assert_eq!(terms.get(&[(SymbolId(8), 1)]), Some(&1.into()));
     assert_eq!(
         joined
             .enclose_on(&[d(0, 1, -2), d(1, 1, -2)], &mut g(), &mut a())

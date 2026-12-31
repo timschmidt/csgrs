@@ -208,7 +208,7 @@ fn nonlinear_remainders_and_all_cross_terms_cover_independent_rational_values() 
             .mul(&source.remainder()[1], &mut arithmetic_budget())
             .unwrap()
     );
-    assert_eq!(model.terms(0).unwrap().get(&Vec::new()), Some(&Real::one()));
+    assert_eq!(model.terms(0).unwrap().get(&[]), Some(&Real::one()));
     assert_ne!(model.range()[1], dyadic(0, 0, 0)); // equal interval bounds are not equal functions
     for k in -16..=16 {
         let x = Rational::from(k) / Rational::from(64);
@@ -276,17 +276,17 @@ fn multivariate_convolution_combines_powers_and_retains_every_discarded_term() {
             .unwrap();
     let proof = model.product(0, node).unwrap();
     assert_eq!(
-        proof.discarded_terms().get(&vec![(SymbolId(5), 2)]),
+        proof.discarded_terms().get(&[(SymbolId(5), 2)]),
         Some(&Real::one())
     );
     assert_eq!(
-        proof.discarded_terms().get(&vec![(SymbolId(2), 2)]),
+        proof.discarded_terms().get(&[(SymbolId(2), 2)]),
         Some(&Real::from(-1))
     );
     assert_eq!(
         proof
             .discarded_terms()
-            .get(&vec![(SymbolId(2), 1), (SymbolId(5), 1)]),
+            .get(&[(SymbolId(2), 1), (SymbolId(5), 1)]),
         Some(&Real::zero())
     );
     assert_eq!(proof.truncation(), &dyadic(-4, 1, 0));
@@ -705,12 +705,9 @@ fn algebraic_coefficients_remain_exact_through_multiplication_and_negation() {
     let model =
         TaylorPolynomialModel::new(source, map, &mut graph_budget(), &mut arithmetic_budget())
             .unwrap();
+    assert_eq!(model.terms(0).unwrap().get(&[]), Some(&Real::from(-2)));
     assert_eq!(
-        model.terms(0).unwrap().get(&Vec::new()),
-        Some(&Real::from(-2))
-    );
-    assert_eq!(
-        model.terms(0).unwrap().get(&vec![(SymbolId(3), 1)]),
+        model.terms(0).unwrap().get(&[(SymbolId(3), 1)]),
         Some(&Real::zero())
     );
     assert_eq!(model.remainder(0), Some(&dyadic(0, 1, 0)));
@@ -730,3 +727,85 @@ mod replay_record;
 #[cfg(feature = "serde")]
 #[path = "support/replay_comparison.rs"]
 mod replay_comparison;
+
+/// A dense bivariate expansion retains every coefficient, including zeros.
+/// Check canonical iteration and both sides of the degree-seven cutoff.
+#[test]
+fn wide_products_publish_ordered_terms_and_all_collisions() {
+    use hyperreal::Real;
+    let [x, y] = [SymbolId(7), SymbolId(2)];
+    let source = ExpressionProgram::compile(
+        &[Expr::anonymous_symbol(x) + Expr::anonymous_symbol(y)],
+        &[x, y],
+        &mut graph_budget(),
+    )
+    .unwrap();
+    let source = Arc::new(
+        source
+            .taylor_model(
+                TaylorRequest {
+                    center: vec![dyadic(0, 0, 0); 2],
+                    domain: vec![dyadic(-1, 1, 0); 2],
+                    order: 7,
+                    precision: -32,
+                },
+                &mut graph_budget(),
+                &mut arithmetic_budget(),
+            )
+            .unwrap(),
+    );
+    let u = Expr::anonymous_symbol(x);
+    let square = ExpressionProgram::compile(&[u.clone() * u], &[x], &mut graph_budget()).unwrap();
+    let output = square.definition().outputs[0];
+    let result = TaylorPolynomialModel::new(
+        source,
+        square,
+        &mut graph_budget(),
+        &mut arithmetic_budget(),
+    )
+    .unwrap();
+    let kept = result.terms(0).unwrap();
+    let discarded = result.product(0, output).unwrap().discarded_terms();
+    assert_eq!((kept.len(), discarded.len()), (36, 84));
+    for terms in [kept, discarded] {
+        assert!(terms.iter().map(|(key, _)| key).is_sorted());
+        assert!(terms.get(&[(x, 1), (y, 1)]).is_none());
+        assert!(terms.get(&[(x, 0)]).is_none());
+    }
+    for degree in 0..=14 {
+        for i in 0..=degree {
+            let key = [(y, i), (x, degree - i)]
+                .into_iter()
+                .filter(|&(_, power)| power != 0)
+                .collect::<Vec<_>>();
+            let expected = match (degree, i) {
+                (2, 1) => 2,
+                (2, _) => 1,
+                _ => 0,
+            };
+            let (terms, other) = if degree <= 7 {
+                (kept, discarded)
+            } else {
+                (discarded, kept)
+            };
+            assert_eq!(terms.get(&key), Some(&Real::from(expected)), "{key:?}");
+            assert!(other.get(&key).is_none());
+        }
+    }
+    // Each square contributes [0,1], the mixed term contributes [-2,2].
+    // Intersecting their sum with [-2,2] times itself keeps [-2,4].
+    assert_eq!(result.range(), [dyadic(-2, 4, 0)]);
+    for a in -1..=1 {
+        for b in -1..=1 {
+            let point = [dyadic(a, a, 0), dyadic(b, b, 0)];
+            let expected = (a + b) * (a + b);
+            assert_eq!(
+                result
+                    .enclose_on(&point, &mut graph_budget(), &mut arithmetic_budget())
+                    .unwrap()
+                    .bounds(),
+                [dyadic(expected, expected, 0)]
+            );
+        }
+    }
+}

@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Inspect retained Taylor certificates (2026-12-30)
+
+`TaylorPolynomialTerms` is a read-only coefficient table. Replace map
+indexing with `terms.get(&[(symbol, exponent)])` and handle an absent key.
+Use `terms.get(&[])` for the constant and `terms.iter()` for the ordered
+powers and coefficients. A present exact zero differs from an absent term.
+Construct models through the polynomial operations. Editing a coefficient
+in isolation would invalidate the stored enclosure and residual evidence.
+
+`TaylorPolynomialModel::model_map` returns `Option<&TaylorModel>`.
+Keep the original shared handle when passing a model to `compose` if
+you also need it independently. An `apply` stage owns its generated
+certificate. Borrow it for inspection or replay its source, request and
+remainder selection to construct another model.
+
 ## Record QR and affine noise choices (2026-12-30)
 
 Rebuild incomplete Hyperdynamics recipes from the original run settings.
