@@ -227,6 +227,45 @@ macro_rules! exercise_matrix_operators {
     }};
 }
 
+/// Edited packets describe raw storage only. Every mask byte must
+/// round-trip, while counts and predicates use exactly the lane width.
+/// Neither an invalid row nor an invalid column can alias a valid entry.
+#[test]
+fn lane_accessors_distinguish_stored_bytes_from_coordinate_bits() {
+    /// Compare both orientations with an independent count over valid positions.
+    macro_rules! check {
+        ($matrix:ty, $width:expr) => {{
+            let mut facts = <$matrix>::identity().structural_facts();
+            for byte in 0..=u8::MAX {
+                facts.row_zero_masks[1] = byte;
+                facts.column_zero_masks[2] = byte;
+                let count = (0..$width).filter(|i| byte & (1 << i) != 0).count() as u32;
+                assert_eq!(facts.row_zero_mask(1), Some(byte));
+                assert_eq!(facts.column_zero_mask(2), Some(byte));
+                assert_eq!(facts.row_known_zero_count(1), Some(count));
+                assert_eq!(facts.column_known_zero_count(2), Some(count));
+                assert_eq!(facts.row_is_known_zero(1), Some(count == $width));
+                assert_eq!(facts.column_is_known_zero(2), Some(count == $width));
+                assert_eq!(facts.row_has_sparse_support(1), Some(count + 1 >= $width));
+                assert_eq!(
+                    facts.column_has_sparse_support(2),
+                    Some(count + 1 >= $width)
+                );
+            }
+            for index in [$width, usize::MAX] {
+                assert_eq!(facts.row_zero_mask(index), None);
+                assert_eq!(facts.column_zero_mask(index), None);
+                for (row, col) in [(index, 0), (0, index)] {
+                    assert_eq!(facts.entry_known_zero(row, col), None);
+                    assert_eq!(facts.entry_known_one(row, col), None);
+                }
+            }
+        }};
+    }
+    check!(Matrix3, 3);
+    check!(Matrix4, 4);
+}
+
 /// Checks that each of the eight named schedule hints belongs to exactly one classifier group.
 ///
 /// Also calls structural accessors on selected zero, identity, rational, symbolic
@@ -234,7 +273,7 @@ macro_rules! exercise_matrix_operators {
 /// Those accessor results are discarded: the test does not verify their values
 /// or exhaust all masks, indices, matrices or determinant algorithms.
 #[test]
-fn structural_fact_accessors_and_schedule_classifiers_are_exhaustive() {
+fn schedule_classifiers_partition_the_eight_hints() {
     for hint in [
         MatrixDeterminantScheduleHint::StructurallyZero,
         MatrixDeterminantScheduleHint::Diagonal,
@@ -920,17 +959,25 @@ fn affine_rotation_signed_permutation_and_transform_apis_cover_object_routes() {
         .transform_point3_batch(std::slice::from_ref(&point))
         .unwrap();
     let _ = transform.transform_direction3(&direction);
-    let _ = transform.transform_direction3_batch(std::slice::from_ref(&direction));
+    let _ = transform
+        .transform_direction3_batch(std::slice::from_ref(&direction))
+        .unwrap();
     let _ = transform.transform_vec4_point(&homogeneous_point);
     let _ = transform.transform_vec4_direction(&homogeneous_direction);
     let _ = transform.transform_vec4(&homogeneous_unknown);
-    let _ = transform.transform_vec4_point_batch(std::slice::from_ref(&homogeneous_point));
-    let _ = transform.transform_vec4_direction_batch(std::slice::from_ref(&homogeneous_direction));
-    let _ = transform.transform_vec4_batch(&[
-        homogeneous_point.clone(),
-        homogeneous_direction.clone(),
-        homogeneous_unknown.clone(),
-    ]);
+    let _ = transform
+        .transform_vec4_point_batch(std::slice::from_ref(&homogeneous_point))
+        .unwrap();
+    let _ = transform
+        .transform_vec4_direction_batch(std::slice::from_ref(&homogeneous_direction))
+        .unwrap();
+    let _ = transform
+        .transform_vec4_batch(&[
+            homogeneous_point.clone(),
+            homogeneous_direction.clone(),
+            homogeneous_unknown.clone(),
+        ])
+        .unwrap();
 
     let partial_translation = Matrix4::new([
         [r(2), r(1), r(1), r(3)],
@@ -938,22 +985,30 @@ fn affine_rotation_signed_permutation_and_transform_apis_cover_object_routes() {
         [r(1), r(1), r(4), r(5)],
         [r(0), r(0), r(0), r(1)],
     ]);
-    let _ =
-        partial_translation.transform_vec4_point_batch(std::slice::from_ref(&homogeneous_point));
     let _ = partial_translation
-        .transform_vec4_batch(&[homogeneous_point.clone(), homogeneous_direction.clone()]);
+        .transform_vec4_point_batch(std::slice::from_ref(&homogeneous_point))
+        .unwrap();
+    let _ = partial_translation
+        .transform_vec4_batch(&[homogeneous_point.clone(), homogeneous_direction.clone()])
+        .unwrap();
     let no_translation = Matrix4::new([
         [r(2), r(1), r(1), r(0)],
         [r(1), r(3), r(1), r(0)],
         [r(1), r(1), r(4), r(0)],
         [r(1), r(1), r(1), r(0)],
     ]);
-    let _ = no_translation.transform_vec4_point_batch(std::slice::from_ref(&homogeneous_point));
     let _ = no_translation
-        .transform_vec4_batch(&[homogeneous_point.clone(), homogeneous_direction.clone()]);
-    let _ = upper4().transform_vec4_batch(std::slice::from_ref(&homogeneous_point));
+        .transform_vec4_point_batch(std::slice::from_ref(&homogeneous_point))
+        .unwrap();
+    let _ = no_translation
+        .transform_vec4_batch(&[homogeneous_point.clone(), homogeneous_direction.clone()])
+        .unwrap();
+    let _ = upper4()
+        .transform_vec4_batch(std::slice::from_ref(&homogeneous_point))
+        .unwrap();
     let _ = affine4_diagonal()
-        .transform_vec4_batch(&[homogeneous_point.clone(), homogeneous_direction.clone()]);
+        .transform_vec4_batch(&[homogeneous_point.clone(), homogeneous_direction.clone()])
+        .unwrap();
     assert_eq!(
         Matrix4::diagonal([r(2), r(3), r(5), r(7)]).transform_vec4_point(&homogeneous_point),
         Vector4::new([r(2), r(6), r(15), r(7)])
@@ -964,28 +1019,37 @@ fn affine_rotation_signed_permutation_and_transform_apis_cover_object_routes() {
         Point3::new(r(1), r(3), frac(15, 2))
     );
     let _ = affine4_dense().transform_vec4_direction(&Vector4::new([r(1), r(2), r(3), r(0)]));
-    let _ =
-        affine4_dense().transform_vec4_direction_batch(&[Vector4::new([r(1), r(2), r(3), r(0)])]);
+    let _ = affine4_dense()
+        .transform_vec4_direction_batch(&[Vector4::new([r(1), r(2), r(3), r(0)])])
+        .unwrap();
 
     let matrix3 = dense3();
     let vector3 = Vector3::new([r(1), r(2), r(3)]);
     assert_eq!(matrix3.transform_vec3(&vector3), &matrix3 * &vector3);
     assert_eq!(
-        matrix3.transform_vec3_batch(std::slice::from_ref(&vector3)),
+        matrix3
+            .transform_vec3_batch(std::slice::from_ref(&vector3))
+            .unwrap(),
         vec![&matrix3 * &vector3]
     );
     let _ = Matrix3::identity().transform_vec3(&vector3);
-    let _ = Matrix3::identity().transform_vec3_batch(std::slice::from_ref(&vector3));
+    let _ = Matrix3::identity()
+        .transform_vec3_batch(std::slice::from_ref(&vector3))
+        .unwrap();
     let _ = Matrix3::diagonal([r(2), r(3), r(5)]).transform_vec3(&vector3);
-    let _ =
-        Matrix3::diagonal([r(2), r(3), r(5)]).transform_vec3_batch(std::slice::from_ref(&vector3));
+    let _ = Matrix3::diagonal([r(2), r(3), r(5)])
+        .transform_vec3_batch(std::slice::from_ref(&vector3))
+        .unwrap();
 
     let unknown_vector = Vector4::new([r(1), r(2), r(3), unknown_zero()]);
     let _ = Matrix4::identity().transform_vec4(&unknown_vector);
-    let _ = Matrix4::identity().transform_vec4_batch(std::slice::from_ref(&unknown_vector));
+    let _ = Matrix4::identity()
+        .transform_vec4_batch(std::slice::from_ref(&unknown_vector))
+        .unwrap();
     let _ = Matrix4::diagonal([r(2), r(3), r(5), r(7)]).transform_vec4(&unknown_vector);
     let _ = Matrix4::diagonal([r(2), r(3), r(5), r(7)])
-        .transform_vec4_batch(std::slice::from_ref(&unknown_vector));
+        .transform_vec4_batch(std::slice::from_ref(&unknown_vector))
+        .unwrap();
 }
 
 /// Checks selected singular and unknown-pivot errors in ordinary and checked matrix APIs.

@@ -794,14 +794,17 @@ fn matrix4_translated_diagonal_affine_preserves_point_direction_semantics() {
 
     assert_eq!(
         transform
-            .transform_vec4_batch(&[direction.clone(), Vector4::new([r(13), r(17), r(19), r(0)])]),
+            .transform_vec4_batch(&[direction.clone(), Vector4::new([r(13), r(17), r(19), r(0)])])
+            .unwrap(),
         vec![
             transformed_direction.clone(),
             Vector4::new([r(26), r(51), r(76), r(0)]),
         ]
     );
     assert_eq!(
-        transform.transform_vec4_batch(&[point.clone(), Vector4::new([r(13), r(17), r(19), r(1)])]),
+        transform
+            .transform_vec4_batch(&[point.clone(), Vector4::new([r(13), r(17), r(19), r(1)])])
+            .unwrap(),
         vec![
             transformed_point.clone(),
             Vector4::new([r(126), r(251), r(376), r(1)]),
@@ -834,12 +837,16 @@ fn matrix4_negative_homogeneous_weight_stays_on_generic_projective_path() {
         expected_negative
     );
     assert_eq!(
-        transform.transform_vec4_batch(std::slice::from_ref(&negative_weight)),
+        transform
+            .transform_vec4_batch(std::slice::from_ref(&negative_weight))
+            .unwrap(),
         vec![expected_negative.clone()]
     );
 
     assert_eq!(
-        transform.transform_vec4_batch(&[negative_weight.clone(), point.clone()]),
+        transform
+            .transform_vec4_batch(&[negative_weight.clone(), point.clone()])
+            .unwrap(),
         vec![
             expected_negative,
             Vector4::new([r(110), r(221), r(344), r(1)])
@@ -879,11 +886,13 @@ fn matrix4_assumed_homogeneous_batches_match_single_lane_transforms() {
         .map(|vector| transform.transform_vec4_point(vector))
         .collect::<Vec<_>>();
     assert_eq!(
-        transform.transform_vec4_direction_batch(&directions),
+        transform
+            .transform_vec4_direction_batch(&directions)
+            .unwrap(),
         expected_directions
     );
     assert_eq!(
-        transform.transform_vec4_point_batch(&points),
+        transform.transform_vec4_point_batch(&points).unwrap(),
         expected_points
     );
 
@@ -898,7 +907,7 @@ fn matrix4_assumed_homogeneous_batches_match_single_lane_transforms() {
         Point3::new(r(23), r(29), r(31)),
     ];
     assert_eq!(
-        transform.transform_direction3_batch(&directions3),
+        transform.transform_direction3_batch(&directions3).unwrap(),
         directions3
             .iter()
             .map(|direction| transform.transform_direction3(direction))
@@ -929,11 +938,13 @@ fn matrix4_assumed_homogeneous_batches_match_single_lane_transforms() {
     );
     assert_eq!(identity.transform_vec4_point(&points[2]), points[2]);
     assert_eq!(
-        identity.transform_vec4_direction_batch(&directions),
+        identity
+            .transform_vec4_direction_batch(&directions)
+            .unwrap(),
         directions.to_vec()
     );
     assert_eq!(
-        identity.transform_vec4_point_batch(&points),
+        identity.transform_vec4_point_batch(&points).unwrap(),
         points.to_vec()
     );
 }
@@ -2625,7 +2636,7 @@ fn matrix_transform_batch_matches_pointwise_transform() {
         matrix3.clone() * vectors3[1].clone(),
     ];
 
-    assert_eq!(matrix3.transform_vec3_batch(&vectors3), expected3);
+    assert_eq!(matrix3.transform_vec3_batch(&vectors3).unwrap(), expected3);
 
     let matrix4 = Matrix4::new([
         [r(1), r(2), r(3), r(1)],
@@ -2644,5 +2655,5 @@ fn matrix_transform_batch_matches_pointwise_transform() {
         matrix4.clone() * vectors4[2].clone(),
     ];
 
-    assert_eq!(matrix4.transform_vec4_batch(&vectors4), expected4);
+    assert_eq!(matrix4.transform_vec4_batch(&vectors4).unwrap(), expected4);
 }

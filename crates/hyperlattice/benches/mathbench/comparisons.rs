@@ -359,7 +359,7 @@ fn approximate_coordinate(x: &Real) -> f64 {
 /// Approximation requires finite output and sign refinement requires a resolved
 /// sign. Failure panics. Structural queries can return unknown. These diagnostics
 /// do not establish demand isolation or a particular dispatch route.
-/// Native inverse Results are unwrapped. Four binary hooks visit
+/// Native inverse and batch errors panic. Four binary hooks visit
 /// all four cases; nineteen fixed rational/symbolic hooks mirror their consumers
 /// before timing. No external hooks, correctness/dispatch-count assertions, policy
 /// receipts, cancellation signals or total-work/memory limits are added here.
@@ -411,7 +411,8 @@ fn bench_matrix3(c: &mut Criterion) {
             || {
                 black_box(
                     black_box(rational_lhs.clone())
-                        .transform_vec3_batch(black_box(&rational_vec3_batch)),
+                        .transform_vec3_batch(black_box(&rational_vec3_batch))
+                        .unwrap(),
                 );
             },
         );
@@ -421,7 +422,8 @@ fn bench_matrix3(c: &mut Criterion) {
             || {
                 let transformed = black_box(
                     black_box(rational_lhs.clone())
-                        .transform_vec3_batch(black_box(&rational_vec3_batch)),
+                        .transform_vec3_batch(black_box(&rational_vec3_batch))
+                        .unwrap(),
                 );
                 black_box(approximate_coordinate(&four_vectors(&transformed)[0][0]));
             },
@@ -431,7 +433,8 @@ fn bench_matrix3(c: &mut Criterion) {
             || {
                 let transformed = black_box(
                     black_box(rational_lhs.clone())
-                        .transform_vec3_batch(black_box(&rational_vec3_batch)),
+                        .transform_vec3_batch(black_box(&rational_vec3_batch))
+                        .unwrap(),
                 );
                 black_box(four_vectors(&transformed).map(|vector| {
                     vector
@@ -494,7 +497,8 @@ fn bench_matrix3(c: &mut Criterion) {
             || {
                 black_box(
                     black_box(symbolic_mat3.clone())
-                        .transform_vec3_batch(black_box(&symbolic_vec3_batch)),
+                        .transform_vec3_batch(black_box(&symbolic_vec3_batch))
+                        .unwrap(),
                 );
             },
         );
@@ -503,7 +507,8 @@ fn bench_matrix3(c: &mut Criterion) {
             || {
                 let transformed = black_box(
                     black_box(symbolic_mat3.clone())
-                        .transform_vec3_batch(black_box(&symbolic_vec3_batch)),
+                        .transform_vec3_batch(black_box(&symbolic_vec3_batch))
+                        .unwrap(),
                 );
                 black_box(approximate_coordinate(&four_vectors(&transformed)[0][0]));
             },
@@ -513,7 +518,8 @@ fn bench_matrix3(c: &mut Criterion) {
             || {
                 let transformed = black_box(
                     black_box(symbolic_mat3.clone())
-                        .transform_vec3_batch(black_box(&symbolic_vec3_batch)),
+                        .transform_vec3_batch(black_box(&symbolic_vec3_batch))
+                        .unwrap(),
                 );
                 black_box(four_vectors(&transformed).map(|vector| {
                     vector
@@ -528,7 +534,8 @@ fn bench_matrix3(c: &mut Criterion) {
             || {
                 let transformed = black_box(
                     black_box(rational_lhs.clone())
-                        .transform_vec3_batch(black_box(&rational_vec3_batch)),
+                        .transform_vec3_batch(black_box(&rational_vec3_batch))
+                        .unwrap(),
                 );
                 consume_batch_facts(four_vectors(&transformed).map(|vector| &vector.0));
             },
@@ -539,7 +546,8 @@ fn bench_matrix3(c: &mut Criterion) {
             || {
                 let transformed = black_box(
                     black_box(symbolic_mat3.clone())
-                        .transform_vec3_batch(black_box(&symbolic_vec3_batch)),
+                        .transform_vec3_batch(black_box(&symbolic_vec3_batch))
+                        .unwrap(),
                 );
                 consume_batch_facts(four_vectors(&transformed).map(|vector| &vector.0));
             },
@@ -591,7 +599,8 @@ fn bench_matrix3(c: &mut Criterion) {
             b.iter(|| {
                 black_box(
                     black_box(rational_lhs.clone())
-                        .transform_vec3_batch(black_box(&rational_vec3_batch)),
+                        .transform_vec3_batch(black_box(&rational_vec3_batch))
+                        .unwrap(),
                 )
             })
         });
@@ -601,7 +610,8 @@ fn bench_matrix3(c: &mut Criterion) {
                 b.iter(|| {
                     let transformed = black_box(
                         black_box(rational_lhs.clone())
-                            .transform_vec3_batch(black_box(&rational_vec3_batch)),
+                            .transform_vec3_batch(black_box(&rational_vec3_batch))
+                            .unwrap(),
                     );
                     black_box(approximate_coordinate(&four_vectors(&transformed)[0][0]))
                 })
@@ -613,7 +623,8 @@ fn bench_matrix3(c: &mut Criterion) {
                 b.iter(|| {
                     let transformed = black_box(
                         black_box(rational_lhs.clone())
-                            .transform_vec3_batch(black_box(&rational_vec3_batch)),
+                            .transform_vec3_batch(black_box(&rational_vec3_batch))
+                            .unwrap(),
                     );
                     black_box(four_vectors(&transformed).map(|vector| {
                         vector
@@ -718,7 +729,8 @@ fn bench_matrix3(c: &mut Criterion) {
             b.iter(|| {
                 black_box(
                     black_box(symbolic_mat3.clone())
-                        .transform_vec3_batch(black_box(&symbolic_vec3_batch)),
+                        .transform_vec3_batch(black_box(&symbolic_vec3_batch))
+                        .unwrap(),
                 )
             })
         });
@@ -728,7 +740,8 @@ fn bench_matrix3(c: &mut Criterion) {
                 b.iter(|| {
                     let transformed = black_box(
                         black_box(symbolic_mat3.clone())
-                            .transform_vec3_batch(black_box(&symbolic_vec3_batch)),
+                            .transform_vec3_batch(black_box(&symbolic_vec3_batch))
+                            .unwrap(),
                     );
                     black_box(approximate_coordinate(&four_vectors(&transformed)[0][0]))
                 })
@@ -740,7 +753,8 @@ fn bench_matrix3(c: &mut Criterion) {
                 b.iter(|| {
                     let transformed = black_box(
                         black_box(symbolic_mat3.clone())
-                            .transform_vec3_batch(black_box(&symbolic_vec3_batch)),
+                            .transform_vec3_batch(black_box(&symbolic_vec3_batch))
+                            .unwrap(),
                     );
                     black_box(four_vectors(&transformed).map(|vector| {
                         vector
@@ -756,7 +770,8 @@ fn bench_matrix3(c: &mut Criterion) {
                 b.iter(|| {
                     let transformed = black_box(
                         black_box(rational_lhs.clone())
-                            .transform_vec3_batch(black_box(&rational_vec3_batch)),
+                            .transform_vec3_batch(black_box(&rational_vec3_batch))
+                            .unwrap(),
                     );
                     consume_batch_facts(four_vectors(&transformed).map(|vector| &vector.0))
                 })
@@ -768,7 +783,8 @@ fn bench_matrix3(c: &mut Criterion) {
                 b.iter(|| {
                     let transformed = black_box(
                         black_box(symbolic_mat3.clone())
-                            .transform_vec3_batch(black_box(&symbolic_vec3_batch)),
+                            .transform_vec3_batch(black_box(&symbolic_vec3_batch))
+                            .unwrap(),
                     );
                     consume_batch_facts(four_vectors(&transformed).map(|vector| &vector.0))
                 })
@@ -1068,7 +1084,7 @@ fn bench_blas_matrix4(
 ///
 /// Approximation requires finite output and sign refinement requires a resolved
 /// sign. Failure panics. Structural queries can return unknown.
-/// Native inverse Results are unwrapped. Seven binary hooks
+/// Native inverse and batch errors panic. Seven binary hooks
 /// visit four cases each; forty-two fixed native hooks mirror their timing rows.
 /// These diagnostics assert neither demand isolation nor dispatch counts or
 /// numerical correctness, and add no policy receipt, cancellation signal or total
@@ -1148,7 +1164,8 @@ fn bench_matrix4(c: &mut Criterion) {
             || {
                 black_box(
                     black_box(rational_lhs.clone())
-                        .transform_vec4_batch(black_box(&rational_vec_batch)),
+                        .transform_vec4_batch(black_box(&rational_vec_batch))
+                        .unwrap(),
                 );
             },
         );
@@ -1158,7 +1175,8 @@ fn bench_matrix4(c: &mut Criterion) {
             || {
                 let transformed = black_box(
                     black_box(rational_lhs.clone())
-                        .transform_vec4_batch(black_box(&rational_vec_batch)),
+                        .transform_vec4_batch(black_box(&rational_vec_batch))
+                        .unwrap(),
                 );
                 black_box(approximate_coordinate(&four_vectors(&transformed)[0][0]));
             },
@@ -1168,7 +1186,8 @@ fn bench_matrix4(c: &mut Criterion) {
             || {
                 let transformed = black_box(
                     black_box(rational_lhs.clone())
-                        .transform_vec4_batch(black_box(&rational_vec_batch)),
+                        .transform_vec4_batch(black_box(&rational_vec_batch))
+                        .unwrap(),
                 );
                 black_box(four_vectors(&transformed).map(|vector| {
                     vector
@@ -1183,7 +1202,8 @@ fn bench_matrix4(c: &mut Criterion) {
             || {
                 let transformed = black_box(
                     black_box(rational_lhs.clone())
-                        .transform_vec4_batch(black_box(&rational_vec_batch)),
+                        .transform_vec4_batch(black_box(&rational_vec_batch))
+                        .unwrap(),
                 );
                 consume_batch_facts(four_vectors(&transformed).map(|vector| &vector.0));
             },
@@ -1194,7 +1214,8 @@ fn bench_matrix4(c: &mut Criterion) {
             || {
                 black_box(
                     black_box(rational_lhs.clone())
-                        .transform_vec4_batch(black_box(&rational_direction_batch)),
+                        .transform_vec4_batch(black_box(&rational_direction_batch))
+                        .unwrap(),
                 );
             },
         );
@@ -1203,7 +1224,8 @@ fn bench_matrix4(c: &mut Criterion) {
             || {
                 let transformed = black_box(
                     black_box(rational_lhs.clone())
-                        .transform_vec4_batch(black_box(&rational_direction_batch)),
+                        .transform_vec4_batch(black_box(&rational_direction_batch))
+                        .unwrap(),
                 );
                 black_box(approximate_coordinate(&four_vectors(&transformed)[0][0]));
             },
@@ -1213,7 +1235,8 @@ fn bench_matrix4(c: &mut Criterion) {
             || {
                 let transformed = black_box(
                     black_box(rational_lhs.clone())
-                        .transform_vec4_batch(black_box(&rational_direction_batch)),
+                        .transform_vec4_batch(black_box(&rational_direction_batch))
+                        .unwrap(),
                 );
                 black_box(four_vectors(&transformed).map(|vector| {
                     vector
@@ -1228,7 +1251,8 @@ fn bench_matrix4(c: &mut Criterion) {
             || {
                 let transformed = black_box(
                     black_box(rational_lhs.clone())
-                        .transform_vec4_batch(black_box(&rational_direction_batch)),
+                        .transform_vec4_batch(black_box(&rational_direction_batch))
+                        .unwrap(),
                 );
                 consume_batch_facts(four_vectors(&transformed).map(|vector| &vector.0));
             },
@@ -1353,7 +1377,8 @@ fn bench_matrix4(c: &mut Criterion) {
             || {
                 black_box(
                     black_box(symbolic_mat4.clone())
-                        .transform_vec4_batch(black_box(&symbolic_vec_batch)),
+                        .transform_vec4_batch(black_box(&symbolic_vec_batch))
+                        .unwrap(),
                 );
             },
         );
@@ -1362,7 +1387,8 @@ fn bench_matrix4(c: &mut Criterion) {
             || {
                 let transformed = black_box(
                     black_box(symbolic_mat4.clone())
-                        .transform_vec4_batch(black_box(&symbolic_vec_batch)),
+                        .transform_vec4_batch(black_box(&symbolic_vec_batch))
+                        .unwrap(),
                 );
                 black_box(approximate_coordinate(&four_vectors(&transformed)[0][0]));
             },
@@ -1372,7 +1398,8 @@ fn bench_matrix4(c: &mut Criterion) {
             || {
                 let transformed = black_box(
                     black_box(symbolic_mat4.clone())
-                        .transform_vec4_batch(black_box(&symbolic_vec_batch)),
+                        .transform_vec4_batch(black_box(&symbolic_vec_batch))
+                        .unwrap(),
                 );
                 black_box(four_vectors(&transformed).map(|vector| {
                     vector
@@ -1387,7 +1414,8 @@ fn bench_matrix4(c: &mut Criterion) {
             || {
                 black_box(
                     black_box(symbolic_mat4.clone())
-                        .transform_vec4_batch(black_box(&symbolic_direction_batch)),
+                        .transform_vec4_batch(black_box(&symbolic_direction_batch))
+                        .unwrap(),
                 );
             },
         );
@@ -1397,7 +1425,8 @@ fn bench_matrix4(c: &mut Criterion) {
             || {
                 let transformed = black_box(
                     black_box(symbolic_mat4.clone())
-                        .transform_vec4_batch(black_box(&symbolic_direction_batch)),
+                        .transform_vec4_batch(black_box(&symbolic_direction_batch))
+                        .unwrap(),
                 );
                 consume_batch_facts(four_vectors(&transformed).map(|vector| &vector.0));
             },
@@ -1408,7 +1437,8 @@ fn bench_matrix4(c: &mut Criterion) {
             || {
                 let transformed = black_box(
                     black_box(symbolic_mat4.clone())
-                        .transform_vec4_batch(black_box(&symbolic_vec_batch)),
+                        .transform_vec4_batch(black_box(&symbolic_vec_batch))
+                        .unwrap(),
                 );
                 consume_batch_facts(four_vectors(&transformed).map(|vector| &vector.0));
             },
@@ -1418,7 +1448,8 @@ fn bench_matrix4(c: &mut Criterion) {
             || {
                 let transformed = black_box(
                     black_box(symbolic_mat4.clone())
-                        .transform_vec4_batch(black_box(&symbolic_direction_batch)),
+                        .transform_vec4_batch(black_box(&symbolic_direction_batch))
+                        .unwrap(),
                 );
                 black_box(approximate_coordinate(&four_vectors(&transformed)[0][0]));
             },
@@ -1428,7 +1459,8 @@ fn bench_matrix4(c: &mut Criterion) {
             || {
                 let transformed = black_box(
                     black_box(symbolic_mat4.clone())
-                        .transform_vec4_batch(black_box(&symbolic_direction_batch)),
+                        .transform_vec4_batch(black_box(&symbolic_direction_batch))
+                        .unwrap(),
                 );
                 black_box(four_vectors(&transformed).map(|vector| {
                     vector
@@ -1599,7 +1631,8 @@ fn bench_matrix4(c: &mut Criterion) {
             b.iter(|| {
                 black_box(
                     black_box(rational_lhs.clone())
-                        .transform_vec4_batch(black_box(&rational_vec_batch)),
+                        .transform_vec4_batch(black_box(&rational_vec_batch))
+                        .unwrap(),
                 )
             })
         });
@@ -1609,7 +1642,8 @@ fn bench_matrix4(c: &mut Criterion) {
                 b.iter(|| {
                     let transformed = black_box(
                         black_box(rational_lhs.clone())
-                            .transform_vec4_batch(black_box(&rational_vec_batch)),
+                            .transform_vec4_batch(black_box(&rational_vec_batch))
+                            .unwrap(),
                     );
                     black_box(approximate_coordinate(&four_vectors(&transformed)[0][0]))
                 })
@@ -1621,7 +1655,8 @@ fn bench_matrix4(c: &mut Criterion) {
                 b.iter(|| {
                     let transformed = black_box(
                         black_box(rational_lhs.clone())
-                            .transform_vec4_batch(black_box(&rational_vec_batch)),
+                            .transform_vec4_batch(black_box(&rational_vec_batch))
+                            .unwrap(),
                     );
                     consume_batch_facts(four_vectors(&transformed).map(|vector| &vector.0))
                 })
@@ -1633,7 +1668,8 @@ fn bench_matrix4(c: &mut Criterion) {
                 b.iter(|| {
                     let transformed = black_box(
                         black_box(rational_lhs.clone())
-                            .transform_vec4_batch(black_box(&rational_vec_batch)),
+                            .transform_vec4_batch(black_box(&rational_vec_batch))
+                            .unwrap(),
                     );
                     black_box(four_vectors(&transformed).map(|vector| {
                         vector
@@ -1649,7 +1685,8 @@ fn bench_matrix4(c: &mut Criterion) {
                 b.iter(|| {
                     black_box(
                         black_box(rational_lhs.clone())
-                            .transform_vec4_batch(black_box(&rational_direction_batch)),
+                            .transform_vec4_batch(black_box(&rational_direction_batch))
+                            .unwrap(),
                     )
                 })
             },
@@ -1660,7 +1697,8 @@ fn bench_matrix4(c: &mut Criterion) {
                 b.iter(|| {
                     let transformed = black_box(
                         black_box(rational_lhs.clone())
-                            .transform_vec4_batch(black_box(&rational_direction_batch)),
+                            .transform_vec4_batch(black_box(&rational_direction_batch))
+                            .unwrap(),
                     );
                     black_box(approximate_coordinate(&four_vectors(&transformed)[0][0]))
                 })
@@ -1672,7 +1710,8 @@ fn bench_matrix4(c: &mut Criterion) {
                 b.iter(|| {
                     let transformed = black_box(
                         black_box(rational_lhs.clone())
-                            .transform_vec4_batch(black_box(&rational_direction_batch)),
+                            .transform_vec4_batch(black_box(&rational_direction_batch))
+                            .unwrap(),
                     );
                     black_box(four_vectors(&transformed).map(|vector| {
                         vector
@@ -1689,7 +1728,8 @@ fn bench_matrix4(c: &mut Criterion) {
                 b.iter(|| {
                     let transformed = black_box(
                         black_box(rational_lhs.clone())
-                            .transform_vec4_batch(black_box(&rational_direction_batch)),
+                            .transform_vec4_batch(black_box(&rational_direction_batch))
+                            .unwrap(),
                     );
                     consume_batch_facts(four_vectors(&transformed).map(|vector| &vector.0))
                 })
@@ -1884,7 +1924,8 @@ fn bench_matrix4(c: &mut Criterion) {
             b.iter(|| {
                 black_box(
                     black_box(symbolic_mat4.clone())
-                        .transform_vec4_batch(black_box(&symbolic_vec_batch)),
+                        .transform_vec4_batch(black_box(&symbolic_vec_batch))
+                        .unwrap(),
                 )
             })
         });
@@ -1894,7 +1935,8 @@ fn bench_matrix4(c: &mut Criterion) {
                 b.iter(|| {
                     let transformed = black_box(
                         black_box(symbolic_mat4.clone())
-                            .transform_vec4_batch(black_box(&symbolic_vec_batch)),
+                            .transform_vec4_batch(black_box(&symbolic_vec_batch))
+                            .unwrap(),
                     );
                     consume_batch_facts(four_vectors(&transformed).map(|vector| &vector.0))
                 })
@@ -1906,7 +1948,8 @@ fn bench_matrix4(c: &mut Criterion) {
                 b.iter(|| {
                     let transformed = black_box(
                         black_box(symbolic_mat4.clone())
-                            .transform_vec4_batch(black_box(&symbolic_vec_batch)),
+                            .transform_vec4_batch(black_box(&symbolic_vec_batch))
+                            .unwrap(),
                     );
                     black_box(approximate_coordinate(&four_vectors(&transformed)[0][0]))
                 })
@@ -1918,7 +1961,8 @@ fn bench_matrix4(c: &mut Criterion) {
                 b.iter(|| {
                     let transformed = black_box(
                         black_box(symbolic_mat4.clone())
-                            .transform_vec4_batch(black_box(&symbolic_vec_batch)),
+                            .transform_vec4_batch(black_box(&symbolic_vec_batch))
+                            .unwrap(),
                     );
                     black_box(four_vectors(&transformed).map(|vector| {
                         vector
@@ -1934,7 +1978,8 @@ fn bench_matrix4(c: &mut Criterion) {
                 b.iter(|| {
                     black_box(
                         black_box(symbolic_mat4.clone())
-                            .transform_vec4_batch(black_box(&symbolic_direction_batch)),
+                            .transform_vec4_batch(black_box(&symbolic_direction_batch))
+                            .unwrap(),
                     )
                 })
             },
@@ -1945,7 +1990,8 @@ fn bench_matrix4(c: &mut Criterion) {
                 b.iter(|| {
                     let transformed = black_box(
                         black_box(symbolic_mat4.clone())
-                            .transform_vec4_batch(black_box(&symbolic_direction_batch)),
+                            .transform_vec4_batch(black_box(&symbolic_direction_batch))
+                            .unwrap(),
                     );
                     black_box(approximate_coordinate(&four_vectors(&transformed)[0][0]))
                 })
@@ -1957,7 +2003,8 @@ fn bench_matrix4(c: &mut Criterion) {
                 b.iter(|| {
                     let transformed = black_box(
                         black_box(symbolic_mat4.clone())
-                            .transform_vec4_batch(black_box(&symbolic_direction_batch)),
+                            .transform_vec4_batch(black_box(&symbolic_direction_batch))
+                            .unwrap(),
                     );
                     black_box(four_vectors(&transformed).map(|vector| {
                         vector
@@ -1974,7 +2021,8 @@ fn bench_matrix4(c: &mut Criterion) {
                 b.iter(|| {
                     let transformed = black_box(
                         black_box(symbolic_mat4.clone())
-                            .transform_vec4_batch(black_box(&symbolic_direction_batch)),
+                            .transform_vec4_batch(black_box(&symbolic_direction_batch))
+                            .unwrap(),
                     );
                     consume_batch_facts(four_vectors(&transformed).map(|vector| &vector.0))
                 })

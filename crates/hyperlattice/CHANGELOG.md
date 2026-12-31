@@ -4,6 +4,10 @@
 
 ### Breaking
 
+- Matrix vector and direction batches now return `BlasResult<Vec<_>>`.
+  Propagate storage errors as described in the
+  [batch migration](../../docs/MIGRATIONS.md#hyperlattice-matrix-batch-storage-2026-12-31).
+
 - Use `magnitude()?` for vector length and `zero()` to construct a zero
   vector. Removed the panicking `norm()` and duplicate `zeros()`. See the
   [vector migration](../../docs/MIGRATIONS.md#hyperlattice-vector-length-2026-12-31).

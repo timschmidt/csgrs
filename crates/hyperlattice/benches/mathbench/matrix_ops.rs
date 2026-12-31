@@ -8,7 +8,8 @@
 /// exact ratios parsed from displayed decimals. Canonical zero/identity constructors
 /// and signed-axis selectors do not pass their built-in constants through make_scalar.
 /// Signed permutation inversion and right division reuse a validated selector
-/// built before tracing and timing. The batch row includes output reservation.
+/// built before tracing and timing. Batch rows include output reservation.
+/// Refusal of a batch buffer fails the fixture immediately.
 ///
 /// | Schedule per invocation | Mat3 | Mat4 | Selection |
 /// | --- | ---: | ---: | --- |
@@ -638,7 +639,11 @@ fn bench_matrix_operations_for<F>(
         );
         trace_matrix_profile_row("mat3", "transform_vec3_batch", input, 1, || {
             let matrix = black_box(&lhs3_cases[0]);
-            black_box(matrix.transform_vec3_batch(black_box(&vector3_cases)));
+            black_box(
+                matrix
+                    .transform_vec3_batch(black_box(&vector3_cases))
+                    .unwrap(),
+            );
         });
         trace_matrix_profile_row("mat3", "powi_negative", input, lhs3_cases.len(), || {
             for value in &lhs3_cases {
@@ -1266,13 +1271,19 @@ fn bench_matrix_operations_for<F>(
             || {
                 let matrix = black_box(&translated_diagonal_direction_matrix);
                 black_box(
-                    matrix.transform_vec4_batch(black_box(&translated_diagonal_direction_batch)),
+                    matrix
+                        .transform_vec4_batch(black_box(&translated_diagonal_direction_batch))
+                        .unwrap(),
                 );
             },
         );
         trace_matrix_profile_row("mat4", "translated_diagonal_point_batch", input, 1, || {
             let matrix = black_box(&translated_diagonal_direction_matrix);
-            black_box(matrix.transform_vec4_batch(black_box(&translated_diagonal_point_batch)));
+            black_box(
+                matrix
+                    .transform_vec4_batch(black_box(&translated_diagonal_point_batch))
+                    .unwrap(),
+            );
         });
         trace_matrix_profile_row(
             "mat4",
@@ -1281,9 +1292,13 @@ fn bench_matrix_operations_for<F>(
             1,
             || {
                 let matrix = black_box(&translated_diagonal_direction_matrix);
-                black_box(matrix.transform_vec4_direction_batch(black_box(
-                    &translated_diagonal_direction_batch,
-                )));
+                black_box(
+                    matrix
+                        .transform_vec4_direction_batch(black_box(
+                            &translated_diagonal_direction_batch,
+                        ))
+                        .unwrap(),
+                );
             },
         );
         trace_matrix_profile_row(
@@ -1294,30 +1309,42 @@ fn bench_matrix_operations_for<F>(
             || {
                 let matrix = black_box(&translated_diagonal_direction_matrix);
                 black_box(
-                    matrix.transform_vec4_point_batch(black_box(&translated_diagonal_point_batch)),
+                    matrix
+                        .transform_vec4_point_batch(black_box(&translated_diagonal_point_batch))
+                        .unwrap(),
                 );
             },
         );
         trace_matrix_profile_row("mat4", "diagonal_direction_batch", input, 1, || {
             let matrix = black_box(&diagonal_affine_matrix);
-            black_box(matrix.transform_vec4_batch(black_box(&translated_diagonal_direction_batch)));
+            black_box(
+                matrix
+                    .transform_vec4_batch(black_box(&translated_diagonal_direction_batch))
+                    .unwrap(),
+            );
         });
         trace_matrix_profile_row("mat4", "diagonal_point_batch", input, 1, || {
             let matrix = black_box(&diagonal_affine_matrix);
-            black_box(matrix.transform_vec4_batch(black_box(&translated_diagonal_point_batch)));
+            black_box(
+                matrix
+                    .transform_vec4_batch(black_box(&translated_diagonal_point_batch))
+                    .unwrap(),
+            );
         });
         trace_matrix_profile_row("mat4", "identity_direction_batch_assumed", input, 1, || {
             let matrix = black_box(&identity_matrix4);
             black_box(
-                matrix.transform_vec4_direction_batch(black_box(
-                    &translated_diagonal_direction_batch,
-                )),
+                matrix
+                    .transform_vec4_direction_batch(black_box(&translated_diagonal_direction_batch))
+                    .unwrap(),
             );
         });
         trace_matrix_profile_row("mat4", "identity_point_batch_assumed", input, 1, || {
             let matrix = black_box(&identity_matrix4);
             black_box(
-                matrix.transform_vec4_point_batch(black_box(&translated_diagonal_point_batch)),
+                matrix
+                    .transform_vec4_point_batch(black_box(&translated_diagonal_point_batch))
+                    .unwrap(),
             );
         });
         trace_matrix_profile_row("mat4", "powi_negative", input, lhs4_cases.len(), || {
@@ -1535,7 +1562,11 @@ fn bench_matrix_operations_for<F>(
         format!("matrix_ops/{label}/mat3 transform_vec3_batch"),
         || {
             let matrix = black_box(&lhs3_cases[0]);
-            black_box(matrix.transform_vec3_batch(black_box(&vector3_cases)));
+            black_box(
+                matrix
+                    .transform_vec3_batch(black_box(&vector3_cases))
+                    .unwrap(),
+            );
         },
     );
     trace_dispatch_row(
@@ -2251,14 +2282,22 @@ fn bench_matrix_operations_for<F>(
         format!("matrix_ops/{label}/mat4 translated_diagonal_direction_batch"),
         || {
             let matrix = black_box(&translated_diagonal_direction_matrix);
-            black_box(matrix.transform_vec4_batch(black_box(&translated_diagonal_direction_batch)));
+            black_box(
+                matrix
+                    .transform_vec4_batch(black_box(&translated_diagonal_direction_batch))
+                    .unwrap(),
+            );
         },
     );
     trace_dispatch_row(
         format!("matrix_ops/{label}/mat4 translated_diagonal_point_batch"),
         || {
             let matrix = black_box(&translated_diagonal_direction_matrix);
-            black_box(matrix.transform_vec4_batch(black_box(&translated_diagonal_point_batch)));
+            black_box(
+                matrix
+                    .transform_vec4_batch(black_box(&translated_diagonal_point_batch))
+                    .unwrap(),
+            );
         },
     );
     trace_dispatch_row(
@@ -2266,9 +2305,9 @@ fn bench_matrix_operations_for<F>(
         || {
             let matrix = black_box(&translated_diagonal_direction_matrix);
             black_box(
-                matrix.transform_vec4_direction_batch(black_box(
-                    &translated_diagonal_direction_batch,
-                )),
+                matrix
+                    .transform_vec4_direction_batch(black_box(&translated_diagonal_direction_batch))
+                    .unwrap(),
             );
         },
     );
@@ -2277,7 +2316,9 @@ fn bench_matrix_operations_for<F>(
         || {
             let matrix = black_box(&translated_diagonal_direction_matrix);
             black_box(
-                matrix.transform_vec4_point_batch(black_box(&translated_diagonal_point_batch)),
+                matrix
+                    .transform_vec4_point_batch(black_box(&translated_diagonal_point_batch))
+                    .unwrap(),
             );
         },
     );
@@ -2285,14 +2326,22 @@ fn bench_matrix_operations_for<F>(
         format!("matrix_ops/{label}/mat4 diagonal_direction_batch"),
         || {
             let matrix = black_box(&diagonal_affine_matrix);
-            black_box(matrix.transform_vec4_batch(black_box(&translated_diagonal_direction_batch)));
+            black_box(
+                matrix
+                    .transform_vec4_batch(black_box(&translated_diagonal_direction_batch))
+                    .unwrap(),
+            );
         },
     );
     trace_dispatch_row(
         format!("matrix_ops/{label}/mat4 diagonal_point_batch"),
         || {
             let matrix = black_box(&diagonal_affine_matrix);
-            black_box(matrix.transform_vec4_batch(black_box(&translated_diagonal_point_batch)));
+            black_box(
+                matrix
+                    .transform_vec4_batch(black_box(&translated_diagonal_point_batch))
+                    .unwrap(),
+            );
         },
     );
     trace_dispatch_row(
@@ -2300,9 +2349,9 @@ fn bench_matrix_operations_for<F>(
         || {
             let matrix = black_box(&identity_matrix4);
             black_box(
-                matrix.transform_vec4_direction_batch(black_box(
-                    &translated_diagonal_direction_batch,
-                )),
+                matrix
+                    .transform_vec4_direction_batch(black_box(&translated_diagonal_direction_batch))
+                    .unwrap(),
             );
         },
     );
@@ -2311,7 +2360,9 @@ fn bench_matrix_operations_for<F>(
         || {
             let matrix = black_box(&identity_matrix4);
             black_box(
-                matrix.transform_vec4_point_batch(black_box(&translated_diagonal_point_batch)),
+                matrix
+                    .transform_vec4_point_batch(black_box(&translated_diagonal_point_batch))
+                    .unwrap(),
             );
         },
     );
@@ -3383,7 +3434,9 @@ fn bench_matrix_operations_for<F>(
             let matrix = &translated_diagonal_direction_matrix;
             b.iter(|| {
                 black_box(
-                    matrix.transform_vec4_batch(black_box(&translated_diagonal_direction_batch)),
+                    matrix
+                        .transform_vec4_batch(black_box(&translated_diagonal_direction_batch))
+                        .unwrap(),
                 )
             })
         },
@@ -3393,9 +3446,13 @@ fn bench_matrix_operations_for<F>(
         |b| {
             let matrix = &translated_diagonal_direction_matrix;
             b.iter(|| {
-                black_box(matrix.transform_vec4_direction_batch(black_box(
-                    &translated_diagonal_direction_batch,
-                )))
+                black_box(
+                    matrix
+                        .transform_vec4_direction_batch(black_box(
+                            &translated_diagonal_direction_batch,
+                        ))
+                        .unwrap(),
+                )
             })
         },
     );
@@ -3457,7 +3514,11 @@ fn bench_matrix_operations_for<F>(
         |b| {
             let matrix = &translated_diagonal_direction_matrix;
             b.iter(|| {
-                black_box(matrix.transform_vec4_batch(black_box(&translated_diagonal_point_batch)))
+                black_box(
+                    matrix
+                        .transform_vec4_batch(black_box(&translated_diagonal_point_batch))
+                        .unwrap(),
+                )
             })
         },
     );
@@ -3467,7 +3528,9 @@ fn bench_matrix_operations_for<F>(
             let matrix = &translated_diagonal_direction_matrix;
             b.iter(|| {
                 black_box(
-                    matrix.transform_vec4_point_batch(black_box(&translated_diagonal_point_batch)),
+                    matrix
+                        .transform_vec4_point_batch(black_box(&translated_diagonal_point_batch))
+                        .unwrap(),
                 )
             })
         },
@@ -3477,9 +3540,13 @@ fn bench_matrix_operations_for<F>(
         |b| {
             let matrix = &identity_matrix4;
             b.iter(|| {
-                black_box(matrix.transform_vec4_direction_batch(black_box(
-                    &translated_diagonal_direction_batch,
-                )))
+                black_box(
+                    matrix
+                        .transform_vec4_direction_batch(black_box(
+                            &translated_diagonal_direction_batch,
+                        ))
+                        .unwrap(),
+                )
             })
         },
     );
@@ -3487,7 +3554,9 @@ fn bench_matrix_operations_for<F>(
         let matrix = &identity_matrix4;
         b.iter(|| {
             black_box(
-                matrix.transform_vec4_point_batch(black_box(&translated_diagonal_point_batch)),
+                matrix
+                    .transform_vec4_point_batch(black_box(&translated_diagonal_point_batch))
+                    .unwrap(),
             )
         })
     });

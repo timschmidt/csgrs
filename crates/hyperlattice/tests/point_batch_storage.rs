@@ -1,4 +1,4 @@
-//! Refuse Cartesian and signed-coordinate batch buffers independently of scalar arithmetic.
+//! Refuse matrix batch workspaces and results independently of scalar arithmetic.
 //! Only this test binary installs the allocator and only the calling thread
 //! can activate a refusal.
 
@@ -6,7 +6,7 @@
 mod common;
 
 use common::r;
-use hyperlattice::{Matrix4, Point3, Problem, Vector4};
+use hyperlattice::{BlasResult, Matrix3, Matrix4, Point3, Problem, Vector3, Vector4};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
@@ -117,7 +117,7 @@ fn point_batch_dispatch() {
                 if cartesian {
                     matrix.transform_point3_batch(&input).unwrap();
                 } else {
-                    matrix.transform_vec4_point_batch(&vectors);
+                    matrix.transform_vec4_point_batch(&vectors).unwrap();
                 }
             });
             let trace = dispatch_trace::take_trace();
@@ -153,5 +153,181 @@ fn signed_row_batch_storage_and_retry() {
     assert_eq!(
         Matrix4::transform_signed_rows_batch(rows, &input).unwrap(),
         [2, 3, 5].map(|i| Vector4::new([-Real::e(), Real::pi(), -Real::pi(), r(i)]))
+    );
+}
+
+/// Refuse one buffer, leaving the input available for a complete retry.
+/// Empty input must succeed without using the selected reservation.
+fn check_reservation<T: PartialEq + std::fmt::Debug>(
+    transform: impl Fn(&[T]) -> BlasResult<Vec<T>>,
+    bytes: usize,
+    input: &[T],
+    expected: &[T],
+) {
+    REFUSE.set(bytes);
+    let empty = transform(&[]);
+    let failed = transform(input);
+    assert_eq!(REFUSE.replace(0), 0);
+    assert_eq!(empty, Ok(Vec::new()));
+    assert_eq!(failed, Err(Problem::Exhausted));
+    assert_eq!(transform(input).unwrap(), expected);
+}
+
+/// Check identity, diagonal and three-term paths, then refuse both
+/// the w=0 embedding and the final xyz buffer for spatial directions.
+#[test]
+fn spatial_vector_storage_and_retry() {
+    let input = [2, -3, 5].map(|x| Vector3::new([r(x), r(1), r(-2)]));
+    for (rows, expected) in [
+        (
+            [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+            [[2, 1, -2], [-3, 1, -2], [5, 1, -2]],
+        ),
+        (
+            [[2, 0, 0], [0, -3, 0], [0, 0, 4]],
+            [[4, -3, -8], [-6, -3, -8], [10, -3, -8]],
+        ),
+        (
+            [[1, 2, 0], [0, 1, 1], [1, 0, 1]],
+            [[4, -1, 0], [-1, -1, -5], [7, -1, 3]],
+        ),
+    ] {
+        let linear = rows.map(|row| row.map(r));
+        let m3 = Matrix3::new(linear.clone());
+        let m4 = Matrix4::from_affine(linear, [r(10), r(20), r(30)]);
+        let expected = expected.map(|row| Vector3::new(row.map(r)));
+        check_reservation(
+            |v| m3.transform_vec3_batch(v),
+            size_of_val(&input),
+            &input,
+            &expected,
+        );
+        for bytes in [size_of_val(&input), input.len() * size_of::<Vector4>()] {
+            check_reservation(
+                |v| m4.transform_direction3_batch(v),
+                bytes,
+                &input,
+                &expected,
+            );
+        }
+    }
+}
+
+/// Keep projective output weights and translation for points. A direction
+/// omits the translation but can still acquire nonzero weight.
+#[test]
+fn homogeneous_vector_storage_and_retry() {
+    let points = [2, -3, 5].map(|x| Vector4::new([r(x), r(1), r(-2), r(1)]));
+    let directions = [2, -3, 5].map(|x| Vector4::new([r(x), r(1), r(-2), r(0)]));
+    let bytes = size_of_val(&points);
+    for (matrix, point_rows, direction_rows) in [
+        (
+            Matrix4::identity(),
+            [[2, 1, -2, 1], [-3, 1, -2, 1], [5, 1, -2, 1]],
+            [[2, 1, -2, 0], [-3, 1, -2, 0], [5, 1, -2, 0]],
+        ),
+        (
+            Matrix4::affine_nonuniform_scale([r(2), r(-3), r(4)]),
+            [[4, -3, -8, 1], [-6, -3, -8, 1], [10, -3, -8, 1]],
+            [[4, -3, -8, 0], [-6, -3, -8, 0], [10, -3, -8, 0]],
+        ),
+        (
+            projective(),
+            [[7, -1, -2, 3], [2, -1, -2, -2], [10, -1, -2, 6]],
+            [[4, -1, -2, 2], [-1, -1, -2, -3], [7, -1, -2, 5]],
+        ),
+    ] {
+        let expected_points = point_rows.map(|row| Vector4::new(row.map(r)));
+        let expected_directions = direction_rows.map(|row| Vector4::new(row.map(r)));
+        check_reservation(
+            |v| matrix.transform_vec4_point_batch(v),
+            bytes,
+            &points,
+            &expected_points,
+        );
+        check_reservation(
+            |v| matrix.transform_vec4_direction_batch(v),
+            bytes,
+            &directions,
+            &expected_directions,
+        );
+        check_reservation(
+            |v| matrix.transform_vec4_batch(v),
+            bytes,
+            &points,
+            &expected_points,
+        );
+        check_reservation(
+            |v| matrix.transform_vec4_batch(v),
+            bytes,
+            &directions,
+            &expected_directions,
+        );
+    }
+}
+
+/// Map (x,y,z,w) to (x+2y+3w, -y, z, x+w) without dividing by weight.
+fn projective() -> Matrix4 {
+    Matrix4::new([[1, 2, 0, 3], [0, -1, 0, 0], [0, 0, 1, 0], [1, 0, 0, 1]].map(|row| row.map(r)))
+}
+
+/// The first two weights establish a mixture. The second classification
+/// pass must also recognize the negative weight later in the input.
+/// The current temporary classification occupies one byte per vector.
+#[test]
+fn mixed_weight_workspace_and_retry() {
+    let matrix = projective();
+    let input = [[2, 1, -2, 1], [-3, 1, -2, 0], [5, 1, -2, -1]].map(|row| Vector4::new(row.map(r)));
+    let expected =
+        [[7, -1, -2, 3], [-1, -1, -2, -3], [4, -1, -2, 4]].map(|row| Vector4::new(row.map(r)));
+    for bytes in [size_of_val(&input), input.len()] {
+        check_reservation(|v| matrix.transform_vec4_batch(v), bytes, &input, &expected);
+    }
+}
+
+/// Require one shared direction schedule per call in either storage mode.
+/// A mixed homogeneous batch must reach its per-vector dispatch once.
+#[cfg(feature = "hyperreal-dispatch-trace")]
+#[test]
+fn direction_and_mixed_batch_dispatch() {
+    use hyperreal::dispatch_trace;
+    let spatial = [Vector3::x(), Vector3::y()];
+    let directions = [[1, 0, 0, 0], [0, 1, 0, 0]].map(|row| Vector4::new(row.map(r)));
+    for (m, kind) in [(Matrix4::identity(), "diagonal"), (projective(), "linear")] {
+        for embedded in [false, true] {
+            dispatch_trace::reset();
+            dispatch_trace::with_recording(|| {
+                if embedded {
+                    m.transform_direction3_batch(&spatial).unwrap();
+                } else {
+                    m.transform_vec4_direction_batch(&directions).unwrap();
+                }
+            });
+            let trace = dispatch_trace::take_trace();
+            assert_eq!(
+                trace.path_count(
+                    "hyperlattice_matrix",
+                    "method",
+                    "transform-vector-vec4-direction-batch"
+                ),
+                1
+            );
+            let path = format!("transform-vector4-direction-batch-{kind}-assumed");
+            assert_eq!(trace.path_count("hyperlattice_matrix", "helper", &path), 1);
+        }
+    }
+    let mixed = [0, 1, -1].map(|w| Vector4::new([r(2), r(1), r(-2), r(w)]));
+    let matrix = projective();
+    dispatch_trace::reset();
+    dispatch_trace::with_recording(|| {
+        matrix.transform_vec4_batch(&mixed).unwrap();
+    });
+    assert_eq!(
+        dispatch_trace::take_trace().path_count(
+            "hyperlattice_matrix",
+            "method",
+            "transform-vector4-batch-mixed"
+        ),
+        1
     );
 }

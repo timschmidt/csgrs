@@ -246,6 +246,17 @@ Both matrix types provide `new`, `zero`, `identity`, `transpose`, `determinant`,
 | Transform values | `transform_vec3`, `transform_vec4`, `transform_point3`, `transform_direction3` and corresponding batch methods |
 | Inspect scheduling | `exact_facts`, `structural_facts` and its `determinant_schedule_hint` |
 
+Batch transforms return `BlasResult<Vec<_>>`. Empty input succeeds. If
+a result or workspace reservation fails, the call returns a typed
+error without a partial batch. This check covers the batch buffers
+only. Scalar expressions can require additional storage and work.
+
+Use `transform_vec4_batch` for arbitrary homogeneous weights. The
+specialized point and direction batches assume w=1 and w=0 respectively.
+They retain the output weight even when a projective matrix changes it.
+`transform_point3_batch` divides by the resulting weight and fails on
+zero. `transform_direction3_batch` keeps just the spatial linear action.
+
 Matrix division `left / right` returns a `BlasResult` containing the
 solution of `x * right = left` or a scalar error. For a translated
 diagonal scale, ordinary division can refine a scale's nonzero proof.

@@ -19751,3 +19751,91 @@ digest `e469920be81957363eaa013a0e7d859ac1eaf8030eb57665264f7d48b5c50561`).
 - Whole-file SHA-256 `crates/hyperlattice/tests/scalar.rs` `7afd59de507c850501d0ecc33907f615452ab5fc35cd42ca4bec4ec864cf6c46`
 - Whole-file SHA-256 `crates/hyperlattice/tests/real_representations.rs` `bfbb1fc1b1d121e1eadda2dd77dd3128afaf3a717feebdba18e0189349b6887e`
 - Whole-file SHA-256 `crates/hyperlattice/tests/support/representation_fuzz.rs` `98d8d933a8992101806bd0a1117f60b69a467b17ae68d447fa098de5bd1b36c1`
+
+## Hyperlattice matrix batch storage (31 December 2026)
+
+Parent `451a61f2e59b244e1a97887642c2c61b68217d3b`.
+Hyperlattice owns the batch buffers, homogeneous schedules and structural
+facts (P1, P3, P5, P6, P35, P37). Reviewed the seven navigation modules
+and the matrix API test target. Refreshed the storage tests and four
+previously reviewed benchmark and fuzz files. Checked their earlier
+digests and replayed the success unwrap edits through Rustfmt. Reviewed
+selected tests in `tests/matrix.rs` and parts of `src/matrix/core.rs`,
+including lines 7893–8966 and 12744–12977 on the new source. Both
+files remain open. Explicit versions match 80 of 82 Hyperlattice files
+and 1,277 of 3,661 Rust files across the repository.
+
+### Failures and retries
+
+- Seven inputs on Linux reproduced six allocator aborts in separate
+  processes. The refused reservations were 1,008 bytes for spatial
+  vectors, 1,344 each for general homogeneous, point, direction and
+  embedded spatial direction vectors, and seven for mixed weight tags.
+  Every probe now returns `Problem::Exhausted`. Impossible layouts
+  return `Problem::OutOfRange`. The five public methods return
+  `BlasResult`. Updated all 108 existing calls and recorded the migration.
+- The homogeneous mapper reserves output for borrowed slices and
+  reuses owned Cartesian workspaces. Refused embedding, classification
+  and output buffers leave inputs available for exact retry. Tested
+  empty batches and successful ordered results across the schedules.
+  This covers batch storage. Scalar allocation, cancellation and total
+  work remain separate concerns.
+- Point and direction shortcuts require established weights one and
+  zero. A projective direction can acquire nonzero output weight.
+  Checked all four homogeneous lanes against independent rows, including
+  a late negative input weight. Cartesian directions retain only xyz.
+  Verified dispatch counts and mixed classification retries.
+- Both structural fact types expose the entire stored mask byte.
+  Counts and axis queries use the relevant low bits. Reproduced this
+  on the parent and added all 256 patterns for each width, including
+  invalid axes. Distinguished the eight schedule hints from exhaustive
+  matrix coverage. Integer permutation sums verified both symbolic
+  determinants and integer fixtures. Multiplication verified the
+  rank-one inverse numerators.
+
+### Checks
+
+- Formatting and focused Clippy passed. Hyperlattice passed 180 default
+  and 194 all-feature tests including doctests. Rust 1.95 passed 100
+  focused tests. The separate matrix fuzz target passed its replay test,
+  Clippy and three fixed inputs. No fuzz campaign.
+- The two debug dispatch reports matched the parent byte for byte.
+  The API report also matched the repository. Both debug math reports
+  count two word-sized rational comparisons for cosine of π/7. The
+  optimized run counts one and matches the entire checked-in report.
+  Criterion test mode passed 27 sentinels and 38 batch cases. This
+  gives no timing comparison.
+- Nightly checked 132 documented expanded tests plus the fuzz replay,
+  eight private target inventories, 32 generated benchmark methods
+  and one generated method in each fuzz build. Verified the five
+  signatures and weight and mask contracts in both feature sets.
+  Library views checked 168 fields each, 107 and 109 public derived
+  methods and 232 and 236 ordinary private methods including exports.
+  Hidden inventories retain 140 and 142 raw derived gaps. Each hidden
+  build has 15 rendered `Eq::assert_fields_are_eq` signatures without
+  inline prose. Verified separate generated notes.
+- The scanner found literal documentation on 104,417 of 106,401
+  declarations and all 1,302 locals. Classified 1,981 inner comments
+  and three README inclusions. All 115 integration digests matched.
+  The CORE report still agrees with archived serial failures and
+  controls, R9, C3 and T5. No new CORE run. Budget, 114 audit and
+  archive tests and scope checks passed. Full workflows were waived.
+
+Local evidence branch `rustdoc-matrix-20261231` at
+`62af23384b5bd3723ba72a44acf4ef304ef841e2` retains
+`docs/evidence/2026-12-31-matrix` (78 files, 766,138 bytes,
+digest `b3efb4deceb2d5625008936853bd54a062bfb8eab4e16d39f594b1347ddd9311`).
+
+- Whole-file SHA-256 `crates/hyperlattice/src/matrix/batch.rs` `0d21efb34ad6a551f506916036cee9e26b3b5fb08b51d63b26fa3aa1bceac1aa`
+- Whole-file SHA-256 `crates/hyperlattice/src/matrix/determinant.rs` `80d16e4d1ef751880ff49820e49927ad7e811b07f2222ff3f024af4e59e7e2cf`
+- Whole-file SHA-256 `crates/hyperlattice/src/matrix/inverse.rs` `6e88cb84a3b3ef141207170d074578979e30d1eb8bb7eb82cb4ca4eb3b51edf2`
+- Whole-file SHA-256 `crates/hyperlattice/src/matrix/mod.rs` `1bb7079e3f7682f87e3f25c1da6caacb1c0aef1e3d7253d5be574fd01d0e34bf`
+- Whole-file SHA-256 `crates/hyperlattice/src/matrix/ops.rs` `98625f6cb8f5fc7532e4605f66c894e2e79cf1411de3f84752e1fdf725395980`
+- Whole-file SHA-256 `crates/hyperlattice/src/matrix/transform.rs` `519ea0451bf421c66f5bc75350563e14708cda3333fcb726b96d09a498a6488c`
+- Whole-file SHA-256 `crates/hyperlattice/src/matrix/types.rs` `09f40eb0528a36068059e83b26e747bc37b5fdd51b44923c3f4ae7d7f6e743ad`
+- Whole-file SHA-256 `crates/hyperlattice/tests/matrix_api_surface_coverage.rs` `b9a5b3b78045b0fa9aff95a50b964a1e773c2faff24e3be7f73043907134877b`
+- Whole-file SHA-256 `crates/hyperlattice/tests/point_batch_storage.rs` `260c5ca75a30478b728aed3e75c5202d1c01f3b27b4dd274c1f795484f35b681`
+- Whole-file SHA-256 `crates/hyperlattice/benches/mathbench/matrix_ops.rs` `f0e1f14829d2a5b6d88bbc468a369d2518e17a92e0a5dc3c14fd58571dc9e97e`
+- Whole-file SHA-256 `crates/hyperlattice/benches/mathbench/comparisons.rs` `c77225c868335243c8bbd912ac40af664099a32bc2d59c7d279fbf7bd35cb3d6`
+- Whole-file SHA-256 `crates/hyperlattice/benches/regression_sentinels.rs` `f82d2016096dc3181bc0b36d872212cd53588dd44b03e9e09c7a2a3828acca88`
+- Whole-file SHA-256 `crates/hyperlattice/fuzz/fuzz_targets/matrix_ops.rs` `bc8dd1d7c7321e23be5e5d17fbbc37e7b6f50f79610d4aaa3648ac45ff80d4ff`

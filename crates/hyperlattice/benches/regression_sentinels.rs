@@ -261,7 +261,7 @@ fn bench_regression_sentinels(c: &mut Criterion) {
             Vector3::new([frac(41, 43), frac(47, 53), frac(59, 61)]),
             Vector3::new([frac(67, 71), frac(73, 79), frac(83, 89)]),
         ];
-        b.iter(|| transform.transform_vec3_batch(&vectors))
+        b.iter(|| transform.transform_vec3_batch(&vectors).unwrap())
     });
 
     c.bench_function("sentinel/matrix4/division_fractional", |b| {
@@ -349,7 +349,7 @@ fn bench_regression_sentinels(c: &mut Criterion) {
                 Vector4::new([r(23), r(29), r(31), r(0)]),
                 Vector4::new([r(37), r(41), r(43), r(0)]),
             ];
-            b.iter(|| transform.transform_vec4_batch(&vectors))
+            b.iter(|| transform.transform_vec4_batch(&vectors).unwrap())
         },
     );
 
@@ -368,7 +368,7 @@ fn bench_regression_sentinels(c: &mut Criterion) {
                 Vector4::new([r(23), r(29), r(31), r(1)]),
                 Vector4::new([r(37), r(41), r(43), r(1)]),
             ];
-            b.iter(|| transform.transform_vec4_batch(&vectors))
+            b.iter(|| transform.transform_vec4_batch(&vectors).unwrap())
         },
     );
 
@@ -385,7 +385,7 @@ fn bench_regression_sentinels(c: &mut Criterion) {
             Vector4::new([r(23), r(29), r(31), r(0)]),
             Vector4::new([r(37), r(41), r(43), r(0)]),
         ];
-        b.iter(|| transform.transform_vec4_direction_batch(&vectors))
+        b.iter(|| transform.transform_vec4_direction_batch(&vectors).unwrap())
     });
 
     c.bench_function("sentinel/matrix4/diagonal_point_batch", |b| {
@@ -401,7 +401,7 @@ fn bench_regression_sentinels(c: &mut Criterion) {
             Vector4::new([r(23), r(29), r(31), r(1)]),
             Vector4::new([r(37), r(41), r(43), r(1)]),
         ];
-        b.iter(|| transform.transform_vec4_point_batch(&vectors))
+        b.iter(|| transform.transform_vec4_point_batch(&vectors).unwrap())
     });
 
     c.bench_function("sentinel/matrix4/diagonal_unknown_batch", |b| {
@@ -417,7 +417,7 @@ fn bench_regression_sentinels(c: &mut Criterion) {
             Vector4::new([r(23), r(29), r(31), frac(1, 5)]),
             Vector4::new([r(37), r(41), r(43), frac(1, 7)]),
         ];
-        b.iter(|| transform.transform_vec4_batch(&vectors))
+        b.iter(|| transform.transform_vec4_batch(&vectors).unwrap())
     });
 }
 

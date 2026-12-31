@@ -138,6 +138,7 @@ macro_rules! check_matrix {
 
 /// Check structural facts, arithmetic domains and identities in each
 /// dimension. One-element immediate batches must match multiplication.
+/// A refused one-vector buffer fails the fixture before comparison.
 fn matrix_fuzz(input: Input) {
     let Input {
         m3a,
@@ -187,7 +188,7 @@ fn matrix_fuzz(input: Input) {
 
     check_matrix!(Matrix3, m3a, m3b, signal);
     assert_eq!(
-        m3b.transform_vec3_batch(std::slice::from_ref(&v3)),
+        m3b.transform_vec3_batch(std::slice::from_ref(&v3)).unwrap(),
         vec![m3b.clone() * v3.clone()],
         "Matrix3 immediate batch transform must match multiplication"
     );
@@ -232,7 +233,7 @@ fn matrix_fuzz(input: Input) {
 
     check_matrix!(Matrix4, m4a, m4b, signal);
     assert_eq!(
-        m4b.transform_vec4_batch(std::slice::from_ref(&v4)),
+        m4b.transform_vec4_batch(std::slice::from_ref(&v4)).unwrap(),
         vec![m4b.clone() * v4.clone()],
         "Matrix4 immediate batch transform must match multiplication"
     );

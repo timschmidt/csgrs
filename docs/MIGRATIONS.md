@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperlattice matrix batch storage (2026-12-31)
+
+Handle `BlasResult<Vec<_>>` at each call to `Matrix3::transform_vec3_batch`
+and the four `Matrix4` methods `transform_direction3_batch`,
+`transform_vec4_direction_batch`, `transform_vec4_point_batch` and
+`transform_vec4_batch`. For example, use
+`let output = matrix.transform_vec4_batch(&vectors)?;` in a function
+returning `BlasResult`.
+
+A refused result or workspace reservation returns `Problem::Exhausted`.
+An impossible buffer layout returns `Problem::OutOfRange`. Inputs stay
+available for retry. Successful calls preserve order and return the
+entire batch, including an empty vector for empty input. The point and
+direction specializations still require their stated input weights.
+
 ## Hyperlattice vector length (2026-12-31)
 
 For `Vector2`, `Vector3` and `Vector4`, replace `v.norm()` with

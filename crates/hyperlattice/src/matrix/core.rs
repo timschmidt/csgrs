@@ -717,8 +717,10 @@ pub enum Matrix4TransformKind {
 /// matrix. Recollect facts after changing matrix entries.
 ///
 /// Entry bit `row * 3 + column` uses row-major order. Row-mask bits index columns;
-/// column-mask bits index rows. Lane queries ignore bits above the low 3;
-/// `is_zero` instead compares the whole entry mask with its expected full mask.
+/// column-mask bits index rows. [`Self::row_zero_mask`] and
+/// [`Self::column_zero_mask`] return the full stored byte. Counts and
+/// lane predicates use only the low 3 bits. [`Self::is_zero`] compares
+/// the entire entry mask with the expected full mask.
 /// Indexed queries return `None` out of bounds. Sparse support means at most one
 /// entry lacks a zero fact, including an entirely known-zero lane.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -904,8 +906,10 @@ impl Matrix3StructuralFacts {
 /// matrix. Recollect facts after changing matrix entries.
 ///
 /// Entry bit `row * 4 + column` uses row-major order. Row-mask bits index columns;
-/// column-mask bits index rows. Lane queries ignore bits above the low 4;
-/// `is_zero` instead compares the whole entry mask with its expected full mask.
+/// column-mask bits index rows. [`Self::row_zero_mask`] and
+/// [`Self::column_zero_mask`] return the full stored byte. Counts and
+/// lane predicates use only the low 4 bits. [`Self::is_zero`] compares
+/// the entire entry mask with the expected full mask.
 /// Indexed queries return `None` out of bounds. Sparse support means at most one
 /// entry lacks a zero fact, including an entirely known-zero lane.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -8190,43 +8194,38 @@ fn transform_vector4_rhs_direction_ref_cached(
 
 /// Transforms an ordered batch whose vectors are already known to have w=0.
 ///
-/// Allocates output capacity for the input length and selects the matrix schedule
-/// once. A valid diagonal-direction fact gives three scales and zero w per vector;
-/// otherwise four three-term row forms omit translation. No per-vector homogeneous
-/// classification occurs. Empty input yields an empty vector; output allocation and
-/// scalar work have no typed resource budget here.
+/// Select one schedule for the batch. Diagonal direction action scales
+/// xyz and sets w to zero. Otherwise evaluate all four rows without
+/// translation. Reuse the owned embedding or propagate the reservation
+/// error for borrowed input. No per-vector weight classification occurs.
 fn transform_vector4_direction_batch_assumed_ref(
     left: &[[Real; 4]; 4],
-    rhs: &[Vector4],
+    rhs: Cow<'_, [Vector4]>,
     direction_is_diagonal: bool,
-) -> Vec<Vector4> {
-    let mut transformed = Vec::with_capacity(rhs.len());
+) -> BlasResult<Vec<Vector4>> {
     if direction_is_diagonal {
         trace_matrix!(
             "helper",
             "transform-vector4-direction-batch-diagonal-assumed"
         );
-        for vector in rhs {
-            transformed.push(Vector4([
+        return map_homogeneous_batch(rhs, |vector| {
+            Vector4([
                 vector.0[0].clone().mul_cached(&left[0][0]),
                 vector.0[1].clone().mul_cached(&left[1][1]),
                 vector.0[2].clone().mul_cached(&left[2][2]),
                 Real::zero(),
-            ]));
-        }
-        return transformed;
+            ])
+        });
     }
 
     trace_matrix!("helper", "transform-vector4-direction-batch-linear-assumed");
-    for vector in rhs {
-        // Assumed w=0 removes the final-column contribution in every row.
+    map_homogeneous_batch(rhs, |vector| {
         let vector_terms = [&vector.0[0], &vector.0[1], &vector.0[2]];
-        transformed.push(Vector4(from_fn(|row| {
+        Vector4(from_fn(|row| {
             let matrix_terms = [&left[row][0], &left[row][1], &left[row][2]];
             Real::linear_combination3(matrix_terms, vector_terms)
-        })));
-    }
-    transformed
+        }))
+    })
 }
 
 /// Transforms an assumed point through a known affine matrix with diagonal linear block.
@@ -8436,20 +8435,25 @@ fn point_batch_layout_overflow() {
     );
 }
 
-/// Apply the chosen schedule in input order. Cartesian callers own the
-/// embedding and can overwrite each lane once all four results are known.
-/// Borrowed homogeneous input stays intact and needs a separate result.
-fn map_point_batch(
+/// Apply the selected point or direction schedule in order. Reuse an
+/// owned Cartesian embedding in place. Reserve the entire result for a
+/// borrowed input before transforming the first vector. Only the latter
+/// can return a batch storage error from [`batch_buffer`].
+fn map_homogeneous_batch(
     rhs: Cow<'_, [Vector4]>,
     transform: impl Fn(&Vector4) -> Vector4,
-) -> Vec<Vector4> {
+) -> BlasResult<Vec<Vector4>> {
     match rhs {
-        Cow::Borrowed(points) => points.iter().map(transform).collect(),
-        Cow::Owned(mut points) => {
-            for point in &mut points {
-                *point = transform(point);
+        Cow::Borrowed(input) => {
+            let mut output = batch_buffer(input.len())?;
+            output.extend(input.iter().map(transform));
+            Ok(output)
+        }
+        Cow::Owned(mut vectors) => {
+            for vector in &mut vectors {
+                *vector = transform(vector);
             }
-            points
+            Ok(vectors)
         }
     }
 }
@@ -8490,30 +8494,27 @@ impl<'a> BatchTransform3<'a> {
 
     /// Transforms vectors in input order using the cached matrix shape once.
     ///
-    /// Identity clones the slice; diagonal maps three scales per vector; the remaining
-    /// route allocates capacity for the input length and uses row combinations. Empty
-    /// input returns empty output. No per-vector shape report is allocated.
-    fn transform_vector_batch(&self, rhs: &[Vector3]) -> Vec<Vector3> {
+    /// Reserve the result before cloning the input, applying diagonal
+    /// scales or evaluating row combinations. Propagate storage errors
+    /// without returning a prefix. Empty input requires no reservation.
+    fn transform_vector_batch(&self, rhs: &[Vector3]) -> BlasResult<Vec<Vector3>> {
+        let mut transformed = batch_buffer(rhs.len())?;
         if self.facts.is_identity {
             trace_matrix!("method", "transform-vector3-batch-identity");
-            return rhs.to_vec();
-        }
-        if self.facts.is_diagonal {
+            transformed.extend_from_slice(rhs);
+        } else if self.facts.is_diagonal {
             trace_matrix!("method", "transform-vector3-batch-diagonal");
-            return rhs
-                .iter()
-                .map(|vector| {
-                    Vector3(from_fn(|row| {
-                        vector.0[row].clone().mul_cached(&self.matrix.0[row][row])
-                    }))
-                })
-                .collect();
+            for vector in rhs {
+                transformed.push(Vector3(from_fn(|row| {
+                    vector.0[row].clone().mul_cached(&self.matrix.0[row][row])
+                })));
+            }
+        } else {
+            for vector in rhs {
+                transformed.push(self.transform_vector(vector));
+            }
         }
-        let mut transformed = Vec::with_capacity(rhs.len());
-        for vector in rhs {
-            transformed.push(self.transform_vector(vector));
-        }
-        transformed
+        Ok(transformed)
     }
 }
 
@@ -8522,8 +8523,8 @@ impl<'a> BatchTransform3<'a> {
 /// The matrix remains shared-borrowed while the handle exists. Supplied facts must
 /// belong to that same matrix; the alternate constructor does not validate their
 /// origin. Cached flags select arithmetic without converting unknowns to false
-/// geometry claims. This handle supplies no persistent cache, cancellation token
-/// or typed allocation/work budget.
+/// geometry claims. Batch methods check vector reservations. The handle
+/// supplies no persistent cache, cancellation token or scalar work budget.
 #[derive(Clone, Copy, Debug)]
 struct BatchTransform4<'a> {
     /// Matrix whose entries the cached facts must describe.
@@ -8681,14 +8682,16 @@ impl<'a> BatchTransform4<'a> {
     /// every input again, so a third kind later in the slice still gets correct
     /// per-vector dispatch. All paths preserve order and allocate owned output as
     /// needed; uniform does not mean allocation-free. Empty input yields empty output.
-    /// Neither output length nor fixed row arity bounds scalar-expression work.
-    fn transform_vector_batch(&self, rhs: &[Vector4]) -> Vec<Vector4> {
+    /// Propagate [`batch_buffer`] errors from either reservation. No
+    /// partial output escapes. Row arity does not bound scalar work.
+    fn transform_vector_batch(&self, rhs: &[Vector4]) -> BlasResult<Vec<Vector4>> {
+        let mut transformed = batch_buffer(rhs.len())?;
         if self.facts.is_identity {
             trace_matrix!("method", "transform-vector4-batch-identity");
-            return rhs.to_vec();
+            transformed.extend_from_slice(rhs);
+            return Ok(transformed);
         }
         if self.facts.is_diagonal {
-            let mut transformed = Vec::with_capacity(rhs.len());
             if let Some(first) = rhs.first() {
                 match first.0[3].zero_one_or_minus_one() {
                     ZeroOneMinusOneStatus::Zero => {
@@ -8711,7 +8714,7 @@ impl<'a> BatchTransform4<'a> {
                                     Real::zero(),
                                 ]));
                             }
-                            return transformed;
+                            return Ok(transformed);
                         }
                     }
                     ZeroOneMinusOneStatus::One
@@ -8735,7 +8738,7 @@ impl<'a> BatchTransform4<'a> {
                                 Real::one(),
                             ]));
                         }
-                        return transformed;
+                        return Ok(transformed);
                     }
                     ZeroOneMinusOneStatus::MinusOne
                     | ZeroOneMinusOneStatus::One
@@ -8747,9 +8750,8 @@ impl<'a> BatchTransform4<'a> {
                     vector.0[row].clone().mul_cached(&self.matrix.0[row][row])
                 })));
             }
-            return transformed;
+            return Ok(transformed);
         }
-        let mut transformed = Vec::with_capacity(rhs.len());
 
         // Classify batch kind without a per-vector fact array. Output storage was
         // already reserved; uniform batches only avoid the later fact-vector allocation.
@@ -8792,7 +8794,7 @@ impl<'a> BatchTransform4<'a> {
                     )));
                 }
             }
-            return transformed;
+            return Ok(transformed);
         }
 
         if has_point && !has_direction && !has_unknown {
@@ -8833,7 +8835,7 @@ impl<'a> BatchTransform4<'a> {
                     )));
                 }
             }
-            return transformed;
+            return Ok(transformed);
         }
 
         if has_unknown && !has_direction && !has_point {
@@ -8848,12 +8850,12 @@ impl<'a> BatchTransform4<'a> {
                     self.facts,
                 )));
             }
-            return transformed;
+            return Ok(transformed);
         }
 
         // Mixed shapes (direction/point/unknown combos) need per-vector facts.
         // Classify once in the second pass and keep the chosen fast kernels.
-        let mut vector_facts = Vec::with_capacity(rhs.len());
+        let mut vector_facts = batch_buffer(rhs.len())?;
         for vector in rhs {
             vector_facts.push(vector.geometric_facts());
         }
@@ -8863,7 +8865,7 @@ impl<'a> BatchTransform4<'a> {
             for (vector, facts) in rhs.iter().zip(vector_facts.iter()) {
                 transformed.push(self.transform_vector_with_facts(vector, *facts));
             }
-            return transformed;
+            return Ok(transformed);
         }
 
         if has_unknown && (has_direction || has_point) {
@@ -8873,7 +8875,7 @@ impl<'a> BatchTransform4<'a> {
             for (vector, facts) in rhs.iter().zip(vector_facts.iter()) {
                 transformed.push(self.transform_vector_with_facts(vector, *facts));
             }
-            return transformed;
+            return Ok(transformed);
         }
 
         // Degenerate safety net for empty batches or impossible classification
@@ -8881,7 +8883,7 @@ impl<'a> BatchTransform4<'a> {
         for (vector, facts) in rhs.iter().zip(vector_facts.iter()) {
             transformed.push(self.transform_vector_with_facts(vector, *facts));
         }
-        transformed
+        Ok(transformed)
     }
 
     /// Transforms a batch whose inputs are assumed to have w=1, without classifying them.
@@ -8891,12 +8893,20 @@ impl<'a> BatchTransform4<'a> {
     /// column, all-zero column, then per-row offset handling. All-retained includes
     /// unknown coefficients and supplies no nonzero proof. The precondition is not
     /// validated, and invalid weights can behave differently across these shortcuts.
-    /// Reuse owned storage or allocate for borrowed inputs. Empty input stays empty.
-    fn transform_point_batch(&self, rhs: Cow<'_, [Vector4]>) -> Vec<Vector4> {
+    /// Reuse owned storage or propagate reservation errors for borrowed
+    /// inputs. Empty input stays empty.
+    fn transform_point_batch(&self, rhs: Cow<'_, [Vector4]>) -> BlasResult<Vec<Vector4>> {
         trace_matrix!("method", "transform-vector4-point-batch-assumed");
         if self.facts.is_identity {
             trace_matrix!("helper", "transform-vector4-point-batch-identity-assumed");
-            return rhs.into_owned();
+            return match rhs {
+                Cow::Owned(points) => Ok(points),
+                Cow::Borrowed(points) => {
+                    let mut output = batch_buffer(points.len())?;
+                    output.extend_from_slice(points);
+                    Ok(output)
+                }
+            };
         }
         if self.facts.is_affine && self.facts.linear_is_diagonal {
             trace_matrix!(
@@ -8904,7 +8914,7 @@ impl<'a> BatchTransform4<'a> {
                 "transform-vector4-point-batch-affine-linear-diagonal-assumed"
             );
             // Apply the caller-established point fact uniformly across this batch.
-            return map_point_batch(rhs, |vector| {
+            return map_homogeneous_batch(rhs, |vector| {
                 Vector4([
                     vector.0[0].clone().mul_cached(&self.matrix.0[0][0]) + &self.matrix.0[0][3],
                     vector.0[1].clone().mul_cached(&self.matrix.0[1][1]) + &self.matrix.0[1][3],
@@ -8920,7 +8930,7 @@ impl<'a> BatchTransform4<'a> {
                 "helper",
                 "transform-vector4-point-batch-all-nonzero-assumed"
             );
-            return map_point_batch(rhs, |vector| {
+            return map_homogeneous_batch(rhs, |vector| {
                 Vector4(transform_vector4_rhs_point_all_nonzero_ref_cached(
                     &self.matrix.0,
                     &vector.0,
@@ -8933,7 +8943,7 @@ impl<'a> BatchTransform4<'a> {
                 "helper",
                 "transform-vector4-point-batch-no-translation-assumed"
             );
-            return map_point_batch(rhs, |vector| {
+            return map_homogeneous_batch(rhs, |vector| {
                 Vector4(transform_vector4_rhs_full_no_translation_ref_cached(
                     &self.matrix.0,
                     &vector.0,
@@ -8945,7 +8955,7 @@ impl<'a> BatchTransform4<'a> {
             "helper",
             "transform-vector4-point-batch-partial-translation-assumed"
         );
-        map_point_batch(rhs, |vector| {
+        map_homogeneous_batch(rhs, |vector| {
             Vector4(transform_vector4_rhs_point_ref_cached(
                 &self.matrix.0,
                 &vector.0,
@@ -11522,9 +11532,11 @@ impl Matrix3 {
     /// Collects identity/diagonal facts once for this immediate batch. Identity
     /// clones the inputs, a diagonal matrix scales coordinates, and other shapes
     /// use three row combinations per vector. Empty input returns an empty vector;
-    /// nonempty output owns its storage but scalar sharing can remain. This is not
-    /// a persistent cache and supplies no total scalar-work or allocation bound.
-    pub fn transform_vec3_batch(&self, rhs: &[Vector3]) -> Vec<Vector3> {
+    /// nonempty output owns its storage but scalar sharing can remain.
+    ///
+    /// A refused output reservation returns [`Problem::Exhausted`] before
+    /// any vector is transformed. This does not bound scalar work or storage.
+    pub fn transform_vec3_batch(&self, rhs: &[Vector3]) -> BlasResult<Vec<Vector3>> {
         trace_matrix!("method", "transform-vector-vec3-batch");
         BatchTransform3::new(self).transform_vector_batch(rhs)
     }
@@ -12792,7 +12804,7 @@ impl Matrix4 {
                 Real::one(),
             ]));
         }
-        let transformed = self.transform_vec4_points(Cow::Owned(homogeneous));
+        let transformed = self.transform_vec4_points(Cow::Owned(homogeneous))?;
         let mut output = batch_buffer(points.len())?;
         for vector in transformed {
             output.push(point3_from_homogeneous(vector)?);
@@ -12820,30 +12832,31 @@ impl Matrix4 {
 
     /// Applies the spatial linear block to each direction, preserving input order.
     ///
-    /// Builds a temporary w=0 vector for every input, transforms the homogeneous batch,
-    /// then moves each xyz triple into the result and discards its output w. Translation
-    /// is omitted; nonaffine bottom-row contributions are discarded without validation.
-    /// No unit-length normalization occurs. Empty input returns empty output; temporary
-    /// and returned vectors have no independent typed allocation or scalar-work budget.
-    pub fn transform_direction3_batch(&self, directions: &[Vector3]) -> Vec<Vector3> {
-        let homogeneous = directions
-            .iter()
-            .map(|direction| {
-                Vector4::new([
-                    direction.0[0].clone(),
-                    direction.0[1].clone(),
-                    direction.0[2].clone(),
-                    Real::zero(),
-                ])
-            })
-            .collect::<Vec<_>>();
-        self.transform_vec4_direction_batch(&homogeneous)
-            .into_iter()
-            .map(|vector| {
-                let [x, y, z, _w] = vector.0;
-                Vector3::new([x, y, z])
-            })
-            .collect()
+    /// Embed the directions with w=0 and transform that workspace in
+    /// place. Discard the fourth result even for a projective matrix.
+    /// Translation never contributes. There is no length normalization.
+    /// Empty input succeeds without allocating either buffer.
+    ///
+    /// An impossible workspace or output layout returns [`Problem::OutOfRange`].
+    /// A refused reservation returns [`Problem::Exhausted`] without a partial
+    /// result. These checks do not bound scalar allocation or work.
+    pub fn transform_direction3_batch(&self, directions: &[Vector3]) -> BlasResult<Vec<Vector3>> {
+        let mut homogeneous = batch_buffer(directions.len())?;
+        for direction in directions {
+            homogeneous.push(Vector4::new([
+                direction.0[0].clone(),
+                direction.0[1].clone(),
+                direction.0[2].clone(),
+                Real::zero(),
+            ]));
+        }
+        let transformed = self.transform_vec4_directions(Cow::Owned(homogeneous))?;
+        let mut output = batch_buffer(directions.len())?;
+        for vector in transformed {
+            let [x, y, z, _w] = vector.0;
+            output.push(Vector3::new([x, y, z]));
+        }
+        Ok(output)
     }
 
     /// Applies the matrix to a caller-established direction with input w=0.
@@ -12880,9 +12893,17 @@ impl Matrix4 {
     /// this batch does not simply clone each supplied vector under identity action.
     ///
     /// Valid directions may acquire nonzero output w under a nonaffine matrix. Outputs
-    /// are not perspective-normalized. Empty input returns empty output; no typed
-    /// allocation limit, scalar-work budget or cancellation input is supplied.
-    pub fn transform_vec4_direction_batch(&self, rhs: &[Vector4]) -> Vec<Vector4> {
+    /// are not perspective-normalized. Empty input returns empty output.
+    ///
+    /// A refused output reservation returns [`Problem::Exhausted`] before
+    /// any vector is transformed. Scalar allocations and work are unbounded.
+    pub fn transform_vec4_direction_batch(&self, rhs: &[Vector4]) -> BlasResult<Vec<Vector4>> {
+        self.transform_vec4_directions(Cow::Borrowed(rhs))
+    }
+
+    /// Share the w=0 schedule between borrowed homogeneous directions and
+    /// owned Cartesian embeddings. Only the borrowed path needs new storage.
+    fn transform_vec4_directions(&self, rhs: Cow<'_, [Vector4]>) -> BlasResult<Vec<Vector4>> {
         trace_matrix!("method", "transform-vector-vec4-direction-batch");
         // Direction batches do not need the full Matrix4 fact
         // scan. The only matrix fact required for the fastest direction kernel
@@ -12905,15 +12926,16 @@ impl Matrix4 {
     /// normalized. Use [`Self::transform_point3_batch`] for Cartesian output.
     ///
     /// The w=1 precondition is not validated or repaired uniformly across shortcuts.
-    /// Empty input returns empty output. The method allocates owned output but supplies
-    /// no separate typed allocation limit or bound on scalar-expression work.
-    pub fn transform_vec4_point_batch(&self, rhs: &[Vector4]) -> Vec<Vector4> {
+    /// Empty input returns empty output. A refused output reservation
+    /// returns [`Problem::Exhausted`] before any point is transformed.
+    /// This does not bound scalar work or storage.
+    pub fn transform_vec4_point_batch(&self, rhs: &[Vector4]) -> BlasResult<Vec<Vector4>> {
         self.transform_vec4_points(Cow::Borrowed(rhs))
     }
 
     /// Select the same w=1 schedule for borrowed vectors and owned Cartesian
     /// embeddings. Both callers defer any projective normalization until later.
-    fn transform_vec4_points(&self, rhs: Cow<'_, [Vector4]>) -> Vec<Vector4> {
+    fn transform_vec4_points(&self, rhs: Cow<'_, [Vector4]>) -> BlasResult<Vec<Vector4>> {
         trace_matrix!("method", "transform-vector-vec4-point-batch");
         // Unlike direction batches, point batches did not benefit from a
         // thinner one-shot public route: the public affine-diagonal helper was
@@ -12933,9 +12955,12 @@ impl Matrix4 {
     ///
     /// Weights other than known zero or one, including minus one, retain the full
     /// homogeneous contribution. All four output coordinates are returned without
-    /// Cartesian normalization. Empty input returns empty output; allocation and scalar
-    /// work have no independent typed budget or cancellation input here.
-    pub fn transform_vec4_batch(&self, rhs: &[Vector4]) -> Vec<Vector4> {
+    /// Cartesian normalization. Empty input returns empty output.
+    ///
+    /// Refusal of the output or mixed-batch fact buffer returns
+    /// [`Problem::Exhausted`] without a partial result. These checks
+    /// do not bound scalar allocations, total work or cancellation latency.
+    pub fn transform_vec4_batch(&self, rhs: &[Vector4]) -> BlasResult<Vec<Vector4>> {
         trace_matrix!("method", "transform-vector-vec4-batch");
         BatchTransform4::new(self).transform_vector_batch(rhs)
     }
