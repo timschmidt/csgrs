@@ -7,8 +7,6 @@
 //! write request fails. Samples are diagnostic observations, not correctness, certainty, or
 //! completed-workload evidence. Timing comparisons require non-tracing builds.
 
-#![allow(dead_code, unused_imports)]
-
 /// Feature-enabled sampling and Markdown reporting over Hyperreal's thread-local trace state.
 ///
 /// The run switch and retained row map are process-global; recording counters are
@@ -23,8 +21,7 @@ mod enabled {
 
     /// Lazily allocated global row map, ordered by name and retained for the process lifetime.
     ///
-    /// Successful nonempty samples replace equal names. Starting/writing a run does
-    /// not clear this map, and there is no row-count or retained-memory limit.
+    /// A single benchmark driver starts each run. There is no retained-memory bound.
     static ROWS: OnceLock<Mutex<BTreeMap<String, hyperreal::dispatch_trace::TraceSnapshot>>> =
         OnceLock::new();
     /// Sticky process-global switch permitting sampling after begin_trace_run; initially false.
@@ -35,10 +32,13 @@ mod enabled {
         ROWS.get_or_init(|| Mutex::new(BTreeMap::new()))
     }
 
-    /// Enable subsequent samples without clearing earlier rows or resetting counters.
-    ///
-    /// Uses a relaxed global flag; there is no matching end-run operation.
+    /// Discard prior samples and enable recording. Call between runs on the
+    /// single driver thread, with no pending samples. A poisoned map panics.
     pub fn begin_trace_run() {
+        rows()
+            .lock()
+            .expect("dispatch trace rows lock poisoned")
+            .clear();
         TRACE_RUN.store(true, Ordering::Relaxed);
     }
 
@@ -47,9 +47,8 @@ mod enabled {
     /// Before enablement, does not invoke the closure or convert the name. Once enabled,
     /// resets this thread's counters, records the closure, and drains the resulting
     /// dispatch and rational counters. Worker threads are not collected automatically.
-    /// An empty dispatch vector discards the snapshot, including any rational-only
-    /// counts, and leaves an older same-name row untouched. Otherwise converts the
-    /// name and replaces that row in the global map.
+    /// Return InvalidInput for an empty dispatch vector and AlreadyExists for
+    /// a duplicate name. Both errors preserve the prior rows.
     ///
     /// Not an isolated nested recorder: reset/drain can destroy an enclosing recording's
     /// counters, though the scalar recording guard restores its prior enabled flag.
@@ -60,9 +59,9 @@ mod enabled {
     ///
     /// Sample/name-conversion panics propagate; a poisoned row mutex panics. If the
     /// sample panics, no row is inserted and the post-sample drain is not reached.
-    pub fn trace_row(name: impl Into<String>, sample: impl FnOnce()) {
+    pub(super) fn trace_row(name: impl Into<String>, sample: impl FnOnce()) -> std::io::Result<()> {
         if !TRACE_RUN.load(Ordering::Relaxed) {
-            return;
+            return Ok(());
         }
 
         hyperreal::dispatch_trace::reset();
@@ -70,31 +69,42 @@ mod enabled {
             sample();
         });
         let trace = hyperreal::dispatch_trace::take_trace();
+        let name = name.into();
         if trace.dispatch.is_empty() {
-            return;
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("no dispatch events for {name}"),
+            ));
         }
-
-        rows()
-            .lock()
-            .expect("dispatch trace rows lock poisoned")
-            .insert(name.into(), trace);
+        let mut rows = rows().lock().expect("dispatch trace rows lock poisoned");
+        match rows.entry(name) {
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(trace);
+                Ok(())
+            }
+            std::collections::btree_map::Entry::Occupied(entry) => Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                format!("duplicate dispatch row {}", entry.key()),
+            )),
+        }
     }
 
     /// Record one aggregate row by visiting the case slice in order and black-boxing each reference.
     ///
     /// Delegates to trace_row, inheriting its thread scope, reset/drain, duplicate-row,
     /// and panic behavior. No per-case normalization, warm-up, or outcome validation
-    /// occurs. Before enablement the callback is never invoked; an empty slice normally
-    /// produces no dispatch row.
+    /// occurs here. Before enablement the callback is skipped. While recording,
+    /// an empty or duplicate sample panics before publication.
     pub fn trace_cases<T>(name: impl Into<String>, cases: &[T], mut sample: impl FnMut(&T)) {
         trace_row(name, || {
             for case in cases {
                 sample(black_box(case));
             }
-        });
+        })
+        .expect("invalid dispatch sample");
     }
 
-    /// Overwrite dispatch_trace.md in the current working directory from all retained rows.
+    /// Write the requested Markdown snapshot from all retained rows.
     ///
     /// An empty map returns an error before publication. Holds the global map mutex
     /// through formatting and file I/O, emits rows in name order, and keeps them afterward.
@@ -110,7 +120,7 @@ mod enabled {
     ///
     /// Panics on a poisoned row mutex. Formatting while holding the lock can poison it
     /// if it unwinds; there is no recovery path here.
-    pub fn write_report() -> std::io::Result<()> {
+    pub fn write_report(path: &Path) -> std::io::Result<()> {
         let rows = rows().lock().expect("dispatch trace rows lock poisoned");
         if rows.is_empty() {
             return Err(std::io::Error::new(
@@ -189,40 +199,21 @@ mod enabled {
             ));
         }
 
-        perf_atlas::benchmark_report::write_snapshot(Path::new("dispatch_trace.md"), &out)
+        perf_atlas::benchmark_report::write_snapshot(path, &out)
     }
 }
 
-/// Disabled-feature shims preserving benchmark call sites without executing trace samples.
-///
-/// Arguments and captured values are still constructed and dropped normally; no
-/// recording state or report file is created by these shims.
+/// Without instrumentation, skip callbacks and reject report requests.
 #[cfg(not(feature = "dispatch-trace"))]
 mod enabled {
-    /// No-op run starter when dispatch-trace is disabled; creates no state.
+    /// There are no counters to initialize.
     pub fn begin_trace_run() {}
 
-    /// Accept a parallel build's row-sampling arguments without invoking the closure or converting the name.
-    ///
-    /// Owned arguments are dropped normally. This shim exists only when parallel is
-    /// enabled and dispatch-trace is disabled.
-    #[cfg(feature = "parallel")]
-    pub fn trace_row(name: impl Into<String>, sample: impl FnOnce()) {
-        let _ = name;
-        let _ = sample;
-    }
-
-    /// Accept a case-sampling call without visiting cases, invoking the callback, or converting the name.
-    ///
-    /// Owned arguments are dropped normally; caller-side argument construction still occurs.
-    pub fn trace_cases<T>(name: impl Into<String>, cases: &[T], sample: impl FnMut(&T)) {
-        let _ = name;
-        let _ = cases;
-        let _ = sample;
-    }
+    /// Drop the supplied arguments without invoking the callback or converting the name.
+    pub fn trace_cases<T>(_name: impl Into<String>, _cases: &[T], _sample: impl FnMut(&T)) {}
 
     /// Reject explicit requests when the executable lacks the counters.
-    pub fn write_report() -> std::io::Result<()> {
+    pub fn write_report(_path: &std::path::Path) -> std::io::Result<()> {
         Err(std::io::Error::new(
             std::io::ErrorKind::Unsupported,
             "enable the dispatch-trace feature",
@@ -232,21 +223,69 @@ mod enabled {
 
 /// Case-sampling alias selecting the enabled recorder or disabled no-op implementation.
 pub(crate) use enabled::trace_cases as trace_dispatch_cases;
-/// Row-sampling alias available with parallel, using a no-op if dispatch-trace is absent.
-///
-/// Availability does not imply automatic capture of parallel worker events.
-#[cfg(feature = "parallel")]
-pub(crate) use enabled::trace_row as trace_dispatch_row;
 
-/// Enable feature-backed sampling, or do nothing without dispatch-trace.
-///
-/// The enabled path leaves retained rows intact and has no matching end-run reset.
+/// Start a fresh sample set when dispatch tracing is compiled in.
 pub(crate) fn begin_dispatch_trace_run() {
     enabled::begin_trace_run();
 }
 
 /// Publish the retained rows or return a feature, empty-sample or I/O error.
 /// The enabled writer keeps the rows and holds their lock through publication.
-pub(crate) fn write_dispatch_trace_report() -> std::io::Result<()> {
-    enabled::write_report()
+pub(crate) fn write_dispatch_trace_report(path: &std::path::Path) -> std::io::Result<()> {
+    enabled::write_report(path)
+}
+
+/// Exercise the recorder lifecycle without publishing a file.
+#[cfg(test)]
+mod tests {
+    /// A second driver run cannot publish stale rows. Reject silent losses within a run.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn runs_are_independent_and_require_distinct_nonempty_samples() {
+        use super::*;
+        use hyperlimit::{Point2, PredicatePolicy, orient2};
+        trace_dispatch_cases("disabled", &[()], |_| panic!("not started"));
+        begin_dispatch_trace_run();
+        let record = || {
+            enabled::trace_row("line", || {
+                let point = Point2::new(0.into(), 1.into());
+                let _ = orient2(&point, &point, &point, PredicatePolicy::STRICT);
+            })
+        };
+        record().unwrap();
+        assert_eq!(
+            record().unwrap_err().kind(),
+            std::io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(
+            enabled::trace_row("empty", || {}).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidInput
+        );
+        assert_eq!(
+            record().unwrap_err().kind(),
+            std::io::ErrorKind::AlreadyExists
+        );
+        begin_dispatch_trace_run();
+        assert_eq!(
+            write_dispatch_trace_report(std::path::Path::new(""))
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::InvalidInput
+        );
+    }
+
+    /// Feature-free builds must skip the sample and reject explicit report publication.
+    #[cfg(not(feature = "dispatch-trace"))]
+    #[test]
+    fn disabled_sampler_cannot_claim_a_report() {
+        use super::*;
+        begin_dispatch_trace_run();
+        trace_dispatch_cases("disabled", &[()], |_| panic!("no counters"));
+        assert_eq!(
+            write_dispatch_trace_report(std::path::Path::new(""))
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::Unsupported
+        );
+    }
 }

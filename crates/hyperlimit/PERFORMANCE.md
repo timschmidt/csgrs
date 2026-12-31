@@ -115,7 +115,10 @@ allocator cannot observe resident pages or temporary storage inside a resize.
 
 The report counts certified, qualified and unknown predicate results. Each
 512-case batch contributes 512 outcomes per measured call. The three-plane
-row constructs homogeneous coordinates and has no predicate receipt.
+row checks the homogeneous tuple (2, 3, 4, 1) and has no predicate receipt.
+The observer checks batch length and each decided value inside the window.
+An unexpected decision or a failed segment/triangle construction aborts
+publication. Unresolved outcomes remain visible in the unknown column.
 
 In a historical 256-iteration release run, exact-
 rational `orient2`, `orient3`, `incircle2`, `insphere3`, point/AABB, and three-

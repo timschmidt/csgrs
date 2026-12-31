@@ -1,11 +1,10 @@
 //! Criterion fixtures for immediate predicates, retained evidence, filters, and composition.
 //!
-//! Most rows reuse preconstructed inputs under APPROXIMATE_512 and reduce outcomes
-//! to black-boxed scores. They do not assert expected geometry, completion, or
-//! certainty; scores can combine different outcomes and discard receipts. Rows
-//! explicitly expecting filter/construction success can panic. Repeated calls share
-//! inputs and caches without a cold-state reset. Timing a full case loop differs
-//! from timing one query; only the parallel batch helper declares element throughput.
+//! Hyperlimit decision rows require exact or filtered receipts under APPROXIMATE_512.
+//! Fixture assertions run inside timing. Some rows accumulate certified signs
+//! without comparing their values to independent expectations. Repeated calls share
+//! inputs and caches. Timing a full case loop differs from timing one query.
+//! Only the parallel batch helper declares element throughput.
 //!
 //! Float fixtures are computed in binary64 before exact import of their resulting
 //! binary values. Rational fixtures use explicit fractions; these are different
@@ -19,14 +18,14 @@
 //! cancellation, or elapsed-time budget is enforced here. This harness is cost
 //! instrumentation, not a substitute for geometric acceptance tests.
 
-#![allow(dead_code, unused_variables)]
-
 /// Shared writer for stored Criterion Markdown and declared-suite inventories.
 mod benchmark_report;
 /// Feature-gated diagnostic sampling outside timed benchmark loops.
 mod dispatch_trace;
+/// Require exact or filtered decisions in measured predicate loops.
 #[path = "../tests/support/certified.rs"]
 mod receipt;
+/// Guard comparisons with external floating-point implementations.
 #[path = "../tests/support/reference.rs"]
 mod reference;
 
@@ -99,9 +98,6 @@ type RawIncircle2Case = (RawPoint2, RawPoint2, RawPoint2, RawPoint2);
 type RawInsphere3Case = (RawPoint3, RawPoint3, RawPoint3, RawPoint3, RawPoint3);
 
 /// Select the easy or nominally near-degenerate fixture recipe, without certifying its geometry.
-/// Copying or cloning preserves only this choice. It neither generates a new
-/// case nor duplicates any prepared coordinates or predicate evidence.
-#[derive(Clone, Copy)]
 enum Workload {
     /// Broadly separated or ordinary generated coordinates; no uniform condition-number guarantee.
     Easy,
@@ -114,7 +110,7 @@ impl Workload {
     const ALL: [Self; 2] = [Self::Easy, Self::NearDegenerate];
 
     /// Return the stable Criterion/trace identifier used for this workload.
-    const fn name(self) -> &'static str {
+    const fn name(&self) -> &'static str {
         match self {
             Self::Easy => "easy",
             Self::NearDegenerate => "near_degenerate",
@@ -219,7 +215,7 @@ fn bench_real_sign_pair(c: &mut Criterion) {
 
 /// Time sidedness of (1,2) against the line (0,0)→(4,1), reusing prepared orientation.
 ///
-/// Preparation is outside timing; the returned outcome is not validated.
+/// Require the certified left turn (determinant seven) inside timing.
 fn bench_line2_immediate(c: &mut Criterion) {
     let from = rational_point2(0, 1, 0, 1);
     let to = rational_point2(4, 1, 1, 1);
@@ -228,7 +224,16 @@ fn bench_line2_immediate(c: &mut Criterion) {
 
     let mut group = c.benchmark_group("line2_immediate");
     group.bench_function("point_with_orientation", |bench| {
-        bench.iter(|| classify_point_line_with_orientation(&orientation, black_box(&query), APPROX))
+        bench.iter(|| {
+            assert_eq!(
+                receipt::certified(classify_point_line_with_orientation(
+                    &orientation,
+                    black_box(&query),
+                    APPROX
+                )),
+                LineSide::Left
+            )
+        })
     });
     group.finish();
 }
@@ -236,7 +241,7 @@ fn bench_line2_immediate(c: &mut Criterion) {
 /// Time origin queries against fixed unit-circle and unit-sphere sites using prepared evidence.
 ///
 /// Both rational site sets and lifted evidence are built outside the iterations.
-/// The evidence-consuming calls are timed without assertions or source replay.
+/// Both site orders are positive. Require a certified positive sign at the center.
 fn bench_lifted_predicate_immediate(c: &mut Criterion) {
     let circle_a = rational_point2(1, 1, 0, 1);
     let circle_b = rational_point2(0, 1, 1, 1);
@@ -246,7 +251,16 @@ fn bench_lifted_predicate_immediate(c: &mut Criterion) {
 
     let mut circle_group = c.benchmark_group("incircle2_immediate");
     circle_group.bench_function("point_with_evidence", |bench| {
-        bench.iter(|| incircle2d_with_evidence(&circle_evidence, black_box(&circle_query), APPROX))
+        bench.iter(|| {
+            assert_eq!(
+                receipt::certified(incircle2d_with_evidence(
+                    &circle_evidence,
+                    black_box(&circle_query),
+                    APPROX
+                )),
+                Sign::Positive
+            )
+        })
     });
     circle_group.finish();
 
@@ -259,7 +273,16 @@ fn bench_lifted_predicate_immediate(c: &mut Criterion) {
 
     let mut sphere_group = c.benchmark_group("insphere3_immediate");
     sphere_group.bench_function("point_with_evidence", |bench| {
-        bench.iter(|| insphere3d_with_evidence(&sphere_evidence, black_box(&sphere_query), APPROX))
+        bench.iter(|| {
+            assert_eq!(
+                receipt::certified(insphere3d_with_evidence(
+                    &sphere_evidence,
+                    black_box(&sphere_query),
+                    APPROX
+                )),
+                Sign::Positive
+            )
+        })
     });
     sphere_group.finish();
 }
@@ -303,7 +326,7 @@ fn bench_halfspace_immediate(c: &mut Criterion) {
 
 /// Time (1,1,0) in the right triangle with legs length four, reusing its orientation.
 ///
-/// The triangle and its orientation outcome are prepared outside timing; no result is asserted.
+/// The triangle and its orientation outcome are prepared outside timing. Require certified interior membership.
 fn bench_triangle3_immediate(c: &mut Criterion) {
     let a = rational_point3(0, 1, 0, 1, 0, 1);
     let b = rational_point3(4, 1, 0, 1, 0, 1);
@@ -314,7 +337,14 @@ fn bench_triangle3_immediate(c: &mut Criterion) {
     let mut group = c.benchmark_group("triangle3_immediate");
     group.bench_function("point_with_orientation", |bench| {
         bench.iter(|| {
-            classify_point_triangle3_with_orientation(&orientation, black_box(&query), APPROX)
+            assert_eq!(
+                receipt::certified(classify_point_triangle3_with_orientation(
+                    &orientation,
+                    black_box(&query),
+                    APPROX
+                )),
+                hyperlimit::Triangle3Location::Inside
+            )
         })
     });
     group.finish();
@@ -333,7 +363,14 @@ fn bench_triangle2_immediate(c: &mut Criterion) {
     let mut group = c.benchmark_group("triangle2_immediate");
     group.bench_function("point_with_orientation", |bench| {
         bench.iter(|| {
-            classify_point_triangle_with_orientation(&orientation, black_box(&query), APPROX)
+            assert_eq!(
+                receipt::certified(classify_point_triangle_with_orientation(
+                    &orientation,
+                    black_box(&query),
+                    APPROX
+                )),
+                hyperlimit::TriangleLocation::Inside
+            )
         })
     });
     group.finish();
@@ -342,7 +379,7 @@ fn bench_triangle2_immediate(c: &mut Criterion) {
 /// Time midpoint classification and intersection with a collapsed midpoint segment.
 ///
 /// The base segment is (0,0)→(4,0); both segments' facts are built before timing.
-/// Rows call the fact-consuming APIs without asserting the resulting relations.
+/// Require certified midpoint incidence and endpoint touch.
 fn bench_segment2_immediate(c: &mut Criterion) {
     let start = rational_point2(0, 1, 0, 1);
     let end = rational_point2(4, 1, 0, 1);
@@ -355,19 +392,31 @@ fn bench_segment2_immediate(c: &mut Criterion) {
     let mut group = c.benchmark_group("segment2_immediate");
     group.bench_function("point_with_facts", |bench| {
         bench.iter(|| {
-            classify_point_segment_with_facts(&start, &end, black_box(&query), facts, APPROX)
+            assert_eq!(
+                receipt::certified(classify_point_segment_with_facts(
+                    &start,
+                    &end,
+                    black_box(&query),
+                    facts,
+                    APPROX
+                )),
+                hyperlimit::PointSegmentLocation::OnSegment
+            )
         })
     });
     group.bench_function("intersection_with_facts", |bench| {
         bench.iter(|| {
-            classify_segment_intersection_with_facts(
-                &start,
-                &end,
-                black_box(&point_start),
-                black_box(&point_end),
-                facts,
-                point_facts,
-                APPROX,
+            assert_eq!(
+                receipt::certified(classify_segment_intersection_with_facts(
+                    &start,
+                    &end,
+                    black_box(&point_start),
+                    black_box(&point_end),
+                    facts,
+                    point_facts,
+                    APPROX,
+                )),
+                hyperlimit::SegmentIntersection::EndpointTouch
             )
         })
     });
@@ -387,16 +436,29 @@ fn bench_segment3_immediate(c: &mut Criterion) {
 
     let mut group = c.benchmark_group("segment3_immediate");
     group.bench_function("point", |bench| {
-        bench.iter(|| classify_point_segment3(&first_start, &first_end, black_box(&query), APPROX))
+        bench.iter(|| {
+            assert_eq!(
+                receipt::certified(classify_point_segment3(
+                    &first_start,
+                    &first_end,
+                    black_box(&query),
+                    APPROX
+                )),
+                hyperlimit::PointSegmentLocation::OnSegment
+            )
+        })
     });
     group.bench_function("intersection", |bench| {
         bench.iter(|| {
-            classify_segment3_intersection(
-                &first_start,
-                &first_end,
-                black_box(&second_start),
-                black_box(&second_end),
-                APPROX,
+            assert_eq!(
+                receipt::certified(classify_segment3_intersection(
+                    &first_start,
+                    &first_end,
+                    black_box(&second_start),
+                    black_box(&second_end),
+                    APPROX,
+                )),
+                Segment3Intersection::Proper
             )
         })
     });
@@ -467,7 +529,7 @@ fn bench_explicit_sphere_immediate(c: &mut Criterion) {
 /// on-segment query. Spatial rows use `[0,4]^3`, a face-touching box, a contained box,
 /// and an interior query. The planar intersection classifier orders its corners
 /// during timing. Ordered variants receive already ordered coordinates.
-/// Outcomes are not checked.
+/// Require certified touching, interior membership and positive ordered tests.
 fn bench_aabb_immediate(c: &mut Criterion) {
     let first_2d_min = rational_point2(0, 1, 0, 1);
     let first_2d_max = rational_point2(8, 1, 0, 1);
@@ -485,87 +547,98 @@ fn bench_aabb_immediate(c: &mut Criterion) {
     let mut group = c.benchmark_group("aabb_immediate");
     group.bench_function("2d/intersection", |bench| {
         bench.iter(|| {
-            classify_aabb2_intersection(
-                black_box(&first_2d_min),
-                black_box(&first_2d_max),
-                black_box(&second_2d_min),
-                black_box(&second_2d_max),
-                APPROX,
+            assert_eq!(
+                receipt::certified(classify_aabb2_intersection(
+                    black_box(&first_2d_min),
+                    black_box(&first_2d_max),
+                    black_box(&second_2d_min),
+                    black_box(&second_2d_max),
+                    APPROX,
+                )),
+                hyperlimit::Aabb2Intersection::Touching
             )
         })
     });
     group.bench_function("2d/ordered_intersection_coordinates", |bench| {
         bench.iter(|| {
-            ordered_aabb2s_intersect_coordinates(
+            assert!(receipt::certified(ordered_aabb2s_intersect_coordinates(
                 black_box([&first_2d_min.x, &first_2d_min.y]),
                 black_box([&first_2d_max.x, &first_2d_max.y]),
                 black_box([&second_2d_min.x, &second_2d_min.y]),
                 black_box([&second_2d_max.x, &second_2d_max.y]),
                 APPROX,
-            )
+            )))
         })
     });
     group.bench_function("2d/ordered_point_coordinates", |bench| {
         bench.iter(|| {
-            point_in_ordered_aabb2_coordinates(
+            assert!(receipt::certified(point_in_ordered_aabb2_coordinates(
                 black_box([&first_2d_min.x, &first_2d_min.y]),
                 black_box([&first_2d_max.x, &first_2d_max.y]),
                 black_box([&query_2d.x, &query_2d.y]),
                 APPROX,
-            )
+            )))
         })
     });
     group.bench_function("3d/intersection", |bench| {
         bench.iter(|| {
-            classify_aabb3_intersection(
-                black_box(&first_3d_min),
-                black_box(&first_3d_max),
-                black_box(&second_3d_min),
-                black_box(&second_3d_max),
-                APPROX,
+            assert_eq!(
+                receipt::certified(classify_aabb3_intersection(
+                    black_box(&first_3d_min),
+                    black_box(&first_3d_max),
+                    black_box(&second_3d_min),
+                    black_box(&second_3d_max),
+                    APPROX,
+                )),
+                hyperlimit::Aabb3Intersection::Touching
             )
         })
     });
     group.bench_function("3d/point", |bench| {
         bench.iter(|| {
-            classify_point_aabb3(
-                black_box(&first_3d_min),
-                black_box(&first_3d_max),
-                black_box(&query_3d),
-                APPROX,
+            assert_eq!(
+                receipt::certified(classify_point_aabb3(
+                    black_box(&first_3d_min),
+                    black_box(&first_3d_max),
+                    black_box(&query_3d),
+                    APPROX,
+                )),
+                hyperlimit::Aabb3PointLocation::Inside
             )
         })
     });
     group.bench_function("3d/ordered_intersection", |bench| {
         bench.iter(|| {
-            ordered_aabb3s_intersect(
+            assert!(receipt::certified(ordered_aabb3s_intersect(
                 black_box(&first_3d_min),
                 black_box(&first_3d_max),
                 black_box(&second_3d_min),
                 black_box(&second_3d_max),
                 APPROX,
-            )
+            )))
         })
     });
     group.bench_function("3d/ordered_contains", |bench| {
         bench.iter(|| {
-            ordered_aabb3_contains(
+            assert!(receipt::certified(ordered_aabb3_contains(
                 black_box(&first_3d_min),
                 black_box(&first_3d_max),
                 black_box(&contained_3d_min),
                 black_box(&contained_3d_max),
                 APPROX,
-            )
+            )))
         })
     });
     group.bench_function("3d/relative_interior", |bench| {
         bench.iter(|| {
-            point_in_ordered_aabb3_relative_interior(
-                black_box(&first_3d_min),
-                black_box(&first_3d_max),
-                black_box(&query_3d),
-                APPROX,
-            )
+            assert!(receipt::certified(
+                point_in_ordered_aabb3_relative_interior(
+                    black_box(&first_3d_min),
+                    black_box(&first_3d_max),
+                    black_box(&query_3d),
+                    APPROX,
+                )
+            ))
         })
     });
     group.finish();
@@ -579,8 +652,8 @@ fn bench_aabb_immediate(c: &mut Criterion) {
 /// expected to succeed or panic. These are different operations, not independently
 /// validated equivalent end-to-end contracts; reused inputs/caches are not reset.
 fn bench_filter_cost_breakdown(c: &mut Criterion) {
-    let raw_cases = raw_orient2d_cases(Workload::Easy);
-    let cases = orient2d_cases(Workload::Easy, hyperreal_real);
+    let raw_cases = raw_orient2d_cases(&Workload::Easy);
+    let cases = orient2d_cases(&Workload::Easy, hyperreal_real);
     let mut group = c.benchmark_group("filter_cost_breakdown");
 
     group.bench_function("orient2d/robust_arithmetic", |bench| {
@@ -665,7 +738,7 @@ fn bench_filter_cost_breakdown(c: &mut Criterion) {
 /// or exact-completion check occurs. A nonfinite determinant stops the benchmark.
 fn bench_robust_predicates(c: &mut Criterion) {
     let mut orient2_group = c.benchmark_group("orient2d");
-    for workload in Workload::ALL {
+    for workload in &Workload::ALL {
         let cases = raw_orient2d_cases(workload);
         orient2_group.bench_with_input(
             BenchmarkId::new("robust", workload.name()),
@@ -726,7 +799,7 @@ fn bench_robust_predicates(c: &mut Criterion) {
     orient2_group.finish();
 
     let mut orient3_group = c.benchmark_group("orient3d");
-    for workload in Workload::ALL {
+    for workload in &Workload::ALL {
         let cases = raw_orient3d_cases(workload);
         orient3_group.bench_with_input(
             BenchmarkId::new("robust", workload.name()),
@@ -768,7 +841,7 @@ fn bench_robust_predicates(c: &mut Criterion) {
     orient3_group.finish();
 
     let mut incircle_group = c.benchmark_group("incircle2d");
-    for workload in Workload::ALL {
+    for workload in &Workload::ALL {
         let cases = raw_incircle2d_cases(workload);
         incircle_group.bench_with_input(
             BenchmarkId::new("robust", workload.name()),
@@ -839,7 +912,7 @@ fn bench_robust_predicates(c: &mut Criterion) {
     incircle_group.finish();
 
     let mut insphere_group = c.benchmark_group("insphere3d");
-    for workload in Workload::ALL {
+    for workload in &Workload::ALL {
         let cases = raw_insphere3d_cases(workload);
         insphere_group.bench_with_input(
             BenchmarkId::new("robust", workload.name()),
@@ -885,8 +958,8 @@ fn bench_robust_predicates(c: &mut Criterion) {
 
 /// Time plane/segment and plane/triangle classification for dyadic and fractional fixtures.
 ///
-/// Each row traverses 512 prebuilt triples and counts decided outcomes, not specific
-/// relations or certified receipts. The dyadic plane is (1/2,-3/4,5/4) dot p - 1/4;
+/// Check each certified relation against integer residual signs on 512 triples.
+/// The dyadic plane is (1/2,-3/4,5/4) dot p - 1/4 and
 /// the fractional plane uses coefficients 1/3,-2/5,4/7 and offset -3/11.
 fn bench_plane_composition_filters(c: &mut Criterion) {
     let mut group = c.benchmark_group("plane_composition_filters");
@@ -904,37 +977,9 @@ fn bench_plane_composition_filters(c: &mut Criterion) {
             )
         })
         .collect();
-    group.bench_function("segment/dyadic", |bench| {
-        bench.iter(|| {
-            let mut score = 0_i64;
-            for (a, b, _) in &cases {
-                score += i64::from(
-                    classify_plane_segment(black_box(&plane), black_box(a), black_box(b), APPROX)
-                        .value()
-                        .is_some(),
-                );
-            }
-            black_box(score)
-        })
-    });
-    group.bench_function("triangle/dyadic", |bench| {
-        bench.iter(|| {
-            let mut score = 0_i64;
-            for (a, b, c) in &cases {
-                score += i64::from(
-                    classify_plane_triangle(
-                        black_box(&plane),
-                        black_box(a),
-                        black_box(b),
-                        black_box(c),
-                        APPROX,
-                    )
-                    .value()
-                    .is_some(),
-                );
-            }
-            black_box(score)
-        })
+    // Residual numerators after scaling by 32, with v = index - 256.
+    bench_plane_triples(&mut group, "dyadic", &plane, &cases, |v| {
+        [v - 30, v + 36, v - 16]
     });
     let rational_plane = Plane3::new(rational_point3(1, 3, -2, 5, 4, 7), rational_real(-3, 11));
     let rational_cases: Vec<_> = (0..BATCH)
@@ -947,44 +992,69 @@ fn bench_plane_composition_filters(c: &mut Criterion) {
             )
         })
         .collect();
-    group.bench_function("segment/exact_rational", |bench| {
-        bench.iter(|| {
-            let mut score = 0_i64;
-            for (a, b, _) in &rational_cases {
-                score += i64::from(
-                    classify_plane_segment(
-                        black_box(&rational_plane),
-                        black_box(a),
-                        black_box(b),
-                        APPROX,
-                    )
-                    .value()
-                    .is_some(),
-                );
-            }
-            black_box(score)
-        })
-    });
-    group.bench_function("triangle/exact_rational", |bench| {
-        bench.iter(|| {
-            let mut score = 0_i64;
-            for (a, b, c) in &rational_cases {
-                score += i64::from(
-                    classify_plane_triangle(
-                        black_box(&rational_plane),
-                        black_box(a),
-                        black_box(b),
-                        black_box(c),
-                        APPROX,
-                    )
-                    .value()
-                    .is_some(),
-                );
-            }
-            black_box(score)
-        })
-    });
+    // Clear each vertex's positive denominator independently. Only signs matter.
+    bench_plane_triples(
+        &mut group,
+        "exact_rational",
+        &rational_plane,
+        &rational_cases,
+        |v| [385 * v - 12461, 1155 * v + 11206, 1001 * v - 50612],
+    );
     group.finish();
+}
+
+/// Classify the convex hull of two or three residuals by its extrema.
+/// The supplied integer numerators may use different positive scales.
+/// Precompute expectations before timing either classifier.
+fn bench_plane_triples(
+    group: &mut criterion::BenchmarkGroup<'_, criterion::measurement::WallTime>,
+    label: &str,
+    plane: &Plane3,
+    cases: &[(Point3, Point3, Point3)],
+    residuals: impl Fn(i64) -> [i64; 3],
+) {
+    use hyperlimit::{PlaneSegmentRelation as Segment, PlaneTriangleRelation as Triangle};
+    let expected: Vec<_> = (0..cases.len())
+        .map(|i| {
+            let [a, b, c] = residuals(i as i64 - 256);
+            let (lo, hi) = (a.min(b), a.max(b));
+            let segment = match (lo, hi) {
+                (1.., _) => Segment::Above,
+                (_, ..=-1) => Segment::Below,
+                (0, 0) => Segment::Coplanar,
+                (0, _) | (_, 0) => Segment::EndpointTouch,
+                _ => Segment::Crossing,
+            };
+            let triangle = match (lo.min(c), hi.max(c)) {
+                (1.., _) => Triangle::Above,
+                (_, ..=-1) => Triangle::Below,
+                (0, 0) => Triangle::Coplanar,
+                (0, _) | (_, 0) => Triangle::BoundaryTouch,
+                _ => Triangle::Split,
+            };
+            (segment, triangle)
+        })
+        .collect();
+    group.bench_function(format!("segment/{label}"), |bench| {
+        bench.iter(|| {
+            for ((a, b, _), (expected, _)) in black_box(cases).iter().zip(&expected) {
+                assert_eq!(
+                    receipt::certified(classify_plane_segment(black_box(plane), a, b, APPROX)),
+                    *expected
+                );
+            }
+        })
+    });
+    group.bench_function(format!("triangle/{label}"), |bench| {
+        bench.iter(|| {
+            for ((a, b, c), (_, expected)) in black_box(cases).iter().zip(&expected) {
+                assert_eq!(
+                    receipt::certified(classify_plane_triangle(black_box(plane), a, b, c, APPROX)),
+                    *expected
+                );
+            }
+        })
+    });
 }
 
 /// Time 4D orientation and in-sphere at the center of a dense pi-scaled orthogonal simplex.
@@ -1122,8 +1192,8 @@ fn bench_hypermesh_port_helpers(c: &mut Criterion) {
                 APPROX,
             );
             assert_eq!(
-                report.relation.value(),
-                Some(hyperlimit::TrianglePlaneRelation::Coplanar)
+                receipt::certified(report.relation),
+                hyperlimit::TrianglePlaneRelation::Coplanar
             );
             report
                 .validate_against_sources(
@@ -1345,21 +1415,25 @@ fn bench_hypermesh_port_helpers(c: &mut Criterion) {
 
 /// Time ball-sign certification over 512 rational intervals that exclude zero.
 ///
-/// Centers have magnitude at least 3/7 and radii at most 5/14. Scores distinguish
-/// mixed signs from unresolved comparisons. A negative fixture radius panics.
+/// Magnitudes start at 3/7 and radii stop at 5/14. Require the alternating
+/// center sign and a certified exclusion of zero for each interval.
 fn bench_certified_filters(c: &mut Criterion) {
     let mut group = c.benchmark_group("certified_filters");
     let balls = certified_ball_cases();
     group.bench_function("ball_sign/rational", |bench| {
         bench.iter(|| {
-            let mut score = 0_i64;
-            for (center, radius) in &balls {
-                score += maybe_sign_score(black_box(
-                    classify_ball_sign(black_box(center), black_box(radius), APPROX)
-                        .expect("nonnegative rational radius"),
-                ));
+            for (i, (center, radius)) in balls.iter().enumerate() {
+                let result = classify_ball_sign(black_box(center), black_box(radius), APPROX)
+                    .expect("nonnegative rational radius");
+                assert_eq!(
+                    receipt::certified(result),
+                    Some(if i.is_multiple_of(2) {
+                        Sign::Positive
+                    } else {
+                        Sign::Negative
+                    })
+                );
             }
-            black_box(score)
         });
     });
     group.finish();
@@ -1370,7 +1444,7 @@ fn bench_certified_filters(c: &mut Criterion) {
 /// Rows compare specialized scalar-filter constructors with predicate-layer evidence
 /// constructors on fixed dyadic or fractional inputs. These return different objects;
 /// no equality or downstream decision is checked. Inputs are reused, while each
-/// timed iteration builds and drops its result.
+/// timed iteration builds and drops its result. A missing scalar filter panics.
 fn bench_evidence_derivation(c: &mut Criterion) {
     let mut group = c.benchmark_group("evidence_derivation");
     let line_a = point2(-1.0, -1.0, hyperreal_real);
@@ -1384,6 +1458,7 @@ fn bench_evidence_derivation(c: &mut Criterion) {
                 [black_box(&line_a.x), black_box(&line_a.y)],
                 [black_box(&line_b.x), black_box(&line_b.y)],
             )
+            .expect("fixture must admit this filter")
         })
     });
     group.bench_function("line2/dyadic_filter", |bench| {
@@ -1397,6 +1472,7 @@ fn bench_evidence_derivation(c: &mut Criterion) {
                 [black_box(&rational_line_a.x), black_box(&rational_line_a.y)],
                 [black_box(&rational_line_b.x), black_box(&rational_line_b.y)],
             )
+            .expect("fixture must admit this filter")
         })
     });
     group.bench_function("line2/exact_rational_word_filter", |bench| {
@@ -1425,6 +1501,7 @@ fn bench_evidence_derivation(c: &mut Criterion) {
                     black_box(&plane_c.z),
                 ],
             )
+            .expect("fixture must admit this filter")
         })
     });
     group.bench_function("oriented_plane3/dyadic_filter", |bench| {
@@ -1458,6 +1535,7 @@ fn bench_evidence_derivation(c: &mut Criterion) {
                     black_box(&rational_plane_c.z),
                 ],
             )
+            .expect("fixture must admit this filter")
         })
     });
     group.bench_function("oriented_plane3/exact_rational_word_filter", |bench| {
@@ -1485,6 +1563,7 @@ fn bench_evidence_derivation(c: &mut Criterion) {
                 black_box(&explicit_plane.normal.z),
                 black_box(&explicit_plane.offset),
             ])
+            .expect("fixture must admit this filter")
         })
     });
     group.bench_function("plane3/dyadic_filter", |bench| {
@@ -1501,6 +1580,7 @@ fn bench_evidence_derivation(c: &mut Criterion) {
                 [black_box(&circle_b.x), black_box(&circle_b.y)],
                 [black_box(&circle_c.x), black_box(&circle_c.y)],
             )
+            .expect("fixture must admit this filter")
         })
     });
     group.bench_function("incircle2/dyadic_filter", |bench| {
@@ -1541,6 +1621,7 @@ fn bench_evidence_derivation(c: &mut Criterion) {
                     black_box(&sphere_d.z),
                 ],
             )
+            .expect("fixture must admit this filter")
         })
     });
     group.bench_function("insphere3/dyadic_filter", |bench| {
@@ -1575,8 +1656,8 @@ fn bench_representation(c: &mut Criterion, label: &'static str, real: fn(f64) ->
 /// Compare sequential/Rayon batch APIs on 8,192 repeated near-degenerate inputs per family.
 ///
 /// Four groups cover planar/spatial orientation and in-circle/in-sphere. Each repeats
-/// its 512-case base sixteen times before timing. No output equality or completion
-/// check is performed; batch vector allocation and destruction are included.
+/// its 512-case base sixteen times before timing. Require the alternating signs from the height
+/// or radial perturbation, including batch allocation and destruction in timing.
 #[cfg(feature = "parallel")]
 fn bench_parallel_batches(c: &mut Criterion) {
     /// Requested batch length, obtained by repeating each 512-case base sixteen times.
@@ -1586,9 +1667,10 @@ fn bench_parallel_batches(c: &mut Criterion) {
         c,
         "batch_parallel/orient2d/near_degenerate",
         repeat_cases(
-            orient2d_cases(Workload::NearDegenerate, hyperreal_real),
+            orient2d_cases(&Workload::NearDegenerate, hyperreal_real),
             PARALLEL_BATCH,
         ),
+        true,
         |cases| hyperlimit::orient2_batch(cases, APPROX),
         |cases| hyperlimit::orient2_batch_parallel(cases, APPROX),
     );
@@ -1596,9 +1678,10 @@ fn bench_parallel_batches(c: &mut Criterion) {
         c,
         "batch_parallel/orient3d/near_degenerate",
         repeat_cases(
-            orient3d_cases(Workload::NearDegenerate, hyperreal_real),
+            orient3d_cases(&Workload::NearDegenerate, hyperreal_real),
             PARALLEL_BATCH,
         ),
+        false,
         |cases| hyperlimit::orient3_batch(cases, APPROX),
         |cases| hyperlimit::orient3_batch_parallel(cases, APPROX),
     );
@@ -1606,9 +1689,10 @@ fn bench_parallel_batches(c: &mut Criterion) {
         c,
         "batch_parallel/incircle2d/near_degenerate",
         repeat_cases(
-            incircle2d_cases(Workload::NearDegenerate, hyperreal_real),
+            incircle2d_cases(&Workload::NearDegenerate, hyperreal_real),
             PARALLEL_BATCH,
         ),
+        false,
         |cases| hyperlimit::incircle2_batch(cases, APPROX),
         |cases| hyperlimit::incircle2_batch_parallel(cases, APPROX),
     );
@@ -1616,9 +1700,10 @@ fn bench_parallel_batches(c: &mut Criterion) {
         c,
         "batch_parallel/insphere3d/near_degenerate",
         repeat_cases(
-            insphere3d_cases(Workload::NearDegenerate, hyperreal_real),
+            insphere3d_cases(&Workload::NearDegenerate, hyperreal_real),
             PARALLEL_BATCH,
         ),
+        false,
         |cases| hyperlimit::insphere3_batch(cases, APPROX),
         |cases| hyperlimit::insphere3_batch_parallel(cases, APPROX),
     );
@@ -1627,28 +1712,43 @@ fn bench_parallel_batches(c: &mut Criterion) {
 /// Register sequential and Rayon-labeled callbacks over the same owned case vector.
 ///
 /// Requests 20 samples and element throughput equal to case count. Each timed call
-/// creates and drops its output vector, which is black-boxed without checking length,
-/// values, or certainty. The callback names do not enforce actual parallel execution.
+/// creates and drops its output vector, checking its length and each certified
+/// sign in input order. The callback names alone cannot establish parallel execution.
 #[cfg(feature = "parallel")]
-fn bench_batch_pair<T, O>(
+fn bench_batch_pair<T>(
     c: &mut Criterion,
     name: &str,
     cases: Vec<T>,
-    sequential: impl Fn(&[T]) -> Vec<O>,
-    parallel: impl Fn(&[T]) -> Vec<O>,
+    first_positive: bool,
+    sequential: impl Fn(&[T]) -> Vec<PredicateOutcome<Sign>>,
+    parallel: impl Fn(&[T]) -> Vec<PredicateOutcome<Sign>>,
 ) {
     let mut group = c.benchmark_group(name);
+    let check = |results: Vec<PredicateOutcome<Sign>>| {
+        assert_eq!(results.len(), cases.len());
+        for (i, result) in results.into_iter().enumerate() {
+            let positive = (i.is_multiple_of(2)) == first_positive;
+            assert_eq!(
+                receipt::certified(result),
+                if positive {
+                    Sign::Positive
+                } else {
+                    Sign::Negative
+                },
+                "item {i}"
+            );
+        }
+    };
     group.sample_size(20);
     group.throughput(criterion::Throughput::Elements(cases.len() as u64));
     group.bench_function("sequential", |bench| {
-        bench.iter(|| black_box(sequential(black_box(&cases))))
+        bench.iter(|| check(sequential(black_box(&cases))))
     });
     group.bench_function("rayon", |bench| {
-        bench.iter(|| black_box(parallel(black_box(&cases))))
+        bench.iter(|| check(parallel(black_box(&cases))))
     });
     group.finish();
 }
-
 /// Clone cyclic prefixes of a nonempty base until exactly count elements are returned.
 ///
 /// Panics on an empty base even when count is zero. Reserves count elements and
@@ -1679,12 +1779,10 @@ fn repeat_cases<T: Clone>(base: Vec<T>, count: usize) -> Vec<T> {
 /// report against integer inequalities, including every exterior query.
 /// The 4D simplex rows require certified orientation, independence and sphere
 /// signs against triangular determinants and exact squared radii.
-/// Other rows can score Unknown, a negative answer and failed validation alike.
-///
-/// All predicate calls use APPROXIMATE_512 and no aggregate score is asserted.
-/// Common-denominator inputs can reduce to different scalar storage. The large
-/// in-circle generator's near-degenerate label is not a geometric guarantee; see
-/// its helper for the actual coordinates. The dyadic-threshold triangle row still
+/// Sign scores require certified decisions. The wide-x row retains the original
+/// rational queries. The near-circle row perturbs a unit-circle parametrization.
+/// Common-denominator inputs can reduce to different scalar storage.
+/// The dyadic-threshold triangle row still
 /// uses fractional coordinates, whereas the integer row builds a separate fixture.
 fn bench_exact_rational_kernels(c: &mut Criterion) {
     let mut group = c.benchmark_group("exact_rational_kernels");
@@ -1757,22 +1855,28 @@ fn bench_exact_rational_kernels(c: &mut Criterion) {
         });
     });
 
-    let incircle_large = large_rational_near_degenerate_incircle2d_cases();
-    group.bench_function("incircle2d/larger_rational_near_degenerate", |b| {
-        b.iter(|| {
-            let mut score = 0_i64;
-            for (a, b, c, d) in &incircle_large {
-                score += sign_score(black_box(incircle2d(
-                    black_box(a),
-                    black_box(b),
-                    black_box(c),
-                    black_box(d),
-                    APPROX,
-                )));
-            }
-            black_box(score)
+    for (label, near) in [
+        ("larger_rational_wide_x", false),
+        ("larger_rational_near_circle", true),
+    ] {
+        let cases = large_rational_incircle2d_cases(near);
+        group.bench_function(format!("incircle2d/{label}"), |b| {
+            b.iter(|| {
+                for (i, (a, b, c, d)) in black_box(&cases).iter().enumerate() {
+                    // Wide x alone excludes the interior except at t=0.
+                    let inside = (near || i % 1003 == 501) && i % 2 == 1;
+                    assert_eq!(
+                        receipt::certified(incircle2d(a, b, c, d, APPROX)),
+                        if inside {
+                            Sign::Positive
+                        } else {
+                            Sign::Negative
+                        }
+                    );
+                }
+            })
         });
-    });
+    }
 
     let insphere = exact_rational_insphere3d_cases();
     group.bench_function("insphere3d/common_denominator", |b| {
@@ -1795,31 +1899,37 @@ fn bench_exact_rational_kernels(c: &mut Criterion) {
     let plane_triples = exact_rational_coordinate_plane_cases();
     group.bench_function("homogeneous/three_plane_coordinate_triples", |b| {
         b.iter(|| {
-            let mut score = 0_i64;
             for (x_plane, y_plane, z_plane) in &plane_triples {
                 let point = black_box(intersect_three_planes(
                     black_box(x_plane),
                     black_box(y_plane),
                     black_box(z_plane),
                 ));
-                score += i64::from(point.coordinate_facts().all_exact_rational);
-                score += bool_score(classify_homogeneous_point_plane(&point, x_plane, APPROX));
-                score += bool_score(classify_homogeneous_point_plane(&point, y_plane, APPROX));
-                score += bool_score(classify_homogeneous_point_plane(&point, z_plane, APPROX));
+                assert!(point.coordinate_facts().all_exact_rational);
+                assert_eq!(point.w, hyperreal::Real::one());
+                assert!(receipt::certified(classify_homogeneous_point_plane(
+                    &point, x_plane, APPROX
+                )));
+                assert!(receipt::certified(classify_homogeneous_point_plane(
+                    &point, y_plane, APPROX
+                )));
+                assert!(receipt::certified(classify_homogeneous_point_plane(
+                    &point, z_plane, APPROX
+                )));
             }
-            black_box(score)
         });
     });
     group.bench_function("homogeneous/two_plane_line_then_plane", |b| {
         b.iter(|| {
-            let mut score = 0_i64;
             for (x_plane, y_plane, z_plane) in &plane_triples {
                 let line = black_box(intersect_two_planes(black_box(x_plane), black_box(y_plane)));
                 let point = black_box(line.intersect_plane(black_box(z_plane)));
-                score += i64::from(line.coordinate_facts().all_exact_rational);
-                score += bool_score(classify_homogeneous_point_plane(&point, z_plane, APPROX));
+                assert!(line.coordinate_facts().all_exact_rational);
+                assert_eq!(point.w, hyperreal::Real::one());
+                assert!(receipt::certified(classify_homogeneous_point_plane(
+                    &point, z_plane, APPROX
+                )));
             }
-            black_box(score)
         });
     });
 
@@ -1829,17 +1939,21 @@ fn bench_exact_rational_kernels(c: &mut Criterion) {
     let segment3 = exact_rational_segment3_cases();
     group.bench_function("segment3_intersection/mixed_exact_rational", |b| {
         b.iter(|| {
-            let mut score = 0_i64;
-            for (a, b, c, d) in &segment3 {
-                score += segment3_intersection_score(black_box(classify_segment3_intersection(
-                    black_box(a),
-                    black_box(b),
-                    black_box(c),
-                    black_box(d),
-                    APPROX,
-                )));
+            use Segment3Intersection::*;
+            let relations = [
+                Proper,
+                CoplanarDisjoint,
+                SkewDisjoint,
+                CollinearOverlap,
+                EndpointTouch,
+                Identical,
+            ];
+            for (i, (a, b, c, d)) in black_box(&segment3).iter().enumerate() {
+                assert_eq!(
+                    receipt::certified(classify_segment3_intersection(a, b, c, d, APPROX)),
+                    relations[i % 6]
+                );
             }
-            black_box(score)
         });
     });
 
@@ -1974,67 +2088,49 @@ fn bench_exact_rational_kernels(c: &mut Criterion) {
     let plane_aabb_cases = exact_rational_plane_aabb3_cases();
     group.bench_function("plane/aabb3_reports", |b| {
         b.iter(|| {
-            let mut score = 0_i64;
-            for (plane, min, max) in &plane_aabb_cases {
-                score += i64::from(
-                    classify_plane_aabb3_report(
-                        black_box(plane),
-                        black_box(min),
-                        black_box(max),
-                        APPROX,
-                    )
-                    .value()
-                    .is_some_and(|report| {
-                        matches!(
-                            report.validate(APPROX),
-                            PredicateOutcome::Decided {
-                                value: Ok(()),
-                                certainty: hyperlimit::Certainty::Exact
-                                    | hyperlimit::Certainty::Filtered,
-                                ..
-                            }
-                        )
-                    }),
+            use hyperlimit::PlaneAabbRelation::*;
+            for (i, (plane, min, max)) in black_box(&plane_aabb_cases).iter().enumerate() {
+                let report =
+                    receipt::certified(classify_plane_aabb3_report(plane, min, max, APPROX));
+                // Scale by 121. The negative y coefficient selects the upper y bound.
+                let j = i as i64;
+                let lo = (j % 7 - 3) - 2 * (j % 5 + 2) + (j % 3 - 1) + 11 * (j % 9 - 4);
+                let hi = lo + 16;
+                assert_eq!(
+                    report.relation,
+                    if lo > 0 {
+                        Above
+                    } else if hi < 0 {
+                        Below
+                    } else {
+                        Intersecting
+                    }
                 );
+                receipt::certified(report.validate(APPROX)).expect("valid support extrema");
             }
-            black_box(score)
         });
     });
 
-    // Each vertical fixture crosses the supporting plane. These scores
-    // would also count a coplanar candidate without testing planar contact.
+    // Compare the finite contacts with the triangle inequalities.
     let triangle_hits = exact_rational_segment_triangle3_cases();
     group.bench_function("triangle3/segment_and_ray_intersections", |b| {
         b.iter(|| {
-            let mut score = 0_i64;
-            for (p, q, a, b, c) in &triangle_hits {
+            for (i, (p, q, a, b, c)) in black_box(&triangle_hits).iter().enumerate() {
                 let direction = Point3::new(&q.x - &p.x, &q.y - &p.y, &q.z - &p.z);
-                score += i64::from(
-                    classify_segment_triangle3_intersection(
-                        black_box(p),
-                        black_box(q),
-                        black_box(a),
-                        black_box(b),
-                        black_box(c),
-                        APPROX,
-                    )
-                    .value()
-                    .is_some_and(|relation| relation.may_intersect()),
+                let (segment, ray) = vertical_contact(i);
+                assert_eq!(
+                    receipt::certified(classify_segment_triangle3_intersection(
+                        p, q, a, b, c, APPROX
+                    )),
+                    segment
                 );
-                score += i64::from(
-                    classify_ray_triangle3_intersection(
-                        black_box(p),
-                        black_box(&direction),
-                        black_box(a),
-                        black_box(b),
-                        black_box(c),
-                        APPROX,
-                    )
-                    .value()
-                    .is_some_and(|relation| relation.may_intersect()),
+                assert_eq!(
+                    receipt::certified(classify_ray_triangle3_intersection(
+                        p, &direction, a, b, c, APPROX
+                    )),
+                    ray
                 );
             }
-            black_box(score)
         });
     });
     group.bench_function("triangle3/segment_intersection_reports", |b| {
@@ -2081,34 +2177,28 @@ fn bench_exact_rational_kernels(c: &mut Criterion) {
     let circle2 = exact_rational_circle2_line_segment_cases();
     group.bench_function("circle2/line_and_segment_relations", |b| {
         b.iter(|| {
-            let mut score = 0_i64;
-            for (center, radius_squared, a, b) in &circle2 {
-                score += i64::from(
-                    classify_circle_line2(
-                        black_box(center),
-                        black_box(radius_squared),
-                        black_box(a),
-                        black_box(b),
-                        APPROX,
-                    )
-                    .expect("nonnegative squared radius")
-                    .value()
-                    .is_some(),
+            use hyperlimit::{CircleLineRelation as Line, CircleSegmentRelation as Segment};
+            for (i, (center, radius_squared, a, b)) in black_box(&circle2).iter().enumerate() {
+                let (line, segment) = match (i % 15).abs_diff(7).cmp(&5) {
+                    Ordering::Less => (Line::Secant, Segment::TwoCrossings),
+                    Ordering::Equal => (Line::Tangent, Segment::InteriorTouch),
+                    Ordering::Greater => (Line::Disjoint, Segment::Disjoint),
+                };
+                assert_eq!(
+                    receipt::certified(
+                        classify_circle_line2(center, radius_squared, a, b, APPROX)
+                            .expect("nonnegative squared radius")
+                    ),
+                    line
                 );
-                score += i64::from(
-                    classify_circle_segment2(
-                        black_box(center),
-                        black_box(radius_squared),
-                        black_box(a),
-                        black_box(b),
-                        APPROX,
-                    )
-                    .expect("nonnegative squared radius")
-                    .value()
-                    .is_some(),
+                assert_eq!(
+                    receipt::certified(
+                        classify_circle_segment2(center, radius_squared, a, b, APPROX)
+                            .expect("nonnegative squared radius")
+                    ),
+                    segment
                 );
             }
-            black_box(score)
         });
     });
 
@@ -2252,9 +2342,9 @@ fn bench_exact_rational_kernels(c: &mut Criterion) {
     group.finish();
 }
 
-/// Time point metadata views and circle/sphere predicates with nonzero denominator-seven inputs.
+/// Time metadata views (denominators seven and eleven) and denominator-seven predicates.
 ///
-/// Point view rows measure metadata access. Predicate rows compare ordinary calls
+/// Require both point views to exist. Predicate rows compare ordinary calls
 /// with evidence prepared once from the fixed sites, excluded from timing. Scores
 /// are not asserted; the rows do not prove a specific dispatch path or compare cold
 /// caches. Circle and sphere queries repeat nine and 27 distinct positions respectively.
@@ -2262,12 +2352,12 @@ fn bench_shared_scale_views(c: &mut Criterion) {
     let mut group = c.benchmark_group("shared_scale_views");
     let point2 = rational_point2(1, 7, -2, 7);
     group.bench_function("point2/common_denominator", |bench| {
-        bench.iter(|| black_box(point2.shared_scale_view()))
+        bench.iter(|| black_box(point2.shared_scale_view().expect("shared denominator")))
     });
 
     let point3 = rational_point3(1, 11, -2, 11, 3, 11);
     group.bench_function("point3/common_denominator", |bench| {
-        bench.iter(|| black_box(point3.shared_scale_view()))
+        bench.iter(|| black_box(point3.shared_scale_view().expect("shared denominator")))
     });
 
     // Keep nonzero common-denominator queries alongside point metadata access.
@@ -2495,10 +2585,10 @@ fn bench_transformed_predicates(c: &mut Criterion) {
 /// Time 512 planar orientations per iteration for each workload using prebuilt converted inputs.
 ///
 /// Optionally samples dispatch outside timing. Sums sign scores without verifying
-/// expected signs, completion, or certainty; no per-element throughput is declared.
+/// expected values. Every sign must be certified.
 fn bench_orient2d(c: &mut Criterion, label: &'static str, real: fn(f64) -> hyperreal::Real) {
     let mut group = c.benchmark_group("orient2d");
-    for workload in Workload::ALL {
+    for workload in &Workload::ALL {
         let cases = orient2d_cases(workload, real);
         trace_dispatch_cases(
             format!("orient2d/{label}/{}", workload.name()),
@@ -2532,10 +2622,10 @@ fn bench_orient2d(c: &mut Criterion, label: &'static str, real: fn(f64) -> hyper
 /// Time 512 point/line classifications per iteration on the orientation fixture triples.
 ///
 /// Both endpoints can vary in easy fixtures. Optionally samples dispatch, then
-/// sums sidedness scores without checking geometry or receipts.
+/// sums certified side scores without an independent geometric comparison.
 fn bench_line_side(c: &mut Criterion, label: &'static str, real: fn(f64) -> hyperreal::Real) {
     let mut group = c.benchmark_group("classify_point_line");
-    for workload in Workload::ALL {
+    for workload in &Workload::ALL {
         let cases = orient2d_cases(workload, real);
         trace_dispatch_cases(
             format!("classify_point_line/{label}/{}", workload.name()),
@@ -2573,7 +2663,7 @@ fn bench_line_side(c: &mut Criterion, label: &'static str, real: fn(f64) -> hype
 /// Dispatch samples and score sums do not assert parity between the two paths.
 fn bench_fixed_line_side(c: &mut Criterion, label: &'static str, real: fn(f64) -> hyperreal::Real) {
     let mut group = c.benchmark_group("classify_point_line_fixed");
-    for workload in Workload::ALL {
+    for workload in &Workload::ALL {
         let cases = fixed_line_cases(workload, real);
         trace_dispatch_cases(
             format!("classify_point_line_fixed/{label}/{}", workload.name()),
@@ -2642,10 +2732,10 @@ fn bench_fixed_line_side(c: &mut Criterion, label: &'static str, real: fn(f64) -
 /// Time 512 spatial orientations per iteration for each converted binary64 workload.
 ///
 /// Optionally samples dispatch outside timing and accumulates sign scores. Input
-/// construction is excluded; outcomes and receipts are not independently checked.
+/// construction is excluded. Each sign must be certified.
 fn bench_orient3d(c: &mut Criterion, label: &'static str, real: fn(f64) -> hyperreal::Real) {
     let mut group = c.benchmark_group("orient3d");
-    for workload in Workload::ALL {
+    for workload in &Workload::ALL {
         let cases = orient3d_cases(workload, real);
         trace_dispatch_cases(
             format!("orient3d/{label}/{}", workload.name()),
@@ -2683,7 +2773,7 @@ fn bench_orient3d(c: &mut Criterion, label: &'static str, real: fn(f64) -> hyper
 /// Both paths have optional dispatch samples; scores are not compared or asserted.
 fn bench_explicit_plane(c: &mut Criterion, label: &'static str, real: fn(f64) -> hyperreal::Real) {
     let mut group = c.benchmark_group("classify_point_plane");
-    for workload in Workload::ALL {
+    for workload in &Workload::ALL {
         let cases = explicit_plane_cases(workload, real);
         trace_dispatch_cases(
             format!("classify_point_plane/{label}/{}", workload.name()),
@@ -2745,14 +2835,28 @@ fn bench_explicit_plane(c: &mut Criterion, label: &'static str, real: fn(f64) ->
 /// Time ordinary and retained-evidence queries against a fixed three-point plane.
 ///
 /// Each iteration visits 512 queries; evidence is derived once outside timing.
-/// The near-degenerate height recipe is not the plane through those sites, so that
-/// label does not guarantee proximity. Scores and optional trace samples are diagnostic.
+/// Keep the earlier height probe and check the alternating sides of an additional
+/// near-coplanar set in both timed paths. All three sets require certified decisions.
 fn bench_oriented_plane(c: &mut Criterion, label: &'static str, real: fn(f64) -> hyperreal::Real) {
     let mut group = c.benchmark_group("classify_point_oriented_plane");
-    for workload in Workload::ALL {
-        let cases = oriented_plane_cases(workload, real);
+    for (name, workload) in [
+        ("easy", PlaneQueries::Easy),
+        ("height_probe", PlaneQueries::HeightProbe),
+        ("near_coplanar", PlaneQueries::NearCoplanar),
+    ] {
+        let check = |i: usize, score: i64| {
+            if matches!(workload, PlaneQueries::NearCoplanar) {
+                assert_eq!(
+                    score,
+                    if i.is_multiple_of(2) { -1 } else { 1 },
+                    "plane query {i}"
+                );
+            }
+            score
+        };
+        let cases = oriented_plane_cases(&workload, real);
         trace_dispatch_cases(
-            format!("classify_point_oriented_plane/{label}/{}", workload.name()),
+            format!("classify_point_oriented_plane/{label}/{}", name),
             &cases,
             |(a, b, c, point)| {
                 black_box(plane_score(classify_point_oriented_plane(
@@ -2760,32 +2864,28 @@ fn bench_oriented_plane(c: &mut Criterion, label: &'static str, real: fn(f64) ->
                 )));
             },
         );
-        group.bench_with_input(
-            BenchmarkId::new(label, workload.name()),
-            &cases,
-            |b, cases| {
-                b.iter(|| {
-                    let mut score = 0_i64;
-                    for (a, b, c, point) in cases {
-                        score += plane_score(black_box(classify_point_oriented_plane(
+        group.bench_with_input(BenchmarkId::new(label, name), &cases, |b, cases| {
+            b.iter(|| {
+                let mut score = 0_i64;
+                for (i, (a, b, c, point)) in cases.iter().enumerate() {
+                    score += check(
+                        i,
+                        plane_score(black_box(classify_point_oriented_plane(
                             black_box(a),
                             black_box(b),
                             black_box(c),
                             black_box(point),
                             APPROX,
-                        )));
-                    }
-                    black_box(score)
-                });
-            },
-        );
+                        ))),
+                    );
+                }
+                black_box(score)
+            });
+        });
         if let Some((a, b, c, _)) = cases.first() {
             let evidence = oriented_plane3_evidence(a, b, c);
             trace_dispatch_cases(
-                format!(
-                    "classify_point_oriented_plane/{label}_evidence/{}",
-                    workload.name()
-                ),
+                format!("classify_point_oriented_plane/{label}_evidence/{}", name),
                 &cases,
                 |(_, _, _, point)| {
                     black_box(plane_score(classify_point_oriented_plane_with_evidence(
@@ -2794,19 +2894,22 @@ fn bench_oriented_plane(c: &mut Criterion, label: &'static str, real: fn(f64) ->
                 },
             );
             group.bench_with_input(
-                BenchmarkId::new(format!("{label}_evidence"), workload.name()),
+                BenchmarkId::new(format!("{label}_evidence"), name),
                 &cases,
                 |b, cases| {
                     b.iter(|| {
                         let mut score = 0_i64;
-                        for (_, _, _, point) in cases {
-                            score += plane_score(black_box(
-                                classify_point_oriented_plane_with_evidence(
-                                    black_box(point),
-                                    &evidence,
-                                    APPROX,
-                                ),
-                            ));
+                        for (i, (_, _, _, point)) in cases.iter().enumerate() {
+                            score += check(
+                                i,
+                                plane_score(black_box(
+                                    classify_point_oriented_plane_with_evidence(
+                                        black_box(point),
+                                        &evidence,
+                                        APPROX,
+                                    ),
+                                )),
+                            );
                         }
                         black_box(score)
                     });
@@ -2821,10 +2924,10 @@ fn bench_oriented_plane(c: &mut Criterion, label: &'static str, real: fn(f64) ->
 ///
 /// All cases share three sites; evidence from the first is built outside timing.
 /// Input generation, including binary64 trigonometry, is excluded. Optional tracing
-/// and accumulated sign scores do not assert ordinary/evidence parity or certainty.
+/// and timed scores require certification. Neither compares the two paths.
 fn bench_incircle2d(c: &mut Criterion, label: &'static str, real: fn(f64) -> hyperreal::Real) {
     let mut group = c.benchmark_group("incircle2d");
-    for workload in Workload::ALL {
+    for workload in &Workload::ALL {
         let cases = incircle2d_cases(workload, real);
         trace_dispatch_cases(
             format!("incircle2d/{label}/{}", workload.name()),
@@ -2886,11 +2989,11 @@ fn bench_incircle2d(c: &mut Criterion, label: &'static str, real: fn(f64) -> hyp
 /// Time ordinary and retained-evidence in-sphere queries for two 512-case workloads.
 ///
 /// Four sites are fixed and evidence is prepared once. Timed loops reuse the cases
-/// and caches, sum sign scores, and omit value/receipt assertions; optional dispatch
+/// and caches and sum certified signs without a parity check. Optional dispatch
 /// sampling runs outside Criterion timing.
 fn bench_insphere3d(c: &mut Criterion, label: &'static str, real: fn(f64) -> hyperreal::Real) {
     let mut group = c.benchmark_group("insphere3d");
-    for workload in Workload::ALL {
+    for workload in &Workload::ALL {
         let cases = insphere3d_cases(workload, real);
         trace_dispatch_cases(
             format!("insphere3d/{label}/{}", workload.name()),
@@ -2955,7 +3058,7 @@ fn bench_insphere3d(c: &mut Criterion, label: &'static str, real: fn(f64) -> hyp
 /// Raw arithmetic happens in f64 first; conversion cannot recover an unrounded
 /// ideal decimal construction. The callback's conversion/failure semantics apply.
 fn orient2d_cases(
-    workload: Workload,
+    workload: &Workload,
     real: fn(f64) -> hyperreal::Real,
 ) -> Vec<(Point2, Point2, Point2)> {
     raw_orient2d_cases(workload)
@@ -2975,7 +3078,7 @@ fn orient2d_cases(
 /// The near-degenerate branch fixes (-1,-1),(1,1), then offsets query y from x by
 /// alternating ±1e-13 using rounded binary64 arithmetic. No exact determinant is
 /// asserted by this generator.
-fn raw_orient2d_cases(workload: Workload) -> Vec<RawOrient2Case> {
+fn raw_orient2d_cases(workload: &Workload) -> Vec<RawOrient2Case> {
     let mut cases = Vec::with_capacity(BATCH);
     for i in 0..BATCH {
         let t = unit(i);
@@ -3002,7 +3105,7 @@ fn raw_orient2d_cases(workload: Workload) -> Vec<RawOrient2Case> {
 /// Easy y values vary independently; near-degenerate y is x plus alternating
 /// binary64 ±1e-13. Endpoint clones share their scalar representations.
 fn fixed_line_cases(
-    workload: Workload,
+    workload: &Workload,
     real: fn(f64) -> hyperreal::Real,
 ) -> Vec<(Point2, Point2, Point2)> {
     let a = point2(-1.0, -1.0, real);
@@ -3020,7 +3123,7 @@ fn fixed_line_cases(
 }
 
 /// Convert all coordinates of 512 raw spatial orientation quadruples using the callback.
-fn orient3d_cases(workload: Workload, real: fn(f64) -> hyperreal::Real) -> Vec<Orient3Case> {
+fn orient3d_cases(workload: &Workload, real: fn(f64) -> hyperreal::Real) -> Vec<Orient3Case> {
     raw_orient3d_cases(workload)
         .into_iter()
         .map(|(a, b, c, d)| {
@@ -3038,7 +3141,7 @@ fn orient3d_cases(workload: Workload, real: fn(f64) -> hyperreal::Real) -> Vec<O
 ///
 /// Near-degenerate source sites are the origin and unit x/y points, so their plane
 /// is exactly z=0. Easy fixtures are fixed formulas, not randomized distributions.
-fn raw_orient3d_cases(workload: Workload) -> Vec<RawOrient3Case> {
+fn raw_orient3d_cases(workload: &Workload) -> Vec<RawOrient3Case> {
     let mut cases = Vec::with_capacity(BATCH);
     for i in 0..BATCH {
         let t = unit(i);
@@ -3074,7 +3177,7 @@ fn raw_orient3d_cases(workload: Workload) -> Vec<RawOrient3Case> {
 /// ±1e-13; coefficients and arithmetic are rounded before conversion. Recreates
 /// the same coefficient values for each case, without asserting plane residuals.
 fn explicit_plane_cases(
-    workload: Workload,
+    workload: &Workload,
     real: fn(f64) -> hyperreal::Real,
 ) -> Vec<(Point3, Plane3)> {
     let mut cases = Vec::with_capacity(BATCH);
@@ -3096,12 +3199,23 @@ fn explicit_plane_cases(
     cases
 }
 
-/// Build 512 queries against three fixed converted sites with a non-axis-aligned plane.
-///
-/// Near-degenerate z uses 0.38t+0.24u±1e-13. That height formula is not the plane
-/// through the supplied sites, so its name does not guarantee near-coplanarity.
-/// Easy z ranges from 0.5 toward 0.9. All raw formulas are evaluated in binary64.
-fn oriented_plane_cases(workload: Workload, real: fn(f64) -> hyperreal::Real) -> Vec<Orient3Case> {
+/// Height recipe for the fixed three-site plane.
+enum PlaneQueries {
+    /// Heights between 0.5 and 0.9.
+    Easy,
+    /// Historical 0.38t + 0.24u probe, unrelated to the plane normal.
+    HeightProbe,
+    /// Alternate ±1e-13 about the height solved from the decimal sites.
+    NearCoplanar,
+}
+
+/// Build 512 queries. Before binary64 rounding the sites satisfy
+/// 203z = 66x + 18y + 17.95. With the orient3 convention a positive
+/// height perturbation puts the query below the oriented plane.
+fn oriented_plane_cases(
+    workload: &PlaneQueries,
+    real: fn(f64) -> hyperreal::Real,
+) -> Vec<Orient3Case> {
     let a = point3(-0.85, -0.7, -0.25, real);
     let b = point3(0.9, -0.35, 0.35, real);
     let c = point3(-0.35, 0.85, 0.05, real);
@@ -3110,11 +3224,17 @@ fn oriented_plane_cases(workload: Workload, real: fn(f64) -> hyperreal::Real) ->
         let t = -0.9 + 1.8 * unit(i);
         let u = -0.9 + 1.8 * unit(i.wrapping_mul(23).wrapping_add(17));
         let point = match workload {
-            Workload::Easy => point3(t, u, 0.5 + 0.4 * unit(i.wrapping_add(9)), real),
-            Workload::NearDegenerate => point3(
+            PlaneQueries::Easy => point3(t, u, 0.5 + 0.4 * unit(i.wrapping_add(9)), real),
+            PlaneQueries::HeightProbe => point3(
                 t,
                 u,
                 0.38 * t + 0.24 * u + alternating_eps(i, 1.0e-13),
+                real,
+            ),
+            PlaneQueries::NearCoplanar => point3(
+                t,
+                u,
+                (66.0 * t + 18.0 * u + 17.95) / 203.0 + alternating_eps(i, 1.0e-13),
                 real,
             ),
         };
@@ -3124,7 +3244,7 @@ fn oriented_plane_cases(workload: Workload, real: fn(f64) -> hyperreal::Real) ->
 }
 
 /// Convert 512 raw circle-site/query quadruples coordinatewise through the callback.
-fn incircle2d_cases(workload: Workload, real: fn(f64) -> hyperreal::Real) -> Vec<Incircle2Case> {
+fn incircle2d_cases(workload: &Workload, real: fn(f64) -> hyperreal::Real) -> Vec<Incircle2Case> {
     raw_incircle2d_cases(workload)
         .into_iter()
         .map(|(a, b, c, d)| {
@@ -3143,7 +3263,7 @@ fn incircle2d_cases(workload: Workload, real: fn(f64) -> hyperreal::Real) -> Vec
 /// Angles use TAU times unit values and ordinary sin/cos. Easy radial values range
 /// from 0.35 toward 0.8; near-degenerate radii perturb 0.82 by ±1e-12. Rounded
 /// trigonometry means the exact imported coordinates are not exact polar constructions.
-fn raw_incircle2d_cases(workload: Workload) -> Vec<RawIncircle2Case> {
+fn raw_incircle2d_cases(workload: &Workload) -> Vec<RawIncircle2Case> {
     let a = [0.82, 0.0];
     let b = [0.0, 0.82];
     let c = [-0.82, 0.0];
@@ -3161,7 +3281,7 @@ fn raw_incircle2d_cases(workload: Workload) -> Vec<RawIncircle2Case> {
 }
 
 /// Convert 512 raw sphere-site/query quintuples coordinatewise through the callback.
-fn insphere3d_cases(workload: Workload, real: fn(f64) -> hyperreal::Real) -> Vec<Insphere3Case> {
+fn insphere3d_cases(workload: &Workload, real: fn(f64) -> hyperreal::Real) -> Vec<Insphere3Case> {
     raw_insphere3d_cases(workload)
         .into_iter()
         .map(|(a, b, c, d, e)| {
@@ -3181,7 +3301,7 @@ fn insphere3d_cases(workload: Workload, real: fn(f64) -> hyperreal::Real) -> Vec
 /// Query z ranges from -0.6 toward 0.6. Easy horizontal radii range from 0.25 toward
 /// 0.6; near-degenerate radii use sqrt(max(0,0.82²-z²))±1e-12. Ordinary sin/cos,
 /// square root, and rounding precede exact import; no exact radial relation is asserted.
-fn raw_insphere3d_cases(workload: Workload) -> Vec<RawInsphere3Case> {
+fn raw_insphere3d_cases(workload: &Workload) -> Vec<RawInsphere3Case> {
     let a = [0.82, 0.0, 0.0];
     let b = [-0.82, 0.0, 0.0];
     let c = [0.0, 0.82, 0.0];
@@ -3300,7 +3420,7 @@ fn exact_rational_coordinate_plane_cases() -> Vec<(Plane3, Plane3, Plane3)> {
 ///
 /// The cycle contains a planar transverse crossing, planar separation, a skew pair,
 /// partial collinear overlap, a translated endpoint touch, and identical reversed
-/// segments. These follow the coordinates but are not asserted by the timing loop.
+/// segments. The timing loop checks every certified relation in cycle order.
 fn exact_rational_segment3_cases() -> Vec<Segment3Case> {
     let mut cases = Vec::with_capacity(BATCH);
     for i in 0..BATCH {
@@ -3684,15 +3804,11 @@ fn large_rational_near_degenerate_orient2d_cases() -> Vec<Orient2Case> {
     cases
 }
 
-/// Build the actual large-denominator circle queries, without a general proximity guarantee.
-///
-/// For D=1,000,003 and t=i%1003-501, x is (2tD)/D=2t, while y is
-/// ((D²-t²)D±1)/((D²+t²)D). The x denominator is D, not D²+t²; this therefore
-/// is not the usual rational unit-circle parametrization. The first query has
-/// x=-1002 and is far from the fixed unit-circle sites despite the function name.
-/// Current 512-case bounds fit the products and the checked i128-to-i64 conversion;
-/// the conversion panics if future fixture growth violates that bound.
-fn large_rational_near_degenerate_incircle2d_cases() -> Vec<Incircle2Case> {
+/// For D=1,000,003 and t=i%1003-501, perturb the positive unit-circle ordinate
+/// (D²-t²)/(D²+t²) by ±1/((D²+t²)D). Use x=2tD/(D²+t²) near the circle,
+/// or retain the original wide x=2t. The latter starts at -1002.
+/// The current 512 cases fit in i64. Larger numerators can panic on conversion.
+fn large_rational_incircle2d_cases(near: bool) -> Vec<Incircle2Case> {
     let den = 1_000_003_u64;
     let a = rational_point2(1, 1, 0, 1);
     let b = rational_point2(0, 1, 1, 1);
@@ -3710,7 +3826,7 @@ fn large_rational_near_degenerate_incircle2d_cases() -> Vec<Incircle2Case> {
             b.clone(),
             c.clone(),
             Point2::new(
-                rational_real(x_num, den),
+                rational_real(x_num, if near { circle_den } else { den }),
                 rational_real(
                     y_final_num
                         .try_into()
@@ -3987,7 +4103,7 @@ fn coordinate_plane(axis: usize, coordinate: hyperreal::Real) -> Plane3 {
 /// Build 512 alternating-sign rational centers and positive radii with intervals excluding zero.
 ///
 /// Center magnitudes are 3..=19 over seven, radii 1..=5 over fourteen. Thus every
-/// interval has its center's sign; timing code does not assert that expectation.
+/// interval has its center's sign, which the timed loop checks.
 fn certified_ball_cases() -> Vec<(hyperreal::Real, hyperreal::Real)> {
     let mut cases = Vec::with_capacity(BATCH);
     for i in 0..BATCH {
@@ -4022,17 +4138,12 @@ fn alternating_eps(index: usize, magnitude: f64) -> f64 {
     }
 }
 
-/// Encode decided signs as -1/0/1 and Unknown as 7, discarding certainty and failure detail.
-///
-/// Accumulated scores are consumption barriers, not collision-free result checksums.
+/// Accumulate certified sign decisions. Reject unresolved and approximate outcomes.
 fn sign_score(outcome: PredicateOutcome<Sign>) -> i64 {
-    match outcome {
-        PredicateOutcome::Decided { value, .. } => match value {
-            Sign::Negative => -1,
-            Sign::Zero => 0,
-            Sign::Positive => 1,
-        },
-        PredicateOutcome::Unknown { .. } => 7,
+    match receipt::certified(outcome) {
+        Sign::Negative => -1,
+        Sign::Zero => 0,
+        Sign::Positive => 1,
     }
 }
 
@@ -4071,49 +4182,21 @@ fn real_sign_score(sign: hyperreal::RealSign) -> i64 {
     }
 }
 
-/// Encode decided false/true as 0/1 and Unknown as 7, discarding receipts and reasons.
-fn bool_score(outcome: PredicateOutcome<bool>) -> i64 {
-    match outcome {
-        PredicateOutcome::Decided { value, .. } => i64::from(value),
-        PredicateOutcome::Unknown { .. } => 7,
-    }
-}
-
-/// Score mixed endpoint signs as 11 and an unresolved comparison as 7.
-/// Uniform signs use the same −1/0/1 encoding as other predicates.
-fn maybe_sign_score(outcome: PredicateOutcome<Option<Sign>>) -> i64 {
-    match outcome {
-        PredicateOutcome::Decided {
-            value: Some(value),
-            certainty,
-            stage,
-        } => sign_score(PredicateOutcome::decided(value, certainty, stage)),
-        PredicateOutcome::Decided { value: None, .. } => 11,
-        PredicateOutcome::Unknown { .. } => 7,
-    }
-}
-
-/// Encode Right/On/Left as -1/0/1 and Unknown as 7, discarding certainty and reasons.
+/// Accumulate certified line decisions. Reject unresolved and approximate outcomes.
 fn line_score(outcome: PredicateOutcome<LineSide>) -> i64 {
-    match outcome {
-        PredicateOutcome::Decided { value, .. } => match value {
-            LineSide::Right => -1,
-            LineSide::On => 0,
-            LineSide::Left => 1,
-        },
-        PredicateOutcome::Unknown { .. } => 7,
+    match receipt::certified(outcome) {
+        LineSide::Right => -1,
+        LineSide::On => 0,
+        LineSide::Left => 1,
     }
 }
 
-/// Encode Below/On/Above as -1/0/1 and Unknown as 7, discarding certainty and reasons.
+/// Accumulate certified plane decisions. Reject unresolved and approximate outcomes.
 fn plane_score(outcome: PredicateOutcome<PlaneSide>) -> i64 {
-    match outcome {
-        PredicateOutcome::Decided { value, .. } => match value {
-            PlaneSide::Below => -1,
-            PlaneSide::On => 0,
-            PlaneSide::Above => 1,
-        },
-        PredicateOutcome::Unknown { .. } => 7,
+    match receipt::certified(outcome) {
+        PlaneSide::Below => -1,
+        PlaneSide::On => 0,
+        PlaneSide::Above => 1,
     }
 }
 
@@ -4123,24 +4206,6 @@ fn checked_ordering(outcome: PredicateOutcome<Ordering>, expected: Ordering) -> 
     let order = receipt::certified(outcome);
     assert_eq!(order, expected);
     order as i64
-}
-
-/// Encode six decided segment relations and Unknown for black-box score accumulation.
-///
-/// Skew/coplanar disjoint map to -3/-2, proper crossing to 1, endpoint touch to 2,
-/// overlap to 3, identical to 4, and Unknown to 7. Certainty and reasons are dropped.
-fn segment3_intersection_score(outcome: PredicateOutcome<Segment3Intersection>) -> i64 {
-    match outcome {
-        PredicateOutcome::Decided { value, .. } => match value {
-            Segment3Intersection::SkewDisjoint => -3,
-            Segment3Intersection::CoplanarDisjoint => -2,
-            Segment3Intersection::Proper => 1,
-            Segment3Intersection::EndpointTouch => 2,
-            Segment3Intersection::CollinearOverlap => 3,
-            Segment3Intersection::Identical => 4,
-        },
-        PredicateOutcome::Unknown { .. } => 7,
-    }
 }
 
 /// Run Criterion normally or register all groups for dispatch-only sampling.
@@ -4177,7 +4242,7 @@ fn main() -> std::io::Result<()> {
                 .skip(1)
                 .any(|arg| arg == "--test" || arg == "--list" || arg == "--help")
         {
-            write_dispatch_trace_report()?;
+            write_dispatch_trace_report(std::path::Path::new("dispatch_trace.md"))?;
         }
     } else {
         criterion.final_summary();

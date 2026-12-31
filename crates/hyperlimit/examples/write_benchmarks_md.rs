@@ -14,6 +14,12 @@
 #[allow(dead_code)]
 mod benchmark_report;
 
+/// Run trace publication regressions under the example's standard test harness.
+/// The Criterion executable owns its own main and cannot run unit tests.
+#[cfg(test)]
+#[path = "../benches/dispatch_trace.rs"]
+mod dispatch_trace;
+
 /// Rewrite the generated report and print destination and stored-data counts.
 ///
 /// Propagates collection/catalog/write errors. Counts are report inventory, not

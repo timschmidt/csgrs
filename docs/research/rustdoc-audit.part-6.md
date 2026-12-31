@@ -21989,3 +21989,77 @@ digest `2c9bf37246d9fbad6070a8efb056bb0f74399b4148c8117aa045b9844ab2e899`).
 - Whole-file SHA-256 `crates/hyperlimit/benches/retained_fuzz.rs` `dbed5cc1ee9c179169a17a4c1443d0221c1181441c65d180e4bffebc75dee47d`
 - Whole-file SHA-256 `crates/hyperlimit/benches/benchmark_report.rs` `e13db95c28468d5b0eaafc010d5dbb29ff42a4a94a1da7d9ba6db77c107f69b8`
 - Whole-file SHA-256 `crates/hyperlimit/examples/write_benchmarks_md.rs` `bba75ca5a2f6215377747e2499a893d51ff0b299bc7ed3a3d11e76c71d4b7940`
+
+## Predicate benchmark validation (31 December 2026)
+
+Read the allocation profile, dispatch sampler and predicate benchmark
+line by line. Rechecked the report example that hosts the sampler tests.
+Explicit versions now cover 73 of 73 Hyperlimit Rust files and 1,405 of
+3,664 repository Rust files. This is a source review count. Configuration
+coverage, geometric closure and performance require separate evidence.
+
+### What the measurements check
+
+On `18425a28d` all 156 all-feature smoke rows ran. The sign and side
+helpers accepted Unknown as 7 and several rows counted any returned
+value. The profile could count a decided construction error as certified.
+These are gaps in the measurement harness under P8–P11 and P35–P39.
+The baseline run alone does not show that such errors occurred.
+
+Predicate scores now require an exact or filtered receipt. The immediate
+and composition rows check the specified relations. Plane fixtures use
+integer residual signs, box support uses the signed corner extrema and
+vertical contacts use the triangle inequalities. Both batch paths check
+8,192 signs in order. A sign sum alone still cannot establish the expected
+geometry. The allocation observer checks cardinality and decided values,
+including the segment/triangle report and the homogeneous tuple for the
+coordinate planes. It retains separate approximate and unknown counts.
+Tests cover a short batch, a wrong certified sign and a mixed batch with
+different warm-up receipts.
+
+The previous large rational circle generator gave x = 2t, starting at
+−1002. Keep it as `larger_rational_wide_x`. The new near-circle row uses
+x = 2tD/(D²+t²) and perturbs the positive unit-circle ordinate by
+±1/(D(D²+t²)). The original plane heights survive as `height_probe`.
+The new `near_coplanar` queries perturb the height given by
+203z = 66x + 18y + 17.95 before exact import of the rounded binary64
+coordinates. Both ordinary and retained-evidence paths check the side.
+Earlier Criterion estimates predate the new checks.
+
+### Verification
+
+- Formatting and focused Clippy with warnings denied passed. Stable
+  smoke counts were 151 minimal, 159 all, 151 default, 151 with tracing
+  and 159 with parallel. Seven example tests passed per configuration.
+  Rust 1.95 passed all 159 rows and seven tests with all features.
+- Both 16-call native profiles reproduced the parent tables byte for
+  byte. All predicate queries certified, including 8,192 receipts per
+  batch row. Invalid counts failed before output. WASI ran the profile
+  and five tests with serde and tracing. The catalog required a scratch
+  manifest preopen. WASI skipped two expected-panic tests run natively.
+- All 230 trace entries across 32 prior rows matched after mapping the
+  older plane label. Two new rows added ten entries. Lifecycle tests
+  cover stale, duplicate and empty rows. Without the feature both
+  explicit switches rejected publication and preserved a sentinel.
+- Private stable Rustdoc and sibling links passed. Paired nightly HTML
+  and JSON with hidden items covered 143 minimal and 150 all-feature
+  benchmark declarations. The example test inventories covered 45
+  allocation and 19 or 23 writer items across minimal, default and all
+  features. No inventory gaps remained in those builds. Expanded test
+  and local field checks passed.
+- All 1,302 block-local declarations had literal documentation. Of
+  106,602 parsed declarations, 104,601 had direct comments. The other
+  2,001 modules used 1,998 inner documents and three README sources.
+  All 115 integration digests matched. CORE report checks matched
+  archived observations including the planner controls. No new upstream
+  result is claimed. Full workflow checks were waived for this session.
+
+Local evidence branch `rustdoc-profile-20261231` at
+`afc2d71d050b4477a4dce8455cd7eec4f2e78ba0` retains
+`docs/evidence/2026-12-31-profile` (70 files, 304,548 bytes,
+digest `e85c8679cb16cbb5b609f4a0843ba3811f06e7de8e3d27eee5fa7ef3d92cf27b`).
+
+- Whole-file SHA-256 `crates/hyperlimit/examples/allocation_profile.rs` `b6ba942b6a0b17764cdc60a527e7c1e64ae2cde4e8b9f75ef1da485a6bb3354a`
+- Whole-file SHA-256 `crates/hyperlimit/benches/dispatch_trace.rs` `819599758cf6b69bcb5d53feae43b92248e57a3e58b4dcea4a807175d852c2f6`
+- Whole-file SHA-256 `crates/hyperlimit/benches/predicates.rs` `9ad1a1fe57d2c77fd9b471f232279013c12423e6a60fcf6296c585d87433d172`
+- Whole-file SHA-256 `crates/hyperlimit/examples/write_benchmarks_md.rs` `d222e23c19f37726d8026b6264324cfed1e6a49b29f4ebdad9fca67d5f713270`

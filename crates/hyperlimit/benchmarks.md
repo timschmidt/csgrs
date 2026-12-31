@@ -37,6 +37,15 @@ a repeatable input, but elapsed time varies between runs. The historical
 `aabb_immediate/2d/intersection_with_facts` estimate predates the change to
 retain zero extents during endpoint comparison.
 
+Historical in-circle estimates labeled `larger_rational_near_degenerate`
+used x = 2t, now called `larger_rational_wide_x`. The new
+`larger_rational_near_circle` perturbs the unit-circle parametrization.
+The two `classify_point_oriented_plane` paths now call their earlier
+`near_degenerate` inputs `height_probe`. The new `near_coplanar` queries
+alternate around the height of the plane through the specified sites.
+Current timings include receipt and fixture checks. Remeasure both sides of
+a comparison with the same checks and a fresh Criterion results directory.
+
 Retained-seed measurements made before 31 December 2026 exclude the
 certification checks added that day. New probes and replays include them
 in the timed work. Stored times alone cannot establish which checks ran.
