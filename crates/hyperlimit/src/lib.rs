@@ -760,6 +760,9 @@ pub use predicates::nd::insphere_d_with_policy as insphere_d;
 /// Uses differences from the first vertex as columns in arbitrary dimension.
 ///
 pub use predicates::nd::orient_d_with_policy as orient_d;
+/// Distinguishes a projection, reversed bounds and a conditional candidate.
+///
+pub use predicates::order::RealClamp;
 /// Uses a shared rational path when available to decide two scalar signs.
 ///
 pub use predicates::order::classify_real_sign_pair_with_policy as classify_real_sign_pair;
@@ -781,7 +784,7 @@ pub use predicates::order::point2_equal_with_policy as point2_equal;
 /// Decides spatial coordinate equality with the comparison qualification attached.
 ///
 pub use predicates::order::point3_equal_with_policy as point3_equal;
-/// Checks bound order before clamping. A decided inversion returns Unknown.
+/// Projects onto ordered bounds and reports reversed or unverified bounds explicitly.
 ///
 pub use predicates::order::real_clamp_with_policy as real_clamp;
 /// Tests whether the left value is at least the right, preserving uncertainty.

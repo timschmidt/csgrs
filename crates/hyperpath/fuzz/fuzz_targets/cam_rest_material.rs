@@ -101,20 +101,38 @@ fuzz_target!(|data: &[u8]| {
         graph.removed_area() + graph.remaining_area(),
         stock.width() * stock.height()
     );
-    assert_eq!(graph.stages.len(), cutter_cells.len());
-    for (index, stage) in graph.stages.iter().enumerate() {
-        assert_eq!(stage.cutter_index, index);
-        assert_eq!(cover(&stage.before), expected);
-        assert!(stage.area_certification.all_satisfied());
-        assert_eq!(stage.cuts.len(), stage.before.len());
-        for (row, cut) in expected.iter_mut().zip(cutter_cells[index]) {
+    assert_eq!(graph.stages().len(), cutter_cells.len());
+    assert_eq!(graph.stock(), &stock);
+    assert_eq!(graph.cutters().len(), cutter_cells.len());
+    for (index, stage) in graph.stages().iter().enumerate() {
+        assert_eq!(stage.cutter_index(), index);
+        assert_eq!(stage.cutter(), &graph.cutters()[index]);
+        assert_eq!(cover(stage.before()), expected);
+        assert!(stage.area_certification().all_satisfied());
+        assert_eq!(stage.cuts().len(), stage.before().len());
+        let mut removed = [0_u64; 64];
+        for (subject, cut) in stage.cuts().iter().enumerate() {
+            assert_eq!(cut.subject_index, subject);
+            assert_eq!(&cut.difference.subject, &stage.before()[subject]);
+            assert_eq!(&cut.difference.cutter, stage.cutter());
+            if let Some(piece) = &cut.removed {
+                assert_ne!(piece.min().x, piece.max().x);
+                assert_ne!(piece.min().y, piece.max().y);
+                for (row, cells) in removed.iter_mut().zip(cover(std::slice::from_ref(piece))) {
+                    assert_eq!(*row & cells, 0);
+                    *row |= cells;
+                }
+            }
+        }
+        for ((row, cut), removed) in expected.iter_mut().zip(cutter_cells[index]).zip(removed) {
+            assert_eq!(removed, *row & cut);
             *row &= !cut;
         }
-        assert_eq!(cover(&stage.after), expected);
-        for piece in &stage.after {
+        assert_eq!(cover(stage.after()), expected);
+        for piece in stage.after() {
             assert_ne!(piece.min().x, piece.max().x);
             assert_ne!(piece.min().y, piece.max().y);
         }
     }
-    assert_eq!(cover(&graph.remaining), expected);
+    assert_eq!(cover(graph.remaining()), expected);
 });

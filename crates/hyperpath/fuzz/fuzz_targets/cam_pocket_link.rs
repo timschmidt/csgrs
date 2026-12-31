@@ -5,7 +5,10 @@
 #![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 
 use hyperlimit::{Point2, PredicatePolicy};
-use hyperpath::{PocketLinkGraphError, RectangularPocket, rectangular_pocket_link_graph};
+use hyperpath::{
+    PocketLinkGraphError, PocketRingSide, RectangularPocket, RectangularScheduleStop,
+    rectangular_pocket_link_graph,
+};
 use hyperreal::{Rational, Real};
 use libfuzzer_sys::fuzz_target;
 
@@ -49,6 +52,12 @@ fuzz_target!(|data: &[u8]| {
     ) {
         Ok(graph) => {
             assert!(!collapsed);
+            let stop = if insets.len() == max_rings {
+                RectangularScheduleStop::LimitReached
+            } else {
+                RectangularScheduleStop::GeometryExhausted
+            };
+            assert_eq!(graph.stop, stop);
             assert_eq!(graph.rings.len(), insets.len());
             assert_eq!(graph.ring_segments.len(), insets.len() * 4);
             assert_eq!(graph.links.len(), 2 * (insets.len() - 1));
@@ -59,9 +68,20 @@ fuzz_target!(|data: &[u8]| {
                     p(width - d, height - d),
                     p(d, height - d),
                 ];
+                assert_eq!(graph.rings[index].index, index);
+                assert_eq!(graph.rings[index].inset, r(d));
+                assert_eq!(graph.rings[index].min, corners[0]);
+                assert_eq!(graph.rings[index].max, corners[2]);
+                let sides = [
+                    PocketRingSide::MinY,
+                    PocketRingSide::MaxX,
+                    PocketRingSide::MaxY,
+                    PocketRingSide::MinX,
+                ];
                 for side in 0..4 {
                     let boundary = &graph.ring_segments[4 * index + side];
                     assert_eq!(boundary.ring_index, index);
+                    assert_eq!(boundary.side, sides[side]);
                     assert_eq!(boundary.segment.start(), &corners[side]);
                     assert_eq!(boundary.segment.end(), &corners[(side + 1) % 4]);
                 }

@@ -12,13 +12,10 @@ fn original_unit_circle_zero() -> Real {
     &sine * &sine + &cosine * &cosine - Real::one()
 }
 
-/// Builds an angle-addition identity used by the strict Unknown control below.
-/// Its mathematical value is zero; the fixture tests the current proof frontier.
-fn unknown_zero() -> Real {
-    (Real::e() + Real::one()).sin()
-        - Real::e().sin() * Real::one().cos()
-        - Real::e().cos() * Real::one().sin()
-}
+/// Share the angle-addition fixture with scalar and composite policy tests.
+#[path = "../src/test_support/terminal.rs"]
+mod terminal;
+use terminal::terminally_unresolved_zero as unknown_zero;
 
 /// Checks a later certified unequal coordinate under strict/approximate/strict
 /// policies, rebuilding inputs each iteration rather than testing shared-cache replay.

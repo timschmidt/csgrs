@@ -5,6 +5,33 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Rectangular material records (2026-12-31)
+
+Hyperpath keeps a rest-material graph and its stages read-only so that
+the cuts and covers cannot change underneath their area certificates.
+Replace direct field reads on `RectangularRestMaterialGraph` and
+`RectangularRestMaterialStage` with methods of the same name. For example,
+iterate over `graph.stages()` and inspect `stage.cuts()`. Rebuild with
+`rectangular_rest_material_graph` to certify a different cutter sequence.
+
+`RectangularPocket::new` now returns `UnorderedBounds` when Y is proved
+reversed even if X is unresolved. Only retry `PredicateUnresolved` when
+further order evidence is available.
+
+## Scalar clamp (2026-12-31)
+
+Hyperlimit's `real_clamp` returns `PredicateOutcome<RealClamp>`. Match
+the decided variant before using the scalar. A proved inversion now
+gives `ReversedBounds` with the comparison receipt. Remove any handling
+of `Unknown(Unsupported)` for this case. An undecided comparison still
+returns `Unknown`.
+
+`Clamped(value)` requires verified bound order. With a terminal tie
+against a bound the expression can now contain an absolute difference
+to retain the exact projection. `UnverifiedBounds(value)` requires an
+independent order check before use. Preserve the enclosing certainty
+and stage in either case. Saving the scalar alone loses the qualification.
+
 ## Plane distance and cell bounds (2026-12-31)
 
 Hyperlimit's `compare_point_plane_distance_squared` now returns

@@ -4,8 +4,8 @@
 //! whose signs have independent defining-relation expectations. Both policies
 //! must preserve Exact certainty on these controls. The dispatch-trace test checks
 //! specific path counts; it does not count every internal arithmetic event.
-//! A guarded child-process test reconstructs the same corpus in a new process,
-//! not through native geometry serialization.
+//! A separate test runs the receipt checks in a fresh process. The child
+//! reconstructs the corpus directly from these formulas.
 
 use hyperlimit::{Certainty, Escalation, Point2, PredicateOutcome, PredicatePolicy, Sign};
 use hyperreal::Real;
@@ -164,10 +164,14 @@ fn check_frontier() {
     }
 }
 
+/// Exact output line emitted after all nine cases pass under both policies.
+const RECEIPT: &str = "verified nine orientation cases under both policies";
+
 /// Run all nine sign/stage expectations under STRICT and APPROXIMATE_512.
 #[test]
 fn interval_filter_frontier_preserves_exact_results_and_receipts() {
     check_frontier();
+    println!("\n{RECEIPT}");
 }
 
 /// Translate each triple by `(7,-5)`, then compare original and reversed traversal.
@@ -241,30 +245,18 @@ fn admitted_stage_counts_preserve_structural_and_rational_shortcuts() {
     }
 }
 
-/// Reconstruct the corpus in a child running only this test, unless the guard is present.
-///
-/// Any existing guard value runs the checks in the current process and returns.
-/// Otherwise spawn the current test executable with an exact test-name filter,
-/// set the guard and require the child to confirm that every orientation check passed.
-/// This is process isolation of the fixture run, not serialized-source replay.
+/// Run the ordinary receipt test in a separate process. The child never
+/// runs this launcher, so inherited environment flags cannot bypass the
+/// spawn. Require its confirmation line to reject a filter matching no tests.
+/// The host must support launching the current executable.
 #[test]
 fn frontier_replays_in_a_fresh_process() {
-    /// Environment presence guard that prevents recursive child spawning for this test.
-    const KEY: &str = "HYPERLIMIT_INTERVAL_FRONTIER_REPLAY";
-    /// Exact output line emitted only after the child validates the entire corpus.
-    const RECEIPT: &str = "verified nine orientation cases under both policies";
-    if std::env::var_os(KEY).is_some() {
-        check_frontier();
-        println!("\n{RECEIPT}");
-        return;
-    }
     let child = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "frontier_replays_in_a_fresh_process",
+            "interval_filter_frontier_preserves_exact_results_and_receipts",
             "--nocapture",
         ])
-        .env(KEY, "1")
         .output()
         .unwrap();
     let stdout = String::from_utf8(child.stdout).unwrap();

@@ -1942,3 +1942,198 @@ fn plane_distance_terminal_residual_keeps_the_full_expression() {
         )
     );
 }
+
+/// Require the domain decision, nearest integer and comparison count.
+/// Equality at the lower bound still consumes the upper comparison.
+#[test]
+fn clamp_distinguishes_reversed_bounds_from_refinement() {
+    use hyperlimit::{Escalation, RealClamp};
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for a in -2..=2 {
+            for b in -2..=2 {
+                for x in -3..=3 {
+                    let expected = if a > b {
+                        RealClamp::ReversedBounds
+                    } else {
+                        RealClamp::Clamped(Real::from(i32::clamp(x, a, b)))
+                    };
+                    let query = || hyperlimit::real_clamp(x.into(), &a.into(), &b.into(), policy);
+                    #[cfg(feature = "dispatch-trace")]
+                    let result = {
+                        use hyperreal::dispatch_trace as trace;
+                        trace::reset();
+                        let result = trace::with_recording(query);
+                        let counts = trace::take_trace();
+                        let n = if a > b {
+                            1
+                        } else if x < a {
+                            2
+                        } else {
+                            3
+                        };
+                        assert_eq!(
+                            counts.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                            n
+                        );
+                        assert_eq!(counts.layer_count("hyperlimit"), n);
+                        result
+                    };
+                    #[cfg(not(feature = "dispatch-trace"))]
+                    let result = query();
+                    assert_eq!(
+                        result,
+                        PredicateOutcome::decided(expected, Certainty::Exact, Escalation::Exact)
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Enclose the projected value at a precision separating multiples
+/// of 2^-640. The sine addition identity supplies the exact input zero.
+fn check_clamp_projection(value: &Real, units: i32) {
+    let shift = |power| Real::from(2).powi_i64(power).unwrap();
+    let model = Real::from(units) * shift(-640);
+    let expected = model.exact_rational_ref().unwrap();
+    let [lo, hi] = value.certified_rational_interval(-704).unwrap();
+    assert!(&lo <= expected && expected <= &hi);
+    assert!(hi - lo < *shift(-680).exact_rational_ref().unwrap());
+}
+
+/// A terminal tie may hide either sign. Test both sides of each
+/// endpoint and verify a certified singleton projects to that endpoint.
+#[test]
+fn clamp_preserves_tiny_displacements_only_inside_the_interval() {
+    use hyperlimit::{Escalation, RealClamp, RefinementNeed};
+    let h = Real::from(2).powi_i64(-640).unwrap();
+    for (a, b) in [(0, 1), (-1, 0), (0, 0)] {
+        for sign in [-1, 0, 1] {
+            let x = terminal_zero() + Real::from(sign) * &h;
+            let query = |policy| hyperlimit::real_clamp(x.clone(), &a.into(), &b.into(), policy);
+            assert_eq!(
+                query(PredicatePolicy::STRICT),
+                PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided)
+            );
+            let PredicateOutcome::Decided {
+                value: RealClamp::Clamped(got),
+                certainty: Certainty::Approximate,
+                stage: Escalation::Refined,
+            } = query(PredicatePolicy::APPROXIMATE_512)
+            else {
+                panic!("terminal projection required")
+            };
+            if a == b {
+                assert_eq!(got.exact_rational_ref(), Real::zero().exact_rational_ref());
+            }
+            check_clamp_projection(&got, i32::clamp(sign, a, b));
+        }
+    }
+}
+
+/// An endpoint tie cannot establish which supplied interval is valid.
+/// Use the conditional projection only for the analytically ordered
+/// cases, including ties with both endpoints at once.
+#[test]
+fn clamp_marks_unverified_bound_order_and_allows_strict_retry() {
+    use hyperlimit::{Escalation, RealClamp, RefinementNeed};
+    for sign in [-1, 1] {
+        for units in [-1, 1, 3] {
+            let h = Real::from(2).powi_i64(-640).unwrap();
+            let b = terminal_zero() + Real::from(2 * sign) * &h;
+            let x = terminal_zero() + Real::from(units) * &h;
+            let query = |policy| hyperlimit::real_clamp(x.clone(), &Real::zero(), &b, policy);
+            assert_eq!(
+                query(PredicatePolicy::STRICT),
+                PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided)
+            );
+            let result = query(PredicatePolicy::APPROXIMATE_512);
+            let PredicateOutcome::Decided {
+                value: RealClamp::UnverifiedBounds(candidate),
+                certainty: Certainty::Approximate,
+                stage: Escalation::Refined,
+            } = result
+            else {
+                panic!("expected conditional projection, got {result:?}")
+            };
+            if sign > 0 {
+                check_clamp_projection(&candidate, i32::clamp(units, 0, 2));
+            }
+            b.certified_rational_interval(-704).unwrap();
+            x.certified_rational_interval(-704).unwrap();
+            let result = query(PredicatePolicy::STRICT);
+            match certified(result) {
+                RealClamp::ReversedBounds if sign < 0 => (),
+                RealClamp::Clamped(value) if sign > 0 => {
+                    check_clamp_projection(&value, i32::clamp(units, 0, 2))
+                }
+                other => panic!("wrong refined domain {other:?}"),
+            }
+        }
+    }
+}
+
+/// Min and max select a borrowed candidate on a terminal tie. The
+/// smaller and larger inputs can compare equal at this precision.
+#[test]
+fn extrema_keep_the_left_reference_and_terminal_receipt_on_ties() {
+    use hyperlimit::{Escalation, RefinementNeed, real_max, real_min};
+    let zero = Real::zero();
+    let other = Real::zero();
+    for select in [real_min, real_max] {
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let exact = certified(select(&zero, &other, policy));
+            assert!(core::ptr::eq(exact, &zero));
+        }
+        for sign in [-1, 1] {
+            let left = terminal_zero() + Real::from(sign) * Real::from(2).powi_i64(-640).unwrap();
+            assert_eq!(
+                select(&left, &zero, PredicatePolicy::STRICT),
+                PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided)
+            );
+            let PredicateOutcome::Decided {
+                value,
+                certainty: Certainty::Approximate,
+                stage: Escalation::Refined,
+            } = select(&left, &zero, PredicatePolicy::APPROXIMATE_512)
+            else {
+                panic!("expected a qualified tie")
+            };
+            assert!(core::ptr::eq(value, &left));
+        }
+    }
+}
+
+/// Persist the expression before refining it. Scalar replay preserves
+/// the projected value. The caller keeps the decision receipt separately.
+#[cfg(feature = "serde")]
+#[test]
+fn clamped_scalar_replay_preserves_exact_terminal_corrections() {
+    use hyperlimit::{Escalation, RealClamp};
+    for sign in [-1, 1] {
+        let x = terminal_zero() + Real::from(sign) * Real::from(2).powi_i64(-640).unwrap();
+        let PredicateOutcome::Decided {
+            value: RealClamp::Clamped(value),
+            certainty: Certainty::Approximate,
+            stage: Escalation::Refined,
+        } = hyperlimit::real_clamp(
+            x,
+            &Real::zero(),
+            &Real::one(),
+            PredicatePolicy::APPROXIMATE_512,
+        )
+        else {
+            panic!("expected a qualified projection")
+        };
+        let bytes = value.to_bytes();
+        let json = value.to_json();
+        for projected in [
+            Real::from_bytes(&bytes).unwrap(),
+            Real::from_json(&json).unwrap(),
+        ] {
+            check_clamp_projection(&projected, sign.max(0));
+            assert_eq!(projected.to_bytes(), bytes);
+            assert_eq!(projected.to_json(), json);
+        }
+    }
+}

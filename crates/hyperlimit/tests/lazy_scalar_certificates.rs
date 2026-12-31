@@ -9,38 +9,42 @@
 use hyperlimit::{Point2, PredicatePolicy, Sign, classify_real_sign, orient2};
 use hyperreal::Real;
 
+/// Sign and orientation fixtures must produce certified decisions.
+#[path = "support/certified.rs"]
+mod receipt;
+use receipt::certified;
+
 /// Reload pi, sqrt(2), and ln(3) after removing the optional computable member.
 ///
-/// Require a positive strict scalar sign and opposite orientation signs for
-/// `(0, 0), (1, 0), (0, value)` and its reversal. The assertions extract values;
-/// they do not independently inspect certainty or require that removal found a
-/// member.
+/// Confirm the field was removed, then compare each reconstructed
+/// scalar with its source. Its sign must be positive and the orientation
+/// of (0, 0), (1, 0), (0, value) must change sign on reversal.
+/// Both policies must certify all four decisions.
 #[test]
 fn lazy_scalar_certificates_reach_strict_geometric_predicates() {
-    for value in [
+    for source in [
         Real::pi(),
         Real::from(2).sqrt().unwrap(),
         Real::from(3).ln().unwrap(),
     ] {
-        let mut wire = serde_json::to_value(value).unwrap();
-        wire.as_object_mut().unwrap().remove("computable");
-        let value = Real::from_json(&wire.to_string()).unwrap();
-        assert_eq!(
-            classify_real_sign(&value, PredicatePolicy::STRICT).value(),
-            Some(Sign::Positive)
-        );
-        // The determinant of (1, 0) and (0, value) equals value > 0.
-        let a = Point2::new(Real::zero(), Real::zero());
-        let b = Point2::new(Real::one(), Real::zero());
-        let c = Point2::new(Real::zero(), value);
-        assert_eq!(
-            orient2(&a, &b, &c, PredicatePolicy::STRICT).value(),
-            Some(Sign::Positive)
-        );
-        assert_eq!(
-            orient2(&a, &c, &b, PredicatePolicy::STRICT).value(),
-            Some(Sign::Negative)
-        );
+        let mut wire = serde_json::to_value(&source).unwrap();
+        assert!(wire.as_object_mut().unwrap().remove("computable").is_some());
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let value = Real::from_json(&wire.to_string()).unwrap();
+            assert_eq!(
+                certified(hyperlimit::compare_reals(&value, &source, policy)),
+                std::cmp::Ordering::Equal
+            );
+            assert_eq!(
+                certified(classify_real_sign(&value, policy)),
+                Sign::Positive
+            );
+            let a = Point2::new(Real::zero(), Real::zero());
+            let b = Point2::new(Real::one(), Real::zero());
+            let c = Point2::new(Real::zero(), value);
+            assert_eq!(certified(orient2(&a, &b, &c, policy)), Sign::Positive);
+            assert_eq!(certified(orient2(&a, &c, &b, policy)), Sign::Negative);
+        }
     }
 }
 

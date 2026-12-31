@@ -42,47 +42,125 @@ pub struct RectangularRestCutRecord {
 /// The stage keeps both the before/after active stock sets and per-subject
 /// subtraction records. Its `area_certification` replays the exact invariant
 /// `area(before) = area(removed) + area(after)` with constant exact
-/// `hypersolve` rows rather than trusting the construction procedure.
+/// `hypersolve` rows. The records and the receipt stay together even
+/// when a stage is cloned.
+///
+/// ```compile_fail,E0616
+/// use hyperpath::RectangularRestMaterialStage;
+/// fn discard_cuts(stage: &mut RectangularRestMaterialStage) {
+///     stage.cuts.clear();
+/// }
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct RectangularRestMaterialStage {
     /// Zero-based cutter index in the input sequence.
-    pub cutter_index: usize,
+    cutter_index: usize,
     /// Exact cutter applied at this stage.
-    pub cutter: RectangularPocket,
+    cutter: RectangularPocket,
     /// Active rest-material pieces before the cutter is applied.
-    pub before: Vec<RectangularPocket>,
+    before: Vec<RectangularPocket>,
     /// One retained subtraction record per `before` piece.
-    pub cuts: Vec<RectangularRestCutRecord>,
+    cuts: Vec<RectangularRestCutRecord>,
     /// Active rest-material pieces after the cutter is applied.
-    pub after: Vec<RectangularPocket>,
+    after: Vec<RectangularPocket>,
     /// Exact area-conservation certification for this stage.
-    pub area_certification: CandidateCertificationReport,
+    area_certification: CandidateCertificationReport,
+}
+
+impl RectangularRestMaterialStage {
+    /// Position of the cutter in the original input order, starting at zero.
+    pub const fn cutter_index(&self) -> usize {
+        self.cutter_index
+    }
+
+    /// Closed cutter applied to every active piece in this stage.
+    pub const fn cutter(&self) -> &RectangularPocket {
+        &self.cutter
+    }
+
+    /// Active pieces in subject-index order before this cut.
+    pub const fn before(&self) -> &[RectangularPocket] {
+        self.before.as_slice()
+    }
+
+    /// One subtraction per input piece, including disjoint and touching pairs.
+    pub const fn cuts(&self) -> &[RectangularRestCutRecord] {
+        self.cuts.as_slice()
+    }
+
+    /// Positive-area remainders passed to the next stage, in construction order.
+    pub const fn after(&self) -> &[RectangularPocket] {
+        self.after.as_slice()
+    }
+
+    /// Solver receipt for the equality of incoming area to removed plus outgoing area.
+    pub const fn area_certification(&self) -> &CandidateCertificationReport {
+        &self.area_certification
+    }
 }
 
 /// Retained exact rest-material graph for rectangular stock and cutters.
 ///
-/// `remaining` is the final positive-area rectangular cover after applying the
-/// cutters in input order. The graph deliberately does not canonicalize that
-/// cover into an arbitrary polygon, because source identity and exact replay
-/// are the useful handoff to downstream arrangement, linking, and stock
-/// materialization stages.
+/// Inspect the positive-area cover with [`Self::remaining`]. The graph
+/// has no mutable access to its inputs, stages or receipts. Apply a new
+/// cutter sequence with [`rectangular_rest_material_graph`] to obtain
+/// a new cover and corresponding proofs.
+///
+/// ```compile_fail,E0616
+/// use hyperpath::RectangularRestMaterialGraph;
+/// fn discard_cover(graph: &mut RectangularRestMaterialGraph) {
+///     graph.remaining.clear();
+/// }
+/// ```
+///
+/// ```compile_fail,E0616
+/// use hyperpath::RectangularRestMaterialGraph;
+/// fn discard_cuts(graph: &mut RectangularRestMaterialGraph) {
+///     graph.stages[0].cuts.clear();
+/// }
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct RectangularRestMaterialGraph {
     /// Original exact stock rectangle.
-    pub stock: RectangularPocket,
+    stock: RectangularPocket,
     /// Exact cutter rectangles in application order.
-    pub cutters: Vec<RectangularPocket>,
+    cutters: Vec<RectangularPocket>,
     /// Per-cutter retained material updates.
-    pub stages: Vec<RectangularRestMaterialStage>,
+    stages: Vec<RectangularRestMaterialStage>,
     /// Final positive-area rest-material cover.
-    pub remaining: Vec<RectangularPocket>,
+    remaining: Vec<RectangularPocket>,
     /// Exact total area-conservation certification over the whole graph.
-    pub total_area_certification: CandidateCertificationReport,
+    total_area_certification: CandidateCertificationReport,
 }
 
 impl RectangularRestMaterialGraph {
-    /// Read the stored stage and total certification summaries. Editing graph records
-    /// after construction does not recompute these receipts.
+    /// Source stock, even when its regularized material cover was empty.
+    pub const fn stock(&self) -> &RectangularPocket {
+        &self.stock
+    }
+
+    /// Original cutters in application order, including repeated cutters.
+    pub const fn cutters(&self) -> &[RectangularPocket] {
+        self.cutters.as_slice()
+    }
+
+    /// One certified stage per cutter, including cuts after complete removal.
+    pub const fn stages(&self) -> &[RectangularRestMaterialStage] {
+        self.stages.as_slice()
+    }
+
+    /// Final cover of closed rectangles with disjoint interiors.
+    pub const fn remaining(&self) -> &[RectangularPocket] {
+        self.remaining.as_slice()
+    }
+
+    /// Solver receipt for stock area minus all removals and final material.
+    pub const fn total_area_certification(&self) -> &CandidateCertificationReport {
+        &self.total_area_certification
+    }
+
+    /// Inspect every stored area receipt without rerunning the solver.
+    /// The equalities alone cannot establish that the right set was removed.
     pub fn all_area_certified(&self) -> bool {
         self.total_area_certification.all_satisfied()
             && self

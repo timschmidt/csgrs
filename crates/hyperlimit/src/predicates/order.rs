@@ -9,14 +9,17 @@
 //! Coordinate equality searches for a sufficient unequal-coordinate witness;
 //! lexicographic order instead requires earlier coordinates to compare Equal
 //! before inspecting later ones. Reference selection and reciprocal/clamp
-//! construction retain decision receipts where their return types allow it.
+//! construction retain decision receipts. A terminal tie can change the
+//! reference selected by min or max. A clamp can instead retain an exact
+//! expression for the projection when the value ties a bound.
 
 use crate::predicate::PredicatePolicy;
 use core::cmp::Ordering;
 
 use crate::geometry::{Point2, Point3};
 use crate::predicate::{Certainty, Escalation, PredicateOutcome, RefinementNeed, Sign};
-use crate::real::sub_ref;
+use crate::predicates::decision::{DecisionTrace, decided, max_certainty, max_stage};
+use crate::real::{add_ref, positive_difference, sub_ref};
 use crate::resolve::{map_outcome, resolve_real_sign_direct};
 use hyperreal::{CertifiedRealOrdering, Problem, Rational, Real, RealOrderingCertificate};
 
@@ -220,8 +223,9 @@ pub fn real_ge_with_policy(
 
 /// Return the smaller of two Real references using the policy-controlled ordering predicate.
 ///
-/// Equal selects `left`; no value is reconstructed. Preserves the comparison
-/// receipt, including qualification if the selected order is approximate.
+/// Equal selects `left`, preserving reference identity. A terminal tie
+/// can select a strictly larger value. Retain the qualification and avoid
+/// using that reference as a certified lower bound. Unknown selects neither.
 pub fn real_min_with_policy<'a>(
     left: &'a Real,
     right: &'a Real,
@@ -238,8 +242,9 @@ pub fn real_min_with_policy<'a>(
 
 /// Return the larger of two Real references using the policy-controlled ordering predicate.
 ///
-/// Equal selects `left`; no value is reconstructed. Preserves the comparison
-/// receipt, including qualification if the selected order is approximate.
+/// Equal selects `left`, preserving reference identity. A terminal tie
+/// can select a strictly smaller value. Retain the qualification and avoid
+/// using that reference as a certified upper bound. Unknown selects neither.
 pub fn real_max_with_policy<'a>(
     left: &'a Real,
     right: &'a Real,
@@ -254,89 +259,128 @@ pub fn real_max_with_policy<'a>(
     })
 }
 
-/// Clamp a Real value to an interval under an explicit predicate policy.
+/// Result of projecting onto the ordered closed interval supplied to
+/// [`crate::real_clamp`]. Keep the enclosing decision's certainty and stage.
+/// Derived equality compares variants and scalar representations.
+/// Use [`crate::compare_reals`] for numerical comparison of two projections.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RealClamp {
+    /// Bound order was certified. A terminal value comparison still
+    /// qualifies the projection even when its exact expression is retained.
+    Clamped(
+        /// Nearest value in the closed interval.
+        Real,
+    ),
+    /// The lower bound compared greater than the upper bound.
+    /// No projection exists in this order. No bounds were swapped.
+    ReversedBounds,
+    /// Bound order used the approximate terminal. A tie can hide a
+    /// reversed interval. Establish the order before relying on this value.
+    UnverifiedBounds(
+        /// Projection conditional on the supplied lower bound being
+        /// less than or equal to the upper bound.
+        Real,
+    ),
+}
+
+/// Project a scalar onto the closed interval `[min, max]`.
 ///
-/// First compares `min` with `max`; Greater returns Unknown/Unsupported at
-/// Undecided stage, rather than swapping bounds. Next compares the value with
-/// `min`, returning a clone of `min` if below. Otherwise compares with `max`,
-/// returning a clone of `max` if above or the original owned value if within.
-/// Equality at the lower bound still proceeds to the upper comparison.
+/// Compare the bounds first. A reversed pair yields [`RealClamp::ReversedBounds`]
+/// with the comparison receipt. The first unresolved comparison returns
+/// [`PredicateOutcome::Unknown`] with its own refinement need and stage.
+/// An approximate bound order yields only a [`RealClamp::UnverifiedBounds`]
+/// candidate, including when the bounds appear equal.
 ///
-/// Success joins the weakest certainty and highest stage of consumed decisions.
-/// The first Unknown stops evaluation and forwards its own hint/stage. Under
-/// an approximate policy the selected value carries that qualification; no
-/// exact interval-membership proof is added by construction.
+/// Compare the value to the lower bound next. Only a strict undershoot
+/// skips the upper comparison. For certified comparisons, return a clone
+/// of a violated bound or the original value inside the interval.
+/// An approximate tie can hide a displacement on either side. For ordered
+/// bounds `[a, b]` the projection is `x + max(a − x, 0) − max(x − b, 0)`.
+/// Form just the uncertain corrections with exact absolute differences.
+/// Each can introduce a square root. A certified singleton needs no such
+/// expression. The receipt retains every consumed terminal decision.
+/// The precision policy does not bound expression growth or total work.
+///
+/// ```
+/// use hyperlimit::{Certainty, PredicateOutcome, PredicatePolicy, Real, RealClamp, real_clamp};
+///
+/// let result = real_clamp(5.into(), &1.into(), &3.into(), PredicatePolicy::STRICT);
+/// match result {
+///     PredicateOutcome::Decided {
+///         value: RealClamp::Clamped(value), certainty: Certainty::Exact, ..
+///     } => assert_eq!(value, Real::from(3)),
+///     other => panic!("expected an exact projection, got {other:?}"),
+/// }
+/// ```
 pub fn real_clamp_with_policy(
     value: Real,
     min: &Real,
     max: &Real,
     policy: PredicatePolicy,
-) -> PredicateOutcome<Real> {
-    let mut certainty = Certainty::Exact;
-    let mut stage = Escalation::Structural;
-
-    let min_max = match compare_reals_with_policy(min, max, policy) {
-        PredicateOutcome::Decided {
-            value,
-            certainty: value_certainty,
-            stage: value_stage,
-        } => {
-            certainty = max_certainty(certainty, value_certainty);
-            stage = max_stage(stage, value_stage);
-            value
+) -> PredicateOutcome<RealClamp> {
+    let mut trace = DecisionTrace::default();
+    let order = match decided(compare_reals_with_policy(min, max, policy), &mut trace) {
+        Ok(Ordering::Greater) => {
+            return PredicateOutcome::decided(
+                RealClamp::ReversedBounds,
+                trace.certainty,
+                trace.stage,
+            );
         }
-        PredicateOutcome::Unknown { needed, stage } => {
-            return PredicateOutcome::unknown(needed, stage);
-        }
+        Ok(order) => order,
+        Err(unknown) => return unknown.into_outcome(),
     };
-    if min_max == Ordering::Greater {
-        return PredicateOutcome::unknown(RefinementNeed::Unsupported, Escalation::Undecided);
-    }
+    let verified = trace.certainty != Certainty::Approximate;
+    let finish = |value, trace: DecisionTrace| {
+        let projection = if verified {
+            RealClamp::Clamped(value)
+        } else {
+            RealClamp::UnverifiedBounds(value)
+        };
+        PredicateOutcome::decided(projection, trace.certainty, trace.stage)
+    };
 
-    match compare_reals_with_policy(&value, min, policy) {
-        PredicateOutcome::Decided {
-            value: Ordering::Less,
-            certainty: value_certainty,
-            stage: value_stage,
-        } => {
-            certainty = max_certainty(certainty, value_certainty);
-            stage = max_stage(stage, value_stage);
-            return PredicateOutcome::decided(min.clone(), certainty, stage);
-        }
-        PredicateOutcome::Decided {
-            certainty: value_certainty,
-            stage: value_stage,
-            ..
-        } => {
-            certainty = max_certainty(certainty, value_certainty);
-            stage = max_stage(stage, value_stage);
-        }
-        PredicateOutcome::Unknown { needed, stage } => {
-            return PredicateOutcome::unknown(needed, stage);
-        }
+    let terminal_tie = |comparison| {
+        matches!(
+            comparison,
+            PredicateOutcome::Decided {
+                value: Ordering::Equal,
+                certainty: Certainty::Approximate,
+                ..
+            }
+        )
+    };
+    let lower = compare_reals_with_policy(&value, min, policy);
+    match decided(lower, &mut trace) {
+        Ok(Ordering::Less) => return finish(min.clone(), trace),
+        Ok(_) => {}
+        Err(unknown) => return unknown.into_outcome(),
     }
-
-    match compare_reals_with_policy(&value, max, policy) {
-        PredicateOutcome::Decided {
-            value: Ordering::Greater,
-            certainty: value_certainty,
-            stage: value_stage,
-        } => {
-            certainty = max_certainty(certainty, value_certainty);
-            stage = max_stage(stage, value_stage);
-            PredicateOutcome::decided(max.clone(), certainty, stage)
-        }
-        PredicateOutcome::Decided {
-            certainty: value_certainty,
-            stage: value_stage,
-            ..
-        } => {
-            certainty = max_certainty(certainty, value_certainty);
-            stage = max_stage(stage, value_stage);
-            PredicateOutcome::decided(value, certainty, stage)
-        }
-        PredicateOutcome::Unknown { needed, stage } => PredicateOutcome::unknown(needed, stage),
+    let upper = compare_reals_with_policy(&value, max, policy);
+    match decided(upper, &mut trace) {
+        Ok(Ordering::Greater) => return finish(max.clone(), trace),
+        Ok(_) => {}
+        Err(unknown) => return unknown.into_outcome(),
     }
+    let lower_tie = terminal_tie(lower);
+    let upper_tie = terminal_tie(upper);
+    if !lower_tie && !upper_tie {
+        return finish(value, trace);
+    }
+    if verified && order == Ordering::Equal {
+        return finish(min.clone(), trace);
+    }
+    let above = upper_tie.then(|| positive_difference(&value, max));
+    let raised = if lower_tie {
+        add_ref(&value, &positive_difference(min, &value))
+    } else {
+        value
+    };
+    let clamped = match above {
+        Some(excess) => sub_ref(&raised, &excess),
+        None => raised,
+    };
+    finish(clamped, trace)
 }
 
 /// Compare two 2D points lexicographically by `(x, y)` with an explicit policy.
@@ -539,48 +583,6 @@ fn exact_rational_sign(value: &Rational) -> Sign {
         Ordering::Less => Sign::Negative,
         Ordering::Equal => Sign::Zero,
         Ordering::Greater => Sign::Positive,
-    }
-}
-
-/// Retains the weaker certainty by rank, choosing the left on a tie.
-#[inline(always)]
-fn max_certainty(left: Certainty, right: Certainty) -> Certainty {
-    if certainty_rank(left) >= certainty_rank(right) {
-        left
-    } else {
-        right
-    }
-}
-
-/// Ranks Exact, Filtered and Approximate for conservative receipt composition.
-#[inline(always)]
-fn certainty_rank(certainty: Certainty) -> u8 {
-    match certainty {
-        Certainty::Exact => 0,
-        Certainty::Filtered => 1,
-        Certainty::Approximate => 2,
-    }
-}
-
-/// Retains the higher-ranked stage, choosing the left on a tie.
-#[inline(always)]
-fn max_stage(left: Escalation, right: Escalation) -> Escalation {
-    if stage_rank(left) >= stage_rank(right) {
-        left
-    } else {
-        right
-    }
-}
-
-/// Ranks Structural through Undecided for summaries, not chronological traces.
-#[inline(always)]
-fn stage_rank(stage: Escalation) -> u8 {
-    match stage {
-        Escalation::Structural => 0,
-        Escalation::Filter => 1,
-        Escalation::Exact => 2,
-        Escalation::Refined => 3,
-        Escalation::Undecided => 4,
     }
 }
 
@@ -886,7 +888,7 @@ mod tests {
     }
 
     /// Checks bound/min/max/clamp values, reversed-bound rejection and strict
-    /// unresolved decisions at normalization and each value-bound comparison.
+    /// unresolved decisions at bound ordering and each value-bound comparison.
     #[test]
     fn real_min_max_clamp_and_bounds_use_order_predicates() {
         let low = real(1);
@@ -900,25 +902,34 @@ mod tests {
         assert_eq!(crate::real_max(&high, &low, APPROX).value(), Some(&high));
         assert_eq!(crate::real_max(&low, &high, APPROX).value(), Some(&high));
         assert_eq!(
-            crate::real_clamp(mid.clone(), &low, &high, APPROX).value(),
-            Some(mid)
+            crate::real_clamp(mid.clone(), &low, &high, APPROX),
+            PredicateOutcome::decided(RealClamp::Clamped(mid), Certainty::Exact, Escalation::Exact)
         );
         assert_eq!(
-            crate::real_clamp(real(0), &low, &high, APPROX).value(),
-            Some(low.clone())
+            crate::real_clamp(real(0), &low, &high, APPROX),
+            PredicateOutcome::decided(
+                RealClamp::Clamped(low.clone()),
+                Certainty::Exact,
+                Escalation::Exact
+            )
         );
         assert_eq!(
-            crate::real_clamp(real(4), &low, &high, APPROX).value(),
-            Some(high)
+            crate::real_clamp(real(4), &low, &high, APPROX),
+            PredicateOutcome::decided(
+                RealClamp::Clamped(high),
+                Certainty::Exact,
+                Escalation::Exact
+            )
         );
 
-        assert!(matches!(
+        assert_eq!(
             real_clamp_with_policy(real(2), &real(3), &real(1), PredicatePolicy::STRICT),
-            PredicateOutcome::Unknown {
-                needed: RefinementNeed::Unsupported,
-                ..
-            }
-        ));
+            PredicateOutcome::decided(
+                RealClamp::ReversedBounds,
+                Certainty::Exact,
+                Escalation::Exact
+            )
+        );
 
         let unresolved = terminally_unresolved_zero();
         assert!(matches!(

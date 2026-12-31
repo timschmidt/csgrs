@@ -1,12 +1,12 @@
-//! Exact CAM path and geometry reports.
+//! Exact rectangular stock, contour and deposition planning.
 //!
-//! Subtractive CAM commonly generates contour-parallel pocket passes by
-//! repeatedly offsetting a source boundary and cleaning the resulting
-//! arrangements. This module returns exact rectangular rings and beads
-//! immediately, and constructs link graphs directly from source geometry and
-//! process parameters. It follows Yap, "Towards Exact Geometric Computation,"
-//! by retaining exact candidate objects without implying they are accepted
-//! output before arrangement, gouge, and process predicates certify them.
+//! These operations require certified comparisons, even when the caller
+//! permits a terminal approximation. Closed rectangles include zero
+//! extents. Subtraction retains contact in its report and keeps only
+//! positive-area pieces as material. A stopped schedule can retain a
+//! certified prefix. Check its stop reason before using it as a complete
+//! plan. Count limits do not bound expression size, allocation or total
+//! work. The plans do not certify cutter clearance or process safety.
 
 use std::cmp::Ordering;
 
@@ -350,19 +350,28 @@ impl From<RectangularPocketError> for RegionBooleanError {
 }
 
 impl RectangularPocket {
-    /// Admit closed, possibly degenerate bounds after certifying coordinate order on each axis.
+    /// Admit a closed rectangle, including a point or segment.
+    ///
+    /// Check X before Y using only certified comparisons. A proved
+    /// inversion on either axis gives [`RectangularPocketError::UnorderedBounds`],
+    /// even if the other comparison is unresolved. Otherwise an undecided
+    /// order gives [`RectangularPocketError::PredicateUnresolved`].
     pub fn new(
         min: Point2,
         max: Point2,
         policy: PredicatePolicy,
     ) -> Result<Self, RectangularPocketError> {
         let policy = policy.certified_only();
+        let mut unresolved = false;
         for (low, high) in [(&min.x, &max.x), (&min.y, &max.y)] {
             match compare_reals(low, high, policy).value() {
                 Some(Ordering::Greater) => return Err(RectangularPocketError::UnorderedBounds),
                 Some(_) => {}
-                None => return Err(RectangularPocketError::PredicateUnresolved),
+                None => unresolved = true,
             }
+        }
+        if unresolved {
+            return Err(RectangularPocketError::PredicateUnresolved);
         }
         let exact = Real::exact_set_facts([&min.x, &min.y, &max.x, &max.y]);
         Ok(Self { min, max, exact })
@@ -384,7 +393,7 @@ impl RectangularPocket {
         &self.max
     }
 
-    /// Return exact-set facts for pocket coordinates.
+    /// Return structural facts captured at admission, independent of later refinements.
     pub const fn exact_facts(&self) -> &RealExactSetFacts {
         &self.exact
     }
@@ -465,6 +474,10 @@ pub fn rectangular_pocket_rings(
 /// supports, corner starts/stops, and process validation to downstream exact
 /// predicates. Width and spacing require certified positive signs. The report
 /// retains the certified prefix if the next pitch comparison is unresolved.
+/// A zero cap is an error. A center exactly half a width from the far
+/// side is included. Each line spans the full orthogonal extent, which
+/// may be zero. This checks the pitch axis only and does not account
+/// for deposition beyond the ends of a centerline.
 pub fn rectangular_beads(
     region: &RectangularPocket,
     axis: BeadFillAxis,
@@ -541,8 +554,8 @@ pub fn rectangular_beads(
 /// The graph alternates bead direction, then inserts exact straight connectors
 /// between consecutive oriented bead centerlines. It validates every generated
 /// connector endpoint with `hyperlimit` equality rather than relying on object
-/// identity, preserving the Yap-style separation between construction and
-/// predicate certification. A nonempty prefix retains its scheduler stop reason.
+/// identity. A nonempty prefix retains its scheduler stop reason.
+/// Empty geometry gives [`InfillGraphError::EmptyBeads`].
 /// An unresolved first placement returns [`InfillGraphError::PredicateUnresolved`].
 pub fn rectangular_serpentine_infill_graph(
     region: RectangularPocket,
@@ -627,12 +640,11 @@ pub fn rectangular_serpentine_infill_graph(
 
 /// Create and classify an exact rectangular support footprint.
 ///
-/// The support footprint is the overhang rectangle expanded by `xy_margin` in
-/// X and Y. The function does not clip to the base: clipping is an arrangement
-/// or mesh-domain operation and should be represented explicitly later.
-/// Instead, this returns the exact expanded footprint plus a containment
-/// status. The margin requires a nonnegative sign proof. Any proved exterior
-/// side decides containment even if a separate side is unresolved.
+/// Expand both ends of each axis by a certified nonnegative margin.
+/// Keep the full footprint, including any portion outside the base.
+/// Equality at an edge counts as containment. One exterior side suffices
+/// even if a different comparison remains unresolved. Without a violation
+/// all four inequalities must certify for [`SupportFootprintStatus::ContainedInBase`].
 pub fn rectangular_support_footprint(
     overhang: RectangularPocket,
     base: RectangularPocket,

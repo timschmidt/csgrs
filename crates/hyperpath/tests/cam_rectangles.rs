@@ -156,9 +156,9 @@ fn zero_area_stock_has_no_positive_area_remainder() {
             assert_eq!(difference.intersection, expected_contact);
             assert!(difference.remainder.is_empty());
             let graph = rectangular_rest_material_graph(stock.clone(), [cutter], policy).unwrap();
-            assert!(graph.remaining.is_empty());
-            assert!(graph.stages[0].before.is_empty());
-            assert!(graph.stages[0].cuts.is_empty());
+            assert!(graph.remaining().is_empty());
+            assert!(graph.stages()[0].before().is_empty());
+            assert!(graph.stages()[0].cuts().is_empty());
             assert!(graph.all_area_certified());
         }
     }
@@ -235,6 +235,42 @@ fn separated_rectangles_do_not_require_an_unrelated_corner_selection() {
             );
             assert_eq!(report.intersection, None);
             assert_eq!(report.remainder, vec![stock.clone()]);
+        }
+    }
+}
+
+/// Reversal on either axis suffices even when the other width
+/// is hidden by the sine addition identity. No terminal is allowed.
+#[test]
+fn reversed_axis_decides_invalidity_despite_an_unresolved_width() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for reverse_x in [false, true] {
+            let min = if reverse_x {
+                Point2::new(Real::one(), hidden_positive())
+            } else {
+                Point2::new(hidden_positive(), Real::one())
+            };
+            let max = Point2::new(Real::zero(), Real::zero());
+            let query = || RectangularPocket::new(min, max, policy);
+            #[cfg(feature = "dispatch-trace")]
+            let result = {
+                use hyperreal::dispatch_trace as trace;
+                trace::reset();
+                let result = trace::with_recording(query);
+                let counts = trace::take_trace();
+                assert_eq!(
+                    counts.operation_count("hyperlimit", "approximate_real_sign"),
+                    0
+                );
+                assert_eq!(
+                    counts.operation_count("hyperlimit", "compare_reals"),
+                    if reverse_x { 1 } else { 2 }
+                );
+                result
+            };
+            #[cfg(not(feature = "dispatch-trace"))]
+            let result = query();
+            assert_eq!(result.unwrap_err(), RectangularPocketError::UnorderedBounds);
         }
     }
 }

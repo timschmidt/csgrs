@@ -118,8 +118,10 @@ pub enum PocketLinkGraphError {
 /// The function validates that every scheduled ring has positive extent and
 /// uses the certified positive stepover to schedule nested insets. It emits four exact
 /// side-segments per ring plus a deterministic lower-left dogleg between
-/// adjacent rings. The dogleg is represented as one or two axis-aligned
-/// `LinePathSegment`s. A collapsed scheduled ring gives [`PocketLinkGraphError::DegenerateRing`].
+/// adjacent rings. Each positive stepover moves the seam in both axes.
+/// The two legs advance first in X and then in Y. An exhausted first
+/// inset gives [`PocketLinkGraphError::EmptyRings`]. A collapsed scheduled
+/// ring gives [`PocketLinkGraphError::DegenerateRing`].
 /// If the first inset is unresolved, the graph returns [`PocketLinkGraphError::UnknownComparison`].
 /// A nonempty certified prefix retains its schedule stop reason.
 ///

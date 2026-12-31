@@ -158,38 +158,62 @@ fn bench_predicates(c: &mut Criterion) {
 /// Time equality of a rational point with its clone and inequality in its y coordinate.
 ///
 /// Uses (17/3,-29/7) and (17/3,-30/7); construction is outside each timed query.
-/// Results are consumed by Criterion without asserting equality or certainty.
+/// Each query must certify the expected equality or inequality.
 fn bench_point2_equality(c: &mut Criterion) {
     let left = rational_point2(17, 3, -29, 7);
     let equal = left.clone();
     let unequal = rational_point2(17, 3, -30, 7);
     let mut group = c.benchmark_group("point2_equality");
     group.bench_function("equal_exact_rational", |bench| {
-        bench.iter(|| point2_equal(black_box(&left), black_box(&equal), APPROX))
+        bench.iter(|| {
+            assert!(receipt::certified(point2_equal(
+                black_box(&left),
+                black_box(&equal),
+                APPROX
+            )))
+        })
     });
     group.bench_function("unequal_y_exact_rational", |bench| {
-        bench.iter(|| point2_equal(black_box(&left), black_box(&unequal), APPROX))
+        bench.iter(|| {
+            assert!(!receipt::certified(point2_equal(
+                black_box(&left),
+                black_box(&unequal),
+                APPROX
+            )))
+        })
     });
     group.finish();
 }
 
 /// Compare two scalar sign calls with one paired call on the same prebuilt -7 and 11.
 ///
-/// The composed row returns both outcomes; neither row checks their values or receipts.
+/// Both rows require the certified pair (Negative, Positive) inside timing.
 fn bench_real_sign_pair(c: &mut Criterion) {
     let left = hyperreal_real(-7.0);
     let right = hyperreal_real(11.0);
     let mut group = c.benchmark_group("real_sign_pair");
     group.bench_function("composed_scalar_cascades", |bench| {
         bench.iter(|| {
-            (
-                classify_real_sign(black_box(&left), APPROX),
-                classify_real_sign(black_box(&right), APPROX),
+            assert_eq!(
+                (
+                    receipt::certified(classify_real_sign(black_box(&left), APPROX)),
+                    receipt::certified(classify_real_sign(black_box(&right), APPROX)),
+                ),
+                (Sign::Negative, Sign::Positive)
             )
         })
     });
     group.bench_function("paired_cascade", |bench| {
-        bench.iter(|| classify_real_sign_pair(black_box(&left), black_box(&right), APPROX))
+        bench.iter(|| {
+            assert_eq!(
+                receipt::certified(classify_real_sign_pair(
+                    black_box(&left),
+                    black_box(&right),
+                    APPROX
+                )),
+                (Sign::Negative, Sign::Positive)
+            )
+        })
     });
     group.finish();
 }

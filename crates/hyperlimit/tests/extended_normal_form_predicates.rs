@@ -8,9 +8,14 @@
 use std::cmp::Ordering;
 
 use hyperlimit::{
-    Certainty, PredicateOutcome, PredicatePolicy, Sign, classify_real_sign, compare_reals,
+    Certainty, Escalation, PredicateOutcome, PredicatePolicy, RefinementNeed, Sign,
+    classify_real_sign, compare_reals,
 };
 use hyperreal::{Rational, Real};
+
+/// Shared sine addition identity outside the current proof frontier.
+#[path = "../src/test_support/terminal.rs"]
+mod terminal;
 
 /// Return sine and cosine of exactly 1/10000 degree, or `pi/1800000` radians.
 fn tiny_turn() -> (Real, Real) {
@@ -75,26 +80,18 @@ fn degree_ten_unit_circle_zeros_decide_under_strict() {
 
 /// Require strict uncertainty for the angle-addition zero at `e + 1`.
 ///
-/// Approximate policy must return a decided approximate receipt; this fixture
-/// does not assert its value, uncertainty reason, or dispatch stage.
+/// A terminal zero must retain its qualification and leave a later
+/// strict query unresolved. Both refusals request real refinement.
 #[test]
 fn identities_outside_the_extended_attempt_stay_undecided() {
-    // This angle-addition fixture currently remains unresolved under STRICT.
-    // The approximate-policy assertion below checks its receipt, not its value.
-    let zero = (Real::e() + Real::one()).sin()
-        - Real::e().sin() * Real::one().cos()
-        - Real::e().cos() * Real::one().sin();
-    assert!(matches!(
-        classify_real_sign(&zero, PredicatePolicy::STRICT),
-        PredicateOutcome::Unknown { .. }
-    ));
-    assert!(matches!(
+    let zero = terminal::terminally_unresolved_zero();
+    let unknown = PredicateOutcome::unknown(RefinementNeed::RealRefinement, Escalation::Undecided);
+    assert_eq!(classify_real_sign(&zero, PredicatePolicy::STRICT), unknown);
+    assert_eq!(
         classify_real_sign(&zero, PredicatePolicy::APPROXIMATE_512),
-        PredicateOutcome::Decided {
-            certainty: Certainty::Approximate,
-            ..
-        }
-    ));
+        PredicateOutcome::decided(Sign::Zero, Certainty::Approximate, Escalation::Refined)
+    );
+    assert_eq!(classify_real_sign(&zero, PredicatePolicy::STRICT), unknown);
 }
 
 /// The original overflowing cyclotomic-order witness is positive by its angle

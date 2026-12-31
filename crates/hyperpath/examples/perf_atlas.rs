@@ -909,8 +909,8 @@ fn cam(atlas: &mut Atlas) {
                 Shaped::new(graph, |g| {
                     g.as_ref().ok().and_then(|g| {
                         paths_shape(
-                            g.remaining.len(),
-                            g.remaining
+                            g.remaining().len(),
+                            g.remaining()
                                 .iter()
                                 .flat_map(|r| [&r.min().x, &r.min().y, &r.max().x, &r.max().y]),
                         )

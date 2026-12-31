@@ -143,6 +143,15 @@ certainty in either case. An unresolved comparison returns `Unknown`.
 Ball classification also requires a certified nonnegative radius.
 A proved negative radius returns `PredicateError::NegativeRadius`.
 
+`real_min` and `real_max` borrow the left operand on a tie. An approximate
+tie can conceal a difference, so that reference alone cannot certify a
+bound. For projection onto an ordered interval, `real_clamp` returns a
+`PredicateOutcome<RealClamp>`. Match `Clamped(value)` for a projection
+with verified bound order, `ReversedBounds` for an inverted interval, or
+`UnverifiedBounds(value)` for a candidate conditional on bound order.
+Keep the receipt even when the scalar expression is exact. An unresolved
+comparison returns `Unknown`.
+
 Point equality can use any certified unequal coordinate as a complete witness,
 even when another coordinate is undecided. It checks certified coordinate
 evidence before an approximate terminal; equality still requires every coordinate.

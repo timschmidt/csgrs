@@ -180,15 +180,17 @@ them carry no import provenance.
 
 ### CAM and additive planning
 
-- `RectangularPocket::new` validates an exact axis-aligned pocket.
+- `RectangularPocket::new` accepts closed bounds, including zero width or
+  height. A proved reversal on either axis rejects the rectangle.
 - `rectangular_pocket_rings` and `rectangular_pocket_link_graph` build offset
   rings and links with explicit stop/error status.
 - `rectangular_beads` and `rectangular_serpentine_infill_graph` build supported
   additive bead and infill plans.
 - `rectangular_support_footprint` reports support coverage.
 - `intersect_rectangular_regions` and `subtract_rectangular_region` provide
-  exact set-algebra reports; `rectangular_rest_material_graph` retains staged
-  rest-material evidence.
+  exact set-algebra reports. `rectangular_rest_material_graph` retains
+  read-only cuts and area certificates. Use `stages()` for the history and
+  `remaining()` for the final positive-area cover.
 
 Freeform curved pocket trimming is not inferred from these rectangular APIs.
 

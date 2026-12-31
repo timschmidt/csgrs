@@ -21595,3 +21595,115 @@ digest `e7bec3d4b7bfab3b98d2bf556b309c848871dbdd248b17d630b9a80b2ddc2dd1`).
 - Whole-file SHA-256 `crates/hyperlimit/tests/adversarial_props.rs` `da5a3c1854abf99d17ffd5e007ffcb3d87cabc2b42c68fc7a8a736fed67673ce`
 - Whole-file SHA-256 `crates/hypersdf/src/status.rs` `95ad31eb5b86ce9aab3ad0a0ee0ba3bd12799ff28560237b8beeec43225f7ba8`
 - Whole-file SHA-256 `crates/comparisons/tests/geometry_3d.rs` `b9c4be210588916e52bf57a1b37c26fc0a105d76aa71c98d15a7491c07f0495b`
+
+## Scalar projection and rectangular material (31 December 2026)
+
+Hyperlimit owns scalar decisions and construction under P3, P4, P6
+and P8–P11. Hyperpath owns the ordered rectangle domain, certified
+schedules and the binding between material and area receipts (P19).
+Reviewed the ordering implementation, normal-form and lazy replay
+controls, orientation frontier, rectangular CAM modules, rectangle
+tests and both CAM fuzz targets. Checked changes to previously
+reviewed versions below and traced Hyperpath, HyperDRC and HyperSDF
+reference selection. The predicate benchmark and Hyperpath primitive
+test file remain partial. See the [clamp](../MIGRATIONS.md#scalar-clamp-2026-12-31)
+and [material record](../MIGRATIONS.md#rectangular-material-records-2026-12-31)
+migrations.
+
+On `c7cecf49c`, the rational interval `[1, 0]` produced Unsupported.
+For h = 2^−640, add the symbolic sine addition zero to −h and +h.
+Clamping the first to `[0, 1]` and the second to `[0, 0]` returned
+qualified values strictly below and above zero respectively, confirmed
+by comparison at precision −704. Both projections should equal zero.
+
+`RealClamp` now distinguishes a projection, a reversed interval and
+a candidate conditional on unverified bound order. Unresolved decisions
+retain their own hint and stage. For a ≤ b, the two possible corrections
+to x are max(a−x, 0) and −max(x−b, 0). Strict separation picks the
+violated bound. Only terminal ties need absolute differences. Certified
+singletons can use the endpoint directly. The decision trace still
+includes the approximate comparisons. The tests check 350 integer
+cases across both policies with one to three comparisons, both signs
+around zero, two simultaneous ties, strict retries and deterministic
+binary and JSON replay of projected expressions. Reference min and
+max still choose the left operand on a tie. Tests check object identity
+and qualification separately. A terminal selection cannot certify a bound.
+
+The inherited orientation replay guard previously allowed the parent
+to print the completion line without starting a child. The launcher
+now runs the ordinary receipt test by exact name and checks the captured
+output. Lazy replay checks that the optional field was present before
+removing it, then verifies numerical equality and certified signs under
+both policies. The shared angle-addition zero exercises refusal,
+qualified zero and a second strict refusal.
+
+In Hyperpath, an unresolved X order masked a certified inversion on Y.
+The constructor now continues past uncertainty to look for that
+witness. A proved X reversal still stops immediately. Both paths
+have comparison counts and exclude approximate decisions.
+On a 4 × 4 stock cut by a 2 × 2 interior square, clearing the last
+cover changed remaining area from 12 to zero. Clearing the cuts
+instead changed removed area from four to zero. Both edits left
+`all_area_certified()` true. Graph and stage accessors now expose
+shared views. Three E0616 controls reject mutation, with matching
+read-only controls compiled separately. The solver receipts certify
+area equations. The integer fuzz oracle independently checks removed
+and remaining cells, disjointness and stage provenance. The link
+oracle checks ring stops, insets, side labels, coordinates and doglegs.
+
+For P35–P37, see [projection costs](feature-tradeoffs.md#scalar-projection-and-interval-validity-31-december-2026).
+The clamp outcome grew by eight bytes on this host. The exact windows
+and sampled dispatch report matched the parent. The sign and equality
+benchmarks now require certified results. No speedup claim.
+
+Workspace formatting and focused Clippy passed. Hyperlimit library
+runs passed 306 default, 333 all-feature and 306 minimal tests.
+The all-feature run passed 569 including the library, plus 12
+doctests. Eight README programs, two E0506 controls, four Criterion
+cases and 119 exact scalar atlas rows passed. Rust 1.95 and nightly
+passed 123 selected tests each. WASI passed 118 and 121 with Serde
+enabled on the second run. Native hosts exercised process spawning.
+
+Hyperpath passed 11 rectangle cases on stable defaults, all features,
+Rust 1.95, nightly and WASI. Stable also passed 23 selected primitive
+tests, a dispatch control, 11 doctests, five atlas tests and eight
+Criterion cases. Nightly passed 89 selected tests including the
+rectangle cases. HyperSDF passed 59 unit and 55 adversarial tests.
+The two sanitizer targets replayed 134 fixed inputs each. The quick
+material atlas completed 37/40 rows and 48 randomized trials. Its time
+ceiling skipped three 512-cutter rows. Ordinary sampling completed
+40/40 through 512 cutters and 192 randomized trials through 128.
+
+Checked warning-denied public and private Rustdoc for Hyperlimit in
+three configurations and Hyperpath in two. Checked rendered contracts,
+links, fields and expanded documentation for 527 Hyperlimit tests and
+488 Hyperpath tests. Hidden inventories flagged 357 derived Hyperlimit
+members without direct prose, 363 with all features, and 1,159 in the
+Hyperpath test build. Raw hidden checks flagged 25 and 60 compiler Eq
+methods respectively. Verified separate generated notes. The source
+scan counted 1,300 documented block locals and 104,577 of 106,577
+literal declarations. The remainder matched 1,997 inner module docs
+and three README inclusions. All 115 integration digests matched.
+Whole-file records cover 60/73 Hyperlimit, 16/114 Hyperpath and
+1,391/3,664 Rust files overall. Checked the [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+against archived probes. No new upstream finding or full workflow run.
+
+Local evidence branch `rustdoc-order-20261231` at
+`237f1d1e4fb62c049bfb93b6eaf29a9ddb1fa544` retains
+`docs/evidence/2026-12-31-order` (143 files, 903,216 bytes,
+digest `27283cadf5a806156c8931a4519e4193f4a6bdb60b5888c4bdfd42711be80027`).
+
+- Whole-file SHA-256 `crates/hyperlimit/src/predicates/order.rs` `bbac88179f17e0a58a64037c1f9360dbf18b7c86e3c86fa63c72a21ef8f1de18`
+- Whole-file SHA-256 `crates/hyperlimit/tests/composite_policy.rs` `6536f9962d7835c6b860f64f1886df0cf51f75ec89e56b6a48a84cab29e50282`
+- Whole-file SHA-256 `crates/hyperlimit/src/lib.rs` `1473995a0e1b1a9e55ce9f3b3b16cb23c8f18dcda57d1b15d33f3f009d5c9ce9`
+- Whole-file SHA-256 `crates/hyperlimit/tests/extended_normal_form_predicates.rs` `4d1608ec939dc5dde4c07bc8bb58540e60ffd2a98583655674db406170a1a1f8`
+- Whole-file SHA-256 `crates/hyperlimit/tests/lazy_scalar_certificates.rs` `b06ef9367ac76f6c711f7e9a01280e031b3996776c3cc1a32110195c54de2bd8`
+- Whole-file SHA-256 `crates/hyperlimit/tests/predicate_filter_frontier.rs` `349b39b05421ba3c87b0b81824dab6ceadcb135943c3c24107988c8d88332592`
+- Whole-file SHA-256 `crates/hyperlimit/tests/point_equality.rs` `ce0733281d330f3c30ab2a5aacd249538ca94b1701109031bd81f7cc74069613`
+- Whole-file SHA-256 `crates/hyperpath/src/cam.rs` `4004186485bbd47ba31e93f754b3d62e8c9c9d0249877896080dfa6d1d7ac2cd`
+- Whole-file SHA-256 `crates/hyperpath/src/cam/rest.rs` `35e8e56814aa2cd5e718097287fc8e7dc2f2bddf7fcb4db1f7b3b2dbccdde3e6`
+- Whole-file SHA-256 `crates/hyperpath/src/cam/pocket_link.rs` `48b79bc176a9129fc71286a2de8159fe43996f59a9b76e782a4c4a1d3f3f6cd0`
+- Whole-file SHA-256 `crates/hyperpath/tests/cam_rectangles.rs` `27edfb4bd907c242b9624e42d298ef046e659239b89c1dc8ddf61c5f71f19391`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/fuzz_targets/cam_rest_material.rs` `d03683d3290ab8859cc59dc77ea745b9c4d5d555840483f39e6f0a030f9c521a`
+- Whole-file SHA-256 `crates/hyperpath/fuzz/fuzz_targets/cam_pocket_link.rs` `ac5fb3edf170e9a8edecc5f8b6a19921693839d9c2c764d7f3dd0b425fdb858f`
+- Whole-file SHA-256 `crates/hyperpath/examples/perf_atlas.rs` `fcbc0fc247f6aee71f880e4a90e2852d4d02c1b65dfb23d942cc05486581f417`

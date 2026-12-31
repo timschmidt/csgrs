@@ -14,6 +14,25 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Scalar projection and interval validity (31 December 2026)
+
+Keep [the clamp result](rustdoc-audit.part-6.md#scalar-projection-and-rectangular-material-31-december-2026)
+that distinguishes ordered, reversed and unverified bounds. Relative
+to `c7cecf49c`, the Linux x86-64 debug payload grew from 48 to 56 bytes
+and the enclosing outcome from 56 to 64. Each of 16 exact integer rows
+still allocated zero bytes over 256 warmed calls.
+
+Four fresh inputs tying zero at the approximate terminal on `[0, 1]`
+requested 2,016 more bytes per group of four for either sign of
+the displacement. These calls now construct a correction with an
+absolute difference. Peak and net live deltas matched the parent.
+The singleton rows retained their original allocation counts. They
+now return the endpoint on a terminal value tie. The input graphs
+outlive the measurements. Revisit correction costs when projected
+graphs are evaluated at higher precision or used in bulk.
+The `2026-12-31-order/window.log` record covers construction and drop.
+It establishes neither comparative throughput nor peak process memory.
+
 ### Plane comparisons and thin cells (31 December 2026)
 
 Keep the [distance and residual distinction](rustdoc-audit.part-6.md#distance-and-cell-evidence-31-december-2026)

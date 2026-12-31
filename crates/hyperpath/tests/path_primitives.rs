@@ -8808,42 +8808,42 @@ fn rectangular_rest_material_graph_replays_multi_cut_area_exactly() {
         rectangular_rest_material_graph(stock.clone(), cutters.clone(), PredicatePolicy::STRICT)
             .unwrap();
 
-    assert_eq!(graph.stock, stock);
-    assert_eq!(graph.cutters, cutters);
-    assert_eq!(graph.stages.len(), 3);
+    assert_eq!(graph.stock(), &stock);
+    assert_eq!(graph.cutters(), cutters);
+    assert_eq!(graph.stages().len(), 3);
     assert!(graph.all_area_certified());
-    assert!(graph.total_area_certification.all_satisfied());
+    assert!(graph.total_area_certification().all_satisfied());
     assert_eq!(graph.removed_area(), r(60));
     assert_eq!(graph.remaining_area(), r(40));
 
-    assert_eq!(graph.stages[0].cutter_index, 0);
-    assert_eq!(graph.stages[0].before.len(), 1);
-    assert_eq!(graph.stages[0].cuts.len(), 1);
-    assert_eq!(graph.stages[0].cuts[0].subject_index, 0);
+    assert_eq!(graph.stages()[0].cutter_index(), 0);
+    assert_eq!(graph.stages()[0].before().len(), 1);
+    assert_eq!(graph.stages()[0].cuts().len(), 1);
+    assert_eq!(graph.stages()[0].cuts()[0].subject_index, 0);
     assert_eq!(
-        graph.stages[0].cuts[0].removed.as_ref().unwrap().min(),
+        graph.stages()[0].cuts()[0].removed.as_ref().unwrap().min(),
         &p(2, 2)
     );
     assert_eq!(
-        graph.stages[0].cuts[0].removed.as_ref().unwrap().max(),
+        graph.stages()[0].cuts()[0].removed.as_ref().unwrap().max(),
         &p(8, 8)
     );
-    assert_eq!(graph.stages[0].after.len(), 4);
+    assert_eq!(graph.stages()[0].after().len(), 4);
 
-    assert_eq!(graph.stages[1].before.len(), 4);
+    assert_eq!(graph.stages()[1].before().len(), 4);
     assert_eq!(
-        graph.stages[1]
-            .cuts
+        graph.stages()[1]
+            .cuts()
             .iter()
             .filter(|cut| cut.removed.is_some())
             .count(),
         1
     );
-    assert_eq!(graph.stages[2].after, graph.remaining);
-    for stage in &graph.stages {
-        assert!(stage.area_certification.all_satisfied());
-        assert_eq!(stage.cuts.len(), stage.before.len());
-        for (expected, cut) in stage.cuts.iter().enumerate() {
+    assert_eq!(graph.stages()[2].after(), graph.remaining());
+    for stage in graph.stages() {
+        assert!(stage.area_certification().all_satisfied());
+        assert_eq!(stage.cuts().len(), stage.before().len());
+        for (expected, cut) in stage.cuts().iter().enumerate() {
             assert_eq!(cut.subject_index, expected);
             for piece in &cut.difference.remainder {
                 assert_ne!(piece.min().x, piece.max().x);
@@ -8879,13 +8879,17 @@ fn rectangular_rest_material_graph_handles_disjoint_touching_and_full_cover() {
     assert!(disjoint_and_touching.all_area_certified());
     assert_eq!(disjoint_and_touching.removed_area(), r(0));
     assert_eq!(disjoint_and_touching.remaining_area(), r(100));
-    assert_eq!(disjoint_and_touching.remaining.len(), 1);
+    assert_eq!(disjoint_and_touching.remaining().len(), 1);
     assert_eq!(
-        disjoint_and_touching.stages[0].cuts[0].difference.relation,
+        disjoint_and_touching.stages()[0].cuts()[0]
+            .difference
+            .relation,
         RectangularRegionRelation::Disjoint
     );
     assert_eq!(
-        disjoint_and_touching.stages[1].cuts[0].difference.relation,
+        disjoint_and_touching.stages()[1].cuts()[0]
+            .difference
+            .relation,
         RectangularRegionRelation::Touching
     );
 
@@ -8901,10 +8905,10 @@ fn rectangular_rest_material_graph_handles_disjoint_touching_and_full_cover() {
     assert!(covered.all_area_certified());
     assert_eq!(covered.removed_area(), r(100));
     assert_eq!(covered.remaining_area(), r(0));
-    assert!(covered.remaining.is_empty());
-    assert!(covered.stages[1].before.is_empty());
-    assert!(covered.stages[1].cuts.is_empty());
-    assert!(covered.stages[1].area_certification.all_satisfied());
+    assert!(covered.remaining().is_empty());
+    assert!(covered.stages()[1].before().is_empty());
+    assert!(covered.stages()[1].cuts().is_empty());
+    assert!(covered.stages()[1].area_certification().all_satisfied());
 }
 
 /// Bind the first solver symbol to a 25-unit extension and replay 100 + 25 = 125.
@@ -13860,21 +13864,21 @@ proptest! {
         let expected_remaining = r(vertical_x * horizontal_y);
         let expected_removed = r(width * height - vertical_x * horizontal_y);
 
-        prop_assert_eq!(graph.remaining.len(), 1);
-        prop_assert_eq!(graph.remaining[0].min(), &p(0, 0));
-        prop_assert_eq!(graph.remaining[0].max(), &p(vertical_x, horizontal_y));
+        prop_assert_eq!(graph.remaining().len(), 1);
+        prop_assert_eq!(graph.remaining()[0].min(), &p(0, 0));
+        prop_assert_eq!(graph.remaining()[0].max(), &p(vertical_x, horizontal_y));
         prop_assert!(graph.all_area_certified());
         prop_assert_eq!(graph.remaining_area(), expected_remaining);
         prop_assert_eq!(graph.removed_area(), expected_removed);
         prop_assert_eq!(
-            graph.remaining.iter().fold(r(0), |sum, piece| {
+            graph.remaining().iter().fold(r(0), |sum, piece| {
                 sum + piece.width() * piece.height()
             }),
             graph.remaining_area()
         );
-        for stage in &graph.stages {
-            prop_assert!(stage.area_certification.all_satisfied());
-            prop_assert_eq!(stage.cuts.len(), stage.before.len());
+        for stage in graph.stages() {
+            prop_assert!(stage.area_certification().all_satisfied());
+            prop_assert_eq!(stage.cuts().len(), stage.before().len());
         }
     }
 
