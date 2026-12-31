@@ -119,12 +119,14 @@ pub(crate) fn compare_horner_processes(
     const KEY: &str = "HYPERSOLVE_HORNER_BACKEND";
     if let Ok(backend) = std::env::var(KEY) {
         assert!(backend == "legacy" || backend == "shared");
+        // Finish libtest's single-thread progress line before emitting Horner records.
+        println!();
         run(backend == "legacy");
         return;
     }
     let process = |backend| {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", test, "--nocapture"])
+            .args(["--exact", test, "--test-threads=1", "--nocapture"])
             .env(KEY, backend)
             .output()
             .unwrap();

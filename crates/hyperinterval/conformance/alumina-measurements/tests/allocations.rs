@@ -36,6 +36,8 @@ fn cold_and_warm_allocations_match_in_fresh_processes() {
             let _ = std::hint::black_box(run(n.clone(), u.clone()));
         }
         let (result, calls, bytes) = allocations::measure(|| run(n, u));
+        // Finish libtest's single-thread progress line before emitting records.
+        println!();
         println!("ALLOC={calls},{bytes}");
         if index == 7 {
             assert_eq!((calls, bytes), (0, 0));
@@ -56,6 +58,7 @@ fn cold_and_warm_allocations_match_in_fresh_processes() {
                     .args([
                         "--exact",
                         "cold_and_warm_allocations_match_in_fresh_processes",
+                        "--test-threads=1",
                         "--nocapture",
                     ])
                     .env(SIDE, side)

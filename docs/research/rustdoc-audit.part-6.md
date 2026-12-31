@@ -18411,3 +18411,135 @@ digest `74cd87a740bc396c5ce82731821f9d656e0e7c84ee8a7ab734c9365ebcb4f076`).
 - Whole-file SHA-256 `crates/hyperinterval/tests/rational_float_projection.rs` `52354601f51d2e68885a4d220ca3f93ef8e86923bebdf156e4f88f7bd55ad4ed`
 - Whole-file SHA-256 `crates/hyperinterval/conformance/wasm-float/src/lib.rs` `ba2654e421a4ab04a3460e45c8557f45fa466c40d3622215443f8c305937e99a`
 - Whole-file SHA-256 `crates/hyperinterval/conformance/wasm-dyadic/src/lib.rs` `ab24f9c0b19cdba9de4534d9c7016043e8850cb940d9e9e03087969b7e9fbbd3`
+
+## Proposal replay and real bridges (31 December 2026)
+
+### Review and regressions
+
+Reviewed the 36 files below against
+`6274398b11a4846d677e2a11a6df88a2df7383f2` and the resulting
+sources, including generated proposal methods, the shared interval
+oracles, tests and their process and WebAssembly clients. Hyperinterval
+owns enclosure and proposal semantics. Hyperinterval and Hypersolve
+test drivers own the differential evidence (P1, P4–P6, P10, P11, P35,
+P37). No production arithmetic or dispatch order changed in this tree.
+
+- The executable ball example distinguishes an exact singleton center
+  of 1/3 from the center enclosure on a grid of spacing 1/4. Expanding
+  the latter by 1/3 gives [−1/12, 5/6]. Documented finite estimate
+  validation and the dependence of proposal division on the native
+  floating-point mode. In release replay, translation by 2^53 gave
+  [0, 0] for the proposal while exact replay gave [1/4, 3/4].
+- WASI ran two bridge tests and stopped at thread creation in the
+  combined third case. The first center reached that call before the
+  remaining two could run. The guest now checks all three centers,
+  scaled values and radius expansions against directed 512-bit MPFR
+  and GMP bounds and reads each center at four precisions. The thread
+  test repeats the same preparation. Guest inventory checks require
+  numerical and cancellation witnesses separately from OS probes.
+- With one test thread the harness prefix consumed the first record.
+  Product and Horner comparisons saw 449/450, 1,403/1,404 and
+  2,807/2,808 rows. Allocation and dispatch clients saw 1/2 and 3/4.
+  Writers now finish the progress line before emitting records.
+  The parents always request one child test thread. Complete row
+  counts, exit checks, arithmetic, trace and allocation comparisons
+  remain required.
+
+### Alumina Interface
+
+The documented Interface revision
+`ef5061183e4ccb741bb0e85fda253d1921232170` failed to compile with
+12 diagnostics. Its unit tests exposed four more implicit real
+comparisons. With firmware `2d68e82b7341db7b747b20e4ad1455a4c1113a00`
+the local Interface branch `csgrs-replay-20261231` at
+`375063868491181e385666db5f253a7e134ce839` updates callers and locks.
+The evidence below includes `interface.patch.gz` against that Interface
+parent. Reapplying it reproduced the tested sibling tree.
+
+Curve creation, splitting and evaluation now propagate failures.
+Timer tests require decided strict comparisons. The source encoder
+uses the directed bulge. Planner status tag 8 carries typed solver
+replay errors with bounded writes, preserving symbol ID, optional
+label and failure stage. Unknown scalar categories fail explicitly.
+Regression tests compare reversed arc bytes with an independently
+authored arc and error transcripts with specified byte sequences.
+The external working branch and firmware sources were left intact.
+
+### Checks and limits
+
+- The 11 Hyperinterval suites passed 50 tests each in debug and
+  release and 50 on Rust 1.95. The Rust 1.88 subset passed 19.
+  All 25 doctests passed. Ran five release examples, Clippy on
+  affected targets and 493 fixed fuzz inputs across three drivers.
+  These runs establish neither fuzz coverage nor timing improvements.
+- Eight Python checks and 329 stable WASI tests passed with nine
+  required native completions, five fresh guest replays and 450
+  rational trace rows. Rust 1.88 passed 228 guest tests,
+  six required native cases and five fresh guest replays.
+  Both bare Wasm and WASI ran the real retry export four times each
+  across two instances. Five solver tests passed natively. Release
+  guest and native runs compared all 4,212 Horner rows and passed
+  three further solver cases each.
+- Interface Core passed 201 tests and Clippy, and its fuzz client
+  passed ten reachability tests and all-target checks. Measurement
+  tests passed with tracing under one and four parent threads and
+  without tracing. Ran Clippy, the development cost program and all
+  eight probes. The release Wasm module passed 4,369 BigInt cases
+  on each of two fresh instances. Nightly warns about deprecated
+  `fetch_update` in the pinned firmware's `alumina-runtime`.
+- Hyperinterval had 56 public and 219 private pages without link
+  errors, 57 checked fields and 65 public and 158 private derived
+  methods with rendered documentation. Checked expanded inventories
+  for 50 interval tests, five measurement tests and 757 solver tests.
+  The private solver build had 2,479 pages without link errors and
+  2,342 checked fields. Its test JSON still reports 1,538 derived
+  members without direct prose. Eight hidden Eq checks in the 21
+  fuzz targets have separately verified supplementary entries.
+- Workspace formatting passed. The scan found 104,331 literal docs
+  among 106,310 declarations, 1,976 inner module comments, three
+  README inclusions, 1,298 documented locals and 115 matching
+  integration digests. The CORE report matched the archived 40
+  failures and four controls plus the R9 and T5 checks. No fresh
+  CORE run, full CI, browser or hardware qualification in this pass.
+
+Local evidence branch `rustdoc-proposal-20261231` at
+`86e1507066689bc9a7fe4dcc4a8991de34220395` retains
+`docs/evidence/2026-12-31-proposal` (144 files, 533,002 bytes,
+digest `5924dfb8763a2a019b12eb6589ca42ce79cc53fccb0dd6e51116e57f853ce1ba`).
+
+- Whole-file SHA-256 `crates/hyperinterval/src/proposal.rs` `1f5f452a80423eaa87af9760000069c1847eb988638a2822bb85ae21c14344ec`
+- Whole-file SHA-256 `crates/hyperinterval/src/real_ball.rs` `42b81191df63cd9bd8c900fc03ca27a0c746c4a0d6999ece4dab5aa1a748cdbc`
+- Whole-file SHA-256 `crates/hyperinterval/src/rational.rs` `80b8afa3d16fce8c5f35e842e55d4eb1686bf073f4e78f6c3c12553b6c512882`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/legacy_rational_product.rs` `a4168421c9f91332029ebb64ea30289ebce770b5e1f86f995fef929223a32cfe`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/rational_oracle.rs` `bcd8747f9f23b1bc5009468933b8e55bf06b4ef6afdac1593c28395280b92ff2`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/grid_oracle.rs` `c7b50f0275fb26144e88d82fa33aa2fa2ba918337f01e67f2edad0ccabdebb39`
+- Whole-file SHA-256 `crates/hyperinterval/tests/support/real_dyadic_lifecycle.rs` `5f1788a1c5e53c8baab4252d6c99b9c092a928d6e5a2621cf2c0aab06a21e817`
+- Whole-file SHA-256 `crates/hyperinterval/conformance/wasm-real-bridge/src/lib.rs` `26c4e4dcf09811728cbb826299088739b7cdf06cbde5585ff0bef9df607d041d`
+- Whole-file SHA-256 `crates/hyperinterval/conformance/host_cost.rs` `d69b283c5414adfb53311ac496304d6e1be53931ff1813d4cf4ef8afd4dd40db`
+- Whole-file SHA-256 `crates/hyperinterval/conformance/proposal_cost.rs` `2146b80f5c06d34c96db82d33f2aaf5f4f95a91b1ee38d08c480ed8315f3ef0d`
+- Whole-file SHA-256 `crates/hyperinterval/examples/proposal_replay.rs` `eb83601f791908a1e8e38129203d1004ddcda538b33e81db028d0ccfaaa307c5`
+- Whole-file SHA-256 `crates/hyperinterval/examples/real_to_dyadic.rs` `f84320ecfcf20119711b9a123b5dd48653d8b2cd5753e4aa66aba2f603e6eb6f`
+- Whole-file SHA-256 `crates/hyperinterval/examples/fixed_bounds.rs` `acb1eeb75106e3c845a7bb13959d91000e49923a77764803995a6f76cb674103`
+- Whole-file SHA-256 `crates/hyperinterval/tests/proposal.rs` `75280a1fbc984b559c144eb64080835499620d1b4b9ecccaf742b606d1ded3c9`
+- Whole-file SHA-256 `crates/hyperinterval/tests/real_bridge.rs` `6b9bb4bb2482617c0203eff00883080b8494564bed7e631dde72586892995890`
+- Whole-file SHA-256 `crates/hyperinterval/tests/real_dyadic_lifecycle.rs` `3537e54d4dd35485ecad35e40d0aa6b11334dfa648e021e6f080f7ae59aa65af`
+- Whole-file SHA-256 `crates/hyperinterval/tests/real_rational_enclosure.rs` `15244d157660eb182565068d27ad90b356634b240f9672e92b8715649ff7786c`
+- Whole-file SHA-256 `crates/hyperinterval/tests/rational_conversion.rs` `21dd4caab7474d4da220084df22d0dd218a14ede7e5aaaf3a87194847cfbd53a`
+- Whole-file SHA-256 `crates/hyperinterval/tests/fixed_host_conversion.rs` `f6c56cafe998f61e23348ec529846d4b2fdfa0c92b408a841e2d8d2ec2fda9fd`
+- Whole-file SHA-256 `crates/hyperinterval/tests/rational.rs` `03d302e14f341f496d88fe81d87fe70273535136cd14632c7e68c019762e166b`
+- Whole-file SHA-256 `crates/hyperinterval/tests/real_ball_boundary.rs` `0089f3ef7b868b7fb353d8ec4635fd64808ff4c3a96983ce66e14f305c292e82`
+- Whole-file SHA-256 `crates/hyperinterval/tests/real_ball_enclosure.rs` `8d37ade31261ee0a2ed7b39f432d2308e10d47872c10291e41569d3acc41b1bf`
+- Whole-file SHA-256 `crates/hyperinterval/tests/translated_real_ball_signal.rs` `9dffc3aa5417b40e5c12ea93ae8b01bed4282ebf2eea582bcabe294f2ad2cb4c`
+- Whole-file SHA-256 `crates/hyperinterval/tests/mpfr_cache_lifecycle.rs` `67b0a0ff09e7fdf02a856eb2b94ff471a936c3a82674bd8ebe9ff65d92ca30e3`
+- Whole-file SHA-256 `crates/hyperinterval/fuzz/fuzz_targets/constructors.rs` `e40f9ed5f76d73fb5a083f21f9bc6dd86c77918909125ba836e31dd8bb4f6c77`
+- Whole-file SHA-256 `crates/hyperinterval/fuzz/fuzz_targets/conversions.rs` `42e6ed34c4710c27f07c7bd1bf801c59123308f74323262debfad915aa6cb216`
+- Whole-file SHA-256 `crates/hyperinterval/fuzz/fuzz_targets/primitive_proposals.rs` `0765bd17a43292234732e0f978cbb8d1f61b1a5f6a38116c38998031f2dc35a7`
+- Whole-file SHA-256 `crates/hypersolve/src/test_support.rs` `de18086d984e97fa538957aa095b6514dc59dffb3d2d8ac3a0627df5caf275fd`
+- Whole-file SHA-256 `crates/hypersolve/src/interval_migration/algebraic.rs` `5da1be0e9debe14af80af2b00e7053eae7e27120599b4c9835d30f3d5470b2a1`
+- Whole-file SHA-256 `crates/hypersolve/src/interval_migration/root_isolation.rs` `987acedd870d460bafd4c5a87f85777c2263fc77bf108f436deea0c0a4a49d5f`
+- Whole-file SHA-256 `crates/hyperinterval/conformance/alumina-measurements/src/lib.rs` `6c44e4245f23ebdc8e3e6323f8ec8d67dba936575d63e7b50de6cc06341769fd`
+- Whole-file SHA-256 `crates/hyperinterval/conformance/alumina-measurements/src/bin/probe.rs` `f9afa015876606428312bfa79d78fa7d0715e23e5617480fc5c46397c3c4ad35`
+- Whole-file SHA-256 `crates/hyperinterval/conformance/alumina-measurements/src/bin/cost.rs` `f58804393907c76663c962213c6c0ca0a166ca2fae853dddd5cf5f8d447dd0b6`
+- Whole-file SHA-256 `crates/hyperinterval/conformance/alumina-measurements/wasm/src/lib.rs` `6c0c21d8701d7bb9f3e27f7d51d79b28d5661edbb8bd442619cc9a3921c90146`
+- Whole-file SHA-256 `crates/hyperinterval/conformance/alumina-measurements/tests/allocations.rs` `c59b069e2462565413976b2c60582a7786ccaa98c9254fe8de5e9ba26c7ac0f3`
+- Whole-file SHA-256 `crates/hyperinterval/conformance/alumina-measurements/tests/measurements.rs` `bdf5a93595ab79e0a8b58cb083d46364d6ac48257503b0d69083cd6f349daa6e`

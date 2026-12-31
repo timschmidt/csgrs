@@ -28,7 +28,7 @@ OS_PROBES = {
     **{suite: (case, PROCESS) for suite, (case, _) in REPLAYS.items()},
     "rational": ("product_dispatch_and_reducer_counts_match_baseline", PROCESS),
     "mpfr_cache_lifecycle": ("mpfr_oracle_caches_release_on_normal_and_unwinding_thread_exit", "failed to spawn thread:"),
-    "real_bridge": ("mpfr::real_bridges_enclose_independently_directed_mpfr_bounds", "failed to spawn thread:"),
+    "real_bridge": ("mpfr::concurrent_readers_enclose_directed_mpfr_bounds", "failed to spawn thread:"),
     "real_dyadic_lifecycle": ("concurrent_readers_share_the_translated_root_while_a_cancelled_clone_retries", "failed to spawn thread:"),
 }
 
@@ -57,8 +57,8 @@ def replay_child(args):
                      ["--env", key, os.environ[key]], Path(os.environ["SCALAR_WASI_RECEIPT"]))
 
 
-def require_guest_oracles(guest, supports_real):
-    """Require these cases to finish inside the guest even if a target gate drops them from libtest."""
+def required_guest_oracles(supports_real):
+    """List numerical witnesses that must finish inside the guest for this feature set."""
     required = {
         "fractional_power": [
             "exact_powers_above_the_storage_ceiling_keep_compact_mantissas",
@@ -95,7 +95,15 @@ def require_guest_oracles(guest, supports_real):
     if supports_real:
         required["exponential"].append("rational_exp_preserves_exact_source_and_matches_mpfr")
         required["float"].append("exact_bridges_preserve_ieee_values_and_generated_enclosures")
-    for target, cases in required.items():
+        required["real_bridge"] = ["mpfr::real_bridges_enclose_independently_directed_mpfr_bounds"]
+        required["real_dyadic_lifecycle"] = [
+            "a_cancelled_dyadic_reader_can_retry_after_an_independent_reader_refines"]
+    return required
+
+
+def require_guest_oracles(guest, supports_real):
+    """Reject missing guest checks even if a target gate drops them from libtest."""
+    for target, cases in required_guest_oracles(supports_real).items():
         for case in cases:
             if case not in guest.get(target, []):
                 raise SystemExit(f"Missing required guest oracle {target}::{case}")
@@ -144,6 +152,9 @@ def main():
         "--no-default-features", "--features", "integer,fixed,dyadic,float-proposal,float-enclosure-wasip1,serde,dispatch-trace"]
     cargo += ["test", "--locked", "--release", "-p", "hyperinterval", *features]
     guests = build_tests(cargo, ["--target", TARGET, "--lib", "--tests"], guest_env)
+    required_probes = set(OS_PROBES) if supports_real else set(REPLAYS) | {"mpfr_cache_lifecycle"}
+    if missing := required_probes - guests.keys():
+        raise SystemExit(f"Missing OS probe suites: {sorted(missing)}")
     host_cases = {}
     report = {"guest": {}, "host_required": {}, "fresh_replays": {}}
     for target, binary in sorted(guests.items()):
@@ -151,8 +162,8 @@ def main():
         names = test_names(guest)
         case, reason = OS_PROBES.get(target, (None, None))
         probe = {case} & names
-        if target in REPLAYS and not probe:
-            raise SystemExit(f"Missing original replay test {target}::{case}")
+        if target in required_probes and not probe:
+            raise SystemExit(f"Missing OS probe {target}::{case}")
         options = ["--exact", "--test-threads=1", "--nocapture"]
         log = output / f"{target}.log"
         run = execute([*guest, *options, *(["--skip", case] if probe else [])], log)

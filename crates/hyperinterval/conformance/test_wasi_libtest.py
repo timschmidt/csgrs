@@ -48,6 +48,26 @@ class Evidence(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(SystemExit):
                 listing(text)
 
+    def test_real_bridge_guest_coverage(self):
+        """A thread probe cannot replace the numerical checks in the WASI report."""
+        scalar = runpy.run_path(str(Path(__file__).with_name("wasi-tests.py")))
+        check = scalar["require_guest_oracles"]
+        required = scalar["required_guest_oracles"]
+        check(required(False), False)
+        guest = required(True)
+        check(guest, True)
+        for suite, case in [
+            ("real_bridge", "mpfr::real_bridges_enclose_independently_directed_mpfr_bounds"),
+            ("real_dyadic_lifecycle", "a_cancelled_dyadic_reader_can_retry_after_an_independent_reader_refines"),
+        ]:
+            probe, _ = scalar["OS_PROBES"][suite]
+            self.assertNotEqual(case, probe)
+            self.assertIn(case, guest[suite])
+            self.assertNotIn(suite, required(False))
+            for replacement in ([], [probe]):
+                with self.subTest(suite=suite, replacement=replacement), self.assertRaisesRegex(SystemExit, case):
+                    check(guest | {suite: replacement}, True)
+
     def test_solver_pointer_width(self):
         """The guest must run the 32-bit witness even when both listings omit it."""
         solver = runpy.run_path(str(Path(__file__).with_name("wasi-solver.py")))

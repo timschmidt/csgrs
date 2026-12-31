@@ -111,6 +111,8 @@ fn product_dispatch_and_reducer_counts_match_baseline() {
     const KEY: &str = "HYPERINTERVAL_TRACE_BACKEND";
     if let Ok(backend) = std::env::var(KEY) {
         assert!(backend == "legacy" || backend == "shared");
+        // Finish libtest's single-thread progress line before emitting trace records.
+        println!();
         let large: Rational = "123456789012345678901234567890123456789/9876543210987654321"
             .parse()
             .unwrap();
@@ -149,6 +151,7 @@ fn product_dispatch_and_reducer_counts_match_baseline() {
             .args([
                 "--exact",
                 "product_dispatch_and_reducer_counts_match_baseline",
+                "--test-threads=1",
                 "--nocapture",
             ])
             .env(KEY, backend)

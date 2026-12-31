@@ -101,7 +101,7 @@ fn real_ball_operations_retain_radius_and_uncertain_membership() {
     }
 }
 
-/// Native GMP endpoint arithmetic and directed 512-bit MPFR bounds on targets with Rug.
+/// GMP endpoint arithmetic and directed 512-bit MPFR bounds on targets with Rug.
 #[cfg(not(target_env = "msvc"))]
 mod mpfr {
     use super::*;
@@ -118,9 +118,9 @@ mod mpfr {
         assert!(mpq(b) >= *hi, "upper {b} excludes {hi}");
     }
 
-    /// Check both signs of scaling, rational-radius expansion and concurrent reads of a shared center.
-    #[test]
-    fn real_bridges_enclose_independently_directed_mpfr_bounds() {
+    /// Check scaling and radius expansion for pi, sqrt(2) and 1/3. Give the reader
+    /// each original center and its independent bounds after the same cache history.
+    fn check_scaled_centers(read: impl Fn(&Real, &Mpq, &Mpq)) {
         crate::mpfr_cache::cleanup_on_thread_exit();
         let (pi_lo, _) = Float::with_val_round(512, Constant::Pi, Round::Down);
         let (pi_hi, _) = Float::with_val_round(512, Constant::Pi, Round::Up);
@@ -168,19 +168,42 @@ mod mpfr {
                     );
                 }
             }
+            read(&center, &lo, &hi);
+        }
+    }
+
+    /// Export one certified dyadic image and compare both endpoints to the reference.
+    fn check_center(center: &Real, lo: &Mpq, hi: &Mpq, precision: i32) {
+        let range = DyadicInterval::from_real(center, precision, &mut budget())
+            .unwrap()
+            .to_rational(&mut budget())
+            .unwrap();
+        assert_encloses(&range, lo, hi);
+    }
+
+    /// Grid exponents shared by sequential and concurrent reads of each center.
+    const PRECISIONS: [i32; 4] = [-32, -64, -128, -192];
+
+    /// Complete every directed comparison even on guests without thread creation.
+    #[test]
+    fn real_bridges_enclose_independently_directed_mpfr_bounds() {
+        check_scaled_centers(|center, lo, hi| {
+            for p in PRECISIONS {
+                check_center(center, lo, hi, p);
+            }
+        });
+    }
+
+    /// Read each previously scaled center concurrently at four different precisions.
+    #[test]
+    fn concurrent_readers_enclose_directed_mpfr_bounds() {
+        check_scaled_centers(|center, lo, hi| {
             std::thread::scope(|scope| {
-                for p in [-32, -64, -128, -192] {
-                    let (center, lo, hi) = (&center, &lo, &hi);
-                    scope.spawn(move || {
-                        let range = DyadicInterval::from_real(center, p, &mut budget())
-                            .unwrap()
-                            .to_rational(&mut budget())
-                            .unwrap();
-                        assert_encloses(&range, lo, hi);
-                    });
+                for p in PRECISIONS {
+                    scope.spawn(move || check_center(center, lo, hi, p));
                 }
             });
-        }
+        });
     }
 
     /// Compare exact images over all ordered pairs from five rationals with GMP endpoint formulas.

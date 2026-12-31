@@ -153,6 +153,8 @@ fn construction_dispatch_counts_match_the_original_formula() {
         dispatch_trace::reset();
         let result = with_recording(|| run(n, u));
         let trace = dispatch_trace::take_trace();
+        // Finish libtest's single-thread progress line before emitting records.
+        println!();
         println!("TRACE={trace:?}");
         match result {
             Ok(bounds) => {
@@ -192,6 +194,7 @@ fn construction_dispatch_counts_match_the_original_formula() {
                     .args([
                         "--exact",
                         "construction_dispatch_counts_match_the_original_formula",
+                        "--test-threads=1",
                         "--nocapture",
                     ])
                     .env(SIDE, side)

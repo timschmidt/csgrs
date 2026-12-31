@@ -27,7 +27,8 @@ pub struct RealBall {
 }
 
 impl RealBall {
-    /// Validates the radius without asking for an approximation to the center.
+    /// Retain the exact center without evaluating it. A zero radius gives a
+    /// singleton. A negative radius returns [`IntervalError::NegativeRadius`].
     pub fn new(center: Real, radius: Rational) -> Result<Self, IntervalError> {
         if radius.is_negative() {
             return Err(IntervalError::NegativeRadius);
@@ -88,10 +89,27 @@ impl RealBall {
     /// the exact radius. Precision is center-grid spacing `2^precision`, not a
     /// promise about output width or radius. The radius need not be dyadic.
     ///
-    /// For example, at spacing 1/4 a center of 1/3 has bounds [1/4, 1/2].
-    /// Expanding by radius 1/3 gives rational endpoints −1/12 and 5/6.
+    /// Even a rational center is rounded onto this grid before expansion.
+    /// For an exact rational singleton independent of the requested grid,
+    /// use [`RationalInterval::from_real`] on the center.
     /// An unavailable center enclosure returns [`IntervalError::EnclosureUnavailable`].
-    /// Center evaluation and rational expansion have no total-work bound here.
+    /// Center evaluation and rational expansion have no total work or memory
+    /// bound here. Extreme grid shifts can require large allocations.
+    ///
+    /// ```
+    /// use hyperinterval::{RationalInterval, RealBall};
+    /// use hyperreal::{Rational, Real};
+    ///
+    /// let third = Rational::fraction(1, 3)?;
+    /// let ball = RealBall::new(Real::from(third.clone()), third.clone())?;
+    /// let center = RationalInterval::from_real(ball.center(), -2)?;
+    /// assert_eq!(center, RationalInterval::point(third));
+    /// // The center lies between 1/4 and 1/2. Expand both sides by 1/3.
+    /// let expanded = ball.to_rational(-2)?;
+    /// assert_eq!(expanded.into_bounds(),
+    ///            Some((Rational::fraction(-1, 12)?, Rational::fraction(5, 6)?)));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn to_rational(&self, precision: i32) -> Result<RationalInterval, IntervalError> {
         let [lower, upper] = self
             .center

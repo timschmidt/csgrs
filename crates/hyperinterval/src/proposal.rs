@@ -54,7 +54,10 @@ macro_rules! proposal {
         impl Eq for $name {}
 
         impl $name {
-            /// Validates finite ordered estimates. Signed zeros become +0.
+            /// Reject a NaN or infinity with [`IntervalError::NonFiniteEndpoint`]
+            /// before checking order. Both zero signs become +0. Finite endpoints
+            /// in descending numerical order give [`IntervalError::ReversedEndpoints`].
+            /// The bit comparison distinguishes every subnormal from zero.
             #[inline]
             pub fn new(lower: $float, upper: $float) -> Result<Self, IntervalError> {
                 Self::from_bits(lower.to_bits(), upper.to_bits())
@@ -177,8 +180,11 @@ macro_rules! proposal {
                 }
             }
 
-            /// Native quotient estimates. Rejects a zero-spanning denominator
-            /// even when the numerator is empty; this is not certified division.
+            /// Native four-corner quotient estimates. A denominator spanning
+            /// zero returns [`IntervalError::ContainsZero`] even for an empty
+            /// numerator. This check uses stored bits. A nonzero subnormal
+            /// divisor can still act as zero in native arithmetic, in which
+            /// case a nonfinite quotient gives [`IntervalError::Overflow`].
             pub fn div(&self, other: &Self) -> Result<Self, IntervalError> {
                 if let Some((a, b)) = other.estimates() {
                     if $format.compare(u64::from(a.to_bits()), 0) != Ordering::Greater

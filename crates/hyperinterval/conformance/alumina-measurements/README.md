@@ -3,11 +3,13 @@
 This unpublished standalone package checks the exact arithmetic boundary between
 Alumina's unit-bearing `BoundedMeasurement` and Hyperinterval. Keep `csgrs`,
 `alumina-interface` and `alumina-firmware` beside each other. The path dependencies
-in the lockfile do not pin those checkouts. The private library audit used
-Interface `ef5061183e4ccb741bb0e85fda253d1921232170` and firmware
-`2d68e82b7341db7b747b20e4ad1455a4c1113a00`. Interface's schedule evidence
-encoder must handle Hypersolve's `ConstraintKind::GreaterThan` to compile with
-the current solver.
+in the lockfile do not pin those checkouts. The measurement tests use
+Interface `375063868491181e385666db5f253a7e134ce839` and firmware
+`2d68e82b7341db7b747b20e4ad1455a4c1113a00`. The Interface revision
+propagates fallible curve operations and encodes signed arc bulges and
+typed solver replay failures. The [audit record](../../../../docs/research/rustdoc-audit.part-6.md#proposal-replay-and-real-bridges-31-december-2026)
+identifies the local branch and the archived patch against
+`ef5061183e4ccb741bb0e85fda253d1921232170`.
 
 From the CSGRS root:
 
