@@ -1,7 +1,8 @@
 //! Structural admission of a retained trace before routing or materialization.
 
 use super::{
-    LayoutValidationIssue, PcbRoute, PcbRouteSegment, RouteId, UndecidedOrder, required_order,
+    LayoutValidationIssue, PcbRoute, PcbRouteSegment, RouteId, UndecidedOrder, points_equal,
+    required_order,
 };
 use crate::predicate::positive;
 use hypersolve::work_budget::{BudgetExceeded, WorkKind, consume};
@@ -85,6 +86,7 @@ impl std::error::Error for RouteGeometryError {
 
 impl PcbRoute {
     /// Check width, then junctions in x/y order, then bend diameters.
+    /// A mismatch on either coordinate disproves a junction.
     /// Within each group keep the first defect or missing proof. Preserve
     /// independent findings in later groups unless the solver stops work.
     pub(super) fn validate_geometry(
@@ -119,14 +121,12 @@ impl PcbRoute {
             Ok(false)
         };
         record(RouteCheck::PositiveWidth, positive(&self.width))?;
-        'joints: for (preceding, pair) in self.segments.windows(2).enumerate() {
+        for (preceding, pair) in self.segments.windows(2).enumerate() {
             let end = pair[0].end();
             let start = pair[1].start();
             let check = RouteCheck::Junction { preceding };
-            for (left, right) in [(&end.x, &start.x), (&end.y, &start.y)] {
-                if !record(check, required_order(left, right).map(Ordering::is_eq))? {
-                    break 'joints;
-                }
+            if !record(check, points_equal(end, start))? {
+                break;
             }
         }
         for (segment, piece) in self.segments.iter().enumerate() {

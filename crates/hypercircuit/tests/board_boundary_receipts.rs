@@ -547,3 +547,56 @@ fn inset_chain_keeps_the_original_qualification() {
     );
     assert!(chain.certified().is_none());
 }
+
+/// Check both strict order constraints before declaring the box domain undecided.
+/// A certified reversal or collapse of either axis is sufficient for rejection.
+#[test]
+fn boundary_invalid_extent_overrides_unresolved_axis() {
+    let board = board();
+    let x = Real::from(5) + symbolic_zero();
+    for policy in [PredicatePolicy::APPROXIMATE_512, PredicatePolicy::STRICT] {
+        for y in [5, 6] {
+            let min = Point2::new(x.clone(), Real::from(y));
+            assert_eq!(
+                board
+                    .contains_axis_aligned_box(&min, &p(5, 5), policy)
+                    .certified()
+                    .unwrap(),
+                Err(BoardBoundaryGeometryError::InvalidBox)
+            );
+        }
+        let min = Point2::new(x.clone(), Real::from(4));
+        assert_eq!(
+            board
+                .contains_axis_aligned_box(&min, &p(5, 5), policy)
+                .certified()
+                .unwrap(),
+            Ok(Classification::Uncertain(
+                hypercurve::UncertaintyReason::Ordering
+            ))
+        );
+    }
+}
+
+/// Hyperpath admits point segments, so collapsed dimensions survive authoring.
+/// Both the structural check and promotion to a filled board must still reject them.
+#[test]
+fn boundary_zero_dimensions_retain_collapsed_edges() {
+    for (w, h) in [(0, 5), (5, 0), (0, 0)] {
+        let outline = BoardOutline::rectangle(Real::from(w), Real::from(h)).unwrap();
+        assert_eq!(outline.exterior.segments().len(), 4);
+        assert!(!outline.exterior.is_valid());
+        let failed = outline
+            .boundary_geometry(PredicatePolicy::STRICT)
+            .certified()
+            .unwrap()
+            .unwrap_err();
+        assert!(matches!(
+            failed,
+            BoardBoundaryGeometryError::Primitive {
+                source: hypercurve::CurveError::ZeroLengthLine,
+                ..
+            }
+        ));
+    }
+}

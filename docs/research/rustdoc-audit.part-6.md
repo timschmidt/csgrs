@@ -23241,3 +23241,101 @@ digest `6d77beae4996332796a88fc35fc8ac53479d00f943f11bb3e0063780051b6a60`).
 - Whole-file SHA-256 `crates/hyperpath/fuzz/fuzz_targets/specctra_route_rules.rs` `2c69c1b1dc676b42772ce1c6b89d3d1ce8865fbc7c6b20e966b0d6957cdffaf4`
 - Whole-file SHA-256 `crates/hyperpath/fuzz/fuzz_targets/specctra_route_text.rs` `b8f5de0232dcb612a51cdf175d1601eb4f4e82edf4bb1fa446ea2a6dc988fd95`
 - Whole-file SHA-256 `crates/hyperpath/fuzz/fuzz_targets/specctra_trace_rule_clearance.rs` `eed40d738ddf4093faca9b496033991c8b7d4426d79f25e5b7f00c60cf77fb27`
+
+## Wire widths and routing identity (31 December 2026)
+
+Reviewed the Hyperpath sweep and changes to Specctra, exports and
+interchange tests against `7827c16dc30af08e8db1664f37d715b3cdeba819`.
+The Hypercircuit review covers routing, route validation, board
+boundaries, their listed tests and the routing benchmark. In
+`src/layout.rs`, the Hypercircuit crate root and the layout, authoring,
+autoroute and path primitive test suites, review was limited to the
+affected callers. Hyperlimit owns scalar and point decisions.
+Hyperpath owns wire admission. Hypercircuit owns board
+validity, source matching and process intent (P4, P6, P8–P11, P30,
+P35–P37).
+
+The parent passed 72 layout and 30 selected path tests. Five added
+handoff tests failed on width admission, junctions, via inequality,
+source ID reservation and duplicate IDs. A sixth test exposed an
+undecided X order hiding a reversed Y interval. A collapsed board
+control passed on the parent.
+
+- [WireWidth](../MIGRATIONS.md#wire-widths-and-routing-identity-2026-12-31)
+  carries the checked scalar through sweeps, arcs and cubics. Both
+  policies require a sign proof. A route checks its width before
+  lowering even when empty. Zero represents the centerline. Board
+  validation requires a nonempty connected route, positive width and
+  bend diameters greater than the width.
+- Either coordinate can prove a junction broken or a via center
+  different. A certified land or drill mismatch also excludes a via.
+  Otherwise the first unresolved match blocks later sources and reports
+  the candidate, existing ID, field, need and stage. Reuse consumes the
+  source ID and mask once. A new via has a default mask and contributes
+  to the omission count. Distinct one-based candidate stems have disjoint
+  numeric suffixes. Reserving all source IDs prevents a fresh name from
+  taking an unused source identity. Append rejects duplicates within
+  each combined family before cloning the layout.
+- A collapsed or reversed box axis suffices for invalidity. Without
+  such a witness, unresolved order remains uncertain. Authoring zero
+  board dimensions retains point edges that fail contour and region
+  validation.
+- In fresh processes the parent and patched tree produced identical
+  dispatch rows for a rational sweep, via, fabrication and rule probe
+  under both policies, including ten exact comparisons and eleven
+  structural signs. Separate tests counted one width sign and no
+  approximation over 128 sweeps and over 64 arcs plus 64 cubics.
+  Straight PCB traces still classify their width for trace facts.
+
+An external caller tried 1,040 signed rational widths per policy.
+It rejected 512 negatives and checked 528 admitted widths by integer
+cross multiplication, with geometry, net and layer checks for all
+three families. Layout export uses strict policy in both rounds.
+Three complete debug runs took 32.8–34.0 ms with peak RSS of
+5,308–5,320 KiB on this host. No comparative speed claim.
+
+Passed 758 all-feature Hyperpath tests including doctests, 56
+focused default cases and both README test suites. Passed 306
+Hypercircuit library and integration cases with layout and dispatch
+tracing, 193 with DRC and LCEDA and 42 focused HyperDRC cases.
+Passed 183 selected cases on Rust 1.95 and 40 on WASI. Passed
+formatting, Hyperpath all-target and focused Hypercircuit and fuzz
+Clippy, private library docs, the Hyperpath quick start and smoke runs
+of three routing and 196 path benchmark cases. Replayed 260 fixed inputs in each of five fuzz drivers.
+Full workflows were waived. The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matched its archived probes. No new upstream run or finding.
+
+Nightly verified 1,377 private and 601 public Hyperpath pages and
+1,267 private and 667 public Hypercircuit pages, including links,
+derived methods and 1,269 and 3,526 fields respectively. Checked
+expanded documentation for 24 Hyperpath unit, 15 interchange, 449
+primitive and 306 Hypercircuit layout tests, seven
+curved routing tests, the routing benchmark and 22 fuzz binaries.
+Hidden unit pages lack direct prose for 66 Hyperpath and 278
+Hypercircuit generated Eq methods. Verified supplementary notes
+separately. Of 106,859 parsed declarations 104,853 had literal docs,
+2,003 resolved to inner module docs and three included READMEs.
+All 1,303 local declarations and 115 integration digests passed.
+Whole-file records cover 58 of 118 Hyperpath and 12 of 168 Hypercircuit
+Rust files.
+
+Local evidence branch `rustdoc-wires-20261231` at
+`3411f634f24b70705d338e1d174ff8ca244ad72d` retains
+`docs/evidence/2026-12-31-wires` (120 files, 673,576 bytes,
+digest `07888f8164c6e59f791fb7868dc42d162863ff85c5eab323bbffdfa866d363d1`).
+
+- Whole-file SHA-256 `crates/hyperpath/src/specctra.rs` `bc7fe0c485504c509c7471bda353bc8d76282cbc5d8a3a69cbbb1136ec71558e`
+- Whole-file SHA-256 `crates/hyperpath/src/swept.rs` `1cac3e84e294eb330e150ce485384b5f28358d4ae0945f45ca772431d9364023`
+- Whole-file SHA-256 `crates/hyperpath/src/lib.rs` `019e7998fdd7eaf5cb0746a2d5acb9daacb4265d2c328790bd001a6b4eef59f8`
+- Whole-file SHA-256 `crates/hyperpath/tests/specctra_interchange.rs` `d6c50af8bd7a0cd02c76ee967d8732bcea92e795781a5b86d8fb75a1ebdb8ab6`
+- Whole-file SHA-256 `crates/hypercircuit/src/routing.rs` `00a42e8d6066c97c01604a5cd1f52e8f09821410c98c68c7c0bbe0789f213300`
+- Whole-file SHA-256 `crates/hypercircuit/src/layout/route_validation.rs` `4aaf7d9d57b1d7a5f521f3324854b46abadc97462e97b273542ef821354fbef1`
+- Whole-file SHA-256 `crates/hypercircuit/src/layout/board_boundary.rs` `a44e0f21d1c2aacaaf3b15a13d7cf6c9ad3fc1dcbe37d4ce3feda1e285791d63`
+- Whole-file SHA-256 `crates/hypercircuit/tests/board_boundary_receipts.rs` `362faddda0372e2563a9b0142cf05609603c20eff6b197509348793e10a31d28`
+- Whole-file SHA-256 `crates/hypercircuit/tests/support/symbolic.rs` `01507ab1482123c13754b4615f5f0a0dd9ccad78affb43027eff603d05ae5831`
+- Whole-file SHA-256 `crates/hypercircuit/tests/support/route_handoff.rs` `592b507978c2c332119827ac56aa5b93d93381c661ef497e729f9562f6111dbd`
+- Whole-file SHA-256 `crates/hypercircuit/tests/curved_routing.rs` `1ebb6a3d1624f19955511fa7db19f43fb847e51e310ffa7856e948f19bdf1a2a`
+- Whole-file SHA-256 `crates/hypercircuit/tests/support/arc.rs` `f8283a241771e7ccb305a9771832a4848dadf9b01192938c3625181348bade18`
+- Whole-file SHA-256 `crates/hypercircuit/tests/routing_corpus.rs` `e819880e2057ec15a0564dba4f4868ab1ac2c1d889345915df11b7edcdc9a3fb`
+- Whole-file SHA-256 `crates/hypercircuit/tests/support/routing_corpus.rs` `5800690cdd93d56492d588e09e17b6a3bfacb8d124ae8d680acf8ea58a312585`
+- Whole-file SHA-256 `crates/hypercircuit/benches/routing.rs` `986cbfe648dfeef7001df0fdf2c343e09c57aa8bfa6e88cb5a68b1629b66b2c2`

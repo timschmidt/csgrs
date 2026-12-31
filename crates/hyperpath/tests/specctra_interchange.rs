@@ -116,7 +116,7 @@ fn arc_import_requires_a_certified_width_sign() {
                 assert_eq!(direct.unwrap_err(), error);
                 assert_eq!(batch.unwrap_err(), error);
             } else {
-                assert_eq!(direct.unwrap().width, Real::zero());
+                assert_eq!(direct.unwrap().width.value(), &Real::zero());
                 assert_eq!(batch.unwrap().arcs()[0].arc, arc);
             }
         }
@@ -562,6 +562,103 @@ fn rational_via_and_rule_dispatch() {
         );
         assert_eq!(
             counted.operation_count("hyperlimit", "approximate_real_sign"),
+            0
+        );
+    }
+}
+
+/// The same admitted scalar can drive a straight sweep, an arc and a cubic.
+/// Neither terminal policy nor a warm approximate zero can forge a width.
+#[test]
+fn admitted_width_survives_every_route_family() {
+    use hyperpath::{
+        CubicBezier, DiameterError, LinePathSegment, PcbTrace, SpecctraRouteArc,
+        SpecctraRouteBezier, WireWidth,
+    };
+    let tiny = -hidden_positive();
+    assert_eq!(
+        hyperlimit::classify_real_sign(&tiny, PredicatePolicy::APPROXIMATE_512).value(),
+        Some(hyperlimit::Sign::Zero)
+    );
+    for policy in POLICIES {
+        assert_eq!(
+            WireWidth::new(tiny.clone(), policy),
+            Err(DiameterError::Unresolved {
+                needed: hyperlimit::RefinementNeed::RealRefinement,
+                stage: hyperlimit::Escalation::Undecided
+            })
+        );
+        assert_eq!(
+            WireWidth::new(-Real::one(), policy),
+            Err(DiameterError::Negative)
+        );
+        let net = NetId(3);
+        let layer = TraceLayer(2);
+        let line = LinePathSegment::new(point(0, 0), point(1, 0), policy).unwrap();
+        let arc = ExplicitCircularArc::new(
+            point(1, 1),
+            Real::one(),
+            point(1, 0),
+            point(2, 1),
+            ArcDirection::Ccw,
+            policy,
+        )
+        .unwrap();
+        let bezier = CubicBezier::new(point(2, 1), point(2, 2), point(3, 2), point(4, 2));
+        for value in [Real::zero(), Real::from(2).sqrt().unwrap()] {
+            let width = WireWidth::new(value.clone(), policy).unwrap();
+            let trace = PcbTrace::new(net, layer, width.clone().sweep(line.clone()), policy);
+            let route = SpecctraRoute::with_curves(
+                vec![trace],
+                vec![],
+                vec![SpecctraRouteArc {
+                    net,
+                    layer,
+                    arc: arc.clone(),
+                    width: width.clone(),
+                }],
+                vec![SpecctraRouteBezier {
+                    net,
+                    layer,
+                    bezier: bezier.clone(),
+                    width,
+                }],
+            );
+            assert_eq!(route.traces()[0].swept().width(), &value);
+            assert_eq!(route.arcs()[0].width.value(), &value);
+            assert_eq!(route.beziers()[0].width.value(), &value);
+            assert_eq!(route.beziers()[0].bezier, bezier);
+            assert_eq!(route.arcs()[0].arc, arc);
+        }
+    }
+}
+
+/// Once admitted, a wire width can supply many sweeps without repeating the scalar proof.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn repeated_sweeps_reuse_the_width_proof() {
+    use hyperpath::{LinePathSegment, WireWidth};
+    use hyperreal::dispatch_trace;
+    for policy in POLICIES {
+        let line = LinePathSegment::new(point(1, 1), point(3, 4), policy).unwrap();
+        dispatch_trace::reset();
+        dispatch_trace::with_recording(|| {
+            let width = WireWidth::new(Real::one(), policy).unwrap();
+            for _ in 0..128 {
+                assert_eq!(width.clone().sweep(line.clone()).width(), width.value());
+            }
+        });
+        let counts = dispatch_trace::take_trace();
+        assert_eq!(
+            counts.path_count(
+                "hyperlimit",
+                "resolve_real_sign_direct",
+                "structural-real-facts"
+            ),
+            1
+        );
+        assert_eq!(
+            counts.operation_count("hyperlimit", "approximate_real_sign"),
             0
         );
     }

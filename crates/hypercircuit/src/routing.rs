@@ -4,7 +4,7 @@
 //! geometry and its certification. This module preserves that boundary in both
 //! directions without making either crate infer the other's identities.
 
-use crate::predicate::RealPredicateExt as _;
+use crate::predicate::{RealPredicateExt as _, UndecidedOrder, required_order};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -83,7 +83,8 @@ pub struct RoutingProblem {
     pub net_classes: Vec<ResolvedNetClass>,
     /// Named circuit-owned via constructions available to route adapters.
     pub via_styles: Vec<ViaStyle>,
-    /// Exact orthogonal route-search keepouts.
+    /// Route-search keepouts with a certified axis per edge. The handoff
+    /// does not establish simplicity, nonzero area or distinct vertices.
     pub keepouts: Vec<SpecctraKeepoutRecord>,
     /// Circuit-owned polygonal routing constraints retained beside geometry carriers.
     pub route_constraint_regions: Vec<RouteConstraintRegion>,
@@ -118,7 +119,8 @@ pub enum RoutingSolutionOmission {
     ),
 }
 
-/// Accepted hyperpath candidate mapped back to circuit-owned net identities.
+/// A proposal mapped back to circuit-owned net identities.
+/// Validate the resulting layout before treating its copper as accepted.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RoutingSolution {
     /// Semantic copper routes. [`Self::from_hyperpath`] emits one per line,
@@ -234,6 +236,17 @@ impl RoutingQualityReport {
     }
 }
 
+/// Part of a proposed via that still needs an equality proof before reuse.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ViaMatchCheck {
+    /// Both board coordinates of the via center must agree.
+    Center,
+    /// Full copper diameters must agree.
+    LandDiameter,
+    /// Full drill diameters must agree.
+    DrillDiameter,
+}
+
 /// Structural failure at the circuit/layout/hyperpath boundary.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RoutingAdapterError {
@@ -288,7 +301,7 @@ pub enum RoutingAdapterError {
     InvalidExistingRoute(
         /// Source route whose conversion failed.
         RouteId,
-        /// Failure to certify the straight sweep width.
+        /// Failure to certify the common wire width.
         hyperpath::DiameterError,
     ),
     /// Existing semantic via could not become an exact hyperpath via.
@@ -308,14 +321,22 @@ pub enum RoutingAdapterError {
         /// Zero-based candidate via index.
         usize,
     ),
-    /// Candidate/existing via geometry could not be compared exactly.
-    IndeterminateCandidateVia(
-        /// Zero-based candidate via index at the unresolved comparison.
-        usize,
-    ),
-    /// Generated route/via identity collided while appending a solution.
+    /// No mismatch was proved and the first available source may own the candidate.
+    IndeterminateCandidateVia {
+        /// Zero-based index in the candidate via list.
+        candidate: usize,
+        /// Existing via whose process intent might need to be reused.
+        existing: ViaId,
+        /// First unproved equality in center, land and drill order.
+        check: ViaMatchCheck,
+        /// Refinement or capability needed for that equality.
+        needed: hyperlimit::RefinementNeed,
+        /// Stage reached by the strict comparison.
+        stage: hyperlimit::Escalation,
+    },
+    /// Two route or via records in the same family would share an identity.
     IdentityCollision(
-        /// Route or via identifier already present in the corresponding layout collection.
+        /// First repeated identifier in the source or combined collection.
         String,
     ),
 }
@@ -369,8 +390,18 @@ impl std::fmt::Display for RoutingAdapterError {
             Self::MissingCandidateViaDrill(index) => {
                 write!(formatter, "candidate via {index} has no drill diameter")
             }
-            Self::IndeterminateCandidateVia(index) => {
-                write!(formatter, "candidate via {index} geometry is indeterminate")
+            Self::IndeterminateCandidateVia {
+                candidate,
+                existing,
+                check,
+                needed,
+                stage,
+            } => {
+                write!(
+                    formatter,
+                    "candidate via {candidate} may match {} on {check:?}, needs {needed:?} after {stage:?}",
+                    existing.as_str()
+                )
             }
             Self::IdentityCollision(identity) => {
                 write!(formatter, "routed feature identity collides: {identity}")
@@ -592,6 +623,77 @@ impl RoutingProblemReport {
     }
 }
 
+/// Collect one family of routing identities in source order and stop at
+/// the first duplicate. Borrow the strings until the handoff is complete.
+fn unique_routing_ids<'a>(
+    ids: impl Iterator<Item = &'a str>,
+) -> Result<BTreeSet<&'a str>, RoutingAdapterError> {
+    let mut reserved = BTreeSet::new();
+    for id in ids {
+        if !reserved.insert(id) {
+            return Err(RoutingAdapterError::IdentityCollision(id.to_owned()));
+        }
+    }
+    Ok(reserved)
+}
+
+/// Reserve the one-based candidate position as the stem. Different positions
+/// have disjoint sets of numeric suffixes. At most one extra probe per
+/// reserved source ID is needed across the entire candidate.
+fn fresh_via_id(index: usize, reserved: &BTreeSet<&str>) -> ViaId {
+    let mut name = format!("autoroute-via-{}", index + 1);
+    if reserved.contains(name.as_str()) {
+        let stem = name;
+        let mut suffix = 1_usize;
+        loop {
+            name = format!("{stem}-{suffix}");
+            if !reserved.contains(name.as_str()) {
+                break;
+            }
+            suffix += 1;
+        }
+    }
+    ViaId::new(name).expect("generated via id is non-empty")
+}
+
+/// Test geometry after net, layer span and plating agree. Keep the first
+/// refusal only if no independent field proves the vias distinct.
+fn via_geometry_matches(
+    existing: &PcbVia,
+    via: &PcbViaStack,
+    drill: &Real,
+) -> Result<bool, (ViaMatchCheck, UndecidedOrder)> {
+    let mut unresolved = match crate::layout::points_equal(&existing.center, via.center()) {
+        Ok(false) => return Ok(false),
+        Ok(true) => None,
+        Err(reason) => Some((ViaMatchCheck::Center, reason)),
+    };
+    for (check, left, right) in [
+        (
+            ViaMatchCheck::LandDiameter,
+            &existing.land_diameter,
+            via.land_diameter(),
+        ),
+        (
+            ViaMatchCheck::DrillDiameter,
+            &existing.drill_diameter,
+            drill,
+        ),
+    ] {
+        match required_order(left, right) {
+            Ok(Ordering::Equal) => {}
+            Ok(_) => return Ok(false),
+            Err(reason) => {
+                unresolved.get_or_insert((check, reason));
+            }
+        }
+    }
+    match unresolved {
+        Some(reason) => Err(reason),
+        None => Ok(true),
+    }
+}
+
 impl RoutingSolution {
     /// Evaluates deterministic exact route-quality metrics against one retained problem.
     ///
@@ -698,10 +800,15 @@ impl RoutingSolution {
     /// Each family receives fresh one-based route IDs in its own input order.
     /// Original mixed-route grouping and identifiers are unavailable.
     ///
-    /// Reuse each matching existing via at most once, preserving mask intent.
-    /// Other vias receive default masks and contribute to the omission count.
-    /// Unknown aliases, missing drill diameters and unresolved via comparisons
-    /// abort conversion. This step does not validate a replacement board.
+    /// Reuse the first unused matching source via in problem order, preserving
+    /// its identity and mask intent. A different center, land or drill rules
+    /// out a source even when another comparison is undecided. If an earlier
+    /// source could still match, stop before assigning a later source's mask.
+    /// A new via receives the default mask and contributes to the omission count.
+    /// For a nonempty via list, reserve all existing via IDs and reject duplicates.
+    /// New IDs use the one-based candidate position with a numeric suffix if needed.
+    /// Unknown aliases and missing drill diameters also abort conversion.
+    /// Validate the replacement board separately.
     pub fn from_hyperpath(
         problem: &RoutingProblem,
         candidate: &SpecctraRoute,
@@ -735,7 +842,7 @@ impl RoutingSolution {
                     .expect("generated route id is non-empty"),
                 net,
                 layer: arc.layer,
-                width: arc.width.clone(),
+                width: arc.width.value().clone(),
                 segments: vec![arc.arc.clone().into()],
             });
         }
@@ -750,12 +857,17 @@ impl RoutingSolution {
                     .expect("generated route id is non-empty"),
                 net,
                 layer: bezier.layer,
-                width: bezier.width.clone(),
+                width: bezier.width.value().clone(),
                 segments: vec![bezier.bezier.clone().into()],
             });
         }
 
         let mut vias = Vec::with_capacity(candidate.vias().len());
+        let reserved = if candidate.vias().is_empty() {
+            BTreeSet::new()
+        } else {
+            unique_routing_ids(problem.existing_vias.iter().map(|via| via.id.as_str()))?
+        };
         let mut retained_existing = BTreeSet::new();
         let mut unknown_via_mask_intent = 0;
         for (index, via) in candidate.vias().iter().enumerate() {
@@ -778,16 +890,17 @@ impl RoutingSolution {
                 {
                     continue;
                 }
-                let geometry_matches = existing
-                    .center
-                    .x
-                    .predicate_eq(&via.center().x)
-                    .zip(existing.center.y.predicate_eq(&via.center().y))
-                    .zip(existing.land_diameter.predicate_eq(via.land_diameter()))
-                    .zip(existing.drill_diameter.predicate_eq(&drill_diameter))
-                    .map(|(((x, y), land), drill)| x && y && land && drill)
-                    .ok_or(RoutingAdapterError::IndeterminateCandidateVia(index))?;
-                if geometry_matches {
+                if via_geometry_matches(existing, via, &drill_diameter).map_err(
+                    |(check, UndecidedOrder { needed, stage })| {
+                        RoutingAdapterError::IndeterminateCandidateVia {
+                            candidate: index,
+                            existing: existing.id.clone(),
+                            check,
+                            needed,
+                            stage,
+                        }
+                    },
+                )? {
                     matching_existing = Some((existing_index, existing));
                     break;
                 }
@@ -799,8 +912,7 @@ impl RoutingSolution {
             }
             unknown_via_mask_intent += 1;
             vias.push(PcbVia {
-                id: ViaId::new(format!("autoroute-via-{}", index + 1))
-                    .expect("generated via id is non-empty"),
+                id: fresh_via_id(index, &reserved),
                 net,
                 start_layer: via.start_layer(),
                 end_layer: via.end_layer(),
@@ -833,38 +945,18 @@ impl RoutingSolution {
         result
     }
 
-    /// Append routes and vias to a copy, rejecting collisions against existing
-    /// IDs within each family. Duplicates internal to the candidate and
-    /// physical validity remain the caller’s validation responsibility.
+    /// Append to a copy only if the combined route IDs and combined via
+    /// IDs are unique within their respective families. Check the layout
+    /// before the proposal in each family. Validate physical rules separately.
     pub fn append_to(&self, layout: &PcbLayout) -> Result<PcbLayout, RoutingAdapterError> {
-        let route_ids = layout
-            .routes
-            .iter()
-            .map(|route| route.id.as_str())
-            .collect::<BTreeSet<_>>();
-        if let Some(route) = self
-            .routes
-            .iter()
-            .find(|route| route_ids.contains(route.id.as_str()))
-        {
-            return Err(RoutingAdapterError::IdentityCollision(
-                route.id.as_str().to_owned(),
-            ));
-        }
-        let via_ids = layout
-            .vias
-            .iter()
-            .map(|via| via.id.as_str())
-            .collect::<BTreeSet<_>>();
-        if let Some(via) = self
-            .vias
-            .iter()
-            .find(|via| via_ids.contains(via.id.as_str()))
-        {
-            return Err(RoutingAdapterError::IdentityCollision(
-                via.id.as_str().to_owned(),
-            ));
-        }
+        unique_routing_ids(
+            layout
+                .routes
+                .iter()
+                .chain(&self.routes)
+                .map(|r| r.id.as_str()),
+        )?;
+        unique_routing_ids(layout.vias.iter().chain(&self.vias).map(|v| v.id.as_str()))?;
         let mut result = layout.clone();
         result.routes.extend(self.routes.clone());
         result.vias.extend(self.vias.clone());

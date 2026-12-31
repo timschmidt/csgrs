@@ -2637,3 +2637,6 @@ fn kicad_dimension_applies_to_written_segments_only() {
             .is_empty()
     );
 }
+
+#[path = "support/route_handoff.rs"]
+mod route_handoff;

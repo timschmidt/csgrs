@@ -266,6 +266,9 @@ the planner or certifier with the original geometry and intended limits.
   from_records, from_trace_and_via_records,
   from_trace_via_and_arc_records}` retains traces, exact arcs, and cubic
   Béziers.
+- Construct arc and cubic widths with `WireWidth::new(diameter, policy)`.
+  Borrow the exact diameter with `value()` or consume the width with
+  `sweep(line)` for a straight segment. Zero retains the bare centerline.
 - Keep the result of `parse_specctra_grid_route_records` for net and layer
   aliases, integer coordinates, grid denominators, keepouts and rules.
   `import_specctra_text_route` returns traces, vias and circular arcs

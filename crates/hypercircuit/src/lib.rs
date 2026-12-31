@@ -523,7 +523,7 @@ pub use route_constraints::{
 pub use routing::{
     RoutingAdapterError, RoutingProblem, RoutingProblemOmission, RoutingProblemReport,
     RoutingQualityIssue, RoutingQualityNetEvidence, RoutingQualityReport, RoutingQualityStatus,
-    RoutingSolution, RoutingSolutionOmission, RoutingTerminal,
+    RoutingSolution, RoutingSolutionOmission, RoutingTerminal, ViaMatchCheck,
 };
 /// Validate circuit-linked symbols, wires and sheet connections before rendering schematic
 /// pages.

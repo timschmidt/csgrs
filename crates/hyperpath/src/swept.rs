@@ -55,6 +55,53 @@ pub(crate) fn diameter_is_zero(
     }
 }
 
+/// Full diameter of a wire or swept tool, with a certified nonnegative sign.
+///
+/// Construct this once for a path that shares one width across several
+/// centerlines. Zero represents a bare centerline. Board fabrication may
+/// require positive copper and impose further limits on bends.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WireWidth(
+    /// Original exact scalar retained after the sign check.
+    Real,
+);
+
+impl WireWidth {
+    /// Reject a negative or unproved diameter. Both policies require a
+    /// certified sign, even when a terminal estimate would give zero.
+    pub fn new(value: Real, policy: PredicatePolicy) -> Result<Self, DiameterError> {
+        diameter_is_zero(&value, policy)?;
+        Ok(Self(value))
+    }
+
+    /// Borrow the original diameter without exposing mutable access to the checked scalar.
+    pub const fn value(&self) -> &Real {
+        &self.0
+    }
+
+    /// Sweep the certified disk along one segment. Retain the endpoint
+    /// and diameter facts without repeating the sign check.
+    pub fn sweep(self, centerline: LinePathSegment) -> SweptLineSegment {
+        let Self(width) = self;
+        let coordinates = [
+            &centerline.start().x,
+            &centerline.start().y,
+            &centerline.end().x,
+            &centerline.end().y,
+            &width,
+        ];
+        let facts = SweptLineSegmentFacts {
+            exact: Real::exact_set_facts(coordinates),
+            width_nonnegative: Some(true),
+        };
+        SweptLineSegment {
+            centerline,
+            width,
+            facts,
+        }
+    }
+}
+
 /// Cached facts for a swept line segment.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SweptLineSegmentFacts {
@@ -83,23 +130,7 @@ impl SweptLineSegment {
         width: Real,
         policy: PredicatePolicy,
     ) -> Result<Self, DiameterError> {
-        diameter_is_zero(&width, policy)?;
-        let coordinates = [
-            &centerline.start().x,
-            &centerline.start().y,
-            &centerline.end().x,
-            &centerline.end().y,
-            &width,
-        ];
-        let facts = SweptLineSegmentFacts {
-            exact: Real::exact_set_facts(coordinates),
-            width_nonnegative: Some(true),
-        };
-        Ok(Self {
-            centerline,
-            width,
-            facts,
-        })
+        Ok(WireWidth::new(width, policy)?.sweep(centerline))
     }
 
     /// Return centerline geometry.

@@ -2272,7 +2272,7 @@ fn admission_route_unresolved_bend() {
     );
 }
 
-/// The y comparison is reached only after the common x coordinate is proved.
+/// Equal x coordinates leave an unresolved y comparison as the junction refusal.
 #[test]
 fn admission_route_unresolved_junction() {
     let y = Real::one() + symbolic::symbolic_zero();

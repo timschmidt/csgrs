@@ -92,7 +92,9 @@ impl BoardContour {
     }
 
     /// Join consecutive vertices and close the last edge under the circuit predicate policy.
-    /// Empty input yields an empty authored contour. A repeated vertex can fail line construction.
+    /// Empty input yields an empty contour. Repeated vertices can produce
+    /// zero-length edges that fail [`Self::is_valid`]. Undecided endpoint
+    /// order prevents construction of the affected line.
     pub fn polygon(vertices: Vec<Point2>) -> Result<Self, LinePathSegmentError> {
         if vertices.is_empty() {
             return Ok(Self::default());
@@ -132,7 +134,9 @@ impl BoardContour {
     }
 
     /// Check distinct edge endpoints and cyclic adjacency, requiring at least two edges
-    /// for a curved loop or three straight edges. An undecided comparison fails this check.
+    /// for a curved loop or three straight edges. One unequal coordinate
+    /// proves an edge is nontrivial. Each join needs equality on both axes.
+    /// A missing proof for either condition returns `false`.
     /// Filled-region admission is handled by Hypercurve.
     pub fn is_valid(&self) -> bool {
         if self.segments.len() < 2
@@ -140,14 +144,14 @@ impl BoardContour {
             || self
                 .segments
                 .iter()
-                .any(|segment| points_equal(segment.start(), segment.end()) != Some(false))
+                .any(|segment| points_equal(segment.start(), segment.end()) != Ok(false))
         {
             return false;
         }
         self.segments
             .iter()
             .zip(self.segments.iter().cycle().skip(1))
-            .all(|(left, right)| points_equal(left.end(), right.start()) == Some(true))
+            .all(|(left, right)| points_equal(left.end(), right.start()) == Ok(true))
     }
 }
 
@@ -646,7 +650,8 @@ impl BoardBoundaryGeometry {
 
     /// Check strict containment of a closed rectangle, including wholly
     /// enclosed boundary loops. Each minimum coordinate must be strictly
-    /// less than the corresponding maximum.
+    /// less than the corresponding maximum. A reversed or collapsed axis
+    /// proves the box invalid even if the other order is unresolved.
     pub fn contains_axis_aligned_box(
         &self,
         min: &Point2,
@@ -654,12 +659,16 @@ impl BoardBoundaryGeometry {
         policy: PredicatePolicy,
     ) -> Provisional<Result<Classification<bool>, BoardBoundaryGeometryError>> {
         hypercurve::evaluate_under(policy, || {
+            let mut undecided = false;
             for (lower, upper) in [(&min.x, &max.x), (&min.y, &max.y)] {
                 match lower.predicate_cmp(upper) {
                     Some(Ordering::Less) => {}
                     Some(_) => return Err(BoardBoundaryGeometryError::InvalidBox),
-                    None => return Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
+                    None => undecided = true,
                 }
+            }
+            if undecided {
+                return Ok(Classification::Uncertain(UncertaintyReason::Ordering));
             }
             let corners = [
                 Point2::new(min.x.clone(), min.y.clone()),
@@ -1040,8 +1049,10 @@ pub struct BoardOutline {
 impl BoardOutline {
     /// Creates an axis-aligned rectangular board from the origin to `(width, height)`.
     ///
-    /// A zero dimension fails line construction. A negative dimension places the
-    /// corresponding side on the negative axis.
+    /// A negative dimension places the corresponding side on the negative
+    /// axis. Zero retains collapsed edges, which fail [`BoardContour::is_valid`]
+    /// and [`Self::boundary_geometry`]. An undecided endpoint order prevents
+    /// construction of the corresponding line.
     pub fn rectangle(width: Real, height: Real) -> Result<Self, LinePathSegmentError> {
         Ok(Self {
             exterior: vec![

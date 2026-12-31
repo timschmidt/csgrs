@@ -11746,7 +11746,7 @@ fn specctra_grid_arc_wire_round_trips_and_retains_exact_arc() {
         ExplicitArcSweepClass::LessThanHalfTurn
     );
     assert_eq!(route.arcs().len(), 1);
-    assert_eq!(route.arcs()[0].width, r(2));
+    assert_eq!(route.arcs()[0].width.value(), &r(2));
     assert!(route.traces().is_empty());
 }
 
@@ -12968,7 +12968,7 @@ proptest! {
         prop_assert!(parsed.traces.is_empty());
         prop_assert_eq!(route.arcs().len(), 1);
         prop_assert_eq!(&route.arcs()[0].arc, &exact.arc);
-        prop_assert_eq!(&route.arcs()[0].width, &exact.width);
+        prop_assert_eq!(route.arcs()[0].width.value(), &exact.width);
         let d = i64::try_from(grid_denominator).unwrap();
         let arc = &route.arcs()[0].arc;
         prop_assert_eq!(arc.center(), &p(0, 0));
@@ -12976,7 +12976,7 @@ proptest! {
         prop_assert_eq!(arc.start(), &pq(radius, d, 0, 1));
         prop_assert_eq!(arc.end(), &pq(0, 1, radius, d));
         prop_assert_eq!(arc.direction(), ArcDirection::Ccw);
-        prop_assert_eq!(&route.arcs()[0].width, &rq(i64::from(width), d));
+        prop_assert_eq!(route.arcs()[0].width.value(), &rq(i64::from(width), d));
     }
 
     /// Three integer path points yield exactly two wires. The middle vertex must be the

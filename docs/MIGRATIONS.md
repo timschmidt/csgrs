@@ -5,6 +5,34 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Wire widths and routing identity (2026-12-31)
+
+Construct the `width` of a Hyperpath `SpecctraRouteArc` or
+`SpecctraRouteBezier` with `WireWidth::new(value, policy)?`. Use
+`width.value()` to borrow the exact diameter or `width.sweep(line)` to
+consume the checked width for a straight segment. Zero represents the
+centerline. Hypercircuit's `PcbRoute::to_hyperpath` now checks the common
+width even for empty or curve-only routes. Handle `DiameterError` before
+using the result. Layout validation still requires a nonempty, connected
+route with positive copper width.
+
+When matching `RoutingAdapterError::IndeterminateCandidateVia`, use the
+fields `candidate`, `existing`, `check`, `needed` and `stage`. The candidate
+index is zero-based. `ViaMatchCheck` identifies the first unresolved
+comparison for a possible source via. A proved difference in either
+coordinate or diameter rules out that source. Otherwise an unresolved
+earlier match blocks reuse of a later via's mask.
+
+For a nonempty candidate via list, supply unique source via IDs. A new
+`autoroute-via-N` gets a numeric suffix if its name is reserved. Read the ID
+from the returned record. `RoutingSolution::append_to` rejects repeated
+IDs anywhere in the combined route list or the combined via list.
+
+A reversed or collapsed axis now yields `InvalidBox` from
+`BoardBoundaryGeometry::contains_axis_aligned_box` even when the other
+axis order is undecided. Authoring a rectangular outline alone does
+not prove a valid filled board.
+
 ## Hyperpath wire and via admission (2026-12-31)
 
 Match `DiameterError` from `SweptLineSegment::new` and

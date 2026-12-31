@@ -32,8 +32,8 @@ use hyperlattice::Point2;
 
 use hyperpath::{
     CubicBezier, ExplicitCircularArc, LinePathSegment, NetId as RoutingNetId, PcbTrace,
-    PcbViaStack, SpecctraRoute, SpecctraRouteArc, SpecctraRouteBezier, SweptLineSegment,
-    TraceLayer, ViaDrillIntent,
+    PcbViaStack, SpecctraRoute, SpecctraRouteArc, SpecctraRouteBezier, TraceLayer, ViaDrillIntent,
+    WireWidth,
 };
 use hyperreal::{Real, RealSign};
 
@@ -260,10 +260,15 @@ impl PcbStackup {
     }
 }
 
-/// Compare contour or artwork endpoints under the strict policy.
-/// An undecided X comparison returns early, as does a proved X mismatch.
-fn points_equal(first: &Point2, second: &Point2) -> Option<bool> {
-    Some(first.x.predicate_eq(&second.x)? && first.y.predicate_eq(&second.y)?)
+/// Prove equality on both axes or inequality on either one. Preserve the
+/// first unresolved comparison when neither coordinate rules out a match.
+pub(crate) fn points_equal(first: &Point2, second: &Point2) -> Result<bool, UndecidedOrder> {
+    match hyperlimit::point2_equal(first, second, crate::PREDICATE_POLICY) {
+        hyperlimit::PredicateOutcome::Decided { value, .. } => Ok(value),
+        hyperlimit::PredicateOutcome::Unknown { needed, stage } => {
+            Err(UndecidedOrder { needed, stage })
+        }
+    }
 }
 
 /// Board side used for component placement and generated documentation.
@@ -1120,25 +1125,26 @@ impl PcbRouteSegment {
 }
 
 impl PcbRoute {
-    /// Assign the supplied net alias and collect lines, arcs and cubics separately.
-    /// Order survives within each family. Keep the source for mixed traversal
-    /// and route identity. A rejected line sweep returns its construction error.
-    /// Curve widths and segment junctions need separate layout validation.
+    /// Certify the common nonnegative width and assign the supplied net alias.
+    /// A negative or unresolved width fails even for an empty segment list.
+    /// Zero retains the centerlines for geometric use. Board validation also
+    /// requires a nonempty connected route, positive width and a positive
+    /// inner radius at each circular bend.
+    ///
+    /// Output preserves order within each family. Keep the source route
+    /// for mixed traversal and the original identity.
     pub fn to_hyperpath(
         &self,
         net: RoutingNetId,
     ) -> Result<SpecctraRoute, hyperpath::DiameterError> {
+        let width = WireWidth::new(self.width.clone(), crate::PREDICATE_POLICY)?;
         let mut traces = Vec::new();
         let mut arcs = Vec::new();
         let mut beziers = Vec::new();
         for segment in &self.segments {
             match segment {
                 PcbRouteSegment::Line(segment) => {
-                    let swept = SweptLineSegment::new(
-                        segment.clone(),
-                        self.width.clone(),
-                        crate::PREDICATE_POLICY,
-                    )?;
+                    let swept = width.clone().sweep(segment.clone());
                     traces.push(PcbTrace::new(
                         net,
                         self.layer,
@@ -1150,13 +1156,13 @@ impl PcbRoute {
                     net,
                     layer: self.layer,
                     arc: arc.clone(),
-                    width: self.width.clone(),
+                    width: width.clone(),
                 }),
                 PcbRouteSegment::CubicBezier(bezier) => beziers.push(SpecctraRouteBezier {
                     net,
                     layer: self.layer,
                     bezier: bezier.clone(),
-                    width: self.width.clone(),
+                    width: width.clone(),
                 }),
             }
         }
@@ -2599,7 +2605,7 @@ impl PcbLayout {
                     .is_none_or(is_strictly_positive);
                 let valid_primitive = match &graphic.primitive {
                     LandPatternGraphicPrimitive::Line { start, end } => {
-                        points_equal(start, end) == Some(false)
+                        points_equal(start, end) == Ok(false)
                     }
                     LandPatternGraphicPrimitive::Circle { radius, .. } => {
                         is_strictly_positive(radius)

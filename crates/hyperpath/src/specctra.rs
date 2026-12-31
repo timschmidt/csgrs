@@ -20,7 +20,7 @@ use crate::pcb::{NetId, PcbTrace, PcbViaStack, TraceLayer, ViaDrillIntent, ViaEr
 use crate::routing::{MeanderError, MeanderKeepout, MeanderObstacle, validate_meander_keepouts};
 use crate::segment::LinePathSegment;
 use crate::specctra_syntax::{Token, tokenize, write_atom};
-use crate::swept::{DiameterError, SweptLineSegment, diameter_is_zero};
+use crate::swept::{DiameterError, SweptLineSegment, WireWidth};
 
 mod rule_audit;
 
@@ -305,7 +305,7 @@ pub struct SpecctraKeepoutRecord {
     pub keepout: MeanderKeepout,
 }
 
-/// Imported exact circular-arc route segment.
+/// A directed circular centerline and its admitted wire width.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpecctraRouteArc {
     /// Net identifier.
@@ -314,11 +314,11 @@ pub struct SpecctraRouteArc {
     pub layer: TraceLayer,
     /// Exact retained arc geometry.
     pub arc: ExplicitCircularArc,
-    /// Exact route width.
-    pub width: Real,
+    /// Certified nonnegative full width, including the bare centerline.
+    pub width: WireWidth,
 }
 
-/// Imported exact cubic-Bezier route segment.
+/// A polynomial cubic centerline and its admitted wire width.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpecctraRouteBezier {
     /// Net identifier.
@@ -327,12 +327,15 @@ pub struct SpecctraRouteBezier {
     pub layer: TraceLayer,
     /// Exact retained polynomial centerline.
     pub bezier: CubicBezier,
-    /// Exact route width.
-    pub width: Real,
+    /// Certified nonnegative full width, including the bare centerline.
+    pub width: WireWidth,
 }
 
-/// Route geometry grouped by family. The record importers check their inputs.
-/// The vector constructors retain supplied geometry and trust caller-supplied curve widths.
+/// Route geometry grouped by family, with certified nonnegative wire widths.
+///
+/// Each vector preserves its own order. Keep the source for traversal
+/// across families. Grouping does not certify connectivity, positive
+/// copper area, inner bend radius, clearance or process limits.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SpecctraRoute {
     /// Straight sweeps grouped in import or caller order.
@@ -366,7 +369,7 @@ impl SpecctraRoute {
         }
     }
 
-    /// Take ownership of all three vectors. The caller supplies admitted arc widths.
+    /// Group admitted straight wires, vias and directed arcs in per-family order.
     pub fn with_vias_and_arcs(
         traces: Vec<PcbTrace>,
         vias: Vec<PcbViaStack>,
@@ -380,7 +383,7 @@ impl SpecctraRoute {
         }
     }
 
-    /// Group supplied traces, vias, arcs and cubic Béziers, preserving per-family order and caller-supplied widths.
+    /// Collect all four families without rechecking widths or changing centerlines.
     pub fn with_curves(
         traces: Vec<PcbTrace>,
         vias: Vec<PcbViaStack>,
@@ -765,12 +768,12 @@ pub fn import_specctra_arc_wire_record(
     record: &SpecctraArcWireRecord,
     policy: PredicatePolicy,
 ) -> Result<SpecctraRouteArc, SpecctraImportError> {
-    diameter_is_zero(&record.width, policy).map_err(SpecctraImportError::Width)?;
+    let width = WireWidth::new(record.width.clone(), policy).map_err(SpecctraImportError::Width)?;
     Ok(SpecctraRouteArc {
         net: record.net,
         layer: record.layer,
         arc: record.arc.clone(),
-        width: record.width.clone(),
+        width,
     })
 }
 

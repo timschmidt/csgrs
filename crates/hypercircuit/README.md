@@ -345,8 +345,16 @@ Use `Provisional::map` to keep a construction or inset receipt while
 querying the result. A strict query on its own describes only that step.
 
 `RoutingProblemReport::from_layout` lowers placed-pad terminals, path rules,
-keepouts, fixed copper, and aliases into Hyperpath. `RoutingSolution` imports
-accepted Hyperpath paths back into semantic route/via identities.
+keepouts, fixed copper, and aliases into Hyperpath. Keep the problem's net
+aliases for `RoutingSolution::from_hyperpath`. It restores logical nets,
+assigns a fresh route ID per segment and reuses each matching source via
+at most once, in source order. A new via gets a fresh ID and the default
+mask. Check the omissions for missing mask intent, then validate the
+resulting layout before accepting the proposal.
+
+`PcbRoute::to_hyperpath` checks one common `WireWidth` for lines, arcs
+and cubics. A zero-width centerline can be exchanged, but board copper
+requires positive width.
 
 `PcbLayout::negotiated_autoroute` and
 `adaptive_negotiated_autoroute` provide bounded deterministic proposal

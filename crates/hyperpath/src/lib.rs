@@ -348,7 +348,7 @@ pub use specctra::{
     specctra_grid_via_record,
 };
 /// Retain centerline and width facts together for tool or trace clearance.
-pub use swept::{DiameterError, SweptLineSegment, SweptLineSegmentFacts};
+pub use swept::{DiameterError, SweptLineSegment, SweptLineSegmentFacts, WireWidth};
 /// Test endpoint continuity and forward alignment with exact vector relations.
 pub use tangent::{
     G1ChainCertificationReport, G1JoinProblem, TangentAlignment, TangentAlignmentProblem,

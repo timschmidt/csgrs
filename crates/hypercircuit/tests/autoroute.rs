@@ -609,7 +609,15 @@ fn tscircuit_preserves_candidate_via_failure() {
         error
             .source()
             .and_then(|e| e.downcast_ref::<hypercircuit::RoutingAdapterError>()),
-        Some(&hypercircuit::RoutingAdapterError::IndeterminateCandidateVia(0)),
+        Some(
+            &hypercircuit::RoutingAdapterError::IndeterminateCandidateVia {
+                candidate: 0,
+                existing: hypercircuit::ViaId::new("authored").unwrap(),
+                check: hypercircuit::ViaMatchCheck::Center,
+                needed: hyperlimit::RefinementNeed::RealRefinement,
+                stage: hyperlimit::Escalation::Undecided,
+            }
+        ),
         "{error}"
     );
 }
