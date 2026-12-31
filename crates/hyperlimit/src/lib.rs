@@ -367,7 +367,7 @@ pub use orient::Circle2Polynomial;
 /// Retains a polynomial and optional filters tied to an ordered planar triple.
 ///
 pub use orient::Incircle2Evidence;
-/// Caches lifted coefficients and filter data for repeated queries on one quadruple.
+/// Keeps the ordered spatial quadruple with its lifted coefficients and filter.
 ///
 pub use orient::Insphere3Evidence;
 /// Describes coefficient structure for evaluating a fixed lifted determinant.
@@ -415,7 +415,7 @@ pub use orient::insphere3;
 /// Prepares five coefficients for repeated sphere tests without division.
 ///
 pub use orient::insphere3_evidence;
-/// Reuses evidence that the caller must associate with the original ordered quadruple.
+/// Evaluates the query row after the four spatial sites held by the evidence.
 ///
 pub use orient::insphere3_with_evidence;
 /// Builds filters for a directed line without requiring distinct endpoints.
@@ -499,7 +499,7 @@ pub use predicate::DeterminantScheduleHint;
 /// Indicates the reported decision stage independently of numerical certainty.
 ///
 pub use predicate::Escalation;
-/// Identifies the determinant method chosen for exact evaluation.
+/// Identifies a candidate rational determinant kernel for a fixed set of sites.
 ///
 pub use predicate::ExactPredicateKernel;
 /// Carries a decision with local certainty and stage or an unresolved request.
@@ -772,13 +772,13 @@ pub use predicates::order::compare_point3_lexicographic_with_policy as compare_p
 /// Orders scalar values with explicit certainty or an unresolved outcome.
 ///
 pub use predicates::order::compare_reals_with_policy as compare_reals;
-/// Tests both planar coordinates for equality under the chosen policy.
+/// Tests planar equality. A certified difference on either axis suffices.
 ///
 pub use predicates::order::point2_equal_with_policy as point2_equal;
 /// Decides spatial coordinate equality with the comparison qualification attached.
 ///
 pub use predicates::order::point3_equal_with_policy as point3_equal;
-/// Checks bound order before restricting a scalar and reports unknown for reversed bounds.
+/// Checks bound order before clamping. A decided inversion returns Unknown.
 ///
 pub use predicates::order::real_clamp_with_policy as real_clamp;
 /// Tests whether the left value is at least the right, preserving uncertainty.
@@ -787,10 +787,10 @@ pub use predicates::order::real_ge_with_policy as real_ge;
 /// Tests whether the left value is at most the right, preserving uncertainty.
 ///
 pub use predicates::order::real_le_with_policy as real_le;
-/// Borrows the greater value, choosing the left reference on a decided tie.
+/// Selects the greater reference under the policy, taking the left on a tie.
 ///
 pub use predicates::order::real_max_with_policy as real_max;
-/// Borrows the lesser value, choosing the left reference on a decided tie.
+/// Selects the lesser reference under the policy, taking the left on a tie.
 ///
 pub use predicates::order::real_min_with_policy as real_min;
 /// Retains the denominator decision on both a reciprocal and a scalar refusal.

@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Retained lifted determinants (2026-12-31)
+
+Keep the ordered sites with the evidence. The borrowed constructors
+`incircle2_evidence(&a, &b, &c)` and `insphere3_evidence(&a, &b, &c, &d)`
+return `Incircle2Evidence<&Point2>` and `Insphere3Evidence<&Point3>`.
+For an independent record, move the points into
+`Incircle2Evidence::from([a, b, c])` or
+`Insphere3Evidence::from([a, b, c, d])`. Read the rows with `sites()`.
+
+Replace the site arguments to `incircle2_with_evidence` and
+`insphere3_with_evidence`. Both calls now take `(&evidence, &query, policy)`.
+Prepare new evidence for changed coordinates or row order. The direct
+predicates and their sign conventions are unchanged.
+
 ## Retained planar orientations (2026-12-31)
 
 Prepare a borrowed line with `line2_orientation(&a, &b)` or move

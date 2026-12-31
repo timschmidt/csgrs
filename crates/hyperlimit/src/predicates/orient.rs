@@ -5,9 +5,8 @@
 //! policy can return an Approximate sign whose receipt must remain attached.
 //! A determinant zero alone does not validate a nondegenerate supporting object.
 //!
-//! Retained lines and queries carry their source coordinates through every
-//! fallback. Lifted circle and sphere evidence still requires the caller to
-//! supply matching ordered sites. Public facts guide scheduling. They do not
+//! Retained lines, queries and lifted determinants carry their source
+//! coordinates through every fallback. Public facts guide scheduling. They do not
 //! establish incidence or validity. These schedules add no total-work,
 //! retained-memory or cancellation budget beyond their underlying scalar calls.
 
@@ -875,14 +874,26 @@ fn incircle2d_real_expr(
     )
 }
 
-/// Reusable exact-predicate evidence for an oriented circle through three points.
+/// Ordered sites and the lifted determinant for repeated in-circle queries.
 ///
-/// Owns lifted polynomial coefficients and optional filters, not the source
-/// points or a validated circle. Collinear/repeated sources are accepted.
-/// Later queries must supply the same ordered sources; their association with
-/// the retained polynomial/filter is not checked.
+/// [`incircle2_evidence`] borrows the triple. To keep an independent record,
+/// move the sites into `Incircle2Evidence::from([a, b, c])`. All paths
+/// use the same row order. Collinear or repeated sites still define a
+/// polynomial, but they do not determine a unique circle.
+///
+/// ```compile_fail,E0506
+/// use hyperlimit::{Point2, incircle2_evidence};
+/// let a = Point2::new(0.into(), 0.into());
+/// let b = Point2::new(2.into(), 0.into());
+/// let mut c = Point2::new(0.into(), 2.into());
+/// let evidence = incircle2_evidence(&a, &b, &c);
+/// c.y = 0.into();
+/// assert_eq!(evidence.sites()[2], &c);
+/// ```
 #[derive(Clone, Debug)]
-pub struct Incircle2Evidence {
+pub struct Incircle2Evidence<P> {
+    /// Source rows for the rational fallback in the order used by the filters.
+    sites: [P; 3],
     /// Source-coordinate scheduling snapshot, separate from coefficient facts.
     facts: PredicateFacts,
     /// Optional certified dyadic filter for the three fixed source points.
@@ -901,7 +912,12 @@ pub struct Incircle2Evidence {
     constant: Real,
 }
 
-impl Incircle2Evidence {
+impl<P: Borrow<Point2>> Incircle2Evidence<P> {
+    /// Borrow the fixed sites in determinant order, including any repeated rows.
+    pub fn sites(&self) -> [&Point2; 3] {
+        self.sites.each_ref().map(Borrow::borrow)
+    }
+
     /// Return fixed-coordinate scheduling facts for the source points.
     pub const fn facts(&self) -> PredicateFacts {
         self.facts
@@ -912,7 +928,9 @@ impl Incircle2Evidence {
         self.coefficient_facts
     }
 
-    /// Return borrowed retained coefficients for the lifted-circle polynomial.
+    /// Borrow the four cofactors of the query row for this ordered triple.
+    /// The lift coefficient is the negative planar orientation determinant.
+    /// A collinear triple can leave a nonzero linear polynomial.
     pub const fn polynomial(&self) -> Circle2Polynomial<'_> {
         Circle2Polynomial {
             x_coeff: &self.x_coeff,
@@ -921,63 +939,75 @@ impl Incircle2Evidence {
             constant: &self.constant,
         }
     }
-}
 
-/// Derive reusable evidence for the oriented circumcircle through `a`, `b`, and `c`.
-///
-/// Expands the query row of the lifted determinant into four coefficients and
-/// derives optional filters. No division, center/radius construction or
-/// noncollinearity decision is required; existence of a circle is not certified.
-pub fn incircle2_evidence(a: &Point2, b: &Point2, c: &Point2) -> Incircle2Evidence {
-    crate::trace_dispatch!("hyperlimit", "incircle2_evidence", "derive");
-    let a_lift = point2_lift(a);
-    let b_lift = point2_lift(b);
-    let c_lift = point2_lift(c);
+    /// Expand the final row by cofactors and compile filters from the same sites.
+    fn build(sites: [P; 3]) -> Self {
+        let [a, b, c] = sites.each_ref().map(Borrow::borrow);
+        crate::trace_dispatch!("hyperlimit", "incircle2_evidence", "derive");
+        let a_lift = point2_lift(a);
+        let b_lift = point2_lift(b);
+        let c_lift = point2_lift(c);
 
-    let y_lift_one = det3_with_unit_col2(&a.y, &a_lift, &b.y, &b_lift, &c.y, &c_lift);
-    let x_lift_one = det3_with_unit_col2(&a.x, &a_lift, &b.x, &b_lift, &c.x, &c_lift);
-    let x_y_one = det3_with_unit_col2(&a.x, &a.y, &b.x, &b.y, &c.x, &c.y);
-    let x_y_lift = det3_refs(
-        [&a.x, &a.y, &a_lift],
-        [&b.x, &b.y, &b_lift],
-        [&c.x, &c.y, &c_lift],
-    );
-    let x_coeff = neg(&y_lift_one);
-    let y_coeff = x_lift_one;
-    let lift_coeff = neg(&x_y_one);
-    let constant = x_y_lift;
-    let coefficient_facts = lifted_polynomial_facts([&x_coeff, &y_coeff, &lift_coeff, &constant]);
-    let filter = Incircle2Filter::from_reals([&a.x, &a.y], [&b.x, &b.y], [&c.x, &c.y]);
-    let rational_filter =
-        RationalLinearForm4Filter::from_reals([&x_coeff, &y_coeff, &lift_coeff, &constant]);
+        let y_lift_one = det3_with_unit_col2(&a.y, &a_lift, &b.y, &b_lift, &c.y, &c_lift);
+        let x_lift_one = det3_with_unit_col2(&a.x, &a_lift, &b.x, &b_lift, &c.x, &c_lift);
+        let x_y_one = det3_with_unit_col2(&a.x, &a.y, &b.x, &b.y, &c.x, &c.y);
+        let x_y_lift = det3_refs(
+            [&a.x, &a.y, &a_lift],
+            [&b.x, &b.y, &b_lift],
+            [&c.x, &c.y, &c_lift],
+        );
+        let x_coeff = neg(&y_lift_one);
+        let y_coeff = x_lift_one;
+        let lift_coeff = neg(&x_y_one);
+        let constant = x_y_lift;
+        let coefficient_facts =
+            lifted_polynomial_facts([&x_coeff, &y_coeff, &lift_coeff, &constant]);
+        let filter = Incircle2Filter::from_reals([&a.x, &a.y], [&b.x, &b.y], [&c.x, &c.y]);
+        let rational_filter =
+            RationalLinearForm4Filter::from_reals([&x_coeff, &y_coeff, &lift_coeff, &constant]);
 
-    Incircle2Evidence {
-        facts: PredicateFacts::incircle2(a, b, c),
-        filter,
-        rational_filter,
-        coefficient_facts,
-        x_coeff,
-        y_coeff,
-        lift_coeff,
-        constant,
+        let facts = PredicateFacts::incircle2(a, b, c);
+        Self {
+            sites,
+            facts,
+            filter,
+            rational_filter,
+            coefficient_facts,
+            x_coeff,
+            y_coeff,
+            lift_coeff,
+            constant,
+        }
     }
 }
 
-/// Test a point using retained circle evidence and an explicit policy.
+impl From<[Point2; 3]> for Incircle2Evidence<Point2> {
+    /// Keep the ordered triple by value without cloning the source coordinates.
+    fn from(sites: [Point2; 3]) -> Self {
+        Self::build(sites)
+    }
+}
+
+/// Borrow the sites and derive four coefficients without division or a rank test.
+/// A permutation changes the determinant order and requires new evidence.
+pub fn incircle2_evidence<'a>(
+    a: &'a Point2,
+    b: &'a Point2,
+    c: &'a Point2,
+) -> Incircle2Evidence<&'a Point2> {
+    Incircle2Evidence::build([a, b, c])
+}
+
+/// Evaluate the oriented determinant of [`crate::incircle2`] with the query row last.
 ///
-/// `evidence` must have been derived from the same ordered source points with
-/// [`incircle2_evidence`].
-/// The association is not rechecked: retained filter/polynomial paths can
-/// answer without consulting a,b,c. Tries the dyadic filter, rational retained
-/// polynomial, source rational determinant, then the retained Real polynomial
-/// resolver. All paths retain their local certainty, but none recovers source
-/// provenance or validates a unique circle.
+/// Try the dyadic filter, rational polynomial and rational source determinant
+/// in order. If all decline, resolve the retained scalar polynomial under
+/// the selected policy. Preserve any approximate qualification or refusal.
+/// For a counterclockwise triple, a certified positive sign means inside.
+/// A zero sign alone does not establish a unique circle.
 pub fn incircle2d_with_evidence_and_policy(
-    a: &Point2,
-    b: &Point2,
-    c: &Point2,
+    evidence: &Incircle2Evidence<impl Borrow<Point2>>,
     point: &Point2,
-    evidence: &Incircle2Evidence,
     policy: PredicatePolicy,
 ) -> PredicateOutcome<Sign> {
     if let Some(sign) = evidence
@@ -1000,6 +1030,7 @@ pub fn incircle2d_with_evidence_and_policy(
         return outcome;
     }
 
+    let [a, b, c] = evidence.sites();
     if let Some(outcome) = exact_outcome(
         policy,
         ExactPredicateKernel::Incircle2RationalLiftedDet3,
@@ -1189,13 +1220,27 @@ fn insphere3d_real_expr(
     )
 }
 
-/// Reusable exact-predicate evidence for an oriented sphere through four points.
+/// Ordered sites and the lifted determinant for repeated in-sphere queries.
 ///
-/// Stores lifted coefficients and an optional filter without owning or binding
-/// the four source points. Degenerate tuples are accepted; this carrier does
-/// not certify a sphere's existence. Rebuild for changed or reordered sources.
+/// [`insphere3_evidence`] borrows the quadruple. To keep an independent record,
+/// move the sites into `Insphere3Evidence::from([a, b, c, d])`. All paths
+/// use the same row order. Coplanar or repeated sites still define a
+/// polynomial, but they do not determine a unique sphere.
+///
+/// ```compile_fail,E0506
+/// use hyperlimit::{Point3, insphere3_evidence};
+/// let a = Point3::new(0.into(), 0.into(), 0.into());
+/// let b = Point3::new(2.into(), 0.into(), 0.into());
+/// let c = Point3::new(0.into(), 2.into(), 0.into());
+/// let mut d = Point3::new(0.into(), 0.into(), 2.into());
+/// let evidence = insphere3_evidence(&a, &b, &c, &d);
+/// d.z = 0.into();
+/// assert_eq!(evidence.sites()[3], &d);
+/// ```
 #[derive(Clone, Debug)]
-pub struct Insphere3Evidence {
+pub struct Insphere3Evidence<P> {
+    /// Source rows for the rational fallback in the order used by the filters.
+    sites: [P; 4],
     /// Optional certified dyadic filter compiled from the ordered source tuple.
     filter: Option<Insphere3Filter>,
     /// Source-coordinate scheduling summary.
@@ -1214,7 +1259,12 @@ pub struct Insphere3Evidence {
     constant: Real,
 }
 
-impl Insphere3Evidence {
+impl<P: Borrow<Point3>> Insphere3Evidence<P> {
+    /// Borrow the fixed sites in determinant order, including any repeated rows.
+    pub fn sites(&self) -> [&Point3; 4] {
+        self.sites.each_ref().map(Borrow::borrow)
+    }
+
     /// Return fixed-coordinate scheduling facts for the source points.
     pub const fn facts(&self) -> PredicateFacts {
         self.facts
@@ -1225,7 +1275,9 @@ impl Insphere3Evidence {
         self.coefficient_facts
     }
 
-    /// Return borrowed retained coefficients for the lifted-sphere polynomial.
+    /// Borrow the five cofactors of the query row for this ordered quadruple.
+    /// The lift coefficient is the negative spatial orientation determinant.
+    /// A coplanar quadruple can leave a nonzero linear polynomial.
     pub const fn polynomial(&self) -> Sphere3Polynomial<'_> {
         Sphere3Polynomial {
             x_coeff: &self.x_coeff,
@@ -1235,91 +1287,103 @@ impl Insphere3Evidence {
             constant: &self.constant,
         }
     }
-}
 
-/// Derive reusable evidence for the oriented sphere through `a`, `b`, `c`, and `d`.
-///
-/// Expands the final query row of the 5x5 lifted determinant into five exact
-/// coefficients. Does not divide, construct a center/radius or test affine
-/// independence; degenerate sources retain their determinant polynomial.
-pub fn insphere3_evidence(a: &Point3, b: &Point3, c: &Point3, d: &Point3) -> Insphere3Evidence {
-    crate::trace_dispatch!("hyperlimit", "insphere3_evidence", "derive");
-    let a_lift = point3_lift(a);
-    let b_lift = point3_lift(b);
-    let c_lift = point3_lift(c);
-    let d_lift = point3_lift(d);
+    /// Expand the final row by cofactors and compile filters from the same sites.
+    fn build(sites: [P; 4]) -> Self {
+        let [a, b, c, d] = sites.each_ref().map(Borrow::borrow);
+        crate::trace_dispatch!("hyperlimit", "insphere3_evidence", "derive");
+        let a_lift = point3_lift(a);
+        let b_lift = point3_lift(b);
+        let c_lift = point3_lift(c);
+        let d_lift = point3_lift(d);
 
-    let y_z_lift_one = det4_with_unit_col3(
-        [&a.y, &a.z, &a_lift],
-        [&b.y, &b.z, &b_lift],
-        [&c.y, &c.z, &c_lift],
-        [&d.y, &d.z, &d_lift],
-    );
-    let x_z_lift_one = det4_with_unit_col3(
-        [&a.x, &a.z, &a_lift],
-        [&b.x, &b.z, &b_lift],
-        [&c.x, &c.z, &c_lift],
-        [&d.x, &d.z, &d_lift],
-    );
-    let x_y_lift_one = det4_with_unit_col3(
-        [&a.x, &a.y, &a_lift],
-        [&b.x, &b.y, &b_lift],
-        [&c.x, &c.y, &c_lift],
-        [&d.x, &d.y, &d_lift],
-    );
-    let x_y_z_one = det4_with_unit_col3(
-        [&a.x, &a.y, &a.z],
-        [&b.x, &b.y, &b.z],
-        [&c.x, &c.y, &c.z],
-        [&d.x, &d.y, &d.z],
-    );
-    let x_y_z_lift = det4_refs(
-        [&a.x, &a.y, &a.z, &a_lift],
-        [&b.x, &b.y, &b.z, &b_lift],
-        [&c.x, &c.y, &c.z, &c_lift],
-        [&d.x, &d.y, &d.z, &d_lift],
-    );
-    let x_coeff = y_z_lift_one;
-    let y_coeff = neg(&x_z_lift_one);
-    let z_coeff = x_y_lift_one;
-    let lift_coeff = neg(&x_y_z_one);
-    let constant = x_y_z_lift;
-    let coefficient_facts =
-        lifted_polynomial_facts([&x_coeff, &y_coeff, &z_coeff, &lift_coeff, &constant]);
-    let filter = Insphere3Filter::from_reals(
-        [&a.x, &a.y, &a.z],
-        [&b.x, &b.y, &b.z],
-        [&c.x, &c.y, &c.z],
-        [&d.x, &d.y, &d.z],
-    );
+        let y_z_lift_one = det4_with_unit_col3(
+            [&a.y, &a.z, &a_lift],
+            [&b.y, &b.z, &b_lift],
+            [&c.y, &c.z, &c_lift],
+            [&d.y, &d.z, &d_lift],
+        );
+        let x_z_lift_one = det4_with_unit_col3(
+            [&a.x, &a.z, &a_lift],
+            [&b.x, &b.z, &b_lift],
+            [&c.x, &c.z, &c_lift],
+            [&d.x, &d.z, &d_lift],
+        );
+        let x_y_lift_one = det4_with_unit_col3(
+            [&a.x, &a.y, &a_lift],
+            [&b.x, &b.y, &b_lift],
+            [&c.x, &c.y, &c_lift],
+            [&d.x, &d.y, &d_lift],
+        );
+        let x_y_z_one = det4_with_unit_col3(
+            [&a.x, &a.y, &a.z],
+            [&b.x, &b.y, &b.z],
+            [&c.x, &c.y, &c.z],
+            [&d.x, &d.y, &d.z],
+        );
+        let x_y_z_lift = det4_refs(
+            [&a.x, &a.y, &a.z, &a_lift],
+            [&b.x, &b.y, &b.z, &b_lift],
+            [&c.x, &c.y, &c.z, &c_lift],
+            [&d.x, &d.y, &d.z, &d_lift],
+        );
+        let x_coeff = y_z_lift_one;
+        let y_coeff = neg(&x_z_lift_one);
+        let z_coeff = x_y_lift_one;
+        let lift_coeff = neg(&x_y_z_one);
+        let constant = x_y_z_lift;
+        let coefficient_facts =
+            lifted_polynomial_facts([&x_coeff, &y_coeff, &z_coeff, &lift_coeff, &constant]);
+        let filter = Insphere3Filter::from_reals(
+            [&a.x, &a.y, &a.z],
+            [&b.x, &b.y, &b.z],
+            [&c.x, &c.y, &c.z],
+            [&d.x, &d.y, &d.z],
+        );
 
-    Insphere3Evidence {
-        filter,
-        facts: PredicateFacts::insphere3(a, b, c, d),
-        coefficient_facts,
-        x_coeff,
-        y_coeff,
-        z_coeff,
-        lift_coeff,
-        constant,
+        let facts = PredicateFacts::insphere3(a, b, c, d);
+        Self {
+            sites,
+            filter,
+            facts,
+            coefficient_facts,
+            x_coeff,
+            y_coeff,
+            z_coeff,
+            lift_coeff,
+            constant,
+        }
     }
 }
 
-/// Test a point using retained sphere evidence and an explicit policy.
+impl From<[Point3; 4]> for Insphere3Evidence<Point3> {
+    /// Keep the ordered quadruple by value without cloning the source coordinates.
+    fn from(sites: [Point3; 4]) -> Self {
+        Self::build(sites)
+    }
+}
+
+/// Borrow the sites and derive five coefficients without division or a rank test.
+/// A permutation changes the determinant order and requires new evidence.
+pub fn insphere3_evidence<'a>(
+    a: &'a Point3,
+    b: &'a Point3,
+    c: &'a Point3,
+    d: &'a Point3,
+) -> Insphere3Evidence<&'a Point3> {
+    Insphere3Evidence::build([a, b, c, d])
+}
+
+/// Evaluate the oriented determinant of [`crate::insphere3`] with the query row last.
 ///
-/// `evidence` must have been derived from the same ordered source points with
-/// [`insphere3_evidence`].
-/// The association is not validated. Tries retained dyadic filtering and
-/// rational polynomial evaluation before the source rational determinant and
-/// retained Real polynomial resolver. Earlier paths can answer without reading
-/// a,b,c,d; a stale evidence object therefore violates the input contract.
+/// Try the dyadic filter, rational polynomial and rational source determinant
+/// in order. If all decline, resolve the retained scalar polynomial under
+/// the selected policy. Preserve any approximate qualification or refusal.
+/// For affinely independent sites, the interior sign matches [`crate::orient3`].
+/// A zero sign alone does not establish a unique sphere.
 pub fn insphere3d_with_evidence_and_policy(
-    a: &Point3,
-    b: &Point3,
-    c: &Point3,
-    d: &Point3,
+    evidence: &Insphere3Evidence<impl Borrow<Point3>>,
     point: &Point3,
-    evidence: &Insphere3Evidence,
     policy: PredicatePolicy,
 ) -> PredicateOutcome<Sign> {
     if let Some(sign) = evidence
@@ -1342,6 +1406,7 @@ pub fn insphere3d_with_evidence_and_policy(
         return outcome;
     }
 
+    let [a, b, c, d] = evidence.sites();
     if let Some(outcome) = exact_outcome(
         policy,
         ExactPredicateKernel::Insphere3RationalLiftedDet4,
@@ -1374,12 +1439,12 @@ pub fn insphere3d_with_evidence_and_policy(
 ///
 /// First tries the retained four-term linear-form filter with Exact/Filter
 /// receipt, then compares the exact signed product sum with Exact/Exact receipt.
-/// `None` means a coordinate/coefficient lacks rational storage; no source
-/// point association is checked and no final rational determinant is required.
+/// A coordinate or coefficient without rational storage returns `None`
+/// and leaves the source determinant available.
 #[inline]
 fn exact_rational_circle_polynomial_sign(
     point: &Point2,
-    evidence: &Incircle2Evidence,
+    evidence: &Incircle2Evidence<impl Borrow<Point2>>,
 ) -> Option<PredicateOutcome<Sign>> {
     let x = point.x.exact_rational_ref()?;
     let y = point.y.exact_rational_ref()?;
@@ -1429,11 +1494,11 @@ fn exact_rational_circle_polynomial_sign(
 
 /// Evaluates a rational retained sphere polynomial by a five-term product sum.
 /// Returns Exact/Exact on success and declines nonrational storage. It consumes
-/// only the query and retained coefficients, without checking source identity.
+/// only the query and the coefficients derived from the fixed sites.
 #[inline]
 fn exact_rational_sphere_polynomial_sign(
     point: &Point3,
-    evidence: &Insphere3Evidence,
+    evidence: &Insphere3Evidence<impl Borrow<Point3>>,
 ) -> Option<PredicateOutcome<Sign>> {
     let x = point.x.exact_rational_ref()?;
     let y = point.y.exact_rational_ref()?;
@@ -2184,12 +2249,21 @@ mod tests {
         );
 
         let evidence = incircle2_evidence(&a, &b, &c);
+        assert_eq!(
+            evidence.facts().exact_kernel_hint,
+            Some(ExactPredicateKernel::Incircle2RationalLiftedDet3)
+        );
         hyperreal::dispatch_trace::reset();
         let evidence_outcome = hyperreal::dispatch_trace::with_recording(|| {
-            incircle2d_with_evidence_and_policy(&a, &b, &c, &d, &evidence, PredicatePolicy::STRICT)
+            incircle2d_with_evidence_and_policy(&evidence, &d, PredicatePolicy::STRICT)
         });
         assert_eq!(evidence_outcome.value(), Some(Sign::Positive));
         let trace = hyperreal::dispatch_trace::take_trace();
+        assert_eq!(
+            trace.path_count("hyperlimit", "exact_incircle2d", "rational-det3-lifted"),
+            0
+        );
+        assert_eq!(trace.layer_count("hyperlimit"), 1);
         assert_eq!(
             trace.path_count(
                 "hyperlimit",
@@ -2234,20 +2308,21 @@ mod tests {
         );
 
         let evidence = insphere3_evidence(&a, &b, &c, &d);
+        assert_eq!(
+            evidence.facts().exact_kernel_hint,
+            Some(ExactPredicateKernel::Insphere3RationalLiftedDet4)
+        );
         hyperreal::dispatch_trace::reset();
         let evidence_outcome = hyperreal::dispatch_trace::with_recording(|| {
-            insphere3d_with_evidence_and_policy(
-                &a,
-                &b,
-                &c,
-                &d,
-                &e,
-                &evidence,
-                PredicatePolicy::STRICT,
-            )
+            insphere3d_with_evidence_and_policy(&evidence, &e, PredicatePolicy::STRICT)
         });
         assert_eq!(evidence_outcome.value(), Some(Sign::Negative));
         let trace = hyperreal::dispatch_trace::take_trace();
+        assert_eq!(
+            trace.path_count("hyperlimit", "exact_insphere3d", "rational-det4-lifted"),
+            0
+        );
+        assert_eq!(trace.layer_count("hyperlimit"), 1);
         assert_eq!(
             trace.path_count(
                 "hyperlimit",
@@ -2491,7 +2566,7 @@ mod tests {
                 RefinementNeed::RealRefinement,
             )
             .value(),
-            incircle2d_with_evidence_and_policy(&a, &b, &c, &query, &evidence, APPROX,).value()
+            incircle2d_with_evidence_and_policy(&evidence, &query, APPROX).value()
         );
 
         let p = rp3(0, 0, 0);
@@ -2551,8 +2626,7 @@ mod tests {
                 RefinementNeed::RealRefinement,
             )
             .value(),
-            insphere3d_with_evidence_and_policy(&p, &q, &r, &s, &sphere_query, &sphere, APPROX,)
-                .value()
+            insphere3d_with_evidence_and_policy(&sphere, &sphere_query, APPROX).value()
         );
     }
 
@@ -2570,7 +2644,7 @@ mod tests {
         );
         for point in [p2(0.2, 0.1), p2(0.95, 0.0), p2(0.82, 0.0)] {
             assert_eq!(
-                incircle2d_with_evidence_and_policy(&a, &b, &c, &point, &evidence, APPROX,).value(),
+                incircle2d_with_evidence_and_policy(&evidence, &point, APPROX).value(),
                 incircle2d_with_policy(&a, &b, &c, &point, APPROX,).value()
             );
         }
@@ -2591,8 +2665,7 @@ mod tests {
         );
         for point in [p3(0.1, 0.1, 0.1), p3(1.1, 0.0, 0.0), p3(0.82, 0.0, 0.0)] {
             assert_eq!(
-                insphere3d_with_evidence_and_policy(&a, &b, &c, &d, &point, &evidence, APPROX,)
-                    .value(),
+                insphere3d_with_evidence_and_policy(&evidence, &point, APPROX).value(),
                 insphere3d_with_policy(&a, &b, &c, &d, &point, APPROX,).value()
             );
         }
@@ -2668,8 +2741,7 @@ mod tests {
         circle.filter = None;
         circle.rational_filter = None;
         assert_eq!(
-            incircle2d_with_evidence_and_policy(&a, &b, &c, &symbolic_query, &circle, APPROX,)
-                .value(),
+            incircle2d_with_evidence_and_policy(&circle, &symbolic_query, APPROX).value(),
             incircle2d_with_policy(&a, &b, &c, &symbolic_query, APPROX).value()
         );
 
@@ -2681,8 +2753,7 @@ mod tests {
         let mut sphere = insphere3_evidence(&p, &q, &r, &s);
         sphere.filter = None;
         assert_eq!(
-            insphere3d_with_evidence_and_policy(&p, &q, &r, &s, &symbolic_query, &sphere, APPROX,)
-                .value(),
+            insphere3d_with_evidence_and_policy(&sphere, &symbolic_query, APPROX).value(),
             insphere3d_with_policy(&p, &q, &r, &s, &symbolic_query, APPROX).value()
         );
 
@@ -2715,7 +2786,7 @@ mod tests {
 
     #[test]
     /// Disables filters and makes selected coefficients nonrational to reach source callbacks.
-    /// Exact source-boundary receipts test branch reachability, not stale-evidence safety.
+    /// The source callbacks must recover exact boundary signs from the original rows.
     fn retained_exact_callbacks_cover_filter_decline_boundaries() {
         let from = rp2(0, 0);
         let to = rp2(2, 0);
@@ -2736,7 +2807,7 @@ mod tests {
         circle.rational_filter = None;
         circle.x_coeff = Real::pi();
         assert_eq!(
-            incircle2d_with_evidence_and_policy(&a, &b, &c, &a, &circle, PredicatePolicy::STRICT,),
+            incircle2d_with_evidence_and_policy(&circle, &a, PredicatePolicy::STRICT),
             PredicateOutcome::decided(Sign::Zero, Certainty::Exact, Escalation::Exact)
         );
 
@@ -2748,15 +2819,7 @@ mod tests {
         sphere.filter = None;
         sphere.x_coeff = Real::pi();
         assert_eq!(
-            insphere3d_with_evidence_and_policy(
-                &p,
-                &q,
-                &r,
-                &s,
-                &p,
-                &sphere,
-                PredicatePolicy::STRICT,
-            ),
+            insphere3d_with_evidence_and_policy(&sphere, &p, PredicatePolicy::STRICT),
             PredicateOutcome::decided(Sign::Zero, Certainty::Exact, Escalation::Exact)
         );
 
@@ -2850,7 +2913,7 @@ mod tests {
         }
 
         #[test]
-        /// Requires exact zero when the query repeats a source row, including degenerate triples.
+        /// Requires direct and retained exact zeros for a repeated row, including degenerate triples.
         /// The determinant identity alone does not assert a valid circle.
         fn exact_incircle_reports_boundary_for_input_site(
             ax in -16_i32..16, ay in -16_i32..16,
@@ -2866,10 +2929,15 @@ mod tests {
                 incircle2d_with_policy(&a, &b, &c, &a, policy),
                 PredicateOutcome::decided(Sign::Zero, Certainty::Exact, Escalation::Exact)
             );
+            let evidence = incircle2_evidence(&a, &b, &c);
+            prop_assert_eq!(
+                incircle2d_with_evidence_and_policy(&evidence, &a, policy),
+                PredicateOutcome::decided(Sign::Zero, Certainty::Exact, Escalation::Exact)
+            );
         }
 
         #[test]
-        /// Requires exact zero for a repeated query/source row, including degenerate tetrahedra.
+        /// Requires direct and retained exact zeros for a repeated row, including flat tetrahedra.
         /// The finite generator does not establish existence of a sphere.
         fn exact_insphere_reports_boundary_for_input_site(
             ax in -8_i32..8, ay in -8_i32..8, az in -8_i32..8,
@@ -2885,6 +2953,11 @@ mod tests {
 
             prop_assert_eq!(
                 insphere3d_with_policy(&a, &b, &c, &d, &a, policy),
+                PredicateOutcome::decided(Sign::Zero, Certainty::Exact, Escalation::Exact)
+            );
+            let evidence = insphere3_evidence(&a, &b, &c, &d);
+            prop_assert_eq!(
+                insphere3d_with_evidence_and_policy(&evidence, &a, policy),
                 PredicateOutcome::decided(Sign::Zero, Certainty::Exact, Escalation::Exact)
             );
         }

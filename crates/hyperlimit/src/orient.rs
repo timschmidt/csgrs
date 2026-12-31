@@ -14,10 +14,10 @@ pub use crate::geometry::Point3;
 /// The lift multiplies the sum of squared query coordinates.
 ///
 pub use crate::predicates::orient::Circle2Polynomial;
-/// The defining points remain external and may be collinear.
+/// The ordered triple stays with its filters, even when the sites are collinear.
 ///
 pub use crate::predicates::orient::Incircle2Evidence;
-/// Construction alone does not establish a unique circumsphere.
+/// Retains the ordered rows and coefficients even for coplanar sites.
 ///
 pub use crate::predicates::orient::Insphere3Evidence;
 /// Only the fixed polynomial contributes to this scheduling information.
@@ -47,7 +47,7 @@ pub use crate::predicates::orient::classify_point_line_with_policy as classify_p
 /// Repeated or collinear defining points still yield polynomial coefficients.
 ///
 pub use crate::predicates::orient::incircle2_evidence;
-/// The query does not verify the provenance of the retained coefficients.
+/// Evaluates a new query using the ordered rows carried by the evidence.
 ///
 pub use crate::predicates::orient::incircle2d_with_evidence_and_policy as incircle2_with_evidence;
 /// Reversing the defining triangle reverses the determinant sign.
@@ -56,7 +56,7 @@ pub use crate::predicates::orient::incircle2d_with_policy as incircle2;
 /// The ordered vertices determine the polynomial even for a degenerate tetrahedron.
 ///
 pub use crate::predicates::orient::insphere3_evidence;
-/// The evidence carries no automatic check against changed defining points.
+/// The filters and rational fallback share the same ordered quadruple.
 ///
 pub use crate::predicates::orient::insphere3d_with_evidence_and_policy as insphere3_with_evidence;
 /// Permuting the defining rows by a single swap reverses the sign.

@@ -56,32 +56,35 @@ policy outside this crate.
 
 ## Quick start
 
-Add hyperlimit 0.5.0 to a project with `cargo add hyperlimit`; it requires Rust
-1.95 or newer. The examples below are checked in; from the root of a
-[CSGRS source checkout](../../readme.md), run:
+Hyperlimit 0.5.0 requires Rust 1.95 or newer. Run the example from
+the root of a [CSGRS source checkout](../../readme.md).
 
 ```sh
 cargo run -p hyperlimit --example readme_quickstart
 ```
 
-The checked-in example is:
-
 <!-- quickstart:start -->
 ```rust
 //! Minimal integer-coordinate orientation query with a printed policy outcome.
 
-use hyperlimit::{Point2, Real, Sign, orient2};
+use hyperlimit::{Certainty, Point2, PredicateOutcome, PredicatePolicy, Real, Sign, orient2};
 
-/// Assert the triangle's positive orientation, then print the full decision outcome.
-///
-/// The assertion checks the value; the debug output also exposes its receipt.
+/// Check the exact positive turn of the unit triangle and print its receipt.
+/// An approximate sign or an unresolved result fails this example.
 fn main() {
     let a = Point2::new(Real::from(0), Real::from(0));
     let b = Point2::new(Real::from(1), Real::from(0));
     let c = Point2::new(Real::from(0), Real::from(1));
 
-    let orientation = orient2(&a, &b, &c, hyperlimit::PredicatePolicy::APPROXIMATE_512);
-    assert_eq!(orientation.value(), Some(Sign::Positive));
+    let orientation = orient2(&a, &b, &c, PredicatePolicy::STRICT);
+    assert!(matches!(
+        orientation,
+        PredicateOutcome::Decided {
+            value: Sign::Positive,
+            certainty: Certainty::Exact,
+            ..
+        }
+    ));
     println!("{orientation:?}");
 }
 ```
@@ -97,16 +100,26 @@ the test suite, and compared with this README block.
 `PredicateOutcome::Unknown` contains the `RefinementNeed` and the stage where
 evaluation stopped. Ring area products and even-odd reports can return
 `RefinementNeed::StorageUnavailable` if their buffers cannot be reserved.
-This gives no bound on other allocations or scalar work. Use `value()` only when discarding that diagnostic context
-is acceptable:
+This gives no bound on other allocations or scalar work.
+
+Calling `value()` discards the certainty, stage and reason for an
+unresolved result. Match the outcome when a later step needs that
+information. For example, a caller that requires a certified sign
+can send the other outcomes back for review.
 
 ```rust
-use hyperlimit::{PredicateOutcome, RefinementNeed};
+use hyperlimit::{Certainty, Escalation, PredicateOutcome, Sign};
 
-fn require_decided<T>(outcome: PredicateOutcome<T>) -> Result<T, RefinementNeed> {
+fn certified_turn(
+    outcome: PredicateOutcome<Sign>,
+) -> Result<(Sign, Certainty, Escalation), PredicateOutcome<Sign>> {
     match outcome {
-        PredicateOutcome::Decided { value, .. } => Ok(value),
-        PredicateOutcome::Unknown { needed, .. } => Err(needed),
+        PredicateOutcome::Decided {
+            value,
+            certainty: certainty @ (Certainty::Exact | Certainty::Filtered),
+            stage,
+        } => Ok((value, certainty, stage)),
+        other => Err(other),
     }
 }
 ```
@@ -147,8 +160,36 @@ undecided for the same pair of points.
 | In-sphere | `insphere3`, `insphere3_evidence`, `insphere3_with_evidence` |
 | D-dimensional predicates | `orient_d`, `insphere_d`, `affine_independent_d` |
 
-Evidence-based classifiers take the same explicit `PredicatePolicy` argument
-as the plain predicates.
+For repeated tests, prepare the defining sites in order. Call
+`incircle2_with_evidence(&circle, &query, policy)` or
+`insphere3_with_evidence(&sphere, &query, policy)`. The evidence borrows
+the sites. Use `Incircle2Evidence::from([a, b, c])` or
+`Insphere3Evidence::from([a, b, c, d])` to transfer ownership.
+
+An interior point has the same determinant sign as the ordered sites
+under `orient2` or `orient3`. Swapping two sites reverses that sign.
+This interpretation requires a noncollinear triple or a noncoplanar
+quadruple. Degenerate sites still give a determinant, which can be
+nonzero even when there is no circle or sphere through them.
+
+```rust
+use hyperlimit::{
+    Certainty, Point2, PredicateOutcome, PredicatePolicy, Sign,
+    incircle2_evidence, incircle2_with_evidence,
+};
+
+let a = Point2::new(0.into(), 0.into());
+let b = Point2::new(2.into(), 0.into());
+let c = Point2::new(0.into(), 2.into());
+let circle = incircle2_evidence(&a, &b, &c);
+let center = Point2::new(1.into(), 1.into());
+for (point, expected) in [(&center, Sign::Positive), (&a, Sign::Zero)] {
+    let outcome = incircle2_with_evidence(&circle, point, PredicatePolicy::STRICT);
+    assert!(matches!(outcome, PredicateOutcome::Decided {
+        value, certainty: Certainty::Exact, ..
+    } if value == expected));
+}
+```
 
 ### Segments, rings, and planar regions
 

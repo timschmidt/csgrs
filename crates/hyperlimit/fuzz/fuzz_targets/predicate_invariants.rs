@@ -165,8 +165,9 @@ fuzz_target!(|input: Input| {
 /// cross-check. Ring reversal, report classification and replay require
 /// certified results for an existing vertex and a separate rational query.
 /// Both direct and indexed replay use the original traversal. Repeated circle/sphere
-/// sites must certify zero; lifted coefficient metadata must be
-/// rational with known zero statuses. Both uniform and mixed signs
+/// sites must certify zero. Under both policies retained signs must agree
+/// with direct certified signs. Lifted coefficients must be rational with
+/// known zero statuses. Both uniform and mixed signs
 /// require certified rational endpoint decisions.
 ///
 /// Spatial checks enumerate the values of x−2y+4z+r.z over the box
@@ -296,9 +297,8 @@ fn predicate_invariants(input: Input) {
         classify_point_line(&a, &b, &d, APPROX).value()
     );
 
-    // Any input site lies exactly on its own circumcircle. Degenerate fixed
-    // triples may make the circle predicate zero for broader reasons, but the
-    // boundary-site law must certify zero in every case.
+    // Repeating a determinant row forces zero even if the sites fail
+    // to determine a unique circle or sphere.
     assert_decided_zero(incircle2d(&a, &b, &c, &a, APPROX));
     assert_decided_zero(incircle2d(&a, &b, &c, &b, APPROX));
     assert_decided_zero(incircle2d(&a, &b, &c, &c, APPROX));
@@ -308,11 +308,20 @@ fn predicate_invariants(input: Input) {
     assert_decided_zero(insphere3d(&p, &q, &r, &s, &s, APPROX));
 
     let incircle_evidence = incircle2_evidence(&a, &b, &c);
-    assert_eq!(
-        incircle2d_with_evidence(&a, &b, &c, &d, &incircle_evidence, APPROX).value(),
-        incircle2d(&a, &b, &c, &d, APPROX).value(),
-        "retained in-circle evidence must agree with the scalar predicate"
-    );
+    for policy in [PredicatePolicy::STRICT, APPROX] {
+        let evidence = &incircle_evidence;
+        assert_eq!(
+            certified(incircle2d_with_evidence(evidence, &d, policy)),
+            certified(incircle2d(&a, &b, &c, &d, policy)),
+            "retained incircle evidence must agree with the scalar predicate"
+        );
+        for site in evidence.sites() {
+            assert_eq!(
+                certified(incircle2d_with_evidence(evidence, site, policy)),
+                Sign::Zero
+            );
+        }
+    }
     assert!(
         incircle_evidence
             .coefficient_facts()
@@ -329,11 +338,20 @@ fn predicate_invariants(input: Input) {
     );
 
     let insphere_evidence = insphere3_evidence(&p, &q, &r, &s);
-    assert_eq!(
-        insphere3d_with_evidence(&p, &q, &r, &s, &t, &insphere_evidence, APPROX).value(),
-        insphere3d(&p, &q, &r, &s, &t, APPROX).value(),
-        "retained in-sphere evidence must agree with the scalar predicate"
-    );
+    for policy in [PredicatePolicy::STRICT, APPROX] {
+        let evidence = &insphere_evidence;
+        assert_eq!(
+            certified(insphere3d_with_evidence(evidence, &t, policy)),
+            certified(insphere3d(&p, &q, &r, &s, &t, policy)),
+            "retained insphere evidence must agree with the scalar predicate"
+        );
+        for site in evidence.sites() {
+            assert_eq!(
+                certified(insphere3d_with_evidence(evidence, site, policy)),
+                Sign::Zero
+            );
+        }
+    }
     assert!(
         insphere_evidence
             .coefficient_facts()

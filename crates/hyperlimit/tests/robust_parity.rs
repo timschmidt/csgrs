@@ -3,20 +3,29 @@
 //! Hyperlimit converts each supplied f64 to its exact represented binary value;
 //! expected signs come from robust, with geometry-predicates and (for 2D) apfp
 //! comparisons. Agreement is comparative evidence on these fixtures, not a
-//! symbolic proof or a universal certificate. Outcome extraction checks signs
-//! but not Hyperlimit certainty, escalation, or terminal consumption.
+//! symbolic proof or a universal certificate. Both policies must return
+//! certified signs. Nonfinite floating references invalidate a comparison.
 //!
 //! Fixed controls include boundaries, near boundaries, and a large-coordinate
 //! orientation. Four property tests are configured for 512 cases each, over their
 //! stated bounded ranges. Neither exhaustive floating-point coverage nor every
 //! underflow/overflow regime is claimed.
 
-use hyperlimit::{Point2, Point3, Sign, incircle2, insphere3, orient2, orient3};
+#[path = "support/certified.rs"]
+mod receipt;
+#[path = "support/reference.rs"]
+mod reference;
+
+use hyperlimit::{
+    Point2, Point3, PredicatePolicy, Sign, incircle2, incircle2_evidence, incircle2_with_evidence,
+    insphere3, insphere3_evidence, insphere3_with_evidence, orient2, orient3,
+};
 use proptest::prelude::*;
+use receipt::certified;
 use robust::{Coord, Coord3D};
 
-/// Approximation-permitted policy used for sign parity; receipts are not asserted.
-const APPROX: hyperlimit::PredicatePolicy = hyperlimit::PredicatePolicy::APPROXIMATE_512;
+/// Binary imports are rational, so both policies must certify the result.
+const POLICIES: [PredicatePolicy; 2] = [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512];
 
 /// Convert the first two f64 entries exactly to a Point2; short/nonfinite input panics.
 fn point2(values: &[f64]) -> Point2 {
@@ -60,17 +69,27 @@ fn apfp_coord2(values: &[f64]) -> apfp::geometry::f64::Coord {
     apfp::geometry::f64::Coord::new(values[0], values[1])
 }
 
-/// Map a floating reference result by its comparisons with zero.
-///
-/// Positive/negative values map to their signs and both signed zeros map to Zero.
-/// NaN also falls through to Zero; this helper does not validate reference output.
-fn robust_sign(value: f64) -> Sign {
-    if value > 0.0 {
+/// Read the sign of a finite reference determinant, preserving signed zero
+/// as geometric zero. Reject NaN and overflow before comparing with Hyperlimit.
+fn robust_sign(value: f64) -> Result<Sign, &'static str> {
+    let value = reference::finite_reference(value)?;
+    Ok(if value > 0.0 {
         Sign::Positive
     } else if value < 0.0 {
         Sign::Negative
     } else {
         Sign::Zero
+    })
+}
+
+/// A failed reference must never establish parity with a certified zero.
+#[test]
+fn nonfinite_reference_has_no_sign() {
+    for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(robust_sign(invalid), Err("nonfinite reference determinant"));
+    }
+    for zero in [0.0, -0.0] {
+        assert_eq!(robust_sign(zero), Ok(Sign::Zero));
     }
 }
 
@@ -101,10 +120,11 @@ fn adaptive_competitors_agree_on_boundaries_and_near_degeneracies() {
         ),
     ];
     for (a, b, c) in orient2_cases {
-        let expected = robust_sign(robust::orient2d(coord2(&a), coord2(&b), coord2(&c)));
+        let expected = robust_sign(robust::orient2d(coord2(&a), coord2(&b), coord2(&c)))
+            .expect("invalid robust reference");
         assert_eq!(
             robust_sign(geometry_predicates::orient2d(a, b, c)),
-            expected,
+            Ok(expected),
         );
         assert_eq!(
             apfp_sign(apfp::geometry::f64::orient2d(
@@ -114,10 +134,10 @@ fn adaptive_competitors_agree_on_boundaries_and_near_degeneracies() {
             )),
             expected,
         );
-        assert_eq!(
-            orient2(&point2(&a), &point2(&b), &point2(&c), APPROX).value(),
-            Some(expected),
-        );
+        let [a, b, c] = [a, b, c].map(|row| point2(&row));
+        for policy in POLICIES {
+            assert_eq!(certified(orient2(&a, &b, &c, policy)), expected);
+        }
     }
 
     let incircle_cases = [
@@ -131,10 +151,11 @@ fn adaptive_competitors_agree_on_boundaries_and_near_degeneracies() {
             coord2(&b),
             coord2(&c),
             coord2(&d),
-        ));
+        ))
+        .expect("invalid robust reference");
         assert_eq!(
             robust_sign(geometry_predicates::incircle(a, b, c, d)),
-            expected,
+            Ok(expected),
         );
         assert_eq!(
             apfp_sign(apfp::geometry::f64::incircle(
@@ -145,10 +166,15 @@ fn adaptive_competitors_agree_on_boundaries_and_near_degeneracies() {
             )),
             expected,
         );
-        assert_eq!(
-            incircle2(&point2(&a), &point2(&b), &point2(&c), &point2(&d), APPROX,).value(),
-            Some(expected),
-        );
+        let [a, b, c, d] = [a, b, c, d].map(|row| point2(&row));
+        let evidence = incircle2_evidence(&a, &b, &c);
+        for policy in POLICIES {
+            assert_eq!(certified(incircle2(&a, &b, &c, &d, policy)), expected);
+            assert_eq!(
+                certified(incircle2_with_evidence(&evidence, &d, policy)),
+                expected
+            );
+        }
     }
 
     let orient3_cases = [
@@ -171,15 +197,16 @@ fn adaptive_competitors_agree_on_boundaries_and_near_degeneracies() {
             coord3(&b),
             coord3(&c),
             coord3(&d),
-        ));
+        ))
+        .expect("invalid robust reference");
         assert_eq!(
             robust_sign(geometry_predicates::orient3d(a, b, c, d)),
-            expected,
+            Ok(expected),
         );
-        assert_eq!(
-            orient3(&point3(&a), &point3(&b), &point3(&c), &point3(&d), APPROX,).value(),
-            Some(expected),
-        );
+        let [a, b, c, d] = [a, b, c, d].map(|row| point3(&row));
+        for policy in POLICIES {
+            assert_eq!(certified(orient3(&a, &b, &c, &d, policy)), expected);
+        }
     }
 
     let sphere = (
@@ -196,23 +223,21 @@ fn adaptive_competitors_agree_on_boundaries_and_near_degeneracies() {
             coord3(&c),
             coord3(&d),
             coord3(&e),
-        ));
+        ))
+        .expect("invalid robust reference");
         assert_eq!(
             robust_sign(geometry_predicates::insphere(a, b, c, d, e)),
-            expected,
+            Ok(expected),
         );
-        assert_eq!(
-            insphere3(
-                &point3(&a),
-                &point3(&b),
-                &point3(&c),
-                &point3(&d),
-                &point3(&e),
-                APPROX,
-            )
-            .value(),
-            Some(expected),
-        );
+        let [a, b, c, d, e] = [a, b, c, d, e].map(|row| point3(&row));
+        let evidence = insphere3_evidence(&a, &b, &c, &d);
+        for policy in POLICIES {
+            assert_eq!(certified(insphere3(&a, &b, &c, &d, &e, policy)), expected);
+            assert_eq!(
+                certified(insphere3_with_evidence(&evidence, &e, policy)),
+                expected
+            );
+        }
     }
 }
 
@@ -231,14 +256,14 @@ proptest! {
             coord2(&coordinates[0..2]),
             coord2(&coordinates[2..4]),
             coord2(&coordinates[4..6]),
-        ));
+        )).expect("invalid robust reference");
         prop_assert_eq!(
             robust_sign(geometry_predicates::orient2d(
                 array2(&coordinates[0..2]),
                 array2(&coordinates[2..4]),
                 array2(&coordinates[4..6]),
             )),
-            expected,
+            Ok(expected),
         );
         prop_assert_eq!(
             apfp_sign(apfp::geometry::f64::orient2d(
@@ -248,7 +273,9 @@ proptest! {
             )),
             expected,
         );
-        prop_assert_eq!(orient2(&a, &b, &c, APPROX).value(), Some(expected));
+        for policy in POLICIES {
+            prop_assert_eq!(certified(orient2(&a, &b, &c, policy)), expected);
+        }
     }
 
     /// Compare 3D orientation signs with robust and geometry-predicates for twelve coordinates in `[-1e4,1e4)`.
@@ -265,7 +292,7 @@ proptest! {
             coord3(&coordinates[3..6]),
             coord3(&coordinates[6..9]),
             coord3(&coordinates[9..12]),
-        ));
+        )).expect("invalid robust reference");
         prop_assert_eq!(
             robust_sign(geometry_predicates::orient3d(
                 array3(&coordinates[0..3]),
@@ -273,9 +300,11 @@ proptest! {
                 array3(&coordinates[6..9]),
                 array3(&coordinates[9..12]),
             )),
-            expected,
+            Ok(expected),
         );
-        prop_assert_eq!(orient3(&a, &b, &c, &d, APPROX).value(), Some(expected));
+        for policy in POLICIES {
+            prop_assert_eq!(certified(orient3(&a, &b, &c, &d, policy)), expected);
+        }
     }
 
     /// Compare raw incircle signs across all four libraries for eight coordinates in `[-1e3,1e3)`.
@@ -292,7 +321,7 @@ proptest! {
             coord2(&coordinates[2..4]),
             coord2(&coordinates[4..6]),
             coord2(&coordinates[6..8]),
-        ));
+        )).expect("invalid robust reference");
         prop_assert_eq!(
             robust_sign(geometry_predicates::incircle(
                 array2(&coordinates[0..2]),
@@ -300,7 +329,7 @@ proptest! {
                 array2(&coordinates[4..6]),
                 array2(&coordinates[6..8]),
             )),
-            expected,
+            Ok(expected),
         );
         prop_assert_eq!(
             apfp_sign(apfp::geometry::f64::incircle(
@@ -311,7 +340,11 @@ proptest! {
             )),
             expected,
         );
-        prop_assert_eq!(incircle2(&a, &b, &c, &d, APPROX).value(), Some(expected));
+        let evidence = incircle2_evidence(&a, &b, &c);
+        for policy in POLICIES {
+            prop_assert_eq!(certified(incircle2(&a, &b, &c, &d, policy)), expected);
+            prop_assert_eq!(certified(incircle2_with_evidence(&evidence, &d, policy)), expected);
+        }
     }
 
     /// Compare raw insphere signs with robust and geometry-predicates for fifteen coordinates in `[-100,100)`.
@@ -330,7 +363,7 @@ proptest! {
             coord3(&coordinates[6..9]),
             coord3(&coordinates[9..12]),
             coord3(&coordinates[12..15]),
-        ));
+        )).expect("invalid robust reference");
         prop_assert_eq!(
             robust_sign(geometry_predicates::insphere(
                 array3(&coordinates[0..3]),
@@ -339,8 +372,12 @@ proptest! {
                 array3(&coordinates[9..12]),
                 array3(&coordinates[12..15]),
             )),
-            expected,
+            Ok(expected),
         );
-        prop_assert_eq!(insphere3(&a, &b, &c, &d, &e, APPROX).value(), Some(expected));
+        let evidence = insphere3_evidence(&a, &b, &c, &d);
+        for policy in POLICIES {
+            prop_assert_eq!(certified(insphere3(&a, &b, &c, &d, &e, policy)), expected);
+            prop_assert_eq!(certified(insphere3_with_evidence(&evidence, &e, policy)), expected);
+        }
     }
 }

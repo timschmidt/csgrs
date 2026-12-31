@@ -20975,3 +20975,93 @@ digest `8341f1ebc374ea1c2aad66dfe2137b67f1ada1b28d5069f6dedfabc2c6c41c3e`).
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_metric.rs` `d927380936d1c755aff2563d77d2579109886934b3201f57fc33bda8825ca5c1`
 - Whole-file SHA-256 `crates/hypercurve/src/bezier_topology.rs` `5e81eca4a31da31f1c515c111b7d1979f28f1d0117484e0d51c0bc7aa6ddd4d9`
 - Whole-file SHA-256 `crates/hyperlimit/examples/perf_atlas.rs` `dd27d690bb982d17fdc3aa2ccc99ff6ba8c46c3ac8e2546f60e994e3a4ca8429`
+
+## Retained lifted determinants (31 December 2026)
+
+Hyperlimit owns P3, P4, P6, P8–P10 and P19 for ordered in-circle
+and in-sphere decisions on Real points. P35 and P37 also apply to
+the comparison harness, examples and reporting. Reviewed the files
+below, including the root exports against their definitions and the
+private cofactor, dispatch and exact rational paths. Rechecked
+changed sections of previously recorded versions. Benchmark review
+covers the affected calls and reference scoring only.
+
+- On `596bee4bf`, prepare the origin followed by twice each positive
+  coordinate unit vector. Exchange the first two axis sites at query
+  time. At the all-ones center strict retained calls certified positive
+  instead of negative in the plane and negative instead of positive in
+  space. The direct tests confirmed the exchanged signs. Filters,
+  polynomials and rational retries now share one ordered array of
+  borrowed or owned points. A query takes that evidence, one point
+  and a policy. Updated all callers and the [migration guide](../MIGRATIONS.md).
+- Checked both policies on permutations, repeated rows, a later edit
+  collapsing two source sites and an independent owned record. The
+  degenerate fixtures reduce to 2y and −2z. A symbolic zero stays
+  unresolved on strict replay after an approximate zero. Denominator
+  seven dispatch tests require one polynomial decision and no source
+  retry. The documented schedule hint identifies a candidate, without
+  certifying a sign or promising that path.
+- The parent comparison treated NaN as zero. Parity tests and benchmark
+  scoring now use the atlas finite check. Tests reject both infinities
+  and NaN and keep both signed zeros. The four adaptive comparisons
+  exercise both policies, with retained circle and sphere queries.
+- The quick sphere workload reached exhaustive lattice enumeration
+  after 256 misses for squared radius 109352434724985677408777930614.
+  Reproduced entry on the parent using the captured RNG state.
+  After the random attempts, try up to 256 parity-compatible small
+  coordinates before enumeration. The regression requires a screened
+  witness and verifies the norm. Enumeration remains available for
+  composite residuals and can still be impractical. The quick release
+  sweep recorded Exact on all 408 direct and prepared measurements,
+  including degeneracy. Independent determinant tests check signs.
+
+Workspace formatting and focused Clippy passed. Hyperlimit passed 304
+default, 331 all-feature and 304 minimal library tests. The all-feature
+test run passed 538 tests including the library and 17 atlas tests.
+Nine doctests, four README snippets and 64 benchmark smoke cases passed.
+The four borrow examples failed with E0506 and compiled without the
+mutation. The 32 workload summaries and 93 dispatch paths matched
+the parent byte for byte, as did the operation and reducer summaries.
+See [inline sizes](feature-tradeoffs.md#retained-lifted-determinants-31-december-2026).
+Rust 1.95 and WASI each passed 100 selected tests. Nightly passed
+101 selected tests and 17 atlas tests. The address-sanitized predicate
+target replayed 36 fixed inputs.
+
+Checked public, private and hidden library Rustdoc with warnings
+denied in all three configurations. Inspected both rendered evidence
+types in every view. Expanded checks covered 331 unit, 109 integration
+and 17 atlas tests. Hidden inventories still list 349 derived members
+without direct prose, 355 with all features. Raw hidden library checks
+flagged 22 compiler Eq methods per view. Separate generated notes
+verified. The atlas rendered all ten derived methods. The private
+benchmark build used Cargo's actual compiler dependencies after
+direct cargo rustdoc omitted development externs. Benchmark, atlas
+and quickstart links passed. Fuzz target private docs built.
+
+All 1,302 block locals had literal prose. Of 106,548 parsed declarations,
+104,553 had literal docs, 1,992 had inner module docs and three included
+READMEs. All 115 integration digests matched. Fourteen new or refreshed
+reviews bring Hyperlimit to 43 of 73 and the repository to 1,366 of
+3,664 current Rust versions. The CORE report matched the archived
+serial failures and controls, R9, C3 and T5. No new upstream finding.
+Full workflow checks remain waived.
+
+Local evidence branch `rustdoc-lift-20261231` at
+`571dcda6c0ec216a812acb88a111466c3efcff12` retains
+`docs/evidence/2026-12-31-lift` (104 files, 777,140 bytes,
+digest `f5631631dfad187dd82978ac6688e6cbaad990f3e1b05e2c50b3fa7a0d940d51`).
+
+- Whole-file SHA-256 `crates/hyperlimit/src/predicates/orient.rs` `b5de09e5bd3ec38b749a836b91cf81834ca91f6501cef1b2216e7bb408ff07b8`
+- Whole-file SHA-256 `crates/hyperlimit/src/orient.rs` `b6000f257edee3eb85b1fb15c5effe2f2239a9298751b80bd4525304bf546c2c`
+- Whole-file SHA-256 `crates/hyperlimit/tests/adversarial_predicates.rs` `a096f45ccf801942c2e36f5f70f1ddcfea14a9a32a00744885517371a739fc48`
+- Whole-file SHA-256 `crates/hyperlimit/examples/perf_atlas.rs` `edcb0b61bc29d9bef1656825e272c22f8e9cb73389f9b91e0d3b9ee7744bc01b`
+- Whole-file SHA-256 `crates/hyperlimit/fuzz/fuzz_targets/predicate_invariants.rs` `bc460cd2c6dfafe1f05a795e6201f3d0b19b5c0617d41ec0b172cf0d83e0a3bb`
+- Whole-file SHA-256 `crates/hyperlimit/tests/repeated_symbolic_products.rs` `9373f51df2478359f1da4953fcf9100537ec0b6f60d71edde2a69accf5d68b97`
+- Whole-file SHA-256 `crates/hyperlimit/src/predicates/exact.rs` `ffbef05a34c8be83b169c4d122b868ad127b3d6f93f8eb7b1ae0e53b3bb3b5eb`
+- Whole-file SHA-256 `crates/hyperlimit/src/lib.rs` `9ebd1f41a04a74f87e2956f1f83be75b8fd5c93a8c5bd942a447bb9e97a78111`
+- Whole-file SHA-256 `crates/hyperlimit/src/predicate.rs` `1d980a11a3adc947739971e2dd4fe90642b83449bcdd34a35672f3925ba805fe`
+- Whole-file SHA-256 `crates/hyperlimit/examples/readme_quickstart.rs` `d6a53c1dc57362d986fb1dcd4aba7d17dc8ad50b89c1937b6fce17c1df4bf62e`
+- Whole-file SHA-256 `crates/hyperlimit/tests/readme.rs` `c2cc4ae58a62a1eab2505f2c2332e9fda16795954eb05d15389c58883a97967e`
+- Whole-file SHA-256 `crates/hyperlimit/tests/robust_parity.rs` `77eff44dc00da35b17840596fb60ea555abf9f5bcbb1a407a7773393d884be96`
+- Whole-file SHA-256 `crates/hyperlimit/tests/support/reference.rs` `5f81c5737d8860f014ec87483e1a2611d1ff982ee653e8d2a4e10a2f79c7e38a`
+- Whole-file SHA-256 `crates/hyperlimit/examples/perf_atlas/tests.rs` `d1470f296c065491d3e23d93dedd0ef47022e0102fea83b1226c1af94159a2b8`

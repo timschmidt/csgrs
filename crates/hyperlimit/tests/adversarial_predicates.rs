@@ -1,21 +1,23 @@
 //! Fixed scalar, determinant, and structural-metadata regression fixtures.
 //!
-//! Scalar sign and order controls require certified answers under both policies.
-//! The other fixtures use APPROXIMATE_512. Most inspect values only, while the
-//! batch comparison compares complete outcomes.
+//! Selected scalar controls and retained lifted queries require certified
+//! answers under both policies. Other fixtures use APPROXIMATE_512. The
+//! batch comparison checks complete outcomes, including the escalation stage.
 //! Metadata and schedule hints are checked separately from actual dispatch,
 //! allocation, performance, or certainty claims.
 
 use hyperlimit::{
-    DeterminantScheduleHint, ExactPredicateKernel, LineSide, Plane3, PlaneSide, Point2, Point3,
-    RationalStorageClass, RealExactSetDenominatorKind, RealExactSetDyadicExponentClass,
-    RealExactSetSignPattern, Sign, SymbolicDependencyMask, classify_point_line,
-    classify_point_oriented_plane, classify_point_plane, classify_real_sign, compare_reals,
-    incircle2, orient2, orient2_batch, orient3,
+    DeterminantScheduleHint, ExactPredicateKernel, Incircle2Evidence, Insphere3Evidence, LineSide,
+    Plane3, PlaneSide, Point2, Point3, PredicatePolicy, RationalStorageClass,
+    RealExactSetDenominatorKind, RealExactSetDyadicExponentClass, RealExactSetSignPattern, Sign,
+    SymbolicDependencyMask, classify_point_line, classify_point_oriented_plane,
+    classify_point_plane, classify_real_sign, compare_reals, incircle2, incircle2_evidence,
+    incircle2_with_evidence, insphere3, insphere3_evidence, insphere3_with_evidence, orient2,
+    orient2_batch, orient3,
 };
 
 /// Policy used by these fixtures; permits an approximate terminal without requiring it.
-const APPROX: hyperlimit::PredicatePolicy = hyperlimit::PredicatePolicy::APPROXIMATE_512;
+const APPROX: PredicatePolicy = PredicatePolicy::APPROXIMATE_512;
 
 /// Exact scalar carrier used to retain imported binary values and constructed expressions.
 type Real = hyperreal::Real;
@@ -68,7 +70,7 @@ fn unknown_zero() -> Real {
 /// Require certified decisions for each policy with independently built operands.
 #[test]
 fn scalar_signs_and_ordering_are_certified_under_both_policies() {
-    for policy in [hyperlimit::PredicatePolicy::STRICT, APPROX] {
+    for policy in [PredicatePolicy::STRICT, APPROX] {
         let near_pi = Real::pi() - rational(103_993, 33_102);
         assert_eq!(
             certified(classify_real_sign(&rational(-7, 3), policy)),
@@ -388,7 +390,7 @@ fn predicate_facts_preserve_point_local_shared_scales() {
     assert!(facts.fixed_symbolic_dependencies.is_empty());
 
     let c = Point2::new(Real::pi(), rational(3, 7));
-    let incircle = hyperlimit::incircle2_evidence(&a, &b, &c);
+    let incircle = incircle2_evidence(&a, &b, &c);
     let facts = incircle.facts();
     assert!(!facts.fixed_coordinates_exact_rational);
     assert_eq!(facts.fixed_point_shared_scale_mask, 0b011);
@@ -409,7 +411,7 @@ fn predicate_facts_preserve_point_local_shared_scales() {
     let origin3_symbolic = Point3::new(Real::from(0), Real::from(0), Real::from(0));
     let x_axis3_symbolic = Point3::new(Real::from(1), Real::from(0), Real::from(0));
     let y_axis3_symbolic = Point3::new(Real::from(0), Real::from(1), Real::from(0));
-    let symbolic_insphere = hyperlimit::insphere3_evidence(
+    let symbolic_insphere = insphere3_evidence(
         &origin3_symbolic,
         &x_axis3_symbolic,
         &y_axis3_symbolic,
@@ -435,7 +437,7 @@ fn predicate_facts_preserve_point_local_shared_scales() {
     let origin = Point2::new(Real::from(0), Real::from(0));
     let y_axis = Point2::new(Real::from(0), Real::from(5));
     let unknown = Point2::new(unknown_zero(), Real::from(0));
-    let evidence = hyperlimit::incircle2_evidence(&origin, &y_axis, &unknown);
+    let evidence = incircle2_evidence(&origin, &y_axis, &unknown);
     let facts = evidence.facts();
     assert_eq!(facts.fixed_point_origin_mask, 0b001);
     assert_eq!(facts.fixed_point_one_hot_mask, 0b010);
@@ -450,7 +452,7 @@ fn predicate_facts_preserve_point_local_shared_scales() {
     let x_axis3 = Point3::new(Real::from(7), Real::from(0), Real::from(0));
     let y_axis3 = Point3::new(Real::from(0), Real::from(-1), Real::from(0));
     let unknown3 = Point3::new(Real::from(0), unknown_zero(), Real::from(0));
-    let evidence = hyperlimit::insphere3_evidence(&origin3, &x_axis3, &y_axis3, &unknown3);
+    let evidence = insphere3_evidence(&origin3, &x_axis3, &y_axis3, &unknown3);
     let facts = evidence.facts();
     assert_eq!(facts.fixed_point_origin_mask, 0b0001);
     assert_eq!(facts.fixed_point_one_hot_mask, 0b0110);
@@ -655,4 +657,75 @@ fn incircle_detects_inside_outside_and_on_circle_cases() {
         certified(incircle2(&a, &b, &c, &p2(0.0, -1.0), APPROX)),
         Sign::Zero
     );
+}
+
+/// The center of the circle through (0,0), (2,0), (0,2) has positive sign.
+/// Swapping the last two rows reverses it. Collapsing the last row onto the
+/// first makes every determinant zero, leaving an owned copy unaffected.
+#[test]
+fn retained_circle_preserves_site_order_across_edits() {
+    let [a, b, mut c, p] = [p2(0., 0.), p2(2., 0.), p2(0., 2.), p2(1., 1.)];
+    let original = Incircle2Evidence::from([a.clone(), b.clone(), c.clone()]);
+    let swapped = incircle2_evidence(&a, &c, &b);
+    assert_eq!(swapped.sites(), [&a, &c, &b]);
+    for policy in [PredicatePolicy::STRICT, APPROX] {
+        assert_eq!(certified(incircle2(&a, &c, &b, &p, policy)), Sign::Negative);
+        assert_eq!(
+            certified(incircle2_with_evidence(&swapped, &p, policy)),
+            Sign::Negative
+        );
+    }
+    c.y = Real::zero();
+    let collapsed = incircle2_evidence(&a, &b, &c);
+    assert_eq!(original.sites()[2].y, Real::from(2));
+    for policy in [PredicatePolicy::STRICT, APPROX] {
+        assert_eq!(
+            certified(incircle2_with_evidence(&original, &p, policy)),
+            Sign::Positive
+        );
+        assert_eq!(
+            certified(incircle2_with_evidence(&collapsed, &p, policy)),
+            Sign::Zero
+        );
+    }
+}
+
+/// The origin and the three positive axis sites have negative orientation.
+/// Swapping b and c reverses the center sign. Replacing d with a makes
+/// the lifted determinant identically zero without changing the owned tuple.
+#[test]
+fn retained_sphere_preserves_site_order_across_edits() {
+    let [a, b, c, mut d, p] = [
+        p3(0., 0., 0.),
+        p3(2., 0., 0.),
+        p3(0., 2., 0.),
+        p3(0., 0., 2.),
+        p3(1., 1., 1.),
+    ];
+    let original = Insphere3Evidence::from([a.clone(), b.clone(), c.clone(), d.clone()]);
+    let swapped = insphere3_evidence(&a, &c, &b, &d);
+    assert_eq!(swapped.sites(), [&a, &c, &b, &d]);
+    for policy in [PredicatePolicy::STRICT, APPROX] {
+        assert_eq!(
+            certified(insphere3(&a, &c, &b, &d, &p, policy)),
+            Sign::Positive
+        );
+        assert_eq!(
+            certified(insphere3_with_evidence(&swapped, &p, policy)),
+            Sign::Positive
+        );
+    }
+    d.z = Real::zero();
+    let collapsed = insphere3_evidence(&a, &b, &c, &d);
+    assert_eq!(original.sites()[3].z, Real::from(2));
+    for policy in [PredicatePolicy::STRICT, APPROX] {
+        assert_eq!(
+            certified(insphere3_with_evidence(&original, &p, policy)),
+            Sign::Negative
+        );
+        assert_eq!(
+            certified(insphere3_with_evidence(&collapsed, &p, policy)),
+            Sign::Zero
+        );
+    }
 }

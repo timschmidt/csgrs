@@ -110,12 +110,12 @@ pub enum Escalation {
     Undecided,
 }
 
-/// Exact determinant kernel selected for a predicate.
+/// Rational determinant kernel available for a predicate.
 ///
-/// This is intentionally a predicate-layer description, not a scalar or matrix
-/// implementation type. Higher layers can observe which certified geometric
-/// schedule decided the topology without depending on the internal `Real`
-/// expression tree or on a particular determinant storage representation.
+/// [`crate::PredicateFacts::exact_kernel_hint`] describes the fixed sites.
+/// A filter or a retained polynomial may decide a query before the kernel
+/// runs. A query can also lack rational storage. Use [`PredicateOutcome`]
+/// for the actual decision, certainty and stage.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ExactPredicateKernel {
     /// Rational 2x2 determinant for 2D orientation.
@@ -130,12 +130,9 @@ pub enum ExactPredicateKernel {
 
 /// Advisory determinant schedule selected from retained geometric facts.
 ///
-/// This is a schedule hint, not a correctness certificate. It lets retained
-/// predicates and higher crates reuse object-level facts such as sparse support,
-/// dyadic coordinates, or shared denominators before constructing generic
-/// `Real` expressions. The exact predicate report remains the certificate for
-/// any topology decision. This preserves the exact-computation boundary between
-/// geometric object structure and arithmetic packages.
+/// [`crate::PredicateFacts::determinant_schedule_hint`] checks the fixed
+/// coordinates for sparse support, shared denominators and dyadic structure.
+/// A candidate establishes neither a predicate sign nor the path taken.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DeterminantScheduleHint {
     /// Some fixed points have certified sparse support and no fixed point has

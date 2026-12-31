@@ -27,6 +27,8 @@ mod benchmark_report;
 mod dispatch_trace;
 #[path = "../tests/support/certified.rs"]
 mod receipt;
+#[path = "../tests/support/reference.rs"]
+mod reference;
 
 use criterion::{BenchmarkId, Criterion, black_box};
 use dispatch_trace::{begin_dispatch_trace_run, trace_dispatch_cases, write_dispatch_trace_report};
@@ -220,16 +222,7 @@ fn bench_lifted_predicate_immediate(c: &mut Criterion) {
 
     let mut circle_group = c.benchmark_group("incircle2_immediate");
     circle_group.bench_function("point_with_evidence", |bench| {
-        bench.iter(|| {
-            incircle2d_with_evidence(
-                &circle_a,
-                &circle_b,
-                &circle_c,
-                black_box(&circle_query),
-                &circle_evidence,
-                APPROX,
-            )
-        })
+        bench.iter(|| incircle2d_with_evidence(&circle_evidence, black_box(&circle_query), APPROX))
     });
     circle_group.finish();
 
@@ -242,17 +235,7 @@ fn bench_lifted_predicate_immediate(c: &mut Criterion) {
 
     let mut sphere_group = c.benchmark_group("insphere3_immediate");
     sphere_group.bench_function("point_with_evidence", |bench| {
-        bench.iter(|| {
-            insphere3d_with_evidence(
-                &sphere_a,
-                &sphere_b,
-                &sphere_c,
-                &sphere_d,
-                black_box(&sphere_query),
-                &sphere_evidence,
-                APPROX,
-            )
-        })
+        bench.iter(|| insphere3d_with_evidence(&sphere_evidence, black_box(&sphere_query), APPROX))
     });
     sphere_group.finish();
 }
@@ -642,7 +625,7 @@ fn bench_filter_cost_breakdown(c: &mut Criterion) {
 /// Each iteration traverses 512 easy or near-degenerate cases and sums sign scores.
 /// Robust coordinate wrappers are constructed within the timed loop; APFP tuples
 /// are prepared beforehand. No cross-library value assertion, receipt comparison,
-/// or exact-completion check occurs. Float determinant scoring treats NaN as zero.
+/// or exact-completion check occurs. A nonfinite determinant stops the benchmark.
 fn bench_robust_predicates(c: &mut Criterion) {
     let mut orient2_group = c.benchmark_group("orient2d");
     for workload in Workload::ALL {
@@ -2234,11 +2217,8 @@ fn bench_shared_scale_views(c: &mut Criterion) {
                 let mut score = 0_i64;
                 for (_, _, _, d) in &incircle_cases {
                     score += sign_score(black_box(incircle2d_with_evidence(
-                        a,
-                        b,
-                        c,
-                        black_box(d),
                         &evidence,
+                        black_box(d),
                         APPROX,
                     )));
                 }
@@ -2271,12 +2251,8 @@ fn bench_shared_scale_views(c: &mut Criterion) {
                 let mut score = 0_i64;
                 for (_, _, _, _, e) in &insphere_cases {
                     score += sign_score(black_box(insphere3d_with_evidence(
-                        a,
-                        b,
-                        c,
-                        d,
-                        black_box(e),
                         &evidence,
+                        black_box(e),
                         APPROX,
                     )));
                 }
@@ -2416,9 +2392,7 @@ fn bench_transformed_predicates(c: &mut Criterion) {
             "transformed_predicates/incircle2d/evidence_exact_rational_affine",
             &incircle_cases,
             |(_, _, _, d)| {
-                black_box(sign_score(incircle2d_with_evidence(
-                    a, b, c, d, &evidence, APPROX,
-                )));
+                black_box(sign_score(incircle2d_with_evidence(&evidence, d, APPROX)));
             },
         );
         group.bench_function("incircle2d/evidence_exact_rational_affine", |bench| {
@@ -2426,11 +2400,8 @@ fn bench_transformed_predicates(c: &mut Criterion) {
                 let mut score = 0_i64;
                 for (_, _, _, d) in &incircle_cases {
                     score += sign_score(black_box(incircle2d_with_evidence(
-                        a,
-                        b,
-                        c,
-                        black_box(d),
                         &evidence,
+                        black_box(d),
                         APPROX,
                     )));
                 }
@@ -2808,9 +2779,7 @@ fn bench_incircle2d(c: &mut Criterion, label: &'static str, real: fn(f64) -> hyp
                 format!("incircle2d/{label}_evidence/{}", workload.name()),
                 &cases,
                 |(_, _, _, d)| {
-                    black_box(sign_score(incircle2d_with_evidence(
-                        source_a, source_b, source_c, d, &evidence, APPROX,
-                    )));
+                    black_box(sign_score(incircle2d_with_evidence(&evidence, d, APPROX)));
                 },
             );
             group.bench_with_input(
@@ -2821,11 +2790,8 @@ fn bench_incircle2d(c: &mut Criterion, label: &'static str, real: fn(f64) -> hyp
                         let mut score = 0_i64;
                         for (_, _, _, d) in cases {
                             score += sign_score(black_box(incircle2d_with_evidence(
-                                source_a,
-                                source_b,
-                                source_c,
-                                black_box(d),
                                 &evidence,
+                                black_box(d),
                                 APPROX,
                             )));
                         }
@@ -2880,9 +2846,7 @@ fn bench_insphere3d(c: &mut Criterion, label: &'static str, real: fn(f64) -> hyp
                 format!("insphere3d/{label}_evidence/{}", workload.name()),
                 &cases,
                 |(_, _, _, _, e)| {
-                    black_box(sign_score(insphere3d_with_evidence(
-                        source_a, source_b, source_c, source_d, e, &evidence, APPROX,
-                    )));
+                    black_box(sign_score(insphere3d_with_evidence(&evidence, e, APPROX)));
                 },
             );
             group.bench_with_input(
@@ -2893,12 +2857,8 @@ fn bench_insphere3d(c: &mut Criterion, label: &'static str, real: fn(f64) -> hyp
                         let mut score = 0_i64;
                         for (_, _, _, _, e) in cases {
                             score += sign_score(black_box(insphere3d_with_evidence(
-                                source_a,
-                                source_b,
-                                source_c,
-                                source_d,
-                                black_box(e),
                                 &evidence,
+                                black_box(e),
                                 APPROX,
                             )));
                         }
@@ -3914,12 +3874,12 @@ fn sign_score(outcome: PredicateOutcome<Sign>) -> i64 {
     }
 }
 
-/// Encode a positive/negative binary64 determinant as ±1, otherwise zero.
-///
-/// Both signed zero and NaN map to zero; infinities follow their sign. No validity
-/// check or robust-certificate inspection occurs here.
+/// Score each finite determinant as -1, 0 or 1, treating both signed zeros alike.
+/// Panic on a nonfinite reference so the row cannot report a completed sample.
 #[inline]
 fn determinant_score(determinant: f64) -> i64 {
+    let determinant =
+        reference::finite_reference(determinant).expect("invalid benchmark reference");
     if determinant > 0.0 {
         1
     } else if determinant < 0.0 {

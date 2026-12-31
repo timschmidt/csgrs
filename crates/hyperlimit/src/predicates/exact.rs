@@ -178,8 +178,7 @@ pub(super) fn insphere3d(
 
     crate::trace_dispatch!("hyperlimit", "exact_insphere3d", "rational-det4-lifted");
 
-    // Select the lifted in-sphere determinant schedule from object facts and
-    // evaluate it with exact rationals before generic `Real` construction.
+    // Translate once by the query so every cofactor uses the same origin.
     let aex = ax - ex;
     let aey = ay - ey;
     let aez = az - ez;

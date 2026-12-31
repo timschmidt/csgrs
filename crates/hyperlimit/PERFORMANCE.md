@@ -446,12 +446,12 @@ both filters for every query.
 
 ### Replace prepared lifted predicates with immediate evidence
 
-`PreparedIncircle2` and `PreparedInsphere3` mixed borrowed source points with
-owned filters and lifted-polynomial coefficients. The reusable state is now
-owned by `Incircle2Evidence` and `Insphere3Evidence`; immediate query functions
-take the ordered source points explicitly. The supporting public data types are
-also named for what they contain: `PredicateFacts`, `LiftedPolynomialFacts`,
-`Circle2Polynomial`, and `Sphere3Polynomial`.
+The measurements below cover the transition from `PreparedIncircle2`
+and `PreparedInsphere3` to evidence with separate source arguments.
+Today `Incircle2Evidence` and `Insphere3Evidence` borrow or own the
+ordered sites along with the filters and lifted coefficients. The
+query supplies only the evidence, the new point and the policy.
+These timings predate that change.
 
 The serialized paired Criterion gate compared each compatibility method with
 the corresponding immediate evidence function, with an identical immediate

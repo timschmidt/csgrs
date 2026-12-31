@@ -133,6 +133,14 @@ fn vertical_symbolic_triangles_retain_certified_normal_components() {
     }
 }
 
+/// Construct zero by the angle addition identity for e and one radian.
+/// This form exercises the unresolved strict branch in the fixtures below.
+fn angle_addition_zero() -> Real {
+    (Real::e() + Real::one()).sin()
+        - Real::e().sin() * Real::one().cos()
+        - Real::e().cos() * Real::one().sin()
+}
+
 /// Keep the angle-addition determinant unresolved under STRICT after approximate queries.
 ///
 /// Two rounds require strict uncertainty followed by an approximate Zero, then
@@ -140,9 +148,7 @@ fn vertical_symbolic_triangles_retain_certified_normal_components() {
 /// across the same transitions. No particular reason or stage is asserted.
 #[test]
 fn unrelated_unresolved_determinant_keeps_its_policy_receipt() {
-    let z = (Real::e() + Real::one()).sin()
-        - Real::e().sin() * Real::one().cos()
-        - Real::e().cos() * Real::one().sin();
+    let z = angle_addition_zero();
     let a = Point2::new(z, Real::zero());
     let b = Point2::new(Real::zero(), Real::one());
     let c = Point2::new(Real::zero(), Real::zero());
@@ -184,4 +190,57 @@ fn unrelated_unresolved_determinant_keeps_its_policy_receipt() {
         retained(PredicatePolicy::STRICT),
         PredicateOutcome::Unknown { .. }
     ));
+}
+
+/// Collinear planar sites give the linear polynomial 2y. The coplanar
+/// spatial sites give -2z. Neither tuple determines a unique round object.
+/// Verify both signs and preserve the unresolved zero through a terminal retry.
+#[test]
+fn retained_lifted_determinants_keep_linear_terms_and_policy_receipts() {
+    let circle =
+        hyperlimit::Incircle2Evidence::from([0, 1, 2].map(|x| Point2::new(x.into(), Real::zero())));
+    let sphere = hyperlimit::Insphere3Evidence::from(
+        [(0, 0), (1, 0), (0, 1), (2, 0)]
+            .map(|(x, y)| Point3::new(x.into(), y.into(), Real::zero())),
+    );
+    let evaluate = |value: Real, policy| {
+        let q2 = Point2::new(Real::zero(), value.clone());
+        let q3 = Point3::new(Real::zero(), Real::zero(), value);
+        [
+            hyperlimit::incircle2_with_evidence(&circle, &q2, policy),
+            hyperlimit::insphere3_with_evidence(&sphere, &q3, policy),
+        ]
+    };
+    let zero = angle_addition_zero();
+    for policy in [
+        PredicatePolicy::STRICT,
+        PredicatePolicy::APPROXIMATE_512,
+        PredicatePolicy::STRICT,
+    ] {
+        for (value, sign) in [(Real::one(), Sign::Positive), (-Real::pi(), Sign::Negative)] {
+            let [planar, spatial] = evaluate(value, policy);
+            exact(planar, sign);
+            exact(spatial, sign.reversed());
+        }
+        for outcome in evaluate(zero.clone(), policy) {
+            if policy == PredicatePolicy::STRICT {
+                assert!(
+                    matches!(outcome, PredicateOutcome::Unknown { .. }),
+                    "{outcome:?}"
+                );
+            } else {
+                assert!(
+                    matches!(
+                        outcome,
+                        PredicateOutcome::Decided {
+                            value: Sign::Zero,
+                            certainty: Certainty::Approximate,
+                            ..
+                        }
+                    ),
+                    "{outcome:?}"
+                );
+            }
+        }
+    }
 }

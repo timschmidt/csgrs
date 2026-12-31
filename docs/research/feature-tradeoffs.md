@@ -14,6 +14,24 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Retained lifted determinants (31 December 2026)
+
+Keep [the ordered sites](rustdoc-audit.part-6.md#retained-lifted-determinants-31-december-2026)
+with the circle and sphere evidence. Supplying the sites separately
+allowed a row permutation to reverse a certified decision.
+Against `596bee4bf` on Linux x86-64, the debug inline sizes for
+borrowed evidence rose from 512 to 544 bytes for a circle and from
+576 to 608 bytes for a sphere. Owned evidence occupies 800 and
+1,152 bytes respectively, equal to the former records plus three
+96-byte or four 144-byte points. The owned form stores those points
+once and allows the caller to move them into the record.
+
+The 32-row dispatch report matched the parent. The quick atlas completed
+both prepared and direct series for all four determinant families.
+The `2026-12-31-lift` size probes and reports do not measure peak
+stack, heap or shipped size. Revisit retained storage and timing on
+large query batches before drawing performance conclusions.
+
 ### Retained planar orientations (31 December 2026)
 
 Keep [the source binding](rustdoc-audit.part-6.md#retained-planar-orientations-31-december-2026).

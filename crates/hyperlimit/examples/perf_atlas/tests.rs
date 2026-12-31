@@ -216,6 +216,16 @@ fn crossing_requires_complete_event() {
     assert!(checked_crossing(intersect_segment_with_plane(&plane, &b, &b, STRICT)).is_err());
 }
 
+/// Replay the prepared sphere sweep where all random candidates missed.
+/// Requiring the screened path avoids an impractically large lattice scan.
+#[test]
+fn sphere_prepared_regression() {
+    let target = Int::from(109_352_434_724_985_677_408_777_930_614_u128);
+    let mut rng = Rng::new(17_991_487_996_150_506_001);
+    let v = screened_three_squares(&target, &target.sqrt(), &mut rng).unwrap();
+    assert_eq!(dot(&v, &v), target);
+}
+
 /// Unit remainders and composite residuals such as 25 can defeat a prime-only search.
 #[test]
 fn small_three_square_inputs_complete() {

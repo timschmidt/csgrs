@@ -30,6 +30,10 @@
 //! 3 refined, 4 undecided); batches report their size as `nodes`.
 //! Constructions and `reciprocal_real` report the stored expression size of
 //! their exact coordinates (`Real::representation_size`).
+#[path = "../tests/support/reference.rs"]
+mod reference;
+use reference::finite_reference;
+
 use std::cell::OnceCell;
 use std::sync::OnceLock;
 
@@ -39,11 +43,11 @@ use hyperlimit::{
     compare_point3_lexicographic, insphere3_batch,
 };
 use hyperlimit::{
-    Line2Orientation, Plane3, Point2, Point3, PredicatePolicy, Real, affine_independent_d,
-    classify_aabb3_intersection, classify_ball_sign, classify_ball3_intersection,
-    classify_circle_line2, classify_circle_segment2, classify_halfspace_feasibility3,
-    classify_interval_sign, classify_plane_aabb3, classify_point_aabb3,
-    classify_point_convex_planes3, classify_point_convex_polygon2,
+    Incircle2Evidence, Insphere3Evidence, Line2Orientation, Plane3, Point2, Point3,
+    PredicatePolicy, Real, affine_independent_d, classify_aabb3_intersection, classify_ball_sign,
+    classify_ball3_intersection, classify_circle_line2, classify_circle_segment2,
+    classify_halfspace_feasibility3, classify_interval_sign, classify_plane_aabb3,
+    classify_point_aabb3, classify_point_convex_planes3, classify_point_convex_polygon2,
     classify_point_line_with_orientation, classify_point_oriented_plane_with_evidence,
     classify_point_plane, classify_point_ring_even_odd, classify_point_segment,
     classify_point_tetrahedron, classify_point_triangle, classify_point_triangle3,
@@ -52,8 +56,8 @@ use hyperlimit::{
     classify_segment3_intersection, classify_triangle_triangle3,
     compare_point_plane_distance_squared, compare_point_segment3_distance_squared,
     compare_point2_distance_squared, compare_point3_distance_squared,
-    compare_point3_distance_squared_to_threshold, compare_reals, incircle2, incircle2_evidence,
-    incircle2_with_evidence, insphere_d, insphere3, insphere3_evidence, insphere3_with_evidence,
+    compare_point3_distance_squared_to_threshold, compare_reals, incircle2,
+    incircle2_with_evidence, insphere_d, insphere3, insphere3_with_evidence,
     intersect_segment_with_plane, intersect_supporting_lines2, intersect_three_planes, orient_d,
     orient2, orient2_batch, orient3, oriented_plane3_evidence, reciprocal_real, ring_area_sign,
     support_dop3_from_points,
@@ -116,15 +120,6 @@ enum Staged<T> {
 fn fixture_stream(atlas: &Atlas, family: &str, kind: Kind) -> impl Fn(f64) -> Rng + use<> {
     let base = atlas.rng(family, kind.label()).next_u64();
     move |magnitude| Rng::new(base ^ magnitude.to_bits().rotate_left(17))
-}
-
-/// The numeric reference can supply a sign only when its determinant is finite.
-fn finite_reference(value: f64) -> Result<f64, &'static str> {
-    if value.is_finite() {
-        Ok(value)
-    } else {
-        Err("nonfinite reference determinant")
-    }
 }
 
 /// Map a predicate stage to the published resource-depth convention.
@@ -597,26 +592,48 @@ fn two_squares(p: &Int) -> Option<(Int, Int)> {
     (&b * &b + &y * &y == *p).then_some((b, y))
 }
 
-/// Search for a three-square representation of positive n congruent to one or
-/// two modulo four. Try random prime remainders first, with one handled directly.
-/// If that shortcut finds no witness, enumerate x and scan y upwards and z
-/// downwards for the residual. The three-square theorem guarantees a witness in
-/// this domain. Enumeration is finite but can be impractical for large integers.
-fn three_squares(n: &Int, rng: &mut Rng) -> [Int; 3] {
-    assert!(n.is_positive() && matches!((n % 4u32).to_u32(), Some(1 | 2)));
-    let root = n.sqrt();
+/// Try to split the squared radius before enumerating lattice points.
+///
+/// For the positive one/two modulo four inputs of [`three_squares`], choose
+/// even/odd x respectively so the remainder is one modulo four. Keep the
+/// original 256 random attempts, then try the first 256 such x in order
+/// without consuming another draw. Only a verified decomposition succeeds.
+/// A miss says nothing about representability. The candidate limit does
+/// not bound the work inside [`two_squares`].
+fn screened_three_squares(n: &Int, root: &Int, rng: &mut Rng) -> Option<[Int; 3]> {
     let want_even_x = n.is_odd();
-    for _ in 0..256 {
-        let mut x = big(rng, root.bits() as u32) % &root;
+    let random = (0..256).map(|_| {
+        let mut x = big(rng, root.bits() as u32) % root;
         if x.is_even() != want_even_x {
             x += 1;
         }
+        x
+    });
+    let start = u32::from(!want_even_x);
+    let small = (0..256)
+        .map(|i| Int::from(start + 2 * i))
+        .take_while(|x| x <= root);
+    for x in random.chain(small) {
         let m = n - &x * &x;
-        if (m.is_one() || (m.is_positive() && &m % 4u32 == Int::one() && is_probable_prime(&m)))
+        if (m.is_one() || (m.is_positive() && is_probable_prime(&m)))
             && let Some((y, z)) = two_squares(&m)
         {
-            return [x, y, z];
+            return Some([x, y, z]);
         }
+    }
+    None
+}
+
+/// Search for a three-square representation of positive n congruent to one or
+/// two modulo four. If [`screened_three_squares`] finds no witness, enumerate
+/// x and scan y upwards and z downwards for the residual. The three-square
+/// theorem guarantees a witness in this domain. Enumeration is finite but
+/// can be impractical for large integers.
+fn three_squares(n: &Int, rng: &mut Rng) -> [Int; 3] {
+    assert!(n.is_positive() && matches!((n % 4u32).to_u32(), Some(1 | 2)));
+    let root = n.sqrt();
+    if let Some(witness) = screened_three_squares(n, &root, rng) {
+        return witness;
     }
     let mut x = Int::zero();
     while x <= root {
@@ -1666,6 +1683,15 @@ fn geo<P: FromReals>(reals: Vec<Real>, points: usize, planes: usize) -> Geo<P> {
     }
 }
 
+/// Decode the fixed determinant rows followed by the query row in stream order.
+/// The prepared fixtures provide exactly these rows. Missing coordinates panic
+/// in `FromReals::take`, and the caller never uses trailing scalars.
+fn sites_and_query<P: FromReals, const N: usize>(reals: Vec<Real>) -> ([P; N], P) {
+    let mut it = reals.into_iter();
+    let sites = std::array::from_fn(|_| P::take(&mut it));
+    (sites, P::take(&mut it))
+}
+
 /// Geometry holder that either retains a built object or reconstructs scalar recipes per call.
 ///
 /// Readiness is determined by the terms, not by the kind label. Any non-Ready term
@@ -2151,12 +2177,8 @@ impl Det {
                         let rng = &mut stream(m);
                         let pts = orient2_points(rng, level(m));
                         Input::new(kind, frame(rng).points(&pts), |v| {
-                            let mut points = v.into_iter();
-                            let line = Line2Orientation::from([
-                                Point2::take(&mut points),
-                                Point2::take(&mut points),
-                            ]);
-                            (line, Point2::take(&mut points))
+                            let (sites, query) = sites_and_query(v);
+                            (Line2Orientation::from(sites), query)
                         })
                     },
                     |input| {
@@ -2190,15 +2212,13 @@ impl Det {
                         let rng = &mut stream(m);
                         let pts = incircle_points(rng, level(m));
                         Input::new(kind, frame(rng).points(&pts), |v| {
-                            let g = geo::<Point2>(v, 4, 0);
-                            let e = incircle2_evidence(&g.p[0], &g.p[1], &g.p[2]);
-                            (g, e)
+                            let (sites, query) = sites_and_query(v);
+                            (Incircle2Evidence::from(sites), query)
                         })
                     },
                     |input| {
-                        input.run(|(g, e), pol| {
-                            incircle2_with_evidence(&g.p[0], &g.p[1], &g.p[2], &g.p[3], e, pol)
-                                .staged()
+                        input.run(|(evidence, point), pol| {
+                            incircle2_with_evidence(evidence, point, pol).staged()
                         })
                     },
                 ),
@@ -2209,16 +2229,13 @@ impl Det {
                         let rng = &mut stream(m);
                         let pts = insphere_points(rng, level(m));
                         Input::new(kind, frame(rng).points(&pts), |v| {
-                            let g = geo::<Point3>(v, 5, 0);
-                            let e = insphere3_evidence(&g.p[0], &g.p[1], &g.p[2], &g.p[3]);
-                            (g, e)
+                            let (sites, query) = sites_and_query(v);
+                            (Insphere3Evidence::from(sites), query)
                         })
                     },
                     |input| {
-                        input.run(|(g, e), pol| {
-                            let p = &g.p;
-                            insphere3_with_evidence(&p[0], &p[1], &p[2], &p[3], &p[4], e, pol)
-                                .staged()
+                        input.run(|(evidence, point), pol| {
+                            insphere3_with_evidence(evidence, point, pol).staged()
                         })
                     },
                 ),

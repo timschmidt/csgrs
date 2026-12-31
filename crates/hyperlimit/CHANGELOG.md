@@ -2,6 +2,9 @@
 
 ## [0.5.0] - Unreleased
 
+- In-circle and in-sphere evidence now binds the defining sites in
+  determinant order. Pass the evidence, query point and policy to the
+  retained predicates. Rebuild after a permutation or coordinate edit.
 - Retained line and segment queries take their coordinates directly from
   the prepared line and, where supplied, the prepared query. Move endpoints
   into `Line2Orientation::from([a, b])` for independent storage.
