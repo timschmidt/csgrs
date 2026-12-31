@@ -22063,3 +22063,130 @@ digest `e85c8679cb16cbb5b609f4a0843ba3811f06e7de8e3d27eee5fa7ef3d92cf27b`).
 - Whole-file SHA-256 `crates/hyperlimit/benches/dispatch_trace.rs` `819599758cf6b69bcb5d53feae43b92248e57a3e58b4dcea4a807175d852c2f6`
 - Whole-file SHA-256 `crates/hyperlimit/benches/predicates.rs` `9ad1a1fe57d2c77fd9b471f232279013c12423e6a60fcf6296c585d87433d172`
 - Whole-file SHA-256 `crates/hyperlimit/examples/write_benchmarks_md.rs` `d222e23c19f37726d8026b6264324cfed1e6a49b29f4ebdad9fca67d5f713270`
+
+## Triangulation diagnostics (31 December 2026)
+
+Read the first 23 versions below line by line, including the polygon dispatch
+and predicate adapters, collinearity index, cycle recognizer, examples,
+modeling error conversions and field evaluator. The review of Earcut,
+the D-dimensional implementation, CDT construction and surface
+arrangement covered the affected paths only. Explicit versions now
+match 20 of 52 Hypertri files and 1,426 of 3,664 repository Rust files.
+
+### Failure evidence and scope
+
+On `fdc4c0338`, two Hypertri regressions and one projected mesh
+regression lost the underlying error. Two modeling tests classified field
+cancellation as geometry failure and a storage refusal as undecided.
+These witnesses exercise P6, P8, P9 and P30. The documentation and
+configuration inventory address P37.
+
+- Hypertri now carries the first invalid ring position, index and table
+  length through area and containment failures. A boundary hit cannot
+  hide a malformed suffix. Flat polygon layout checks still report
+  invalid input. The determinant adapter preserves all five simplex
+  errors. Raw complex validation and insertion check the cell arity
+  before looking up its indices. An unrepresentable required count
+  remains an explicit input error.
+- Projected triangulation preserves input, capability and ear failures
+  in the mesh error chain. The modeling boundary distinguishes the
+  three categories and uses the same predicate and scalar mappings for
+  direct and sampled fields. Tests check the native causes, including
+  those behind curve and mesh wrappers. See [migration notes](../MIGRATIONS.md#triangulation-diagnostics-2026-12-31).
+- Cycle recognition assumes validated, planarized endpoints. The
+  collinearity index looks up memberships using references into the
+  supplied point slice. Copied sites decline the shortcut. Strict
+  decisions ignore qualified facts. The caller still owes the geometric
+  proof. The polygon and binary64 adapter tests check exact integer
+  fixtures and their receipts under both policies.
+- Neither the CDT nor the D-dimensional example registered any tests.
+  Both now run in the applicable Cargo test suites and check separate
+  construction and validation receipts. The square accepts either legal
+  diagonal. The simplex must cover all three input sites even though a
+  geometric check alone could accept an empty cell list.
+
+### Test notation
+
+The repository Rustdoc test found seven interval references interpreted
+as links in six test comments. Rechecked the six excerpts and quoted
+the intervals, including the adjacent negative interval. The last five
+hashes below carry earlier whole-file reviews forward. A byte comparison
+with each reviewed parent permits only the added code delimiters on
+the identified comment line. The storage failure fixture has no matching
+parent review and receives excerpt credit only. The existing numeric
+bracket test retains the failing control. All 15 Rustdoc test checks
+passed after correction. The six affected test functions also ran,
+including all three users of the shared complex enclosure fixture.
+
+### Verification
+
+- The stable all-feature Hypertri suite passed 313 tests including five
+  doctests. Nine feature configurations passed focused tests, Clippy
+  with warnings denied, private docs and link checks. All three examples
+  ran individually and together. Rust 1.95 and stable WASI each passed
+  182 library tests, three runtime polygon tests, three guide tests and
+  both new example tests. WASI needed a scratch preopen for the guide
+  manifest and benchmark sources. Both fuzz binaries
+  passed compilation and private documentation checks.
+- Nightly ordinary public and private pages passed derived method and
+  sibling checks with all features and with defaults disabled. Hidden
+  test inventories found 1,246 and 670 library items with all features
+  and with CDT plus runtime selection. The only missing direct comments
+  were on 302 and 119 derived members. The rendered checks found 38 and
+  18 undocumented compiler-generated `Eq::assert_fields_are_eq`
+  methods respectively. Verified separate notes against the annotated
+  copies. The raw hidden pages retain those gaps. Field checks covered
+  198 and 110 fields. Expanded test checks covered 182 and 116 library
+  registrations, three runtime tests, the two new example tests and
+  three guide tests. The basic example has an empty harness, checked
+  separately from the runnable program.
+- Hypermesh triangulation, surface arrangement and error filters passed
+  5, 82 and 1 tests respectively. The SDF and metaball configurations
+  each passed 20 tests. Native, storage and scalar boundary tests passed
+  113 cases with default features plus SVG. The five metaball and ten
+  field diagnostics passed with test optimization level 2. Stopped the
+  duplicate unoptimized run during the long metaball comparison.
+  Focused modeling and mesh Clippy, private documentation and link
+  checks passed. Paired nightly public and private builds for Hypermesh,
+  csgrs and Hypersdf passed field, derived member and link checks.
+- Formatting passed. All 1,302 block-local declarations had literal
+  documentation. Of 106,618 parsed declarations, 104,617 had direct
+  comments. The remaining modules used 1,998 inner documents and three
+  README sources. All 115 integration digests matched after reviewing
+  the migration entry. CORE report checks matched the archived probes
+  and controls. No new upstream run or performance comparison is
+  claimed. Full workflow checks were waived for this session.
+
+Local evidence branch `rustdoc-ring-errors-20261231` at
+`71004fbd50daba62bceef004d974a90dda0f9960` retains
+`docs/evidence/2026-12-31-ring-errors` (102 files, 520,104 bytes,
+digest `b93b3d24e54615159377e22c9e9ed3dc90185bd640c0adac421af052a0d793df`).
+
+- Whole-file SHA-256 `crates/hypertri/src/lib.rs` `3501243b3d4defc6679fe98d720dd7cc60086350394935a75c235337ea47408a`
+- Whole-file SHA-256 `crates/hypertri/src/error.rs` `d407109120c30a1e6367fe17f37b32edd9699c9a9d81fe17b9b060ac0c2c04d7`
+- Whole-file SHA-256 `crates/hypertri/src/predicates.rs` `206c441b6dd58c8d20ff7154b05ffafcc2ecfbc33b715a597617b53a9085b8e4`
+- Whole-file SHA-256 `crates/hypertri/src/context.rs` `d67154f63fdd75e7ca61eb80b59ba7fa30a9e95ebc148118dd2ce6a630250485`
+- Whole-file SHA-256 `crates/hypertri/src/polygon.rs` `872702657b3a6a94c9a86a9a6b30efc39688d9d82f366692e537290d1f6bc090`
+- Whole-file SHA-256 `crates/hypertri/src/runtime.rs` `c97e0f3f6686c22b6661b42cc8a4cd5ea7c5af8333b2eab4fe20de2a4bf15bf5`
+- Whole-file SHA-256 `crates/hypertri/src/types.rs` `54f644ae9c1bb1a50e2873dbdd23be6fed0f29f3c59a115efe878b97859099ea`
+- Whole-file SHA-256 `crates/hypertri/src/predicate_evaluator.rs` `81ed108860e7c8998794065186663c4bb9c65fa3fbe38a5eb9e755a615392980`
+- Whole-file SHA-256 `crates/hypertri/src/test_uncertainty.rs` `a18607b759e14b5db7efdff4eacfa38cea9e002033e8ba70debcb8242a724954`
+- Whole-file SHA-256 `crates/hypertri/src/f64.rs` `fe72a5556381eb01ebc3a328bac339c19c39a2179516b1e68e9f47f41eed4ac3`
+- Whole-file SHA-256 `crates/hypertri/tests/runtime_polygon.rs` `196f63d7bf2f9aca0290932c95a67af74fd5a9ee88b5440e78a6eb253375c5f4`
+- Whole-file SHA-256 `crates/hypertri/tests/support/triangle_indices.rs` `0334a554b14b64930c3a124cfd9c57bc13156279339b5f4f7ee19e8df99c6650`
+- Whole-file SHA-256 `crates/hypermesh/src/error.rs` `3dee0f945b7bbe3f048d6c9e38d7cbe1fbe68959dc77ee71ac495e43ea239e2d`
+- Whole-file SHA-256 `src/errors.rs` `f20f3368b7adae372757049fcc1b5e9afb391bf7058ae661ea107d1ff48905d1`
+- Whole-file SHA-256 `tests/scalar_certificate_failures.rs` `c325b506617172781b81d7f54a29cdce65f9c6e862914adceb618bd73f75bc0b`
+- Whole-file SHA-256 `crates/hypersdf/src/evaluation.rs` `1a8cbe397d68647d2d7042e687661891e9dc8387a521cbffc327a5b72616a71f`
+- Whole-file SHA-256 `crates/hypertri/src/collinear.rs` `45b3c9756b97dd8d916f3bfc59d9b70cd9f928d11de06b92f021adeafc399d9e`
+- Whole-file SHA-256 `crates/hypertri/src/cdt_constraints.rs` `8648535b09df5b1befff49cd17806f96b123146a5e3ba96f24142894d3648037`
+- Whole-file SHA-256 `crates/hypertri/examples/basic.rs` `a95a5d82ce85ad1383411a30baf2013a63dc3ba6421dbe8c50d900d335db072d`
+- Whole-file SHA-256 `crates/hypertri/examples/cdt.rs` `3454b07253e959c624fd16f0c679fa849edbb16155db6d16babcc4af247e257d`
+- Whole-file SHA-256 `crates/hypertri/examples/nd.rs` `93b8e4e4ad5abe0b71e859dabc8aef1bb53227ba472ade11ed4a40ea8ce6f87f`
+- Whole-file SHA-256 `crates/hypertri/tests/readme.rs` `0487db72b4a5d230f167d6483a8c341e83c94b41fcc06a60c402b3e23dd1c00d`
+- Whole-file SHA-256 `crates/hypertri/benches/support/retained_fuzz_config.rs` `a7303725651ac99ef867fc5b2043fd51e71f1a6aa8ef1fc2031bed0c9071aff7`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/algebraic_chord/support_tests/interior.rs` `c1dd16ce05cfb1a1a0c13820c82c686a72fc2522bae927684d46208768260527`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_offset/conversion_tests/cusp_center.rs` `445c2f3c3effccb250e345b126abba08b648479df006791384e8ddeeab4e71d1`
+- Whole-file SHA-256 `crates/hyperlattice/tests/support/complex_enclosures.rs` `5bc4abcac3a258979f3a5f28defe2b041d3c4f350e88e545725263b24abab38c`
+- Whole-file SHA-256 `crates/hypersolve/src/algebraic_binary/zero_factor_tests.rs` `0e3648d0865971a9478df1282955866a817ee74da0235aa4d6b6cf37c2805ddf`
+- Whole-file SHA-256 `crates/hypersolve/tests/root_isolation_depth.rs` `dfe4992d8d8e26a154825b87472cc54b726782cdc7cacb1c26bd970067693ca4`

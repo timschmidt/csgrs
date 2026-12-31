@@ -176,7 +176,7 @@ fn extract_deep_numerator() {
 }
 
 /// A denominator can contain non-polynomial constant operations.
-/// Confirm its value through the Bernstein controls of x/2 on [0,2].
+/// Confirm its value through the Bernstein controls of x/2 on `[0,2]`.
 #[test]
 fn extract_deep_denominator() {
     on_small_stack(|| {

@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,405 Rust files match explicit versions and 2,259
+At this checkpoint 1,426 Rust files match explicit versions and 2,238
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66836,12 +66836,13 @@ uncertainty handling in the geometry adapters.
 After the [complex enclosure checks](rustdoc-audit.part-6.md#complex-enclosures-and-projective-fixtures-31-december-2026),
 trace other development interval comparisons through exact endpoints,
 especially native bounds with more bits than their reference precision.
-After [predicate benchmark validation](rustdoc-audit.part-6.md#predicate-benchmark-validation-31-december-2026),
+After [triangulation diagnostics](rustdoc-audit.part-6.md#triangulation-diagnostics-31-december-2026),
 check retained symbolic costs of the large determinant schedule and
-continue Hypertri shape and certainty handling through construction and
-edits. Trace invalid ring references through the triangulation error
-boundary. Trace closest-point constructions and SDF cell composition.
-Check caller-established collinearity in downstream triangulation.
+continue Hypertri shape and certainty handling through location, flips
+and edits. Trace the proofs supplied to the collinearity index from
+surface arrangement. Check closest-point constructions, SDF cell
+composition and how predicate-only reports project scalar failures.
+Review polynomial topology error sources at the modeling boundary.
 Audit Hyperpath endpoint comparison and its comparison
 harness callers, plus sign receipt handling in PCB and routing
 decisions. Check solver diagnostics for area refusals, point snapshot

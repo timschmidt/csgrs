@@ -10,7 +10,9 @@
 //! [`QualityPolicy::PreserveBoundary`] selects ear clipping.
 //! [`QualityPolicy::PreferDelaunay`] selects constrained Delaunay unless an
 //! owned input records a zero-length edge or cannot determine whether an
-//! edge has zero length. In either case it selects ear clipping.
+//! edge has zero length. The cleanup preference also applies if only one
+//! coordinate difference has unknown zero status. An explicit closing
+//! vertex produces a collapsed closing edge in the raw summaries.
 //! [`triangulate_polygon_points`] skips this check for borrowed buffers.
 //! Explicit choices bypass automatic selection.
 //!
@@ -147,6 +149,8 @@ pub fn triangulate_polygon_with_report(
 /// Triangulate borrowed buffers without building structural scheduling facts.
 /// Automatic selection uses quality and compiled features alone. Ring-layout
 /// errors and undecided predicates propagate from the selected algorithm.
+/// Returned indices address the original buffer, including when CDT removes
+/// a repeated closing site before constructing its constraints.
 pub fn triangulate_polygon_points(
     context: &TriangulationContext,
     vertices: &[Point2],

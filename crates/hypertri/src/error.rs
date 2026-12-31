@@ -24,7 +24,19 @@ pub enum Error {
         /// carries no work budget.
         refinement: Option<hyperlimit::PredicateRefinement>,
     },
-    /// Input data violates the API contract.
+    /// An indexed ring references a missing point. Validation stops before
+    /// area or containment predicates can consume the invalid traversal.
+    InvalidRingIndex(
+        /// First bad position, supplied index and size of the source table.
+        hyperlimit::error::RingIndexError,
+    ),
+    /// A simplex has the wrong arity or its coordinate rows cannot form
+    /// the required determinant. Affine dependence is a separate decision.
+    InvalidSimplex(
+        /// Shape diagnostic in the order of the gathered simplex vertices.
+        hyperlimit::error::SimplexError,
+    ),
+    /// Another input precondition failed, such as unsorted hole offsets.
     InvalidInput {
         /// Human-readable reason.
         reason: &'static str,
@@ -64,6 +76,8 @@ impl fmt::Display for Error {
                 }
                 Ok(())
             }
+            Self::InvalidRingIndex(source) => write!(f, "invalid ring index: {source}"),
+            Self::InvalidSimplex(source) => write!(f, "invalid simplex: {source}"),
             Self::InvalidInput { reason } => write!(f, "invalid input: {reason}"),
             Self::EarcutCounterOverflow => write!(f, "earcut diagnostic count exceeds u64"),
             Self::ReservationFailed { operation, source } => {
@@ -77,10 +91,12 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {
-    /// Expose the original scalar, predicate or collection reservation diagnostic.
+    /// Expose the original scalar, predicate, shape or collection reservation diagnostic.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Scalar(problem) => Some(problem),
+            Self::InvalidRingIndex(source) => Some(source),
+            Self::InvalidSimplex(source) => Some(source),
             Self::PredicateUndecided {
                 refinement: Some(request),
                 ..

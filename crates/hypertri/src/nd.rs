@@ -1722,6 +1722,9 @@ impl DelaunayComplex {
 
     /// Validate cell arity, index bounds, affine independence, and empty spheres.
     ///
+    /// After site validation, each cell needs exactly `dimension + 1`
+    /// indices. [`Error::InvalidSimplex`] retains expected and actual counts
+    /// for a wrong arity before any index into that cell is followed.
     /// This is intentionally a geometric validation pass, not a PL-manifold or
     /// coverage proof. Combinatorial, manifold, and geometric validation remain
     /// distinct so each report states exactly which invariants it certifies.
@@ -2206,10 +2209,14 @@ fn point_d_equal(evaluator: &PredicateEvaluator, left: &PointD, right: &PointD) 
 
 /// Check simplex arity and require distinct indices into the point table.
 fn validate_simplex_shape(simplex: &Simplex, point_count: usize, dimension: usize) -> Result<()> {
-    if simplex.indices.len().checked_sub(1) != Some(dimension) {
-        return Err(Error::InvalidInput {
-            reason: "D-dimensional simplex has wrong arity",
-        });
+    let expected = dimension.checked_add(1).ok_or(Error::InvalidInput {
+        reason: "simplex arity exceeds the index range",
+    })?;
+    let actual = simplex.indices.len();
+    if actual != expected {
+        return Err(Error::InvalidSimplex(
+            hyperlimit::error::SimplexError::VertexCount { expected, actual },
+        ));
     }
     for (offset, &index) in simplex.indices.iter().enumerate() {
         if index >= point_count {
@@ -2374,7 +2381,7 @@ fn canonicalize_simplex_list(cells: &mut [Simplex]) {
     cells.sort_by(|left, right| left.indices.cmp(&right.indices));
 }
 
-/// Use the existing input diagnostics for malformed coordinate tables.
+/// Preserve malformed determinant inputs as typed shape errors.
 /// Public constructors validate dimensions and arity before this point.
 /// Only a well-shaped determinant can consume certainty or request refinement.
 fn nd_sign(
@@ -2385,18 +2392,7 @@ fn nd_sign(
     >,
     predicate: &'static str,
 ) -> Result<Sign> {
-    use hyperlimit::error::SimplexError;
-    let outcome = outcome.map_err(|error| Error::InvalidInput {
-        reason: match error {
-            SimplexError::Empty | SimplexError::VertexCount { .. } => {
-                "D-dimensional simplex has wrong arity"
-            }
-            SimplexError::ZeroDimension => "D-dimensional simplex dimension must be positive",
-            SimplexError::VertexDimension { .. } | SimplexError::QueryDimension { .. } => {
-                "D-dimensional points must share one ambient dimension"
-            }
-        },
-    })?;
+    let outcome = outcome.map_err(Error::InvalidSimplex)?;
     evaluator
         .decide(outcome, predicate)
         .map(map_hyperlimit_nd_sign)
@@ -2420,6 +2416,8 @@ fn error_reason(error: Error) -> &'static str {
         Error::Scalar(_) => "exact coordinate construction failed",
         Error::PredicateUndecided { predicate, .. } => predicate,
         Error::InvalidInput { reason } => reason,
+        Error::InvalidRingIndex(_) => "invalid ring vertex reference",
+        Error::InvalidSimplex(_) => "invalid simplex shape",
         Error::NoEarFound => "no valid polygon ear could be found",
         Error::UnsupportedFeature { feature } => feature,
     }
@@ -3229,6 +3227,98 @@ mod tests {
         );
     }
 
+    /// Width errors in the second vertex and in the sphere query have distinct causes.
+    #[test]
+    fn simplex_diagnostic_preserves_the_failing_row_and_widths() {
+        use hyperlimit::error::SimplexError;
+        use std::error::Error as _;
+        for policy in [
+            hyperlimit::PredicatePolicy::STRICT,
+            hyperlimit::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let evaluator = PredicateEvaluator::new(&TriangulationContext::new(policy));
+            let points = [p(&[0]), p(&[1]), p(&[1, 2])];
+            for (result, expected) in [
+                (
+                    simplex_orientation(&evaluator, &points, &[]),
+                    SimplexError::Empty,
+                ),
+                (
+                    simplex_orientation(&evaluator, &[p(&[])], &[0]),
+                    SimplexError::ZeroDimension,
+                ),
+                (
+                    simplex_orientation(&evaluator, &points, &[0]),
+                    SimplexError::VertexCount {
+                        expected: 2,
+                        actual: 1,
+                    },
+                ),
+                (
+                    simplex_orientation(&evaluator, &points, &[0, 2]),
+                    SimplexError::VertexDimension {
+                        vertex: 1,
+                        expected: 1,
+                        actual: 2,
+                    },
+                ),
+                (
+                    insphere_sign_for_query(&evaluator, &points, &[0, 1], &points[2]),
+                    SimplexError::QueryDimension {
+                        expected: 1,
+                        actual: 2,
+                    },
+                ),
+            ] {
+                let error = result.unwrap_err();
+                assert_eq!(
+                    error.source().and_then(|cause| cause.downcast_ref()),
+                    Some(&expected)
+                );
+                assert!(error.to_string().contains(&expected.to_string()));
+            }
+            assert_eq!(
+                evaluator.finish(()).certainty,
+                crate::TriangulationCertainty::Certified
+            );
+        }
+    }
+
+    /// A raw cell can carry any index list. Validate arity before reading
+    /// the indices, and reject an unrepresentable required arity without wrapping.
+    #[test]
+    fn raw_cell_arity_precedes_index_lookup() {
+        let cell = Simplex::new(vec![0, usize::MAX]);
+        let complex = DelaunayComplex::from_parts(
+            2,
+            vec![p(&[0, 0]), p(&[1, 0]), p(&[0, 1])],
+            vec![cell.clone()],
+        );
+        for policy in [
+            hyperlimit::PredicatePolicy::STRICT,
+            hyperlimit::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let context = TriangulationContext::new(policy);
+            let expected = Error::InvalidSimplex(hyperlimit::error::SimplexError::VertexCount {
+                expected: 3,
+                actual: 2,
+            });
+            assert_eq!(complex.validate(&context).unwrap_err(), expected);
+            assert_eq!(
+                complex
+                    .insert_point_oracle(&context, p(&[1, 1]))
+                    .unwrap_err(),
+                expected
+            );
+        }
+        assert_eq!(
+            validate_simplex_shape(&cell, 3, usize::MAX),
+            Err(Error::InvalidInput {
+                reason: "simplex arity exceeds the index range"
+            })
+        );
+    }
+
     /// Malformed private coordinate gathers fail before evaluator refinement.
     #[test]
     fn simplex_shape_failure_is_invalid_input() {
@@ -3236,15 +3326,21 @@ mod tests {
         let points = [p(&[0]), p(&[1])];
         assert_eq!(
             simplex_orientation(&evaluator, &points, &[0]),
-            Err(Error::InvalidInput {
-                reason: "D-dimensional simplex has wrong arity"
-            })
+            Err(Error::InvalidSimplex(
+                hyperlimit::error::SimplexError::VertexCount {
+                    expected: 2,
+                    actual: 1
+                }
+            ))
         );
         assert_eq!(
             insphere_sign_for_query(&evaluator, &points, &[0, 1], &p(&[1, 2])),
-            Err(Error::InvalidInput {
-                reason: "D-dimensional points must share one ambient dimension"
-            })
+            Err(Error::InvalidSimplex(
+                hyperlimit::error::SimplexError::QueryDimension {
+                    expected: 1,
+                    actual: 2
+                }
+            ))
         );
     }
 

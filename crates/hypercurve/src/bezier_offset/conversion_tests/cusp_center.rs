@@ -601,7 +601,7 @@ fn circle_cover_rational_storage() {
     }
 }
 
-/// For (0,8) + t(1,0) and [2,4] × [−3,−1], the sum of absolute
+/// For (0,8) + t(1,0) and `[2,4]` × `[−3,−1]`, the sum of absolute
 /// coordinate gaps is 26. Two units of padding put the endpoint at x = 28.
 #[test]
 fn circle_cover_ray_storage() {

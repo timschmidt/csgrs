@@ -1788,6 +1788,36 @@ mod tests {
         PredicateEvaluator::new(&APPROX)
     }
 
+    /// A malformed shoelace walk must report its first bad reference even
+    /// when the walk has too few points to enclose any area.
+    #[test]
+    fn area_checks_short_and_repeated_ring_references() {
+        let points = [exact_point(0, 0), exact_point(1, 0)];
+        for policy in [
+            hyperlimit::PredicatePolicy::STRICT,
+            hyperlimit::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let evaluator = PredicateEvaluator::new(&crate::TriangulationContext::new(policy));
+            for (ring, position) in [(&[2][..], 0), (&[0, 0, 1, 2, 3][..], 3)] {
+                assert_eq!(
+                    ring_area_sign(&evaluator, &points, ring),
+                    Err(crate::Error::InvalidRingIndex(
+                        hyperlimit::error::RingIndexError {
+                            position,
+                            index: 2,
+                            vertex_count: 2,
+                        }
+                    ))
+                );
+            }
+            assert_eq!(ring_area_sign(&evaluator, &points, &[0, 1]), Ok(Sign::Zero));
+            assert_eq!(
+                evaluator.finish(()).certainty,
+                crate::TriangulationCertainty::Certified
+            );
+        }
+    }
+
     /// Lift integer coordinates exactly.
     fn exact_point(x: i32, y: i32) -> ExactPoint {
         Point2::new(Real::from(x), Real::from(y))

@@ -5,8 +5,6 @@
 //! crate-local evaluator, while reusable segment topology is delegated to
 //! `hyperlimit` so enum growth and exact overlap refinements stay centralized.
 
-#![allow(dead_code)]
-
 use crate::error::Result;
 use crate::predicate_evaluator::PredicateEvaluator;
 use crate::types::Point2;
@@ -28,6 +26,7 @@ pub(crate) fn orient2(
 /// Include the interior, edges and vertices of a nondegenerate triangle in either winding.
 /// A zero triangle turn or an opposing edge gives false. An unresolved turn
 /// needed for the classification propagates as a predicate error.
+#[cfg(feature = "earcut")]
 pub(crate) fn point_in_or_on_triangle(
     evaluator: &PredicateEvaluator,
     a: &Point2,
@@ -44,6 +43,7 @@ pub(crate) fn point_in_or_on_triangle(
 /// Decide triangle containment using an orientation already consumed by the
 /// same operation-local predicate evaluator. The sign must belong to this ordering
 /// of `abc`. A zero sign gives false, otherwise the three edge turns locate the query.
+#[cfg(feature = "cdt")]
 pub(crate) fn point_in_or_on_triangle_with_orientation(
     evaluator: &PredicateEvaluator,
     a: &Point2,
@@ -122,15 +122,13 @@ pub(crate) fn points_equal(
 }
 
 /// Validate the entire cyclic traversal before a winding or membership test.
-/// A malformed internal reference uses the triangulation input diagnostic.
-/// The static reason drops the position and table size from Hyperlimit.
+/// Keep the first invalid reference in [`crate::Error::InvalidRingIndex`].
+/// The position belongs to this traversal, including repeated indices.
 pub(crate) fn indexed_ring<'a>(
     vertices: &'a [Point2],
     ring: &'a [usize],
 ) -> Result<hyperlimit::RingView<'a>> {
-    hyperlimit::RingView::indexed(vertices, ring).map_err(|_| crate::error::Error::InvalidInput {
-        reason: "ring vertex index is out of bounds",
-    })
+    hyperlimit::RingView::indexed(vertices, ring).map_err(crate::Error::InvalidRingIndex)
 }
 
 /// Include the boundary when deciding even-odd containment of a checked walk.
@@ -214,15 +212,49 @@ mod tests {
         Point2::new(Real::from(x), Real::from(y))
     }
 
+    /// Preserve the first bad traversal position even with a boundary hit and a later error.
+    #[test]
+    fn ring_diagnostic_keeps_the_first_invalid_reference() {
+        use std::error::Error;
+        let points = [p(0, 0), p(4, 0), p(0, 4)];
+        let expected = hyperlimit::error::RingIndexError {
+            position: 3,
+            index: usize::MAX,
+            vertex_count: 3,
+        };
+        for policy in [
+            hyperlimit::PredicatePolicy::STRICT,
+            hyperlimit::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let evaluator = PredicateEvaluator::new(&TriangulationContext::new(policy));
+            let error =
+                point_in_ring_even_odd(&evaluator, &points, &[0, 1, 2, usize::MAX, 3], &points[0])
+                    .unwrap_err();
+            assert_eq!(
+                error.source().and_then(|cause| cause.downcast_ref()),
+                Some(&expected)
+            );
+            assert!(error.to_string().contains(&expected.to_string()));
+            assert_eq!(
+                evaluator.finish(()).certainty,
+                crate::TriangulationCertainty::Certified
+            );
+        }
+    }
+
     /// A boundary hit at the start cannot hide a malformed final reference.
     #[test]
     fn invalid_ring_precedes_boundary_and_refinement() {
         let points = [p(0, 0), p(4, 0), p(0, 4)];
         assert_eq!(
             point_in_ring_even_odd(&evaluator(), &points, &[0, 1, 2, 3], &points[0]),
-            Err(crate::error::Error::InvalidInput {
-                reason: "ring vertex index is out of bounds"
-            })
+            Err(crate::Error::InvalidRingIndex(
+                hyperlimit::error::RingIndexError {
+                    position: 3,
+                    index: 3,
+                    vertex_count: 3,
+                }
+            ))
         );
     }
 

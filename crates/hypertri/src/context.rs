@@ -26,7 +26,9 @@ impl TriangulationContext {
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum TriangulationCertainty {
-    /// Every consumed predicate was exact or certified.
+    /// No approximate terminal was consumed. This also covers operations
+    /// requiring no predicate. The receipt concerns the supplied coordinates
+    /// and assumes any caller-provided incidence evidence is sound.
     Certified,
     /// At least one decision consumed the authorized terminal at precision exponent -512.
     Approximate512Consumed,
@@ -35,6 +37,9 @@ pub enum TriangulationCertainty {
 /// A completed value paired with the weakest predicate evidence used in this
 /// operation. A fresh validation has its own receipt. Callers composing values
 /// across operations must also retain the qualifications of their inputs.
+/// Cloning copies the payload and receipt. Equality compares both fields and
+/// inherits the payload's equality semantics. For indexed triangles a different
+/// order can represent the same geometric set and still compare unequal.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TriangulationOutcome<T> {
     /// Completed operation value.
@@ -55,7 +60,8 @@ impl<T> TriangulationOutcome<T> {
         TriangulationOutcome::new(map(self.value), self.certainty)
     }
 
-    /// Consume the outcome and discard its certainty receipt.
+    /// Consume the outcome and discard its certainty receipt. Retain the
+    /// receipt separately before passing a qualified result to another operation.
     pub fn into_value(self) -> T {
         self.value
     }
@@ -65,6 +71,17 @@ impl<T> TriangulationOutcome<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Projection preserves the received qualification even if it ignores the payload.
+    #[test]
+    fn projecting_an_outcome_keeps_its_qualification() {
+        let certainty = TriangulationCertainty::Approximate512Consumed;
+        let outcome = TriangulationOutcome::new(vec![0, 1, 2], certainty);
+        assert_eq!(
+            outcome.map(|_| ()),
+            TriangulationOutcome::new((), certainty)
+        );
+    }
 
     /// Guard the one-byte storage contract for the policy and aggregate receipt.
     #[test]

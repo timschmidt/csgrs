@@ -63,7 +63,7 @@ pub(super) fn check_replay(decoded: &Real, original: &Real) {
 }
 
 /// Consecutive overlaps can hide two inconsistent singleton answers.
-/// A common enclosure check must reject 0, [0,1], 1 in this order.
+/// A common enclosure check must reject 0, `[0,1]`, 1 in this order.
 #[test]
 #[should_panic(expected = "inconsistent component bounds")]
 fn adjacent_overlaps_do_not_establish_common_intersection() {

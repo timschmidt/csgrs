@@ -124,18 +124,28 @@ mod tests {
     const APPROX: TriangulationContext =
         TriangulationContext::new(hyperlimit::PredicatePolicy::APPROXIMATE_512);
 
-    #[cfg(feature = "earcut")]
-    /// A unit square contributes six indices through the binary64 entry point.
+    /// Both policies must return a certified triangulation of the square.
+    /// Either diagonal is admissible, with each input corner used.
     #[test]
     fn f64_earcut_accepts_plain_runtime_points() {
         let vertices = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
 
-        let triangles = earcut(&APPROX, &vertices, &[]).unwrap().value;
-
-        assert_eq!(triangles.len(), 6);
+        for policy in [
+            hyperlimit::PredicatePolicy::STRICT,
+            hyperlimit::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let result = earcut(&TriangulationContext::new(policy), &vertices, &[]).unwrap();
+            assert_eq!(result.certainty, crate::TriangulationCertainty::Certified);
+            assert_eq!(result.value.len(), 6);
+            let mut triangles = Vec::from(result.value.as_chunks::<3>().0);
+            for face in &mut triangles {
+                face.sort_unstable();
+            }
+            triangles.sort_unstable();
+            assert!(triangles == [[0, 1, 2], [0, 2, 3]] || triangles == [[0, 1, 3], [1, 2, 3]]);
+        }
     }
 
-    #[cfg(feature = "earcut")]
     /// Reject a nonfinite polygon vertex before invoking geometric predicates.
     #[test]
     fn f64_rejects_nan() {

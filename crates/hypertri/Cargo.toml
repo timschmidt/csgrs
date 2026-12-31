@@ -60,10 +60,12 @@ required-features = ["earcut"]
 
 [[example]]
 name = "cdt"
+test = true
 required-features = ["cdt"]
 
 [[example]]
 name = "nd"
+test = true
 required-features = ["nd"]
 
 [[bench]]

@@ -4714,8 +4714,8 @@ fn lift_planar_point(
 }
 
 /// Carry predicate names and refinement requests, scalar causes, count limits and reservation causes
-/// across the planar triangulation boundary. Input and topology errors supply
-/// the arrangement diagnostic.
+/// across the planar triangulation boundary. Retain input, capability and ear
+/// selection failures with the original Hypertri error and its source chain.
 pub(crate) fn map_triangulation_error(error: hypertri::Error) -> HypermeshError {
     match error {
         hypertri::Error::ReservationFailed { operation, source } => {
@@ -4735,15 +4735,11 @@ pub(crate) fn map_triangulation_error(error: hypertri::Error) -> HypermeshError 
             predicate,
             refinement,
         },
-        hypertri::Error::InvalidInput { reason } => {
-            HypermeshError::SurfaceArrangementFailed { reason }
-        }
-        hypertri::Error::NoEarFound => HypermeshError::SurfaceArrangementFailed {
-            reason: "bounded face triangulation found no ear",
-        },
-        hypertri::Error::UnsupportedFeature { feature } => {
-            HypermeshError::SurfaceArrangementFailed { reason: feature }
-        }
+        cause @ (hypertri::Error::InvalidInput { .. }
+        | hypertri::Error::InvalidRingIndex(_)
+        | hypertri::Error::InvalidSimplex(_)
+        | hypertri::Error::NoEarFound
+        | hypertri::Error::UnsupportedFeature { .. }) => HypermeshError::Triangulation(cause),
     }
 }
 
@@ -6042,6 +6038,33 @@ mod tests {
             .retain_overlay_source_edge_memberships(&identity, 0)
             .unwrap();
         assert_eq!(arena.source_edge_points, [(0, [0, 1], 0), (1, [2, 3], 0)]);
+    }
+
+    /// A missing recovery step and rejected input must remain distinguishable after projection.
+    #[test]
+    fn triangulation_diagnostic_preserves_capability_and_input_errors() {
+        use std::error::Error as _;
+        for cause in [
+            hypertri::Error::UnsupportedFeature {
+                feature: "constraint recovery",
+            },
+            hypertri::Error::InvalidInput {
+                reason: "invalid projected ring",
+            },
+            hypertri::Error::InvalidRingIndex(hyperlimit::error::RingIndexError {
+                position: 1,
+                index: 8,
+                vertex_count: 7,
+            }),
+            hypertri::Error::InvalidSimplex(hyperlimit::error::SimplexError::Empty),
+            hypertri::Error::NoEarFound,
+        ] {
+            let error = map_triangulation_error(cause.clone());
+            assert_eq!(
+                error.source().and_then(|source| source.downcast_ref()),
+                Some(&cause)
+            );
+        }
     }
 
     /// Preserve the failed membership reservation and distinguish the line-count limit.

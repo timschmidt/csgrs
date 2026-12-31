@@ -39,6 +39,75 @@ fn predicate_refinement_survives_triangulation_curve_and_mesh_wrappers() {
     }
 }
 
+/// Native shape information must remain downcastable through direct, curve,
+/// contextual and projected mesh routes. A capability gap has its own code.
+#[test]
+fn triangulation_diagnostics_survive_every_modeling_route() {
+    use hypercurve::{CurveError, CurveOperation2, ExactCurveError};
+    use hyperlimit::error::{RingIndexError, SimplexError};
+    use hypertri::Error as Tri;
+    use std::error::Error;
+
+    let ring = RingIndexError {
+        position: 4,
+        index: usize::MAX,
+        vertex_count: 5,
+    };
+    let shape = SimplexError::VertexDimension {
+        vertex: 2,
+        expected: 3,
+        actual: 1,
+    };
+    for (error, kind) in [
+        (Tri::InvalidRingIndex(ring), ValidationErrorKind::InvalidInput),
+        (Tri::InvalidSimplex(shape), ValidationErrorKind::InvalidInput),
+        (
+            Tri::InvalidInput {
+                reason: "short hole",
+            },
+            ValidationErrorKind::InvalidInput,
+        ),
+        (
+            Tri::UnsupportedFeature {
+                feature: "recovery step",
+            },
+            ValidationErrorKind::Unsupported,
+        ),
+        (Tri::NoEarFound, ValidationErrorKind::Geometry),
+    ] {
+        let curve = CurveError::Triangulation(error.clone());
+        let exact = ExactCurveError::Invalid {
+            operation: CurveOperation2::Evaluation,
+            family: None,
+            cause: curve.clone(),
+        };
+        for wrapper in [
+            ValidationError::from(error.clone()),
+            ValidationError::from(curve),
+            ValidationError::from(exact.clone()),
+            ValidationError::from(hypercurve::MarchingSquaresError::Region(exact)),
+            ValidationError::from(hypermesh::HypermeshError::Triangulation(error.clone())),
+        ] {
+            assert_eq!(wrapper.kind(), kind);
+            assert!(wrapper.to_string().contains(&error.to_string()), "{wrapper}");
+            let mut cause = wrapper.source().unwrap();
+            while !cause.is::<Tri>() {
+                cause = cause.source().expect("missing triangulation error");
+            }
+            assert_eq!(cause.downcast_ref(), Some(&error));
+            match error {
+                Tri::InvalidRingIndex(_) => {
+                    assert_eq!(cause.source().unwrap().downcast_ref(), Some(&ring))
+                },
+                Tri::InvalidSimplex(_) => {
+                    assert_eq!(cause.source().unwrap().downcast_ref(), Some(&shape))
+                },
+                _ => assert!(cause.source().is_none()),
+            }
+        }
+    }
+}
+
 /// An inconsistent contact record is a geometry failure. The reason remains
 /// available on the native error and in the message sent to JavaScript.
 #[test]
@@ -146,6 +215,19 @@ fn scalar_sources_and_categories_survive_curve_and_modeling_wrappers() {
                 operation: "dihedral angle",
                 source: problem,
             }),
+            #[cfg(any(feature = "sdf", feature = "metaballs"))]
+            ValidationError::from(hypersdf::SdfEvaluationError::Scalar {
+                operation: "field construction",
+                source: problem,
+            }),
+            #[cfg(any(feature = "sdf", feature = "metaballs"))]
+            ValidationError::SdfSample {
+                sample: [1, 2, 3],
+                source: hypersdf::SdfEvaluationError::Scalar {
+                    operation: "sample construction",
+                    source: problem,
+                },
+            },
             ValidationError::from(projective),
             ValidationError::from(hypermesh::HypermeshError::SegmentPlaneScalar(problem)),
             error,
@@ -333,4 +415,30 @@ fn svg_import_retains_the_typed_scalar_failure() {
     let source = std::error::Error::source(&error).unwrap();
     let source = source.downcast_ref::<ValidationError>().unwrap();
     assert_eq!(source.kind(), ValidationErrorKind::Undecided);
+}
+
+/// A missing workspace buffer needs a storage retry even when the predicate
+/// reports it as an outstanding request. Preserve the sample and request.
+#[cfg(any(feature = "sdf", feature = "metaballs"))]
+#[test]
+fn field_storage_requests_reach_the_modeling_boundary() {
+    use std::error::Error;
+    let source = hypersdf::SdfEvaluationError::Undecided {
+        operation: "SDF minimum",
+        needed: hyperlimit::RefinementNeed::StorageUnavailable,
+        stage: hyperlimit::Escalation::Exact,
+    };
+    for error in [
+        ValidationError::from(source.clone()),
+        ValidationError::SdfSample {
+            sample: [1, 2, 3],
+            source: source.clone(),
+        },
+    ] {
+        assert_eq!(error.kind(), ValidationErrorKind::ResourceUnavailable);
+        assert_eq!(error.source().unwrap().downcast_ref(), Some(&source));
+        if let ValidationError::SdfSample { sample, .. } = error {
+            assert_eq!(sample, [1, 2, 3]);
+        }
+    }
 }

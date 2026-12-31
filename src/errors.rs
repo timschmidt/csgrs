@@ -440,7 +440,7 @@ const fn predicate_error_kind(
     }
 }
 
-/// Preserve Hypertri's distinction between invalid rings, undecided predicates,
+/// Preserve Hypertri's distinction between invalid rings or simplex shapes, undecided predicates,
 /// unsupported triangulations, count limits, reservation failures and failure to find an ear.
 const fn triangulation_error_kind(source: &hypertri::Error) -> ValidationErrorKind {
     match source {
@@ -453,7 +453,9 @@ const fn triangulation_error_kind(source: &hypertri::Error) -> ValidationErrorKi
         hypertri::Error::PredicateUndecided { refinement, .. } => {
             predicate_error_kind(*refinement)
         },
-        hypertri::Error::InvalidInput { .. } => ValidationErrorKind::InvalidInput,
+        hypertri::Error::InvalidInput { .. }
+        | hypertri::Error::InvalidRingIndex(_)
+        | hypertri::Error::InvalidSimplex(_) => ValidationErrorKind::InvalidInput,
         hypertri::Error::UnsupportedFeature { .. } => ValidationErrorKind::Unsupported,
         hypertri::Error::NoEarFound => ValidationErrorKind::Geometry,
     }
@@ -529,7 +531,9 @@ impl ValidationError {
     /// includes both capacity overflow and cancellation. Preserve the error
     /// itself when deciding whether to retry, change inputs or report missing support.
     ///
-    /// A checked buffer reservation failure maps to `ResourceUnavailable`.
+    /// A checked buffer reservation failure maps to `ResourceUnavailable`,
+    /// including a field predicate requesting unavailable storage. Direct and
+    /// sampled field evaluations share the native scalar classification.
     /// This method cannot recover from an abort in an infallible allocation.
     pub const fn kind(&self) -> ValidationErrorKind {
         match self {
@@ -538,6 +542,9 @@ impl ValidationError {
             | Self::Gpu(hypermesh::GpuMeshError::BufferStorage(error))
             | Self::SurfaceNets(hypermesh::SurfaceNetsError::BufferStorage(error)) => {
                 match error {
+                    hypermesh::HypermeshError::Triangulation(source) => {
+                        triangulation_error_kind(source)
+                    },
                     hypermesh::HypermeshError::Scalar {
                         source: problem, ..
                     }
@@ -664,23 +671,15 @@ impl ValidationError {
                 hypersdf::SdfEvaluationError::InvalidDomain { .. } => {
                     ValidationErrorKind::InvalidInput
                 },
-                hypersdf::SdfEvaluationError::Undecided { .. }
-                | hypersdf::SdfEvaluationError::Scalar {
-                    source:
-                        hyperreal::Problem::UnknownZero | hyperreal::Problem::UnknownCertificate,
-                    ..
-                } => ValidationErrorKind::Undecided,
-                hypersdf::SdfEvaluationError::Scalar {
-                    source: hyperreal::Problem::Exhausted,
-                    ..
-                } => ValidationErrorKind::ResourceExhausted,
-                hypersdf::SdfEvaluationError::Scalar {
-                    source:
-                        hyperreal::Problem::SqrtNegative
-                        | hyperreal::Problem::DivideByZero
-                        | hyperreal::Problem::NotANumber,
-                    ..
-                } => ValidationErrorKind::InvalidInput,
+                hypersdf::SdfEvaluationError::Undecided { needed, stage, .. } => {
+                    predicate_error_kind(Some(hyperlimit::PredicateRefinement {
+                        needed: *needed,
+                        stage: *stage,
+                    }))
+                },
+                hypersdf::SdfEvaluationError::Scalar { source, .. } => {
+                    scalar_error_kind(*source)
+                },
                 _ => ValidationErrorKind::Geometry,
             },
             Self::PolynomialTopology(error) => match error {

@@ -1,8 +1,9 @@
 //! Operation-local predicate evaluation used by triangulation algorithms.
 //!
 //! All irreversible topology decisions in exact code should pass through this
-//! layer. Cheap structural facts and filters are used only when they certify a
-//! sign; otherwise the exact/refinement path must decide or report uncertainty.
+//! layer. It combines receipts from consumed decisions, including admissible
+//! caller-supplied collinearity. The policy can authorize a terminal approximation.
+//! An unresolved required decision retains its predicate name and refinement.
 
 use crate::context::{TriangulationCertainty, TriangulationContext, TriangulationOutcome};
 #[cfg(any(feature = "earcut", feature = "cdt", feature = "nd"))]
@@ -376,7 +377,7 @@ mod tests {
     }
 
     #[test]
-    /// Check strict left turns and exact collinearity on integer triangles.
+    /// Check a positive turn and exact collinearity on integer triangles.
     fn predicate_evaluator_routes_orientation_through_predicate_layer() {
         let evaluator = evaluator();
         assert_eq!(
@@ -568,6 +569,10 @@ mod tests {
                         Ok(*expected)
                     );
 
+                    assert_eq!(
+                        immediate.finish(()).certainty,
+                        TriangulationCertainty::Certified
+                    );
                     let retained = PredicateEvaluator::new(&context);
                     assert_eq!(
                         retained.classify_point_triangle_with_orientation(

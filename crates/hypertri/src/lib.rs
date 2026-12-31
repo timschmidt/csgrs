@@ -1,4 +1,4 @@
-//! Infinite-precision triangulation algorithms built on hyperreal.
+//! Triangulation over exact Hyperreal coordinates with policy-controlled decisions.
 //!
 //! This crate owns earcut-style polygon triangulation and incremental
 //! Delaunay/CDT topology. Algorithm modules are individually
@@ -15,6 +15,13 @@
 //! [`Error::PredicateUndecided`] identifies the required decision. When
 //! Hyperlimit returns an unresolved request, the error retains its capability
 //! and stage. A request alone gives no guarantee that further work will suffice.
+//!
+//! [`Error::InvalidRingIndex`] retains the first invalid reference of an
+//! indexed traversal. The position addresses the traversal used by that
+//! predicate. Invalid flat polygon hole starts instead use [`Error::InvalidInput`].
+//! [`Error::InvalidSimplex`] reports malformed determinant inputs or a raw
+//! simplex with the wrong number of indices. Both structured errors expose
+//! the underlying diagnostic through [`std::error::Error::source`].
 
 #[cfg(feature = "cdt")]
 pub mod cdt;
@@ -66,7 +73,7 @@ pub use context::TriangulationContext;
 ///
 pub use context::TriangulationOutcome;
 
-/// Counts of candidates, tests, fallbacks and triangles in an ear-clipping run.
+/// Work counters for one ear-clipping run. They supply no additional geometric proof.
 ///
 #[cfg(feature = "earcut")]
 pub use earcut::EarcutDiagnostics;
@@ -223,7 +230,7 @@ pub use runtime::QualityPolicy;
 #[cfg(feature = "runtime-select")]
 pub use runtime::TriangulationOptions;
 
-/// Triangulate an owned polygon input under the selected policy.
+/// Borrow an owned polygon input and triangulate under the selected policy.
 #[cfg(feature = "runtime-select")]
 pub use runtime::triangulate_polygon;
 

@@ -131,6 +131,13 @@ pub enum HypermeshError {
         /// Original arithmetic, certification or resource failure.
         source: hyperreal::Problem,
     },
+    /// The projected triangulator rejected its input, lacks a required
+    /// recovery step or could not find an ear. Follow the source for index
+    /// and shape details. Predicate and storage failures use the mesh variants.
+    Triangulation(
+        /// Original triangulation failure in the projected point table.
+        hypertri::Error,
+    ),
     /// A projected triangulation's exact coordinate construction failed.
     TriangulationScalar(
         /// Scalar failure propagated by the projected triangulation.
@@ -333,6 +340,7 @@ impl fmt::Display for HypermeshError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Scalar { operation, source } => write!(f, "{operation} failed: {source}"),
+            Self::Triangulation(source) => write!(f, "projected triangulation failed: {source}"),
             Self::TriangulationScalar(problem) => {
                 write!(f, "triangulation coordinate construction failed: {problem}")
             }
@@ -509,7 +517,7 @@ impl fmt::Display for HypermeshError {
 }
 
 impl Error for HypermeshError {
-    /// Return the originating scalar, predicate or reservation diagnostic when supplied.
+    /// Return the originating scalar, predicate, triangulation or reservation diagnostic when supplied.
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Scalar {
@@ -529,6 +537,7 @@ impl Error for HypermeshError {
                 refinement: Some(request),
                 ..
             } => Some(request),
+            Self::Triangulation(source) => Some(source),
             Self::ReservationFailed { source, .. } => Some(source),
             _ => None,
         }

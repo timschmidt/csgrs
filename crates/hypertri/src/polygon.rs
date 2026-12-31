@@ -45,7 +45,7 @@ impl RingRange {
         self.end.saturating_sub(self.start)
     }
 
-    /// Returns true when the ring has no vertices.
+    /// Returns true for equal or reversed bounds without accessing any vertices.
     pub const fn is_empty(self) -> bool {
         self.start >= self.end
     }
@@ -61,12 +61,12 @@ pub struct PolygonRings {
 }
 
 impl PolygonRings {
-    /// Exterior ring range.
+    /// Return the raw exterior interval, retaining any explicit closing vertex.
     pub const fn exterior(&self) -> RingRange {
         self.exterior
     }
 
-    /// Hole ring ranges.
+    /// Borrow the raw hole intervals in increasing start order.
     pub fn holes(&self) -> &[RingRange] {
         &self.holes
     }
@@ -155,7 +155,13 @@ pub(crate) fn open_ring_indices(
 }
 
 /// Borrow the contiguous index range after testing for explicit closure.
-/// Empty ranges and singletons need no predicate or coordinate access.
+/// Callers supply an in-bounds range from a validated layout. Empty ranges
+/// and singletons need no predicate or coordinate access. Longer ranges use
+/// the active policy for endpoint equality and propagate an unresolved result.
+///
+/// # Panics
+///
+/// A range of length at least two outside the vertex buffer can panic.
 #[cfg(any(feature = "earcut", all(feature = "cdt", feature = "runtime-select")))]
 pub(crate) fn open_ring_range(
     evaluator: &PredicateEvaluator,

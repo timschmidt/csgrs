@@ -68,6 +68,8 @@ fn concave_exterior_and_holes_keep_their_oriented_boundary() {
                 let owned = hypertri::triangulate_polygon(&ctx, &input, CDT).unwrap();
                 let report = hypertri::triangulate_polygon_with_report(&ctx, &input, CDT).unwrap();
                 assert_eq!(report.value.1.algorithm, CDT.algorithm);
+                assert_eq!(report.value.1.quality, CDT.quality);
+                assert_eq!(&report.value.1.facts, input.facts());
                 assert_eq!(borrowed, owned);
                 assert_eq!(report.map(|(triangles, _)| triangles), owned);
                 assert_eq!(owned.certainty, TriangulationCertainty::Certified);
@@ -130,13 +132,25 @@ fn malformed_polygon_domains_are_typed_errors() {
         ),
     ] {
         let input = PolygonInput::new(points(&coords), holes);
-        assert!(
-            matches!(
-                hypertri::triangulate_polygon(&ctx, &input, CDT),
-                Err(Error::InvalidInput { .. })
-            ),
-            "{coords:?}"
-        );
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let ctx = TriangulationContext::new(policy);
+            let error = hypertri::triangulate_polygon(&ctx, &input, CDT).unwrap_err();
+            assert!(matches!(error, Error::InvalidInput { .. }), "{coords:?}");
+            assert_eq!(
+                hypertri::triangulate_polygon_with_report(&ctx, &input, CDT).unwrap_err(),
+                error
+            );
+            assert_eq!(
+                hypertri::runtime::triangulate_polygon_points(
+                    &ctx,
+                    input.vertices(),
+                    input.hole_indices(),
+                    CDT
+                )
+                .unwrap_err(),
+                error
+            );
+        }
     }
 }
 

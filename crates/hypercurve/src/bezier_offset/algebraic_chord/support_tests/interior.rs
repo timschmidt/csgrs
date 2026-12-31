@@ -17,7 +17,7 @@ fn crossing_fixture(axis: Axis2, policy: &CurveContext) -> BezierAlgebraicChord2
 }
 
 /// The retained support is reconstructed after enclosing both independent
-/// endpoints. The initial x enclosures [2,4] and [10,12] select
+/// endpoints. The initial x enclosures `[2,4]` and `[10,12]` select
 /// x=7. A horizontal chord ending at x=8 instead selects x=6.
 /// After the respective support proofs consume 62 and 18 point
 /// reservations, the interior point needs its own Cartesian owner.

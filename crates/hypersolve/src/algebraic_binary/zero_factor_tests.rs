@@ -195,7 +195,7 @@ fn division_admits_only_the_reduced_degree_bound() {
     }
 }
 
-/// A witnessed [0,1] owns both roots of x(x−1). Refuse that recount,
+/// A witnessed `[0,1]` owns both roots of x(x−1). Refuse that recount,
 /// an actual zero divisor and stale degree or point evidence.
 #[test]
 fn division_keeps_zero_interval_and_invalid_payload_guards() {

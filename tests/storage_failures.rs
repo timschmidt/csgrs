@@ -4217,7 +4217,7 @@ fn cold_parallel_split_recovers_after_refusal() {
 }
 
 /// The unit-weight quadratic on knots 0 through 6 has x = 2t − 3 and
-/// y = 4 − 2(t − 3)² on [2,4]. Warm the scalar paths on another curve,
+/// y = 4 − 2(t − 3)² on `[2,4]`. Warm the scalar paths on another curve,
 /// then refuse each request on a fresh net. Required storage must produce
 /// a typed blocker. A missed memo may succeed with the same exact answer.
 /// Every source must remain usable after the refusal.

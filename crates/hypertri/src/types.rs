@@ -41,7 +41,8 @@ impl Sign {
     }
 }
 
-/// Point location relative to a triangle.
+/// Location relative to an ordered triangle under the producing operation's
+/// policy. Serialization carries the label alone. Keep the receipt separately.
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TriangleLocation {
@@ -57,7 +58,8 @@ pub enum TriangleLocation {
     Outside,
 }
 
-/// Triangle expressed as three input vertex indices.
+/// Three indices into the associated point table. CDT may append intersection
+/// sites, so an output index can exceed the original input length.
 pub type Triangle = [usize; 3];
 
 /// Flat earcut-compatible triangle index buffer.
@@ -84,7 +86,7 @@ pub struct RingInputFacts {
 }
 
 impl RingInputFacts {
-    /// Return the number of vertices in this ring.
+    /// Count raw positions in this summary, saturating reversed bounds at zero.
     pub fn len(&self) -> usize {
         self.end.saturating_sub(self.start)
     }
@@ -105,11 +107,11 @@ impl RingInputFacts {
 pub struct PolygonInputFacts {
     /// Total number of input vertices.
     pub vertex_count: usize,
-    /// Number of rings described by the flat buffer and hole indices.
+    /// One exterior entry even for empty input, plus one entry per supplied hole start.
     pub ring_count: usize,
     /// Whether the input has at least one hole ring.
     pub has_holes: bool,
-    /// Number of coordinates known to be exact rational values.
+    /// Number of x and y coordinates stored as exact rationals, counted individually.
     pub exact_rational_coordinates: usize,
     /// Exact-rational facts for all polygon coordinates.
     ///
@@ -174,6 +176,10 @@ impl PolygonInputFacts {
 /// `hole_indices` contains vertex offsets into `vertices`; the exterior ring is
 /// `0..hole_indices[0]` or all vertices when there are no holes. Each hole ring
 /// runs until the next hole start or the end of the vertex buffer.
+/// Construction retains even a malformed layout. Clone duplicates the buffers
+/// and summaries. Equality compares both buffers in order and the derived facts.
+/// With `serde`, only the buffers travel on the wire. Decoding recomputes
+/// the facts without validating the polygon.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PolygonInput {
     /// Owned coordinate buffer in caller order, including any explicit closing points.
@@ -269,7 +275,11 @@ impl PolygonInput {
 impl PolygonInputFacts {
     /// Summarize all coordinates and each indicated ring, including an exterior
     /// entry for empty input. Clamp offsets to the buffer for this scan only.
-    /// Reversed ranges contribute no edges. No ring-order or topology check occurs.
+    /// Reversed ranges contribute no edges. Unsorted starts can cause repeated
+    /// scans of overlapping ranges. The temporary offsets and returned facts
+    /// allocate in proportion to the number of starts. Scalar differences can
+    /// allocate separately. These allocations have no fallible reservation API
+    /// here. No ring-order or topology check occurs.
     pub fn from_parts(vertices: &[ExactPoint], hole_indices: &[usize]) -> Self {
         let mut exact_rational_coordinates = 0;
         for point in vertices {
@@ -364,7 +374,9 @@ impl RingInputFacts {
     }
 }
 
-/// A constrained segment expressed as input vertex indices.
+/// A constrained segment expressed as input vertex indices. Equality and
+/// hashing preserve the endpoint order. Deserialization accepts the two
+/// indices without access to a point table.
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct Constraint {

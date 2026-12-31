@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Triangulation diagnostics (2026-12-31)
+
+Match `hypertri::Error::InvalidRingIndex` and `InvalidSimplex` to recover
+the original Hyperlimit diagnostic through the payload or `Error::source`.
+An indexed traversal position can differ from an authored polygon offset.
+Flat hole layout errors still use `InvalidInput`.
+
+In projected mesh operations, inspect `HypermeshError::Triangulation`
+for rejected input, unsupported recovery or a missing ear. Those cases
+previously shared `SurfaceArrangementFailed`. The modeling categories now
+agree with direct triangulation. The field and sample wrappers also use
+the shared scalar and predicate categories, including `resource_exhausted`
+for cancellation and `resource_unavailable` for refused storage.
+
 ## Ring predicates (2026-12-31)
 
 Hyperlimit now uses one borrowed `RingView` for direct and indexed walks.
