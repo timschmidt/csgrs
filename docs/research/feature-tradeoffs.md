@@ -14,6 +14,20 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Guarded root equations and borrowed traversal (30 December 2026)
+
+Keep the domain proofs and iterative borrowed walks to prevent false
+roots and complete the 2,048-level queries on a 256 KiB thread stack.
+The [release probe](rustdoc-audit.part-6.md#guarded-root-equations-and-borrowed-traversal-30-december-2026)
+matched 32 unchanged reports and dispatch snapshots. The median of
+their timing changes was +4.48%. Shallow point evaluation rose from
+153 to 226 ns in the first pass. The 64-level replay added 3,584 bytes
+of peak live heap growth. The development binary grew by 36,864 bytes
+across text, data and BSS. The new guard checks cost extra work.
+Revisit stack initialization and operand moves on short inputs and
+repeated proof construction on guarded rows. Keep the failure order,
+small-stack completion and exact exclusions as acceptance criteria.
+
 ### Sturm isolation and point replay (30 December 2026)
 
 Keep the iterative traversal. Two 256 KiB stack failures now complete.

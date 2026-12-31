@@ -6,6 +6,15 @@
 //! also count roots of polynomials with exact real coefficients when the
 //! required comparisons and divisions can be certified.
 //!
+//! For expression inputs a zeroth power contributes one only where its
+//! base is nonzero. Check this condition on the original base. After
+//! expanding the entire equality, remove every factor shared with a base
+//! that has excluded real zeros. Degrees, multiplicities, sign variations
+//! and Bernstein controls describe the resulting polynomial. It preserves
+//! the allowed roots and their multiplicities, but can differ in value
+//! from the source residual. An everywhere undefined power or an identity
+//! with excluded points has no supported whole-line representation.
+//!
 //! Descartes and Bernstein variation bounds concern roots counted with
 //! multiplicity. The Bernstein interval bound excludes its endpoints. A
 //! selected Sturm interval instead counts distinct roots and normally owns
@@ -16,7 +25,7 @@
 //! predicate policy. Candidate replay has its own precision limit and report.
 
 use std::cmp::Ordering;
-use std::collections::{HashMap, TryReserveError};
+use std::collections::TryReserveError;
 
 use hyperlimit::{PredicatePolicy, compare_reals, reciprocal_real};
 use hyperreal::{Rational as HyperRational, Real};
@@ -134,7 +143,7 @@ pub enum SturmError {
     ReversedInterval,
     /// A required sign, division or variation difference could not be certified.
     Undecided,
-    /// A coefficient row, chain table or subdivision stack could not be reserved.
+    /// An expression stack, coefficient row, chain table or subdivision stack could not be reserved.
     StorageUnavailable,
 }
 
@@ -865,8 +874,10 @@ pub fn isolate_univariate_polynomial_expr(
 /// right cell inline and reserves space for older cells as needed. Each
 /// deferred cell accounts for at least one distinct root, so separation
 /// depth alone cannot grow this stack. A refused reservation withholds
-/// all intervals for this row. These limits do not cover recursive source
-/// extraction, coefficient growth or scalar arithmetic.
+/// all intervals for this row. Source extraction uses an iterative walk
+/// with separate storage for pending operands. An unaddressable dense
+/// power row gives [`RootIsolationStatus::StorageUnavailable`]. Refinement
+/// limits do not bound expansion work, coefficient growth or scalar arithmetic.
 pub fn isolate_univariate_polynomial_expr_with_config(
     constraint_index: usize,
     expression: &Expr,
@@ -886,23 +897,21 @@ pub fn isolate_univariate_polynomial_expr_with_config(
             None,
         );
     }
-    let extracted = match collect_univariate_polynomial(expression) {
+    let extracted = match collect_univariate_polynomial(expression, policy) {
         Ok(extracted) => extracted,
         Err(error) => {
-            let storage = matches!(error, ExtractionError::StorageUnavailable);
             return root_isolation_report(
                 constraint_index,
                 None,
                 None,
-                if storage {
-                    RootIsolationStatus::StorageUnavailable
-                } else {
-                    RootIsolationStatus::UnsupportedCoefficient
+                match error {
+                    ExtractionError::Unsupported => RootIsolationStatus::UnsupportedCoefficient,
+                    ExtractionError::Undecided => RootIsolationStatus::Undecided,
+                    ExtractionError::StorageUnavailable => RootIsolationStatus::StorageUnavailable,
                 },
                 None,
                 Vec::new(),
-                (!storage)
-                    .then(|| "expression is not a supported univariate polynomial".to_owned()),
+                error.message(),
             );
         }
     };
@@ -1012,7 +1021,7 @@ pub fn isolate_univariate_polynomial_expr_with_config(
     } else {
         // The original polynomial is already square-free.
         trim_polynomial(
-            match collect_univariate_polynomial(expression) {
+            match collect_univariate_polynomial(expression, policy) {
                 Ok(extracted) => extracted.coefficients,
                 Err(ExtractionError::StorageUnavailable) => {
                     return failed(
@@ -1021,7 +1030,7 @@ pub fn isolate_univariate_polynomial_expr_with_config(
                         "",
                     );
                 }
-                Err(ExtractionError::Unsupported) => {
+                Err(ExtractionError::Unsupported | ExtractionError::Undecided) => {
                     return failed(
                         RootIsolationStatus::Undecided,
                         Some(multiplicity),
@@ -1694,24 +1703,26 @@ pub fn count_descartes_univariate_polynomial_expr(
     policy: PredicatePolicy,
 ) -> DescartesRootCountReport {
     let policy = policy.certified_only();
-    let extracted = match collect_univariate_polynomial(expression) {
+    let extracted = match collect_univariate_polynomial(expression, policy) {
         Ok(extracted) => extracted,
         Err(error) => {
-            let storage = matches!(error, ExtractionError::StorageUnavailable);
             return descartes_report(
                 constraint_index,
                 None,
                 None,
-                if storage {
-                    DescartesRootCountStatus::StorageUnavailable
-                } else {
-                    DescartesRootCountStatus::UnsupportedCoefficient
+                match error {
+                    ExtractionError::Unsupported => {
+                        DescartesRootCountStatus::UnsupportedCoefficient
+                    }
+                    ExtractionError::Undecided => DescartesRootCountStatus::Undecided,
+                    ExtractionError::StorageUnavailable => {
+                        DescartesRootCountStatus::StorageUnavailable
+                    }
                 },
                 None,
                 None,
                 None,
-                (!storage)
-                    .then(|| "expression is not a supported univariate polynomial".to_owned()),
+                error.message(),
             );
         }
     };
@@ -1927,27 +1938,29 @@ pub fn count_bernstein_univariate_polynomial_interval_expr(
         }
     }
 
-    let extracted = match collect_univariate_polynomial(expression) {
+    let extracted = match collect_univariate_polynomial(expression, policy) {
         Ok(extracted) => extracted,
         Err(error) => {
-            let storage = matches!(error, ExtractionError::StorageUnavailable);
             return bernstein_report(
                 constraint_index,
                 None,
                 None,
                 lower,
                 upper,
-                if storage {
-                    BernsteinRootCountStatus::StorageUnavailable
-                } else {
-                    BernsteinRootCountStatus::UnsupportedCoefficient
+                match error {
+                    ExtractionError::Unsupported => {
+                        BernsteinRootCountStatus::UnsupportedCoefficient
+                    }
+                    ExtractionError::Undecided => BernsteinRootCountStatus::Undecided,
+                    ExtractionError::StorageUnavailable => {
+                        BernsteinRootCountStatus::StorageUnavailable
+                    }
                 },
                 Vec::new(),
                 None,
                 None,
                 None,
-                (!storage)
-                    .then(|| "expression is not a supported univariate polynomial".to_owned()),
+                error.message(),
             );
         }
     };
@@ -2280,172 +2293,9 @@ pub fn subdivide_bernstein_univariate_polynomial_interval_expr(
     )
 }
 
-/// Why an expression could not supply coefficients for isolation or report replay.
-pub(crate) enum ExtractionError {
-    /// Unsupported expression, incompatible variables or a noninvertible denominator.
-    Unsupported,
-    /// A dense coefficient row could not be reserved.
-    StorageUnavailable,
-}
-
-impl From<TryReserveError> for ExtractionError {
-    /// A failed reservation provides no evidence about polynomial structure.
-    fn from(_: TryReserveError) -> Self {
-        Self::StorageUnavailable
-    }
-}
-
-/// Dense ascending coefficients extracted from a scalar expression involving at most one symbol.
-pub(crate) struct ExtractedPolynomial {
-    /// Original variable shared by all nonconstant input terms, even when those terms cancel.
-    pub(crate) symbol: Option<SymbolId>,
-    /// Power coefficients before degree trimming.
-    pub(crate) coefficients: Vec<Real>,
-}
-
-impl ExtractedPolynomial {
-    /// An expression independent of the model variables has one coefficient and no symbol.
-    fn constant(value: Real) -> Result<Self, ExtractionError> {
-        let mut coefficients = reserved_row(1)?;
-        coefficients.push(value);
-        Ok(Self {
-            symbol: None,
-            coefficients,
-        })
-    }
-
-    /// Represent the identity x by coefficients zero and one on the specified axis.
-    fn symbol(symbol: SymbolId) -> Result<Self, ExtractionError> {
-        let mut coefficients = reserved_row(2)?;
-        coefficients.extend([Real::zero(), Real::one()]);
-        Ok(Self {
-            symbol: Some(symbol),
-            coefficients,
-        })
-    }
-
-    /// Multiply every coefficient by the exact scale while retaining the source symbol.
-    fn scale(mut self, scale: Real) -> Self {
-        for coefficient in &mut self.coefficients {
-            *coefficient = coefficient.clone() * scale.clone();
-        }
-        self
-    }
-
-    /// Allocate the complete accumulator before adding any terms.
-    fn accumulator(len: usize) -> Result<Vec<Real>, ExtractionError> {
-        let mut row = reserved_row(len)?;
-        row.resize(len, Real::zero());
-        Ok(row)
-    }
-
-    /// Align powers and add coefficients when both expressions use a common variable or a constant.
-    fn add(self, other: Self) -> Result<Self, ExtractionError> {
-        let symbol = merge_symbol(self.symbol, other.symbol).ok_or(ExtractionError::Unsupported)?;
-        let len = self.coefficients.len().max(other.coefficients.len());
-        let mut coefficients = Self::accumulator(len)?;
-        for (index, coefficient) in self.coefficients.into_iter().enumerate() {
-            coefficients[index] = coefficients[index].clone() + coefficient;
-        }
-        for (index, coefficient) in other.coefficients.into_iter().enumerate() {
-            coefficients[index] = coefficients[index].clone() + coefficient;
-        }
-        Ok(Self {
-            symbol,
-            coefficients,
-        })
-    }
-
-    /// Convolve the ascending coefficients and decline operands with different variables.
-    fn multiply(self, other: &Self) -> Result<Self, ExtractionError> {
-        let symbol = merge_symbol(self.symbol, other.symbol).ok_or(ExtractionError::Unsupported)?;
-        let len = self
-            .coefficients
-            .len()
-            .checked_add(other.coefficients.len() - 1)
-            .ok_or(ExtractionError::StorageUnavailable)?;
-        let mut coefficients = Self::accumulator(len)?;
-        for (left_index, left) in self.coefficients.into_iter().enumerate() {
-            for (right_index, right) in other.coefficients.iter().enumerate() {
-                let index = left_index + right_index;
-                coefficients[index] = coefficients[index].clone() + left.clone() * right.clone();
-            }
-        }
-        Ok(Self {
-            symbol,
-            coefficients,
-        })
-    }
-
-    /// Form a nonnegative integer power by repeated multiplication. Exponent zero returns one.
-    fn powi(self, exponent: i64) -> Result<Self, ExtractionError> {
-        if exponent < 0 {
-            return Err(ExtractionError::Unsupported);
-        }
-        let mut result = Self::constant(Real::one())?;
-        for _ in 0..exponent {
-            result = result.multiply(&self)?;
-        }
-        Ok(result)
-    }
-}
-
-/// Extract constants, one symbol and polynomial arithmetic. Division requires an invertible
-/// constant denominator. Unsupported functions and distinct symbols are
-/// separate from a refused coefficient row. Constant evaluation and scalar arithmetic
-/// may allocate outside these checks.
-pub(crate) fn collect_univariate_polynomial(
-    expression: &Expr,
-) -> Result<ExtractedPolynomial, ExtractionError> {
-    match expression {
-        Expr::Constant(value) => ExtractedPolynomial::constant(value.clone()),
-        Expr::Symbol(symbol) => ExtractedPolynomial::symbol(symbol.id),
-        Expr::Add(left, right) => {
-            collect_univariate_polynomial(left)?.add(collect_univariate_polynomial(right)?)
-        }
-        Expr::Sub(left, right) => collect_univariate_polynomial(left)?
-            .add(collect_univariate_polynomial(right)?.scale(-Real::one())),
-        Expr::Neg(value) => Ok(collect_univariate_polynomial(value)?.scale(-Real::one())),
-        Expr::Mul(left, right) => {
-            collect_univariate_polynomial(left)?.multiply(&collect_univariate_polynomial(right)?)
-        }
-        Expr::Div(left, right) => {
-            let denominator = constant_value(right).ok_or(ExtractionError::Unsupported)?;
-            let reciprocal =
-                (Real::one() / denominator).map_err(|_| ExtractionError::Unsupported)?;
-            Ok(collect_univariate_polynomial(left)?.scale(reciprocal))
-        }
-        Expr::PowI(value, exponent) => collect_univariate_polynomial(value)?.powi(*exponent),
-        Expr::Sqrt(_)
-        | Expr::Sin(_)
-        | Expr::Cos(_)
-        | Expr::Ln(_)
-        | Expr::Log10(_)
-        | Expr::Asin(_)
-        | Expr::Acos(_)
-        | Expr::Acosh(_)
-        | Expr::Atanh(_) => Err(ExtractionError::Unsupported),
-    }
-}
-
-/// Propagate the sole variable through constants and reject two distinct variable identities.
-fn merge_symbol(left: Option<SymbolId>, right: Option<SymbolId>) -> Option<Option<SymbolId>> {
-    match (left, right) {
-        (None, None) => Some(None),
-        (Some(symbol), None) | (None, Some(symbol)) => Some(Some(symbol)),
-        (Some(left), Some(right)) if left == right => Some(Some(left)),
-        (Some(_), Some(_)) => None,
-    }
-}
-
-/// Evaluate a dependency-free expression using empty bindings. Any evaluation error declines extraction.
-fn constant_value(expression: &Expr) -> Option<Real> {
-    let facts = expression.structural_facts();
-    if !facts.dependencies.is_empty() {
-        return None;
-    }
-    expression.eval_real(&HashMap::new()).ok()
-}
+mod extraction;
+use crate::polynomial::expansion::ExtractionError;
+pub(crate) use extraction::collect_univariate_polynomial;
 
 /// A failed Sturm proof cannot certify the root census. Keep a refused
 /// row distinct from failure to establish a sign or a division.

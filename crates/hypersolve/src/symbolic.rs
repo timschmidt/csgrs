@@ -1,9 +1,14 @@
 //! Solver expressions with explicit symbol bindings, structural degree analysis and formal differentiation.
 //!
-//! Tree operations recurse over owned operands. Analysis and simplification have no caller-supplied
-//! depth or work bound. Evaluation delegates scalar arithmetic and its errors to Hyperreal.
+//! Point evaluation, structural facts and dependency collection walk borrowed
+//! operands iteratively. Cloning, destruction, simplification and differentiation
+//! can still recurse. There is no caller-supplied depth or total work bound.
+//! Point evaluation delegates scalar arithmetic and its errors to Hyperreal.
 
-use std::collections::{BTreeSet, HashMap};
+mod traversal;
+pub(crate) use traversal::ExpressionStack;
+
+use std::collections::{BTreeSet, TryReserveError};
 use std::ops::{Add, Div, Mul, Neg, Sub};
 
 use hyperreal::{Problem as HyperProblem, Rational, Real, SymbolicDependencyMask};
@@ -15,6 +20,19 @@ pub struct SymbolId(
     /// Binding-table key within the problem or expression program.
     pub u32,
 );
+
+/// Propagate the sole variable through constants and reject two distinct variable identities.
+pub(crate) fn merge_symbol(
+    left: Option<SymbolId>,
+    right: Option<SymbolId>,
+) -> Option<Option<SymbolId>> {
+    match (left, right) {
+        (None, None) => Some(None),
+        (Some(symbol), None) | (None, Some(symbol)) => Some(Some(symbol)),
+        (Some(left), Some(right)) if left == right => Some(Some(left)),
+        (Some(_), Some(_)) => None,
+    }
+}
 
 /// Metadata attached to a symbolic variable reference.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -30,6 +48,20 @@ impl SymbolRef {
     /// Associate a binding key with an optional diagnostic label.
     pub fn new(id: SymbolId, name: Option<String>) -> Self {
         Self { id, name }
+    }
+
+    /// Preserve the diagnostic label when copying an occurrence into a
+    /// compiled graph or a missing-binding error. Report failed reservation.
+    pub(crate) fn try_copy(&self) -> Result<Self, TryReserveError> {
+        let name = if let Some(name) = &self.name {
+            let mut copy = String::new();
+            copy.try_reserve_exact(name.len())?;
+            copy.push_str(name);
+            Some(copy)
+        } else {
+            None
+        };
+        Ok(Self::new(self.id, name))
     }
 }
 
@@ -303,152 +335,119 @@ impl Expr {
     /// `Real` constants contribute only their public symbolic dependency mask,
     /// preserving `hyperreal`'s scalar abstraction boundary.
     pub fn structural_facts(&self) -> ExprFacts {
-        let mut dependencies = BTreeSet::new();
-        let mut real_symbolic_dependencies = SymbolicDependencyMask::NONE;
-        let degree = self.collect_facts(&mut dependencies, &mut real_symbolic_dependencies);
-        ExprFacts {
-            dependencies,
-            degree,
-            real_symbolic_dependencies,
-        }
+        let Ok(facts) = self.collect_facts::<std::convert::Infallible>(|stack, item| {
+            stack.push_allocating(item);
+            Ok(())
+        });
+        facts
     }
 
     /// Visit each occurrence in evaluation order, including both operands of
     /// a product and terms that can cancel during coefficient extraction.
-    /// The walk borrows the tree and uses stack space proportional to depth.
+    /// Only pending right operands require traversal storage.
     pub(crate) fn visit_leaves(
         &self,
         symbol: &mut impl FnMut(SymbolId),
         constant: &mut impl FnMut(&Real),
     ) {
-        match self {
-            Self::Constant(value) => constant(value),
-            Self::Symbol(reference) => symbol(reference.id),
-            Self::Add(left, right)
-            | Self::Sub(left, right)
-            | Self::Mul(left, right)
-            | Self::Div(left, right) => {
-                left.visit_leaves(symbol, constant);
-                right.visit_leaves(symbol, constant);
-            }
-            Self::Neg(value)
-            | Self::PowI(value, _)
-            | Self::Sqrt(value)
-            | Self::Sin(value)
-            | Self::Cos(value)
-            | Self::Ln(value)
-            | Self::Log10(value)
-            | Self::Asin(value)
-            | Self::Acos(value)
-            | Self::Acosh(value)
-            | Self::Atanh(value) => value.visit_leaves(symbol, constant),
-        }
-    }
-
-    /// Accumulate symbol IDs and the dependency masks of scalar leaves while classifying each enclosing operation.
-    fn collect_facts(
-        &self,
-        deps: &mut BTreeSet<SymbolId>,
-        real_dependencies: &mut SymbolicDependencyMask,
-    ) -> ExprDegree {
-        match self {
-            Self::Constant(value) => {
-                *real_dependencies =
-                    real_dependencies.union(value.detailed_facts().symbolic.dependencies);
-                ExprDegree::Constant
-            }
-            Self::Symbol(symbol) => {
-                deps.insert(symbol.id);
-                ExprDegree::Polynomial(1)
-            }
-            Self::Add(left, right) | Self::Sub(left, right) => merge_additive_degrees(
-                left.collect_facts(deps, real_dependencies),
-                right.collect_facts(deps, real_dependencies),
-            ),
-            Self::Mul(left, right) => merge_multiplicative_degrees(
-                left.collect_facts(deps, real_dependencies),
-                right.collect_facts(deps, real_dependencies),
-            ),
-            Self::Div(left, right) => {
-                let left_degree = left.collect_facts(deps, real_dependencies);
-                let right_degree = right.collect_facts(deps, real_dependencies);
-                match (left_degree, right_degree) {
-                    (degree, ExprDegree::Constant) => degree,
-                    (ExprDegree::Constant, ExprDegree::Polynomial(_)) => ExprDegree::NonPolynomial,
-                    (ExprDegree::Polynomial(_), ExprDegree::Polynomial(_))
-                    | (ExprDegree::NonPolynomial, _)
-                    | (_, ExprDegree::NonPolynomial) => ExprDegree::NonPolynomial,
+        let mut pending = ExpressionStack::new();
+        let mut node = self;
+        loop {
+            match node {
+                Self::Constant(value) => constant(value),
+                Self::Symbol(reference) => symbol(reference.id),
+                _ => {
+                    let (left, right) = node.inputs();
+                    if let Some(right) = right {
+                        pending.push_allocating(right);
+                    }
+                    node = left.expect("operation has a first operand");
+                    continue;
                 }
             }
-            Self::Neg(value) => value.collect_facts(deps, real_dependencies),
-            Self::PowI(value, exponent) => {
-                let degree = value.collect_facts(deps, real_dependencies);
-                pow_degree(degree, *exponent)
-            }
-            Self::Sqrt(value)
-            | Self::Sin(value)
-            | Self::Cos(value)
-            | Self::Ln(value)
-            | Self::Log10(value)
-            | Self::Asin(value)
-            | Self::Acos(value)
-            | Self::Acosh(value)
-            | Self::Atanh(value) => match value.collect_facts(deps, real_dependencies) {
-                ExprDegree::Constant => ExprDegree::Constant,
-                ExprDegree::Polynomial(_) | ExprDegree::NonPolynomial => ExprDegree::NonPolynomial,
-            },
+            let Some(next) = pending.pop() else {
+                return;
+            };
+            node = next;
         }
     }
 
-    /// Evaluate recursively with `bindings` keyed by symbol ID. Binary operands are evaluated left to right.
-    /// A missing binding retains its reference. Fallible scalar operations propagate the Hyperreal cause.
-    pub fn eval_real(&self, bindings: &HashMap<SymbolId, Real>) -> Result<Real, ExprEvalError> {
+    /// Collect the same facts with checked traversal growth. The dependency
+    /// set and facts for individual scalar leaves allocate independently.
+    pub(crate) fn checked_facts(&self) -> Result<ExprFacts, TryReserveError> {
+        self.collect_facts(ExpressionStack::push)
+    }
+
+    /// Fold degrees in operand order. A suspended binary node carries
+    /// its left degree only while descending into the right operand.
+    fn collect_facts<'a, E>(
+        &'a self,
+        push: impl FnMut(
+            &mut ExpressionStack<(&'a Expr, Option<ExprDegree>)>,
+            (&'a Expr, Option<ExprDegree>),
+        ) -> Result<(), E>,
+    ) -> Result<ExprFacts, E> {
+        let mut dependencies = BTreeSet::new();
+        let mut real_symbolic_dependencies = SymbolicDependencyMask::NONE;
+        let degree = self.fold_tree(
+            push,
+            |leaf| {
+                Ok(match leaf {
+                    Self::Constant(value) => {
+                        real_symbolic_dependencies = real_symbolic_dependencies
+                            .union(value.detailed_facts().symbolic.dependencies);
+                        ExprDegree::Constant
+                    }
+                    Self::Symbol(reference) => {
+                        dependencies.insert(reference.id);
+                        ExprDegree::Polynomial(1)
+                    }
+                    _ => unreachable!("expected a leaf"),
+                })
+            },
+            |parent, degree| {
+                Ok(match parent {
+                    Self::Neg(_) => degree,
+                    Self::PowI(_, exponent) => pow_degree(degree, *exponent),
+                    _ if degree == ExprDegree::Constant => ExprDegree::Constant,
+                    _ => ExprDegree::NonPolynomial,
+                })
+            },
+            |parent, left, right| {
+                Ok(match parent {
+                    Self::Add(..) | Self::Sub(..) => merge_additive_degrees(left, right),
+                    Self::Mul(..) => merge_multiplicative_degrees(left, right),
+                    Self::Div(..) if right == ExprDegree::Constant => left,
+                    Self::Div(..) => ExprDegree::NonPolynomial,
+                    _ => unreachable!("expected a binary operation"),
+                })
+            },
+        )?;
+        Ok(ExprFacts {
+            dependencies,
+            degree,
+            real_symbolic_dependencies,
+        })
+    }
+
+    /// Borrow the tree operands in the order required by postorder import.
+    pub(crate) fn inputs(&self) -> (Option<&Expr>, Option<&Expr>) {
         match self {
-            Self::Constant(value) => Ok(value.clone()),
-            Self::Symbol(symbol) => bindings
-                .get(&symbol.id)
-                .cloned()
-                .ok_or(ExprEvalError::UnboundSymbol(symbol.clone())),
-            Self::Add(left, right) => Ok(left.eval_real(bindings)? + right.eval_real(bindings)?),
-            Self::Sub(left, right) => Ok(left.eval_real(bindings)? - right.eval_real(bindings)?),
-            Self::Mul(left, right) => Ok(left.eval_real(bindings)? * right.eval_real(bindings)?),
-            Self::Div(left, right) => (left.eval_real(bindings)? / right.eval_real(bindings)?)
-                .map_err(ExprEvalError::Hyperreal),
-            Self::Neg(value) => Ok(-value.eval_real(bindings)?),
-            Self::PowI(value, exponent) => value
-                .eval_real(bindings)?
-                .powi((*exponent).into())
-                .map_err(ExprEvalError::Hyperreal),
-            Self::Sqrt(value) => value
-                .eval_real(bindings)?
-                .sqrt()
-                .map_err(ExprEvalError::Hyperreal),
-            Self::Sin(value) => Ok(value.eval_real(bindings)?.sin()),
-            Self::Cos(value) => Ok(value.eval_real(bindings)?.cos()),
-            Self::Ln(value) => value
-                .eval_real(bindings)?
-                .ln()
-                .map_err(ExprEvalError::Hyperreal),
-            Self::Log10(value) => value
-                .eval_real(bindings)?
-                .log10()
-                .map_err(ExprEvalError::Hyperreal),
-            Self::Asin(value) => value
-                .eval_real(bindings)?
-                .asin()
-                .map_err(ExprEvalError::Hyperreal),
-            Self::Acos(value) => value
-                .eval_real(bindings)?
-                .acos()
-                .map_err(ExprEvalError::Hyperreal),
-            Self::Acosh(value) => value
-                .eval_real(bindings)?
-                .acosh()
-                .map_err(ExprEvalError::Hyperreal),
-            Self::Atanh(value) => value
-                .eval_real(bindings)?
-                .atanh()
-                .map_err(ExprEvalError::Hyperreal),
+            Expr::Constant(_) | Expr::Symbol(_) => (None, None),
+            Expr::Add(a, b) | Expr::Sub(a, b) | Expr::Mul(a, b) | Expr::Div(a, b) => {
+                (Some(a), Some(b))
+            }
+            Expr::Neg(a)
+            | Expr::PowI(a, _)
+            | Expr::Sqrt(a)
+            | Expr::Sin(a)
+            | Expr::Cos(a)
+            | Expr::Ln(a)
+            | Expr::Log10(a)
+            | Expr::Asin(a)
+            | Expr::Acos(a)
+            | Expr::Acosh(a)
+            | Expr::Atanh(a) => (Some(a), None),
         }
     }
 
@@ -598,6 +597,8 @@ fn pow_degree(value: ExprDegree, exponent: i64) -> ExprDegree {
 /// Failure to evaluate an expression or an extracted residual at the supplied bindings.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ExprEvalError {
+    /// A pending operation or a missing symbol's diagnostic label could not be stored.
+    StorageUnavailable,
     /// A symbol lookup failed during evaluation.
     UnboundSymbol(
         /// Original occurrence, including its diagnostic label when supplied.
@@ -617,6 +618,13 @@ pub enum ExprEvalError {
     ),
 }
 
+impl From<TryReserveError> for ExprEvalError {
+    /// A failed traversal or label reservation supplies no scalar result.
+    fn from(_: TryReserveError) -> Self {
+        Self::StorageUnavailable
+    }
+}
+
 impl std::fmt::Display for ExprEvalError {
     /// Display the failed operation and its diagnostic payload.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -629,7 +637,9 @@ impl std::error::Error for ExprEvalError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Hyperreal(source) => Some(source),
-            Self::UnboundSymbol(_) | Self::ResidualShapeMismatch { .. } => None,
+            Self::StorageUnavailable
+            | Self::UnboundSymbol(_)
+            | Self::ResidualShapeMismatch { .. } => None,
         }
     }
 }

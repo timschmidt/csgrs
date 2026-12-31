@@ -15236,3 +15236,130 @@ Local evidence branch `rustdoc-isolation-20261230` at
 `6211c483f25f97aaf16157a9c139df2bbd18f297` retains
 `docs/evidence/2026-12-30-isolation` (86 files, 362,128 bytes,
 digest `a13d598b594e3727b33fb7d427f07beed9dbbe640599c2beea9c5f8eabf94b97`).
+
+## Guarded root equations and borrowed traversal (30 December 2026)
+
+### Reproduced failures
+
+On `b0ffdd816`, 628 release checks passed. Additional tests showed
+that Hypersolve erased the base restriction of a zeroth power.
+It accepted 0⁰ − 1 as identically zero and retained the forbidden
+double root of x²(x − 2)x⁰. Point replay rejects the input at zero.
+These are P6 and P8–P9 failures at the expression to equation boundary.
+
+Four release queries on right spines of depth 2,048 aborted with
+stack overflow on 256 KiB threads. They covered a numerator, a constant
+denominator, point replay and analysis through to root selection.
+Fixing the first three still left the analysis failure reproducible.
+Two extreme power probes also hit the two-second timeout under a
+512 MiB address-space limit. One requested an impossible dense row.
+The other needed only a constant coefficient. These resource failures
+concern P35–P37.
+
+### Whole-file review
+
+Checked 16 current versions spanning 12,893 lines. Reused the earlier
+whole-file readings of root isolation and expression programs after
+matching the parent hashes and reviewing the changes. Traced expression
+inputs and names, binding failures, structural degree, scalar dispatch,
+analysis tables, affine and quadratic extraction, independent rational
+convolution, guard proofs, controls, replay and dense projections.
+The changes in algebraic root representation and the storage fixture
+were reviewed in part and receive no whole-file credit.
+
+- Whole-file SHA-256 `crates/hypersolve/src/root_isolation.rs` `b77995ea502d4b89bb40b422c3bc6ef05f397c9a98ead27207dc907b1772cddb`
+- Whole-file SHA-256 `crates/hypersolve/src/symbolic.rs` `4d614287fc57b367c21607c81b8521197864cd11cc17671958ab7c5d1ba15eef`
+- Whole-file SHA-256 `crates/hypersolve/src/symbolic/traversal.rs` `589353f3491d240bc3a2ac7775093ceeb0b720100171de99379fd170c679283e`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program.rs` `1ac01c2e63f45a60ed248733c15c8969e2f13619e92f5324568b0f064f775ba9`
+- Whole-file SHA-256 `crates/hypersolve/src/root_isolation/extraction.rs` `709c61c3d7ddea40913fd83fc6a0ffa6a7e6f1a2749d94d91f8ed54229baf729`
+- Whole-file SHA-256 `crates/hypersolve/tests/guarded_root_equations.rs` `a67f9457d82bf9e58f0e10768c2b49c1814b7be41ba6f64fadfbd0a0371bd317`
+- Whole-file SHA-256 `crates/hypersolve/tests/root_isolation_depth.rs` `388e3b8bfcfac61ae1373699df20d2d365ce9aba2d977da1171919921991896c`
+- Whole-file SHA-256 `crates/hypersolve/src/affine.rs` `a8e672caf6ec6f07c6e68c0a7f01d751fe81b28e0251be2bd7420aeb59d3d605`
+- Whole-file SHA-256 `crates/hypersolve/src/polynomial.rs` `56ecdc8cba097724f840cd41da3a44e13a0a2c2a3280f130e08b636aab8c6e09`
+- Whole-file SHA-256 `crates/hypersolve/tests/symbolic_power_boundary.rs` `2d43b90b71ae3c489b48196fdcc376ab3a4a137c46bd53bb9b79e09969c440df`
+- Whole-file SHA-256 `crates/hypersolve/tests/analyzed_replay_bindings.rs` `3b627fdcd97814139edb2e649e5846f4f514e6b9a8f35564777a071a49623e60`
+- Whole-file SHA-256 `crates/hypersolve/tests/quadratic_extraction.rs` `a5e2fe6f1a24182cd8cee2df16afb7eb67451dae50a724ec3dada0c8170dbc31`
+- Whole-file SHA-256 `crates/hypersolve/src/polynomial/expansion.rs` `18d27145cbb142bc35f52f5a81fb7af68defb033ef7e03b17aed15a67bef274a`
+- Whole-file SHA-256 `crates/hypersolve/src/analysis.rs` `3249b6e2e0a615338bd9b9bc8e81bbd540ec12f034b2cdb4f1b64e2e7227f801`
+- Whole-file SHA-256 `crates/hypersolve/src/eval.rs` `04752b187484f8d7fe04bde39e81c8c0c027b370e4fc8392f9934b4dca6ad945`
+- Whole-file SHA-256 `crates/hypersolve/src/model.rs` `04a13ea3f4c0612320d12014c33c060758f4710f17aee2d4349be10af77bb0dc`
+
+### Checks and limits
+
+Check zeroth powers with certified predicates under both policies.
+Carry a nonconstant base with real zeros until the entire equation is
+expanded. Divide out the full common factor repeatedly. Doing this
+inside x·x⁰ before subtracting one would change a valid root into an
+identity. The quotient preserves multiplicity at permitted real roots.
+An identically zero residual with an excluded point cannot be a
+whole-line polynomial identity. Tests cover this refusal, inconclusive
+signs, stale interval reports, repeated and nested exclusions, Bernstein
+controls and all 125 combinations of two planted factors and one
+exclusion per policy. Dense powers preflight the coefficient layout.
+Zero and unit constants retain their exact values or parity even at
+the largest signed exponent.
+
+Point replay visits the left operand first. Coefficient extraction
+checks division by a constant before visiting the numerator. Both
+analysis entry points now accept the deep rows. Tests carry the
+results through projection, root isolation and represented-root replay.
+The first eight pending entries stay inline. Refusing traversal
+storage or an unbound label copy exercises failure and retry. Checked
+analysis can still allocate dependency sets independently. Optional
+forms can decline extraction on a refused stack. Certification still
+groups expression storage failures with other evaluation errors.
+Cloning, destroying, simplifying and differentiating owned trees can
+still recurse. The deep fixture dismantles its input iteratively.
+Addressable expansions, scalar arithmetic and proof work have no new
+total bound.
+
+Stable passed 754 unit tests, 690 tests in 25 integration targets,
+41 doctests and 102 no-default tests. Formatting and all-feature
+Hypersolve library and test Clippy passed. Release passed 60 isolation
+unit tests and the 690 integration tests. After adding private field
+comments the 388 tests in the three changed targets passed again in
+release. Nightly passed 448 checks. WASI passed 387 with only the
+64-bit Sturm word test absent. Hypercurve passed 42 and Hyperphysics
+passed seven downstream checks.
+
+Private inventory caught four undocumented fields on pending operations.
+After correction, 2,337 library fields and 2,341 unit-build fields
+passed. Public and private checks found no broken links in 1,097 and
+2,470 pages and no errors among 1,360 and 1,670 derived methods.
+Checked the rendered field roles, expression errors and equation docs.
+The expanded inventories matched 754 unit tests and 388 integration
+tests. Workspace scans found 1,300 documented block locals and
+104,090 literal descriptions in 106,024 declarations. The remaining
+1,931 module declarations and three README inclusions resolved to
+documentation. These inventories do not establish semantic coverage.
+All 115 integration hashes matched after updating the graph review.
+
+### Release observations
+
+The paired probe matched the reports and full dispatch snapshots
+in 16 cases per pass. Analysis and evaluation use no policy argument.
+For x·x⁰ the corrected result has no roots. For x(x² + 1)⁰ the same
+root now requires a proof that the base has no zeros. Exact rational
+comparisons changed from 10 to 8 and from 10 to 18 respectively.
+Regression tests pin those counts and selected scalar paths.
+
+Across the 32 unchanged cases, six alternating pairs on CPU 8 yielded
+changes of −0.88% to +47.71% in median time, with a median change of
++4.48%. Shallow point evaluation went from 153 to 226 ns in the first
+pass. At depth 64, replay added 3,584 peak live heap bytes. Analysis
+rose from 54,985 to 58,057 bytes and denominator isolation from 944 to
+3,728 bytes. All measured live deltas returned to zero after drop.
+These counts exclude stack and allocator overhead. The development
+probe grew from 3,305,940 to 3,342,804 bytes across text, data and BSS.
+These are correctness and completion changes with measured costs.
+Shipped size and the full benchmark matrix remain unmeasured.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matched the archived serial checks for 20 IDs with 40 failures and
+four controls. Checked the separate R7 results and all five R9 rows
+against the prior evidence. No new upstream run or finding.
+
+Local evidence branch `rustdoc-extraction-20261230` at
+`73d720b5699ead3b249376d48acea64c2745b5c2` retains
+`docs/evidence/2026-12-30-extraction` (110 files, 542,198 bytes,
+digest `a072223894ac07801330594e210117bdc0d53ba6a79aa11fec026a5aa2595616`).

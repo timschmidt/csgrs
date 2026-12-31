@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use hyperreal::{Real, RealExactSetFacts};
 
 use crate::model::{Problem, Variable};
-use crate::symbolic::{Expr, ExprEvalError, SymbolId, SymbolRef};
+use crate::symbolic::{Expr, ExprEvalError, ExpressionStack, SymbolId, SymbolRef};
 
 /// Exact coefficients for one affine residual row.
 ///
@@ -33,7 +33,9 @@ impl AffineResidual {
     ///
     /// Collect sums, differences, negation, scalar multiples, division by an evaluable
     /// nonzero constant and first powers. Unknown symbols, unsupported shapes and
-    /// failed constant evaluation decline extraction. A mathematically affine expression
+    /// failed constant evaluation decline extraction, as does a refused
+    /// traversal stack. Coefficient storage still allocates independently.
+    /// A mathematically affine expression
     /// can still require simplification before this collector recognizes it.
     pub fn from_expr(expression: &Expr, problem: &Problem) -> Option<Self> {
         let mut builder = AffineBuilder::new(problem);
@@ -241,60 +243,76 @@ impl<'a> AffineBuilder<'a> {
         }
     }
 
-    /// Accumulate the expression multiplied by the current scale, declining unknown symbols, variable denominators and unsupported shapes.
-    fn collect(&mut self, expression: &Expr, scale: Real) -> Option<()> {
-        match expression {
-            Expr::Constant(value) => {
-                self.constant = self.constant.clone() + scale * value.clone();
-                Some(())
-            }
-            Expr::Symbol(symbol) => {
-                let column = self
-                    .problem
-                    .variables
-                    .iter()
-                    .position(|variable| variable.symbol == symbol.id)?;
-                self.coefficients[column] = self.coefficients[column].clone() + scale;
-                Some(())
-            }
-            Expr::Add(left, right) => {
-                self.collect(left, scale.clone())?;
-                self.collect(right, scale)
-            }
-            Expr::Sub(left, right) => {
-                self.collect(left, scale.clone())?;
-                self.collect(right, -scale)
-            }
-            Expr::Neg(value) => self.collect(value, -scale),
-            Expr::Mul(left, right) => {
-                if let Some(constant) = constant_value(left) {
-                    self.collect(right, scale * constant)
-                } else if let Some(constant) = constant_value(right) {
-                    self.collect(left, scale * constant)
-                } else {
-                    None
+    /// Accumulate scaled leaves in source order. Delay a subtraction's
+    /// sign reversal until the left subtree has finished. Scalar products
+    /// retain their original order, including the left constant check.
+    fn collect(&mut self, mut expression: &Expr, mut scale: Real) -> Option<()> {
+        let mut pending = ExpressionStack::new();
+        loop {
+            match expression {
+                Expr::Constant(value) => {
+                    self.constant = self.constant.clone() + scale * value.clone();
                 }
+                Expr::Symbol(symbol) => {
+                    let column = self
+                        .problem
+                        .variables
+                        .iter()
+                        .position(|variable| variable.symbol == symbol.id)?;
+                    self.coefficients[column] = self.coefficients[column].clone() + scale;
+                }
+                Expr::Add(left, right) | Expr::Sub(left, right) => {
+                    pending
+                        .push((
+                            right.as_ref(),
+                            scale.clone(),
+                            matches!(expression, Expr::Sub(..)),
+                        ))
+                        .ok()?;
+                    expression = left;
+                    continue;
+                }
+                Expr::Neg(value) => {
+                    scale = -scale;
+                    expression = value;
+                    continue;
+                }
+                Expr::Mul(left, right) => {
+                    if let Some(constant) = left.constant_value().ok().flatten() {
+                        (expression, scale) = (right, scale * constant);
+                    } else {
+                        let constant = right.constant_value().ok().flatten()?;
+                        (expression, scale) = (left, scale * constant);
+                    }
+                    continue;
+                }
+                Expr::Div(left, right) => {
+                    let denominator = right.constant_value().ok().flatten()?;
+                    let reciprocal = (Real::one() / denominator).ok()?;
+                    (expression, scale) = (left, scale * reciprocal);
+                    continue;
+                }
+                Expr::PowI(value, 1) => {
+                    expression = value;
+                    continue;
+                }
+                // A zeroth power still excludes a zero base.
+                Expr::PowI(..)
+                | Expr::Sqrt(_)
+                | Expr::Sin(_)
+                | Expr::Cos(_)
+                | Expr::Ln(_)
+                | Expr::Log10(_)
+                | Expr::Asin(_)
+                | Expr::Acos(_)
+                | Expr::Acosh(_)
+                | Expr::Atanh(_) => return None,
             }
-            Expr::Div(left, right) => {
-                let denominator = constant_value(right)?;
-                let reciprocal = (Real::one() / denominator).ok()?;
-                self.collect(left, scale * reciprocal)
-            }
-            // Constant nonzero bases are folded by `Expr::simplify`. Any
-            // remaining zero exponent still carries the `base != 0` domain
-            // obligation, so it is not a total affine constant.
-            Expr::PowI(_, 0) => None,
-            Expr::PowI(value, exponent) if *exponent == 1 => self.collect(value, scale),
-            Expr::PowI(_, _)
-            | Expr::Sqrt(_)
-            | Expr::Sin(_)
-            | Expr::Cos(_)
-            | Expr::Ln(_)
-            | Expr::Log10(_)
-            | Expr::Asin(_)
-            | Expr::Acos(_)
-            | Expr::Acosh(_)
-            | Expr::Atanh(_) => None,
+            let Some((right, saved, subtract)) = pending.pop() else {
+                return Some(());
+            };
+            expression = right;
+            scale = if subtract { -saved } else { saved };
         }
     }
 
@@ -320,13 +338,4 @@ impl<'a> AffineBuilder<'a> {
             nonzero_coefficient_count,
         }
     }
-}
-
-/// Evaluate with empty bindings only when the tree references no symbols. Scalar failure declines constant extraction.
-fn constant_value(expression: &Expr) -> Option<Real> {
-    let facts = expression.structural_facts();
-    if !facts.dependencies.is_empty() {
-        return None;
-    }
-    expression.eval_real(&HashMap::new()).ok()
 }

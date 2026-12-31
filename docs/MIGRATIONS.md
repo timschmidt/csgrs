@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Preserve zeroth-power domains during root extraction (2026-12-30)
+
+Handle `ExprEvalError::StorageUnavailable` when matching point replay
+errors. It can occur while saving pending operands or copying the
+label of a missing binding. Retry the original expression when storage
+is available. `EvalError::Expr` retains the underlying error.
+
+Recompute isolation reports for equations containing zeroth powers.
+For example, x²(x − 2)x⁰ has just the root 2. Zero is outside the
+domain of the expression. Degree, multiplicity, Descartes variations
+and Bernstein controls now describe the equation after removing
+excluded factors. Evaluate the source expression for its value.
+An identity with excluded points such as x⁰ − 1 gives
+`UnsupportedCoefficient` in whole-line isolation.
+
 ## Replay exact point proposals (2026-12-30)
 
 Replace `certify_isolated_rational_root_witnesses` and

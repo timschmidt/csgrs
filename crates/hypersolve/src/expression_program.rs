@@ -447,15 +447,7 @@ fn shared<T>(data: T) -> Result<Arc<T>, ExpressionError> {
 /// Copy an optional diagnostic name without losing it on allocation refusal.
 #[inline]
 fn copy_symbol(reference: &SymbolRef) -> Result<ExpressionNode, ExpressionError> {
-    let name = if let Some(name) = &reference.name {
-        let mut copy = String::new();
-        copy.try_reserve_exact(name.len())?;
-        copy.push_str(name);
-        Some(copy)
-    } else {
-        None
-    };
-    Ok(ExpressionNode::Variable(SymbolRef::new(reference.id, name)))
+    Ok(ExpressionNode::Variable(reference.try_copy()?))
 }
 
 impl ExpressionProgram {
@@ -515,7 +507,7 @@ impl ExpressionProgram {
         variables: &[SymbolId],
         budget: &mut ExpressionBudget,
     ) -> Result<Self, ExpressionError> {
-        Self::compile_trees(sources, variables, budget, expression_inputs, import_node)
+        Self::compile_trees(sources, variables, budget, Expr::inputs, import_node)
     }
 
     /// Traverse owned expression trees or borrowed local partials under the
@@ -778,25 +770,6 @@ impl ExpressionNode {
             Self::Unary { input, .. } => [Some(*input), None],
             Self::Binary { left, right, .. } => [Some(*left), Some(*right)],
         }
-    }
-}
-
-/// Borrow the tree operands in the order required by postorder import.
-fn expression_inputs(expression: &Expr) -> (Option<&Expr>, Option<&Expr>) {
-    match expression {
-        Expr::Constant(_) | Expr::Symbol(_) => (None, None),
-        Expr::Add(a, b) | Expr::Sub(a, b) | Expr::Mul(a, b) | Expr::Div(a, b) => (Some(a), Some(b)),
-        Expr::Neg(a)
-        | Expr::PowI(a, _)
-        | Expr::Sqrt(a)
-        | Expr::Sin(a)
-        | Expr::Cos(a)
-        | Expr::Ln(a)
-        | Expr::Log10(a)
-        | Expr::Asin(a)
-        | Expr::Acos(a)
-        | Expr::Acosh(a)
-        | Expr::Atanh(a) => (Some(a), None),
     }
 }
 

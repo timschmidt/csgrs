@@ -10632,3 +10632,66 @@ fn descartes_reuses_the_extracted_coefficients() {
         }
     }
 }
+
+/// Force the first stack spill in each borrowed query. Negation
+/// suspends work before any coefficient allocation and the denominator
+/// check descends before the numerator. A retry must see the same input.
+#[test]
+fn borrowed_expression_storage() {
+    use hypersolve::{
+        Expr, ExprEvalError, Problem, RootIsolationStatus, SymbolId,
+        isolate_univariate_polynomial_expr,
+    };
+    let mut problem = Problem::default();
+    let id = problem.add_variable("x", Real::one()).into();
+    let x = Expr::anonymous_symbol(id);
+    let nested = |value| (0..64).fold(value, |e: Expr, _| -e);
+    let deep = nested(x.clone());
+    let bindings = [(id, Real::one())].into();
+    let replay = || deep.eval_real(&bindings);
+    REFUSAL.set(Some((0, 0)));
+    let refused = replay();
+    assert_eq!(REFUSAL.take(), None);
+    assert_eq!(refused, Err(ExprEvalError::StorageUnavailable));
+    assert_eq!(replay(), Ok(Real::one()));
+
+    // Five analysis tables precede the first spill of the structural walk.
+    problem.add_constraint(hypersolve::Constraint::equality(
+        "negative pairs",
+        deep.clone(),
+    ));
+    let analyze = || hypersolve::ProblemAnalysis::try_from(&problem);
+    REFUSAL.set(Some((0, 5)));
+    let denied = analyze();
+    assert_eq!(REFUSAL.take(), None);
+    assert!(denied.is_err());
+    let retry = analyze().unwrap();
+    assert_eq!(retry.facts().structural_jacobian_nonzeros, 1);
+    assert!(retry.affine_residuals()[0].is_some());
+
+    let missing = Expr::symbol(SymbolId(1), "missing symbol");
+    let lookup = || missing.eval_real(&bindings);
+    assert_eq!(
+        refuse_row::<u8, _>("missing symbol".len(), lookup),
+        Err(ExprEvalError::StorageUnavailable)
+    );
+    assert!(
+        matches!(lookup(), Err(ExprEvalError::UnboundSymbol(s)) if s.name.as_deref()==Some("missing symbol"))
+    );
+
+    let sum = (0..32).fold(Expr::int(2), |e, _| e + Expr::int(0));
+    for e in [deep, x.clone() / nested(Expr::int(2)), x / sum] {
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let run = || isolate_univariate_polynomial_expr(0, &e, &problem, policy);
+            REFUSAL.set(Some((0, 0)));
+            let denied = run();
+            assert_eq!(REFUSAL.take(), None);
+            assert_eq!(denied.status, RootIsolationStatus::StorageUnavailable);
+            assert!(denied.intervals.is_empty());
+            let retry = run();
+            assert_eq!(retry.status, RootIsolationStatus::Isolated);
+            assert_eq!(retry.intervals.len(), 1);
+            assert_eq!(retry.symbol, Some(id));
+        }
+    }
+}

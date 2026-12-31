@@ -4,12 +4,14 @@
 //! retain higher terms temporarily so exact cancellations can expose a quadratic result.
 //! Extraction returns `None` when it cannot establish a form within its structural limits.
 
+pub(crate) mod expansion;
+
 use std::collections::{BTreeMap, HashMap};
 
 use hyperreal::{Real, RealExactSetFacts};
 
 use crate::model::{Problem, Variable};
-use crate::symbolic::{Expr, ExprEvalError, SymbolId, SymbolRef};
+use crate::symbolic::{Expr, ExprEvalError, SymbolId, SymbolRef, merge_symbol};
 
 /// Maximum total degree of a higher term admitted during multiplication.
 const MAX_CANCELLATION_DEGREE: usize = 64;
@@ -57,13 +59,27 @@ impl QuadraticResidual {
     /// Extract a degree-at-most-two residual form from an expression.
     ///
     /// Returns `None` when the expression is not quadratic in the problem's
-    /// variables or refers to a symbol outside the problem.
+    /// variables or refers to a symbol outside the problem. A refused
+    /// traversal stack also gives `None`. Term tables allocate independently.
     /// Intermediate higher-degree cancellations are retained through degree
     /// 64. Multiplication checks the 256-higher-term cap as it accumulates products.
     /// Addition checks the merged sum. Terms whose scalar coefficients cannot be proved
     /// zero count toward the cap. Exceeding a limit declines extraction.
     pub fn from_expr(expression: &Expr, problem: &Problem) -> Option<Self> {
-        let poly = collect_multivariate_quadratic(expression, problem)?;
+        let poly = collect_quadratic(
+            expression,
+            MultivariateQuadraticAccumulator::constant,
+            |id| {
+                problem
+                    .variables
+                    .iter()
+                    .any(|v| v.symbol == id)
+                    .then(|| MultivariateQuadraticAccumulator::symbol(id))
+            },
+            MultivariateQuadraticAccumulator::scale,
+            MultivariateQuadraticAccumulator::add,
+            MultivariateQuadraticAccumulator::multiply,
+        )?;
         if !poly.is_higher_zero() {
             return None;
         }
@@ -182,9 +198,17 @@ impl UnivariateQuadraticResidual {
     /// Requires exactly one source symbol declared by the problem. The resulting
     /// polynomial may have degree zero, one or two. Unsupported expressions return `None`.
     /// Intermediate higher-degree cancellations are retained through degree
-    /// 64; exceeding this expansion limit returns `None`.
+    /// 64. Exceeding this limit or failing to reserve traversal storage
+    /// returns `None`. Coefficient arithmetic can still allocate independently.
     pub fn from_expr(expression: &Expr, problem: &Problem) -> Option<Self> {
-        let poly = collect_polynomial(expression)?;
+        let poly = collect_quadratic(
+            expression,
+            PolynomialAccumulator::constant,
+            |id| Some(PolynomialAccumulator::symbol(id)),
+            PolynomialAccumulator::scale,
+            PolynomialAccumulator::add,
+            PolynomialAccumulator::multiply,
+        )?;
         let symbol = poly.symbol?;
         if !problem
             .variables
@@ -436,61 +460,37 @@ fn multiply_higher_terms(
     Some(())
 }
 
-/// Collect single-symbol arithmetic with constant divisors and first or second powers. Other powers and analytic nodes decline extraction.
-fn collect_polynomial(expression: &Expr) -> Option<PolynomialAccumulator> {
-    match expression {
-        Expr::Constant(value) => Some(PolynomialAccumulator::constant(value.clone())),
-        Expr::Symbol(symbol) => Some(PolynomialAccumulator::symbol(symbol.id)),
-        Expr::Add(left, right) => collect_polynomial(left)?.add(collect_polynomial(right)?),
-        Expr::Sub(left, right) => {
-            collect_polynomial(left)?.add(collect_polynomial(right)?.scale(-Real::one()))
-        }
-        Expr::Neg(value) => Some(collect_polynomial(value)?.scale(-Real::one())),
-        Expr::Mul(left, right) => collect_polynomial(left)?.multiply(collect_polynomial(right)?),
-        Expr::Div(left, right) => {
-            let denominator = constant_value(right)?;
-            let reciprocal = (Real::one() / denominator).ok()?;
-            Some(collect_polynomial(left)?.scale(reciprocal))
-        }
-        // Constant nonzero bases are folded by `Expr::simplify`. A remaining
-        // zero exponent still carries the `base != 0` domain obligation and
-        // therefore cannot be replaced by a total polynomial constant.
-        Expr::PowI(_, 0) => None,
-        Expr::PowI(value, 1) => collect_polynomial(value),
-        Expr::PowI(value, 2) => {
-            let value = collect_polynomial(value)?;
-            value.clone().multiply(value)
-        }
-        Expr::PowI(_, _)
-        | Expr::Sqrt(_)
-        | Expr::Sin(_)
-        | Expr::Cos(_)
-        | Expr::Ln(_)
-        | Expr::Log10(_)
-        | Expr::Asin(_)
-        | Expr::Acos(_)
-        | Expr::Acosh(_)
-        | Expr::Atanh(_) => None,
-    }
-}
-
-/// Accept zero or one distinct symbol identity across both operands, preserving it if present.
-fn merge_symbol(left: Option<SymbolId>, right: Option<SymbolId>) -> Option<Option<SymbolId>> {
-    match (left, right) {
-        (None, None) => Some(None),
-        (Some(symbol), None) | (None, Some(symbol)) => Some(Some(symbol)),
-        (Some(left), Some(right)) if left == right => Some(Some(left)),
-        (Some(_), Some(_)) => None,
-    }
-}
-
-/// Evaluate a symbol-free candidate denominator and decline extraction on a scalar error.
-fn constant_value(expression: &Expr) -> Option<Real> {
-    let facts = expression.structural_facts();
-    if !facts.dependencies.is_empty() {
-        return None;
-    }
-    expression.eval_real(&HashMap::new()).ok()
+/// Expand the shared quadratic grammar in source order. Each accumulator
+/// supplies its own symbol checks, arithmetic and cancellation limits.
+/// Unsupported powers decline before visiting the base. In particular a
+/// zeroth power cannot stand for a total constant on all real bindings.
+fn collect_quadratic<T: Clone>(
+    expression: &Expr,
+    constant: impl Fn(Real) -> T,
+    symbol: impl Fn(SymbolId) -> Option<T>,
+    scale: impl Fn(T, Real) -> T,
+    add: impl Fn(T, T) -> Option<T>,
+    multiply: impl Fn(T, T) -> Option<T>,
+) -> Option<T> {
+    use expansion::ExtractionError::Unsupported;
+    expansion::expand(
+        expression,
+        1..=2,
+        |leaf| match leaf {
+            Expr::Constant(value) => Ok(constant(value.clone())),
+            Expr::Symbol(reference) => symbol(reference.id).ok_or(Unsupported),
+            _ => unreachable!("only scalars and symbols are leaves"),
+        },
+        scale,
+        |left, right| add(left, right).ok_or(Unsupported),
+        |left, right| multiply(left, right).ok_or(Unsupported),
+        |base, exponent| match exponent {
+            1 => Ok(base),
+            2 => multiply(base.clone(), base).ok_or(Unsupported),
+            _ => unreachable!("only first and second powers are admitted"),
+        },
+    )
+    .ok()
 }
 
 /// Accumulate exact monomial coefficients keyed by sorted symbol occurrences, including repeated factors.
@@ -579,53 +579,6 @@ impl MultivariateQuadraticAccumulator {
             .filter(|symbols| symbols.len() > 2)
             .count()
             <= MAX_CANCELLATION_TERMS
-    }
-}
-
-/// Resolve every symbol against the model while collecting products, sums, first or second powers, and quotients by invertible constants.
-fn collect_multivariate_quadratic(
-    expression: &Expr,
-    problem: &Problem,
-) -> Option<MultivariateQuadraticAccumulator> {
-    match expression {
-        Expr::Constant(value) => Some(MultivariateQuadraticAccumulator::constant(value.clone())),
-        Expr::Symbol(symbol) => problem
-            .variables
-            .iter()
-            .any(|variable| variable.symbol == symbol.id)
-            .then(|| MultivariateQuadraticAccumulator::symbol(symbol.id)),
-        Expr::Add(left, right) => collect_multivariate_quadratic(left, problem)?
-            .add(collect_multivariate_quadratic(right, problem)?),
-        Expr::Sub(left, right) => collect_multivariate_quadratic(left, problem)?
-            .add(collect_multivariate_quadratic(right, problem)?.scale(-Real::one())),
-        Expr::Neg(value) => {
-            Some(collect_multivariate_quadratic(value, problem)?.scale(-Real::one()))
-        }
-        Expr::Mul(left, right) => collect_multivariate_quadratic(left, problem)?
-            .multiply(collect_multivariate_quadratic(right, problem)?),
-        Expr::Div(left, right) => {
-            let denominator = constant_value(right)?;
-            let reciprocal = (Real::one() / denominator).ok()?;
-            Some(collect_multivariate_quadratic(left, problem)?.scale(reciprocal))
-        }
-        // See the univariate collector above: retaining `x^0` is necessary to
-        // preserve the undefined `0^0` case.
-        Expr::PowI(_, 0) => None,
-        Expr::PowI(value, 1) => collect_multivariate_quadratic(value, problem),
-        Expr::PowI(value, 2) => {
-            let value = collect_multivariate_quadratic(value, problem)?;
-            value.clone().multiply(value)
-        }
-        Expr::PowI(_, _)
-        | Expr::Sqrt(_)
-        | Expr::Sin(_)
-        | Expr::Cos(_)
-        | Expr::Ln(_)
-        | Expr::Log10(_)
-        | Expr::Asin(_)
-        | Expr::Acos(_)
-        | Expr::Acosh(_)
-        | Expr::Atanh(_) => None,
     }
 }
 

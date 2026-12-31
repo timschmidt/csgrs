@@ -20,12 +20,13 @@ use crate::classification::UncertaintyReason;
 use crate::integer_interpolation::reserved_row;
 use crate::interval::rational_interval_product;
 use crate::model::{ConstraintKind, Problem};
+use crate::polynomial::expansion::ExtractionError;
 use crate::root_isolation::{
-    ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS, ALGEBRAIC_IMAGE_REFINEMENT_STEPS, ExtractionError,
-    IsolatedRootInterval, IsolatedRootRefinementReport, IsolatedRootRefinementStatus,
-    RootIsolationConfig, RootIsolationStatus, SturmError, UnivariateRootIsolationReport,
-    collect_univariate_polynomial, isolate_univariate_polynomial_roots_with_config,
-    polynomials_share_one_root_in_interval, refine_isolated_univariate_polynomial_interval,
+    ALGEBRAIC_IMAGE_REFINEMENT_ROUNDS, ALGEBRAIC_IMAGE_REFINEMENT_STEPS, IsolatedRootInterval,
+    IsolatedRootRefinementReport, IsolatedRootRefinementStatus, RootIsolationConfig,
+    RootIsolationStatus, SturmError, UnivariateRootIsolationReport, collect_univariate_polynomial,
+    isolate_univariate_polynomial_roots_with_config, polynomials_share_one_root_in_interval,
+    refine_isolated_univariate_polynomial_interval,
 };
 #[cfg(test)]
 use crate::symbolic::Expr;
@@ -558,7 +559,10 @@ pub struct AlgebraicRootRepresentationReport {
 ///
 /// This function runs the existing exact root isolator, then wraps each
 /// unit-root interval with the exact polynomial coefficients that define the
-/// root. The result is suitable for downstream APIs that need a persistent
+/// root. Conversion re-extracts the equation, including the nonzero
+/// conditions of zeroth powers. Its coefficients define the allowed roots
+/// and need not reproduce the residual value at other points.
+/// The result is suitable for downstream APIs that need a persistent
 /// algebraic object but are not yet implementing arithmetic on algebraic
 /// numbers. A refused isolation, census or retained coefficient row gives
 /// [`AlgebraicRootRepresentationStatus::StorageUnavailable`] with no roots
@@ -3630,10 +3634,16 @@ fn represent_one_report(
             Some("isolation symbol is absent from the current problem".into()),
         );
     }
-    let extracted = match collect_univariate_polynomial(&constraint.residual) {
+    let extracted = match collect_univariate_polynomial(&constraint.residual, policy) {
         Ok(extracted) => extracted,
         Err(ExtractionError::StorageUnavailable) => {
             return row(AlgebraicRootRepresentationStatus::StorageUnavailable, None);
+        }
+        Err(ExtractionError::Undecided) => {
+            return row(
+                AlgebraicRootRepresentationStatus::UnsupportedIsolationStatus,
+                Some("could not certify a zeroth-power domain guard".to_owned()),
+            );
         }
         Err(ExtractionError::Unsupported) => {
             return row(

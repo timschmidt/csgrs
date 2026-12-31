@@ -130,3 +130,224 @@ fn refine_one_root_without_retaining_empty_siblings() {
         }
     });
 }
+
+/// Build a right spine without using recursive construction. Each
+/// subtraction reverses the sign, so the even depth preserves the leaf.
+fn nested(value: Expr) -> Expr {
+    (0..2048).fold(value, |value, _| Expr::zero() - value)
+}
+
+/// Dismantle the fixture one node at a time. These tests measure the
+/// borrowed query independently of the owned tree's recursive drop.
+fn dismantle(mut value: Expr) {
+    while let Expr::Sub(_, child) = value {
+        value = *child;
+    }
+}
+
+/// The deep numerator selects 1/3, even when the constant term
+/// follows the deep operand in evaluation order.
+#[test]
+fn extract_deep_numerator() {
+    on_small_stack(|| {
+        let mut problem = Problem::default();
+        let x = Expr::anonymous_symbol(problem.add_variable("x", int(0)).into());
+        let expression = nested(Expr::int(3) * x) - Expr::int(1);
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let report =
+                hypersolve::isolate_univariate_polynomial_expr(0, &expression, &problem, policy);
+            assert_eq!(report.status, RootIsolationStatus::Isolated);
+            assert_eq!(report.intervals.len(), 1);
+            let bracket = &report.intervals[0];
+            assert!(bracket.lower < q(1, 3) && q(1, 3) < bracket.upper);
+        }
+        let Expr::Sub(left, _) = expression else {
+            unreachable!()
+        };
+        dismantle(*left);
+    });
+}
+
+/// A denominator can contain non-polynomial constant operations.
+/// Confirm its value through the Bernstein controls of x/2 on [0,2].
+#[test]
+fn extract_deep_denominator() {
+    on_small_stack(|| {
+        let mut problem = Problem::default();
+        let x = Expr::anonymous_symbol(problem.add_variable("x", int(0)).into());
+        let expression = x / nested(Expr::int(4).sqrt());
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            let report = hypersolve::count_bernstein_univariate_polynomial_interval_expr(
+                0,
+                &expression,
+                &problem,
+                int(0),
+                int(2),
+                policy,
+            );
+            assert_eq!(report.bernstein_coefficients, vec![int(0), int(1)]);
+        }
+        let Expr::Div(_, right) = expression else {
+            unreachable!()
+        };
+        dismantle(*right);
+    });
+}
+
+/// Replay a deep binding and preserve the first missing symbol.
+#[test]
+fn replay_deep_expression() {
+    on_small_stack(|| {
+        use hypersolve::{ExprEvalError, SymbolId};
+        let id = SymbolId(4);
+        let expression = nested(Expr::symbol(id, "first"));
+        assert_eq!(
+            expression.eval_real(&[(id, int(7))].into()).unwrap(),
+            int(7)
+        );
+        assert!(matches!(expression.eval_real(&Default::default()),
+            Err(ExprEvalError::UnboundSymbol(s)) if s.id == id && s.name.as_deref() == Some("first")
+        ));
+        dismantle(expression);
+    });
+}
+
+/// Failure order differs between point replay and coefficient extraction.
+/// Replay visits the left operand first. Extraction requires a constant
+/// denominator before it can examine any numerator.
+#[test]
+fn left_error_precedes_right_error_at_a_point() {
+    use hypersolve::{ExprEvalError, RootIsolationStatus, SymbolId};
+    let id = SymbolId(7);
+    let missing = Expr::symbol(id, "left");
+    let invalid = Expr::int(-1).sqrt();
+    let left = missing.clone() / invalid.clone();
+    let right = invalid / missing;
+    assert!(matches!(left.eval_real(&Default::default()),
+        Err(ExprEvalError::UnboundSymbol(s)) if s.id == id && s.name.as_deref() == Some("left")
+    ));
+    assert!(matches!(
+        right.eval_real(&Default::default()),
+        Err(ExprEvalError::Hyperreal(_))
+    ));
+    let mut p = Problem::default();
+    let x = Expr::anonymous_symbol(p.add_variable("x", int(0)).into());
+    let expression = x.clone().powi(i64::MAX) / (x.clone() - x);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let row = hypersolve::isolate_univariate_polynomial_expr(0, &expression, &p, policy);
+        assert_eq!(row.status, RootIsolationStatus::UnsupportedCoefficient);
+        assert!(row.intervals.is_empty());
+    }
+}
+
+/// Repeat the same deep query through structural analysis, retained
+/// coefficient forms, dense projection, isolation and root replay.
+/// Clear the fixture iteratively after the last borrow.
+#[test]
+fn analyzed_deep_rows_feed_the_next_operation() {
+    use hypersolve::{ProblemAnalysis, context_from_problem, evaluate_residuals};
+    on_small_stack(|| {
+        let mut problem = Problem::default();
+        let id = problem.add_variable("x", int(1)).into();
+        for degree in [1, 2, 3] {
+            let residual = nested(Expr::anonymous_symbol(id).powi(degree) - Expr::int(1));
+            problem.add_constraint(Constraint::equality("deep", residual));
+        }
+        let context = context_from_problem(&problem);
+        for analysis in [
+            ProblemAnalysis::try_from(&problem).unwrap(),
+            problem.analyze(),
+        ] {
+            assert_eq!(analysis.facts().structural_jacobian_nonzeros, 3);
+            assert!(analysis.affine_residuals()[0].is_some());
+            assert!(analysis.univariate_quadratic_residuals()[1].is_some());
+            assert!(analysis.quadratic_residuals()[1].is_some());
+            assert_eq!(analysis.evaluate_residuals(&context).unwrap().len(), 3);
+            for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+                let rows = isolate_univariate_polynomial_roots_with_config(
+                    &analysis,
+                    RootIsolationConfig {
+                        policy,
+                        ..Default::default()
+                    },
+                );
+                let replay =
+                    represent_univariate_algebraic_roots_from_reports(&analysis, &rows, policy);
+                assert_eq!(replay.len(), 3);
+                for (row, roots) in replay.iter().zip([vec![1], vec![-1, 1], vec![1]]) {
+                    assert_eq!(row.status, AlgebraicRootRepresentationStatus::Represented);
+                    assert_eq!(row.roots.len(), roots.len());
+                    for (root, value) in row.roots.iter().zip(roots) {
+                        assert_selects(root, &int(value));
+                    }
+                }
+            }
+        }
+        for row in evaluate_residuals(&problem, &context).unwrap() {
+            assert_eq!(row.value, int(0));
+        }
+        for row in problem.constraints {
+            assert_eq!(row.residual.dependencies(), [id].into());
+            dismantle(row.residual);
+        }
+    });
+}
+
+/// Keep the scalar work of the borrowed walkers stable across short
+/// expressions and stack spills. Guarded powers also pay for domain proofs.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn borrowed_traversal_dispatch() {
+    use hyperreal::dispatch_trace;
+    use hypersolve::{ProblemAnalysis, isolate_univariate_polynomial_expr};
+    let mut problem = Problem::default();
+    let x = Expr::anonymous_symbol(problem.add_variable("x", int(0)).into());
+    let nest = |e| (0..64).fold(e, |e, _| Expr::zero() - e);
+    for (e, facts, products, sums) in [
+        (
+            (x.clone() * Expr::int(3) - Expr::int(2)) / Expr::int(2),
+            5,
+            3,
+            2,
+        ),
+        ((x.clone().powi(2) - Expr::int(3)) / Expr::int(2), 4, 10, 7),
+        (nest(x.clone().powi(2) - Expr::int(1)), 65, 10, 199),
+    ] {
+        let mut model = problem.clone();
+        model.add_constraint(Constraint::equality("row", e));
+        dispatch_trace::reset();
+        dispatch_trace::with_recording(|| ProblemAnalysis::try_from(&model).unwrap());
+        let trace = dispatch_trace::take_trace();
+        assert_eq!(
+            trace.path_count("real", "detailed_facts", "exact-rational"),
+            facts
+        );
+        assert_eq!(trace.path_count("real", "mul", "exact-rational"), products);
+        assert_eq!(trace.path_count("real", "add", "same-symbolic-basis"), sums);
+    }
+    let deep = nest(x.clone());
+    let bindings = [(hypersolve::SymbolId(0), int(3))].into();
+    dispatch_trace::reset();
+    let value = dispatch_trace::with_recording(|| deep.eval_real(&bindings).unwrap());
+    let trace = dispatch_trace::take_trace();
+    assert_eq!(value, int(3));
+    assert_eq!(trace.path_count("real", "sub", "same-symbolic-basis"), 64);
+    for (e, comparisons) in [
+        (deep, 10),
+        (x.clone() / nest(Expr::int(2)), 10),
+        (x.clone() * x.clone().powi(0), 8),
+        (x.clone() * (x.clone().powi(2) + Expr::int(1)).powi(0), 18),
+    ] {
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            dispatch_trace::reset();
+            dispatch_trace::with_recording(|| {
+                isolate_univariate_polynomial_expr(0, &e, &problem, policy)
+            });
+            let trace = dispatch_trace::take_trace();
+            assert_eq!(
+                trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+                comparisons
+            );
+        }
+    }
+}

@@ -153,8 +153,10 @@ pub struct ProblemAnalysis<'a> {
 }
 
 /// Share the analysis pass across the original allocating API and
-/// the checked conversion. Only table growth and label copies differ.
+/// the checked conversion. Table growth, traversal storage and label copies follow the caller’s allocation contract.
 trait AnalysisStorage: Sized {
+    /// Collect dependency and degree evidence under this allocation contract.
+    fn facts(source: &Expr) -> Result<ExprFacts, Self>;
     /// Allocate an empty table for a known row count.
     fn table<T>(count: usize) -> Result<Vec<T>, Self>;
     /// Add one matching column, including duplicate symbol bindings.
@@ -164,6 +166,11 @@ trait AnalysisStorage: Sized {
 }
 
 impl AnalysisStorage for Infallible {
+    /// Permit ordinary vector growth during traversal.
+    fn facts(source: &Expr) -> Result<ExprFacts, Self> {
+        Ok(source.structural_facts())
+    }
+
     /// Use the original collection allocation contract.
     fn table<T>(count: usize) -> Result<Vec<T>, Self> {
         Ok(Vec::with_capacity(count))
@@ -182,6 +189,11 @@ impl AnalysisStorage for Infallible {
 }
 
 impl AnalysisStorage for TryReserveError {
+    /// Reserve each additional pending operation before descent.
+    fn facts(source: &Expr) -> Result<ExprFacts, Self> {
+        source.checked_facts()
+    }
+
     /// Reject a layout overflow or allocation refusal before writing the table.
     fn table<T>(count: usize) -> Result<Vec<T>, Self> {
         crate::integer_interpolation::reserved_row(count)
@@ -211,8 +223,8 @@ impl<'a> TryFrom<&'a Problem> for ProblemAnalysis<'a> {
 
     /// Analyze every constraint in source order, including inactive rows.
     /// A failed reservation for a result table, dependency columns, a
-    /// sparsity row or a copied label returns no partial analysis. The
-    /// borrowed problem can be retried. Expression traversal, coefficient
+    /// sparsity row, a pending degree calculation or a copied label returns no partial
+    /// analysis. The borrowed problem can be retried. Dependency sets, coefficient
     /// extraction and scalar internals can still allocate independently.
     fn try_from(problem: &'a Problem) -> Result<Self, Self::Error> {
         Self::collect(problem)
@@ -220,7 +232,7 @@ impl<'a> TryFrom<&'a Problem> for ProblemAnalysis<'a> {
 }
 
 impl<'a> ProblemAnalysis<'a> {
-    /// Compatibility path for callers using the allocating model method.
+    /// Build the analysis using ordinary allocating collections.
     pub(crate) fn new(problem: &'a Problem) -> Self {
         let Ok(analysis) = Self::collect::<Infallible>(problem);
         analysis
@@ -248,7 +260,7 @@ impl<'a> ProblemAnalysis<'a> {
         let mut quadratic_residuals = E::table(problem.constraints.len())?;
 
         for constraint in &problem.constraints {
-            let residual = constraint.residual.structural_facts();
+            let residual = E::facts(&constraint.residual)?;
             let residual_constant_sign = residual_constant_sign(&constraint.residual, &residual);
             let dependent_columns = dependent_columns::<E>(problem, &residual)?;
             let row_sparsity = row_sparsity::<E>(problem.variables.len(), &dependent_columns)?;
