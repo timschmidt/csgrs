@@ -21,7 +21,7 @@
 //! predicate policy, topology certificate, or proof that two retained definitions
 //! denote the same set.
 //!
-//! # Features and private documentation
+//! # Features
 //!
 //! No backends are enabled by default. `fixed` selects signed i32/i64 fixed-point
 //! intervals; `float-enclosure` selects qualified primitive IEEE enclosures;
@@ -32,6 +32,28 @@
 //! The `float-enclosure-aarch64-linux-gnu` and `float-enclosure-wasip1` features
 //! forward target-qualification selections to Hyperinterval. `serde` enables
 //! native carrier serialization and validated deserialization.
+//!
+//! # Replay needs the source type
+//!
+//! Keep the scalar family, fixed-point scale, dimensions and nesting with
+//! the payload. Decoding checks the receiving type and the entries present.
+//! Empty products encode as JSON `null`. A zero-row unit encodes as `[]`
+//! for every column count. Fixed endpoints carry only their raw numerators,
+//! so even byte-identical re-encoding can conceal a change of scale.
+//! Decode at the original scale before explicitly rescaling scalar entries.
+//!
+//! ```
+//! # #[cfg(all(feature = "fixed", feature = "serde"))] {
+//! use hyperlattice_interval::{IntervalVector, hyperinterval::FixedInterval};
+//! type Quarter = FixedInterval<i32, 2>;
+//! let vector: IntervalVector<Quarter, 1> = serde_json::from_str("[[2,2]]")?;
+//! let [half] = vector.into_lanes().unwrap();
+//! assert_eq!(half.rescale::<3>()?.bounds(), Some((4, 4)));
+//! # }
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! # Building the documentation
 //!
 //! The crate itself remains `no_std`; optional dependencies have their own
 //! allocation, standard-library and compiler requirements. Its declared Rust 1.88

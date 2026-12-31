@@ -18835,3 +18835,122 @@ digest `0b6f4608d3a88ff072708d252a252718efb32dc17edda76bf336195a98f4aeea`).
 - Whole-file SHA-256 `crates/hyperinterval/tests/inverse_functions.rs` `1354c88de30834a36158ec2de906ad816342dc2761effec7c346c58404fe65c6`
 - Whole-file SHA-256 `crates/hyperinterval/tests/dyadic.rs` `5020f593186c79bfbda1b86477c148b7d991484aa0f1ddad040314411db2098a`
 - Whole-file SHA-256 `crates/hyperinterval/tests/support/dyadic_choices.rs` `b6fc0fa7e01d2b24231603a2270a606957d5821601c6ccfb5ca45b02ab905550`
+
+## Cartesian replay and reduction evidence (31 December 2026)
+
+### Review and regressions
+
+Reviewed the versions below against
+`95f3554e8369b4525d495db8c07dc6eb3ec96d29` and the resulting
+tree. Hyperlattice-interval owns Cartesian product and map semantics,
+ordered scalar delegation and native replay. Hyperinterval owns the
+scalar representations and their work charges. The shared shape oracle
+and WASI runner own the qualification defects (P1, P5, P6, P11, P35,
+P37, P38). Production arithmetic and the wire format are unchanged.
+
+- Fixed numerators acquire their binary scale from the receiving type.
+  The same matrix and vector bytes produce one on a quarter grid and
+  sixteen on a whole grid. Zero rows carry no column count. Checked
+  same-scale reconstruction, explicit scalar rescaling, transpose and
+  subsequent multiplication. The crate, product and codec docs now
+  identify the caller's responsibility to retain the source schema.
+- Checked row and column order, zero-dimensional products, cleanup on
+  failure, scalar causes, hull copies and ordered independent products.
+  In the new dyadic case, an early false comparison skips the nine-bit
+  coordinate under an eight-bit limit. Swapping the coordinates exposes
+  size exhaustion. Intersection visits both even when the first pair
+  is disjoint. Retrying the original inputs yields canonical empty.
+- Reviewed reverse coefficient composition, source restrictions,
+  center-plus-offset pullback, bounds retained for exact halves, signed
+  measures, dominance and contraction margins, width ties and the
+  coupled quadratic Krawczyk arithmetic. An enclosure alone supplies
+  neither correlation recovery nor a root decision.
+- On scratch copies, replacing the replayed sum-overflow input with
+  the product-overflow input or truncating all five files passed the
+  original regression. Both mutations now fail. The independent
+  quarter-grid oracle distinguishes overflowing terms from prefix
+  sums, before and after replay. It still requires the native scalar
+  overflow cause. Checked the wide output dimensions and the malformed
+  edit after an empty lane. All original bytes remain in place.
+- Extracted the guest requirements and demonstrated twelve passing
+  subsets with missing Cartesian witnesses. The checker now requires
+  named cases even when registration and execution omit the same case.
+  It also rejects a contradictory status after a replay receipt.
+  Both IEEE selections exercise zero-dimensional products. Fresh
+  guests consume fixed definitions and optional binary64 and dyadic
+  companions. The runner supplies literal fixtures to the child branches.
+  Native tests separately exercise parent serialization and spawning.
+
+### Checks and limits
+
+- All-feature native tests passed 118 cases and 10 doctests. The
+  Hyperlattice re-export passed seven rational tests. Also checked
+  default features, both packaged examples, formatting and stable
+  Clippy including the fuzz target. Nightly lacked Clippy. Rust 1.88
+  passed 22 focused tests, 10 fixed plus Serde doctests, fixed-only
+  doctests, private docs and a Thumb compile check.
+- The Preview 1 runner passed 120 lattice cases, including nine fresh
+  guests with 17 source receipts. It also passed 61,575 scalar cases
+  and 172,284 fixed client calls. Eleven reader tests passed. ASan ran five
+  original inputs and a seeded 20,000-run shape campaign. No complete
+  fuzz qualification, physical firmware run, timing claim or CI sweep.
+- The all-feature HTML checks covered 30 public and 65 private pages
+  with 33 and 63 derived methods. Verified 63 expanded tests in 15
+  lattice harnesses and seven downstream. Checked 21 fuzz views and
+  the two packaged examples. The raw hidden views lack 11 library
+  and eight fuzz Eq check descriptions. Verified separate generated
+  descriptions and annotated pages. The source inventory found
+  104,365 literal docs among 106,345 declarations, 1,977 inner module
+  comments, three README inclusions and 1,300 documented locals.
+  All 115 integration digests matched.
+- Whole-file records now cover 37 of 71 tracked Rust files in the
+  companion, including all 15 under src and three examples. Hyperinterval
+  remains at 181 of 181. Generated and feature checks have the scopes
+  above. The CORE report matched 40 archived failures, four controls,
+  R9 and T5. No new upstream run.
+
+Local evidence branch `rustdoc-cartesian-20261231` at
+`8b8f2ff701b3b1e32cc9caea2f4bd14a32183bf2` retains
+`docs/evidence/2026-12-31-cartesian` (102 files, 307,053 bytes,
+digest `bde1bff1715ea01f5b350308b5ad6aef28d6dfbf679d44deab0a63640861d273`).
+
+- Whole-file SHA-256 `crates/hyperlattice-interval/src/lib.rs` `18a1b2f84fbdcccbc4252999ce357d327a931df3692019fbf071064ded1c0007`
+- Whole-file SHA-256 `crates/hyperlattice-interval/src/vector.rs` `f8b7f5cecfc0807bfa4e2eb82927de3a3c316a2f209bb2f33d3ea267ef153ef6`
+- Whole-file SHA-256 `crates/hyperlattice-interval/src/matrix.rs` `163faa4a3cc48c567cce9096b8294beee9a7a634f0a3bf09628208161cd72987`
+- Whole-file SHA-256 `crates/hyperlattice-interval/src/backend.rs` `1d7b5e45140f158048fbbe2afd8a21dd7fa7230de02b3d0d2cd9f9381ffd3fdc`
+- Whole-file SHA-256 `crates/hyperlattice-interval/src/tests.rs` `8dfed5f01839dc63d2b8f202a5777876fde4cbf9e85c6fed72024a191d21fadb`
+- Whole-file SHA-256 `crates/hyperlattice-interval/src/serde.rs` `b410f79ef70d0b3e997634e7dd62fa82e7a8420388075ed44b236e059fdd4581`
+- Whole-file SHA-256 `crates/hyperlattice-interval/tests/cartesian.rs` `1b12e3f4d915f785d79f17388ba57b9facd56b52703c840b8b4181b71c150fb5`
+- Whole-file SHA-256 `crates/hyperlattice-interval/tests/replay.rs` `9702f19bb8fb58af363fc1f14788d0ba6fb03eb63314e697b723e0c70a46cc51`
+- Whole-file SHA-256 `crates/hyperlattice-interval/tests/shape_replay.rs` `c026a417b86d8609f6cd09e966324dc656656d9e4333cfc04646f2d1ae4b69b3`
+- Whole-file SHA-256 `crates/hyperlattice-interval/tests/support/shape_oracle.rs` `77f67759711f30abdbab3840770535297a2b06f970c02dec23994a3e09e5d9c5`
+- Whole-file SHA-256 `crates/hyperlattice-interval/tests/support/ieee.rs` `da3f90fe309c068828e549cfbce5838d6e275321263dcdc5052e6c62fc9a5fd5`
+- Whole-file SHA-256 `crates/hyperlattice-interval/tests/support/replay.rs` `7e9d0d530e616f3fc3288b7fab558457a5df990a89a6d275442801cead947369`
+- Whole-file SHA-256 `crates/hyperinterval/fuzz/fuzz_targets/cartesian_shapes.rs` `998209d0c8503961cedb3b3115a577ec8b5da18f214eb97b496311504c32b8e4`
+- Whole-file SHA-256 `crates/hyperlattice/tests/interval_surface.rs` `56d6b67e1a1bd864ce2e2dd75a1578f280dc1e11ea646222c8cf03a65e822102`
+- Whole-file SHA-256 `crates/hyperlattice-interval/src/contraction.rs` `b74728cc4c7fcb62bb25c364faf8ec2701cf15822c614a46d81a2db42bcc39bb`
+- Whole-file SHA-256 `crates/hyperlattice-interval/src/norms.rs` `a1fb64bdecce2096ffe5a97ac692c6c9f4a649a733db85b5fec294c445368d60`
+- Whole-file SHA-256 `crates/hyperlattice-interval/src/widths.rs` `3d8d2f37be265a4386d316342d1552b965eeba9634d230a727dead90ceab1701`
+- Whole-file SHA-256 `crates/hyperlattice-interval/tests/dyadic_product_exponents.rs` `e719c922a1070f7eb841805ec498881fe213bd9e5b3a4f01b744b9bcb6f59d69`
+- Whole-file SHA-256 `crates/hyperlattice-interval/tests/contraction.rs` `f82f6bd468684b970049be33c3aa1ed5f7878d2ac5c4b5601eb5a51f15bab674`
+- Whole-file SHA-256 `crates/hyperlattice-interval/tests/krawczyk_arithmetic.rs` `68c2efe1291320c383de50fdfd022fae49af139e0f8628fb93a74902f70c4a7d`
+- Whole-file SHA-256 `crates/hyperlattice-interval/tests/norms.rs` `4c5a82c0fcf3144d2c6b64f5b59d210f3985482fd320cab0afffa5285c093f6d`
+- Whole-file SHA-256 `crates/hyperlattice-interval/tests/norm_replay.rs` `41f53176db1e637c1fa46e357e67301ac20ddbe7eaa1be7f62ae10e120a2ccc3`
+- Whole-file SHA-256 `crates/hyperlattice-interval/tests/widths.rs` `4fc7fe3d4d4863693d18c24f4c0d48476b351a98647b2df387bbc12d14b9649a`
+- Whole-file SHA-256 `crates/hyperlattice-interval/tests/width_replay.rs` `4d9454ba68693b37c1eb7dcac5e437f8a4803f79d5a8484acff3867c3e1c2c0d`
+- Whole-file SHA-256 `crates/hyperlattice-interval/tests/affine_replay.rs` `ca1c9b8091fa95614b188893a227fcdd494c8770502bf7378201e66a44a7cdad`
+- Whole-file SHA-256 `crates/hyperlattice-interval/tests/affine_chain_replay.rs` `122415c6a80f53ba3f4a486840c68d9e069c4303df62bac7442b49cc9f73f45e`
+- Whole-file SHA-256 `crates/hyperlattice-interval/tests/midpoint_radius_replay.rs` `64cb22ef96f7e0b2c672af2ca4469b687b790eea0fe74dea002122761944de2f`
+- Whole-file SHA-256 `crates/hyperlattice-interval/tests/centered_replay.rs` `5e5654f7ca3e206dc127144aae2d7d3523f3a563fd4df8e5039b48e305b63e83`
+- Whole-file SHA-256 `scripts/check_interval_wasm.py` `62a378270fe232ef78420e04834253ac4854c018f08a17c81eb04f9b62c08be3`
+- Whole-file SHA-256 `crates/hyperinterval/conformance/test_wasi_libtest.py` `fd210807184f71dd04845867d58602da49d56c82e91ae2e17fec69fb4c97dcf5`
+- Whole-file SHA-256 `crates/hyperlattice-interval/Cargo.toml` `bde0b7e46faa3b590a68a7d1f1d4e892be83f5222833ffdde3092ed6b4c8ed7b`
+- Whole-file SHA-256 `crates/hyperlattice-interval/README.md` `179060a039f24c7cda76e7ca0a79103078db5504ed5d013cda115f2bba497ad4`
+- Whole-file SHA-256 `crates/hyperlattice-interval/conformance/run-wasi-test.mjs` `175c166305c7485aa7e6b9948c0f94d2fbc5ae3de92bf0d63b0530001be6d6ed`
+- Whole-file SHA-256 `crates/hyperlattice-interval/src/affine.rs` `2ad11abdcd722164116a1a9daad9cd08805a0479e10db68b1c0896d27c9c389b`
+- Whole-file SHA-256 `crates/hyperlattice-interval/src/affine/chain.rs` `88c31666abd379ad7189694cde09ae7b0c85f9660f7d4f937eda912baa54efc3`
+- Whole-file SHA-256 `crates/hyperlattice-interval/src/affine/translated.rs` `fa2d310f7e828c099e9b65930670b02b46a62c30edd994e57fb3acae2e6e46a5`
+- Whole-file SHA-256 `crates/hyperlattice-interval/src/centered.rs` `6ccacc6d20fc11661c8505350adf3ca75fd8a9fe8d2aa5634092049eabdc1b18`
+- Whole-file SHA-256 `crates/hyperlattice-interval/src/midpoint_radius.rs` `179179eba1f2ae1b7f2599160af504d6a18393b56b6562fd774fb26bfd2990e7`
+- Whole-file SHA-256 `crates/hyperlattice-interval/examples/fixed_affine.rs` `476c73b3f33871b90aa6183afab1f9d0bb6cee6ec7fdb0c10bf5e37703435569`
+- Whole-file SHA-256 `crates/hyperlattice-interval/examples/affine_image.rs` `2afbb2d437dcd3f8587ec0b836af444e9df336738a9d8f73db16e61847299aa5`

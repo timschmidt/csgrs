@@ -77,8 +77,17 @@ runs the Hyperlattice interval test suites. Each ordinary selection
 produces a `wasi-lattice-*-list.log` with the guest registrations and a
 matching run log. Cargo may include empty harnesses for disabled features.
 Every listed test must pass in its own harness. An entirely empty
-selection fails. The two centered replay logs each require one passing
-child and one receipt for each original fixed and binary64 source.
+selection fails. The runner also checks named witnesses for each
+selection, including the fixed-grid replay and rectangular shape tests.
+
+Each fresh replay guest receives JSON fixtures from `lattice_replays()`
+and runs one exact test filter. The log must contain one passing test
+and one receipt per source. Static affine images, runtime chains and
+norms use fixed numerators. Authored centers, retained midpoint forms
+and widths receive the same fixed and binary64 inputs with and without
+the Preview 1 opt-in. The midpoint test also replays dyadic bounds at
+the minimum exponent. On receivers without the opt-in the binary64
+receipt confirms rejection after checking the original endpoint bits.
 
 ### Real-to-dyadic cancellation and retry
 

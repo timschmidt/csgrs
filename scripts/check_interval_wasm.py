@@ -74,16 +74,84 @@ def lattice_count(log, listing, transcript, required):
     return count
 
 
-def check_centered_replay(log, transcript, case, wires):
+def check_lattice_replay(log, transcript, case, wires):
     """Require one completed child with exactly one in-test receipt per authored source."""
     if not completed(transcript, {case}):
-        raise SystemExit(f"Incomplete authored replay in {log}")
+        raise SystemExit(f"Incomplete lattice replay in {log}")
     prefix = f"test {case} ... "
     marker = "HYPERINTERVAL_REPLAYED "
     expected = sorted(f"{marker}{case} {key}={value}" for key, value in wires.items())
-    body = transcript.split(prefix, 1)[1].split("\nok\n", 1)[0].strip().splitlines()
-    if sorted(body) != expected or transcript.count(marker) != len(expected):
-        raise SystemExit(f"Invalid authored replay receipts in {log}")
+    body = transcript.split(prefix, 1)[1].split("\ntest result:", 1)[0].strip().splitlines()
+    if (not wires or body[-1:] != ["ok"] or sorted(body[:-1]) != expected
+            or transcript.count(marker) != len(expected)):
+        raise SystemExit(f"Invalid lattice replay receipts in {log}")
+
+
+def lattice_replays():
+    """Supply the child branches with the original raw numerators and IEEE bits."""
+    # The half-grid parameter is 1/2. Alternating 1/2 and 2 ends at 1/4 after 33 maps.
+    def scale(n):
+        """Encode a one-dimensional linear coefficient n/2 and zero translation."""
+        return [[[[n, n]]], [[0, 0]]]
+
+    fixed = "fixed,serde"
+    yield "affine_replay", fixed, "fresh_process_replay_retains_off_grid_point_and_next_operation", {
+        "HYPERLATTICE_AFFINE_REPLAY": [[[1, 1]], scale(1)],
+    }
+    yield "affine_chain_replay", fixed, "fresh_process_runtime_replay_preserves_off_grid_and_restriction", {
+        "HYPERLATTICE_AFFINE_CHAIN_REPLAY": [[[1, 1]], [scale(1 if i % 2 == 0 else 4) for i in range(33)]],
+    }
+    yield "norm_replay", fixed, "fresh_process_replay_recomputes_and_consumes_ranges", {
+        "HYPERLATTICE_NORM_REPLAY": [[[-64, -64], [16, 32]], [[-16, 16], [-48, -48]]],
+    }
+    maximum = 2**63 - 1
+    full = [-2**63, maximum]
+    one = 0x3ff0000000000000
+    for mode, backend in [("qualified", "float-enclosure-wasip1"), ("unqualified", "float-enclosure")]:
+        features = f"{fixed},{backend}"
+        yield f"{mode}_centered_replay", features, "authored_definition_replays_in_fresh_process", {
+            "HYPERLATTICE_AUTHORED_CENTER_RADIUS": [[[maximum, maximum], [-3, -3]], [[1, 1], [2, 2]]],
+            "HYPERLATTICE_AUTHORED_CENTER_RADIUS_FLOAT": [[[[one, one], [1, 1]]], [[[1, 1], [1, 1]]]],
+        }
+        yield f"{mode}_width_replay", features, "fresh_process_replay_preserves_exact_widths_and_selection", {
+            "HYPERLATTICE_WIDTH_REPLAY": [[-1, 1], full],
+            "HYPERLATTICE_FLOAT_WIDTH_REPLAY": [[2, one], [1, one]],
+        }
+        yield f"{mode}_midpoint_radius_replay", f"{features},dyadic", "retained_halves_replay_in_a_fresh_process", {
+            "HYPERLATTICE_MIDPOINT_RADIUS_REPLAY": [[0, 1], full],
+            "HYPERLATTICE_MIDPOINT_RADIUS_FLOAT": [[[0, 1], [0xffefffffffffffff, 0x7fefffffffffffff]]],
+            # BigInt stores a sign and little-endian u32 digits for each mantissa.
+            "HYPERLATTICE_MIDPOINT_RADIUS_DYADIC": [[[1, [1]], [1, [2]], -2**31]],
+        }
+
+
+def required_lattice_cases(midpoint_replay):
+    """Name the witnesses that must be present even when listing and execution agree."""
+    affine_cases = {"exhaustive_strict_float_affine_chains", "float_runtime_words",
+                    "exact_subnormal_definitions_survive_projection_underflow"}
+    reduction_cases = {"float_norms_measures_and_margins", "ieee_subnormals_and_nonrepresentable_sums_remain_enclosed",
+                       "float_widths_and_ties", "float_decomposition_and_reconstruction",
+                       "subnormal_tails_and_boundary_margins_are_not_rounded_to_proofs"}
+    layout_cases = {"all_families_and_dimensions", "ieee_bits_subnormals_rounding_and_overflow"}
+    centered_cases = {"ieee_oracles_and_extremes", "ieee_sources_and_cancelled_overflow",
+                      "primitive_authored_forms_allocate_nothing"}
+    allocation_case = "primitive_construction_composition_and_errors_do_not_allocate"
+    cartesian = {"exhaustive_strict_float_exact_oracles", "rectangular_ieee_products"}
+    return {
+        "qualified_midpoint_replay": {midpoint_replay}, "unqualified_midpoint_replay": {midpoint_replay},
+        "arithmetic": affine_cases | reduction_cases | centered_cases | cartesian | {
+            allocation_case, "translated_unit_projects_with_one_copy", "shared_budget_copies_exhaustion_and_retry",
+            "ordered_relations_stop_before_unaffordable_lanes",
+        },
+        "unqualified_centered": centered_cases,
+        "unqualified_allocation": {allocation_case},
+        "qualified_layout": layout_cases, "unqualified_layout": layout_cases,
+        "unqualified_affine": affine_cases, "unqualified_reductions": reduction_cases,
+        "unqualified_cartesian": cartesian,
+        "replay": {"arbitrary_dimensions_and_output_replay", "malformed_replay_and_empty_canonicalization",
+                   "unit_and_empty_products_have_distinct_replays", "receiving_scale_controls_the_replayed_product"},
+        "shape_replay": {"rectangular_replay_and_action", "retained_shape_inputs"},
+    }
 
 
 def main():
@@ -241,26 +309,13 @@ def main():
             return ["--config", f"target.{target}.runner={json.dumps(['node', str(runner), *options])}"]
 
         passed = {}
-        affine_cases = {"exhaustive_strict_float_affine_chains", "float_runtime_words",
-                        "exact_subnormal_definitions_survive_projection_underflow"}
-        reduction_cases = {"float_norms_measures_and_margins", "ieee_subnormals_and_nonrepresentable_sums_remain_enclosed",
-                           "float_widths_and_ties", "float_decomposition_and_reconstruction",
-                           "subnormal_tails_and_boundary_margins_are_not_rounded_to_proofs"}
         midpoint_replay = "binary64_replay_checks_the_receiving_environment"
         lattice_package = ["-p", "hyperlattice-interval"]
         layout_package = ["--manifest-path", str(root / "crates/hyperlattice-interval/conformance/primitive-layouts/Cargo.toml")]
-        layout_cases = {"all_families_and_dimensions", "ieee_bits_subnormals_rounding_and_overflow"}
-        centered_cases = {"ieee_oracles_and_extremes", "ieee_sources_and_cancelled_overflow",
-                          "primitive_authored_forms_allocate_nothing"}
-        allocation_case = "primitive_construction_composition_and_errors_do_not_allocate"
-        required = {"qualified_midpoint_replay": {midpoint_replay}, "unqualified_midpoint_replay": {midpoint_replay},
-                    "arithmetic": affine_cases | reduction_cases | centered_cases | {allocation_case, "translated_unit_projects_with_one_copy"},
-                    "unqualified_centered": centered_cases,
-                    "unqualified_allocation": {allocation_case},
-                    "qualified_layout": layout_cases, "unqualified_layout": layout_cases,
-                    "unqualified_affine": affine_cases, "unqualified_reductions": reduction_cases}
+        required = required_lattice_cases(midpoint_replay)
         for name, package, features, selection in [
             ("arithmetic", lattice_package, "fixed,dyadic,float-enclosure-wasip1", ["--lib", "--tests"]),
+            ("unqualified_cartesian", lattice_package, "float-enclosure", ["--test", "cartesian"]),
             ("unqualified_allocation", lattice_package, "fixed,float-enclosure", ["--test", "no_alloc"]),
             ("unqualified_centered", lattice_package, "fixed,float-enclosure",
              ["--test", "centered", "--test", "centered_affine", "--test", "centered_no_alloc"]),
@@ -280,22 +335,17 @@ def main():
             # A guest panic can trap before libtest flushes its captured diagnostics.
             run(log, [*command, "--test-threads=1", "--nocapture"])
             passed[name] = lattice_count(log, (output / f"{log}-list.log").read_text(),
-                                         (output / f"{log}.log").read_text(), required.get(name, set()))
-        # Exercise the original child assertions with both payloads in one fresh guest.
-        case = "authored_definition_replays_in_fresh_process"
-        fixed_max = 2**63 - 1
-        one = 0x3ff0000000000000
-        payloads = {"HYPERLATTICE_AUTHORED_CENTER_RADIUS": [[[fixed_max, fixed_max], [-3, -3]], [[1, 1], [2, 2]]],
-                    "HYPERLATTICE_AUTHORED_CENTER_RADIUS_FLOAT": [[[[one, one], [1, 1]]], [[[1, 1], [1, 1]]]]}
-        wires = {key: json.dumps(value, separators=(",", ":")) for key, value in payloads.items()}
-        options = [arg for key, value in wires.items() for arg in ("--env", key, value)]
-        for name, backend in [("qualified", "float-enclosure-wasip1"), ("unqualified", "float-enclosure")]:
-            log = f"wasi-lattice-{name}-centered-replay"
-            run(log, [*test_command, *guest_runner(*options), *lattice_package, "--features", f"fixed,serde,{backend}",
-                      "--test", "centered_replay", "--", "--exact", case, "--test-threads=1", "--nocapture"])
+                                         (output / f"{log}.log").read_text(), required[name])
+        for name, features, case, payloads in lattice_replays():
+            suite = name.removeprefix("qualified_").removeprefix("unqualified_")
+            wires = {key: json.dumps(value, separators=(",", ":")) for key, value in payloads.items()}
+            options = [arg for key, value in wires.items() for arg in ("--env", key, value)]
+            log = f"wasi-lattice-{name.replace('_', '-')}"
+            run(log, [*test_command, *guest_runner(*options), *lattice_package, "--features", features,
+                      "--test", suite, "--", "--exact", case, "--test-threads=1", "--nocapture"])
             transcript = (output / f"{log}.log").read_text()
-            check_centered_replay(log, transcript, case, wires)
-            passed[f"{name}_centered_replay"] = 1
+            check_lattice_replay(log, transcript, case, wires)
+            passed[name] = 1
         report["lattice_guest_tests"] = passed
         print(f"WASI Preview 1 lattice tests: {sum(passed.values())} passed")
     (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")

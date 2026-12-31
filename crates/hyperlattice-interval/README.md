@@ -38,7 +38,10 @@ no allocator. `dyadic` uses allocation with explicit Hyperinterval work/size
 accounting. `rational` enables Hyperreal, std and its Rust 1.95 requirement.
 `hyperreal` enables the native certified Real-to-dyadic conversion bridge,
 including std and the same Rust 1.95 requirement.
-`serde` validates scalar endpoints, dimensions and fixed scales on replay.
+`serde` checks endpoint order, array lengths and the receiving fixed-point
+scale. Keep the source type with the data. For example, the vector `[[2,2]]`
+represents 1/2 with two fractional bits and 2 with none. A zero-row matrix
+`[]` carries no column count, and an empty product `null` carries no shape.
 
 Generate public and private API documentation with
 `cargo doc -p hyperlattice-interval --all-features --no-deps --document-private-items`
@@ -79,9 +82,12 @@ Run `python3 scripts/check_interval_wasm.py --target wasm32-wasip1 --output DIR`
 from the workspace root with a new output directory. Alongside the linked
 WASM clients, Node executes the crate's Rust tests with fixed, dyadic and
 Preview 1 floating-point intervals. Runs without the Preview 1 opt-in check
-subnormal rejection and zero-dimensional maps, norms, measures and widths. The fixed-point
-JSON and rectangular shape replay suites also run in the guest. The guest test
-counts are recorded in `report.json`.
+subnormal rejection, zero-dimensional dot and matrix products, maps, norms,
+measures and widths. The fixed-point JSON and rectangular shape replay
+suites also run in the guest. Fresh guests consume affine definitions,
+norm inputs, centers, retained midpoint forms and width inputs. See the
+[replay checks](../hyperinterval/conformance/README.md) and the guest
+test counts in `report.json`.
 
 Run the rectangular replay and multiplication tests with
 `cargo test -p hyperlattice-interval --features fixed,serde --test shape_replay`.

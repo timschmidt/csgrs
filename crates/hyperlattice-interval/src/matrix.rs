@@ -14,6 +14,8 @@ use crate::{IntervalArithmetic, IntervalLatticeError, IntervalVector, array_resu
 /// R or C is zero; native deserialization uses those constructors. Derived equality
 /// compares stored backend values, not the definitions of prior correlated images.
 /// Reusing a matrix as both operands still treats its entries independently.
+/// Replay uses the [source type](crate#replay-needs-the-source-type).
+/// A zero-row unit carries no column count. Empty carries neither dimension.
 ///
 /// Storage is inline in R*C. Scalar allocation/work depends on the backend; dyadic
 /// calls share one context across nested loops. Explicit Clone is outside that

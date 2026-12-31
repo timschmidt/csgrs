@@ -99,6 +99,47 @@ fn encode_vector(lanes: &[Bounds], mode: u8, index: usize) -> (Value, Status) {
     (wire.into(), status)
 }
 
+/// First unrepresentable quantity in the independent quarter-grid sum.
+/// Both cases must surface as the same typed scalar overflow in the library.
+#[derive(Debug, PartialEq)]
+pub enum Overflow {
+    /// An individual rounded product exceeds the signed storage range.
+    Product,
+    /// Adding a representable term overflows before any later cancellation.
+    Prefix,
+}
+
+/// Last action checked against the reference for one payload. Retained inputs
+/// assert this separately so a changed decoder cannot silently skip a hard case.
+#[derive(Debug, PartialEq)]
+pub enum Outcome {
+    /// No tag was available to select a shape.
+    NoInput,
+    /// The matrix wire was rejected, regardless of vector status.
+    InvalidMatrix,
+    /// Only the vector was rejected. Matrix projections were still checked.
+    InvalidVector,
+    /// The initial matrix action failed at the indicated arithmetic step.
+    Initial(
+        /// First failed step of the original row product.
+        Overflow,
+    ),
+    /// Only the transposed action on the decoded image failed.
+    Replayed(
+        /// First failed step of the transposed row product.
+        Overflow,
+    ),
+    /// Both actions succeeded with inhabited operands of this matrix shape.
+    Complete {
+        /// Number of lanes in the first image.
+        rows: usize,
+        /// Number of lanes after the transposed action.
+        columns: usize,
+    },
+    /// An empty operand gave empty images before and after replay.
+    Empty,
+}
+
 /// Predict an ordered dot-product enclosure on the quarter grid using integers.
 /// Callers supply equally long, ordered interval slices with independent lanes.
 /// Four endpoint products give each term's extrema; divide by four with floor
@@ -110,7 +151,7 @@ fn encode_vector(lanes: &[Bounds], mode: u8, index: usize) -> (Value, Status) {
 /// Products of two i32 endpoints fit i64. Every preceding accepted prefix fits
 /// i32, so adding one rounded product is also safe in i64. The reference compares
 /// overflow outcomes, not the lower/upper endpoint ordering of kernel checks.
-fn dot(row: &[Bounds], vector: &[Bounds]) -> Result<Bounds, IntervalLatticeError> {
+fn dot(row: &[Bounds], vector: &[Bounds]) -> Result<Bounds, Overflow> {
     let mut bounds = [0_i64; 2];
     for (a, b) in row.iter().zip(vector) {
         let corners = a.map(|x| b.map(|y| i64::from(x) * i64::from(y)));
@@ -118,10 +159,13 @@ fn dot(row: &[Bounds], vector: &[Bounds]) -> Result<Bounds, IntervalLatticeError
         let lo = endpoints.clone().min().unwrap();
         let hi = endpoints.max().unwrap();
         let term = [lo.div_euclid(4), -(-hi).div_euclid(4)];
+        if term.iter().any(|&x| i32::try_from(x).is_err()) {
+            return Err(Overflow::Product);
+        }
         for (sum, x) in bounds.iter_mut().zip(term) {
             *sum += x;
-            if i32::try_from(x).is_err() || i32::try_from(*sum).is_err() {
-                return Err(IntervalError::Overflow.into());
+            if i32::try_from(*sum).is_err() {
+                return Err(Overflow::Prefix);
             }
         }
     }
@@ -135,7 +179,7 @@ fn dot(row: &[Bounds], vector: &[Bounds]) -> Result<Bounds, IntervalLatticeError
 fn product(
     rows: &[Vec<Bounds>],
     lanes: Option<&[Bounds]>,
-) -> Result<Option<Vec<Bounds>>, IntervalLatticeError> {
+) -> Result<Option<Vec<Bounds>>, Overflow> {
     lanes
         .map(|v| rows.iter().map(|row| dot(row, v)).collect())
         .transpose()
@@ -168,7 +212,7 @@ fn index(byte: u8, dimension: usize) -> usize {
 /// it in the transposed matrix action. The second action treats its input lanes
 /// as independent, so it does not assert an exact correlated A-transpose*A image.
 /// Caller-enforced nonempty input prevents a modulo-zero panic in byte lookup.
-fn shape<const R: usize, const C: usize>(data: &[u8]) {
+fn shape<const R: usize, const C: usize>(data: &[u8]) -> Outcome {
     let byte = |i: usize| data[i % data.len()];
     let endpoint = |i: usize| {
         let value = byte(4 + i);
@@ -210,7 +254,9 @@ fn shape<const R: usize, const C: usize>(data: &[u8]) {
             }
         );
     }
-    let Ok(matrix) = matrix else { return };
+    let Ok(matrix) = matrix else {
+        return Outcome::InvalidMatrix;
+    };
     let empty = matrix_status == Status::Empty;
     let canonical = |value: Value| if empty { Value::Null } else { value };
     assert_eq!(
@@ -259,34 +305,53 @@ fn shape<const R: usize, const C: usize>(data: &[u8]) {
         );
     }
 
-    if let Ok(vector) = vector {
-        let initial = (!empty && vector_status == Status::Nonempty).then_some(lanes.as_slice());
-        let image = matrix.mul_vector(&vector, &mut ());
-        match product(&rows, initial) {
-            Err(error) => assert_eq!(image.unwrap_err(), error),
-            Ok(bounds) => {
-                let image = image.unwrap();
-                assert_eq!(json!(image), json!(bounds));
-                let replay: IntervalVector<Scalar, R> =
-                    serde_json::from_slice(&serde_json::to_vec(&image).unwrap()).unwrap();
-                assert_eq!(image, replay);
-                let second = transpose.mul_vector(&replay, &mut ());
-                assert_eq!(
-                    second.map(|v| json!(v)),
-                    product(&columns, bounds.as_deref()).map(|v| json!(v))
-                );
+    let Ok(vector) = vector else {
+        return Outcome::InvalidVector;
+    };
+    let initial = (!empty && vector_status == Status::Nonempty).then_some(lanes.as_slice());
+    let image = matrix.mul_vector(&vector, &mut ());
+    let overflow = IntervalLatticeError::Scalar(IntervalError::Overflow);
+    let bounds = match product(&rows, initial) {
+        Err(step) => {
+            assert_eq!(image.unwrap_err(), overflow);
+            return Outcome::Initial(step);
+        }
+        Ok(bounds) => bounds,
+    };
+    let image = image.unwrap();
+    assert_eq!(json!(image), json!(bounds));
+    let replay: IntervalVector<Scalar, R> =
+        serde_json::from_slice(&serde_json::to_vec(&image).unwrap()).unwrap();
+    assert_eq!(image, replay);
+    let second = transpose.mul_vector(&replay, &mut ());
+    match product(&columns, bounds.as_deref()) {
+        Err(step) => {
+            assert_eq!(second.unwrap_err(), overflow);
+            Outcome::Replayed(step)
+        }
+        Ok(expected) => {
+            assert_eq!(json!(second.unwrap()), json!(expected));
+            if expected.is_some() {
+                Outcome::Complete {
+                    rows: R,
+                    columns: C,
+                }
+            } else {
+                Outcome::Empty
             }
         }
     }
 }
 
-/// Check one arbitrary byte string; empty input is a no-op.
+/// Return the last checked action for one byte string, or NoInput for an empty slice.
 /// The low six tag bits modulo seven select 0x0, 0x3, 3x0, 2x3, 3x2, 1x33 or
 /// 33x1. The remaining tag bits select endpoint encoding inside shape. This
 /// bounds generated dimensions independently of payload length. All malformed
 /// cases must match the predicted failure; assertion panics signal regressions.
-pub fn check(data: &[u8]) {
-    let Some(&tag) = data.first() else { return };
+pub fn check(data: &[u8]) -> Outcome {
+    let Some(&tag) = data.first() else {
+        return Outcome::NoInput;
+    };
     match (tag & 63) % 7 {
         0 => shape::<0, 0>(data),
         1 => shape::<0, 3>(data),

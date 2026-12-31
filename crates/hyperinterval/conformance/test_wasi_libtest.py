@@ -143,11 +143,36 @@ class Evidence(unittest.TestCase):
 
 
 class LatticeEvidence(unittest.TestCase):
-    """Match concatenated guest suites and the two authored-source receipts."""
+    """Match concatenated guest suites and source replay receipts."""
 
     @classmethod
     def setUpClass(cls):
         cls.wasm = runpy.run_path(str(driver.ROOT / "scripts/check_interval_wasm.py"))
+
+    def test_cartesian_witnesses(self):
+        """A passing subset cannot stand in for either replay suite or either IEEE path."""
+        required = self.wasm["required_lattice_cases"]("midpoint")
+        floating = {"exhaustive_strict_float_exact_oracles", "rectangular_ieee_products"}
+        for group, cases in {
+            "replay": {"arbitrary_dimensions_and_output_replay", "malformed_replay_and_empty_canonicalization",
+                       "unit_and_empty_products_have_distinct_replays", "receiving_scale_controls_the_replayed_product"},
+            "shape_replay": {"rectangular_replay_and_action", "retained_shape_inputs"},
+            "arithmetic": floating | {"shared_budget_copies_exhaustion_and_retry",
+                                      "ordered_relations_stop_before_unaffordable_lanes"},
+            "unqualified_cartesian": floating,
+        }.items():
+            for case in cases:
+                with self.subTest(group=group, missing=case):
+                    names = sorted((required.get(group, set()) | {"control"}) - {case})
+                    count = len(names)
+                    listing = "".join(f"{name}: test\n" for name in names) + f"\n{count} tests, 0 benchmarks\n"
+                    run = f"running {count} tests\n" + "".join(f"test {name} ... ok\n" for name in names)
+                    run += (f"\ntest result: ok. {count} passed; 0 failed; 0 ignored; "
+                            "0 measured; 0 filtered out; finished in 0.00s\n")
+                    check = self.wasm["lattice_count"]
+                    self.assertEqual(check(group, listing, run, set()), count)
+                    with self.assertRaisesRegex(SystemExit, case):
+                        check(group, listing, run, required.get(group, set()))
 
     def test_grouped_suites(self):
         """Zero-test harnesses remain explicit and other suites may reuse a name."""
@@ -174,9 +199,25 @@ class LatticeEvidence(unittest.TestCase):
         with self.assertRaises(SystemExit):
             count("fixture", listing, transcript, {"absent"})
 
-    def test_centered_replay(self):
+    def test_lattice_sources(self):
+        """Require the same authored sources on both receiving environments."""
+        entries = list(self.wasm["lattice_replays"]())
+        sources = {name: (features, case, wires) for name, features, case, wires in entries}
+        self.assertEqual(len(sources), len(entries))
+        for suite in ("affine_replay", "affine_chain_replay", "norm_replay"):
+            self.assertEqual(len(sources[suite][2]), 1)
+        for suite, count in [("width", 2), ("centered", 2), ("midpoint_radius", 3)]:
+            qualified = sources[f"qualified_{suite}_replay"]
+            unqualified = sources[f"unqualified_{suite}_replay"]
+            self.assertIn("float-enclosure-wasip1", qualified[0].split(","))
+            self.assertIn("float-enclosure", unqualified[0].split(","))
+            self.assertNotIn("float-enclosure-wasip1", unqualified[0].split(","))
+            self.assertEqual(qualified[1:], unqualified[1:])
+            self.assertEqual(len(qualified[2]), count)
+
+    def test_lattice_replay(self):
         """Record each source once inside the sole passing test, in either order."""
-        check = self.wasm["check_centered_replay"]
+        check = self.wasm["check_lattice_replay"]
         wires = {"FIXED": "[1]", "FLOAT": "[2]"}
         fixed = "HYPERINTERVAL_REPLAYED child FIXED=[1]\n"
         ieee = "HYPERINTERVAL_REPLAYED child FLOAT=[2]\n"
@@ -187,6 +228,7 @@ class LatticeEvidence(unittest.TestCase):
         check("fixture", good, "child", wires)
         check("fixture", start + fixed + ieee + end, "child", wires)
         for damaged in [
+            good.replace("\nok\n", "\nok\nFAILED\nok\n"),
             good.replace("\nok\n", "\nFAILED\n"), good.replace("test child ... ", ""),
             good.split(" 0 ignored")[0], good.replace(ieee, ""), good.replace(fixed, fixed * 2),
             good.replace(fixed, fixed + fixed.replace("[1]", "[2]")), good + ieee,

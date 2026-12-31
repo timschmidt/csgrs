@@ -733,3 +733,42 @@ fn rectangular_dyadic_products() {
         || DyadicBudget::new(1024, 10_000_000),
     );
 }
+
+#[cfg(feature = "dyadic")]
+#[test]
+/// Disjoint first coordinates decide both inclusion queries. Intersection still
+/// visits the next coordinate before canonicalizing the empty product. Reversing
+/// the lanes must surface the size failure first, even for the Boolean queries.
+fn ordered_relations_stop_before_unaffordable_lanes() {
+    use hyperlattice_interval::IntervalLatticeError;
+    use hyperlattice_interval::hyperinterval::{DyadicBudget, DyadicInterval as I, IntervalError};
+    let point = |n: i32| I::point(n.into(), 0).unwrap();
+    let source = [point(1), point(257)];
+    let target = [point(3), point(257)];
+    let small = || DyadicBudget::new(8, 1_000);
+    let failure = IntervalLatticeError::Scalar(IntervalError::SizeExhausted);
+    for reversed in [false, true] {
+        let mut a = source.clone();
+        let mut b = target.clone();
+        if reversed {
+            a.reverse();
+            b.reverse();
+        }
+        let m = IntervalMatrix::new(a.clone().map(|x| [x])).unwrap();
+        let n = IntervalMatrix::new(b.clone().map(|x| [x])).unwrap();
+        let x = IntervalVector::new(a).unwrap();
+        let y = IntervalVector::new(b).unwrap();
+        let expected = if reversed { Err(failure) } else { Ok(false) };
+        assert_eq!(x.subset_of(&y, &mut small()), expected);
+        assert_eq!(m.subset_of(&n, &mut small()), expected);
+        assert_eq!(x.interior_subset_of(&y, &mut small()), expected);
+        assert_eq!(m.interior_subset_of(&n, &mut small()), expected);
+        assert_eq!(x.intersection(&y, &mut small()), Err(failure));
+        assert_eq!(m.intersection(&n, &mut small()), Err(failure));
+        let mut retry = DyadicBudget::new(32, 1_000);
+        assert!(x.intersection(&y, &mut retry).unwrap().is_empty());
+        assert!(m.intersection(&n, &mut retry).unwrap().is_empty());
+        assert!(!x.subset_of(&y, &mut retry).unwrap());
+        assert!(!m.interior_subset_of(&n, &mut retry).unwrap());
+    }
+}

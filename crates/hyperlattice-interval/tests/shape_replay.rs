@@ -43,15 +43,31 @@ fn rectangular_replay_and_action() {
 /// Replay five unchanged regression byte strings through the full shared oracle.
 /// They retain prefix overflow, overflow after replay (product and accumulated
 /// sum), a 33-lane quarter-grid case, and malformed bounds after an empty lane.
-/// Filename labels identify witnesses; the oracle derives outcomes from bytes.
+/// Require distinct outcomes even if a payload is truncated or replaced with
+/// another valid input. The malformed edit must put null before reversed bounds.
 fn retained_shape_inputs() {
-    for input in [
-        include_bytes!("fixtures/shapes/prefix-overflow.bin").as_slice(),
-        include_bytes!("fixtures/shapes/replayed-overflow.bin").as_slice(),
-        include_bytes!("fixtures/shapes/replayed-sum-overflow.bin").as_slice(),
-        include_bytes!("fixtures/shapes/wide-quarter-grid.bin").as_slice(),
-        include_bytes!("fixtures/shapes/empty-before-invalid.bin").as_slice(),
-    ] {
-        oracle::check(input);
-    }
+    use oracle::{Outcome, Overflow};
+    assert_eq!(
+        oracle::check(include_bytes!("fixtures/shapes/prefix-overflow.bin")),
+        Outcome::Initial(Overflow::Prefix)
+    );
+    assert_eq!(
+        oracle::check(include_bytes!("fixtures/shapes/replayed-overflow.bin")),
+        Outcome::Replayed(Overflow::Product)
+    );
+    assert_eq!(
+        oracle::check(include_bytes!("fixtures/shapes/replayed-sum-overflow.bin")),
+        Outcome::Replayed(Overflow::Prefix)
+    );
+    assert_eq!(
+        oracle::check(include_bytes!("fixtures/shapes/wide-quarter-grid.bin")),
+        Outcome::Complete {
+            rows: 1,
+            columns: 33
+        }
+    );
+    let malformed = include_bytes!("fixtures/shapes/empty-before-invalid.bin");
+    // Shape 2×3, mode three edits the first row, outer null vector.
+    assert_eq!(&malformed[..4], &[3, 3, 6, 0]);
+    assert_eq!(oracle::check(malformed), Outcome::InvalidMatrix);
 }

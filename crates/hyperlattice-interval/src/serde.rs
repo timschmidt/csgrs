@@ -7,6 +7,9 @@
 //! These codecs have no arithmetic context or total input-work limit. Inline arrays
 //! scale with dimensions/capacity, while element codecs and formats can allocate.
 //! Serializer failure may leave partial output in its sink; no rollback is provided.
+//! The caller supplies the source schema. Fixed numerators acquire their scale
+//! from the receiving type. Absent arrays and absent rows carry no length for
+//! the missing dimension. See the [replay contract](crate#replay-needs-the-source-type).
 
 use crate::{
     AffineChain, AffineImage, AffineMap, AffineSource, IntervalArithmetic, IntervalMatrix,

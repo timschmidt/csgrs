@@ -86,6 +86,8 @@ fn malformed_replay_and_empty_canonicalization() {
 /// Decode unit products separately from JSON null and preserve the matrix encodings.
 /// The vector `[]` and matrix `[[],[]]` denote nonempty units; null denotes canonical empty.
 /// Vector inequality and matrix re-encoding guard against collapsing these cases.
+/// An absent row carries no column count. The receiving type determines the
+/// dimension of the transposed zero-row unit and its image of the unit vector.
 fn unit_and_empty_products_have_distinct_replays() {
     let unit: IntervalVector<I, 0> = serde_json::from_str("[]").unwrap();
     let empty: IntervalVector<I, 0> = serde_json::from_str("null").unwrap();
@@ -96,4 +98,34 @@ fn unit_and_empty_products_have_distinct_replays() {
     assert!(unit.is_singleton() && empty.is_empty());
     assert_eq!(serde_json::to_string(&unit).unwrap(), "[[],[]]");
     assert_eq!(serde_json::to_string(&empty).unwrap(), "null");
+    let wire = serde_json::to_string(&unit.transpose(&mut ()).unwrap()).unwrap();
+    assert_eq!(wire, "[]");
+    let other: IntervalMatrix<I, 0, 3> = serde_json::from_str(&wire).unwrap();
+    let transposed = other.transpose(&mut ()).unwrap();
+    let image = transposed
+        .mul_vector(&IntervalVector::new([]).unwrap(), &mut ())
+        .unwrap();
+    assert_eq!(image.lanes(), Some(&[I::point(0).unwrap(); 3]));
+}
+
+#[test]
+/// The same raw matrix and vector encode 1/2 times 2 on a quarter grid
+/// and 2 times 8 on a whole grid. Rescaling the first result preserves one.
+fn receiving_scale_controls_the_replayed_product() {
+    /// Quarter-grid endpoints give the authored numerators their original meaning.
+    type Q = FixedInterval<i32, 2>;
+    let matrix = IntervalMatrix::new([[Q::point(2).unwrap()]]).unwrap();
+    let vector = IntervalVector::new([Q::point(8).unwrap()]).unwrap();
+    let wire = serde_json::to_string(&(matrix, vector)).unwrap();
+    assert_eq!(wire, "[[[[2,2]]],[[8,8]]]");
+    let (a, x): (IntervalMatrix<Q, 1, 1>, IntervalVector<Q, 1>) =
+        serde_json::from_str(&wire).unwrap();
+    let one = a.mul_vector(&x, &mut ()).unwrap().into_lanes().unwrap()[0];
+    assert_eq!(one.bounds(), Some((4, 4)));
+    assert_eq!(one.rescale::<0>().unwrap(), I::point(1).unwrap());
+    let (a, x): (IntervalMatrix<I, 1, 1>, IntervalVector<I, 1>) =
+        serde_json::from_str(&wire).unwrap();
+    let sixteen = a.mul_vector(&x, &mut ()).unwrap();
+    assert_eq!(sixteen.lanes(), Some(&[I::point(16).unwrap()]));
+    assert_eq!(serde_json::to_string(&(a, x)).unwrap(), wire);
 }
