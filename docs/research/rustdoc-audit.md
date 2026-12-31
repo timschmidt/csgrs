@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 898 Rust files match explicit versions and 2,750
+At this checkpoint 903 Rust files match explicit versions and 2,745
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66828,8 +66828,10 @@ Review the solid builder and the remaining wire and contour proofs.
 Beyond the [selected cone rulings](rustdoc-audit.part-6.md#selected-cone-rulings-31-december-2026),
 investigate selected angular fields without a scalar view and long
 chains of reassembled cuts. Finish the measurement and wire modules.
-Check strict sign decisions on the expanded half-angle expression
-in `cone-circle-point-query.json` against its radical coordinates.
+Beyond the [signed arctangent half angles](rustdoc-audit.part-6.md#signed-arctangent-half-angles-31-december-2026),
+measure repeated reads of shared angles and the cost of declines on
+unrelated trigonometric expressions. Check general expanded coordinates
+and angle forms with multiple independent arctangents.
 Check boxed results and retained capacity when many
 endpoint contacts coalesce.
 Check the other parameter-pair selectors and cache paths in

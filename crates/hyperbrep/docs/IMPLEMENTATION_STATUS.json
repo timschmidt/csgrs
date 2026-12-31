@@ -7420,6 +7420,36 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.part-6.md#selected-cone-rulings-31-december-2026",
       "limits": "Requires scalar longitude and supported slant arithmetic. The apex has no regular normal. Chart transport requires a similarity. The rectangle proof still requires complete side coverage after reassembly. No general cone Boolean or arbitrary selected-angle claim."
+    },
+    {
+      "id": "signed-arctangent-half-angles",
+      "source_base_revision": "a6f81d2a4",
+      "properties": [
+        "P1",
+        "P2",
+        "P3",
+        "P4",
+        "P6",
+        "P8",
+        "P9",
+        "P10",
+        "P11",
+        "P17",
+        "P18",
+        "P19",
+        "P20",
+        "P26",
+        "P30"
+      ],
+      "change": "Compare the expanded endpoint in cone-circle-point-query.json directly with (-sqrt(5), 2 sqrt(5)). Hyperreal selects signed roots for recognized dyadic subdivisions of a rational arctangent rotated by quarter turns. Both policies give exact receipts and retain the stored endpoint.",
+      "source": "../../hyperreal/src/computable/node/radical_tower.rs",
+      "regressions": [
+        "captured_cone_half_angle_certifies_under_both_policies",
+        "captured_cone_circle_point_query_replays_cold",
+        "cone_overlap_contacts_keep_boundary_endpoint_images"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.part-6.md#signed-arctangent-half-angles-31-december-2026",
+      "limits": "Principal arctangent of a recognized rational with integral quarter turns and up to ten halvings. The independent Laurent, radical and coefficient guards can decline earlier. General expanded coordinates and arbitrary selected longitudes remain open."
     }
   ],
   "work_packages": [

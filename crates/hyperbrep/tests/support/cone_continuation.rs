@@ -348,7 +348,7 @@ pub fn imported_parts() {
 /// Read the captured circle once per witness. Pin its center,
 /// start, end quadrant, direction and on-circle query so an
 /// off-circle substitute cannot satisfy the exclusion check.
-fn circle_fixture() -> [hypercurve::Point2; 4] {
+pub(super) fn circle_fixture() -> [hypercurve::Point2; 4] {
     let raw: serde_json::Value =
         serde_json::from_str(include_str!("../fixtures/cone-circle-point-query.json")).unwrap();
     let [start, end, center, query] = ["start", "end", "center", "point"].map(|name| {

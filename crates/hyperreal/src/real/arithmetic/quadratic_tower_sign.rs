@@ -115,10 +115,15 @@ impl Real {
     /// earlier roots.
     ///
     /// This extends [`Self::quadratic_tower_sign`] to several independent or
-    /// nested radicals, including retained `sin(pi/8)` and `sin(3pi/8)`
-    /// leaves through their selected half-angle roots. `None` means the
-    /// expression leaves that supported tower or exceeds this query's size
-    /// guards; the value and its symbolic representation are unchanged.
+    /// nested radicals, including retained `sin(π/8)` and `sin(3π/8)`.
+    /// Sine and cosine leaves also admit recognized angles
+    /// `(k π/2 ± atan(q)) / 2ⁿ` for integral k, rational q and 0 ≤ n ≤ 10.
+    /// The arctangent is principal. Each halving uses the signed quadrant
+    /// of the unwrapped angle to select the root. Recognition requires the
+    /// retained angle to reduce to this form within the Laurent reader's
+    /// guards. The independent generator and coefficient limits still apply.
+    /// A decline returns `None` and leaves the symbolic representation intact.
+    ///
     /// As with [`Self::quadratic_tower_sign`], zero/rational cases return directly and the
     /// outer scale is handled only through its sign. The general payload path
     /// currently limits recognized nodes, generators, terms and coefficient bits;
@@ -130,6 +135,16 @@ impl Real {
     /// distinguish unsupported syntax, invalid radicands and guard exhaustion,
     /// nor certify universal undecidability. No precision/policy argument changes
     /// these recognizer limits, and no cancellation receipt is returned.
+    ///
+    /// ```
+    /// use hyperreal::{Real, RealSign};
+    /// let angle = ((Real::from(3) / Real::from(4))?.atan()?
+    ///     - (Real::pi() / Real::from(2))?) / Real::from(2);
+    /// let x = Real::from(5) * angle?.sin();
+    /// let residual = x + Real::from(5).sqrt()?;
+    /// assert_eq!(residual.radical_tower_sign(), Some(RealSign::Zero));
+    /// # Ok::<(), hyperreal::Problem>(())
+    /// ```
     pub fn radical_tower_sign(&self) -> Option<RealSign> {
         let scale_sign = real_sign_from_num(self.rational.sign());
         if scale_sign == RealSign::Zero || matches!(self.class, One) {
@@ -515,9 +530,10 @@ mod radical_tower_real_tests {
     }
 
     #[test]
-    /// Check pi declines and an exact positive integer succeeds. Despite the test name,
-    /// this body contains no negative-radicand construction and establishes no such rejection.
+    /// Reject a negative radical before constructing its square root.
+    /// A bare π has no recognized tower, while an integer is a rational leaf.
     fn negative_radicands_and_non_radicals_decline() {
+        assert_eq!((-root(2)).sqrt(), Err(crate::Problem::SqrtNegative));
         assert_eq!(Real::pi().radical_tower_sign(), None);
         assert_eq!(Real::from(3).radical_tower_sign(), Some(RealSign::Positive));
     }

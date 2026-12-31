@@ -305,6 +305,80 @@ impl RadicalTower {
         }
     }
 
+    /// Project a sine or cosine at (k π/2 ± atan(q)) / 2ⁿ for integral k
+    /// and rational q. The existing Laurent reader must prove the angle
+    /// recipe, including a zero constant term. It has its own depth and
+    /// node guards and assumes all operands are defined.
+    ///
+    /// Only the last step needs a sine. Earlier steps take signed cosine
+    /// roots. Limit the number of halvings even if roots collapse or repeat.
+    /// A guard failure or unrecognized form leaves the source unchanged.
+    fn divided_atan_coordinate(
+        &mut self,
+        argument: &Computable,
+        sine: bool,
+    ) -> Option<RadicalElement> {
+        let form = argument.pi_atan_laurent_form(64)?;
+        if form.atan.is_zero() || !form.constant.is_zero() {
+            return None;
+        }
+        let depth = form.atan.dyadic_denominator_shift()?;
+        if depth > RADICAL_TOWER_MAX_GENERATORS as u64 {
+            return None;
+        }
+        let full = form.scaled(Rational::new(1 << depth));
+        let reflected = full.atan.sign() == Sign::Minus;
+        let turns = &full.pi * Rational::new(2);
+        let mut quadrant = BigInt::from_biguint(turns.sign(), turns.integer_magnitude()?.clone());
+        let (swap, sin_sign, cos_sign, operand) = full.quarter_turn_parts()?;
+        let q = operand.exact_rational()?;
+        if q.numerator().bits() + q.denominator().bits() > RADICAL_TOWER_MAX_COEFFICIENT_BITS {
+            return None;
+        }
+
+        // In quarter turns the signed atan term lies strictly between
+        // −1 and 1. Its sign therefore determines floor(k ± 2 atan(q)/π).
+        // Floor division by 2 at each halving works for negative turns too.
+        if !q.is_zero() && ((q.sign() == Sign::Minus) != reflected) {
+            quadrant -= 1;
+        }
+
+        // sin(atan(q)) = q/h, cos(atan(q)) = 1/h, h = √(1 + q²) > 0.
+        let inverse_square = (Rational::one() + &q * &q).inverse().ok()?;
+        let radicand = RadicalElement::Rational(inverse_square);
+        if !radicand.within_budget() {
+            return None;
+        }
+        let mut value = self.square_root(radicand)?;
+        let start_sine = depth == 0 && sine;
+        if start_sine != swap {
+            value = value.scale(&q);
+        }
+        let sign = if start_sine { sin_sign } else { cos_sign };
+        if sign == Sign::Minus {
+            value = value.neg();
+        }
+        let half = Rational::fraction(1, 2).expect("two is nonzero");
+        for level in 1..=depth {
+            let take_sine = sine && level == depth;
+            let signed_cos = if take_sine { value.neg() } else { value };
+            let radicand = RadicalElement::Rational(Rational::one())
+                .add(signed_cos)
+                .scale(&half);
+            if !radicand.within_budget() {
+                return None;
+            }
+            value = self.square_root(radicand)?;
+            // Bits of the signed floor give the quadrant modulo four.
+            // Sine is negative in quadrants 2 and 3, cosine in 1 and 2
+            // (zero based). On an axis the vanishing root stays zero.
+            if quadrant.bit(level + 1) ^ (!take_sine && quadrant.bit(level)) {
+                value = value.neg();
+            }
+        }
+        Some(value)
+    }
+
     /// Select the principal root after proving the radicand sign: zero collapses and negative declines.
     /// For positive input, first try a rational root, then reuse an exactly equal retained
     /// radicand tree, then append a generator if its count permits. Tree comparison is
@@ -354,9 +428,9 @@ fn rational_square_root(value: &Rational) -> Option<Rational> {
 /// Recognize exact rational shortcuts, sqrt(2) and sqrt(3) constants, ring operations,
 /// inverse, binary shifts, square roots (including NthRoot index two), and rational
 /// three-term combinations. Zero weights still require coefficient reduction.
-/// Retained PrescaledSin leaves admit only arguments recognized as pi/8 or 3*pi/8;
-/// positive half-angle roots prove their values without replacing the sine nodes.
-/// The separate pi-multiple recognizer owns its own traversal limits.
+/// Retained sine leaves admit π/8 and 3π/8. Sine and cosine can also
+/// use signed half angles of a quarter turn plus a rational arctangent.
+/// The π-multiple and Laurent readers have separate traversal guards.
 ///
 /// The node guard counts completed memo entries, not pending stack depth or total
 /// work. Exact-rational shortcuts bypass element-size checks; other completed nodes
@@ -394,10 +468,8 @@ fn radical_tower_sign_of(value: &Computable) -> Option<RealSign> {
             pending.push((current, true));
             match &current.internal.approximation {
                 Approximation::Constant(SharedConstant::Sqrt2 | SharedConstant::Sqrt3) => {}
-                // These retained trigonometric leaves have a selected exact
-                // radical value. Their pi-scaled arguments are recognized
-                // separately with the existing bounded scalar recognizer.
-                Approximation::PrescaledSin(_) => {}
+                // The angle need not itself belong to a radical tower.
+                Approximation::PrescaledSin(_) | Approximation::PrescaledCos(_) => {}
                 Approximation::Negate(child)
                 | Approximation::Offset(child, _)
                 | Approximation::Inverse(child)
@@ -429,8 +501,9 @@ fn radical_tower_sign_of(value: &Computable) -> Option<RealSign> {
             Approximation::Constant(SharedConstant::Sqrt3) => {
                 tower.square_root(RadicalElement::Rational(Rational::new(3)))?
             }
-            Approximation::PrescaledSin(argument) => {
-                let angle = argument.pi_rational_multiple()?;
+            Approximation::PrescaledSin(argument)
+                if let Some(angle) = argument.pi_rational_multiple() =>
+            {
                 let root_sign = if angle == Rational::fraction(1, 8).expect("eight is nonzero") {
                     -1
                 } else if angle == Rational::fraction(3, 8).expect("eight is nonzero") {
@@ -446,6 +519,12 @@ fn radical_tower_sign_of(value: &Computable) -> Option<RealSign> {
                     .add(root.scale(&Rational::from(root_sign)))
                     .scale(&Rational::fraction(1, 4).expect("four is nonzero"));
                 tower.square_root(radicand)?
+            }
+            Approximation::PrescaledSin(argument) => {
+                tower.divided_atan_coordinate(argument, true)?
+            }
+            Approximation::PrescaledCos(argument) => {
+                tower.divided_atan_coordinate(argument, false)?
             }
             Approximation::Negate(value) => child(value)?.neg(),
             Approximation::Offset(value, shift) => {

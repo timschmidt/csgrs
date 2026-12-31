@@ -49,3 +49,61 @@ fn captured_cone_circle_point_query_replays_cold() {
 fn cone_overlap_contacts_keep_boundary_endpoint_images() {
     acceptance::overlap_contacts();
 }
+
+/// Replay the original expression independently under each policy.
+/// Count the radical proofs and forbid approximate terminal decisions.
+#[test]
+fn captured_cone_half_angle_certifies_under_both_policies() {
+    for policy in [
+        hyperlimit::PredicatePolicy::STRICT,
+        hyperlimit::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        let check = || {
+            use hyperreal::Real;
+            let [_, end, _, _] = acceptance::circle_fixture();
+            // The archived angle a = (atan(3/4) − π/2)/2 has cos(2a) = 3/5.
+            // The quadrant checks select 5 sin(a) = −√5 and 5 cos(a) = 2√5.
+            let root = Real::from(5).sqrt().unwrap();
+            let before = serde_json::to_string(&[end.x(), end.y()]).unwrap();
+            for (actual, expected) in [
+                (end.x().clone(), -&root),
+                (end.y().clone(), Real::from(2) * &root),
+                (end.x() * end.x(), 5.into()),
+                (end.x() * end.y(), (-10).into()),
+                (end.x() * Real::from(-2), end.y().clone()),
+            ] {
+                assert!(matches!(
+                    hyperlimit::compare_reals(&actual, &expected, policy),
+                    hyperlimit::PredicateOutcome::Decided {
+                        value: std::cmp::Ordering::Equal,
+                        certainty: hyperlimit::Certainty::Exact,
+                        ..
+                    }
+                ));
+            }
+            assert!(
+                hypercurve::CurvePoint2::from(end.clone())
+                    .coincides_with(&hypercurve::Point2::new(-&root, Real::from(2) * root).into())
+                    .unwrap()
+            );
+            assert_eq!(serde_json::to_string(&[end.x(), end.y()]).unwrap(), before);
+        };
+        #[cfg(feature = "dispatch-trace")]
+        {
+            use hyperreal::dispatch_trace;
+            dispatch_trace::reset();
+            dispatch_trace::with_recording(check);
+            let trace = dispatch_trace::take_trace();
+            assert_eq!(
+                trace.path_count("hyperlimit", "resolve_real_sign_direct", "radical-tower"),
+                6
+            );
+            assert_eq!(
+                trace.path_count("hyperlimit", "approximate_real_sign", "decided"),
+                0
+            );
+        }
+        #[cfg(not(feature = "dispatch-trace"))]
+        check();
+    }
+}

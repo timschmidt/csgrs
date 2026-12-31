@@ -17326,3 +17326,127 @@ digest `f604d0aee34da7afc213455f9af81e14e1a071298f3ac336361c2e29462432a1`).
 - Whole-file SHA-256 `crates/hyperbrep/tests/support/closed_cone.rs` `90427742f7c049335ede4a2dfead55bc1cc24a906caf496ffc0979d03911819f`
 - Whole-file SHA-256 `crates/hyperbrep/tests/cone_continuation.rs` `22fe81285b08be9b4f20f6c2f816e815f62a89af3ef397dfd0b3a5fec0c5d50b`
 - Whole-file SHA-256 `crates/hyperbrep/tests/support/cone_continuation.rs` `0ba831bee4e91078ed018c14ac67195a69a0ef0473e06866a0aea661ed1c86a4`
+
+## Signed arctangent half angles (31 December 2026)
+
+### Reproduction and ownership
+
+This closes the [expanded endpoint comparison](#source-review-and-open-scalar-comparison)
+from the preceding review. At `a6f81d2a481a8c2cc9e161e8608a03429e3c4937`
+the 68 focused tower and rotation tests passed. Asking each of two existing
+cold fixtures to compare the terminal x directly with −√5 returned no
+decision. Three raw scalar witnesses also failed. Copying only the final
+resolver test into a fresh archive of the parent reproduced an undecided
+negative residual. These checks concern P1–P4, P6, P8–P11, P17–P20, P26
+and P30. Hyperreal owns the scalar proof. Hyperlimit decides when to use
+it and reports certainty. Hypercurve and Hyperbrep consume the proof
+without changing the JSON or introducing a second trigonometric evaluator.
+
+### Exact sign and limits
+
+For a recognized angle `(k π/2 ± atan(q)) / 2ⁿ`, the Laurent reader
+must recover one principal arctangent, zero rational translation, an
+integral quarter-turn count k after rescaling and multiplier ±1. Require
+a recognized rational q. The unrotated cosine is the positive root of
+`1/(1+q²)` and the sine is q times that root. The existing quarter-turn
+permutation and signs supply the rotated pair. The signed arctangent
+contributes strictly between −1 and 1 quarter turns, so the floor is k
+or k−1 according to its sign. Zero leaves k unchanged.
+
+At step j the new floor is the original floor divided by 2ʲ and rounded
+down. Its low two bits select the quadrant, including negative rotations
+and counts wider than a machine word. Use the signed cosine at each
+intermediate step and the requested coordinate at the last. The selected
+magnitudes are the principal roots of `(1 ± cos θ)/2`. A vanishing root
+is zero on either side of a quadrant boundary. Preserve the existing
+pure π eighth-angle sine cases.
+
+This proof assumes defined scalar operands. It uses the Laurent reader
+at depth 64 and permits up to ten halvings. The tower separately caps
+generators at ten, completed memo entries at 256, terms at 256 and
+coefficient size at 4,096 bits. A non-square normalization can consume
+a generator before any halving. Intermediate arithmetic, pending depth,
+earlier recognizers and total work have no common bound here. A decline
+can be cached for the same representation. It gives no impossibility,
+exhaustion or cancellation receipt. No new public entry point or
+serialized form is needed.
+
+### Whole-file review
+
+- Followed the recursive coefficient operations, sign comparison,
+  partial inverses, principal root selection, iterative traversal and
+  exact-sign cache in Hyperreal. Checked the public tower queries,
+  outer scales, compaction, algebraic data, conjugate restrictions and
+  test evidence against the private representations. The public
+  `radical_tower_sign` example is executable. The earlier
+  `negative_radicands_and_non_radicals_decline` gap now has both a
+  public `SqrtNegative` assertion and an independent raw invalid root
+  which cannot acquire a valid sign. Strengthened immediate clone
+  and repeated coarse/fine/coarse checks before equality can prime
+  the compacted graph. Signal inheritance remains separate from
+  numerical cancellation.
+- Read the raw graph builders and all rotation and refusal cases.
+  Rotated 3-4-5 triangles cover both signs and turns −9 through 9.
+  Further cases cover reflection, axes, very large signed rotations,
+  a second halving, nested irrational roots, inverse zero, shifts by
+  ±2⁻²⁵⁶, repeated queries, invalid translations and growth guards.
+- Traced Hyperlimit's callback and direct decisions, structural sum
+  ordering, strict-first composite replay, unknown hints and terminal
+  qualification. The first test draft expected radical dispatch for
+  the simplified public expression. Observing both paths showed
+  structural evidence already sufficed. Kept that case and added
+  `10 sin²(a/2) − 5 + 2√5` with a = (atan(3/4) − π/2)/2.
+  For each resolver and policy, both expressions give exact zero and
+  exact signs at ±2⁻⁶⁰⁰. The 24 fresh evaluations require twelve
+  structural decisions, twelve radical decisions and zero approximate
+  terminals. The unrelated angle-addition control still exercises
+  the terminal policy.
+- Rechecked the two cone test sources against their previously reviewed
+  versions. The shared reader gains parent visibility. Each policy
+  gets a new decode for the additional comparison test, leaving the
+  original cold arc and overlap paths independent. Rational coefficient
+  collection on the fixture gives a with cos(2a) = 3/5 and −π/4 < a < 0.
+  For x = 5 sin(a), y = 5 cos(a), both policies certify x = −√5,
+  y = 2√5, x² = 5, xy = −10 and −2x = y. The planar points coincide
+  and serializing the stored pair before and after gives identical
+  bytes. The complete fixture and comparison check uses six direct
+  radical decisions per policy and no terminal approximation.
+
+### Verification
+
+- Stable formatting and affected all-feature Clippy checks passed.
+  Hyperreal passed 1,267 library tests and 53 doctests. Four existing
+  multi-billion-bit allocation stresses stayed ignored. Hyperlimit
+  passed 298 library and 43 integration tests. With default features
+  disabled the focused runs passed 72 and six respectively. Rust
+  1.95.0 passed 72 and seven with all features.
+- Hypercurve passed 85 incidence, arc and SVG replay tests. Hyperbrep
+  passed 48 optimized tests across eight suites, three focused checks
+  each with all and no default features in debug, and six optimized
+  WASI checks. Only test bodies changed after the downstream builds.
+  The final unit runs and expanded inventories cover those additions.
+- Nightly public and private HTML and JSON inventories for Hyperreal,
+  Hyperlimit and Hyperbrep checked 541, 261 and 1,682 fields. Public
+  and private page counts were 141/803, 628/1,023 and 427/1,771.
+  All link and derived-method checks passed. Expanded test inventories
+  matched 1,271, 298 and eight documented tests respectively, the last
+  for cone continuation. The focused nightly executions passed.
+- Literal docs covered 1,301 block locals and 104,250 of 106,207 parsed
+  declarations. The remaining module declarations resolve to 1,954
+  inner comments and three README inclusions. Checked all 115 integration
+  digests. The CORE report still matches 40 archived failures, four
+  controls and five R9 rows. No new CORE run or finding. Full workflows
+  remain waived. No paired speed or memory claim.
+
+Local evidence branch `rustdoc-half-angle-20261231` at
+`a4993ad13afd1f4580ac3751d42a170fc07866ef` retains
+`docs/evidence/2026-12-31-half-angle` (103 files, 419,458 bytes,
+digest `d0bafe15376cfcf9b97c0edf63bb6f707f437c6370ab781dae0fea3db215628e`).
+
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/radical_tower.rs` `8bf703dad0d216b1b23a307b2bb2fd80a069b61355549f2871abdada330169f3`
+- Whole-file SHA-256 `crates/hyperreal/src/computable/node/radical_eighth_angle_tests.rs` `5abfebec8990592a37ea4b982ec85222c954748922c0e873fed019c28aaad0b6`
+- Whole-file SHA-256 `crates/hyperreal/src/real/arithmetic/quadratic_tower_sign.rs` `81ed7bf05b052bc45df36ce57c31cfe02d7e9c17d463410b1345994c49f9d8a5`
+- Whole-file SHA-256 `crates/hyperbrep/tests/cone_continuation.rs` `333c73b0b4f772abcf51486546df165c0705d7b5cdfa87fb6600f4c1075ad2bd`
+- Whole-file SHA-256 `crates/hyperbrep/tests/support/cone_continuation.rs` `b7ffc67c5f5e61177074ab3b7816872f3ce1bb25ba7fee3fce36ece22c3d9ab8`
+- Whole-file SHA-256 `crates/hyperlimit/src/resolve.rs` `ea57568ea940f6a9e1835ca7cfae09f2c27105f18733b191454aec35a1b9c84e`
+- Whole-file SHA-256 `crates/hyperreal/src/real/arithmetic/quadratic_tower_sign_retention_tests.rs` `439beef70dd4528d3fe3b386e122e6cb4f971c00184d36b4641fb8ff31cfb687`

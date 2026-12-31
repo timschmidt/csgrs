@@ -14,6 +14,19 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Signed arctangent half angles (31 December 2026)
+
+Keep the [signed radical projection](rustdoc-audit.part-6.md#signed-arctangent-half-angles-31-december-2026).
+The archived cone endpoint now takes six exact radical decisions per
+policy across the fixture and its coincidence checks. A public constructor
+can expose the same equality structurally. A second halving needs one
+radical decision per resolver for each tested residual. The new path
+visits an angle through the bounded Laurent reader and can build a
+principal root for the initial normalization and each halving. The
+tower remains local to the query. None of these counts bounds total
+allocation or measures a speed change. At phase close measure repeated
+reads of shared angles and declines on unrelated trigonometric inputs.
+
 ### Selected cone rulings (31 December 2026)
 
 Keep [selected cone evaluation and seam replay](rustdoc-audit.part-6.md#selected-cone-rulings-31-december-2026).

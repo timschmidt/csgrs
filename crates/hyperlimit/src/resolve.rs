@@ -577,6 +577,79 @@ mod tests {
         assert!(matches!(unknown, PredicateOutcome::Unknown { .. }));
     }
 
+    /// Exact half-angle equality and either sign one binary step of size
+    /// 2⁻⁶⁰⁰ away must survive the -512 refinement boundary. Reconstruct
+    /// each residual separately so the first resolver cannot prime the other.
+    #[test]
+    fn half_angle_precedes_terminal_approximation() {
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            for (n, expected) in [(-1, Sign::Negative), (0, Sign::Zero), (1, Sign::Positive)] {
+                for (direct, nested) in [(false, false), (true, false), (false, true), (true, true)]
+                {
+                    let atan = Real::from(Rational::fraction(3, 4).unwrap())
+                        .atan()
+                        .unwrap();
+                    let angle =
+                        ((atan - (Real::pi() / Real::from(2)).unwrap()) / Real::from(2)).unwrap();
+                    let root = Real::from(5).sqrt().unwrap();
+                    // 5 sin(a) = −√5, 5 cos(a) = 2√5. Halve again to
+                    // retain a nested root with 10 sin²(a/2) = 5 − 2√5.
+                    let zero = if nested {
+                        let s = (angle / Real::from(2)).unwrap().sin();
+                        Real::from(10) * (&s * &s) - Real::from(5) + Real::from(2) * root
+                    } else {
+                        Real::from(5) * angle.sin() + root
+                    };
+                    let residual = zero + Real::from(n) * Real::from(2).powi_i64(-600).unwrap();
+                    let need = RefinementNeed::RealRefinement;
+                    let resolve = || {
+                        if direct {
+                            resolve_real_sign_direct(&residual, policy, need)
+                        } else {
+                            resolve_real_sign(&residual, policy, || None, || None, need)
+                        }
+                    };
+                    #[cfg(feature = "dispatch-trace")]
+                    let outcome = {
+                        use hyperreal::dispatch_trace as trace;
+                        trace::reset();
+                        let outcome = trace::with_recording(resolve);
+                        let paths = trace::take_trace();
+                        let name = if direct {
+                            "resolve_real_sign_direct"
+                        } else {
+                            "resolve_real_sign"
+                        };
+                        assert_eq!(
+                            paths.path_count("hyperlimit", name, "radical-tower"),
+                            u64::from(nested)
+                        );
+                        assert_eq!(
+                            paths.path_count("hyperlimit", name, "structural-real-facts"),
+                            u64::from(!nested)
+                        );
+                        assert_eq!(
+                            paths.path_count("hyperlimit", "approximate_real_sign", "decided"),
+                            0
+                        );
+                        outcome
+                    };
+                    #[cfg(not(feature = "dispatch-trace"))]
+                    let outcome = resolve();
+                    let stage = if nested {
+                        Escalation::Exact
+                    } else {
+                        Escalation::Structural
+                    };
+                    assert_eq!(
+                        outcome,
+                        PredicateOutcome::decided(expected, Certainty::Exact, stage)
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     /// Preserve cancellation to a positive 2^-600 value and its current structural exact decision.
     /// This fixture no longer requires the later normal-form stage to be reached.

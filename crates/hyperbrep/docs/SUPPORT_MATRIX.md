@@ -2231,9 +2231,16 @@ Hyperreal's shared exact relations and Hypercurve's retained circle/overlap
 witnesses to this finite domain. The original partition, native incidence
 capture, overlap trim and complete workflows are separate regressions. No
 topology epsilon, display chord, scalar formula in BREP or serialized proof
-privilege is introduced. General cone Boolean closure and standalone expanded
-coordinate queries remain open. Conical LINE-revolution STEP support is
-qualified separately below; native continuation alone does not establish exchange support.
+privilege is introduced.
+
+The [expanded endpoint check](../../../docs/research/rustdoc-audit.part-6.md#signed-arctangent-half-angles-31-december-2026)
+proves that the stored terminal point in `cone-circle-point-query.json` is
+`(−√5, 2√5)`. The signed half angle is `(atan(3/4) − π/2)/2`. Its sine is
+negative and its cosine is positive. Both policies certify the coordinates,
+their product and their linear relation before the planar coincidence check.
+The serialized expressions survive these comparisons unchanged. General
+expanded coordinates and cone Boolean closure remain open. The conical
+LINE-revolution STEP qualification below covers exchange separately.
 
 ## Exact conical LINE exchange
 

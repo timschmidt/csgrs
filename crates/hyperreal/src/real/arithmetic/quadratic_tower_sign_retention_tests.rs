@@ -53,6 +53,7 @@ fn retained_signs(family: u8, square: bool) {
             assert_eq!(original.certified_sign_until(0).sign(), Some(expected));
             assert_eq!(original.immediate_sign(), Some(expected));
             let original_clone = original.clone();
+            assert_eq!(original_clone.immediate_sign(), Some(expected));
             let compact = original.compact_quadratic_tower().unwrap();
             // These must precede equality reduction, which could prove and
             // cache an otherwise unavailable sign in the reconstructed graph.
@@ -68,10 +69,18 @@ fn retained_signs(family: u8, square: bool) {
                 );
             }
             let clone = compact.clone();
-            assert_eq!(clone.certified_sign_until(0).sign(), Some(expected));
+            assert_eq!(clone.immediate_sign(), Some(expected));
+            for precision in [0, -512, 0] {
+                assert_eq!(clone.certified_sign_until(precision).sign(), Some(expected));
+            }
             let repeated = compact.compact_quadratic_tower().unwrap();
             assert_eq!(repeated.immediate_sign(), Some(expected));
-            assert_eq!(repeated.certified_sign_until(0).sign(), Some(expected));
+            for precision in [0, -512, 0] {
+                assert_eq!(
+                    repeated.certified_sign_until(precision).sign(),
+                    Some(expected)
+                );
+            }
             assert_eq!(
                 original_clone.certified_sign_until(0).sign(),
                 Some(expected)
