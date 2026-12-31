@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperpath rectangular pad validation (2026-12-31)
+
+Match `RectPadError` from `PcbRectPad::new`, `PcbCardinalRectPad::new`,
+`PcbRoundedRectPad::new`, `PcbOrientedRectPad::new` and
+`PcbCardinalRectPad::effective_rect`. Callers that previously matched
+error strings should inspect `Invalid(check)` or
+`Unresolved { check, needed, stage }`. Keep the latter details when
+reporting a missing proof. The `RectPadCheck` names the local dimension,
+corner condition or unit direction. For the effective rectangle the
+dimensions are in board axes after rotation.
+
+Polygonal, oriented and obround clearance checks can now report a
+proved short despite an unresolved projection. They can also certify
+spacing without identifying a unique nearest feature. The reports
+still leave the axis gap and centerline intersection unset.
+
 ## Hyperpath segment endpoint comparison (2026-12-31)
 
 Replace `LinePathSegment::exact_endpoint_equal` with `same_endpoints`.

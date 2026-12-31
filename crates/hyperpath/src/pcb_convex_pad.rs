@@ -7,10 +7,7 @@
 
 use std::cmp::Ordering;
 
-use hyperlimit::{
-    Point2, PredicatePolicy, SegmentIntersection, classify_segment_intersection_with_facts,
-    compare_reals,
-};
+use hyperlimit::{Point2, PredicatePolicy, compare_reals};
 use hyperreal::{Real, RealExactSetFacts};
 
 use crate::pcb::{
@@ -18,11 +15,9 @@ use crate::pcb::{
     PcbBoardOutline, PcbTrace, TraceClearanceReport,
 };
 use crate::pcb_shared::{
-    classify_swept_distance, edge_cross, pad_margin_report, polygon_edges,
-    polygon_signed_area_twice, segment_segment_distance_squared, unknown_pad_board_report,
-    unknown_trace_report, update_minimum_distance, vertex_extrema,
+    edge_cross, pad_margin_report, polygon_pad_spacing, polygon_signed_area_twice,
+    unknown_pad_board_report, vertex_extrema,
 };
-use crate::segment::LinePathSegment;
 
 /// Cached facts for an exact convex polygon PCB pad.
 #[derive(Clone, Debug, PartialEq)]
@@ -59,7 +54,9 @@ pub struct PcbConvexPad {
 
 impl PcbConvexPad {
     /// Admit a simple copper boundary with strictly consistent turns and certified winding.
-    /// Four or more vertices require pairwise nonadjacent edge checks.
+    /// Require at least three vertices with implicit closure. Reject zero area,
+    /// collinear turns and undecided orientation. Four or more vertices
+    /// require pairwise nonadjacent edge checks, even with consistent turns.
     pub fn new(
         net: crate::pcb::NetId,
         layer: crate::pcb::TraceLayer,
@@ -125,11 +122,12 @@ impl PcbConvexPad {
 
 /// Check same-layer different-net clearance between a trace and a convex pad.
 ///
-/// Endpoint containment or centerline/edge intersection certifies contact.
-/// Otherwise the minimum exact squared distance between the trace segment and
-/// every retained pad edge is compared against the swept trace width plus the
-/// requested clearance. No pad tessellation, copper union, or floating
-/// tolerance participates in this decision.
+/// A contained endpoint or an edge intersection proves contact. For exterior
+/// traces, compare centerline distance with half the trace width, then with
+/// that radius plus the nonnegative spacing. Tangency shorts copper. Positive
+/// gaps may equal the rule. Distances need not be mutually ordered when each
+/// comparison with the limits is decisive. An unresolved possible short keeps
+/// the result unknown unless another candidate proves contact.
 pub fn check_trace_convex_pad_clearance(
     trace: &PcbTrace,
     pad: &PcbConvexPad,
@@ -144,14 +142,10 @@ pub fn check_trace_convex_pad_clearance(
             axis_gap: None,
         };
     }
-    let Some(distance_squared) =
-        segment_convex_polygon_distance_squared(trace.swept().centerline(), pad, policy)
-    else {
-        return unknown_trace_report();
-    };
-    classify_swept_distance(
-        distance_squared,
-        trace.swept().width(),
+    polygon_pad_spacing(
+        trace,
+        pad.vertices(),
+        |point| point_inside_convex_polygon(point, pad.vertices(), pad.orientation(), policy),
         required_clearance,
         policy,
     )
@@ -159,9 +153,10 @@ pub fn check_trace_convex_pad_clearance(
 
 /// Check exact clearance from a convex pad to an axis-aligned rectangular board.
 ///
-/// The rectangular board-envelope rule uses the exact extrema of the retained
-/// polygon vertices. This is a manufacturing clearance predicate, not a
-/// clipping or boolean operation.
+/// Supply a nonnegative spacing. Each margin at a vertex extremum must
+/// meet or equal it. Undecided extrema give an unknown status. Otherwise
+/// any failing margin proves a violation and the report can omit a minimum
+/// when the margins cannot be ordered.
 pub fn check_convex_pad_board_clearance(
     pad: &PcbConvexPad,
     board: &PcbBoardOutline,
@@ -179,42 +174,6 @@ pub fn check_convex_pad_board_clearance(
         board.max().y.clone() - max_y,
     ];
     pad_margin_report(&margins, required_clearance, policy)
-}
-
-/// Return zero on containment or edge contact, otherwise minimize the squared distance over the pad boundary.
-fn segment_convex_polygon_distance_squared(
-    segment: &LinePathSegment,
-    pad: &PcbConvexPad,
-    policy: PredicatePolicy,
-) -> Option<Real> {
-    if point_inside_convex_polygon(segment.start(), pad.vertices(), pad.orientation(), policy)?
-        || point_inside_convex_polygon(segment.end(), pad.vertices(), pad.orientation(), policy)?
-    {
-        return Some(Real::zero());
-    }
-    let edges = polygon_edges(pad.vertices(), policy)?;
-    let mut minimum = None;
-    for edge in &edges {
-        let intersection = classify_segment_intersection_with_facts(
-            segment.start(),
-            segment.end(),
-            edge.start(),
-            edge.end(),
-            segment.facts().segment,
-            edge.facts().segment,
-            policy,
-        )
-        .value()?;
-        if !matches!(intersection, SegmentIntersection::Disjoint) {
-            return Some(Real::zero());
-        }
-        update_minimum_distance(
-            &mut minimum,
-            segment_segment_distance_squared(segment, edge, policy)?,
-            policy,
-        )?;
-    }
-    minimum
 }
 
 /// Check membership in every oriented closed half-plane of the validated convex pad.

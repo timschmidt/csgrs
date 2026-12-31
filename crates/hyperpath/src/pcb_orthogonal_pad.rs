@@ -3,11 +3,8 @@
 //! Non-convex orthogonal pads cover castellated/custom SMD copper, thermal
 //! islands, and footprint artwork that cannot be represented by the convex pad
 //! carrier. This module keeps those pads as retained path-domain polygon
-//! records: it validates a simple rectilinear boundary, then certifies trace
-//! and board clearance by exact edge predicates. It deliberately does not
-//! triangulate, union copper, clip to boards, or materialize meshes. Imported
-//! geometry remains a precise
-//! object until exact predicates decide whether a candidate route is valid. The
+//! records. Admission validates a simple rectilinear loop. Clearance uses
+//! its edges directly, including the walls of concave notches. The
 //! containment test is an exact rectilinear specialization of Shimrat's
 //! crossing test and Haines' "Point in Polygon Strategies" (*Graphics Gems IV*,
 //! 1994), avoiding tolerance rays or sampled fill rules.
@@ -25,11 +22,9 @@ use crate::pcb::{
     PcbBoardOutline, PcbTrace, TraceClearanceReport,
 };
 use crate::pcb_shared::{
-    classify_swept_distance, edge_cross, pad_margin_report, polygon_edges,
-    polygon_signed_area_twice, segment_segment_distance_squared, unknown_pad_board_report,
-    unknown_trace_report, update_minimum_distance, vertex_extrema,
+    edge_cross, pad_margin_report, polygon_edges, polygon_pad_spacing, polygon_signed_area_twice,
+    unknown_pad_board_report, vertex_extrema,
 };
-use crate::segment::LinePathSegment;
 
 /// Cached facts for an exact orthogonal polygon PCB pad.
 #[derive(Clone, Debug, PartialEq)]
@@ -59,7 +54,11 @@ pub struct PcbOrthogonalPad {
 }
 
 impl PcbOrthogonalPad {
-    /// Construct an orthogonal polygon pad under an explicit predicate policy.
+    /// Retain a single simple loop with at least four vertices in either winding.
+    /// The last vertex connects to the first. Each edge must be horizontal or
+    /// vertical and nonzero. Subdivided straight walls are allowed. Admission
+    /// checks nonadjacent edge pairs and rejects unresolved predicates even
+    /// under a permissive policy.
     pub fn new(
         net: crate::pcb::NetId,
         layer: crate::pcb::TraceLayer,
@@ -123,10 +122,12 @@ impl PcbOrthogonalPad {
 
 /// Check same-layer different-net clearance between a trace and an orthogonal pad.
 ///
-/// Endpoint containment and edge intersections certify contact exactly.
-/// Otherwise the minimum squared distance between the trace centerline and
-/// every retained pad edge is compared against the swept trace width plus the
-/// requested clearance.
+/// A contained endpoint or an edge intersection proves contact. For exterior
+/// traces, compare centerline distance with half the trace width, then with
+/// that radius plus the nonnegative spacing. Tangency shorts copper. Positive
+/// gaps may equal the rule. Distances need not be mutually ordered when each
+/// comparison with the limits is decisive. An unresolved possible short keeps
+/// the result unknown unless another candidate proves contact.
 pub fn check_trace_orthogonal_pad_clearance(
     trace: &PcbTrace,
     pad: &PcbOrthogonalPad,
@@ -141,14 +142,10 @@ pub fn check_trace_orthogonal_pad_clearance(
             axis_gap: None,
         };
     }
-    let Some(distance_squared) =
-        segment_orthogonal_polygon_distance_squared(trace.swept().centerline(), pad, policy)
-    else {
-        return unknown_trace_report();
-    };
-    classify_swept_distance(
-        distance_squared,
-        trace.swept().width(),
+    polygon_pad_spacing(
+        trace,
+        pad.vertices(),
+        |point| point_inside_orthogonal_polygon(point, pad.vertices(), policy),
         required_clearance,
         policy,
     )
@@ -156,9 +153,10 @@ pub fn check_trace_orthogonal_pad_clearance(
 
 /// Check exact clearance from an orthogonal pad to a rectangular board.
 ///
-/// For an axis-aligned board envelope, pad-to-edge clearance is decided by the
-/// exact extrema of the retained polygon vertices. This reports manufacturing
-/// fit only; it does not clip the pad to the board or execute a copper boolean.
+/// Supply a nonnegative rule. Compare all four gaps at the polygon extrema.
+/// Equality passes. An unresolved extremum leaves the status unknown. Once
+/// the extrema are known, a failing margin suffices even if a different
+/// margin is unresolved. The minimum gap is optional on success.
 pub fn check_orthogonal_pad_board_clearance(
     pad: &PcbOrthogonalPad,
     board: &PcbBoardOutline,
@@ -176,42 +174,6 @@ pub fn check_orthogonal_pad_board_clearance(
         board.max().y.clone() - max_y,
     ];
     pad_margin_report(&margins, required_clearance, policy)
-}
-
-/// Test containment and edge intersection before minimizing the exterior distance over the rectilinear boundary.
-fn segment_orthogonal_polygon_distance_squared(
-    segment: &LinePathSegment,
-    pad: &PcbOrthogonalPad,
-    policy: PredicatePolicy,
-) -> Option<Real> {
-    if point_inside_orthogonal_polygon(segment.start(), pad.vertices(), policy)?
-        || point_inside_orthogonal_polygon(segment.end(), pad.vertices(), policy)?
-    {
-        return Some(Real::zero());
-    }
-    let edges = polygon_edges(pad.vertices(), policy)?;
-    let mut minimum = None;
-    for edge in &edges {
-        let intersection = classify_segment_intersection_with_facts(
-            segment.start(),
-            segment.end(),
-            edge.start(),
-            edge.end(),
-            segment.facts().segment,
-            edge.facts().segment,
-            policy,
-        )
-        .value()?;
-        if !matches!(intersection, SegmentIntersection::Disjoint) {
-            return Some(Real::zero());
-        }
-        update_minimum_distance(
-            &mut minimum,
-            segment_segment_distance_squared(segment, edge, policy)?,
-            policy,
-        )?;
-    }
-    minimum
 }
 
 /// Include points on the boundary and classify other points by the parity of half-open vertical edge crossings.

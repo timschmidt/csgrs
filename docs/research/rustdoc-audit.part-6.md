@@ -23044,3 +23044,107 @@ digest `4e044608d06d57f391d64b84527d6b8e8b06f78f464cc7011e41ecee444806e0`).
 - Whole-file SHA-256 `crates/hyperpath/tests/pcb_diagonal.rs` `19f9abbc61d490f57c5cbc70f79ad914c850eaa86f8913986f6fe1f7f37d3029`
 - Whole-file SHA-256 `crates/hyperpath/src/pcb_circular_board.rs` `195834529f6bb1480c7af2fd0bb6b5b2aca24fa4b220533d59a922dd089d804e`
 - Whole-file SHA-256 `crates/hyperpath/src/pcb_obround_board.rs` `3bff903755b602e167b9d691c7274515b031072ef59871aa77a7bee302faa904`
+
+## Hyperpath pad decisions (31 December 2026)
+
+Reviewed the Hyperpath exports, retained PCB footprints and their replay
+inputs against `7031f1632e274c2364a5d2aa7db015f59254b291`. Rechecked
+the edits to the previous PCB and shared distance records. The
+`path_primitives.rs` review covers the affected callers only. Hyperpath
+owns pad validation, selection of participating pairs and the contact
+and spacing reports. Hyperlimit owns the sign, ordering and incidence
+outcomes (P4, P6, P8–P11, P30, P35–P37). The caller supplies nonnegative
+spacing in board units. Both policies require certified predicates.
+
+The parent passed the existing 29 certainty, four replay and 23 selected
+trace cases. A separate test patch failed on five cases. Width and
+radius checks reported the same error for an invalid value and an
+undecided comparison. An uncertain endpoint masked a contained
+endpoint on three square pads. An undecided projection hid a tangent
+capsule. A point near the middle of a notch could not pass even a
+loose spacing rule.
+
+- Kept [typed rectangular validation](../MIGRATIONS.md#hyperpath-rectangular-pad-validation-2026-12-31).
+  The four constructors and effective rectangle identify the constraint,
+  distinguish invalid from unresolved, and preserve the request and
+  stage. Width, height and radius signs are checked in order. A proved
+  corner diameter excess on either axis rejects the fit even if the
+  other comparison is unresolved. Replaced all six string assertions
+  with the corresponding typed checks. Added both signs of a hidden
+  displacement and an undecided unit vector.
+- Kept the endpoint and edge order on previously decided paths. Either
+  contained endpoint proves a short. One exterior endpoint plus certified
+  disjointness from the entire boundary proves a connected segment
+  exterior. Incidence or projection uncertainty prevents separation
+  unless resolved. A proved short takes precedence. Disjoint segments
+  have a closest pair with at least one endpoint. Keep a running minimum
+  of comparable projections and test each unordered candidate separately.
+  This needs constant additional state beyond the existing edge list.
+  It does not bound scalar expression growth or refinement cost.
+- For a point displaced by ±2⁻²⁰⁴⁸ between walls at x = ±3, the
+  distances straddle three. At trace radius one, rules one and three
+  give clear and violation respectively. Rule two stays unknown at
+  the available precision. Radius four gives a short. Reversed winding,
+  trace reversal, an ambiguous contact without a second witness and
+  a stationary trace protect the decision boundaries.
+
+The isolated rational probe compared every dispatch row with the
+parent in a fresh process per revision. Both policies matched for
+convex, orthogonal, oriented and capsule shapes. The integrated test
+pins 99, 132, 80 and 19 rational orders respectively, plus orientation,
+sign and terminal counts. Running the temporary probe beside symbolic
+tests changed arithmetic reuse counts. The isolated comparison uses
+the same test filter and cache conditions on both revisions.
+
+An external consumer used integer fifths for 441 disk centers on
+four pad representations, including the same rotated square as a
+frame and as a polygon. Per policy the oracle predicted 534 contacts,
+296 spacing violations and 934 clear results. All matched, including
+the absence of gap and intersection witnesses. Three complete fresh
+debug runs took 828–843 ms and peaked at 5,296–5,308 KiB RSS on this
+host. The runs include the oracle. No comparative performance or
+allocation claim follows. All 196 benchmark smoke cases completed.
+
+Passed 752 all-feature Hyperpath tests including doctests, 44 default
+PCB and routing cases, and 47 traced cases on each of Rust 1.95 and
+WASI. Passed 84 Hypercircuit routing and 41 HyperDRC track cases,
+formatting, all-target Hyperpath Clippy, five fuzz target Clippy checks
+and stable private docs. The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+matched the archived sources and observations. No new native experiment
+or upstream issue in this batch. Full workflows were waived.
+
+Nightly Rustdoc caught repeated summaries on the two new inlined
+exports. Separate summaries passed private and public rendering checks.
+Verified 1,369 private and 595 public pages, 1,254 fields and 1,248
+private and 1,077 public derived methods. Expanded tests accounted for
+23 unit, 11 PCB, three routing and 449 primitive cases. The hidden
+unit pages lack direct prose for 61 compiler Eq checks, including
+`RectPadError`. Verified the supplementary notes separately. The scan
+found 104,774 literal declarations out of 106,779 and resolved 2,002
+inner module and three README cases. All 1,303 block-local items and
+115 integration records passed. Whole-file records cover 45 of 118
+Hyperpath Rust files.
+
+Local evidence branch `rustdoc-pads-20261231` at
+`6606cef7a6ffea2c89f50112dd96d9315733668a` retains
+`docs/evidence/2026-12-31-pads` (94 files, 394,961 bytes,
+digest `056903bb3d71e3f8c6f6bc57b0dc366c777d6404a2a75b6002b13f2dee3d0c4a`).
+
+- Whole-file SHA-256 `crates/hyperpath/src/pcb_convex_pad.rs` `aba3b6069561054ce7c4277ed34f4f69c09edb0ba56c990353e0b834074d6bcf`
+- Whole-file SHA-256 `crates/hyperpath/src/pcb_orthogonal_pad.rs` `aa49c8d51386baecb8e998abe38edd3e83bd89a3b35913df38f7a2cdaf69517b`
+- Whole-file SHA-256 `crates/hyperpath/src/pcb_obround_pad.rs` `d90b6a8a12206c0be1bfa28df2a86531ef50f6697ca493eb642a06d3e0cd44ba`
+- Whole-file SHA-256 `crates/hyperpath/src/pcb_oriented.rs` `5d2b5ec8821f181117c13ab77a4699420d03016717b98b4223d88125e7cbc24e`
+- Whole-file SHA-256 `crates/hyperpath/tests/pcb_replay.rs` `69056a90c137f83ada1497dfce86e692faf324d34a8a6fd5c5670c83f4d24d7b`
+- Whole-file SHA-256 `crates/hyperpath/tests/support/pad_decisions.rs` `575fdf59716a481dddf9bb8ca4cae4fa52af226998d7166da9b63841c75f3208`
+- Whole-file SHA-256 `crates/hyperpath/src/pcb/rect_validation.rs` `a6af23e278b84bd6ab0a0d8bb709345de3d539d115fe917d77abcb62e26453da`
+- Whole-file SHA-256 `crates/hyperpath/src/pcb.rs` `4eb52861edfb4ed0bff0c4a3998da9c105992c3debc8f13954875b6772298f3a`
+- Whole-file SHA-256 `crates/hyperpath/src/pcb_shared.rs` `5eb7a99fa2c2610803cca6d6aeb7d128b5ee96dd61a43b544cafd55da7b69092`
+- Whole-file SHA-256 `crates/hyperpath/tests/support/pad_inputs.rs` `37a497bf83b1b414626eba44a0f53b24ed8417e5c6e626b94e24748bc7f4f32a`
+- Whole-file SHA-256 `crates/hyperpath/tests/support/pad_spacing.rs` `d8c4b76a09ece36ff209388cf523332d667ad7799d267d42b6049355828cd142`
+- Whole-file SHA-256 `crates/hyperpath/tests/support/pcb_convex_pad.rs` `f9e88f3f15cb8c74e2ba90e83e2860fecd7659791a55920f6f7a212262d26f0d`
+- Whole-file SHA-256 `crates/hyperpath/tests/support/pcb_obround_pad.rs` `952177e5d2058164327f87a441b9a810cd21e7c43f2c2ed1468a935746ad8a67`
+- Whole-file SHA-256 `crates/hyperpath/tests/support/pcb_oriented_rect_pad.rs` `2a885ca708fe8eca5ee52f8230f18452ee82b059b22f7ea3c1b89a45be9a9204`
+- Whole-file SHA-256 `crates/hyperpath/tests/support/pcb_orthogonal_pad.rs` `e9a650a0cf836c44e1619ad4db064e01b6ed82a459a300f48775a7fd0f46bcd0`
+- Whole-file SHA-256 `crates/hyperpath/tests/support/pcb_rounded_rect_pad.rs` `cc764df57265d26eeced9152d2c69feb3dee2be6c42a9c7196f25cf6af5a21d8`
+- Whole-file SHA-256 `crates/hyperpath/tests/support/pcb_via_fabrication.rs` `15aab66150545a6491a2682213b8d16692164db29d93c39343076f12e19da828`
+- Whole-file SHA-256 `crates/hyperpath/src/lib.rs` `76c0d39f41558fb0ac036511d5682e3d8c524aa1d684610ca81c4c757b08c6e2`

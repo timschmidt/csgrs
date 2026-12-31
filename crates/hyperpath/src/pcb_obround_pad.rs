@@ -7,10 +7,7 @@
 
 use std::cmp::Ordering;
 
-use hyperlimit::{
-    PredicatePolicy, SegmentIntersection, Sign, classify_real_sign,
-    classify_segment_intersection_with_facts, compare_reals,
-};
+use hyperlimit::{PredicatePolicy, Sign, classify_real_sign, compare_reals};
 use hyperreal::{Real, RealExactSetFacts};
 
 use crate::pcb::real_max;
@@ -19,10 +16,7 @@ use crate::pcb::{
     ClearanceStatus, PadBoardClearanceReport, PcbBoardOutline, PcbTrace, TraceClearanceReport,
     TraceWidthClass,
 };
-use crate::pcb_shared::{
-    pad_margin_report, point_segment_distance_squared, unknown_pad_board_report,
-    unknown_trace_report, update_minimum_distance,
-};
+use crate::pcb_shared::{PadSpacing, pad_margin_report, unknown_pad_board_report};
 use crate::segment::LinePathSegment;
 
 /// Cached facts for an exact obround PCB pad.
@@ -32,7 +26,8 @@ pub struct PcbObroundPadFacts {
     pub exact: RealExactSetFacts,
     /// Diameter sign class.
     pub diameter_class: TraceWidthClass,
-    /// Whether the retained spine endpoints are structurally identical.
+    /// Structural displacement evidence for a point spine. The cached value
+    /// may be absent even when endpoint order is certified.
     pub degenerate_spine: Option<bool>,
 }
 
@@ -61,7 +56,9 @@ pub struct PcbObroundPad {
 }
 
 impl PcbObroundPad {
-    /// Construct an obround pad with an explicit predicate policy.
+    /// Sweep a disk along the closed spine. Zero diameter retains the spine.
+    /// Reject a negative or unresolved diameter with distinct errors even
+    /// when the caller permits terminal approximation.
     pub fn new(
         net: crate::pcb::NetId,
         layer: crate::pcb::TraceLayer,
@@ -124,11 +121,11 @@ impl PcbObroundPad {
 
 /// Check same-layer different-net clearance between a trace and an obround pad.
 ///
-/// The predicate uses exact segment intersection to certify copper contact and
-/// otherwise computes the minimum endpoint-to-opposite-segment squared
-/// distance. Interior foot distances use `cross^2 / |segment|^2`; endpoint
-/// branches are chosen with exact dot-product comparisons. No primitive float
-/// tolerance or polygonal arc approximation participates in the decision.
+/// A spine intersection or any endpoint projection within the combined
+/// radii proves contact, including tangency. A positive gap must meet the
+/// nonnegative spacing. Unordered candidates can be checked separately.
+/// Missing distance or incidence evidence blocks clearance even if another
+/// projection passes. A proved short takes precedence.
 pub fn check_trace_obround_pad_clearance(
     trace: &PcbTrace,
     pad: &PcbObroundPad,
@@ -143,26 +140,30 @@ pub fn check_trace_obround_pad_clearance(
             axis_gap: None,
         };
     }
-    let Some(distance_squared) =
-        segment_segment_distance_squared(trace.swept().centerline(), pad.spine(), policy)
-    else {
-        return unknown_trace_report();
-    };
-    classify_swept_segment_distance(
-        distance_squared,
-        trace.swept().width(),
-        pad.diameter(),
-        required_clearance,
-        policy,
-    )
+    let segment = trace.swept().centerline();
+    let mut spacing = PadSpacing::new(policy, |d| {
+        classify_swept_segment_distance(
+            d,
+            trace.swept().width(),
+            pad.diameter(),
+            required_clearance,
+            policy,
+        )
+    });
+    if spacing.intersects(segment, pad.spine()) {
+        return spacing.contact();
+    }
+    let mut minimum = None;
+    spacing.projections(&mut minimum, segment, pad.spine());
+    spacing.finish(minimum)
 }
 
 /// Check exact clearance from an obround pad to an axis-aligned rectangular board.
 ///
-/// This is a rectangular-envelope manufacturing predicate, not board clipping.
-/// The retained obround's bounding box is the exact spine coordinate extrema
-/// expanded by `diameter / 2`, and each margin is compared directly with the
-/// requested clearance.
+/// Expand the spine coordinate extrema by half the diameter. Compare
+/// each resulting margin with the nonnegative clearance. Equality passes.
+/// A failing margin proves a violation even if another margin is unresolved.
+/// If the expanded bounds cannot be proved, the result is unknown.
 pub fn check_obround_pad_board_clearance(
     pad: &PcbObroundPad,
     board: &PcbBoardOutline,
@@ -213,49 +214,6 @@ fn classify_swept_segment_distance(
         centerline_intersection: None,
         axis_gap: None,
     }
-}
-
-/// Return zero for intersecting spines, otherwise the least of their four endpoint-to-segment squared distances.
-fn segment_segment_distance_squared(
-    first: &LinePathSegment,
-    second: &LinePathSegment,
-    policy: PredicatePolicy,
-) -> Option<Real> {
-    let intersection = classify_segment_intersection_with_facts(
-        first.start(),
-        first.end(),
-        second.start(),
-        second.end(),
-        first.facts().segment,
-        second.facts().segment,
-        policy,
-    )
-    .value()?;
-    if !matches!(intersection, SegmentIntersection::Disjoint) {
-        return Some(Real::zero());
-    }
-    let mut minimum = None;
-    update_minimum_distance(
-        &mut minimum,
-        point_segment_distance_squared(first.start(), second, policy)?,
-        policy,
-    )?;
-    update_minimum_distance(
-        &mut minimum,
-        point_segment_distance_squared(first.end(), second, policy)?,
-        policy,
-    )?;
-    update_minimum_distance(
-        &mut minimum,
-        point_segment_distance_squared(second.start(), first, policy)?,
-        policy,
-    )?;
-    update_minimum_distance(
-        &mut minimum,
-        point_segment_distance_squared(second.end(), first, policy)?,
-        policy,
-    )?;
-    minimum
 }
 
 /// Expand the spine's coordinate extrema by half the capsule diameter on both axes.

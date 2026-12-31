@@ -215,18 +215,18 @@ pub use offset::{
     offset_axis_aligned_segment, offset_cardinal_arc, offset_cubic_bezier_sample,
     offset_explicit_arc, offset_higher_order_bezier_sample, offset_quadratic_bezier_sample,
 };
-/// Board and copper clearance reports and via process decisions retain the geometry
-/// and policy being checked.
+/// Keep the input geometry and rule for replay. Clearance reports provide a
+/// status and optional witnesses. Via reports record individual process decisions.
 pub use pcb::{
     BoardBoundsError, BoardContourError, BoardContourOrientation, CardinalRotation,
     ClearanceStatus, DrillBoardClearanceReport, NetId, PadBoardClearanceReport, PcbBoardOutline,
     PcbCardinalRectPad, PcbCircularPad, PcbConvexBoardOutline, PcbOrthogonalBoardOutline,
     PcbPadFacts, PcbRectPad, PcbRoundedRectPad, PcbRoundedRectPadFacts, PcbTrace, PcbTraceFacts,
-    PcbViaStack, TraceClearanceReport, TraceLayer, TraceWidthClass, ViaAnnularRingReport,
-    ViaAspectRatioReport, ViaDrillIntent, ViaDrillPolicyClass, ViaDrillPolicyReport,
-    ViaFabricationAcceptance, ViaFabricationError, ViaFabricationPolicy, ViaFabricationReport,
-    ViaLayerSpanRelation, ViaLayerSpanReport, ViaLayerTransitionClass, ViaLayerTransitionReport,
-    ViaTransitionPolicyReport, certify_via_fabrication_policy,
+    PcbViaStack, RectPadCheck, RectPadError, TraceClearanceReport, TraceLayer, TraceWidthClass,
+    ViaAnnularRingReport, ViaAspectRatioReport, ViaDrillIntent, ViaDrillPolicyClass,
+    ViaDrillPolicyReport, ViaFabricationAcceptance, ViaFabricationError, ViaFabricationPolicy,
+    ViaFabricationReport, ViaLayerSpanRelation, ViaLayerSpanReport, ViaLayerTransitionClass,
+    ViaLayerTransitionReport, ViaTransitionPolicyReport, certify_via_fabrication_policy,
     check_cardinal_rect_pad_board_clearance, check_circular_pad_board_clearance,
     check_rect_pad_board_clearance, check_rounded_rect_pad_board_clearance,
     check_trace_board_clearance, check_trace_cardinal_rect_pad_clearance, check_trace_clearance,

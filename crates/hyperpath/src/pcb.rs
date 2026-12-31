@@ -29,6 +29,16 @@ use crate::segment::{Axis, LinePathSegment, real_sign_with_policy};
 use crate::swept::SweptLineSegment;
 
 mod drill_policy;
+mod rect_validation;
+
+/// Identify the local dimension, corner fit or unit direction under test.
+///
+pub use rect_validation::RectPadCheck;
+/// Distinguish a rejected rectangle from an outstanding proof request.
+///
+pub use rect_validation::RectPadError;
+/// Check dimensions in local order for both axis-aligned and oriented pads.
+pub(crate) use rect_validation::rect_extents;
 
 /// Distinguish a proved limit violation from a missing drill or undecided ratio.
 ///
@@ -287,7 +297,8 @@ pub enum BoardContourOrientation {
 /// Errors while constructing exact non-rectangular board contours.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BoardContourError {
-    /// Fewer than three vertices were supplied.
+    /// Too few vertices for the carrier. Orthogonal pads require four.
+    /// Convex pads and both board constructors first require three.
     TooFewVertices,
     /// The polygon has zero signed area.
     DegenerateArea,
@@ -601,7 +612,9 @@ impl PcbOrthogonalBoardOutline {
 }
 
 impl PcbRectPad {
-    /// Retain closed rectangular copper after proving both full extents nonnegative.
+    /// Retain closed rectangular copper, including a segment or point at zero extent.
+    /// Check width before height. [Invalid](RectPadError::Invalid) means a
+    /// proved negative value. An unresolved sign retains its predicate details.
     pub fn new(
         net: NetId,
         layer: TraceLayer,
@@ -609,20 +622,9 @@ impl PcbRectPad {
         width: Real,
         height: Real,
         policy: PredicatePolicy,
-    ) -> Result<Self, &'static str> {
+    ) -> Result<Self, RectPadError> {
         let policy = policy.certified_only();
-        if !matches!(
-            real_sign_with_policy(&width, policy),
-            Some(hyperreal::RealSign::Zero | hyperreal::RealSign::Positive)
-        ) {
-            return Err("rect pad width must be nonnegative");
-        }
-        if !matches!(
-            real_sign_with_policy(&height, policy),
-            Some(hyperreal::RealSign::Zero | hyperreal::RealSign::Positive)
-        ) {
-            return Err("rect pad height must be nonnegative");
-        }
+        rect_extents(&width, &height, policy)?;
         Ok(Self {
             net,
             layer,
@@ -659,7 +661,10 @@ impl PcbRectPad {
 }
 
 impl PcbRoundedRectPad {
-    /// Prove both full extents and the radius nonnegative, then bound the diameter by each extent.
+    /// Certify width, height and corner radius as nonnegative in that order.
+    /// Then test the corner diameter against both extents. Equality is
+    /// allowed. A proved excess takes precedence over unresolved fit on
+    /// the other axis. Otherwise return the first [unresolved](RectPadError::Unresolved) check.
     pub fn new(
         net: NetId,
         layer: TraceLayer,
@@ -668,36 +673,12 @@ impl PcbRoundedRectPad {
         height: Real,
         corner_radius: Real,
         policy: PredicatePolicy,
-    ) -> Result<Self, &'static str> {
+    ) -> Result<Self, RectPadError> {
         let policy = policy.certified_only();
-        if !matches!(
-            real_sign_with_policy(&width, policy),
-            Some(hyperreal::RealSign::Zero | hyperreal::RealSign::Positive)
-        ) {
-            return Err("rounded rect pad width must be nonnegative");
-        }
-        if !matches!(
-            real_sign_with_policy(&height, policy),
-            Some(hyperreal::RealSign::Zero | hyperreal::RealSign::Positive)
-        ) {
-            return Err("rounded rect pad height must be nonnegative");
-        }
-        let corner_radius_class = match real_sign_with_policy(&corner_radius, policy) {
-            Some(hyperreal::RealSign::Negative) => {
-                return Err("rounded rect pad corner radius must be nonnegative");
-            }
-            Some(hyperreal::RealSign::Zero) => TraceWidthClass::Zero,
-            Some(hyperreal::RealSign::Positive) => TraceWidthClass::Positive,
-            None => return Err("rounded rect pad corner radius sign is unresolved"),
-        };
+        rect_extents(&width, &height, policy)?;
+        let corner_radius_class = RectPadCheck::CornerRadius.nonnegative(&corner_radius, policy)?;
         let doubled_radius = corner_radius.clone() * Real::from(2);
-        let radius_within_width = compare_reals(&doubled_radius, &width, policy).value();
-        let radius_within_height = compare_reals(&doubled_radius, &height, policy).value();
-        if !matches!(radius_within_width, Some(Ordering::Less | Ordering::Equal))
-            || !matches!(radius_within_height, Some(Ordering::Less | Ordering::Equal))
-        {
-            return Err("rounded rect pad corner radius must not exceed half extent");
-        }
+        RectPadCheck::corner_fit(&doubled_radius, &width, &height, policy)?;
         let facts = PcbRoundedRectPadFacts {
             exact: Real::exact_set_facts([&center.x, &center.y, &width, &height, &corner_radius]),
             corner_radius_class,
@@ -750,7 +731,8 @@ impl PcbRoundedRectPad {
 }
 
 impl PcbCardinalRectPad {
-    /// Validate both local extents before retaining their exact quarter-turn orientation.
+    /// Require nonnegative local width then height, allowing either to vanish.
+    /// Report the first invalid or unresolved extent before applying the quarter turn.
     pub fn new(
         net: NetId,
         layer: TraceLayer,
@@ -759,20 +741,9 @@ impl PcbCardinalRectPad {
         height: Real,
         rotation: CardinalRotation,
         policy: PredicatePolicy,
-    ) -> Result<Self, &'static str> {
+    ) -> Result<Self, RectPadError> {
         let policy = policy.certified_only();
-        if !matches!(
-            real_sign_with_policy(&width, policy),
-            Some(hyperreal::RealSign::Zero | hyperreal::RealSign::Positive)
-        ) {
-            return Err("cardinal rect pad width must be nonnegative");
-        }
-        if !matches!(
-            real_sign_with_policy(&height, policy),
-            Some(hyperreal::RealSign::Zero | hyperreal::RealSign::Positive)
-        ) {
-            return Err("cardinal rect pad height must be nonnegative");
-        }
+        rect_extents(&width, &height, policy)?;
         Ok(Self {
             net,
             layer,
@@ -816,7 +787,7 @@ impl PcbCardinalRectPad {
     /// Return the board-axis rectangle with the same copper, net and layer.
     /// Recheck the effective extents under the supplied policy. A negative
     /// or unresolved extent returns the corresponding dimension error.
-    pub fn effective_rect(&self, policy: PredicatePolicy) -> Result<PcbRectPad, &'static str> {
+    pub fn effective_rect(&self, policy: PredicatePolicy) -> Result<PcbRectPad, RectPadError> {
         match self.rotation {
             CardinalRotation::Deg0 | CardinalRotation::Deg180 => PcbRectPad::new(
                 self.net,
@@ -2638,7 +2609,8 @@ pub(crate) fn segment_rect_distance_squared(
             &mut minimum,
             segment_segment_distance_squared(segment, &edge, policy)?,
             policy,
-        )?;
+        )
+        .ok()?;
     }
     minimum
 }

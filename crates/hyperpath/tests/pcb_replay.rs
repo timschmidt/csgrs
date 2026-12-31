@@ -1,5 +1,7 @@
 //! Deterministic boundary cases shared with the pad and fabrication fuzz targets.
 
+#[path = "support/pad_decisions.rs"]
+mod pad_decisions;
 #[path = "support/pad_inputs.rs"]
 mod pad_inputs;
 #[path = "support/pcb_convex_pad.rs"]

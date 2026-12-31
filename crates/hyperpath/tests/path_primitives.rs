@@ -91,12 +91,13 @@ use hyperpath::{
     PcbOrthogonalBoardOutline, PcbOrthogonalPad, PcbRectPad, PcbRoundedRectPad, PcbTrace,
     PcbViaStack, PhCurveError, PocketLinkGraphError, PocketRingError, PocketRingSide,
     QuadraticBezier, QuinticPythagoreanHodograph, RationalQuadraticBezier,
-    RationalQuadraticBezierError, RectangularBeadError, RectangularPocket, RectangularPocketError,
-    RectangularRegionRelation, RectangularRestMaterialError, RectangularScheduleStop,
-    RouteCertificationError, SegmentParameterOrder, SpecctraGridArcWireRecord,
-    SpecctraGridKeepoutRecord, SpecctraGridKeepoutShape, SpecctraGridRouteRuleRecord,
-    SpecctraGridTraceRecord, SpecctraGridViaRecord, SpecctraImportError, SpecctraLayerAlias,
-    SpecctraNetAlias, SpecctraParseError, SpecctraRouteRuleAuditError, SpecctraRouteRuleItemKind,
+    RationalQuadraticBezierError, RectPadCheck, RectPadError, RectangularBeadError,
+    RectangularPocket, RectangularPocketError, RectangularRegionRelation,
+    RectangularRestMaterialError, RectangularScheduleStop, RouteCertificationError,
+    SegmentParameterOrder, SpecctraGridArcWireRecord, SpecctraGridKeepoutRecord,
+    SpecctraGridKeepoutShape, SpecctraGridRouteRuleRecord, SpecctraGridTraceRecord,
+    SpecctraGridViaRecord, SpecctraImportError, SpecctraLayerAlias, SpecctraNetAlias,
+    SpecctraParseError, SpecctraRouteRuleAuditError, SpecctraRouteRuleItemKind,
     SpecctraRouteRuleScopeClass, SpecctraRouteRuleTraceClearanceStatus,
     SpecctraRouteRuleWidthStatus, SpecctraTraceRecord, SupportFootprintError,
     SupportFootprintStatus, SweptLineSegment, TangentAlignment, TangentJoinClass,
@@ -7175,17 +7176,14 @@ fn pcb_rounded_rect_pad_rejects_invalid_radius() {
     let negative =
         strict_new!(PcbRoundedRectPad; NetId(1), TraceLayer(0), p(0, 0), r(4), r(2), r(-1))
             .expect_err("negative rounded rectangular pad radius must be rejected");
-    assert_eq!(
-        negative,
-        "rounded rect pad corner radius must be nonnegative"
-    );
+    assert_eq!(negative, RectPadError::Invalid(RectPadCheck::CornerRadius));
 
     let too_large =
         strict_new!(PcbRoundedRectPad; NetId(1), TraceLayer(0), p(0, 0), r(4), r(2), r(2))
             .expect_err("radius larger than half of a pad extent must be rejected");
     assert_eq!(
         too_large,
-        "rounded rect pad corner radius must not exceed half extent"
+        RectPadError::Invalid(RectPadCheck::CornerFitsHeight)
     );
 }
 
@@ -7428,7 +7426,7 @@ fn pcb_trace_orthogonal_pad_clearance_handles_nonconvex_notches_exactly() {
 fn pcb_rect_pad_rejects_negative_extent() {
     let error = strict_new!(PcbRectPad; NetId(1), TraceLayer(0), p(0, 0), r(-1), r(1))
         .expect_err("negative rectangular pad width must be rejected");
-    assert_eq!(error, "rect pad width must be nonnegative");
+    assert_eq!(error, RectPadError::Invalid(RectPadCheck::Width));
 }
 
 /// A quarter turn swaps the effective dimensions of an eight-by-two pad while retaining
@@ -7525,7 +7523,7 @@ fn pcb_cardinal_rect_pad_rejects_negative_extent() {
     )
     .expect_err("negative cardinal rectangular pad height must be rejected");
 
-    assert_eq!(error, "cardinal rect pad height must be nonnegative");
+    assert_eq!(error, RectPadError::Invalid(RectPadCheck::Height));
 }
 
 /// The local x axis (3/5, 4/5) has unit squared length and determines a counterclockwise
@@ -7562,10 +7560,7 @@ fn pcb_oriented_rect_pad_rejects_non_unit_axis_and_negative_extent() {
         PredicatePolicy::STRICT,
     )
     .expect_err("non-unit orientation must not be normalized silently");
-    assert_eq!(
-        non_unit,
-        "oriented rect pad local x axis must be exact unit length"
-    );
+    assert_eq!(non_unit, RectPadError::Invalid(RectPadCheck::UnitAxis));
 
     let negative = PcbOrientedRectPad::new(
         NetId(2),
@@ -7577,7 +7572,7 @@ fn pcb_oriented_rect_pad_rejects_non_unit_axis_and_negative_extent() {
         PredicatePolicy::STRICT,
     )
     .expect_err("negative oriented pad width must be rejected");
-    assert_eq!(negative, "oriented rect pad width must be nonnegative");
+    assert_eq!(negative, RectPadError::Invalid(RectPadCheck::Width));
 }
 
 /// In the pad frame the trace lies at y = 7. Subtracting half the pad height and half

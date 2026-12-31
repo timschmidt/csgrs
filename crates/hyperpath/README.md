@@ -166,6 +166,13 @@ them carry no import provenance.
   carriers. Pad types include rectangular, cardinal rectangular, oriented
   rectangular, rounded rectangular, orthogonal, convex, obround, and circular
   geometry.
+- Rectangular pad constructors report `RectPadError::Invalid` for a
+  disproved constraint and `RectPadError::Unresolved` for a missing proof.
+  Check the named local dimension, corner fit or unit direction before
+  retrying. The unresolved case preserves the requested refinement and stage.
+- For polygonal, oriented and obround pads, a proved contact settles the
+  no-short check even if another candidate is unresolved. When distances
+  cannot be ordered, the individual spacing comparisons may still suffice.
 - `check_trace_clearance`, trace-to-pad, trace-to-board, pad-to-board, and
   drill-to-board functions return `ClearanceStatus` plus exact evidence.
 - `PcbViaStack` retains drill intent and layer span.

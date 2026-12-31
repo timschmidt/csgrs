@@ -5,10 +5,13 @@
 
 use std::cmp::Ordering;
 
-use hyperlimit::{Point2, PredicatePolicy, compare_reals};
+use hyperlimit::{
+    Point2, PredicatePolicy, SegmentIntersection, classify_segment_intersection_with_facts,
+    compare_reals,
+};
 use hyperreal::Real;
 
-use crate::pcb::{ClearanceStatus, PadBoardClearanceReport, TraceClearanceReport};
+use crate::pcb::{ClearanceStatus, PadBoardClearanceReport, PcbTrace, TraceClearanceReport};
 use crate::segment::LinePathSegment;
 
 /// Check each rectangular edge in order. A violation carries the first proved failing margin, even after an undecided edge.
@@ -237,20 +240,23 @@ pub(crate) fn unknown_trace_report() -> TraceClearanceReport {
     }
 }
 
-/// Initialize the minimum or replace it on a proved decrease. An unresolved comparison leaves the accumulator untouched and returns no decision.
+/// Initialize the minimum or replace it on a proved decrease. Return the
+/// candidate intact if its order is unresolved so a threshold check can
+/// still consume it without requiring an exact minimum.
 pub(crate) fn update_minimum_distance(
     minimum: &mut Option<Real>,
     candidate: Real,
     policy: PredicatePolicy,
-) -> Option<()> {
-    let replace = match minimum.as_ref() {
-        Some(current) => compare_reals(&candidate, current, policy).value()? == Ordering::Less,
-        None => true,
-    };
-    if replace {
-        *minimum = Some(candidate);
+) -> Result<(), Real> {
+    if let Some(current) = minimum {
+        match compare_reals(&candidate, current, policy).value() {
+            Some(Ordering::Less) => {}
+            Some(_) => return Ok(()),
+            None => return Err(candidate),
+        }
     }
-    Some(())
+    *minimum = Some(candidate);
+    Ok(())
 }
 
 /// Scan an admitted polygon for its x and y extrema. Any unresolved comparison returns
@@ -297,21 +303,187 @@ pub(crate) fn segment_segment_distance_squared(
         &mut minimum,
         point_segment_distance_squared(first.start(), second, policy)?,
         policy,
-    )?;
+    )
+    .ok()?;
     update_minimum_distance(
         &mut minimum,
         point_segment_distance_squared(first.end(), second, policy)?,
         policy,
-    )?;
+    )
+    .ok()?;
     update_minimum_distance(
         &mut minimum,
         point_segment_distance_squared(second.start(), first, policy)?,
         policy,
-    )?;
+    )
+    .ok()?;
     update_minimum_distance(
         &mut minimum,
         point_segment_distance_squared(second.end(), first, policy)?,
         policy,
-    )?;
+    )
+    .ok()?;
     minimum
+}
+
+/// Evidence for the least separation of a trace from a pad. Keep comparable
+/// distances together until one threshold test suffices. Test incomparable
+/// candidates separately. Only certified copper contact overrides uncertainty
+/// about another possible short.
+pub(crate) struct PadSpacing<F> {
+    /// Compare one squared distance with the contact and spacing limits.
+    classify: F,
+    /// Certified-only policy for incidence and distance comparisons.
+    policy: PredicatePolicy,
+    /// Combined ruling on candidates outside the running minimum.
+    status: ClearanceStatus,
+}
+
+impl<F: Fn(Real) -> TraceClearanceReport> PadSpacing<F> {
+    /// Begin with no outstanding comparisons. Callers supply a nonempty boundary.
+    pub(crate) fn new(policy: PredicatePolicy, classify: F) -> Self {
+        Self {
+            classify,
+            policy,
+            status: ClearanceStatus::CertifiedClear,
+        }
+    }
+
+    /// A contained endpoint proves contact. With one exterior endpoint,
+    /// disjointness from every boundary edge suffices to prove the segment
+    /// exterior. If both locations are unresolved only contact can settle the rule.
+    pub(crate) fn contains_endpoint(
+        &mut self,
+        trace: &LinePathSegment,
+        contains: impl Fn(&Point2) -> Option<bool>,
+    ) -> bool {
+        let start = contains(trace.start());
+        if start == Some(true) {
+            return true;
+        }
+        let end = contains(trace.end());
+        if start.is_none() && end.is_none() {
+            self.status = ClearanceStatus::Unknown;
+        }
+        end == Some(true)
+    }
+
+    /// An intersection proves contact. Preserve an unresolved incidence
+    /// while allowing subsequent point or edge tests to witness a short.
+    pub(crate) fn intersects(&mut self, trace: &LinePathSegment, edge: &LinePathSegment) -> bool {
+        match classify_segment_intersection_with_facts(
+            trace.start(),
+            trace.end(),
+            edge.start(),
+            edge.end(),
+            trace.facts().segment,
+            edge.facts().segment,
+            self.policy,
+        )
+        .value()
+        {
+            Some(SegmentIntersection::Disjoint) => false,
+            Some(_) => true,
+            None => {
+                self.merge(ClearanceStatus::Unknown);
+                false
+            }
+        }
+    }
+
+    /// Fold the four possible nearest endpoint projections into a minimum.
+    /// If any projection is missing, a known distance can still prove contact.
+    pub(crate) fn projections(
+        &mut self,
+        minimum: &mut Option<Real>,
+        trace: &LinePathSegment,
+        edge: &LinePathSegment,
+    ) {
+        for (point, segment) in [
+            (trace.start(), edge),
+            (trace.end(), edge),
+            (edge.start(), trace),
+            (edge.end(), trace),
+        ] {
+            match point_segment_distance_squared(point, segment, self.policy) {
+                Some(d) => self.include(minimum, d),
+                None => self.merge(ClearanceStatus::Unknown),
+            }
+        }
+    }
+
+    /// Keep one distance per comparable group. If the new distance cannot
+    /// be ordered against the current best, consume its own rule comparison.
+    fn include(&mut self, minimum: &mut Option<Real>, d: Real) {
+        if let Err(unordered) = update_minimum_distance(minimum, d, self.policy) {
+            self.merge((self.classify)(unordered).status);
+        }
+    }
+
+    /// A spacing-only violation requires proof that no candidate shorts copper.
+    /// Applicability is settled before any distances enter this accumulator.
+    fn merge(&mut self, status: ClearanceStatus) {
+        use ClearanceStatus::*;
+        self.status = match (&self.status, status) {
+            (NoShortViolation, _) | (_, NoShortViolation) => NoShortViolation,
+            (Unknown, _) | (_, Unknown) => Unknown,
+            (ClearanceViolation, _) | (_, ClearanceViolation) => ClearanceViolation,
+            (CertifiedClear, CertifiedClear) => CertifiedClear,
+            (NotApplicable, _) | (_, NotApplicable) => Unknown,
+        };
+    }
+
+    /// Feed a certified centerline hit to the rule as a distance of zero,
+    /// regardless of any earlier missing projections.
+    pub(crate) fn contact(&self) -> TraceClearanceReport {
+        (self.classify)(Real::zero())
+    }
+
+    /// Consume the final minimum and return the combined rule without a gap witness.
+    pub(crate) fn finish(mut self, minimum: Option<Real>) -> TraceClearanceReport {
+        if let Some(d) = minimum {
+            self.merge((self.classify)(d).status);
+        } else {
+            self.merge(ClearanceStatus::Unknown);
+        }
+        TraceClearanceReport {
+            status: self.status,
+            centerline_intersection: None,
+            axis_gap: None,
+        }
+    }
+}
+
+/// Check a simple filled polygon in traversal order. For each disjoint
+/// edge, first reduce its projections, then compare with earlier edges.
+/// A missing vertex order during edge construction leaves the rule unknown.
+pub(crate) fn polygon_pad_spacing(
+    trace: &PcbTrace,
+    vertices: &[Point2],
+    contains: impl Fn(&Point2) -> Option<bool>,
+    required_clearance: &Real,
+    policy: PredicatePolicy,
+) -> TraceClearanceReport {
+    let segment = trace.swept().centerline();
+    let mut spacing = PadSpacing::new(policy, |d| {
+        classify_swept_distance(d, trace.swept().width(), required_clearance, policy)
+    });
+    if spacing.contains_endpoint(segment, contains) {
+        return spacing.contact();
+    }
+    let Some(edges) = polygon_edges(vertices, policy) else {
+        return unknown_trace_report();
+    };
+    let mut minimum = None;
+    for edge in &edges {
+        if spacing.intersects(segment, edge) {
+            return spacing.contact();
+        }
+        let mut nearest = None;
+        spacing.projections(&mut nearest, segment, edge);
+        if let Some(d) = nearest {
+            spacing.include(&mut minimum, d);
+        }
+    }
+    spacing.finish(minimum)
 }

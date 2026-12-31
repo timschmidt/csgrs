@@ -1,25 +1,20 @@
 //! Exact oriented PCB pad predicates.
 //!
-//! This module covers the first arbitrary-angle rectangular PCB pad carrier in
-//! `hyperpath`. It deliberately remains a retained path/CAM/PCB record plus
-//! exact clearance predicates: copper union, board clipping, and solid
-//! materialization stay in `hypermesh`.
+//! Retain the unit width direction and derive a perpendicular height direction.
+//! Both the board envelope and the trace checks use the exact rotated corners.
 
 use std::cmp::Ordering;
 
-use hyperlimit::{
-    Point2, PredicatePolicy, SegmentIntersection, Sign, classify_real_sign,
-    classify_segment_intersection_with_facts, compare_reals,
-};
+use hyperlimit::{Point2, PredicatePolicy, compare_reals};
 use hyperreal::{Real, RealExactSetFacts};
 
 use crate::pcb::{
-    ClearanceStatus, PadBoardClearanceReport, PcbBoardOutline, PcbTrace, TraceClearanceReport,
-    TraceWidthClass,
+    ClearanceStatus, PadBoardClearanceReport, PcbBoardOutline, PcbTrace, RectPadCheck,
+    RectPadError, TraceClearanceReport, TraceWidthClass, rect_extents,
 };
 use crate::pcb_shared::{
-    dot, pad_margin_report, point_segment_distance_squared, squared_norm, unknown_pad_board_report,
-    update_minimum_distance,
+    PadSpacing, classify_swept_distance, dot, pad_margin_report, squared_norm,
+    unknown_pad_board_report, unknown_trace_report,
 };
 use crate::segment::LinePathSegment;
 
@@ -66,7 +61,9 @@ pub struct PcbOrientedRectPad {
 }
 
 impl PcbOrientedRectPad {
-    /// Construct an oriented rectangular pad.
+    /// Require nonnegative width and height, then a unit local width axis.
+    /// Even a point pad needs a valid frame. The first [failure](RectPadError)
+    /// distinguishes a disproved condition from an unresolved predicate.
     pub fn new(
         net: crate::pcb::NetId,
         layer: crate::pcb::TraceLayer,
@@ -75,18 +72,11 @@ impl PcbOrientedRectPad {
         height: Real,
         local_x: Point2,
         policy: PredicatePolicy,
-    ) -> Result<Self, &'static str> {
+    ) -> Result<Self, RectPadError> {
         let policy = policy.certified_only();
-        let width_class = classify_nonnegative_extent(&width, "oriented rect pad width", policy)?;
-        let height_class =
-            classify_nonnegative_extent(&height, "oriented rect pad height", policy)?;
+        let (width_class, height_class) = rect_extents(&width, &height, policy)?;
         let local_x_length_squared = squared_norm(&local_x);
-        if !matches!(
-            compare_reals(&local_x_length_squared, &Real::from(1), policy).value(),
-            Some(Ordering::Equal)
-        ) {
-            return Err("oriented rect pad local x axis must be exact unit length");
-        }
+        RectPadCheck::unit_axis(&local_x_length_squared, policy)?;
         let facts = PcbOrientedRectPadFacts {
             exact: Real::exact_set_facts([
                 &center.x, &center.y, &width, &height, &local_x.x, &local_x.y,
@@ -149,12 +139,12 @@ impl PcbOrientedRectPad {
 
 /// Check a trace against an exact oriented rectangular pad.
 ///
-/// The test first replays exact segment/edge intersection against the retained
-/// pad corners. If there is no contact, it computes the minimum of all exact
-/// endpoint-to-opposite-segment squared distances. Interior foot distances use
-/// the standard denominator-cleared projection formula `cross^2 / |edge|^2`;
-/// endpoint branches use exact dot-product comparisons, avoiding square roots
-/// and primitive tolerances.
+/// Exempt same-net and different-layer pairs. Either endpoint inside the
+/// closed pad or a centerline crossing proves contact. Otherwise compare
+/// the edge projections with the trace radius and that radius plus the
+/// nonnegative clearance. Tangency shorts copper. A positive gap equal
+/// to the rule passes. An unresolved projection cannot mask a proved
+/// contact, but prevents certification of separation.
 pub fn check_trace_oriented_rect_pad_clearance(
     trace: &PcbTrace,
     pad: &PcbOrientedRectPad,
@@ -169,30 +159,39 @@ pub fn check_trace_oriented_rect_pad_clearance(
             axis_gap: None,
         };
     }
-    let Some(distance_squared) =
-        segment_oriented_rect_distance_squared(trace.swept().centerline(), pad, policy)
-    else {
-        return TraceClearanceReport {
-            status: ClearanceStatus::Unknown,
-            centerline_intersection: None,
-            axis_gap: None,
-        };
+    let Some(corners) = oriented_rect_corners(pad) else {
+        return unknown_trace_report();
     };
-    classify_swept_distance_squared(
-        distance_squared,
-        trace.swept().width(),
-        required_clearance,
-        policy,
-    )
+    let segment = trace.swept().centerline();
+    let mut spacing = PadSpacing::new(policy, |d| {
+        classify_swept_distance(d, trace.swept().width(), required_clearance, policy)
+    });
+    if spacing.contains_endpoint(segment, |point| {
+        point_inside_oriented_rect(point, pad, policy)
+    }) {
+        return spacing.contact();
+    }
+    let Some(edges) = oriented_rect_edges(&corners, policy) else {
+        return unknown_trace_report();
+    };
+    for edge in &edges {
+        if spacing.intersects(segment, edge) {
+            return spacing.contact();
+        }
+    }
+    let mut minimum = None;
+    for edge in &edges {
+        spacing.projections(&mut minimum, segment, edge);
+    }
+    spacing.finish(minimum)
 }
 
 /// Check exact clearance from an oriented rectangular pad to a rectangular board.
 ///
-/// For an axis-aligned board envelope, pad-to-edge clearance is decided by the
-/// exact extrema of the four retained oriented pad corners. This is not board
-/// clipping or copper boolean execution; it is a path-domain manufacturing
-/// predicate that reports whether the retained source pad fits the retained
-/// rectangular board by the requested gap.
+/// Construct the four corners and compare their coordinate extrema with
+/// the board bounds. Supply a nonnegative clearance. Equality passes.
+/// Missing corner or extremum evidence leaves the rule unknown. Once the
+/// bounds are established, a failing margin suffices for rejection.
 pub fn check_oriented_rect_pad_board_clearance(
     pad: &PcbOrientedRectPad,
     board: &PcbBoardOutline,
@@ -213,107 +212,6 @@ pub fn check_oriented_rect_pad_board_clearance(
         board.max().y.clone() - max_y,
     ];
     pad_margin_report(&margins, required_clearance, policy)
-}
-
-/// Classify a full pad dimension as zero or positive, distinguishing negative extents from undecided signs.
-fn classify_nonnegative_extent(
-    value: &Real,
-    label: &'static str,
-    policy: PredicatePolicy,
-) -> Result<TraceWidthClass, &'static str> {
-    match classify_real_sign(value, policy).value() {
-        Some(Sign::Negative) if label == "oriented rect pad width" => {
-            Err("oriented rect pad width must be nonnegative")
-        }
-        Some(Sign::Negative) => Err("oriented rect pad height must be nonnegative"),
-        Some(Sign::Zero) => Ok(TraceWidthClass::Zero),
-        Some(Sign::Positive) => Ok(TraceWidthClass::Positive),
-        None => Err("oriented rect pad extent sign is unresolved"),
-    }
-}
-
-/// Compare the squared separation against contact and then the requested spacing of the swept centerline.
-fn classify_swept_distance_squared(
-    distance_squared: Real,
-    trace_width: &Real,
-    required_clearance: &Real,
-    policy: PredicatePolicy,
-) -> TraceClearanceReport {
-    let four_distance_squared = distance_squared * Real::from(4);
-    let overlap_limit_squared = trace_width.clone() * trace_width.clone();
-    let clearance_limit = trace_width.clone() + required_clearance.clone() * Real::from(2);
-    let clearance_limit_squared = clearance_limit.clone() * clearance_limit;
-    let status = match compare_reals(&four_distance_squared, &overlap_limit_squared, policy).value()
-    {
-        Some(Ordering::Less | Ordering::Equal) => ClearanceStatus::NoShortViolation,
-        Some(Ordering::Greater) => {
-            match compare_reals(&four_distance_squared, &clearance_limit_squared, policy).value() {
-                Some(Ordering::Less) => ClearanceStatus::ClearanceViolation,
-                Some(Ordering::Equal | Ordering::Greater) => ClearanceStatus::CertifiedClear,
-                None => ClearanceStatus::Unknown,
-            }
-        }
-        None => ClearanceStatus::Unknown,
-    };
-    TraceClearanceReport {
-        status,
-        centerline_intersection: None,
-        axis_gap: None,
-    }
-}
-
-/// Check containment and contact with the four pad edges before selecting an exterior squared distance.
-fn segment_oriented_rect_distance_squared(
-    segment: &LinePathSegment,
-    pad: &PcbOrientedRectPad,
-    policy: PredicatePolicy,
-) -> Option<Real> {
-    let corners = oriented_rect_corners(pad)?;
-    if point_inside_oriented_rect(segment.start(), pad, policy)?
-        || point_inside_oriented_rect(segment.end(), pad, policy)?
-    {
-        return Some(Real::zero());
-    }
-    let edges = oriented_rect_edges(&corners, policy)?;
-    for edge in &edges {
-        let intersection = classify_segment_intersection_with_facts(
-            segment.start(),
-            segment.end(),
-            edge.start(),
-            edge.end(),
-            segment.facts().segment,
-            edge.facts().segment,
-            policy,
-        )
-        .value()?;
-        if !matches!(intersection, SegmentIntersection::Disjoint) {
-            return Some(Real::zero());
-        }
-    }
-    let mut minimum = None;
-    for edge in &edges {
-        update_minimum_distance(
-            &mut minimum,
-            point_segment_distance_squared(segment.start(), edge, policy)?,
-            policy,
-        )?;
-        update_minimum_distance(
-            &mut minimum,
-            point_segment_distance_squared(segment.end(), edge, policy)?,
-            policy,
-        )?;
-        update_minimum_distance(
-            &mut minimum,
-            point_segment_distance_squared(edge.start(), segment, policy)?,
-            policy,
-        )?;
-        update_minimum_distance(
-            &mut minimum,
-            point_segment_distance_squared(edge.end(), segment, policy)?,
-            policy,
-        )?;
-    }
-    minimum
 }
 
 /// Compare both absolute local coordinates with the pad half-extents, including boundary points.
