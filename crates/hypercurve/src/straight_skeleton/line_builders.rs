@@ -153,7 +153,7 @@ pub(super) fn skeleton_vertex_event_count(skeleton: &StraightSkeleton2) -> usize
 /// Build the inward skeleton of an oriented line ring with reflex vertices. Scan every active
 /// cycle for edge, split and vertex contacts, process the earliest simultaneous group, and carry
 /// surviving cycles forward. Return a graph and event counts on completion, a stage and blocker
-/// when topology or order cannot proceed, or an outer scalar construction error.
+/// when topology or order cannot proceed, or an outer scalar or storage error.
 pub(super) fn build_general_line_straight_skeleton(
     supports: &[MovingSupport2],
     source_lines: &[&crate::LineSeg2],
@@ -173,7 +173,7 @@ pub(super) fn build_general_line_straight_skeleton(
             0,
         )));
     }
-    let mut nodes = Vec::with_capacity(source_edge_count.saturating_mul(2));
+    let mut nodes = require_slots(workspace(source_edge_count.saturating_mul(2)))?;
     nodes.extend(
         initial_cycle
             .vertex_start_nodes
@@ -186,7 +186,7 @@ pub(super) fn build_general_line_straight_skeleton(
             }),
     );
     initial_cycle.vertex_start_nodes = (0..initial_cycle.source_edges.len()).collect();
-    let mut arcs = Vec::with_capacity(source_edge_count.saturating_mul(2));
+    let mut arcs = require_slots(workspace(source_edge_count.saturating_mul(2)))?;
     let mut cycles = vec![initial_cycle];
     let mut current_time = Real::zero();
     let mut event_count = 0usize;
@@ -445,9 +445,14 @@ pub(super) fn build_general_line_straight_skeleton(
                 let GeneralLineEvent2::Split(split) = &simultaneous[0] else {
                     unreachable!()
                 };
-                if let Err(blocker) =
-                    apply_general_split_event(&mut cycles, &mut nodes, &mut arcs, split)
-                {
+                if let Err(blocker) = apply_general_split_event(
+                    &mut cycles,
+                    &mut nodes,
+                    &mut arcs,
+                    split,
+                    supports,
+                    policy,
+                )? {
                     return Ok(Err((
                         StraightSkeletonStage2::EventScheduling,
                         blocker,
@@ -762,7 +767,9 @@ pub(super) fn apply_independent_simultaneous_events(
             Some(candidate) => candidate,
             None => return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology)),
         };
-        if let Err(blocker) = apply_general_split_event(cycles, nodes, arcs, &split) {
+        if let Err(blocker) =
+            apply_general_split_event(cycles, nodes, arcs, &split, supports, policy)?
+        {
             return Ok(Err(blocker));
         }
     }
@@ -1130,10 +1137,10 @@ pub(super) fn apply_general_vertex_cluster(
     if candidate.vertices.len() < 2 {
         return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
     }
-    let mut vertices = candidate.vertices.clone();
+    let mut vertices = require_slots(storage::copy(&candidate.vertices))?;
     vertices.sort_unstable();
     vertices.dedup();
-    let mut incident_source_edges = Vec::with_capacity(vertices.len() * 2);
+    let mut incident_source_edges = require_slots(workspace(vertices.len().saturating_mul(2)))?;
     for vertex in vertices.iter().copied() {
         incident_source_edges.push(cycle.source_edges[(vertex + count - 1) % count]);
         incident_source_edges.push(cycle.source_edges[vertex]);
@@ -1141,14 +1148,17 @@ pub(super) fn apply_general_vertex_cluster(
     incident_source_edges.sort_unstable();
     incident_source_edges.dedup();
     let node = nodes.len();
-    nodes.push(StraightSkeletonNode2 {
-        point: candidate.point.clone(),
-        time: candidate.time.clone(),
-        kind: StraightSkeletonNodeKind2::VertexEvent {
-            incident_source_edges,
-            collapsed_source_edges: Vec::new(),
+    require_slots(storage::push(
+        nodes,
+        StraightSkeletonNode2 {
+            point: candidate.point.clone(),
+            time: candidate.time.clone(),
+            kind: StraightSkeletonNodeKind2::VertexEvent {
+                incident_source_edges,
+                collapsed_source_edges: Vec::new(),
+            },
         },
-    });
+    ))?;
     for vertex in vertices.iter().copied() {
         let pair = (
             cycle.source_edges[(vertex + count - 1) % count],
@@ -1162,18 +1172,14 @@ pub(super) fn apply_general_vertex_cluster(
                 left_source_edge: pair.0,
                 right_source_edge: pair.1,
             },
-        );
+        )?;
     }
 
-    let mut outputs = Vec::with_capacity(vertices.len());
+    let mut outputs = require_slots(workspace(vertices.len()))?;
     for (index, vertex) in vertices.iter().copied().enumerate() {
         let next_vertex = vertices[(index + 1) % vertices.len()];
         let end = (next_vertex + count - 1) % count;
-        outputs.push(split_active_cycle(
-            &cycle,
-            &cyclic_index_range(vertex, end, count),
-            node,
-        ));
+        outputs.push(split_active_cycle(&cycle, vertex, end, node)?);
     }
     for output in &mut outputs {
         if merge_codirected_coincident_edges(output, supports, policy).is_none() {
@@ -1199,7 +1205,7 @@ pub(super) fn apply_general_vertex_cluster(
                     output.vertex_start_nodes[0],
                     output.vertex_start_nodes[1],
                     StraightSkeletonArcKind2::TerminalRidge,
-                );
+                )?;
             }
             _ => cycles.insert(candidate.cycle, output),
         }
@@ -1265,13 +1271,17 @@ pub(super) fn supports_are_codirected_and_coincident(
 }
 
 /// Connect the reflex trajectory to a new split node. Both child cycles retain the hit support and
-/// start their new vertex there. A child with fewer than three edges blocks this split.
+/// start their new vertex there. Two simultaneous splits can leave a terminal
+/// child between them. Its supports must oppose one another at the split
+/// time and both endpoints must lie on the common line at that same time.
 pub(super) fn apply_general_split_event(
     cycles: &mut Vec<ActiveWavefrontCycle2>,
     nodes: &mut Vec<StraightSkeletonNode2>,
     arcs: &mut Vec<StraightSkeletonArc2>,
     split: &SplitCandidate2,
-) -> Result<(), StraightSkeletonBlocker2> {
+    supports: &[MovingSupport2],
+    policy: &CurveContext,
+) -> CurveResult<Result<(), StraightSkeletonBlocker2>> {
     let cycle = cycles.remove(split.cycle);
     let count = cycle.source_edges.len();
     let previous_vertex = (split.vertex + count - 1) % count;
@@ -1279,15 +1289,18 @@ pub(super) fn apply_general_split_event(
     let right_source_edge = cycle.source_edges[split.vertex];
     let hit_source_edge = cycle.source_edges[split.target_edge];
     let node = nodes.len();
-    nodes.push(StraightSkeletonNode2 {
-        point: split.point.clone(),
-        time: split.time.clone(),
-        kind: StraightSkeletonNodeKind2::SplitEvent {
-            left_source_edge,
-            right_source_edge,
-            hit_source_edge,
+    require_slots(storage::push(
+        nodes,
+        StraightSkeletonNode2 {
+            point: split.point.clone(),
+            time: split.time.clone(),
+            kind: StraightSkeletonNodeKind2::SplitEvent {
+                left_source_edge,
+                right_source_edge,
+                hit_source_edge,
+            },
         },
-    });
+    ))?;
     add_arc(
         arcs,
         cycle.vertex_start_nodes[split.vertex],
@@ -1296,55 +1309,59 @@ pub(super) fn apply_general_split_event(
             left_source_edge,
             right_source_edge,
         },
-    );
+    )?;
 
-    let first_indices = cyclic_index_range(split.vertex, split.target_edge, count);
-    let second_indices = cyclic_index_range(split.target_edge, previous_vertex, count);
-    let first = split_active_cycle(&cycle, &first_indices, node);
-    let second = split_active_cycle(&cycle, &second_indices, node);
-    if first.source_edges.len() < 3 || second.source_edges.len() < 3 {
-        return Err(StraightSkeletonBlocker2::InvalidSplitTopology);
+    let first = split_active_cycle(&cycle, split.vertex, split.target_edge, node)?;
+    let second = split_active_cycle(&cycle, split.target_edge, previous_vertex, node)?;
+    // Insert in reverse to keep the original traversal order.
+    for child in [second, first] {
+        match child.source_edges.as_slice() {
+            [] | [_] => return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology)),
+            [a, b] => {
+                let endpoints = [child.vertex_start_nodes[0], child.vertex_start_nodes[1]];
+                let lines = (supports[*a].line_equation(), supports[*b].line_equation());
+                if let Err(blocker) =
+                    add_terminal_ridge(nodes, arcs, endpoints, lines, &split.time, policy)?
+                {
+                    return Ok(Err(blocker));
+                }
+            }
+            _ => require_slots(storage::insert(cycles, split.cycle, child))?,
+        }
     }
-    cycles.insert(split.cycle, second);
-    cycles.insert(split.cycle, first);
-    Ok(())
+    Ok(Ok(()))
 }
 
-/// List both endpoints and all forward positions from start to end, wrapping modulo count. Both
-/// indices must be valid positions of a nonempty cycle.
-pub(super) fn cyclic_index_range(start: usize, end: usize, count: usize) -> Vec<usize> {
-    let mut result = vec![start];
-    let mut index = start;
-    while index != end {
-        index = (index + 1) % count;
-        result.push(index);
-    }
-    result
-}
-
-/// Copy a nonempty cyclic subsequence of support indices. Replace the first vertex start with the
-/// split node and preserve the other starts.
-pub(super) fn split_active_cycle(
+/// Copy the inclusive forward range of a nonempty cycle in traversal order.
+/// Both positions must be live. The new junction replaces the first start
+/// node and all others keep their previous graph indices.
+fn split_active_cycle(
     source: &ActiveWavefrontCycle2,
-    indices: &[usize],
+    start: usize,
+    end: usize,
     split_node: usize,
-) -> ActiveWavefrontCycle2 {
-    let source_edges = indices
-        .iter()
-        .map(|index| source.source_edges[*index])
-        .collect::<Vec<_>>();
-    let mut vertex_start_nodes = Vec::with_capacity(indices.len());
-    vertex_start_nodes.push(split_node);
-    vertex_start_nodes.extend(
-        indices
-            .iter()
-            .skip(1)
-            .map(|index| source.vertex_start_nodes[*index]),
-    );
-    ActiveWavefrontCycle2 {
+) -> CurveResult<ActiveWavefrontCycle2> {
+    let count = source.source_edges.len();
+    let len = if end >= start {
+        end - start + 1
+    } else {
+        count - start + end + 1
+    };
+    let mut source_edges = require_slots(workspace(len))?;
+    let mut vertex_start_nodes = require_slots(workspace(len))?;
+    for offset in 0..len {
+        let index = (start + offset) % count;
+        source_edges.push(source.source_edges[index]);
+        vertex_start_nodes.push(if offset == 0 {
+            split_node
+        } else {
+            source.vertex_start_nodes[index]
+        });
+    }
+    Ok(ActiveWavefrontCycle2 {
         source_edges,
         vertex_start_nodes,
-    }
+    })
 }
 
 /// First position of the run of adjacent collapsed positions containing
@@ -1380,7 +1397,10 @@ pub(super) fn apply_general_edge_events(
         let GeneralLineEvent2::Edge { cycle, candidate } = event else {
             unreachable!()
         };
-        by_cycle.entry(*cycle).or_default().push(candidate.clone());
+        require_slots(storage::push(
+            by_cycle.entry(*cycle).or_default(),
+            candidate.clone(),
+        ))?;
     }
     for (cycle_index, mut collapsing) in by_cycle.into_iter().rev() {
         collapsing.sort_by_key(|candidate| candidate.active_index);
@@ -1399,7 +1419,7 @@ pub(super) fn apply_general_edge_events(
             let collapsed = cycle.source_edges[candidate.active_index];
             let run = collapse_run_start(&positions, count, candidate.active_index);
             let node = if let Some(&node) = run_node.get(&run) {
-                merge_collapsed_edge(nodes, node, collapsed);
+                merge_collapsed_edge(nodes, node, collapsed)?;
                 node
             } else {
                 let node = match event_node(
@@ -1409,7 +1429,7 @@ pub(super) fn apply_general_edge_events(
                     time.clone(),
                     collapsed,
                     policy,
-                ) {
+                )? {
                     Ok(node) => node,
                     Err(blocker) => return Ok(Err(blocker)),
                 };
@@ -1426,35 +1446,24 @@ pub(super) fn apply_general_edge_events(
                         left_source_edge: cycle.source_edges[(vertex + count - 1) % count],
                         right_source_edge: cycle.source_edges[vertex],
                     },
-                );
+                )?;
             }
         }
-        let survivors = (0..count)
-            .filter(|index| !removed.contains(index))
-            .collect::<Vec<_>>();
+        let mut survivors = require_slots(workspace(count - removed.len()))?;
+        survivors.extend((0..count).filter(|index| !removed.contains(index)));
         if survivors.len() <= 1 {
             continue;
         }
-        if survivors.len() == 2 {
-            let unique_nodes = event_nodes.into_iter().collect::<BTreeSet<_>>();
-            if unique_nodes.len() != 2 {
-                return Ok(Err(StraightSkeletonBlocker2::DegenerateSimultaneousEvents));
-            }
-            let mut unique_nodes = unique_nodes.into_iter();
-            add_arc(
-                arcs,
-                unique_nodes.next().unwrap(),
-                unique_nodes.next().unwrap(),
-                StraightSkeletonArcKind2::TerminalRidge,
-            );
+        if survivors.len() == 2
+            && let [a, b] = event_nodes.as_slice()
+        {
+            // Both runs already supplied their endpoints. Preserve graph order.
+            add_arc(arcs, *a, *b, StraightSkeletonArcKind2::TerminalRidge)?;
             continue;
         }
-
-        let source_edges = survivors
-            .iter()
-            .map(|index| cycle.source_edges[*index])
-            .collect::<Vec<_>>();
-        let mut vertex_start_nodes = Vec::with_capacity(survivors.len());
+        let mut source_edges = require_slots(workspace(survivors.len()))?;
+        source_edges.extend(survivors.iter().map(|index| cycle.source_edges[*index]));
+        let mut vertex_start_nodes = require_slots(workspace(survivors.len()))?;
         for (new_index, old_index) in survivors.iter().copied().enumerate() {
             let previous_old = survivors[(new_index + survivors.len() - 1) % survivors.len()];
             if (previous_old + 1) % count == old_index {
@@ -1473,6 +1482,23 @@ pub(super) fn apply_general_edge_events(
                 return Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation));
             };
             vertex_start_nodes.push(bridge_node);
+        }
+        if let [first, second] = source_edges.as_slice() {
+            // A split in this group can already have started one of the two
+            // junctions. The collapse list alone then gives just one endpoint.
+            let mut endpoints = [vertex_start_nodes[0], vertex_start_nodes[1]];
+            endpoints.sort_unstable();
+            if endpoints[0] == endpoints[1] || event_nodes.len() != 1 {
+                return Ok(Err(StraightSkeletonBlocker2::DegenerateSimultaneousEvents));
+            }
+            let lines = (
+                supports[*first].line_equation(),
+                supports[*second].line_equation(),
+            );
+            if let Err(blocker) = add_terminal_ridge(nodes, arcs, endpoints, lines, time, policy)? {
+                return Ok(Err(blocker));
+            }
+            continue;
         }
         let next_cycle = ActiveWavefrontCycle2 {
             source_edges,
@@ -1540,7 +1566,7 @@ pub(super) fn finish_terminal_parallel_cycle(
     }
 
     let mut finite_vertices = Vec::<(usize, Point2)>::new();
-    let mut boundary_nodes = vec![None; count];
+    let mut boundary_nodes = require_slots(storage::defaults(count))?;
 
     for (vertex, boundary_node) in boundary_nodes.iter_mut().enumerate() {
         let previous = cycle.source_edges[(vertex + count - 1) % count];
@@ -1554,7 +1580,10 @@ pub(super) fn finish_terminal_parallel_cycle(
                     Ok(trajectory) => trajectory,
                     Err(blocker) => return Ok(Err(blocker)),
                 };
-                finite_vertices.push((vertex, trajectory.point_at(time)));
+                require_slots(storage::push(
+                    &mut finite_vertices,
+                    (vertex, trajectory.point_at(time)),
+                ))?;
             }
             Some(RealSign::Zero) => {
                 match supports_are_opposed_and_coincident(first, second, time, policy) {
@@ -1612,7 +1641,9 @@ pub(super) fn finish_terminal_parallel_cycle(
                     - &support.constant
                     - time;
                 match real_sign(&residual, policy) {
-                    Some(RealSign::Zero) => incident_source_edges.push(source_edge),
+                    Some(RealSign::Zero) => {
+                        require_slots(storage::push(&mut incident_source_edges, source_edge))?
+                    }
                     Some(RealSign::Positive | RealSign::Negative) => {}
                     None => {
                         return Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation));
@@ -1621,12 +1652,12 @@ pub(super) fn finish_terminal_parallel_cycle(
             }
             incident_source_edges.sort_unstable();
             incident_source_edges.dedup();
-            let node = match terminal_vertex_node(nodes, point, time, incident_source_edges, policy)
-            {
-                Ok(node) => node,
-                Err(blocker) => return Ok(Err(blocker)),
-            };
-            point_nodes.push(node);
+            let node =
+                match terminal_vertex_node(nodes, point, time, incident_source_edges, policy)? {
+                    Ok(node) => node,
+                    Err(blocker) => return Ok(Err(blocker)),
+                };
+            require_slots(storage::push(&mut point_nodes, node))?;
             node
         };
         boundary_nodes[vertex] = Some(event_node);
@@ -1640,7 +1671,7 @@ pub(super) fn finish_terminal_parallel_cycle(
                 left_source_edge: previous,
                 right_source_edge: current,
             },
-        );
+        )?;
     }
 
     // The collapsed wavefront is a degenerate polygon traced around a tree.
@@ -1684,13 +1715,13 @@ pub(super) fn finish_terminal_parallel_cycle(
             let beyond = &along - &length;
             match (real_sign(&along, policy), real_sign(&beyond, policy)) {
                 (Some(RealSign::Positive), Some(RealSign::Negative)) => {
-                    interior.push((along, node))
+                    require_slots(storage::push(&mut interior, (along, node)))?
                 }
                 (Some(_), Some(_)) => {}
                 _ => return Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation)),
             }
         }
-        let mut order = Vec::with_capacity(interior.len());
+        let mut order = require_slots(workspace(interior.len()))?;
         for (along, node) in interior {
             let mut position = order.len();
             for (index, (other, _)) in order.iter().enumerate() {
@@ -1712,7 +1743,7 @@ pub(super) fn finish_terminal_parallel_cycle(
                 previous,
                 node,
                 StraightSkeletonArcKind2::TerminalRidge,
-            );
+            )?;
             previous = node;
         }
     }
@@ -1728,15 +1759,7 @@ pub(super) fn build_convex_straight_skeleton(
     policy: &CurveContext,
 ) -> CurveResult<Result<(StraightSkeleton2, usize, usize), SkeletonBuildBlock>> {
     let source_edge_count = supports.len();
-    let mut nodes = source_lines
-        .iter()
-        .enumerate()
-        .map(|(source_vertex, line)| StraightSkeletonNode2 {
-            point: line.start().clone(),
-            time: Real::zero(),
-            kind: StraightSkeletonNodeKind2::SourceVertex { source_vertex },
-        })
-        .collect::<Vec<_>>();
+    let mut nodes = source_nodes(source_lines.iter().map(|line| line.start()))?;
     let mut arcs = Vec::new();
     let mut active = (0..source_edge_count).collect::<Vec<_>>();
     let mut pair_start = BTreeMap::new();
@@ -1836,7 +1859,7 @@ pub(super) fn build_convex_straight_skeleton(
 
             let run_start = collapse_run_start(&collapsed_positions, active.len(), index);
             let node = if let Some(&node) = run_node.get(&run_start) {
-                merge_collapsed_edge(&mut nodes, node, collapsed);
+                merge_collapsed_edge(&mut nodes, node, collapsed)?;
                 node
             } else {
                 let node = match event_node(
@@ -1846,7 +1869,7 @@ pub(super) fn build_convex_straight_skeleton(
                     minimum_time.clone(),
                     collapsed,
                     policy,
-                ) {
+                )? {
                     Ok(node) => node,
                     Err(blocker) => {
                         return Ok(Err((
@@ -1873,7 +1896,7 @@ pub(super) fn build_convex_straight_skeleton(
                         left_source_edge: pair.0,
                         right_source_edge: pair.1,
                     },
-                );
+                )?;
             }
         }
 
@@ -1901,7 +1924,7 @@ pub(super) fn build_convex_straight_skeleton(
                     unique[0],
                     unique[1],
                     StraightSkeletonArcKind2::TerminalRidge,
-                );
+                )?;
             }
             active = next_active;
             break;

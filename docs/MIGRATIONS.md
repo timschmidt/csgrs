@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Require completion for skeleton combs (2026-12-31)
+
+A split can finish one child with a terminal ridge while the other
+child continues. A simultaneous collapse can also use a split node
+as one end of a ridge. Inspect the returned stage and graph before
+using the event counts. A certified receipt alone can accompany a
+blocker. Graph growth and copying nested support histories can report
+`StorageUnavailable` through the existing straight skeleton error.
+Retry from the input after storage becomes available.
+
+Select `comb_8/contour`, `comb_12/contour` or `comb_20/contour` in the
+straight skeleton benchmark. These groups replace the `evidence`
+groups which could time an incomplete attempt. No public signature
+changed.
+
 ## Handle refusal inside skeleton contact queries (2026-12-31)
 
 The `StraightSkeleton` blocker can now report `StorageUnavailable`

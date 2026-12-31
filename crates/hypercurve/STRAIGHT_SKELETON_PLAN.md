@@ -71,12 +71,12 @@ Whether and how such contributions are accepted depends on the ladder above:
 
 | Input | State |
 | --- | --- |
-| Tested polygons with rational edge normals, including axis-aligned and 3-4-5 edges | exact completion on the admitted fixtures. The comb has a separate blocker. |
+| Tested polygons with rational edge normals, including axis-aligned and 3-4-5 edges | exact completion on the admitted fixtures. |
 | Polygon fixtures with several distinct edge-length radicals | reported triangles and convex and concave regression footprints complete |
 | Uniform-width shapes that collapse everywhere at once (T, plus, H) | complete as trees since 28 November |
 | Symmetric polygons with exactly tied event times across radicals | `UncertainEventOrdering` under `STRICT` (5.1) |
 | Near-regular polygons, n ≥ 16 (resource atlas) | blocked; recheck after the fix (4.1) |
-| Orthogonal comb (many reflex vertices, resource atlas) | `InvalidSplitTopology`; unexplained (4.3) |
+| Orthogonal comb (many reflex vertices, resource atlas) | certified on the atlas sizes through 512 edges (4.3) |
 | Contours with circular arcs | local and global candidates, supported graph constructions and typed blockers. A smooth cocircular join has an initial radial path. |
 | Polygons with holes | no API (5.2) |
 | Weighted edges | no API (5.3) |
@@ -185,11 +185,19 @@ it.
 
 ### 4.3 The orthogonal comb
 
-**Rung: completeness.** The atlas comb (many reflex vertices, rational
-normals) ends with `InvalidSplitTopology`.
-- Reproduce it and find the split that fails.
-- Fix it, or record why the split is undecidable as stated.
-- Add the comb to the regression tests.
+**Completeness checked 31 December 2026.** The first two
+reflex vertices reach the bottom at time 1/2. Their splits leave a
+two-support cycle. The scheduler now checks for opposite coincident
+moving lines and joins the two split nodes by a terminal ridge. A
+later collapse can share its event time with another split. Its
+second endpoint then comes from the surviving cycle's start nodes.
+
+The [comb tests](tests/straight_skeleton_combs.rs) check both windings
+and policies for one through eight gaps, including path dispatch and
+contact extraction. At 64, 128, 256 and 512 edges they check the
+original contour under `STRICT`. The oracle checks the exact ridges,
+moving lines, source leaves and tree. General simultaneous events on
+other footprints still need separate coverage.
 
 ## 5. Extensions
 
@@ -346,7 +354,7 @@ median, to be checked once 4.1 exists.
 
 1. 4.1 corpus survey, to measure the effect of the 28 November fixes.
 2. Section 3 audit of the remaining structural sites.
-3. 4.3, the comb split.
+3. 4.3, retain the passing comb regressions when changing the scheduler.
 4. 5.1, exact ties, first the exact route.
 5. 5.4 faces, and offsets once the single-authority decision is made.
 6. 5.5 roofs with one slope.

@@ -18,6 +18,9 @@
 mod initial;
 use initial::{source_cycle, source_nodes, source_records, support_triple};
 
+mod cluster;
+use cluster::{merge_straight_skeleton_node_kind, replace_source_collapse_with_bubble};
+
 mod event_nodes;
 use event_nodes::*;
 
@@ -624,132 +627,6 @@ impl StraightSkeletonNode2 {
     }
 }
 
-/// Collect a collapse transition’s support identities, lifting source indices into the shared
-/// provenance type. A vertex contact keeps its incident and collapsed edges separately.
-fn collapsed_support_provenance(
-    kind: &StraightSkeletonNodeKind2,
-) -> Option<Vec<StraightSkeletonSupportProvenance2>> {
-    match kind {
-        StraightSkeletonNodeKind2::EdgeEvent {
-            collapsed_source_edges,
-        } => Some(
-            collapsed_source_edges
-                .iter()
-                .copied()
-                .map(|source_edge| StraightSkeletonSupportProvenance2::SourceEdge { source_edge })
-                .collect(),
-        ),
-        StraightSkeletonNodeKind2::SupportEvent { collapsed_supports } => {
-            Some(collapsed_supports.clone())
-        }
-        _ => None,
-    }
-}
-
-/// Coalesce duplicate support identities. All-source collapses use sorted original indices.
-/// A mixed collapse keeps the first occurrence of each distinct provenance chain.
-fn collapsed_support_node_kind(
-    mut provenances: Vec<StraightSkeletonSupportProvenance2>,
-) -> StraightSkeletonNodeKind2 {
-    let mut deduplicated = Vec::with_capacity(provenances.len());
-    for provenance in provenances.drain(..) {
-        if !deduplicated.contains(&provenance) {
-            deduplicated.push(provenance);
-        }
-    }
-    let mut source_edges = deduplicated
-        .iter()
-        .filter_map(|provenance| match provenance {
-            StraightSkeletonSupportProvenance2::SourceEdge { source_edge } => Some(*source_edge),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    if source_edges.len() == deduplicated.len() {
-        source_edges.sort_unstable();
-        source_edges.dedup();
-        StraightSkeletonNodeKind2::EdgeEvent {
-            collapsed_source_edges: source_edges,
-        }
-    } else {
-        StraightSkeletonNodeKind2::SupportEvent {
-            collapsed_supports: deduplicated,
-        }
-    }
-}
-
-/// Flatten nested event groups at one node. Merge collapse lists and retain a single copy
-/// of each other distinct transition. Vertex contacts accumulate incident and collapsed edges.
-fn append_cluster_node_kind(
-    events: &mut Vec<StraightSkeletonNodeKind2>,
-    kind: StraightSkeletonNodeKind2,
-) {
-    if let StraightSkeletonNodeKind2::EventCluster { events: nested } = kind {
-        for nested in nested {
-            append_cluster_node_kind(events, nested);
-        }
-        return;
-    }
-    if let Some(mut collapsed) = collapsed_support_provenance(&kind)
-        && let Some(index) = events
-            .iter()
-            .position(|event| collapsed_support_provenance(event).is_some())
-    {
-        collapsed.extend(collapsed_support_provenance(&events[index]).unwrap());
-        events[index] = collapsed_support_node_kind(collapsed);
-        return;
-    }
-    if let StraightSkeletonNodeKind2::VertexEvent {
-        incident_source_edges,
-        collapsed_source_edges,
-    } = &kind
-        && let Some(StraightSkeletonNodeKind2::VertexEvent {
-            incident_source_edges: incident,
-            collapsed_source_edges: collapsed,
-        }) = events
-            .iter_mut()
-            .find(|event| matches!(event, StraightSkeletonNodeKind2::VertexEvent { .. }))
-    {
-        incident.extend(incident_source_edges);
-        incident.sort_unstable();
-        incident.dedup();
-        collapsed.extend(collapsed_source_edges);
-        collapsed.sort_unstable();
-        collapsed.dedup();
-        return;
-    }
-    if !events.contains(&kind) {
-        events.push(kind);
-    }
-}
-
-/// Combine event descriptions for a shared space-time position. Identical descriptions
-/// coalesce. Combining a distinct event with a source vertex is invalid topology.
-fn merge_straight_skeleton_node_kind(
-    existing: &mut StraightSkeletonNodeKind2,
-    added: StraightSkeletonNodeKind2,
-) -> Result<(), StraightSkeletonBlocker2> {
-    if existing == &added {
-        return Ok(());
-    }
-    if matches!(existing, StraightSkeletonNodeKind2::SourceVertex { .. })
-        || matches!(&added, StraightSkeletonNodeKind2::SourceVertex { .. })
-    {
-        return Err(StraightSkeletonBlocker2::InvalidSplitTopology);
-    }
-    let original = std::mem::replace(
-        existing,
-        StraightSkeletonNodeKind2::EventCluster { events: Vec::new() },
-    );
-    let mut events = Vec::new();
-    append_cluster_node_kind(&mut events, original);
-    append_cluster_node_kind(&mut events, added);
-    *existing = match events.as_slice() {
-        [only] => only.clone(),
-        _ => StraightSkeletonNodeKind2::EventCluster { events },
-    };
-    Ok(())
-}
-
 /// Search the node and any nested event groups for an interior squeeze.
 fn node_kind_contains_squeeze(kind: &StraightSkeletonNodeKind2) -> bool {
     match kind {
@@ -781,54 +658,6 @@ fn node_kind_contains_source_collapse(
             .any(|event| node_kind_contains_source_collapse(event, source_edge)),
         _ => false,
     }
-}
-
-/// Reclassify one original edge’s recorded collapse as a bubble, preserving other
-/// transitions and collapsed supports. Return whether that edge was found.
-fn replace_source_collapse_with_bubble(
-    kind: &mut StraightSkeletonNodeKind2,
-    source_edge: usize,
-) -> bool {
-    if !node_kind_contains_source_collapse(kind, source_edge) {
-        return false;
-    }
-    let original = std::mem::replace(
-        kind,
-        StraightSkeletonNodeKind2::EventCluster { events: Vec::new() },
-    );
-    let mut events = Vec::new();
-    append_cluster_node_kind(&mut events, original);
-    if let Some(index) = events.iter().position(|event| {
-        collapsed_support_provenance(event).is_some_and(|provenances| {
-            provenances.contains(&StraightSkeletonSupportProvenance2::SourceEdge { source_edge })
-        })
-    }) {
-        let mut collapsed = collapsed_support_provenance(&events.remove(index)).unwrap();
-        collapsed.retain(|provenance| {
-            provenance != &StraightSkeletonSupportProvenance2::SourceEdge { source_edge }
-        });
-        if !collapsed.is_empty() {
-            append_cluster_node_kind(&mut events, collapsed_support_node_kind(collapsed));
-        }
-    }
-    for event in &mut events {
-        if let StraightSkeletonNodeKind2::VertexEvent {
-            collapsed_source_edges,
-            ..
-        } = event
-        {
-            collapsed_source_edges.retain(|edge| *edge != source_edge);
-        }
-    }
-    append_cluster_node_kind(
-        &mut events,
-        StraightSkeletonNodeKind2::BubbleEvent { source_edge },
-    );
-    *kind = match events.as_slice() {
-        [only] => only.clone(),
-        _ => StraightSkeletonNodeKind2::EventCluster { events },
-    };
-    true
 }
 
 /// Provenance payload for a bisector incident to event-generated support.
@@ -1394,16 +1223,16 @@ impl RecordedTopologyEvent2 {
     }
 }
 
-/// Record both parents of a newly generated circular support. Two original edges use
+/// Copy both parents of a newly generated circular support with checked boxes. Two original edges use
 /// the compact index pair. Generated parents retain their own splice ancestry.
 fn splice_support_provenance(
     support_records: &[ShapePreservingSupportRecord2],
     event: &RecordedSpliceEvent2,
     event_node: usize,
-) -> StraightSkeletonSupportProvenance2 {
-    let left = support_records[event.left_support].provenance.clone();
-    let right = support_records[event.right_support].provenance.clone();
-    match (&left, &right) {
+) -> CurveResult<StraightSkeletonSupportProvenance2> {
+    let left = &support_records[event.left_support].provenance;
+    let right = &support_records[event.right_support].provenance;
+    Ok(match (left, right) {
         (
             StraightSkeletonSupportProvenance2::SourceEdge {
                 source_edge: left_source_edge,
@@ -1418,10 +1247,10 @@ fn splice_support_provenance(
         },
         _ => StraightSkeletonSupportProvenance2::SupportSpliceArc {
             splice_node: event_node,
-            left: Box::new(left),
-            right: Box::new(right),
+            left: require_slots(storage::boxed(left.copy_history()?))?,
+            right: require_slots(storage::boxed(right.copy_history()?))?,
         },
-    }
+    })
 }
 
 /// Insert a circle of zero radius at the splice time between the two adjacent supports.
@@ -1433,13 +1262,13 @@ fn apply_recorded_splice_topology_transition(
     event: &RecordedSpliceEvent2,
     event_node: usize,
     orientation: RealSign,
-) -> Result<usize, StraightSkeletonBlocker2> {
+) -> CurveResult<Result<usize, StraightSkeletonBlocker2>> {
     let Some(right_position) = active
         .supports
         .iter()
         .position(|support| *support == event.right_support)
     else {
-        return Err(StraightSkeletonBlocker2::InvalidSplitTopology);
+        return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
     };
     let left_position = (right_position + active.supports.len() - 1) % active.supports.len();
     if active.supports[left_position] != event.left_support
@@ -1447,7 +1276,7 @@ fn apply_recorded_splice_topology_transition(
             .pair_start
             .contains_key(&(event.left_support, event.right_support))
     {
-        return Err(StraightSkeletonBlocker2::InvalidSplitTopology);
+        return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
     }
     let orientation = match orientation {
         RealSign::Positive => Real::one(),
@@ -1460,7 +1289,7 @@ fn apply_recorded_splice_topology_transition(
             center: event.point.clone(),
             signed_radius: &orientation * &event.time,
         },
-        provenance: splice_support_provenance(support_records, event, event_node),
+        provenance: splice_support_provenance(support_records, event, event_node)?,
     });
     active
         .pair_start
@@ -1475,7 +1304,7 @@ fn apply_recorded_splice_topology_transition(
         .pair_start
         .insert((generated_support, event.right_support), event_node);
     active.supports.insert(right_position, generated_support);
-    Ok(generated_support)
+    Ok(Ok(generated_support))
 }
 
 impl Contour2 {
@@ -2554,10 +2383,10 @@ impl Contour2 {
         }
         let moved_constant = constant + &event_time;
         let signed_distance = normal_x * center.x() + normal_y * center.y() - moved_constant;
-        let event_point = Point2::new(
+        let event_point = Point2::try_new(
             center.x() - normal_x * &signed_distance,
             center.y() - normal_y * signed_distance,
-        );
+        )?;
         let trajectories = match self.straight_skeleton_vertex_trajectories_with_policy(policy)? {
             Classification::Decided(trajectories) => trajectories,
             Classification::Uncertain(_) => {
@@ -2769,7 +2598,7 @@ impl Contour2 {
                             &reduction.time,
                             policy,
                         ) {
-                            Ok(true) => matching_nodes.push(index),
+                            Ok(true) => require_slots(storage::push(&mut matching_nodes, index))?,
                             Ok(false) => {}
                             Err(blocker) => {
                                 return Ok(Some(blocked_shape_preserving_evidence(
@@ -2820,7 +2649,7 @@ impl Contour2 {
                     if !replace_source_collapse_with_bubble(
                         &mut skeleton.nodes[*bubble_node].kind,
                         reduction.source_edge,
-                    ) {
+                    )? {
                         return Ok(Some(blocked_shape_preserving_evidence(
                             self.segments().len(),
                             StraightSkeletonStage2::WavefrontPreparation,
@@ -3130,37 +2959,20 @@ fn certified_single_bubble_reduction(
     }
 
     let zero = Real::zero();
-    let support_records = supports
-        .iter()
-        .cloned()
-        .enumerate()
-        .map(|(source_edge, geometry)| ShapePreservingSupportRecord2 {
-            geometry,
-            provenance: StraightSkeletonSupportProvenance2::SourceEdge { source_edge },
-        })
-        .collect::<Vec<_>>();
-    let nodes = contour
-        .segments()
-        .iter()
-        .enumerate()
-        .map(|(source_vertex, segment)| StraightSkeletonNode2 {
-            point: segment.start().clone(),
-            time: zero.clone(),
-            kind: StraightSkeletonNodeKind2::SourceVertex { source_vertex },
-        })
-        .collect::<Vec<_>>();
-    let active = ActiveShapePreservingCycle2 {
-        supports: (0..supports.len()).collect(),
-        pair_start: (0..supports.len())
-            .map(|right| {
-                (
-                    ((right + supports.len() - 1) % supports.len(), right),
-                    right,
-                )
-            })
-            .collect(),
-        pair_branch: BTreeMap::new(),
-    };
+    let support_records = source_records(supports.iter().cloned())?;
+    let mut nodes = require_slots(workspace(contour.segments().len()))?;
+    nodes.extend(
+        contour
+            .segments()
+            .iter()
+            .enumerate()
+            .map(|(source_vertex, segment)| StraightSkeletonNode2 {
+                point: segment.start().clone(),
+                time: zero.clone(),
+                kind: StraightSkeletonNodeKind2::SourceVertex { source_vertex },
+            }),
+    );
+    let active = source_cycle(supports.len())?;
     let previous_arc = (*arc_index + supports.len() - 1) % supports.len();
     let next_arc = (*arc_index + 1) % supports.len();
     for target in 0..supports.len() {
@@ -3331,15 +3143,7 @@ fn build_convex_shape_preserving_straight_skeleton(
     policy: &CurveContext,
 ) -> CurveResult<Result<(StraightSkeleton2, usize, usize), SkeletonBuildBlock>> {
     let source_edge_count = supports.len();
-    let mut nodes = source_points
-        .iter()
-        .enumerate()
-        .map(|(source_vertex, point)| StraightSkeletonNode2 {
-            point: point.clone(),
-            time: Real::zero(),
-            kind: StraightSkeletonNodeKind2::SourceVertex { source_vertex },
-        })
-        .collect::<Vec<_>>();
+    let mut nodes = source_nodes(source_points.iter())?;
     let mut arcs = Vec::new();
     let mut active = (0..source_edge_count).collect::<Vec<_>>();
     let mut pair_start = BTreeMap::new();
@@ -3524,7 +3328,7 @@ fn build_convex_shape_preserving_straight_skeleton(
                 minimum_time.clone(),
                 collapsed,
                 policy,
-            ) {
+            )? {
                 Ok(node) => node,
                 Err(blocker) => {
                     return Ok(Err((
@@ -3580,16 +3384,19 @@ fn build_convex_shape_preserving_straight_skeleton(
                     let mut endpoints = [0; 2];
                     for (node, pair) in endpoints.iter_mut().zip([(first, second), (second, first)])
                     {
-                        *node = propagated_pair_start_node(
+                        *node = match propagated_pair_start_node(
                             &active,
                             pair,
                             &old_pair_start,
                             &event_node_by_support,
-                        )?;
+                        ) {
+                            Ok(index) => index,
+                            Err(blocker) => return Ok(Err(blocker)),
+                        };
                     }
                     endpoints.sort_unstable();
                     add_terminal_ridge(&nodes, &mut arcs, endpoints, lines, &current_time, policy)
-                })();
+                })()?;
                 if let Err(blocker) = ridge {
                     return Ok(Err((
                         StraightSkeletonStage2::EventScheduling,
@@ -3632,13 +3439,16 @@ fn build_convex_shape_preserving_straight_skeleton(
                 }
             };
             let terminal_node = nodes.len();
-            nodes.push(StraightSkeletonNode2 {
-                point: terminal.1,
-                time: terminal.0.clone(),
-                kind: StraightSkeletonNodeKind2::EdgeEvent {
-                    collapsed_source_edges: vec![first, second],
+            require_slots(storage::push(
+                &mut nodes,
+                StraightSkeletonNode2 {
+                    point: terminal.1,
+                    time: terminal.0.clone(),
+                    kind: StraightSkeletonNodeKind2::EdgeEvent {
+                        collapsed_source_edges: require_slots(storage::pair(first, second))?,
+                    },
                 },
-            });
+            ))?;
             for pair in [(first, second), (second, first)] {
                 let start_node = match propagated_pair_start_node(
                     &active,
@@ -3845,8 +3655,8 @@ fn add_recorded_shape_preserving_arc(
         },
         _ => StraightSkeletonArcKind2::GeneratedVertexBisector(require_slots(storage::boxed(
             StraightSkeletonGeneratedBisector2 {
-                left: left.provenance.clone(),
-                right: right.provenance.clone(),
+                left: left.provenance.copy_history()?,
+                right: right.provenance.copy_history()?,
             },
         ))?),
     };
@@ -3916,7 +3726,7 @@ fn materialize_recorded_splice_topology_transition_with_kind(
         event.time.clone(),
         kind,
         policy,
-    ) {
+    )? {
         Ok(node) => node,
         Err(blocker) => return Ok(Err(blocker)),
     };
@@ -3938,7 +3748,7 @@ fn materialize_recorded_splice_topology_transition_with_kind(
         event,
         event_node,
         orientation,
-    ) {
+    )? {
         Ok(generated) => generated,
         Err(blocker) => return Ok(Err(blocker)),
     };
@@ -3957,8 +3767,12 @@ fn materialize_recorded_splice_topology_transition(
     orientation: RealSign,
     policy: &CurveContext,
 ) -> CurveResult<Result<(usize, usize), StraightSkeletonBlocker2>> {
-    let left = support_records[event.left_support].provenance.clone();
-    let right = support_records[event.right_support].provenance.clone();
+    let left = support_records[event.left_support]
+        .provenance
+        .copy_history()?;
+    let right = support_records[event.right_support]
+        .provenance
+        .copy_history()?;
     let kind = match (&left, &right) {
         (
             StraightSkeletonSupportProvenance2::SourceEdge {
@@ -4199,9 +4013,9 @@ fn materialize_recorded_shape_preserving_split_transition(
             hit_source_edge: *hit_source_edge,
         },
         (left, right, hit) => StraightSkeletonNodeKind2::SupportSplitEvent {
-            left: left.clone(),
-            right: right.clone(),
-            hit: hit.clone(),
+            left: left.copy_history()?,
+            right: right.copy_history()?,
+            hit: hit.copy_history()?,
         },
     };
     let event_node = match recorded_shape_preserving_event_node(
@@ -4210,7 +4024,7 @@ fn materialize_recorded_shape_preserving_split_transition(
         event.time.clone(),
         kind,
         policy,
-    ) {
+    )? {
         Ok(node) => node,
         Err(blocker) => return Ok(Err(blocker)),
     };
@@ -4407,11 +4221,15 @@ fn materialize_recorded_shape_preserving_squeeze_transition(
         event.point.clone(),
         event.time.clone(),
         StraightSkeletonNodeKind2::SqueezeEvent {
-            first: support_records[event.first_support].provenance.clone(),
-            second: support_records[event.second_support].provenance.clone(),
+            first: support_records[event.first_support]
+                .provenance
+                .copy_history()?,
+            second: support_records[event.second_support]
+                .provenance
+                .copy_history()?,
         },
         policy,
-    ) {
+    )? {
         Ok(node) => node,
         Err(blocker) => return Ok(Err(blocker)),
     };
@@ -4734,7 +4552,8 @@ fn shape_preserving_three_edge_terminal_candidates(
 }
 
 /// Record the collapsed support at its event point and time. Reuse a compatible node and add
-/// its index to the current event group once.
+/// its index to the current event group once. Reserve the group slot first so
+/// neither a refused history nor a refused insertion can publish half the update.
 fn recorded_support_event_node(
     nodes: &mut Vec<StraightSkeletonNode2>,
     event_nodes: &mut Vec<usize>,
@@ -4743,23 +4562,26 @@ fn recorded_support_event_node(
     collapsed_support: usize,
     support_records: &[ShapePreservingSupportRecord2],
     policy: &CurveContext,
-) -> Result<usize, StraightSkeletonBlocker2> {
-    let provenance = support_records[collapsed_support].provenance.clone();
-    let kind = match provenance {
+) -> CurveResult<Result<usize, StraightSkeletonBlocker2>> {
+    let kind = match &support_records[collapsed_support].provenance {
         StraightSkeletonSupportProvenance2::SourceEdge { source_edge } => {
             StraightSkeletonNodeKind2::EdgeEvent {
-                collapsed_source_edges: vec![source_edge],
+                collapsed_source_edges: require_slots(storage::singleton(*source_edge))?,
             }
         }
         provenance => StraightSkeletonNodeKind2::SupportEvent {
-            collapsed_supports: vec![provenance],
+            collapsed_supports: require_slots(storage::singleton(provenance.copy_history()?))?,
         },
     };
-    let index = recorded_shape_preserving_event_node(nodes, point, time, kind, policy)?;
+    require_slots(storage::reserve_for_append(event_nodes, 1))?;
+    let index = match recorded_shape_preserving_event_node(nodes, point, time, kind, policy)? {
+        Ok(index) => index,
+        Err(blocker) => return Ok(Err(blocker)),
+    };
     if !event_nodes.contains(&index) {
         event_nodes.push(index);
     }
-    Ok(index)
+    Ok(Ok(index))
 }
 
 /// Record tied edge collapses, close their incident trajectories and propagate pair starts
@@ -4780,7 +4602,7 @@ fn apply_shape_preserving_edge_collapses(
     let Some(first) = collapsing.first() else {
         return Ok(Err(StraightSkeletonBlocker2::MissingFutureEvent));
     };
-    let old_active = active.clone();
+    let old_active = &*active;
     let mut removed = BTreeSet::new();
     let mut event_nodes = Vec::new();
     let mut event_node_by_support = BTreeMap::new();
@@ -4808,7 +4630,7 @@ fn apply_shape_preserving_edge_collapses(
             collapsed,
             support_records,
             policy,
-        ) {
+        )? {
             Ok(node) => node,
             Err(blocker) => return Ok(Err(blocker)),
         };
@@ -4831,12 +4653,12 @@ fn apply_shape_preserving_edge_collapses(
             }
         }
     }
-    let next_supports = old_active
-        .supports
-        .iter()
-        .copied()
-        .filter(|support| !removed.contains(support))
-        .collect::<Vec<_>>();
+    let mut next_supports = require_slots(workspace(old_active.supports.len() - removed.len()))?;
+    for &support in &old_active.supports {
+        if !removed.contains(&support) {
+            next_supports.push(support);
+        }
+    }
     let mut next_pair_start = BTreeMap::new();
     let mut next_pair_branch = BTreeMap::new();
     if next_supports.len() >= 2 {
@@ -4882,12 +4704,14 @@ fn apply_shape_preserving_edge_collapses(
     for (support, node) in trimmed {
         removed.insert(support);
         if !event_nodes.contains(&node) {
-            event_nodes.push(node);
+            require_slots(storage::push(&mut event_nodes, node))?;
         }
     }
+    let mut collapsed_supports = require_slots(workspace(removed.len()))?;
+    collapsed_supports.extend(removed);
     Ok(Ok(ShapePreservingEdgeAdvance2 {
         time: first.time.clone(),
-        collapsed_supports: removed.into_iter().collect(),
+        collapsed_supports,
         event_nodes,
     }))
 }
@@ -5118,7 +4942,7 @@ fn apply_independent_shape_preserving_events(
     orientation: RealSign,
     policy: &CurveContext,
 ) -> CurveResult<Result<Vec<ActiveShapePreservingCycle2>, StraightSkeletonBlocker2>> {
-    let mut stable_edges = Vec::with_capacity(collapsing.len());
+    let mut stable_edges = require_slots(workspace(collapsing.len()))?;
     for candidate in collapsing {
         let count = cycle.supports.len();
         if candidate.active_index >= count {
@@ -5166,9 +4990,9 @@ fn apply_independent_shape_preserving_events(
         }
     }
 
-    let mut ordered_topology = topology.to_vec();
+    let mut ordered_topology = require_slots(storage::copy(topology))?;
     ordered_topology.sort_by_key(RecordedTopologyEvent2::stable_key);
-    let mut active_cycles = vec![cycle];
+    let mut active_cycles = require_slots(storage::singleton(cycle))?;
     for event in ordered_topology {
         match event {
             RecordedTopologyEvent2::Split(split) => {
@@ -5192,8 +5016,10 @@ fn apply_independent_shape_preserving_events(
                     Ok(transition) => transition,
                     Err(blocker) => return Ok(Err(blocker)),
                 };
-                active_cycles.insert(cycle_index, children[1].clone());
-                active_cycles.insert(cycle_index, children[0].clone());
+                let [first, second] = children;
+                require_slots(storage::reserve_for_append(&mut active_cycles, 2))?;
+                active_cycles.insert(cycle_index, second);
+                active_cycles.insert(cycle_index, first);
             }
             RecordedTopologyEvent2::Squeeze(squeeze) => {
                 let cycle_index = unique_shape_preserving_cycle(&active_cycles, |cycle| {
@@ -5230,8 +5056,10 @@ fn apply_independent_shape_preserving_events(
                     Ok(transition) => transition,
                     Err(blocker) => return Ok(Err(blocker)),
                 };
-                active_cycles.insert(cycle_index, children[1].clone());
-                active_cycles.insert(cycle_index, children[0].clone());
+                let [first, second] = children;
+                require_slots(storage::reserve_for_append(&mut active_cycles, 2))?;
+                active_cycles.insert(cycle_index, second);
+                active_cycles.insert(cycle_index, first);
             }
             RecordedTopologyEvent2::Splice(splice) => {
                 let cycle_index = unique_shape_preserving_cycle(&active_cycles, |cycle| {
@@ -5320,16 +5148,27 @@ fn complete_shape_preserving_edge_cycles(
 ) -> CurveResult<Result<ShapePreservingCompletion2, StraightSkeletonBlocker2>> {
     let mut maximum_time = current_time.clone();
     let mut events = Vec::new();
-    let mut work = std::mem::take(cycles)
-        .into_iter()
-        .rev()
-        .map(|cycle| (cycle, current_time.clone()))
-        .collect::<Vec<_>>();
+    let mut work = require_slots(workspace(cycles.len()))?;
+    work.extend(
+        std::mem::take(cycles)
+            .into_iter()
+            .rev()
+            .map(|cycle| (cycle, current_time.clone())),
+    );
     'components: while let Some((mut cycle, mut cycle_time)) = work.pop() {
         while cycle.supports.len() >= 3 {
-            let mut next_nodes = nodes.clone();
-            let mut next_arcs = arcs.clone();
-            let mut next_cycle = cycle.clone();
+            check_curve_work()?;
+            let mut next_nodes = require_slots(storage::collect_exact(
+                nodes.iter().map(StraightSkeletonNode2::trial_copy),
+            )?)?;
+            let mut next_arcs = require_slots(storage::collect_exact(
+                arcs.iter().map(StraightSkeletonArc2::trial_copy),
+            )?)?;
+            let mut next_cycle = ActiveShapePreservingCycle2 {
+                supports: require_slots(storage::copy(&cycle.supports))?,
+                pair_start: cycle.pair_start.clone(),
+                pair_branch: cycle.pair_branch.clone(),
+            };
             let advance = advance_shape_preserving_cycle_to_next_edge_event(
                 &mut next_nodes,
                 &mut next_arcs,
@@ -5465,14 +5304,14 @@ fn complete_shape_preserving_edge_cycles(
                     Err(blocker) => return Ok(Err(blocker)),
                 };
                 for child in transitioned.into_iter().rev() {
-                    work.push((child, minimum_time.clone()));
+                    require_slots(storage::push(&mut work, (child, minimum_time.clone())))?;
                 }
                 match compare_reals(&minimum_time, &maximum_time, policy) {
                     Some(Ordering::Greater) => maximum_time = minimum_time.clone(),
                     Some(Ordering::Equal | Ordering::Less) => {}
                     None => return Ok(Err(StraightSkeletonBlocker2::UncertainEventOrdering)),
                 }
-                events.push((minimum_time, event_size));
+                require_slots(storage::push(&mut events, (minimum_time, event_size)))?;
                 continue 'components;
             }
             let advance = match advance {
@@ -5483,7 +5322,10 @@ fn complete_shape_preserving_edge_cycles(
             *arcs = next_arcs;
             cycle = next_cycle;
             cycle_time = advance.time.clone();
-            events.push((advance.time, advance.collapsed_supports.len()));
+            require_slots(storage::push(
+                &mut events,
+                (advance.time, advance.collapsed_supports.len()),
+            ))?;
         }
         match cycle.supports.as_slice() {
             [] | [_] => {}
@@ -5508,7 +5350,7 @@ fn complete_shape_preserving_edge_cycles(
                         lines,
                         &cycle_time,
                         policy,
-                    ) {
+                    )? {
                         return Ok(Err(blocker));
                     }
                 } else {
@@ -5526,7 +5368,7 @@ fn complete_shape_preserving_edge_cycles(
                             return Ok(Err(terminal_pair_blocker(
                                 &support_records[first],
                                 &support_records[second],
-                            )));
+                            )?));
                         }
                         Err(blocker) => return Ok(Err(blocker)),
                     };
@@ -5538,7 +5380,7 @@ fn complete_shape_preserving_edge_cycles(
                         &terminal.0,
                         orientation,
                         policy,
-                    ) {
+                    )? {
                         return Ok(Err(blocker));
                     }
                     let mut terminal_nodes = Vec::new();
@@ -5550,7 +5392,7 @@ fn complete_shape_preserving_edge_cycles(
                         first,
                         support_records,
                         policy,
-                    ) {
+                    )? {
                         Ok(node) => node,
                         Err(blocker) => return Ok(Err(blocker)),
                     };
@@ -5562,7 +5404,7 @@ fn complete_shape_preserving_edge_cycles(
                         second,
                         support_records,
                         policy,
-                    ) {
+                    )? {
                         return Ok(Err(blocker));
                     }
                     for pair in [(first, second), (second, first)] {
@@ -5583,7 +5425,7 @@ fn complete_shape_preserving_edge_cycles(
                         }
                     }
                     cycle_time = terminal.0.clone();
-                    events.push((terminal.0, 2));
+                    require_slots(storage::push(&mut events, (terminal.0, 2)))?;
                     cycle.supports.clear();
                     cycle.pair_start.clear();
                 }
@@ -5595,7 +5437,7 @@ fn complete_shape_preserving_edge_cycles(
             Some(Ordering::Equal | Ordering::Less) => {}
             None => return Ok(Err(StraightSkeletonBlocker2::UncertainEventOrdering)),
         }
-        cycles.push(cycle);
+        require_slots(storage::push(cycles, cycle))?;
     }
     Ok(Ok(ShapePreservingCompletion2 {
         maximum_time,
@@ -6605,9 +6447,9 @@ fn add_arc(
     start_node: usize,
     end_node: usize,
     kind: StraightSkeletonArcKind2,
-) {
+) -> CurveResult<()> {
     if start_node == end_node {
-        return;
+        return Ok(());
     }
     let duplicate = arcs.iter().any(|arc| {
         ((arc.start_node == start_node && arc.end_node == end_node)
@@ -6615,13 +6457,17 @@ fn add_arc(
             && arc.kind == kind
     });
     if !duplicate {
-        arcs.push(StraightSkeletonArc2 {
-            start_node,
-            end_node,
-            kind,
-            geometry: StraightSkeletonArcGeometry2::LineSegment,
-        });
+        require_slots(storage::push(
+            arcs,
+            StraightSkeletonArc2 {
+                start_node,
+                end_node,
+                kind,
+                geometry: StraightSkeletonArcGeometry2::LineSegment,
+            },
+        ))?;
     }
+    Ok(())
 }
 
 /// Event-order, branch-selection and graph regression fixtures.

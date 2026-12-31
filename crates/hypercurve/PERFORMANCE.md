@@ -1816,9 +1816,18 @@ including finite-only rows that correctly emit no exact-arithmetic events.
 cargo bench --features triangulation,dispatch-trace --bench api_surface
 ```
 
-The `straight_skeleton` benchmark isolates public trajectory and event predictors,
-full contour construction, native-family dispatch, and exact convex scaling. Its
-fuzzer applies topology-preserving orientation, scale, and translation changes to
+The `straight_skeleton` benchmark times vertex trajectories, global contacts
+and construction from a concave contour and its curve path. The orthogonal
+comb groups `comb_8/contour`, `comb_12/contour` and `comb_20/contour` run
+500, 100 and 10 iterations by default. They require certified completion
+under `STRICT`. The per-iteration checksum adds event times, nodes and arcs
+by count and must be 29, 41 and 77 respectively. A blocker fails the run.
+Use `sh scripts/test-straight-skeleton-bench.sh --release` to check all three
+and the zero-iteration skip. The [comb tests](tests/straight_skeleton_combs.rs)
+check the graph geometry independently.
+
+The straight skeleton fuzzer applies topology-preserving changes in orientation,
+scale and translation to
 complete convex, split, and non-general-position fixtures, then compares contour and
 curve-path dispatch while validating every emitted graph index.
 

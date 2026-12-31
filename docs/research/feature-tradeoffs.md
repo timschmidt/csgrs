@@ -14,6 +14,24 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Simultaneous split ridges and graph storage (31 December 2026)
+
+Keep the [terminal ridge and storage checks](rustdoc-audit.part-6.md#simultaneous-split-ridges-and-graph-storage-31-december-2026).
+The comb completes through 512 edges in the measured atlas. The prior
+implementation stopped at the first event group. Five injected
+allocation failures now return errors. All 32 warmed comparisons
+preserved outputs, dispatch traces, peak live bytes and retained
+bytes. The bubble graph used one fewer request and 40 more requested
+bytes. GNU size totals for the two development probes changed by
++8,192 and −16 bytes.
+
+In the repeat, paired median times rose 6.4–9.1% for triangle
+trajectories, 4.7–6.4% for cap trajectories and 2.0–2.6% for bubble
+splicing. Triangle construction from a contour fell 1.0–1.5%.
+Revisit the slower paths and the 359,023,976 bytes of cumulative
+requests on the cold 512-edge comb. The earlier blocker gives no
+baseline for completed comb performance.
+
 ### Moving support contacts and work polls (31 December 2026)
 
 Keep the [checked contacts and five local work polls](rustdoc-audit.part-6.md#moving-support-contacts-and-skeleton-tests-31-december-2026).

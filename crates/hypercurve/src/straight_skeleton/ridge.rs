@@ -100,22 +100,24 @@ pub(super) fn add_terminal_ridge(
     lines: (WavefrontLine2<'_>, WavefrontLine2<'_>),
     time: &Real,
     policy: &CurveContext,
-) -> Result<(), StraightSkeletonBlocker2> {
+) -> CurveResult<Result<(), StraightSkeletonBlocker2>> {
     match lines.0.opposed_at(lines.1, time, policy) {
         Some(true) => {}
-        Some(false) => return Err(StraightSkeletonBlocker2::InvalidSplitTopology),
-        None => return Err(StraightSkeletonBlocker2::UncertainWavefrontRelation),
+        Some(false) => return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology)),
+        None => return Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation)),
     }
     for endpoint in endpoints {
-        lines.0.check_ridge_node(nodes, endpoint, time, policy)?;
+        if let Err(blocker) = lines.0.check_ridge_node(nodes, endpoint, time, policy) {
+            return Ok(Err(blocker));
+        }
     }
     add_arc(
         arcs,
         endpoints[0],
         endpoints[1],
         StraightSkeletonArcKind2::TerminalRidge,
-    );
-    Ok(())
+    )?;
+    Ok(Ok(()))
 }
 
 /// Resolve adjacent coincident line portions after a collapse. Emit terminal ridges for the
@@ -238,31 +240,34 @@ pub(super) fn trim_shape_preserving_coincident_line_overlaps(
         else {
             break;
         };
+        // Each overlap consumes a contiguous part of these two rows.
+        let incident = [left, right];
+        let pairs = [(previous, left), (left, right), (right, next)];
         let (point, removed_supports, retained_pair, branch_witness, removed_pairs) = match order {
             Ordering::Greater => (
                 right_other,
-                vec![right],
+                &incident[1..],
                 (left, next),
                 Some(left_other),
-                vec![(left, right), (right, next)],
+                &pairs[1..],
             ),
             Ordering::Less => (
                 left_other,
-                vec![left],
+                &incident[..1],
                 (previous, right),
                 Some(right_other),
-                vec![(previous, left), (left, right)],
+                &pairs[..2],
             ),
             Ordering::Equal => (
                 left_other,
-                vec![left, right],
+                &incident[..],
                 (previous, next),
                 None,
-                vec![(previous, left), (left, right), (right, next)],
+                &pairs[..],
             ),
         };
         let mut transition_node = None;
-        for support in &removed_supports {
+        for support in removed_supports {
             let node = match recorded_support_event_node(
                 nodes,
                 &mut event_nodes,
@@ -271,12 +276,12 @@ pub(super) fn trim_shape_preserving_coincident_line_overlaps(
                 *support,
                 support_records,
                 policy,
-            ) {
+            )? {
                 Ok(node) => node,
                 Err(blocker) => return Ok(Err(blocker)),
             };
             transition_node = Some(node);
-            trimmed.push((*support, node));
+            require_slots(storage::push(&mut trimmed, (*support, node)))?;
         }
         let transition_node = transition_node.expect("overlap removes at least one support");
         let arc_pair = match order {
@@ -318,8 +323,8 @@ pub(super) fn trim_shape_preserving_coincident_line_overlaps(
             shared_node,
             transition_node,
             StraightSkeletonArcKind2::TerminalRidge,
-        );
-        for pair in removed_pairs {
+        )?;
+        for &pair in removed_pairs {
             active.pair_start.remove(&pair);
             active.pair_branch.remove(&pair);
         }

@@ -16419,3 +16419,169 @@ digest `4fafceaf63e7449d5ddc2b1673499a0ed4db62acaa99e304e075c5f9e7b02c42`).
 - Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton.rs` `f40529ef85e09ee3edc6a420ddbdb2a041e988b3ca1a845d6676558fce5ce8b7`
 - Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/smooth_circle.rs` `4f11712306ef76218a48c399bf9af44163fb03edccfed0dacc80be533a63f42f`
 - Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/initial.rs` `1d1b33eb7368a30d069fd80f863639f1afcaa3f290c2ef729716b77aca0236ce`
+
+## Simultaneous split ridges and graph storage (31 December 2026)
+
+### Ownership and failures
+
+Hypercurve owns the active cycles, their graph and the evidence for
+each transition. P6, P8–P11, P17–P20 and P35–P37 apply to simultaneous
+contacts of finite moving supports, exact ordering, storage refusal
+and retry. The 14 versions below cover 12,839 lines, with nine prior
+reviews updated for the affected sections and five new whole-file
+reviews. The new reviews include the unchanged dispatch integration
+target and the benchmark.
+
+On `ea933b1c1`, 89 skeleton tests passed. Five separate allocator
+refusals then aborted the process. In order they denied 8 bytes for
+the first collapsed edge, 32 for the group entry, 608 for a graph
+node, 384 for a cluster and 64 for a generated pair diagnostic.
+The tests now require a typed failure. On this host the sizes identify
+the old requests. The permanent tests derive layouts from the types.
+A first attempt to propagate the storage error through the geometric
+blocker did not compile. Keep `CurveError::StorageUnavailable` in the
+outer result and preserve the inner geometric decision.
+
+The original comb benchmark printed 2 for every single iteration at
+8, 12 and 20 edges. Each stopped at `InvalidSplitTopology` in the
+first event group. The separate contour probe reproduced it for both
+policies at 8, 12, 16, 20 and 32 edges. The revised benchmark failed
+against that same implementation.
+
+### Two ways to finish a ridge
+
+In the eight-edge example, the bottom moves up to y = 1/2 while the
+first notch floor moves down to meet it. The reflex vertices hit at
+x = 3/2 and 9/2. The second split leaves just those two supports in
+one child. Rejecting every child with fewer than three supports lost
+a whole segment. Check opposite normals, agreement of the moving
+lines, endpoint incidence and event times before emitting a ridge.
+Continue any live child in the original traversal order. A shorter
+child remains invalid.
+
+With at least three gaps the next group also exposed
+`DegenerateSimultaneousEvents`. At time one a collapse and a split
+can leave two supports and a single collapse node. Reconstruct the
+other start from cyclic adjacency. Require distinct node indices and
+the same ridge predicates. Preserve the existing order when two
+collapse runs already supply the endpoints. The scheduler makes no
+test for comb coordinates.
+
+The independent oracle in `straight_skeleton_combs.rs` uses doubled
+integers. Floor j descends to the bottom at j/2 unless the remaining
+width vanishes earlier at 2(n − j) + 3 for n gaps. A tie leaves a
+point. At time one each width-two column contributes a vertical ridge
+down to the higher adjacent floor or the moving bottom. Check every
+ridge once, both moving line equations at both ends of each bisector,
+the maximum time, every indexed source leaf and connectivity with
+one fewer arc than nodes.
+
+For one through eight gaps, both windings and both policies require
+certified completion, the same result from the path and contour, and
+both first contacts in the extracted list. The four larger tests check
+the full graph for 15, 31, 63 and 127 gaps under `STRICT` in the atlas
+orientation. The benchmark shares the integer fixture and now checks
+for a graph before counting events, nodes and arcs. Its shell test
+covers zero iterations and single checksums 29, 41 and 77. The default
+500, 100 and 10 iterations yielded 14,500, 4,100 and 770.
+
+### Allocation and review boundaries
+
+- `cluster.rs` copies trial transitions, conics and generated support
+  histories. Commit a replacement after all its storage succeeds.
+  Original collapse indices stay sorted and unique. Mixed histories
+  keep incoming entries first and deduplicate in encounter order.
+  Vertex incidence accumulates separately. Tests refuse either nested
+  box and growth after an earlier collapse, check the original record
+  and retry. Recursion still grows with ancestry depth.
+- Reviewed event and group insertion, bubble replacement, duplicate
+  contacts, sorted collapse lists, graph rows, trial copies, terminal
+  diagnostics and ridge arcs through the line and mixed consumers.
+  The split builder fills the checked cyclic ranges directly. Ridge
+  checks borrow slices where no growth is needed. Public tests cover
+  interruption and retry for triangle and split graphs. Under both
+  policies the warmed triangle keeps 24 Hyperlimit events and 83
+  real zero constructions.
+- The four dispatch tests exercise crossing diameters, a finite ring,
+  a reflex skeleton and pruning across 17 capsules. The preparation
+  bound and sampled membership constrain that last example. They
+  cannot establish equality of arbitrary filled sets.
+
+### Cost on the measured inputs
+
+The 32 warmed release comparisons preserved output, dispatch trace,
+peak, retained and final net bytes under `STRICT` and `APPROXIMATE_512`.
+Only the bubble graph changed allocation counts or traffic, from
+3,587 to 3,586 requests and 361,512 to 361,552 requested bytes.
+Peak and retained stayed at 21,712 and 13,792 bytes. GNU size totals
+changed from 16,134,585 to 16,142,777 bytes and from 5,128,581 to
+5,128,565 bytes for the two development probes.
+
+With 16 alternating pairs per CPU and policy on CPUs 8 and 9, the
+repeat after builds gave paired median time ratios of 1.064–1.091
+for triangle trajectories, 1.047–1.064 for cap trajectories,
+1.012–1.044 for cap events and 1.020–1.026 for bubble splice events.
+Triangle contour, path and notch contact ratios were 0.985–0.990,
+0.990–0.991 and 0.960–0.966. The archive retains both runs and
+all queries. These measurements establish neither a shipped size
+nor a general speed guarantee.
+
+The cold release probes completed all nine comb sizes under both
+policies. At 512 edges each recorded 102 event groups, 252 splits,
+two vertex events, 1,020 nodes and 1,019 arcs through time 51. Each
+used 3,041,561 allocation or resize requests totalling 359,023,976
+bytes. Peak live growth reached 1,491,720 bytes. After dropping the
+graph with the input still live the delta was 708,376 bytes. Single
+samples took 4.18 and 2.72 seconds with concurrent work. There is
+no completed parent graph for comparison.
+
+A separate probe included input construction, destruction and worker
+exit. At 512 edges the first worker peaked at 1,843,104 live bytes
+above baseline. The deltas after dropping result, inputs and joining
+were 1,059,760, 154,960 and 154,848 bytes. The second worker added
+2,480 bytes under either policy. In eight sequential `STRICT` workers
+the third added 832 bytes and the last five each added zero. At 8
+and 128 edges the last five also added zero. This measures net
+requested storage. The cause of early retention and bounds across
+different inputs remain open.
+
+### Checks and retained evidence
+
+- Stable all features passed 119 focused units, 52 integration tests
+  across seven suites, 22 doctests and warning-denied focused Clippy.
+  No default features passed 98 units and 22 integrations. Optimized
+  passed 119 units and 26 integrations. Nightly passed 171 tests and
+  exercised the benchmark. WASI passed 51 integrations, excluding the
+  host thread test. The fuzz target replayed 24 fixed inputs.
+- Warning-denied Rustdoc checked 3,451 fields, links on 603 public and
+  4,203 private pages and 671 public and 2,315 private derived methods.
+  Nightly checked 3,474 fields, 3,941 documented unit tests, seven
+  integration targets and the benchmark. Formatting and 115 registered
+  digests passed. The scanner found 1,301 documented local declarations
+  and 104,188 literal docs among 106,138 declarations. The remaining
+  1,947 inner docs and three README inclusions were accounted for
+  separately. These inventories do not establish line-by-line coverage.
+- Reconciled the CORE report with archived sources and results for 20
+  serial IDs, 40 failed checks, four controls, the R7 quotient probe
+  and five R9 rows. No new upstream finding or C++ run. Full workflows
+  remain waived. No toolchain update was needed.
+
+Local evidence branch `rustdoc-events-20261231` at
+`6ecb27bfd2e8620bdc800db5ab4b7688dbbcca20` retains
+`docs/evidence/2026-12-31-events` (134 files, 680,361 bytes,
+digest `2b475fbb2e219f88d9cddcad031ee66a7b05b4fdcf8a1c7dcdb052bb2ee3e9a1`).
+
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/event_nodes.rs` `75b5b3448a3d9ca009c2d55677ed6d062d923d36bd65961a6ec769a731e75e12`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/event_nodes/tests.rs` `1518a4d0bcf3b72bb1fff9dab5b04f1f9bf235c820363d6079752f218886f5b0`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/line_builders.rs` `01b5c75dac277369e68b3d1722ef227f80f0c2d2aceabc23323ab60f3fb910fc`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton.rs` `379348c66ef0fe922e7beae9c56cb6e79c32d1f47a9c4cbb584ebd22fef93b5d`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/ridge.rs` `b59337e7d940317807e904f8130a0ac44e31fab8cfd878380ba748d887fd42f8`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/tangency.rs` `cdad8f031c23648855a2864d037197a0a865f1daf5f31bbdf80854b7892d154c`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/tests/simultaneous.rs` `a317fbbd04d30f53a15cb3777bdb9c74995fdaadd6a8d00b501cd53c027d6387`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/tests/polygons.rs` `f218239bb8f8978541aae54b6b2657869b35e20682211645684aafb13da49803`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/cluster.rs` `07da62190778317cd5f254dcdbd3f730641fbb9d0776db43d596b1c1838b0346`
+- Whole-file SHA-256 `crates/hypercurve/src/straight_skeleton/tests/workspaces.rs` `4d9624d5507e8ab42b9e5ad74dbccbb7c133860323d33916de8e6b926ee81e6f`
+- Whole-file SHA-256 `crates/hypercurve/benches/straight_skeleton.rs` `0cf813c49c44b26239bef0bf92f6b99a270bc8d3f2155d862cca246350b0b7eb`
+- Whole-file SHA-256 `crates/hypercurve/tests/straight_skeleton_combs.rs` `9f88ec2e2d86e02f8aa9a376a6e04cab440a7a9c6b35cc2e231c1f0507ec25f4`
+- Whole-file SHA-256 `crates/hypercurve/tests/support/skeleton_comb.rs` `06b499101773e2a91a5a7b6d012076ea013af9a8aa113350c7c649d486f6d6e6`
+- Whole-file SHA-256 `crates/hypercurve/tests/hypercurve_dispatch_trace.rs` `72dafa5ba362835f3c46adc59622c840b6ab26ff17fea291ed4a846f19fbea0a`

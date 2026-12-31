@@ -17,12 +17,13 @@ use std::cmp::Ordering;
 
 /// Identify the unfinished terminal transition using source indices when both
 /// are available. A generated edge instead carries its defining splice and
-/// incident support lineage.
+/// incident support lineage. Failure to store either history prevents construction
+/// of the diagnostic and propagates as an outer storage error.
 pub(super) fn terminal_pair_blocker(
     first: &ShapePreservingSupportRecord2,
     second: &ShapePreservingSupportRecord2,
-) -> StraightSkeletonBlocker2 {
-    match (&first.provenance, &second.provenance) {
+) -> CurveResult<StraightSkeletonBlocker2> {
+    Ok(match (&first.provenance, &second.provenance) {
         (
             StraightSkeletonSupportProvenance2::SourceEdge { source_edge: a },
             StraightSkeletonSupportProvenance2::SourceEdge { source_edge: b },
@@ -31,9 +32,9 @@ pub(super) fn terminal_pair_blocker(
             second_source_edge: *b,
         },
         (a, b) => StraightSkeletonBlocker2::GeneratedTerminalPairRequired {
-            supports: Box::new([a.clone(), b.clone()]),
+            supports: require_slots(storage::boxed([a.copy_history()?, b.copy_history()?]))?,
         },
-    }
+    })
 }
 
 /// At an isolated circle tangency, both finite arcs vanish only when both
@@ -48,7 +49,7 @@ pub(super) fn certify_terminal_circle_arcs(
     time: &Real,
     orientation: RealSign,
     policy: &CurveContext,
-) -> Result<(), StraightSkeletonBlocker2> {
+) -> CurveResult<Result<(), StraightSkeletonBlocker2>> {
     let (
         ShapePreservingSupport2::Circle {
             signed_radius: a, ..
@@ -58,7 +59,7 @@ pub(super) fn certify_terminal_circle_arcs(
         },
     ) = (&records[first].geometry, &records[second].geometry)
     else {
-        return Ok(());
+        return Ok(Ok(()));
     };
     let signed_time = match orientation {
         RealSign::Positive => time.clone(),
@@ -74,33 +75,37 @@ pub(super) fn certify_terminal_circle_arcs(
                 RealSign::Positive
             }
         }
-        _ => return Err(StraightSkeletonBlocker2::UncertainWavefrontRelation),
+        _ => return Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation)),
     };
     for pair in [(first, second), (second, first)] {
         let side = if let Some(hint) = cycle.pair_branch.get(&pair) {
             *hint
         } else {
-            let index = cycle
-                .pair_start
-                .get(&pair)
-                .ok_or(StraightSkeletonBlocker2::InvalidSplitTopology)?;
+            let Some(index) = cycle.pair_start.get(&pair) else {
+                return Ok(Err(StraightSkeletonBlocker2::InvalidSplitTopology));
+            };
             let measure = support_pair_branch_measure(
                 &records[pair.0].geometry,
                 &records[pair.1].geometry,
                 &nodes[*index].point,
             )
             .expect("a circle pair has an oriented line of centers");
-            real_sign(&measure, policy)
-                .ok_or(StraightSkeletonBlocker2::UncertainWavefrontRelation)?
+            let Some(sign) = real_sign(&measure, policy) else {
+                return Ok(Err(StraightSkeletonBlocker2::UncertainWavefrontRelation));
+            };
+            sign
         };
         if side == RealSign::Zero {
-            return Err(StraightSkeletonBlocker2::AmbiguousWavefrontBranch);
+            return Ok(Err(StraightSkeletonBlocker2::AmbiguousWavefrontBranch));
         }
         if side != expected_side {
-            return Err(terminal_pair_blocker(&records[first], &records[second]));
+            return Ok(Err(terminal_pair_blocker(
+                &records[first],
+                &records[second],
+            )?));
         }
     }
-    Ok(())
+    Ok(Ok(()))
 }
 
 /// Classify the squared center separation before taking the square root needed

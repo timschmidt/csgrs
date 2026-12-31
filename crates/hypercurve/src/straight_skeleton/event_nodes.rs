@@ -69,42 +69,51 @@ pub(super) fn find_event_location<'a>(
     unresolved.map_or(Ok(None), Err)
 }
 
-/// Merge transition evidence at a matching space-time point in the graph.
-/// Append only after proving every existing node distinct.
+/// Merge evidence at an equal space-time point. The graph stays intact on
+/// uncertain identity, incompatible topology or refused storage.
 pub(super) fn recorded_shape_preserving_event_node(
     nodes: &mut Vec<StraightSkeletonNode2>,
     point: Point2,
     time: Real,
     kind: StraightSkeletonNodeKind2,
     policy: &CurveContext,
-) -> Result<usize, StraightSkeletonBlocker2> {
-    if let Some(index) = find_event_node(nodes, 0..nodes.len(), &point, &time, policy)? {
-        merge_straight_skeleton_node_kind(&mut nodes[index].kind, kind)?;
-        return Ok(index);
+) -> CurveResult<Result<usize, StraightSkeletonBlocker2>> {
+    match find_event_node(nodes, 0..nodes.len(), &point, &time, policy) {
+        Err(blocker) => Ok(Err(blocker)),
+        Ok(Some(index)) => {
+            Ok(merge_straight_skeleton_node_kind(&mut nodes[index].kind, kind)?.map(|()| index))
+        }
+        Ok(None) => {
+            let index = nodes.len();
+            require_slots(storage::push(
+                nodes,
+                StraightSkeletonNode2 { point, time, kind },
+            ))?;
+            Ok(Ok(index))
+        }
     }
-    let index = nodes.len();
-    nodes.push(StraightSkeletonNode2 { point, time, kind });
-    Ok(index)
 }
 
-/// Record that `collapsed` also collapsed at an existing edge-event node.
+/// Extend a line collapse run once per source edge. Repeated reports need
+/// no spare capacity. A refused append preserves the previous sorted list.
 pub(super) fn merge_collapsed_edge(
     nodes: &mut [StraightSkeletonNode2],
     node: usize,
     collapsed: usize,
-) {
+) -> CurveResult<()> {
     if let StraightSkeletonNodeKind2::EdgeEvent {
         collapsed_source_edges,
     } = &mut nodes[node].kind
         && !collapsed_source_edges.contains(&collapsed)
     {
-        collapsed_source_edges.push(collapsed);
+        require_slots(storage::push(collapsed_source_edges, collapsed))?;
         collapsed_source_edges.sort_unstable();
     }
+    Ok(())
 }
 
-/// Find an equal space-time point among this group’s event nodes and add the collapsed
-/// source index once. An unresolved identity blocks before mutating the group.
+/// Merge an equal event within this simultaneous group. For a new event
+/// reserve both rows before publishing either the node or its group index.
 pub(super) fn event_node(
     nodes: &mut Vec<StraightSkeletonNode2>,
     event_nodes: &mut Vec<usize>,
@@ -112,44 +121,60 @@ pub(super) fn event_node(
     time: Real,
     collapsed_source_edge: usize,
     policy: &CurveContext,
-) -> Result<usize, StraightSkeletonBlocker2> {
-    if let Some(index) = find_event_node(nodes, event_nodes.iter().copied(), &point, &time, policy)?
-    {
-        merge_collapsed_edge(nodes, index, collapsed_source_edge);
-        return Ok(index);
+) -> CurveResult<Result<usize, StraightSkeletonBlocker2>> {
+    match find_event_node(nodes, event_nodes.iter().copied(), &point, &time, policy) {
+        Err(blocker) => return Ok(Err(blocker)),
+        Ok(Some(index)) => {
+            merge_collapsed_edge(nodes, index, collapsed_source_edge)?;
+            return Ok(Ok(index));
+        }
+        Ok(None) => {}
     }
     let index = nodes.len();
-    nodes.push(StraightSkeletonNode2 {
-        point,
-        time,
-        kind: StraightSkeletonNodeKind2::EdgeEvent {
-            collapsed_source_edges: vec![collapsed_source_edge],
+    let collapsed_source_edges = require_slots(storage::singleton(collapsed_source_edge))?;
+    require_slots(storage::reserve_for_append(event_nodes, 1))?;
+    require_slots(storage::push(
+        nodes,
+        StraightSkeletonNode2 {
+            point,
+            time,
+            kind: StraightSkeletonNodeKind2::EdgeEvent {
+                collapsed_source_edges,
+            },
         },
-    });
+    ))?;
     event_nodes.push(index);
-    Ok(index)
+    Ok(Ok(index))
 }
 
-/// Materialize a terminal vertex at the specified time. Accumulate support incidence
-/// from earlier cycles and retain all transitions already assigned to the node.
+/// Materialize a terminal vertex at the specified time. Accumulate support
+/// incidence from earlier cycles and retain every recorded transition.
+/// On refusal the graph still contains the original incidence.
 pub(super) fn terminal_vertex_node(
     nodes: &mut Vec<StraightSkeletonNode2>,
     point: Point2,
     time: &Real,
     incident_source_edges: Vec<usize>,
     policy: &CurveContext,
-) -> Result<usize, StraightSkeletonBlocker2> {
-    let Some(index) = find_event_node(nodes, 0..nodes.len(), &point, time, policy)? else {
-        let index = nodes.len();
-        nodes.push(StraightSkeletonNode2 {
-            point,
-            time: time.clone(),
-            kind: StraightSkeletonNodeKind2::VertexEvent {
-                incident_source_edges,
-                collapsed_source_edges: Vec::new(),
-            },
-        });
-        return Ok(index);
+) -> CurveResult<Result<usize, StraightSkeletonBlocker2>> {
+    let index = match find_event_node(nodes, 0..nodes.len(), &point, time, policy) {
+        Err(blocker) => return Ok(Err(blocker)),
+        Ok(Some(index)) => index,
+        Ok(None) => {
+            let index = nodes.len();
+            require_slots(storage::push(
+                nodes,
+                StraightSkeletonNode2 {
+                    point,
+                    time: time.clone(),
+                    kind: StraightSkeletonNodeKind2::VertexEvent {
+                        incident_source_edges,
+                        collapsed_source_edges: Vec::new(),
+                    },
+                },
+            ))?;
+            return Ok(Ok(index));
+        }
     };
     let kind = &mut nodes[index].kind;
     if let StraightSkeletonNodeKind2::EdgeEvent {
@@ -160,16 +185,16 @@ pub(super) fn terminal_vertex_node(
             incident_source_edges,
             collapsed_source_edges: std::mem::take(collapsed_source_edges),
         };
-    } else {
-        merge_straight_skeleton_node_kind(
-            kind,
-            StraightSkeletonNodeKind2::VertexEvent {
-                incident_source_edges,
-                collapsed_source_edges: Vec::new(),
-            },
-        )?;
+        return Ok(Ok(index));
     }
-    Ok(index)
+    Ok(merge_straight_skeleton_node_kind(
+        kind,
+        StraightSkeletonNodeKind2::VertexEvent {
+            incident_source_edges,
+            collapsed_source_edges: Vec::new(),
+        },
+    )?
+    .map(|()| index))
 }
 
 /// Test whether any simultaneous candidate has this position. A known match settles

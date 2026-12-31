@@ -537,3 +537,60 @@ fn refused_triple_roots() {
         }
     }
 }
+
+/// Refuse source, event and arc storage on the same convex input. A fresh
+/// attempt must recover its single three-edge collapse and all bisectors.
+#[test]
+fn refused_line_graph() {
+    let source = contour(&[(0, 0), (4, 0), (0, 4)]);
+    let run = || source.straight_skeleton();
+    checked_row::<StraightSkeletonNode2, _>(3, 0, run);
+    checked_row::<usize, _>(1, 0, run);
+    growing::<StraightSkeletonNode2, _>(run);
+    growing::<StraightSkeletonArc2, _>(run);
+    growing::<usize, _>(run);
+    #[cfg(feature = "dispatch-trace")]
+    count_dispatch(24, 83, run);
+    let graph = run().unwrap().into_skeleton().unwrap();
+    assert_eq!(graph.nodes().len(), 4);
+    assert_eq!(
+        graph.nodes()[3].kind(),
+        &StraightSkeletonNodeKind2::EdgeEvent {
+            collapsed_source_edges: vec![0, 1, 2]
+        }
+    );
+    assert_eq!(graph.arcs().len(), 3);
+    for i in 0..3 {
+        assert!(
+            graph
+                .arcs()
+                .iter()
+                .any(|a| a.start_node() == i && a.end_node() == 3)
+        );
+    }
+}
+
+/// The two split nodes at time one half are joined by a ridge. Refuse
+/// both preallocated graph rows and a child cycle, then require the tree.
+#[test]
+fn refused_split_graph() {
+    let source = contour(&[
+        (0, 0),
+        (6, 0),
+        (6, 8),
+        (4, 8),
+        (4, 1),
+        (2, 1),
+        (2, 8),
+        (0, 8),
+    ]);
+    let run = || source.straight_skeleton();
+    checked_row::<StraightSkeletonNode2, _>(16, 0, run);
+    checked_row::<StraightSkeletonArc2, _>(16, 0, run);
+    checked_row::<usize, _>(5, 0, run);
+    let result = run().unwrap();
+    assert_eq!(result.split_event_count(), 2);
+    let graph = result.skeleton().unwrap();
+    assert_eq!((graph.nodes().len(), graph.arcs().len()), (14, 13));
+    assert_eq!(graph.maximum_time(), &r(1));
+}

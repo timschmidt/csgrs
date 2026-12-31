@@ -245,6 +245,7 @@ fn line_contact_query_retains_a_split_in_a_shared_event_node() {
         vec![0, 3, 4],
         &CurveContext::STRICT,
     )
+    .unwrap()
     .unwrap();
     assert!(matches!(
         graph.nodes[index].kind(),

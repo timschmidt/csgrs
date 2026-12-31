@@ -1,17 +1,18 @@
 //! Exact line-wavefront timings on a fixed concave contour and orthogonal combs.
 //! Set `HYPERCURVE_STRAIGHT_SKELETON_GROUP` to a group-name substring and
 //! `HYPERCURVE_STRAIGHT_SKELETON_ITERATIONS` to an unsigned count. Zero
-//! skips the selected measurements. Comb checksums include blocked outcomes.
+//! skips the selected measurements. Every timed call requires certified
+//! completion. A blocked comb must fail before reporting a timing.
 
-#[path = "../tests/support/mod.rs"]
-mod support;
+#[path = "../tests/support/skeleton_comb.rs"]
+mod skeleton_comb;
 use std::hint::black_box;
 use std::time::Instant;
 
 use hypercurve::{
-    Classification, Contour2, Curve2, CurvePath2, LineSeg2, Point2, PredicatePolicy, Real,
-    Segment2, StraightSkeletonArc2, StraightSkeletonArcGeometry2, StraightSkeletonArcKind2,
-    StraightSkeletonNode2, StraightSkeletonStage2,
+    Contour2, Curve2, CurvePath2, LineSeg2, Point2, PredicatePolicy, Real, Segment2,
+    StraightSkeletonArc2, StraightSkeletonArcGeometry2, StraightSkeletonArcKind2,
+    StraightSkeletonNode2, StraightSkeletonStage2, evaluate_under,
 };
 
 /// Embed a fixture integer exactly in the scalar domain.
@@ -41,26 +42,6 @@ fn contour(points: &[(i32, i32)]) -> Contour2 {
     .expect("benchmark contour is connected")
 }
 
-/// Build a simple comb whose successively deeper notches add reflex vertices.
-fn orthogonal_comb(teeth: i32) -> Contour2 {
-    let width = 4 * teeth + 2;
-    let height = 4 * teeth + 4;
-    let mut points = vec![(0, 0), (width, 0), (width, height)];
-    for tooth in (0..teeth).rev() {
-        let right = 4 * tooth + 4;
-        let left = 4 * tooth + 2;
-        let depth = tooth + 1;
-        points.extend([
-            (right, height),
-            (right, depth),
-            (left, depth),
-            (left, height),
-        ]);
-    }
-    points.push((0, height));
-    contour(&points)
-}
-
 /// Preserve segment order and family when measuring the path dispatcher.
 fn as_curve_path(source: &Contour2) -> CurvePath2 {
     CurvePath2::try_new(
@@ -77,7 +58,9 @@ fn as_curve_path(source: &Contour2) -> CurvePath2 {
     .expect("benchmark path is connected")
 }
 
-/// Time the selected workload and sum its returned counts with wrapping addition.
+/// Filter by substring and sum completed result counts with wrapping addition.
+/// An invalid iteration override uses the workload default. Zero prints only
+/// a skip notice for each match and avoids division by zero.
 fn measure(name: &str, iterations: u32, mut workload: impl FnMut() -> usize) {
     if let Ok(group) = std::env::var("HYPERCURVE_STRAIGHT_SKELETON_GROUP")
         && !name.contains(&group)
@@ -104,7 +87,8 @@ fn measure(name: &str, iterations: u32, mut workload: impl FnMut() -> usize) {
     );
 }
 
-/// Report carrier sizes, then time trajectory, event and graph consumers.
+/// Report carrier sizes and time strict queries. The comb checksum adds the
+/// event-time count to the number of nodes and arcs. Input setup is untimed.
 fn main() {
     println!(
         "straight_skeleton/carrier_bytes: node={}, arc={}, arc_kind={}, arc_geometry={}",
@@ -127,63 +111,65 @@ fn main() {
     let concave_path = as_curve_path(&concave);
 
     measure("straight_skeleton/concave/trajectories", 1_000, || {
-        let Classification::Decided(trajectories) =
-            crate::support::under_classified_result(black_box(&policy), || {
-                concave.straight_skeleton_vertex_trajectories()
-            })
-            .expect("trajectory query is exact")
-        else {
-            panic!("trajectory query became uncertain")
-        };
-        trajectories.len()
+        evaluate_under(black_box(policy), || {
+            concave.straight_skeleton_vertex_trajectories()
+        })
+        .certified()
+        .expect("certified vertex trajectories")
+        .expect("complete trajectories")
+        .len()
     });
     measure("straight_skeleton/concave/global_contacts", 250, || {
-        let Classification::Decided(events) =
-            crate::support::under_classified_result(black_box(&policy), || {
-                concave.straight_skeleton_global_contact_events()
-            })
-            .expect("global contact query is exact")
-        else {
-            panic!("global contact query became uncertain")
-        };
-        events.len()
+        evaluate_under(black_box(policy), || {
+            concave.straight_skeleton_global_contact_events()
+        })
+        .certified()
+        .expect("certified contact prediction")
+        .expect("complete contact list")
+        .len()
     });
     measure("straight_skeleton/concave/contour", 100, || {
-        let evidence =
-            crate::support::under_value(black_box(&policy), || concave.straight_skeleton())
-                .expect("contour construction is exact");
+        let evidence = evaluate_under(black_box(policy), || concave.straight_skeleton())
+            .certified()
+            .expect("certified contour construction")
+            .expect("valid contour");
         assert_eq!(evidence.stage(), StraightSkeletonStage2::Complete);
         let skeleton = evidence.skeleton().expect("construction completes");
         skeleton.nodes().len() + skeleton.arcs().len()
     });
     measure("straight_skeleton/concave/curve_path", 100, || {
-        let evidence =
-            crate::support::under_value(black_box(&policy), || concave_path.straight_skeleton())
-                .expect("path dispatch is exact");
+        let evidence = evaluate_under(black_box(policy), || concave_path.straight_skeleton())
+            .certified()
+            .expect("certified path dispatch")
+            .expect("valid path");
         assert_eq!(evidence.stage(), StraightSkeletonStage2::Complete);
         let skeleton = evidence.skeleton().expect("construction completes");
         skeleton.nodes().len() + skeleton.arcs().len()
     });
 
     for teeth in [1, 2, 4] {
-        let source = orthogonal_comb(teeth);
+        let source = contour(&skeleton_comb::comb_vertices(teeth));
         let iterations = match teeth {
             1 => 500,
             2 => 100,
             _ => 10,
         };
         measure(
-            &format!("straight_skeleton/comb_{}/evidence", source.len()),
+            &format!("straight_skeleton/comb_{}/contour", source.len()),
             iterations,
             || {
-                let evidence =
-                    crate::support::under_value(black_box(&policy), || source.straight_skeleton())
-                        .expect("comb construction evidence is exact");
-                evidence.event_count()
-                    + evidence
-                        .skeleton()
-                        .map_or(0, |skeleton| skeleton.nodes().len() + skeleton.arcs().len())
-                    + usize::from(evidence.blocker().is_some())
+                let evidence = evaluate_under(black_box(policy), || source.straight_skeleton())
+                    .certified()
+                    .expect("certified comb construction")
+                    .expect("valid comb");
+                assert_eq!(
+                    evidence.stage(),
+                    StraightSkeletonStage2::Complete,
+                    "{:?}",
+                    evidence.blocker()
+                );
+                let graph = evidence.skeleton().expect("complete comb graph");
+                evidence.event_count() + graph.nodes().len() + graph.arcs().len()
             },
         );
     }

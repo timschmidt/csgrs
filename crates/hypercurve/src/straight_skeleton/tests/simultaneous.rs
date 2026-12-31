@@ -527,6 +527,7 @@ fn bubble_reclassification_preserves_shared_vertex_incidence() {
         vec![1, 2, 4],
         &CurveContext::STRICT,
     )
+    .unwrap()
     .unwrap();
     let kind = &mut nodes[0].kind;
     assert!(node_kind_contains_source_collapse(kind, 4));
@@ -536,11 +537,12 @@ fn bubble_reclassification_preserves_shared_vertex_incidence() {
             collapsed_source_edges: vec![4, 7],
         },
     )
+    .unwrap()
     .unwrap();
     let before = kind.clone();
-    assert!(!replace_source_collapse_with_bubble(kind, 1));
+    assert!(!replace_source_collapse_with_bubble(kind, 1).unwrap());
     assert_eq!(*kind, before);
-    assert!(replace_source_collapse_with_bubble(kind, 4));
+    assert!(replace_source_collapse_with_bubble(kind, 4).unwrap());
     let StraightSkeletonNodeKind2::EventCluster { events } = kind else {
         panic!("vertex contact and bubble share one node")
     };
@@ -554,7 +556,7 @@ fn bubble_reclassification_preserves_shared_vertex_incidence() {
     }));
     assert!(events.contains(&StraightSkeletonNodeKind2::BubbleEvent { source_edge: 4 }));
     assert!(!node_kind_contains_source_collapse(kind, 4));
-    assert!(!replace_source_collapse_with_bubble(kind, 4));
+    assert!(!replace_source_collapse_with_bubble(kind, 4).unwrap());
 }
 
 /// A two-line child may end in a ridge only at simultaneous points of its
