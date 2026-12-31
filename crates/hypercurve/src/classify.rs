@@ -16,14 +16,15 @@ pub use hypersolve::classification::Classification;
 /// Classifies geometric uncertainty and identifies work or storage refusals that stop replay.
 pub use hypersolve::classification::UncertaintyReason;
 
-/// Side of an oriented line.
+/// Side selected from the sign of the oriented area determinant.
+/// The consuming context records whether the sign was provisional.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LineSide {
     /// Point lies to the left of the oriented line.
     Left,
     /// Point lies to the right of the oriented line.
     Right,
-    /// Point lies on the line.
+    /// Zero determinant, including every query against coincident endpoints.
     On,
 }
 
@@ -76,9 +77,9 @@ pub(crate) fn classify_oriented_line(
         // matching robust-predicate practice for topology
         // branches.
         let predicate_outcome = hyperlimit::orient2(
-            &predicate_point(from),
-            &predicate_point(to),
-            &predicate_point(point),
+            from.predicate_point(),
+            to.predicate_point(),
+            point.predicate_point(),
             policy.predicate_policy(),
         );
         match policy.consume_predicate(predicate_outcome) {
@@ -104,6 +105,7 @@ pub(crate) fn orient2_real_expr(from: &Point2, to: &Point2, point: &Point2) -> R
     (&abx * &acy) - (&aby * &acx)
 }
 
+/// Multiply two signs. Either zero factor gives zero.
 pub(crate) use hypersolve::classification::product_sign;
 
 /// Order two values from the sign of the first minus the second.
@@ -233,12 +235,8 @@ pub(crate) fn compare_reals_for_split_ordering(
         && left.is_finite()
         && right.is_finite()
     {
-        // Split marker ordering feeds display/event reconstruction, not a
-        // certified topology decision, in `EdgePreview`. Comparing the same
-        // finite values that will be rendered avoids artificial branch
-        // vertices from unsimplified radical expressions; this is the same
-        // finite-output boundary finite-output segment intersection treats as separate from exact segment
-        // intersection predicates.
+        // Ordering the rendered values avoids spurious preview vertices
+        // when distinct expressions round to the same display coordinate.
         return left.partial_cmp(&right);
     }
 
@@ -253,7 +251,8 @@ pub(crate) fn sort_pair(a: Real, b: Real, policy: &CurveContext) -> Option<(Real
     }
 }
 
-/// Select the greater input, keeping the first on equality. An unresolved comparison yields `None`.
+/// Select the greater input under the context’s ordering, keeping the first on a tie.
+/// An undecided order yields `None`. A provisional order cannot certify a bound.
 pub(crate) fn max_real(a: Real, b: Real, policy: &CurveContext) -> Option<Real> {
     match compare_reals(&a, &b, policy)? {
         Ordering::Less => Some(b),
@@ -261,7 +260,8 @@ pub(crate) fn max_real(a: Real, b: Real, policy: &CurveContext) -> Option<Real> 
     }
 }
 
-/// Select the lesser input, keeping the first on equality. An unresolved comparison yields `None`.
+/// Select the lesser input under the context’s ordering, keeping the first on a tie.
+/// An undecided order yields `None`. A provisional order cannot certify a bound.
 pub(crate) fn min_real(a: Real, b: Real, policy: &CurveContext) -> Option<Real> {
     match compare_reals(&a, &b, policy)? {
         Ordering::Greater => Some(b),
@@ -334,9 +334,4 @@ pub(crate) fn at_unit_interval_endpoint(value: &Real, policy: &CurveContext) -> 
             ClosedUnitIntervalLocation::Start | ClosedUnitIntervalLocation::End
         )
     })
-}
-
-/// Clone the exact coordinate handles into the orientation predicate’s input type.
-fn predicate_point(point: &Point2) -> hyperlimit::Point2 {
-    hyperlimit::Point2::new(point.x().clone(), point.y().clone())
 }

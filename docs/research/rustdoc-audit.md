@@ -66787,7 +66787,7 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 ## Next work
 
-At this checkpoint 1,354 Rust files match explicit versions and 2,309
+At this checkpoint 1,358 Rust files match explicit versions and 2,305
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
 Measure ways to reduce the shallow evaluation and analysis costs of
@@ -66836,15 +66836,17 @@ uncertainty handling in the geometry adapters.
 After the [complex enclosure checks](rustdoc-audit.part-6.md#complex-enclosures-and-projective-fixtures-31-december-2026),
 trace other development interval comparisons through exact endpoints,
 especially native bounds with more bits than their reference precision.
-After [checked segment collapse hints](rustdoc-audit.part-6.md#checked-segment-collapse-hints-31-december-2026),
-check source binding for orientation queries and lifted circle and
-sphere evidence. Keep the caller-established collinearity cases
-that decide when strict determinant evaluation cannot. Audit the
+After [retained planar orientations](rustdoc-audit.part-6.md#retained-planar-orientations-31-december-2026),
+check source binding for lifted circle and sphere evidence, including
+degenerate defining points and all policy transitions. Keep the
+caller-established collinearity cases that decide when strict
+determinant evaluation cannot. Complete the surrounding orientation
+module, benchmark, crate exports and mesh callers. Audit the
 Hyperpath endpoint comparison name and its comparison harness
 callers, plus sign receipt handling in PCB and routing decisions.
-Review scalar min/max and clamp, remaining crate exports, point
-snapshot allocation and nested polygon copies. Continue polygon,
-surface arrangement and mesh reviews. Reconcile generated solver members separately.
+Review scalar min/max and clamp, point snapshot allocation and nested
+polygon copies. Continue polygon, surface arrangement and mesh reviews.
+Reconcile generated solver members separately.
 Beyond [sparse angle coefficients](rustdoc-audit.part-6.md#sparse-angle-coefficients-31-december-2026),
 check shared graphs beyond the scan limit, other Laurent products and
 common denominator growth. Investigate sharing a proof across both

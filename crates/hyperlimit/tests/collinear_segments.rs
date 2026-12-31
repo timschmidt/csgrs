@@ -377,3 +377,89 @@ fn stale_nonzero_hint_preserves_point_identity() {
         }
     }
 }
+
+/// Reversal must change the side. Moving the original endpoints after
+/// their last borrow cannot affect the separate owned line.
+#[test]
+fn retained_line_order_survives_reversal_and_source_edits() {
+    let a = planar(0);
+    let mut b = planar(2);
+    let q = Point2::new(1.into(), 1.into());
+    let owned = hyperlimit::Line2Orientation::from([a.clone(), b.clone()]);
+    let reversed = hyperlimit::line2_orientation(&b, &a);
+    for policy in POLICIES {
+        assert_eq!(
+            receipt::certified(hyperlimit::classify_point_line_with_orientation(
+                &reversed, &q, policy
+            )),
+            hyperlimit::LineSide::Right
+        );
+    }
+    b.x = (-2).into();
+    let edited = hyperlimit::line2_orientation(&a, &b);
+    for policy in POLICIES {
+        assert_eq!(
+            receipt::certified(hyperlimit::classify_point_line_with_orientation(
+                &owned, &q, policy
+            )),
+            hyperlimit::LineSide::Left
+        );
+        assert_eq!(
+            receipt::certified(hyperlimit::classify_point_line_with_orientation(
+                &edited, &q, policy
+            )),
+            hyperlimit::LineSide::Right
+        );
+    }
+}
+
+/// Both points lie in the diagonal's box. Only the first is collinear.
+/// The replacement ordinate forces the homogeneous word path.
+#[test]
+fn retained_query_uses_the_same_point_for_orientation_and_bounds() {
+    let a = planar(0);
+    let b = Point2::new(2.into(), 2.into());
+    let line = hyperlimit::line2_orientation(&a, &b);
+    let mut q = Point2::new(1.into(), 1.into());
+    let on = hyperlimit::line2_orientation_query(&q);
+    for policy in POLICIES {
+        assert!(receipt::certified(
+            hyperlimit::point_on_segment_with_orientation_and_query(&line, &on, policy)
+        ));
+    }
+    q.y = hyperreal::Rational::fraction(1, 3).unwrap().into();
+    let off = hyperlimit::line2_orientation_query(&q);
+    for policy in POLICIES {
+        assert_eq!(
+            receipt::certified(hyperlimit::classify_point_line_with_orientation_and_query(
+                &line, &off, policy
+            )),
+            hyperlimit::LineSide::Right
+        );
+        assert_eq!(
+            receipt::certified(
+                hyperlimit::classify_point_segment_with_orientation_and_query(&line, &off, policy)
+            ),
+            hyperlimit::PointSegmentLocation::OffLine
+        );
+        let classify =
+            || hyperlimit::point_on_segment_with_orientation_and_query(&line, &off, policy);
+        assert!(!receipt::certified(classify()));
+        #[cfg(feature = "dispatch-trace")]
+        {
+            use hyperreal::dispatch_trace as trace;
+            trace::reset();
+            assert!(!receipt::certified(trace::with_recording(classify)));
+            let calls = trace::take_trace();
+            assert_eq!(
+                calls.path_count(
+                    "hyperlimit",
+                    "line2_orientation",
+                    "exact-word-homogeneous-det2"
+                ),
+                1
+            );
+            assert_eq!(calls.layer_count("hyperlimit"), 1);
+        }
+    }
+}

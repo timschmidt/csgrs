@@ -425,11 +425,11 @@ tests replay successfully.
 ### Replace prepared 2D lines with immediate classification
 
 `PreparedLine2` duplicated its endpoints inside a classifier handle even though
-the reusable state is only orientation evidence. The public surface now exposes
-owned `Line2Orientation` evidence and immediate
-`classify_point_line_with_orientation` functions. Endpoints remain explicit at
-each call, while the certified dyadic filter, exact-word filter, and scheduling
-facts remain reusable.
+the reusable state is only orientation evidence. The measurements below used
+separate endpoint arguments and orientation filters. Current calls take a
+`Line2Orientation` holding the ordered points or borrowing them. The same
+coordinates supply the filters and the fallback. These historical timings
+predate that source binding.
 
 The paired Criterion gate compared the old prepared method with the new
 immediate function against an unchanged immediate control:

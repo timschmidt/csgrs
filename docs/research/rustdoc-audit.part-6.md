@@ -20885,3 +20885,93 @@ digest `7c8bbd4c2da3c9631ab43cbc06322551956572f7aa15f69d59b445eeb96ec450`).
 - Whole-file SHA-256 `crates/hyperpath/tests/dispatch_trace.rs` `0462c7fb7bf5d629e19e400af96be09469ce6b053b87dc1446860bf9dfef799a`
 - Whole-file SHA-256 `crates/hyperpath/tests/keepout_dispatch.rs` `9ce608b8aef822e3e1dfdec0c98b18530a5911da871c8e2cbf62f220255f70c5`
 - Whole-file SHA-256 `crates/hyperpath/tests/support/routing_inputs.rs` `c52157b7f8cc118f33e5b0a662eabfdd7dfa7921be4e57f616258d456327b708`
+
+## Retained planar orientations (31 December 2026)
+
+Hyperlimit owns the line and segment predicates (P3, P4, P6, P8–P10,
+P19, P35). On `ec2a791d1` two calls could violate the old source
+precondition and still receive exact decisions. Reusing the forward
+horizontal filter with reversed endpoints placed (1, 1) on the left.
+Reusing the homogeneous query for (1, 1) after setting y to 1/3
+placed that point on the diagonal from (0, 0) to (2, 2). Both
+coordinates are inside the box, so a bounds check cannot detect this.
+
+A retained line now borrows or owns the ordered points. It derives
+the facts and both filters from those points. A retained query borrows
+its point even if conversion fails. Fresh queries defer conversion
+until the dyadic test declines. Segment bounds use the same tuple as
+the turn. A separate caller-established sign still requires proof for
+the actual coordinates. See [the changed signatures](../MIGRATIONS.md#retained-planar-orientations-2026-12-31).
+
+- Exercised both orders, source edits, owned storage and exact
+  off-line rejection under both policies. The non-dyadic rejection
+  made one homogeneous decision. Both mutation examples failed with
+  E0506 and both controls compiled. The unresolved angle identity
+  remained unknown under strict policy after approximate zero.
+- Hypercurve borrows the shared point payload for both radial lines
+  and straight segments. Reviewed scalar ordering, preview, uncertainty,
+  split interpolation, source equality and the retained winding callers.
+  The atlas owns the first two points in order. Its four quick series
+  each completed 26 positions with Exact receipts. This checks
+  qualification without independently establishing the signs.
+- Hypermesh keeps original projections stable and sorts the disjoint
+  crossing sites by arena ID. Splitting merges the two runs in ID
+  order, retaining the original query positions. Triangulation consumes
+  the same order. Tested interleaving and both empty-run cases.
+  Rebuilding all filters had added 1,369 dispatch events per policy.
+  The retained implementation matched every parent row, ordered
+  triangle, constraint, contact and certainty on the 17 by 17 grid.
+  Each policy used 4,810,063 Hyperlimit decisions including 14,504
+  dyadic and 646 homogeneous retained turns. See the
+  [storage measurements](feature-tradeoffs.md#retained-planar-orientations-31-december-2026).
+
+Formatting and focused Clippy passed. Hyperlimit passed 304 default,
+331 all-feature and 304 minimal library tests. The all-feature run
+passed 533 tests including the library, seven separate doctests and
+ten benchmark smoke cases. The 32-row dispatch report matched the
+parent. Rust 1.95 and WASI each passed 81 selected tests, nightly
+84. The address-sanitized predicate target replayed 36 fixed inputs.
+Hypercurve passed 178 selected unit and 18 integration tests.
+Hypermesh passed 88 surface tests each with and without tracing,
+plus 50 integration tests.
+
+Hyperlimit public, private and hidden Rustdoc passed with warnings
+denied under all three feature selections. Expanded checks covered
+331 unit and 82 integration tests. Hidden inventories still count
+349 derived members without direct prose, 355 with all features.
+Raw rendered checks flagged 22 compiler Eq methods per hidden
+library view. Separate generated notes verified. Private Hypercurve,
+Hypermesh and atlas docs passed link checks. The README example
+compiled and ran. The predicate fuzz target built private docs.
+
+The repository scan found literal prose on all 1,302 block locals
+and 104,537 of 106,528 parsed declarations. The balance resolved to
+1,988 modules with inner prose and three README inclusions. All 115
+integration digests matched. The CORE report matched archived sources,
+40 serial failures, four controls and the R9, C3 and T5 probes. No new
+CORE run or finding. Full workflow checks remain waived.
+
+Clean patch replay verified 13 whole-file versions. Four are new
+reviews and nine update prior reviews after checking their changes.
+The larger predicate module, crate root, benchmark and mesh file
+received focused review only. In total 1,358 of 3,663 Rust files
+match explicit whole-file records.
+
+Local evidence branch `rustdoc-orient-20261231` at
+`28281dfa13aa889e3ee4294f9266324e0988ecb4` retains
+`docs/evidence/2026-12-31-orient` (99 files, 884,491 bytes,
+digest `8341f1ebc374ea1c2aad66dfe2137b67f1ada1b28d5069f6dedfabc2c6c41c3e`).
+
+- Whole-file SHA-256 `crates/hyperlimit/src/orient.rs` `eb9b72e7ff8ed8a38e0f378760624cbbba0e9c44a582c1e3c017a6fca91f9d8c`
+- Whole-file SHA-256 `crates/hyperlimit/src/predicates/segment.rs` `a9de851be326becb1b23bd4fd2337d2b1f2f323a03247b065ccad8e54647c3de`
+- Whole-file SHA-256 `crates/hyperlimit/tests/collinear_segments.rs` `ad98ec568db026397fc4608859e83a25276b474f6d69a52b8c6f79b42c732d61`
+- Whole-file SHA-256 `crates/hypercurve/src/point.rs` `3012b978d452cea6e489dd55597abf0b0a2ceb5ca43697655470a5a608ac449e`
+- Whole-file SHA-256 `crates/hypercurve/src/classify.rs` `421f42497256f8b516bccf9989237f83f2cec26f841842b71f4388c2a38c0b05`
+- Whole-file SHA-256 `crates/hyperlimit/tests/cyclotomic_zero_predicates.rs` `a5f7ba2d0f398fc929ce123b3fcf453ac463397dd364a4f3952fb387d4e3be2a`
+- Whole-file SHA-256 `crates/hyperlimit/tests/repeated_symbolic_products.rs` `bf0ea2422526a8115869e275010ae7f2ea3a18687714de011b3574f23b07e33e`
+- Whole-file SHA-256 `crates/hyperlimit/fuzz/fuzz_targets/predicate_invariants.rs` `33172c95627dafafbc4fd67f52f156a026a4a81a870132271bb9123c20468623`
+- Whole-file SHA-256 `crates/hypercurve/src/prepared.rs` `2310d44992f41f94e4b224eed1c08b4d4e7d40d8c331987936a40e5632cc4072`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier.rs` `de430d069dd9d8fc42136326a78ff2011e0760f12c55714573fbe89fd1d70565`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_metric.rs` `d927380936d1c755aff2563d77d2579109886934b3201f57fc33bda8825ca5c1`
+- Whole-file SHA-256 `crates/hypercurve/src/bezier_topology.rs` `5e81eca4a31da31f1c515c111b7d1979f28f1d0117484e0d51c0bc7aa6ddd4d9`
+- Whole-file SHA-256 `crates/hyperlimit/examples/perf_atlas.rs` `dd27d690bb982d17fdc3aa2ccc99ff6ba8c46c3ac8e2546f60e994e3a4ca8429`

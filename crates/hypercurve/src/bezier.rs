@@ -665,7 +665,7 @@ impl QuadraticBezier2 {
     pub(super) fn subdivision_coordinates(&self, t: &Real, one_minus_t: &Real) -> [[Real; 2]; 3] {
         let left = self.start.affine_coordinates(&self.control, one_minus_t, t);
         let right = self.control.affine_coordinates(&self.end, one_minus_t, t);
-        let cut = Point2::blend_coordinates(&left, &right, one_minus_t, t);
+        let cut = Point2::blend_coordinates(left.each_ref(), right.each_ref(), one_minus_t, t);
         [left, cut, right]
     }
 
@@ -908,9 +908,9 @@ impl CubicBezier2 {
             .control1
             .affine_coordinates(&self.control2, &one_minus_t, t);
         let p23 = self.control2.affine_coordinates(&self.end, &one_minus_t, t);
-        let p012 = Point2::blend_coordinates(&p01, &p12, &one_minus_t, t);
-        let p123 = Point2::blend_coordinates(&p12, &p23, &one_minus_t, t);
-        let cut = Point2::blend_coordinates(&p012, &p123, &one_minus_t, t);
+        let p012 = Point2::blend_coordinates(p01.each_ref(), p12.each_ref(), &one_minus_t, t);
+        let p123 = Point2::blend_coordinates(p12.each_ref(), p23.each_ref(), &one_minus_t, t);
+        let cut = Point2::blend_coordinates(p012.each_ref(), p123.each_ref(), &one_minus_t, t);
         [p01, p012, cut, p123, p23]
     }
 

@@ -1,5 +1,6 @@
 //! Two-dimensional points backed by [`hyperreal::Real`].
 
+use hyperlimit::Point2 as PredicatePoint;
 use hyperreal::{Real, ZeroKnowledge};
 use std::fmt;
 use triomphe::Arc;
@@ -16,14 +17,8 @@ use triomphe::Arc;
 #[derive(Clone)]
 pub struct Point2(
     /// Immutable coordinate allocation shared by clones and retained curve endpoints.
-    Arc<Point2Data>,
+    Arc<PredicatePoint>,
 );
-
-/// Cartesian data kept alive by every handle to this point.
-struct Point2Data {
-    /// Horizontal followed by vertical coordinate in the same frame.
-    coordinates: [Real; 2],
-}
 
 /// Move Cartesian coordinates into one shared point without evaluating
 /// or rounding either scalar. Clones retain the same coordinate storage.
@@ -88,25 +83,20 @@ impl Point2 {
     /// uses infallible allocation. Use `Point2::try_from([x, y])` to handle
     /// a refused coordinate allocation.
     pub fn new(x: Real, y: Real) -> Self {
-        Self(Arc::new(Point2Data {
-            coordinates: [x, y],
-        }))
+        Self(Arc::new(PredicatePoint::new(x, y)))
     }
 
     /// Keep exact coordinates together for a fallible construction.
     /// Refusing the point allocation releases both scalar handles.
     pub(crate) fn try_new(x: Real, y: Real) -> crate::CurveResult<Self> {
-        crate::storage::share(Point2Data {
-            coordinates: [x, y],
-        })
-        .map(Self)
+        crate::storage::share(PredicatePoint::new(x, y)).map(Self)
     }
 
     /// Refuse one Cartesian coordinate allocation after allowing `skip`
-    /// matching requests. Keep the private owner type local to this module.
+    /// matching requests. Match the shared predicate point payload.
     #[cfg(test)]
     pub(crate) fn refuse_storage<T>(skip: usize, query: impl FnOnce() -> T) -> T {
-        crate::storage::interrupt_owner::<Point2Data, _>(skip, None, query)
+        crate::storage::interrupt_owner::<PredicatePoint, _>(skip, None, query)
     }
 
     /// Whether both handles retain the same live allocation.
@@ -125,16 +115,22 @@ impl Point2 {
         Self::new(x.into(), y.into())
     }
 
+    /// Borrow the exact shared pair for a predicate. Derived line filters
+    /// can borrow these coordinates for the lifetime of the source point.
+    pub(crate) fn predicate_point(&self) -> &PredicatePoint {
+        &self.0
+    }
+
     /// Returns the x coordinate.
     #[inline]
     pub fn x(&self) -> &Real {
-        &self.0.coordinates[0]
+        &self.0.x
     }
 
     /// Returns the y coordinate.
     #[inline]
     pub fn y(&self) -> &Real {
-        &self.0.coordinates[1]
+        &self.0.y
     }
 
     /// Address of the live coordinate allocation. Clones share this process-local key,
@@ -188,21 +184,21 @@ impl Point2 {
         one_minus_t: &Real,
         t: &Real,
     ) -> [Real; 2] {
-        Self::blend_coordinates(&self.0.coordinates, &other.0.coordinates, one_minus_t, t)
+        Self::blend_coordinates([self.x(), self.y()], [other.x(), other.y()], one_minus_t, t)
     }
 
     /// Combine two coordinate pairs with complementary weights. Successive
     /// de Casteljau levels can share the scalar expressions without allocating
     /// a point owner for each intermediate pair.
     pub(crate) fn blend_coordinates(
-        left: &[Real; 2],
-        right: &[Real; 2],
+        left: [&Real; 2],
+        right: [&Real; 2],
         one_minus_t: &Real,
         t: &Real,
     ) -> [Real; 2] {
         [
-            (&left[0] * one_minus_t) + (&right[0] * t),
-            (&left[1] * one_minus_t) + (&right[1] * t),
+            (left[0] * one_minus_t) + (right[0] * t),
+            (left[1] * one_minus_t) + (right[1] * t),
         ]
     }
 
@@ -281,7 +277,7 @@ mod tests {
     #[test]
     fn point_storage_preserves_one_word_handle_layout() {
         assert_eq!(size_of::<Point2>(), size_of::<usize>());
-        assert_eq!(size_of::<Point2Data>(), 2 * size_of::<Real>());
+        assert_eq!(size_of::<PredicatePoint>(), 2 * size_of::<Real>());
     }
 
     /// A clone keeps its allocation alive after the original handle is dropped.

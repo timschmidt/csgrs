@@ -2,6 +2,10 @@
 
 ## [0.5.0] - Unreleased
 
+- Retained line and segment queries take their coordinates directly from
+  the prepared line and, where supplied, the prepared query. Move endpoints
+  into `Line2Orientation::from([a, b])` for independent storage.
+
 - Planar segment predicates now check collapse hints against the current
   endpoints. A stale snapshot can no longer erase an interior crossing or
   certify that a shared endpoint makes two segments identical.

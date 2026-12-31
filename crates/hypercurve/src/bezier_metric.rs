@@ -612,7 +612,12 @@ pub(crate) fn prefix_controls_at<const N: usize>(
 ) -> CurveResult<[Point2; N]> {
     let one_minus_t = Real::one() - &t;
     subdivision_prefix(controls, None, |a, b| {
-        Ok(Point2::blend_coordinates(a, b, &one_minus_t, &t))
+        Ok(Point2::blend_coordinates(
+            a.each_ref(),
+            b.each_ref(),
+            &one_minus_t,
+            &t,
+        ))
     })
 }
 

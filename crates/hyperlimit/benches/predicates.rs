@@ -202,15 +202,7 @@ fn bench_line2_immediate(c: &mut Criterion) {
 
     let mut group = c.benchmark_group("line2_immediate");
     group.bench_function("point_with_orientation", |bench| {
-        bench.iter(|| {
-            classify_point_line_with_orientation(
-                &from,
-                &to,
-                black_box(&query),
-                &orientation,
-                APPROX,
-            )
-        })
+        bench.iter(|| classify_point_line_with_orientation(&orientation, black_box(&query), APPROX))
     });
     group.finish();
 }
@@ -2337,10 +2329,8 @@ fn bench_transformed_predicates(c: &mut Criterion) {
             &line_cases,
             |(_, _, point)| {
                 black_box(line_score(classify_point_line_with_orientation(
-                    a,
-                    b,
-                    point,
                     &orientation,
+                    point,
                     APPROX,
                 )));
             },
@@ -2352,10 +2342,8 @@ fn bench_transformed_predicates(c: &mut Criterion) {
                     let mut score = 0_i64;
                     for (_, _, point) in &line_cases {
                         score += line_score(black_box(classify_point_line_with_orientation(
-                            a,
-                            b,
-                            black_box(point),
                             &orientation,
+                            black_box(point),
                             APPROX,
                         )));
                     }
@@ -2572,10 +2560,8 @@ fn bench_fixed_line_side(c: &mut Criterion, label: &'static str, real: fn(f64) -
                 &cases,
                 |(_, _, point)| {
                     black_box(line_score(classify_point_line_with_orientation(
-                        line_a,
-                        line_b,
-                        point,
                         &orientation,
+                        point,
                         APPROX,
                     )));
                 },
@@ -2588,10 +2574,8 @@ fn bench_fixed_line_side(c: &mut Criterion, label: &'static str, real: fn(f64) -
                         let mut score = 0_i64;
                         for (_, _, point) in cases {
                             score += line_score(black_box(classify_point_line_with_orientation(
-                                line_a,
-                                line_b,
-                                black_box(point),
                                 &orientation,
+                                black_box(point),
                                 APPROX,
                             )));
                         }

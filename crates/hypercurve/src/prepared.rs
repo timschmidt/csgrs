@@ -1,6 +1,6 @@
 //! Retained borrowed query structures for repeated topology classification.
 //!
-//! Each query borrows its source geometry and owns the predicate inputs, boxes
+//! Each query borrows its source geometry and retains the predicate inputs, boxes
 //! and optional indices used to classify multiple points. Decided box misses
 //! eliminate candidates. Remaining candidates enter the line or arc predicates
 //! under the caller's policy.
@@ -29,41 +29,27 @@ use crate::{
 pub(crate) struct PreparedLineSeg2<'a> {
     /// Source of segment bounds and edge-preview classification.
     line: &'a LineSeg2,
-    /// Exact start coordinates in predicate storage.
-    predicate_start: hyperlimit::Point2,
-    /// Exact end coordinates in predicate storage.
-    predicate_end: hyperlimit::Point2,
-    /// Orientation descriptor for the directed supporting line.
-    predicate_orientation: hyperlimit::Line2Orientation,
+    /// Filters and ordered endpoints borrowed directly from the segment.
+    predicate_orientation: hyperlimit::Line2Orientation<&'a hyperlimit::Point2>,
 }
 
 impl PartialEq for PreparedLineSeg2<'_> {
-    /// Compare the source geometry and predicate coordinates. The orientation is derived from those coordinates.
+    /// Compare source segments and the scalar representations used by the filters.
     fn eq(&self, other: &Self) -> bool {
-        if self.line != other.line {
-            return false;
-        }
-        {
-            self.predicate_start == other.predicate_start
-                && self.predicate_end == other.predicate_end
-        }
+        self.line == other.line
+            && self.predicate_orientation.endpoints() == other.predicate_orientation.endpoints()
     }
 }
 
 impl<'a> PreparedLineSeg2<'a> {
-    /// Store the fixed endpoint coordinates and their Hyperlimit orientation descriptor.
+    /// Compile the filters without copying either endpoint.
     pub fn from_line_segment(line: &'a LineSeg2) -> Self {
-        {
-            let predicate_start = predicate_point(line.start());
-            let predicate_end = predicate_point(line.end());
-            let predicate_orientation =
-                hyperlimit::line2_orientation(&predicate_start, &predicate_end);
-            Self {
-                line,
-                predicate_start,
-                predicate_end,
-                predicate_orientation,
-            }
+        Self {
+            line,
+            predicate_orientation: hyperlimit::line2_orientation(
+                line.start().predicate_point(),
+                line.end().predicate_point(),
+            ),
         }
     }
 
@@ -79,17 +65,9 @@ impl<'a> PreparedLineSeg2<'a> {
         policy: &CurveContext,
     ) -> Classification<LineSide> {
         if !policy.is_edge_preview() {
-            // Reuse the fixed endpoint conversion and orientation evidence, then let
-            // hyperlimit select the exact determinant schedule. This is the
-            // certified orientation predicate at the curve-object
-            // boundary, with the exactness model's exact/approximate split preserved by
-            // keeping EdgePreview outside the certified path.
-            let query = predicate_point(point);
             return classify_oriented_line(
-                &self.predicate_start,
-                &self.predicate_end,
                 &self.predicate_orientation,
-                &query,
+                point.predicate_point(),
                 policy,
             );
         }
@@ -107,51 +85,37 @@ impl<'a> PreparedLineSeg2<'a> {
 pub(crate) struct PreparedCircularArc2<'a> {
     /// Source of the selected sweep, stored radius and endpoint certificates.
     arc: &'a CircularArc2,
-    /// Common origin of the two radial orientation tests.
-    predicate_center: hyperlimit::Point2,
-    /// Exact start used by the first radial predicate.
-    predicate_start: hyperlimit::Point2,
-    /// Exact end used by the second radial predicate.
-    predicate_end: hyperlimit::Point2,
-    /// Orientation descriptor from the center to the start.
-    center_start_orientation: hyperlimit::Line2Orientation,
-    /// Orientation descriptor from the center to the end.
-    center_end_orientation: hyperlimit::Line2Orientation,
+    /// Radial line from the center to the first endpoint.
+    center_start_orientation: hyperlimit::Line2Orientation<&'a hyperlimit::Point2>,
+    /// Radial line sharing the same center and pointing to the last endpoint.
+    center_end_orientation: hyperlimit::Line2Orientation<&'a hyperlimit::Point2>,
 }
 
 impl PartialEq for PreparedCircularArc2<'_> {
-    /// Compare the source arc and all three predicate points defining its radial lines.
+    /// Compare the source arc and the three scalar pairs defining its radial lines.
     fn eq(&self, other: &Self) -> bool {
-        if self.arc != other.arc {
-            return false;
-        }
-        {
-            self.predicate_center == other.predicate_center
-                && self.predicate_start == other.predicate_start
-                && self.predicate_end == other.predicate_end
-        }
+        self.arc == other.arc
+            && self.center_start_orientation.endpoints()
+                == other.center_start_orientation.endpoints()
+            && self.center_end_orientation.endpoints()[1]
+                == other.center_end_orientation.endpoints()[1]
     }
 }
 
 impl<'a> PreparedCircularArc2<'a> {
-    /// Cache both directed center-to-endpoint lines without deciding the radius or sweep.
+    /// Borrow both directed radii without deciding the radius or sweep.
     pub fn from_circular_arc(arc: &'a CircularArc2) -> Self {
-        {
-            let predicate_center = predicate_point(arc.center());
-            let predicate_start = predicate_point(arc.start());
-            let predicate_end = predicate_point(arc.end());
-            let center_start_orientation =
-                hyperlimit::line2_orientation(&predicate_center, &predicate_start);
-            let center_end_orientation =
-                hyperlimit::line2_orientation(&predicate_center, &predicate_end);
-            Self {
-                arc,
-                predicate_center,
-                predicate_start,
-                predicate_end,
-                center_start_orientation,
-                center_end_orientation,
-            }
+        let center = arc.center().predicate_point();
+        Self {
+            arc,
+            center_start_orientation: hyperlimit::line2_orientation(
+                center,
+                arc.start().predicate_point(),
+            ),
+            center_end_orientation: hyperlimit::line2_orientation(
+                center,
+                arc.end().predicate_point(),
+            ),
         }
     }
 
@@ -182,22 +146,15 @@ impl<'a> PreparedCircularArc2<'a> {
                     return Classification::Uncertain(UncertaintyReason::Predicate);
                 }
             };
-            let query = predicate_point(point);
             return self
                 .arc
                 .classify_sweep_sides(sweep_kind, policy, |at_start| {
-                    let (endpoint, orientation) = if at_start {
-                        (&self.predicate_start, &self.center_start_orientation)
+                    let orientation = if at_start {
+                        &self.center_start_orientation
                     } else {
-                        (&self.predicate_end, &self.center_end_orientation)
+                        &self.center_end_orientation
                     };
-                    classify_oriented_line(
-                        &self.predicate_center,
-                        endpoint,
-                        orientation,
-                        &query,
-                        policy,
-                    )
+                    classify_oriented_line(orientation, point.predicate_point(), policy)
                 });
         }
 
@@ -1024,24 +981,15 @@ fn accumulate_indexed_line_winding(
     decided_after_work(winding)
 }
 
-/// Clone the exact coordinates into the predicate kernel’s planar point.
-fn predicate_point(point: &Point2) -> hyperlimit::Point2 {
-    hyperlimit::Point2::new(point.x().clone(), point.y().clone())
-}
-
-/// Submit the directed line and its cached orientation to the policy and translate a decided side.
+/// Submit the bound line and query to the policy and translate a decided side.
 fn classify_oriented_line(
-    from: &hyperlimit::Point2,
-    to: &hyperlimit::Point2,
-    orientation: &hyperlimit::Line2Orientation,
+    orientation: &hyperlimit::Line2Orientation<&hyperlimit::Point2>,
     point: &hyperlimit::Point2,
     policy: &CurveContext,
 ) -> Classification<LineSide> {
     match policy.consume_predicate(hyperlimit::classify_point_line_with_orientation(
-        from,
-        to,
-        point,
         orientation,
+        point,
         policy.predicate_policy(),
     )) {
         Some(value) => Classification::Decided(line_side_from_hyperlimit(value)),

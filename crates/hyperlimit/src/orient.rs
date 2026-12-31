@@ -35,10 +35,10 @@ pub use crate::predicates::orient::PredicateFacts;
 /// The lift uses the sum of squares of all three query coordinates.
 ///
 pub use crate::predicates::orient::Sphere3Polynomial;
-/// Changing either endpoint invalidates the retained schedule.
+/// Uses the endpoints held by the line for every filter and fallback.
 ///
 pub use crate::predicates::orient::classify_point_line_with_orientation_and_policy as classify_point_line_with_orientation;
-/// Both records must be rebuilt if their respective source coordinates change.
+/// Tests the borrowed query point against the retained endpoints.
 ///
 pub use crate::predicates::orient::classify_point_line_with_orientation_and_query_and_policy as classify_point_line_with_orientation_and_query;
 /// Coincident defining points can yield zero orientation for every query.
@@ -68,9 +68,6 @@ pub use crate::predicates::orient::line2_orientation;
 /// The schedule remains associated with the point from which it was derived.
 ///
 pub use crate::predicates::orient::line2_orientation_query;
-/// The supplied facts influence scheduling independently of the computed filters.
-///
-pub use crate::predicates::orient::line2_orientation_with_facts;
 /// A zero sign may also result from a repeated point.
 ///
 pub use crate::predicates::orient::orient2d_with_policy as orient2;

@@ -967,8 +967,8 @@ fn quadratic_point_at_controls(controls: [&Point2; 3], t: Real) -> CurveResult<P
     let left = controls[0].affine_coordinates(controls[1], &(Real::one() - &t), &t);
     let right = controls[1].affine_coordinates(controls[2], &(Real::one() - &t), &t);
     Point2::try_from(Point2::blend_coordinates(
-        &left,
-        &right,
+        left.each_ref(),
+        right.each_ref(),
         &(Real::one() - &t),
         &t,
     ))

@@ -7727,12 +7727,11 @@ in-workspace direct consumers (`csgrs`, `hyperbrep`, `hypercircuit`,
 
 ### Retain immediate line-orientation evidence
 
-Hyperlimit retired `PreparedLine2` in favor of explicit endpoints, owned
-`Line2Orientation` evidence, and immediate classification functions.
-Hypercurve's retained line and arc query structures now store that evidence
-directly. This preserves certified dyadic and exact-word filters across
-repeated containment queries; the previous facts-only cache reconstructed
-both filters for every classified point.
+These measurements cover the migration from `PreparedLine2` to explicit
+endpoints and separate `Line2Orientation` evidence. Retaining both certified
+dyadic and exact-word filters across containment queries avoided rebuilding
+them for each point. The current line and arc queries borrow the endpoints
+through the orientation itself. The measurements below predate that change.
 
 Two serialized release runs before and after the migration showed no
 regression. The affected single-hit and batched sparse-region paths improved

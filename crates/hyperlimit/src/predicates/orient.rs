@@ -5,11 +5,10 @@
 //! policy can return an Approximate sign whose receipt must remain attached.
 //! A determinant zero alone does not validate a nondegenerate supporting object.
 //!
-//! Retained evidence stores arithmetic data, not a checked association with later
-//! source arguments. Reuse requires the same ordered source coordinates and,
-//! for retained queries, the same query coordinates. Rebuild after a changed
-//! source or transform. Public fact snapshots are scheduling hints, not proofs
-//! of incidence, source identity or validity. These schedules add no total-work,
+//! Retained lines and queries carry their source coordinates through every
+//! fallback. Lifted circle and sphere evidence still requires the caller to
+//! supply matching ordered sites. Public facts guide scheduling. They do not
+//! establish incidence or validity. These schedules add no total-work,
 //! retained-memory or cancellation budget beyond their underlying scalar calls.
 
 use crate::SymbolicDependencyMask;
@@ -24,6 +23,7 @@ use crate::predicate::{
 use crate::predicates::exact::sign_from_ordering;
 use crate::real::{add_ref, mul_ref, sub_ref};
 use crate::resolve::{map_outcome, resolve_real_sign, signed_term_filter};
+use core::borrow::Borrow;
 use hyperreal::{
     AffineDet2ExactWordFilter, AffineDet2ExactWordQuery, AffineDet2Filter, Incircle2Filter,
     Insphere3Filter, Rational, RationalLinearForm4Filter, RationalLinearForm4Query, Real,
@@ -543,18 +543,19 @@ pub struct Sphere3Polynomial<'a> {
     pub constant: &'a Real,
 }
 
-/// Derived exact-predicate evidence for one fixed oriented 2D line.
+/// Ordered endpoints and the filters compiled from them.
 ///
-/// This value owns certified dyadic and exact-word filters plus fixed-input
-/// scheduling facts, but not the line endpoints. Retaining it alongside the
-/// endpoints also lets wide rational queries use their scalar-local conversion
-/// schedules before the arbitrary-precision determinant fallback.
-/// Reuse with changed or reordered endpoints is not checked. A filter may
-/// decide without reading the supplied endpoint values, so source association
-/// must be maintained by the caller. This is not a serialized proof receipt.
+/// [`line2_orientation`] borrows the endpoints. To keep the line independently
+/// of the input storage, move an array of two points into
+/// `Line2Orientation::from([start, end])`. Both forms keep the points private
+/// so that filter decisions and exact fallbacks always use the same line.
+/// Construction permits coincident points. A zero turn alone cannot prove
+/// that a query belongs to the closed segment.
 #[derive(Clone, Copy, Debug)]
-pub struct Line2Orientation {
-    /// Fixed-input scheduling summary; does not itself decide an orientation.
+pub struct Line2Orientation<P> {
+    /// The first point is the origin of both determinant differences.
+    endpoints: [P; 2],
+    /// Fixed-input scheduling summary derived from the same ordered points.
     facts: PredicateFacts,
     /// Optional certified dyadic filter compiled from the ordered endpoints.
     filter: Option<AffineDet2Filter>,
@@ -562,140 +563,169 @@ pub struct Line2Orientation {
     exact_word_filter: Option<AffineDet2ExactWordFilter>,
 }
 
-/// Reusable exact-word representation of one 2D line-orientation query.
+/// A query point and its checked homogeneous coordinates, when available.
 ///
-/// The carrier only schedules a checked exact filter. Unsupported points keep
-/// an empty schedule and enter the same arbitrary-precision/refinement cascade
-/// when queried.
-/// It does not retain or validate the source point; a stale retained query can
-/// disagree with the current point on paths that consume its word coordinates.
+/// A failed conversion leaves the point available for the remaining filters,
+/// exact arithmetic and policy-controlled refinement. A live query prevents
+/// changing the point used by its word filter.
+///
+/// ```compile_fail,E0506
+/// use hyperlimit::{Point2, line2_orientation_query};
+/// let mut p = Point2::new(1.into(), 1.into());
+/// let query = line2_orientation_query(&p);
+/// p.y = 2.into();
+/// assert_eq!(query.point(), &p);
+/// ```
 #[derive(Clone, Copy, Debug)]
-pub struct Line2OrientationQuery {
-    /// Checked homogeneous query coordinates, absent when conversion declines.
-    exact_word: Option<AffineDet2ExactWordQuery>,
+pub struct Line2OrientationQuery<'a> {
+    /// The point and its exact conversion state always travel together.
+    input: LineQuery<'a>,
 }
 
-impl Line2Orientation {
+/// Keep a fresh point distinct from a known word conversion decline.
+/// Only the retained cases leave the orientation implementation.
+#[derive(Clone, Copy, Debug)]
+enum LineQuery<'a> {
+    /// Try converting the point only if the dyadic test declines.
+    Fresh {
+        /// Exact coordinates supplied for this call.
+        point: &'a Point2,
+    },
+    /// Reuse a successful conversion for any compatible line filter.
+    Word {
+        /// Source of both the word and any fallback.
+        point: &'a Point2,
+        /// Checked homogeneous coordinates with positive weight.
+        word: AffineDet2ExactWordQuery,
+    },
+    /// Skip repeated extraction when homogeneous conversion declined.
+    Scalar {
+        /// Source for the dyadic test and unrestricted fallback.
+        point: &'a Point2,
+    },
+}
+
+impl<'a> Line2OrientationQuery<'a> {
+    /// Borrow the source for subsequent tests against the same point.
+    pub const fn point(&self) -> &'a Point2 {
+        match &self.input {
+            LineQuery::Fresh { point }
+            | LineQuery::Word { point, .. }
+            | LineQuery::Scalar { point } => point,
+        }
+    }
+}
+
+impl<P: Borrow<Point2>> Line2Orientation<P> {
+    /// Compile both filters and scheduling facts before storing the endpoints.
+    /// Only owned points and shared references enter through the public constructors.
+    fn build(endpoints: [P; 2]) -> Self {
+        let [from, to] = endpoints.each_ref().map(Borrow::borrow);
+        let facts = PredicateFacts::line2(from, to);
+        let filter = AffineDet2Filter::from_reals([&from.x, &from.y], [&to.x, &to.y]);
+        let exact_word_filter =
+            AffineDet2ExactWordFilter::from_reals([&from.x, &from.y], [&to.x, &to.y]);
+        Self {
+            endpoints,
+            facts,
+            filter,
+            exact_word_filter,
+        }
+    }
+
+    /// Borrow the source points in determinant order, including any repeated endpoint.
+    pub fn endpoints(&self) -> [&Point2; 2] {
+        self.endpoints.each_ref().map(Borrow::borrow)
+    }
+
     /// Return fixed-coordinate scheduling facts for this line.
     pub const fn facts(&self) -> PredicateFacts {
         self.facts
     }
 }
 
-/// Derive reusable exact-predicate evidence for oriented line `from -> to`.
-/// Includes coincident endpoints; constructing evidence does not validate a line.
-pub fn line2_orientation(from: &Point2, to: &Point2) -> Line2Orientation {
-    line2_orientation_with_facts(from, to, PredicateFacts::line2(from, to))
-}
-
-/// Derive reusable exact-word query evidence for one point.
-/// Retain it only with that point's unchanged exact coordinates.
-pub fn line2_orientation_query(point: &Point2) -> Line2OrientationQuery {
-    Line2OrientationQuery {
-        exact_word: AffineDet2ExactWordQuery::from_reals([&point.x, &point.y]),
+impl From<[Point2; 2]> for Line2Orientation<Point2> {
+    /// Take both points in traversal order without cloning their scalar expressions.
+    fn from(endpoints: [Point2; 2]) -> Self {
+        Self::build(endpoints)
     }
 }
 
-/// Derive line-orientation evidence from already-collected fixed-input facts.
+/// Compile reusable filters for the directed line from the first point to the second.
 ///
-/// Stores `facts` as supplied, without verifying them against the endpoints.
-/// Both filters are independently derived from `from` and `to`. The caller
-/// must keep the fact snapshot and future endpoint arguments consistent.
-pub fn line2_orientation_with_facts(
-    from: &Point2,
-    to: &Point2,
-    facts: PredicateFacts,
-) -> Line2Orientation {
-    let filter = AffineDet2Filter::from_reals([&from.x, &from.y], [&to.x, &to.y]);
-    let exact_word_filter =
-        AffineDet2ExactWordFilter::from_reals([&from.x, &from.y], [&to.x, &to.y]);
-    Line2Orientation {
-        facts,
-        filter,
-        exact_word_filter,
-    }
+/// Reversing the line requires a new preparation. The endpoints remain borrowed
+/// for as long as any copy of the line is used.
+///
+/// ```compile_fail,E0506
+/// use hyperlimit::{Point2, line2_orientation};
+/// let a = Point2::new(0.into(), 0.into());
+/// let mut b = Point2::new(2.into(), 0.into());
+/// let line = line2_orientation(&a, &b);
+/// b.x = (-2).into();
+/// assert_eq!(line.endpoints()[1], &b);
+/// ```
+pub fn line2_orientation<'a>(from: &'a Point2, to: &'a Point2) -> Line2Orientation<&'a Point2> {
+    Line2Orientation::build([from, to])
 }
 
-/// Classify a point using retained line evidence and an explicit policy.
-///
-/// `orientation` must have been derived from the same ordered endpoints with
-/// [`line2_orientation`] or [`line2_orientation_with_facts`].
-/// This precondition is not checked; retained filters can decide before the
-/// endpoint arguments are read. Maps the sign while preserving its receipt.
+/// Prepare a point once for queries against multiple directed lines.
+pub fn line2_orientation_query(point: &Point2) -> Line2OrientationQuery<'_> {
+    let input = match AffineDet2ExactWordQuery::from_reals([&point.x, &point.y]) {
+        Some(word) => LineQuery::Word { point, word },
+        None => LineQuery::Scalar { point },
+    };
+    Line2OrientationQuery { input }
+}
+
+/// Classify a point relative to the retained ordered line. Preserve the turn
+/// receipt, including an approximate decision or an unresolved predicate.
 pub fn classify_point_line_with_orientation_and_policy(
-    from: &Point2,
-    to: &Point2,
+    orientation: &Line2Orientation<impl Borrow<Point2>>,
     point: &Point2,
-    orientation: &Line2Orientation,
     policy: PredicatePolicy,
 ) -> PredicateOutcome<LineSide> {
     map_outcome(
-        orient2d_with_orientation_and_policy(from, to, point, orientation, policy),
+        orient2d_with_orientation_and_policy(orientation, point, policy),
         LineSide::from,
     )
 }
 
-/// Classify a point using retained evidence for both the fixed line and query.
-///
-/// `orientation` and `query` must have been derived from the same ordered line
-/// endpoints and query point passed here. An unavailable or inconclusive query
-/// filter enters the same rational/exact-expression resolver as
-/// [`crate::classify_point_line_with_orientation`].
-/// No endpoint or query association is validated. An absent retained word
-/// query skips that word path rather than reconstructing it from `point`.
+/// Classify the retained point against the retained line with the same
+/// policy and receipt rules as [`crate::classify_point_line_with_orientation`].
+/// A missing word schedule skips conversion and leaves later paths available.
 pub fn classify_point_line_with_orientation_and_query_and_policy(
-    from: &Point2,
-    to: &Point2,
-    point: &Point2,
-    orientation: &Line2Orientation,
-    query: &Line2OrientationQuery,
+    orientation: &Line2Orientation<impl Borrow<Point2>>,
+    query: &Line2OrientationQuery<'_>,
     policy: PredicatePolicy,
 ) -> PredicateOutcome<LineSide> {
     map_outcome(
-        orient2d_with_orientation_and_query_and_policy(from, to, point, orientation, query, policy),
+        orient2d_with_retained_query(orientation, query, policy),
         LineSide::from,
     )
 }
 
-/// Runs retained line orientation without a precompiled query; source matching
-/// is a caller precondition, not checked here.
+/// Try a fresh point against the retained filters before scalar fallback.
 pub(crate) fn orient2d_with_orientation_and_policy(
-    from: &Point2,
-    to: &Point2,
+    orientation: &Line2Orientation<impl Borrow<Point2>>,
     point: &Point2,
-    orientation: &Line2Orientation,
     policy: PredicatePolicy,
 ) -> PredicateOutcome<Sign> {
-    orient2d_with_retained_evidence(from, to, point, orientation, None, policy)
+    let query = Line2OrientationQuery {
+        input: LineQuery::Fresh { point },
+    };
+    orient2d_with_retained_query(orientation, &query, policy)
 }
 
-/// Runs retained line orientation with a matching precompiled query; neither
-/// the line nor query association is revalidated.
-pub(crate) fn orient2d_with_orientation_and_query_and_policy(
-    from: &Point2,
-    to: &Point2,
-    point: &Point2,
-    orientation: &Line2Orientation,
-    query: &Line2OrientationQuery,
+/// Try dyadic and word filters before the rational and Real paths.
+/// A failed retained word conversion declines without another attempt.
+/// The same point supplies every path, including endpoint checks by callers.
+pub(crate) fn orient2d_with_retained_query(
+    orientation: &Line2Orientation<impl Borrow<Point2>>,
+    query: &Line2OrientationQuery<'_>,
     policy: PredicatePolicy,
 ) -> PredicateOutcome<Sign> {
-    orient2d_with_retained_evidence(from, to, point, orientation, Some(query), policy)
-}
-
-/// Tries retained dyadic and word filters, then current-source rational paths.
-///
-/// A supplied query's empty word schedule declines without a fresh conversion.
-/// After the rational line filter and full rational determinant decline, uses
-/// the Real orientation resolver. Stored facts are not consumed by this path;
-/// stale filters/query data are not detected before an answer is published.
-fn orient2d_with_retained_evidence(
-    from: &Point2,
-    to: &Point2,
-    point: &Point2,
-    orientation: &Line2Orientation,
-    query: Option<&Line2OrientationQuery>,
-    policy: PredicatePolicy,
-) -> PredicateOutcome<Sign> {
+    let point = query.point();
+    let [from, to] = orientation.endpoints();
     if let Some(sign) = orientation
         .filter
         .and_then(|filter| filter.sign([&point.x, &point.y]))
@@ -712,12 +742,10 @@ fn orient2d_with_retained_evidence(
         );
     }
     if let Some(filter) = orientation.exact_word_filter
-        && let Some(sign) = match query {
-            Some(query) => query
-                .exact_word
-                .as_ref()
-                .and_then(|query| filter.sign_query(query)),
-            None => filter.sign([&point.x, &point.y]),
+        && let Some(sign) = match &query.input {
+            LineQuery::Fresh { .. } => filter.sign([&point.x, &point.y]),
+            LineQuery::Word { word, .. } => filter.sign_query(word),
+            LineQuery::Scalar { .. } => None,
         }
     {
         crate::trace_dispatch!(
@@ -2244,8 +2272,7 @@ mod tests {
         assert!(orientation.facts().fixed_coordinates_shared_denominator);
         for point in [p2(-0.75, -0.5), p2(0.5, 0.25), p2(0.125, 0.125)] {
             assert_eq!(
-                crate::classify_point_line_with_orientation(&a, &b, &point, &orientation, APPROX)
-                    .value(),
+                crate::classify_point_line_with_orientation(&orientation, &point, APPROX).value(),
                 crate::classify_point_line(&a, &b, &point, APPROX).value()
             );
         }
@@ -2271,10 +2298,8 @@ mod tests {
         hyperreal::dispatch_trace::reset();
         let strict = hyperreal::dispatch_trace::with_recording(|| {
             crate::classify_point_line_with_orientation(
-                &a,
-                &b,
-                &point,
                 &orientation,
+                &point,
                 PredicatePolicy::STRICT,
             )
         });
@@ -2289,8 +2314,7 @@ mod tests {
             1
         );
         assert_eq!(
-            crate::classify_point_line_with_orientation(&a, &b, &point, &orientation, APPROX)
-                .value(),
+            crate::classify_point_line_with_orientation(&orientation, &point, APPROX).value(),
             Some(LineSide::Left)
         );
     }
@@ -2323,10 +2347,8 @@ mod tests {
         let sides = hyperreal::dispatch_trace::with_recording(|| {
             [&dyadic, &word, &wide].map(|point| {
                 crate::classify_point_line_with_orientation(
-                    &a,
-                    &b,
-                    point,
                     &orientation,
+                    point,
                     PredicatePolicy::STRICT,
                 )
                 .value()
@@ -2625,25 +2647,16 @@ mod tests {
         let query = line2_orientation_query(&point);
         assert_eq!(
             classify_point_line_with_orientation_and_query_and_policy(
-                &from,
-                &to,
-                &point,
                 &orientation,
                 &query,
-                PredicatePolicy::STRICT,
+                PredicatePolicy::STRICT
             ),
             classify_point_line_with_policy(&from, &to, &point, PredicatePolicy::STRICT)
         );
 
         let symbolic_point = Point2::new(Real::pi(), Real::from(1));
         assert_eq!(
-            crate::classify_point_line_with_orientation(
-                &from,
-                &to,
-                &symbolic_point,
-                &orientation,
-                APPROX,
-            ),
+            crate::classify_point_line_with_orientation(&orientation, &symbolic_point, APPROX),
             classify_point_line_with_policy(&from, &to, &symbolic_point, APPROX)
         );
 
@@ -2711,14 +2724,7 @@ mod tests {
         orientation.filter = None;
         orientation.exact_word_filter = None;
         assert_eq!(
-            orient2d_with_retained_evidence(
-                &from,
-                &to,
-                &boundary,
-                &orientation,
-                None,
-                PredicatePolicy::STRICT,
-            ),
+            orient2d_with_orientation_and_policy(&orientation, &boundary, PredicatePolicy::STRICT),
             PredicateOutcome::decided(Sign::Zero, Certainty::Exact, Escalation::Exact)
         );
 

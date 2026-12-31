@@ -63,12 +63,12 @@ fn repeated_symbolic_points_have_zero_orientation_under_replay() {
             ] {
                 exact(hyperlimit::orient2(a, b, c, policy), Sign::Zero);
                 exact(
-                    hyperlimit::classify_point_line_with_orientation(a, b, c, &line, policy),
+                    hyperlimit::classify_point_line_with_orientation(&line, c, policy),
                     LineSide::On,
                 );
                 exact(
                     hyperlimit::classify_point_line_with_orientation_and_query(
-                        a, b, c, &line, &query, policy,
+                        &line, &query, policy,
                     ),
                     LineSide::On,
                 );
@@ -136,8 +136,8 @@ fn vertical_symbolic_triangles_retain_certified_normal_components() {
 /// Keep the angle-addition determinant unresolved under STRICT after approximate queries.
 ///
 /// Two rounds require strict uncertainty followed by an approximate Zero, then
-/// a final strict query must remain unknown. The same source points are reused;
-/// no particular uncertainty reason or stage is asserted.
+/// a final strict query must remain unknown. Replay the retained pair and query
+/// across the same transitions. No particular reason or stage is asserted.
 #[test]
 fn unrelated_unresolved_determinant_keeps_its_policy_receipt() {
     let z = (Real::e() + Real::one()).sin()
@@ -146,6 +146,10 @@ fn unrelated_unresolved_determinant_keeps_its_policy_receipt() {
     let a = Point2::new(z, Real::zero());
     let b = Point2::new(Real::zero(), Real::one());
     let c = Point2::new(Real::zero(), Real::zero());
+    let line = hyperlimit::line2_orientation(&a, &b);
+    let query = hyperlimit::line2_orientation_query(&c);
+    let retained =
+        |policy| hyperlimit::classify_point_line_with_orientation_and_query(&line, &query, policy);
     for _ in 0..2 {
         assert!(matches!(
             hyperlimit::orient2(&a, &b, &c, PredicatePolicy::STRICT),
@@ -159,9 +163,25 @@ fn unrelated_unresolved_determinant_keeps_its_policy_receipt() {
                 ..
             }
         ));
+        assert!(matches!(
+            retained(PredicatePolicy::STRICT),
+            PredicateOutcome::Unknown { .. }
+        ));
+        assert!(matches!(
+            retained(PredicatePolicy::APPROXIMATE_512),
+            PredicateOutcome::Decided {
+                value: LineSide::On,
+                certainty: Certainty::Approximate,
+                ..
+            }
+        ));
     }
     assert!(matches!(
         hyperlimit::orient2(&a, &b, &c, PredicatePolicy::STRICT),
+        PredicateOutcome::Unknown { .. }
+    ));
+    assert!(matches!(
+        retained(PredicatePolicy::STRICT),
         PredicateOutcome::Unknown { .. }
     ));
 }

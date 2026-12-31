@@ -116,13 +116,7 @@ fn plane_crossings_of_one_sampled_quad_are_certified_collinear() {
         // Hypermesh classifies against a retained line orientation.
         let line = line2_orientation(&first, &diagonal);
         assert_exact(
-            classify_point_line_with_orientation(
-                &first,
-                &diagonal,
-                &last,
-                &line,
-                PredicatePolicy::STRICT,
-            ),
+            classify_point_line_with_orientation(&line, &last, PredicatePolicy::STRICT),
             LineSide::On,
         );
         // A crossing from the next quad is off that line.

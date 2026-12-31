@@ -142,7 +142,7 @@ undecided for the same pair of points.
 | --- | --- |
 | 2D/3D orientation | `orient2`, `orient3` |
 | Point against a directed line | `classify_point_line` |
-| Retain a line orientation | `line2_orientation`, `line2_orientation_with_facts`, `classify_point_line_with_orientation` |
+| Retain a line orientation | `line2_orientation`, `line2_orientation_query`, `classify_point_line_with_orientation` |
 | In-circle | `incircle2`, `incircle2_evidence`, `incircle2_with_evidence` |
 | In-sphere | `insphere3`, `insphere3_evidence`, `insphere3_with_evidence` |
 | D-dimensional predicates | `orient_d`, `insphere_d`, `affine_independent_d` |
@@ -175,8 +175,32 @@ comparisons. Scalar arithmetic can still allocate.
 Planar segment predicates treat `Segment2Facts` as hints. A collapse
 shortcut checks the current endpoints before reducing a segment to a
 point. An endpoint hit can require another equality decision to distinguish
-a touch from two identical points. Retained orientation inputs still
-require the original ordered coordinates.
+a touch from two identical points.
+
+A retained line binds both endpoints. A retained query borrows its
+point, keeping its fixed-width filter and exact fallback together.
+Supply a previously decided sign only for its original ordered tuple.
+
+```rust
+use hyperlimit::{
+    Certainty, LineSide, Point2, PredicateOutcome, PredicatePolicy,
+    classify_point_line_with_orientation_and_query, line2_orientation, line2_orientation_query,
+};
+
+let a = Point2::new(0.into(), 0.into());
+let b = Point2::new(2.into(), 0.into());
+let p = Point2::new(1.into(), 1.into());
+let line = line2_orientation(&a, &b);
+let query = line2_orientation_query(&p);
+let side = classify_point_line_with_orientation_and_query(
+    &line, &query, PredicatePolicy::STRICT,
+);
+assert!(matches!(side, PredicateOutcome::Decided {
+    value: LineSide::Left,
+    certainty: Certainty::Exact,
+    ..
+}));
+```
 
 Use `view.turns(policy)` to check local turn consistency. Use
 `view.report(policy)` when you also need structural edge counts and

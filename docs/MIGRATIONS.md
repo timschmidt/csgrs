@@ -5,6 +5,23 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Retained planar orientations (2026-12-31)
+
+Prepare a borrowed line with `line2_orientation(&a, &b)` or move
+the endpoints into `Line2Orientation::from([a, b])`. The inferred types
+are `Line2Orientation<&Point2>` and `Line2Orientation<Point2>`.
+Read scheduling facts with `line.facts()`. The constructor
+`line2_orientation_with_facts` has been removed. Both forms derive
+facts from the same ordered points as the filters.
+
+For `classify_point_line`, `classify_point_segment` and `point_on_segment`,
+the retained forms ending in `_with_orientation` take
+`(&line, &point, policy)`. Those ending in `_with_orientation_and_query`
+take `(&line, &query, policy)` where `query = line2_orientation_query(&point)`.
+Stop using borrowed records before changing their inputs. Prepare a new
+line after reversal and a new query after editing a point. Independently
+established orientation signs still require proof for the exact tuple.
+
 ## Plane evidence and report receipts (2026-12-31)
 
 Use `classify_point_plane_with_evidence(point, &evidence, policy)`.

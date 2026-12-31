@@ -2,7 +2,8 @@
 //!
 //! Orientation, cross-product, and scalar interval decisions follow the selected
 //! policy; exact coordinate storage does not make every decision exact. Retained
-//! orientations require matching sources. Segment collapse hints are checked
+//! lines and queries bind their sources. Caller-supplied signs still require
+//! proof for the current tuple. Segment collapse hints are checked
 //! against the current coordinates. Spatial intersection receipts include
 //! the endpoint comparisons used to reduce a segment to a point. Supporting-line
 //! construction exposes the denominator receipt through [`crate::intersect_supporting_lines2`].
@@ -18,10 +19,11 @@ use crate::predicates::decision::{DecisionTrace, UnknownDecision, decided};
 use crate::predicates::order::compare_reals_with_policy;
 use crate::predicates::orient::{
     Line2Orientation, Line2OrientationQuery, orient2d_with_orientation_and_policy,
-    orient2d_with_orientation_and_query_and_policy, orient2d_with_policy,
+    orient2d_with_policy, orient2d_with_retained_query,
 };
 use crate::real::{add_ref, mul_ref, sub_ref};
 use crate::resolve::{map_outcome, resolve_real_sign_direct};
+use core::borrow::Borrow;
 use core::cmp::Ordering;
 use hyperreal::{Problem, Real};
 
@@ -82,40 +84,39 @@ pub fn classify_point_segment_with_policy(
     point: &Point2,
     policy: PredicatePolicy,
 ) -> PredicateOutcome<PointSegmentLocation> {
-    classify_point_segment_impl(a, b, point, policy, None, None, None)
+    classify_after_orientation(
+        a,
+        b,
+        point,
+        orient2d_with_policy(a, b, point, policy),
+        policy,
+    )
 }
 
-/// Classify a planar point using retained line evidence for the same ordered endpoints.
-///
-/// Source association is a caller precondition: retained filters can decide before
-/// reading current endpoint coordinates and are not revalidated here. Rebuild
-/// stale evidence after changes. A filter decline uses the orientation owner's
-/// remaining cascade; interval checks follow the supplied policy and retain their
-/// receipts rather than guaranteeing an exact result under every policy.
+/// Locate a point on the closed segment defined by the retained line.
+/// The determinant and bounds use the same ordered endpoints. The result
+/// combines the turn and any interval and equality decisions under `policy`.
 pub fn classify_point_segment_with_orientation_and_policy(
-    a: &Point2,
-    b: &Point2,
+    orientation: &Line2Orientation<impl Borrow<Point2>>,
     point: &Point2,
-    orientation: &Line2Orientation,
     policy: PredicatePolicy,
 ) -> PredicateOutcome<PointSegmentLocation> {
-    classify_point_segment_impl(a, b, point, policy, None, Some(orientation), None)
+    let [a, b] = orientation.endpoints();
+    let turn = orient2d_with_orientation_and_policy(orientation, point, policy);
+    classify_after_orientation(a, b, point, turn, policy)
 }
 
-/// Classify a planar point with matching retained line and query evidence.
-///
-/// Both records must correspond to the supplied current coordinates and ordered
-/// endpoints. Neither association is checked before reuse. Inherits the scheduling
-/// and receipt behavior of [`crate::classify_point_segment_with_orientation`].
+/// Locate the borrowed query point on the retained closed segment.
+/// A word-filter decline still uses the same three points for the
+/// fallback and bounds. Any unresolved decision propagates.
 pub fn classify_point_segment_with_orientation_and_query_and_policy(
-    a: &Point2,
-    b: &Point2,
-    point: &Point2,
-    orientation: &Line2Orientation,
-    query: &Line2OrientationQuery,
+    orientation: &Line2Orientation<impl Borrow<Point2>>,
+    query: &Line2OrientationQuery<'_>,
     policy: PredicatePolicy,
 ) -> PredicateOutcome<PointSegmentLocation> {
-    classify_point_segment_impl(a, b, point, policy, None, Some(orientation), Some(query))
+    let [a, b] = orientation.endpoints();
+    let turn = orient2d_with_retained_query(orientation, query, policy);
+    classify_after_orientation(a, b, query.point(), turn, policy)
 }
 
 /// Classify a planar point using a caller-established orientation outcome when admissible.
@@ -133,26 +134,11 @@ pub fn classify_point_segment_with_known_orientation_and_policy(
     orientation: PredicateOutcome<Sign>,
     policy: PredicatePolicy,
 ) -> PredicateOutcome<PointSegmentLocation> {
-    let mut trace = DecisionTrace::default();
     let orientation = match reusable_orientation(orientation, policy) {
         Some(orientation) => orientation,
         None => orient2d_with_policy(a, b, point, policy),
     };
-    let orientation = match decided(orientation, &mut trace) {
-        Ok(sign) => sign,
-        Err(unknown) => return unknown.into_outcome(),
-    };
-    if orientation != Sign::Zero {
-        return PredicateOutcome::decided(
-            PointSegmentLocation::OffLine,
-            trace.certainty,
-            trace.stage,
-        );
-    }
-    match classify_collinear_point_segment(a, b, point, policy, &mut trace) {
-        Ok(location) => PredicateOutcome::decided(location, trace.certainty, trace.stage),
-        Err(unknown) => unknown.into_outcome(),
-    }
+    classify_after_orientation(a, b, point, orientation, policy)
 }
 
 /// Accept a decided orientation if the policy accepts its certainty; otherwise return None.
@@ -202,42 +188,27 @@ pub fn classify_point_segment_with_policy_and_facts(
     segment_facts: Segment2Facts,
     policy: PredicatePolicy,
 ) -> PredicateOutcome<PointSegmentLocation> {
-    classify_point_segment_impl(a, b, point, policy, Some(segment_facts), None, None)
+    if !confirmed_collapse(a, b, Some(segment_facts)) {
+        return classify_point_segment_with_policy(a, b, point, policy);
+    }
+    let mut trace = DecisionTrace::default();
+    match classify_degenerate_point_segment(a, point, policy, &mut trace) {
+        Ok(location) => PredicateOutcome::decided(location, trace.certainty, trace.stage),
+        Err(unknown) => unknown.into_outcome(),
+    }
 }
 
-/// Check any collapse hint before choosing orientation and bounds.
-///
-/// A proved collapse needs only endpoint a. Otherwise line and query evidence take
-/// priority over line evidence, then direct orientation. Query evidence without a
-/// line is ignored. Nonzero orientation returns OffLine; zero delegates to the
-/// collinear classifier, accumulating receipts and propagating Unknown.
-fn classify_point_segment_impl(
+/// Consume a policy-admissible turn for the ordered tuple `(a,b,point)`.
+/// A nonzero sign proves OffLine. Only zero requires checking closed bounds
+/// and endpoint equality. Preserve the turn receipt and later refusals.
+fn classify_after_orientation(
     a: &Point2,
     b: &Point2,
     point: &Point2,
+    orientation_outcome: PredicateOutcome<Sign>,
     policy: PredicatePolicy,
-    segment_facts: Option<Segment2Facts>,
-    orientation: Option<&Line2Orientation>,
-    query: Option<&Line2OrientationQuery>,
 ) -> PredicateOutcome<PointSegmentLocation> {
     let mut trace = DecisionTrace::default();
-
-    if confirmed_collapse(a, b, segment_facts) {
-        return match classify_degenerate_point_segment(a, point, policy, &mut trace) {
-            Ok(location) => PredicateOutcome::decided(location, trace.certainty, trace.stage),
-            Err(unknown) => unknown.into_outcome(),
-        };
-    }
-
-    let orientation_outcome = match (orientation, query) {
-        (Some(orientation), Some(query)) => {
-            orient2d_with_orientation_and_query_and_policy(a, b, point, orientation, query, policy)
-        }
-        (Some(orientation), None) => {
-            orient2d_with_orientation_and_policy(a, b, point, orientation, policy)
-        }
-        (None, _) => orient2d_with_policy(a, b, point, policy),
-    };
     let orientation = match decided(orientation_outcome, &mut trace) {
         Ok(sign) => sign,
         Err(unknown) => return unknown.into_outcome(),
@@ -291,54 +262,30 @@ pub fn point_on_segment_with_policy(
     }
 }
 
-/// Map retained-line classification to closed membership, preserving its outcome metadata.
-///
-/// Inherits the matching-source precondition of
-/// [`crate::classify_point_segment_with_orientation`].
+/// Include both endpoints in membership on the retained segment.
+/// Keep the location classifier's receipt or unresolved decision.
 pub fn point_on_segment_with_orientation_and_policy(
-    a: &Point2,
-    b: &Point2,
+    orientation: &Line2Orientation<impl Borrow<Point2>>,
     point: &Point2,
-    orientation: &Line2Orientation,
     policy: PredicatePolicy,
 ) -> PredicateOutcome<bool> {
-    match classify_point_segment_with_orientation_and_policy(a, b, point, orientation, policy) {
-        PredicateOutcome::Decided {
-            value,
-            certainty,
-            stage,
-        } => PredicateOutcome::decided(value.is_on_segment(), certainty, stage),
-        PredicateOutcome::Unknown { needed, stage } => PredicateOutcome::unknown(needed, stage),
-    }
+    map_outcome(
+        classify_point_segment_with_orientation_and_policy(orientation, point, policy),
+        PointSegmentLocation::is_on_segment,
+    )
 }
 
-/// Map retained line/query classification to closed membership with the same receipt.
-///
-/// Both retained records must match current inputs, as required by
-/// [`crate::classify_point_segment_with_orientation_and_query`].
+/// Test the retained query against the closed segment, including endpoints.
+/// The Boolean projection preserves the location classifier's receipt.
 pub fn point_on_segment_with_orientation_and_query_and_policy(
-    a: &Point2,
-    b: &Point2,
-    point: &Point2,
-    orientation: &Line2Orientation,
-    query: &Line2OrientationQuery,
+    orientation: &Line2Orientation<impl Borrow<Point2>>,
+    query: &Line2OrientationQuery<'_>,
     policy: PredicatePolicy,
 ) -> PredicateOutcome<bool> {
-    match classify_point_segment_with_orientation_and_query_and_policy(
-        a,
-        b,
-        point,
-        orientation,
-        query,
-        policy,
-    ) {
-        PredicateOutcome::Decided {
-            value,
-            certainty,
-            stage,
-        } => PredicateOutcome::decided(value.is_on_segment(), certainty, stage),
-        PredicateOutcome::Unknown { needed, stage } => PredicateOutcome::unknown(needed, stage),
-    }
+    map_outcome(
+        classify_point_segment_with_orientation_and_query_and_policy(orientation, query, policy),
+        PointSegmentLocation::is_on_segment,
+    )
 }
 
 /// Map fact-assisted classification to closed membership, preserving its receipt or Unknown.
@@ -1461,37 +1408,26 @@ mod tests {
             for query in &queries {
                 let query_evidence = crate::line2_orientation_query(query);
                 let direct = crate::classify_point_segment(&a, &b, query, policy);
-                let retained = crate::classify_point_segment_with_orientation(
-                    &a,
-                    &b,
-                    query,
-                    &orientation,
-                    policy,
-                );
+                let retained =
+                    crate::classify_point_segment_with_orientation(&orientation, query, policy);
                 assert_eq!(retained, direct);
                 assert_eq!(
                     classify_point_segment_with_orientation_and_query_and_policy(
-                        &a,
-                        &b,
-                        query,
                         &orientation,
                         &query_evidence,
-                        policy,
+                        policy
                     ),
                     direct,
                 );
                 assert_eq!(
-                    crate::point_on_segment_with_orientation(&a, &b, query, &orientation, policy,),
+                    crate::point_on_segment_with_orientation(&orientation, query, policy),
                     crate::point_on_segment(&a, &b, query, policy),
                 );
                 assert_eq!(
                     point_on_segment_with_orientation_and_query_and_policy(
-                        &a,
-                        &b,
-                        query,
                         &orientation,
                         &query_evidence,
-                        policy,
+                        policy
                     ),
                     crate::point_on_segment(&a, &b, query, policy),
                 );
@@ -2280,22 +2216,17 @@ mod tests {
         let query = crate::line2_orientation_query(&unresolved_y2);
         assert!(matches!(
             point_on_segment_with_orientation_and_policy(
-                &origin2,
-                &x2,
-                &unresolved_y2,
                 &orientation,
-                PredicatePolicy::STRICT,
+                &unresolved_y2,
+                PredicatePolicy::STRICT
             ),
             PredicateOutcome::Unknown { .. }
         ));
         assert!(matches!(
             point_on_segment_with_orientation_and_query_and_policy(
-                &origin2,
-                &x2,
-                &unresolved_y2,
                 &orientation,
                 &query,
-                PredicatePolicy::STRICT,
+                PredicatePolicy::STRICT
             ),
             PredicateOutcome::Unknown { .. }
         ));

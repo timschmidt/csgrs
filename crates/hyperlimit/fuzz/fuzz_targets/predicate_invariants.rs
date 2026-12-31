@@ -254,9 +254,29 @@ fn predicate_invariants(input: Input) {
 
     let orientation = hyperlimit::line2_orientation(&a, &b);
     assert_eq!(
-        hyperlimit::classify_point_line_with_orientation(&a, &b, &c, &orientation, APPROX).value(),
+        hyperlimit::classify_point_line_with_orientation(&orientation, &c, APPROX).value(),
         line_side
     );
+
+    let query = hyperlimit::line2_orientation_query(&c);
+    for policy in [PredicatePolicy::STRICT, APPROX] {
+        assert_eq!(
+            hyperlimit::classify_point_line_with_orientation_and_query(
+                &orientation,
+                &query,
+                policy
+            ),
+            hyperlimit::classify_point_line_with_orientation(&orientation, &c, policy),
+        );
+        assert_eq!(
+            hyperlimit::classify_point_segment_with_orientation_and_query(
+                &orientation,
+                &query,
+                policy
+            ),
+            hyperlimit::classify_point_segment_with_orientation(&orientation, &c, policy),
+        );
+    }
 
     let line_batch_cases = [
         (a.clone(), b.clone(), c.clone()),

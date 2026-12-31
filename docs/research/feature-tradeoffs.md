@@ -14,6 +14,25 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Retained planar orientations (31 December 2026)
+
+Keep [the source binding](rustdoc-audit.part-6.md#retained-planar-orientations-31-december-2026).
+A line filter and a query must each use the coordinates from which
+they were built. In the Linux x86-64 debug probes against `ec2a791d1`,
+a borrowed Hyperlimit line grew from 192 to 208 bytes and its query
+stayed at 64. A Hypermesh line with two indices grew from 208 to
+224 bytes. The dense grid retained 37 lines, adding 592 bytes across
+those records. Keeping the original projection separate from the
+crossings eliminated a second filter build and matched every parent
+dispatch count under both policies.
+
+Hypercurve now borrows the point payload. The prepared line shrank
+from 400 to 224 bytes, the prepared arc and segment enum from 688
+to 432 each. The point handle stayed at eight bytes. See the size,
+layout and grid probes in `2026-12-31-orient`. These are inline sizes
+and event counts. Peak storage, shipped size and elapsed time remain
+unmeasured. Recheck the cost of the two indices on larger face schedules.
+
 ### Plane evidence and support extrema (31 December 2026)
 
 Keep the [plane corrections](rustdoc-audit.part-6.md#plane-evidence-and-support-extrema-31-december-2026).

@@ -373,7 +373,7 @@ pub use orient::Insphere3Evidence;
 /// Describes coefficient structure for evaluating a fixed lifted determinant.
 ///
 pub use orient::LiftedPolynomialFacts;
-/// Stores filters for one ordered endpoint pair, leaving source tracking to the caller.
+/// Keeps the ordered endpoints together with their compiled filters.
 ///
 pub use orient::Line2Orientation;
 /// Caches a possible fixed-width path for one unchanged planar point.
@@ -424,9 +424,6 @@ pub use orient::line2_orientation;
 /// Prepares one planar point for reuse across line-side tests.
 ///
 pub use orient::line2_orientation_query;
-/// Derives the line filters afresh while trusting the supplied fixed-input facts.
-///
-pub use orient::line2_orientation_with_facts;
 /// Returns a positive sign for counterclockwise triples and retains unresolved turns.
 ///
 pub use orient::orient2;
@@ -859,7 +856,7 @@ pub use predicates::segment::classify_point_segment_with_known_orientation_and_p
 /// Classifies segment contact using filters for the original ordered endpoints.
 ///
 pub use predicates::segment::classify_point_segment_with_orientation_and_policy as classify_point_segment_with_orientation;
-/// Relies on matching evidence for both segment direction and query coordinates.
+/// Uses the retained endpoints for both orientation and interval checks.
 ///
 pub use predicates::segment::classify_point_segment_with_orientation_and_query_and_policy as classify_point_segment_with_orientation_and_query;
 /// Tests collinearity before separating extensions, endpoints and segment interior.

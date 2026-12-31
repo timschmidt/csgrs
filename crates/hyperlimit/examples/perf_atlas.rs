@@ -39,7 +39,7 @@ use hyperlimit::{
     compare_point3_lexicographic, insphere3_batch,
 };
 use hyperlimit::{
-    Plane3, Point2, Point3, PredicatePolicy, Real, affine_independent_d,
+    Line2Orientation, Plane3, Point2, Point3, PredicatePolicy, Real, affine_independent_d,
     classify_aabb3_intersection, classify_ball_sign, classify_ball3_intersection,
     classify_circle_line2, classify_circle_segment2, classify_halfspace_feasibility3,
     classify_interval_sign, classify_plane_aabb3, classify_point_aabb3,
@@ -54,9 +54,9 @@ use hyperlimit::{
     compare_point2_distance_squared, compare_point3_distance_squared,
     compare_point3_distance_squared_to_threshold, compare_reals, incircle2, incircle2_evidence,
     incircle2_with_evidence, insphere_d, insphere3, insphere3_evidence, insphere3_with_evidence,
-    intersect_segment_with_plane, intersect_supporting_lines2, intersect_three_planes,
-    line2_orientation, orient_d, orient2, orient2_batch, orient3, oriented_plane3_evidence,
-    reciprocal_real, ring_area_sign, support_dop3_from_points,
+    intersect_segment_with_plane, intersect_supporting_lines2, intersect_three_planes, orient_d,
+    orient2, orient2_batch, orient3, oriented_plane3_evidence, reciprocal_real, ring_area_sign,
+    support_dop3_from_points,
 };
 #[cfg(feature = "parallel")]
 use hyperlimit::{insphere3_batch_parallel, orient2_batch_parallel};
@@ -2151,15 +2151,17 @@ impl Det {
                         let rng = &mut stream(m);
                         let pts = orient2_points(rng, level(m));
                         Input::new(kind, frame(rng).points(&pts), |v| {
-                            let g = geo::<Point2>(v, 3, 0);
-                            let o = line2_orientation(&g.p[0], &g.p[1]);
-                            (g, o)
+                            let mut points = v.into_iter();
+                            let line = Line2Orientation::from([
+                                Point2::take(&mut points),
+                                Point2::take(&mut points),
+                            ]);
+                            (line, Point2::take(&mut points))
                         })
                     },
                     |input| {
-                        input.run(|(g, o), pol| {
-                            classify_point_line_with_orientation(&g.p[0], &g.p[1], &g.p[2], o, pol)
-                                .staged()
+                        input.run(|(line, point), pol| {
+                            classify_point_line_with_orientation(line, point, pol).staged()
                         })
                     },
                 ),
