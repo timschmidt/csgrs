@@ -1,5 +1,8 @@
 //! Exercise planar and projected supporting-line incidence on exact integer data, including
 //! collapsed directions, off-line queries and operands with the wrong dimension.
+//!
+//! The check uses the first 16 bytes. Shorter inputs return without building a sketch.
+//! Trailing bytes are ignored.
 #![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
 #![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]

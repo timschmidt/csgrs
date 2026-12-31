@@ -1,4 +1,7 @@
 //! Check selected endpoint incidence, radial collinearity and branch for two positive-radius arcs.
+//!
+//! The check uses the first 10 bytes. Shorter inputs return without building a sketch.
+//! Trailing bytes are ignored.
 #![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
 #![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]

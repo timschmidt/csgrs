@@ -635,3 +635,162 @@ fn join_accounts_for_the_demand_and_value_tables_together() {
         &[DyadicInterval::empty(), DyadicInterval::empty()]
     );
 }
+
+/// Run on a constrained native stack or directly on the single-threaded WASI guest.
+fn on_small_stack(test: impl FnOnce() + Send + 'static) {
+    if cfg!(target_family = "wasm") {
+        test();
+    } else {
+        std::thread::Builder::new()
+            .stack_size(128 * 1024)
+            .spawn(test)
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+}
+
+/// Join an identity into successive zero-row receivers so only the history grows.
+#[test]
+fn nested_queries_preserve_work_and_retry_on_a_small_stack() {
+    on_small_stack(|| {
+        let base = model(&[], &[7], vec![d(0, 0, 0)], vec![d(-1, 1, 0)], 1);
+        let operand = model(&[s(7)], &[7], vec![d(0, 0, 0)], vec![d(-1, 1, 0)], 1);
+        let mut chain = base
+            .clone()
+            .join(operand.clone(), &mut g(), &mut a())
+            .unwrap();
+        for _ in 0..256 {
+            chain = base.clone().join(chain, &mut g(), &mut a()).unwrap();
+        }
+        let point = [d(1, 1, -1)];
+        let mut budget = g();
+        let result = chain.enclose_on(&point, &mut budget, &mut a()).unwrap();
+        assert_eq!(result.bounds(), point);
+        let spent = g().remaining_work() - budget.remaining_work();
+        assert!(matches!(
+            chain.enclose_on(
+                &point,
+                &mut ExpressionBudget::new(100_000, spent - 1),
+                &mut a()
+            ),
+            Err(E::Taylor(TaylorError::Expression(
+                ExpressionError::WorkExhausted
+            )))
+        ));
+        // The stack contains exactly 256 suspended queries at the leaf.
+        assert!(matches!(
+            chain.enclose_on(&point, &mut ExpressionBudget::new(255, spent), &mut a()),
+            Err(E::Taylor(TaylorError::Expression(
+                ExpressionError::SizeExhausted
+            )))
+        ));
+        let mut exact = ExpressionBudget::new(256, spent);
+        assert_eq!(
+            chain
+                .enclose_on(&point, &mut exact, &mut a())
+                .unwrap()
+                .bounds(),
+            point
+        );
+        assert_eq!(exact.remaining_work(), 0);
+        assert_eq!(chain.range(), operand.image());
+        assert_eq!(
+            chain
+                .enclose_on(&[DyadicInterval::empty()], &mut g(), &mut a())
+                .unwrap()
+                .bounds(),
+            &[DyadicInterval::empty()]
+        );
+        let mut cursor = &chain;
+        for _ in 0..256 {
+            let Some(TaylorOperand::Polynomial(child)) = cursor.joined(0) else {
+                panic!("missing retained join")
+            };
+            cursor = child;
+        }
+        assert!(
+            matches!(cursor.joined(0), Some(TaylorOperand::Model(source)) if Arc::ptr_eq(source, &operand))
+        );
+        drop(chain);
+        assert_eq!(Arc::strong_count(&operand), 1);
+        assert_eq!(Arc::strong_count(&base), 1);
+    });
+}
+
+/// A vacuous box skips all child queries, isolating ownership from query recursion.
+fn empty_chain(base: &Arc<TaylorModel>) -> TaylorPolynomialModel {
+    let mut chain = base.clone().join(base.clone(), &mut g(), &mut a()).unwrap();
+    for _ in 0..4096 {
+        chain = base.clone().join(chain, &mut g(), &mut a()).unwrap();
+    }
+    assert!(chain.is_empty());
+    assert!(chain.range().is_empty());
+    chain
+}
+
+/// Format a deep operand independently of the stack needed to release it.
+#[test]
+fn nested_debug_on_a_small_stack() {
+    let base = model(
+        &[],
+        &[7],
+        vec![d(0, 0, 0)],
+        vec![DyadicInterval::empty()],
+        1,
+    );
+    let chain = empty_chain(&base);
+    let other = chain.clone();
+    on_small_stack(move || {
+        let summary = format!("{other:?}");
+        assert!(summary.contains("TaylorPolynomialModel"));
+        assert_eq!(summary.matches("stage_count: 1").count(), 1);
+    });
+    drop(chain);
+    assert_eq!(Arc::strong_count(&base), 1);
+}
+
+/// Draining branches with shared stages must release exactly the last owner's descendants.
+#[test]
+fn nested_release_on_a_small_stack() {
+    let base = model(
+        &[],
+        &[7],
+        vec![d(0, 0, 0)],
+        vec![DyadicInterval::empty()],
+        1,
+    );
+    let chain = empty_chain(&base);
+    let branch = chain.transform(map(&[], &[]), &mut g(), &mut a()).unwrap();
+    let pair = branch.join(chain.clone(), &mut g(), &mut a()).unwrap();
+    drop(branch);
+    drop(chain);
+    on_small_stack(move || drop(pair));
+    assert_eq!(Arc::strong_count(&base), 1);
+}
+
+/// Nonempty products with no output rows still visit each occurrence of a shared operand.
+#[test]
+fn shared_zero_row_histories_spend_work_on_each_visit() {
+    let unit = model(&[], &[], vec![], vec![], 0);
+    let child = unit.clone().join(unit.clone(), &mut g(), &mut a()).unwrap();
+    let once = unit
+        .clone()
+        .join(child.clone(), &mut g(), &mut a())
+        .unwrap();
+    let twice = once.join(child, &mut g(), &mut a()).unwrap();
+    for (model, work) in [(&once, 2), (&twice, 4)] {
+        let mut budget = g();
+        let result = model.enclose_on(&[], &mut budget, &mut a()).unwrap();
+        assert!(!result.is_empty());
+        assert!(result.bounds().is_empty());
+        assert_eq!(g().remaining_work() - budget.remaining_work(), work);
+    }
+    drop(twice);
+    assert!(
+        once.enclose_on(&[], &mut g(), &mut a())
+            .unwrap()
+            .bounds()
+            .is_empty()
+    );
+}

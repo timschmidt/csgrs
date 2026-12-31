@@ -142,7 +142,7 @@ impl TaylorPolynomialModel {
     ) -> Result<Self, TaylorPolynomialError> {
         let model = model_over_image(
             outer,
-            &self.range,
+            self.range(),
             order,
             self.source.request.precision,
             graph,
@@ -171,17 +171,16 @@ impl TaylorPolynomialModel {
     /// the stage owns the model generated over the preceding image.
     /// Raw maps, joins and out-of-range indices return `None`.
     pub fn model_map(&self, stage: usize) -> Option<&TaylorModel> {
-        self.stages
-            .get(stage)?
-            .model
-            .as_ref()
-            .map(Outer::certificate)
+        match &self.history.stages.get(stage)?.kind {
+            StageKind::Compose(model) => Some(model.certificate()),
+            _ => None,
+        }
     }
     /// Generated polynomial graph whose node indices identify `product` evidence.
     /// For raw polynomial stages this is the same definition returned by `maps`.
     /// At a join it expands the appended operand. An absent stage returns `None`.
     pub fn polynomial_map(&self, stage: usize) -> Option<&ExpressionProgram> {
-        self.stages.get(stage).map(|s| &s.map)
+        self.history.stages.get(stage).map(|s| &s.map)
     }
     /// Check containment in every outer slot on a nonempty source domain,
     /// substitute its polynomial, add each certified residual and enclose the
@@ -194,11 +193,7 @@ impl TaylorPolynomialModel {
     ) -> Result<(), TaylorPolynomialError> {
         graph.charge(0)?;
         let outer = certificate.certificate();
-        let image = if self.stages.is_empty() {
-            self.source.image()
-        } else {
-            &self.range
-        };
+        let image = self.range();
         if outer.request.domain.len() != image.len() {
             return Err(TaylorPolynomialError::InputCount {
                 expected: image.len(),
@@ -221,9 +216,11 @@ impl TaylorPolynomialModel {
             shifts: Vec::new(),
             graph,
             arithmetic,
-            entries: self.stages.len(),
+            entries: self.history.stages.len(),
         };
-        let stages = Shared::get_mut(&mut self.stages).expect("append creates a new stage list");
+        let stages = &mut Shared::get_mut(&mut self.history)
+            .expect("append creates a new stage list")
+            .stages;
         let stage = Shared::get_mut(stages.last_mut().expect("appended stage"))
             .expect("new last stage is uniquely owned");
         context.reserve(stage.outputs.len())?;
@@ -241,7 +238,7 @@ impl TaylorPolynomialModel {
             })?;
         }
         context.reserve(1)?;
-        stage.model = Some(certificate);
+        stage.kind = StageKind::Compose(certificate);
         self.update_range(graph, arithmetic)
     }
 }

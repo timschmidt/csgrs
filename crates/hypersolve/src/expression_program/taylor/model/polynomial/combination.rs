@@ -43,39 +43,10 @@ impl TaylorOperand {
     fn outputs(&self) -> usize {
         match self {
             Self::Model(model) => model.image().len(),
-            Self::Polynomial(model) => model.range.len(),
+            Self::Polynomial(model) => model.range().len(),
         }
     }
-    /// Range the complete operand on its projected subdomain using its retained proof.
-    fn enclose_on(
-        &self,
-        domain: &[DyadicInterval],
-        graph: &mut ExpressionBudget,
-        arithmetic: &mut DyadicBudget,
-    ) -> Result<Vec<DyadicInterval>, TaylorPolynomialError> {
-        Ok(match self {
-            Self::Model(model) => model.enclose_on(domain, graph, arithmetic)?,
-            Self::Polynomial(model) => model.enclose_on(domain, graph, arithmetic)?.into_bounds(),
-        })
-    }
 }
-/// Evidence for appending independent Taylor rows in the receiving parameter system.
-#[derive(Debug)]
-pub(super) struct Join {
-    /// Shared operand including its original guards and any generated model history.
-    pub(super) operand: TaylorOperand,
-    /// Receiving rows passed through before the operand's rows.
-    inputs: usize,
-    /// Receiving parameter slot of each operand parameter.
-    slots: Vec<usize>,
-}
-impl Join {
-    /// Combined row count, checked for overflow during stage construction.
-    pub(super) fn arity(&self) -> usize {
-        self.inputs + self.operand.outputs()
-    }
-}
-
 impl TaylorModel {
     /// Append another certified model's outputs after these outputs.
     ///
@@ -119,7 +90,10 @@ impl TaylorPolynomialModel {
     /// Retained operand of a join stage; None for other stages.
     /// The stage's `polynomial_map` is the operand's re-expansion graph.
     pub fn joined(&self, stage: usize) -> Option<&TaylorOperand> {
-        Some(&self.stages.get(stage)?.join.as_ref()?.operand)
+        match &self.history.stages.get(stage)?.kind {
+            StageKind::Join { operand, .. } => Some(operand),
+            _ => None,
+        }
     }
     /// Match parameters and verify domain inclusion before re-expanding and appending certified operand rows.
     fn append_join(
@@ -129,10 +103,7 @@ impl TaylorPolynomialModel {
         arithmetic: &mut DyadicBudget,
     ) -> Result<(), TaylorPolynomialError> {
         graph.charge(0)?;
-        let inputs = self
-            .stages
-            .last()
-            .map_or(self.source.image().len(), |s| s.arity());
+        let inputs = self.range().len();
         let parameters = &self.source.source.definition().variables;
         let base = operand.base();
         let variables = &base.source.definition().variables;
@@ -151,12 +122,15 @@ impl TaylorPolynomialModel {
         }
         let rows = match &operand {
             TaylorOperand::Model(_) => None,
-            TaylorOperand::Polynomial(model) => model.stages.last().map(|s| s.outputs.as_slice()),
+            TaylorOperand::Polynomial(model) => {
+                model.history.stages.last().map(|s| s.outputs.as_slice())
+            }
         };
         let outputs = operand.outputs();
         let map = expansion(base, rows, outputs, graph, arithmetic)?;
         let uses = validate(&map, variables.len(), graph)?;
         let history = self
+            .history
             .stages
             .len()
             .checked_add(1)
@@ -187,7 +161,7 @@ impl TaylorPolynomialModel {
                 context.arithmetic,
             )?;
             context.reserve(context.shifts.len())?;
-            result = match self.stages.last() {
+            result = match self.history.stages.last() {
                 Some(stage) => {
                     context.graph.charge(inputs)?;
                     let mut prior = graph_row(
@@ -242,12 +216,7 @@ impl TaylorPolynomialModel {
         self.publish(
             Stage {
                 map,
-                model: None,
-                join: Some(Join {
-                    operand,
-                    inputs,
-                    slots,
-                }),
+                kind: StageKind::Join { operand, slots },
                 values,
                 outputs: result,
             },
@@ -255,45 +224,5 @@ impl TaylorPolynomialModel {
             graph,
             arithmetic,
         )
-    }
-    /// Keep preceding rows and intersect each appended polynomial enclosure with the original operand on the matched query box.
-    #[allow(clippy::too_many_arguments, reason = "private enclosure step")]
-    pub(super) fn enclose_join(
-        &self,
-        join: &Join,
-        stage: &Stage,
-        mut previous: Vec<DyadicInterval>,
-        domain: &[DyadicInterval],
-        shifts: &[DyadicInterval],
-        graph: &mut ExpressionBudget,
-        arithmetic: &mut DyadicBudget,
-    ) -> Result<Vec<DyadicInterval>, TaylorPolynomialError> {
-        graph.check_entries(&[join.slots.len(), join.arity()])?;
-        graph.charge(join.slots.len())?;
-        // The query lies in the receiving domain, which lies in the operand's.
-        let mut query = graph_row(join.slots.len())?;
-        query.extend(join.slots.iter().map(|&s| domain[s].clone()));
-        let natural = join.operand.enclose_on(&query, graph, arithmetic)?;
-        drop(query);
-        previous
-            .try_reserve_exact(natural.len().min(graph.remaining_work()))
-            .map_err(ExpressionError::from)?;
-        for (offset, (value, natural)) in
-            stage.outputs[join.inputs..].iter().zip(natural).enumerate()
-        {
-            graph.charge(1)?;
-            let polynomial = bound(&value.terms, shifts, &self.source, graph, arithmetic)?;
-            let enclosed = polynomial
-                .add(&value.remainder, arithmetic)?
-                .intersection(&natural, arithmetic)?;
-            if enclosed.is_empty() {
-                return Err(TaylorError::InconsistentEnclosure {
-                    output: join.inputs + offset,
-                }
-                .into());
-            }
-            previous.push(enclosed);
-        }
-        Ok(previous)
     }
 }

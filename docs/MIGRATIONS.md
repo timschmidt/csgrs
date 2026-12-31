@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Budget nested Taylor joins (2026-12-30)
+
+When joining generated models, allow one graph entry per simultaneously
+suspended query. This limit applies to construction of the full range as
+well as later subbox queries. Check it separately from each stage's table
+requirements. A chain of 256 generated operands needs at least 256 entries
+even when every stage exposes just one row. An insufficient entry limit
+returns `TaylorPolynomialError::Taylor(TaylorError::Expression(ExpressionError::SizeExhausted))`.
+Keep a clone of a consumed operand for retry with a larger budget.
+
+Inspect nested sources through `joined`. The model's debug output now
+summarizes the source, stage count and final range.
+
 ## Inspect retained Taylor certificates (2026-12-30)
 
 `TaylorPolynomialTerms` is a read-only coefficient table. Replace map

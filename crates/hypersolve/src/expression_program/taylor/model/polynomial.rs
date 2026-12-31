@@ -1,7 +1,10 @@
 //! Polynomial maps over existing centered polynomials and certified residuals.
 use super::*;
 
+mod history;
+mod query;
 mod terms;
+use history::History;
 /// Read-only sparse coefficients for retained and discarded monomials.
 pub use terms::TaylorPolynomialTerms;
 
@@ -113,31 +116,38 @@ struct Value {
     /// Truncation and cross-term evidence for a multiplication node.
     product: Option<TaylorPolynomialProduct>,
 }
+/// Independent evidence used to refine the polynomial bound at a stage.
+#[derive(Debug)]
+enum StageKind {
+    /// Evaluate the polynomial graph directly on the preceding rows.
+    Map,
+    #[cfg(feature = "taylor-composition")]
+    /// Evaluate the original outer definition on the preceding image.
+    Compose(
+        /// Certificate whose residual was added during substitution.
+        composition::Outer,
+    ),
+    #[cfg(feature = "taylor-combination")]
+    /// Append independent rows in the receiving parameter system.
+    Join {
+        /// Retained certificate with original guards and any prior stages.
+        operand: TaylorOperand,
+        /// Receiving parameter slot of each operand parameter.
+        slots: Vec<usize>,
+    },
+}
+
 /// Retained evaluation of one map, certified composition or independent-model join.
 #[derive(Debug)]
 struct Stage {
     /// Polynomial graph evaluated to construct the retained rows.
     map: ExpressionProgram,
-    #[cfg(feature = "taylor-composition")]
-    /// Original outer Taylor certificate for a composed stage.
-    model: Option<composition::Outer>,
-    #[cfg(feature = "taylor-combination")]
-    /// Independent operand and parameter correspondence for a joined stage.
-    join: Option<combination::Join>,
+    /// Source of the independent enclosure for this graph.
+    kind: StageKind,
     /// Per-node shared proofs. Undemanded nodes have no value.
     values: Vec<Option<Shared<Value>>>,
     /// Output-order row handles, empty when the source domain is empty.
     outputs: Vec<Shared<Value>>,
-}
-impl Stage {
-    /// Number of rows this stage passes to the next map.
-    fn arity(&self) -> usize {
-        #[cfg(feature = "taylor-combination")]
-        if let Some(join) = &self.join {
-            return join.arity();
-        }
-        self.map.definition().outputs.len()
-    }
 }
 /// A retained polynomial/remainder representation transported through exact maps.
 ///
@@ -168,17 +178,30 @@ impl Stage {
 /// dyadic budget. Refused term, graph, history and image storage returns
 /// [`ExpressionError::StorageUnavailable`] through [`TaylorError::Expression`].
 /// Failed construction publishes no model. Retain a handle to each consumed
-/// operand for retry. Nested joins retain their operands recursively. Querying
-/// and dropping deeply nested joins can still exhaust the native stack.
-#[derive(Clone, Debug)]
+/// operand for retry. Nested joins share generated histories. Queries
+/// visit them in stage order using fallible storage for suspended queries.
+/// Last-owner release reuses those histories without a recursive walk.
+/// Debug output summarizes the stages. Inspect nested operands with
+/// `joined` when the combination feature is enabled.
+#[derive(Clone)]
 pub struct TaylorPolynomialModel {
     /// Original certificate defining the common parameter system.
     source: Arc<TaylorModel>,
-    /// Shared stage records in application order.
-    stages: Shared<[Shared<Stage>]>,
-    /// Certified final row enclosures on the full source box.
-    range: Shared<[DyadicInterval]>,
+    /// Published stages and the image certified by their complete history.
+    history: Shared<History>,
 }
+
+impl fmt::Debug for TaylorPolynomialModel {
+    /// Avoid expanding a shared join graph into a tree of debug records.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TaylorPolynomialModel")
+            .field("source", &self.source)
+            .field("stage_count", &self.stage_count())
+            .field("range", &self.range())
+            .finish_non_exhaustive()
+    }
+}
+
 impl TaylorPolynomialModel {
     /// Start a tentative history only after checking cancellation.
     fn start(
@@ -188,8 +211,7 @@ impl TaylorPolynomialModel {
         graph.charge(0)?;
         Ok(Self {
             source,
-            stages: shared_row(Vec::new())?,
-            range: shared_row(Vec::new())?,
+            history: shared(History::new(Vec::new()))?,
         })
     }
 
@@ -213,25 +235,20 @@ impl TaylorPolynomialModel {
     /// with a generated polynomial model exposes the re-expansion graph and
     /// retains the operand and its history separately in `joined`.
     pub fn maps(&self) -> impl Iterator<Item = &ExpressionProgram> {
-        self.stages.iter().map(|s| {
+        self.history.stages.iter().map(|stage| match &stage.kind {
             #[cfg(feature = "taylor-composition")]
-            if let Some(model) = &s.model {
-                return model.certificate().source();
-            }
+            StageKind::Compose(model) => model.certificate().source(),
             #[cfg(feature = "taylor-combination")]
-            if let Some(combination::Join {
+            StageKind::Join {
                 operand: TaylorOperand::Model(model),
                 ..
-            }) = &s.join
-            {
-                return model.source();
-            }
-            &s.map
+            } => model.source(),
+            _ => &stage.map,
         })
     }
     /// Number of retained map stages.
     pub fn stage_count(&self) -> usize {
-        self.stages.len()
+        self.history.stages.len()
     }
     /// Whether the original parameter product was empty, including zero output maps.
     pub fn is_empty(&self) -> bool {
@@ -239,16 +256,26 @@ impl TaylorPolynomialModel {
     }
     /// Certified final image on the full original parameter domain.
     pub fn range(&self) -> &[DyadicInterval] {
-        &self.range
+        if self.history.stages.is_empty() {
+            self.source.image()
+        } else {
+            self.history.range()
+        }
     }
     /// Borrow the final exact coefficients in original centered coordinates.
     /// An invalid output or empty parameter product has no row.
     pub fn terms(&self, output: usize) -> Option<&TaylorPolynomialTerms> {
-        self.stages.last()?.outputs.get(output).map(|v| &v.terms)
+        self.history
+            .stages
+            .last()?
+            .outputs
+            .get(output)
+            .map(|v| &v.terms)
     }
     /// Full-domain final residual; absent for an invalid output or empty product.
     pub fn remainder(&self, output: usize) -> Option<&DyadicInterval> {
-        self.stages
+        self.history
+            .stages
             .last()?
             .outputs
             .get(output)
@@ -257,7 +284,7 @@ impl TaylorPolynomialModel {
     /// Multiplication evidence at a polynomial graph node; absent for other/unreached nodes.
     /// For a composed-model stage, use `polynomial_map` to obtain those node indices.
     pub fn product(&self, stage: usize, node: usize) -> Option<&TaylorPolynomialProduct> {
-        let stage = self.stages.get(stage)?;
+        let stage = self.history.stages.get(stage)?;
         if !matches!(
             stage.map.definition().nodes.get(node)?,
             ExpressionNode::Binary {
@@ -288,12 +315,10 @@ impl TaylorPolynomialModel {
         graph: &mut ExpressionBudget,
         arithmetic: &mut DyadicBudget,
     ) -> Result<(), TaylorPolynomialError> {
-        let count = self
-            .stages
-            .last()
-            .map_or(self.source.image().len(), |s| s.arity());
+        let count = self.range().len();
         let uses = validate(&map, count, graph)?;
         let history = self
+            .history
             .stages
             .len()
             .checked_add(1)
@@ -321,7 +346,7 @@ impl TaylorPolynomialModel {
             context.reserve(context.shifts.len())?;
             context.reserve(count)?;
             let rows;
-            let inputs = if let Some(stage) = self.stages.last() {
+            let inputs = if let Some(stage) = self.history.stages.last() {
                 context.graph.charge(count)?;
                 &stage.outputs
             } else {
@@ -346,10 +371,7 @@ impl TaylorPolynomialModel {
         self.publish(
             Stage {
                 map,
-                #[cfg(feature = "taylor-composition")]
-                model: None,
-                #[cfg(feature = "taylor-combination")]
-                join: None,
+                kind: StageKind::Map,
                 values,
                 outputs,
             },
@@ -370,104 +392,25 @@ impl TaylorPolynomialModel {
     ) -> Result<(), TaylorPolynomialError> {
         graph.charge(history)?;
         let mut stages = graph_row(history)?;
-        stages.extend_from_slice(&self.stages);
+        stages.extend_from_slice(&self.history.stages);
         stages.push(shared(stage)?);
-        self.stages = shared_row(stages)?;
+        self.history = shared(History::new(stages))?;
         self.update_range(graph, arithmetic)
     }
-    /// Enclose the entire original box and retain all rows together.
+    /// Enclose the entire original box before publishing the new history.
     fn update_range(
         &mut self,
         graph: &mut ExpressionBudget,
         arithmetic: &mut DyadicBudget,
     ) -> Result<(), TaylorPolynomialError> {
-        self.range = shared_row(
-            self.enclose_on(&self.source.request.domain, graph, arithmetic)?
-                .into_bounds(),
-        )?;
+        let range = self
+            .enclose_on(&self.source.request.domain, graph, arithmetic)?
+            .into_bounds();
         graph.charge(0)?;
+        Shared::get_mut(&mut self.history)
+            .expect("new history is private until publication")
+            .set_range(range);
         Ok(())
-    }
-    /// Enclose a certified subdomain using retained global residuals and grids.
-    /// The source domain is validated even for constant or zero-output maps.
-    /// Refused query tables return [`ExpressionError::StorageUnavailable`]
-    /// through [`TaylorError::Expression`]. No partial range is returned.
-    /// The retained stages and their certified full image remain available.
-    pub fn enclose_on(
-        &self,
-        domain: &[DyadicInterval],
-        graph: &mut ExpressionBudget,
-        arithmetic: &mut DyadicBudget,
-    ) -> Result<TaylorRange, TaylorPolynomialError> {
-        let mut previous = self.source.enclose_on(domain, graph, arithmetic)?;
-        graph.charge(domain.len())?;
-        let empty = domain.iter().any(DyadicInterval::is_empty);
-        let shifts = if empty {
-            Vec::new()
-        } else {
-            super::shifts(domain, &self.source.request.center, graph, arithmetic)?
-        };
-        for stage in self.stages.iter() {
-            graph.charge(1)?;
-            let outputs = stage.arity();
-            graph.check_entries(&[shifts.len(), previous.len(), outputs, outputs])?;
-            if empty {
-                graph.charge(outputs)?;
-                previous = super::filled_row(outputs, DyadicInterval::empty())?;
-                continue;
-            }
-            #[cfg(feature = "taylor-combination")]
-            if let Some(join) = &stage.join {
-                previous =
-                    self.enclose_join(join, stage, previous, domain, &shifts, graph, arithmetic)?;
-                continue;
-            }
-            #[cfg(feature = "taylor-composition")]
-            let model = stage.model.as_ref().map(composition::Outer::certificate);
-            #[cfg(not(feature = "taylor-composition"))]
-            let model: Option<&TaylorModel> = None;
-            let independent = if let Some(model) = model {
-                // The full-range inclusion was proved at composition. Intersect
-                // query enclosures with that retained domain before evaluation.
-                graph.check_entries(&[shifts.len(), previous.len(), outputs, previous.len()])?;
-                let mut inputs = graph_row(previous.len().min(graph.remaining_work()))?;
-                for (slot, (input, domain)) in
-                    previous.iter().zip(&model.request.domain).enumerate()
-                {
-                    graph.charge(1)?;
-                    let input = input.intersection(domain, arithmetic)?;
-                    if input.is_empty() {
-                        return Err(TaylorError::InconsistentEnclosure { output: slot }.into());
-                    }
-                    inputs.push(input);
-                }
-                model
-                    .source
-                    .eval_dyadic(&inputs, model.request.precision, graph, arithmetic)?
-            } else {
-                stage.map.eval_dyadic(
-                    &previous,
-                    self.source.request.precision,
-                    graph,
-                    arithmetic,
-                )?
-            };
-            let mut result = graph_row(outputs.min(graph.remaining_work()))?;
-            for (output, (value, natural)) in stage.outputs.iter().zip(independent).enumerate() {
-                graph.charge(1)?;
-                let polynomial = bound(&value.terms, &shifts, &self.source, graph, arithmetic)?;
-                let enclosed = polynomial
-                    .add(&value.remainder, arithmetic)?
-                    .intersection(&natural, arithmetic)?;
-                if enclosed.is_empty() {
-                    return Err(TaylorError::InconsistentEnclosure { output }.into());
-                }
-                result.push(enclosed);
-            }
-            previous = result;
-        }
-        graph.charge(0)?;
-        Ok(TaylorRange::new(previous, empty))
     }
 }
 /// Check binding arity and polynomial grammar of demanded nodes. Return indexed operand use counts.

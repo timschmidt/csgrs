@@ -471,6 +471,28 @@ mod taylor {
         verify_queries(&nested, &[1, 1, 2]);
     }
 
+    /// Interrupt growth of the suspended query stack and check that releasing
+    /// a branching history never needs a scratch allocation.
+    #[cfg(feature = "taylor-combination")]
+    #[test]
+    fn nested_query_storage() {
+        use super::super::REFUSAL;
+        let left = projection();
+        let mut nested = left.clone();
+        for _ in 0..6 {
+            nested = left.join(nested, &mut budget(), &mut scalar()).unwrap();
+        }
+        verify_queries(&nested, &[1; 7]);
+        let pair = nested
+            .join(nested.clone(), &mut budget(), &mut scalar())
+            .unwrap();
+        drop(nested);
+        drop(left);
+        REFUSAL.set(Some((0, usize::MAX)));
+        drop(pair);
+        assert_eq!(REFUSAL.take(), Some((0, usize::MAX)));
+    }
+
     /// Interrupt source expansion, multiplication, retained evidence and history
     /// publication. Squaring the last row must discard exactly z² at order one.
     #[cfg(feature = "taylor-polynomial")]

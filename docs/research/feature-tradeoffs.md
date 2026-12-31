@@ -14,6 +14,19 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Nested Taylor joins (30 December 2026)
+
+Keep iterative queries and last-owner release. The previous implementation
+overflowed a 128 KiB native stack in three independent cases. The final
+[comparison](rustdoc-audit.part-6.md#nested-taylor-joins-and-fuzz-inputs-30-december-2026)
+saved eight retained bytes per measured model. A single generated join
+saved five requests and 528 cumulative bytes. Deeper visits need a
+fallible stack of suspended queries. Their aggregate memory depends on
+the active depth and row widths. Across 35 paired cases the median time
+changed by −0.1% under load and −4.5% after compilation. Development
+text, data and BSS grew by 8,208 bytes in total. Revisit shared subgraphs
+and simultaneous queries when changing the history or entry budget.
+
 ### Polynomial histories and local derivatives (30 December 2026)
 
 Keep fallible term tables and history publication, borrowed local

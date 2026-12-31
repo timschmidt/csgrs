@@ -161,4 +161,22 @@ mod tests {
         assert_eq!(super::decode::<[i16; 3]>(&packet), [i16::MIN, -1, 0x1234]);
         assert_eq!(super::decode::<&[u8]>(&packet), packet.as_slice());
     }
+
+    /// At the exact admission length the last element is replaced from an
+    /// empty remainder. A partial signed word supplies only its low byte.
+    #[test]
+    fn minimum_array_packets_and_partial_tails_match_the_locked_decoder() {
+        use arbitrary::{Arbitrary, Unstructured};
+        assert_eq!(<[i16; 2]>::size_hint(0).0, 4);
+        for (tail, last) in [(&[][..], 0), (&[0xff][..], 255), (&[0xfe, 0xff][..], -2)] {
+            let bytes = [&[1, 0, 2, 0][..], tail].concat();
+            let decoded = <[i16; 2]>::arbitrary_take_rest(Unstructured::new(&bytes)).unwrap();
+            assert_eq!(decoded, [1, last]);
+        }
+        assert_eq!(<[u8; 2]>::size_hint(0).0, 2);
+        for (bytes, last) in [(&[9, 8][..], 0), (&[9, 8, 7][..], 7)] {
+            let decoded = <[u8; 2]>::arbitrary_take_rest(Unstructured::new(bytes)).unwrap();
+            assert_eq!(decoded, [9, last]);
+        }
+    }
 }

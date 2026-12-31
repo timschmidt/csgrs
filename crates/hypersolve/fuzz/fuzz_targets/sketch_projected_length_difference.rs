@@ -1,5 +1,8 @@
 //! Replay projected spatial length differences and their nonnegative distance guard.
 //! The first length is the second plus the unsigned difference. Zero lengths and zero difference are valid.
+//!
+//! The check uses the first 14 bytes. Shorter inputs return without building a sketch.
+//! Trailing bytes are ignored.
 #![cfg_attr(doc, doc = include_str!("../../../../fuzz/driver.md"))]
 #![cfg_attr(doc, doc = "\n\n`fn __libfuzzer_sys_run(data: &[u8]) -> ()`")]
 #![no_main]

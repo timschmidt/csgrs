@@ -2,6 +2,8 @@
 
 ## [0.4.0] - Unreleased
 
+- Nested Taylor joins use iterative enclosure and release. The graph entry
+  budget covers suspended queries. Debug formatting summarizes each model.
 - Polynomial construction reports storage refusal for term tables, histories,
   compositions and joins. Inspect `TaylorPolynomialTerms` by slice lookup or
   ordered iteration. `model_map` borrows the retained Taylor certificate directly.

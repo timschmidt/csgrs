@@ -66721,17 +66721,21 @@ Local evidence branch `rustdoc-cusp-tuple-20261228` at
 
 [Polynomial histories and local derivatives](rustdoc-audit.part-6.md#polynomial-histories-and-local-derivatives-30-december-2026)
 
+## Nested Taylor joins and fuzz inputs (30 December 2026)
+
+[Nested Taylor joins and fuzz inputs](rustdoc-audit.part-6.md#nested-taylor-joins-and-fuzz-inputs-30-december-2026)
+
 ## Next work
 
-At this checkpoint 635 Rust files match explicit versions and 2,985
+At this checkpoint 716 Rust files match explicit versions and 2,906
 lack one. Reconcile earlier references with source revisions and read
 each missing or changed version before crediting it.
-Check deeply nested retained joins through query, cancellation, Debug
-and last-owner drop. Follow shared operands, empty Cartesian products,
-stack depth and work charged across repeated visits. Check wide
-derivative lookups, boxed symbolic inputs and large scalar allocations
-separately. Revisit aggregate accounting across nested QR, Taylor and
-adaptive histories.
+Review the remaining Hypersolve fuzz assertion bodies, starting with
+sketch_replay, the projected sketch families and the algebraic image
+checks. Keep entry-point review separate from callback review.
+Check wide derivative lookups, boxed symbolic inputs and large scalar
+allocations. Revisit aggregate accounting across nested QR, Taylor and
+adaptive histories, including repeated queries of shared operands.
 Check named symbol copying and primitive estimate initialization on
 wide inputs.
 Review the remaining Hypercurve

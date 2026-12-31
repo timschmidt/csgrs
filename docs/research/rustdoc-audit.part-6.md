@@ -14629,3 +14629,217 @@ Local evidence branch `rustdoc-history-20261230` at
 `d1deb1bf149006aa3723320064adeca4ecc38953` retains
 `docs/evidence/2026-12-30-history` (115 files, 1,108,533 bytes,
 digest `b6b11459162ca3910b9e7aa32263cd83fad0745e0ac0f160d6c4911f03e59b77`).
+
+## Nested Taylor joins and fuzz inputs (30 December 2026)
+
+### Failure witnesses and repair
+
+At `32a7583f5` the release Taylor and storage baseline passed 403 tests.
+Adding the small-stack cases exposed three process aborts on 128 KiB
+native threads. A one-row identity nested in 256 zero-row receivers
+overflowed during construction and query traversal. Two empty-product
+cases with 4,096 additional joins isolated formatting and final release.
+The initial sink skipped formatting. The string test forced it and
+reproduced the third overflow. These are Hypersolve P6, P30 and P35–P37
+witnesses for finite certified histories.
+
+Queries now suspend the receiver and visit each projected operand
+in order. The first suspension stays inline. Additional frames use
+fallible storage. A join preserves the receiver's rows and intersects
+the appended polynomial plus its residual with the child's result.
+Empty boxes keep their arity and avoid child evaluation. A nonempty
+zero-dimensional box with no outputs still visits both occurrences
+of a repeated operand. The separate depth limit and retry procedure
+are in the [migration](../MIGRATIONS.md#budget-nested-taylor-joins-2026-12-30).
+A suspended query counts as one entry. Its tables still have stage
+checks. Aggregate live memory across stages and scalar work remain open.
+
+Maps, compositions and joins now carry mutually exclusive evidence.
+The final owner releases nested generated operands iteratively, using
+the storage of each detached range to link pending histories. Debug
+summarizes the source, stage count and range. The retained graph remains
+inspectable through the model accessors. The new tests check the 255
+and 256 entry boundary, exact work and one unit short, original pointer
+identity, cancellation and allocation refusal at each observed request
+on the integer fixture, retry and zero allocation during branch release.
+A separate stress probe released four branches simultaneously on
+128 KiB threads for 32 rounds. Each round restored the original source
+reference count. This covers join depth. It gives no arbitrary scalar
+stack or general concurrency bound.
+
+### Input replay and source review
+
+The 69 Hypersolve fuzz entry files use nine source forms. The archive
+reconstructs each file byte for byte from its header, module, input
+type and body. Reviewed the individual descriptions, module paths,
+typed array decoders, short-input branches, optional tails, custom
+callbacks and generated driver contracts against the locked packages.
+The new docs include minimum lengths, ignored bytes and default values.
+For example a four-byte pair of signed words passes the length check,
+then the array decoder replaces the second word from an empty tail.
+A fifth byte supplies only its low byte. The registry tests preserve
+both signed and unsigned examples. Actual debug-file output and
+normal execution agreed with the expected paths on nine fixed packets
+across three binaries. This was deterministic replay.
+
+The 86 listed versions cover 5,370 lines, including the revised Taylor
+code, the entry files, registry, benchmark and selected assertion bodies.
+Other support modules still need whole-file review. Generated item and
+packet checks are separate from those source reviews.
+
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/taylor/model/polynomial.rs` `e4562de6c6fa4704b165679628edebc2a4a73fbeee57b405057fdee8b7af89bc`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/taylor/model/polynomial/combination.rs` `c3676114c8951798b959f58ce4c7ae67bfc01d97ab9c7c7dc9a35476859bd570`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/taylor/model/polynomial/composition.rs` `fc942b43c5105fdc3048e4b9f03a0f4af0f7267e985171be3e955b2c13496394`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/taylor/model/polynomial/query.rs` `deba14e51577b4a38f7563dbab52ce29c70750eb53ae803e94c9bf96a3c35e35`
+- Whole-file SHA-256 `crates/hypersolve/src/expression_program/taylor/model/polynomial/history.rs` `1270699bfea828cc7dae5577b396af361e241e924cfe1859a82ada2d9e72b6f1`
+- Whole-file SHA-256 `crates/hypersolve/tests/program_taylor_combination.rs` `f87eb2a3e19565d41a9ed0e033120fefafa5bc06c6935fbf9f52c21fbff66d9c`
+- Whole-file SHA-256 `crates/hypersolve/tests/tensor_sign_storage/adapters.rs` `ca80ee0fa9b44a611b52f2d1e95e697d91bf899ebe568c24211a914c78850f65`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/active_set_quadratic_regeneration.rs` `7f92e49b109d39385cdef45b5d44c6ab8d29bf82e4ee646581af350b920c3469`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/algebraic_binary.rs` `8179682cd2dbf4c8803aa8366e7a6b200e2991d2eb34c1c014357a40b02c20df`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/algebraic_difference_comparison.rs` `dd7844d58d167957cd1a92afc8b82e6c425c4606c892836f4053f906d181f930`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/algebraic_mobius.rs` `5504f21e298bc754a519d78f484a5420f96418816aec8839bff8d9f66df25c4c`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/algebraic_polynomial_image.rs` `614e1cd61483ff125a81fa8e07ba432606baadd80e09c5d745c00cca3be198ff`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/algebraic_rational_image.rs` `3bcc5378973eb607709dbf79b50aa53cd7a9fe9c8e5cc82ee5534418d36a39d4`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/bivariate_vertical_components.rs` `9d019f2adffb411986f0e04cf3a90124af2541f9e298e708c1330608c0e80f7b`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/curve_resultant.rs` `d30bb12d7f5e6f780d9d4f5875592dd9452defc011d0ec5dc7d13b492951fa27`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/curve_substitution.rs` `4aaf1a773ca32425015f9e7b1e6e4e7a6b1f43b803471c2475a882c08306595f`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/dense_bareiss_multi_rhs.rs` `c7662398e799ab7e893c2d09070304f760ff4179a4bc3ca5d97bff31a82acebc`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/failed_constraint_minimal_removals.rs` `8c559172700e51f6989ac65fee7b8f1936ce91d326cc0bbddc1f3775478d1b60`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/hyperreal_representations.rs` `2c0dccf7402a32c8e5f45b6d9af5126c19c7ec7ea955e3ddd753ab9aa4446013`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/jacobian_matrix.rs` `2351e0cd78cd812057da60f4c0f2c371ed332b0d7f541551f9a3e51f6d0e5a6b`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/modified_newton_bounded_quadratic_seed.rs` `865a13cfc6524e6cbdf6543e19931c28a954668e6ce4e2d347f2ba9a444b6a97`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/modified_newton_bounded_substitution_seed.rs` `34a0a63131b13187a2c152aff0c113ecd5a0e2b9fab7f95bd384a809f9e473a7`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_arc_arc_tangent.rs` `7662e9ceb1c9092d9833174e3b9579e499b087e3688f077d827f33292bc01e72`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_arc_cubic_second_order.rs` `34b66ab2e9e52ade7002d40257761155ed369ef0c7454093d7428bff7c7bc6e1`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_arc_cubic_tangent.rs` `3895974e9211300935093171cb99d1f1de19c3890e4d97f3d623f2fe4491cd74`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_arc_line_tangent.rs` `e0e293f3282d68b0b2089defab37c375667e8ec606b7e01443e0dd8d6f77ac44`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_circle_circle_tangent.rs` `416d9b2e04904c2defa78dd476c3b20cf5084153bd0513cc08370d7c5cd498d4`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_concentric.rs` `511fbdfb8bdf7b58b212ea74645c479790c72e1e3dcd6bd9b15669f596a4187e`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_cubic_cubic_c2.rs` `c6ef2114500f01c348c466d0f73e4b3dc9a68e76d44658d2a51122dd0872dc80`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_cubic_cubic_g2.rs` `b4f6feaa7193db37498f195545fa00a5afa9e2d67f9013c330b04e3172a72570`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_cubic_cubic_tangent.rs` `f9d45b30f6e3d4bd62c178bee913b0b19ea73118242a9f824191c8f613a7ba6f`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_cubic_line_tangent.rs` `fbdd34abb4c6cb94c5c6aabb918c33272ea7bd1b8b3fb6cd5bfeba42b9c3903e`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_failed_constraints.rs` `7be7422de731be5d105b57541fb27bd074be20fe0126753ea2842ed1b2ed84ca`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_line_arc_length.rs` `d12e81663b5fccb1f3b9339a35cf80a0a771cdd800e019ab09badb74778c4b36`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_line_arc_sweep_length.rs` `bd6b3ac5d7b094858c160786a1ccad85d9924d4c7c69f0e0a4ab330c9f5c2b82`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_oriented_angle.rs` `5c27e955b72c2b1e1769cbd739680d983b344522c98663fe4f919a3ecbab5394`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_point_line_incidence.rs` `f066ff7d69ae563992cf810e5359e2830b41ac3378cc012c7f32c31b1e63032c`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_point_on_arc.rs` `39a4049752baacb0bd337c9f81776ca9d48a89000ca314af60bda3b4ad8315e6`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_point_on_cubic.rs` `e7fbf599cd29ec6168276a32bc730a2510d04223a52831c819b92ea155b3a762`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_arc_cubic_curve_second_order_contact.rs` `aca8e27fc1eadee0afae46417acb3198b3f2f6dce9ada01cb2f06acde3242c63`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_arc_cubic_curve_tangent.rs` `952472766882e2bd8d488a8d24da9c6c89ce8c69b3636cea011b749f5e44a3bc`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_arc_line_tangent.rs` `365c557fd1457c879d49731f974e3281a895b571816cf6e0f13ce4e266db9c08`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_cubic_curve_cubic_curve_c2.rs` `e9383cc67426fcc16f50d097ddd6360efbf074b532b3eec21f806756a88032aa`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_cubic_curve_cubic_curve_g2.rs` `09709423a5ddbcc6b0d568c4bf7f569d6f6886eb926b2e1f8066eb7240adde96`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_cubic_curve_cubic_curve_tangent.rs` `62769a902a044993ba5637d163c6805c1b0f63dd50db3886c5fcc03a5372bc0b`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_cubic_curve_line_tangent.rs` `6da61ecd6bff6e564d16e03d0c2304f9a4d00ceb5f3e0a43c70862c5338a8eef`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_cubic_line_tangent.rs` `724e1f8f0e05f8a914702ae2be07871013f9bd2474120b5ba10f37c6d509d5c8`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_distance.rs` `965ec991ce768ade91bb8bb3996dce7cb9fbe5000a72d5f5e790759ff90ed7c5`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_distance_range.rs` `36d53273f228ab2c840daf3e8b0df24de17c1314d32f70d8d583b36b4a66b630`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_equal_length.rs` `ee76129ad807c06e834520fd9f7b104395fb5d7b3b8d4fc32ccf2013bb5ca7e8`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_equal_point_distance_point_line_distance.rs` `99bdd789e192da937496f953cc2598042f61366a415a35d79f9343f96059ccbe`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_equal_point_line_distances.rs` `1c9a06a585442377404bd37adb411aa1c119a2fc54485a37b39932f1f9b994b0`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_equal_point_point_distances.rs` `359ebd0a3540c6bd51fa661ecd67a7b65cc634dabc52d2b7b0ea6301fd1697f8`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_length_difference.rs` `1eef5be59fa2dd2370486263fc82e05e363c97fa5988929f683b81f85bdcb791`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_length_point_line_distance.rs` `837efa7af489da723edd43abdff3d34046a16c1b263828ba9b0707ea379be18d`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_length_ratio.rs` `7dbe55bae4b9aa441acac05741951da578ad999e11906bfc5b9ab4077c0cb5a8`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_line_arc_sweep_length.rs` `931923be3d165476c847ee0786877086ed298832eec89bc6ad1766bdc9f3c0cd`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_line_circle_tangent.rs` `cc29bfb84655d6e13759eba845a79c427a0014c0fc762d93105e81dbb306e12f`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_line_length_range.rs` `ec866c48f68b5a10834a7f0b7111043447c8587553d6dbaa7bf463b61597a56b`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_line_orientation.rs` `a4be984082aee598b1d954fa45e5da833bd0c4659f181bff84398eb52857d498`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_line_radius_equality.rs` `360d273d61dc50ac6257071f67a8a85f8da46bc9636d170e68c1fcaf981a407f`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_line_symmetry.rs` `55628fd15759326008d4694f4b0ecbe04d7af10201b36c762e2d4cb74d2be25b`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_oriented_angle.rs` `27e3f46a50b6dc19e002614327acf12b691a1943cbacc5fd65b22dc89354db95`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_point_concentric.rs` `5dcec034bb55c98554d5fd5d776a5c0706bac2d61927e953649318b80d1388d0`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_point_distance_difference.rs` `a5ca8b10adc6f4a2a4d3fe7b0c2d4e00e1210766542e8abbff64b12093adaf7a`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_point_distance_ratio.rs` `0b99b7ed9f795e7ef823c3c7a34aae78b3ae0844ae025d6e3da113a2952b9b0b`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_point_line_distance.rs` `c7e1c57aa1ba5aa08d4520a3c5458b907eae90f22040ec85317ec19fafce4ff9`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_point_line_distance_range.rs` `5ab39a0db13f695bbf3d51c3e50c1762072ba19127504b1ac7db2d1bd1293f7b`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_point_line_radius_equality.rs` `fd7e0843c104b3962f55c31a5f9fcb00c50b397b09d727ffe13ee05c6adb5f1c`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_point_on_arc.rs` `b7c2f4bacb448d49af341d944ca6bf137d4e8fbfa8ba77702fb059f449c00e9e`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_point_on_circle.rs` `591164d78c109ce1a586289bda379fee5a5076100ea638d86d59f0607399eca4`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_point_on_cubic.rs` `ea0a78f11e611706ff4377292e9354b6848a7e0af424ebe160c171a6485588b7`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_point_on_cubic_curve.rs` `fe65a0a498b10575e0bba5555f26bf588547f7f6a2da5ee2f3ac12550007e4e8`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_projected_point_radius_equality.rs` `dc91763f9ead3f3caa41dec30e235f5f80073ba1308924973b76d34fb36b400e`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sketch_workplane_symmetry.rs` `5400af5bead4d51160cd98505296fa779d20d4bc38013ceae51d2ea0058913b3`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/sparse_pattern_preserving_bareiss.rs` `77e3e6ca797f7bbe008cb2c2055d00141185cfa09ad96544d38fa69c276de75a`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/mod.rs` `0784d0ea17cb89f060f3a3fcdc53eed3464ed23b8a5e7710417f0152cf8fd849`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/jacobian_matrix.rs` `1c3a8a17c858ab3244c46d7b79c93300a7987c11e61a1c8ae13ff1bbded602ec`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/vertical_components.rs` `dab08934317e98e7fea25b8e370ce069331e13ec99c2ec7f9cf59d82bd9e0e13`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/projected_cubic_g2.rs` `79759f54febf4bef25760c5191435d437535f1436e1668940c97208b35d2529c`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/active_set_quadratic_regeneration.rs` `1c28d7eeeb2453c3bc4bb6e6988286697b3ab9c2cd10acccfc2b856dc5447d1e`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/algebraic_difference_comparison.rs` `36420f296c60bdd0adbcfd04fce15c7b6bcb96d2e12316c9ed8bc9366c475c31`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/dense_bareiss_multi_rhs.rs` `36ce5ffa20fa6804a2119ce4d1eb00cb59275705c44d1451b379411b9f987c48`
+- Whole-file SHA-256 `crates/hypersolve/fuzz/fuzz_targets/support/sparse_pattern_preserving_bareiss.rs` `6642b214f0bef1663bbed38af316498218e165be82763f1a4491150f7a183c83`
+- Whole-file SHA-256 `crates/hypersolve/tests/retained_fuzz_registry.rs` `312341ef7b12a90fe62f24840634bb70c2037da6934ec9e32759cd818032335c`
+- Whole-file SHA-256 `crates/hypersolve/benches/retained_fuzz.rs` `a58dbf0536f58248faa5cd99ca8ae255fd492dd94d62641db3c2a9808ffe17f2`
+
+### Checks and limits
+
+Stable passed 1,950 executions in 50 harnesses including repeated
+storage and Taylor runs, all 749 Hypersolve library tests, Hyperdynamics
+and certified flow. The validated consumer build passed. Release passed
+500 tests and 18 benchmark smoke cases plus both expression examples.
+The registry separately passed five tests and exercised all registered
+callbacks in each of two release feature configurations. All-target
+all-feature Hypersolve Clippy, the three minimal Taylor library variants,
+the fuzz binaries and formatting passed. Stable provided Clippy because
+the installed nightly lacked that component. The owner waived full CI.
+
+Nightly checked public and private Hypersolve Rustdoc, 2,330 fields,
+1,360 and 1,670 derived methods and 1,098 and 2,468 pages respectively
+with zero link errors. Private docs also built for the three Taylor
+feature subsets. Fifteen expanded suites passed 493 tests. The registry
+passed five more with matching registrations. Cargo's direct benchmark
+documentation attempts lacked the selector or development dependencies.
+The successful private benchmark and registry checks used the real
+compiler arguments. The fuzz manifest passed all 69 private HTML and
+JSON comparisons. Two derived methods on the representation input
+were verified separately in the binary, benchmark and test views.
+Rendered checks included all 69 added input contracts. All 115
+integration digests matched. The inventory found 1,300 documented
+block-local items and 104,027 literal comments among 105,936 parsed
+declarations. The other declarations used 1,906 inner docs and three
+README inclusions.
+
+Solver WASI passed 97 direct tests and four parent cases with 12
+matching fresh replay records plus 29 graph storage tests on both
+guest and host. Dynamics passed 248 direct WASI cases, 21 fresh
+replays, one native thread case and two native platform cases.
+
+### Matched cost
+
+On Rust 1.100.0 and Xeon E5-2680 v2 CPU 8, the same 35 release cases
+as the preceding entry matched by public proof inspection, ranges,
+budgets and dispatch. The proof probe visits generated operands and
+product evidence independently of the changed Debug representation.
+Each allocation sample covers construction, point query and release
+or the separate coefficient control. Prepared handles and allocator
+overhead are excluded. Two samples agreed on each build.
+
+The initial implementation retained 24 more bytes per model and made
+one extra request in the nested case. Combining the stage kinds and
+keeping the first suspension inline removed both increases. A separate
+release link still cost eight peak bytes in some cases. Reusing the
+released image storage removed that increase. The final models retained
+eight fewer bytes each. Nested joins saved five requests and 528
+cumulative bytes. No measured case increased requests, cumulative
+bytes, peak or retention. All live deltas after release were zero.
+Deeper query stacks can allocate beyond these shallow measurements.
+
+Across six alternating pairs per run, median time changed by −0.1%
+under load (−2.4% to +4.7%) and −4.5% after builds (−9.3% to +1.7%).
+Order 33 composition took 4.7% longer in the first run and 0.5%
+less time in the second. Development text, data and BSS grew by
+8,208 bytes in total and the executable grew by 9,208 bytes. The
+measurements establish no general speed or shipped size guarantee.
+
+The [CORE report](../../crates/comparisons/CORE_BUG_REPORT.md)
+still agrees with the archived 20 issue IDs, 40 failures, four
+controls and the R7 split of three failures and five passes.
+No new CORE observation or fresh upstream run.
+
+Local evidence branch `rustdoc-joins-20261230` at
+`3ebb731572bc886332947bfb25d966beac681e2e` retains
+`docs/evidence/2026-12-30-joins` (126 files, 999,536 bytes,
+digest `a81acf232ec20efd2be05dcc9114c5ee174bf1fbd7b72e4c9e162bdb23aebfe5`).

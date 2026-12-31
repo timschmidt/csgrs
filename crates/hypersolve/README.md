@@ -379,9 +379,13 @@ sources while keeping their shared dependence on the parameters. For example,
 5.1e-7 on [-1/8, 1/8], where the difference of the two independent ranges has
 width 0.75. `joined` exposes each retained operand and `polynomial_map` its
 re-expansion graph. Replay both original definitions/requests and the ordered
-stages. Receiving center, domain and order stay authoritative. Nested operands
-can require native stack space proportional to the join depth during queries
-and destruction. Stage limits provide no stack bound.
+stages. Receiving center, domain and order stay authoritative.
+Queries visit generated operands in stage order. Each active nested join
+suspends one query until the child returns. The graph entry limit bounds
+this depth separately from each stage's tables. Work is charged on every
+visit to a shared operand. Empty subboxes preserve output arity and skip
+the child visits. Debug formatting summarizes the model and last-owner
+release drains nested histories without allocating a traversal stack.
 
 ### Exact coordinate programs
 
